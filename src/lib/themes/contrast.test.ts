@@ -73,4 +73,33 @@ describe('current Hub theme contrast', () => {
     expect(readableAccentFor(preset, preset.colors.foreground, 4.5)).toBe(preset.colors.foreground);
     expect(readableAccentFor(preset, 'rgb(1 2 3)', 4.5)).toBe('rgb(1 2 3)');
   });
+
+  // Spec 153 PR 2: accent-coloured text also sits on chips tinted with the accent.
+  test('the accent as text is readable on accent-tinted chips up to 25 %', () => {
+    const channels = (hex: string) =>
+      [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
+    const over = (fg: string, bg: string, alpha: number) =>
+      `#${channels(fg)
+        .map((v, i) =>
+          Math.round(v * alpha + channels(bg)[i] * (1 - alpha))
+            .toString(16)
+            .padStart(2, '0'),
+        )
+        .join('')}`;
+    for (const preset of PRESETS) {
+      const { bg, bg2, bg3, card } = preset.colors;
+      for (const accent of [preset.colors.accent, ...ACCENT_OPTIONS.map((a) => a.value)]) {
+        const text = readableAccentFor(preset, accent, 4.5, 0.25);
+        for (const surface of [bg, bg2, bg3, card]) {
+          if (!/^#[0-9a-f]{6}$/i.test(surface)) continue;
+          for (const alpha of [0, 0.1, 0.25]) {
+            expect(
+              contrastRatio(text, over(accent, surface, alpha)),
+              `${preset.id} ${accent} on ${surface} tinted ${alpha}`,
+            ).toBeGreaterThanOrEqual(4.5);
+          }
+        }
+      }
+    }
+  });
 });

@@ -59,7 +59,8 @@ export function applyTheme(p: ThemePreset, accentValue: string) {
   // surface of the theme (spec 153): 3:1 for the ring, 4.5:1 for text.
   const focusRing = readableAccentFor(p, accentValue, 3);
   root.style.setProperty('--color-focus-ring', focusRing);
-  root.style.setProperty('--color-link', readableAccentFor(p, accentValue, 4.5));
+  // Text in the accent also sits on accent-tinted chips (up to `bg-accent/25`).
+  root.style.setProperty('--color-link', readableAccentFor(p, accentValue, 4.5, 0.25));
   // The shared controls (Button, Input, Select, …) draw focus with `--shadow-focus`. The
   // token is a 3px glow of the accent at 30–35 % opacity: 1.4–1.6:1 against the page on
   // every theme. Make it a solid ring in the readable colour, with the same 2px gap as

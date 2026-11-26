@@ -80,10 +80,25 @@ function surfacesOf(preset: ThemePreset): string[] {
  * (dark themes) shade that does (same 5 % stepping as `readableMutedFor`). 3 for the focus ring
  * (WCAG 1.4.11), 4.5 for link text (WCAG 1.4.3). The accent itself is never changed.
  */
-export function readableAccentFor(preset: ThemePreset, accent: string, minimum: number): string {
-  const surfaces = surfacesOf(preset);
-  const passes = (color: string) => surfaces.every((s) => contrastRatio(color, s) >= minimum);
+export function readableAccentFor(
+  preset: ThemePreset,
+  accent: string,
+  minimum: number,
+  /** Also readable on the accent laid over each surface at up to this opacity (0–1): text in
+   *  the accent often sits on a chip tinted with the accent (`bg-accent/10` … `/25`). */
+  tint = 0,
+): string {
   const start = rgb(accent);
+  const plain = surfacesOf(preset);
+  const tinted =
+    tint > 0 && start
+      ? plain.flatMap((s) => {
+          const surface = rgb(s);
+          return surface ? [toHex(mix(surface, start, tint))] : [];
+        })
+      : [];
+  const surfaces = [...plain, ...tinted];
+  const passes = (color: string) => surfaces.every((s) => contrastRatio(color, s) >= minimum);
   // Toward black on light themes and white on dark ones: the hue stays the accent's
   // (mixing toward the grey text colour would wash it out).
   const target: Rgb = preset.mode === 'light' ? [0, 0, 0] : [255, 255, 255];
