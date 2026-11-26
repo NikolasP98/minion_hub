@@ -1554,11 +1554,14 @@ input[type='password'] {
   line-height: 1.25rem;
 }
 
-/* The shared Button's outline variant paints its label in the raw accent
-   (`text-[var(--color-accent)]` inside @minion-stack/ui). Unlayered so it wins
-   over that utility.
-   TODO(handoff): move into packages/ui Button at the next repack of the vendored
-   tarball, then delete this rule (meta proposal 2026-11-20-hub-accessibility-program, item 18). */
+/* Two shared primitives paint text in the raw accent inside @minion-stack/ui: the Button's
+   outline variant (`text-[var(--color-accent)]`) and the Badge's accent value (an inline
+   style, hence `!important`). Unlayered so the first wins over that utility.
+   TODO(handoff): move into packages/ui at the next repack of the vendored tarball, then
+   delete these rules (meta proposal 2026-11-20-hub-accessibility-program, item 18). */
 [data-part='button'][data-variant='outline'] {
   color: var(--color-link);
+}
+[data-part='badge'][data-value='accent'] {
+  color: var(--color-link) !important;
 }
