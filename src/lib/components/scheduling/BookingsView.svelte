@@ -152,7 +152,7 @@
     subtitle={labels.subtitle() ?? undefined}
   >
     {#snippet leading()}
-      <CalendarClock size={iconSizes.md} class="text-accent shrink-0" />
+      <CalendarClock size={iconSizes.md} class="text-link shrink-0" />
     {/snippet}
     {#snippet actions()}
       <Button
@@ -344,7 +344,7 @@
 <style>
   .invoice-link {
     display: block;
-    color: var(--color-accent);
+    color: var(--color-link);
     text-decoration: none;
   }
   .invoice-link:hover {

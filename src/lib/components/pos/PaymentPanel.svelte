@@ -226,7 +226,7 @@
   .panel :global(.mtile.on) {
     border-color: var(--color-accent);
     background: color-mix(in srgb, var(--color-accent) 10%, transparent);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .mtile-label {
     font-size: var(--font-size-body);
@@ -246,7 +246,7 @@
     overflow-wrap: anywhere;
   }
   .mtile-amount.on {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .rows {
     display: flex;

@@ -37,7 +37,7 @@
   }
   .back-icon :global(.busy-ring) {
     opacity: 0;
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .back-icon.busy :global(.busy-ring) {
     opacity: 1;

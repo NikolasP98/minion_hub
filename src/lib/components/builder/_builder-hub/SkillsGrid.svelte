@@ -129,7 +129,7 @@
 
   .status-badge.published {
     background: color-mix(in srgb, var(--color-accent) 15%, transparent);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
 
   .item-desc {

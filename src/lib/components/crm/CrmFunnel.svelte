@@ -203,7 +203,7 @@
     font-weight: 500;
     text-transform: none;
     letter-spacing: 0;
-    color: var(--color-accent);
+    color: var(--color-link);
     padding: var(--space-0-5) var(--space-2);
     border-radius: var(--radius-md);
   }
@@ -343,7 +343,7 @@
     gap: var(--space-1);
     text-align: left;
     font-size: var(--font-size-caption);
-    color: var(--color-accent);
+    color: var(--color-link);
     padding: var(--space-1) var(--space-2);
     border-radius: var(--radius-md);
     background: color-mix(in srgb, var(--color-accent) 8%, transparent);

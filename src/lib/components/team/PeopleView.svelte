@@ -871,7 +871,7 @@
   }
   /* List-selection contract: accent text on the selected row's name, never a full fill. */
   .person.selected {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .sections {
     display: flex;

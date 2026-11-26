@@ -360,6 +360,6 @@
     width: var(--space-3);
     flex: none;
     text-align: center;
-    color: var(--color-accent);
+    color: var(--color-link);
   }
 </style>

@@ -114,7 +114,7 @@
     subtitle={m.brains_agents_page_subtitle()}
   >
     {#snippet leading()}
-      <Bot size={iconSizes.md} class="text-accent shrink-0" />
+      <Bot size={iconSizes.md} class="text-link shrink-0" />
     {/snippet}
   </PageHeader>
 
@@ -172,7 +172,7 @@
 
   .record-link,
   .roster-link a {
-    color: var(--color-accent);
+    color: var(--color-link);
     text-decoration: none;
   }
 

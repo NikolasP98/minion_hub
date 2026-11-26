@@ -164,7 +164,7 @@
     title={m.pos_acct_title()}
     subtitle={m.pos_acct_subtitle()}
   >
-    {#snippet leading()}<Wallet size={iconSizes.md} class="text-accent shrink-0" />{/snippet}
+    {#snippet leading()}<Wallet size={iconSizes.md} class="text-link shrink-0" />{/snippet}
   </PageHeader>
 
   <!-- TODO(handoff): the link targets /pos/sell, so a role holding

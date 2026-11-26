@@ -213,7 +213,7 @@
     font-size: var(--font-size-telemetry);
     font-weight: 600;
     padding: var(--space-1) var(--space-2);
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 10%, transparent);
     border: 1px solid color-mix(in srgb, var(--color-accent) 25%, transparent);
     border-radius: var(--radius-sm);

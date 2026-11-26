@@ -680,10 +680,7 @@
     title={m.stock_new_entry_title()}
     subtitle={type ? typeLabel(type) : undefined}
   >
-    {#snippet leading()}<ArrowLeftRight
-        size={iconSizes.md}
-        class="text-accent shrink-0"
-      />{/snippet}
+    {#snippet leading()}<ArrowLeftRight size={iconSizes.md} class="text-link shrink-0" />{/snippet}
   </PageHeader>
 
   <div class="flex-1 min-h-0 overflow-auto p-4">
@@ -1113,7 +1110,7 @@
   }
   .type-grid :global(.type-btn:hover) {
     border-color: var(--color-accent);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .fld {
     display: flex;

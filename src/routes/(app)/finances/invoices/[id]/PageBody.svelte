@@ -399,7 +399,7 @@
     title={`${m.fin_invoice_detail_title()} ${inv.number ?? inv.documentId ?? inv.id}`}
     subtitle={m.fin_invoice_detail_subtitle()}
   >
-    {#snippet leading()}<FileText size={iconSizes.md} class="text-accent shrink-0" />{/snippet}
+    {#snippet leading()}<FileText size={iconSizes.md} class="text-link shrink-0" />{/snippet}
   </PageHeader>
 
   <PageBody padding="compact" scroll="region" class="flex flex-col gap-4 max-w-4xl">
@@ -902,7 +902,7 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-2, 8px);
-    color: var(--color-accent);
+    color: var(--color-link);
     width: fit-content;
   }
   .client-link:hover {
@@ -1013,7 +1013,7 @@
     color: var(--color-foreground);
   }
   .stock-link:hover {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   :global(.stock-link .stock-link-ico) {
     opacity: 0.6;
@@ -1042,10 +1042,10 @@
     font-weight: 500;
   }
   .booking-row-link:hover {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .booking-row-edit {
-    color: var(--color-accent);
+    color: var(--color-link);
     font-size: var(--font-size-caption, 12px);
   }
   .booking-row-edit:hover {

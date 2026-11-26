@@ -231,7 +231,7 @@
     title={m.stock_items_title()}
     subtitle={m.stock_items_subtitle()}
   >
-    {#snippet leading()}<Package size={iconSizes.md} class="text-accent shrink-0" />{/snippet}
+    {#snippet leading()}<Package size={iconSizes.md} class="text-link shrink-0" />{/snippet}
   </PageHeader>
 
   <DataTable

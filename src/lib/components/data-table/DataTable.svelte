@@ -3390,7 +3390,7 @@
         />
       {/if}
       {#if selectedIds.size > 0}
-        <span class="dt-count text-accent" role="status" aria-live="polite">
+        <span class="dt-count text-link" role="status" aria-live="polite">
           {hasHiddenSelection
             ? m.data_table_selected_hidden({
                 n: selectionCounts.total,
@@ -5084,7 +5084,7 @@
     color: var(--color-foreground);
   }
   .dt-table :global(.sort-h.active) {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   :global(.sort-h .dim) {
     opacity: 0.35;
@@ -5200,7 +5200,7 @@
   }
   .dt-table :global(.dt-exp.open) {
     transform: rotate(90deg);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .dt-block-row > .dt-block {
     padding: 0;
@@ -5300,7 +5300,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .dt-title-link:hover {
     text-decoration: underline;
@@ -5318,7 +5318,7 @@
     height: 1.25rem;
     flex-shrink: 0;
     border-radius: var(--radius-xs);
-    color: var(--color-accent);
+    color: var(--color-link);
     background: var(--color-surface-1);
     opacity: 0;
     transition: opacity var(--duration-fast) var(--ease-standard);
@@ -5556,7 +5556,7 @@
   }
   :global(.ctx-item .ctx-check) {
     margin-left: auto;
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   :global(.ctx-item .ctx-chevron) {
     margin-left: auto;
@@ -5650,7 +5650,7 @@
   }
   .dt-sort-rank {
     font-size: var(--font-size-telemetry);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
 
   /* ── Frozen columns + sticky actions column ───────────────────────────────

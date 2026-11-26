@@ -413,7 +413,7 @@
     color: color-mix(in srgb, var(--color-foreground) 75%, transparent);
   }
   .zen-hint.hot kbd {
-    color: var(--color-accent);
+    color: var(--color-link);
     border-color: color-mix(in srgb, var(--color-accent) 55%, transparent);
     background: color-mix(in srgb, var(--color-accent) 12%, transparent);
   }

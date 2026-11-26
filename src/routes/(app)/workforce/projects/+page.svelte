@@ -435,7 +435,7 @@
   }
   .wf-repository-icon {
     display: inline-flex;
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .wf-repository-head strong {
     font-family: monospace;

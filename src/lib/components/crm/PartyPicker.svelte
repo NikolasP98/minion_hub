@@ -419,7 +419,7 @@
     flex-direction: row;
     align-items: center;
     gap: var(--space-1);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .doc-error {
     color: var(--color-danger-fg);

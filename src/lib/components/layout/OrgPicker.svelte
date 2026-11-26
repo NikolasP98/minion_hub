@@ -167,9 +167,9 @@
               >{o.name}</span
             >
             {#if switchingTo === o.id}
-              <Spinner size="xs" class="text-accent shrink-0" />
+              <Spinner size="xs" class="text-link shrink-0" />
             {:else if o.id === activeOrgId}
-              <Check size={iconSizes.xs} class="text-accent shrink-0" />
+              <Check size={iconSizes.xs} class="text-link shrink-0" />
             {/if}
           </div>
         {/each}

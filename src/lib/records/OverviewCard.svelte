@@ -245,7 +245,7 @@
      snippet in its own native button element, so this is a plain span, not
      a nested Button. */
   .link-action {
-    color: var(--color-accent);
+    color: var(--color-link);
     font-size: var(--font-size-caption);
     font-weight: var(--font-weight-medium);
   }

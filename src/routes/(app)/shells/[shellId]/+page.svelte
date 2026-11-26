@@ -107,7 +107,7 @@
   >
     {#snippet leading()}
       <Button variant="ghost" size="icon" onclick={back.go} aria-label={m.shellDetail_allShells()}>
-        <ArrowLeft size={iconSizes.md} class="text-accent shrink-0" />
+        <ArrowLeft size={iconSizes.md} class="text-link shrink-0" />
       </Button>
     {/snippet}
     {#snippet primaryActions()}

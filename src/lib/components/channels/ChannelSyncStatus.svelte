@@ -142,7 +142,7 @@
     <div class="flex flex-col gap-1.5">
       <div class="flex items-center gap-1.5 text-xs text-muted-foreground min-w-0">
         {#if spinning}
-          <Spinner size="xs" label={m.common_loading()} class="text-accent" />
+          <Spinner size="xs" label={m.common_loading()} class="text-link" />
         {:else}
           <Icon
             size={iconSizes.xs}
@@ -150,7 +150,7 @@
               ? 'text-warning'
               : tone === 'success'
                 ? 'text-success'
-                : 'text-accent'}"
+                : 'text-link'}"
           />
         {/if}
         <span class="truncate {tone === 'warning' ? 'text-warning' : ''}">{label}</span>
@@ -186,7 +186,7 @@
   <div class="flex flex-col gap-2">
     <div class="flex items-center gap-2 text-sm">
       {#if spinning}
-        <Spinner size="sm" label={m.common_loading()} class="text-accent" />
+        <Spinner size="sm" label={m.common_loading()} class="text-link" />
       {:else}
         <Icon
           size={iconSizes.sm}
@@ -194,7 +194,7 @@
             ? 'text-warning'
             : tone === 'success'
               ? 'text-success'
-              : 'text-accent'}"
+              : 'text-link'}"
         />
       {/if}
       <span class="font-medium text-foreground">{label}</span>
@@ -214,7 +214,7 @@
         <div class="flex items-center gap-2 text-xs">
           <Database
             size={iconSizes.sm}
-            class="shrink-0 {deliveryDone ? 'text-success' : 'text-accent'}"
+            class="shrink-0 {deliveryDone ? 'text-success' : 'text-link'}"
           />
           <span class="font-medium text-foreground">
             {deliveryDone ? m.channelSync_uploadComplete() : m.channelSync_uploadingToHub()}

@@ -107,7 +107,7 @@
             </span>
             {#if entry.nodeId}
               <span
-                class="shrink-0 text-accent/70 bg-accent/10 px-1 rounded text-[length:var(--font-size-telemetry)]"
+                class="shrink-0 text-link/70 bg-accent/10 px-1 rounded text-[length:var(--font-size-telemetry)]"
                 >{entry.nodeId}</span
               >
             {/if}

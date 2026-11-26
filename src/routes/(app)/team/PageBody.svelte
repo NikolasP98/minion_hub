@@ -54,7 +54,7 @@
     subtitle={m.team_subtitle()}
   >
     {#snippet leading()}
-      <Users size={iconSizes.md} class="text-accent shrink-0" aria-hidden="true" />
+      <Users size={iconSizes.md} class="text-link shrink-0" aria-hidden="true" />
     {/snippet}
   </PageHeader>
 

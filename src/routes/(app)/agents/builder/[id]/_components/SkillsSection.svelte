@@ -332,7 +332,7 @@
 
   .skill-drop-zone:hover {
     border-color: var(--color-accent);
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 4%, transparent);
   }
 

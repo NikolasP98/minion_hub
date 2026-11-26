@@ -243,7 +243,7 @@ export function stepIconFor(status: StepStatus | undefined): string {
 }
 
 export function stepStatusClassFor(status: StepStatus | undefined): string {
-  if (status === 'loading') return 'text-accent animate-pulse';
+  if (status === 'loading') return 'text-link animate-pulse';
   if (status === 'ok') return 'text-emerald-400';
   if (status === 'missing') return 'text-rose-400';
   if (status === 'pending') return 'text-foreground/30';

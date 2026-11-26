@@ -54,7 +54,7 @@
 
 <PageHeader title={m.workforce_costs()}>
   {#snippet leading()}
-    <Receipt size={iconSizes.md} class="text-accent shrink-0" />
+    <Receipt size={iconSizes.md} class="text-link shrink-0" />
   {/snippet}
   {#snippet actions()}
     <LiveIndicator intervalMs={8000} />

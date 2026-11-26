@@ -476,7 +476,7 @@
       subtitle={m.sched_calendar_subtitle()}
     >
       {#snippet leading()}
-        <CalendarDays size={iconSizes.md} class="text-accent shrink-0" />
+        <CalendarDays size={iconSizes.md} class="text-link shrink-0" />
       {/snippet}
       {#snippet primaryActions()}
         <Button

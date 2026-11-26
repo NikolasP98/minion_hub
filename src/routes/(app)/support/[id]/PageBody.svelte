@@ -268,7 +268,7 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-2, 8px);
-    color: var(--color-accent);
+    color: var(--color-link);
     font-size: var(--font-size-body, 14px);
   }
   .link-row:hover {

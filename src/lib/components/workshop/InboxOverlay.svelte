@@ -203,7 +203,7 @@
         <Button
           variant="outline"
           size="sm"
-          class="rounded bg-accent/10 px-2 py-0.5 text-xs text-accent hover:bg-accent/20 transition-colors"
+          class="rounded bg-accent/10 px-2 py-0.5 text-xs text-link hover:bg-accent/20 transition-colors"
           onclick={() => (composeOpen = !composeOpen)}
         >
           {composeOpen ? m.common_cancel() : m.inbox_newMessage()}
@@ -236,18 +236,18 @@
         variant="ghost"
         size="sm"
         class="flex-1 px-3 py-1.5 text-xs transition-colors {activeTab === 'inbox'
-          ? 'text-accent border-b-2 border-accent'
+          ? 'text-link border-b-2 border-accent'
           : 'text-muted hover:text-foreground'}"
         onclick={() => (activeTab = 'inbox')}
       >
         {m.inbox_inboxTab()}
-        {#if unreadCount > 0}<span class="ml-1 text-accent">({unreadCount})</span>{/if}
+        {#if unreadCount > 0}<span class="ml-1 text-link">({unreadCount})</span>{/if}
       </Button>
       <Button
         variant="ghost"
         size="sm"
         class="flex-1 px-3 py-1.5 text-xs transition-colors {activeTab === 'outbox'
-          ? 'text-accent border-b-2 border-accent'
+          ? 'text-link border-b-2 border-accent'
           : 'text-muted hover:text-foreground'}"
         onclick={() => (activeTab = 'outbox')}
       >
@@ -317,7 +317,7 @@
                       href={att.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      class="block text-xs text-accent hover:underline truncate"
+                      class="block text-xs text-link hover:underline truncate"
                     >
                       {att.fileName} ({(att.sizeBytes / 1024).toFixed(1)} KB)
                     </a>
@@ -378,7 +378,7 @@
         <!-- File upload zone -->
         <div
           class="rounded border border-dashed px-3 py-2 text-center text-xs transition-colors cursor-pointer {dragOver
-            ? 'border-accent bg-accent/10 text-accent'
+            ? 'border-accent bg-accent/10 text-link'
             : 'border-border text-muted hover:border-accent/50'}"
           role="button"
           tabindex="0"
@@ -421,7 +421,7 @@
           <Button
             variant="primary"
             size="sm"
-            class="rounded bg-accent/10 px-3 py-1 text-xs text-accent hover:bg-accent/20 disabled:opacity-40 transition-colors"
+            class="rounded bg-accent/10 px-3 py-1 text-xs text-link hover:bg-accent/20 disabled:opacity-40 transition-colors"
             onclick={handleSend}
             disabled={!composeContent.trim() || !composeToId || sending}
           >

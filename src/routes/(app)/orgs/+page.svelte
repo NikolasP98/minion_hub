@@ -14,7 +14,7 @@
     title="All organizations"
     subtitle="Organizations available to this administrator"
   >
-    {#snippet leading()}<Building2 size={iconSizes.md} class="shrink-0 text-accent" />{/snippet}
+    {#snippet leading()}<Building2 size={iconSizes.md} class="shrink-0 text-link" />{/snippet}
   </PageHeader>
   <PageBody width="content">
     {#if canViewPath('/orgs/plans')}
@@ -54,7 +54,7 @@
   .plans-link {
     display: inline-block;
     margin-bottom: var(--space-3, 12px);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .organization-list {
     display: grid;
@@ -81,7 +81,7 @@
     align-items: center;
     justify-content: center;
     border-radius: var(--radius-md);
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 10%, transparent);
   }
 </style>

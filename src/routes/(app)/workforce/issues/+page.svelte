@@ -73,7 +73,7 @@
 
 <PageHeader title={m.workforce_issues()}>
   {#snippet leading()}
-    <ListTodo size={iconSizes.md} class="text-accent shrink-0" />
+    <ListTodo size={iconSizes.md} class="text-link shrink-0" />
   {/snippet}
   {#snippet actions()}
     <LiveIndicator intervalMs={5000} />

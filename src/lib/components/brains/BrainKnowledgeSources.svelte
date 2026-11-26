@@ -325,7 +325,7 @@
     height: var(--control-height-sm);
     place-items: center;
     border-radius: var(--radius-lg);
-    color: var(--color-accent);
+    color: var(--color-link);
     background: var(--color-surface-2);
   }
 

@@ -474,7 +474,7 @@
         <span
           class="shrink-0 text-xs font-medium px-1.5 py-0.5 rounded-full {channel.replies ===
           'bound'
-            ? 'bg-accent/10 text-accent'
+            ? 'bg-accent/10 text-link'
             : 'bg-muted text-muted-foreground'}"
           title={channel.replies === 'bound'
             ? m.channel_modeBoundHint()
@@ -687,7 +687,7 @@
               <div class="flex flex-wrap items-center gap-1.5">
                 {#each directBindings as b, i (i)}
                   <span
-                    class="text-xs font-medium px-1.5 py-0.5 rounded-full bg-accent/10 text-accent"
+                    class="text-xs font-medium px-1.5 py-0.5 rounded-full bg-accent/10 text-link"
                   >
                     {b.agentId ?? m.channel_routingNoAgent()}{b.match.accountId === '*'
                       ? ` (${m.channel_routingCatchAll()})`
@@ -704,7 +704,7 @@
             {#if hasFeature('ai')}
               <a
                 href="/settings?s=agents"
-                class="text-xs text-accent hover:underline mt-1 inline-block"
+                class="text-xs text-link hover:underline mt-1 inline-block"
                 onclick={(e) => e.stopPropagation()}>{m.channel_routingEdit()}</a
               >
             {/if}

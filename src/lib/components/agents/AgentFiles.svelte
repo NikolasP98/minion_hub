@@ -439,7 +439,7 @@
                           e.stopPropagation();
                           addFile(node.id);
                         }}
-                        class="text-[length:var(--font-size-telemetry)] font-semibold px-1.5 py-0.5 rounded bg-accent/20 text-accent hover:bg-accent hover:text-[var(--color-text-primary)] transition-colors shrink-0"
+                        class="text-[length:var(--font-size-telemetry)] font-semibold px-1.5 py-0.5 rounded bg-accent/20 text-link hover:bg-accent hover:text-[var(--color-text-primary)] transition-colors shrink-0"
                         >{m.common_add()}</Button
                       >
                     {:else}
@@ -501,7 +501,7 @@
   }
 
   .agent-files :global(.carta-theme__dark .carta-toolbar-left button.carta-active) {
-    color: var(--color-accent);
+    color: var(--color-link);
     border-bottom-color: var(--color-accent);
   }
 
@@ -646,7 +646,7 @@
   }
 
   .agent-files :global(.markdown-body a) {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
 
   .agent-files :global(.markdown-body hr) {

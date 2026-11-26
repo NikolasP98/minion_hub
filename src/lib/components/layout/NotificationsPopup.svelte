@@ -181,7 +181,7 @@
       <h3 class="text-sm font-semibold text-foreground">{m.notificationsPopup_title()}</h3>
       {#if notifications.badgeCount > 0}
         <span
-          class="text-[length:var(--font-size-telemetry)] font-medium px-1.5 py-0.5 rounded-full bg-accent/15 text-accent"
+          class="text-[length:var(--font-size-telemetry)] font-medium px-1.5 py-0.5 rounded-full bg-accent/15 text-link"
         >
           {notifications.badgeCount}
         </span>
@@ -238,7 +238,7 @@
         onclick={close}
         class="flex items-center gap-2 px-4 py-3 border-b border-[var(--hairline)] hover:bg-bg3/50 transition-colors duration-[var(--duration-fast)] no-underline text-foreground"
       >
-        <Download size={iconSizes.sm} class="text-accent shrink-0" />
+        <Download size={iconSizes.sm} class="text-link shrink-0" />
         <span class="text-xs font-medium truncate">
           {m.gateway_update_bellRow({ version: updateState.pending.version })}
         </span>
@@ -329,7 +329,7 @@
           {#if req.message}
             <p class="text-xs text-muted mt-0.5 line-clamp-2">{req.message}</p>
           {/if}
-          <span class="text-[length:var(--font-size-telemetry)] text-accent mt-1 font-medium"
+          <span class="text-[length:var(--font-size-telemetry)] text-link mt-1 font-medium"
             >{m.notificationsPopup_pending()}</span
           >
         </div>
@@ -341,7 +341,7 @@
   <a
     href="/notifications"
     onclick={close}
-    class="flex items-center justify-center gap-1.5 px-4 py-2.5 border-t border-[var(--hairline)] text-xs font-medium text-accent hover:bg-bg3 transition-colors duration-[var(--duration-fast)] no-underline"
+    class="flex items-center justify-center gap-1.5 px-4 py-2.5 border-t border-[var(--hairline)] text-xs font-medium text-link hover:bg-bg3 transition-colors duration-[var(--duration-fast)] no-underline"
   >
     {m.notificationsPopup_seeAll()}
     <ArrowRight size={iconSizes.xs} />

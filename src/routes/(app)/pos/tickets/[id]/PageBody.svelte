@@ -861,7 +861,7 @@
     color: var(--color-warning-fg);
   }
   .card-link {
-    color: var(--color-accent);
+    color: var(--color-link);
     text-transform: inherit;
     letter-spacing: inherit;
     text-decoration: none;
@@ -876,7 +876,7 @@
   }
   .link:hover,
   .link:focus-visible {
-    color: var(--color-accent);
+    color: var(--color-link);
     text-decoration: underline;
     text-underline-offset: 2px;
   }

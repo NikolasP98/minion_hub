@@ -301,7 +301,7 @@
     opacity: 1;
   }
   :global(.item-del):hover {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .todo-add {
     display: flex;
@@ -342,7 +342,7 @@
   }
   .todo-err {
     font-size: var(--font-size-caption);
-    color: var(--color-accent);
+    color: var(--color-link);
     padding: var(--space-0-5) 0;
   }
 </style>

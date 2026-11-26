@@ -324,7 +324,7 @@
     color: var(--color-foreground);
   }
   .cb-item-selected {
-    color: var(--color-accent);
+    color: var(--color-link);
     font-weight: 600;
   }
 

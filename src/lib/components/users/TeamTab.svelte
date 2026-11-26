@@ -318,7 +318,7 @@
             </div>
           {/if}
           {#if u.alias}
-            <div class="text-accent text-[length:var(--font-size-telemetry)] mt-0.5">
+            <div class="text-link text-[length:var(--font-size-telemetry)] mt-0.5">
               @{u.alias}
             </div>
           {/if}
@@ -348,7 +348,7 @@
                   type="button"
                   class="inline-flex items-center px-1.5 py-0.5 rounded text-[length:var(--font-size-telemetry)] font-medium border cursor-pointer transition-colors
                     {isMember
-                    ? 'bg-accent/15 text-accent border-accent/30 hover:bg-accent/25'
+                    ? 'bg-accent/15 text-link border-accent/30 hover:bg-accent/25'
                     : 'bg-bg2 text-muted-foreground border-border hover:border-[var(--color-border-strong)] hover:text-foreground'}"
                   onclick={() => {
                     const current = new Set((u.organizations ?? []).map((o) => o.id));
@@ -437,7 +437,7 @@
           Pending Access
           {#if joinLinks.length + pendingRequests.length > 0}
             <span
-              class="ml-1.5 inline-flex items-center justify-center w-4 h-4 rounded-full bg-accent/20 text-accent text-[length:var(--font-size-telemetry)] font-bold"
+              class="ml-1.5 inline-flex items-center justify-center w-4 h-4 rounded-full bg-accent/20 text-link text-[length:var(--font-size-telemetry)] font-bold"
               >{joinLinks.length + pendingRequests.length}</span
             >
           {/if}
@@ -455,7 +455,7 @@
                 <Button
                   variant="ghost"
                   size="xs"
-                  class="text-accent hover:underline bg-transparent border-none cursor-pointer text-[length:var(--font-size-label)] font-mono p-0 max-w-[220px] truncate inline-block align-bottom"
+                  class="text-link hover:underline bg-transparent border-none cursor-pointer text-[length:var(--font-size-label)] font-mono p-0 max-w-[220px] truncate inline-block align-bottom"
                   title="Copy link"
                   onclick={() => copyLink(link.url)}
                 >

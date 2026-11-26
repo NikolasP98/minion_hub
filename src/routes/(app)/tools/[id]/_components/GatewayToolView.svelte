@@ -456,7 +456,7 @@
   .gw-install-cmd {
     font-size: var(--font-size-caption);
     font-family: var(--font-mono, monospace);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
 
   .gw-condition {

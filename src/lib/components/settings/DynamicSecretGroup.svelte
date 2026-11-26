@@ -55,7 +55,7 @@
     {#if hasFeature('ai')}
       <a
         href={`/settings/plugins?plugin=${encodeURIComponent(ownerPlugin)}`}
-        class="text-[length:var(--font-size-label)] text-accent hover:underline whitespace-nowrap"
+        class="text-[length:var(--font-size-label)] text-link hover:underline whitespace-nowrap"
       >
         {m.dynamicSecretGroup_manage({ plugin: ownerPlugin })} →
       </a>

@@ -226,7 +226,7 @@
     title={m.fin_purchases_title()}
     subtitle={m.fin_purchases_subtitle()}
   >
-    {#snippet leading()}<Receipt size={iconSizes.md} class="text-accent shrink-0" />{/snippet}
+    {#snippet leading()}<Receipt size={iconSizes.md} class="text-link shrink-0" />{/snippet}
     {#snippet secondaryActions()}
       <Button variant="outline" size="sm" loading={syncing} disabled={syncing} onclick={sync}>
         {#snippet icon()}<RefreshCw size={iconSizes.sm} />{/snippet}

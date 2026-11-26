@@ -45,7 +45,7 @@
     title={m.changelog_title()}
     subtitle={m.changelog_subtitle()}
   >
-    {#snippet leading()}<Megaphone size={iconSizes.md} class="shrink-0 text-accent" />{/snippet}
+    {#snippet leading()}<Megaphone size={iconSizes.md} class="shrink-0 text-link" />{/snippet}
   </PageHeader>
 
   <PageBody width="content">

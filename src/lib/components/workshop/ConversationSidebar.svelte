@@ -133,7 +133,7 @@
         {/if}
         <span
           class="text-xs font-mono uppercase px-1 py-0.5 rounded
-          {conv.type === 'task' ? 'bg-accent/10 text-accent' : 'bg-bg3 text-muted-strong'}"
+          {conv.type === 'task' ? 'bg-accent/10 text-link' : 'bg-bg3 text-muted-strong'}"
         >
           {conv.type}
         </span>
@@ -195,7 +195,7 @@
           <span
             class="text-xs font-mono uppercase px-1.5 py-0.5 rounded shrink-0
             {selectedConversation.type === 'task'
-              ? 'bg-accent/10 text-accent'
+              ? 'bg-accent/10 text-link'
               : 'bg-bg3 text-muted-strong'}"
           >
             {selectedConversation.type}
@@ -253,7 +253,7 @@
             <Button
               variant="outline"
               size="sm"
-              class="text-xs font-mono px-2 py-1 rounded bg-accent/10 text-accent hover:bg-accent/20 transition-colors"
+              class="text-xs font-mono px-2 py-1 rounded bg-accent/10 text-link hover:bg-accent/20 transition-colors"
               onclick={handleLoadHistory}
             >
               {m.workshop_loadHistory()}

@@ -297,7 +297,7 @@
   }
 
   .chip.accent {
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 10%, transparent);
     border-color: color-mix(in srgb, var(--color-accent) 25%, transparent);
   }

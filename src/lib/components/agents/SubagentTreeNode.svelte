@@ -126,7 +126,7 @@
     <!-- Template badge -->
     {#if templateBadge}
       <span
-        class="text-[length:var(--font-size-telemetry)] px-1 py-0.5 rounded bg-accent/20 text-accent/70 shrink-0"
+        class="text-[length:var(--font-size-telemetry)] px-1 py-0.5 rounded bg-accent/20 text-link/70 shrink-0"
         >{templateBadge}</span
       >
     {/if}
@@ -160,7 +160,7 @@
         <Button
           variant="ghost"
           type="button"
-          class="text-[length:var(--font-size-telemetry)] text-accent hover:text-accent px-1 bg-transparent border-0 cursor-pointer"
+          class="text-[length:var(--font-size-telemetry)] text-link hover:text-link px-1 bg-transparent border-0 cursor-pointer"
           onclick={handleSteerToggle}>{m.subagent_steer()}</Button
         >
       </div>
@@ -184,7 +184,7 @@
       <Button
         variant="ghost"
         type="button"
-        class="text-[length:var(--font-size-telemetry)] px-2 py-1 bg-accent/20 text-accent rounded hover:bg-accent/30 cursor-pointer border-0"
+        class="text-[length:var(--font-size-telemetry)] px-2 py-1 bg-accent/20 text-link rounded hover:bg-accent/30 cursor-pointer border-0"
         onclick={handleSteer}>{m.subagent_send()}</Button
       >
     </div>

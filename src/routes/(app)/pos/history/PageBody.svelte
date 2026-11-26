@@ -271,7 +271,7 @@
     title={m.pos_history_title()}
     subtitle={m.pos_history_subtitle()}
   >
-    {#snippet leading()}<History size={iconSizes.md} class="text-accent shrink-0" />{/snippet}
+    {#snippet leading()}<History size={iconSizes.md} class="text-link shrink-0" />{/snippet}
   </PageHeader>
 
   <PageBody padding="compact" scroll="region">

@@ -75,7 +75,7 @@
     subtitle={m.shellsPage_subtitle()}
   >
     {#snippet leading()}
-      <Terminal size={iconSizes.md} class="text-accent shrink-0" />
+      <Terminal size={iconSizes.md} class="text-link shrink-0" />
     {/snippet}
     {#snippet primaryActions()}
       <Button variant="primary" size="sm" onclick={() => (showProvision = !showProvision)}>

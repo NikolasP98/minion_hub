@@ -270,17 +270,17 @@
   }
   /* Background-tint active (CRM / Finance / Settings). */
   .set-active {
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 12%, transparent);
     font-weight: 600;
   }
   .set-active :global(.set-icon) {
     opacity: 1;
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   /* Left-border active (AgentSettingsNav). */
   .set-active-border {
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 10%, transparent);
     font-weight: 600;
     border-left: 2px solid var(--color-accent);
@@ -288,7 +288,7 @@
   }
   .set-active-border :global(.set-icon) {
     opacity: 1;
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .set-head {
     padding: var(--space-2) var(--space-2) var(--space-1);

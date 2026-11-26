@@ -75,7 +75,7 @@
   }
 
   :global(.tab-pill.active) {
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 12%, transparent);
     box-shadow: var(--shadow-elevation-1);
   }

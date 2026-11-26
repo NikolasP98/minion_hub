@@ -71,7 +71,7 @@
     cursor: pointer;
     background: transparent;
     border: none;
-    color: var(--color-accent);
+    color: var(--color-link);
     transition: background var(--duration-fast) ease;
   }
   :global(.ni-btn):hover {

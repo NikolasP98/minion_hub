@@ -344,7 +344,7 @@
 <div class="surface-2 rounded-lg overflow-hidden">
   <PanelHeader label={m.reliability_agentActivity()} labelClass="flex-1">
     {#snippet icon()}
-      <Sparkles size={iconSizes.xs} class="text-accent shrink-0" />
+      <Sparkles size={iconSizes.xs} class="text-link shrink-0" />
     {/snippet}
     {#snippet actions()}
       {#if usingActivity}
@@ -413,7 +413,7 @@
             </div>
           </div>
           <div class="rounded bg-bg3/40 py-2">
-            <div class="text-base font-bold text-accent tabular-nums">{fmt(memory.updated)}</div>
+            <div class="text-base font-bold text-link tabular-nums">{fmt(memory.updated)}</div>
             <div
               class="text-[length:var(--font-size-telemetry)] uppercase tracking-wide text-muted-strong"
             >

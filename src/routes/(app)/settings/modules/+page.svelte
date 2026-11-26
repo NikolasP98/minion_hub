@@ -74,7 +74,7 @@
     subtitle={m.settings_modules_subtitle()}
   >
     {#snippet leading()}
-      <Blocks size={iconSizes.md} class="text-accent shrink-0" />
+      <Blocks size={iconSizes.md} class="text-link shrink-0" />
     {/snippet}
   </PageHeader>
 

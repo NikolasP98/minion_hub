@@ -120,7 +120,7 @@
     title={m.fin_invoices_title()}
     subtitle={m.fin_invoices_subtitle()}
   >
-    {#snippet leading()}<FileText size={iconSizes.md} class="text-accent shrink-0" />{/snippet}
+    {#snippet leading()}<FileText size={iconSizes.md} class="text-link shrink-0" />{/snippet}
   </PageHeader>
 
   <DataTable
@@ -198,7 +198,7 @@
     min-width: 0;
   }
   :global(.invoice-link-cell:hover) {
-    color: var(--color-accent);
+    color: var(--color-link);
     text-decoration: underline;
   }
   .status-pill {

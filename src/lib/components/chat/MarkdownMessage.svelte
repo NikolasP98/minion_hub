@@ -191,7 +191,7 @@
     margin: var(--space-1) 0;
   }
   .navigation-offer a {
-    color: var(--color-accent);
+    color: var(--color-link);
     overflow-wrap: anywhere;
   }
   .actions {
@@ -350,7 +350,7 @@
 
   /* Links */
   .chat-md :global(a) {
-    color: var(--color-accent);
+    color: var(--color-link);
     text-decoration: underline;
     text-decoration-color: color-mix(in srgb, var(--color-accent) 50%, transparent);
     text-underline-offset: 2px;

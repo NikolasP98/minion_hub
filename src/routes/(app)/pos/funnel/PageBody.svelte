@@ -252,7 +252,7 @@
     title={m.pos_funnel_title()}
     subtitle={m.pos_funnel_subtitle()}
   >
-    {#snippet leading()}<Funnel size={iconSizes.md} class="text-accent shrink-0" />{/snippet}
+    {#snippet leading()}<Funnel size={iconSizes.md} class="text-link shrink-0" />{/snippet}
   </PageHeader>
 
   <PageBody padding="compact">

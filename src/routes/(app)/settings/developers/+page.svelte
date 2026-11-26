@@ -19,7 +19,7 @@
     title={m.settings_developers_title()}
     subtitle={m.settings_developers_subtitle()}
   >
-    {#snippet leading()}<Code size={iconSizes.md} class="shrink-0 text-accent" />{/snippet}
+    {#snippet leading()}<Code size={iconSizes.md} class="shrink-0 text-link" />{/snippet}
   </PageHeader>
   <PageBody width="content">
     <ApiKeysSection keys={data.keys} isOwner={data.isOwner} />

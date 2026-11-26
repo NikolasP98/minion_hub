@@ -206,7 +206,7 @@
             variant="ghost"
             size="xs"
             {...normalizeButtonProps(up.getTriggerProps())}
-            class="inline-flex items-center gap-1.5 text-sm text-accent hover:underline bg-transparent border-none cursor-pointer"
+            class="inline-flex items-center gap-1.5 text-sm text-link hover:underline bg-transparent border-none cursor-pointer"
           >
             <UploadCloud size={iconSizes.md} />
             {m.usersui_upload()}

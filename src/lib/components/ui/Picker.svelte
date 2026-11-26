@@ -812,7 +812,7 @@
     color: var(--color-text-secondary);
   }
   .picker-title-tab.active {
-    color: var(--color-accent);
+    color: var(--color-link);
     border-color: color-mix(in srgb, var(--color-accent) 28%, transparent);
     background: color-mix(in srgb, var(--color-accent) 8%, transparent);
   }
@@ -924,7 +924,7 @@
     background: color-mix(in srgb, var(--color-accent) 8%, var(--color-surface-1));
   }
   .picker-table-wrap :global(.picker-row-picked .picker-cell-primary) {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .picker-table-wrap :global(.picker-cell-primary) {
     color: var(--color-text-primary);

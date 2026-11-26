@@ -104,7 +104,7 @@
   }
   .win-name {
     font-weight: 600;
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .win-name:hover {
     text-decoration: underline;
@@ -125,7 +125,7 @@
     padding: var(--space-0) var(--space-2);
     border-radius: var(--radius-full);
     background: color-mix(in srgb, var(--color-accent) 12%, transparent);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .win-snip {
     overflow: hidden;

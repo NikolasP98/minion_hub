@@ -115,7 +115,7 @@
     padding: var(--space-0) var(--space-2);
     border-radius: var(--radius-full);
     background: color-mix(in srgb, var(--color-accent) 12%, transparent);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .offers {
     display: flex;

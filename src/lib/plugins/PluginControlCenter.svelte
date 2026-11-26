@@ -52,12 +52,12 @@
   >
     {#snippet leading()}
       {#if entry.icon && BRAND_ICON_SET.has(entry.icon)}
-        <ChannelBrandIcon channel={entry.icon} size={iconSizes.md} class="text-accent shrink-0" />
+        <ChannelBrandIcon channel={entry.icon} size={iconSizes.md} class="text-link shrink-0" />
       {:else if entry.icon && PLUGIN_ICON_MAP[entry.icon]}
         {@const IconComp = PLUGIN_ICON_MAP[entry.icon]}
-        <IconComp size={iconSizes.md} class="text-accent shrink-0" />
+        <IconComp size={iconSizes.md} class="text-link shrink-0" />
       {:else}
-        <Puzzle size={iconSizes.md} class="text-accent shrink-0" />
+        <Puzzle size={iconSizes.md} class="text-link shrink-0" />
       {/if}
     {/snippet}
   </PageHeader>

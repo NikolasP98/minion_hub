@@ -385,7 +385,7 @@
 
       {#if updateState.pending}
         <div class="rounded border border-accent/30 bg-accent/5 px-3 py-2">
-          <div class="flex items-center gap-1.5 text-xs font-medium text-accent">
+          <div class="flex items-center gap-1.5 text-xs font-medium text-link">
             <Download size={iconSizes.xs} />
             v{updateState.pending.version}
           </div>
@@ -528,7 +528,7 @@
           </ul>
         {/if}
         {#if !adminOnlyPageHidden('/config')}
-          <a href="/config" class="text-xs text-accent hover:underline"
+          <a href="/config" class="text-xs text-link hover:underline"
             >{m.gateway_update_notifyEditHint()}</a
           >
         {/if}

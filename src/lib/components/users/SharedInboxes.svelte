@@ -71,7 +71,7 @@
             size="xs"
             class="inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-md cursor-pointer border disabled:opacity-50
               {s.subscribed
-              ? 'bg-accent/15 text-accent border-accent/30 hover:bg-accent/25'
+              ? 'bg-accent/15 text-link border-accent/30 hover:bg-accent/25'
               : 'bg-transparent text-foreground border-border hover:bg-muted/30'}"
             loading={busy === s.identityId}
             onclick={() => toggle(s)}

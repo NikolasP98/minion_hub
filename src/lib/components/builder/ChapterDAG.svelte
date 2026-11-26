@@ -406,7 +406,7 @@
     padding: var(--space-2) var(--space-3);
     font-size: var(--font-size-caption);
     font-weight: 600;
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 10%, transparent);
     border: 1px solid color-mix(in srgb, var(--color-accent) 25%, transparent);
     border-radius: var(--radius-md);
@@ -513,7 +513,7 @@
     padding: var(--space-2) var(--space-3);
     font-size: var(--font-size-caption);
     font-weight: 600;
-    color: var(--color-accent);
+    color: var(--color-link);
     border-bottom: 1px solid var(--color-border);
   }
   .staged-list {

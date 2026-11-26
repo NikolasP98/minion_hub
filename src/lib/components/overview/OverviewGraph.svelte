@@ -434,7 +434,7 @@
         variant="ghost"
         type="button"
         class="flex items-center gap-1.5 px-1 py-0.5 rounded transition-colors cursor-pointer text-left w-full {active
-          ? 'bg-accent/20 text-accent'
+          ? 'bg-accent/20 text-link'
           : 'hover:text-foreground'}"
         onclick={() => toggleLegendKind(row.kind)}
         aria-pressed={active}

@@ -84,7 +84,7 @@
     subtitle={m.cloud_settings_description()}
   >
     {#snippet leading()}
-      <CloudCog size={iconSizes.md} class="text-accent" aria-hidden="true" />
+      <CloudCog size={iconSizes.md} class="text-link" aria-hidden="true" />
     {/snippet}
     {#snippet secondaryActions()}
       {#if selected}<span class="workspace-identity">{selected.vmName}</span>{/if}
@@ -267,7 +267,7 @@
   }
 
   .workspace-identity {
-    color: var(--color-accent);
+    color: var(--color-link);
     font-family: var(--font-mono);
     font-size: var(--font-size-telemetry);
     line-height: var(--line-height-compact);
@@ -314,7 +314,7 @@
   }
 
   .settings-panel > header > :global(svg) {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
 
   .settings-panel h2 {

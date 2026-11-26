@@ -957,7 +957,7 @@
                           size="xs"
                           type="button"
                           class="inline-flex items-center gap-1 rounded px-2 py-1 text-[length:var(--font-size-label)] transition-colors {rm.ifOwner
-                            ? 'bg-accent/15 text-accent'
+                            ? 'bg-accent/15 text-link'
                             : 'border border-border text-muted hover:bg-muted/20'}"
                           title={rm.ifOwner
                             ? 'Restricted to records this role owns — click for full access'
@@ -1133,7 +1133,7 @@
                     <ShieldCheck class="h-3 w-3 text-muted" />
                   {:else}
                     <span
-                      class="rounded bg-accent/15 px-1 py-0.5 text-[length:var(--font-size-telemetry)] font-medium text-accent"
+                      class="rounded bg-accent/15 px-1 py-0.5 text-[length:var(--font-size-telemetry)] font-medium text-link"
                     >
                       {m.roles_customBadge()}
                     </span>
@@ -1317,7 +1317,7 @@
             <span class="text-foreground">{groupSummary(adminModules)}</span>
             {#if totalChanged > 0}
               <span class="text-muted/50">·</span>
-              <span class="text-accent">{totalChanged} changed from default</span>
+              <span class="text-link">{totalChanged} changed from default</span>
               {#if editable}
                 <Button
                   variant="ghost"

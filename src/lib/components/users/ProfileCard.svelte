@@ -48,7 +48,7 @@
       <!-- Quiet metadata strip: facts, not a form grid -->
       <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
         <span class="inline-flex items-center gap-1.5">
-          <ShieldCheck size={iconSizes.sm} class="text-accent" />
+          <ShieldCheck size={iconSizes.sm} class="text-link" />
           <span class="capitalize text-foreground">{role ?? 'user'}</span>
         </span>
         {#if memberSince}

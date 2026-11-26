@@ -91,7 +91,7 @@
 
 <PageHeader title={m.workforce_goals()}>
   {#snippet leading()}
-    <Target size={iconSizes.md} class="text-accent shrink-0" />
+    <Target size={iconSizes.md} class="text-link shrink-0" />
   {/snippet}
   {#snippet actions()}
     <LiveIndicator intervalMs={8000} />

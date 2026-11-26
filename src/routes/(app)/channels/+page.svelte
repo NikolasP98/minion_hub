@@ -48,7 +48,7 @@
     subtitle="Messaging channels connected to this organization"
   >
     {#snippet leading()}
-      <MessagesSquare size={iconSizes.md} class="text-accent shrink-0" />
+      <MessagesSquare size={iconSizes.md} class="text-link shrink-0" />
     {/snippet}
   </PageHeader>
 
@@ -75,7 +75,7 @@
           {@const st = status(e.status)}
           <a href={channelHref(e.pluginId, hasFeature('ai'))} class="channel-card group">
             <div class="icon-wrap">
-              <NavIcon icon={resolvePluginIcon(e.icon)} size={22} class="text-accent" />
+              <NavIcon icon={resolvePluginIcon(e.icon)} size={22} class="text-link" />
             </div>
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2">

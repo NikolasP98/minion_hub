@@ -95,7 +95,7 @@
         class="flex flex-col items-center gap-2 rounded border border-dashed border-border bg-bg3 px-4 py-6"
       >
         <span class="text-xs font-mono text-muted">{m.portal_comingSoon()}</span>
-        <span class="text-xs font-mono text-accent">
+        <span class="text-xs font-mono text-link">
           {targetWorkspaceId ? targetWorkspaceId : m.portal_unlinked()}
         </span>
       </div>

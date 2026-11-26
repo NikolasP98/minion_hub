@@ -319,7 +319,7 @@
   }
 
   :global(.cat-pill.active) {
-    color: var(--color-accent);
+    color: var(--color-link);
     border-color: var(--color-accent);
     background: color-mix(in srgb, var(--color-accent) 10%, transparent);
   }
@@ -381,7 +381,7 @@
   }
 
   :global(.more-item.selected) {
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 10%, transparent);
   }
 

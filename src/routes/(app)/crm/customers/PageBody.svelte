@@ -968,7 +968,7 @@
     title={m.crm_nav_customers()}
     subtitle={m.crm_subtitle()}
   >
-    {#snippet leading()}<Contact size={iconSizes.md} class="text-accent shrink-0" />{/snippet}
+    {#snippet leading()}<Contact size={iconSizes.md} class="text-link shrink-0" />{/snippet}
   </PageHeader>
 
   <!-- Score band and temperature are PAGE filters (not column filters), so they

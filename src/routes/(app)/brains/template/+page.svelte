@@ -70,7 +70,7 @@
     subtitle={m.brains_template_page_subtitle()}
   >
     {#snippet leading()}
-      <FileText size={iconSizes.md} class="text-accent shrink-0" />
+      <FileText size={iconSizes.md} class="text-link shrink-0" />
     {/snippet}
   </PageHeader>
 

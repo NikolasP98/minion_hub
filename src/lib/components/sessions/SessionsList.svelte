@@ -212,7 +212,7 @@
                 {:else}
                   <span class="flex items-center justify-between gap-1.5">
                     <span
-                      class="text-xs font-semibold text-accent bg-accent/12 rounded-lg px-2 py-0.5 whitespace-nowrap shrink-0"
+                      class="text-xs font-semibold text-link bg-accent/12 rounded-lg px-2 py-0.5 whitespace-nowrap shrink-0"
                       >{s.agentId}</span
                     >
                     <span class="text-xs text-muted whitespace-nowrap shrink-0"

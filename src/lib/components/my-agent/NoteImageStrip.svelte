@@ -111,6 +111,6 @@
     opacity: 1;
   }
   :global(.thumb-del):hover {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
 </style>

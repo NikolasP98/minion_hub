@@ -139,7 +139,7 @@
 <div class="social-post-page flex flex-col h-full min-h-0 flex-1 min-w-0">
   <PageHeader documentTitle={false} title={m.ads_post_detail_title()} subtitle={subtitleDate}>
     {#snippet leading()}
-      <PlatformIcon platform={post.platform} size={iconSizes.md} class="text-accent shrink-0" />
+      <PlatformIcon platform={post.platform} size={iconSizes.md} class="text-link shrink-0" />
     {/snippet}
   </PageHeader>
 
@@ -439,7 +439,7 @@
   }
   .post-type.ad {
     background: color-mix(in srgb, var(--color-accent) 18%, transparent);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .promoted-chip,
   .perma-link {
@@ -447,7 +447,7 @@
     align-items: center;
     gap: var(--space-1);
     font-size: var(--font-size-body);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .promoted-chip:hover,
   .perma-link:hover {
@@ -575,7 +575,7 @@
     font-weight: 700;
     line-height: 1;
     background: color-mix(in srgb, var(--color-accent) 14%, var(--color-surface-2));
-    color: var(--color-accent);
+    color: var(--color-link);
     user-select: none;
   }
   .comment-main {

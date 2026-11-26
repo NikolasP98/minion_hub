@@ -68,7 +68,7 @@
     title={m.admin_plans_title()}
     subtitle={m.admin_plans_subtitle()}
   >
-    {#snippet leading()}<ShieldCheck size={iconSizes.md} class="shrink-0 text-accent" />{/snippet}
+    {#snippet leading()}<ShieldCheck size={iconSizes.md} class="shrink-0 text-link" />{/snippet}
   </PageHeader>
   <PageBody width="content">
     <AsyncBoundary

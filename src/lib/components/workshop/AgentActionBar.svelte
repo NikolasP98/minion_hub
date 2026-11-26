@@ -67,7 +67,7 @@
     class="w-7 h-[var(--control-height-sm)] flex items-center justify-center rounded transition-colors hover:bg-bg3 {behavior ===
     'stationary'
       ? 'text-muted hover:text-foreground'
-      : 'text-accent'}"
+      : 'text-link'}"
   >
     <Footprints size={iconSizes.sm} />
   </Button>

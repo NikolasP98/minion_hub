@@ -380,7 +380,7 @@
               type="button"
               onclick={runSearch}
               disabled={searching}
-              class="px-2 py-1 text-[length:var(--font-size-caption)] font-semibold rounded bg-accent/15 text-accent border border-accent/30 cursor-pointer hover:bg-accent/25 disabled:opacity-50"
+              class="px-2 py-1 text-[length:var(--font-size-caption)] font-semibold rounded bg-accent/15 text-link border border-accent/30 cursor-pointer hover:bg-accent/25 disabled:opacity-50"
             >
               {searching ? '…' : m.memory_search()}
             </Button>
@@ -460,7 +460,7 @@
           {:else if col.key === 'source'}
             <span class="text-muted">{row.source}</span>
           {:else if col.key === 'score'}
-            <span class="text-accent">{row.score != null ? row.score.toFixed(2) : ''}</span>
+            <span class="text-link">{row.score != null ? row.score.toFixed(2) : ''}</span>
           {:else if col.key === 'date'}
             <span class="text-muted">{fmtDate(row.date)}</span>
           {/if}

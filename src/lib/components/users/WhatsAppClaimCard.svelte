@@ -276,7 +276,7 @@
             <Button
               variant="ghost"
               size="xs"
-              class="text-accent hover:underline disabled:opacity-40 disabled:no-underline bg-transparent border-none cursor-pointer"
+              class="text-link hover:underline disabled:opacity-40 disabled:no-underline bg-transparent border-none cursor-pointer"
               onclick={() => sendCode(true)}
               disabled={cooldown > 0}
             >

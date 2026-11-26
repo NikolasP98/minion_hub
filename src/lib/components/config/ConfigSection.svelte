@@ -62,7 +62,7 @@
         >
         {#if configuredCount > 0}
           <span
-            class="px-1.5 py-0.5 rounded-full bg-accent/15 text-accent text-xs font-medium leading-none"
+            class="px-1.5 py-0.5 rounded-full bg-accent/15 text-link text-xs font-medium leading-none"
           >
             {configuredCount}
           </span>

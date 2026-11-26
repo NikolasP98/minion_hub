@@ -27,7 +27,7 @@
       onclick={() => (activeTab = 'tools')}
       class="flex items-center gap-2 px-4 py-2.5 text-[length:var(--font-size-caption)] font-semibold border-b-2 transition-colors cursor-pointer rounded-t-sm
         {activeTab === 'tools'
-        ? 'border-accent text-accent'
+        ? 'border-accent text-link'
         : 'border-transparent text-muted-foreground hover:text-foreground'}"
     >
       <Wrench size={iconSizes.xs} />
@@ -35,9 +35,7 @@
       {#if toolsTotal > 0}
         <span
           class="tabular-nums text-[length:var(--font-size-telemetry)] px-1.5 py-0.5 rounded-full
-            {activeTab === 'tools'
-            ? 'bg-accent/15 text-accent'
-            : 'bg-border text-muted-foreground'}"
+            {activeTab === 'tools' ? 'bg-accent/15 text-link' : 'bg-border text-muted-foreground'}"
         >
           {toolsEnabled}/{toolsTotal}
         </span>
@@ -49,7 +47,7 @@
       onclick={() => (activeTab = 'skills')}
       class="flex items-center gap-2 px-4 py-2.5 text-[length:var(--font-size-caption)] font-semibold border-b-2 transition-colors cursor-pointer rounded-t-sm
         {activeTab === 'skills'
-        ? 'border-accent text-accent'
+        ? 'border-accent text-link'
         : 'border-transparent text-muted-foreground hover:text-foreground'}"
     >
       <BookOpen size={iconSizes.xs} />
@@ -57,9 +55,7 @@
       {#if skillsTotal > 0}
         <span
           class="tabular-nums text-[length:var(--font-size-telemetry)] px-1.5 py-0.5 rounded-full
-            {activeTab === 'skills'
-            ? 'bg-accent/15 text-accent'
-            : 'bg-border text-muted-foreground'}"
+            {activeTab === 'skills' ? 'bg-accent/15 text-link' : 'bg-border text-muted-foreground'}"
         >
           {skillsEnabled}/{skillsTotal}
         </span>

@@ -118,11 +118,11 @@
        accent border once active, never the inherited `.gbp-btn` radius-sm. */
     border-radius: var(--radius-full);
     border: 1px solid color-mix(in srgb, var(--color-accent) 40%, var(--hairline));
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 12%, transparent);
   }
   .gbp-pill:hover {
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 18%, transparent);
   }
   .gbp-label {
@@ -154,7 +154,7 @@
     border: none;
     border-radius: var(--radius-full);
     background: transparent;
-    color: var(--color-accent);
+    color: var(--color-link);
     opacity: 0;
     overflow: hidden;
     transition:
@@ -163,7 +163,7 @@
       margin-inline-start var(--duration-fast) var(--ease-enter);
   }
   .gbp :global(.gbp-clear:hover) {
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 14%, transparent);
   }
   .gbp:hover :global(.gbp-clear),

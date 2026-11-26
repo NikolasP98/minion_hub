@@ -158,7 +158,7 @@
     {#if selected}
       <div class="editor-head">
         <div class="t-label flex items-center gap-1.5">
-          <DoorOpen size={iconSizes.sm} class="text-accent" aria-hidden="true" />
+          <DoorOpen size={iconSizes.sm} class="text-link" aria-hidden="true" />
           {selected.name}
           <Badge size="sm">{KIND_LABEL[selected.kind]()}</Badge>
         </div>
@@ -253,7 +253,7 @@
   }
   .items :global(.item[aria-current='true']) {
     background: color-mix(in srgb, var(--color-accent) 10%, transparent);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .swatch {
     width: var(--space-2);

@@ -640,7 +640,7 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
-    color: var(--color-accent);
+    color: var(--color-link);
     text-decoration: none;
   }
   .acct:hover {

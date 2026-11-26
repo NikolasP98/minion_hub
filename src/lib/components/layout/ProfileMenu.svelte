@@ -167,7 +167,7 @@
         </span>
         {#if role}
           <span
-            class="shrink-0 text-[length:var(--font-size-telemetry)] font-medium px-1.5 py-0.5 rounded bg-accent/15 text-accent border border-accent/20 uppercase tracking-wide"
+            class="shrink-0 text-[length:var(--font-size-telemetry)] font-medium px-1.5 py-0.5 rounded bg-accent/15 text-link border border-accent/20 uppercase tracking-wide"
           >
             {role}
           </span>

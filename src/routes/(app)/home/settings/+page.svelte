@@ -301,7 +301,7 @@
           <div
             class="w-16 h-16 rounded-full bg-accent/10 border border-accent/20 flex items-center justify-center"
           >
-            <Plug size={28} class="text-accent" />
+            <Plug size={28} class="text-link" />
           </div>
           <div class="space-y-2 max-w-sm">
             <h2 class="text-xl font-bold text-foreground">{m.myAgent_connectTitle()}</h2>
@@ -419,7 +419,7 @@
                   onclick={() => selectPreset(key as PresetKey)}
                   class="px-3 py-1.5 rounded-lg border text-sm font-medium cursor-pointer transition-all {editPreset.value ===
                   key
-                    ? 'border-accent bg-accent/12 text-accent'
+                    ? 'border-accent bg-accent/12 text-link'
                     : 'border-border text-muted hover:text-foreground'}"
                 >
                   {preset.label()}

@@ -86,7 +86,7 @@
         type="button"
         variant="primary"
         size="sm"
-        class="rounded border border-accent/30 bg-accent/20 px-2 py-1 font-mono text-xs text-accent hover:bg-accent/30"
+        class="rounded border border-accent/30 bg-accent/20 px-2 py-1 font-mono text-xs text-link hover:bg-accent/30"
         onclick={handleSubmit}
         disabled={!label.trim()}
       >

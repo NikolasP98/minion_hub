@@ -78,9 +78,9 @@
   >
     {#snippet leading()}
       {#if kind === 'checkup'}
-        <Stethoscope size={iconSizes.md} class="text-accent shrink-0" />
+        <Stethoscope size={iconSizes.md} class="text-link shrink-0" />
       {:else}
-        <CalendarPlus size={iconSizes.md} class="text-accent shrink-0" />
+        <CalendarPlus size={iconSizes.md} class="text-link shrink-0" />
       {/if}
     {/snippet}
   </PageHeader>

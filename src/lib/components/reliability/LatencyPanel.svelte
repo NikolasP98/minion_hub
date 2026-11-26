@@ -86,7 +86,7 @@
 <div class="surface-2 rounded-lg overflow-hidden">
   <PanelHeader label={m.reliability_latencyTitle()} labelClass="flex-1">
     {#snippet icon()}
-      <Gauge size={iconSizes.xs} class="text-accent shrink-0" />
+      <Gauge size={iconSizes.xs} class="text-link shrink-0" />
     {/snippet}
   </PanelHeader>
 

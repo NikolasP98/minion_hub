@@ -526,7 +526,7 @@
   .rail-icon {
     position: relative;
     display: inline-flex;
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .rail-badge {
     position: absolute;
@@ -570,7 +570,7 @@
     color: color-mix(in srgb, var(--color-foreground) 85%, transparent);
   }
   .head-title :global(svg) {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
 
   .search-row {
@@ -730,7 +730,7 @@
     color: color-mix(in srgb, var(--color-foreground) 70%, transparent);
   }
   :global(.pin-btn.on) {
-    color: var(--color-accent);
+    color: var(--color-link);
     transform: rotate(20deg);
   }
 
@@ -846,7 +846,7 @@
     padding: var(--space-1);
   }
   :global(.icon-btn.danger):hover {
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 10%, transparent);
   }
   :global(.icon-btn.polish):hover,

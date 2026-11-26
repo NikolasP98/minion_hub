@@ -103,7 +103,7 @@
     place-items: center;
     border: 1px solid color-mix(in srgb, var(--color-accent) 32%, var(--color-border-default));
     border-radius: var(--radius-md);
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 9%, transparent);
     box-shadow: var(--shadow-sm);
   }

@@ -147,7 +147,7 @@
     color: var(--color-foreground);
   }
   .required {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .condition-helper {
     font-size: var(--font-size-caption);

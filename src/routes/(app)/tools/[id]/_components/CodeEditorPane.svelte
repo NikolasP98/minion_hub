@@ -474,7 +474,7 @@
   }
 
   .var-tabs :global(.var-tab.active) {
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 12%, transparent);
   }
 
@@ -517,7 +517,7 @@
   }
 
   .chip-grip:hover {
-    color: var(--color-accent);
+    color: var(--color-link);
     opacity: 1;
   }
 
@@ -636,7 +636,7 @@
 
   .env-body :global(.env-add):hover {
     border-color: var(--color-accent);
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 4%, transparent);
   }
 
@@ -706,13 +706,13 @@
   }
 
   .var-row :global(.var-copy):hover {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
 
   .var-path {
     font-size: var(--font-size-caption);
     font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
-    color: var(--color-accent);
+    color: var(--color-link);
   }
 
   .var-desc {

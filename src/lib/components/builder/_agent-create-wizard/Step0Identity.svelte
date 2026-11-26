@@ -92,7 +92,7 @@
   }
 
   .required {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
 
   .field-error {
@@ -140,13 +140,13 @@
     color: var(--color-foreground);
   }
   .model-item-selected {
-    color: var(--color-accent);
+    color: var(--color-link);
     font-weight: 600;
   }
 
   .model-badge {
     font-size: var(--font-size-telemetry);
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 15%, transparent);
     border-radius: var(--radius-xs);
     padding: 1px var(--space-1);

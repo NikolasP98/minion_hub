@@ -231,7 +231,7 @@
     title={campaign.campaignName ?? m.ads_nav_campaigns()}
     subtitle={m.ads_campaign_detail_subtitle()}
   >
-    {#snippet leading()}<Target size={iconSizes.md} class="text-accent shrink-0" />{/snippet}
+    {#snippet leading()}<Target size={iconSizes.md} class="text-link shrink-0" />{/snippet}
   </PageHeader>
 
   <PageBody padding="compact" scroll="region" class="flex flex-col gap-3">

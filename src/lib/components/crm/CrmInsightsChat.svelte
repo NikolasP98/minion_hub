@@ -116,7 +116,7 @@
 <section class="card">
   <header class="card-h">
     <span class="flex items-center gap-1.5"
-      ><Sparkles size={iconSizes.sm} class="text-accent" /> {m.crm_insights_chat_title()}</span
+      ><Sparkles size={iconSizes.sm} class="text-link" /> {m.crm_insights_chat_title()}</span
     >
   </header>
 
@@ -134,7 +134,7 @@
       </div>
     {:else if messages.length === 0 && !chat?.loading && !stream}
       <div class="cic-empty">
-        <Sparkles size={iconSizes.md} class="text-accent" />
+        <Sparkles size={iconSizes.md} class="text-link" />
         <p class="t-body">{m.crm_insights_chat_greeting()}</p>
       </div>
     {:else}

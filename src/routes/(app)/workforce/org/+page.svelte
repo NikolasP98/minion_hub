@@ -164,7 +164,7 @@
 <div class="flex h-[calc(100vh-3.5rem)] flex-col">
   <PageHeader title={m.workforce_orgChart()}>
     {#snippet leading()}
-      <Network size={iconSizes.md} class="text-accent shrink-0" />
+      <Network size={iconSizes.md} class="text-link shrink-0" />
     {/snippet}
   </PageHeader>
 

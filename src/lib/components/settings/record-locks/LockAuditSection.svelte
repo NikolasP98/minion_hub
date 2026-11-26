@@ -136,7 +136,7 @@
 
 <style>
   .card-link {
-    color: var(--color-accent);
+    color: var(--color-link);
     text-decoration: none;
   }
   .card-link:hover,

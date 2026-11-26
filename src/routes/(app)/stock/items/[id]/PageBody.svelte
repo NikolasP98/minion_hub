@@ -455,7 +455,7 @@
 
 <div class="flex flex-col h-full min-h-0 flex-1 min-w-0">
   <PageHeader documentTitle={false} title={item.name} subtitle={item.code}>
-    {#snippet leading()}<Package size={iconSizes.md} class="text-accent shrink-0" />{/snippet}
+    {#snippet leading()}<Package size={iconSizes.md} class="text-link shrink-0" />{/snippet}
     {#snippet actions()}
       {#if editing}
         <!-- Edit mode owns the header actions (owner 2026-09-30): Save/Cancel
@@ -1311,7 +1311,7 @@
     background: color-mix(in srgb, var(--color-accent) 10%, var(--color-surface-2));
   }
   .mode-cards :global(.mode-card.selected .mode-title) {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .mode-cards :global(.mode-svg) {
     width: 2.75rem;
@@ -1432,7 +1432,7 @@
     height: auto;
     min-height: 0;
     padding: 0;
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   /* ── Preview rail ─────────────────────────────────────────────────── */
   .rail-card {
@@ -1468,7 +1468,7 @@
     padding: var(--space-2) var(--space-3);
   }
   .uom-preview.ok {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .facts {
     display: grid;
@@ -1552,7 +1552,7 @@
      chrome. Zag wraps the trigger snippet in its own native button element,
      so this is a plain span, not a nested Button. ─────────────────────── */
   .link-action {
-    color: var(--color-accent);
+    color: var(--color-link);
     font-size: var(--font-size-caption);
     font-weight: var(--font-weight-medium);
   }

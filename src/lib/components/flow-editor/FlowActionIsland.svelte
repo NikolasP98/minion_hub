@@ -36,7 +36,7 @@
       aria-pressed={flowEditorState.historyOpen}
       class="flex h-[var(--control-height-md)] w-8 items-center justify-center rounded-full border transition-colors
         {flowEditorState.historyOpen
-        ? 'border-accent/50 text-accent bg-accent/10'
+        ? 'border-accent/50 text-link bg-accent/10'
         : 'border-border text-muted hover:text-foreground hover:bg-bg3'}"
     >
       <History size={iconSizes.sm} />

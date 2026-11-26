@@ -576,7 +576,7 @@
     border-radius: var(--radius-xl);
     font-size: var(--font-size-body);
     font-weight: 500;
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 8%, transparent);
     pointer-events: none;
   }
@@ -605,7 +605,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     min-width: 0;
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   textarea {
     flex: 1;

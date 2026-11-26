@@ -215,7 +215,7 @@
     gap: var(--space-2);
   }
   .contact {
-    color: var(--color-accent);
+    color: var(--color-link);
     font-size: var(--font-size-caption);
     text-decoration: none;
   }

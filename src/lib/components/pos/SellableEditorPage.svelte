@@ -165,9 +165,9 @@
   >
     {#snippet leading()}
       {#if isEditing}
-        <Pencil size={iconSizes.md} class="text-accent shrink-0" aria-hidden="true" />
+        <Pencil size={iconSizes.md} class="text-link shrink-0" aria-hidden="true" />
       {:else}
-        <PackagePlus size={iconSizes.md} class="text-accent shrink-0" aria-hidden="true" />
+        <PackagePlus size={iconSizes.md} class="text-link shrink-0" aria-hidden="true" />
       {/if}
     {/snippet}
     {#snippet actions()}
@@ -291,7 +291,7 @@
     line-height: inherit;
     text-transform: inherit;
     letter-spacing: inherit;
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .attach-h :global(.card-action > span) {
     height: auto;

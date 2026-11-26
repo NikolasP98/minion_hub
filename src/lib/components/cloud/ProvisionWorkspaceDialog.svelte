@@ -221,7 +221,7 @@
     align-items: center;
     gap: var(--space-3);
     padding: var(--space-3);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
 
   .blueprint-name div {
@@ -239,7 +239,7 @@
   }
 
   .eyebrow {
-    color: var(--color-accent);
+    color: var(--color-link);
     font-size: var(--font-size-telemetry);
     line-height: var(--line-height-compact);
     font-weight: var(--font-weight-semibold);
@@ -378,7 +378,7 @@
 
   .default-tag {
     margin-left: auto;
-    color: var(--color-accent);
+    color: var(--color-link);
     font-size: var(--font-size-telemetry);
     line-height: var(--line-height-compact);
     font-weight: var(--font-weight-semibold);

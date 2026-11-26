@@ -1230,7 +1230,7 @@
       title={m.pos_nav_appointments()}
     >
       {#snippet leading()}
-        <CalendarDays size={iconSizes.md} class="text-accent shrink-0" />
+        <CalendarDays size={iconSizes.md} class="text-link shrink-0" />
       {/snippet}
       {#snippet primaryActions()}
         <!-- "New checkup" folded into this single button (owner: both accomplished

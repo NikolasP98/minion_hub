@@ -674,7 +674,7 @@
     padding: 0 var(--space-1);
     border-radius: var(--radius-full);
     background: color-mix(in srgb, var(--color-accent) 16%, transparent);
-    color: var(--color-accent);
+    color: var(--color-link);
     font-size: var(--font-size-caption);
     font-weight: 600;
     line-height: 1.25rem;
@@ -831,16 +831,16 @@
   .nav-row :global(.home-pin) {
     margin-left: auto;
     opacity: 0.5;
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .nav-active.accent {
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 12%, transparent);
     font-weight: 600;
   }
   .nav-active.accent :global(.nav-icon) {
     opacity: 1;
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .nav-active.brand {
     color: var(--color-brand-pink);
@@ -923,7 +923,7 @@
     background: var(--color-surface-1);
   }
   .top-pill.active {
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 12%, transparent);
     justify-content: flex-start;
     /* Content-sized (icon + expanding label) so width animates with the label

@@ -131,7 +131,7 @@
     subtitle={m.sched_dashboard_subtitle()}
   >
     {#snippet leading()}
-      <Sparkles size={iconSizes.md} class="text-accent shrink-0" />
+      <Sparkles size={iconSizes.md} class="text-link shrink-0" />
     {/snippet}
     {#snippet actions()}
       <Button

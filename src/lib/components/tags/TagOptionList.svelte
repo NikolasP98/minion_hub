@@ -407,7 +407,7 @@
   }
   .tol :global(.row.create) {
     justify-content: flex-start;
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .tol :global(.row.create > span) {
     gap: var(--space-2);

@@ -344,7 +344,7 @@
               <span class="text-muted-strong" title={m.prose_notYetInitialized()}>○</span>
             {/if}
             {#if slot.dirty !== null}
-              <span class="text-accent">•</span>
+              <span class="text-link">•</span>
             {/if}
           </Button>
         {/each}
@@ -508,7 +508,7 @@
               <Button
                 variant="ghost"
                 type="button"
-                class="text-[length:var(--font-size-caption)] px-2.5 py-1 rounded border border-accent/50 text-accent hover:bg-accent/10 transition-colors"
+                class="text-[length:var(--font-size-caption)] px-2.5 py-1 rounded border border-accent/50 text-link hover:bg-accent/10 transition-colors"
                 onclick={initFromDefault}
               >
                 {m.prose_initializeButton()}

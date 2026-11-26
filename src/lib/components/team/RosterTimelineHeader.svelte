@@ -69,7 +69,7 @@
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.06em;
-    color: var(--color-accent);
+    color: var(--color-link);
     white-space: nowrap;
     line-height: 1.2;
   }
@@ -98,7 +98,7 @@
   }
   .d.today {
     background: color-mix(in srgb, var(--color-accent) 12%, transparent);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .wd {
     font-size: var(--font-size-telemetry);
@@ -114,6 +114,6 @@
     color: var(--color-text-primary);
   }
   .d.today .n {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
 </style>

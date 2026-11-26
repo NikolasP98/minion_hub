@@ -312,7 +312,7 @@
     subtitle={m.pos_settings_subtitle()}
   >
     {#snippet leading()}
-      <CreditCard size={iconSizes.md} class="text-accent shrink-0" />
+      <CreditCard size={iconSizes.md} class="text-link shrink-0" />
     {/snippet}
   </PageHeader>
 

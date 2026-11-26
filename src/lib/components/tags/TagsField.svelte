@@ -190,7 +190,7 @@
     transition: color var(--duration-fast) var(--ease-standard);
   }
   .add-pill:hover {
-    color: var(--color-accent);
+    color: var(--color-link);
     border-color: var(--color-accent);
   }
 </style>

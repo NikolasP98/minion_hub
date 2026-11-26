@@ -248,7 +248,7 @@
 
 <PageShell archetype="collection" scroll="page" labelledBy="daily-feed-title">
   <PageHeader titleId="daily-feed-title" title={m.inbox_daily_title()} subtitle={view.date}>
-    {#snippet leading()}<CalendarDays size={iconSizes.md} class="shrink-0 text-accent" />{/snippet}
+    {#snippet leading()}<CalendarDays size={iconSizes.md} class="shrink-0 text-link" />{/snippet}
     {#snippet actions()}
       <!-- One kebab owns per-viewer layout, like the calendar's. A Popover, not
          a Dropdown: it holds controls (toggle + drag), not menu items. -->

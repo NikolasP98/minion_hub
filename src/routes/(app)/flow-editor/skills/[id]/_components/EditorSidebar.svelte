@@ -349,7 +349,7 @@
     font-size: var(--font-size-caption);
     font-weight: 500;
     font-family: inherit;
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 4%, transparent);
     border: 1px dashed color-mix(in srgb, var(--color-accent) 25%, transparent);
     border-radius: var(--radius-full);

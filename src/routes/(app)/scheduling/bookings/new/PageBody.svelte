@@ -26,7 +26,7 @@
     subtitle={data.contact?.name ?? undefined}
   >
     {#snippet leading()}
-      <CalendarPlus size={iconSizes.md} class="text-accent shrink-0" />
+      <CalendarPlus size={iconSizes.md} class="text-link shrink-0" />
     {/snippet}
   </PageHeader>
   <PageBody padding="compact">

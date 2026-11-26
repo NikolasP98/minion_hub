@@ -95,7 +95,7 @@
     title={m.crm_insights_title()}
     subtitle={m.crm_subtitle()}
   >
-    {#snippet leading()}<Sparkles size={iconSizes.md} class="text-accent shrink-0" />{/snippet}
+    {#snippet leading()}<Sparkles size={iconSizes.md} class="text-link shrink-0" />{/snippet}
   </PageHeader>
 
   <!-- Full-width scroller so the scrollbar hugs the screen edge; content centered. -->
@@ -420,7 +420,7 @@
     border: 1px solid var(--hairline);
     border-radius: var(--radius-full);
     font-size: var(--font-size-caption, 12px);
-    color: var(--color-accent);
+    color: var(--color-link);
     text-decoration: none;
     max-width: 14rem;
     overflow: hidden;

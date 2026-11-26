@@ -77,7 +77,7 @@
       {#if collapsed}<ChevronRight size={iconSizes.xs} />{:else}<ChevronDown
           size={iconSizes.xs}
         />{/if}
-      {#if kind === 'plugin'}<Puzzle size={iconSizes.xs} class="text-accent" />{/if}
+      {#if kind === 'plugin'}<Puzzle size={iconSizes.xs} class="text-link" />{/if}
       <span class="text-foreground">{title}</span>
       {#if kind === 'plugin'}<Lock size={iconSizes.xs} class="text-muted/50" />{/if}
       {#if disabled}<span
@@ -150,7 +150,7 @@
                 />
                 {#if flow.pluginId}
                   <div
-                    class="absolute top-2 left-2 flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-accent/15 text-accent text-[length:var(--font-size-telemetry)] font-mono uppercase tracking-wider ring-1 ring-accent/20"
+                    class="absolute top-2 left-2 flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-accent/15 text-link text-[length:var(--font-size-telemetry)] font-mono uppercase tracking-wider ring-1 ring-accent/20"
                     title={m.flow_pluginManaged({ plugin: flow.pluginId })}
                   >
                     <Puzzle size={9} />

@@ -401,7 +401,7 @@
     flex-shrink: 0;
   }
   .tickets {
-    color: var(--color-accent);
+    color: var(--color-link);
     font-variant-numeric: tabular-nums;
   }
   .since {
@@ -537,7 +537,7 @@
   }
   :global(.inc-ticket:hover) {
     background: color-mix(in srgb, var(--color-accent) 10%, transparent);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .inc-tid {
     font-variant-numeric: tabular-nums;
@@ -626,7 +626,7 @@
   }
   .box :global(.act.primary) {
     border-color: color-mix(in srgb, var(--color-accent) 50%, transparent);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .box :global(.act):hover {
     background: color-mix(in srgb, currentColor 12%, transparent);

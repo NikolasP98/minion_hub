@@ -994,7 +994,7 @@
         type="button"
         onclick={toggleMute}
         class="w-7 h-[var(--control-height-sm)] flex items-center justify-center rounded-full border border-border hover:bg-bg3 transition-colors {voiceCall.muted
-          ? 'text-accent border-accent/50'
+          ? 'text-link border-accent/50'
           : 'text-foreground'}"
         title={voiceCall.muted ? m.a11y3_unmute() : m.a11y3_mute()}
         aria-pressed={voiceCall.muted}
@@ -1155,7 +1155,7 @@
             type="button"
             onclick={toggleMute}
             class="w-6 h-[var(--control-height-xs)] flex items-center justify-center rounded-md border border-border hover:bg-bg3 transition-colors {voiceCall.muted
-              ? 'text-accent border-accent/50'
+              ? 'text-link border-accent/50'
               : 'text-foreground'}"
             title={voiceCall.muted ? m.a11y3_unmute() : m.a11y3_mute()}
             aria-pressed={voiceCall.muted}
@@ -1443,7 +1443,7 @@
   }
   .composer-modes :global(button.active) {
     border-color: color-mix(in srgb, var(--color-accent) 35%, var(--color-border));
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 8%, transparent);
   }
   .composer-modes span {
@@ -1464,7 +1464,7 @@
     margin-bottom: var(--space-3);
     border: 1px solid color-mix(in srgb, var(--color-accent) 40%, var(--color-border));
     border-radius: var(--radius-xl);
-    color: var(--color-accent);
+    color: var(--color-link);
     background: repeating-linear-gradient(
       135deg,
       color-mix(in srgb, var(--color-accent) 9%, transparent) 0 5px,

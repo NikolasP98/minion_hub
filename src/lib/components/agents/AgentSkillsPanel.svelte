@@ -123,7 +123,7 @@
           type="button"
           class="text-[length:var(--font-size-telemetry)] px-2 py-1 border-none cursor-pointer transition-colors
             {filter === tab.key
-            ? 'bg-accent/15 text-accent font-medium'
+            ? 'bg-accent/15 text-link font-medium'
             : 'bg-transparent text-muted-foreground hover:text-foreground hover:bg-bg3'}"
           onclick={() => (filter = tab.key as typeof filter)}
         >
@@ -236,7 +236,7 @@
             </span>
             {#if skill.bundled}
               <span
-                class="shrink-0 bg-accent/15 border border-accent/25 rounded-full px-1.5 text-[length:var(--font-size-telemetry)] text-accent leading-relaxed"
+                class="shrink-0 bg-accent/15 border border-accent/25 rounded-full px-1.5 text-[length:var(--font-size-telemetry)] text-link leading-relaxed"
               >
                 {m.skills_badgeBundled()}
               </span>

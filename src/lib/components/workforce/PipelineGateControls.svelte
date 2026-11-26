@@ -146,7 +146,7 @@
       <div>
         <h2
           id="pipeline-gate-title"
-          class="text-xs font-semibold uppercase tracking-[0.16em] text-accent"
+          class="text-xs font-semibold uppercase tracking-[0.16em] text-link"
         >
           {m.workforce_gate_title()}
         </h2>
@@ -155,7 +155,7 @@
         </p>
       </div>
       <span
-        class="rounded-full border border-accent/30 bg-accent/10 px-2 py-0.5 text-[length:var(--font-size-telemetry)] font-semibold uppercase tracking-wider text-accent"
+        class="rounded-full border border-accent/30 bg-accent/10 px-2 py-0.5 text-[length:var(--font-size-telemetry)] font-semibold uppercase tracking-wider text-link"
       >
         {gate?.stage.kind === 'eval'
           ? m.workforce_gate_evaluation()

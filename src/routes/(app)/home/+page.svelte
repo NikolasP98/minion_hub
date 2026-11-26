@@ -1537,7 +1537,7 @@
     display: inline-flex;
     width: 14px;
     flex-shrink: 0;
-    color: var(--color-accent);
+    color: var(--color-link);
   }
 
   @media (max-width: 768px) {
@@ -2069,14 +2069,14 @@
     padding: var(--space-2) var(--space-1);
   }
   .state-note.error {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
 
   :global(.retry) {
     align-self: flex-start;
     background: transparent;
     border: 1px solid color-mix(in srgb, var(--color-accent) 40%, transparent);
-    color: var(--color-accent);
+    color: var(--color-link);
     padding: var(--space-1) var(--space-2);
     border-radius: var(--radius-sm);
     cursor: pointer;

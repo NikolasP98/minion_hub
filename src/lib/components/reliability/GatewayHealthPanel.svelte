@@ -214,7 +214,7 @@
   <!-- Row 1: HEADER -->
   <PanelHeader label={m.reliability_gatewayTitle()} labelClass="flex-1">
     {#snippet icon()}
-      <Server size={iconSizes.xs} class="text-accent shrink-0" />
+      <Server size={iconSizes.xs} class="text-link shrink-0" />
     {/snippet}
     {#snippet actions()}
       <StatusDot status={latest ? 'running' : 'idle'} size="sm" />

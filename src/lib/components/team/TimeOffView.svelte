@@ -577,7 +577,7 @@
     background: var(--color-success-fg);
   }
   .link {
-    color: var(--color-accent);
+    color: var(--color-link);
     text-decoration: underline;
   }
   .sheet {

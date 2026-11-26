@@ -53,7 +53,7 @@
   }
   .who {
     font-weight: 600;
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   a.who:hover {
     text-decoration: underline;

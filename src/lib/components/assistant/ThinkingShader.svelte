@@ -96,7 +96,7 @@
 </script>
 
 {#if failed}
-  <Spinner size="sm" class="text-accent" />
+  <Spinner size="sm" class="text-link" />
 {:else}
   {#key fragment}
     <canvas

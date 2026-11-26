@@ -263,11 +263,11 @@
                 <Card padding="md" class="mt-6 text-xs text-muted-foreground">
                   <p>
                     {m.settings_manageTeamRoles_before()}
-                    <a href="/settings/team" class="text-accent hover:underline"
+                    <a href="/settings/team" class="text-link hover:underline"
                       >{m.settings_manageTeamRoles_teamLink()}</a
                     >
                     {m.settings_manageTeamRoles_and()}
-                    <a href="/settings/roles" class="text-accent hover:underline"
+                    <a href="/settings/roles" class="text-link hover:underline"
                       >{m.settings_manageTeamRoles_rolesLink()}</a
                     >.
                   </p>
