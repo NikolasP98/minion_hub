@@ -159,9 +159,7 @@
     font-weight: var(--theme-font-weight, 400);
   }
 
-  /* TODO(handoff): shares HC-043's structural defect — the runtime accent as link
-     text measures 3.3–4.0:1 on every dark preset (scripts/qa/hc043/report.ts with
-     fg=--color-accent); link foreground needs its own semantic contract. */
+  /* Link text is the accent's readable shade (>= 4.5:1 per theme, set by applyTheme). */
   a {
     color: var(--color-link);
     text-decoration: none;
@@ -1554,4 +1552,13 @@ input[type='password'] {
   font-size: 9px;
   letter-spacing: 0.35em;
   line-height: 1.25rem;
+}
+
+/* The shared Button's outline variant paints its label in the raw accent
+   (`text-[var(--color-accent)]` inside @minion-stack/ui). Unlayered so it wins
+   over that utility.
+   TODO(handoff): move into packages/ui Button at the next repack of the vendored
+   tarball, then delete this rule (meta proposal 2026-11-20-hub-accessibility-program, item 18). */
+[data-part='button'][data-variant='outline'] {
+  color: var(--color-link);
 }
