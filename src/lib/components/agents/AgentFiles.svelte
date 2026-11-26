@@ -439,7 +439,7 @@
                           e.stopPropagation();
                           addFile(node.id);
                         }}
-                        class="text-[length:var(--font-size-telemetry)] font-semibold px-1.5 py-0.5 rounded bg-accent/20 text-link hover:bg-accent hover:text-[var(--color-text-primary)] transition-colors shrink-0"
+                        class="text-[length:var(--font-size-telemetry)] font-semibold px-1.5 py-0.5 rounded bg-accent/20 text-link hover:bg-accent hover:text-accent-foreground transition-colors shrink-0"
                         >{m.common_add()}</Button
                       >
                     {:else}
