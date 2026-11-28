@@ -1,0 +1,3195 @@
+{
+  "schemaVersion": 1,
+  "generatedFrom": "src/lib/routes/component-design-registry.ts",
+  "components": [
+    {
+      "id": "primitive.button",
+      "import": "import { Button } from '@minion-stack/ui';",
+      "source": "@minion-stack/ui/dist/Button.svelte",
+      "summary": "The action control. Renders a <button>, or an <a> when given href; `loading` disables it and shows a spinner.",
+      "keywords": ["button", "action", "submit", "link button", "cta"],
+      "props": [
+        {
+          "name": "children",
+          "type": "Snippet<[]>",
+          "required": false
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "href",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "icon",
+          "type": "Snippet<[]>",
+          "required": false
+        },
+        {
+          "name": "loading",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "onclick",
+          "type": "(event: MouseEvent) => void",
+          "required": false
+        },
+        {
+          "name": "role",
+          "type": "AriaRole",
+          "required": false
+        },
+        {
+          "name": "shape",
+          "type": "\"default\" | \"icon\"",
+          "required": false,
+          "default": "'default'"
+        },
+        {
+          "name": "size",
+          "type": "\"icon\" | \"lg\" | \"md\" | \"sm\" | \"touch\" | \"xs\"",
+          "required": false,
+          "default": "'md'"
+        },
+        {
+          "name": "tabindex",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "type",
+          "type": "\"button\" | \"reset\" | \"submit\"",
+          "required": false,
+          "default": "'button'"
+        },
+        {
+          "name": "variant",
+          "type": "\"danger\" | \"ghost\" | \"outline\" | \"primary\" | \"secondary\"",
+          "required": false,
+          "default": "'secondary'"
+        }
+      ],
+      "variants": {
+        "variant": ["primary", "secondary", "ghost", "danger", "outline"],
+        "size": ["xs", "sm", "md", "lg", "touch", "icon"],
+        "shape": ["default", "icon"]
+      },
+      "states": ["default", "hover", "focus-visible", "pressed", "disabled", "loading"],
+      "tokenRoles": ["color.action.*", "space.control.*", "radius.control", "motion.interaction.*"],
+      "a11y": {
+        "role": "button (link when href is set)",
+        "name": "its visible text; an icon-only button needs aria-label — use primitive.icon-button",
+        "keys": ["Enter / Space: activate (native button)"],
+        "focus": "native; a disabled link leaves the Tab order; `loading` sets aria-busy"
+      },
+      "do": [
+        "One `variant=\"primary\"` per view for the main action",
+        "Pass `href` for navigation instead of an onclick that calls goto()",
+        "Use `type=\"submit\"` inside a form"
+      ],
+      "dont": [
+        "Hand-write <button> (lint: bare-button)",
+        "An icon-only Button without aria-label (lint: icon-button-unlabelled)",
+        "Use `danger` for anything that is not destructive"
+      ],
+      "example": "atoms-actions-button--primary",
+      "replaces": ["raw <button>"]
+    },
+    {
+      "id": "primitive.icon-button",
+      "import": "import { IconButton } from '@minion-stack/ui';",
+      "source": "@minion-stack/ui/dist/IconButton.svelte",
+      "summary": "A square button that shows only an icon. `label` is required by type and becomes its accessible name.",
+      "keywords": ["icon button", "toolbar button", "close button", "icon-only"],
+      "props": [
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "href",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "icon",
+          "type": "Snippet<[]>",
+          "required": true
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "loading",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "onclick",
+          "type": "(event: MouseEvent) => void",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "\"lg\" | \"md\" | \"sm\" | \"touch\" | \"xs\"",
+          "required": false,
+          "default": "'md'"
+        },
+        {
+          "name": "variant",
+          "type": "\"danger\" | \"ghost\" | \"outline\" | \"primary\" | \"secondary\"",
+          "required": false,
+          "default": "'ghost'"
+        }
+      ],
+      "variants": {
+        "variant": ["primary", "secondary", "ghost", "danger", "outline"],
+        "size": ["xs", "sm", "md", "lg", "touch"]
+      },
+      "states": ["default", "hover", "focus-visible", "pressed", "disabled", "loading"],
+      "tokenRoles": ["color.action.*", "space.control.*", "radius.control", "motion.interaction.*"],
+      "a11y": {
+        "role": "button (link when href is set)",
+        "name": "required by type: `label` → aria-label",
+        "keys": ["Enter / Space: activate (native button)"],
+        "focus": "native"
+      },
+      "do": [
+        "Pair it with a Tooltip carrying the same label for sighted users",
+        "Use `size=\"touch\"` on phone-first surfaces (44 px target)"
+      ],
+      "dont": [
+        "A plain Button with only an icon inside",
+        "A label that repeats the icon name (\"X\") instead of the action (\"Close\")"
+      ],
+      "example": "atoms-actions-iconbutton--default",
+      "replaces": ["icon-only primitive.button"]
+    },
+    {
+      "id": "primitive.badge",
+      "import": "import { Badge } from '@minion-stack/ui';",
+      "source": "@minion-stack/ui/dist/Badge.svelte",
+      "summary": "A small static label for a status or category: agent status (running, thinking, idle, aborted) or a semantic tone.",
+      "keywords": ["badge", "status", "label", "pill", "tag"],
+      "props": [
+        {
+          "name": "children",
+          "type": "Snippet<[]>",
+          "required": false
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "dot",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "pulse",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "size",
+          "type": "\"md\" | \"sm\"",
+          "required": false,
+          "default": "'md'"
+        },
+        {
+          "name": "value",
+          "type": "\"aborted\" | \"accent\" | \"brand\" | \"error\" | \"idle\" | \"info\" | \"running\" | \"success\" | \"thinking\" | \"warning\"",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "\"neutral\" | \"semantic\" | \"status\"",
+          "required": false,
+          "default": "'neutral'"
+        }
+      ],
+      "variants": {
+        "variant": ["status", "semantic", "neutral"],
+        "statusValue": ["running", "thinking", "idle", "aborted"],
+        "semanticValue": ["success", "error", "warning", "info", "accent", "brand"],
+        "size": ["sm", "md"],
+        "dot": ["false", "true"],
+        "pulse": ["false", "true"]
+      },
+      "states": ["default"],
+      "tokenRoles": ["color.status.*", "type.caption", "radius.pill"],
+      "a11y": {
+        "role": "none (static text)",
+        "name": "its text; the dot is aria-hidden, so the text must say the status"
+      },
+      "do": [
+        "`variant=\"status\"` for agent run state, `semantic` for success / warning / error",
+        "Keep the text short: one or two words"
+      ],
+      "dont": [
+        "Make it clickable: it is not a control (use a Button or Chip)",
+        "Colour alone to carry meaning"
+      ],
+      "example": "atoms-display-badge--status",
+      "replaces": ["hand-made status pills"]
+    },
+    {
+      "id": "primitive.card",
+      "import": "import { Card } from '@minion-stack/ui';",
+      "source": "@minion-stack/ui/dist/Card.svelte",
+      "summary": "A surface for grouped content with optional header and footer snippets. Presentational: `interactive` only adds a hover lift.",
+      "keywords": ["card", "panel", "surface", "tile", "container"],
+      "props": [
+        {
+          "name": "children",
+          "type": "Snippet<[]>",
+          "required": false
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "elevation",
+          "type": "1 | 2 | 3 | 4",
+          "required": false,
+          "default": "2",
+          "description": "Compound elevation surface (bg + hairline border + shadow)."
+        },
+        {
+          "name": "footer",
+          "type": "Snippet<[]>",
+          "required": false
+        },
+        {
+          "name": "header",
+          "type": "Snippet<[]>",
+          "required": false
+        },
+        {
+          "name": "interactive",
+          "type": "boolean",
+          "required": false,
+          "default": "false",
+          "description": "Adds a hover-lift affordance. Card stays presentational — for a clickable\ncard, wrap the content in an <a>/<Button> or place an overlay link inside."
+        },
+        {
+          "name": "padding",
+          "type": "\"lg\" | \"md\" | \"none\" | \"sm\"",
+          "required": false,
+          "default": "'md'"
+        }
+      ],
+      "variants": {
+        "elevation": ["1", "2", "3", "4"],
+        "padding": ["none", "sm", "md", "lg"],
+        "interactive": ["false", "true"]
+      },
+      "states": ["default", "hover"],
+      "tokenRoles": ["color.surface.*", "color.border.*", "radius.surface", "shadow.surface.*"],
+      "a11y": {
+        "role": "none (generic container)",
+        "name": "not named; name the region it sits in, or put a heading inside"
+      },
+      "do": [
+        "For a clickable card, put one link or Button inside it",
+        "Pick `elevation` from the surface it sits on (1 on the canvas, 2–3 nested)"
+      ],
+      "dont": [
+        "Put onclick on the card itself: the whole card is then unreachable by keyboard",
+        "Nest cards more than two deep"
+      ],
+      "example": "atoms-layout-card--with-header-and-footer",
+      "replaces": ["local bg-card / border / shadow recipes"]
+    },
+    {
+      "id": "primitive.input",
+      "import": "import { Input } from '@minion-stack/ui';",
+      "source": "@minion-stack/ui/dist/Input.svelte",
+      "summary": "A single-line text field with its own label, helper and error, from @minion-stack/ui.",
+      "keywords": ["input", "text field", "textbox", "search", "email", "password"],
+      "props": [
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "error",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "helper",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "inputClass",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "leading",
+          "type": "Snippet<[]>",
+          "required": false
+        },
+        {
+          "name": "oninput",
+          "type": "(event: Event) => void",
+          "required": false
+        },
+        {
+          "name": "placeholder",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "required",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "size",
+          "type": "\"lg\" | \"md\" | \"sm\" | \"touch\"",
+          "required": false,
+          "default": "'md'"
+        },
+        {
+          "name": "trailing",
+          "type": "Snippet<[]>",
+          "required": false
+        },
+        {
+          "name": "type",
+          "type": "\"email\" | \"number\" | \"password\" | \"search\" | \"tel\" | \"text\" | \"url\"",
+          "required": false,
+          "default": "'text'"
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": false,
+          "default": "''",
+          "bindable": true
+        }
+      ],
+      "variants": {
+        "size": ["sm", "md", "lg", "touch"]
+      },
+      "states": ["empty", "filled", "focus-visible", "invalid", "disabled", "readonly"],
+      "tokenRoles": ["color.field.*", "space.control.*", "radius.control", "type.body"],
+      "a11y": {
+        "role": "textbox (searchbox when type=\"search\")",
+        "name": "`label` — optional by type today, but an Input without it has no name (proposal S4 makes it required)",
+        "focus": "native; error is linked through aria-describedby and aria-invalid"
+      },
+      "do": [
+        "Always pass `label`; use `helper` for the format hint, `error` for the validation message",
+        "Use `type=\"email\"` / `\"url\"` so phones show the right keyboard"
+      ],
+      "dont": ["Hand-write <input> with a local style", "Put the label text in `placeholder` only"],
+      "example": "atoms-inputs-input--default",
+      "replaces": ["raw <input>"]
+    },
+    {
+      "id": "primitive.textarea",
+      "import": "import { Textarea } from '@minion-stack/ui';",
+      "source": "@minion-stack/ui/dist/Textarea.svelte",
+      "summary": "A multi-line text field with its own label, helper and error, from @minion-stack/ui.",
+      "keywords": ["textarea", "multiline", "notes", "comment", "message"],
+      "props": [
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "error",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "helper",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "oninput",
+          "type": "(event: Event) => void",
+          "required": false
+        },
+        {
+          "name": "placeholder",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "required",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "resize",
+          "type": "\"both\" | \"none\" | \"vertical\"",
+          "required": false,
+          "default": "'vertical'"
+        },
+        {
+          "name": "rows",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "\"lg\" | \"md\" | \"sm\"",
+          "required": false,
+          "default": "'md'"
+        },
+        {
+          "name": "textareaClass",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": false,
+          "default": "''",
+          "bindable": true
+        }
+      ],
+      "variants": {
+        "size": ["sm", "md", "lg"]
+      },
+      "states": ["empty", "filled", "focus-visible", "invalid", "disabled", "readonly"],
+      "tokenRoles": ["color.field.*", "space.control.*", "radius.control", "type.body"],
+      "a11y": {
+        "role": "textbox (multi-line)",
+        "name": "`label` — optional by type today; without it the field has no name",
+        "focus": "native; error is linked through aria-describedby and aria-invalid"
+      },
+      "do": ["Always pass `label`", "Set `rows` to the expected length of the text"],
+      "dont": ["Hand-write <textarea> with a local style"],
+      "example": "atoms-inputs-textarea--default",
+      "replaces": ["raw <textarea>"]
+    },
+    {
+      "id": "primitive.select",
+      "import": "import { Select } from '@minion-stack/ui';",
+      "source": "@minion-stack/ui/dist/Select.svelte",
+      "summary": "A native <select> with label, helper and error, from @minion-stack/ui. Options come from `options` or children.",
+      "keywords": ["select", "dropdown", "choose", "options", "picker"],
+      "props": [
+        {
+          "name": "children",
+          "type": "Snippet<[]>",
+          "required": false
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "error",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "helper",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "onchange",
+          "type": "(event: Event) => void",
+          "required": false
+        },
+        {
+          "name": "options",
+          "type": "readonly SelectOption[]",
+          "required": false,
+          "default": "[]"
+        },
+        {
+          "name": "placeholder",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "required",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "selectClass",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "size",
+          "type": "\"lg\" | \"md\" | \"sm\" | \"touch\"",
+          "required": false,
+          "default": "'md'"
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": false,
+          "default": "''",
+          "bindable": true
+        }
+      ],
+      "variants": {
+        "size": ["sm", "md", "lg", "touch"]
+      },
+      "states": ["default", "focus-visible", "invalid", "disabled"],
+      "tokenRoles": ["color.field.*", "space.control.*", "radius.control", "type.body"],
+      "a11y": {
+        "role": "combobox (native select)",
+        "name": "`label` — optional by type today; without it the select has no name",
+        "keys": ["native: arrows, type-ahead, Enter / Space open"],
+        "focus": "native"
+      },
+      "do": [
+        "Use for a short fixed list (under about 15 options)",
+        "Use `placeholder` for \"choose one\" instead of a fake first option"
+      ],
+      "dont": [
+        "Hand-write <select> (lint: native-select)",
+        "Use it for searchable or long lists: use the hub Combobox or Picker"
+      ],
+      "example": "atoms-inputs-select--default",
+      "replaces": ["raw <select>", "$lib/components/ui Select (legacy props adapter)"]
+    },
+    {
+      "id": "primitive.checkbox",
+      "import": "import { Checkbox } from '@minion-stack/ui';",
+      "source": "@minion-stack/ui/dist/Checkbox.svelte",
+      "summary": "A native checkbox with its label, optional helper and error; supports `indeterminate`.",
+      "keywords": ["checkbox", "check", "tick", "multi-choice", "agree"],
+      "props": [
+        {
+          "name": "checked",
+          "type": "boolean",
+          "required": false,
+          "default": "false",
+          "bindable": true
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "error",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "helper",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "indeterminate",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "onchange",
+          "type": "(event: Event) => void",
+          "required": false
+        },
+        {
+          "name": "required",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        }
+      ],
+      "variants": {},
+      "states": ["unchecked", "checked", "indeterminate", "focus-visible", "invalid", "disabled"],
+      "tokenRoles": ["color.action.*", "color.field.*", "space.control.*"],
+      "a11y": {
+        "role": "checkbox",
+        "name": "required by type: `label` (rendered as the <label>)",
+        "keys": ["Space: toggle (native)"],
+        "focus": "native"
+      },
+      "do": [
+        "Group related checkboxes in form.fieldset with a legend",
+        "Use `indeterminate` for a \"select all\" over a partial selection"
+      ],
+      "dont": [
+        "Use a checkbox for an instant on/off setting: use primitive.toggle",
+        "Hand-write <input type=\"checkbox\">"
+      ],
+      "example": "atoms-inputs-checkbox--default",
+      "replaces": ["raw <input type=\"checkbox\">"]
+    },
+    {
+      "id": "primitive.radio",
+      "import": "import { Radio } from '@minion-stack/ui';",
+      "source": "@minion-stack/ui/dist/Radio.svelte",
+      "summary": "A native radio button with its label; radios sharing `name` form one choice.",
+      "keywords": ["radio", "option", "single choice", "choose one"],
+      "props": [
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "group",
+          "type": "string",
+          "required": false,
+          "default": "''",
+          "bindable": true
+        },
+        {
+          "name": "helper",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onchange",
+          "type": "(event: Event) => void",
+          "required": false
+        },
+        {
+          "name": "required",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "variants": {},
+      "states": ["unchecked", "checked", "focus-visible", "disabled"],
+      "tokenRoles": ["color.action.*", "color.field.*", "space.control.*"],
+      "a11y": {
+        "role": "radio",
+        "name": "required by type: `label`",
+        "keys": [
+          "Arrow keys: move the choice within the group (native)",
+          "Tab: one stop for the group"
+        ],
+        "focus": "native"
+      },
+      "do": [
+        "Wrap the group in form.fieldset so the question is the legend",
+        "Bind `group` to the chosen value"
+      ],
+      "dont": ["A single radio on its own", "More than about six radios: use a Select"],
+      "example": "atoms-inputs-radio--group",
+      "replaces": []
+    },
+    {
+      "id": "primitive.toggle",
+      "import": "import { Toggle } from '@minion-stack/ui';",
+      "source": "@minion-stack/ui/dist/Toggle.svelte",
+      "summary": "An on/off switch that applies immediately. `pressed` is the state; `onchange` receives the new value.",
+      "keywords": ["toggle", "switch", "on off", "enable", "setting"],
+      "props": [
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "onchange",
+          "type": "(pressed: boolean) => void",
+          "required": false
+        },
+        {
+          "name": "pressed",
+          "type": "boolean",
+          "required": false,
+          "default": "false",
+          "bindable": true
+        },
+        {
+          "name": "size",
+          "type": "\"md\" | \"sm\" | \"touch\"",
+          "required": false,
+          "default": "'md'"
+        }
+      ],
+      "variants": {
+        "size": ["sm", "md", "touch"]
+      },
+      "states": ["off", "on", "focus-visible", "disabled"],
+      "tokenRoles": ["color.action.*", "color.border.*", "radius.pill", "motion.interaction.*"],
+      "a11y": {
+        "role": "switch (aria-checked)",
+        "name": "required by type: `label` → aria-label",
+        "keys": ["Enter / Space: toggle"],
+        "focus": "native button"
+      },
+      "do": [
+        "Use for a setting that takes effect at once",
+        "Show the saved state optimistically and roll back on error"
+      ],
+      "dont": [
+        "Use inside a form that only saves on submit: use a checkbox",
+        "Put \"on/off\" in the label; the switch already says it"
+      ],
+      "example": "atoms-inputs-toggle--default",
+      "replaces": ["$lib/components/ui Toggle (legacy props adapter)"]
+    },
+    {
+      "id": "primitive.form-field",
+      "import": "import { FormField } from '@minion-stack/ui';",
+      "source": "@minion-stack/ui/dist/FormField.svelte",
+      "summary": "The @minion-stack/ui field wrapper: label, helper and error around a control it hands ids to. Used inside Input, Textarea and Select.",
+      "keywords": ["form field", "label", "helper", "error", "field wrapper"],
+      "props": [
+        {
+          "name": "children",
+          "type": "Snippet<[FormFieldControl]>",
+          "required": true
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "error",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "helper",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "required",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        }
+      ],
+      "variants": {},
+      "states": ["default", "required", "invalid", "disabled", "help"],
+      "tokenRoles": ["color.text.*", "color.field.*", "space.form.*", "type.label"],
+      "a11y": {
+        "role": "none (wrapper); the control gets the role",
+        "name": "required by type: `label` (a real <label for>)",
+        "focus": "the error renders with role=\"alert\""
+      },
+      "do": [
+        "Prefer the control’s own `label` prop (Input, Select) — they render this for you",
+        "In hub screens use form.field, which also sets aria-errormessage"
+      ],
+      "dont": ["Wrap a control that already has a label"],
+      "example": "atoms-inputs-formfield--input",
+      "replaces": []
+    },
+    {
+      "id": "form.field",
+      "import": "import { FormField } from '$lib/components/ui/foundations';",
+      "source": "src/lib/components/ui/foundations/FormField.svelte",
+      "summary": "The hub field: owns the label, helper, error and every id; the control spreads the props it is given (`children(control)`).",
+      "keywords": ["form field", "label", "helper text", "validation", "error", "field"],
+      "props": [
+        {
+          "name": "children",
+          "type": "Snippet<[FormControlProps]>",
+          "required": true
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "error",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "helper",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "hideLabel",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "orientation",
+          "type": "\"inline\" | \"stacked\"",
+          "required": false,
+          "default": "'stacked'"
+        },
+        {
+          "name": "required",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        }
+      ],
+      "variants": {
+        "orientation": ["stacked", "inline"]
+      },
+      "states": ["default", "required", "invalid", "disabled", "help"],
+      "tokenRoles": ["color.text.*", "color.field.*", "space.form.*", "type.label"],
+      "a11y": {
+        "role": "none (wrapper); the control gets the role",
+        "name": "required by type: `label`; `hideLabel` keeps it for assistive technology only",
+        "focus": "error linked by aria-describedby and aria-errormessage, announced politely (role=\"status\")"
+      },
+      "do": [
+        "Spread the snippet argument onto the control: `{#snippet children(control)}<input {...control} />{/snippet}`",
+        "Use `orientation=\"inline\"` for a short control beside its label"
+      ],
+      "dont": [
+        "Generate ids yourself or with an instance counter",
+        "Put a radio or checkbox group in it: use form.fieldset"
+      ],
+      "example": "atoms-forms-field--with-error",
+      "replaces": ["local label + error markup"]
+    },
+    {
+      "id": "form.field-group",
+      "import": "import { FieldGroup } from '$lib/components/ui/foundations';",
+      "source": "src/lib/components/ui/foundations/FieldGroup.svelte",
+      "summary": "Lays out controls that already carry their own labels, in a row or a column, as one named group.",
+      "keywords": ["field group", "group", "row of fields", "inline fields"],
+      "props": [
+        {
+          "name": "children",
+          "type": "Snippet<[]>",
+          "required": true
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "direction",
+          "type": "\"column\" | \"row\"",
+          "required": false,
+          "default": "'column'"
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": true
+        }
+      ],
+      "variants": {
+        "direction": ["row", "column"]
+      },
+      "states": ["default"],
+      "tokenRoles": ["space.form.*", "layout.content.*"],
+      "a11y": {
+        "role": "group",
+        "name": "required by type: `label` → aria-label"
+      },
+      "do": ["Use for pairs like \"opens / closes\" or \"from / to\""],
+      "dont": [
+        "Use it for checkbox or radio groups: use form.fieldset",
+        "Use it to label a single control"
+      ],
+      "example": "atoms-forms-fieldgroup--row",
+      "replaces": []
+    },
+    {
+      "id": "form.fieldset",
+      "import": "import { FormFieldset } from '$lib/components/ui/foundations';",
+      "source": "src/lib/components/ui/foundations/FormFieldset.svelte",
+      "summary": "A native <fieldset> whose legend names a group of checkboxes or radios, with helper and error for the group.",
+      "keywords": ["fieldset", "legend", "checkbox group", "radio group", "options group"],
+      "props": [
+        {
+          "name": "children",
+          "type": "Snippet<[]>",
+          "required": true
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "error",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "helper",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "legend",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "required",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        }
+      ],
+      "variants": {},
+      "states": ["default", "disabled"],
+      "tokenRoles": ["color.surface.*", "color.border.*", "space.form.*", "radius.surface"],
+      "a11y": {
+        "role": "group (native fieldset)",
+        "name": "required by type: `legend`",
+        "focus": "error linked by aria-describedby, announced politely (role=\"status\")"
+      },
+      "do": [
+        "Put the question in `legend` and the options inside",
+        "`disabled` disables every control inside"
+      ],
+      "dont": ["Nest fieldsets", "Use it for unrelated fields: use form.field-group"],
+      "example": "atoms-forms-fieldset--checkbox-group",
+      "replaces": []
+    },
+    {
+      "id": "form.select",
+      "import": "import { Select } from '@minion-stack/ui';",
+      "source": "@minion-stack/ui/dist/Select.svelte",
+      "summary": "A native <select> with label, helper and error, from @minion-stack/ui. Options come from `options` or children.",
+      "keywords": ["select", "dropdown", "choose", "options", "picker"],
+      "props": [
+        {
+          "name": "children",
+          "type": "Snippet<[]>",
+          "required": false
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "error",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "helper",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "onchange",
+          "type": "(event: Event) => void",
+          "required": false
+        },
+        {
+          "name": "options",
+          "type": "readonly SelectOption[]",
+          "required": false,
+          "default": "[]"
+        },
+        {
+          "name": "placeholder",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "required",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "selectClass",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "size",
+          "type": "\"lg\" | \"md\" | \"sm\" | \"touch\"",
+          "required": false,
+          "default": "'md'"
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": false,
+          "default": "''",
+          "bindable": true
+        }
+      ],
+      "variants": {
+        "size": ["sm", "md", "lg", "touch"]
+      },
+      "states": ["default", "focus-visible", "invalid", "disabled"],
+      "tokenRoles": ["color.field.*", "space.control.*", "radius.control", "layer.popover"],
+      "a11y": {
+        "role": "combobox (native select)",
+        "name": "`label` — optional by type today; without it the select has no name",
+        "keys": ["native: arrows, type-ahead, Enter / Space open"],
+        "focus": "native"
+      },
+      "do": [
+        "Use for a short fixed list (under about 15 options)",
+        "Use `placeholder` for \"choose one\" instead of a fake first option"
+      ],
+      "dont": [
+        "Hand-write <select> (lint: native-select)",
+        "Use it for searchable or long lists: use the hub Combobox or Picker"
+      ],
+      "example": "atoms-inputs-select--default",
+      "replaces": ["raw <select>", "$lib/components/ui Select (legacy props adapter)"]
+    },
+    {
+      "id": "form.toggle",
+      "import": "import { Toggle } from '@minion-stack/ui';",
+      "source": "@minion-stack/ui/dist/Toggle.svelte",
+      "summary": "An on/off switch that applies immediately. `pressed` is the state; `onchange` receives the new value.",
+      "keywords": ["toggle", "switch", "on off", "enable", "setting"],
+      "props": [
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "onchange",
+          "type": "(pressed: boolean) => void",
+          "required": false
+        },
+        {
+          "name": "pressed",
+          "type": "boolean",
+          "required": false,
+          "default": "false",
+          "bindable": true
+        },
+        {
+          "name": "size",
+          "type": "\"md\" | \"sm\" | \"touch\"",
+          "required": false,
+          "default": "'md'"
+        }
+      ],
+      "variants": {
+        "size": ["sm", "md", "touch"]
+      },
+      "states": ["off", "on", "focus-visible", "disabled"],
+      "tokenRoles": ["color.action.*", "color.border.*", "radius.pill", "motion.interaction.*"],
+      "a11y": {
+        "role": "switch (aria-checked)",
+        "name": "required by type: `label` → aria-label",
+        "keys": ["Enter / Space: toggle"],
+        "focus": "native button"
+      },
+      "do": [
+        "Use for a setting that takes effect at once",
+        "Show the saved state optimistically and roll back on error"
+      ],
+      "dont": [
+        "Use inside a form that only saves on submit: use a checkbox",
+        "Put \"on/off\" in the label; the switch already says it"
+      ],
+      "example": "atoms-inputs-toggle--default",
+      "replaces": ["$lib/components/ui Toggle (legacy props adapter)"]
+    },
+    {
+      "id": "navigation.tabs",
+      "import": "import { Tabs } from '$lib/components/ui';",
+      "source": "src/lib/components/ui/Tabs.svelte",
+      "summary": "A tab strip that switches panels in place. Arrow keys move between tabs; the panels use the ids it derives from `id`.",
+      "keywords": ["tabs", "tab bar", "switch view", "sections", "tablist"],
+      "props": [
+        {
+          "name": "aria-label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "fitted",
+          "type": "boolean",
+          "required": false,
+          "default": "false",
+          "description": "Stretch tabs to fill the row."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "required": true,
+          "description": "Stable base ID used by the matching `tabpanel` elements."
+        },
+        {
+          "name": "onValueChange",
+          "type": "(value: string) => void",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "\"md\" | \"sm\"",
+          "required": false,
+          "default": "'md'"
+        },
+        {
+          "name": "tabs",
+          "type": "TabItem[]",
+          "required": true
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": false,
+          "default": "tabs[0]?.value ?? ''",
+          "bindable": true,
+          "description": "Bindable active tab value."
+        }
+      ],
+      "variants": {
+        "size": ["sm", "md"]
+      },
+      "states": ["default", "active", "hover", "focus-visible", "disabled"],
+      "tokenRoles": ["color.text.*", "color.action.*", "space.control.*", "motion.interaction.*"],
+      "a11y": {
+        "role": "tablist / tab",
+        "name": "required by type: `aria-label` for the list; each tab is named by its label",
+        "keys": [
+          "Left / Right (and Up / Down): next or previous enabled tab, wrapping",
+          "Home / End: first or last tab"
+        ],
+        "focus": "roving: arrow keys move focus and select"
+      },
+      "do": [
+        "Give each panel role=\"tabpanel\", `id=\"{id}-panel-{value}\"` and `aria-labelledby=\"{id}-tab-{value}\"`",
+        "Bind `value` to the active tab"
+      ],
+      "dont": [
+        "Use tabs to navigate between pages: use navigation.section-nav",
+        "Hide content a user needs to compare across tabs"
+      ],
+      "example": "atoms-layout-tabs--default",
+      "replaces": []
+    },
+    {
+      "id": "feedback.status-dot",
+      "import": "import { StatusDot } from '$lib/components/ui';",
+      "source": "src/lib/components/ui/StatusDot.svelte",
+      "summary": "A coloured dot for a live state; `label` turns it into a chip whose label shows on hover or when `expanded`.",
+      "keywords": ["status dot", "indicator", "online", "live", "presence"],
+      "props": [
+        {
+          "name": "expanded",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "\"lg\" | \"md\" | \"sm\"",
+          "required": false,
+          "default": "'md'",
+          "description": "Plain-dot variant only."
+        },
+        {
+          "name": "state",
+          "type": "\"active\" | \"attention\" | \"disabled\"",
+          "required": false,
+          "description": "Labeled chip variant."
+        },
+        {
+          "name": "status",
+          "type": "\"aborted\" | \"idle\" | \"running\" | \"thinking\"",
+          "required": false,
+          "description": "Plain animated-dot variant (ported from the retired decorations/StatusDot)."
+        }
+      ],
+      "variants": {
+        "state": ["active", "attention", "disabled"],
+        "expanded": ["false", "true"]
+      },
+      "states": ["collapsed", "expanded"],
+      "tokenRoles": ["color.status.*", "motion.status.*"],
+      "a11y": {
+        "role": "img (the chip, with `state` + `label`); the plain `status` dot is silent",
+        "name": "the chip: `label` rides aria-label, so the state is spoken even when the text is hidden"
+      },
+      "do": ["Use the chip (`state` + `label`) when the dot is the only sign of the state"],
+      "dont": ["Use the plain `status` dot as the only signal of a state: it is not announced"],
+      "example": "atoms-feedback-statusdot--labeled-chip",
+      "replaces": []
+    },
+    {
+      "id": "feedback.spinner",
+      "import": "import { Spinner } from '@minion-stack/ui';",
+      "source": "@minion-stack/ui/dist/Spinner.svelte",
+      "summary": "An indeterminate loading indicator. With `label` it is announced as a status; without it, it is hidden from assistive technology.",
+      "keywords": ["spinner", "loading", "busy", "progress", "wait"],
+      "props": [
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "\"lg\" | \"md\" | \"sm\" | \"xs\"",
+          "required": false,
+          "default": "'md'"
+        }
+      ],
+      "variants": {
+        "size": ["xs", "sm", "md", "lg"]
+      },
+      "states": ["active"],
+      "tokenRoles": ["color.action.*", "motion.loading.*"],
+      "a11y": {
+        "role": "status (with label) or hidden",
+        "name": "`label` → aria-label; omit it only when nearby text already says it is loading"
+      },
+      "do": [
+        "Pass `label` when the spinner is the only sign of loading",
+        "Use primitive.button `loading` for a busy button"
+      ],
+      "dont": [
+        "Show a page-level spinner for a list: use feedback.skeleton or feedback.async-boundary"
+      ],
+      "example": "atoms-feedback-spinner--default",
+      "replaces": ["$lib/components/ui Spinner (legacy props adapter)"]
+    },
+    {
+      "id": "feedback.skeleton",
+      "import": "import { Skeleton } from '@minion-stack/ui';",
+      "source": "@minion-stack/ui/dist/Skeleton.svelte",
+      "summary": "A placeholder shape (text lines, rectangle or circle) while content loads.",
+      "keywords": ["skeleton", "placeholder", "loading", "shimmer"],
+      "props": [
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "lines",
+          "type": "number",
+          "required": false,
+          "default": "1"
+        },
+        {
+          "name": "shape",
+          "type": "\"circle\" | \"rect\" | \"text\"",
+          "required": false,
+          "default": "'rect'"
+        }
+      ],
+      "variants": {
+        "shape": ["text", "rect", "circle"]
+      },
+      "states": ["loading"],
+      "tokenRoles": ["color.surface.*", "radius.*", "motion.loading.*"],
+      "a11y": {
+        "role": "status (with label) or hidden",
+        "name": "`label` → aria-label; without it the placeholder is silent"
+      },
+      "do": [
+        "Match the shape of the content that will replace it",
+        "Label one skeleton per region, not every line"
+      ],
+      "dont": ["Keep a skeleton after the request fails: show the error state"],
+      "example": "atoms-feedback-skeleton--card-placeholder",
+      "replaces": ["$lib/components/ui Skeleton (legacy props adapter)"]
+    },
+    {
+      "id": "feedback.empty-state",
+      "import": "import { EmptyState } from '$lib/components/ui';",
+      "source": "src/lib/components/ui/EmptyState.svelte",
+      "summary": "A message for a view with nothing to show: icon, title, optional description and recovery action.",
+      "keywords": ["empty state", "no results", "nothing here", "zero state", "blank slate"],
+      "props": [
+        {
+          "name": "action",
+          "type": "Snippet<[]>",
+          "required": false,
+          "description": "Primary recovery action(s) — buttons, links."
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "compact",
+          "type": "boolean",
+          "required": false,
+          "default": "false",
+          "description": "Tightens vertical padding for inline/embedded use."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "icon",
+          "type": "{}",
+          "required": false,
+          "description": "lucide icon component shown in the medallion."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "tone",
+          "type": "\"error\" | \"neutral\"",
+          "required": false,
+          "default": "'neutral'"
+        }
+      ],
+      "variants": {
+        "tone": ["neutral", "error"],
+        "compact": ["false", "true"]
+      },
+      "states": ["default", "with-action"],
+      "tokenRoles": ["color.text.*", "color.status.*", "space.section.*", "type.*"],
+      "a11y": {
+        "role": "none (heading + text)",
+        "name": "its `title` renders as an <h3>"
+      },
+      "do": [
+        "Say what is missing and offer the next step in `action`",
+        "Use `tone=\"error\"` only for a failure, with a retry"
+      ],
+      "dont": [
+        "Show it for \"no permission\": use feedback.async-boundary `forbidden`",
+        "Show it while still loading"
+      ],
+      "example": "atoms-feedback-emptystate--with-action",
+      "replaces": []
+    },
+    {
+      "id": "feedback.async-boundary",
+      "import": "import { AsyncBoundary } from '$lib/components/ui/foundations';",
+      "source": "src/lib/components/ui/foundations/AsyncBoundary.svelte",
+      "summary": "One component for the six states of loaded data: loading, ready, empty, error, forbidden and unavailable. `state.kind` picks the view.",
+      "keywords": ["loading", "error state", "empty", "forbidden", "retry", "async", "data states"],
+      "props": [
+        {
+          "name": "children",
+          "type": "Snippet<[]>",
+          "required": false
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "compact",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "emptyAction",
+          "type": "Snippet<[]>",
+          "required": false
+        },
+        {
+          "name": "forbiddenAction",
+          "type": "Snippet<[]>",
+          "required": false
+        },
+        {
+          "name": "loading",
+          "type": "Snippet<[]>",
+          "required": false
+        },
+        {
+          "name": "state",
+          "type": "AsyncBoundaryState",
+          "required": true
+        },
+        {
+          "name": "unavailableAction",
+          "type": "Snippet<[]>",
+          "required": false
+        }
+      ],
+      "variants": {
+        "state": ["loading", "ready", "empty", "error", "forbidden", "unavailable"],
+        "compact": ["false", "true"]
+      },
+      "states": ["loading", "ready", "empty", "error", "forbidden", "unavailable"],
+      "tokenRoles": ["color.surface.*", "color.status.*", "space.section.*"],
+      "a11y": {
+        "role": "section (aria-busy while loading); state messages are role=\"status\", forbidden is a named region",
+        "name": "each state shows its own title as an <h3>"
+      },
+      "do": [
+        "Give `retry` on recoverable error and unavailable states",
+        "Supply localized, domain-specific titles for empty and unavailable"
+      ],
+      "dont": [
+        "Show permission problems as empty data",
+        "Stack your own spinner, empty and error blocks around it"
+      ],
+      "example": "components-data-collectionstate--failed",
+      "replaces": ["local {#if loading}/{:else if error} ladders"]
+    },
+    {
+      "id": "overlay.dialog",
+      "import": "import { Dialog } from '$lib/components/ui/foundations';",
+      "source": "src/lib/components/ui/foundations/Dialog.svelte",
+      "summary": "Modal dialog on the native <dialog>. For a yes/no decision use overlay.confirm-dialog; for a side panel use overlay.sheet.",
+      "keywords": ["dialog", "modal", "popup", "overlay", "form dialog", "window"],
+      "props": [
+        {
+          "name": "align",
+          "type": "\"center\" | \"top\"",
+          "required": false,
+          "default": "'center'",
+          "description": "`bare` only: `top` sits near the top of the screen (the command palette); the default\ncentres the caller's surface like any other dialog."
+        },
+        {
+          "name": "backdrop",
+          "type": "\"clear\" | \"dim\"",
+          "required": false,
+          "default": "'dim'",
+          "description": "`clear` = no dim or blur behind the dialog: for a small prompt anchored on a canvas,\nwhere the user must keep seeing what it refers to. Still modal."
+        },
+        {
+          "name": "children",
+          "type": "Snippet<[]>",
+          "required": false
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "describedBy",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "dirty",
+          "type": "boolean",
+          "required": false,
+          "default": "false",
+          "description": "The host considers its content unsaved regardless of local typing\n(e.g. a picker pick, a checkbox, a programmatic prefill). ORed with the\ndialog's own typed-input tracking."
+        },
+        {
+          "name": "dismissible",
+          "type": "boolean",
+          "required": false,
+          "default": "true"
+        },
+        {
+          "name": "footer",
+          "type": "Snippet<[]>",
+          "required": false
+        },
+        {
+          "name": "guardDismiss",
+          "type": "boolean",
+          "required": false,
+          "default": "true",
+          "description": "Set false to skip the discard-confirmation entirely (rare: a dialog\nthat is always safe to lose, e.g. a pure filter/search surface)."
+        },
+        {
+          "name": "header",
+          "type": "Snippet<[]>",
+          "required": false
+        },
+        {
+          "name": "hideClose",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "initialFocus",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "labelledBy",
+          "type": "string",
+          "required": "conditional"
+        },
+        {
+          "name": "onclose",
+          "type": "(reason: DialogCloseReason) => void",
+          "required": false
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "required": false,
+          "default": "false",
+          "bindable": true
+        },
+        {
+          "name": "placement",
+          "type": "\"bottom\" | \"left\" | \"right\"",
+          "required": false,
+          "default": "'right'"
+        },
+        {
+          "name": "presentation",
+          "type": "\"bare\" | \"dialog\" | \"sheet\"",
+          "required": false,
+          "default": "'dialog'"
+        },
+        {
+          "name": "role",
+          "type": "\"alertdialog\" | \"dialog\"",
+          "required": false,
+          "description": "`alertdialog` for a prompt that interrupts for a decision (confirmations)."
+        },
+        {
+          "name": "size",
+          "type": "\"lg\" | \"md\" | \"sm\" | \"xl\"",
+          "required": false,
+          "default": "'md'"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": "conditional"
+        },
+        {
+          "name": "variant",
+          "type": "\"canvas\" | \"crt\" | \"default\" | \"terminal\" | \"voxelized\"",
+          "required": false,
+          "default": "'default'"
+        }
+      ],
+      "variants": {
+        "size": ["sm", "md", "lg", "xl"],
+        "presentation": ["dialog", "sheet", "bare"],
+        "placement": ["left", "right", "bottom"],
+        "variant": ["default", "crt", "voxelized", "canvas", "terminal"]
+      },
+      "states": ["closed", "opening", "open", "closing"],
+      "tokenRoles": [
+        "color.overlay.*",
+        "color.surface.*",
+        "radius.overlay",
+        "shadow.overlay",
+        "layer.dialog"
+      ],
+      "a11y": {
+        "role": "dialog | alertdialog (`role`)",
+        "name": "required by type (DialogName): `title` or `labelledBy`",
+        "keys": [
+          "Escape: close (asks first when dirty)",
+          "Tab / Shift+Tab: stay inside the dialog"
+        ],
+        "focus": "moves in on open (`initialFocus` or first control); the page behind is inert; returns to the opener on close"
+      },
+      "do": [
+        "Put the form in children and the actions in `footer`",
+        "Pass `dirty` when a custom control changed something, so dismissing asks before discarding",
+        "Use `initialFocus` (a selector) to start on the first field"
+      ],
+      "dont": [
+        "Hand-write <dialog> or role=\"dialog\" markup (planned lint: raw-dialog)",
+        "Use the deprecated ui/Modal in new code",
+        "Build your own \"discard changes?\" prompt: `dirty` and `guardDismiss` already do it"
+      ],
+      "example": "atoms-overlays-dialog--edit-form",
+      "replaces": ["ui/Modal", "hand-made <dialog> / role=\"dialog\" overlays"]
+    },
+    {
+      "id": "overlay.confirm-dialog",
+      "import": "import { ConfirmDialog } from '$lib/components/ui/foundations';",
+      "source": "src/lib/components/ui/foundations/ConfirmDialog.svelte",
+      "summary": "A yes/no decision as an alert dialog. Keeps itself open and shows `failureMessage` when an async `onconfirm` rejects.",
+      "keywords": ["confirm", "are you sure", "delete", "destructive", "alert dialog", "yes no"],
+      "props": [
+        {
+          "name": "cancelLabel",
+          "type": "string",
+          "required": false,
+          "default": "m.common_cancel()"
+        },
+        {
+          "name": "confirmLabel",
+          "type": "string",
+          "required": false,
+          "default": "m.common_confirm()"
+        },
+        {
+          "name": "details",
+          "type": "Snippet<[]>",
+          "required": false
+        },
+        {
+          "name": "failureMessage",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "onclose",
+          "type": "(reason: DialogCloseReason) => void",
+          "required": false
+        },
+        {
+          "name": "onconfirm",
+          "type": "() => void | Promise<void>",
+          "required": true
+        },
+        {
+          "name": "onconfirmed",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "required": false,
+          "default": "false",
+          "bindable": true
+        },
+        {
+          "name": "retryable",
+          "type": "boolean",
+          "required": false,
+          "default": "true",
+          "description": "Disable repeated submission after an uncertain outcome; user must reconcile first."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "tone",
+          "type": "\"danger\" | \"default\"",
+          "required": false,
+          "default": "'default'"
+        },
+        {
+          "name": "variant",
+          "type": "\"canvas\" | \"crt\" | \"default\" | \"terminal\" | \"voxelized\"",
+          "required": false,
+          "default": "'default'"
+        }
+      ],
+      "variants": {
+        "tone": ["default", "danger"],
+        "variant": ["default", "crt", "voxelized", "canvas", "terminal"]
+      },
+      "states": ["closed", "open", "submitting", "error"],
+      "tokenRoles": [
+        "color.overlay.*",
+        "color.action.*",
+        "radius.overlay",
+        "shadow.overlay",
+        "layer.dialog"
+      ],
+      "a11y": {
+        "role": "alertdialog",
+        "name": "required by type: `title`; described by `message`",
+        "keys": ["Escape: cancel", "Enter: activate the focused button"],
+        "focus": "first focus on Cancel (the action that loses nothing); returns to the opener"
+      },
+      "do": [
+        "Use `tone=\"danger\"` for a destructive action and name the thing in `message`",
+        "Return a promise from `onconfirm` so the dialog shows progress and failure"
+      ],
+      "dont": ["Use window.confirm()", "Use it for a form: use overlay.dialog"],
+      "example": "atoms-overlays-confirmdialog--open",
+      "replaces": ["window.confirm()", "ad-hoc confirm modals"]
+    },
+    {
+      "id": "overlay.sheet",
+      "import": "import { Sheet } from '$lib/components/ui/foundations';",
+      "source": "src/lib/components/ui/foundations/Sheet.svelte",
+      "summary": "The dialog contract presented as a panel from the left, right or bottom edge.",
+      "keywords": ["sheet", "drawer", "side panel", "slide over", "bottom sheet"],
+      "props": [
+        {
+          "name": "children",
+          "type": "Snippet<[]>",
+          "required": false
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "describedBy",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "dirty",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "dismissible",
+          "type": "boolean",
+          "required": false,
+          "default": "true"
+        },
+        {
+          "name": "footer",
+          "type": "Snippet<[]>",
+          "required": false
+        },
+        {
+          "name": "guardDismiss",
+          "type": "boolean",
+          "required": false,
+          "default": "true"
+        },
+        {
+          "name": "header",
+          "type": "Snippet<[]>",
+          "required": false
+        },
+        {
+          "name": "hideClose",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "initialFocus",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "labelledBy",
+          "type": "string",
+          "required": "conditional"
+        },
+        {
+          "name": "onclose",
+          "type": "(reason: DialogCloseReason) => void",
+          "required": false
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "required": false,
+          "default": "false",
+          "bindable": true
+        },
+        {
+          "name": "placement",
+          "type": "\"bottom\" | \"left\" | \"right\"",
+          "required": false,
+          "default": "'right'"
+        },
+        {
+          "name": "size",
+          "type": "\"lg\" | \"md\" | \"sm\" | \"xl\"",
+          "required": false,
+          "default": "'md'"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": "conditional"
+        },
+        {
+          "name": "variant",
+          "type": "\"canvas\" | \"crt\" | \"default\" | \"terminal\" | \"voxelized\"",
+          "required": false,
+          "default": "'default'"
+        }
+      ],
+      "variants": {
+        "placement": ["left", "right", "bottom"],
+        "size": ["sm", "md", "lg", "xl"],
+        "variant": ["default", "crt", "voxelized", "canvas", "terminal"]
+      },
+      "states": ["closed", "opening", "open", "closing"],
+      "tokenRoles": [
+        "color.overlay.*",
+        "color.surface.*",
+        "shadow.overlay",
+        "layer.sheet",
+        "motion.overlay.*"
+      ],
+      "a11y": {
+        "role": "dialog",
+        "name": "required by type (DialogName): `title` or `labelledBy`",
+        "keys": ["Escape: close (asks first when dirty)", "Tab / Shift+Tab: stay inside"],
+        "focus": "same as overlay.dialog: moves in, page inert, returns to the opener"
+      },
+      "do": [
+        "Use for details or filters next to the content they belong to",
+        "`placement=\"bottom\"` on phone-first flows"
+      ],
+      "dont": ["Hand-write a fixed side panel with its own backdrop"],
+      "example": "atoms-overlays-sheet--right",
+      "replaces": ["hand-made drawers"]
+    },
+    {
+      "id": "overlay.draggable-window",
+      "import": "import { DraggableWindow } from '$lib/components/ui/foundations';",
+      "source": "src/lib/components/ui/foundations/DraggableWindow.svelte",
+      "summary": "A floating, non-modal window that can be moved and resized; below 768 px it becomes a full-screen task or a bottom sheet.",
+      "keywords": ["window", "floating panel", "draggable", "resizable", "non-modal"],
+      "props": [
+        {
+          "name": "children",
+          "type": "Snippet<[]>",
+          "required": true
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "compactPresentation",
+          "type": "\"fullscreen\" | \"sheet\"",
+          "required": false,
+          "default": "'fullscreen'"
+        },
+        {
+          "name": "dismissible",
+          "type": "boolean",
+          "required": false,
+          "default": "true"
+        },
+        {
+          "name": "fullscreen",
+          "type": "boolean",
+          "required": false,
+          "default": "false",
+          "bindable": true
+        },
+        {
+          "name": "height",
+          "type": "number",
+          "required": false,
+          "default": "580",
+          "bindable": true
+        },
+        {
+          "name": "keyboardInstructions",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "minHeight",
+          "type": "number",
+          "required": false,
+          "default": "280"
+        },
+        {
+          "name": "minWidth",
+          "type": "number",
+          "required": false,
+          "default": "360"
+        },
+        {
+          "name": "onclose",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "onfocus",
+          "type": "() => void",
+          "required": false
+        },
+        {
+          "name": "onmove",
+          "type": "(x: number, y: number) => void",
+          "required": false
+        },
+        {
+          "name": "onresize",
+          "type": "(width: number, height: number) => void",
+          "required": false
+        },
+        {
+          "name": "ontogglefullscreen",
+          "type": "(fullscreen: boolean) => void",
+          "required": false
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "required": false,
+          "default": "true",
+          "bindable": true
+        },
+        {
+          "name": "resizable",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "resizeLabel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "titleContent",
+          "type": "Snippet<[]>",
+          "required": false,
+          "description": "Interactive title-area content, such as a compact tab strip."
+        },
+        {
+          "name": "toolbar",
+          "type": "Snippet<[]>",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "\"canvas\" | \"crt\" | \"default\" | \"terminal\" | \"voxelized\"",
+          "required": false,
+          "default": "'default'"
+        },
+        {
+          "name": "width",
+          "type": "number",
+          "required": false,
+          "default": "760",
+          "bindable": true
+        },
+        {
+          "name": "x",
+          "type": "number",
+          "required": false,
+          "default": "96",
+          "bindable": true
+        },
+        {
+          "name": "y",
+          "type": "number",
+          "required": false,
+          "default": "80",
+          "bindable": true
+        }
+      ],
+      "variants": {
+        "variant": ["default", "crt", "voxelized", "canvas", "terminal"],
+        "compactPresentation": ["fullscreen", "sheet"]
+      },
+      "states": ["closed", "open", "dragging", "resizing", "maximized"],
+      "tokenRoles": [
+        "color.surface.*",
+        "color.border.*",
+        "radius.overlay",
+        "shadow.overlay",
+        "layer.window"
+      ],
+      "a11y": {
+        "role": "dialog (aria-modal=\"false\"), title bar is a toolbar",
+        "name": "required by type: `title`; `keyboardInstructions` is its description",
+        "keys": [
+          "Alt+Arrow: move",
+          "Alt+Shift+Arrow: resize",
+          "Ctrl with either: smaller step",
+          "Escape: close"
+        ],
+        "focus": "moves into the window on open and back to the opener on close"
+      },
+      "do": [
+        "Supply localized `keyboardInstructions`, and `resizeLabel` when resizable",
+        "Use for tools the user keeps open while working on the page"
+      ],
+      "dont": [
+        "Use the legacy ui/DraggableDialog in new code",
+        "Use it for a task that must be finished first: use overlay.dialog"
+      ],
+      "example": "atoms-overlays-draggablewindow--trigger",
+      "replaces": ["ui/DraggableDialog"]
+    },
+    {
+      "id": "overlay.popover",
+      "import": "import { Popover } from '$lib/components/ui';",
+      "source": "src/lib/components/ui/Popover.svelte",
+      "summary": "A floating panel anchored to a trigger button, for rich content or small forms (Zag popover).",
+      "keywords": ["popover", "flyout", "floating panel", "anchored panel"],
+      "props": [
+        {
+          "name": "bare",
+          "type": "boolean",
+          "required": false,
+          "default": "false",
+          "description": "Skip the default surface-3 styling — child brings its own panel."
+        },
+        {
+          "name": "children",
+          "type": "Snippet<[]>",
+          "required": true,
+          "description": "Floating panel content."
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''",
+          "description": "Passthrough class for the floating panel."
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": false,
+          "description": "Accessible name for icon-only triggers (the inner snippet can't name the button)."
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "required": false,
+          "default": "undefined",
+          "bindable": true,
+          "description": "Controlled open state (bindable)."
+        },
+        {
+          "name": "placement",
+          "type": "\"bottom\" | \"bottom-end\" | \"left\" | \"right\" | \"top\"",
+          "required": false,
+          "default": "'bottom'"
+        },
+        {
+          "name": "trigger",
+          "type": "Snippet<[]>",
+          "required": true,
+          "description": "Trigger content (rendered inside the Zag-wired <button>)."
+        },
+        {
+          "name": "viewportContained",
+          "type": "boolean",
+          "required": false,
+          "default": "false",
+          "description": "Opt in for wide dynamic panels that must shrink to the visual viewport."
+        }
+      ],
+      "variants": {
+        "placement": ["top", "right", "bottom", "left", "bottom-end"]
+      },
+      "states": ["closed", "open"],
+      "tokenRoles": [
+        "color.surface.*",
+        "color.border.*",
+        "radius.popover",
+        "shadow.popover",
+        "layer.popover"
+      ],
+      "a11y": {
+        "role": "dialog (non-modal) opened by a button",
+        "name": "the trigger: its text, or `label` for an icon-only trigger",
+        "keys": ["Enter / Space on the trigger: open", "Escape: close"],
+        "focus": "moves into the panel on open; returns to the trigger on close"
+      },
+      "do": [
+        "Pass `label` when the trigger is only an icon",
+        "Use `viewportContained` for wide panels on phones"
+      ],
+      "dont": [
+        "Use it for a list of actions: use overlay.dropdown",
+        "Put a second popover inside it"
+      ],
+      "example": "atoms-overlays-popover--open",
+      "replaces": []
+    },
+    {
+      "id": "overlay.dropdown",
+      "import": "import { Dropdown } from '$lib/components/ui';",
+      "source": "src/lib/components/ui/Dropdown.svelte",
+      "summary": "A menu of actions or links opened from a trigger (Zag menu). Items come from `items`; a divider row separates groups.",
+      "keywords": ["dropdown", "menu", "actions menu", "more", "overflow menu", "kebab"],
+      "props": [
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''",
+          "description": "Passthrough class for the floating content panel."
+        },
+        {
+          "name": "item",
+          "type": "Snippet<[{ item: DropdownItem; highlighted: boolean; }]>",
+          "required": false,
+          "description": "Optional custom item renderer (overrides the default row markup)."
+        },
+        {
+          "name": "items",
+          "type": "DropdownItem[]",
+          "required": true
+        },
+        {
+          "name": "onSelect",
+          "type": "(value: string) => void",
+          "required": false
+        },
+        {
+          "name": "placement",
+          "type": "\"bottom\" | \"left\" | \"right\" | \"top\"",
+          "required": false,
+          "default": "'bottom'"
+        },
+        {
+          "name": "trigger",
+          "type": "Snippet<[]>",
+          "required": true,
+          "description": "Trigger button content (rendered inside the Zag-wired <button>)."
+        }
+      ],
+      "variants": {
+        "placement": ["top", "right", "bottom", "left"]
+      },
+      "states": ["closed", "open", "item-hover", "item-disabled"],
+      "tokenRoles": [
+        "color.surface.*",
+        "color.action.*",
+        "radius.popover",
+        "shadow.popover",
+        "layer.popover"
+      ],
+      "a11y": {
+        "role": "menu / menuitem",
+        "name": "the trigger’s text; each item by its label (`ariaLabel` when a custom row shows state)",
+        "keys": [
+          "Enter / Space / ArrowDown on the trigger: open",
+          "Up / Down: move",
+          "Enter: choose",
+          "Escape or Tab: close and return to the trigger"
+        ],
+        "focus": "one tab stop; returns to the trigger"
+      },
+      "do": ["Use `href` on an item that navigates", "Mark destructive items with `danger`"],
+      "dont": [
+        "Use it to choose a form value: use form.select or a Combobox",
+        "Put a form inside: use overlay.popover"
+      ],
+      "example": "atoms-overlays-dropdown--open",
+      "replaces": []
+    },
+    {
+      "id": "overlay.tooltip",
+      "import": "import { Tooltip } from '$lib/components/ui';",
+      "source": "src/lib/components/ui/Tooltip.svelte",
+      "summary": "A short hint on hover or keyboard focus; `content` for rich text, `interactive` for a panel the pointer may enter.",
+      "keywords": ["tooltip", "hint", "hover text", "title"],
+      "props": [
+        {
+          "name": "asChild",
+          "type": "boolean",
+          "required": false,
+          "default": "false",
+          "description": "Spread trigger props onto your own element instead of a wrapper span."
+        },
+        {
+          "name": "bare",
+          "type": "boolean",
+          "required": false,
+          "default": "false",
+          "description": "Skip the default label styling — the caller brings its own panel."
+        },
+        {
+          "name": "children",
+          "type": "Snippet<[(Record<string, unknown> | undefined)?]>",
+          "required": true,
+          "description": "Trigger. By default the trigger is wrapped in a `<span>` that carries the\nZag trigger props — ergonomic for inline help icons. Pass `asChild` to\nskip the wrapper and receive the trigger props as the snippet argument,\nspreading them onto your own focusable element (needed when the trigger is\na flex/grid item, e.g. nav rows, so layout isn't disturbed)."
+        },
+        {
+          "name": "closeDelay",
+          "type": "number",
+          "required": false,
+          "default": "100"
+        },
+        {
+          "name": "content",
+          "type": "Snippet<[]>",
+          "required": false,
+          "description": "Rich tooltip content (inline `{#snippet content()}`). Wins over `label`."
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false,
+          "default": "false",
+          "description": "When true, render the trigger plainly — no hover tooltip."
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "required": false,
+          "description": "Stable id for the machine. Falls back to a generated one."
+        },
+        {
+          "name": "interactive",
+          "type": "boolean",
+          "required": false,
+          "default": "false",
+          "description": "Interactive content (buttons/links inside the panel). Keeps the panel open\nwhile the pointer travels from the trigger into it — Zag's own hover-intent\n— instead of closing the instant the trigger is left. Escape still closes\nit and focus is never trapped."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": false,
+          "description": "Simple string content (the common path)."
+        },
+        {
+          "name": "openDelay",
+          "type": "number",
+          "required": false,
+          "default": "200"
+        },
+        {
+          "name": "placement",
+          "type": "\"bottom\" | \"left\" | \"right\" | \"top\"",
+          "required": false,
+          "default": "'top'"
+        },
+        {
+          "name": "tapToOpen",
+          "type": "boolean",
+          "required": false,
+          "default": "false",
+          "description": "Coarse pointers never hover, and Zag ignores touch pointer moves and\npointer-modality focus, so a label that must be reachable by TOUCH (a\ntruncated header, HC-023) opts in: a tap on the trigger toggles the\npanel. Escape, blur and a tap elsewhere still close it."
+        }
+      ],
+      "variants": {
+        "placement": ["top", "right", "bottom", "left"]
+      },
+      "states": ["hidden", "visible"],
+      "tokenRoles": ["color.inverse.*", "type.caption", "radius.tooltip", "layer.tooltip"],
+      "a11y": {
+        "role": "tooltip",
+        "name": "its `label` describes the trigger; the trigger still needs its own name",
+        "keys": ["focus the trigger: show", "Escape: hide"],
+        "focus": "does not take focus"
+      },
+      "do": [
+        "Use `asChild` to put the trigger props on your own element",
+        "Use `tapToOpen` where the hint matters on touch"
+      ],
+      "dont": [
+        "Put essential information or actions only in a tooltip",
+        "Use `title=\"\"` attributes instead"
+      ],
+      "example": "atoms-overlays-tooltip--hovered",
+      "replaces": []
+    },
+    {
+      "id": "layout.app-viewport",
+      "import": "import { AppViewport } from '$lib/components/ui/foundations';",
+      "source": "src/lib/components/ui/foundations/AppViewport.svelte",
+      "summary": "The outermost frame of the signed-in app: owns the dynamic viewport height and safe areas, never document scroll.",
+      "keywords": ["viewport", "app shell", "safe area", "root layout"],
+      "props": [
+        {
+          "name": "children",
+          "type": "Snippet<[]>",
+          "required": true
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "decoration",
+          "type": "\"crt\" | \"default\" | \"voxelized\"",
+          "required": false,
+          "default": "'default'"
+        },
+        {
+          "name": "density",
+          "type": "\"comfortable\" | \"compact\"",
+          "required": false,
+          "default": "'comfortable'"
+        }
+      ],
+      "variants": {
+        "density": ["comfortable", "compact"],
+        "decoration": ["default", "crt", "voxelized"]
+      },
+      "states": ["compact", "medium", "wide"],
+      "tokenRoles": ["color.canvas", "layout.viewport.*", "space.safe-area.*"],
+      "a11y": {
+        "role": "none (frame)",
+        "name": "not named"
+      },
+      "do": ["Mount it once, in the root layout"],
+      "dont": ["Add another 100vh / 100dvh wrapper inside it"],
+      "example": "layouts-crm-customers--default",
+      "replaces": []
+    },
+    {
+      "id": "layout.section-shell",
+      "import": "import { SectionShell } from '$lib/components/ui/foundations';",
+      "source": "src/lib/components/ui/foundations/SectionShell.svelte",
+      "summary": "A module frame: section navigation beside (wide) or above (narrow) the module’s pages.",
+      "keywords": ["section shell", "module layout", "sidebar layout", "split layout"],
+      "props": [
+        {
+          "name": "children",
+          "type": "Snippet<[]>",
+          "required": true
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "mode",
+          "type": "\"responsive\" | \"split\" | \"stacked\"",
+          "required": false,
+          "default": "'responsive'"
+        },
+        {
+          "name": "navigation",
+          "type": "Snippet<[]>",
+          "required": false
+        },
+        {
+          "name": "variant",
+          "type": "\"canvas\" | \"default\" | \"terminal\"",
+          "required": false,
+          "default": "'default'"
+        }
+      ],
+      "variants": {
+        "mode": ["responsive", "stacked", "split"],
+        "variant": ["default", "canvas", "terminal"]
+      },
+      "states": ["compact", "medium", "wide"],
+      "tokenRoles": ["color.canvas", "color.border.*", "layout.section.*"],
+      "a11y": {
+        "role": "none (frame); its navigation snippet holds the landmark",
+        "name": "not named"
+      },
+      "do": [
+        "Put navigation.section-nav in the `navigation` snippet",
+        "Use it in a module’s +layout.svelte"
+      ],
+      "dont": ["Hand-write a two-column module layout"],
+      "example": "layouts-crm-customers--default",
+      "replaces": []
+    },
+    {
+      "id": "navigation.section-nav",
+      "import": "import { SectionNav } from '$lib/components/ui/foundations';",
+      "source": "src/lib/components/ui/foundations/SectionNav.svelte",
+      "summary": "A module’s page list: a rail at wide widths, a labelled strip below 1280 px, with optional search, groups and footer.",
+      "keywords": ["section nav", "sub navigation", "module nav", "sidebar", "side menu"],
+      "props": [
+        {
+          "name": "activeId",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "ariaLabel",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "collapse",
+          "type": "{ href: string; label: string; }",
+          "required": false,
+          "description": "Collapse-by-purpose (spec 013): below 768px the index strip gives way to\none back row to the section's parent route (`href`, labelled `label`)\nwhenever the active item is NOT that parent — the parent page keeps the\nfull index. No new routes: `href` is the existing section root."
+        },
+        {
+          "name": "footer",
+          "type": "Snippet<[]>",
+          "required": false,
+          "description": "Persistent section context, such as the active POS shift."
+        },
+        {
+          "name": "items",
+          "type": "SectionNavItem[] | SectionNavGroup[]",
+          "required": true
+        },
+        {
+          "name": "layout",
+          "type": "\"primary\" | \"responsive\"",
+          "required": false,
+          "default": "'responsive'",
+          "description": "Primary shell navigation stays vertical at every viewport width."
+        },
+        {
+          "name": "onSelect",
+          "type": "(id: string) => void",
+          "required": false
+        },
+        {
+          "name": "search",
+          "type": "{ enabled: boolean; placeholder?: string | undefined; }",
+          "required": false
+        },
+        {
+          "name": "searchQuery",
+          "type": "string",
+          "required": false,
+          "default": "''",
+          "bindable": true
+        }
+      ],
+      "variants": {},
+      "states": ["default", "active", "hover", "focus-visible", "disabled"],
+      "tokenRoles": [
+        "color.navigation.*",
+        "space.navigation.*",
+        "radius.control",
+        "layout.section-nav.*"
+      ],
+      "a11y": {
+        "role": "complementary (aside) containing navigation; groups are role=\"group\"",
+        "name": "required by type: `ariaLabel`; groups by their label",
+        "keys": ["Tab: through the links (native)"],
+        "focus": "native links"
+      },
+      "do": [
+        "Mark the current page with `activeId` (rendered as aria-current=\"page\")",
+        "Leave `href` off a disabled destination"
+      ],
+      "dont": ["Use it for in-page tabs: use navigation.tabs"],
+      "example": "layouts-crm-customers--default",
+      "replaces": ["ui/SideNav in module layouts"]
+    },
+    {
+      "id": "layout.page-shell",
+      "import": "import { PageShell } from '$lib/components/ui/foundations';",
+      "source": "src/lib/components/ui/foundations/PageShell.svelte",
+      "summary": "The frame of one page: declares its archetype and which element owns scrolling.",
+      "keywords": ["page shell", "page layout", "scroll owner", "main"],
+      "props": [
+        {
+          "name": "archetype",
+          "type": "\"canvas\" | \"collection\" | \"dashboard\" | \"form\" | \"master-detail\" | \"public\" | \"record-detail\" | \"terminal\" | \"workspace\"",
+          "required": true
+        },
+        {
+          "name": "children",
+          "type": "Snippet<[]>",
+          "required": true
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "direction",
+          "type": "\"column\" | \"row\"",
+          "required": false,
+          "default": "'column'"
+        },
+        {
+          "name": "labelledBy",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "landmark",
+          "type": "boolean",
+          "required": false,
+          "default": "true"
+        },
+        {
+          "name": "scroll",
+          "type": "\"none\" | \"page\" | \"region\"",
+          "required": false,
+          "default": "'page'"
+        },
+        {
+          "name": "variant",
+          "type": "\"canvas\" | \"crt\" | \"default\" | \"terminal\" | \"voxelized\"",
+          "required": false,
+          "default": "'default'"
+        }
+      ],
+      "variants": {
+        "archetype": [
+          "dashboard",
+          "collection",
+          "record-detail",
+          "form",
+          "master-detail",
+          "workspace",
+          "canvas",
+          "terminal",
+          "public"
+        ],
+        "scroll": ["page", "region", "none"],
+        "variant": ["default", "crt", "voxelized", "canvas", "terminal"]
+      },
+      "states": ["compact", "medium", "wide"],
+      "tokenRoles": ["color.canvas", "layout.content.*", "space.page.*"],
+      "a11y": {
+        "role": "main (when no ancestor renders one), otherwise a plain block",
+        "name": "`labelledBy` → the page heading id (layout.page-header `titleId`)"
+      },
+      "do": [
+        "Pick one `archetype` and one scroll owner (`scroll`)",
+        "Pass the PageHeader heading id as `labelledBy`"
+      ],
+      "dont": [
+        "Wrap an old page recipe in it instead of deleting the recipe",
+        "Nest two PageShells"
+      ],
+      "example": "layouts-crm-customers--default",
+      "replaces": []
+    },
+    {
+      "id": "layout.public-task-shell",
+      "import": "import { PublicTaskShell } from '$lib/components/ui/foundations';",
+      "source": "src/lib/components/ui/foundations/PublicTaskShell.svelte",
+      "summary": "The whole page for a signed-out task (login, recovery, invitation, joining, booking): branded chrome, title, scrolling and safe areas.",
+      "keywords": ["public page", "login", "auth layout", "onboarding", "booking", "signed out"],
+      "props": [
+        {
+          "name": "children",
+          "type": "Snippet<[]>",
+          "required": true
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "eyebrow",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "footer",
+          "type": "Snippet<[]>",
+          "required": false
+        },
+        {
+          "name": "hero",
+          "type": "Snippet<[]>",
+          "required": false
+        },
+        {
+          "name": "icon",
+          "type": "Snippet<[]>",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "\"medium\" | \"narrow\" | \"wide\"",
+          "required": false,
+          "default": "'narrow'"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "tone",
+          "type": "\"danger\" | \"default\" | \"success\" | \"warning\"",
+          "required": false,
+          "default": "'default'"
+        }
+      ],
+      "variants": {
+        "size": ["narrow", "medium", "wide"],
+        "tone": ["default", "success", "warning", "danger"]
+      },
+      "states": ["default", "success", "warning", "danger", "compact", "medium", "wide"],
+      "tokenRoles": [
+        "color.canvas",
+        "color.surface.*",
+        "color.status.*",
+        "layout.viewport.*",
+        "space.safe-area.*",
+        "shadow.overlay",
+        "motion.entrance.*"
+      ],
+      "a11y": {
+        "role": "main, with the task panel as a region named by its title",
+        "name": "required by type: `title` (the page’s <h1>)"
+      },
+      "do": [
+        "`size=\"narrow\"` for one-column credentials, `medium` for multi-step, `wide` only for grids",
+        "Use `tone` only for the final state (success, warning, danger)"
+      ],
+      "dont": [
+        "Add another full-height wrapper or panel inside it",
+        "Put essential information in `hero`: it is decorative"
+      ],
+      "example": "atoms-layout-publictaskshell--sign-in",
+      "replaces": []
+    },
+    {
+      "id": "layout.page-header",
+      "import": "import { PageHeader } from '$lib/components/ui';",
+      "source": "src/lib/components/ui/PageHeader.svelte",
+      "summary": "The top of a page: the <h1>, subtitle and actions ranked primary, secondary and overflow.",
+      "keywords": ["page header", "title", "heading", "h1", "page actions", "toolbar"],
+      "props": [
+        {
+          "name": "accessTarget",
+          "type": "string",
+          "required": false,
+          "description": "Explicit organization-policy target; null disables static main-page inference."
+        },
+        {
+          "name": "actions",
+          "type": "Snippet<[]>",
+          "required": false
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "documentTitle",
+          "type": "boolean",
+          "required": false,
+          "default": "true",
+          "description": "The browser title this header gives the page: \"<title> · <hub name>\" (spec 151).\nThe deepest `<title>` wins in Svelte, so a page that sets its own in\n`<svelte:head>` passes `false` to keep it; `page-title.test.ts` enforces that."
+        },
+        {
+          "name": "leading",
+          "type": "Snippet<[]>",
+          "required": false,
+          "description": "Leading slot before the title (e.g. a back button or icon)."
+        },
+        {
+          "name": "overflowActions",
+          "type": "Snippet<[]>",
+          "required": false,
+          "description": "Menu trigger for compact secondary actions."
+        },
+        {
+          "name": "primaryActions",
+          "type": "Snippet<[]>",
+          "required": false,
+          "description": "The page's ONE dominant action (spec 013 action scope: `page`). Remains\nvisible at every viewport. A second primary never belongs here — fold it\ninto `secondaryActions` (inline at medium/wide) or `overflowActions`\n(compact menu). DEV warns when the slot renders more than one element;\n`action-scope.test.ts` scans the pilot pages."
+        },
+        {
+          "name": "secondaryActions",
+          "type": "Snippet<[]>",
+          "required": false,
+          "description": "Inline at medium/wide; wraps at compact unless an overflow menu is supplied."
+        },
+        {
+          "name": "sticky",
+          "type": "boolean",
+          "required": false,
+          "default": "true",
+          "description": "Sticky to the top of the scroll container (content scrolls underneath)."
+        },
+        {
+          "name": "subtitle",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "titleContent",
+          "type": "Snippet<[string]>",
+          "required": false,
+          "description": "Replaces the plain `<h1>{title}</h1>` with custom markup (e.g. an\ninline-editable heading) — receives the stable heading id to apply to\nwhatever element stands in for it, so `aria-labelledby`/peek title\nlookup keeps working. `title` is still required (used for `<svelte:head>`\ntitles etc.) but is not rendered when this is passed."
+        },
+        {
+          "name": "titleId",
+          "type": "string",
+          "required": false,
+          "description": "Override the stable heading id used by PageShell's aria-labelledby."
+        }
+      ],
+      "variants": {
+        "sticky": ["false", "true"]
+      },
+      "states": ["default", "with-subtitle", "with-actions"],
+      "tokenRoles": [
+        "color.canvas",
+        "color.border.*",
+        "space.page.*",
+        "type.page-title",
+        "layer.sticky"
+      ],
+      "a11y": {
+        "role": "none (a <header> holding the page <h1>)",
+        "name": "required by type: `title`; `titleId` lets layout.page-shell point at it",
+        "focus": "native; on compact screens secondary actions move into the overflow menu"
+      },
+      "do": [
+        "Classify actions into `primaryActions`, `secondaryActions` and `overflowActions`",
+        "One page header per page"
+      ],
+      "dont": ["Use the deprecated `actions` snippet in new code", "Add a second <h1> on the page"],
+      "example": "atoms-layout-pageheader--full",
+      "replaces": []
+    },
+    {
+      "id": "layout.page-body",
+      "import": "import { PageBody } from '$lib/components/ui/foundations';",
+      "source": "src/lib/components/ui/foundations/PageBody.svelte",
+      "summary": "The content area of a page: width (full, content, reading), padding and whether it is the scroll region.",
+      "keywords": ["page body", "content", "container", "max width"],
+      "props": [
+        {
+          "name": "children",
+          "type": "Snippet<[]>",
+          "required": true
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "padding",
+          "type": "\"compact\" | \"default\" | \"none\"",
+          "required": false,
+          "default": "'default'"
+        },
+        {
+          "name": "scroll",
+          "type": "\"inherit\" | \"none\" | \"region\"",
+          "required": false,
+          "default": "'inherit'"
+        },
+        {
+          "name": "width",
+          "type": "\"content\" | \"full\" | \"reading\"",
+          "required": false,
+          "default": "'full'"
+        }
+      ],
+      "variants": {
+        "width": ["full", "content", "reading"],
+        "padding": ["none", "compact", "default"],
+        "scroll": ["inherit", "region", "none"]
+      },
+      "states": ["compact", "medium", "wide"],
+      "tokenRoles": ["layout.content.*", "space.page.*"],
+      "a11y": {
+        "role": "none (container)",
+        "name": "not named"
+      },
+      "do": [
+        "Use `width=\"reading\"` for long text",
+        "`scroll=\"region\"` only when its PageShell has `scroll=\"region\"`"
+      ],
+      "dont": ["Add your own max-width / padding wrapper inside it"],
+      "example": "layouts-crm-customers--default",
+      "replaces": []
+    },
+    {
+      "id": "navigation.primary",
+      "import": "import GNav from '$lib/components/layout/GNav.svelte';",
+      "source": "src/lib/components/layout/GNav.svelte",
+      "summary": "Keyboard navigation chords for the whole app: press g, then a letter (h home, c CRM, p POS …). Shows a hint strip while armed.",
+      "keywords": ["keyboard shortcuts", "go to", "chords", "g then key", "navigation"],
+      "props": [],
+      "variants": {},
+      "states": ["expanded", "collapsed", "mobile-open"],
+      "tokenRoles": [
+        "color.navigation.*",
+        "space.navigation.*",
+        "layout.primary-nav.*",
+        "layer.navigation"
+      ],
+      "a11y": {
+        "role": "none (hint strip; the keys are the interface)",
+        "name": "not named",
+        "keys": ["g, then a letter: go to that module (about 1.5 s window)"]
+      },
+      "do": ["Mount once in the app shell"],
+      "dont": ["Assign `g` as a destination letter: it starts the chord"],
+      "example": "components-navigation-gnav--armed-press-g",
+      "replaces": []
+    },
+    {
+      "id": "navigation.topbar",
+      "import": "import Topbar from '$lib/components/layout/Topbar.svelte';",
+      "source": "src/lib/components/layout/Topbar.svelte",
+      "summary": "The app’s top bar: brand, module picker, command palette button, notifications and, on phones, the menu toggle.",
+      "keywords": ["top bar", "header", "app bar", "navbar"],
+      "props": [],
+      "variants": {},
+      "states": ["default", "menu-open", "offline"],
+      "tokenRoles": [
+        "color.navigation.*",
+        "space.navigation.*",
+        "layout.topbar.*",
+        "layer.navigation"
+      ],
+      "a11y": {
+        "role": "banner (header) containing the primary navigation landmark",
+        "name": "its controls are labelled (open command palette, toggle menu …)"
+      },
+      "do": ["Mount once in the app shell"],
+      "dont": ["Render a second top bar in a module layout"],
+      "example": "components-navigation-topbar--mobile-header",
+      "replaces": []
+    },
+    {
+      "id": "overlay.command-palette",
+      "import": "import CommandPalette from '$lib/components/layout/CommandPalette.svelte';",
+      "source": "src/lib/components/layout/CommandPalette.svelte",
+      "summary": "The Mod+K palette: a search box over commands and records, in a modal dialog.",
+      "keywords": ["command palette", "search", "cmd k", "quick actions", "jump to"],
+      "props": [],
+      "variants": {},
+      "states": ["closed", "open", "searching", "no-results"],
+      "tokenRoles": [
+        "color.overlay.*",
+        "color.surface.*",
+        "radius.overlay",
+        "shadow.overlay",
+        "layer.command"
+      ],
+      "a11y": {
+        "role": "dialog containing a combobox and listbox",
+        "name": "the input is named by its search placeholder text (aria-label)",
+        "keys": [
+          "Mod+K: toggle",
+          "Up / Down: move the active option",
+          "Enter: run",
+          "Escape: close"
+        ],
+        "focus": "focus in the search box; the page behind is inert; returns to where it was on close"
+      },
+      "do": ["Add commands through the command-palette state, not by forking the component"],
+      "dont": ["Mount a second palette"],
+      "example": "components-overlays-commandpalette--open",
+      "replaces": []
+    },
+    {
+      "id": "feedback.toaster",
+      "import": "import Toaster from '$lib/components/layout/Toaster.svelte';",
+      "source": "src/lib/components/layout/Toaster.svelte",
+      "summary": "The stack of toasts. Call toastSuccess / toastError / toastInfo / toastWarning / toastLoading from `$lib/state/ui/toast.svelte`; never mount it yourself.",
+      "keywords": ["toast", "notification", "snackbar", "flash message", "alert"],
+      "props": [],
+      "variants": {},
+      "states": ["empty", "single", "stacked"],
+      "tokenRoles": [
+        "color.status.*",
+        "radius.surface",
+        "shadow.overlay",
+        "layer.toast",
+        "motion.status.*"
+      ],
+      "a11y": {
+        "role": "group of toasts (not a live region)",
+        "name": "named by the notifications title; each toast is spoken by the shared announcer"
+      },
+      "do": [
+        "Use toastPromise / toastAsync for a request that takes time",
+        "Keep the title short and the outcome explicit"
+      ],
+      "dont": [
+        "Put the only copy of an error in a toast: show it next to the field or record too",
+        "Add your own aria-live region for the same message"
+      ],
+      "example": "components-overlays-toaster--success",
+      "replaces": []
+    }
+  ]
+}
