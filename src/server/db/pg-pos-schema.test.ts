@@ -124,5 +124,7 @@ describe('pos schema column sets match their migrations', () => {
     expect(cols(posTicketLines)).not.toContain('surcharges');
     expect(cols(posPayments)).not.toContain('surcharges');
     expect(cols(posShifts)).not.toContain('surcharges');
+    // spec 148 S2 — 20261129120000_pos_shifts_cash_count_due.sql.
+    expect(cols(posShifts)).toContain('cash_count_due');
   });
 });

@@ -73,6 +73,8 @@ export const posShifts = pgTable(
     expected: jsonb('expected'),
     counted: jsonb('counted'),
     note: text('note'),
+    /** Spec 148 S2: closed automatically after taking cash; the real count is still owed. */
+    cashCountDue: boolean('cash_count_due').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

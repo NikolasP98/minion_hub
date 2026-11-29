@@ -9,6 +9,7 @@ import { financeSyncFailedRule } from './finance-sync-failed';
 import { crmDniPendingRule } from './crm-dni-pending';
 import { crmBirthdayRule } from './crm-birthday';
 import { appointmentReconfirmRule } from './appointment-reconfirm';
+import { sunatPendingRule } from './sunat-pending';
 import type { Rule } from './types';
 
 export type { Rule, RuleResult } from './types';
@@ -36,4 +37,5 @@ export const INBOX_RULES: Rule[] = [
   crmDniPendingRule,
   crmBirthdayRule,
   appointmentReconfirmRule,
+  sunatPendingRule,
 ];

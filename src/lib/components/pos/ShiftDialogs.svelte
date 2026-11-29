@@ -97,6 +97,10 @@
   let counted = $state<Record<string, number>>({});
   let note = $state('');
   let expected = $state<Record<string, number>>({});
+  // Cash count only if the shift took cash (spec 148 S2): the drawer methods with a
+  // payment row this shift. Without any, the close is a plain confirmation.
+  let tookCash = $state<string[]>([]);
+  const cashMethods = $derived(countedMethods.filter((mth) => tookCash.includes(mth.id)));
   let pendingEmit = $state(0);
   // Confirm stays off until THIS opening's totals arrive (spec 116 FR-007).
   let totals = $state<'loading' | 'ready' | 'error'>('loading');
@@ -117,6 +121,7 @@
   async function loadTotals() {
     const gen = ++closeGen;
     expected = {};
+    tookCash = [];
     pendingEmit = 0;
     totals = 'loading';
     try {
@@ -134,6 +139,7 @@
         return;
       }
       const byMethod = data.summary.byMethod ?? {};
+      tookCash = Object.keys(byMethod);
       const float = data.shift.openingFloat ?? {};
       pendingEmit = data.summary.unemitted ?? 0;
       const next = { ...byMethod };
@@ -170,7 +176,7 @@
           headers: { 'Content-Type': 'application/json' },
           // Recorded methods are filled in by the server from its own totals.
           body: JSON.stringify({
-            counted: Object.fromEntries(countedMethods.map((mth) => [mth.id, counted[mth.id]])),
+            counted: Object.fromEntries(cashMethods.map((mth) => [mth.id, counted[mth.id]])),
             note: note || null,
           }),
         });
@@ -243,7 +249,7 @@
           <Button type="button" size="sm" onclick={loadTotals}>{m.common_retry()}</Button>
         </div>
       {/if}
-      {#each countedMethods as mth (mth.id)}
+      {#each cashMethods as mth (mth.id)}
         <div class="close-row">
           <span class="method">{mth.label}</span>
           <span class="cell">

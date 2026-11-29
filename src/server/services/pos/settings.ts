@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql, type SQL } from 'drizzle-orm';
 import type { EmissionDocType } from '$server/finance/emission';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
@@ -41,6 +41,21 @@ export function emissionAllowedByMethods(
 ): boolean {
   const byId = new Map(methods.map((m) => [m.id, m]));
   return payments.every((p) => byId.get(p.method)?.sunat !== false);
+}
+
+/** SQL twin of `emissionAllowedByMethods`: true when the ticket (`ticketId`, a column
+ *  or subquery reference) has a payment in a method marked "no se declara". */
+export function paidWithUndeclaredSql(
+  orgId: string,
+  ticketId: SQL,
+  methods: readonly Pick<PaymentMethod, 'id' | 'sunat'>[],
+): SQL {
+  const ids = methods.filter((m) => m.sunat === false).map((m) => m.id);
+  if (!ids.length) return sql`false`;
+  return sql`exists (select 1 from pos_payments p where p.org_id = ${orgId} and p.ticket_id = ${ticketId} and p.method in (${sql.join(
+    ids.map((id) => sql`${id}`),
+    sql`, `,
+  )}))`;
 }
 
 /**

@@ -1,8 +1,14 @@
 import type { LayoutServerLoad } from './$types';
 import { datasetCtx, isDenied } from '$server/auth/dataset-ctx';
-import { getPosSettings, getOpenShift, listOpenShifts } from '$server/services/pos.service';
+import {
+  getPosSettings,
+  getOpenShift,
+  listCashCountsDue,
+  listOpenShifts,
+} from '$server/services/pos.service';
 import { getUserNames } from '$server/services/user.service';
 import { countPosPendingWork } from '$server/services/pos-accounts.service';
+import { hasOrgCapability } from '$server/services/rbac.service';
 
 /** Auth guard for the whole /pos subtree; feed shift + settings state to
  *  PosNav/ShiftBanner. The module-toggle/kind 404 is enforced centrally by
@@ -33,10 +39,11 @@ export const load: LayoutServerLoad = async ({ locals, depends }) => {
       openerName: null,
       openShifts: ctx,
       posPendingWork: ctx,
+      cashCountsDue: [],
     };
   }
   const profileId = ctx.profileId ?? null;
-  const [posSettings, openShift, allOpenShifts, posPendingWork] = await Promise.all([
+  const [posSettings, openShift, allOpenShifts, posPendingWork, cashCountsDue] = await Promise.all([
     getPosSettings(ctx),
     // Shifts are per user: the banner shows the CALLER's own register.
     getOpenShift(ctx, profileId).catch(() => null),
@@ -44,6 +51,11 @@ export const load: LayoutServerLoad = async ({ locals, depends }) => {
     // Side-menu counter (Accounts badge): paid-not-scheduled PLUS
     // scheduled-not-charged. Fail-soft: 0 when POS tables are off.
     countPosPendingWork(ctx).catch(() => 0),
+    // Spec 148 S2: auto-closed shifts whose cash nobody counted yet (the prompt) —
+    // their expected amounts are manager data, so nobody else receives them.
+    hasOrgCapability(locals, 'pos', 'manage')
+      .then((ok) => (ok ? listCashCountsDue(ctx) : []))
+      .catch(() => []),
   ]);
 
   // Best-effort display names — shift rows only store the profile uuid
@@ -71,5 +83,6 @@ export const load: LayoutServerLoad = async ({ locals, depends }) => {
       openedByName: (s.openedBy && names.get(s.openedBy)) || null,
     })),
     posPendingWork,
+    cashCountsDue,
   };
 };

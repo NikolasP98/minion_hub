@@ -19,18 +19,20 @@ export const GET: RequestHandler = async ({ request }) => {
   const now = new Date();
   let closed = 0;
   let failed = 0;
+  let resent = 0;
   for (const orgId of orgIds) {
     try {
       const r = await autoCloseOrgShifts({ db: getCoreDb(), tenantId: orgId }, now);
       closed += r.closed;
       failed += r.failed;
+      resent += r.resent;
     } catch (e) {
       failed++;
       console.error('[pos] auto-close failed for org', orgId, e);
     }
   }
   return json(
-    { ok: failed === 0, orgs: orgIds.length, closed, failed },
+    { ok: failed === 0, orgs: orgIds.length, closed, failed, resent },
     { status: failed ? 500 : 200 },
   );
 };

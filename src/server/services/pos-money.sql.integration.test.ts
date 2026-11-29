@@ -95,8 +95,8 @@ beforeAll(async () => {
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id text NOT NULL,
       status text NOT NULL DEFAULT 'open', opened_by uuid, opened_at timestamptz NOT NULL DEFAULT now(),
       opening_float jsonb NOT NULL DEFAULT '{}', closed_by uuid, closed_at timestamptz,
-      expected jsonb, counted jsonb, note text, created_at timestamptz NOT NULL DEFAULT now(),
-      updated_at timestamptz NOT NULL DEFAULT now()
+      expected jsonb, counted jsonb, note text, cash_count_due boolean NOT NULL DEFAULT false,
+      created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
     );
     CREATE TABLE pos_tickets (
       id uuid PRIMARY KEY, org_id text NOT NULL, human_id text,

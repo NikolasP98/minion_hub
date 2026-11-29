@@ -238,6 +238,24 @@ describe('ticketToEmission', () => {
     expect(invoice.client).toEqual({ docType: '6', docNumber: '20611172967', name: 'ACME SAC' });
   });
 
+  it('a 0-value line is not declared: SUNAT rejects a line without a tributo (Client.3105, spec 148 S2)', () => {
+    const { invoice } = ticketToEmission(
+      { subtotal: '150', total: '150' },
+      [
+        { description: 'Control', qty: '1', total: '0' }, // price-0 control
+        { description: 'Tratamiento', qty: '1', total: '150' },
+        { description: 'Regalo', qty: '2', total: '0.00' }, // 100% discount
+        { description: 'Centavo', qty: '3', total: '0.01' }, // tiny, but a real amount
+      ],
+      null,
+      settings,
+      allocation,
+      emitter,
+      DEFAULT_IGV_RATE,
+    );
+    expect(invoice.lines.map((l) => l.description)).toEqual(['Tratamiento', 'Centavo']);
+  });
+
   it('a ticket-level discount is folded proportionally into every line', () => {
     // subtotal 200 (two S/100 lines), ticket discount 20 -> total 180, ratio 0.9
     const { invoice } = ticketToEmission(

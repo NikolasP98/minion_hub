@@ -3,6 +3,7 @@
   import PosNav from '$lib/components/pos/PosNav.svelte';
   import ShiftBanner from '$lib/components/pos/ShiftBanner.svelte';
   import ShiftDialogs from '$lib/components/pos/ShiftDialogs.svelte';
+  import CashCountDue from '$lib/components/pos/CashCountDue.svelte';
   import { setShiftDialogs } from '$lib/components/pos/shift-dialogs-context';
   import { SectionShell } from '$lib/components/ui/foundations';
   import { navMode } from '$lib/state/ui/nav-mode.svelte';
@@ -38,6 +39,7 @@
   <!-- Outside the nav and the strip: both are hidden on phones, and a native
      <dialog> under a hidden ancestor paints nothing but still blocks the page. -->
   <ShiftDialogs />
+  <CashCountDue />
 
   <SectionShell mode="responsive" {navigation}>
     {@render children()}
