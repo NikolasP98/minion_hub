@@ -161,7 +161,7 @@
      accent fill (that is an action style). */
   .csp-opt.is-on {
     background: color-mix(in srgb, var(--color-accent) 10%, transparent);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .csp-src {
     color: var(--color-text-tertiary);

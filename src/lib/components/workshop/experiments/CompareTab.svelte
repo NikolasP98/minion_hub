@@ -222,8 +222,7 @@
     <div class="flex items-center justify-between">
       <p class="text-xs font-mono uppercase tracking-wider text-muted-strong">
         {m.workshop_exp_models_label()}
-        {#if role === 'admin'}<span class="text-accent/70">{m.workshop_exp_models_admin()}</span
-          >{/if}
+        {#if role === 'admin'}<span class="text-link">{m.workshop_exp_models_admin()}</span>{/if}
       </p>
       {#if role === 'admin'}
         <Button
@@ -292,7 +291,7 @@
             size="sm"
             onclick={saveManagedModels}
             loading={savingModels}
-            class="h-[var(--control-height-sm)] px-3 rounded bg-accent/15 border border-accent/40 text-accent text-xs font-mono uppercase tracking-wider hover:bg-accent/25 disabled:opacity-40 disabled:cursor-not-allowed transition-colors inline-flex items-center gap-1.5"
+            class="h-[var(--control-height-sm)] px-3 rounded bg-accent/15 border border-accent/40 text-link text-xs font-mono uppercase tracking-wider hover:bg-accent/25 disabled:opacity-40 disabled:cursor-not-allowed transition-colors inline-flex items-center gap-1.5"
           >
             {manageSaved ? m.workshop_exp_manage_saved() : m.workshop_exp_manage_save()}
           </Button>
@@ -382,7 +381,7 @@
       onclick={run}
       disabled={selectedModels.length === 0 || !prompt.trim()}
       loading={running}
-      class="h-[var(--control-height-md)] px-4 rounded bg-accent/15 border border-accent/40 text-accent text-xs font-mono uppercase tracking-wider hover:bg-accent/25 disabled:opacity-40 disabled:cursor-not-allowed transition-colors inline-flex items-center gap-2"
+      class="h-[var(--control-height-md)] px-4 rounded bg-accent/15 border border-accent/40 text-link text-xs font-mono uppercase tracking-wider hover:bg-accent/25 disabled:opacity-40 disabled:cursor-not-allowed transition-colors inline-flex items-center gap-2"
     >
       {m.workshop_exp_run({ count: selectedModels.length })}
     </Button>
@@ -461,7 +460,7 @@
                   : 'border-border text-muted hover:text-foreground hover:border-accent/30'
               }`}
             >
-              {#if rankPos(o.modelId) > 0}<span class="text-accent font-bold"
+              {#if rankPos(o.modelId) > 0}<span class="text-link font-bold"
                   >#{rankPos(o.modelId)}</span
                 >{/if}
               {labelFor(o, i)}
@@ -506,7 +505,7 @@
           onclick={submitRank}
           disabled={!canSubmitRank}
           loading={savingRank}
-          class="h-[var(--control-height-md)] px-4 rounded bg-accent/15 border border-accent/40 text-accent text-xs font-mono uppercase tracking-wider hover:bg-accent/25 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          class="h-[var(--control-height-md)] px-4 rounded bg-accent/15 border border-accent/40 text-link text-xs font-mono uppercase tracking-wider hover:bg-accent/25 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
         >
           {rankSaved
             ? m.workshop_exp_saved()

@@ -201,7 +201,7 @@
           disabled={!promptSections.isDirty}
           loading={saving}
           onclick={handleSave}
-          class="px-2 py-0.5 rounded border border-accent bg-accent/15 text-accent text-[length:var(--font-size-telemetry)] disabled:opacity-40"
+          class="px-2 py-0.5 rounded border border-accent bg-accent/15 text-link text-[length:var(--font-size-telemetry)] disabled:opacity-40"
           title={m.sel_saveHint()}
         >
           {m.common_save()}

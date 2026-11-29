@@ -4728,7 +4728,7 @@
     text-transform: capitalize;
   }
   .ag-day.is-today {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .ag-list {
     display: flex;
@@ -5168,7 +5168,7 @@
     background: var(--color-canvas);
   }
   .col.is-today .col-head {
-    color: var(--color-accent);
+    color: var(--color-link);
     border-bottom-color: var(--color-accent);
   }
   .head-sub {
@@ -5280,7 +5280,7 @@
     height: auto;
     min-height: 0;
     padding: 0;
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   /* Invoice (ticket) box — the money moment, kept visually distinct from
      bookings: success-tinted, receipt glyph, no status ramp. */
@@ -5534,7 +5534,7 @@
     border-top-width: 2px;
     border-radius: var(--radius-xs);
     background: color-mix(in srgb, var(--color-accent) 14%, transparent);
-    color: var(--color-accent);
+    color: var(--color-link);
     pointer-events: none;
     overflow: hidden;
   }
@@ -6033,7 +6033,7 @@
   }
   .hover-card :global(.hc-title-btn:hover) {
     background: transparent;
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .hover-card :global(.hc-title-btn .hc-title) {
     flex: 1 1 auto;
@@ -6252,7 +6252,7 @@
   .m-cell.is-today :global(.m-num) {
     background: color-mix(in srgb, var(--color-accent) 16%, transparent);
     border-radius: var(--radius-full);
-    color: var(--color-accent);
+    color: var(--color-link);
     font-weight: 700;
   }
   /* Chip = an event block flattened to one line. */
@@ -6324,7 +6324,7 @@
     height: auto;
     min-height: 0;
     padding: 0 var(--space-1);
-    color: var(--color-accent);
+    color: var(--color-link);
     font-size: var(--font-size-caption);
   }
   /* Visit badge: the member count at the chip's end, in the caption tone. */
@@ -6369,7 +6369,7 @@
     min-height: var(--control-height-touch);
     white-space: normal;
     text-align: center;
-    color: var(--color-accent);
+    color: var(--color-link);
     font-size: var(--font-size-caption);
   }
   .m-visit-card {
@@ -6419,7 +6419,7 @@
   }
   .date-picker :global(.dp-day.is-today) {
     font-weight: 700;
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .date-picker :global(.dp-day.is-selected) {
     background: color-mix(in srgb, var(--color-accent) 16%, transparent);

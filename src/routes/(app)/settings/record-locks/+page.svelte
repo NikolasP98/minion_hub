@@ -22,7 +22,7 @@
     title={m.record_locks_title()}
     subtitle={m.record_locks_subtitle()}
   >
-    {#snippet leading()}<Lock size={iconSizes.md} class="shrink-0 text-accent" />{/snippet}
+    {#snippet leading()}<Lock size={iconSizes.md} class="shrink-0 text-link" />{/snippet}
   </PageHeader>
   <PageBody width="content">
     <LockPolicySection policy={data.policy} isOwner={data.isOwner} />

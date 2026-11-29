@@ -199,7 +199,7 @@
     white-space: nowrap;
   }
   .caption .overflow {
-    color: var(--color-accent);
+    color: var(--color-link);
     font-weight: 600;
   }
 </style>

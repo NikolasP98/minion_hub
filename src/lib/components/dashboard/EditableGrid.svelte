@@ -508,7 +508,7 @@
     color: var(--color-foreground);
   }
   :global(.eg-btn.on) {
-    color: var(--color-accent);
+    color: var(--color-link);
     border-color: color-mix(in srgb, var(--color-accent) 50%, transparent);
   }
 

@@ -330,7 +330,7 @@
                     <span
                       class="mt-0.5 inline-flex items-center justify-center text-base leading-none"
                       class:text-muted-foreground={!active}
-                      class:text-accent={active}
+                      class:text-link={active}
                     >
                       {#if entry.icon && /\p{Extended_Pictographic}/u.test(entry.icon)}
                         {entry.icon}
@@ -374,7 +374,7 @@
                       <span
                         class="block truncate font-medium"
                         class:text-foreground={!active}
-                        class:text-accent={active}>{entry.title}</span
+                        class:text-link={active}>{entry.title}</span
                       >
                       {#if entry.description}
                         <span class="mt-0.5 block truncate text-xs text-muted-foreground">

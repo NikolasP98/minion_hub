@@ -208,10 +208,7 @@
     title={entry.humanId ?? entry.id.slice(0, 8)}
     subtitle={typeLabel}
   >
-    {#snippet leading()}<ArrowLeftRight
-        size={iconSizes.md}
-        class="text-accent shrink-0"
-      />{/snippet}
+    {#snippet leading()}<ArrowLeftRight size={iconSizes.md} class="text-link shrink-0" />{/snippet}
     {#snippet actions()}
       {#if !inPeek()}
         <Button variant="outline" size="sm" onclick={() => history.back()}
@@ -467,7 +464,7 @@
     grid-column: 1 / -1;
   }
   .card-link {
-    color: var(--color-accent);
+    color: var(--color-link);
     text-decoration: none;
   }
   .card-link:hover,

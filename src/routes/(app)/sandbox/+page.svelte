@@ -89,10 +89,7 @@
 
 <PageShell archetype="dashboard" scroll="page" labelledBy="sandbox-title">
   <PageHeader titleId="sandbox-title" title={m.nav_sandbox()} subtitle={m.sandbox_subtitle()}>
-    {#snippet leading()}<LayoutDashboard
-        size={iconSizes.md}
-        class="shrink-0 text-accent"
-      />{/snippet}
+    {#snippet leading()}<LayoutDashboard size={iconSizes.md} class="shrink-0 text-link" />{/snippet}
   </PageHeader>
 
   <PageBody>

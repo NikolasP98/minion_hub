@@ -330,10 +330,7 @@
     title={m.stock_entries_title()}
     subtitle={m.stock_entries_subtitle()}
   >
-    {#snippet leading()}<ArrowLeftRight
-        size={iconSizes.md}
-        class="text-accent shrink-0"
-      />{/snippet}
+    {#snippet leading()}<ArrowLeftRight size={iconSizes.md} class="text-link shrink-0" />{/snippet}
   </PageHeader>
 
   {#if entries.length === 0 && hasCursor}
@@ -559,7 +556,7 @@
     min-width: 0;
   }
   .doc-cell :global(.doc-link) {
-    color: var(--color-accent);
+    color: var(--color-link);
     text-decoration: none;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -581,6 +578,6 @@
     font-variant-numeric: tabular-nums;
   }
   .attach-cell :global(.attach-link:hover) {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
 </style>

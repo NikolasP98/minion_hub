@@ -28,7 +28,7 @@
       align: 'right',
       numeric: true,
       custom: true,
-      cellClass: 'text-accent',
+      cellClass: 'text-link',
     },
     {
       key: 'wins',

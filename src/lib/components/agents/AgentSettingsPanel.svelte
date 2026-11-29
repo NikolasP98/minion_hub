@@ -327,9 +327,9 @@
                 <span class="flex items-center gap-1.5">
                   <Icon
                     size={iconSizes.sm}
-                    class={active ? 'text-accent' : 'text-muted-foreground'}
+                    class={active ? 'text-link' : 'text-muted-foreground'}
                   />
-                  <span class="text-xs font-semibold {active ? 'text-accent' : 'text-foreground'}"
+                  <span class="text-xs font-semibold {active ? 'text-link' : 'text-foreground'}"
                     >{a.label()}</span
                   >
                 </span>
@@ -417,7 +417,7 @@
                       : m.config_fieldCountPlural({ count: activeGroup.fields.length })}
                   </span>
                   {#if countOverrides(activeGroup.fields) > 0}
-                    <span class="text-[length:var(--font-size-telemetry)] text-accent">
+                    <span class="text-[length:var(--font-size-telemetry)] text-link">
                       {m.config_overridesSet({ count: countOverrides(activeGroup.fields) })}
                     </span>
                   {/if}

@@ -374,7 +374,7 @@
       {#if mode === 'signin'}
         <a
           href="/login/forgot"
-          class="self-end text-xs font-mono text-muted-foreground transition-colors duration-[var(--duration-fast)] hover:text-accent"
+          class="self-end text-xs font-mono text-muted-foreground transition-colors duration-[var(--duration-fast)] hover:text-link"
         >
           {m.login_forgotLink()}
         </a>

@@ -157,7 +157,7 @@
     cursor: pointer;
     border: 1px solid color-mix(in srgb, var(--color-accent) 45%, transparent);
     background: color-mix(in srgb, var(--color-accent) 12%, transparent);
-    color: var(--color-accent);
+    color: var(--color-link);
     transition:
       background var(--duration-fast) ease,
       border-color var(--duration-fast) ease;
@@ -222,7 +222,7 @@
     background: color-mix(in srgb, var(--color-foreground) 10%, transparent);
   }
   .call-cluster :global(.icon-btn.muted) {
-    color: var(--color-accent);
+    color: var(--color-link);
     border-color: color-mix(in srgb, var(--color-accent) 50%, transparent);
     background: color-mix(in srgb, var(--color-accent) 12%, transparent);
   }

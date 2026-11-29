@@ -267,7 +267,7 @@
     height: 2rem;
     border: 1px solid color-mix(in srgb, var(--color-accent) 45%, var(--color-border));
     border-radius: var(--radius-lg);
-    color: var(--color-accent);
+    color: var(--color-link);
     background: var(--color-canvas);
   }
   h2 {
@@ -304,7 +304,7 @@
   }
   .mode-row :global([data-part='button'].active) {
     border-color: color-mix(in srgb, var(--color-accent) 60%, var(--color-border));
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 8%, var(--color-canvas));
   }
   .candidates {
@@ -336,7 +336,7 @@
   .candidate-head span {
     border-radius: var(--radius-full);
     padding: var(--space-0-5) var(--space-1);
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 10%, transparent);
     font-size: var(--font-size-telemetry);
     text-transform: uppercase;
@@ -432,7 +432,7 @@
   }
   .scope-grid label.checked {
     border-color: color-mix(in srgb, var(--color-accent) 60%, var(--color-border));
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 8%, var(--color-canvas));
   }
   .scope-grid input {

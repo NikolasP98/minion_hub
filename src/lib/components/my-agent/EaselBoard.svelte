@@ -733,7 +733,7 @@
     background: color-mix(in srgb, var(--color-foreground) 10%, transparent);
   }
   .item-tools :global([data-part='button'].del):hover {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .empty-hint {
     position: absolute;

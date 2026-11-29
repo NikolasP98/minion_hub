@@ -42,7 +42,7 @@
 
 <PageHeader title={m.workforce_activity()}>
   {#snippet leading()}
-    <Activity size={iconSizes.md} class="text-accent shrink-0" />
+    <Activity size={iconSizes.md} class="text-link shrink-0" />
   {/snippet}
   {#snippet actions()}
     <LiveIndicator intervalMs={5000} />

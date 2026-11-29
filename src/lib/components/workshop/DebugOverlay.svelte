@@ -66,7 +66,7 @@
             <div class="border-t border-border/40 pt-0.5">
               <span class="text-muted-strong">queue:</span>
               {#each queue as action, i (i)}
-                <div class="pl-1 text-xs {i === 0 ? 'text-accent' : 'text-muted-strong'} truncate">
+                <div class="pl-1 text-xs {i === 0 ? 'text-link' : 'text-muted-strong'} truncate">
                   {i + 1}. {actionLabel(action)}
                 </div>
               {/each}

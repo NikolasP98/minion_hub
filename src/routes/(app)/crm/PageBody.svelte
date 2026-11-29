@@ -474,7 +474,7 @@
     subtitle={m.crm_subtitle()}
   >
     {#snippet leading()}
-      <LayoutDashboard size={iconSizes.md} class="text-accent shrink-0" />
+      <LayoutDashboard size={iconSizes.md} class="text-link shrink-0" />
     {/snippet}
   </PageHeader>
 
@@ -607,7 +607,7 @@
     font-weight: 500;
     text-transform: none;
     letter-spacing: 0;
-    color: var(--color-accent);
+    color: var(--color-link);
   }
 
   /* funnel */

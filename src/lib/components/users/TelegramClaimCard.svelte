@@ -215,7 +215,7 @@
         <Button
           variant="ghost"
           size="xs"
-          class="text-xs text-accent hover:underline bg-transparent border-none cursor-pointer"
+          class="text-xs text-link hover:underline bg-transparent border-none cursor-pointer"
           onclick={start}
         >
           Try again

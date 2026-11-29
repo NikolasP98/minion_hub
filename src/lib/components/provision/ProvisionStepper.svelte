@@ -35,7 +35,7 @@
         {#if phase.status === 'complete'}
           <CheckCircle2 size={22} class="text-success" />
         {:else if phase.status === 'running'}
-          <Spinner size="lg" class="text-accent" />
+          <Spinner size="lg" class="text-link" />
         {:else if phase.status === 'failed'}
           <XCircle size={22} class="text-destructive" />
         {:else}
@@ -51,7 +51,7 @@
                         {phase.status === 'complete'
               ? 'text-foreground'
               : phase.status === 'running'
-                ? 'text-accent'
+                ? 'text-link'
                 : phase.status === 'failed'
                   ? 'text-destructive'
                   : 'text-muted-foreground'}"
@@ -70,7 +70,7 @@
             variant="outline"
             size="xs"
             type="button"
-            class="flex items-center gap-1 mt-1.5 px-2 py-1 text-[length:var(--font-size-label)] font-medium rounded bg-accent/10 text-accent border border-accent/20 cursor-pointer hover:bg-accent/20 transition-colors"
+            class="flex items-center gap-1 mt-1.5 px-2 py-1 text-[length:var(--font-size-label)] font-medium rounded bg-accent/10 text-link border border-accent/20 cursor-pointer hover:bg-accent/20 transition-colors"
             onclick={() => onrunfrom?.(phase.id)}
           >
             <Play size={iconSizes.xs} />

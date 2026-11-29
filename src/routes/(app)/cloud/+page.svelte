@@ -198,7 +198,7 @@
   }
 
   .kicker {
-    color: var(--color-accent);
+    color: var(--color-link);
     font-size: var(--font-size-telemetry);
     line-height: var(--line-height-compact);
     font-weight: var(--font-weight-semibold);
@@ -272,7 +272,7 @@
     place-items: center;
     border: 1px solid color-mix(in srgb, var(--color-accent) 30%, var(--color-border-default));
     border-radius: var(--radius-full);
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 5%, var(--color-surface-1));
     box-shadow: var(--shadow-md);
   }
@@ -406,7 +406,7 @@
     flex: none;
     place-items: center;
     border-radius: var(--radius-md);
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 10%, transparent);
   }
 

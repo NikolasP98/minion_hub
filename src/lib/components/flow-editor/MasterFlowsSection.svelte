@@ -18,7 +18,7 @@
       {#if collapsed}<ChevronRight size={iconSizes.xs} />{:else}<ChevronDown
           size={iconSizes.xs}
         />{/if}
-      <BookOpen size={iconSizes.xs} class="text-accent" />
+      <BookOpen size={iconSizes.xs} class="text-link" />
       <span class="text-foreground">Master Flows</span>
       <span class="text-muted/50">({MASTER_FLOWS.length})</span>
     </Button>
@@ -40,12 +40,9 @@
           <div
             class="aspect-video bg-gradient-to-br from-accent/[0.07] to-transparent flex items-center justify-center relative"
           >
-            <Workflow
-              size={32}
-              class="text-accent/30 group-hover:text-accent/50 transition-colors"
-            />
+            <Workflow size={32} class="text-link/30 group-hover:text-link/50 transition-colors" />
             <div
-              class="absolute top-2 left-2 flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-accent/15 text-accent text-[length:var(--font-size-telemetry)] font-mono uppercase tracking-wider ring-1 ring-accent/20"
+              class="absolute top-2 left-2 flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-accent/15 text-link text-[length:var(--font-size-telemetry)] font-mono uppercase tracking-wider ring-1 ring-accent/20"
             >
               <BookOpen size={9} /> master
             </div>

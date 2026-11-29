@@ -197,7 +197,7 @@
     gap: var(--space-2, 8px);
   }
   .link {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .link:hover {
     text-decoration: underline;

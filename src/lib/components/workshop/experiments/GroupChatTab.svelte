@@ -180,7 +180,7 @@
           onclick={suggest}
           disabled={!prompt.trim() || models.length === 0}
           loading={suggesting}
-          class="h-[var(--control-height-md)] px-4 rounded bg-accent/15 border border-accent/40 text-accent text-xs font-mono uppercase tracking-wider hover:bg-accent/25 disabled:opacity-40 inline-flex items-center gap-2"
+          class="h-[var(--control-height-md)] px-4 rounded bg-accent/15 border border-accent/40 text-link text-xs font-mono uppercase tracking-wider hover:bg-accent/25 disabled:opacity-40 inline-flex items-center gap-2"
         >
           <Sparkles size={iconSizes.sm} />
           {m.workshop_exp_suggest_subagents()}
@@ -341,7 +341,7 @@
               class={`rounded border p-3 ${msg.agentId ? 'border-border bg-bg2' : 'border-accent/40 bg-accent/5'}`}
             >
               <div class="flex items-center justify-between mb-1">
-                <span class="text-xs font-mono {msg.agentId ? 'text-foreground' : 'text-accent'}"
+                <span class="text-xs font-mono {msg.agentId ? 'text-foreground' : 'text-link'}"
                   >{agentName(msg.agentId)}</span
                 >
                 <span class="text-xs font-mono text-muted-strong"

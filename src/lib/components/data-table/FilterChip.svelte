@@ -95,7 +95,7 @@
     cursor: pointer;
   }
   .fchip.active .fchip-label {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .fchip-summary {
     color: var(--color-text-secondary);

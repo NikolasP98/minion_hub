@@ -247,7 +247,7 @@
         >
         {#if tool.mcpExport}
           <span
-            class="shrink-0 bg-accent/20 border border-accent/30 rounded-full px-1 text-[length:var(--font-size-telemetry)] text-accent leading-relaxed"
+            class="shrink-0 bg-accent/20 border border-accent/30 rounded-full px-1 text-[length:var(--font-size-telemetry)] text-link leading-relaxed"
           >
             {m.tools_badgeMcp()}
           </span>

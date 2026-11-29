@@ -469,7 +469,7 @@
     <div class="surface-2 rounded-lg overflow-hidden">
       <PanelHeader label={m.reliability_llmMetrics()} labelClass="flex-1">
         {#snippet icon()}
-          <Cpu size={iconSizes.xs} class="text-accent shrink-0" />
+          <Cpu size={iconSizes.xs} class="text-link shrink-0" />
         {/snippet}
         {#snippet actions()}
           <!-- Cost ⟷ Tokens toggle — pill segmented, matches the date-range presets
@@ -590,7 +590,7 @@
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-px bg-border border-b border-border">
           <div class="bg-bg2 p-1">
             <div class="flex items-center gap-1.5 px-3 pt-2 pb-1">
-              <DollarSign size={iconSizes.xs} class="text-accent" />
+              <DollarSign size={iconSizes.xs} class="text-link" />
               <span class="text-xs font-semibold uppercase tracking-widest text-muted-foreground"
                 >{metric === 'cost' ? 'Cost' : 'Tokens'} by model</span
               >
@@ -632,7 +632,7 @@
 
           <div class="bg-bg2 p-1">
             <div class="flex items-center gap-1.5 px-3 pt-2 pb-1">
-              <Cpu size={iconSizes.xs} class="text-accent" />
+              <Cpu size={iconSizes.xs} class="text-link" />
               <span class="text-xs font-semibold uppercase tracking-widest text-muted-foreground"
                 >Tokens by provider</span
               >
@@ -695,7 +695,7 @@
 
           <div class="bg-bg2 p-1">
             <div class="flex items-center gap-1.5 px-3 pt-2 pb-1">
-              <DollarSign size={iconSizes.xs} class="text-accent" />
+              <DollarSign size={iconSizes.xs} class="text-link" />
               <span class="text-xs font-semibold uppercase tracking-widest text-muted-foreground"
                 >{metric === 'cost' ? 'Cost' : 'Tokens'} over time</span
               >

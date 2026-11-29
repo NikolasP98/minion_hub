@@ -118,7 +118,7 @@
         {/if}
         <span class="flex-1 truncate">{item.label}</span>
         {#if isSelected(item.value)}
-          <Check size={iconSizes.sm} class="shrink-0 text-accent" />
+          <Check size={iconSizes.sm} class="shrink-0 text-link" />
         {/if}
       {/snippet}
     </Dropdown>
@@ -167,7 +167,7 @@
   }
   .icon-cell > :global(.busy-ring),
   .mini-icons > :global(.busy-ring) {
-    color: var(--color-accent);
+    color: var(--color-link);
     opacity: 0;
     transition: opacity var(--duration-normal) var(--ease-standard);
   }

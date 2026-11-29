@@ -96,7 +96,7 @@
     subtitle={sessionKey || undefined}
   >
     {#snippet leading()}
-      <Bug size={iconSizes.md} class="text-accent shrink-0" />
+      <Bug size={iconSizes.md} class="text-link shrink-0" />
     {/snippet}
     {#snippet actions()}
       <div class="status">

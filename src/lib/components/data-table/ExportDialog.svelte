@@ -123,7 +123,7 @@
     color: var(--color-foreground);
   }
   .dlg-body :global(.fmt-btn.on) {
-    color: var(--color-accent);
+    color: var(--color-link);
     border-color: var(--color-accent);
     background: color-mix(in srgb, var(--color-accent) 12%, transparent);
   }

@@ -129,7 +129,7 @@
             type="button"
             class="text-[length:var(--font-size-telemetry)] px-1.5 py-0.5 transition-colors cursor-pointer
               {groupMode === g.id
-              ? 'bg-accent/15 text-accent font-semibold'
+              ? 'bg-accent/15 text-link font-semibold'
               : 'text-muted hover:text-foreground'}"
             onclick={() => (groupMode = g.id)}
           >
@@ -151,7 +151,7 @@
               type="button"
               class="text-[length:var(--font-size-telemetry)] px-1.5 py-0.5 transition-colors cursor-pointer
                 {sortMode === s.id
-                ? 'bg-accent/15 text-accent font-semibold'
+                ? 'bg-accent/15 text-link font-semibold'
                 : 'text-muted hover:text-foreground'}"
               onclick={() => (sortMode = s.id)}
             >
@@ -269,7 +269,7 @@
       <Button
         variant="ghost"
         type="button"
-        class="w-full text-[length:var(--font-size-telemetry)] font-semibold px-2 py-1.5 rounded border border-accent/40 text-accent hover:bg-accent/10 transition-colors cursor-pointer disabled:opacity-40"
+        class="w-full text-[length:var(--font-size-telemetry)] font-semibold px-2 py-1.5 rounded border border-accent/40 text-link hover:bg-accent/10 transition-colors cursor-pointer disabled:opacity-40"
         onclick={onRunTest}
         disabled={loading || !testPrompt.trim()}
         loading={testing}

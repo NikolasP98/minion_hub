@@ -224,9 +224,9 @@
                 <span class="text-sm w-5 text-center shrink-0">{cmd.icon}</span>
               {:else if cmd.icon && iconMap[cmd.icon]}
                 {@const Icon = iconMap[cmd.icon]}
-                <Icon size={iconSizes.md} class="shrink-0 {isSelected ? 'text-accent' : ''}" />
+                <Icon size={iconSizes.md} class="shrink-0 {isSelected ? 'text-link' : ''}" />
               {:else}
-                <Bot size={iconSizes.md} class="shrink-0 {isSelected ? 'text-accent' : ''}" />
+                <Bot size={iconSizes.md} class="shrink-0 {isSelected ? 'text-link' : ''}" />
               {/if}
               <span class="text-sm flex-1 truncate">{cmd.label}</span>
               {#if cmd.category === 'page'}

@@ -185,7 +185,7 @@
               <span class="shrink-0 flex items-center gap-1.5">
                 {#if role}
                   <span
-                    class="text-[length:var(--font-size-telemetry)] font-medium px-1.5 py-0.5 rounded bg-accent/15 text-accent border border-accent/20 uppercase tracking-wide"
+                    class="text-[length:var(--font-size-telemetry)] font-medium px-1.5 py-0.5 rounded bg-accent/15 text-link border border-accent/20 uppercase tracking-wide"
                   >
                     {role}
                   </span>
@@ -195,7 +195,7 @@
                 {:else if isCurrent}
                   <Check
                     size={iconSizes.sm}
-                    class="text-accent"
+                    class="text-link"
                     role="img"
                     aria-label={m.dev_switcher_current()}
                   />

@@ -237,7 +237,7 @@
     title={m.stock_warehouses_title()}
     subtitle={m.stock_warehouses_subtitle()}
   >
-    {#snippet leading()}<WarehouseIcon size={iconSizes.md} class="text-accent shrink-0" />{/snippet}
+    {#snippet leading()}<WarehouseIcon size={iconSizes.md} class="text-link shrink-0" />{/snippet}
     {#snippet actions()}
       <Button
         variant="primary"

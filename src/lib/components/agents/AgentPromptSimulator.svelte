@@ -487,7 +487,7 @@
         type="button"
         class="text-[length:var(--font-size-telemetry)] px-2.5 py-1 transition-colors cursor-pointer
           {viewContext === 'inspect'
-          ? 'bg-accent/15 text-accent font-semibold'
+          ? 'bg-accent/15 text-link font-semibold'
           : 'text-muted hover:text-foreground'}"
         onclick={() => setViewContext('inspect')}
       >
@@ -498,7 +498,7 @@
         type="button"
         class="text-[length:var(--font-size-telemetry)] px-2.5 py-1 transition-colors cursor-pointer flex items-center gap-1
           {viewContext === 'simulate'
-          ? 'bg-accent/15 text-accent font-semibold'
+          ? 'bg-accent/15 text-link font-semibold'
           : 'text-muted hover:text-foreground'}"
         onclick={() => setViewContext('simulate')}
       >
@@ -641,7 +641,7 @@
                 ></div>
               </div>
               <span
-                class="text-[length:var(--font-size-telemetry)] font-mono text-accent/80 tabular-nums shrink-0"
+                class="text-[length:var(--font-size-telemetry)] font-mono text-link tabular-nums shrink-0"
               >
                 Building {streamReceived}{streamTotal > 0 ? `/${streamTotal}` : ''}
               </span>

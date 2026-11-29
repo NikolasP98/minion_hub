@@ -67,7 +67,7 @@
     border-color: var(--color-accent);
   }
   .thinking-styles :global(.ts-option.is-active .name) {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .name {
     font-size: var(--font-size-caption);

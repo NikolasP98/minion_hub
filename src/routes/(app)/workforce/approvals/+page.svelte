@@ -56,7 +56,7 @@
 
 <PageHeader title={m.workforce_approvals()}>
   {#snippet leading()}
-    <ClipboardCheck size={iconSizes.md} class="text-accent shrink-0" />
+    <ClipboardCheck size={iconSizes.md} class="text-link shrink-0" />
   {/snippet}
   {#snippet actions()}
     {#if pendingCount > 0}

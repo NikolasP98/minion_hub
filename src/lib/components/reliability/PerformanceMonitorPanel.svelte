@@ -291,7 +291,7 @@
     {#if snapshot.timeline.length > 1}
       <section class="surface-2 rounded-lg overflow-hidden">
         <header class="flex items-center gap-2 px-4 py-2 border-b border-border bg-bg3/20">
-          <Gauge size={iconSizes.xs} class="text-accent" />
+          <Gauge size={iconSizes.xs} class="text-link" />
           <h3 class="text-xs font-semibold uppercase tracking-widest text-muted-foreground">
             {m.reliability_performanceTrend()}
           </h3>

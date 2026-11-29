@@ -129,7 +129,7 @@
     color: var(--color-foreground);
   }
   .cf :global(.head.active) {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .badge {
     font-size: var(--font-size-telemetry);

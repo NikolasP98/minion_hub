@@ -164,7 +164,7 @@
     title={m.ads_settings_title()}
     subtitle={m.ads_settings_subtitle()}
   >
-    {#snippet leading()}<Settings2 size={iconSizes.md} class="text-accent shrink-0" />{/snippet}
+    {#snippet leading()}<Settings2 size={iconSizes.md} class="text-link shrink-0" />{/snippet}
   </PageHeader>
 
   <div class="flex-1 min-h-0 overflow-auto p-4">

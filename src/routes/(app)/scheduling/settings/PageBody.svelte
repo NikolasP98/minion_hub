@@ -210,7 +210,7 @@
     subtitle={m.nav_scheduling()}
   >
     {#snippet leading()}
-      <Settings size={iconSizes.md} class="text-accent shrink-0" />
+      <Settings size={iconSizes.md} class="text-link shrink-0" />
     {/snippet}
   </PageHeader>
   <PageBody padding="compact" scroll="region" class="flex flex-col gap-3">
@@ -219,7 +219,7 @@
         {m.sched_module_scheduling_desc()}
       </p>
       <p class="mt-3 text-sm">
-        <a href="/settings/modules" class="text-accent underline">{m.settings_modules()}</a>
+        <a href="/settings/modules" class="text-link underline">{m.settings_modules()}</a>
       </p>
     </Card>
 
@@ -351,7 +351,7 @@
   }
   .default-badge {
     font-size: var(--font-size-caption, 12px);
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 14%, transparent);
     border-radius: var(--radius-full);
     padding: var(--space-0-5, 2px) var(--space-2);

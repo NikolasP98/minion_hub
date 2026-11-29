@@ -40,7 +40,7 @@
     place-items: center;
     border: 1px solid color-mix(in srgb, var(--color-accent) 40%, var(--hairline));
     border-radius: var(--radius-full);
-    color: var(--color-accent);
+    color: var(--color-link);
     background: var(--elevation-2-bg);
     box-shadow: var(--shadow-elevation-1);
   }
@@ -63,7 +63,7 @@
     padding: 0 var(--space-3);
     border: 1px solid color-mix(in srgb, var(--color-accent) 38%, transparent);
     border-radius: var(--radius-md);
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 12%, transparent);
     cursor: pointer;
     font-size: var(--font-size-caption);

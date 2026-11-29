@@ -80,7 +80,7 @@
         >
         {#if count > 0}
           <span
-            class="rounded-full bg-accent/20 text-accent px-1.5 text-[length:var(--font-size-telemetry)] tabular-nums leading-[1.4]"
+            class="rounded-full bg-accent/20 text-link px-1.5 text-[length:var(--font-size-telemetry)] tabular-nums leading-[1.4]"
             >{count}</span
           >
         {:else}

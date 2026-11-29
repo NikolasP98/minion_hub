@@ -61,7 +61,7 @@
 >
   {#snippet header()}
     <div class="header-left">
-      <BookOpen size={iconSizes.md} class="text-accent" />
+      <BookOpen size={iconSizes.md} class="text-link" />
       <span class="modal-title" id="skill-wizard-title">{m.builder_newSkill()}</span>
     </div>
   {/snippet}

@@ -129,7 +129,7 @@
 <PageShell archetype="collection" scroll="page" labelledBy="gmail-channel-title">
   <PageHeader titleId="gmail-channel-title" title="Gmail" subtitle={m.gmailch_subtitle()}>
     {#snippet leading()}
-      <ChannelBrandIcon channel="gmail" size={iconSizes.md} class="text-accent shrink-0" />
+      <ChannelBrandIcon channel="gmail" size={iconSizes.md} class="text-link shrink-0" />
     {/snippet}
   </PageHeader>
 
@@ -149,7 +149,7 @@
           {@const pill = healthPill(a)}
           <div class="account-row">
             <div class="icon-wrap">
-              <ChannelBrandIcon channel="gmail" size={iconSizes.lg} class="text-accent" />
+              <ChannelBrandIcon channel="gmail" size={iconSizes.lg} class="text-link" />
             </div>
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2 flex-wrap">

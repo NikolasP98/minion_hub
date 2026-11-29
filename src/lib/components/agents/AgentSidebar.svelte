@@ -221,7 +221,7 @@
             variant="ghost"
             class="flex items-center justify-center w-6 h-[var(--control-height-xs)] rounded-md transition-all duration-[var(--duration-fast)] {agentGroupsState.viewMode ===
             'list'
-              ? 'bg-accent/10 text-accent'
+              ? 'bg-accent/10 text-link'
               : 'text-muted-foreground hover:text-foreground'}"
             onclick={toggleAgentViewMode}
             title={agentGroupsState.viewMode === 'list'
@@ -236,7 +236,7 @@
           </Button>
           <Button
             variant="ghost"
-            class="flex items-center justify-center w-6 h-[var(--control-height-xs)] rounded-md text-muted-foreground hover:text-accent transition-all duration-[var(--duration-fast)]"
+            class="flex items-center justify-center w-6 h-[var(--control-height-xs)] rounded-md text-muted-foreground hover:text-link transition-all duration-[var(--duration-fast)]"
             onclick={startCreatingGroup}
             title={m.agentGroup_newGroup()}
           >
@@ -292,7 +292,7 @@
                 {#if hostsState.activeHostId}
                   <Button
                     variant="ghost"
-                    class="text-[length:var(--font-size-telemetry)] px-3 py-1.5 rounded-full bg-accent/10 text-accent border border-accent/20 hover:bg-accent/20 transition-colors"
+                    class="text-[length:var(--font-size-telemetry)] px-3 py-1.5 rounded-full bg-accent/10 text-link border border-accent/20 hover:bg-accent/20 transition-colors"
                     onclick={() => wsConnect()}
                   >
                     {m.sidebar_reconnect()}
@@ -300,7 +300,7 @@
                 {:else}
                   <Button
                     variant="ghost"
-                    class="text-[length:var(--font-size-telemetry)] px-3 py-1.5 rounded-full bg-accent/10 text-accent border border-accent/20 hover:bg-accent/20 transition-colors"
+                    class="text-[length:var(--font-size-telemetry)] px-3 py-1.5 rounded-full bg-accent/10 text-link border border-accent/20 hover:bg-accent/20 transition-colors"
                     onclick={() => (ui.overlayOpen = true)}
                   >
                     {m.sidebar_connectToHost()}

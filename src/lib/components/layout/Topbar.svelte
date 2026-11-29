@@ -620,7 +620,7 @@
     min-width: 0;
   }
   .module-picker :global(.module-picker-check) {
-    color: var(--color-accent);
+    color: var(--color-link);
     margin-left: auto;
   }
 
@@ -643,7 +643,7 @@
     background: var(--color-bg3);
   }
   .mobile-nav-link.active {
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 12%, transparent);
     font-weight: 600;
   }

@@ -461,7 +461,7 @@
 
   .step-trigger[data-current] .step-indicator {
     border-color: var(--color-accent);
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 12%, transparent);
   }
 

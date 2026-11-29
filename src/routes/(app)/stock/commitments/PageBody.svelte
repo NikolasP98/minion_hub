@@ -96,7 +96,7 @@
     title={m.stock_commitments_title()}
     subtitle={m.stock_commitments_hint()}
   >
-    {#snippet leading()}<CalendarClock size={iconSizes.md} class="text-accent shrink-0" />{/snippet}
+    {#snippet leading()}<CalendarClock size={iconSizes.md} class="text-link shrink-0" />{/snippet}
   </PageHeader>
 
   <div class="flex-1 min-h-0 overflow-auto p-4">

@@ -306,7 +306,7 @@
     font-weight: 500;
   }
   .rows a:hover {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .detail {
     flex: 1;

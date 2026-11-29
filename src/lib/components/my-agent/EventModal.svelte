@@ -243,7 +243,7 @@
   }
   :global(.hdr-open):hover {
     opacity: 1;
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 12%, transparent);
   }
 
@@ -377,7 +377,7 @@
   }
   :global(.ev-act.primary) {
     border-color: color-mix(in srgb, var(--color-accent) 50%, transparent);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   :global(.ev-act.primary):hover {
     background: color-mix(in srgb, var(--color-accent) 12%, transparent);

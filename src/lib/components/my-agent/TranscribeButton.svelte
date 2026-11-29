@@ -628,7 +628,7 @@
     padding-left: var(--space-3);
   }
   :global(.tx-mi) :global(svg) {
-    color: var(--color-accent);
+    color: var(--color-link);
     flex-shrink: 0;
   }
   .tx-sep {
@@ -683,7 +683,7 @@
 
   .terr {
     font-size: var(--font-size-caption);
-    color: var(--color-accent);
+    color: var(--color-link);
     flex-basis: 100%;
   }
   @keyframes pulse {

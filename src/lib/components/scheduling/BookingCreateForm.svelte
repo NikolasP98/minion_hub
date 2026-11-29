@@ -577,7 +577,7 @@
   .booking-form :global(.slot-on) {
     background: color-mix(in srgb, var(--color-accent) 14%, transparent);
     border-color: var(--color-accent);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .top {
     display: grid;

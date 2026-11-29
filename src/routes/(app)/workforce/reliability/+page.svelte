@@ -50,7 +50,7 @@
   const RUN_STATUS_BADGE: Record<string, string> = {
     succeeded: 'bg-success/10 text-success',
     failed: 'bg-destructive/10 text-destructive',
-    running: 'bg-accent/10 text-accent',
+    running: 'bg-accent/10 text-link',
     cancelled: 'bg-muted text-muted-foreground',
   };
 
@@ -104,7 +104,7 @@
 
 <PageHeader title={m.workforce_reliability()}>
   {#snippet leading()}
-    <Gauge size={iconSizes.md} class="text-accent shrink-0" />
+    <Gauge size={iconSizes.md} class="text-link shrink-0" />
   {/snippet}
   {#snippet actions()}
     <LiveIndicator intervalMs={8000} />

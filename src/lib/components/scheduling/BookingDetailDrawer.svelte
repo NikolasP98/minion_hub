@@ -2017,7 +2017,7 @@
   .fact-link:focus-visible,
   .ticket-link:hover,
   .ticket-link:focus-visible {
-    color: var(--color-accent);
+    color: var(--color-link);
     text-decoration: underline;
     text-underline-offset: 2px;
   }
@@ -2063,13 +2063,13 @@
     font-weight: 600;
   }
   .tk-invoice {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .crm-link {
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
-    color: var(--color-accent);
+    color: var(--color-link);
     text-decoration: none;
   }
   .txt {

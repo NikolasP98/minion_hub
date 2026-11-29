@@ -90,7 +90,7 @@
   >
     <div class="flex items-center justify-between px-3 py-2.5 border-b border-border shrink-0">
       <div class="flex items-center gap-2 min-w-0">
-        <Settings2 size={iconSizes.sm} class="text-accent shrink-0" />
+        <Settings2 size={iconSizes.sm} class="text-link shrink-0" />
         <div class="min-w-0">
           <div class="text-xs font-semibold text-foreground truncate">{nodeLabel}</div>
           <div class="text-[length:var(--font-size-telemetry)] text-muted truncate">{subtitle}</div>

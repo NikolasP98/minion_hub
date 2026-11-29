@@ -33,7 +33,7 @@
     >
     {#if provisionState.running}
       <span
-        class="ml-auto text-[length:var(--font-size-telemetry)] text-accent font-medium animate-pulse"
+        class="ml-auto text-[length:var(--font-size-telemetry)] text-link font-medium animate-pulse"
         >{m.provision_live()}</span
       >
     {/if}
@@ -64,7 +64,7 @@
             : line.startsWith('[Process exited')
               ? 'text-muted-foreground font-semibold'
               : line.includes('===')
-                ? 'text-accent font-semibold'
+                ? 'text-link font-semibold'
                 : ''}"
         >
           {stripAnsi(line)}

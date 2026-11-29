@@ -496,10 +496,7 @@
         title={m.pos_catalog_title()}
         subtitle={m.pos_catalog_subtitle()}
       >
-        {#snippet leading()}<LayoutGrid
-            size={iconSizes.md}
-            class="text-accent shrink-0"
-          />{/snippet}
+        {#snippet leading()}<LayoutGrid size={iconSizes.md} class="text-link shrink-0" />{/snippet}
         {#snippet actions()}
           <div class="view-bar">
             {#if view === 'board'}

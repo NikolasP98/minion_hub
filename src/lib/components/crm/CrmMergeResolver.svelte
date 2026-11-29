@@ -386,7 +386,7 @@
     width: 12rem;
     padding: var(--space-2) var(--space-2);
     text-align: left;
-    color: var(--color-accent);
+    color: var(--color-link);
     font-weight: 700;
     font-size: var(--font-size-caption);
     text-transform: uppercase;
@@ -542,7 +542,7 @@
   .rz :global(.cellpick.on) {
     border-color: var(--color-accent);
     background: color-mix(in srgb, var(--color-accent) 14%, transparent);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .rz :global(.cellpick):disabled {
     cursor: default;
@@ -612,7 +612,7 @@
   }
   .note :global(svg) {
     flex-shrink: 0;
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .note.warn {
     color: var(--color-warning);

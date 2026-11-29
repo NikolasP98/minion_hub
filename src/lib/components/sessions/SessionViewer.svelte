@@ -272,7 +272,7 @@
       <div class="flex items-center gap-2 flex-wrap">
         {#if session?.agentId}
           <span
-            class="text-xs font-semibold text-accent bg-accent/12 rounded-lg px-2 py-0.5 whitespace-nowrap"
+            class="text-xs font-semibold text-link bg-accent/12 rounded-lg px-2 py-0.5 whitespace-nowrap"
             >{session.agentId}</span
           >
         {/if}

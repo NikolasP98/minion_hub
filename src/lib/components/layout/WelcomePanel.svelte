@@ -62,7 +62,7 @@
           <Button
             variant="ghost"
             size="xs"
-            class="ml-auto flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full bg-accent/10 text-accent border border-accent/20 hover:bg-accent/20 transition-colors"
+            class="ml-auto flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full bg-accent/10 text-link border border-accent/20 hover:bg-accent/20 transition-colors"
             onclick={() => (ui.overlayOpen = true)}
           >
             <Plug size={iconSizes.xs} />
@@ -78,9 +78,9 @@
         variant="ghost"
         size="xs"
         onclick={() => (ui.agentAddOpen = true)}
-        class="group flex flex-col items-center gap-2 p-4 w-40 rounded-xl border transition-all duration-[var(--duration-normal)] bg-accent/10 border-accent/30 text-accent hover:bg-accent/20"
+        class="group flex flex-col items-center gap-2 p-4 w-40 rounded-xl border transition-all duration-[var(--duration-normal)] bg-accent/10 border-accent/30 text-link hover:bg-accent/20"
       >
-        <Plus size={iconSizes.lg} class="text-accent" />
+        <Plus size={iconSizes.lg} class="text-link" />
         <span class="text-xs font-medium">{m.agent_add()}</span>
       </Button>
     </div>

@@ -128,7 +128,7 @@
     height: 1.7rem;
     border: 1px solid color-mix(in srgb, var(--color-accent) 45%, var(--color-border));
     border-radius: var(--radius-md);
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 9%, transparent);
   }
   .identity {
@@ -252,7 +252,7 @@
   }
   nav a.primary {
     border-color: color-mix(in srgb, var(--color-accent) 45%, var(--color-border));
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .fault {
     display: flex;

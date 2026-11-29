@@ -144,7 +144,7 @@
   }
   .chip.overflow > .mono {
     background: color-mix(in srgb, var(--color-accent) 20%, transparent);
-    color: var(--color-accent);
+    color: var(--color-link);
     font-size: var(--font-size-telemetry);
   }
 

@@ -60,7 +60,7 @@
       type="button"
       class="px-4 py-2 text-[length:var(--font-size-caption)] font-semibold border-b-2 transition-colors cursor-pointer
         {ui.activeAgentTab === 'dashboard'
-        ? 'border-accent text-accent'
+        ? 'border-accent text-link'
         : 'border-transparent text-muted hover:text-foreground'}"
       onclick={() => (ui.activeAgentTab = 'dashboard')}
     >
@@ -71,7 +71,7 @@
       type="button"
       class="px-4 py-2 text-[length:var(--font-size-caption)] font-semibold border-b-2 transition-colors cursor-pointer
         {ui.activeAgentTab === 'chat'
-        ? 'border-accent text-accent'
+        ? 'border-accent text-link'
         : 'border-transparent text-muted hover:text-foreground'}"
       onclick={() => (ui.activeAgentTab = 'chat')}
     >
@@ -82,7 +82,7 @@
       type="button"
       class="px-4 py-2 text-[length:var(--font-size-caption)] font-semibold border-b-2 transition-colors cursor-pointer
         {ui.activeAgentTab === 'monitor'
-        ? 'border-accent text-accent'
+        ? 'border-accent text-link'
         : 'border-transparent text-muted hover:text-foreground'}"
       onclick={() => (ui.activeAgentTab = 'monitor')}
     >
@@ -94,7 +94,7 @@
         type="button"
         class="px-4 py-2 text-[length:var(--font-size-caption)] font-semibold border-b-2 transition-colors cursor-pointer
           {ui.activeAgentTab === 'files'
-          ? 'border-accent text-accent'
+          ? 'border-accent text-link'
           : 'border-transparent text-muted hover:text-foreground'}"
         onclick={() => (ui.activeAgentTab = 'files')}
       >
@@ -107,7 +107,7 @@
         type="button"
         class="px-4 py-2 text-[length:var(--font-size-caption)] font-semibold border-b-2 transition-colors cursor-pointer
           {ui.activeAgentTab === 'prompt'
-          ? 'border-accent text-accent'
+          ? 'border-accent text-link'
           : 'border-transparent text-muted hover:text-foreground'}"
         onclick={() => (ui.activeAgentTab = 'prompt')}
       >
@@ -119,7 +119,7 @@
       type="button"
       class="px-4 py-2 text-[length:var(--font-size-caption)] font-semibold border-b-2 transition-colors cursor-pointer
         {ui.activeAgentTab === 'memory'
-        ? 'border-accent text-accent'
+        ? 'border-accent text-link'
         : 'border-transparent text-muted hover:text-foreground'}"
       onclick={() => (ui.activeAgentTab = 'memory')}
     >
@@ -130,7 +130,7 @@
       type="button"
       class="px-4 py-2 text-[length:var(--font-size-caption)] font-semibold border-b-2 transition-colors cursor-pointer
         {ui.activeAgentTab === 'capabilities'
-        ? 'border-accent text-accent'
+        ? 'border-accent text-link'
         : 'border-transparent text-muted hover:text-foreground'}"
       onclick={() => (ui.activeAgentTab = 'capabilities')}
     >
@@ -141,7 +141,7 @@
       type="button"
       class="px-4 py-2 text-[length:var(--font-size-caption)] font-semibold border-b-2 transition-colors cursor-pointer
         {ui.activeAgentTab === 'orchestration'
-        ? 'border-accent text-accent'
+        ? 'border-accent text-link'
         : 'border-transparent text-muted hover:text-foreground'}"
       onclick={() => (ui.activeAgentTab = 'orchestration')}
     >

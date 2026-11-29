@@ -248,7 +248,7 @@
     width: var(--control-height-touch);
     height: var(--control-height-touch);
     place-items: center;
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 12%, transparent);
     border: 1px solid color-mix(in srgb, var(--color-accent) 24%, transparent);
     border-radius: var(--radius-lg);

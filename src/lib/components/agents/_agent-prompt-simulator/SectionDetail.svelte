@@ -270,8 +270,7 @@
         <div class="space-y-1">
           {#each report.skills.entries as s (s.name)}
             <div class="flex items-center gap-2 py-1.5 px-2 rounded bg-bg2 border border-border/50">
-              <span class="text-accent text-[length:var(--font-size-caption)] shrink-0"
-                >&#x25cf;</span
+              <span class="text-link text-[length:var(--font-size-caption)] shrink-0">&#x25cf;</span
               >
               <span
                 class="flex-1 min-w-0 text-[length:var(--font-size-caption)] text-foreground truncate"
@@ -302,8 +301,7 @@
         <div class="space-y-1">
           {#each report.tools.entries as t (t.name)}
             <div class="flex items-center gap-2 py-1.5 px-2 rounded bg-bg2 border border-border/50">
-              <span class="text-accent text-[length:var(--font-size-caption)] shrink-0"
-                >&#x25cf;</span
+              <span class="text-link text-[length:var(--font-size-caption)] shrink-0">&#x25cf;</span
               >
               <span
                 class="flex-1 min-w-0 text-[length:var(--font-size-caption)] text-foreground truncate font-mono"
@@ -334,7 +332,7 @@
               <span
                 class="shrink-0 text-[length:var(--font-size-caption)] {f.missing
                   ? 'text-destructive'
-                  : 'text-accent'}"
+                  : 'text-link'}"
               >
                 {f.missing ? '✗' : '●'}
               </span>

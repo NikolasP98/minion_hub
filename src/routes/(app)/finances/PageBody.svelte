@@ -458,7 +458,7 @@
     title={m.nav_finance()}
     subtitle={m.fin_dashboard_subtitle()}
   >
-    {#snippet leading()}<Wallet size={iconSizes.md} class="text-accent shrink-0" />{/snippet}
+    {#snippet leading()}<Wallet size={iconSizes.md} class="text-link shrink-0" />{/snippet}
   </PageHeader>
 
   <!-- Full-width scroller so the scrollbar hugs the screen edge; content padded. -->

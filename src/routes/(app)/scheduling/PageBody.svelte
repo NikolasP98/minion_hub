@@ -78,7 +78,7 @@
     subtitle={m.sched_dashboard_subtitle()}
   >
     {#snippet leading()}
-      <CalendarClock size={iconSizes.md} class="text-accent shrink-0" />
+      <CalendarClock size={iconSizes.md} class="text-link shrink-0" />
     {/snippet}
   </PageHeader>
 
@@ -86,8 +86,7 @@
     {#if data.summary.resourceCount === 0}
       <EmptyState title={m.sched_empty_resources()}>
         {#snippet action()}
-          <a href="/team?tab=people" class="text-accent underline text-sm"
-            >{m.sched_resource_new()}</a
+          <a href="/team?tab=people" class="text-link underline text-sm">{m.sched_resource_new()}</a
           >
         {/snippet}
       </EmptyState>

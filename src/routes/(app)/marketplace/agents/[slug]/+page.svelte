@@ -65,7 +65,7 @@
         aria-label={m.marketplace_agentDetailBack()}
         class="flex items-center text-muted-foreground hover:text-foreground cursor-pointer transition-colors"
       >
-        <ArrowLeft size={iconSizes.md} class="text-accent shrink-0" />
+        <ArrowLeft size={iconSizes.md} class="text-link shrink-0" />
       </Button>
     {/snippet}
   </PageHeader>

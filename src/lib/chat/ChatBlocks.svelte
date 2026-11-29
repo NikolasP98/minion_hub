@@ -449,7 +449,7 @@
   }
   :global(.artifact-btn.primary) {
     border-color: color-mix(in srgb, var(--color-accent) 40%, transparent);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   :global(.artifact-btn.success) {
     border-color: color-mix(

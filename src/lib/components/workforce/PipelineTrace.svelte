@@ -12,9 +12,9 @@
   const categoryStyles: Record<PipelineTraceCategory, string> = {
     classifier: 'border-info/35 bg-info/10 text-info',
     routing: 'border-info/35 bg-info/10 text-info',
-    handoff: 'border-accent/35 bg-accent/10 text-accent',
+    handoff: 'border-accent/35 bg-accent/10 text-link',
     retry: 'border-warning/35 bg-warning/10 text-warning',
-    hitl: 'border-accent/35 bg-accent/10 text-accent',
+    hitl: 'border-accent/35 bg-accent/10 text-link',
     merge: 'border-success/35 bg-success/10 text-success',
     stage: 'border-border bg-muted text-foreground',
     lifecycle: 'border-border bg-background text-muted-foreground',

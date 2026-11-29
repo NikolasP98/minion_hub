@@ -187,7 +187,7 @@
     cursor: default;
   }
   .tile :global(.att-name:hover:not(:disabled)) {
-    color: var(--color-accent);
+    color: var(--color-link);
     background: transparent;
   }
   .meta {

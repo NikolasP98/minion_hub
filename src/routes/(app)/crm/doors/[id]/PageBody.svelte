@@ -220,7 +220,7 @@
     color: var(--color-text-secondary);
   }
   .back:hover {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .card {
     background: var(--color-surface-1);
@@ -269,7 +269,7 @@
     color: var(--color-text-secondary);
   }
   .open:hover {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .muted {
     color: var(--color-text-secondary);

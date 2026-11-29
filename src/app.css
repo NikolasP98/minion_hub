@@ -159,11 +159,9 @@
     font-weight: var(--theme-font-weight, 400);
   }
 
-  /* TODO(handoff): shares HC-043's structural defect — the runtime accent as link
-     text measures 3.3–4.0:1 on every dark preset (scripts/qa/hc043/report.ts with
-     fg=--color-accent); link foreground needs its own semantic contract. */
+  /* Link text is the accent's readable shade (>= 4.5:1 per theme, set by applyTheme). */
   a {
-    color: var(--color-accent);
+    color: var(--color-link);
     text-decoration: none;
   }
 
@@ -610,7 +608,7 @@ html {
   max-width: 100%;
 }
 .chip.active {
-  color: var(--color-accent);
+  color: var(--color-link);
   border-color: color-mix(in srgb, var(--color-accent) 40%, var(--hairline));
   background: color-mix(in srgb, var(--color-accent) 8%, var(--color-surface-2));
 }
@@ -760,7 +758,7 @@ html {
 }
 .dt-tool.active-col,
 .dt-tool.active {
-  color: var(--color-accent);
+  color: var(--color-link);
   background: color-mix(in srgb, var(--color-accent) 12%, transparent);
 }
 .dt-tool.dt-tool-primary {
@@ -812,7 +810,7 @@ html {
   border: 1px solid color-mix(in srgb, var(--color-accent) 40%, var(--hairline));
   border-radius: var(--radius-full);
   background: color-mix(in srgb, var(--color-accent) 8%, var(--color-surface-2));
-  color: var(--color-accent);
+  color: var(--color-link);
   font-size: var(--font-size-label);
   cursor: pointer;
 }
@@ -836,7 +834,7 @@ html {
   border: none;
   background: transparent;
   font-size: var(--font-size-label);
-  color: var(--color-accent);
+  color: var(--color-link);
 }
 .dt-chips .dt-chip-clear:hover,
 .dt-filter-row .dt-chip-clear:hover {
@@ -1480,7 +1478,7 @@ html[data-theme='crt'][data-crt-flicker='true'] body {
 [data-theme='crt'] .nav-pill.active {
   background: rgba(var(--crt-glow-amber), 0.08) !important;
   border-color: rgba(var(--crt-glow-amber), 0.4) !important;
-  color: var(--color-accent) !important;
+  color: var(--color-link) !important;
   box-shadow: 0 0 8px rgba(var(--crt-glow-hot), 0.15);
 }
 [data-theme='crt'] .nav-pill.active::after {
@@ -1554,4 +1552,16 @@ input[type='password'] {
   font-size: 9px;
   letter-spacing: 0.35em;
   line-height: 1.25rem;
+}
+
+/* Two shared primitives paint text in the raw accent inside @minion-stack/ui: the Button's
+   outline variant (`text-[var(--color-accent)]`) and the Badge's accent value (an inline
+   style, hence `!important`). Unlayered so the first wins over that utility.
+   TODO(handoff): move into packages/ui at the next repack of the vendored tarball, then
+   delete these rules (meta proposal 2026-11-20-hub-accessibility-program, item 18). */
+[data-part='button'][data-variant='outline'] {
+  color: var(--color-link);
+}
+[data-part='badge'][data-value='accent'] {
+  color: var(--color-link) !important;
 }

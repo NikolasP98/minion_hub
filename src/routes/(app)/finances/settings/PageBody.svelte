@@ -396,7 +396,7 @@
     subtitle={m.fin_settings_subtitle()}
   >
     {#snippet leading()}
-      <Settings2 size={iconSizes.md} class="text-accent shrink-0" />
+      <Settings2 size={iconSizes.md} class="text-link shrink-0" />
     {/snippet}
   </PageHeader>
 
@@ -924,7 +924,7 @@
     margin-bottom: var(--space-3);
   }
   .card-link {
-    color: var(--color-accent);
+    color: var(--color-link);
     text-decoration: none;
   }
   .card-link:hover,

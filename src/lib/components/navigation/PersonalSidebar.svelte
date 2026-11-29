@@ -78,7 +78,7 @@
     background: var(--color-surface-2);
   }
   .personal-page.active {
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 12%, var(--color-surface-1));
   }
   .personal-hint {

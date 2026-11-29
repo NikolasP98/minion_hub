@@ -448,7 +448,7 @@
   }
 
   .required {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
 
   .field-input {
@@ -514,7 +514,7 @@
     background: transparent;
     border: 1px solid transparent;
     border-radius: var(--radius-sm);
-    color: var(--color-accent);
+    color: var(--color-link);
     cursor: pointer;
     transition: all var(--duration-fast) var(--ease-standard);
     flex-shrink: 0;
@@ -576,7 +576,7 @@
   }
 
   :global(.suggested-sparkle) {
-    color: var(--color-accent);
+    color: var(--color-link);
     opacity: 0.7;
   }
 

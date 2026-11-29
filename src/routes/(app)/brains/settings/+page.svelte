@@ -193,7 +193,7 @@
     subtitle={m.brains_settings_page_subtitle()}
   >
     {#snippet leading()}
-      <Settings size={iconSizes.md} class="text-accent shrink-0" />
+      <Settings size={iconSizes.md} class="text-link shrink-0" />
     {/snippet}
   </PageHeader>
 

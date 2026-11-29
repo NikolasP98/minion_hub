@@ -38,7 +38,7 @@
   let participantNames = $derived(participants.map((p) => p.name).join(', '));
 
   let typeBadgeClass = $derived(
-    conversation?.type === 'task' ? 'bg-accent/10 text-accent' : 'bg-bg3 text-muted-strong',
+    conversation?.type === 'task' ? 'bg-accent/10 text-link' : 'bg-bg3 text-muted-strong',
   );
 
   // Map workshop messages to display format

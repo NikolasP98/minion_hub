@@ -415,7 +415,7 @@
     justify-content: center;
     width: 0.9rem;
     height: 0.9rem;
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .dr-label {
     font-variant-numeric: tabular-nums;
@@ -439,7 +439,7 @@
     background: color-mix(in srgb, var(--color-accent) 10%, transparent);
   }
   .dr-row :global(.dr-star.on) {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .dr-row :global(.dr-star.on svg) {
     fill: var(--color-accent);

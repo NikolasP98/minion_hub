@@ -93,7 +93,7 @@
     background: color-mix(in srgb, var(--color-accent) 12%, transparent);
   }
   :global(.pm-item) :global(svg) {
-    color: var(--color-accent);
+    color: var(--color-link);
     flex-shrink: 0;
   }
 </style>

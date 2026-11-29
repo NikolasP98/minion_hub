@@ -834,7 +834,7 @@
     border-radius: var(--radius-full);
     border: 1px solid var(--hairline);
     padding: 0 var(--space-2);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .ws-src {
     font-family: monospace;
@@ -865,7 +865,7 @@
     max-width: 100%;
   }
   .step-chip.review {
-    color: var(--color-accent);
+    color: var(--color-link);
     border-color: color-mix(in oklab, var(--color-accent) 40%, transparent);
   }
   .step-chip.hitl {

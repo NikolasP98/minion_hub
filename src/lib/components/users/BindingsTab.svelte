@@ -81,7 +81,7 @@
       <p class="text-muted-foreground text-sm mb-3">
         {m.config_noServer()}
       </p>
-      <a href="/" class="text-xs text-accent no-underline hover:underline"
+      <a href="/" class="text-xs text-link no-underline hover:underline"
         >{m.config_goToDashboard()}</a
       >
     </div>
@@ -127,7 +127,7 @@
                   <span
                     class="text-[length:var(--font-size-telemetry)] font-semibold px-2 py-0.5 rounded-full
                     {b.match.peer?.kind === 'dm'
-                      ? 'bg-accent/15 text-accent'
+                      ? 'bg-accent/15 text-link'
                       : 'bg-muted-foreground/20 text-muted-foreground'}"
                   >
                     {(b.match.peer?.kind ?? b.match.chatType ?? 'unknown').toUpperCase()}

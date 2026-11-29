@@ -1036,7 +1036,7 @@
   class="pos-sell-surface"
 >
   <PageHeader documentTitle={false} titleId="pos-sell-title" title={m.pos_nav_sell()}>
-    {#snippet leading()}<ShoppingCart size={iconSizes.md} class="text-accent shrink-0" />{/snippet}
+    {#snippet leading()}<ShoppingCart size={iconSizes.md} class="text-link shrink-0" />{/snippet}
   </PageHeader>
 
   {#if shortfallBanner}
@@ -1573,7 +1573,7 @@
     color: var(--color-text-primary);
   }
   .acct-link {
-    color: var(--color-accent);
+    color: var(--color-link);
     text-decoration: none;
   }
   .layout {
@@ -1939,7 +1939,7 @@
     text-align: center;
     padding-top: var(--space-1, 4px);
     font-size: var(--font-size-caption, 12px);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   :global(.activity-more:hover) {
     text-decoration: underline;

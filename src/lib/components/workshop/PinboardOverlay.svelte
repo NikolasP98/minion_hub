@@ -192,7 +192,7 @@
                 <div class="mt-1.5 space-y-1 pl-2 border-l border-border">
                   {#each pin.comments as comment (comment.at)}
                     <div class="text-xs font-mono">
-                      <span class="text-accent">{comment.authorId}</span>
+                      <span class="text-link">{comment.authorId}</span>
                       <span class="text-muted ml-1">{formatRelativeTime(comment.at)}</span>
                       <div class="text-foreground/80 mt-0.5">{comment.text}</div>
                     </div>
@@ -208,7 +208,7 @@
                     <Button
                       variant="outline"
                       size="sm"
-                      class="shrink-0 rounded bg-accent/10 px-1.5 py-0.5 text-xs font-mono text-accent hover:bg-accent/20 disabled:opacity-40"
+                      class="shrink-0 rounded bg-accent/10 px-1.5 py-0.5 text-xs font-mono text-link hover:bg-accent/20 disabled:opacity-40"
                       onclick={() => submitComment(pin.id)}
                       disabled={!(newCommentText[pin.id] ?? '').trim()}
                     >
@@ -237,7 +237,7 @@
       <Button
         variant="primary"
         size="sm"
-        class="shrink-0 rounded bg-accent/10 px-2 py-1 text-xs font-mono text-accent hover:bg-accent/20 disabled:opacity-40"
+        class="shrink-0 rounded bg-accent/10 px-2 py-1 text-xs font-mono text-link hover:bg-accent/20 disabled:opacity-40"
         onclick={handleAdd}
         disabled={!newPinContent.trim()}
       >

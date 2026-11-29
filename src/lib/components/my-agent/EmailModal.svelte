@@ -422,7 +422,7 @@
   }
   :global(.hdr-open):hover {
     opacity: 1;
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 12%, transparent);
   }
 
@@ -447,7 +447,7 @@
     font-size: var(--font-size-body);
     font-weight: 600;
     background: color-mix(in srgb, var(--color-accent) 18%, transparent);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .from-text {
     display: flex;
@@ -490,7 +490,7 @@
   .summary :global(.sum-ic) {
     flex-shrink: 0;
     margin-top: var(--space-0-5);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .summary p {
     margin: 0;
@@ -499,7 +499,7 @@
   }
   .summary.loading {
     align-items: center;
-    color: var(--color-accent);
+    color: var(--color-link);
     font-size: var(--font-size-body);
   }
   .shimmer {
@@ -532,7 +532,7 @@
     overflow-y: auto;
   }
   .msg :global(a) {
-    color: var(--color-accent);
+    color: var(--color-link);
     text-decoration: underline;
     text-underline-offset: 2px;
     /* Long tracking URLs must wrap instead of forcing a horizontal scrollbar. */
@@ -635,7 +635,7 @@
     border-radius: var(--radius-full);
     border: 1px solid color-mix(in srgb, var(--color-accent) 35%, transparent);
     background: transparent;
-    color: var(--color-accent);
+    color: var(--color-link);
     cursor: pointer;
   }
   :global(.ghost-btn):hover:not(:disabled) {
@@ -706,7 +706,7 @@
   :global(.em-act.send) {
     border-color: color-mix(in srgb, var(--color-accent) 55%, transparent);
     background: color-mix(in srgb, var(--color-accent) 14%, transparent);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   :global(.em-act.send):hover:not(:disabled) {
     background: color-mix(in srgb, var(--color-accent) 22%, transparent);

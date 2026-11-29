@@ -1592,7 +1592,7 @@
   <!-- Toolbar -->
   <PageHeader titleId="reliability-title" title={m.reliability_title()}>
     {#snippet leading()}
-      <ShieldCheck size={iconSizes.md} class="text-accent shrink-0" />
+      <ShieldCheck size={iconSizes.md} class="text-link shrink-0" />
     {/snippet}
     {#snippet actions()}
       {#if scopeActive}
@@ -1743,7 +1743,7 @@
             <!-- ── Event Flow ribbon (Sankey: mode → category → severity) ──────── -->
             <div class="surface-2 rounded-lg overflow-hidden">
               <div class="flex items-center gap-2 px-4 py-2 border-b border-border bg-bg3/20">
-                <GitMerge size={iconSizes.xs} class="text-accent shrink-0" />
+                <GitMerge size={iconSizes.xs} class="text-link shrink-0" />
                 <span class="text-xs font-semibold uppercase tracking-widest text-muted-foreground"
                   >{m.reliability_eventFlow()}</span
                 >
@@ -1771,7 +1771,7 @@
             <div class="grid grid-cols-2 gap-3 max-[800px]:grid-cols-1">
               <div class="surface-2 rounded-lg overflow-hidden">
                 <div class="flex items-center gap-2 px-4 py-2 border-b border-border bg-bg3/20">
-                  <BarChart2 size={iconSizes.xs} class="text-accent shrink-0" />
+                  <BarChart2 size={iconSizes.xs} class="text-link shrink-0" />
                   <span
                     class="text-xs font-semibold uppercase tracking-widest text-muted-foreground"
                     >{m.reliability_topEvents()}</span
@@ -1810,7 +1810,7 @@
 
               <div class="surface-2 rounded-lg overflow-hidden">
                 <div class="flex items-center gap-2 px-4 py-2 border-b border-border bg-bg3/20">
-                  <PieChart size={iconSizes.xs} class="text-accent shrink-0" />
+                  <PieChart size={iconSizes.xs} class="text-link shrink-0" />
                   <span
                     class="text-xs font-semibold uppercase tracking-widest text-muted-foreground"
                     >{m.reliability_severityDistribution()}</span

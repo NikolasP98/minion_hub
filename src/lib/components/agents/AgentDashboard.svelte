@@ -139,7 +139,7 @@
         variant="ghost"
         type="button"
         onclick={() => go('chat')}
-        class="text-[length:var(--font-size-caption)] px-3 py-1.5 rounded-full bg-accent/10 text-accent border border-accent/20 hover:bg-accent/20 transition-colors"
+        class="text-[length:var(--font-size-caption)] px-3 py-1.5 rounded-full bg-accent/10 text-link border border-accent/20 hover:bg-accent/20 transition-colors"
       >
         Open chat →
       </Button>
@@ -164,7 +164,7 @@
           Activity
         </div>
         <span
-          class="text-[length:var(--font-size-telemetry)] text-muted-strong group-hover:text-accent transition-colors"
+          class="text-[length:var(--font-size-telemetry)] text-muted-strong group-hover:text-link transition-colors"
         >
           Monitor <ArrowRight size={iconSizes.xs} class="inline" />
         </span>
@@ -227,7 +227,7 @@
         </div>
         {#if filesAllowed}
           <span
-            class="text-[length:var(--font-size-telemetry)] text-muted-strong group-hover:text-accent transition-colors"
+            class="text-[length:var(--font-size-telemetry)] text-muted-strong group-hover:text-link transition-colors"
           >
             Files <ArrowRight size={iconSizes.xs} class="inline" />
           </span>
@@ -267,7 +267,7 @@
             e.stopPropagation();
             go('memory');
           }}
-          class="text-[length:var(--font-size-caption)] text-muted-foreground hover:text-accent transition-colors"
+          class="text-[length:var(--font-size-caption)] text-muted-foreground hover:text-link transition-colors"
         >
           Memory →
         </Button>
@@ -279,7 +279,7 @@
               e.stopPropagation();
               go('prompt');
             }}
-            class="text-[length:var(--font-size-caption)] text-muted-foreground hover:text-accent transition-colors"
+            class="text-[length:var(--font-size-caption)] text-muted-foreground hover:text-link transition-colors"
           >
             Prompt →
           </Button>
@@ -303,7 +303,7 @@
           Capabilities
         </div>
         <span
-          class="text-[length:var(--font-size-telemetry)] text-muted-strong group-hover:text-accent transition-colors"
+          class="text-[length:var(--font-size-telemetry)] text-muted-strong group-hover:text-link transition-colors"
         >
           Tools <ArrowRight size={iconSizes.xs} class="inline" />
         </span>
@@ -343,7 +343,7 @@
             e.stopPropagation();
             go('capabilities');
           }}
-          class="text-[length:var(--font-size-caption)] text-muted-foreground hover:text-accent transition-colors whitespace-nowrap"
+          class="text-[length:var(--font-size-caption)] text-muted-foreground hover:text-link transition-colors whitespace-nowrap"
         >
           Capabilities →
         </Button>
@@ -355,7 +355,7 @@
             e.stopPropagation();
             go('orchestration');
           }}
-          class="text-[length:var(--font-size-caption)] text-muted-foreground hover:text-accent transition-colors flex items-center gap-1.5 whitespace-nowrap"
+          class="text-[length:var(--font-size-caption)] text-muted-foreground hover:text-link transition-colors flex items-center gap-1.5 whitespace-nowrap"
         >
           <span class="w-1.5 h-1.5 rounded-full bg-muted-foreground/50"></span>
           Orchestration →

@@ -261,7 +261,7 @@
     subtitle={m.crm_settings_subtitle()}
   >
     {#snippet leading()}
-      <Settings2 size={iconSizes.md} class="text-accent shrink-0" />
+      <Settings2 size={iconSizes.md} class="text-link shrink-0" />
     {/snippet}
   </PageHeader>
 
@@ -597,7 +597,7 @@
     color: var(--color-foreground);
   }
   .tab.active {
-    color: var(--color-accent);
+    color: var(--color-link);
     border-bottom-color: var(--color-accent);
   }
   .card-skel {
@@ -918,7 +918,7 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-2, 8px);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .ai-hint {
     font-size: var(--font-size-caption, 12px);
@@ -938,7 +938,7 @@
   :global(.crm-settings-surface .find) {
     font-size: var(--font-size-caption, 12px);
     font-weight: 500;
-    color: var(--color-accent);
+    color: var(--color-link);
     padding: var(--space-1, 4px) var(--space-2, 8px);
     border-radius: var(--radius-md);
     border: 1px solid color-mix(in srgb, var(--color-accent) 30%, transparent);

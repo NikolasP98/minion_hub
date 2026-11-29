@@ -926,7 +926,7 @@
     border-radius: var(--radius-md);
     cursor: pointer;
     border: none;
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 10%, transparent);
     transition:
       background var(--duration-fast) ease,
@@ -956,7 +956,7 @@
     background: color-mix(in srgb, var(--color-foreground) 8%, transparent);
   }
   :global(.fmt-btn.on) {
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 16%, transparent);
   }
   .fmt-sep {
@@ -1001,7 +1001,7 @@
     background: color-mix(in srgb, var(--color-accent) 18%, transparent);
   }
   :global(.slash-item) :global(svg) {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   /* Inline images dropped/pasted into the note. */
   :global(.note-editor .ProseMirror img) {
@@ -1120,7 +1120,7 @@
     color: color-mix(in srgb, var(--color-foreground) 65%, transparent);
   }
   :global(.note-editor .ProseMirror a) {
-    color: var(--color-accent);
+    color: var(--color-link);
     text-decoration: underline;
   }
   /* Ghost-text autocomplete suggestion (set by the autofill extension). */

@@ -73,7 +73,7 @@
           <ArrowLeft size={iconSizes.md} />
         </Button>
       {:else}
-        <Receipt size={iconSizes.md} class="text-accent shrink-0" />
+        <Receipt size={iconSizes.md} class="text-link shrink-0" />
       {/if}
     {/snippet}
     {#snippet actions()}
@@ -216,7 +216,7 @@
     min-width: 0;
   }
   .plain :global(.link:hover) {
-    color: var(--color-accent);
+    color: var(--color-link);
     text-decoration: underline;
     text-underline-offset: 2px;
   }

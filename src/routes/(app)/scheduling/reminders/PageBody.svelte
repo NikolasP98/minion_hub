@@ -253,7 +253,7 @@
     subtitle={m.sched_rem_subtitle()}
   >
     {#snippet leading()}
-      <BellRing size={iconSizes.md} class="text-accent shrink-0" />
+      <BellRing size={iconSizes.md} class="text-link shrink-0" />
     {/snippet}
     {#snippet actions()}
       <SaveIndicator
@@ -423,7 +423,7 @@
         <div class="mt-2 flex items-center justify-between gap-4">
           <div>
             <div class="font-medium text-sm flex items-center gap-1">
-              <Sparkles size={iconSizes.sm} class="text-accent" />
+              <Sparkles size={iconSizes.sm} class="text-link" />
               {m.sched_rem_infer()}
             </div>
             <div class="t-caption">
@@ -457,7 +457,7 @@
         <div class="mt-4 flex items-center justify-between gap-4">
           <div>
             <div class="font-medium text-sm flex items-center gap-1">
-              <Sparkles size={iconSizes.sm} class="text-accent" />
+              <Sparkles size={iconSizes.sm} class="text-link" />
               {m.sched_rem_personalize()}
             </div>
             <div class="t-caption">{m.sched_rem_personalize_desc()}</div>

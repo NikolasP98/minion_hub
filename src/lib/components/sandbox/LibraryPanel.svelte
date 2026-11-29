@@ -54,7 +54,7 @@
 
 <aside class="lib" aria-label={m.sandbox_library_title()}>
   <header class="lib-head">
-    <Library size={iconSizes.sm} class="shrink-0 text-accent" />
+    <Library size={iconSizes.sm} class="shrink-0 text-link" />
     <h3 class="t-label">{m.sandbox_library_title()}</h3>
     <span class="lib-hint">{m.sandbox_library_drag_hint()}</span>
   </header>

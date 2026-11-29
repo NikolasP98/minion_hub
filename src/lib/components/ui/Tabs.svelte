@@ -105,7 +105,7 @@
       {tab.label}
       {#if tab.count !== undefined}
         <span
-          class={`ml-0.5 rounded-full px-1.5 text-[length:var(--font-size-telemetry)] leading-[1.4] ${active ? 'bg-accent/15 text-accent' : 'bg-bg3 text-muted-foreground'}`}
+          class={`ml-0.5 rounded-full px-1.5 text-[length:var(--font-size-telemetry)] leading-[1.4] ${active ? 'bg-accent/15 text-link' : 'bg-bg3 text-muted-foreground'}`}
           >{tab.count}</span
         >
       {/if}

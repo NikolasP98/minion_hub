@@ -215,7 +215,7 @@
           <span
             class="flex size-7 shrink-0 items-center justify-center rounded-[var(--radius-full)] border text-xs font-semibold
               {index <= currentStepIndex
-              ? 'border-accent bg-[color-mix(in_srgb,var(--color-accent)_16%,transparent)] text-accent'
+              ? 'border-accent bg-[color-mix(in_srgb,var(--color-accent)_16%,transparent)] text-link'
               : 'border-border bg-bg3 text-muted-foreground'}"
           >
             {#if index < currentStepIndex}<Check size={iconSizes.sm} />{:else}{index + 1}{/if}

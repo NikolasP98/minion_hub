@@ -49,7 +49,7 @@
     gap: var(--space-2);
     font-size: var(--font-size-caption);
     font-weight: 600;
-    color: var(--color-accent);
+    color: var(--color-link);
   }
 
   .conflict-options {

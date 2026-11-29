@@ -343,7 +343,7 @@
   .open-gate {
     font-size: var(--font-size-body, 14px);
     font-weight: 650;
-    color: var(--color-accent);
+    color: var(--color-link);
     text-decoration: none;
   }
   .open-gate:hover {

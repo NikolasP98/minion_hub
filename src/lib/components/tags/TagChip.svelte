@@ -55,6 +55,7 @@
   class:dashed
   class:chip-removable={!!onremove}
   style:--c={color ?? 'var(--color-accent)'}
+  style:color={color ? undefined : 'var(--color-link)'}
   {title}
 >
   <span class="tag-chip-label chip-label">

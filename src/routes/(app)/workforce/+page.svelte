@@ -122,7 +122,7 @@
 <PageShell archetype="dashboard" scroll="region" labelledBy="workforce-title">
   <PageHeader titleId="workforce-title" title={m.workforce_dashboard()}>
     {#snippet leading()}
-      <LayoutDashboard size={iconSizes.md} class="text-accent shrink-0" />
+      <LayoutDashboard size={iconSizes.md} class="text-link shrink-0" />
     {/snippet}
     {#snippet actions()}
       <LiveIndicator intervalMs={5000} />

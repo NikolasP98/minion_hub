@@ -41,7 +41,7 @@
     style:width="{size}px"
     style:height="{size}px"
     style:font-size="{Math.max(10, Math.round(size * 0.36))}px"
-    class="rounded-full bg-accent/20 border border-accent/30 text-accent font-bold flex items-center justify-center select-none {klass}"
+    class="rounded-full bg-accent/20 border border-accent/30 text-link font-bold flex items-center justify-center select-none {klass}"
   >
     {initials}
   </div>

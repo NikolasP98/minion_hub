@@ -102,7 +102,7 @@
     border: 1px dashed var(--hairline);
   }
   .new-btn:hover {
-    color: var(--color-accent);
+    color: var(--color-link);
     border-color: color-mix(in srgb, var(--color-accent) 45%, transparent);
     background: color-mix(in srgb, var(--color-accent) 10%, transparent);
   }
@@ -131,7 +131,7 @@
     font-size: var(--font-size-caption);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 16%, transparent);
   }
   .chip.zero {

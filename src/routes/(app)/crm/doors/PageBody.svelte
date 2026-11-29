@@ -266,7 +266,7 @@
     subtitle={m.doors_subtitle()}
   >
     {#snippet leading()}
-      <DoorOpen size={iconSizes.md} class="text-accent shrink-0" />
+      <DoorOpen size={iconSizes.md} class="text-link shrink-0" />
     {/snippet}
     {#snippet secondaryActions()}
       <SegmentedControl
@@ -363,7 +363,7 @@
 
 <style>
   .record-link {
-    color: var(--color-accent);
+    color: var(--color-link);
     text-decoration: none;
   }
   .record-link:hover {
@@ -389,7 +389,7 @@
     color: var(--color-text-secondary);
   }
   .open:hover {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .hint {
     padding: var(--space-2) var(--space-page-gutter);

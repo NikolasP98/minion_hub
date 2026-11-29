@@ -111,10 +111,7 @@
     title="Join requests"
     subtitle="Review membership requests and manage reusable invitation links"
   >
-    {#snippet leading()}<UserRoundCheck
-        size={iconSizes.md}
-        class="shrink-0 text-accent"
-      />{/snippet}
+    {#snippet leading()}<UserRoundCheck size={iconSizes.md} class="shrink-0 text-link" />{/snippet}
   </PageHeader>
 
   <PageBody width="content">
@@ -365,7 +362,7 @@
     padding: var(--space-2, 8px) var(--space-3, 12px);
     overflow-wrap: anywhere;
     border-radius: var(--radius-md);
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 8%, transparent);
     font-family: var(--font-mono);
     font-size: var(--font-size-caption, 12px);

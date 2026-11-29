@@ -58,7 +58,7 @@
       Icon: AlertTriangle,
       color: 'text-warning',
     },
-    { value: 'medium' as const, label: m.bug_severityMedium(), Icon: Minus, color: 'text-accent' },
+    { value: 'medium' as const, label: m.bug_severityMedium(), Icon: Minus, color: 'text-link' },
     { value: 'low' as const, label: m.bug_severityLow(), Icon: Leaf, color: 'text-success' },
   ] as const);
 
@@ -296,7 +296,7 @@
       class="flex items-center gap-2 px-4 py-2.5 hover:bg-bg3/50 transition-colors"
       aria-label={m.a11y_restore_bug_report()}
     >
-      <Bug size={iconSizes.md} class="text-accent" />
+      <Bug size={iconSizes.md} class="text-link" />
       <span class="text-xs font-medium text-foreground">Bug Draft</span>
       {#if bugReporter.comment}
         <span class="text-[length:var(--font-size-label)] text-muted truncate max-w-[120px]"

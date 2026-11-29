@@ -365,7 +365,7 @@
     font-size: var(--font-size-caption);
     font-weight: 500;
     font-family: inherit;
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 6%, transparent);
     border: 1px solid color-mix(in srgb, var(--color-accent) 20%, transparent);
     border-radius: var(--radius-full);
@@ -516,7 +516,7 @@
 
   .result-running {
     font-size: var(--font-size-caption);
-    color: var(--color-accent);
+    color: var(--color-link);
     font-style: italic;
   }
 
@@ -533,7 +533,7 @@
     gap: var(--space-2);
     padding: var(--space-3) var(--space-4);
     font-size: var(--font-size-caption);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
 
   .analysis-section {

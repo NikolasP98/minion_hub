@@ -63,7 +63,7 @@
   }
 
   .agent-selector .nav-pill.active-accent {
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 8%, transparent);
     border-color: color-mix(in srgb, var(--color-accent) 30%, transparent);
   }

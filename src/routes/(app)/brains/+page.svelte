@@ -21,7 +21,7 @@
 <PageShell archetype="collection" scroll="none">
   <PageHeader title={m.brains_page_title()} subtitle={m.brains_page_subtitle()}>
     {#snippet leading()}
-      <BookOpen size={iconSizes.md} class="text-accent shrink-0" />
+      <BookOpen size={iconSizes.md} class="text-link shrink-0" />
     {/snippet}
     {#snippet primaryActions()}
       {#if canCreate}

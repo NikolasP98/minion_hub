@@ -181,7 +181,7 @@
       --color-surface-2,
       color-mix(in srgb, var(--color-text-primary) 8%, transparent)
     );
-    color: var(--color-accent);
+    color: var(--color-link);
     border-radius: var(--radius-xs);
     padding: 1px var(--space-1);
     white-space: nowrap;

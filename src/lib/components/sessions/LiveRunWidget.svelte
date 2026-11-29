@@ -74,7 +74,7 @@
       aria-controls="live-runs-panel"
     >
       <span class="flex items-center gap-2">
-        <Zap size={iconSizes.sm} class="text-accent animate-pulse" />
+        <Zap size={iconSizes.sm} class="text-link animate-pulse" />
         <span class="text-xs font-semibold text-foreground">
           {activeRuns.length === 1
             ? m.session_activeRunSingular({ count: activeRuns.length })
@@ -107,7 +107,7 @@
               </div>
             </div>
             <div class="text-right shrink-0">
-              <div class="text-xs font-mono text-accent tabular-nums">
+              <div class="text-xs font-mono text-link tabular-nums">
                 {fmtElapsed(run.elapsedMs)}
               </div>
             </div>

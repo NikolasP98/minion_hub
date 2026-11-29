@@ -121,7 +121,7 @@
               variant="ghost"
               size="xs"
               class="grid place-items-center h-[var(--control-height-sm)] w-7 rounded-full shrink-0 bg-transparent border-none cursor-pointer
-                {isService ? 'text-accent' : 'text-muted'}"
+                {isService ? 'text-link' : 'text-muted'}"
               title={isService ? m.shared_accountTypeShared() : m.shared_accountTypePersonal()}
               onclick={() => toggle(member)}
             >

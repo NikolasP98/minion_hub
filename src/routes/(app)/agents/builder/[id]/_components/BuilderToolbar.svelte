@@ -66,7 +66,7 @@
     <div class="h-5 w-px bg-border/60 shrink-0"></div>
 
     <div class="flex items-center gap-2 min-w-0">
-      <Bot size={iconSizes.md} class="text-accent shrink-0" />
+      <Bot size={iconSizes.md} class="text-link shrink-0" />
       <span class="text-sm font-semibold text-foreground truncate">
         {name}
       </span>

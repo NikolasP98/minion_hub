@@ -20,7 +20,7 @@
     title={m.sched_edit_booking()}
   >
     {#snippet leading()}
-      <CalendarClock size={iconSizes.md} class="text-accent shrink-0" />
+      <CalendarClock size={iconSizes.md} class="text-link shrink-0" />
     {/snippet}
   </PageHeader>
   <PageBody padding="compact">

@@ -100,12 +100,12 @@
     title={m.orgProvision_title()}
     subtitle={m.orgProvision_subtitle()}
   >
-    {#snippet leading()}<Building2 size={iconSizes.md} class="shrink-0 text-accent" />{/snippet}
+    {#snippet leading()}<Building2 size={iconSizes.md} class="shrink-0 text-link" />{/snippet}
   </PageHeader>
 
   <PageBody width="content">
     {#if canViewPath('/orgs/plans')}
-      <a class="text-sm text-accent" href="/orgs/plans">{m.admin_plans_link()}</a>
+      <a class="text-sm text-link" href="/orgs/plans">{m.admin_plans_link()}</a>
     {/if}
     <div class="provision-grid">
       <Card elevation={2} padding="lg">

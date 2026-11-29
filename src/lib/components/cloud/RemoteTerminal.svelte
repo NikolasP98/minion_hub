@@ -203,7 +203,7 @@
 
   .terminal-bar > :global(svg) {
     flex: none;
-    color: var(--color-accent);
+    color: var(--color-link);
   }
 
   .status {

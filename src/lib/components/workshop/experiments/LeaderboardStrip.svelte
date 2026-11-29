@@ -20,7 +20,7 @@
 </script>
 
 <div class="flex items-center gap-3 rounded border border-border bg-bg2 px-3 h-10">
-  <Trophy size={iconSizes.sm} class="text-accent/70 shrink-0" />
+  <Trophy size={iconSizes.sm} class="text-link/70 shrink-0" />
   <div class="flex-1 min-w-0 flex items-center gap-3 overflow-x-auto">
     {#if query.isPending}
       <span class="text-xs font-mono text-muted-strong">…</span>
@@ -31,7 +31,7 @@
         <span class="text-xs font-mono whitespace-nowrap">
           <span class="text-muted-strong">{i + 1}.</span>
           <span class="text-foreground">{r.modelId}</span>
-          <span class="text-accent">{(r.winRate * 100).toFixed(0)}%</span>
+          <span class="text-link">{(r.winRate * 100).toFixed(0)}%</span>
         </span>
       {/each}
     {/if}

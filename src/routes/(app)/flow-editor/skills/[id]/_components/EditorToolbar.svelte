@@ -42,7 +42,7 @@
     <div class="h-5 w-px bg-border/60 shrink-0"></div>
 
     <div class="flex items-center gap-2 min-w-0">
-      <BookOpen size={iconSizes.md} class="text-accent shrink-0" />
+      <BookOpen size={iconSizes.md} class="text-link shrink-0" />
       <span class="text-sm font-semibold text-foreground truncate">
         {skillEditorState.name}
       </span>
@@ -221,7 +221,7 @@
     cursor: not-allowed;
   }
   .toolbar-btn.active {
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 12%, transparent);
     border: 1px solid color-mix(in srgb, var(--color-accent) 25%, transparent);
   }

@@ -159,7 +159,7 @@
     >
     <Button
       variant="ghost"
-      class="flex items-center gap-1 text-[length:var(--font-size-telemetry)] text-accent hover:text-accent/80 transition-colors disabled:opacity-40"
+      class="flex items-center gap-1 text-[length:var(--font-size-telemetry)] text-link hover:text-link/80 transition-colors disabled:opacity-40"
       onclick={addDest}
       disabled={!channel}
       title={channel ? m.flowcfg_addDestination() : m.flowcfg_pickChannelFirst()}

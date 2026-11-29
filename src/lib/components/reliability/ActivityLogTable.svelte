@@ -124,20 +124,20 @@
 
   const categoryClasses: Record<string, string> = {
     gateway: 'bg-success/15 text-success border border-success/30',
-    agent: 'bg-accent/15 text-accent border border-accent/30',
+    agent: 'bg-accent/15 text-link border border-accent/30',
     tool: 'bg-info/15 text-info border border-info/30',
     message: 'bg-info/15 text-info border border-info/30',
     channel: 'bg-warning/15 text-warning border border-warning/30',
-    orchestration: 'bg-accent/15 text-accent border border-accent/30',
+    orchestration: 'bg-accent/15 text-link border border-accent/30',
     skill: 'bg-info/15 text-info border border-info/30',
     crash: 'bg-destructive/15 text-destructive border border-destructive/30',
     connection: 'bg-info/15 text-info border border-info/30',
     auth: 'bg-info/15 text-info border border-info/30',
-    cron: 'bg-accent/15 text-accent border border-accent/30',
+    cron: 'bg-accent/15 text-link border border-accent/30',
     browser: 'bg-warning/15 text-warning border border-warning/30',
-    timezone: 'bg-accent/15 text-accent border border-accent/30',
+    timezone: 'bg-accent/15 text-link border border-accent/30',
     general: 'bg-muted-foreground/20 text-muted-foreground border border-muted-foreground/30',
-    memory: 'bg-accent/15 text-accent border border-accent/30',
+    memory: 'bg-accent/15 text-link border border-accent/30',
     heartbeat: 'bg-destructive/15 text-destructive border border-destructive/30',
   };
 
@@ -375,7 +375,7 @@
     class="flex-wrap gap-y-1.5"
   >
     {#snippet icon()}
-      <HeaderIcon size={iconSizes.xs} class="text-accent shrink-0" />
+      <HeaderIcon size={iconSizes.xs} class="text-link shrink-0" />
     {/snippet}
     {#snippet actions()}
       <span class="text-xs text-muted-foreground tabular-nums shrink-0">
@@ -538,7 +538,7 @@
                     <span class="text-muted-foreground font-medium">{key}:</span>
                     {#if formatted.style === 'pill'}
                       <span
-                        class="inline-block text-xs font-semibold py-0.5 px-2 rounded-md bg-accent/15 text-accent border border-accent/30"
+                        class="inline-block text-xs font-semibold py-0.5 px-2 rounded-md bg-accent/15 text-link border border-accent/30"
                         >{formatted.text}</span
                       >
                     {:else if formatted.style === 'status-ok'}

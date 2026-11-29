@@ -268,9 +268,9 @@
   function originBadgeClass(origin: string): string {
     switch (origin) {
       case 'bundled':
-        return 'bg-accent/10 text-accent';
+        return 'bg-accent/10 text-link';
       case 'workspace':
-        return 'bg-accent/15 text-accent';
+        return 'bg-accent/15 text-link';
       case 'global':
         return 'bg-info/15 text-info';
       default:
@@ -410,7 +410,7 @@
   <!-- Section overview -->
   <div class="surface-2 rounded-lg px-4 py-3 flex items-center gap-4 flex-wrap">
     <div class="flex items-center gap-2">
-      <Puzzle size={iconSizes.sm} class="text-accent shrink-0" />
+      <Puzzle size={iconSizes.sm} class="text-link shrink-0" />
       <span class="text-xs font-semibold uppercase tracking-widest text-muted-foreground"
         >{m.reliability_pluginTitle()}</span
       >

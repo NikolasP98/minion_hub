@@ -433,7 +433,7 @@
         aria-expanded={open.identity}
       >
         <span class="chev" class:open={open.identity}><ChevronRight size={iconSizes.md} /></span>
-        <Wand2 size={iconSizes.md} class="text-accent" /><span
+        <Wand2 size={iconSizes.md} class="text-link" /><span
           >{m.crm_standardize_names()} ({rows.length})</span
         >
       </Button>
@@ -560,7 +560,7 @@
           aria-expanded={open.blanks}
         >
           <span class="chev" class:open={open.blanks}><ChevronRight size={iconSizes.md} /></span>
-          <CircleSlash size={iconSizes.md} class="text-accent" /><span
+          <CircleSlash size={iconSizes.md} class="text-link" /><span
             >{m.crm_blanks_title()} ({blankRows.length})</span
           >
         </Button>
@@ -620,7 +620,7 @@
         aria-expanded={open.dups}
       >
         <span class="chev" class:open={open.dups}><ChevronRight size={iconSizes.md} /></span>
-        <Users size={iconSizes.md} class="text-accent" /><span
+        <Users size={iconSizes.md} class="text-link" /><span
           >{m.crm_possible_duplicates()} ({groupRows.length})</span
         >
       </Button>
@@ -782,7 +782,7 @@
     display: grid;
     place-items: center;
     background: transparent;
-    color: var(--color-accent);
+    color: var(--color-link);
     cursor: pointer;
     padding: 0;
     flex-shrink: 0;
@@ -871,7 +871,7 @@
     color: var(--color-warning);
   }
   .fi.ai {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .fi.ai.flag {
     color: var(--color-destructive);

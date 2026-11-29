@@ -448,7 +448,7 @@
     color: color-mix(in srgb, var(--color-foreground) 85%, transparent);
   }
   .head-title :global(svg) {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .thread-head {
     flex: 1;
@@ -514,7 +514,7 @@
     background: color-mix(in srgb, var(--color-foreground) 5%, transparent);
   }
   .omni-panel :global(.chan-btn.on) {
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 12%, transparent);
   }
 
@@ -793,7 +793,7 @@
   }
   .rail-icon {
     display: inline-flex;
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .rail-label {
     writing-mode: vertical-rl;

@@ -78,7 +78,7 @@
   }
 
   .md-view :global(a) {
-    color: var(--color-accent);
+    color: var(--color-link);
     text-decoration: underline;
     text-underline-offset: 0.15em;
   }

@@ -273,7 +273,7 @@
               <span class="shrink-0 w-[6px] h-[6px] rounded-full {item.statusColor}"></span>
               <!-- Display name -->
               <span
-                class="flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-mono text-xs group-data-[selected]:text-accent group-data-[selected]:font-semibold"
+                class="flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-mono text-xs group-data-[selected]:text-link group-data-[selected]:font-semibold"
                 {...api.getItemTextProps({ item })}>{item.displayName}</span
               >
               <!-- Relative time -->

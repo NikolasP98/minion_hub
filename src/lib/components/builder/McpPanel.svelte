@@ -68,7 +68,7 @@
     {:else}
       <div class="mcp-card mb-8">
         <div class="flex items-center gap-2">
-          <Server size={iconSizes.md} class="text-accent shrink-0" />
+          <Server size={iconSizes.md} class="text-link shrink-0" />
           <span class="text-sm font-semibold text-foreground"
             >{m.capabilities_mcp_gatewayName()}</span
           >
@@ -124,7 +124,7 @@
     text-transform: uppercase;
     padding: var(--space-0-5) var(--space-1);
     border-radius: var(--radius-xs);
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 14%, transparent);
   }
   .tool-chip {

@@ -120,7 +120,7 @@
     color: var(--color-text-primary);
   }
   .seg-btn.active {
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 14%, transparent);
     font-weight: 600;
   }

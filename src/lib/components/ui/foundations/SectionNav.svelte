@@ -294,7 +294,7 @@
     );
   }
   .nav-item.active {
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 12%, transparent);
     font-weight: var(--font-weight-semibold, 600);
   }

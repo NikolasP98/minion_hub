@@ -149,7 +149,7 @@
     subtitle={m.sched_dashboard_subtitle()}
   >
     {#snippet leading()}
-      <Link2 size={iconSizes.md} class="text-accent shrink-0" />
+      <Link2 size={iconSizes.md} class="text-link shrink-0" />
     {/snippet}
     {#snippet actions()}
       <Button

@@ -97,7 +97,7 @@
           <span
             {...itemTextProps}
             class="flex w-full items-center justify-between gap-3 px-2 py-1 text-sm {selected
-              ? 'text-accent'
+              ? 'text-link'
               : 'text-foreground'}"
           >
             <span>{city.name}</span>

@@ -114,7 +114,7 @@
 
 <div class="flex flex-col h-full min-h-0 flex-1 min-w-0">
   <PageHeader documentTitle={false} title={m.ads_nav_posts()} subtitle={m.ads_posts_subtitle()}>
-    {#snippet leading()}<Image size={iconSizes.md} class="text-accent shrink-0" />{/snippet}
+    {#snippet leading()}<Image size={iconSizes.md} class="text-link shrink-0" />{/snippet}
   </PageHeader>
 
   {#if !data.hasConnection}
@@ -215,14 +215,14 @@
   }
   .post-type.ad {
     background: color-mix(in srgb, var(--color-accent) 18%, transparent);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .post-link {
     color: var(--color-muted-foreground);
     display: inline-flex;
   }
   .post-link:hover {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .post-thumb {
     width: 40px;

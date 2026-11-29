@@ -308,7 +308,7 @@
   }
 
   :global(.tool-icon) {
-    color: var(--color-accent);
+    color: var(--color-link);
     flex-shrink: 0;
   }
 
@@ -402,7 +402,7 @@
   }
 
   .lang-pill.active {
-    color: var(--color-accent);
+    color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 15%, transparent);
     box-shadow: var(--shadow-elevation-1);
   }

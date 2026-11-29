@@ -360,7 +360,7 @@
     background: color-mix(in srgb, var(--color-foreground) 7%, transparent);
   }
   :global(.nb-sum-toggle) :global(svg) {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .nb-sum-title {
     flex: 1;
@@ -425,7 +425,7 @@
   }
   @keyframes nb-commit {
     0% {
-      color: var(--color-accent);
+      color: var(--color-link);
       background: color-mix(in srgb, var(--color-accent) 16%, transparent);
     }
     100% {
@@ -448,7 +448,7 @@
     border: 1px solid color-mix(in srgb, var(--color-accent) 22%, transparent);
   }
   .nb-status.err {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   :global(.nb-status-dismiss) {
     margin-left: auto;
@@ -591,7 +591,7 @@
     cursor: default;
   }
   .nb-ctl :global([data-part='button'].del):hover {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
 
   /* Easel block preview card. */

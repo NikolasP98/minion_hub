@@ -1580,7 +1580,7 @@
     font-weight: 500;
     text-transform: none;
     letter-spacing: 0;
-    color: var(--color-accent);
+    color: var(--color-link);
     padding: var(--space-1, 4px) var(--space-2, 8px);
     border-radius: var(--radius-md);
   }
@@ -1636,7 +1636,7 @@
     overflow: hidden;
   }
   .jms-link {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .jms-link:hover {
     text-decoration: underline;
@@ -1704,7 +1704,7 @@
     color: var(--color-foreground);
   }
   :global(.crm-contact-surface .jtab.on) {
-    color: var(--color-accent);
+    color: var(--color-link);
     border-color: color-mix(in srgb, var(--color-accent) 55%, transparent);
     background: color-mix(in srgb, var(--color-accent) 12%, transparent);
   }
@@ -1856,7 +1856,7 @@
     border-top: 1px solid var(--hairline);
   }
   .fin-doc {
-    color: var(--color-accent);
+    color: var(--color-link);
     font-variant-numeric: tabular-nums;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1899,7 +1899,7 @@
   :global(.crm-contact-surface .bk-new),
   :global(.crm-contact-surface .card-h .card-action) {
     font-size: var(--font-size-caption, 12px);
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   :global(.crm-contact-surface .card-h .card-action) {
     height: auto;
@@ -1936,7 +1936,7 @@
     border-top: 1px solid var(--hairline);
   }
   .bk-title {
-    color: var(--color-accent);
+    color: var(--color-link);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1952,7 +1952,7 @@
     color: var(--color-muted-foreground);
   }
   .bk-cal:hover {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .dob-edit {
     display: grid;

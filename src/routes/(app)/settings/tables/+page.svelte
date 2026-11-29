@@ -286,7 +286,7 @@
 <style>
   .lead-ico {
     display: inline-flex;
-    color: var(--color-accent);
+    color: var(--color-link);
     flex-shrink: 0;
   }
   .lead-ico :global(svg) {
@@ -316,7 +316,7 @@
     height: auto;
     min-height: 0;
     padding: 0;
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   /* Mirror DataTable's boolean mark for the custom "editable" cell. */
   .fields-pane :global(.dt-bool) {

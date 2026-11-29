@@ -26,7 +26,7 @@
   aria-label={m.workshop_openConversation({ type })}
 >
   <svg
-    class="w-3.5 h-3.5 {type === 'task' ? 'text-accent' : 'text-muted-strong'}"
+    class="w-3.5 h-3.5 {type === 'task' ? 'text-link' : 'text-muted-strong'}"
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
