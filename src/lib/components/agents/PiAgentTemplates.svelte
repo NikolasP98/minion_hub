@@ -121,7 +121,7 @@
               <div class="flex flex-wrap gap-1">
                 {#each tmpl.tags as tag}
                   <span
-                    class="text-[length:var(--font-size-telemetry)] px-1.5 py-0.5 rounded bg-accent/10 text-link/60"
+                    class="text-[length:var(--font-size-telemetry)] px-1.5 py-0.5 rounded bg-accent/10 text-link"
                     >{tag}</span
                   >
                 {/each}

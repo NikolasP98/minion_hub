@@ -55,7 +55,7 @@
       >
       {#if meta?.mode}
         <span
-          class="text-[length:var(--font-size-telemetry)] px-1 py-0.5 rounded bg-accent/10 text-link/60"
+          class="text-[length:var(--font-size-telemetry)] px-1 py-0.5 rounded bg-accent/10 text-link"
           >{meta.mode}</span
         >
       {/if}

@@ -641,7 +641,7 @@
                 ></div>
               </div>
               <span
-                class="text-[length:var(--font-size-telemetry)] font-mono text-link/80 tabular-nums shrink-0"
+                class="text-[length:var(--font-size-telemetry)] font-mono text-link tabular-nums shrink-0"
               >
                 Building {streamReceived}{streamTotal > 0 ? `/${streamTotal}` : ''}
               </span>

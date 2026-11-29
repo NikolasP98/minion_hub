@@ -222,7 +222,7 @@
     <div class="flex items-center justify-between">
       <p class="text-xs font-mono uppercase tracking-wider text-muted-strong">
         {m.workshop_exp_models_label()}
-        {#if role === 'admin'}<span class="text-link/70">{m.workshop_exp_models_admin()}</span>{/if}
+        {#if role === 'admin'}<span class="text-link">{m.workshop_exp_models_admin()}</span>{/if}
       </p>
       {#if role === 'admin'}
         <Button

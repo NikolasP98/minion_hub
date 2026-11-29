@@ -116,7 +116,7 @@
 
       <!-- Mode badge -->
       <span
-        class="text-[length:var(--font-size-telemetry)] px-1 py-0.5 rounded bg-accent/10 text-link/60"
+        class="text-[length:var(--font-size-telemetry)] px-1 py-0.5 rounded bg-accent/10 text-link"
         >{orch.mode}</span
       >
 

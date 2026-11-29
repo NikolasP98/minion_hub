@@ -126,7 +126,7 @@
     <!-- Template badge -->
     {#if templateBadge}
       <span
-        class="text-[length:var(--font-size-telemetry)] px-1 py-0.5 rounded bg-accent/20 text-link/70 shrink-0"
+        class="text-[length:var(--font-size-telemetry)] px-1 py-0.5 rounded bg-accent/20 text-link shrink-0"
         >{templateBadge}</span
       >
     {/if}

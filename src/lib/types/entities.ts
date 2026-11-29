@@ -127,7 +127,7 @@ const KIND_ICON: Record<EntityKind, LucideIcon> = {
 /** Default CSS-token color per kind. */
 export const KIND_COLOR: Record<EntityKind, string> = {
   org: 'var(--color-foreground)',
-  area: 'var(--color-accent)',
+  area: 'var(--color-link)',
   agent: 'var(--color-cyan)',
   skill: 'var(--color-brand-pink)',
   tool: 'var(--color-warning)',
