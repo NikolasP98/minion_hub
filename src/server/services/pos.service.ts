@@ -156,6 +156,7 @@ import {
   emissionAllowedByMethods,
   getPosSettings,
   getPosSettingsInTx,
+  paidWithUndeclaredSql,
   type PosSettings,
 } from './pos/settings';
 export * from './pos/settings';
@@ -414,7 +415,9 @@ export async function lockedOpenShiftInTx(
   const midnight = seen ? await localMidnightInTx(tx, orgId, new Date()) : null;
   if (seen && midnight && seen.openedAt < midnight) {
     const [stale] = await locked('update');
-    if (stale)
+    // Another transaction may have rolled it over while we waited: only a row that
+    // is STILL from before midnight gets closed; otherwise it is today's shift.
+    if (stale && stale.openedAt < midnight)
       await closeShiftRowInTx(tx, orgId, stale, settings.methods, {
         counted: {},
         countedFromExpected: true,
@@ -627,12 +630,14 @@ export interface EmissionBatch {
   skipped: number;
 }
 
+const MAX_AUTOMATIC_SEND_ERRORS = 3;
+
 /** The shift's live tickets SUNAT has not seen: non-void, and no emission row
  *  other than `error` (I5 — close and retry are the same read). */
 async function listUnemittedTickets(
   ctx: CoreCtx,
   shiftId: string,
-  opts: { skipValidationFaults?: boolean } = {},
+  opts: { automatic?: boolean } = {},
 ): Promise<PosTicket[]> {
   const rows = await withOrgCore(ctx, (tx) =>
     tx
@@ -646,10 +651,14 @@ async function listUnemittedTickets(
           sql`not exists (select 1 from pos_emissions e where e.org_id = ${ctx.tenantId} and e.ticket_id = ${posTickets.id} and e.status <> 'error')`,
           // A locked month is archived: a retry never re-stamps it (T4).
           sql`not ${periodLockExists(ctx.tenantId, posTickets.submittedAt)}`,
-          // SUNAT refused the document itself: a resend fails the same way, so only
-          // a person ("Reintentar") retries it after the cause is fixed (spec 148 S2).
-          opts.skipValidationFaults
+          // The hourly resend (spec 148 S2) never retries a SUNAT validation
+          // rejection (it fails the same way), and gives up after 3 errors (each try
+          // burns a correlativo): a person ("Reintentar") takes it from there.
+          opts.automatic
             ? sql`not exists (select 1 from pos_emissions e where e.org_id = ${ctx.tenantId} and e.ticket_id = ${posTickets.id} and e.status = 'error' and e.response_description like '%soap-env:Client%')`
+            : undefined,
+          opts.automatic
+            ? sql`(select count(*) from pos_emissions e where e.org_id = ${ctx.tenantId} and e.ticket_id = ${posTickets.id} and e.status = 'error') < ${MAX_AUTOMATIC_SEND_ERRORS}`
             : undefined,
         ),
       )
@@ -668,7 +677,7 @@ async function listUnemittedTickets(
 export async function emitShiftTickets(
   ctx: CoreCtx,
   shiftId: string,
-  opts: { skipValidationFaults?: boolean } = {},
+  opts: { automatic?: boolean } = {},
 ): Promise<EmissionBatch> {
   const settings = await getPosSettings(ctx);
   if (settings.emission.mode !== 'shadow') return { queued: 0, skipped: 0 };
@@ -771,6 +780,8 @@ export async function shiftSummary(ctx: CoreCtx, shiftId: string): Promise<Shift
       const [row] = (await tx.execute(sql`
         select count(*)::int as n from pos_tickets t
         where t.org_id = ${ctx.tenantId} and t.shift_id = ${shiftId} and t.status <> 'void'
+          and t.total > 0
+          and not ${paidWithUndeclaredSql(ctx.tenantId, sql`t.id`, settings.methods)}
           and not exists (select 1 from pos_emissions e
             where e.org_id = t.org_id and e.ticket_id = t.id and e.status <> 'error')
       `)) as unknown as Array<{ n: number | string }>;

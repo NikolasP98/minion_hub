@@ -30,7 +30,8 @@ export async function listAutoShiftOrgs(): Promise<string[]> {
  * 7 days gets its unsent live tickets sent again — the ones a sale closed without
  * emitting, and those a transient fault (network, server, timeout) left as error.
  * SUNAT validation rejections (`soap-env:Client…`) are NOT resent: they would fail
- * the same way; they wait for "Reintentar" and show in the "Pendiente SUNAT" inbox item.
+ * the same way; nor is a ticket after 3 errors (each try burns a correlativo). Those
+ * wait for "Reintentar" and show in the "Pendiente SUNAT" inbox item.
  */
 export async function autoCloseOrgShifts(
   ctx: CoreCtx,
@@ -53,6 +54,8 @@ export async function autoCloseOrgShifts(
   );
   let closed = 0;
   let failed = 0;
+  // closeShift already sent these shifts' tickets: the resend below skips them.
+  const closedNow = new Set<string>();
   for (const shift of stale) {
     try {
       await closeShift(ctx, {
@@ -64,6 +67,7 @@ export async function autoCloseOrgShifts(
         shiftId: shift.id,
       });
       closed++;
+      closedNow.add(shift.id);
     } catch (e) {
       failed++;
       console.error('[pos] auto-close failed for shift', shift.id, e);
@@ -83,8 +87,9 @@ export async function autoCloseOrgShifts(
       ),
   );
   for (const shift of recent) {
+    if (closedNow.has(shift.id)) continue;
     try {
-      resent += (await emitShiftTickets(ctx, shift.id, { skipValidationFaults: true })).queued;
+      resent += (await emitShiftTickets(ctx, shift.id, { automatic: true })).queued;
     } catch (e) {
       failed++;
       console.error('[pos] SUNAT resend failed for shift', shift.id, e);

@@ -101,12 +101,16 @@ describe('emitShiftTickets', () => {
     expect(trigger.mock.calls.map((c) => c[1].id)).toEqual(['t1']);
   });
 
-  it('the hourly resend leaves SUNAT validation rejections alone (spec 148 S2)', async () => {
+  it('the hourly resend leaves validation rejections alone and stops after 3 errors (spec 148 S2)', async () => {
     const { emitShiftTickets } = await import('./pos.service');
     results.push([]);
-    await emitShiftTickets(ctx, 'shift-1', { skipValidationFaults: true });
-    const { sql } = dialect.sqlToQuery(whereConds[0] as Parameters<PgDialect['sqlToQuery']>[0]);
+    await emitShiftTickets(ctx, 'shift-1', { automatic: true });
+    const { sql, params } = dialect.sqlToQuery(
+      whereConds[0] as Parameters<PgDialect['sqlToQuery']>[0],
+    );
     expect(sql.toLowerCase()).toContain("like '%soap-env:client%'");
+    expect(sql.toLowerCase()).toContain("e.status = 'error') <");
+    expect(params).toContain(3);
   });
 
   it('reads only tickets without an accepted/pending/rejected row — a retry re-sends errors, never duplicates (I5)', async () => {

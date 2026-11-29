@@ -281,6 +281,8 @@ export async function triggerShadowEmission(
       getFinSettings(ctx),
       getSource(ctx, 'sunat-sire'),
     ]);
+    // Nothing to declare (every line is 0): no number is allocated, no row written.
+    if (!lines.some((l) => Number(l.total) !== 0)) return;
     const customer: PartyDocInfo | null = partyRows[0] ?? null;
     const emitter = resolveEmitter(sunatSource);
     const docType = resolveEmissionDocType(customer, settings.emission.docTypeDefault);

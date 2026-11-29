@@ -104,7 +104,15 @@ export function ticketToEmission(
   const total = Number(ticket.total);
   const subtotal = Number(ticket.subtotal);
   const ratio = subtotal > 0 ? total / subtotal : 1;
+  // A 0-value line (price-0 control, 100% discount) has no valid IGV tributo:
+  // SUNAT rejects the whole document (soap-env:Client.3105). It adds nothing to
+  // the totals, so it is not declared (spec 148 S2). Decided on the PERSISTED line
+  // total, never on a recomputed one.
+  // TODO(handoff): accountant to confirm whether a 100%-discounted PRODUCT must be
+  // declared as a free transfer (tributo 9996 at list price) instead. Ledger:
+  // minion-meta specs/148-caja-automatica (slice 2, TO-BE 5).
   const emissionLines: EmissionLine[] = lines
+    .filter((l) => Number(l.total) !== 0)
     .map((l) => {
       const qty = Number(l.qty);
       const adjustedTotal = Number(l.total) * ratio;
@@ -113,14 +121,7 @@ export function ticketToEmission(
         quantity: qty,
         unitPriceInclTax: qty > 0 ? round2(adjustedTotal / qty) : 0,
       };
-    })
-    // A 0-value line (price-0 control, 100% discount) has no valid IGV tributo:
-    // SUNAT rejects the whole document (soap-env:Client.3105). It adds nothing to
-    // the totals, so it is not declared (spec 148 S2).
-    // TODO(handoff): accountant to confirm whether a 100%-discounted PRODUCT must be
-    // declared as a free transfer (tributo 9996 at list price) instead. Ledger:
-    // minion-meta specs/148-caja-automatica (slice 2, TO-BE 5).
-    .filter((l) => round2(l.quantity * l.unitPriceInclTax) !== 0);
+    });
 
   const invoice: EmissionInvoice = {
     docType,

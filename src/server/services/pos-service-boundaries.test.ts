@@ -188,6 +188,7 @@ const posRuntimeExports = [
   'normalizeMethods',
   'normalizeRequirements',
   'openShift',
+  'paidWithUndeclaredSql',
   'planSaleVariantInTx',
   'packageValidityDays',
   'planRepost',

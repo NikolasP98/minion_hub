@@ -18,6 +18,8 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
   if (!ctx) throw error(401);
   if (!(await isModuleEnabled(ctx, 'pos'))) throw error(404);
   await requireOrgCapability(locals, 'pos', 'manage');
+  // A malformed id is an unknown shift, not a database error.
+  if (!z.string().uuid().safeParse(params.id).success) throw error(404);
   const body = await parseBody(request, postSchema);
   try {
     const shift = await recordShiftCashCount(ctx, params.id!, {

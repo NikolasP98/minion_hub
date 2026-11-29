@@ -76,6 +76,13 @@ describe('autoCloseOrgShifts (spec 148)', () => {
     });
   });
 
+  it('does not resend a shift it closed in the same run (closeShift already sent it)', async () => {
+    const { db, resolveSequence } = createMockDb();
+    resolveSequence([[{ id: 's1', openedBy: 'u1' }], [{ id: 's1' }, { id: 'old' }]]);
+    await autoCloseOrgShifts({ db: db as never, tenantId: 'org-1' }, new Date());
+    expect(emitMock.mock.calls.map((c) => c[1])).toEqual(['old']);
+  });
+
   it('resends unsent tickets of recently closed shifts, never SUNAT validation rejections', async () => {
     const { db, resolveSequence } = createMockDb();
     resolveSequence([[], [{ id: 'c1' }, { id: 'c2' }]]);
@@ -84,7 +91,7 @@ describe('autoCloseOrgShifts (spec 148)', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const r = await autoCloseOrgShifts({ db: db as never, tenantId: 'org-1' }, new Date());
     expect(r).toEqual({ closed: 0, failed: 1, resent: 2 });
-    expect(emitMock).toHaveBeenCalledWith(expect.anything(), 'c1', { skipValidationFaults: true });
-    expect(emitMock).toHaveBeenCalledWith(expect.anything(), 'c2', { skipValidationFaults: true });
+    expect(emitMock).toHaveBeenCalledWith(expect.anything(), 'c1', { automatic: true });
+    expect(emitMock).toHaveBeenCalledWith(expect.anything(), 'c2', { automatic: true });
   });
 });

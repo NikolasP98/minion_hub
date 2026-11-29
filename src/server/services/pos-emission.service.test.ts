@@ -245,6 +245,7 @@ describe('ticketToEmission', () => {
         { description: 'Control', qty: '1', total: '0' }, // price-0 control
         { description: 'Tratamiento', qty: '1', total: '150' },
         { description: 'Regalo', qty: '2', total: '0.00' }, // 100% discount
+        { description: 'Centavo', qty: '3', total: '0.01' }, // tiny, but a real amount
       ],
       null,
       settings,
@@ -252,9 +253,7 @@ describe('ticketToEmission', () => {
       emitter,
       DEFAULT_IGV_RATE,
     );
-    expect(invoice.lines).toEqual([
-      { description: 'Tratamiento', quantity: 1, unitPriceInclTax: 150 },
-    ]);
+    expect(invoice.lines.map((l) => l.description)).toEqual(['Tratamiento', 'Centavo']);
   });
 
   it('a ticket-level discount is folded proportionally into every line', () => {

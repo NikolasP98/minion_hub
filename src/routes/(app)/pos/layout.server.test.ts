@@ -24,7 +24,11 @@ vi.mock('$server/services/pos.service', () => ({
   getPosSettings: posService.getPosSettings,
   getOpenShift: () => Promise.resolve(null),
   listOpenShifts: () => Promise.resolve([]),
-  listCashCountsDue: () => Promise.resolve([]),
+  listCashCountsDue: () => Promise.resolve([{ id: 's1', closedAt: null, expected: { cash: 1 } }]),
+}));
+const manager = vi.hoisted(() => ({ value: false }));
+vi.mock('$server/services/rbac.service', () => ({
+  hasOrgCapability: () => Promise.resolve(manager.value),
 }));
 vi.mock('$server/services/user.service', () => ({
   getUserNames: () => Promise.resolve(new Map()),
@@ -42,6 +46,14 @@ async function call(dependsSpy: (key: string) => void) {
 }
 
 describe('/pos +layout.server load', () => {
+  it('owed cash counts (their expected amounts) reach only pos:manage (spec 148 S2)', async () => {
+    manager.value = false;
+    expect(((await call(() => {})) as Record<string, unknown>).cashCountsDue).toEqual([]);
+    manager.value = true;
+    expect(((await call(() => {})) as Record<string, unknown>).cashCountsDue).toHaveLength(1);
+    manager.value = false;
+  });
+
   it('declares its OWN depends key for the pending-scheduling badge', async () => {
     const keys: string[] = [];
     const data = await call((k) => keys.push(k));

@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createMockDb } from '$server/test-utils/mock-db';
+import { PgDialect } from 'drizzle-orm/pg-core';
 
 // ── pos-emission.service mock (seedShadowSeries / triggerShadowEmission /
 // listEmissionsForTicket) — updatePosSettings calls seedShadowSeries when
@@ -611,6 +612,39 @@ describe('shiftSummary', () => {
     expect(summary.byMethod).toEqual({ cash: -79 });
     expect(summary.gross).toBe(20);
   });
+
+  it('"unemitted" counts only what the close will send: non-zero, no undeclared tender (S2)', async () => {
+    const { db, resolveSequence } = createMockDb();
+    const queries: string[] = [];
+    const params: unknown[][] = [];
+    (db as unknown as { execute: unknown }).execute = vi.fn(async (q: unknown) => {
+      const rendered = new PgDialect().sqlToQuery(q as Parameters<PgDialect['sqlToQuery']>[0]);
+      queries.push(rendered.sql);
+      params.push(rendered.params);
+      return rendered.sql.includes('pos_tickets t') ? [{ n: 2 }] : undefined;
+    });
+    resolveSequence([
+      [
+        {
+          orgId: 'org-1',
+          currency: 'PEN',
+          emission: { mode: 'shadow', docTypeDefault: '03' },
+          methods: [
+            { id: 'cash', label: 'Efectivo', enabled: true, takesTendered: true, sunat: false },
+            { id: 'card', label: 'Tarjeta', enabled: true, takesTendered: false },
+          ],
+        },
+      ],
+      [],
+      [],
+    ]);
+    const summary = await shiftSummary(ctx(db), 's1');
+    const count = queries.findIndex((q) => q.includes('pos_tickets t'));
+    expect(summary.unemitted).toBe(2);
+    expect(queries[count]).toContain('t.total > 0');
+    expect(queries[count]).toContain('p.method in');
+    expect(params[count]).toContain('cash');
+  });
 });
 
 describe('emissionAllowedByMethods', () => {
@@ -679,7 +713,16 @@ describe('Caja automática (spec 148)', () => {
     resolveSequence([
       [{ openedAt: yesterday }], // plain read: an open shift from before midnight
       [{ tz: 'America/Lima' }], // fin settings timezone
-      [{ id: 's-old', orgId: 'org-1', status: 'open', openedBy: 'u1', openingFloat: {} }], // FOR UPDATE
+      [
+        {
+          id: 's-old',
+          orgId: 'org-1',
+          status: 'open',
+          openedBy: 'u1',
+          openedAt: yesterday,
+          openingFloat: {},
+        },
+      ], // FOR UPDATE: still stale
       [{ method: 'cash', amount: '20.00' }], // its payments: it took cash
       [{ id: 's-old', status: 'closed' }], // close update returning
       [], // FOR SHARE: no open shift any more
@@ -763,6 +806,20 @@ describe('Caja automática (spec 148)', () => {
     await expect(
       recordShiftCashCount(ctx(db), 's1', { counted: { cash: 1 }, actor }),
     ).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it("auto mode: a row another sale already rolled over is used as today's, not closed again (S2)", async () => {
+    const { db, resolveSequence } = createMockDb();
+    const yesterday = new Date(Date.now() - 36 * 60 * 60 * 1000);
+    resolveSequence([
+      [{ openedAt: yesterday }], // plain read saw yesterday's shift…
+      [{ tz: 'America/Lima' }],
+      [{ id: 's-today', orgId: 'org-1', status: 'open', openedBy: 'u1', openedAt: new Date() }], // …the lock finds today's
+      [{ id: 's-today', orgId: 'org-1', status: 'open' }], // FOR SHARE
+    ]);
+    expect((await lockedOpenShiftInTx(db as never, 'org-1', 'u1', AUTO))?.id).toBe('s-today');
+    expect(db.update).not.toHaveBeenCalled();
+    expect(db.insert).not.toHaveBeenCalled();
   });
 
   it('a close without any cash payment needs no count: cash counted = expected, nothing owed (S2)', async () => {

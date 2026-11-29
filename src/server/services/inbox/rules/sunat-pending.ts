@@ -1,49 +1,25 @@
-import { and, eq, gt, isNull, lt, ne, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { withOrgCore } from '$server/db/with-org-core';
-import { posShifts, posTickets } from '$server/db/pg-pos-schema';
+import { posTickets } from '$server/db/pg-pos-schema';
 import { appNotifications } from '$server/db/pg-inbox-schema';
-import { emissionAllowedByMethods, getPosSettingsInTx } from '$server/services/pos/settings';
+import { getPosSettingsInTx, paidWithUndeclaredSql } from '$server/services/pos/settings';
 import { periodLockExists } from '$server/services/pos/period-locks';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import type { Rule, RuleResult } from './types';
 
 /** Grace after a shift closes: the close itself (or the hourly resend) is still sending. */
 const GRACE_MS = 60 * 60 * 1000;
+/** Same window as the hourly resend (pos-auto-close.service): older shifts are history. */
+const WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
-export interface PendingTicket {
-  lastStatus: string | null;
+export interface SunatPendingSummary {
+  rejected: number;
+  pending: number;
   lastMessage: string | null;
-  methods: string[] | null;
-}
-
-/** Pure: of the closed-shift tickets SUNAT has not accepted, keep the declarable
- *  ones and split them into rejected (last row error/rejected) and not yet sent.
- *  Exported for the unit test. */
-export function summarizeSunatPending(
-  rows: readonly PendingTicket[],
-  methods: Parameters<typeof emissionAllowedByMethods>[0],
-): { rejected: number; pending: number; lastMessage: string | null } {
-  let rejected = 0;
-  let pending = 0;
-  let lastMessage: string | null = null;
-  for (const row of rows) {
-    if (
-      !emissionAllowedByMethods(
-        methods,
-        (row.methods ?? []).map((method) => ({ method })),
-      )
-    )
-      continue;
-    if (row.lastStatus === 'error' || row.lastStatus === 'rejected') {
-      rejected++;
-      lastMessage ??= row.lastMessage;
-    } else pending++;
-  }
-  return { rejected, pending, lastMessage };
 }
 
 // shortcut: see appointment-overdue.ts — fixed Spanish strings, no per-viewer locale.
-function body(s: ReturnType<typeof summarizeSunatPending>): string {
+export function pendingBody(s: SunatPendingSummary): string {
   const parts: string[] = [];
   if (s.rejected)
     parts.push(
@@ -65,36 +41,43 @@ export const sunatPendingRule: Rule = {
     return withOrgCore(ctx, async (tx) => {
       const settings = await getPosSettingsInTx(tx, ctx.tenantId);
       const org = ctx.tenantId;
-      const rows =
+      const ticketId = sql`${posTickets.id}`;
+      // Counted in SQL: declarable (non-zero, no undeclared tender, month not locked)
+      // live tickets of shifts closed 1 h – 7 d ago with no accepted emission, split by
+      // their latest emission row.
+      const [row] =
         settings.emission.mode !== 'shadow'
           ? []
-          : await tx
-              .select({
-                lastStatus: sql<
-                  string | null
-                >`(select e.status from pos_emissions e where e.org_id = ${org} and e.ticket_id = ${posTickets.id} order by e.created_at desc limit 1)`,
-                lastMessage: sql<
-                  string | null
-                >`(select e.response_description from pos_emissions e where e.org_id = ${org} and e.ticket_id = ${posTickets.id} order by e.created_at desc limit 1)`,
-                methods: sql<
-                  string[] | null
-                >`(select array_agg(p.method) from pos_payments p where p.org_id = ${org} and p.ticket_id = ${posTickets.id})`,
-              })
-              .from(posTickets)
-              .innerJoin(posShifts, eq(posShifts.id, posTickets.shiftId))
-              .where(
-                and(
-                  eq(posTickets.orgId, org),
-                  ne(posTickets.status, 'void'),
-                  gt(posTickets.total, '0'),
-                  eq(posShifts.status, 'closed'),
-                  lt(posShifts.closedAt, new Date(now.getTime() - GRACE_MS)),
-                  sql`not exists (select 1 from pos_emissions e where e.org_id = ${org} and e.ticket_id = ${posTickets.id} and e.status = 'accepted')`,
-                  // A locked month is archived: nothing there can still be sent (T4).
-                  sql`not ${periodLockExists(org, posTickets.submittedAt)}`,
-                ),
-              );
-      const summary = summarizeSunatPending(rows, settings.methods);
+          : ((await tx.execute(sql`
+              select
+                count(*) filter (where last.status in ('error', 'rejected'))::int as rejected,
+                count(*) filter (where last.status is null or last.status not in ('error', 'rejected'))::int as pending,
+                (array_agg(last.msg order by last.created_at desc)
+                  filter (where last.status in ('error', 'rejected')))[1] as "lastMessage"
+              from pos_tickets
+              join pos_shifts s on s.id = pos_tickets.shift_id
+              left join lateral (
+                select e.status, e.response_description as msg, e.created_at
+                from pos_emissions e
+                where e.org_id = ${org} and e.ticket_id = pos_tickets.id
+                order by e.created_at desc limit 1
+              ) last on true
+              where pos_tickets.org_id = ${org}
+                and pos_tickets.status <> 'void'
+                and pos_tickets.total > 0
+                and s.status = 'closed'
+                and s.closed_at >= ${new Date(now.getTime() - WINDOW_MS)}
+                and s.closed_at < ${new Date(now.getTime() - GRACE_MS)}
+                and not exists (select 1 from pos_emissions e
+                  where e.org_id = ${org} and e.ticket_id = pos_tickets.id and e.status = 'accepted')
+                and not ${paidWithUndeclaredSql(org, ticketId, settings.methods)}
+                and not ${periodLockExists(org, posTickets.submittedAt)}
+            `)) as unknown as SunatPendingSummary[]);
+      const summary: SunatPendingSummary = {
+        rejected: Number(row?.rejected ?? 0),
+        pending: Number(row?.pending ?? 0),
+        lastMessage: row?.lastMessage ?? null,
+      };
       const dirty = summary.rejected + summary.pending > 0;
       // Day + counts in the key: a changed count is a new row and the old one resolves
       // (a resolved key never re-fires, so the day keeps a returning count visible).
@@ -109,7 +92,7 @@ export const sunatPendingRule: Rule = {
               kind: 'pos.sunat_pending',
               severity: summary.rejected ? 'critical' : 'warning',
               title: 'Pendiente SUNAT',
-              body: body(summary),
+              body: pendingBody(summary),
               href: '/pos/history',
               subjectType: 'pos_settings',
               subjectId: org,

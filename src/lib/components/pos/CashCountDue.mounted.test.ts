@@ -45,7 +45,12 @@ describe('CashCountDue (spec 148 S2)', () => {
     render(CashCountDue);
     expect(await screen.findByRole('dialog')).toBeTruthy();
     const input = screen.getByLabelText(m.pos_shift_counted()) as HTMLInputElement;
+    const save = screen.getByRole('button', { name: m.pos_cash_count_save() }) as HTMLButtonElement;
+    // Blank is "not counted yet", never 0: nothing can be saved until a figure is typed.
+    expect(input.value).toBe('');
+    expect(save.disabled).toBe(true);
     await fireEvent.input(input, { target: { value: '100' } });
+    expect(save.disabled).toBe(false);
     await fireEvent.click(screen.getByRole('button', { name: m.pos_cash_count_save() }));
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/pos/shifts/s1/cash-count',

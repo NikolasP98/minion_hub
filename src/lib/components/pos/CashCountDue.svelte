@@ -56,8 +56,16 @@
   function expectedOf(id: string): number {
     return Number(shift?.expected?.[id] ?? 0);
   }
-  function difference(id: string): number {
-    return Math.round(((counted[id] ?? expectedOf(id)) - expectedOf(id)) * 100) / 100;
+  // Blank = not counted yet (never 0): saving waits for a figure per drawer method.
+  const complete = $derived(methods.every((mth) => Number.isFinite(counted[mth.id])));
+  function difference(id: string): number | null {
+    return Number.isFinite(counted[id])
+      ? Math.round((counted[id] - expectedOf(id)) * 100) / 100
+      : null;
+  }
+  function setCount(id: string, raw: string) {
+    if (raw.trim() === '') delete counted[id];
+    else counted[id] = Number(raw);
   }
 
   function remindLater() {
@@ -70,7 +78,7 @@
   }
 
   async function save() {
-    if (!shift || saving) return;
+    if (!shift || saving || !complete) return;
     saving = true;
     try {
       await toastAsync(
@@ -79,9 +87,7 @@
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              counted: Object.fromEntries(
-                methods.map((mth) => [mth.id, counted[mth.id] ?? expectedOf(mth.id)]),
-              ),
+              counted: Object.fromEntries(methods.map((mth) => [mth.id, counted[mth.id]])),
             }),
           });
           if (!res.ok) {
@@ -116,6 +122,7 @@
   >
     <div class="rows">
       {#each methods as mth (mth.id)}
+        {@const diff = difference(mth.id)}
         <div class="row">
           <span class="method">{mth.label}</span>
           <span class="cell">
@@ -127,14 +134,18 @@
             <input
               type="number"
               step="0.01"
-              value={counted[mth.id] ?? expectedOf(mth.id)}
-              oninput={(e) => (counted[mth.id] = Number(e.currentTarget.value))}
+              value={counted[mth.id] ?? ''}
+              oninput={(e) => setCount(mth.id, e.currentTarget.value)}
             />
           </label>
           <span class="cell">
             <span class="lbl">{m.pos_shift_difference()}</span>
-            <span class="num" class:neg={difference(mth.id) < 0} class:pos={difference(mth.id) > 0}>
-              {formatMoney(difference(mth.id))}
+            <span
+              class="num"
+              class:neg={diff != null && diff < 0}
+              class:pos={diff != null && diff > 0}
+            >
+              {diff == null ? '—' : formatMoney(diff)}
             </span>
           </span>
         </div>
@@ -143,7 +154,7 @@
     {#snippet footer()}
       <Button type="button" variant="ghost" onclick={remindLater}>{m.pos_cash_count_later()}</Button
       >
-      <Button type="button" class="act primary" disabled={saving} onclick={save}
+      <Button type="button" class="act primary" disabled={saving || !complete} onclick={save}
         >{m.pos_cash_count_save()}</Button
       >
     {/snippet}
