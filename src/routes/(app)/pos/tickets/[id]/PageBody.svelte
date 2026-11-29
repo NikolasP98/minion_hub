@@ -110,7 +110,9 @@
       emitErr =
         body.code === 'method_not_sunat'
           ? m.pos_emit_err_method()
-          : (body.error ?? m.pos_emit_err_generic());
+          : body.code === 'nothing_to_declare'
+            ? m.pos_emit_err_zero()
+            : (body.error ?? m.pos_emit_err_generic());
     } finally {
       emitting = false;
     }

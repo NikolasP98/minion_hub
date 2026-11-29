@@ -73,6 +73,7 @@ const STATUS_BY_CODE: Record<string, number> = {
   emission_off: 409,
   already_emitted: 409,
   method_not_sunat: 409,
+  nothing_to_declare: 409,
   invalid_period: 400,
 };
 

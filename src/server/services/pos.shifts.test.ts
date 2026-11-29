@@ -23,6 +23,7 @@ import {
   shiftSummary,
   computeExpected,
   lockedOpenShiftInTx,
+  recordShiftCashCount,
 } from './pos.service';
 import { paymentPolicyRevision } from './pos/credit-method-policy';
 
@@ -55,6 +56,13 @@ function captureUpdates(db: unknown) {
   return sets;
 }
 
+const AUTO = {
+  shiftMode: 'auto' as const,
+  methods: [
+    { id: 'cash', takesTendered: true },
+    { id: 'card', takesTendered: false },
+  ],
+};
 describe('normalizeMethods', () => {
   it('upgrades a legacy string[] row — takesTendered guessed true only for cash', () => {
     expect(normalizeMethods(['cash', 'card'])).toEqual([
@@ -647,15 +655,59 @@ describe('Caja automática (spec 148)', () => {
 
   it('auto mode opens the missing shift in the caller transaction; manual mode does not', async () => {
     const auto = createMockDb();
-    auto.resolveSequence([[], [], [{ id: 's-new', orgId: 'org-1', status: 'open' }]]);
-    const opened = await lockedOpenShiftInTx(auto.db as never, 'org-1', 'u1', 'auto');
+    // plain read (none) → FOR SHARE (none) → insert → FOR SHARE (the new row)
+    auto.resolveSequence([[], [], [], [{ id: 's-new', orgId: 'org-1', status: 'open' }]]);
+    const opened = await lockedOpenShiftInTx(auto.db as never, 'org-1', 'u1', AUTO);
     expect(opened?.id).toBe('s-new');
     expect(auto.db.insert).toHaveBeenCalledTimes(1);
 
     const manual = createMockDb();
     manual.resolveSequence([[]]);
-    expect(await lockedOpenShiftInTx(manual.db as never, 'org-1', 'u1', 'manual')).toBeUndefined();
+    expect(
+      await lockedOpenShiftInTx(manual.db as never, 'org-1', 'u1', {
+        ...AUTO,
+        shiftMode: 'manual',
+      }),
+    ).toBeUndefined();
     expect(manual.db.insert).not.toHaveBeenCalled();
+  });
+
+  it("auto mode: the first sale after local midnight closes yesterday's shift and opens today's (S2)", async () => {
+    const { db, resolveSequence } = createMockDb();
+    const sets = captureUpdates(db);
+    const yesterday = new Date(Date.now() - 36 * 60 * 60 * 1000);
+    resolveSequence([
+      [{ openedAt: yesterday }], // plain read: an open shift from before midnight
+      [{ tz: 'America/Lima' }], // fin settings timezone
+      [{ id: 's-old', orgId: 'org-1', status: 'open', openedBy: 'u1', openingFloat: {} }], // FOR UPDATE
+      [{ method: 'cash', amount: '20.00' }], // its payments: it took cash
+      [{ id: 's-old', status: 'closed' }], // close update returning
+      [], // FOR SHARE: no open shift any more
+      [], // insert today's
+      [{ id: 's-today', orgId: 'org-1', status: 'open' }], // FOR SHARE: today's
+    ]);
+    const open = await lockedOpenShiftInTx(db as never, 'org-1', 'u1', AUTO);
+    expect(open?.id).toBe('s-today');
+    expect(sets[0]).toMatchObject({
+      status: 'closed',
+      closedBy: 'u1',
+      note: 'Cierre automático',
+      counted: { cash: 20 },
+      cashCountDue: true,
+    });
+    expect(db.insert).toHaveBeenCalledTimes(1);
+  });
+
+  it('auto mode: a shift opened today is reused as is', async () => {
+    const { db, resolveSequence } = createMockDb();
+    resolveSequence([
+      [{ openedAt: new Date() }],
+      [{ tz: 'America/Lima' }],
+      [{ id: 's-today', orgId: 'org-1', status: 'open' }],
+    ]);
+    expect((await lockedOpenShiftInTx(db as never, 'org-1', 'u1', AUTO))?.id).toBe('s-today');
+    expect(db.update).not.toHaveBeenCalled();
+    expect(db.insert).not.toHaveBeenCalled();
   });
 
   it('an automatic close counts every method at the register total, cash included', async () => {
@@ -672,5 +724,58 @@ describe('Caja automática (spec 148)', () => {
     ]);
     await closeShift(ctx(db), { counted: {}, countedFromExpected: true, shiftId: 's1', actor });
     expect(sets[0].counted).toEqual({ cash: 60, card: 30, yape: 0, plin: 0, transfer: 0 });
+    // It took cash and nobody counted: a manager owes the real count (S2).
+    expect(sets[0].cashCountDue).toBe(true);
+  });
+
+  it('records an owed cash count: drawer methods only, settles the flag (S2)', async () => {
+    const { db, resolveSequence } = createMockDb();
+    const sets = captureUpdates(db);
+    resolveSequence([
+      [], // settings (defaults: cash is the drawer method)
+      [
+        {
+          id: 's1',
+          orgId: 'org-1',
+          status: 'closed',
+          cashCountDue: true,
+          counted: { cash: 120, card: 300 },
+        },
+      ],
+      [
+        {
+          id: 's1',
+          orgId: 'org-1',
+          status: 'closed',
+          openingFloat: {},
+          expected: {},
+          counted: { cash: 100, card: 300 },
+        },
+      ],
+    ]);
+    await recordShiftCashCount(ctx(db), 's1', { counted: { cash: 100, card: 1 }, actor });
+    expect(sets[0]).toMatchObject({ counted: { cash: 100, card: 300 }, cashCountDue: false });
+  });
+
+  it('refuses a count nobody owes', async () => {
+    const { db, resolveSequence } = createMockDb();
+    resolveSequence([[], []]);
+    await expect(
+      recordShiftCashCount(ctx(db), 's1', { counted: { cash: 1 }, actor }),
+    ).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('a close without any cash payment needs no count: cash counted = expected, nothing owed (S2)', async () => {
+    const { db, resolveSequence } = createMockDb();
+    const sets = captureUpdates(db);
+    resolveSequence([
+      [],
+      [{ id: 's1', orgId: 'org-1', status: 'open', openingFloat: { cash: 50 } }],
+      [{ method: 'card', amount: '30.00' }],
+      [{ id: 's1', orgId: 'org-1', status: 'closed', openingFloat: {}, expected: {}, counted: {} }],
+    ]);
+    await closeShift(ctx(db), { counted: {}, actor });
+    expect(sets[0].counted).toMatchObject({ cash: 50, card: 30 });
+    expect(sets[0].cashCountDue).toBe(false);
   });
 });

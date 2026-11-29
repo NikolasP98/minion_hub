@@ -24,6 +24,7 @@ vi.mock('$server/services/pos.service', () => ({
   getPosSettings: posService.getPosSettings,
   getOpenShift: () => Promise.resolve(null),
   listOpenShifts: () => Promise.resolve([]),
+  listCashCountsDue: () => Promise.resolve([]),
 }));
 vi.mock('$server/services/user.service', () => ({
   getUserNames: () => Promise.resolve(new Map()),

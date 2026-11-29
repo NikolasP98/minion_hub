@@ -42,6 +42,7 @@ describe('kindLabel', () => {
       'package.expiring',
       'plan.overdue',
       'finance.sync_failed',
+      'pos.sunat_pending',
       'crm.dni_pending',
       'crm.birthday',
       'daily.feed',

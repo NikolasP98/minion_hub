@@ -62,6 +62,32 @@ describe('shift dialogs mounted once by the layout', () => {
     expect(dialog.getAttribute('data-size')).toBe('lg');
   });
 
+  it('asks for a cash count only when the shift took cash (spec 148 S2)', async () => {
+    context.page.data.openShift = openShift;
+    const current = (byMethod: Record<string, number>) =>
+      new Response(
+        JSON.stringify({ shift: openShift.shift, summary: { ...openShift.summary, byMethod } }),
+      );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => current({ card: 30 })),
+    );
+    render(Host);
+    await fireEvent.click(screen.getAllByRole('button', { name: m.pos_shift_close_cta() })[0]);
+    await screen.findByRole('dialog');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByLabelText(m.pos_shift_counted())).toBeNull();
+
+    cleanup();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => current({ cash: 20 })),
+    );
+    render(Host);
+    await fireEvent.click(screen.getAllByRole('button', { name: m.pos_shift_close_cta() })[0]);
+    expect(await screen.findByLabelText(m.pos_shift_counted())).toBeTruthy();
+  });
+
   it('opens nothing without pos:edit', async () => {
     context.can = false;
     render(Host);

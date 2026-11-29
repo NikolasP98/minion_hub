@@ -101,6 +101,7 @@ export const openShift: OpenShift = {
     expected: null,
     counted: null,
     note: null,
+    cashCountDue: false,
     createdAt: opened,
     updatedAt: opened,
   },

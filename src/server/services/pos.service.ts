@@ -78,7 +78,13 @@ import { transformFrozenIssueLines, type FrozenLine } from './stock-corrections.
 import { stkItems, stkConsumption, stkBins, stkEntries } from '$server/db/pg-schema/stock';
 import { schedBookings, schedBookingProducts } from '$server/db/pg-scheduling-schema';
 import { parties } from '$server/db/pg-party-schema';
-import { finInvoices, finProducts, finProductComponents } from '$server/db/pg-finance-schema';
+import {
+  finInvoices,
+  finProducts,
+  finProductComponents,
+  finSettings,
+} from '$server/db/pg-finance-schema';
+import { instantDateKey, startOfZonedDate } from '$lib/time/zoned';
 import { blockedPackageConsumption } from '$lib/components/pos/composition';
 import { profiles } from '@minion-stack/db/pg';
 import { upsertProduct } from './finance-products.service';
@@ -318,28 +324,111 @@ function openShiftOf(orgId: string, userId: string | null) {
   );
 }
 
+/** Start of the org's current local day (fin settings timezone, Lima by default —
+ *  the same rule as pos-auto-close.service). In-tx: withOrgCore must not nest. */
+async function localMidnightInTx(tx: CoreTx, orgId: string, now: Date): Promise<Date | null> {
+  const [row] = await tx
+    .select({ tz: finSettings.timezone })
+    .from(finSettings)
+    .where(eq(finSettings.orgId, orgId))
+    .limit(1);
+  const tz = row?.tz ?? 'America/Lima';
+  const midnight = startOfZonedDate(instantDateKey(now, tz), tz);
+  return midnight.ok ? midnight.instant : null;
+}
+
+/**
+ * Close one open shift row the caller holds FOR UPDATE — the single close path
+ * for `closeShift` and for the first sale after local midnight (spec 148 S2).
+ * Cash count only when the shift took cash: without a tendered-method payment
+ * every method's count is its own total. An automatic close (`countedFromExpected`)
+ * of a shift that DID take cash leaves `cash_count_due` for a manager to settle.
+ * Returns undefined when the row was no longer open.
+ */
+async function closeShiftRowInTx(
+  tx: CoreTx,
+  orgId: string,
+  open: PosShift,
+  methods: readonly { id: string; takesTendered: boolean }[],
+  input: {
+    counted: Record<string, number>;
+    countedFromExpected?: boolean;
+    note: string | null;
+    closedBy: string | null;
+  },
+): Promise<PosShift | undefined> {
+  const byMethod = await paymentsByMethod(tx, orgId, open.id);
+  const expected = computeExpected(byMethod, moneyRecord(open.openingFloat, 'stored'), methods);
+  // `byMethod` carries a key for every method with a payment row, refunds included.
+  const tookCash = methods.some((m) => m.takesTendered && Object.hasOwn(byMethod, m.id));
+  const counted = { ...input.counted };
+  // Nobody counts a card or a transfer: the register's own total is the count.
+  for (const method of methods)
+    if (input.countedFromExpected || !method.takesTendered || !tookCash)
+      counted[method.id] = expected[method.id] ?? 0;
+  const [closed] = await tx
+    .update(posShifts)
+    .set({
+      status: 'closed',
+      closedBy: input.closedBy,
+      closedAt: new Date(),
+      expected,
+      counted,
+      note: input.note,
+      cashCountDue: Boolean(input.countedFromExpected) && tookCash,
+      updatedAt: new Date(),
+    })
+    .where(and(eq(posShifts.id, open.id), eq(posShifts.orgId, orgId), eq(posShifts.status, 'open')))
+    .returning();
+  return closed;
+}
+
 /**
  * The actor's open shift, locked FOR SHARE (a close waits for the caller, or the
  * caller sees the shift closed). Spec 148 "Caja automática": in `auto` mode a
- * missing shift is opened right here, in the caller's transaction. The
- * one-open-per-user unique index makes concurrent first sales converge on one row.
+ * missing shift is opened right here, in the caller's transaction (the
+ * one-open-per-user unique index makes concurrent first sales converge on one
+ * row), and a shift opened before local midnight is closed first (counted =
+ * expected; the hourly job sends its tickets) so the sale lands in today's shift.
  */
 export async function lockedOpenShiftInTx(
   tx: CoreTx,
   orgId: string,
   actorId: string | null,
-  shiftMode: 'manual' | 'auto',
+  settings: {
+    shiftMode: 'manual' | 'auto';
+    methods: readonly { id: string; takesTendered: boolean }[];
+  },
 ): Promise<PosShift | undefined> {
-  const select = () =>
-    tx.select().from(posShifts).where(openShiftOf(orgId, actorId)).limit(1).for('share');
-  const [open] = await select();
+  const locked = (strength: 'share' | 'update') =>
+    tx.select().from(posShifts).where(openShiftOf(orgId, actorId)).limit(1).for(strength);
   // A NULL opener never conflicts on the per-user unique index, so it could open duplicates.
-  if (open || shiftMode !== 'auto' || !actorId) return open;
+  if (settings.shiftMode !== 'auto' || !actorId) return (await locked('share'))[0];
+  // Plain read first, then ONE lock of the right strength: never a share→update
+  // upgrade, which could deadlock against the hourly close.
+  const [seen] = await tx
+    .select({ openedAt: posShifts.openedAt })
+    .from(posShifts)
+    .where(openShiftOf(orgId, actorId))
+    .limit(1);
+  const midnight = seen ? await localMidnightInTx(tx, orgId, new Date()) : null;
+  if (seen && midnight && seen.openedAt < midnight) {
+    const [stale] = await locked('update');
+    if (stale)
+      await closeShiftRowInTx(tx, orgId, stale, settings.methods, {
+        counted: {},
+        countedFromExpected: true,
+        note: 'Cierre automático',
+        closedBy: stale.openedBy,
+      });
+  }
+  const [open] = await locked('share');
+  if (open) return open;
   await tx
     .insert(posShifts)
     .values({ orgId, openedBy: actorId, openingFloat: {} })
     .onConflictDoNothing();
-  return (await select())[0];
+  return (await locked('share'))[0];
 }
 
 /** Every open shift in the org — the "other cashiers are open" indicator, and
@@ -446,36 +535,12 @@ export async function closeShift(
       .for('update');
     if (!open) throw new PosError('no open shift to close', 'no_open_shift');
 
-    const byMethod = await paymentsByMethod(tx, ctx.tenantId, open.id);
-    const expected = computeExpected(
-      byMethod,
-      moneyRecord(open.openingFloat, 'stored'),
-      settings.methods,
-    );
-    // Nobody counts a card or a transfer: the register's own total is the count.
-    for (const method of settings.methods)
-      if (input.countedFromExpected || !method.takesTendered)
-        counted[method.id] = expected[method.id] ?? 0;
-
-    const [closed] = await tx
-      .update(posShifts)
-      .set({
-        status: 'closed',
-        closedBy: input.actor.id,
-        closedAt: new Date(),
-        expected,
-        counted,
-        note: input.note ?? null,
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(posShifts.id, open.id),
-          eq(posShifts.orgId, ctx.tenantId),
-          eq(posShifts.status, 'open'),
-        ),
-      )
-      .returning();
+    const closed = await closeShiftRowInTx(tx, ctx.tenantId, open, settings.methods, {
+      counted,
+      countedFromExpected: input.countedFromExpected,
+      note: input.note ?? null,
+      closedBy: input.actor.id,
+    });
     if (!closed) throw new PosError('no open shift to close', 'no_open_shift');
     return checkedShift(closed);
   });
@@ -488,6 +553,73 @@ export async function closeShift(
   return { ...closed, emission };
 }
 
+/** Spec 148 S2: closed shifts whose cash nobody counted (an automatic close of a
+ *  shift that took cash), oldest first — the "¿Cuánto efectivo había?" prompt. */
+export function listCashCountsDue(
+  ctx: CoreCtx,
+): Promise<Array<{ id: string; closedAt: Date | null; expected: unknown }>> {
+  return withOrgCore(ctx, (tx) =>
+    tx
+      .select({ id: posShifts.id, closedAt: posShifts.closedAt, expected: posShifts.expected })
+      .from(posShifts)
+      .where(and(eq(posShifts.orgId, ctx.tenantId), eq(posShifts.cashCountDue, true)))
+      .orderBy(asc(posShifts.closedAt)),
+  );
+}
+
+/**
+ * Record the real cash count of a shift an automatic close left owed (spec 148 S2).
+ * Only drawer (tendered) methods are taken from the input; the difference against
+ * `expected` stays visible in the shift history. Audited; settles the prompt.
+ */
+export async function recordShiftCashCount(
+  ctx: CoreCtx,
+  shiftId: string,
+  input: { counted: Record<string, number>; actor: Actor },
+): Promise<PosShift> {
+  const settings = await getPosSettings(ctx);
+  const tendered = settings.methods.filter((m) => m.takesTendered).map((m) => m.id);
+  const typed = moneyRecord(input.counted, 'input');
+  return withOrgCore(ctx, async (tx) => {
+    const [shift] = await tx
+      .select()
+      .from(posShifts)
+      .where(
+        and(
+          eq(posShifts.orgId, ctx.tenantId),
+          eq(posShifts.id, shiftId),
+          eq(posShifts.cashCountDue, true),
+        ),
+      )
+      .limit(1)
+      .for('update');
+    if (!shift) throw new PosError('no cash count is owed for this shift', 'not_found');
+    const before = moneyRecord(shift.counted ?? {}, 'stored');
+    const counted = { ...before };
+    for (const id of tendered) if (Object.hasOwn(typed, id)) counted[id] = typed[id];
+    const [saved] = await tx
+      .update(posShifts)
+      .set({ counted, cashCountDue: false, updatedAt: new Date() })
+      .where(and(eq(posShifts.id, shift.id), eq(posShifts.orgId, ctx.tenantId)))
+      .returning();
+    await recordAuditInTx(tx, ctx, {
+      refType: 'pos_shift',
+      refId: shift.id,
+      op: 'update',
+      changes: tendered
+        .filter((id) => before[id] !== counted[id])
+        .map((id) => ({
+          field: `counted.${id}`,
+          label: 'Conteo',
+          old: before[id] ?? null,
+          new: counted[id],
+        })),
+      actor: input.actor,
+    });
+    return checkedShift(saved);
+  });
+}
+
 export interface EmissionBatch {
   /** Tickets handed to SUNAT (a pending row each). */
   queued: number;
@@ -497,7 +629,11 @@ export interface EmissionBatch {
 
 /** The shift's live tickets SUNAT has not seen: non-void, and no emission row
  *  other than `error` (I5 — close and retry are the same read). */
-async function listUnemittedTickets(ctx: CoreCtx, shiftId: string): Promise<PosTicket[]> {
+async function listUnemittedTickets(
+  ctx: CoreCtx,
+  shiftId: string,
+  opts: { skipValidationFaults?: boolean } = {},
+): Promise<PosTicket[]> {
   const rows = await withOrgCore(ctx, (tx) =>
     tx
       .select()
@@ -510,6 +646,11 @@ async function listUnemittedTickets(ctx: CoreCtx, shiftId: string): Promise<PosT
           sql`not exists (select 1 from pos_emissions e where e.org_id = ${ctx.tenantId} and e.ticket_id = ${posTickets.id} and e.status <> 'error')`,
           // A locked month is archived: a retry never re-stamps it (T4).
           sql`not ${periodLockExists(ctx.tenantId, posTickets.submittedAt)}`,
+          // SUNAT refused the document itself: a resend fails the same way, so only
+          // a person ("Reintentar") retries it after the cause is fixed (spec 148 S2).
+          opts.skipValidationFaults
+            ? sql`not exists (select 1 from pos_emissions e where e.org_id = ${ctx.tenantId} and e.ticket_id = ${posTickets.id} and e.status = 'error' and e.response_description like '%soap-env:Client%')`
+            : undefined,
         ),
       )
       .orderBy(asc(posTickets.submittedAt)),
@@ -524,10 +665,14 @@ async function listUnemittedTickets(ctx: CoreCtx, shiftId: string): Promise<PosT
  * pos-emission.service. Tickets paid with a non-SUNAT tender are skipped, the
  * same admission `submitTicket` used to apply per sale.
  */
-export async function emitShiftTickets(ctx: CoreCtx, shiftId: string): Promise<EmissionBatch> {
+export async function emitShiftTickets(
+  ctx: CoreCtx,
+  shiftId: string,
+  opts: { skipValidationFaults?: boolean } = {},
+): Promise<EmissionBatch> {
   const settings = await getPosSettings(ctx);
   if (settings.emission.mode !== 'shadow') return { queued: 0, skipped: 0 };
-  const tickets = await listUnemittedTickets(ctx, shiftId);
+  const tickets = await listUnemittedTickets(ctx, shiftId, opts);
   if (!tickets.length) return { queued: 0, skipped: 0 };
   const payments = await withOrgCore(ctx, (tx) =>
     tx
@@ -547,7 +692,8 @@ export async function emitShiftTickets(ctx: CoreCtx, shiftId: string): Promise<E
   let skipped = 0;
   for (const ticket of tickets) {
     const own = payments.filter((p) => p.ticketId === ticket.id);
-    if (!emissionAllowedByMethods(settings.methods, own)) {
+    // "Sin monto": a 0-total ticket has nothing to declare (spec 148 S2).
+    if (!(Number(ticket.total) > 0) || !emissionAllowedByMethods(settings.methods, own)) {
       skipped++;
       continue;
     }
@@ -580,6 +726,8 @@ export async function emitTicketNow(ctx: CoreCtx, ticketId: string): Promise<Pos
   );
   if (!emissionAllowedByMethods(settings.methods, payments))
     throw new PosError('a tender on this ticket is not declared to SUNAT', 'method_not_sunat');
+  if (!(Number(ticket.total) > 0))
+    throw new PosError('nothing to declare: the ticket total is 0', 'nothing_to_declare');
   await triggerShadowEmission(ctx, ticket, settings);
   return listEmissionsForTicket(ctx, ticketId);
 }
@@ -2311,12 +2459,7 @@ export async function submitTicket(
     const ticketId = clientTicketId ?? randomUUID();
     if (packages.size) await lockGrantSources(tx, ctx.tenantId, [ticketId]);
     // FOR SHARE: a close waits for this sale, or this sale sees the shift closed.
-    const open = await lockedOpenShiftInTx(
-      tx,
-      ctx.tenantId,
-      input.actor.id,
-      lockedSettings.shiftMode,
-    );
+    const open = await lockedOpenShiftInTx(tx, ctx.tenantId, input.actor.id, lockedSettings);
     if (!open) throw new PosError('open a shift first', 'no_open_shift');
 
     const humanId = await nextSerialId(tx, ctx.tenantId, 'POS-.YYYY.-', new Date());
@@ -2641,12 +2784,17 @@ export async function voidTicket(
   const noOpenShift = () => new PosError('no open shift for the refund', 'no_open_shift');
   // Preflight only: refusing here keeps the stock cancel below from running
   // for a void that cannot complete. The money transaction re-reads it.
-  // In `auto` mode (spec 148) the money transaction opens the shift instead;
-  // settings are read only on that (rare) path, so a normal void costs nothing extra.
-  let shiftMode: 'manual' | 'auto' = 'manual';
+  // In `auto` mode (spec 148) the money transaction opens the shift instead.
+  let shiftSettings: { shiftMode: 'manual' | 'auto'; methods: PosSettings['methods'] } = {
+    shiftMode: 'manual',
+    methods: [],
+  };
+  // shortcut: settings are read only when no shift is open (a normal void costs
+  // nothing extra), so a cash refund just after midnight still lands in yesterday's
+  // auto shift until the hourly close — read them always if refunds ever matter there.
   if (refund === 'cash' && !(await withOrgCore(ctx, refundShift)).length) {
-    shiftMode = (await getPosSettings(ctx)).shiftMode;
-    if (shiftMode !== 'auto') throw noOpenShift();
+    shiftSettings = await getPosSettings(ctx);
+    if (shiftSettings.shiftMode !== 'auto') throw noOpenShift();
   }
 
   // ponytail: read once, BEFORE the stock cancel, so a package_in_use refusal
@@ -2715,7 +2863,7 @@ export async function voidTicket(
     if (locked?.status !== 'submitted') throw new PosError('ticket already void', 'already_void');
     const shift =
       refund === 'cash'
-        ? await lockedOpenShiftInTx(tx, ctx.tenantId, actor.id, shiftMode)
+        ? await lockedOpenShiftInTx(tx, ctx.tenantId, actor.id, shiftSettings)
         : undefined;
     if (refund === 'cash' && !shift) throw noOpenShift();
     // A contact-only historical row follows the current active bridge for
@@ -3021,7 +3169,7 @@ export async function changePaymentMethod(
         .set({ method: target.id, metadata: plan.metadata })
         .where(and(eq(posPayments.id, paymentId), eq(posPayments.orgId, ctx.tenantId)));
     } else {
-      const open = await lockedOpenShiftInTx(tx, ctx.tenantId, input.actor.id, settings.shiftMode);
+      const open = await lockedOpenShiftInTx(tx, ctx.tenantId, input.actor.id, settings);
       if (!open) throw new PosError('no open shift for the correction', 'no_open_shift');
       await tx.insert(posPayments).values(
         plan.rows.map((row) => ({
