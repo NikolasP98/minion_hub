@@ -436,19 +436,7 @@
   },
   "pageScenarios": ["compact-390:coarse"],
   "stories": {
-    "atoms-display-badge--semantic": {
-      "color-contrast": 1
-    },
     "atoms-display-badge--status": {
-      "color-contrast": 1
-    },
-    "atoms-display-entitychip--all-kinds": {
-      "color-contrast": 1
-    },
-    "atoms-display-entitychip--inline-in-a-sentence": {
-      "color-contrast": 1
-    },
-    "atoms-display-entitychip--medium-size": {
       "color-contrast": 1
     },
     "atoms-display-mathformula--invalid-te-x-falls-back": {
@@ -495,20 +483,8 @@
     "atoms-inputs-picker--disabled-rows-with-reason": {
       "color-contrast": 6
     },
-    "atoms-inputs-picker--load-error": {
-      "color-contrast": 1
-    },
     "atoms-inputs-picker--multiple-with-picked-rows": {
       "color-contrast": 6
-    },
-    "atoms-inputs-picker--multiple-with-remove-toggles-on-unpick": {
-      "color-contrast": 2
-    },
-    "atoms-inputs-segmentedcontrol--default": {
-      "color-contrast": 1
-    },
-    "atoms-inputs-segmentedcontrol--medium": {
-      "color-contrast": 1
     },
     "atoms-layout-tabs--default": {
       "aria-valid-attr-value": 1
@@ -522,17 +498,8 @@
     "atoms-overlays-modal--long-content": {
       "scrollable-region-focusable": 1
     },
-    "components-agents-agentavatarstack--large-chips": {
-      "color-contrast": 1
-    },
-    "components-agents-agentcapabilitiespanel--empty-no-counts": {
-      "color-contrast": 1
-    },
-    "components-agents-agentcapabilitiespanel--skills-tab": {
-      "color-contrast": 3
-    },
     "components-agents-agentcapabilitiespanel--tools-tab": {
-      "color-contrast": 3
+      "color-contrast": 1
     },
     "components-agents-agentgroupheader--collapsed": {
       "nested-interactive": 1
@@ -593,9 +560,6 @@
     "components-agents-agentrow--thinking-two-active-sessions": {
       "aria-required-parent": 1
     },
-    "components-agents-agentselector--agent-selected": {
-      "color-contrast": 1
-    },
     "components-agents-agentsidebar--connected-with-agents": {
       "aria-required-parent": 4
     },
@@ -603,36 +567,20 @@
       "aria-required-parent": 4,
       "button-name": 3
     },
-    "components-agents-agentsidebar--not-connected": {
-      "color-contrast": 1
-    },
     "components-agents-agentskillspanel--all-enabled-nothing-missing": {
-      "color-contrast": 5,
       "label": 5
-    },
-    "components-agents-agentskillspanel--empty": {
-      "color-contrast": 1
-    },
-    "components-agents-agentskillspanel--error": {
-      "color-contrast": 1
     },
     "components-agents-agentskillspanel--loaded-with-missing-deps-banner": {
-      "color-contrast": 5,
       "label": 5
     },
-    "components-agents-agentskillspanel--loading": {
-      "color-contrast": 1
-    },
     "components-agents-agentskillspanel--saving": {
-      "color-contrast": 5,
       "label": 5
     },
     "components-agents-agenttoolspanel--all-enabled": {
-      "aria-required-children": 1,
-      "color-contrast": 1
+      "aria-required-children": 1
     },
     "components-agents-agenttoolspanel--loaded": {
-      "color-contrast": 7
+      "color-contrast": 6
     },
     "components-agents-breakdowntree--populated-with-sizes-and-usage": {
       "color-contrast": 2,
@@ -649,21 +597,6 @@
       "label": 7,
       "nested-interactive": 7
     },
-    "components-agents-floatingassistant--error": {
-      "color-contrast": 1
-    },
-    "components-agents-floatingassistant--open-disconnected": {
-      "color-contrast": 1
-    },
-    "components-agents-floatingassistant--open-empty-thread": {
-      "color-contrast": 1
-    },
-    "components-agents-floatingassistant--open-with-thread": {
-      "color-contrast": 1
-    },
-    "components-agents-floatingassistant--open-with-thread·-phone": {
-      "color-contrast": 1
-    },
     "components-agents-floatingassistant--pill-bubble·-empty-chat": {
       "label-content-name-mismatch": 1
     },
@@ -675,12 +608,6 @@
     },
     "components-agents-floatingassistant--pill-bubble·-writing": {
       "label-content-name-mismatch": 1
-    },
-    "components-agents-floatingassistant--streaming-reply": {
-      "color-contrast": 1
-    },
-    "components-agents-floatingassistant--thinking": {
-      "color-contrast": 1
     },
     "components-agents-piagentcontrols--context-nearly-full": {
       "select-name": 1
@@ -694,57 +621,23 @@
     "components-agents-piagentcontrols--unknown-window": {
       "select-name": 1
     },
-    "components-agents-piagenttemplates--expanded-row": {
-      "color-contrast": 1
-    },
-    "components-agents-prompttopbarchip--minimal-mode-with-agent": {
-      "color-contrast": 1
-    },
-    "components-agents-prompttopbarchip--none-mode": {
-      "color-contrast": 1
-    },
     "components-agents-subagentdetail--selected-meta-tab": {
-      "color-contrast": 1,
       "scrollable-region-focusable": 1
     },
-    "components-agents-subagentdetail--selected-monitor-tab": {
-      "color-contrast": 1
-    },
-    "components-agents-subagentlist--error": {
-      "color-contrast": 1
-    },
-    "components-agents-subagentlist--loading": {
-      "color-contrast": 1
-    },
-    "components-agents-subagentlist--nested-three-levels": {
-      "color-contrast": 1
-    },
-    "components-agents-subagentlist--one-subagent": {
-      "color-contrast": 1
-    },
-    "components-agents-subagentlist--timeline-view": {
-      "color-contrast": 1
-    },
     "components-agents-subagentlist--tree-view": {
-      "color-contrast": 7,
+      "color-contrast": 2,
       "nested-interactive": 3
     },
-    "components-agents-subagentlist--twenty-subagents": {
-      "color-contrast": 1
-    },
-    "components-agents-subagentlist--zero-subagents": {
-      "color-contrast": 1
-    },
     "components-agents-subagenttree--grouped-by-orchestration": {
-      "color-contrast": 6,
+      "color-contrast": 2,
       "nested-interactive": 3
     },
     "components-agents-subagenttree--nested-three-levels": {
-      "color-contrast": 6,
+      "color-contrast": 2,
       "nested-interactive": 3
     },
     "components-agents-subagenttree--twenty-flat": {
-      "color-contrast": 21,
+      "color-contrast": 19,
       "nested-interactive": 1
     },
     "components-agents-subagenttreenode--completed-with-template-badge": {
@@ -754,29 +647,18 @@
       "color-contrast": 1
     },
     "components-agents-subagenttreenode--running-leaf": {
-      "color-contrast": 2,
       "nested-interactive": 1
     },
     "components-agents-subagenttreenode--selected-at-depth-two": {
-      "color-contrast": 2,
       "nested-interactive": 1
     },
     "components-agents-subagenttreenode--with-children": {
-      "color-contrast": 6,
+      "color-contrast": 2,
       "nested-interactive": 3
     },
     "components-agents-subagenttreenode--with-pi-registry-tokens": {
-      "color-contrast": 6,
+      "color-contrast": 2,
       "nested-interactive": 3
-    },
-    "components-agents-viewswitcher--list-active": {
-      "color-contrast": 1
-    },
-    "components-agents-viewswitcher--timeline-active": {
-      "color-contrast": 1
-    },
-    "components-agents-viewswitcher--tree-active": {
-      "color-contrast": 1
     },
     "components-ai-aiapproval--approved-resolved": {
       "color-contrast": 1
@@ -789,9 +671,6 @@
     },
     "components-ai-aiconversation--streaming-last-click-grow": {
       "scrollable-region-focusable": 1
-    },
-    "components-ai-aipromptinput--with-toolbar-children-mode-picker": {
-      "color-contrast": 1
     },
     "components-ai-aisteps--open-by-default": {
       "label-content-name-mismatch": 5
@@ -838,194 +717,17 @@
     "components-ai-aitoolcall--with-meta-chips": {
       "label-content-name-mismatch": 1
     },
-    "components-calendar-appointmentform--blank": {
-      "color-contrast": 1
-    },
-    "components-calendar-appointmentform--cannot-book": {
-      "color-contrast": 2
-    },
-    "components-calendar-appointmentform--multi-service": {
-      "color-contrast": 2
-    },
-    "components-calendar-appointmentform--no-services-configured": {
-      "color-contrast": 1
-    },
-    "components-calendar-appointmentform--prefilled-slot-customer": {
-      "color-contrast": 3
-    },
-    "components-calendar-bookingboard--by-staff": {
-      "color-contrast": 1
-    },
-    "components-calendar-bookingboard--by-status": {
-      "color-contrast": 1
-    },
-    "components-calendar-bookingboard--by-status·-phone": {
-      "color-contrast": 1
-    },
-    "components-calendar-bookingboard--empty": {
-      "color-contrast": 1
-    },
-    "components-calendar-bookingboard--many-cards": {
-      "color-contrast": 1
-    },
-    "components-calendar-bookingboard--read-only-no-drag": {
-      "color-contrast": 1
-    },
-    "components-calendar-bookingcalendar--agenda-empty": {
-      "color-contrast": 1
-    },
-    "components-calendar-bookingcalendar--agenda-view": {
-      "color-contrast": 1
-    },
-    "components-calendar-bookingcalendar--closed-weekend-3-days-per-screen": {
-      "color-contrast": 1
-    },
-    "components-calendar-bookingcalendar--coloured-by-kind-tags": {
-      "color-contrast": 1
-    },
-    "components-calendar-bookingcalendar--day-view": {
-      "color-contrast": 1
-    },
-    "components-calendar-bookingcalendar--day-view·-phone": {
-      "color-contrast": 1
-    },
-    "components-calendar-bookingcalendar--dense-60-bookings": {
-      "color-contrast": 1
-    },
-    "components-calendar-bookingcalendar--empty-week": {
-      "color-contrast": 1
-    },
-    "components-calendar-bookingcalendar--failed-windows": {
-      "color-contrast": 3
-    },
-    "components-calendar-bookingcalendar--invoiced-scheduled-split": {
-      "color-contrast": 1
-    },
-    "components-calendar-bookingcalendar--loading-next-week": {
-      "color-contrast": 1
-    },
     "components-calendar-bookingcalendar--month-view": {
-      "color-contrast": 7
-    },
-    "components-calendar-bookingcalendar--off-hours-unshaded": {
-      "color-contrast": 1
-    },
-    "components-calendar-bookingcalendar--read-only": {
-      "color-contrast": 1
-    },
-    "components-calendar-bookingcalendar--subcolumns-by-status": {
-      "color-contrast": 1
-    },
-    "components-calendar-bookingcalendar--tall-hours-120-px-h-0623": {
-      "color-contrast": 1
-    },
-    "components-calendar-bookingcalendar--week-populated": {
-      "color-contrast": 1
-    },
-    "components-calendar-bookingcalendar--week-populated·-phone": {
-      "color-contrast": 1
-    },
-    "components-calendar-bookingcalendar--week-populated·-tablet": {
-      "color-contrast": 1
-    },
-    "components-calendar-bookingcreateform--blank": {
-      "color-contrast": 1
-    },
-    "components-calendar-bookingcreateform--blank·-phone": {
-      "color-contrast": 1
-    },
-    "components-calendar-bookingcreateform--blank·-tablet": {
-      "color-contrast": 1
-    },
-    "components-calendar-bookingcreateform--no-kinds-or-tags": {
-      "color-contrast": 1
-    },
-    "components-calendar-bookingcreateform--no-services-configured": {
-      "color-contrast": 1
-    },
-    "components-calendar-bookingcreateform--viewer-cannot-create": {
-      "color-contrast": 1
-    },
-    "components-calendar-bookingcreateform--with-contact-prefill": {
-      "color-contrast": 2
-    },
-    "components-calendar-calendarwindowissues--failed-with-stale-data": {
-      "color-contrast": 1
-    },
-    "components-calendar-calendarwindowissues--many-failed": {
-      "color-contrast": 5
-    },
-    "components-calendar-calendarwindowissues--many-failed·-phone": {
-      "color-contrast": 5
-    },
-    "components-calendar-calendarwindowissues--mixed-only-errors-show": {
-      "color-contrast": 1
-    },
-    "components-calendar-calendarwindowissues--one-failed-week": {
-      "color-contrast": 1
-    },
-    "components-calendar-colorsourcepicker--many-values-capped-preview": {
-      "color-contrast": 1
-    },
-    "components-calendar-colorsourcepicker--none": {
-      "color-contrast": 1
-    },
-    "components-calendar-colorsourcepicker--single-option": {
-      "color-contrast": 1
-    },
-    "components-calendar-colorsourcepicker--staff-selected": {
-      "color-contrast": 1
-    },
-    "components-calendar-colorsourcepicker--status-selected": {
-      "color-contrast": 1
-    },
-    "components-calendar-daterangecontrols--all-time-open-bounds": {
-      "color-contrast": 1
-    },
-    "components-calendar-daterangecontrols--custom-range-no-preset": {
-      "color-contrast": 1
-    },
-    "components-calendar-daterangecontrols--data-bounds-clamped": {
-      "color-contrast": 1
-    },
-    "components-calendar-daterangecontrols--last-30-days-preset-match": {
-      "color-contrast": 1
-    },
-    "components-calendar-daterangecontrols--last-30-days-preset-match·-phone": {
-      "color-contrast": 1
-    },
-    "components-calendar-daterangecontrols--only-two-visible-presets": {
-      "color-contrast": 1
-    },
-    "components-calendar-daterangecontrols--single-day": {
-      "color-contrast": 1
-    },
-    "components-calendar-daterangecontrols--with-time-of-day-ranges": {
-      "color-contrast": 1
-    },
-    "components-calendar-daterangecontrols--with-time-of-day-ranges·-phone": {
-      "color-contrast": 1
-    },
-    "components-calendar-daterangecontrols--year-to-date-monthly": {
       "color-contrast": 1
     },
     "components-calendar-eventtypeeditor--editing": {
-      "color-contrast": 3
-    },
-    "components-calendar-eventtypeeditor--editing·-phone": {
-      "color-contrast": 3
-    },
-    "components-calendar-eventtypeeditor--editing·-tablet": {
-      "color-contrast": 3
-    },
-    "components-calendar-eventtypeeditor--from-preset": {
-      "color-contrast": 2
-    },
-    "components-calendar-eventtypeeditor--new": {
       "color-contrast": 1
     },
-    "components-calendar-eventtypeeditor--no-kinds-no-tags": {
-      "color-contrast": 2
+    "components-calendar-eventtypeeditor--editing·-phone": {
+      "color-contrast": 1
+    },
+    "components-calendar-eventtypeeditor--editing·-tablet": {
+      "color-contrast": 1
     },
     "components-calendar-membercalendarstrip--busy-day": {
       "color-contrast": 3
@@ -1039,35 +741,24 @@
     "components-calendar-membercalendarstrip--populated": {
       "color-contrast": 3
     },
-    "components-calendar-schedulingnav--bookings-active": {
-      "color-contrast": 1
-    },
-    "components-calendar-schedulingnav--calendar-active": {
-      "color-contrast": 1
-    },
     "components-calendar-timeoffcalendar--agenda": {
-      "aria-required-children": 1,
-      "color-contrast": 2
+      "aria-required-children": 1
     },
     "components-calendar-timeoffcalendar--empty": {
       "aria-required-children": 1,
-      "aria-required-parent": 42,
-      "color-contrast": 2
+      "aria-required-parent": 42
     },
     "components-calendar-timeoffcalendar--month": {
       "aria-required-children": 1,
-      "aria-required-parent": 42,
-      "color-contrast": 2
+      "aria-required-parent": 42
     },
     "components-calendar-timeoffcalendar--no-weekly-off": {
       "aria-required-children": 1,
-      "aria-required-parent": 42,
-      "color-contrast": 2
+      "aria-required-parent": 42
     },
     "components-calendar-timeoffcalendar--week": {
       "aria-required-children": 1,
-      "aria-required-parent": 7,
-      "color-contrast": 2
+      "aria-required-parent": 7
     },
     "components-cards-orgchartnode--agent-with-adapter": {
       "color-contrast": 1
@@ -1090,51 +781,8 @@
     "components-cards-orgchartnode--vertical-tree": {
       "color-contrast": 1
     },
-    "components-cards-shiftbanner--colleagues-open": {
-      "color-contrast": 1
-    },
-    "components-cards-shiftbanner--long-shift-3-days-many-tickets": {
-      "color-contrast": 1
-    },
-    "components-cards-shiftbanner--open-shift": {
-      "color-contrast": 1
-    },
-    "components-cards-shiftbanner--open-shift·-phone": {
-      "color-contrast": 1
-    },
-    "components-cards-shiftbanner--open-shift·-tablet": {
-      "color-contrast": 1
-    },
-    "components-cards-shiftbanner--opener-unknown": {
-      "color-contrast": 1
-    },
-    "components-cards-shiftbanner--stale-open-20-h": {
-      "color-contrast": 1
-    },
-    "components-cards-shiftbanner--viewer-no-pos-edit": {
-      "color-contrast": 1
-    },
-    "components-cards-welcomepanel--not-connected": {
-      "color-contrast": 2
-    },
-    "components-chat-attachmentbutton--custom-label": {
-      "color-contrast": 1
-    },
-    "components-chat-attachmentbutton--narrow-host-hint-wraps": {
-      "color-contrast": 1
-    },
-    "components-chat-attachmentbutton--pick-only-inline-hint": {
-      "color-contrast": 1
-    },
-    "components-chat-attachmentbutton--tooltip-hint-compact-header": {
-      "color-contrast": 1
-    },
     "components-chat-attachmentpreviewswitch--driving-tiles-live-mode": {
-      "button-name": 3,
-      "color-contrast": 1
-    },
-    "components-chat-attachmentpreviewswitch--switch": {
-      "color-contrast": 1
+      "button-name": 3
     },
     "components-chat-attachmenttile--audio": {
       "button-name": 1
@@ -1181,15 +829,6 @@
     "components-chat-attachmenttile--word-document": {
       "button-name": 1
     },
-    "components-chat-chatmessage--assistant-markdown-table": {
-      "color-contrast": 1
-    },
-    "components-chat-chatmessage--markdown·-phone": {
-      "color-contrast": 1
-    },
-    "components-chat-chatturn--chat-artifact-card": {
-      "color-contrast": 1
-    },
     "components-chat-chatturn--many-tools-grouped": {
       "label-content-name-mismatch": 1
     },
@@ -1198,9 +837,6 @@
     },
     "components-chat-markdownmessage--code-blocks": {
       "scrollable-region-focusable": 1
-    },
-    "components-chat-markdownmessage--links-internal-external": {
-      "color-contrast": 4
     },
     "components-chat-markdownmessage--lists": {
       "label": 2
@@ -1223,29 +859,20 @@
     "components-chat-transcribebutton--pending-transcript-polish-discard-in-menu": {
       "label-content-name-mismatch": 1
     },
-    "components-data-activitylogtable--custom-title-no-search": {
-      "color-contrast": 5
-    },
-    "components-data-activitylogtable--many-rows": {
-      "color-contrast": 5
-    },
-    "components-data-activitylogtable--populated": {
-      "color-contrast": 5
-    },
     "components-data-activitylogtable--truncated": {
-      "color-contrast": 5
+      "color-contrast": 1
     },
     "components-data-activitylogtable--with-category-tabs": {
-      "color-contrast": 5
+      "color-contrast": 1
     },
     "components-data-activitylogtable--with-category-tabs·-phone": {
-      "color-contrast": 5
+      "color-contrast": 1
     },
     "components-data-activitylogtable--with-timeline": {
-      "color-contrast": 5
+      "color-contrast": 1
     },
     "components-data-activitylogtable--with-timeline·-tablet": {
-      "color-contrast": 5
+      "color-contrast": 1
     },
     "components-data-advancedfilterbuilder--flat-rules": {
       "aria-input-field-name": 1
@@ -1256,42 +883,6 @@
     "components-data-advancedfilterbuilder--nested-groups": {
       "aria-input-field-name": 1
     },
-    "components-data-collapsiblefilters--collapsed": {
-      "color-contrast": 1
-    },
-    "components-data-columnfilter--align-right": {
-      "color-contrast": 1
-    },
-    "components-data-columnfilter--date-range": {
-      "color-contrast": 1
-    },
-    "components-data-columnfilter--enum-selected": {
-      "color-contrast": 1
-    },
-    "components-data-columnfilter--number-range": {
-      "color-contrast": 1
-    },
-    "components-data-columnfilter--text": {
-      "color-contrast": 1
-    },
-    "components-data-datatable--controls-in-cells": {
-      "color-contrast": 3
-    },
-    "components-data-datatable--filters-and-footer": {
-      "color-contrast": 4
-    },
-    "components-data-datatable--grouped": {
-      "color-contrast": 1
-    },
-    "components-data-exportdialog--csv-only": {
-      "color-contrast": 1
-    },
-    "components-data-exportdialog--many-columns": {
-      "color-contrast": 2
-    },
-    "components-data-exportdialog--open": {
-      "color-contrast": 2
-    },
     "components-data-filteraddmenu--many-columns": {
       "aria-input-field-name": 1
     },
@@ -1301,24 +892,8 @@
     "components-data-filteraddmenu--open": {
       "aria-input-field-name": 1
     },
-    "components-data-filterchip--boolean": {
-      "color-contrast": 1
-    },
-    "components-data-filterchip--date-relative": {
-      "color-contrast": 1
-    },
-    "components-data-filterchip--enum": {
-      "color-contrast": 1
-    },
     "components-data-filterchip--enum-open": {
-      "aria-input-field-name": 1,
-      "color-contrast": 1
-    },
-    "components-data-filterchip--number-range": {
-      "color-contrast": 1
-    },
-    "components-data-filterchip--text": {
-      "color-contrast": 1
+      "aria-input-field-name": 1
     },
     "components-data-filterruleeditor--enum": {
       "aria-input-field-name": 1
@@ -1326,170 +901,8 @@
     "components-data-filterruleeditor--operand-only": {
       "aria-input-field-name": 1
     },
-    "components-data-filtertoolbar--with-advanced-rules": {
-      "color-contrast": 6
-    },
-    "components-data-filtertoolbar--with-filters": {
-      "color-contrast": 5
-    },
-    "components-data-groupbypicker--interactive": {
-      "color-contrast": 1
-    },
-    "components-data-groupbypicker--long-label": {
-      "color-contrast": 1
-    },
-    "components-data-groupbypicker--picked": {
-      "color-contrast": 1
-    },
-    "components-data-groupbypicker--with-none-label": {
-      "color-contrast": 1
-    },
-    "components-forms-customerpicker--custom-label": {
-      "color-contrast": 1
-    },
-    "components-forms-customerpicker--empty": {
-      "color-contrast": 1
-    },
-    "components-forms-customerpicker--empty-org-demands-document-and-phone": {
-      "color-contrast": 1
-    },
-    "components-forms-customerpicker--empty-required": {
-      "color-contrast": 1
-    },
-    "components-forms-customerpicker--long-name": {
-      "color-contrast": 2
-    },
-    "components-forms-customerpicker--selected": {
-      "color-contrast": 2
-    },
-    "components-forms-customerpicker--selected-missing-document-and-phone": {
-      "color-contrast": 2
-    },
-    "components-forms-customerpicker--selected-missing-required-document": {
-      "color-contrast": 2
-    },
-    "components-forms-customerpicker--selected-name-only": {
-      "color-contrast": 2
-    },
-    "components-forms-customerquickadd--blank": {
-      "color-contrast": 1
-    },
-    "components-forms-customerquickadd--narrow-host": {
-      "color-contrast": 1
-    },
-    "components-forms-customerquickadd--seeded-with-a-name": {
-      "color-contrast": 1
-    },
-    "components-forms-customerquickadd--seeded-with-adni-person-lookup-enabled": {
-      "color-contrast": 1
-    },
-    "components-forms-customerquickadd--seeded-with-aruc-company": {
-      "color-contrast": 1
-    },
-    "components-forms-exportdialog--csv-only": {
-      "color-contrast": 1
-    },
-    "components-forms-exportdialog--large-count": {
-      "color-contrast": 2
-    },
-    "components-forms-exportdialog--no-defaults-selected": {
-      "color-contrast": 2
-    },
-    "components-forms-exportdialog--open": {
-      "color-contrast": 2
-    },
-    "components-forms-exportdialog--thirty-columns": {
-      "color-contrast": 2
-    },
-    "components-forms-exportdialog--zero-rows": {
-      "color-contrast": 2
-    },
-    "components-forms-procedurepickerfield--selected": {
-      "color-contrast": 1
-    },
-    "components-forms-procedurepickerfield--selected-long-name": {
-      "color-contrast": 1
-    },
-    "components-forms-procedurepickerfield--sixty-products": {
-      "color-contrast": 1
-    },
-    "components-forms-resourcepickerfield--empty": {
-      "color-contrast": 1
-    },
-    "components-forms-resourcepickerfield--forty-members-twenty-selected": {
-      "color-contrast": 1
-    },
-    "components-forms-resourcepickerfield--inactive-member-still-assigned": {
-      "color-contrast": 1
-    },
-    "components-forms-resourcepickerfield--long-name": {
-      "color-contrast": 1
-    },
-    "components-forms-resourcepickerfield--no-staff-rooms-only": {
-      "color-contrast": 1
-    },
-    "components-forms-resourcepickerfield--one-selected": {
-      "color-contrast": 1
-    },
-    "components-forms-resourcepickerfield--several-selected": {
-      "color-contrast": 1
-    },
-    "components-forms-servicepickerfield--selected": {
-      "color-contrast": 1
-    },
-    "components-forms-servicepickerfield--selected-inactive-service-still-resolves": {
-      "color-contrast": 1
-    },
-    "components-forms-servicepickerfield--selected-long-title": {
-      "color-contrast": 1
-    },
-    "components-navigation-envbadge--dev": {
-      "color-contrast": 1
-    },
-    "components-navigation-profilemenu--admin-with-two-build-channels": {
-      "color-contrast": 2
-    },
-    "components-navigation-profilemenu--closed": {
-      "color-contrast": 1
-    },
-    "components-navigation-profilemenu--dev-backend-user-switcher-row": {
-      "color-contrast": 2
-    },
-    "components-navigation-profilemenu--open": {
-      "color-contrast": 2
-    },
-    "components-navigation-profilemenu--placement-right-sidebar": {
-      "color-contrast": 2
-    },
-    "components-navigation-profilemenu--regular-member": {
-      "color-contrast": 2
-    },
-    "components-navigation-sidebar--collapsed-rail": {
-      "color-contrast": 2
-    },
     "components-navigation-sidebar--expanded-admin-business-org": {
       "color-contrast": 3
-    },
-    "components-navigation-sidebar--expanded-admin-business-org·-tablet": {
-      "color-contrast": 2
-    },
-    "components-navigation-sidebar--member-no-admin-rows": {
-      "color-contrast": 2
-    },
-    "components-navigation-sidebar--personal-org": {
-      "color-contrast": 2
-    },
-    "components-navigation-sidebarutilities--collapsed-vertical-rail": {
-      "color-contrast": 2
-    },
-    "components-navigation-sidebarutilities--expanded-row": {
-      "color-contrast": 2
-    },
-    "components-navigation-sidebarutilities--no-env-badge-deployed-prd": {
-      "color-contrast": 1
-    },
-    "components-navigation-topbar--mobile-header": {
-      "color-contrast": 2
     },
     "components-overlays-bugreporter--minimized": {
       "label-content-name-mismatch": 1
@@ -1499,12 +912,6 @@
     },
     "components-overlays-detailheader--thinking": {
       "color-contrast": 1
-    },
-    "components-overlays-detailpanel--welcome-no-agent-selected": {
-      "color-contrast": 2
-    },
-    "components-overlays-detailpanel--welcome-no-agent-selected·-phone": {
-      "color-contrast": 2
     },
     "components-overlays-notificationspopup--open-empty-inbox": {
       "button-name": 1
@@ -1593,42 +1000,21 @@
     "components-sessions-feedsection--zero-items": {
       "color-contrast": 2
     },
-    "components-sessions-liverunwidget--many-runs": {
-      "color-contrast": 5
-    },
-    "components-sessions-liverunwidget--many-runs·-phone": {
-      "color-contrast": 5
-    },
-    "components-sessions-liverunwidget--one-run": {
-      "color-contrast": 1
-    },
     "components-sessions-noteblocks--mixed-blocks-compact": {
       "color-contrast": 2
     },
     "components-sessions-noteblocks--mixed-blocks-roomy": {
       "color-contrast": 4
     },
-    "components-sessions-sessiondropdown--no-sessions": {
-      "color-contrast": 1
-    },
     "components-sessions-sessiondropdown--open": {
       "aria-required-children": 1,
       "aria-required-parent": 6,
       "list": 1
     },
-    "components-sessions-sessiondropdown--other-session-selected": {
-      "color-contrast": 1
-    },
     "components-sessions-sessionslist--fifty-sessions-three-agents": {
       "select-name": 1
     },
-    "components-sessions-sessionslist--five-sessions-one-agent": {
-      "color-contrast": 5
-    },
     "components-sessions-sessionslist--selected": {
-      "color-contrast": 5
-    },
-    "components-sessions-sessionviewer--selected-fetch-fails": {
       "color-contrast": 1
     },
     "components-sessions-todochecklist--all-done": {
@@ -1647,11 +1033,9 @@
       "color-contrast": 3
     },
     "components-shared-markdown--kitchen-sink": {
-      "color-contrast": 2,
       "label": 2
     },
     "components-shared-markdown--kitchen-sink·-phone": {
-      "color-contrast": 2,
       "label": 2,
       "scrollable-region-focusable": 1
     },
@@ -1669,7 +1053,7 @@
       "color-contrast": 6
     },
     "components-tags-tagchip--all-colours-persisted-palette": {
-      "color-contrast": 4
+      "color-contrast": 3
     },
     "components-tags-tagchip--dashed-auto-derived": {
       "color-contrast": 1
@@ -1682,12 +1066,6 @@
     },
     "components-tags-tagchip--twenty-tags-overflow": {
       "color-contrast": 6
-    },
-    "components-tags-tagfilter--active-2-selected": {
-      "color-contrast": 1
-    },
-    "components-tags-tagfilter--twenty-tags": {
-      "color-contrast": 1
     },
     "components-tags-tagoptionlist--default": {
       "aria-required-children": 1,
@@ -1738,40 +1116,22 @@
     },
     "layouts-crm-contact--default": {
       "aria-tooltip-name": 1,
-      "color-contrast": 6,
       "select-name": 1
     },
     "layouts-crm-contact--default·-phone": {
       "aria-tooltip-name": 1,
-      "color-contrast": 3,
       "select-name": 1
     },
     "layouts-crm-customers--default": {
-      "color-contrast": 12
-    },
-    "layouts-crm-customers--default·-phone": {
-      "color-contrast": 4
-    },
-    "layouts-pos-sell--default": {
-      "color-contrast": 4
-    },
-    "layouts-pos-sell--default·-phone": {
-      "color-contrast": 3
+      "color-contrast": 7
     },
     "layouts-settings-appearance--default": {
       "aria-input-field-name": 2,
-      "color-contrast": 7,
+      "color-contrast": 1,
       "label-content-name-mismatch": 1
     },
     "layouts-settings-appearance--default·-phone": {
-      "aria-input-field-name": 2,
-      "color-contrast": 5
-    },
-    "layouts-stock-entries--default": {
-      "color-contrast": 9
-    },
-    "layouts-stock-entries--default·-phone": {
-      "color-contrast": 2
+      "aria-input-field-name": 2
     }
   }
 }
