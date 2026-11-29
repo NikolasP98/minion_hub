@@ -296,7 +296,13 @@
             {m.reliability_performanceTrend()}
           </h3>
         </header>
-        <div class="px-3 py-2"><Chart options={trendOptions} height="260px" /></div>
+        <div class="px-3 py-2">
+          <Chart
+            options={trendOptions}
+            height="260px"
+            ariaLabel={m.reliability_performanceTrend()}
+          />
+        </div>
       </section>
     {/if}
 
@@ -346,6 +352,7 @@
         <span class="text-xs text-muted-strong">{formatTime(row.lastSeenAt)}</span>
       {/snippet}
       <DataTable
+        ariaLabel={m.table_name_route_performance()}
         class="flex-1 min-h-0"
         data={snapshot.routes}
         columns={routeColumns}

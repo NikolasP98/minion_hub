@@ -1,4 +1,5 @@
 <script lang="ts">
+  import * as m from '$lib/paraglide/messages';
   /**
    * AgentAvatarStack — overlapping circular chips showing which agents reference
    * a section. Idle: stacked with -ml overlap (compact). Hover the group:
@@ -52,7 +53,7 @@
     class="avatar-stack group relative inline-flex items-center"
     style="--chip-size: {size}px;"
     role="group"
-    aria-label={`${agents.length} agents`}
+    aria-label={m.a11y_agent_count({ count: agents.length })}
   >
     {#each visible as agent, i (agent.agentId)}
       <div class="chip relative" style="z-index: {visible.length - i};" title={agent.label}>
