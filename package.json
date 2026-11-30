@@ -110,7 +110,7 @@
     "@inlang/plugin-message-format": "2.2.0",
     "@minion-stack/lint-config": "^0.1.2",
     "@minion-stack/tsconfig": "^0.1.0",
-    "@playwright/test": "^1.61.1",
+    "@playwright/test": "^1.65.0",
     "@storybook/addon-a11y": "^10.6.6",
     "@storybook/addon-designs": "^12.0.0",
     "@storybook/addon-docs": "^10.6.6",

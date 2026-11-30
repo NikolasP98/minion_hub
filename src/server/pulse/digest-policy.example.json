@@ -14,10 +14,10 @@
         "package": "ai",
         "version": "^7",
         "file": "package.json",
-        "fileHash": "e9805eb2911299b618114615358e8325f4eac152ef3b08e939adba2c84997391",
+        "fileHash": "a020e64614d42c19d5d40200b7a94fa4afffc28c7297d46eddb1adc96c3f80a5",
         "commit": "523ca2e934e93d0fc0d6f7d052c94694b86553b6",
         "lockFile": "bun.lock",
-        "lockHash": "f6d92995db5c5efd5b0aa82f9251d5306d9c39190c27261dd308057181b969c3"
+        "lockHash": "aee0e74761cc9b3fcf69709b482bc97e38045a2673d9f0f8d4feb963fa8ec4ee"
       }
     }
   ],
