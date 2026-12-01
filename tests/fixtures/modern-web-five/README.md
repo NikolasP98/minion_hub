@@ -32,6 +32,9 @@ The IME cases dispatch composition events through the mounted palette, including
 Safari's compositionend-before-Enter/229 ordering. They are synthetic proof, not
 native OS IME proof. All ordinary Enter/Escape/Tab/arrow input is real browser keyboard
 input; calendar edges use actual pointer input and Chromium/WebKit touch emulation.
+Assistant cases also cover BODY shortcut opening, unavailable invokers, connection
+loss, static page clicks and native invoker focus handlers that redirect to another
+page control. These checks preserve the nonmodal page navigation contract.
 Dialog cancellation calls the real browser Animation.cancel(); no animationend is
 manually fired. The audit's exact Chrome 155 live-motion race has separate harness
 evidence; it must not be inferred from another Chromium version.
