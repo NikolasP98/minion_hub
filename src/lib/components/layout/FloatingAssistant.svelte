@@ -748,17 +748,17 @@
       const opener = invokingControl;
       invokingControl = null;
       void tick().then(() => {
-        if (
-          !ownedFocus ||
-          assistant.open ||
-          session !== focusSession ||
-          interaction !== outsideInteraction ||
-          modalSuspended()
-        )
-          return;
-        if (document.activeElement !== active && document.activeElement !== document.body) return;
+        const canReturnFocus = () =>
+          ownedFocus &&
+          !assistant.open &&
+          session === focusSession &&
+          interaction === outsideInteraction &&
+          !modalSuspended() &&
+          (document.activeElement === active || document.activeElement === document.body);
+        if (!canReturnFocus()) return;
         // The launcher is a fresh node after minimization, unlike a Mod+J invoker.
-        if (!focusReturnTarget(opener)) focusReturnTarget(launcherEl);
+        // The invoker's focus handler can synchronously choose another control.
+        if (!focusReturnTarget(opener) && canReturnFocus()) focusReturnTarget(launcherEl);
       });
     }
   });

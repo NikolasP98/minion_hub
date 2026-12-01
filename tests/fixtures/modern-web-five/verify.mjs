@@ -356,6 +356,30 @@ for (const engine of engines) {
       await page.locator('#outside').evaluate((el) => el === document.activeElement),
       'shortcut invoking control lost',
     );
+    for (const connected of [false, true]) {
+      await visit('assistant');
+      await page.evaluate((value) => window.__fixture.connected(value), connected);
+      await page.locator('#outside').focus();
+      await page.keyboard.press(`${modifier}+j`);
+      await page.waitForFunction(() =>
+        document.querySelector('[data-assistant-panel]')?.contains(document.activeElement),
+      );
+      // A caller can redirect focus synchronously when its invoker receives it.
+      await page.locator('#outside').evaluate((el) => {
+        el.addEventListener('focus', () => document.querySelector('#authority').focus(), {
+          once: true,
+        });
+      });
+      await page.keyboard.press('Escape');
+      await launcher.waitFor();
+      assert.ok(
+        await page.locator('#authority').evaluate((el) => el === document.activeElement),
+        `launcher fallback stole caller-redirected focus (connected=${connected})`,
+      );
+      await page.screenshot({
+        path: path.join(out, `${engine}-assistant-focus-redirect-${connected}.png`),
+      });
+    }
     for (const state of ['disabled', 'hidden', 'removed']) {
       await visit('assistant');
       await page.locator('#outside').focus();
