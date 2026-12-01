@@ -38,6 +38,13 @@ page control. These checks preserve the nonmodal page navigation contract.
 The focused launcher is checked with axe's label/content rule and accessible
 name/description assertions. Real pointer drags at 320/390px, landscape and desktop
 also qualify its 44px size, bubble placement and subsequent keyboard focus return.
+Synthetic call state additionally exercises transcript-button Enter/Escape,
+minimization, BODY shortcuts, unavailable invokers, caller focus redirection,
+outside interactions and call start/end transitions while the panel is open.
+The voice module is replaced only in this fixture with inert reactive state;
+microphone/media and real call controls are never invoked. Call-pill return is
+also checked after each viewport's drag without changing saved launcher geometry.
+`fixture-source.json` records fixture-file hashes as well as production hashes.
 Dialog cancellation calls the real browser Animation.cancel(); no animationend is
 manually fired. The audit's exact Chrome 155 live-motion race has separate harness
 evidence; it must not be inferred from another Chromium version.

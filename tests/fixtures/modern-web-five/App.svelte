@@ -17,6 +17,7 @@
   import { AppViewport } from '$lib/components/ui/foundations';
   import { togglePalette } from '$lib/state/ui/command-palette.svelte';
   import { conn } from '$lib/state/gateway/connection.svelte';
+  import { voiceCall } from './voice-call.svelte';
   const mode = new URLSearchParams(location.search).get('mode') ?? 'overlays';
   let open = $state(false);
   let sheet = $state(false);
@@ -36,6 +37,9 @@
     },
     connected: (value) => {
       conn.connected = value;
+    },
+    call: (value) => {
+      voiceCall.active = value;
     },
     lock: () => {
       lock = acquireDialogScrollLock();

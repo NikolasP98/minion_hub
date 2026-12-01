@@ -8,6 +8,7 @@ declare global {
       authority(value: boolean): void;
       assistant(value: boolean): void;
       connected(value: boolean): void;
+      call(value: boolean): void;
       lock(): void;
       unlock(): void;
     };

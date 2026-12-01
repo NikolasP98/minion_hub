@@ -26,6 +26,17 @@ const source = {
       createHash('sha256').update(fs.readFileSync(file)).digest('hex'),
     ]),
   ),
+  fixtureFiles: Object.fromEntries(
+    fs
+      .readdirSync(root)
+      .filter((file) => /\.(svelte|ts|mjs)$/.test(file))
+      .map((file) => [
+        file,
+        createHash('sha256')
+          .update(fs.readFileSync(path.join(root, file)))
+          .digest('hex'),
+      ]),
+  ),
 };
 await build({
   configFile: false,
@@ -35,6 +46,7 @@ await build({
   define: { __APP_VERSION__: '"modern-web-audit-fixture"' },
   resolve: {
     alias: {
+      '$lib/state/features/voice-call.svelte': root + '/voice-call.svelte.ts',
       '$app/navigation': stubs + 'app-navigation.js',
       '$app/state': stubs + 'app-state.js',
       '$app/stores': stubs + 'app-stores.js',

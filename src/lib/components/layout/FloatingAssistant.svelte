@@ -101,7 +101,7 @@
     toolResultsById as computeToolResultsById,
   } from '$lib/chat/blocks';
   import { page } from '$app/state';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { createHotkey } from '$lib/hotkeys';
   import { pillStatus } from '$lib/assistant/pill-status';
   import FactoryIntakeCard from '$lib/components/workforce/FactoryIntakeCard.svelte';
@@ -675,12 +675,20 @@
   // hover-expand always grows inward and never spills off-screen.
   const LAUNCH_MARGIN = 20;
   let launcherEl: HTMLElement | null = $state(null);
+  let collapsedOpeningControl: HTMLElement | null = null;
   let panelEl = $state<HTMLDivElement | null>(null);
   let focusSessionOpen = false;
   let invokingControl: HTMLElement | null = null;
   let panelOwnsFocus = false;
   let outsideInteraction = 0;
   let focusSession = 0;
+
+  function registerCollapsedOpeningControl(el: HTMLElement) {
+    collapsedOpeningControl = el;
+    return () => {
+      if (collapsedOpeningControl === el) collapsedOpeningControl = null;
+    };
+  }
 
   onMount(() => {
     const outsidePointer = (event: PointerEvent) => {
@@ -758,7 +766,8 @@
         if (!canReturnFocus()) return;
         // The launcher is a fresh node after minimization, unlike a Mod+J invoker.
         // The invoker's focus handler can synchronously choose another control.
-        if (!focusReturnTarget(opener) && canReturnFocus()) focusReturnTarget(launcherEl);
+        if (!focusReturnTarget(opener) && canReturnFocus())
+          focusReturnTarget(collapsedOpeningControl);
       });
     }
   });
@@ -1054,6 +1063,7 @@
         variant="ghost"
         size="xs"
         type="button"
+        {@attach registerCollapsedOpeningControl}
         onclick={() => (assistant.open = true)}
         class="flex items-center gap-2 group"
         title={m.a11y3_openCallTranscript()}
@@ -1118,10 +1128,16 @@
         variant="ghost"
         size="xs"
         type="button"
-        {@attach (el: HTMLElement) => {
-          launcherEl = el;
-          measureLauncher();
-        }}
+        {@attach (el: HTMLElement) =>
+          untrack(() => {
+            const unregister = registerCollapsedOpeningControl(el);
+            launcherEl = el;
+            measureLauncher();
+            return () => {
+              unregister();
+              if (launcherEl === el) launcherEl = null;
+            };
+          })}
         onpointerdown={onLauncherPointerDown}
         onpointermove={onLauncherPointerMove}
         onpointerup={onLauncherPointerUp}
