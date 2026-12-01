@@ -251,8 +251,7 @@
         }
       }
     } else if (element.open && !closing) {
-      // `bare` has no exit animation, so there is no `animationend` to wait for: close now.
-      // (Waiting left the palette open as a modal layer over the page.)
+      // `bare` has no exit animation, so release its native modal layer immediately.
       if (presentation === 'bare') finishClose();
       else closing = true;
     }
@@ -752,8 +751,6 @@
      off `--duration-normal`/`--ease-*`, which the design-tokens package
      itself zeroes under reduced motion, and app.css's sitewide near-zero
      animation-duration override (see the "Reduced motion" rule there) backs
-     that up. Both keep the animations effectively instant without
-     suppressing them outright — suppressing them would skip the
-     `animationend` this component's exit path waits on to release the
-     native dialog. */
+     that up. Exit completion is owned by the animation-settlement effect
+     above, independently of these shared motion timings. */
 </style>
