@@ -35,6 +35,9 @@ input; calendar edges use actual pointer input and Chromium/WebKit touch emulati
 Assistant cases also cover BODY shortcut opening, unavailable invokers, connection
 loss, static page clicks and native invoker focus handlers that redirect to another
 page control. These checks preserve the nonmodal page navigation contract.
+The focused launcher is checked with axe's label/content rule and accessible
+name/description assertions. Real pointer drags at 320/390px, landscape and desktop
+also qualify its 44px size, bubble placement and subsequent keyboard focus return.
 Dialog cancellation calls the real browser Animation.cancel(); no animationend is
 manually fired. The audit's exact Chrome 155 live-motion race has separate harness
 evidence; it must not be inferred from another Chromium version.
