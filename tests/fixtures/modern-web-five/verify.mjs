@@ -101,6 +101,136 @@ for (const engine of engines) {
       'focused launcher description became conflicting button label text',
     );
   };
+  const settledLauncherBox = async (launcher) => {
+    await launcher.evaluate(async (el) => {
+      await Promise.all(
+        [...el.getAnimations(), ...el.parentElement.getAnimations()].map((animation) =>
+          animation.finished.catch(() => {}),
+        ),
+      );
+    });
+    return launcher.boundingBox();
+  };
+  const checkCallPillFocus = async (connected) => {
+    const transcript = page.locator('button[title="Open call transcript"]');
+    const panel = page.locator('[data-assistant-panel]');
+    const start = async () => {
+      await visit('assistant');
+      await page.evaluate((value) => {
+        window.__fixture.connected(value);
+        window.__fixture.call(true);
+      }, connected);
+      await transcript.waitFor();
+    };
+    const open = async () => {
+      await transcript.focus();
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() =>
+        document.querySelector('[data-assistant-panel]')?.contains(document.activeElement),
+      );
+      assert.ok(
+        await page.evaluate(() =>
+          document.activeElement.matches('button:enabled, textarea:enabled, input:enabled'),
+        ),
+        'call transcript opening did not focus a useful enabled control',
+      );
+    };
+    for (const close of ['Escape', 'minimize', 'shortcut']) {
+      await start();
+      if (close === 'shortcut') {
+        assert.ok(await page.evaluate(() => document.activeElement === document.body));
+        await page.keyboard.press(`${modifier}+j`);
+        await page.waitForFunction(() =>
+          document.querySelector('[data-assistant-panel]')?.contains(document.activeElement),
+        );
+      } else await open();
+      await page.screenshot({
+        path: path.join(out, `${engine}-call-${connected}-${close}-open.png`),
+      });
+      if (close === 'minimize') await page.locator('[role=toolbar] button').last().click();
+      else await page.keyboard.press('Escape');
+      await panel.waitFor({ state: 'detached' });
+      await transcript.waitFor();
+      const observed = await transcript.evaluate((el) => ({
+        restored: el === document.activeElement,
+        activeTag: document.activeElement.tagName,
+        activeLabel: document.activeElement.getAttribute('aria-label'),
+      }));
+      fs.writeFileSync(
+        path.join(out, `${engine}-call-${connected}-${close}.json`),
+        JSON.stringify({ connected, close, ...observed }, null, 2),
+      );
+      await page.screenshot({
+        path: path.join(out, `${engine}-call-${connected}-${close}-closed.png`),
+      });
+      assert.ok(
+        observed.restored,
+        `call transcript ${close} stranded focus: ${JSON.stringify(observed)}`,
+      );
+    }
+    for (const state of ['connected', 'disabled', 'hidden', 'removed', 'redirected']) {
+      await start();
+      await page.locator('#outside').focus();
+      await page.keyboard.press(`${modifier}+j`);
+      await page.waitForFunction(() =>
+        document.querySelector('[data-assistant-panel]')?.contains(document.activeElement),
+      );
+      await page.locator('#outside').evaluate((el, state) => {
+        if (state === 'disabled') el.disabled = true;
+        if (state === 'hidden') el.hidden = true;
+        if (state === 'removed') el.remove();
+        if (state === 'redirected')
+          el.addEventListener('focus', () => document.querySelector('#authority').focus(), {
+            once: true,
+          });
+      }, state);
+      await page.keyboard.press('Escape');
+      await transcript.waitFor();
+      await expect(
+        state === 'connected'
+          ? page.locator('#outside')
+          : state === 'redirected'
+            ? page.locator('#authority')
+            : transcript,
+      ).toBeFocused();
+    }
+    for (const outside of ['#outside', 'h1']) {
+      await start();
+      await open();
+      await page.locator(outside).click();
+      await page.keyboard.press('Escape');
+      await transcript.waitFor();
+      if (outside === 'h1')
+        assert.ok(await page.evaluate(() => document.activeElement === document.body));
+      else await expect(page.locator(outside)).toBeFocused();
+    }
+    await start();
+    await open();
+    await page.evaluate(() => window.__fixture.call(false));
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.fa-launcher')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() =>
+      document.querySelector('[data-assistant-panel]')?.contains(document.activeElement),
+    );
+    await page.evaluate(() => window.__fixture.call(true));
+    await page.keyboard.press('Escape');
+    await expect(transcript).toBeFocused();
+    if (connected) {
+      await open();
+      await page.evaluate(() => window.__fixture.connected(false));
+      await page.locator('textarea:disabled').waitFor();
+      await page.keyboard.press('Escape');
+      await expect(transcript).toBeFocused();
+    }
+    assert.deepEqual(
+      await page.evaluate(() =>
+        (window.__auditRequests ?? []).filter((request) => request.method !== 'GET'),
+      ),
+      [],
+      'focus-only synthetic call scenarios issued a mutation request',
+    );
+  };
   const check = async (name, fn) => {
     if (process.env.MODERN_WEB_FILTER && !new RegExp(process.env.MODERN_WEB_FILTER).test(name))
       return;
@@ -427,6 +557,7 @@ for (const engine of engines) {
         `${state} invoker did not fall back to the launcher`,
       );
     }
+    await checkCallPillFocus(false);
   });
   await check('MW-03-nonmodal-pointer-minimize-authority', async () => {
     await visit('assistant');
@@ -536,6 +667,29 @@ for (const engine of engines) {
       await page.keyboard.press('Escape');
       await launcher.waitFor();
       assert.ok(await launcher.evaluate((el) => el === document.activeElement));
+      const settled = await settledLauncherBox(launcher);
+      await page.evaluate(() => window.__fixture.call(true));
+      const transcript = page.locator('button[title="Open call transcript"]');
+      await transcript.focus();
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() =>
+        document.querySelector('[data-assistant-panel]')?.contains(document.activeElement),
+      );
+      await page.keyboard.press('Escape');
+      await expect(transcript).toBeFocused();
+      await page.evaluate(() => window.__fixture.call(false));
+      await launcher.waitFor();
+      const restored = await settledLauncherBox(launcher);
+      fs.writeFileSync(
+        path.join(out, `${engine}-assistant-call-geometry-${width}.json`),
+        JSON.stringify({ width, height, settled, restored }, null, 2),
+      );
+      assert.ok(Math.abs(restored.width - 44) < 0.001);
+      assert.ok(Math.abs(restored.height - 44) < 0.001);
+      assert.ok(
+        Math.abs(restored.x - settled.x) < 1 && Math.abs(restored.y - settled.y) < 1,
+        'call transcript return changed the saved launcher geometry',
+      );
     }
   });
   await check('MW-03-connected-composer-focus', async () => {
@@ -576,6 +730,7 @@ for (const engine of engines) {
       await page.locator('.fa-launcher').evaluate((el) => el === document.activeElement),
       'connection loss stranded panel focus',
     );
+    await checkCallPillFocus(true);
   });
   for (const width of [320, 390, 1440]) {
     await check(`MW-05-date-${width}`, async () => {
