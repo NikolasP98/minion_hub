@@ -20,8 +20,9 @@ async function settle() {
 const dialogEl = () =>
   document.querySelector<HTMLDialogElement>('dialog[open][data-part="positioner"]')!;
 /**
- * A native <dialog> closes on Escape through its `cancel` event and finishes closing when
- * its exit animation ends; neither is synthesized by a keydown in happy-dom.
+ * Happy-dom does not synthesize a native dialog's `cancel` event from a keydown.
+ * Exit completion belongs to Dialog.svelte; real animation lifecycle coverage lives
+ * in tests/fixtures/modern-web-five.
  */
 async function pressNative(key: string) {
   const el = dialogEl();
