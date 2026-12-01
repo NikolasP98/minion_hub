@@ -19,7 +19,14 @@ node tests/fixtures/modern-web-five/verify.mjs
 `@playwright/test` browser versions. `MODERN_WEB_CHROMIUM_EXECUTABLE` (and the corresponding
 Firefox/WebKit variables) can select an explicitly qualified installed executable;
 record that path and the actual engine version with evidence. Do not count unavailable
-engines as passing. The script reports them separately.
+engines as passing. The script reports them separately and exits nonzero unless
+all 87 unique required engine/scenario pairs pass with no unavailable engines or
+page errors. Missing, duplicate or unexpected results cannot qualify.
+`MODERN_WEB_FILTER` and subset/duplicate/unknown engine selections are diagnostic
+runs: JSON reports `qualification.qualified: false` and the CLI exits nonzero,
+even if all executed scenarios pass or a filter matches every scenario.
+Run `node --test tests/fixtures/modern-web-five/qualification.test.mjs` for the
+qualification policy regressions.
 
 The IME cases dispatch composition events through the mounted palette, including
 Safari's compositionend-before-Enter/229 ordering. They are synthetic proof, not

@@ -5,10 +5,14 @@ import http from 'node:http';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { chromium, firefox, webkit } from '@playwright/test';
+import { qualify, requiredEngines } from './qualification.mjs';
 
 const dir = process.env.MODERN_WEB_OUT ?? '/tmp/minion-modern-web-five';
 const out = process.env.MODERN_WEB_EVIDENCE ?? '/tmp/minion-modern-web-five-evidence';
-const engines = (process.env.MODERN_WEB_ENGINES ?? 'chromium,firefox,webkit').split(',');
+const engines = (process.env.MODERN_WEB_ENGINES ?? requiredEngines.join(','))
+  .split(',')
+  .map((engine) => engine.trim());
+const filtered = process.env.MODERN_WEB_FILTER !== undefined;
 fs.mkdirSync(out, { recursive: true });
 const server = http.createServer((req, res) => {
   const file = path.join(dir, req.url.split('?')[0] === '/' ? 'index.html' : req.url.split('?')[0]);
@@ -87,7 +91,14 @@ for (const engine of engines) {
     fs.writeFileSync(
       path.join(out, 'results.json'),
       JSON.stringify(
-        { sourceHead, dirtySource: !!sourceDiff, results, unavailable, errors },
+        {
+          sourceHead,
+          dirtySource: !!sourceDiff,
+          qualification: { qualified: false, status: 'running' },
+          results,
+          unavailable,
+          errors,
+        },
         null,
         2,
       ),
@@ -440,12 +451,16 @@ for (const engine of engines) {
   await browser.close();
 }
 server.close();
+const qualification = qualify({ engines, filtered, results, unavailable, errors });
 fs.writeFileSync(
   path.join(out, 'results.json'),
   JSON.stringify(
     {
       sourceHead,
       dirtySource: !!sourceDiff,
+      engines,
+      filter: process.env.MODERN_WEB_FILTER ?? null,
+      qualification,
       results,
       unavailable,
       errors,
@@ -458,6 +473,12 @@ fs.writeFileSync(
 const failed = results.filter((r) => !r.pass);
 console.log(
   JSON.stringify({
+    qualified: qualification.qualified,
+    status: qualification.status,
+    expected: qualification.expected,
+    missing: qualification.missing.length,
+    duplicates: qualification.duplicates.length,
+    unexpected: qualification.unexpected.length,
     passed: results.length - failed.length,
     failed: failed.length,
     unavailable,
@@ -465,4 +486,4 @@ console.log(
     evidence: out,
   }),
 );
-process.exitCode = failed.length || errors.length || !results.length ? 1 : 0;
+process.exitCode = qualification.qualified ? 0 : 1;
