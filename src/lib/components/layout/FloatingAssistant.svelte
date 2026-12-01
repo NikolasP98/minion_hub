@@ -678,16 +678,62 @@
   let panelEl = $state<HTMLDivElement | null>(null);
   let focusSessionOpen = false;
   let invokingControl: HTMLElement | null = null;
+  let panelOwnsFocus = false;
+  let outsideInteraction = 0;
+  let focusSession = 0;
+
+  onMount(() => {
+    const outsidePointer = (event: PointerEvent) => {
+      if (event.target instanceof Node && panelEl?.contains(event.target)) return;
+      panelOwnsFocus = false;
+      outsideInteraction++;
+    };
+    const trackFocus = (event: FocusEvent) => {
+      panelOwnsFocus = event.target instanceof Node && !!panelEl?.contains(event.target);
+      if (!panelOwnsFocus) outsideInteraction++;
+    };
+    document.addEventListener('pointerdown', outsidePointer, true);
+    document.addEventListener('focusin', trackFocus, true);
+    return () => {
+      document.removeEventListener('pointerdown', outsidePointer, true);
+      document.removeEventListener('focusin', trackFocus, true);
+    };
+  });
+
+  function focusReturnTarget(target: HTMLElement | null) {
+    if (!target?.isConnected || target === document.body || target === document.documentElement)
+      return false;
+    try {
+      target.focus();
+      return document.activeElement === target;
+    } catch {
+      return false;
+    }
+  }
 
   $effect.pre(() => {
     const open = assistant.open;
     if (open === focusSessionOpen) return;
     focusSessionOpen = open;
     const active = document.activeElement;
+    const interaction = outsideInteraction;
+    const session = ++focusSession;
     if (open) {
-      invokingControl = active instanceof HTMLElement ? active : null;
+      panelOwnsFocus = false;
+      invokingControl =
+        active instanceof HTMLElement &&
+        active !== document.body &&
+        active !== document.documentElement
+          ? active
+          : null;
       void tick().then(() => {
-        if (!assistant.open || modalSuspended()) return;
+        if (
+          !assistant.open ||
+          session !== focusSession ||
+          interaction !== outsideInteraction ||
+          modalSuspended()
+        )
+          return;
         // Nonmodal: an intentional page focus change wins over queued opening.
         if (document.activeElement !== active && document.activeElement !== document.body) return;
         const target =
@@ -697,14 +743,22 @@
         target?.focus();
       });
     } else {
-      const ownedFocus = panelEl?.contains(active) || active === document.body;
+      const ownedFocus = panelEl?.contains(active) || (panelOwnsFocus && active === document.body);
+      panelOwnsFocus = false;
       const opener = invokingControl;
       invokingControl = null;
       void tick().then(() => {
-        if (!ownedFocus || assistant.open || modalSuspended()) return;
+        if (
+          !ownedFocus ||
+          assistant.open ||
+          session !== focusSession ||
+          interaction !== outsideInteraction ||
+          modalSuspended()
+        )
+          return;
         if (document.activeElement !== active && document.activeElement !== document.body) return;
         // The launcher is a fresh node after minimization, unlike a Mod+J invoker.
-        (opener?.isConnected ? opener : launcherEl)?.focus();
+        if (!focusReturnTarget(opener)) focusReturnTarget(launcherEl);
       });
     }
   });

@@ -315,6 +315,18 @@ for (const engine of engines) {
   await check('MW-03-keyboard-focus', async () => {
     await visit('assistant');
     const launcher = page.locator('.fa-launcher');
+    assert.ok(await page.evaluate(() => document.activeElement === document.body));
+    await page.keyboard.press(`${modifier}+j`);
+    await page.waitForFunction(() =>
+      document.querySelector('[data-assistant-panel]')?.contains(document.activeElement),
+    );
+    await page.keyboard.press('Escape');
+    await launcher.waitFor();
+    assert.ok(
+      await launcher.evaluate((el) => el === document.activeElement),
+      'BODY shortcut opening did not restore the offline launcher',
+    );
+    await page.screenshot({ path: path.join(out, `${engine}-assistant-body-offline.png`) });
     await launcher.focus();
     await page.keyboard.press('Enter');
     await page.locator('[role=toolbar]').waitFor();
@@ -344,6 +356,25 @@ for (const engine of engines) {
       await page.locator('#outside').evaluate((el) => el === document.activeElement),
       'shortcut invoking control lost',
     );
+    for (const state of ['disabled', 'hidden', 'removed']) {
+      await visit('assistant');
+      await page.locator('#outside').focus();
+      await page.keyboard.press(`${modifier}+j`);
+      await page.waitForFunction(() =>
+        document.querySelector('[data-assistant-panel]')?.contains(document.activeElement),
+      );
+      await page.locator('#outside').evaluate((el, state) => {
+        if (state === 'disabled') el.disabled = true;
+        if (state === 'hidden') el.hidden = true;
+        if (state === 'removed') el.remove();
+      }, state);
+      await page.keyboard.press('Escape');
+      await launcher.waitFor();
+      assert.ok(
+        await launcher.evaluate((el) => el === document.activeElement),
+        `${state} invoker did not fall back to the launcher`,
+      );
+    }
   });
   await check('MW-03-nonmodal-pointer-minimize-authority', async () => {
     await visit('assistant');
@@ -361,6 +392,26 @@ for (const engine of engines) {
       await page.locator('#outside').evaluate((el) => el === document.activeElement),
       'stole legitimate page focus',
     );
+    for (const connected of [false, true]) {
+      await page.evaluate((value) => window.__fixture.connected(value), connected);
+      await page.locator('#outside').focus();
+      await page.keyboard.press(`${modifier}+j`);
+      await page.waitForFunction(() =>
+        document.querySelector('[data-assistant-panel]')?.contains(document.activeElement),
+      );
+      await page.locator('h1').click();
+      assert.ok(await page.evaluate(() => document.activeElement === document.body));
+      await page.keyboard.press('Escape');
+      await page.locator('.fa-launcher').waitFor();
+      assert.ok(
+        await page.evaluate(() => document.activeElement === document.body),
+        `stole focus after an outside static-content click (connected=${connected})`,
+      );
+      await page.screenshot({
+        path: path.join(out, `${engine}-assistant-outside-static-${connected}.png`),
+      });
+    }
+    await page.evaluate(() => window.__fixture.connected(false));
     await page.locator('.fa-launcher').focus();
     await page.keyboard.press('Enter');
     await page.locator('[role=toolbar] button').last().click();
@@ -391,6 +442,21 @@ for (const engine of engines) {
   await check('MW-03-connected-composer-focus', async () => {
     await visit('assistant');
     await page.evaluate(() => window.__fixture.connected(true));
+    assert.ok(await page.evaluate(() => document.activeElement === document.body));
+    await page.keyboard.press(`${modifier}+j`);
+    const connectedComposer = page.locator('textarea:enabled');
+    await connectedComposer.waitFor();
+    assert.ok(
+      await connectedComposer.evaluate((el) => el === document.activeElement),
+      'BODY shortcut opening did not focus the connected composer',
+    );
+    await page.keyboard.press('Escape');
+    await page.locator('.fa-launcher').waitFor();
+    assert.ok(
+      await page.locator('.fa-launcher').evaluate((el) => el === document.activeElement),
+      'BODY shortcut opening did not restore the connected launcher',
+    );
+    await page.screenshot({ path: path.join(out, `${engine}-assistant-body-connected.png`) });
     await page.locator('.fa-launcher').focus();
     await page.keyboard.press('Enter');
     const composer = page.locator('textarea:enabled');
@@ -399,6 +465,17 @@ for (const engine of engines) {
     await page.keyboard.press('Escape');
     await page.locator('.fa-launcher').waitFor();
     assert.ok(await page.locator('.fa-launcher').evaluate((el) => el === document.activeElement));
+    await page.keyboard.press(`${modifier}+j`);
+    await composer.waitFor();
+    assert.ok(await composer.evaluate((el) => el === document.activeElement));
+    await page.evaluate(() => window.__fixture.connected(false));
+    await page.locator('textarea:disabled').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('.fa-launcher').waitFor();
+    assert.ok(
+      await page.locator('.fa-launcher').evaluate((el) => el === document.activeElement),
+      'connection loss stranded panel focus',
+    );
   });
   for (const width of [320, 390, 1440]) {
     await check(`MW-05-date-${width}`, async () => {
