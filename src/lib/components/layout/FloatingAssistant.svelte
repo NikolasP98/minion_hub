@@ -669,7 +669,7 @@
   };
 
   // ── Draggable, edge-snapping launcher ───────────────────────────────────
-  // The collapsed pill is icon-only and expands its label on hover. It can be
+  // The collapsed pill is icon-only and reveals its description on hover. It can be
   // dragged anywhere and snaps to the nearest screen edge on release (smooth),
   // persisting its spot. Anchored by whichever half it lands in so the
   // hover-expand always grows inward and never spills off-screen.
@@ -764,7 +764,7 @@
           !modalSuspended() &&
           (document.activeElement === active || document.activeElement === document.body);
         if (!canReturnFocus()) return;
-        // The launcher is a fresh node after minimization, unlike a Mod+J invoker.
+        // Collapsed openers remount after minimization; a Mod+J invoker may survive.
         // The invoker's focus handler can synchronously choose another control.
         if (!focusReturnTarget(opener) && canReturnFocus())
           focusReturnTarget(collapsedOpeningControl);
@@ -791,7 +791,7 @@
   // read `null` on every first paint (the ref was only assigned on
   // pointerdown), and `right: vw - left - 56` on a ~140px pill rendered it
   // ~80px away from where it was dropped. Sampled only while collapsed:
-  // hovering expands the label, which must NOT move the anchor.
+  // revealing the description must NOT move the anchor.
   let launcherSize = $state({ w: 56, h: 44 });
   // Saved/dragged `pos` stays raw; what is RENDERED is lifted above a corner a
   // page reserved (see corner-reserve), so the saved place never changes.
