@@ -1,0 +1,36 @@
+# Five Hub interaction regressions
+
+Production-bundled actual WeekStrip, Dialog/Modal/Sheet, CommandPalette,
+FloatingAssistant and CustomerQuickAdd with app.css, installed tokens and fonts.
+This extends the preserved 2026-12-01 audit fixture. All actors/data are synthetic;
+fetch responses and navigation are stubbed, and the verifier denies non-fixture
+network requests. No backend, database, messages or record creation are required.
+
+From the Hub:
+
+```sh
+node tests/fixtures/modern-web-five/build.mjs
+node tests/fixtures/modern-web-five/verify.mjs
+```
+
+`MODERN_WEB_OUT` selects the build directory (default `/tmp/minion-modern-web-five`).
+`MODERN_WEB_EVIDENCE` selects JSON/screenshots (default `/tmp/minion-modern-web-five-evidence`).
+`MODERN_WEB_ENGINES` defaults to `chromium,firefox,webkit`. The runner uses the installed
+`@playwright/test` browser versions. `MODERN_WEB_CHROMIUM_EXECUTABLE` (and the corresponding
+Firefox/WebKit variables) can select an explicitly qualified installed executable;
+record that path and the actual engine version with evidence. Do not count unavailable
+engines as passing. The script reports them separately.
+
+The IME cases dispatch composition events through the mounted palette, including
+Safari's compositionend-before-Enter/229 ordering. They are synthetic proof, not
+native OS IME proof. All ordinary Enter/Escape/Tab/arrow input is real browser keyboard
+input; calendar edges use actual pointer input and Chromium/WebKit touch emulation.
+Dialog cancellation calls the real browser Animation.cancel(); no animationend is
+manually fired. The audit's exact Chrome 155 live-motion race has separate harness
+evidence; it must not be inferred from another Chromium version.
+
+The baseline is Hub `d1c7b06565433258d06c2819a0af4392b606317e`. Its preserved built
+fixture is exercised separately from the candidate, with results under the meta
+workspace `.local/audits/2026-12-01-modern-web/implementation/`. Do not rebuild over
+baseline evidence. JSON includes source head and source-diff status; final receipts
+must identify the committed candidate and the build actually exercised.

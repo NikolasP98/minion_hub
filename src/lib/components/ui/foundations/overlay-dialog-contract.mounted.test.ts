@@ -10,7 +10,7 @@
  * are proved in real Chromium by `tests/fixtures/overlay-dialog/verify.mjs`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import type { Component } from 'svelte';
 import DeleteConfirmModal from '$lib/components/builder/_builder-hub/DeleteConfirmModal.svelte';
@@ -106,8 +106,8 @@ const cases: Case[] = [
       onexport: vi.fn(),
     }),
     inner: '.fmt-btn, .col',
-    // Unbound `open`: the Dialog flips to its exit state (`data-closing`) at once.
-    closed: () => document.querySelector('dialog')?.hasAttribute('data-closing') === true,
+    // With no browser animation in happy-dom, the native close now completes.
+    closed: () => document.querySelector('dialog')?.open === false,
   },
   {
     name: 'DeleteChapterModal',
@@ -165,7 +165,7 @@ describe.each(cases)('$name', ({ component, props, inner, closed }) => {
     const control = document.querySelector<HTMLElement>(inner)!;
     control.focus();
     await fireEvent.keyDown(control, { key: 'Escape' });
-    expect(closed()).toBe(true);
+    await waitFor(() => expect(closed()).toBe(true));
   });
 
   it('dismisses on backdrop click but not on a content click', async () => {
@@ -173,7 +173,7 @@ describe.each(cases)('$name', ({ component, props, inner, closed }) => {
     await fireEvent.click(document.querySelector('[data-part="content"]')!);
     expect(closed()).toBe(false);
     await fireEvent.click(document.querySelector('dialog')!);
-    expect(closed()).toBe(true);
+    await waitFor(() => expect(closed()).toBe(true));
   });
 
   it('releases the scroll lock and returns focus to the trigger once closed', async () => {
