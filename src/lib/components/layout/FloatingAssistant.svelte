@@ -139,10 +139,6 @@
     (event) =>
       runAssistantModalHotkey(event, modalSuspended, () => {
         toggleAssistant();
-        if (assistant.open)
-          requestAnimationFrame(() => {
-            if (!modalSuspended()) inputEl?.focus();
-          });
       }),
     () => ({
       ...assistantModalHotkeyOptions(assistantSuspended),
@@ -678,6 +674,39 @@
   // hover-expand always grows inward and never spills off-screen.
   const LAUNCH_MARGIN = 20;
   let launcherEl: HTMLElement | null = $state(null);
+  let panelEl = $state<HTMLDivElement | null>(null);
+  let focusSessionOpen = false;
+  let invokingControl: HTMLElement | null = null;
+
+  $effect.pre(() => {
+    const open = assistant.open;
+    if (open === focusSessionOpen) return;
+    focusSessionOpen = open;
+    const active = document.activeElement;
+    if (open) {
+      invokingControl = active instanceof HTMLElement ? active : null;
+      void tick().then(() => {
+        if (!assistant.open || modalSuspended()) return;
+        // Nonmodal: an intentional page focus change wins over queued opening.
+        if (document.activeElement !== active && document.activeElement !== document.body) return;
+        const target =
+          inputEl && !inputEl.disabled
+            ? inputEl
+            : panelEl?.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled)');
+        target?.focus();
+      });
+    } else {
+      const ownedFocus = panelEl?.contains(active) || active === document.body;
+      const opener = invokingControl;
+      invokingControl = null;
+      void tick().then(() => {
+        if (!ownedFocus || assistant.open || modalSuspended()) return;
+        if (document.activeElement !== active && document.activeElement !== document.body) return;
+        // The launcher is a fresh node after minimization, unlike a Mod+J invoker.
+        (opener?.isConnected ? opener : launcherEl)?.focus();
+      });
+    }
+  });
   let pos = $state<{ left: number; top: number } | null>(null);
   let dragging = $state(false);
   let dragMoved = $state(false);
@@ -1076,6 +1105,8 @@
   {:else}
     <!-- Expanded panel — grows out of the launcher's corner, draggable by header -->
     <div
+      bind:this={panelEl}
+      data-assistant-panel
       class="fixed z-[var(--layer-popover,40)] w-[min(380px,calc(100vw-var(--space-page-gutter,16px)-var(--space-page-gutter,16px)))] h-[min(560px,calc(100dvh-var(--space-page-gutter,16px)-var(--space-page-gutter,16px)-env(safe-area-inset-bottom,0px)))] flex flex-col bg-bg2 border border-border rounded-xl shadow-[var(--shadow-overlay,var(--shadow-xl,var(--shadow-lg)))] overflow-hidden"
       style={panelStyle}
     >
