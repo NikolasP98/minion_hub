@@ -139,6 +139,7 @@
     min-width: 0;
   }
   .ai-steps :global(.ai-steps-head) {
+    /* TODO(handoff): honor the shared coarse-pointer floor; meta proposals/2026-12-01-hub-modern-web-deeper.md D-02. */
     height: auto;
     min-height: var(--control-height-xs);
     max-width: 100%;

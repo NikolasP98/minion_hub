@@ -127,9 +127,9 @@ describe('mounted shift close dialog', () => {
     const view = render(ShiftBanner);
     await fireEvent.click(view.getAllByRole('button', { name: m.pos_shift_close_cta() })[0]);
     await waitFor(() => expect(context.invalidate).toHaveBeenCalledWith('pos:shift'));
-    // The dialog is asked to close (its exit animation never runs in happy-dom).
-    expect(document.querySelector('dialog[data-size="lg"]')?.hasAttribute('data-closing')).toBe(
-      true,
+    // Without a running animation, the shared native dialog completes closing.
+    await waitFor(() =>
+      expect(document.querySelector<HTMLDialogElement>('dialog[data-size="lg"]')?.open).toBe(false),
     );
   });
 

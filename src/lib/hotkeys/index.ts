@@ -31,23 +31,23 @@ import { createHotkeyAttachment } from '@tanstack/svelte-hotkeys';
 import type { HotkeyCallback } from '@tanstack/svelte-hotkeys';
 
 export {
-	createHotkey,
-	createHotkeys,
-	createHotkeyAttachment,
-	createHotkeysAttachment,
-	createHotkeySequence,
-	getHotkeyRegistrations,
-	formatForDisplay,
+  createHotkey,
+  createHotkeys,
+  createHotkeyAttachment,
+  createHotkeysAttachment,
+  createHotkeySequence,
+  getHotkeyRegistrations,
+  formatForDisplay,
 } from '@tanstack/svelte-hotkeys';
 
 export type {
-	Hotkey,
-	RawHotkey,
-	RegisterableHotkey,
-	HotkeyCallback,
-	HotkeyRegistrationView,
-	SequenceRegistrationView,
-	CreateHotkeyOptions,
+  Hotkey,
+  RawHotkey,
+  RegisterableHotkey,
+  HotkeyCallback,
+  HotkeyRegistrationView,
+  SequenceRegistrationView,
+  CreateHotkeyOptions,
 } from '@tanstack/svelte-hotkeys';
 
 /**
@@ -63,7 +63,8 @@ export type {
  * ```
  */
 export function submitOnEnter(submit: HotkeyCallback) {
-	return createHotkeyAttachment('Enter', submit, { ignoreInputs: false });
+  // TODO(handoff): guard IME confirmation and Safari Enter/229 before submission; meta proposals/2026-12-01-hub-modern-web-deeper.md D-01.
+  return createHotkeyAttachment('Enter', submit, { ignoreInputs: false });
 }
 
 /**
@@ -77,5 +78,5 @@ export function submitOnEnter(submit: HotkeyCallback) {
  * ```
  */
 export function submitOnModEnter(submit: HotkeyCallback) {
-	return createHotkeyAttachment('Mod+Enter', submit, { ignoreInputs: false });
+  return createHotkeyAttachment('Mod+Enter', submit, { ignoreInputs: false });
 }
