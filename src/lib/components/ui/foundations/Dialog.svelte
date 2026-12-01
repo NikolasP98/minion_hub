@@ -226,6 +226,19 @@
         // touched flag must not haunt a blank form.
         closing = false;
         touched = false;
+        // Rebuilt content (and WebKit's cancelled close) can leave BODY focused
+        // even though this native modal stayed open. Restore an in-panel target
+        // only when focus is no longer inside; keep a user's surviving control.
+        queueMicrotask(() => {
+          if (!open || !element.open || element.contains(document.activeElement)) return;
+          const target =
+            (initialFocus ? element.querySelector<HTMLElement>(initialFocus) : null) ??
+            element.querySelector<HTMLElement>(
+              'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]',
+            ) ??
+            element.querySelector<HTMLElement>('.dialog-content');
+          target?.focus();
+        });
       }
       if (!element.open) {
         closeEmitted = false;

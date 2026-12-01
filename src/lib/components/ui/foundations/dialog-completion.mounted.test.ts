@@ -80,8 +80,11 @@ describe('Dialog exit completion (real browser lifecycle is also tested in moder
     const dialog = document.querySelector<HTMLDialogElement>('dialog[open]')!;
     await view.rerender({ open: false });
     await settle();
+    // WebKit can clear focus when a close is interrupted, while :modal remains.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     await view.rerender({ open: true });
     await settle();
+    expect(dialog.contains(document.activeElement)).toBe(true);
     exit.resolve();
     await settle();
     expect(dialog.open).toBe(true);

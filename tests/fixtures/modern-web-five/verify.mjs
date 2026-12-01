@@ -71,6 +71,8 @@ for (const engine of engines) {
     await page.evaluate(() => document.fonts.ready);
   };
   const check = async (name, fn) => {
+    if (process.env.MODERN_WEB_FILTER && !new RegExp(process.env.MODERN_WEB_FILTER).test(name))
+      return;
     try {
       await fn();
       results.push({ engine, version: browser.version(), name, pass: true });
@@ -289,6 +291,10 @@ for (const engine of engines) {
     await page.locator('dialog:modal [role=menu]:visible').waitFor();
     await page.locator('dialog:modal [role=menu]:visible').focus();
     await page.keyboard.press('ArrowDown');
+    // Zag installs its dismissable-layer listener after deferred frame setup.
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('dialog:modal').count(), 1);
     await page.keyboard.press('Escape');
