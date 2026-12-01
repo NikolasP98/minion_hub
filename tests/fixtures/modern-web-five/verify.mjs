@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { chromium, firefox, webkit } from '@playwright/test';
+import { createRequire } from 'node:module';
+import { chromium, firefox, webkit, expect } from '@playwright/test';
 import { qualify, requiredEngines } from './qualification.mjs';
 
 const dir = process.env.MODERN_WEB_OUT ?? '/tmp/minion-modern-web-five';
@@ -30,6 +31,10 @@ const base = `http://127.0.0.1:${server.address().port}/`;
 const results = [];
 const unavailable = [];
 const errors = [];
+const axeSource = fs.readFileSync(
+  createRequire(import.meta.url).resolve('axe-core/axe.min.js'),
+  'utf8',
+);
 const buildSource = fs.existsSync(path.join(dir, 'fixture-source.json'))
   ? JSON.parse(fs.readFileSync(path.join(dir, 'fixture-source.json'), 'utf8'))
   : null;
@@ -73,6 +78,28 @@ for (const engine of engines) {
     await page.goto(`${base}?mode=${mode}`);
     await page.locator('#outside').waitFor();
     await page.evaluate(() => document.fonts.ready);
+  };
+  const checkLauncherDescription = async () => {
+    const launcher = page.locator('.fa-launcher');
+    await expect(launcher).toHaveAccessibleName('Open assistant');
+    const bubble = page.locator('#fa-pill-bubble');
+    await page.waitForFunction(
+      () => getComputedStyle(document.querySelector('#fa-pill-bubble')).opacity === '1',
+    );
+    await expect(launcher).toHaveAccessibleDescription(
+      (await bubble.innerText()).replace(/\s+/g, ' ').trim(),
+    );
+    await page.addScriptTag({ content: axeSource });
+    const violations = await page.evaluate(
+      async () =>
+        (await window.axe.run('.fa-launcher', { runOnly: ['label-content-name-mismatch'] }))
+          .violations,
+    );
+    assert.deepEqual(
+      violations,
+      [],
+      'focused launcher description became conflicting button label text',
+    );
   };
   const check = async (name, fn) => {
     if (process.env.MODERN_WEB_FILTER && !new RegExp(process.env.MODERN_WEB_FILTER).test(name))
@@ -327,6 +354,7 @@ for (const engine of engines) {
       'BODY shortcut opening did not restore the offline launcher',
     );
     await page.screenshot({ path: path.join(out, `${engine}-assistant-body-offline.png`) });
+    await checkLauncherDescription();
     await launcher.focus();
     await page.keyboard.press('Enter');
     await page.locator('[role=toolbar]').waitFor();
@@ -462,6 +490,53 @@ for (const engine of engines) {
     await page.keyboard.press('Escape');
     await page.locator('.fa-launcher').waitFor();
     assert.ok(await page.locator('.fa-launcher').evaluate((el) => el === document.activeElement));
+    for (const [width, height] of [
+      [320, 720],
+      [390, 844],
+      [844, 390],
+      [1280, 900],
+    ]) {
+      await visit('assistant', width, height);
+      const launcher = page.locator('.fa-launcher');
+      const before = await launcher.boundingBox();
+      await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(width * 0.3, height * 0.25, { steps: 8 });
+      await page.mouse.up();
+      await page.waitForTimeout(400);
+      const after = await launcher.boundingBox();
+      assert.equal(after.width, 44);
+      assert.equal(after.height, 44);
+      assert.ok(
+        Math.hypot(after.x - before.x, after.y - before.y) > 30,
+        'launcher drag did not move',
+      );
+      assert.equal(
+        await page.locator('[data-assistant-panel]').count(),
+        0,
+        'drag opened the panel',
+      );
+      await page.locator('#authority').focus();
+      await page.keyboard.press('Tab');
+      assert.ok(await launcher.evaluate((el) => el === document.activeElement));
+      await checkLauncherDescription();
+      const bubble = await page.locator('#fa-pill-bubble').boundingBox();
+      assert.ok(
+        bubble.x >= 0 &&
+          bubble.x + bubble.width <= width &&
+          bubble.y >= 0 &&
+          bubble.y + bubble.height <= height,
+        'launcher description left the viewport',
+      );
+      await page.screenshot({ path: path.join(out, `${engine}-assistant-drag-${width}.png`) });
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() =>
+        document.querySelector('[data-assistant-panel]')?.contains(document.activeElement),
+      );
+      await page.keyboard.press('Escape');
+      await launcher.waitFor();
+      assert.ok(await launcher.evaluate((el) => el === document.activeElement));
+    }
   });
   await check('MW-03-connected-composer-focus', async () => {
     await visit('assistant');
@@ -481,6 +556,7 @@ for (const engine of engines) {
       'BODY shortcut opening did not restore the connected launcher',
     );
     await page.screenshot({ path: path.join(out, `${engine}-assistant-body-connected.png`) });
+    await checkLauncherDescription();
     await page.locator('.fa-launcher').focus();
     await page.keyboard.press('Enter');
     const composer = page.locator('textarea:enabled');

@@ -1105,36 +1105,36 @@
         style={`right:${LAUNCH_MARGIN - 12}px; bottom:${LAUNCH_MARGIN - 12 + cornerReserve.bottom}px; width:${launcherSize.w + 24}px; height:${launcherSize.h + 24}px;`}
       ></div>
     {/if}
-    <!-- `!fixed` / `!h-auto` below are load-bearing, not cosmetic: Button's base
-         class hardcodes `relative` and `h-[--control-height-xs]`, and Tailwind
-         emits `.relative` AFTER `.fixed`, so class-attribute order does not
-         decide the winner. Un-forced, the pill is position:relative — it renders
-         at its static flow position (document bottom-left) and dragging writes
-         left/top as RELATIVE offsets, throwing it off-screen. -->
-    <Button
-      variant="ghost"
-      size="xs"
-      type="button"
-      {@attach (el: HTMLElement) => {
-        launcherEl = el;
-        measureLauncher();
-      }}
-      onpointerdown={onLauncherPointerDown}
-      onpointermove={onLauncherPointerMove}
-      onpointerup={onLauncherPointerUp}
-      ontransitionend={homeSettled}
-      onclick={onLauncherClick}
-      class="!fixed z-[var(--layer-popover,40)] rounded-full shadow-[var(--shadow-elevation-3,var(--shadow-md))] transition-[background-color,border-color,box-shadow] group select-none touch-none {dragging
-        ? 'cursor-grabbing shadow-[var(--shadow-elevation-4,var(--shadow-lg))]'
-        : 'cursor-grab'} {pos
+    <!-- Position the button and its description together. The status bubble is
+         a sibling so its dynamic text describes, rather than labels, the action. -->
+    <div
+      class="fa-launcher-anchor fixed z-[var(--layer-popover,40)] h-[var(--control-height-touch)] w-11 {pos
         ? ''
-        : 'bottom-5 right-5'} fa-launcher !h-[var(--control-height-touch)] !w-11 !p-0 flex items-center justify-center bg-accent/10 border border-accent/20 hover:bg-accent/16 hover:border-accent/40"
+        : 'bottom-5 right-5'}"
       style={launcherStyle}
-      aria-label={m.floatingAssistant_openLabel()}
-      aria-describedby="fa-pill-bubble"
-      aria-keyshortcuts="Control+J Meta+J"
+      ontransitionend={homeSettled}
     >
-      <AiOrbFace diameter={32} status={faceState} />
+      <Button
+        variant="ghost"
+        size="xs"
+        type="button"
+        {@attach (el: HTMLElement) => {
+          launcherEl = el;
+          measureLauncher();
+        }}
+        onpointerdown={onLauncherPointerDown}
+        onpointermove={onLauncherPointerMove}
+        onpointerup={onLauncherPointerUp}
+        onclick={onLauncherClick}
+        class="rounded-full shadow-[var(--shadow-elevation-3,var(--shadow-md))] transition-[background-color,border-color,box-shadow] group select-none touch-none {dragging
+          ? 'cursor-grabbing shadow-[var(--shadow-elevation-4,var(--shadow-lg))]'
+          : 'cursor-grab'} fa-launcher !h-[var(--control-height-touch)] !w-11 !p-0 flex items-center justify-center bg-accent/10 border border-accent/20 hover:bg-accent/16 hover:border-accent/40"
+        aria-label={m.floatingAssistant_openLabel()}
+        aria-describedby="fa-pill-bubble"
+        aria-keyshortcuts="Control+J Meta+J"
+      >
+        <AiOrbFace diameter={32} status={faceState} />
+      </Button>
       <!-- Hover bubble (replaces the old label + hotkey chip): "Ask anything" on
            an empty chat, otherwise the task and what the agent is doing now. -->
       <span
@@ -1156,7 +1156,7 @@
           <span class="t-caption fa-bubble-meta">{m.ai_toolUses({ count: pill.toolUses })}</span>
         {/if}
       </span>
-    </Button>
+    </div>
   {:else}
     <!-- Expanded panel — grows out of the launcher's corner, draggable by header -->
     <div
@@ -1639,8 +1639,8 @@
   .fa-bubble.below.start {
     border-top-left-radius: var(--radius-xs);
   }
-  :global(.fa-launcher:hover) .fa-bubble,
-  :global(.fa-launcher:focus-visible) .fa-bubble {
+  .fa-launcher-anchor :global(.fa-launcher:hover + .fa-bubble),
+  .fa-launcher-anchor :global(.fa-launcher:focus-visible + .fa-bubble) {
     opacity: 1;
     transform: none;
   }
