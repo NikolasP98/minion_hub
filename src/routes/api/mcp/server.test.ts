@@ -170,5 +170,29 @@ describe('POST /api/mcp — sign-in pointer and neutral refusals', () => {
     expect(names).toContain('sandbox_datasets');
     expect(names).not.toContain('whoami');
     expect(names).not.toContain('sandbox_query');
+    expect(names).toEqual(expect.arrayContaining(['components_search', 'components_get']));
+  });
+
+  it('components_get answers from the committed manifest; an unknown id is a readable error', async () => {
+    const get = async (id: string) =>
+      (
+        (await (
+          await call({
+            jsonrpc: '2.0',
+            id: 3,
+            method: 'tools/call',
+            params: { name: 'components_get', arguments: { id } },
+          })
+        ).json()) as { result: { isError?: boolean; content: { text: string }[] } }
+      ).result;
+    const found = await get('overlay.dialog');
+    expect(found.isError).toBeUndefined();
+    expect(JSON.parse(found.content[0]!.text)).toMatchObject({
+      id: 'overlay.dialog',
+      import: expect.stringContaining('Dialog'),
+    });
+    const missing = await get('overlay.nope');
+    expect(missing.isError).toBe(true);
+    expect(missing.content[0]!.text).toContain('Unknown component id: overlay.nope');
   });
 });
