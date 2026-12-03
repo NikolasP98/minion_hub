@@ -12,7 +12,9 @@ export default defineConfig({
     process.env.MINION_CRITICAL_PULSE_ONLY === '1'
       ? 'pulse-critical-journeys.spec.ts'
       : ['critical-journeys.spec.ts', 'pulse-critical-journeys.spec.ts'],
-  workers: 1,
+  // Two browsers at once on the 4-vCPU runner: the matrix took 15–20 min instead of 23–31 (6 runs,
+  // Nov 28). The receipt reporter does not depend on test order.
+  workers: 2,
   fullyParallel: false,
   retries: 0,
   forbidOnly: true,
