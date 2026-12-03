@@ -3,7 +3,7 @@
   "repository": "minion_hub",
   "commit": "523ca2e934e93d0fc0d6f7d052c94694b86553b6",
   "files": {
-    "package.json": "51a9761bd183621c4b8fe1ace21e874fcd217155fd63eab5823678c3ca2f9e00",
-    "bun.lock": "f6d92995db5c5efd5b0aa82f9251d5306d9c39190c27261dd308057181b969c3"
+    "package.json": "cd94c040a2256e93a3570fd025dd31fa4396b999529fdf0d4ab8127e19db8ab6",
+    "bun.lock": "aee0e74761cc9b3fcf69709b482bc97e38045a2673d9f0f8d4feb963fa8ec4ee"
   }
 }
