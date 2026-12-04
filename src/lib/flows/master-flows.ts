@@ -551,7 +551,7 @@ const remindersAgentFlow: MasterFlow = {
   nodes: [
     { id: 'tick', kind: 'schedule', title: 'Cron tick (every minute)', subtitle: 'external scheduler → /api/scheduling/reminders/tick (CRON_SECRET)', position: at(0) },
     { id: 'enabled', kind: 'guard', title: 'Reminders enabled for org?', subtitle: 'sched_reminder_config.enabled · else skip', position: at(1), branches: [{ id: 'on', label: 'Enabled' }, { id: 'off', label: 'Disabled' }] },
-    { id: 'due', kind: 'process', title: 'Find due stages', subtitle: '60-day booking horizon · dueStages(confirmation/24h/2h) · claim-first dedupe', position: at(2) },
+    { id: 'due', kind: 'process', title: 'Find due stages', subtitle: '60-day booking horizon · planStages(confirmation/24h/2h) · late = skipped · claim-first dedupe', position: at(2) },
     { id: 'optout', kind: 'guard', title: 'Recipient opted out?', subtitle: 'crm_contacts.custom_fields._reminders_opt_out', position: at(3), branches: [{ id: 'ok', label: 'OK' }, { id: 'skip', label: 'Opted out' }] },
     { id: 'compose', kind: 'llm', title: 'Compose reminder (LLM)', subtitle: 'OpenRouter · personalized Spanish · template fallback', position: at(4) },
     { id: 'send', kind: 'channel', title: 'Send WhatsApp', subtitle: "gatewayCall('channels.send') · idempotencyKey rem-{booking}-{stage}", position: at(5) },

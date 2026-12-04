@@ -56,7 +56,7 @@ vi.mock('./reminder-config.service', () => ({
 vi.mock('./entitlements.service', () => ({ orgAllows: async () => false }));
 vi.mock('$server/scheduling/reminders', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$server/scheduling/reminders')>()),
-  dueStages: () => [{ key: '24h', enabled: true, recipients: 'client' }],
+  planStages: () => ({ send: [{ key: '24h', enabled: true, recipients: 'client' }], late: [] }),
 }));
 vi.mock('./reminder-compose', () => ({
   composeReminder: async () => 'Recordatorio',
