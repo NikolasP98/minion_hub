@@ -83,6 +83,7 @@
   import { visibleTagOptions } from '$lib/components/scheduling/tag-filter-range';
   import { createCalendarWindowCache } from '$lib/components/scheduling/kit/window-cache.svelte';
   import { createSettledDay } from '$lib/components/scheduling/kit/settled-day.svelte';
+  import { readBookingDeepLink } from '$lib/components/scheduling/kit/booking-deep-link.svelte';
   import { createBookingMover } from '$lib/components/scheduling/kit/booking-mover';
   import {
     createCalendarPrefs,
@@ -277,6 +278,13 @@
   let detailId = $state<string | null>(null);
   /** Set by the calendar's "Mover a…": the drawer opens on the time editor. */
   let detailReschedule = $state(false);
+  // Deep link (spec 139): `?booking=<id>` opens that appointment once (kit reader) —
+  // where `bookingHref()` sends viewers who cannot open the scheduling calendar.
+  readBookingDeepLink({
+    searchParams: () => page.url.searchParams,
+    open: (id) => (detailId = id),
+    replaceUrl: (params) => replaceState(`?${params}`, page.state),
+  });
 
   /**
    * The focused day per the URL, which the calendar's runway moves with a

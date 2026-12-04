@@ -61,9 +61,10 @@ export const appointmentOverdueRule: Rule = {
         const dedupeKey = `appt-overdue:${ctx.tenantId}:${b.id}`;
         const when = b.startTime.toISOString();
         const client = b.attendeeName ?? b.title ?? '—';
-        // `?booking=` opens the drawer on /scheduling/calendar since spec 139. TODO(handoff): the
-        // POS page (/pos/appointments) does not read it yet (open proposal
-        // 2026-09-28-hub-booking-deep-link-param.md); this link targets the scheduling page.
+        // `?booking=` opens the drawer on /scheduling/calendar since spec 139. TODO(handoff): a
+        // notice is stored once per role, so its link cannot follow the reader's access the way
+        // `bookingHref()` does (a POS-only reader cannot open this page); ledger: meta
+        // proposals/2026-10-10-hub-inbox-notifications-reminders.md, "Open ends".
         const href = `/scheduling/calendar?booking=${b.id}`;
         const common = {
           kind: 'appointment.overdue' as const,

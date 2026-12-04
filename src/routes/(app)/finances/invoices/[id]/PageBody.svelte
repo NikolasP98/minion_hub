@@ -30,6 +30,7 @@
   import { AttachmentButton, AttachmentList } from '$lib/components/attachments';
   import DataTable, { type DataColumn } from '$lib/components/data-table/DataTable.svelte';
   import OverviewCard, { type OverviewFact } from '$lib/records/OverviewCard.svelte';
+  import { bookingHref } from '$lib/components/scheduling/kit/booking-href';
   import { appLocale, formatMoney } from '$lib/utils/format';
 
   type PageData = Granted<LoadedPageData['finance']>;
@@ -627,11 +628,14 @@
             <header class="panel-h">{m.fin_bookings_section_title()}</header>
             <div class="booking-rows">
               {#each bookings as b (b.id)}
+                {@const href = bookingHref(b.id)}
                 <div class="booking-row">
                   <div class="booking-row-main">
-                    <a class="booking-row-link" href="/scheduling/bookings?focus={b.id}">
-                      {b.title ?? b.resourceName}
-                    </a>
+                    {#if href}
+                      <a class="booking-row-link" {href}>{b.title ?? b.resourceName}</a>
+                    {:else}
+                      <span class="booking-row-link">{b.title ?? b.resourceName}</span>
+                    {/if}
                     <span class="t-caption"
                       >{fmtDate(b.startTime)} · {b.resourceName} · {b.status}</span
                     >
@@ -1048,7 +1052,7 @@
     color: var(--color-foreground);
     font-weight: 500;
   }
-  .booking-row-link:hover {
+  a.booking-row-link:hover {
     color: var(--color-link);
   }
   .booking-row-edit {
