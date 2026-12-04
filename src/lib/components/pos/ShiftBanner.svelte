@@ -1,4 +1,5 @@
 <script lang="ts">
+  const uid = $props.id();
   import { Button } from '$lib/components/ui';
   import DataSource from '$lib/components/ui/DataSource.svelte';
 
@@ -171,6 +172,7 @@
       <Popover
         bind:open={() => othersOpen === key, (v) => (othersOpen = v ? key : null)}
         placement="bottom"
+        label={m.pos_shift_others_open({ count: otherShifts.length })}
       >
         {#snippet trigger()}
           <Tooltip
@@ -213,9 +215,10 @@
         (v) => (wide ? (incomeOpenWide = v) : (incomeOpenMini = v))
       }
       placement="bottom"
+      labelledBy="{uid}-income-{wide ? 'wide' : 'mini'}"
     >
       {#snippet trigger()}
-        <span class="inc-trigger">
+        <span class="inc-trigger" id="{uid}-income-{wide ? 'wide' : 'mini'}">
           <span>{m.pos_shift_income({ amount: formatMoney(incomeSum) })}</span>
           <ChevronDown size={iconSizes.xs} />
         </span>

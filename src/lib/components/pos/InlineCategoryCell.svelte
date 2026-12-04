@@ -30,6 +30,7 @@
       change?: { from: string; to: string | null },
     ) => void;
   } = $props();
+  const uid = $props.id();
 
   let open = $state(false),
     busy = $state(false),
@@ -224,11 +225,13 @@
 </script>
 
 <div class="category-cell">
-  <Popover bind:open placement="bottom" disabled={!canEdit}>
+  <Popover bind:open placement="bottom" disabled={!canEdit} labelledBy="{uid}-value">
     {#snippet trigger()}
-      {#if selected}<TagChip size="sm" name={selected.name} color={selected.color} />
-      {:else if value}<TagChip size="sm" name={value} dashed title={m.pos_category_legacy()} />
-      {:else}<span class="empty">{m.pos_category_empty()}</span>{/if}
+      <span class="contents" id="{uid}-value">
+        {#if selected}<TagChip size="sm" name={selected.name} color={selected.color} />
+        {:else if value}<TagChip size="sm" name={value} dashed title={m.pos_category_legacy()} />
+        {:else}<span class="empty">{m.pos_category_empty()}</span>{/if}
+      </span>
     {/snippet}
     <div class="category-panel">
       <Input

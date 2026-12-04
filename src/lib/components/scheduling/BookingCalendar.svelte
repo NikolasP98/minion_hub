@@ -536,6 +536,7 @@
     style: styleProp,
     ...rest
   }: Props = $props();
+  const uid = $props.id();
 
   const feat = $derived(resolveFeatures(featureProp));
 
@@ -3485,8 +3486,8 @@
   </div>
 {/snippet}
 
-{#snippet dateLabel()}
-  <span class="cal-date" aria-busy={busy}>
+{#snippet dateLabel(id?: string)}
+  <span class="cal-date" {id} aria-busy={busy}>
     {rangeLabel}
     {#if busy}<Spinner size="xs" class="cal-busy" />{/if}
   </span>
@@ -3635,9 +3636,9 @@
           <!-- No picker: the label is the same element, just not a trigger. -->
           {@render dateLabel()}
         {:else}
-          <Popover bind:open={pickerOpen} placement="bottom">
+          <Popover bind:open={pickerOpen} placement="bottom" labelledBy="{uid}-date">
             {#snippet trigger()}
-              {@render dateLabel()}
+              {@render dateLabel(`${uid}-date`)}
             {/snippet}
             {@render datePickerBody()}
           </Popover>
@@ -3659,7 +3660,7 @@
          menu items. `features.kebab:false` drops it whole — a surface that wants
          no per-viewer options wants no trigger either. -->
       {#if feat.kebab}
-        <Popover placement="bottom-end" bind:open={kebabOpen}>
+        <Popover placement="bottom-end" bind:open={kebabOpen} label={m.cal_options_label()}>
           {#snippet trigger()}
             <span class="cc-trigger">
               <MoreVertical size={iconSizes.sm} />

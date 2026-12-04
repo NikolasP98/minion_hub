@@ -252,7 +252,7 @@ export const COMPONENT_DESIGN_REGISTRY = [
       keywords: ['input', 'text field', 'textbox', 'search', 'email', 'password'],
       a11y: {
         role: 'textbox (searchbox when type="search")',
-        name: '`label` — optional by type today, but an Input without it has no name (proposal S4 makes it required)',
+        name: '`label` — optional by type today, but an Input without it has no name (proposal slice S4b makes it required)',
         focus: 'native; error is linked through aria-describedby and aria-invalid',
       },
       do: [
@@ -926,12 +926,12 @@ export const COMPONENT_DESIGN_REGISTRY = [
       keywords: ['popover', 'flyout', 'floating panel', 'anchored panel'],
       a11y: {
         role: 'dialog (non-modal) opened by a button',
-        name: 'the trigger: its text, or `label` for an icon-only trigger',
+        name: 'required by type (PopoverName): `labelledBy` (the id of the visible text inside the trigger) or `label` for an icon-only trigger; the panel is named by its trigger',
         keys: ['Enter / Space on the trigger: open', 'Escape: close'],
         focus: 'moves into the panel on open; returns to the trigger on close',
       },
       do: [
-        'Pass `label` when the trigger is only an icon',
+        'Give the trigger text an id and pass it as `labelledBy`; pass `label` when the trigger is only an icon',
         'Use `viewportContained` for wide panels on phones',
       ],
       dont: [
@@ -1323,7 +1323,7 @@ export const COMPONENT_DESIGN_REGISTRY = [
       keywords: ['combobox', 'autocomplete', 'typeahead', 'searchable select', 'filter list'],
       a11y: {
         role: 'combobox (input) + listbox of options',
-        name: '`label` → <label>; optional by type, so pass it or the input has only its placeholder',
+        name: 'required by type (ComboboxName): `label` (a visible <label>), `labelledBy` (the id of a visible label elsewhere, such as a column header) or `ariaLabel` when nothing on screen names it',
         keys: [
           'type: filter the list',
           'ArrowDown / ArrowUp: open and move through options',
@@ -1334,7 +1334,7 @@ export const COMPONENT_DESIGN_REGISTRY = [
           'stays in the input; the list is in the top layer, so it is not clipped inside a dialog',
       },
       do: [
-        'Give it a `label`',
+        'Name it by what is on screen: `label`, or `labelledBy` a visible header; `ariaLabel` only when nothing visible names it',
         'Pass a stable `id` per instance (it keys the Zag machine)',
         'Use for one value out of a list too long to scan (more than about 15)',
       ],
@@ -1365,7 +1365,7 @@ export const COMPONENT_DESIGN_REGISTRY = [
       ],
       a11y: {
         role: 'combobox (input) + a button (aria-haspopup="dialog") that opens the picker window',
-        name: '`label` names the input; the icon button is named by `pickerLabel`, else `pickerTitle`',
+        name: 'required by type (ComboboxName, as form.combobox) for the input; the icon button is named by `pickerLabel`, else `pickerTitle`',
         keys: ['as form.combobox', 'Enter / Space on the icon: open the picker'],
         focus: 'the picker window takes focus and returns it to the icon on close',
       },
@@ -1577,7 +1577,7 @@ export const COMPONENT_DESIGN_REGISTRY = [
       keywords: ['progress', 'progress bar', 'loading bar', 'upload progress', 'percent'],
       a11y: {
         role: 'progressbar (aria-valuemin / max / now)',
-        name: 'a string `label` → aria-label; a snippet label is not read as the name',
+        name: 'required by type (ProgressBarName): `label` (text → aria-label; a snippet is linked by aria-labelledby) or `ariaLabel` for a bar with no visible label',
         focus: 'not focusable',
       },
       do: [

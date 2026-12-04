@@ -64,6 +64,7 @@
 
   type PageData = Granted<LoadedPageData['stock']>;
   let { data }: { data: PageData } = $props();
+  const uid = $props.id();
 
   function isEntryType(v: string | null): v is EntryType {
     return v != null && (ENTRY_TYPES as readonly string[]).includes(v);
@@ -912,7 +913,7 @@
           <th class="cost-h">{m.stock_exchange_unit_cost()}</th>
           <th class="num">{m.stock_col_value()}</th>
           {#if data.warehouses.length > 1}
-            <th>
+            <th id="{uid}-wh-col">
               {side === 'out' ? m.stock_field_from_warehouse() : m.stock_field_to_warehouse()}
             </th>
           {/if}
@@ -923,8 +924,8 @@
             <span class="th-unit">{currency}</span>
           </th>
         {/if}
-        {#if needsFrom}<th>{m.stock_field_from_warehouse()}</th>{/if}
-        {#if needsTo}<th>{m.stock_field_to_warehouse()}</th>{/if}
+        {#if needsFrom}<th id="{uid}-from-col">{m.stock_field_from_warehouse()}</th>{/if}
+        {#if needsTo}<th id="{uid}-to-col">{m.stock_field_to_warehouse()}</th>{/if}
         <th></th>
       </tr>
     </thead>
@@ -995,6 +996,7 @@
                       itemToValue={(w) => w.id}
                       itemToString={(w) => w.name}
                       placeholder={m.stock_field_from_warehouse()}
+                      labelledBy="{uid}-wh-col"
                       bind:value={l.fromWarehouseId}
                     />
                   {:else}
@@ -1004,6 +1006,7 @@
                       itemToValue={(w) => w.id}
                       itemToString={(w) => w.name}
                       placeholder={m.stock_field_to_warehouse()}
+                      labelledBy="{uid}-wh-col"
                       bind:value={l.toWarehouseId}
                     />
                   {/if}
@@ -1035,6 +1038,7 @@
                   itemToValue={(w) => w.id}
                   itemToString={(w) => w.name}
                   placeholder={m.stock_field_from_warehouse()}
+                  labelledBy="{uid}-from-col"
                   bind:value={l.fromWarehouseId}
                 />
               </td>
@@ -1047,6 +1051,7 @@
                   itemToValue={(w) => w.id}
                   itemToString={(w) => w.name}
                   placeholder={m.stock_field_to_warehouse()}
+                  labelledBy="{uid}-to-col"
                   bind:value={l.toWarehouseId}
                 />
               </td>

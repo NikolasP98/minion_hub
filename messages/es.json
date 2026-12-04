@@ -7188,6 +7188,7 @@
   "sandbox_block_empty": "Sin datos para este periodo",
   "sandbox_block_vs_previous": "vs periodo anterior",
   "sandbox_block_of_target": "de {target}",
+  "sandbox_block_target_progress": "Avance hacia {target}",
   "sandbox_block_kind_kpi": "KPI",
   "sandbox_block_kind_chart": "Gráfico",
   "sandbox_block_kind_table": "Tabla",

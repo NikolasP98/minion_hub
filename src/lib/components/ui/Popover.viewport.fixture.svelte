@@ -4,7 +4,7 @@
   let { viewportContained = false }: { viewportContained?: boolean } = $props();
 </script>
 
-<Popover {viewportContained}>
-  {#snippet trigger()}Open panel{/snippet}
+<Popover {viewportContained} labelledBy="fixture-trigger">
+  {#snippet trigger()}<span id="fixture-trigger">Open panel</span>{/snippet}
   {#snippet children()}<div data-testid="panel-body">Panel body</div>{/snippet}
 </Popover>

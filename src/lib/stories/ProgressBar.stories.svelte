@@ -22,6 +22,24 @@
   {/snippet}
 </Story>
 
+<Story name="Snippet label" args={{ value: 40, detail: '40%' }}>
+  {#snippet template({ label: _label, ...args })}
+    <ProgressBar {...args}>
+      {#snippet label()}<span class="uppercase tracking-widest font-mono">Downloading</span
+        >{/snippet}
+    </ProgressBar>
+  {/snippet}
+</Story>
+
+<Story
+  name="No visible label"
+  args={{ value: 70, label: undefined, detail: undefined, ariaLabel: 'Upload' }}
+>
+  {#snippet template(args)}
+    <ProgressBar {...args} />
+  {/snippet}
+</Story>
+
 <Story name="Small" args={{ value: 25, label: '25 of 100', detail: '', size: 'sm' }}>
   {#snippet template(args)}
     <ProgressBar {...args} />

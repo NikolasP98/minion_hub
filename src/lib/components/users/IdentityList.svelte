@@ -14,6 +14,7 @@
   };
 
   let { userId }: { userId: string } = $props();
+  const uid = $props.id();
 
   let identities = $state<Identity[]>([]);
   let loading = $state(false);
@@ -94,9 +95,10 @@
       {/each}
     </div>
   {/if}
-  <Popover bind:open={linkOpen} placement="bottom" bare>
+  <Popover bind:open={linkOpen} placement="bottom" bare labelledBy="{uid}-link">
     {#snippet trigger()}
       <span
+        id="{uid}-link"
         class="text-xs px-2 py-1 rounded bg-transparent border border-border text-foreground hover:bg-muted/30"
       >
         + {m.usersui_linkIdentity()}

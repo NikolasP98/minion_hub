@@ -252,7 +252,7 @@
     {#snippet actions()}
       <!-- One kebab owns per-viewer layout, like the calendar's. A Popover, not
          a Dropdown: it holds controls (toggle + drag), not menu items. -->
-      <Popover placement="bottom-end">
+      <Popover placement="bottom-end" label={m.inbox_dailyLayout()}>
         {#snippet trigger()}
           <span class="cfg-trigger">
             <SlidersHorizontal size={iconSizes.sm} />

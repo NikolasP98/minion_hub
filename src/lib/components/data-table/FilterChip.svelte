@@ -46,9 +46,9 @@
 </script>
 
 <div class="fchip chip chip-removable" class:active>
-  <Popover bind:open placement="bottom">
+  <Popover bind:open placement="bottom" labelledBy="{uid}-trigger">
     {#snippet trigger()}
-      <span class="fchip-trigger chip-label">
+      <span class="fchip-trigger chip-label" id="{uid}-trigger">
         <span class="fchip-label" id="{uid}-label">{label}:</span>
         <span class="fchip-summary">{summary(kind, value, options)}</span>
         <ChevronDown size={iconSizes.xs} class="fchip-chev {open ? 'flip' : ''}" />

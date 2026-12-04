@@ -107,6 +107,7 @@
   type PageData = Granted<LoadedPageData['pos']>;
   // `posSettings` comes from the /pos layout (its own `pos` slot, already unwrapped by the wrapper).
   let { data, posSettings }: { data: PageData; posSettings: PosSettingsRead } = $props();
+  const uid = $props.id();
 
   // ── Cart/customer persistence ── the app layout can replace actor or org
   // without remounting this route. The coordinator owns that reactive scope,
@@ -1318,9 +1319,13 @@
                     {#if advanced && advancedActive}
                       {@const advGroup = advanced}
                       <div class="dt-adv-chip">
-                        <Popover bind:open={advancedOpen} placement="bottom">
+                        <Popover
+                          bind:open={advancedOpen}
+                          placement="bottom"
+                          labelledBy="{uid}-adv-trigger"
+                        >
                           {#snippet trigger()}
-                            <span class="dt-adv-trigger">
+                            <span class="dt-adv-trigger" id="{uid}-adv-trigger">
                               <ListFilter size={iconSizes.xs} />
                               <span
                                 >{advGroup.items.length === 1

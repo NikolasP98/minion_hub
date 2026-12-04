@@ -30,6 +30,7 @@
     ontagschange?: () => void | Promise<void>;
     label?: string;
   } = $props();
+  const uid = $props.id();
 
   let tags = $state<CalTag[]>([]);
   $effect(() => {
@@ -46,9 +47,9 @@
   }
 </script>
 
-<Popover bind:open placement="bottom-end">
+<Popover bind:open placement="bottom-end" labelledBy="{uid}-trigger">
   {#snippet trigger()}
-    <span class="tf-trigger" class:active>
+    <span class="tf-trigger" class:active id="{uid}-trigger">
       <TagIcon size={iconSizes.sm} />
       <span>{label}</span>
       {#if active}<span class="badge">{selected.size}</span>{/if}

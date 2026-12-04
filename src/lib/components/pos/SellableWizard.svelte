@@ -734,6 +734,7 @@
                 itemToValue={(item) => item.id}
                 itemToString={(item) => `${item.code} — ${item.name}`}
                 placeholder={m.stock_field_item()}
+                ariaLabel={m.stock_field_item()}
                 bind:value={row.itemId}
                 onValueChange={() => autosaveConsumption()}
               />

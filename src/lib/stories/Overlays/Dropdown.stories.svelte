@@ -165,8 +165,9 @@
       {@attach showModal}
       class="m-auto surface-3 rounded-[var(--radius-lg)] p-4 text-sm text-foreground"
     >
-      <Popover>
-        {#snippet trigger()}<span class={triggerCls}>Filter</span>{/snippet}
+      <Popover labelledBy="sb-dropdown-popover">
+        {#snippet trigger()}<span class={triggerCls} id="sb-dropdown-popover">Filter</span
+          >{/snippet}
         <div class="p-2 w-64 h-56 flex flex-col gap-2">
           <div class="flex items-center gap-2">
             <Dropdown {items}>

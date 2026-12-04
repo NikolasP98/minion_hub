@@ -8,12 +8,12 @@
    */
   import { ListFilter } from 'lucide-svelte';
   import { Button } from '@minion-stack/ui';
-  import Combobox from './Combobox.svelte';
+  import Combobox, { type ComboboxName } from './Combobox.svelte';
   import Picker from './Picker.svelte';
   import { iconSizes } from './icon-sizes';
   import type { PickerColumn } from './picker';
 
-  interface Props {
+  type Props = ComboboxName & {
     id: string;
     items: T[];
     itemToValue: (item: T) => string;
@@ -21,7 +21,6 @@
     /** Bound selection (an `itemToValue` result, '' = none). */
     value?: string;
     onchange?: (value: string) => void;
-    label?: string;
     placeholder?: string;
     /** Picker window. */
     pickerTitle: string;
@@ -33,7 +32,7 @@
     pickerLabel?: string;
     /** Both ways in are off (e.g. a dependent field before its parent is picked). */
     disabled?: boolean;
-  }
+  };
 
   let {
     id,
@@ -42,7 +41,6 @@
     itemToString,
     value = $bindable(''),
     onchange,
-    label,
     placeholder,
     pickerTitle,
     columns,
@@ -51,6 +49,7 @@
     storageKey,
     pickerLabel,
     disabled = false,
+    ...name
   }: Props = $props();
 
   let open = $state(false);
@@ -69,7 +68,7 @@
       {items}
       {itemToValue}
       {itemToString}
-      {label}
+      {...name}
       {placeholder}
       {disabled}
       bind:value

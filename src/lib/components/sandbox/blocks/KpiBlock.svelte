@@ -53,6 +53,9 @@
       value={n}
       max={spec.target}
       size="sm"
+      ariaLabel={m.sandbox_block_target_progress({
+        target: formatValue(spec.target, spec.format, spec.currency),
+      })}
       detail={m.sandbox_block_of_target({
         target: formatValue(spec.target, spec.format, spec.currency),
       })}

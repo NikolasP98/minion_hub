@@ -40,7 +40,7 @@
       {@const lucide = a.icon?.startsWith('lucide:') ? iconComp(a.icon.slice(7)) : null}
       {@const isEmoji = !!a.icon && !a.icon.startsWith('lucide:') && EMOJI_RE.test(a.icon)}
       {@const Icon = lucide ?? (isEmoji ? null : resolvePluginIcon(a.icon))}
-      <Popover placement="top">
+      <Popover placement="top" label={a.title}>
         {#snippet trigger()}
           <Button
             variant="ghost"

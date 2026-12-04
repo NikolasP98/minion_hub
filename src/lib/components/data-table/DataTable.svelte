@@ -3831,7 +3831,7 @@
                    renders INSIDE the Popover's own trigger element, and nesting
                    a real button tag there would be invalid HTML (see Dropdown's
                    add-menu for the same idiom). -->
-              <Popover placement="bottom-end">
+              <Popover placement="bottom-end" label={m.data_table_options()}>
                 {#snippet trigger()}
                   <Tooltip label={m.data_table_options()}>
                     {#snippet children()}
@@ -3961,9 +3961,13 @@
       {#if advanced && advancedActive}
         {@const advGroup = advanced}
         <div class="dt-adv-chip">
-          <Popover bind:open={advancedOpen} placement="bottom">
+          <Popover
+            bind:open={advancedOpen}
+            placement="bottom"
+            labelledBy="{instanceId}-adv-trigger"
+          >
             {#snippet trigger()}
-              <span class="dt-adv-trigger">
+              <span class="dt-adv-trigger" id="{instanceId}-adv-trigger">
                 <ListFilter size={iconSizes.xs} />
                 <span
                   >{advGroup.items.length === 1
@@ -4617,9 +4621,9 @@
           </span>
           {#if bulkEditAllCols.length}
             <span class="dt-bulk-div" aria-hidden="true"></span>
-            <Popover placement="top" viewportContained>
+            <Popover placement="top" viewportContained labelledBy="{instanceId}-bulk-edit">
               {#snippet trigger()}
-                <span class="dt-bulk-trig"
+                <span class="dt-bulk-trig" id="{instanceId}-bulk-edit"
                   >{m.data_table_bulk_edit()}<ChevronDown
                     size={iconSizes.xs}
                     aria-hidden="true"
@@ -4733,9 +4737,9 @@
           {/if}
           {#if showBulkTags}
             <span class="dt-bulk-div" aria-hidden="true"></span>
-            <Popover placement="top" viewportContained>
+            <Popover placement="top" viewportContained labelledBy="{instanceId}-bulk-tags">
               {#snippet trigger()}
-                <span class="dt-bulk-trig"
+                <span class="dt-bulk-trig" id="{instanceId}-bulk-tags"
                   >{m.data_table_bulk_tags()}<ChevronDown
                     size={iconSizes.xs}
                     aria-hidden="true"

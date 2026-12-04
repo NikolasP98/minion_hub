@@ -26,8 +26,8 @@
 <Story name="Open">
   {#snippet template({ children: _children, ...args })}
     <div class="p-8">
-      <Popover {...args} open={true}>
-        {#snippet trigger()}<span class={triggerCls}>Filters</span>{/snippet}
+      <Popover {...args} open={true} labelledBy="sb-popover-open">
+        {#snippet trigger()}<span class={triggerCls} id="sb-popover-open">Filters</span>{/snippet}
         <div class="p-2 text-sm w-56">
           <p class="font-medium text-foreground">Status</p>
           <p class="text-muted-foreground">Any panel content goes here.</p>
@@ -40,8 +40,9 @@
 <Story name="Trigger (closed)">
   {#snippet template({ children: _children, ...args })}
     <div class="p-8">
-      <Popover {...args}>
-        {#snippet trigger()}<span class={triggerCls}>Click me</span>{/snippet}
+      <Popover {...args} labelledBy="sb-popover-closed">
+        {#snippet trigger()}<span class={triggerCls} id="sb-popover-closed">Click me</span
+          >{/snippet}
         <div class="p-2 text-sm">Opened by the trigger.</div>
       </Popover>
     </div>
@@ -52,8 +53,8 @@
   {#snippet template()}
     <div class="flex flex-wrap gap-6 p-16 justify-center">
       {#each placements as p (p)}
-        <Popover placement={p}>
-          {#snippet trigger()}<span class={triggerCls}>{p}</span>{/snippet}
+        <Popover placement={p} labelledBy="sb-popover-{p}">
+          {#snippet trigger()}<span class={triggerCls} id="sb-popover-{p}">{p}</span>{/snippet}
           <div class="p-2 text-sm">Placement: {p}</div>
         </Popover>
       {/each}
@@ -64,8 +65,9 @@
 <Story name="Bare" args={{ bare: true }}>
   {#snippet template({ children: _children, ...args })}
     <div class="p-8">
-      <Popover {...args} open={true}>
-        {#snippet trigger()}<span class={triggerCls}>Bare panel</span>{/snippet}
+      <Popover {...args} open={true} labelledBy="sb-popover-bare">
+        {#snippet trigger()}<span class={triggerCls} id="sb-popover-bare">Bare panel</span
+          >{/snippet}
         <div class="surface-4 rounded-[var(--radius-lg)] p-4 text-sm shadow-lg">
           Child brings its own surface.
         </div>
@@ -88,8 +90,10 @@
 <Story name="Disabled" args={{ disabled: true }}>
   {#snippet template({ children: _children, ...args })}
     <div class="p-8">
-      <Popover {...args}>
-        {#snippet trigger()}<span class="{triggerCls} opacity-50">Disabled</span>{/snippet}
+      <Popover {...args} labelledBy="sb-popover-disabled">
+        {#snippet trigger()}<span class="{triggerCls} opacity-50" id="sb-popover-disabled"
+            >Disabled</span
+          >{/snippet}
         <div class="p-2 text-sm">Never shows.</div>
       </Popover>
     </div>
@@ -99,8 +103,9 @@
 <Story name="Viewport contained (wide panel)" args={{ viewportContained: true }}>
   {#snippet template({ children: _children, ...args })}
     <div class="p-8">
-      <Popover {...args} open={true}>
-        {#snippet trigger()}<span class={triggerCls}>Wide panel</span>{/snippet}
+      <Popover {...args} open={true} labelledBy="sb-popover-wide">
+        {#snippet trigger()}<span class={triggerCls} id="sb-popover-wide">Wide panel</span
+          >{/snippet}
         <div class="p-3 text-sm w-[1400px]">
           Panel content wider than most viewports; it shrinks and scrolls instead of overflowing.
         </div>
@@ -117,8 +122,8 @@
       class="m-auto surface-3 rounded-[var(--radius-lg)] p-4 text-sm text-foreground"
     >
       <p class="mb-2 text-muted-foreground">A modal drawer (top layer).</p>
-      <Popover>
-        {#snippet trigger()}<span class={triggerCls}>Filters</span>{/snippet}
+      <Popover labelledBy="sb-popover-dialog">
+        {#snippet trigger()}<span class={triggerCls} id="sb-popover-dialog">Filters</span>{/snippet}
         <div class="p-2 text-sm w-56 h-40">
           <p class="font-medium text-foreground">Status</p>
           <p class="text-muted-foreground">Paints above the dialog, past its edge.</p>
@@ -135,8 +140,8 @@
         data-testid="clip"
         class="sb-clip-box rounded-[var(--radius-md)] border border-[var(--hairline)]"
       >
-        <Popover>
-          {#snippet trigger()}<span class={triggerCls}>Filters</span>{/snippet}
+        <Popover labelledBy="sb-popover-clip">
+          {#snippet trigger()}<span class={triggerCls} id="sb-popover-clip">Filters</span>{/snippet}
           <div class="p-2 text-sm w-56 h-40">Not clipped, not covered.</div>
         </Popover>
       </div>

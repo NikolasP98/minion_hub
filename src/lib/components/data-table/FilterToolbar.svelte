@@ -37,6 +37,7 @@
     filters?: Record<string, FilterValue>;
     advanced?: FilterGroup | null;
   } = $props();
+  const uid = $props.id();
 
   /** Chip keys shown even while inert (just picked from the menu, operand not
    *  entered yet) — normal chip visibility is `isFilterActive`. */
@@ -100,9 +101,9 @@
   {#if advanced && advancedActive}
     {@const advGroup = advanced}
     <div class="dt-adv-chip">
-      <Popover bind:open={advancedOpen} placement="bottom">
+      <Popover bind:open={advancedOpen} placement="bottom" labelledBy="{uid}-adv-trigger">
         {#snippet trigger()}
-          <span class="dt-adv-trigger">
+          <span class="dt-adv-trigger" id="{uid}-adv-trigger">
             <ListFilter size={iconSizes.xs} />
             <span
               >{advGroup.items.length === 1

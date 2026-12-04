@@ -54,6 +54,7 @@
     open?: boolean;
     onOpenChange?: (open: boolean) => void;
   } = $props();
+  const uid = $props.id();
 
   const tableMode = $derived(open !== undefined);
   // svelte-ignore state_referenced_locally -- seeds the local editing flag once; kept in sync by the effects below
@@ -385,9 +386,9 @@
           ? [cell.effectiveValue]
           : []}
       {@const selectedIds = new Set(selectedIdList)}
-      <Popover bind:open={editing} placement="bottom">
+      <Popover bind:open={editing} placement="bottom" labelledBy="{uid}-value">
         {#snippet trigger()}
-          {@render selectValueChips(selectedIdList)}
+          <span class="contents" id="{uid}-value">{@render selectValueChips(selectedIdList)}</span>
         {/snippet}
         <SelectOptionList
           options={choiceOptions}

@@ -28,6 +28,7 @@
   }
 
   let { objectType, objectId, refreshKey = 0, compact = false }: Props = $props();
+  const uid = $props.id();
 
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -172,9 +173,12 @@
                 () => linkOpenFile === row.file.id, (v) => (linkOpenFile = v ? row.file.id : null)
               }
               placement="bottom"
+              labelledBy="{uid}-link-{row.file.id}"
             >
               {#snippet trigger()}
-                <Button variant="ghost" size="xs">{m.attachments_link_to()}</Button>
+                <Button variant="ghost" size="xs" id="{uid}-link-{row.file.id}"
+                  >{m.attachments_link_to()}</Button
+                >
               {/snippet}
               <div class="link-form">
                 <Select

@@ -8,6 +8,7 @@
   import type { ActionRuntime, ActionRecord } from '$lib/services/actions/runtime.svelte';
 
   let { actions, connecting = false }: { actions: ActionRuntime; connecting?: boolean } = $props();
+  const uid = $props.id();
   const visible = $derived(actions.indicatorVisible || connecting);
   let open = $state(false);
   // Spoken through the shared announcer, when the text changes.
@@ -49,7 +50,9 @@
 </script>
 
 {#if visible}
-  <div class="global-activity" aria-hidden="true"><ProgressBar value={null} size="sm" /></div>
+  <div class="global-activity" aria-hidden="true">
+    <ProgressBar value={null} size="sm" ariaLabel={m.common_loading()} />
+  </div>
 {/if}
 
 {#if actions.backgroundJobs || actions.attentionRequired}
@@ -60,9 +63,9 @@
       ? `calc(var(--space-4) + ${cornerReserve.bottom + 56}px)`
       : undefined}
   >
-    <Popover placement="top" bind:open>
+    <Popover placement="top" bind:open labelledBy="{uid}-summary">
       {#snippet trigger()}
-        <span class="summary-label t-caption">
+        <span class="summary-label t-caption" id="{uid}-summary">
           {#if actions.backgroundJobs}<span
               >{m.asyncAction_jobs({ count: String(actions.backgroundJobs) })}</span
             >{/if}
@@ -81,6 +84,7 @@
               value={action.progress?.completed ?? null}
               max={action.progress?.total ?? 100}
               size="sm"
+              ariaLabel={label(action)}
             />
           </div>
         {/each}
