@@ -1,8 +1,8 @@
 /**
  * Type-level proof, checked by `bun run check` (svelte-check), that an accessible name is required
- * by type (AI-ready S4, and S4b for the @minion-stack/ui fields). Each component has a complete use that passes and the same use without a
- * name that must fail: if a name ever becomes optional again, the `@ts-expect-error` line stops
- * erroring and the check fails. Never imported at runtime.
+ * by type (AI-ready S4, and S4b for the @minion-stack/ui fields). Each component has a complete use
+ * that passes and the same use without a name that must fail: if a name ever becomes optional
+ * again, the `@ts-expect-error` line stops erroring and the check fails. Never imported at runtime.
  */
 import type { ComponentProps, Snippet } from 'svelte';
 import type { Input, Select, Textarea } from '@minion-stack/ui';
