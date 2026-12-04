@@ -9,6 +9,11 @@ vi.mock('$lib/paraglide/messages', () => ({
   sched_status_failed: () => 'status failed',
   sched_status_final: () => 'status final',
   cal_move_property_refused: ({ code }: { code: string }) => `property refused: ${code}`,
+  no_permission: () => '<no_permission>',
+  sched_detail_conflict: () => '<sched_detail_conflict>',
+  sched_detail_service_remove_blocked: () => '<sched_detail_service_remove_blocked>',
+  sched_visit_last_service: () => '<sched_visit_last_service>',
+  sched_write_failed: () => '<sched_write_failed>',
 }));
 
 const jsonResponse = (body: unknown, status = 200) =>
@@ -117,23 +122,34 @@ describe('createBookingMover', () => {
     expect(refresh).not.toHaveBeenCalled();
   });
 
-  it('calls onError with the message on a non-409 failure, still refreshes', async () => {
+  it('calls onError with the generic sentence, not the server text, on a 400; still refreshes', async () => {
     fetchMock.mockResolvedValue(jsonResponse({ message: 'boom' }, 400));
     const mover = createBookingMover({ apiBase: '/api/pos/appointments', onError, refresh });
 
     await mover.moveBooking('b1', next);
 
-    expect(onError).toHaveBeenCalledWith('boom');
+    expect(onError).toHaveBeenCalledWith('<sched_write_failed>');
     expect(refresh).toHaveBeenCalledOnce();
   });
 
-  it('falls back to an HTTP-status message when the error body has none', async () => {
+  it('falls back to the generic sentence, never the status, when the error body has none', async () => {
     fetchMock.mockResolvedValue(new Response(null, { status: 500 }));
     const mover = createBookingMover({ apiBase: '/api/pos/appointments', onError, refresh });
 
     await mover.moveBooking('b1', next);
 
-    expect(onError).toHaveBeenCalledWith('HTTP 500');
+    expect(onError).toHaveBeenCalledWith('<sched_write_failed>');
+  });
+
+  it('says "no permission" on a 403 move (central write gate body)', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({ error: 'You do not have permission to perform this action.' }, 403),
+    );
+    const mover = createBookingMover({ apiBase: '/api/pos/appointments', onError, refresh });
+
+    await mover.moveBooking('b1', next);
+
+    expect(onError).toHaveBeenCalledWith('<no_permission>');
   });
 
   it('setStatus PATCHes {status} and refreshes', async () => {

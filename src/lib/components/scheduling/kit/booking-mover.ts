@@ -34,6 +34,7 @@ import { createOptimistic } from '$lib/utils/optimistic';
 import { toastError } from '$lib/state/ui/toast.svelte';
 import * as m from '$lib/paraglide/messages';
 import type { MoveConflict, MoveOpts, MoveResult } from '../move-conflict';
+import { refusalMessage } from './write-refusal';
 
 export interface BookingMoverConfig {
   /** e.g. `/api/pos/appointments` or `/api/scheduling/bookings`. */
@@ -113,7 +114,7 @@ export function createBookingMover(config: BookingMoverConfig): BookingMover {
       config.onError(
         j.error === 'property'
           ? m.cal_move_property_refused({ code: j.code ?? j.message ?? `HTTP ${res.status}` })
-          : (j.message ?? `HTTP ${res.status}`),
+          : refusalMessage(res.status, j),
       );
     }
     await config.refresh();
