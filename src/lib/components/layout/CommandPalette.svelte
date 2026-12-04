@@ -99,7 +99,10 @@
   );
   createHotkey(
     'Enter',
-    () => {
+    (event) => {
+      // Safari can deliver compositionend before the confirming Enter keydown;
+      // its legacy process-key code still identifies that IME confirmation.
+      if (event.isComposing || event.keyCode === 229) return;
       const cmd = flatCommands[palette.selectedIndex];
       if (cmd) {
         cmd.action();

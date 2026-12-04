@@ -40,6 +40,15 @@
       };
     });
   });
+
+  let dayRegion = $state<HTMLDivElement>();
+  $effect(() => {
+    // A newly selected week/day must be reachable in the bounded day scroller.
+    date;
+    dayRegion
+      ?.querySelector('[aria-current="date"]')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  });
 </script>
 
 <div class="strip">
@@ -52,7 +61,7 @@
   >
     <ChevronLeft size={iconSizes.md} />
   </Button>
-  <div class="days">
+  <div class="days" bind:this={dayRegion}>
     {#each days as day (day.key)}
       <Button
         variant="ghost"
@@ -90,8 +99,10 @@
     flex: 1;
     min-width: 0;
     display: grid;
-    grid-template-columns: repeat(7, minmax(0, 1fr));
+    grid-template-columns: repeat(7, minmax(var(--control-height-touch), 1fr));
     gap: var(--space-0-5);
+    overflow-x: auto;
+    scrollbar-width: thin;
   }
   /* Forwarded classes on the shared Button ⇒ :global under a scoped ancestor;
      the primitive's inner row span needs its own rule to stack letter over number. */
@@ -124,12 +135,5 @@
   }
   .days :global(.ws-day.is-selected .ws-letter) {
     color: inherit;
-  }
-  /* Landscape phone: the strip is the first thing to give up its height. Same
-     idea as the (max-height: 500px) arm of `phone` in state/ui/phone.svelte.ts. */
-  @media (max-height: 500px) {
-    .strip {
-      display: none;
-    }
   }
 </style>

@@ -56,9 +56,7 @@ it('opens the actual modal, applies one change once, and reloads stored settings
   expect(apply).toHaveBeenCalledTimes(2);
 
   await fireEvent.click(screen.getAllByRole('button', { name: 'Close' }).at(-1)!);
-  // happy-dom does not run CSS animations; finish the actual Dialog content's
-  // exit animation at the same DOM boundary its native handler listens to.
-  await fireEvent.animationEnd(dialog.querySelector('[data-part="content"]')!);
+  // No CSS animation is running in happy-dom; dismissal completes natively.
   await waitFor(() => expect(dialog.open).toBe(false));
   expect(apply).toHaveBeenCalledTimes(2);
   await view.rerender({ open: false });

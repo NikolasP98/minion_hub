@@ -103,8 +103,7 @@
   let returnFocus: HTMLElement | null = null;
   let closeEmitted = false;
   // True while the panel/backdrop plays its exit animation — the native
-  // dialog stays open (and mounted) until `handleContentAnimationEnd` calls
-  // the real `.close()`, so the CSS transition has something to animate.
+  // dialog stays open (and mounted) until its exit animations settle.
   let closing = $state(false);
 
   // Dirty-guard: a typed-into field inside the content marks the dialog
@@ -227,6 +226,19 @@
         // touched flag must not haunt a blank form.
         closing = false;
         touched = false;
+        // Rebuilt content (and WebKit's cancelled close) can leave BODY focused
+        // even though this native modal stayed open. Restore an in-panel target
+        // only when focus is no longer inside; keep a user's surviving control.
+        queueMicrotask(() => {
+          if (!open || !element.open || element.contains(document.activeElement)) return;
+          const target =
+            (initialFocus ? element.querySelector<HTMLElement>(initialFocus) : null) ??
+            element.querySelector<HTMLElement>(
+              'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]',
+            ) ??
+            element.querySelector<HTMLElement>('.dialog-content');
+          target?.focus();
+        });
       }
       if (!element.open) {
         closeEmitted = false;
@@ -239,11 +251,26 @@
         }
       }
     } else if (element.open && !closing) {
-      // `bare` has no exit animation, so there is no `animationend` to wait for: close now.
-      // (Waiting left the palette open as a modal layer over the page.)
+      // `bare` has no exit animation, so release its native modal layer immediately.
       if (presentation === 'bare') finishClose();
       else closing = true;
     }
+  });
+
+  $effect(() => {
+    if (!closing || open || !dialogElement) return;
+    let current = true;
+    // getAnimations flushes styles after data-closing is applied. The finished
+    // promise also rejects on cancellation (including a live motion change),
+    // while an empty list covers no animation/zero-duration exit. This effect's
+    // cleanup invalidates the old completion before a close/reopen can reuse it.
+    const animations = dialogElement.querySelector('.dialog-content')?.getAnimations?.() ?? [];
+    void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
+      if (current && closing && !open) finishClose();
+    });
+    return () => {
+      current = false;
+    };
   });
 
   function finishClose() {
@@ -255,13 +282,6 @@
       releaseModalState();
       element.close();
     }
-  }
-
-  // Fires for both the enter and exit CSS animations on `.dialog-content`;
-  // only the exit one should trigger the real native close.
-  function handleContentAnimationEnd(event: AnimationEvent) {
-    if (!closing || event.target !== event.currentTarget) return;
-    finishClose();
   }
 
   function handleCancel(event: Event) {
@@ -326,7 +346,6 @@
       data-part="content"
       class="dialog-content"
       tabindex="-1"
-      onanimationend={handleContentAnimationEnd}
       oninputcapture={handleContentChange}
       onchangecapture={handleContentChange}
     >
@@ -732,8 +751,6 @@
      off `--duration-normal`/`--ease-*`, which the design-tokens package
      itself zeroes under reduced motion, and app.css's sitewide near-zero
      animation-duration override (see the "Reduced motion" rule there) backs
-     that up. Both keep the animations effectively instant without
-     suppressing them outright — suppressing them would skip the
-     `animationend` this component's exit path waits on to release the
-     native dialog. */
+     that up. Exit completion is owned by the animation-settlement effect
+     above, independently of these shared motion timings. */
 </style>

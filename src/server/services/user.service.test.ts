@@ -50,6 +50,10 @@ vi.mock('$server/services/pulse-dispatch.store', () => ({ cancelPulseForOwnerTx:
 
 vi.mock('$server/supabase', () => ({ supabaseAdmin: () => makeAdmin() }));
 
+// Preload the service's lazy RBAC dependency during module setup; cold Vite
+// transformation is not part of the mocked auth operation's timeout budget.
+import './section-access.service';
+
 import { listUsers, createUser, updateUserRole, deleteUser } from './user.service';
 
 beforeEach(() => {

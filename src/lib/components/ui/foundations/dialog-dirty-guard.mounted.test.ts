@@ -144,10 +144,9 @@ describe('Dialog dirty guard — (d) a programmatic close is never guarded', () 
     await tick();
 
     expect(keepButton()).toBeNull();
-    // Unbound `open` (same contract as the ExportDialog case in
-    // overlay-dialog-contract.mounted.test.ts): the host flips straight to
-    // its exit state instead of going through `onclose`.
-    expect(hostDialog().hasAttribute('data-closing')).toBe(true);
+    // There is no running animation in happy-dom: dismissal completes natively
+    // rather than waiting forever for a manually dispatched animationend.
+    await waitFor(() => expect(hostDialog().open).toBe(false));
   });
   it('forgets a touched form once the host reports dirty true → false (committed save)', async () => {
     const onclose = vi.fn();
