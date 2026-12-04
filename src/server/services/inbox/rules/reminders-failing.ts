@@ -4,6 +4,7 @@ import { appNotifications } from '$server/db/pg-inbox-schema';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { effectiveChannels, getReminderConfig } from '$server/services/reminder-config.service';
 import { getChannelCatalog } from '$server/services/crm-channels.service';
+import type { CatalogAccount } from '$server/services/crm-contacts.service';
 import type { Draft } from '$server/services/inbox/inbox.service';
 import type { Rule, RuleResult } from './types';
 
@@ -34,13 +35,7 @@ export interface UnlinkedAccount {
  *  Pure; exported for the test. `catalog` null = the gateway did not answer (unknown). */
 export function unlinkedChosen(
   chosen: Array<{ channel: string; accountId: string | null }>,
-  catalog: Array<{
-    channel: string;
-    accountId: string;
-    name: string | null;
-    phone: string | null;
-    linked: boolean | null;
-  }>,
+  catalog: Pick<CatalogAccount, 'channel' | 'accountId' | 'name' | 'phone' | 'linked'>[],
 ): UnlinkedAccount[] {
   return chosen
     .filter((c) => c.channel === 'whatsapp' && c.accountId)
