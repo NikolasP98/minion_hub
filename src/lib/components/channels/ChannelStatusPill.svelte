@@ -177,16 +177,21 @@
   const reconnects = $derived(channel.gwReconnectAttempts ?? 0);
 </script>
 
-<Tooltip id={`chpill-${channel.id}`} placement="top" openDelay={150} closeDelay={80}>
-  <Badge
-    variant={semanticValue ? 'semantic' : 'neutral'}
-    value={semanticValue}
-    {size}
-    class="rounded-full"
-  >
-    <s.Icon size={iconSize} class={s.pulse ? 'animate-pulse' : ''} />
-    {s.label()}
-  </Badge>
+<Tooltip id={`chpill-${channel.id}`} placement="top" openDelay={150} closeDelay={80} asChild>
+  {#snippet children(tooltipProps)}
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -- the pill is focusable so keyboard users can reveal what to do next (its tooltip) -->
+    <span {...tooltipProps} class="inline-flex rounded-full" tabindex="0">
+      <Badge
+        variant={semanticValue ? 'semantic' : 'neutral'}
+        value={semanticValue}
+        {size}
+        class="rounded-full"
+      >
+        <s.Icon size={iconSize} class={s.pulse ? 'animate-pulse' : ''} />
+        {s.label()}
+      </Badge>
+    </span>
+  {/snippet}
   {#snippet content()}
     <div class="min-w-[200px]">
       <div class="flex items-center gap-1.5 mb-2 pb-2 border-b border-border/60">
