@@ -28,14 +28,17 @@ export const POST: RequestHandler = async ({ locals, request }) => {
   const record = body?.record;
   const accountId = typeof record?.accountId === 'string' ? record.accountId.trim() : '';
   const code = record?.code === 401 || record?.code === 440 ? record.code : null;
-  const at = typeof record?.at === 'string' && !Number.isNaN(Date.parse(record.at)) ? record.at : '';
+  const at =
+    typeof record?.at === 'string' && !Number.isNaN(Date.parse(record.at)) ? record.at : '';
   if (!record || !accountId || !code || !at || JSON.stringify(record).length > MAX_RECORD_BYTES) {
     throw error(400, 'record with accountId, code (401|440) and at is required');
   }
   // The gateway sends the number already masked (…123); keep only that shape.
-  const number = typeof record.number === 'string' && /^…\d{1,4}$/.test(record.number) ? record.number : '';
+  const number =
+    typeof record.number === 'string' && /^…\d{1,4}$/.test(record.number) ? record.number : '';
   const message = typeof body?.message === 'string' ? body.message.slice(0, 4000) : '';
-  if (!checkRateLimit(`wa-logout-alert:${serverId}`, 30, 60_000)) throw error(429, 'Too many requests');
+  if (!checkRateLimit(`wa-logout-alert:${serverId}`, 30, 60_000))
+    throw error(429, 'Too many requests');
 
   const db = getCoreDb();
   const gateways = await db.execute<{ id: string; org_id: string | null; name: string | null }>(sql`

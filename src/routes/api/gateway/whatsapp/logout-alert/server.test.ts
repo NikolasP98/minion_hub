@@ -10,7 +10,8 @@ const db = new PGlite();
 const pg = drizzle(db);
 vi.mock('$server/db/pg-client', () => ({
   getCoreDb: () => ({
-    execute: async (statement: Parameters<typeof pg.execute>[0]) => (await pg.execute(statement)).rows,
+    execute: async (statement: Parameters<typeof pg.execute>[0]) =>
+      (await pg.execute(statement)).rows,
   }),
 }));
 import { POST } from './+server';
@@ -57,7 +58,10 @@ beforeEach(async () => {
 
 describe('POST /api/gateway/whatsapp/logout-alert', () => {
   it('a 401 becomes one critical inbox row for channel admins, deduped per account, code and hour', async () => {
-    const res = await call({ record: record(), message: 'WhatsApp +51900000833 (…833): sesión cerrada' });
+    const res = await call({
+      record: record(),
+      message: 'WhatsApp +51900000833 (…833): sesión cerrada',
+    });
     expect(await res.json()).toEqual({ notificationId: 'n-1' });
     expect(mocks.upsert).toHaveBeenCalledTimes(1);
     const [ctx, draft] = mocks.upsert.mock.calls[0];
@@ -77,7 +81,9 @@ describe('POST /api/gateway/whatsapp/logout-alert', () => {
   });
 
   it("goes to the account's own org when the hub knows the channel", async () => {
-    await db.exec(`insert into channels values ('whatsapp', '${gw}', '+51900000833', '${clinicOrg}')`);
+    await db.exec(
+      `insert into channels values ('whatsapp', '${gw}', '+51900000833', '${clinicOrg}')`,
+    );
     await call({ record: record({ code: 440 }), message: '' });
     const [ctx, draft] = mocks.upsert.mock.calls[0];
     expect(ctx.tenantId).toBe(clinicOrg);
@@ -88,15 +94,25 @@ describe('POST /api/gateway/whatsapp/logout-alert', () => {
 
   it('a full number in the record never reaches the title', async () => {
     await call({ record: record({ number: '+51900000833', accountId: 'default' }), message: '' });
-    expect(mocks.upsert.mock.calls[0][1].title).toBe('WhatsApp default se desconectó (401) · volver a vincular');
+    expect(mocks.upsert.mock.calls[0][1].title).toBe(
+      'WhatsApp default se desconectó (401) · volver a vincular',
+    );
   });
 
   it('refuses a session caller, a foreign org token and a bad record', async () => {
-    await expect(call({ record: record() }, { tenantCtx: { tenantId: org } })).rejects.toMatchObject({ status: 401 });
-    await expect(call({ record: record() }, as('srv-faces', clinicOrg))).rejects.toMatchObject({ status: 401 });
+    await expect(
+      call({ record: record() }, { tenantCtx: { tenantId: org } }),
+    ).rejects.toMatchObject({ status: 401 });
+    await expect(call({ record: record() }, as('srv-faces', clinicOrg))).rejects.toMatchObject({
+      status: 401,
+    });
     await expect(call({ record: record({ code: 500 }) })).rejects.toMatchObject({ status: 400 });
-    await expect(call({ record: record({ at: 'yesterday' }) })).rejects.toMatchObject({ status: 400 });
-    await expect(call({ record: record({ closePayload: 'x'.repeat(20_000) }) })).rejects.toMatchObject({ status: 400 });
+    await expect(call({ record: record({ at: 'yesterday' }) })).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(
+      call({ record: record({ closePayload: 'x'.repeat(20_000) }) }),
+    ).rejects.toMatchObject({ status: 400 });
     expect(mocks.upsert).not.toHaveBeenCalled();
   });
 });

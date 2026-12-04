@@ -101,7 +101,12 @@ describe('deriveChannelDisplayState', () => {
     expect(deriveChannelDisplayState({ ...loggedOut, gwLinked: false })).toBe('needs-relink');
     // A stale flag never pins a connected account.
     expect(
-      deriveChannelDisplayState({ ...loggedOut, gwRunning: true, gwConnected: true, gwLastError: undefined }),
+      deriveChannelDisplayState({
+        ...loggedOut,
+        gwRunning: true,
+        gwConnected: true,
+        gwLastError: undefined,
+      }),
     ).not.toBe('needs-relink');
   });
   it('returns live when linked to the correct number', () => {

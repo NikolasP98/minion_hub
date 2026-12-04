@@ -250,8 +250,8 @@
         <p
           class="mt-2 pt-2 border-t border-border/60 text-xs text-warning break-words max-w-[260px]"
         >
-          WhatsApp closed this session. Connect and scan a new QR with the same phone; the
-          owner was sent an alert with the details.
+          WhatsApp closed this session. Connect and scan a new QR with the same phone; the owner was
+          sent an alert with the details.
         </p>
       {:else if state === 'not-linked'}
         <p
