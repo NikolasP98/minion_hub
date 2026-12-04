@@ -105,3 +105,81 @@ describe('component manifest', () => {
     expect(result.get('missing.export')?.errors).not.toEqual([]);
   }, 60_000);
 });
+
+// Every value a component barrel exports is either a registered component or named below.
+const BARRELS = [
+  'src/lib/components/ui',
+  'src/lib/components/ui/foundations',
+  'src/lib/components/ai',
+];
+/** Helpers and constants exported next to the components; never a `.svelte` file. */
+const NOT_COMPONENTS = new Set([
+  'iconSizes', // ui: icon size scale
+  'LAYER_TIERS', // foundations: the tier names layout.layer takes
+  'portal', // foundations: the action behind layout.portal
+  'clampWindowRect', // foundations: window geometry math for overlay.draggable-window
+  'moveWindowBy',
+  'resizeWindowBy',
+  'voiceFaceState', // ai: state mappers for ai.orb-face
+  'chatFaceState',
+  'EXPRESSIONS',
+  'turnSources', // ai: builds ai.sources' list
+]);
+/** Hub compatibility adapters over `@minion-stack/ui` (see ui/index.ts); the shared entry documents them. */
+const ADAPTERS: Record<string, string> = {
+  Spinner: 'feedback.spinner',
+  Skeleton: 'feedback.skeleton',
+  Select: 'form.select',
+  Toggle: 'form.toggle',
+};
+
+/** `export { … } from '…'` value exports of a barrel, as the registry `exportPath` they resolve to. */
+function barrelExports(barrel: string): { name: string; target: string; svelte: boolean }[] {
+  const source = readFileSync(join(root, barrel, 'index.ts'), 'utf8');
+  const output: { name: string; target: string; svelte: boolean }[] = [];
+  for (const [, list, from] of source.matchAll(/export\s+\{([^}]*)\}\s+from\s+'([^']+)'/g)) {
+    for (const item of list.split(',').map((part) => part.trim())) {
+      if (!item || item.startsWith('type ')) continue;
+      const name = item.split(/\s+as\s+/).pop()!;
+      const svelte = from.endsWith('.svelte');
+      const target = from.startsWith('.')
+        ? `$lib/${barrel.slice('src/lib/'.length)}/${from.slice(2)}`
+        : `${from}#${name}`;
+      output.push({ name, target, svelte });
+    }
+  }
+  return output;
+}
+
+function unregisteredExports(registry: readonly ComponentDesignMeta[]): string[] {
+  const registered = new Set(registry.map((entry) => entry.exportPath));
+  return BARRELS.flatMap((barrel) =>
+    barrelExports(barrel)
+      .filter(
+        ({ name, target }) =>
+          !registered.has(target) && !NOT_COMPONENTS.has(name) && !(name in ADAPTERS),
+      )
+      .map(({ name }) => `${barrel}: ${name}`),
+  );
+}
+
+describe('component barrel coverage', () => {
+  it('registers every component the ui, foundations and ai barrels export', () => {
+    expect(unregisteredExports(COMPONENT_DESIGN_REGISTRY)).toEqual([]);
+  });
+
+  it('names an unregistered export', () => {
+    const without = COMPONENT_DESIGN_REGISTRY.filter((entry) => entry.codeId !== 'form.combobox');
+    expect(unregisteredExports(without)).toEqual(['src/lib/components/ui: Combobox']);
+  });
+
+  it('keeps the allow-lists honest: helpers are exported and not components, adapters point at entries', () => {
+    const exported = BARRELS.flatMap(barrelExports);
+    for (const name of NOT_COMPONENTS)
+      expect(exported.find((entry) => entry.name === name)).toMatchObject({ svelte: false });
+    for (const [name, codeId] of Object.entries(ADAPTERS)) {
+      expect(exported.find((entry) => entry.name === name)).toMatchObject({ svelte: true });
+      expect(COMPONENT_DESIGN_REGISTRY.some((entry) => entry.codeId === codeId)).toBe(true);
+    }
+  });
+});
