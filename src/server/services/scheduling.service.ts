@@ -279,18 +279,19 @@ function toCalKind(row: {
 }
 
 /** Ordered by position, name; lazily seeds the four default kinds when the org has none.
- * ponytail: two concurrent first-calls can both see empty and both insert — the second
- * transaction fails on the (org_id,name) unique index instead of silently duplicating.
- * Acceptable for a one-time per-org seed; add an advisory lock if it proves noisy. */
+ * Two first loads can both see the org empty: the slower one's insert skips the rows the
+ * faster one wrote (unique `sched_event_kinds_org_name_uniq`) and both re-read the same four. */
 export async function listEventKinds(ctx: CoreCtx): Promise<CalKind[]> {
   return withOrgCore(ctx, async (tx) => {
-    let rows = await tx
-      .select()
-      .from(schedEventKinds)
-      .where(eq(schedEventKinds.orgId, ctx.tenantId))
-      .orderBy(asc(schedEventKinds.position), asc(schedEventKinds.name));
+    const read = () =>
+      tx
+        .select()
+        .from(schedEventKinds)
+        .where(eq(schedEventKinds.orgId, ctx.tenantId))
+        .orderBy(asc(schedEventKinds.position), asc(schedEventKinds.name));
+    let rows = await read();
     if (!rows.length) {
-      rows = await tx
+      await tx
         .insert(schedEventKinds)
         .values(
           DEFAULT_KINDS.map((k, i) => ({
@@ -301,8 +302,8 @@ export async function listEventKinds(ctx: CoreCtx): Promise<CalKind[]> {
             isDefault: k.isDefault,
           })),
         )
-        .returning();
-      rows.sort((a, b) => a.position - b.position || a.name.localeCompare(b.name));
+        .onConflictDoNothing();
+      rows = await read();
     }
     return rows.map(toCalKind);
   });
