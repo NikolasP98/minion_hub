@@ -42,7 +42,10 @@ export const POST: RequestHandler = async ({ locals, request }) => {
   if (!action || !accountId || !/^\d{6,20}$/.test(number)) {
     throw error(400, 'action, number and accountId are required');
   }
-  if (!checkRateLimit(`wa-claim:${serverId}`, 120, 60_000)) throw error(429, 'Too many requests');
+  // A gateway claims at start, pairing and a 5-minute retry: 30/min is plenty, and it
+  // keeps this a poor oracle for "is number X linked anywhere" (cross-org claims are
+  // by design: one number must have one holder across every gateway).
+  if (!checkRateLimit(`wa-claim:${serverId}`, 30, 60_000)) throw error(429, 'Too many requests');
 
   const db = getCoreDb();
   // Same gateway resolution as /member: an ambiguous alias proves no gateway, and the
