@@ -45,6 +45,8 @@ export interface SystemAutomation {
   wiring: AutomationWiring;
 }
 
+// TODO(handoff): `/api/pos/shifts/auto-close` (vercel.json, hourly, spec 148) is missing from this list; adding
+// it needs `automation_pos_shift_auto_close_{title,desc}` messages (es, en). meta proposals/2026-10-10-hub-inbox-notifications-reminders.md.
 /** Verified against `crontab -l` on 152.53.91.108 + vercel.json on 2026-09-13. */
 export const SYSTEM_AUTOMATIONS: SystemAutomation[] = [
   // ── Scheduled on netcup — cadence verified against `crontab -l` ──────────

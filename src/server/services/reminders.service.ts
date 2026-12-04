@@ -280,6 +280,9 @@ export async function processOrgReminders(
             ) {
               text = `${text}\n\n${confirmCta(config.locale)}`;
             }
+            // TODO(handoff): spec 139 §6 - sends go through the hub's SYSTEM gateway, not the org's lease
+            // (`gatewayCallAsUser(..., undefined, { orgId })`). Fine while the chosen account lives there; needed
+            // when the picker lacks the org's number or the number moves gateway. meta proposals/2026-10-10-hub-inbox-notifications-reminders.md.
             const res = await gatewayCall<{ messageId?: string; id?: string }>('channels.send', {
               channel: chan.channel,
               to: recipient,
@@ -333,6 +336,8 @@ export async function processOrgReminders(
               role,
               errName(e),
             );
+            // TODO(handoff): spec 139 §6 - a failed send is never retried; staff get the `reminders.send_failed`
+            // inbox notice instead. A capped retry (before the stage turns late) is open in the same proposal.
             await finalize('failed', {
               error: msg.slice(0, 500),
               ...(text ? { content: text } : {}),
