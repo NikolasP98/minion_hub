@@ -163,8 +163,22 @@ describe('ambientOrgTxHandle', () => {
     expect(mocks.transaction).toHaveBeenCalledOnce();
   });
 
+  it('shares it for the scheduling calendar page-data GET', async () => {
+    fakeTransaction();
+    await runHook({
+      event: event('/(app)/scheduling/calendar', '/scheduling/calendar'),
+      resolve: async () => {
+        expect(currentAmbientOrgTx()).toMatchObject({ tenantId: 'org-a', poisoned: false });
+        return new Response('page data');
+      },
+    });
+    expect(mocks.transaction).toHaveBeenCalledOnce();
+  });
+
   it.each([
     ['a POS write', '/(app)/pos/sell', '/pos/sell', 'POST'],
+    ['a calendar write', '/(app)/scheduling/calendar', '/scheduling/calendar', 'POST'],
+    ['another scheduling GET', '/(app)/scheduling/bookings', '/scheduling/bookings', 'GET'],
     ['a non-POS GET', '/(app)/home', '/home', 'GET'],
     ['a non-POS API GET', '/api/crm/parties', '/api/crm/parties', 'GET'],
   ])('opens no shared transaction for %s', async (_label, routeId, pathname, method) => {
