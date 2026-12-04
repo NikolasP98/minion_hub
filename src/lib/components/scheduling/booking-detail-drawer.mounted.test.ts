@@ -334,15 +334,30 @@ describe('a refused write says why, never a status number (spec 158)', () => {
   });
 
   it.each([
-    ['409 referenced', 409, { error: 'referenced', references: ['ticket'], message: 'x' }, 'Already paid, invoiced or consumed — cancel it or separate it instead'],
-    ['409 last_service', 409, { error: 'last_service', message: 'x' }, 'An appointment must keep at least one service.'],
+    [
+      '409 referenced',
+      409,
+      { error: 'referenced', references: ['ticket'], message: 'x' },
+      'Already paid, invoiced or consumed — cancel it or separate it instead',
+    ],
+    [
+      '409 last_service',
+      409,
+      { error: 'last_service', message: 'x' },
+      'An appointment must keep at least one service.',
+    ],
     ['403', 403, ENGLISH_403, "You don't have permission for this."],
-  ])('remove service refused with %s shows its own reason in the dialog', async (_n, status, body, text) => {
-    const view = await mountVisit();
-    net.writeReply = reply(status, body);
-    const dialog = await removeService(view);
-    await waitFor(() => expect(dialog.querySelector('[role="alert"]')?.textContent?.trim()).toBe(text));
-  });
+  ])(
+    'remove service refused with %s shows its own reason in the dialog',
+    async (_n, status, body, text) => {
+      const view = await mountVisit();
+      net.writeReply = reply(status, body);
+      const dialog = await removeService(view);
+      await waitFor(() =>
+        expect(dialog.querySelector('[role="alert"]')?.textContent?.trim()).toBe(text),
+      );
+    },
+  );
 
   it('remove product refused with 500 reads the generic sentence', async () => {
     const view = await mountVisit();
@@ -355,7 +370,9 @@ describe('a refused write says why, never a status number (spec 158)', () => {
   it('separate on a network failure reads the generic sentence, not "Failed to fetch"', async () => {
     const view = await mountVisit();
     net.throws = true;
-    await fireEvent.click(view.getAllByRole('button', { name: 'Separate into its own appointment' })[0]);
+    await fireEvent.click(
+      view.getAllByRole('button', { name: 'Separate into its own appointment' })[0],
+    );
     expect(await errLine(view)).toBe('The change could not be saved. Please try again.');
   });
 });
