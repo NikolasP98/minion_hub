@@ -41,7 +41,10 @@ beforeAll(async () => {
   // The real migration, so the primary key under test is the one production gets.
   await db.exec(
     readFileSync(
-      new URL('../../../../../../supabase/migrations/20261204120000_whatsapp_number_claims.sql', import.meta.url),
+      new URL(
+        '../../../../../../supabase/migrations/20261204120000_whatsapp_number_claims.sql',
+        import.meta.url,
+      ),
       'utf8',
     ),
   );
@@ -57,7 +60,10 @@ beforeEach(async () => {
 
 describe('POST /api/gateway/whatsapp/claim', () => {
   it('two gateways claiming one number at once: exactly one wins, the other learns the holder', async () => {
-    const [a, b] = await Promise.all([claim('srv-faces', '51900000738'), claim('srv-default', 'default')]);
+    const [a, b] = await Promise.all([
+      claim('srv-faces', '51900000738'),
+      claim('srv-default', 'default'),
+    ]);
     expect([a.claimed, b.claimed].filter(Boolean)).toHaveLength(1);
     const loser = a.claimed ? b : a;
     expect(loser.holder).toEqual(
@@ -89,7 +95,12 @@ describe('POST /api/gateway/whatsapp/claim', () => {
       as('srv-default'),
     );
     expect((await stolen.json()).claimed).toBe(false);
-    const moved = await call({ action: 'claim', number, accountId: '+51900000738', fromAccountId: 'default' });
+    const moved = await call({
+      action: 'claim',
+      number,
+      accountId: '+51900000738',
+      fromAccountId: 'default',
+    });
     expect(await moved.json()).toEqual({ claimed: true });
     const rows = await db.query('select account_id from whatsapp_number_claims');
     expect(rows.rows).toEqual([{ account_id: '+51900000738' }]);
@@ -97,7 +108,10 @@ describe('POST /api/gateway/whatsapp/claim', () => {
 
   it('release frees the number only for the holder', async () => {
     await claim('srv-faces', '51900000738');
-    const other = await call({ action: 'release', number, accountId: 'default' }, as('srv-default'));
+    const other = await call(
+      { action: 'release', number, accountId: 'default' },
+      as('srv-default'),
+    );
     expect(await other.json()).toEqual({ released: false });
     const mine = await call({ action: 'release', number, accountId: '51900000738' });
     expect(await mine.json()).toEqual({ released: true });
@@ -106,10 +120,15 @@ describe('POST /api/gateway/whatsapp/claim', () => {
 
   it("another org's holder is refused without naming its gateway or account", async () => {
     const otherOrg = '10000000-0000-4000-8000-000000000002';
-    await db.exec(`insert into gateway values ('30000000-0000-4000-8000-000000000003','srv-other','${otherOrg}','acme');`);
+    await db.exec(
+      `insert into gateway values ('30000000-0000-4000-8000-000000000003','srv-other','${otherOrg}','acme');`,
+    );
     expect(
       await (
-        await call({ action: 'claim', number, accountId: 'acme-wa' }, { serverId: 'srv-other', tenantCtx: { tenantId: otherOrg } })
+        await call(
+          { action: 'claim', number, accountId: 'acme-wa' },
+          { serverId: 'srv-other', tenantCtx: { tenantId: otherOrg } },
+        )
       ).json(),
     ).toEqual({ claimed: true });
     expect(await claim('srv-faces', '51900000738')).toEqual({
@@ -119,17 +138,26 @@ describe('POST /api/gateway/whatsapp/claim', () => {
   });
 
   it('a session caller (no server token) is refused', async () => {
-    await expect(call({ action: 'claim', number, accountId: 'x' }, { tenantCtx: { tenantId: org } })).rejects.toMatchObject({ status: 401 });
+    await expect(
+      call({ action: 'claim', number, accountId: 'x' }, { tenantCtx: { tenantId: org } }),
+    ).rejects.toMatchObject({ status: 401 });
   });
 
   it('a token whose org does not own the gateway row is refused', async () => {
     await expect(
-      call({ action: 'claim', number, accountId: 'x' }, { serverId: 'srv-faces', tenantCtx: { tenantId: '10000000-0000-4000-8000-000000000009' } }),
+      call(
+        { action: 'claim', number, accountId: 'x' },
+        { serverId: 'srv-faces', tenantCtx: { tenantId: '10000000-0000-4000-8000-000000000009' } },
+      ),
     ).rejects.toMatchObject({ status: 401 });
   });
 
   it('rejects a body without a usable number', async () => {
-    await expect(call({ action: 'claim', number: 'abc', accountId: 'x' })).rejects.toMatchObject({ status: 400 });
-    await expect(call({ action: 'steal', number, accountId: 'x' })).rejects.toMatchObject({ status: 400 });
+    await expect(call({ action: 'claim', number: 'abc', accountId: 'x' })).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(call({ action: 'steal', number, accountId: 'x' })).rejects.toMatchObject({
+      status: 400,
+    });
   });
 });
