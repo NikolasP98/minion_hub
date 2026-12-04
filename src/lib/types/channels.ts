@@ -40,6 +40,8 @@ export interface Channel {
   gwExpectedIdentity?: string | null;
   /** True when the account is linked to a different number than expected. */
   gwIdentityMismatch?: boolean;
+  /** `<gateway>/<account>` that holds this number's claim; set when this account was not started. */
+  gwDuplicateOf?: string | null;
   /** True while an active QR-pairing window is open for this account (hub-tracked). */
   gwPairing?: boolean;
   /** Orgs this gateway account is scoped to (from the gateway's accountOrgs tag). */

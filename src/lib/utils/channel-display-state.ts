@@ -7,6 +7,7 @@ export type ChannelDisplayState =
   | 'starting'
   | 'pairing'
   | 'identity-mismatch'
+  | 'duplicate'
   | 'live'
   | 'degraded'
   | 'syncing'
@@ -40,6 +41,9 @@ export function deriveChannelDisplayState(c: Channel): ChannelDisplayState {
   // pairing. Checked before gwLastError because the gateway sets a lastError
   // while it fails to bring up a credential-less account.
   if (c.gwLinked === false) return 'not-linked';
+  // Another gateway account holds this number's claim, so the gateway did not start
+  // this one (its lastError says so too; this label names the holder instead).
+  if (c.gwDuplicateOf) return 'duplicate';
   // Linked, but to the wrong number (e.g. the Faces phone in PANIK's slot).
   if (c.gwLinked === true && c.gwIdentityMismatch === true) return 'identity-mismatch';
   if (c.gwLastError) return 'error';

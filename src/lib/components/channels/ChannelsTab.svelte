@@ -87,6 +87,7 @@
           linked?: boolean;
           expectedIdentity?: string | null;
           identityMismatch?: boolean;
+          duplicateOf?: string | null;
           tokenSource?: string;
           dmPolicy?: string;
           orgIds?: string[];
@@ -141,6 +142,7 @@
           gwReconnectAttempts: acct.reconnectAttempts ?? undefined,
           gwExpectedIdentity: acct.expectedIdentity ?? undefined,
           gwIdentityMismatch: acct.identityMismatch ?? undefined,
+          gwDuplicateOf: acct.duplicateOf ?? undefined,
           gwPairing: gw.pairingChannelIds.includes(channelKey),
           orgIds: acct.orgIds,
           historySync: acct.historySync,
