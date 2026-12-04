@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { testDatabaseUrl } from '$server/test-utils/test-db-url';
 import { bootstrapOrganization, INITIAL_ADMINISTRATOR_KEY } from './organization-bootstrap.service';
 import { MODULES } from './rbac.service';
+import { DEFAULT_EVENT_KINDS } from './scheduling-default-kinds';
 
 const url = testDatabaseUrl();
 if (!url || !['127.0.0.1', 'localhost', '[::1]'].includes(new URL(url).hostname))
@@ -35,6 +36,9 @@ beforeAll(async () => {
     create table member_roles(org_id uuid references organizations(id),profile_id uuid references profiles(id),role_key text,granted_by uuid,primary key(org_id,profile_id,role_key));
     create table join_link(id uuid primary key);
     create table doc_audit_log(org_id text,ref_type text,ref_id uuid,actor_id uuid,op text,changes jsonb);
+    create table sched_event_kinds(id uuid primary key default gen_random_uuid(),org_id text not null,name text not null,color text not null,position double precision not null default 0,is_default boolean not null default false);
+    create unique index sched_event_kinds_org_name_uniq on sched_event_kinds(org_id,name);
+    create unique index sched_event_kinds_org_default_uniq on sched_event_kinds(org_id) where is_default;
     create function reject_fixture_grant() returns trigger language plpgsql as $$begin
       if exists(select 1 from organizations where id=new.org_id and slug='invalid') then
         raise exception 'Injected fixture grant failure';
@@ -113,6 +117,9 @@ describe('organization role bootstrap against PostgreSQL', () => {
     expect(
       await app`select r.org_id from org_roles r left join organizations o on o.id::text=r.org_id where o.id is null`,
     ).toHaveLength(0);
+    expect(
+      await app`select k.org_id from sched_event_kinds k left join organizations o on o.id::text=k.org_id where o.id is null`,
+    ).toHaveLength(0);
   });
   it('serializes concurrent retries without duplicate roles or grants', async () => {
     const input = { name: 'Concurrent', slug: 'concurrent', profileId: creator };
@@ -146,12 +153,71 @@ describe('organization role bootstrap against PostgreSQL', () => {
       { role_model: 'legacy' },
     ]);
   });
+  it('creates the four default event kinds with a new organization and never re-adds them on retry', async () => {
+    const input = { name: 'Kinds', slug: 'kinds', profileId: creator };
+    const result = await bootstrapOrganization(input, app);
+    const kinds = () =>
+      app`select name,color,position,is_default from sched_event_kinds where org_id=${result.id} order by position`;
+    expect(await kinds()).toEqual(
+      DEFAULT_EVENT_KINDS.map((k, i) => ({
+        name: k.name,
+        color: k.color,
+        position: i,
+        is_default: k.isDefault,
+      })),
+    );
+    await app`delete from sched_event_kinds where org_id=${result.id} and name='Internal'`;
+    expect(await bootstrapOrganization(input, app)).toMatchObject({ created: false });
+    expect((await kinds()).map((k) => k.name)).toEqual(['Appointment', 'Block', 'Meeting']);
+  });
   it('rejects adopting a slug owned by another member without granting access', async () => {
     const other = randomUUID();
     await app`insert into profiles(id) values(${other}::uuid)`;
     await expect(
       bootstrapOrganization({ name: 'Other', slug: 'new-org', profileId: other }, app),
     ).rejects.toThrow('retried by its owner');
+  });
+});
+
+describe('default event kinds one-time fill', () => {
+  it('gives every organization without kinds the four defaults, leaves the rest, and is idempotent', async () => {
+    const custom = randomUUID();
+    await app`insert into organizations(id,name,slug) values(${custom}::uuid,'Custom kinds','custom-kinds')`;
+    await app`insert into sched_event_kinds(org_id,name,color,is_default) values(${custom},'Consulta','#000000',true)`;
+    await app`delete from sched_event_kinds where org_id=${legacy}`;
+    const fill = (
+      await readFile(
+        new URL(
+          '../../../supabase/migrations/20261204120000_sched_event_kinds_default_fill.sql',
+          import.meta.url,
+        ),
+        'utf8',
+      )
+    ).replaceAll('public.', `"${schema}".`);
+    const orgsWithoutKinds = async () =>
+      (
+        await app`select count(*)::int as n from organizations o
+          where not exists (select 1 from sched_event_kinds k where k.org_id=o.id::text)`
+      )[0].n;
+
+    await app.unsafe(fill);
+    expect(await orgsWithoutKinds()).toBe(0);
+    expect(
+      await app`select name,color,position,is_default from sched_event_kinds where org_id=${legacy} order by position`,
+    ).toEqual(
+      DEFAULT_EVENT_KINDS.map((k, i) => ({
+        name: k.name,
+        color: k.color,
+        position: i,
+        is_default: k.isDefault,
+      })),
+    );
+    expect(await app`select name from sched_event_kinds where org_id=${custom}`).toEqual([
+      { name: 'Consulta' },
+    ]);
+    const before = (await app`select count(*)::int as n from sched_event_kinds`)[0].n;
+    await app.unsafe(fill);
+    expect((await app`select count(*)::int as n from sched_event_kinds`)[0].n).toBe(before);
   });
 });
 

@@ -6,7 +6,12 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createMockDb } from '$server/test-utils/mock-db';
-import { listEventTypes, upsertEventType, type EventTypeInput } from './scheduling.service';
+import {
+  listEventKinds,
+  listEventTypes,
+  upsertEventType,
+  type EventTypeInput,
+} from './scheduling.service';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -131,5 +136,101 @@ describe('upsertEventType catalog ownership (spec 2026-10-10-hub-catalog-service
 
     expect(updates).toHaveLength(1);
     expect(updates[0]).toMatchObject({ title: 'New Title From Form', active: false });
+  });
+});
+
+type KindRow = { id: string; orgId: string; name: string; position: number } & Record<
+  string,
+  unknown
+>;
+
+/** `sched_event_kinds` in memory, enforcing `sched_event_kinds_org_name_uniq`
+ *  the way PostgreSQL does: a plain insert of a taken (org_id, name) throws
+ *  23505, an `onConflictDoNothing()` insert skips the taken rows. Every
+ *  write is visible at once, as a committed sibling's rows are under READ
+ *  COMMITTED. `racedReads` holds that many first reads until all have run,
+ *  so two loads both see the org empty before either seeds. */
+function kindsTable(seed: KindRow[] = [], racedReads = 0) {
+  const rows = [...seed];
+  let waiting = racedReads;
+  let open!: () => void;
+  const allRead = new Promise<void>((resolve) => (open = resolve));
+  if (!waiting) open();
+  const insert = vi.fn((values: KindRow[], skipTaken: boolean) => {
+    const added: KindRow[] = [];
+    for (const v of values) {
+      const row = { ...v, id: crypto.randomUUID() };
+      if (rows.some((r) => r.orgId === row.orgId && r.name === row.name)) {
+        if (skipTaken) continue;
+        throw Object.assign(new Error('duplicate key value violates unique constraint'), {
+          code: '23505',
+          constraint_name: 'sched_event_kinds_org_name_uniq',
+        });
+      }
+      rows.push(row);
+      added.push(row);
+    }
+    return added;
+  });
+  const tx = {
+    execute: async () => [],
+    select: () => ({
+      from: () => ({
+        where: () => ({
+          orderBy: async () => {
+            const snapshot = rows.filter((r) => r.orgId === 'org-1');
+            if (waiting > 0 && --waiting === 0) open();
+            await allRead;
+            return snapshot.sort((a, b) => a.position - b.position || a.name.localeCompare(b.name));
+          },
+        }),
+      }),
+    }),
+    insert: () => ({
+      values: (values: KindRow[]) => {
+        const lenient = () => Promise.resolve().then(() => insert(values, true));
+        return {
+          returning: () => Promise.resolve().then(() => insert(values, false)),
+          onConflictDoNothing: () => ({
+            then: (ok: (v: unknown) => unknown, ko?: (e: unknown) => unknown) =>
+              lenient().then(ok, ko),
+            returning: lenient,
+          }),
+        };
+      },
+    }),
+  };
+  const db = { transaction: <T>(fn: (t: typeof tx) => Promise<T>) => fn(tx) };
+  return { db, rows, insert };
+}
+
+describe('listEventKinds reads only', () => {
+  it('returns no kinds and writes nothing for an org that has none, even under two concurrent loads', async () => {
+    const { db, rows, insert } = kindsTable([], 2);
+
+    const [a, b] = await Promise.all([listEventKinds(ctx(db)), listEventKinds(ctx(db))]);
+
+    expect(a).toEqual([]);
+    expect(b).toEqual([]);
+    expect(rows).toHaveLength(0);
+    expect(insert).not.toHaveBeenCalled();
+  });
+
+  it('makes no write for an org that already has kinds', async () => {
+    const { db, insert } = kindsTable([
+      {
+        id: 'k-1',
+        orgId: 'org-1',
+        name: 'Consulta',
+        color: '#000000',
+        position: 0,
+        isDefault: true,
+      },
+    ]);
+
+    const kinds = await listEventKinds(ctx(db));
+
+    expect(kinds.map((k) => k.name)).toEqual(['Consulta']);
+    expect(insert).not.toHaveBeenCalled();
   });
 });

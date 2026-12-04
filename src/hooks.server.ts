@@ -833,28 +833,36 @@ const sqlTraceHandle: Handle = ({ event, resolve }) =>
 function sharesOrgTransaction(routeId: string | null): boolean {
   if (!routeId) return false;
   return (
-    routeId === '/(app)/pos' || routeId.startsWith('/(app)/pos/') || routeId.startsWith('/api/pos/')
+    routeId === '/(app)/pos' ||
+    routeId.startsWith('/(app)/pos/') ||
+    routeId.startsWith('/api/pos/') ||
+    // Reads only, the same services /pos/appointments already shares (11 → 3 transactions).
+    routeId === '/(app)/scheduling/calendar'
   );
 }
 
 /**
- * Opens one org-scoped transaction per POS GET request and makes it ambient,
+ * Opens one org-scoped transaction per POS (and scheduling calendar) GET
+ * request and makes it ambient,
  * so every `withOrgCore` call in the load tree joins it instead of opening its
  * own (see `$server/db/ambient-org-tx`). GETs only: a write must keep owning
  * its own transaction boundary. Verified (2026-10-12) that no POS
  * `+page.server.ts`/`+layout.server.ts` load and no `/api/pos/*` GET handler
  * awaits a `fetch`, a gateway RPC or a sleep, so the transaction never idles
  * on a slow remote call (cache lookups are the one remaining non-DB await —
- * see (2) below).
+ * see (2) below). The calendar load (added 2026-12-04) reads through the same
+ * services as /pos/appointments; audited for writes, remote awaits and nested
+ * transactions on the same terms.
  *
  * TODO(handoff): two known limits of sharing one transaction across a load
  * tree. (1) A WRITE performed by a joined GET load is rolled back when a LATER
  * sibling statement fails — reads retry on a private transaction, writes do
- * not. No POS GET load writes today; a future one must open its own
- * transaction. (2) `cached()` lookups still run between the joined statements,
- * so with CACHE_BACKEND=valkey the shared transaction is briefly idle on a
- * cache round trip (ms, against the 20s idle_in_transaction guard) where it
- * previously was closed. Open ends are listed in the `perf/debloat-d` PR body.
+ * not. No shared GET load writes today (`listEventKinds` stopped seeding on
+ * GET; orgs get their default event kinds at creation). A future write must
+ * open its own transaction. (2) `cached()` lookups still run between the joined statements, so with CACHE_BACKEND=valkey the shared
+ * transaction is briefly idle on a cache round trip (ms, against the 20s
+ * idle_in_transaction guard) where it previously was closed. Open ends are
+ * listed in the `perf/debloat-d` PR body.
  */
 const ambientOrgTxHandle: Handle = async ({ event, resolve }) => {
   const tenantId = event.locals.tenantCtx?.tenantId;

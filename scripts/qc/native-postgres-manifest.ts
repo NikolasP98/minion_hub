@@ -774,7 +774,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/organization-bootstrap.sql.integration.test.ts',
-      minimumAssertions: 11,
+      minimumAssertions: 13,
       requiredBehaviors: [
         'organization role bootstrap against PostgreSQL migration preserves legacy organizations and permission rows',
         'organization role bootstrap against PostgreSQL creates one Administrator with explicit full organization grants and separate ownership',
@@ -782,7 +782,9 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'organization role bootstrap against PostgreSQL serializes concurrent retries without duplicate roles or grants',
         'organization role bootstrap against PostgreSQL retry never restores Administrator after an explicit role replacement',
         'organization role bootstrap against PostgreSQL does not adopt or upgrade a legacy organization on a new-model retry',
+        'organization role bootstrap against PostgreSQL creates the four default event kinds with a new organization and never re-adds them on retry',
         'organization role bootstrap against PostgreSQL rejects adopting a slug owned by another member without granting access',
+        'default event kinds one-time fill gives every organization without kinds the four defaults, leaves the rest, and is idempotent',
         'bootstrap profile and provenance boundaries rejects a pending-deletion creator before any organization is created',
         'bootstrap profile and provenance boundaries rejects either half of an incomplete template provenance pair',
         'bootstrap profile and provenance boundaries does not hold an organization row while waiting for its policy lock on retry',
