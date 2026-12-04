@@ -22,7 +22,8 @@ describe('composition foundations', () => {
     expect(body).toMatch(/aria-describedby="[^"]+-helper"/);
     expect(body).toContain('Shown to operators');
     // The control is named by exactly the label text, without the required mark (AI-ready S4b).
-    const [, labelId, labelText] = body.match(/for="agent-name"[^>]*>\s*<span id="([^"]+)">([^<]*)<\/span>/) ?? [];
+    const [, labelId, labelText] =
+      body.match(/for="agent-name"[^>]*>\s*<span id="([^"]+)">([^<]*)<\/span>/) ?? [];
     expect(labelId).toBeTruthy();
     expect(labelText).not.toContain('*');
     expect(body).toMatch(new RegExp(`<input[^>]*aria-labelledby="${labelId}"`));
