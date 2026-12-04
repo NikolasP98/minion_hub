@@ -3,6 +3,17 @@
   // gave every popover "ui-popover-0", and Zag resolves trigger/content by DOM
   // id, so two popovers on one page anchored to each other's elements.
   let nextId = 0;
+
+  /** A popover's trigger always has an accessible name: `label` for an icon-only trigger, or
+   *  `labelledBy`, the id of the visible text inside the trigger. The panel is named by its trigger. */
+  export type PopoverName =
+    | {
+        /** Accessible name for an icon-only trigger (the inner snippet can't name the button). */
+        label: string;
+        /** Id of the visible text inside the trigger snippet. */
+        labelledBy?: string;
+      }
+    | { label?: string; labelledBy: string };
 </script>
 
 <script lang="ts">
@@ -15,7 +26,7 @@
 
   type Placement = 'top' | 'bottom' | 'left' | 'right' | 'bottom-end';
 
-  interface Props {
+  type Props = PopoverName & {
     /** Trigger content (rendered inside the Zag-wired <button>). */
     trigger: Snippet;
     /** Floating panel content. */
@@ -30,9 +41,7 @@
     disabled?: boolean;
     /** Opt in for wide dynamic panels that must shrink to the visual viewport. */
     viewportContained?: boolean;
-    /** Accessible name for icon-only triggers (the inner snippet can't name the button). */
-    label?: string;
-  }
+  };
 
   let {
     trigger,
@@ -44,6 +53,7 @@
     disabled = false,
     viewportContained = false,
     label,
+    labelledBy,
   }: Props = $props();
 
   const popoverId = `ui-popover-${nextId++}`;
@@ -63,6 +73,8 @@
     },
   }));
   const api = $derived(popover.connect(service, normalizeProps));
+  // TODO(handoff): when the panel has nothing focusable, focus stays on the trigger and Escape does
+  // not close it (seen on master too, Storybook "Trigger (closed)", AI-ready S4 real-key run).
 
   // One floating layer at a time (see `floating-layer.svelte.ts`): registered
   // while OPEN, not while mounted — the positioner below is always in the DOM
@@ -77,6 +89,7 @@
 <button
   {...api.getTriggerProps()}
   aria-label={label}
+  aria-labelledby={labelledBy}
   {disabled}
   class="inline-flex items-center bg-transparent border-none p-0 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring rounded-[var(--radius-md)]"
 >
@@ -110,6 +123,7 @@
 >
   <div
     {...api.getContentProps()}
+    aria-labelledby={api.getTriggerProps().id}
     class:viewport-contained-content={viewportContained}
     class="focus-ring-none {bare ? '' : 'surface-3 rounded-[var(--radius-md)] p-1'} {cls}"
   >

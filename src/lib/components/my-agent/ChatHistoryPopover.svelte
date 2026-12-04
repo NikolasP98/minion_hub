@@ -128,7 +128,7 @@
   }
 </script>
 
-<Popover bind:open placement="bottom" bare {disabled}>
+<Popover bind:open placement="bottom" bare {disabled} label={m.chat_history()}>
   {#snippet trigger()}
     <span
       class="history-trigger"

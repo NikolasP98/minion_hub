@@ -3,7 +3,18 @@
 
   export type ProgressBarSize = 'xs' | 'sm' | 'md';
 
-  export interface ProgressBarProps {
+  /** A progress bar always has an accessible name: its visible `label` (text or snippet),
+   *  or, for a bar with no visible label, `ariaLabel`. */
+  export type ProgressBarName =
+    | {
+        /** Leading meta text (string or snippet for custom typography); also the bar's name. */
+        label: string | Snippet;
+        /** Name for a bar with no visible label. */
+        ariaLabel?: string;
+      }
+    | { label?: string | Snippet; ariaLabel: string };
+
+  export type ProgressBarProps = ProgressBarName & {
     /**
      * Current progress. `null` = INDETERMINATE — renders the sweeping bar,
      * never a misleading static fill.
@@ -11,14 +22,12 @@
     value: number | null;
     /** Upper bound. Non-positive / non-finite values fall back to 100. */
     max?: number;
-    /** Leading meta text (string or snippet for custom typography). */
-    label?: string | Snippet;
     /** Trailing meta text — counts, percentage, ETA. */
     detail?: string | Snippet;
     /** `xs` = 2px track / no gap (sidebar divider bar), `sm` = 4px track / tight gap, `md` = 6px track. */
     size?: ProgressBarSize;
     class?: string;
-  }
+  };
 </script>
 
 <script lang="ts">
@@ -29,6 +38,7 @@
     value,
     max = 100,
     label,
+    ariaLabel,
     detail,
     size = 'md',
     class: cls = '',
@@ -53,18 +63,24 @@
   }));
   const api = $derived(progress.connect(service as unknown as progress.Service, normalizeProps));
 
-  // zag's track carries role="progressbar" + aria-valuemin/max/now already;
-  // only the label needs overriding when the caller supplied a real one.
+  // zag's track carries role="progressbar" + aria-valuemin/max/now already; only the name is ours.
+  // A snippet label is named through the visible text it renders.
   const trackProps = $derived({
     ...api.getTrackProps(),
-    ...(typeof label === 'string' && label ? { 'aria-label': label } : {}),
+    ...(typeof label === 'string' && label
+      ? { 'aria-label': label }
+      : typeof label === 'function'
+        ? { 'aria-labelledby': `${uid}-label` }
+        : ariaLabel
+          ? { 'aria-label': ariaLabel }
+          : {}),
   });
 </script>
 
 <div {...api.getRootProps()} class="prg prg-{size} {cls}">
   {#if label !== undefined || detail !== undefined}
     <div class="prg-meta">
-      <span class="prg-label t-caption">
+      <span class="prg-label t-caption" id="{uid}-label">
         {#if typeof label === 'function'}{@render label()}{:else}{label ?? ''}{/if}
       </span>
       <span class="prg-detail">

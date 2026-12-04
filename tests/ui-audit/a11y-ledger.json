@@ -913,15 +913,6 @@
     "components-overlays-detailheader--thinking": {
       "color-contrast": 1
     },
-    "components-overlays-notificationspopup--open-empty-inbox": {
-      "button-name": 1
-    },
-    "components-overlays-notificationspopup--placement-right-sidebar": {
-      "button-name": 1
-    },
-    "components-overlays-notificationspopup--trigger-closed": {
-      "button-name": 1
-    },
     "components-sessions-emailcard--long-subject-and-snippet": {
       "color-contrast": 2
     },

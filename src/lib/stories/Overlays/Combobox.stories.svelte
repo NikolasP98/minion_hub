@@ -64,9 +64,21 @@
   {/snippet}
 </Story>
 
-<Story name="No label" args={{ id: 'sb-combobox-nolabel', label: undefined }}>
+<Story name="No label" args={{ id: 'sb-combobox-nolabel', label: undefined, ariaLabel: 'City' }}>
   {#snippet template(args)}
     <div class="max-w-xs"><Combobox {...args} /></div>
+  {/snippet}
+</Story>
+
+<Story
+  name="Labelled by a heading"
+  args={{ id: 'sb-combobox-labelledby', label: undefined, labelledBy: 'sb-combobox-heading' }}
+>
+  {#snippet template(args)}
+    <div class="max-w-xs flex flex-col gap-2">
+      <h3 id="sb-combobox-heading" class="t-label">Delivery city</h3>
+      <Combobox {...args} />
+    </div>
   {/snippet}
 </Story>
 

@@ -41,6 +41,7 @@
     allLabel = m.common_all(),
     class: cls = '',
   }: Props = $props();
+  const uid = $props.id();
 
   let open = $state(false);
 
@@ -65,11 +66,12 @@
 
 <div class="flex items-center gap-1.5 flex-wrap {cls}">
   <!-- Trigger + popover panel (Zag handles outside-click / Escape dismissal) -->
-  <Popover bind:open placement="bottom" bare>
+  <Popover bind:open placement="bottom" bare labelledBy="{uid}-trigger">
     {#snippet trigger()}
       <!-- aria-haspopup / aria-expanded live on the Popover's own trigger button; repeating them
            on this role-less span is an aria-allowed-attr violation. -->
       <span
+        id="{uid}-trigger"
         class="flex items-center gap-1.5 h-7 pl-2.5 pr-1.5 rounded-md border text-[length:var(--font-size-caption)] font-medium cursor-pointer transition-colors
           {count > 0
           ? 'border-accent/40 bg-accent/10 text-foreground'

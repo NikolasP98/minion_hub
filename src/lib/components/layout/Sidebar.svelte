@@ -277,7 +277,7 @@
   </div>
   {#if busy && placement === 'divider-bar'}
     <div class="divider-bar mx-2" aria-hidden="true">
-      <ProgressBar value={null} size="xs" />
+      <ProgressBar value={null} size="xs" ariaLabel={m.common_loading()} />
     </div>
   {:else}
     <div class="h-px bg-[var(--hairline)] mx-2 mb-1"></div>

@@ -12,8 +12,8 @@
 
 <!-- The `ShiftBanner` shape: a Tooltip wrapping a Popover trigger. -->
 <Tooltip label="Otras cajas abiertas" openDelay={0} closeDelay={0}>
-  <Popover bind:open>
-    {#snippet trigger()}Open panel{/snippet}
+  <Popover bind:open labelledBy="fixture-trigger">
+    {#snippet trigger()}<span id="fixture-trigger">Open panel</span>{/snippet}
     {#snippet children()}
       <Tooltip label="Inside the panel" openDelay={0} closeDelay={0}>
         <span data-testid="inner-trigger">?</span>

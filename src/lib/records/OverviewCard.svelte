@@ -64,6 +64,7 @@
     headerExtra?: Snippet;
     tags?: Snippet;
   } = $props();
+  const uid = $props.id();
 
   const orgHiddenKeys = $derived.by(() => {
     const def = TABLE_BY_ID.get(tableId);
@@ -168,8 +169,10 @@
     <span>{title}</span>
     <div class="flex items-center gap-3">
       {#if headerExtra}{@render headerExtra()}{/if}
-      <Popover placement="bottom-end">
-        {#snippet trigger()}<span class="link-action">{m.common_configure()}</span>{/snippet}
+      <Popover placement="bottom-end" labelledBy="{uid}-configure">
+        {#snippet trigger()}<span class="link-action" id="{uid}-configure"
+            >{m.common_configure()}</span
+          >{/snippet}
         {#snippet children()}
           <div class="configure-list">
             {#each configurableProperties as p (p.key)}

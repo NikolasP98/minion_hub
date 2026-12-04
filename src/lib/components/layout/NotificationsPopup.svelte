@@ -172,6 +172,7 @@
   bind:open
   {placement}
   bare
+  label={m.design_notifications_count({ count: notifications.badgeCount })}
   class="w-80 bg-bg2 border border-border rounded-xl shadow-xl overflow-hidden"
   trigger={triggerContent}
 >

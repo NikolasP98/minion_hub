@@ -1,3 +1,19 @@
+<script lang="ts" module>
+  /** A combobox always has an accessible name: its own visible `label`, the id of a visible
+   *  label elsewhere on screen (`labelledBy`), or, with no visible label, `ariaLabel`. */
+  export type ComboboxName =
+    | {
+        /** Visible label above the input. */
+        label: string;
+        /** Id of a visible label elsewhere on screen (for example a column header). */
+        labelledBy?: string;
+        /** Name for assistive technology when nothing on screen names the field. */
+        ariaLabel?: string;
+      }
+    | { label?: string; labelledBy: string; ariaLabel?: string }
+    | { label?: string; labelledBy?: string; ariaLabel: string };
+</script>
+
 <script lang="ts" generics="T">
   import { tick } from 'svelte';
   import type { Snippet } from 'svelte';
@@ -7,7 +23,7 @@
   import { registerLayer } from './floating-layer.svelte';
   import { topLayer } from './portal-in-layer';
 
-  interface Props {
+  type Props = ComboboxName & {
     /** Unique ID for the combobox machine */
     id: string;
     /** Items to display in the dropdown */
@@ -22,13 +38,11 @@
     value?: string;
     /** Called when selection changes */
     onValueChange?: (value: string) => void;
-    /** Optional label above the input */
-    label?: string;
     /** Greys out input + trigger and keeps the list closed. */
     disabled?: boolean;
     /** Custom item rendering snippet */
     item?: Snippet<[{ item: T; selected: boolean; itemTextProps: Record<string, any> }]>;
-  }
+  };
 
   let {
     id: comboboxId,
@@ -39,6 +53,8 @@
     value = $bindable(''),
     onValueChange,
     label,
+    labelledBy,
+    ariaLabel,
     disabled = false,
     item: itemSnippet,
   }: Props = $props();
@@ -112,6 +128,13 @@
   }));
 
   const api = $derived(combobox.connect(service, normalizeProps));
+  // Without a visible label, Zag points the list at a label id that is not rendered. Not at the
+  // input either: a text field referenced by aria-labelledby contributes its typed value.
+  const listName = $derived(
+    label
+      ? {}
+      : { 'aria-labelledby': labelledBy, 'aria-label': labelledBy ? undefined : ariaLabel },
+  );
 
   // One floating layer at a time (see `floating-layer.svelte.ts`): the open
   // list is a floating panel, so a tooltip elsewhere must not sit beside it.
@@ -155,7 +178,12 @@
   {/if}
 
   <div class="cb-control" {...api.getControlProps()}>
-    <input class="cb-input" {...api.getInputProps()} />
+    <input
+      class="cb-input"
+      {...api.getInputProps()}
+      aria-label={ariaLabel}
+      aria-labelledby={labelledBy}
+    />
     <button class="cb-chevron" {...api.getTriggerProps()}>
       <svg
         viewBox="0 0 16 16"
@@ -181,7 +209,7 @@
     class="cb-positioner"
     {...api.getPositionerProps()}
   >
-    <div class="cb-content" {...api.getContentProps()}>
+    <div class="cb-content" {...api.getContentProps()} {...listName}>
       <ul class="cb-list" {...api.getListProps()}>
         {#each filteredItems as listItem (itemToValue(listItem))}
           <li class="cb-item" {...api.getItemProps({ item: listItem })}>

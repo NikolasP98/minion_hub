@@ -98,7 +98,7 @@
       </span>
     {/each}
     {#if rbacRoles.some((r) => !memberRoles.includes(r.key))}
-      <Popover placement="bottom" bare>
+      <Popover placement="bottom" bare label={m.users_addRole()}>
         {#snippet trigger()}
           <span
             class="inline-flex items-center gap-0.5 h-[var(--control-height-xs)] px-1.5 rounded-md text-[length:var(--font-size-telemetry)] font-medium border border-dashed border-border text-muted-foreground hover:text-foreground hover:border-[var(--color-border-strong)] transition-colors"
