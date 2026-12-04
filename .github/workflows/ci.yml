@@ -130,8 +130,8 @@ jobs:
           bun run i18n:compile
           bunx svelte-kit sync
 
-      # Two Playwright copies are installed (`@playwright/test` for the specs, `playwright`
-      # for Vitest browser mode); each needs the Chromium build its own version pins.
+      # `@playwright/test` (the specs) and `playwright` (Vitest browser mode) are one 1.65.0 copy
+      # today, but `playwright` is `latest` in package.json and can drift: install both browsers.
       - name: Install Chromium for the specs and the story runner
         run: |
           node node_modules/@playwright/test/cli.js install --with-deps chromium
@@ -965,8 +965,8 @@ jobs:
 
   critical-journeys-browser:
     runs-on: ubuntu-24.04
-    # 245 cases (21 critical + 28 Pulse/Digest per project x 5 projects): 22.0 min matrix, 23.5 min job
-    # on ubuntu-24.04; the slowest observed job (105 cases) took 26 min, so ~50% headroom over that.
+    # 245 cases (21 critical + 28 Pulse/Digest per project x 5 projects), two workers: 15–20 min matrix,
+    # 17–21 min job on ubuntu-24.04 (6 runs, Nov 28); one worker took 23–31 min.
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
