@@ -1023,6 +1023,7 @@
   "channelHistory_title": "Sincronización de historial",
   "channelState_degraded": "Degradado",
   "channelState_disabled": "Deshabilitado",
+  "channelState_duplicate": "Mismo número que {holder}, sin iniciar",
   "channelState_error": "Error",
   "channelState_identityMismatch": "Número incorrecto",
   "channelState_live": "En vivo",

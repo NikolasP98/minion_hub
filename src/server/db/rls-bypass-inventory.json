@@ -185,6 +185,11 @@
     "class": "todo"
   },
   {
+    "file": "src/routes/api/gateway/whatsapp/claim/+server.ts",
+    "calls": ["getCoreDb"],
+    "class": "cross-org-by-design"
+  },
+  {
     "file": "src/routes/api/gateway/whatsapp/member/+server.ts",
     "calls": ["getCoreDb"],
     "class": "todo"

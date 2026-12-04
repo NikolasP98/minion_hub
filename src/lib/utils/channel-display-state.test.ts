@@ -72,6 +72,19 @@ describe('deriveChannelDisplayState', () => {
       }),
     ).toBe('identity-mismatch');
   });
+  it('returns duplicate (not error) when another gateway account holds the number', () => {
+    expect(
+      deriveChannelDisplayState({
+        ...base,
+        gwEnabled: true,
+        gwConfigured: true,
+        gwLinked: true,
+        gwRunning: false,
+        gwDuplicateOf: 'faces/51900000738',
+        gwLastError: 'Same number as faces/51900000738, not started',
+      }),
+    ).toBe('duplicate');
+  });
   it('returns live when linked to the correct number', () => {
     expect(
       deriveChannelDisplayState({
