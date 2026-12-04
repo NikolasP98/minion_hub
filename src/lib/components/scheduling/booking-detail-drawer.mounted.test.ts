@@ -302,7 +302,7 @@ describe('a refused write says why, never a status number (spec 158)', () => {
       products: [{ productId: 'p1', name: 'Crema', unitPrice: 10, qty: 1, paid: false }],
     });
     const view = render(BookingDetailDrawer, props('V1'));
-    await view.findByRole('button', { name: 'Move down' });
+    await view.findAllByRole('button', { name: 'Move down' });
     return view;
   };
   const reply = (status: number, body: unknown) => () => Response.json(body, { status });
@@ -317,7 +317,7 @@ describe('a refused write says why, never a status number (spec 158)', () => {
     view.getAllByRole('button', { name: 'Remove' });
   const removeService = async (view: Awaited<ReturnType<typeof mountVisit>>) => {
     await fireEvent.click(removeButtons(view)[1]);
-    const dialog = await view.findByRole('dialog');
+    const dialog = await view.findByRole('alertdialog');
     const confirm = Array.from(dialog.querySelectorAll('button')).find(
       (b) => b.textContent?.trim() === 'Remove',
     );
@@ -328,7 +328,7 @@ describe('a refused write says why, never a status number (spec 158)', () => {
   it('reorder refused with 403 reads "no permission"', async () => {
     const view = await mountVisit();
     net.writeReply = reply(403, ENGLISH_403);
-    await fireEvent.click(view.getByRole('button', { name: 'Move down' }));
+    await fireEvent.click(view.getAllByRole('button', { name: 'Move down' })[0]);
     expect(await errLine(view)).toBe("You don't have permission for this.");
     expect(view.container.textContent).not.toContain('403');
   });
