@@ -77,7 +77,7 @@ export function entryDocument(type: string, metadata: unknown): EntryDocumentRef
     return {
       kind: 'booking',
       id,
-      href: `/scheduling/bookings?booking=${id}`,
+      href: `/scheduling/calendar?booking=${id}`,
       labelFallback: short(id),
     };
   }

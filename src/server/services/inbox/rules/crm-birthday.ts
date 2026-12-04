@@ -51,7 +51,7 @@ export const crmBirthdayRule: Rule = {
                 severity: 'info',
                 title: title(),
                 body: body(birthdays.map((p) => p.name ?? '—')),
-                href: '/crm/contacts',
+                href: '/crm/customers',
                 subjectType: 'org_day',
                 subjectId: today,
                 dedupeKey,

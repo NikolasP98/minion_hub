@@ -40,7 +40,7 @@ export const financeSyncFailedRule: Rule = {
         severity: 'critical',
         title: title(),
         body: body(s.provider),
-        href: '/finance/settings',
+        href: '/finances/settings',
         subjectType: 'fin_source',
         subjectId: s.provider,
         dedupeKey: `finance-sync-failed:${ctx.tenantId}:${s.provider}`,
