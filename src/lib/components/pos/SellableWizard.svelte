@@ -741,6 +741,7 @@
             </div>
             <Input
               size="sm"
+              ariaLabel={m.pos_catalog_qty_per_unit()}
               class="w-24"
               type="number"
               min="0"
@@ -751,6 +752,7 @@
             />
             <Input
               size="sm"
+              ariaLabel={m.stock_field_note()}
               class="flex-1"
               placeholder={m.stock_field_note()}
               bind:value={row.note}

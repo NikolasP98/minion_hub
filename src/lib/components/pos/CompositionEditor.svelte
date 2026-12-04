@@ -423,6 +423,7 @@
             {m.pos_pkg_validity()}
             <Input
               size="sm"
+              ariaLabel={m.pos_pkg_validity()}
               class="w-24"
               type="number"
               min="1"

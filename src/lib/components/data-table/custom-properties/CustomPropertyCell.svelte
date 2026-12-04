@@ -417,6 +417,7 @@
         {#if definition.rules.type === 'text'}
           <Input
             size="sm"
+            ariaLabel={definition.label}
             value={draftText}
             maxlength={definition.rules.maxLength ?? undefined}
             oninput={(event) => (draftText = inputValue(event))}
@@ -426,6 +427,7 @@
         {:else if definition.rules.type === 'number'}
           <Input
             size="sm"
+            ariaLabel={definition.label}
             type="number"
             value={draftText}
             min={definition.rules.min ?? undefined}

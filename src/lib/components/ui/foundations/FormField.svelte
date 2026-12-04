@@ -2,6 +2,9 @@
   export type FormFieldOrientation = 'stacked' | 'inline';
   export type FormControlProps = {
     id: string;
+    /** The field's own visible label, so a control that requires a name by type (the package
+     *  `Input`, `Textarea`, `Select`) gets it from the spread. Same text as the `<label for>`. */
+    'aria-labelledby': string;
     disabled: boolean;
     required: boolean;
     'aria-invalid'?: 'true';
@@ -41,6 +44,7 @@
 
   const uid = $props.id();
   const fieldId = $derived(id ?? `${uid}-control`);
+  const labelId = `${uid}-label`;
   const helperId = `${uid}-helper`;
   const errorId = `${uid}-error`;
   // TODO(handoff): describedby lists helper before error while the DOM renders error first;
@@ -52,6 +56,7 @@
   );
   const controlProps = $derived<FormControlProps>({
     id: fieldId,
+    'aria-labelledby': labelId,
     disabled,
     required,
     'aria-invalid': error ? 'true' : undefined,
@@ -67,7 +72,7 @@
   data-disabled={disabled ? 'true' : undefined}
   class={`form-field ${cls}`}
 >
-  <label for={fieldId} class:visually-hidden={hideLabel}>
+  <label id={labelId} for={fieldId} class:visually-hidden={hideLabel}>
     {label}
     {#if required}<span class="required-mark" aria-hidden="true">*</span>{/if}
   </label>

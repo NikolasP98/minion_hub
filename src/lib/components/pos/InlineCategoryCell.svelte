@@ -236,6 +236,7 @@
     <div class="category-panel">
       <Input
         size="sm"
+        ariaLabel={m.pos_category_search()}
         bind:value={query}
         placeholder={m.pos_category_search()}
         disabled={busy}
@@ -293,6 +294,7 @@
                  pick — both PATCH the same row, no separate Save step. -->
             <Input
               size="sm"
+              ariaLabel={m.pos_category_name()}
               bind:value={editName}
               disabled={busy}
               onblur={() => update(category)}

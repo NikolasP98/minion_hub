@@ -1,10 +1,12 @@
 /**
  * Type-level proof, checked by `bun run check` (svelte-check), that an accessible name is required
- * by type (AI-ready S4). Each component has a complete use that passes and the same use without a
+ * by type (AI-ready S4, and S4b for the @minion-stack/ui fields). Each component has a complete use that passes and the same use without a
  * name that must fail: if a name ever becomes optional again, the `@ts-expect-error` line stops
  * erroring and the check fails. Never imported at runtime.
  */
 import type { ComponentProps, Snippet } from 'svelte';
+import type { Input, Select, Textarea } from '@minion-stack/ui';
+import type { FormControlProps } from './foundations/FormField.svelte';
 import type Combobox from './Combobox.svelte';
 import type PickerCombobox from './PickerCombobox.svelte';
 import type Popover from './Popover.svelte';
@@ -42,3 +44,30 @@ const progressBar = { value: 40 };
 ({ ...progressBar, ariaLabel: 'Upload' }) satisfies ProgressBarProps;
 // @ts-expect-error a progress bar with no name
 progressBar satisfies ProgressBarProps;
+
+// S4b: the package fields (@minion-stack/ui FieldName). The hub FormField's control props carry
+// `aria-labelledby` (its own label), so `<Input {...control} />` is named by the visible label.
+declare const control: FormControlProps;
+type InputProps = ComponentProps<typeof Input>;
+const input = { value: '', size: 'sm' as const };
+({ ...input, label: 'Email' }) satisfies InputProps;
+({ ...input, labelledBy: 'email-heading' }) satisfies InputProps;
+({ ...input, ariaLabel: 'Email' }) satisfies InputProps;
+({ ...input, ...control }) satisfies InputProps;
+// @ts-expect-error an input with no name
+input satisfies InputProps;
+
+type TextareaProps = ComponentProps<typeof Textarea>;
+const textarea = { value: '', rows: 3 };
+({ ...textarea, label: 'Notes' }) satisfies TextareaProps;
+({ ...textarea, ...control }) satisfies TextareaProps;
+// @ts-expect-error a textarea with no name
+textarea satisfies TextareaProps;
+
+type SelectProps = ComponentProps<typeof Select>;
+const select = { value: 'dni', options: [{ value: 'dni', label: 'DNI' }] };
+({ ...select, label: 'Document type' }) satisfies SelectProps;
+({ ...select, 'aria-label': 'Document type' }) satisfies SelectProps;
+({ ...select, ...control }) satisfies SelectProps;
+// @ts-expect-error a select with no name
+select satisfies SelectProps;

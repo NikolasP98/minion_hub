@@ -24,7 +24,8 @@
     /** Unique per instance. */
     id: string;
     value?: string;
-    label?: string;
+    /** Visible label; also the field's accessible name. */
+    label: string;
     placeholder?: string;
     /** Units already in use in this org (from the page load). */
     options?: string[];

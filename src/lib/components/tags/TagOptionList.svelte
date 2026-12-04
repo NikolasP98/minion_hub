@@ -253,6 +253,7 @@
         <div class="editor">
           <Input
             size="sm"
+            ariaLabel={m.tags_rename()}
             bind:value={editName}
             placeholder={m.tags_rename()}
             disabled={busy}
