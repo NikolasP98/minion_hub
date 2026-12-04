@@ -72,8 +72,9 @@
   data-disabled={disabled ? 'true' : undefined}
   class={`form-field ${cls}`}
 >
-  <label id={labelId} for={fieldId} class:visually-hidden={hideLabel}>
-    {label}
+  <label for={fieldId} class:visually-hidden={hideLabel}>
+    <!-- aria-labelledby points here, not at the label: the space before the hidden mark would end the name. -->
+    <span id={labelId}>{label}</span>
     {#if required}<span class="required-mark" aria-hidden="true">*</span>{/if}
   </label>
   <div data-part="control">{@render children(controlProps)}</div>
