@@ -179,8 +179,8 @@
 
 <Tooltip id={`chpill-${channel.id}`} placement="top" openDelay={150} closeDelay={80} asChild>
   {#snippet children(tooltipProps)}
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex -- the pill is focusable so keyboard users can reveal what to do next (its tooltip) -->
-    <span {...tooltipProps} class="inline-flex rounded-full" tabindex="0">
+    <!-- Focusable so keyboard users can open the tooltip, which says what to do next. -->
+    <span {...tooltipProps} role="button" tabindex="0" class="inline-flex rounded-full">
       <Badge
         variant={semanticValue ? 'semantic' : 'neutral'}
         value={semanticValue}
