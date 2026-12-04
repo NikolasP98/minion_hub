@@ -88,6 +88,7 @@
           expectedIdentity?: string | null;
           identityMismatch?: boolean;
           duplicateOf?: string | null;
+          needsRelink?: boolean;
           tokenSource?: string;
           dmPolicy?: string;
           orgIds?: string[];
@@ -143,6 +144,7 @@
           gwExpectedIdentity: acct.expectedIdentity ?? undefined,
           gwIdentityMismatch: acct.identityMismatch ?? undefined,
           gwDuplicateOf: acct.duplicateOf ?? undefined,
+          gwNeedsRelink: acct.needsRelink ?? undefined,
           gwPairing: gw.pairingChannelIds.includes(channelKey),
           orgIds: acct.orgIds,
           historySync: acct.historySync,
@@ -185,6 +187,7 @@
         gwRunning: gwMatch.gwRunning,
         gwLastError: gwMatch.gwLastError,
         gwDuplicateOf: gwMatch.gwDuplicateOf,
+        gwNeedsRelink: gwMatch.gwNeedsRelink,
         gwReconnectAttempts: gwMatch.gwReconnectAttempts,
         historySync: gwMatch.historySync,
         hubSync: gwMatch.hubSync,

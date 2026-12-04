@@ -17,6 +17,7 @@
     RefreshCw,
     PauseCircle,
     Copy,
+    QrCode,
   } from 'lucide-svelte';
   import * as m from '$lib/paraglide/messages';
 
@@ -69,6 +70,14 @@
       label: m.channelState_identityMismatch,
       pulse: false,
       Icon: UserX,
+    },
+    'needs-relink': {
+      bg: 'bg-warning/15',
+      text: 'text-warning',
+      dot: 'bg-warning',
+      label: m.channelState_needsRelink,
+      pulse: false,
+      Icon: QrCode,
     },
     duplicate: {
       bg: 'bg-warning/15',
@@ -146,6 +155,7 @@
           : state === 'pending-config' ||
               state === 'identity-mismatch' ||
               state === 'duplicate' ||
+              state === 'needs-relink' ||
               state === 'pairing' ||
               state === 'degraded' ||
               state === 'sync-stalled'
@@ -235,6 +245,13 @@
         >
           This number already runs on {channel.gwDuplicateOf}. This account stays stopped and
           nothing was deleted. Remove the number on one side to use it on the other.
+        </p>
+      {:else if state === 'needs-relink'}
+        <p
+          class="mt-2 pt-2 border-t border-border/60 text-xs text-warning break-words max-w-[260px]"
+        >
+          WhatsApp closed this session. Connect and scan a new QR with the same phone; the owner was
+          sent an alert with the details.
         </p>
       {:else if state === 'not-linked'}
         <p

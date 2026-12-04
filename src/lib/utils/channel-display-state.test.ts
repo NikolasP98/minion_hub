@@ -85,6 +85,30 @@ describe('deriveChannelDisplayState', () => {
       }),
     ).toBe('duplicate');
   });
+  it('returns needs-relink (not error) after WhatsApp logged the account out', () => {
+    const loggedOut = {
+      ...base,
+      gwEnabled: true,
+      gwConfigured: true,
+      gwLinked: true,
+      gwRunning: false,
+      gwConnected: false,
+      gwNeedsRelink: true,
+      gwLastError: 'Logged out — re-link required (scan a fresh QR).',
+    };
+    expect(deriveChannelDisplayState(loggedOut)).toBe('needs-relink');
+    // Also when the slot lost its credentials.
+    expect(deriveChannelDisplayState({ ...loggedOut, gwLinked: false })).toBe('needs-relink');
+    // A stale flag never pins a connected account.
+    expect(
+      deriveChannelDisplayState({
+        ...loggedOut,
+        gwRunning: true,
+        gwConnected: true,
+        gwLastError: undefined,
+      }),
+    ).not.toBe('needs-relink');
+  });
   it('returns live when linked to the correct number', () => {
     expect(
       deriveChannelDisplayState({
