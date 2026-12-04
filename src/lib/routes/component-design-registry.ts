@@ -1623,10 +1623,13 @@ export const COMPONENT_DESIGN_REGISTRY = [
         'Renders a LaTeX formula with KaTeX (loaded on demand) and shrinks a wide formula to fit its box. Invalid TeX falls back to the raw source text.',
       keywords: ['math', 'formula', 'latex', 'katex', 'equation'],
       a11y: {
-        role: 'none (KaTeX output, which includes MathML for screen readers)',
-        name: 'the formula itself',
+        role: 'none: KaTeX renders HTML only (no MathML), so a screen reader gets loose glyphs',
+        name: 'none reliable: the caller must give a text version of the formula',
       },
-      do: ['Use `displayMode` for a formula on its own line'],
+      do: [
+        'Use `displayMode` for a formula on its own line',
+        'Put a text version of the formula next to it (a sentence or a visually hidden span)',
+      ],
       dont: ['Use for plain numbers or money: render formatted text'],
       example: 'atoms-display-mathformula--inline',
     },
@@ -1809,7 +1812,7 @@ export const COMPONENT_DESIGN_REGISTRY = [
       do: [
         'Pass `tableId` so the org’s table settings (labels, ID prefix, visibility) apply',
         'Show the human code in `idColumn`, never the UUID',
-        'Use `serverMode` for lists that can grow past a few thousand rows',
+        'Pass `server` (server mode) for lists that can grow past a few thousand rows',
       ],
       dont: [
         'Hand-write <table> for record lists',
@@ -1859,10 +1862,10 @@ export const COMPONENT_DESIGN_REGISTRY = [
     undefined,
     {
       summary:
-        'An ECharts chart (loaded on demand) with theme colours and reduced motion applied, a data table behind a "show data" disclosure, and series buttons that mirror the legend for keyboard users.',
+        'An ECharts chart (loaded on demand) with theme colours and reduced motion applied, and series buttons that mirror the legend for keyboard users. A data table disclosure is built only for pie, sankey, scatter, and line/bar on one category axis.',
       keywords: ['chart', 'graph', 'plot', 'echarts', 'bar chart', 'line chart', 'pie chart'],
       a11y: {
-        role: 'img for the canvas, plus a <details> "View chart data as table" and a group of series toggle buttons',
+        role: 'img for the canvas, a group of series toggle buttons, and a <details> "View chart data as table" only for the supported shapes',
         name: 'required by type: `ariaLabel` (what the chart shows)',
         keys: [
           'Tab to the series buttons, Enter / Space: show or hide a series',
@@ -1874,6 +1877,7 @@ export const COMPONENT_DESIGN_REGISTRY = [
       do: [
         'Say what the chart shows in `ariaLabel` ("Sales per week, last 8 weeks")',
         'Set `tableCategoryLabel` so the data table’s first column has a header',
+        'For other shapes (radar, gauge, treemap, dataset/encode) give your own text or table alternative',
       ],
       dont: [
         'Hard-code colours in `options`: the theme supplies them',
@@ -1906,7 +1910,8 @@ export const COMPONENT_DESIGN_REGISTRY = [
           'Shift+Enter: new line',
           '`onkeydown` runs first and may claim a key',
         ],
-        focus: 'stays in the textarea after sending',
+        focus:
+          'native: Enter sends without leaving the textarea; clicking send leaves focus on the button',
       },
       do: ['Pass `status` from the chat so Stop appears while a reply streams'],
       dont: ['Build a separate textarea + button for chat'],
