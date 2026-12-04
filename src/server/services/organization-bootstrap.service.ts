@@ -2,6 +2,7 @@ import { suggestHubName, validateHubName } from '$lib/branding';
 import { randomUUID } from 'node:crypto';
 import { getPgClient } from '$server/db/pg-pool';
 import { MODULES, ACTIONS, defaultCaps, defaultFieldLevel } from './rbac.service';
+import { DEFAULT_EVENT_KINDS } from './scheduling-default-kinds';
 
 export const INITIAL_ADMINISTRATOR_KEY = 'custom-administrator';
 export interface BootstrappedOrganization {
@@ -82,6 +83,14 @@ export async function bootstrapOrganization(
       insert into organizations(id,name,slug,role_model,default_role_key,hub_name)
       values(${id}::uuid,${input.name},${input.slug},'organization',${INITIAL_ADMINISTRATOR_KEY},${hubName})
       returning id,name,slug,hub_name`;
+    const kinds = DEFAULT_EVENT_KINDS.map((k, i) => ({
+      org_id: id,
+      name: k.name,
+      color: k.color,
+      position: i,
+      is_default: k.isDefault,
+    }));
+    await tx`insert into sched_event_kinds ${tx(kinds)} on conflict do nothing`;
     await tx`insert into org_roles(org_id,key,name,rank,source_role_key,template_id,template_version,created_by)
       values(${id},${INITIAL_ADMINISTRATOR_KEY},'Administrator',80,'admin','admin',1,${input.profileId})`;
     const rules = MODULES.map((module) => {

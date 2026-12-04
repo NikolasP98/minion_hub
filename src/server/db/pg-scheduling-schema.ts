@@ -164,7 +164,8 @@ export const schedEventTypes = pgTable(
  * Internal…) — independent from `schedEventTypes` (bookable services), which
  * each carry a default kind via `kindId`. See spec
  * 2026-09-08-hub-scheduling-calendar-views-tags-spec §1. Default kinds are
- * lazily seeded by `listEventKinds` when an org has none.
+ * written when an org is created (`bootstrapOrganization`, values in
+ * `scheduling-default-kinds.ts`); older orgs got them from a one-time fill.
  */
 export const schedEventKinds = pgTable(
   'sched_event_kinds',

@@ -114,8 +114,9 @@ export async function seed(ctx: SeedContext): Promise<void> {
   `;
   register('sched.kind.default', { table: 'sched_event_kinds', where: { id: KIND_DEFAULT } });
   register('sched.kind.custom', { table: 'sched_event_kinds', where: { id: KIND_CUSTOM } });
-  // org.personal deliberately gets ZERO sched_event_kinds rows (listEventKinds'
-  // lazy-seed path) — registered as an absence, no row to insert.
+  // org.personal deliberately gets ZERO sched_event_kinds rows (an org that
+  // neither creation nor the one-time fill reached: listEventKinds returns no
+  // kinds and writes nothing) — registered as an absence, no row to insert.
   register('sched.kind.none-personal', {
     table: 'sched_event_kinds',
     where: { org_id: ORG_PERSONAL },
