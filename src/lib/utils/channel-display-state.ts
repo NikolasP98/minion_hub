@@ -4,6 +4,7 @@ export type ChannelDisplayState =
   | 'disabled'
   | 'pending-config'
   | 'not-linked'
+  | 'needs-relink'
   | 'starting'
   | 'pairing'
   | 'identity-mismatch'
@@ -37,9 +38,13 @@ export function deriveChannelDisplayState(c: Channel): ChannelDisplayState {
   // stops the provider to issue a fresh QR) and would otherwise derive "starting".
   // Guarded by !gwConnected so a lost paired/pairFailed event can't pin it once live.
   if (c.gwPairing === true && c.gwConnected !== true) return 'pairing';
+  // WhatsApp closed the session (401) and the gateway will not restart it: say what
+  // to do instead of "Error". Before not-linked, because a logged-out slot may also
+  // have lost its credentials.
   // An enabled account with no linked session is NOT an error — it just needs
   // pairing. Checked before gwLastError because the gateway sets a lastError
   // while it fails to bring up a credential-less account.
+  if (c.gwNeedsRelink === true && c.gwConnected !== true) return 'needs-relink';
   if (c.gwLinked === false) return 'not-linked';
   // Another gateway account holds this number's claim, so the gateway did not start
   // this one (its lastError says so too; this label names the holder instead).

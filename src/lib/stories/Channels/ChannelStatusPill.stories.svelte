@@ -62,6 +62,19 @@
   {/snippet}
 </Story>
 
+<Story name="Needs relink (WhatsApp logged it out)">
+  {#snippet template()}
+    <ChannelStatusPill
+      channel={ch({
+        gwRunning: false,
+        gwConnected: false,
+        gwNeedsRelink: true,
+        gwLastError: 'Logged out — re-link required (scan a fresh QR).',
+      })}
+    />
+  {/snippet}
+</Story>
+
 <Story name="Error">
   {#snippet template()}
     <ChannelStatusPill channel={ch({ gwRunning: false, gwLastError: 'Connection closed (500)' })} />
