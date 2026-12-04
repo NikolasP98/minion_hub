@@ -190,6 +190,11 @@
     "class": "cross-org-by-design"
   },
   {
+    "file": "src/routes/api/gateway/whatsapp/logout-alert/+server.ts",
+    "calls": ["getCoreDb"],
+    "class": "todo"
+  },
+  {
     "file": "src/routes/api/gateway/whatsapp/member/+server.ts",
     "calls": ["getCoreDb"],
     "class": "todo"
