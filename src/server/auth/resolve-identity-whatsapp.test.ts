@@ -60,12 +60,15 @@ beforeEach(() => {
   mocks.getSession.mockResolvedValue({ data: { session: null }, error: null });
 });
 
-describe.each(['/api/gateway/whatsapp/claim'])('gateway token on %s', (path) => {
-  it('is admitted as the gateway (serverId + its org), not as a browser session', async () => {
-    expect(await resolveIdentity(eventFor(path) as never)).toEqual({
-      bypassGate: true,
-      locals: { serverId: GATEWAY, tenantCtx: { db: legacyDb, tenantId: ORG } },
+describe.each(['/api/gateway/whatsapp/claim', '/api/gateway/whatsapp/logout-alert'])(
+  'gateway token on %s',
+  (path) => {
+    it('is admitted as the gateway (serverId + its org), not as a browser session', async () => {
+      expect(await resolveIdentity(eventFor(path) as never)).toEqual({
+        bypassGate: true,
+        locals: { serverId: GATEWAY, tenantCtx: { db: legacyDb, tenantId: ORG } },
+      });
+      expect(mocks.getSession).not.toHaveBeenCalled();
     });
-    expect(mocks.getSession).not.toHaveBeenCalled();
-  });
-});
+  },
+);

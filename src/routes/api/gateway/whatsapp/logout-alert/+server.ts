@@ -36,6 +36,8 @@ export const POST: RequestHandler = async ({ locals, request }) => {
   // The gateway sends the number already masked (…123); keep only that shape.
   const number =
     typeof record.number === 'string' && /^…\d{1,4}$/.test(record.number) ? record.number : '';
+  // Paired accounts are keyed by their phone number: never put one in the title in full.
+  const label = number || (/^\+?\d{6,}$/.test(accountId) ? `…${accountId.slice(-3)}` : accountId);
   const message = typeof body?.message === 'string' ? body.message.slice(0, 4000) : '';
   if (!checkRateLimit(`wa-logout-alert:${serverId}`, 30, 60_000))
     throw error(429, 'Too many requests');
@@ -64,10 +66,11 @@ export const POST: RequestHandler = async ({ locals, request }) => {
     {
       scope: 'role',
       orgId: targetOrg,
-      capability: 'channels:configure',
+      // Canonical key: readers hold canonical capabilities, never the legacy alias channels:configure.
+      capability: 'channels:manage',
       kind: 'channel.whatsapp_logged_out',
       severity: 'critical',
-      title: `WhatsApp ${number || accountId} se desconectó (${code}) · volver a vincular`,
+      title: `WhatsApp ${label} se desconectó (${code}) · volver a vincular`,
       body: message || null,
       href: '/settings?s=comms',
       subjectType: 'whatsapp_account',

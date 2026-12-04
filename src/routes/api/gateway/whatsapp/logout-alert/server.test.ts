@@ -69,7 +69,7 @@ describe('POST /api/gateway/whatsapp/logout-alert', () => {
     expect(draft).toMatchObject({
       scope: 'role',
       orgId: org,
-      capability: 'channels:configure',
+      capability: 'channels:manage',
       kind: 'channel.whatsapp_logged_out',
       severity: 'critical',
       title: 'WhatsApp …833 se desconectó (401) · volver a vincular',
@@ -90,6 +90,13 @@ describe('POST /api/gateway/whatsapp/logout-alert', () => {
     expect(draft.orgId).toBe(clinicOrg);
     expect(draft.title).toContain('(440)');
     expect(draft.body).toBeNull();
+  });
+
+  it('a phone-keyed account without a masked number is masked in the title', async () => {
+    await call({ record: record({ number: undefined }), message: '' });
+    expect(mocks.upsert.mock.calls[0][1].title).toBe(
+      'WhatsApp …833 se desconectó (401) · volver a vincular',
+    );
   });
 
   it('a full number in the record never reaches the title', async () => {
