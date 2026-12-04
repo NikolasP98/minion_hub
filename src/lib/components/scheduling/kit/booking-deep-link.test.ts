@@ -39,4 +39,11 @@ describe('readBookingDeepLink', () => {
     expect(open).not.toHaveBeenCalled();
     expect(replaceUrl).not.toHaveBeenCalled();
   });
+
+  it('an id with path characters opens nothing (it would become an API path segment)', async () => {
+    const { open } = mount('booking=..%2F..%2Fadmin');
+    await tick();
+    vi.runAllTimers();
+    expect(open).not.toHaveBeenCalled();
+  });
 });

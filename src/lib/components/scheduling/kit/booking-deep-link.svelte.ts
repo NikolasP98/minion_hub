@@ -1,13 +1,15 @@
 /**
  * Deep link (spec 139, inbox "Por reconfirmar"): `?booking=<id>` opens that
  * appointment once, then is removed from the address with a shallow replace
- * (so a later date move does not reopen it). Lifted unchanged from
- * `/scheduling/calendar/PageBody.svelte` so both calendars read it; links are
+ * (so a later date move does not reopen it). Lifted from
+ * `/scheduling/calendar/PageBody.svelte` (plus an id-format guard) so both calendars read it; links are
  * built by `bookingHref()`.
  *
  * Call it during component init (it owns an `$effect`).
  */
 import { untrack } from 'svelte';
+
+const SAFE_ID = /^[\w:-]+$/;
 
 export interface BookingDeepLinkConfig {
   /** The page's search params — e.g. `() => page.url.searchParams`. */
@@ -25,7 +27,9 @@ export function readBookingDeepLink(config: BookingDeepLinkConfig): void {
     if (deepLinkRead) return;
     deepLinkRead = true;
     const id = config.searchParams().get('booking');
-    if (!id) return;
+    // The id becomes an API path segment (`${apiBase}/${id}`): accept only an id's characters, so a
+    // crafted link (`?booking=../..`) cannot point the drawer's fetch at another endpoint.
+    if (!id || !SAFE_ID.test(id)) return;
     untrack(() => config.open(id));
     const timer = setTimeout(() => {
       try {
