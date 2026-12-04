@@ -1,0 +1,26 @@
+# Minion Hub component library
+
+> The Minion Hub (https://hub.minion-ai.org) builds its screens from one library of Svelte 5 components. Each component has a machine-readable entry: the import line, props with types and defaults, variants, states, design-token roles, an accessibility contract (role, accessible name, keys, focus), do / don't rules, the component it replaces, and a Storybook example id. Use the library's components instead of hand-written markup.
+
+## Manifest
+
+- [components.json](https://hub.minion-ai.org/components.json): every component entry as JSON (`schemaVersion`, `components[]`). Public; generated from the component registry and the components' own types.
+
+## MCP tools
+
+The hub MCP endpoint is `POST https://hub.minion-ai.org/api/mcp` (JSON-RPC 2.0, MCP protocol `2025-06-18`). Authenticate with an organization API key (`Authorization: Bearer mk_…`, scope `sandbox`) or a connector signed in to the hub. Two read-only tools answer from the same manifest:
+
+- `components_search { "query": "dialog" }`: up to 10 matches, best first, each `{ id, summary }`.
+- `components_get { "id": "overlay.dialog" }`: the full entry for one id. An unknown id returns an error that says to search first.
+
+Example call:
+
+```json
+{ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "components_get", "arguments": { "id": "overlay.dialog" } } }
+```
+
+## CLI (inside the minion_hub repository)
+
+- `bun run components dialog`: ranked ids and summaries.
+- `bun run components get overlay.dialog`: one full entry as JSON.
+- `bun run components:manifest`: regenerate `static/components.json` after editing `src/lib/routes/component-design-registry.ts` (`--check` fails when it is stale).

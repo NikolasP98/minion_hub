@@ -21,6 +21,7 @@ import { SandboxQueryError, type QuerySpec } from '$server/sandbox/query-compile
 import { loadCanonicalMemberships } from '$server/services/canonical-directory.service';
 import { hasOrgCapability, resolveCapabilities } from '$server/services/rbac.service';
 import { validateBlockSpec } from '$server/sandbox/blocks';
+import { componentTools } from './component-tools';
 import { DATASETS } from '$server/sandbox/datasets';
 import { pageWiring } from '$server/sandbox/wiring';
 import {
@@ -400,17 +401,18 @@ const [whoami, sandboxQuery]: McpTool<SandboxToolContext>[] = [
 
 /**
  * The tools one kind of caller is offered; `tools/call` re-checks inside each handler. A signed-in
- * caller who may not use the Sandbox (role, or module unavailable) is offered `whoami` only (P16).
+ * caller who may not use the Sandbox (role, or module unavailable) is offered `whoami` only (P16),
+ * plus the read-only component library tools every caller gets.
  */
 export const sandboxToolsFor = (
   kind: 'key' | 'user',
   mayUseSandbox = true,
 ): McpTool<SandboxToolContext>[] =>
   kind === 'key'
-    ? sandboxTools
+    ? [...sandboxTools, ...componentTools]
     : mayUseSandbox
-      ? [whoami!, ...sandboxTools, sandboxQuery!]
-      : [whoami!];
+      ? [whoami!, ...sandboxTools, sandboxQuery!, ...componentTools]
+      : [whoami!, ...componentTools];
 
 /** Service refusals the model can act on (size limit, bad id, unknown element). */
 export function sandboxFailure(e: unknown): string | null {

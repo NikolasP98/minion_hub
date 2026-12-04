@@ -194,6 +194,7 @@
     "check:watch": "svelte-kit sync && NODE_OPTIONS=--max-old-space-size=6144 svelte-check --tsconfig ./tsconfig.json --watch",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
+    "components": "bun scripts/components.ts",
     "components:manifest": "bun scripts/components-manifest.ts",
     "lint:design": "node scripts/design-lint.mjs",
     "lint:design:ci": "node scripts/design-lint.mjs --ci --strict-global",

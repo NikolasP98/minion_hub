@@ -280,14 +280,18 @@ describe('signed-in callers (spec 143)', () => {
   it('offers whoami and sandbox_query to a person and neither to a key', () => {
     const user = sandboxToolsFor('user').map((t) => t.name);
     expect(user[0]).toBe('whoami');
-    expect(user.at(-1)).toBe('sandbox_query');
-    expect(user).toHaveLength(13);
+    expect(user).toContain('sandbox_query');
+    expect(user).toHaveLength(15);
     expect(sandboxToolsFor('key').map((t) => t.name)).not.toContain('whoami');
     expect(sandboxToolsFor('key').map((t) => t.name)).not.toContain('sandbox_query');
   });
 
-  it('lists only whoami for a person who may not use the Sandbox (P16)', () => {
-    expect(sandboxToolsFor('user', false).map((t) => t.name)).toEqual(['whoami']);
+  it('lists only whoami and the component tools for a person who may not use the Sandbox (P16)', () => {
+    expect(sandboxToolsFor('user', false).map((t) => t.name)).toEqual([
+      'whoami',
+      'components_search',
+      'components_get',
+    ]);
   });
 
   it('an organization whose Sandbox is unavailable is refused by every sandbox tool, whoami reports it (P10)', async () => {
