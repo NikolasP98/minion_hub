@@ -184,6 +184,7 @@
         gwConfigured: gwMatch.gwConfigured,
         gwRunning: gwMatch.gwRunning,
         gwLastError: gwMatch.gwLastError,
+        gwDuplicateOf: gwMatch.gwDuplicateOf,
         gwReconnectAttempts: gwMatch.gwReconnectAttempts,
         historySync: gwMatch.historySync,
         hubSync: gwMatch.hubSync,
