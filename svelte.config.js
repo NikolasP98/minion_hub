@@ -35,7 +35,8 @@ const config = {
     adapter:
       process.env.DESKTOP === '1'
         ? adapter()
-        : adapter({ runtime: 'nodejs22.x', maxDuration: 300 }),
+        : // cle1 = us-east-2, the Supabase region: every DB round trip stays in-region.
+          adapter({ runtime: 'nodejs22.x', maxDuration: 300, regions: ['cle1'] }),
     alias: {
       $server: 'src/server',
       '$server/*': 'src/server/*',
