@@ -204,15 +204,16 @@ function kindsTable(seed: KindRow[] = [], racedReads = 0) {
   return { db, rows, insert };
 }
 
-describe('listEventKinds first-load seed', () => {
-  it('two concurrent first loads of an org with no kinds both return the same four', async () => {
-    const { db, rows } = kindsTable([], 2);
+describe('listEventKinds reads only', () => {
+  it('returns no kinds and writes nothing for an org that has none, even under two concurrent loads', async () => {
+    const { db, rows, insert } = kindsTable([], 2);
 
     const [a, b] = await Promise.all([listEventKinds(ctx(db)), listEventKinds(ctx(db))]);
 
-    expect(rows).toHaveLength(4);
-    expect(a.map((k) => k.name)).toEqual(['Appointment', 'Block', 'Meeting', 'Internal']);
-    expect(b).toEqual(a);
+    expect(a).toEqual([]);
+    expect(b).toEqual([]);
+    expect(rows).toHaveLength(0);
+    expect(insert).not.toHaveBeenCalled();
   });
 
   it('makes no write for an org that already has kinds', async () => {
