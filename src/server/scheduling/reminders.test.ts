@@ -200,7 +200,12 @@ describe('planStages: late stages are skipped', () => {
 
   it('the confirmation is on time for 6 h after the booking is made', () => {
     const at = (now: string) =>
-      planStages({ booking: booking(), stages: [{ key: 'confirmation' }], now: iso(now), sentStageKeys: [] });
+      planStages({
+        booking: booking(),
+        stages: [{ key: 'confirmation' }],
+        now: iso(now),
+        sentStageKeys: [],
+      });
     expect(keys(at('2026-06-10T06:00:00Z').send)).toEqual(['confirmation']);
     expect(keys(at('2026-06-10T06:01:00Z').late)).toEqual(['confirmation']);
   });

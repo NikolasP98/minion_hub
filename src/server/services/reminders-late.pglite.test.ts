@@ -18,9 +18,11 @@ vi.mock('$server/db/with-org-core', () => ({
           get(t, p) {
             if (p === 'execute')
               return async (q: unknown) =>
-                ((await (t.execute as (q: unknown) => Promise<{ rows: unknown[] }>)(q)) as {
-                  rows: unknown[];
-                }).rows;
+                (
+                  (await (t.execute as (q: unknown) => Promise<{ rows: unknown[] }>)(q)) as {
+                    rows: unknown[];
+                  }
+                ).rows;
             const v = t[p];
             return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
           },
@@ -162,9 +164,11 @@ describe('first tick after a long pause', () => {
 
   it('the 24h reminder for an appointment fewer than 24 h away names the right day', async () => {
     await processOrgReminders(ctx, new Date());
-    const text = (h.send.mock.calls.find((c) => String(c[1].idempotencyKey).includes('-24h-'))?.[1] as {
-      text: string;
-    }).text;
+    const text = (
+      h.send.mock.calls.find((c) => String(c[1].idempotencyKey).includes('-24h-'))?.[1] as {
+        text: string;
+      }
+    ).text;
     expect(text).toMatch(/para (hoy|mañana), /);
   });
 

@@ -118,7 +118,8 @@ export const remindersFailingRule: Rule = {
     const catalog = chosen.some((c) => c.channel === 'whatsapp' && c.accountId)
       ? await getChannelCatalog(ctx)
       : null;
-    const unknownLink = catalog === null && chosen.some((c) => c.channel === 'whatsapp' && c.accountId);
+    const unknownLink =
+      catalog === null && chosen.some((c) => c.channel === 'whatsapp' && c.accountId);
     const unlinked = catalog ? unlinkedChosen(chosen, catalog.accounts) : [];
     if (unlinked.length) {
       const d = unlinkedDraft(ctx.tenantId, unlinked, now);
