@@ -615,7 +615,7 @@ export const MATRIX: readonly MatrixEntry[] = [
   {
     id: 'sched.kind.none-personal',
     domain: 'scheduling',
-    why: 'ABSENT: org.personal has zero sched_event_kinds rows (listEventKinds lazy-seed path)',
+    why: 'ABSENT: org.personal has zero sched_event_kinds rows (listEventKinds returns none and writes nothing)',
   },
   { id: 'sched.booking.accepted', domain: 'scheduling', why: "status='accepted'" },
   { id: 'sched.booking.pending', domain: 'scheduling', why: "status='pending'" },
