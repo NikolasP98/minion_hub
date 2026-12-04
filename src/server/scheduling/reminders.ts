@@ -3,12 +3,30 @@ import type { Classified } from '$server/services/reminder-compose';
 
 /**
  * Pure reminder-scheduling engine. Given a booking, the org's configured stages,
- * "now", and which stages already fired, decide which stages are due RIGHT NOW.
- * No DB/IO — fully unit-tested. Recomputed every tick from booking.startTime, so
- * reschedules self-correct and elapsed windows are skipped.
+ * "now", and which stages already fired, decide which stages are due RIGHT NOW
+ * and which are past their time. No DB/IO — fully unit-tested. Recomputed every
+ * tick from booking.startTime, so reschedules self-correct. A stage whose time
+ * has passed (the tick was paused, or the booking was made too late for it) is
+ * `late`: the caller records it as skipped and never sends it (spec 139 §6).
  */
 
 const MS_PER_MIN = 60_000;
+
+/** A time-based stage stays on time for this share of its lead time after it opens (24h → 4 h, 2h → 30 min). */
+export const LATE_GRACE_RATIO = 0.25;
+/** Bounds on that grace, in minutes: a short lead time still gets a few ticks, a long one is never sent days late. */
+export const LATE_GRACE_MIN_MINUTES = 10;
+export const LATE_GRACE_MAX_MINUTES = 240;
+/** The confirmation ("quedó agendada") is on time only while the booking is at most this old. */
+export const CONFIRMATION_MAX_AGE_MINUTES = 360;
+
+/** Minutes after a time-based stage opens during which it is still sent. */
+export function lateGraceMinutes(minutesBefore: number): number {
+  return Math.min(
+    LATE_GRACE_MAX_MINUTES,
+    Math.max(LATE_GRACE_MIN_MINUTES, minutesBefore * LATE_GRACE_RATIO),
+  );
+}
 
 /** Statuses that still warrant reminders. */
 const ACTIVE_STATUSES = new Set(['accepted', 'pending']);
@@ -27,16 +45,26 @@ export interface DueStagesInput {
   sentStageKeys: Set<string> | string[];
 }
 
+export interface StagePlan {
+  /** On time: send now. */
+  send: ReminderStage[];
+  /** Due but past its time: record as skipped, never send. */
+  late: ReminderStage[];
+}
+
 /**
- * The stages due to fire for `booking` at `now`.
- * - confirmation: once, as soon as the booking exists, while the appointment is
- *   still in the future.
- * - time-based (minutesBefore): once its lead window has opened and the
- *   appointment hasn't started.
+ * Which stages of `booking` to send at `now`, and which are past their time.
+ * - confirmation: once the booking exists, while the booking is at most
+ *   `CONFIRMATION_MAX_AGE_MINUTES` old; older → late.
+ * - time-based (minutesBefore): from `start − minutesBefore` for
+ *   `lateGraceMinutes(minutesBefore)`; after that → late.
+ * Nothing is sent or marked late for an appointment that has started (the tick
+ * no longer selects it) or a booking that is no longer active.
  */
-export function dueStages(input: DueStagesInput): ReminderStage[] {
+export function planStages(input: DueStagesInput): StagePlan {
   const { booking, stages, now } = input;
-  if (!ACTIVE_STATUSES.has(booking.status)) return [];
+  const plan: StagePlan = { send: [], late: [] };
+  if (!ACTIVE_STATUSES.has(booking.status)) return plan;
 
   const sent =
     input.sentStageKeys instanceof Set ? input.sentStageKeys : new Set(input.sentStageKeys);
@@ -44,23 +72,33 @@ export function dueStages(input: DueStagesInput): ReminderStage[] {
   const startMs = booking.startTime.getTime();
 
   // Never send for an appointment that has already started/passed.
-  if (nowMs >= startMs) return [];
+  if (nowMs >= startMs) return plan;
 
-  const due: ReminderStage[] = [];
   for (const stage of stages) {
     if (sent.has(stage.key)) continue;
 
     if (stage.minutesBefore == null) {
-      // Booking-time stage (confirmation): due once the booking exists.
-      if (nowMs >= booking.createdAt.getTime()) due.push(stage);
+      // Booking-time stage (confirmation): due once the booking exists, on time while it is fresh.
+      const createdMs = booking.createdAt.getTime();
+      if (nowMs < createdMs) continue;
+      (nowMs - createdMs <= CONFIRMATION_MAX_AGE_MINUTES * MS_PER_MIN ? plan.send : plan.late).push(
+        stage,
+      );
       continue;
     }
 
-    // Time-based: due once the lead window has opened.
+    // Time-based: due once the lead window has opened, on time for the grace that follows.
     const fireAt = startMs - stage.minutesBefore * MS_PER_MIN;
-    if (nowMs >= fireAt) due.push(stage);
+    if (nowMs < fireAt) continue;
+    const lateAt = fireAt + lateGraceMinutes(stage.minutesBefore) * MS_PER_MIN;
+    (nowMs <= lateAt ? plan.send : plan.late).push(stage);
   }
-  return due;
+  return plan;
+}
+
+/** The stages to send for `booking` at `now` (the on-time half of `planStages`). */
+export function dueStages(input: DueStagesInput): ReminderStage[] {
+  return planStages(input).send;
 }
 
 /** The widest lead window (minutes) across configured stages — bounds the
