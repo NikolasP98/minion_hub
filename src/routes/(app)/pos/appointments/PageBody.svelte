@@ -99,6 +99,7 @@
   import { resolveCalendarInstant } from '$lib/components/scheduling/calendar-time';
   import { dispatchSellChargeHandoff } from '$lib/components/pos/sell-charge-handoff';
   import VoidRefundChoice, { type RefundChoice } from '$lib/components/pos/VoidRefundChoice.svelte';
+  import { refusalBody, refusalMessage } from '$lib/components/scheduling/kit/write-refusal';
 
   /** Bottom room so the last row clears the "+" (56) and the assistant launcher (48 + 3 gaps). */
   const FAB_ROOM = '--cal-fab-room:calc(56px + 48px + 3 * 12px + env(safe-area-inset-bottom, 0px))';
@@ -613,7 +614,7 @@
       return false;
     }
     if (!res.ok) {
-      toastError(m.sched_move_failed(), `HTTP ${res.status}`);
+      toastError(m.sched_move_failed(), refusalMessage(res.status, await refusalBody(res)));
       return false;
     }
     if (!silent) {
@@ -926,8 +927,10 @@
         body: JSON.stringify({ detach: true, overrideConflicts: true }),
       });
       if (!res.ok) {
-        const j = (await res.json().catch(() => ({}))) as { message?: string };
-        toastError(m.pos_appt_ctx_split_failed(), j.message ?? `HTTP ${res.status}`);
+        toastError(
+          m.pos_appt_ctx_split_failed(),
+          refusalMessage(res.status, await refusalBody(res)),
+        );
         break;
       }
     }

@@ -72,6 +72,7 @@
   } from './visit';
   import { serviceColumns } from './service-picker-columns';
   import { track } from '$lib/analytics/track';
+  import { refusalBody, refusalMessage } from './kit/write-refusal';
 
   /**
    * The serialized shape of `BookingDetail` — a client component must not import
@@ -591,16 +592,14 @@
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify(move),
           });
-      if (res.status === 409) {
-        const j = await res.json().catch(() => ({}));
-        err = (j.message as string | undefined) ?? m.sched_detail_conflict();
+      if (!res.ok) {
+        err = refusalMessage(res.status, await refusalBody(res));
         return;
       }
-      if (!res.ok) throw new Error(String(res.status));
       editOpen = false;
       await reloadDetail();
     } catch (e) {
-      err = e instanceof Error ? e.message : 'error';
+      err = m.sched_write_failed();
     } finally {
       busy = false;
     }
@@ -670,10 +669,13 @@
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ reorder: next }),
       });
-      if (!res.ok) throw new Error(String(res.status));
+      if (!res.ok) {
+        err = refusalMessage(res.status, await refusalBody(res));
+        return;
+      }
       await reloadDetail();
     } catch (e) {
-      err = e instanceof Error ? e.message : 'error';
+      err = m.sched_write_failed();
     } finally {
       svcBusyId = null;
     }
@@ -689,11 +691,14 @@
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ detach: true }),
       });
-      if (!res.ok) throw new Error(String(res.status));
+      if (!res.ok) {
+        err = refusalMessage(res.status, await refusalBody(res));
+        return;
+      }
       track('visit_service_separated', { members: detail?.visit?.members.length ?? 1 });
       await reloadDetail();
     } catch (e) {
-      err = e instanceof Error ? e.message : 'error';
+      err = m.sched_write_failed();
     } finally {
       svcBusyId = null;
     }
@@ -704,25 +709,30 @@
   // dialog's own failure message, never a silent no-op.
   let removeOpen = $state(false);
   let removeRow = $state<VisitRow | null>(null);
+  let removeFailure = $state<string | null>(null);
   function openRemove(row: VisitRow) {
     removeRow = row;
     removeOpen = true;
   }
   async function confirmRemoveService() {
     if (!removeRow || !detailIsCurrent) return;
+    removeFailure = null;
     const removedId = removeRow.id;
     const res = await fetch(`${apiBase}/${removedId}/group`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ removeService: true }),
     });
-    if (res.status === 409) {
-      const j = (await res.json().catch(() => ({}))) as { references?: string[] };
+    if (!res.ok) {
+      const j = await refusalBody(res);
       // Monitoring (owner ask 2026-10-07): a removal the payment gate blocked.
-      track('visit_service_remove_blocked', { references: (j.references ?? []).join(',') });
-      throw new Error('referenced');
+      if (res.status === 409)
+        track('visit_service_remove_blocked', {
+          references: ((j as { references?: string[] } | null)?.references ?? []).join(','),
+        });
+      removeFailure = refusalMessage(res.status, j);
+      throw new Error('refused'); // keeps ConfirmDialog open on failureMessage
     }
-    if (!res.ok) throw new Error(String(res.status));
     track('visit_service_removed', { members: detail?.visit?.members.length ?? 1 });
     if (removedId === anchorId) {
       // The anchor's row is gone server-side — re-fetching the same id 404s.
@@ -776,32 +786,36 @@
       if (res.ok)
         track('visit_service_added', { members: (detail.visit?.members.length ?? 1) + 1 });
       if (res.status === 409) {
-        const j = await res.json().catch(() => ({}));
         conflictEventTypeId = eventTypeId;
-        conflictMessage =
-          (j.message as string | undefined) ?? m.sched_detail_service_overlap_message();
         conflictOpen = true;
         return;
       }
-      if (!res.ok) throw new Error(String(res.status));
+      if (!res.ok) {
+        err = refusalMessage(res.status, await refusalBody(res));
+        return;
+      }
       await reloadDetail();
     } catch (e) {
-      err = e instanceof Error ? e.message : 'error';
+      err = m.sched_write_failed();
     } finally {
       svcBusyId = null;
     }
   }
   let conflictOpen = $state(false);
   let conflictEventTypeId = $state<string | null>(null);
-  let conflictMessage = $state('');
+  let overrideFailure = $state<string | null>(null);
   async function confirmAddOverride() {
     if (!detail || !detailIsCurrent || !conflictEventTypeId) return;
+    overrideFailure = null;
     const res = await fetch(`${apiBase}/${anchorId}/group`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ addEventTypeId: conflictEventTypeId, overrideConflicts: true }),
     });
-    if (!res.ok) throw new Error(String(res.status));
+    if (!res.ok) {
+      overrideFailure = refusalMessage(res.status, await refusalBody(res));
+      throw new Error('refused'); // keeps ConfirmDialog open on failureMessage
+    }
     track('visit_service_added', {
       members: (detail.visit?.members.length ?? 1) + 1,
       override: true,
@@ -873,10 +887,13 @@
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ addProductId: productId }),
       });
-      if (!res.ok) throw new Error(String(res.status));
+      if (!res.ok) {
+        err = refusalMessage(res.status, await refusalBody(res));
+        return;
+      }
       await reloadDetail();
     } catch (e) {
-      err = e instanceof Error ? e.message : 'error';
+      err = m.sched_write_failed();
     } finally {
       productBusyId = null;
     }
@@ -891,10 +908,13 @@
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ removeProductId: productId }),
       });
-      if (!res.ok) throw new Error(String(res.status));
+      if (!res.ok) {
+        err = refusalMessage(res.status, await refusalBody(res));
+        return;
+      }
       await reloadDetail();
     } catch (e) {
-      err = e instanceof Error ? e.message : 'error';
+      err = m.sched_write_failed();
     } finally {
       productBusyId = null;
     }
@@ -909,10 +929,13 @@
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ setProductQty: { productId, qty } }),
       });
-      if (!res.ok) throw new Error(String(res.status));
+      if (!res.ok) {
+        err = refusalMessage(res.status, await refusalBody(res));
+        return;
+      }
       await reloadDetail();
     } catch (e) {
-      err = e instanceof Error ? e.message : 'error';
+      err = m.sched_write_failed();
     } finally {
       productBusyId = null;
     }
@@ -1846,7 +1869,7 @@
   bind:open={removeOpen}
   title={m.sched_detail_service_remove_title({ service: removeRow?.title ?? '' })}
   message={m.sched_detail_service_remove_message()}
-  failureMessage={m.sched_detail_service_remove_blocked()}
+  failureMessage={removeFailure ?? m.sched_write_failed()}
   tone="danger"
   confirmLabel={m.sched_detail_service_remove()}
   onconfirm={confirmRemoveService}
@@ -1856,14 +1879,11 @@
 <ConfirmDialog
   bind:open={conflictOpen}
   title={m.sched_detail_service_overlap_title()}
-  message={conflictMessage || m.sched_detail_service_overlap_message()}
+  message={m.sched_detail_service_overlap_message()}
   confirmLabel={m.sched_detail_service_overlap_confirm()}
-  failureMessage={m.sched_book_unavailable()}
+  failureMessage={overrideFailure ?? m.sched_write_failed()}
   onconfirm={confirmAddOverride}
-  onclose={() => {
-    conflictEventTypeId = null;
-    conflictMessage = '';
-  }}
+  onclose={() => (conflictEventTypeId = null)}
 />
 
 <style>

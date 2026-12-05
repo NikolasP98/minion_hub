@@ -6968,6 +6968,8 @@
   "sched_detail_service_paid": "Paid",
   "sched_detail_service_remove": "Remove",
   "sched_detail_service_remove_blocked": "Already paid, invoiced or consumed — cancel it or separate it instead",
+  "sched_visit_last_service": "An appointment must keep at least one service.",
+  "sched_write_failed": "The change could not be saved. Please try again.",
   "sched_detail_service_remove_message": "The service is deleted from this appointment. Its payment and stock records are untouched; a paid service cannot be removed, only cancelled or separated.",
   "sched_detail_service_remove_title": "Remove {service} from this appointment?",
   "sched_detail_service_separate": "Separate into its own appointment",

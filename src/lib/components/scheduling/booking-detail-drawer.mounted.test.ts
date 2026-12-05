@@ -66,6 +66,10 @@ interface Net {
   hold: Record<string, ReturnType<typeof deferred<void>>>;
   writes: string[];
   gets: string[];
+  /** Spec 158: answer a write with this reply instead of `{ ok: true }`. */
+  writeReply?: (method: string, url: string, body: unknown) => Response | undefined;
+  /** Spec 158: writes reject like a network failure; reads keep working. */
+  throws?: boolean;
 }
 let net: Net;
 
@@ -78,7 +82,9 @@ beforeEach(() => {
       const method = init?.method ?? 'GET';
       if (method !== 'GET') {
         net.writes.push(`${method} ${url}`);
-        return Response.json({ ok: true });
+        if (net.throws) throw new TypeError('Failed to fetch');
+        const body = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
+        return net.writeReply?.(method, url, body) ?? Response.json({ ok: true });
       }
       net.gets.push(url);
       if (url.startsWith('/api/tags')) return Response.json({ tags: [] });
@@ -269,5 +275,104 @@ describe('an appointment that cannot be read (deep link to a deleted or other-or
     const view = render(BookingDetailDrawer, props('gone'));
     await view.findByText('This appointment could not be loaded.');
     expect(view.container.textContent).not.toContain('404');
+  });
+});
+
+describe('a refused write says why, never a status number (spec 158)', () => {
+  const ENGLISH_403 = { error: 'You do not have permission to perform this action.' };
+  const member = (id: string, seq: number) => ({
+    id,
+    seq,
+    eventTypeId: `et-${id}`,
+    eventTypeTitle: `Service ${id}`,
+    productId: null,
+    minutes: 30,
+    status: 'accepted',
+    paid: false,
+    price: null,
+    paidAmount: 0,
+    currency: null,
+    funding: 'cash',
+    ticketIds: [],
+    referenced: [],
+  });
+  const mountVisit = async () => {
+    net.details.V1 = detailOf('V1', 'Ana', {
+      visit: { groupId: 'g1', members: [member('V1', 0), member('V2', 1)] },
+      products: [{ productId: 'p1', name: 'Crema', unitPrice: 10, qty: 1, paid: false }],
+    });
+    const view = render(BookingDetailDrawer, props('V1'));
+    await view.findAllByRole('button', { name: 'Move down' });
+    return view;
+  };
+  const reply = (status: number, body: unknown) => () => Response.json(body, { status });
+  const errLine = (view: Awaited<ReturnType<typeof mountVisit>>) =>
+    waitFor(() => {
+      const bad = view.container.querySelector('.bad');
+      expect(bad).not.toBeNull();
+      return bad!.textContent!.trim();
+    });
+  /** Services' Remove buttons come first in the DOM, the product's last. */
+  const removeButtons = (view: Awaited<ReturnType<typeof mountVisit>>) =>
+    view.getAllByRole('button', { name: 'Remove' });
+  const removeService = async (view: Awaited<ReturnType<typeof mountVisit>>) => {
+    await fireEvent.click(removeButtons(view)[1]);
+    const dialog = await view.findByRole('alertdialog');
+    const confirm = Array.from(dialog.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Remove',
+    );
+    await fireEvent.click(confirm!);
+    return dialog;
+  };
+
+  it('reorder refused with 403 reads "no permission"', async () => {
+    const view = await mountVisit();
+    net.writeReply = reply(403, ENGLISH_403);
+    await fireEvent.click(view.getAllByRole('button', { name: 'Move down' })[0]);
+    expect(await errLine(view)).toBe("You don't have permission for this.");
+    expect(view.container.textContent).not.toContain('403');
+  });
+
+  it.each([
+    [
+      '409 referenced',
+      409,
+      { error: 'referenced', references: ['ticket'], message: 'x' },
+      'Already paid, invoiced or consumed — cancel it or separate it instead',
+    ],
+    [
+      '409 last_service',
+      409,
+      { error: 'last_service', message: 'x' },
+      'An appointment must keep at least one service.',
+    ],
+    ['403', 403, ENGLISH_403, "You don't have permission for this."],
+  ])(
+    'remove service refused with %s shows its own reason in the dialog',
+    async (_n, status, body, text) => {
+      const view = await mountVisit();
+      net.writeReply = reply(status, body);
+      const dialog = await removeService(view);
+      await waitFor(() =>
+        expect(dialog.querySelector('[role="alert"]')?.textContent?.trim()).toBe(text),
+      );
+    },
+  );
+
+  it('remove product refused with 500 reads the generic sentence', async () => {
+    const view = await mountVisit();
+    net.writeReply = reply(500, { message: 'Internal Error' });
+    const buttons = removeButtons(view);
+    await fireEvent.click(buttons[buttons.length - 1]);
+    expect(await errLine(view)).toBe('The change could not be saved. Please try again.');
+  });
+
+  it('separate on a network failure reads the generic sentence, not "Failed to fetch"', async () => {
+    const view = await mountVisit();
+    net.throws = true;
+    await fireEvent.click(
+      view.getAllByRole('button', { name: 'Separate into its own appointment' })[0],
+    );
+    expect(await errLine(view)).toBe('The change could not be saved. Please try again.');
   });
 });
