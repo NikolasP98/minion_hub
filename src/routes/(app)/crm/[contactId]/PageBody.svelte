@@ -62,6 +62,7 @@
   import { createBackNav } from '$lib/nav/back-nav.svelte';
   import { toastError, toastWarning } from '$lib/state/ui/toast.svelte';
   import { canAct, hasFeature } from '$lib/access/can.svelte';
+  import { bookingHref } from '$lib/components/scheduling/kit/booking-href';
   import { floatingLayer } from '$lib/components/ui/floating-layer.svelte';
   import {
     subscribeMessageCommitted,
@@ -1143,14 +1144,17 @@
       {#if data.bookings.length > 0}
         <ul class="bk-list">
           {#each data.bookings as b (b.id)}
+            {@const href = bookingHref(b.id)}
             <li class="bk-row">
-              <a
-                href="/scheduling/bookings?focus={b.id}"
-                class="bk-title"
-                title={b.title ?? m.crm_bookings_untitled()}
-              >
-                {b.title ?? m.crm_bookings_untitled()}
-              </a>
+              {#if href}
+                <a {href} class="bk-title" title={b.title ?? m.crm_bookings_untitled()}>
+                  {b.title ?? m.crm_bookings_untitled()}
+                </a>
+              {:else}
+                <span class="bk-title" title={b.title ?? m.crm_bookings_untitled()}>
+                  {b.title ?? m.crm_bookings_untitled()}
+                </span>
+              {/if}
               <span class="bk-date t-caption">{fmtBooking(b.startTime)}</span>
               <Badge>{(BOOKING_STATUS_LABEL[b.status] ?? (() => b.status))()}</Badge>
               <a
@@ -1277,6 +1281,7 @@
         {#if journey.length > 0}
           <div class="jmap">
             {#each journey as ms (ms.id)}
+              {@const href = ms.type === 'booking' ? bookingHref(ms.id.slice(3)) : undefined}
               <div class="jms" data-type={ms.type}>
                 <span class="jms-ic">
                   {#if ms.type === 'purchase'}<ShoppingBag size={iconSizes.sm} />
@@ -1285,12 +1290,8 @@
                   {:else if ms.type === 'ai'}<Sparkles size={iconSizes.sm} />
                   {:else}<MessageCircle size={iconSizes.sm} />{/if}
                 </span>
-                {#if ms.type === 'booking'}
-                  <a
-                    class="jms-label jms-link"
-                    href="/scheduling/bookings?focus={ms.id.slice(3)}"
-                    title={ms.label}>{ms.label}</a
-                  >
+                {#if href}
+                  <a class="jms-label jms-link" {href} title={ms.label}>{ms.label}</a>
                 {:else}
                   <span class="jms-label" title={ms.label}>{ms.label}</span>
                 {/if}
@@ -1936,12 +1937,14 @@
     border-top: 1px solid var(--hairline);
   }
   .bk-title {
-    color: var(--color-link);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .bk-title:hover {
+  a.bk-title {
+    color: var(--color-link);
+  }
+  a.bk-title:hover {
     text-decoration: underline;
   }
   .bk-date {

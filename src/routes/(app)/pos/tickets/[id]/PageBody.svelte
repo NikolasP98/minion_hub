@@ -31,6 +31,7 @@
   import VoidRefundChoice, { type RefundChoice } from '$lib/components/pos/VoidRefundChoice.svelte';
   import CorrectionFlow from '$lib/components/stock/CorrectionFlow.svelte';
   import { voidRefusalKey } from '$lib/components/scheduling/calendar-context-menu';
+  import { bookingHref } from '$lib/components/scheduling/kit/booking-href';
 
   type PageData = Granted<LoadedPageData['pos']>;
   let { data }: { data: PageData } = $props();
@@ -451,16 +452,10 @@
         >
           {#snippet cell(row: Line, col: DataColumn<Line>)}
             {#if col.key === 'description'}
+              {@const href = row.bookingId ? bookingHref(row.bookingId) : undefined}
               <span class="pay-method">
-                {#if row.bookingId}
-                  <!-- TODO(handoff): no calendar deep-link param exists yet —
-                       /pos/appointments keeps the open booking in local state
-                       only (`detailId`), and no route reads a `booking` search
-                       param, so a service line can only point at the bookings
-                       list. Wire a `?booking=<id>` param into
-                       src/routes/(app)/pos/appointments/+page.svelte (and the
-                       shared calendar page kit) and switch this href to it. -->
-                  <a class="link" href="/scheduling/bookings">{row.description}</a>
+                {#if href}
+                  <a class="link" {href}>{row.description}</a>
                 {:else}
                   <span>{row.description}</span>
                 {/if}

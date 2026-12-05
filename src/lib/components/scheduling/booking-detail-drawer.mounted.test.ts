@@ -263,3 +263,11 @@ describe('reminder follow-up (spec 139)', () => {
     expect(b.queryByText('Reminder follow-up')).toBeNull();
   });
 });
+
+describe('an appointment that cannot be read (deep link to a deleted or other-org id)', () => {
+  it('a 404 shows the "could not be loaded" message, not the status number', async () => {
+    const view = render(BookingDetailDrawer, props('gone'));
+    await view.findByText('This appointment could not be loaded.');
+    expect(view.container.textContent).not.toContain('404');
+  });
+});

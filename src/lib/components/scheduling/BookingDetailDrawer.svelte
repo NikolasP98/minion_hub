@@ -360,7 +360,9 @@
       } catch (e) {
         if (token !== gen) return;
         detail = null;
-        err = e instanceof Error ? e.message : 'error';
+        // 404 = deleted or another org's appointment: the empty state's own
+        // "could not be loaded" message says it in words, not "404".
+        err = e instanceof Error ? (e.message === '404' ? null : e.message) : 'error';
       } finally {
         if (token === gen) loading = false;
       }
