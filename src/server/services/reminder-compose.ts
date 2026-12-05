@@ -20,6 +20,9 @@ export interface ReminderContext {
   staffName: string | null;
   /** Appointment start, preformatted for the recipient (date + time, resource tz). */
   whenText: string;
+  /** The appointment's calendar day relative to the send, in the resource tz (spec 139 §6).
+   *  Absent: the stage's usual day (24h → tomorrow, 2h → today). */
+  dayRelation?: 'today' | 'tomorrow' | 'later';
   fromName: string;
   locale: string;
 }
@@ -378,7 +381,8 @@ export function sampleContext(opts: {
   };
 }
 
-/** Deterministic Spanish template per stage. Always safe to send. */
+/** Deterministic Spanish template per stage. Always safe to send. The day word
+ *  ("hoy" / "mañana") comes from `dayRelation`, never from the stage alone. */
 export function reminderTemplate(c: ReminderContext): string {
   const hi = c.attendeeName ? `Hola ${c.attendeeName} 👋` : 'Hola 👋';
   const con = c.staffName ? ` con ${c.staffName}` : '';
@@ -386,11 +390,27 @@ export function reminderTemplate(c: ReminderContext): string {
   switch (c.stage) {
     case 'confirmation':
       return `${hi} Tu cita de ${svc}${con} en ${c.fromName} quedó agendada para el ${c.whenText}. ¡Te esperamos! Si necesitas reprogramar, escríbenos por aquí.`;
-    case '2h':
-      return `${hi} Te recordamos que tu cita de ${svc}${con} en ${c.fromName} es hoy a las ${c.whenText}. ¿Confirmas tu asistencia? 😊`;
+    case '2h': {
+      const day = c.dayRelation ?? 'today';
+      const when =
+        day === 'today'
+          ? `hoy a las ${c.whenText}`
+          : day === 'tomorrow'
+            ? `mañana, ${c.whenText}`
+            : `el ${c.whenText}`;
+      return `${hi} Te recordamos que tu cita de ${svc}${con} en ${c.fromName} es ${when}. ¿Confirmas tu asistencia? 😊`;
+    }
     case '24h':
-    default:
-      return `${hi} Te recordamos tu cita de ${svc}${con} en ${c.fromName} para mañana, ${c.whenText}. ¿Confirmas tu asistencia? 😊`;
+    default: {
+      const day = c.dayRelation ?? 'tomorrow';
+      const when =
+        day === 'today'
+          ? `hoy, ${c.whenText}`
+          : day === 'tomorrow'
+            ? `mañana, ${c.whenText}`
+            : `el ${c.whenText}`;
+      return `${hi} Te recordamos tu cita de ${svc}${con} en ${c.fromName} para ${when}. ¿Confirmas tu asistencia? 😊`;
+    }
   }
 }
 

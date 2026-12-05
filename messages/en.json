@@ -7047,6 +7047,8 @@
   "inboxKind_package_expiring": "Package expiring",
   "inboxKind_plan_overdue": "Plan overdue",
   "inboxKind_finance_sync_failed": "Finance sync failed",
+  "inboxKind_reminders_account_unlinked": "Reminders: WhatsApp disconnected",
+  "inboxKind_reminders_send_failed": "Reminders not sent",
   "inboxKind_pos_sunat_pending": "Pending with SUNAT",
   "inboxKind_crm_dni_pending": "DNI pending",
   "inboxKind_crm_birthday": "Birthday",

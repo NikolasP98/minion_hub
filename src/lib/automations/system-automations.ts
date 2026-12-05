@@ -45,6 +45,8 @@ export interface SystemAutomation {
   wiring: AutomationWiring;
 }
 
+// TODO(handoff): `/api/pos/shifts/auto-close` (vercel.json, hourly, spec 148) is missing from this list; adding
+// it needs `automation_pos_shift_auto_close_{title,desc}` messages (es, en). meta proposals/2026-10-10-hub-inbox-notifications-reminders.md.
 /** Verified against `crontab -l` on 152.53.91.108 + vercel.json on 2026-09-13. */
 export const SYSTEM_AUTOMATIONS: SystemAutomation[] = [
   // ── Scheduled on netcup — cadence verified against `crontab -l` ──────────
@@ -116,6 +118,18 @@ export const SYSTEM_AUTOMATIONS: SystemAutomation[] = [
     wiring: 'vercel',
   },
 
+  // ── On netcup, line commented out ─────────────────────────────────────────
+  // Added to the crontab 2026-11-25 01:30 (spec 139 first launch) and commented out the same day:
+  // the chosen WhatsApp number (FACES OFICIAL, ending 526) was never paired, so every send failed.
+  // Resume per spec 139 §6: choose a linked number on Recordatorios with reminders off, then
+  // uncomment the line and turn reminders on. Late stages are skipped, not sent, after the pause.
+  {
+    path: '/api/scheduling/reminders/tick',
+    key: 'reminders',
+    cadence: 'minute',
+    wiring: 'paused',
+  },
+
   // ── Built + allowlisted, NOT in `crontab -l` ─────────────────────────────
   // Dropped from the crontab on 2026-07-25 (Supabase pool-drain recovery lane)
   // and never restored. Their modules have no production usage yet; restore each
@@ -127,12 +141,6 @@ export const SYSTEM_AUTOMATIONS: SystemAutomation[] = [
     path: '/api/brains/reconcile/tick',
     key: 'brains_reconcile',
     cadence: 'daily',
-    wiring: 'unscheduled',
-  },
-  {
-    path: '/api/scheduling/reminders/tick',
-    key: 'reminders',
-    cadence: 'minute',
     wiring: 'unscheduled',
   },
   {

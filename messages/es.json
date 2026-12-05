@@ -7047,6 +7047,8 @@
   "inboxKind_package_expiring": "Paquete por vencer",
   "inboxKind_plan_overdue": "Plan atrasado",
   "inboxKind_finance_sync_failed": "Sincronización fallida",
+  "inboxKind_reminders_account_unlinked": "Recordatorios: WhatsApp desconectado",
+  "inboxKind_reminders_send_failed": "Recordatorios sin enviar",
   "inboxKind_pos_sunat_pending": "Pendiente SUNAT",
   "inboxKind_crm_dni_pending": "DNI pendiente",
   "inboxKind_crm_birthday": "Cumpleaños",

@@ -4,7 +4,7 @@ import type { CoreCtx } from '$server/auth/core-ctx';
 import { schedReminders } from '$server/db/pg-reminders-schema';
 import type { ReminderStage } from '$server/db/pg-reminders-schema';
 import {
-  dueStages,
+  planStages,
   expandRoles,
   resolveRecipient,
   keywordVerdict,
@@ -35,6 +35,7 @@ import { agedUnclearVerdicts, lastInboundAt, logVerdict, openCase } from './reco
 import { BookingTransitionError, setBookingStatus } from './scheduling-bookings.service';
 import { gatewayCall } from '$lib/server/gateway-rpc';
 import { insertMessages } from './messages.service';
+import { dateKeyAddDays, instantDateKey } from '$lib/time/zoned';
 
 export interface ReminderRunResult {
   sent: number;
@@ -75,10 +76,29 @@ function formatWhen(startIso: string, timezone: string, locale: string): string 
   }
 }
 
+/** Today / tomorrow / later for the appointment, by calendar date in the resource's timezone. */
+export function dayRelation(
+  startIso: string,
+  timezone: string,
+  now: Date,
+): 'today' | 'tomorrow' | 'later' | undefined {
+  try {
+    const start = instantDateKey(new Date(startIso), timezone);
+    const today = instantDateKey(now, timezone);
+    if (start === today) return 'today';
+    if (start === dateKeyAddDays(today, 1)) return 'tomorrow';
+    return 'later';
+  } catch {
+    return undefined; // unknown timezone: the template names the date only
+  }
+}
+
 /**
  * Process one org's due reminders. Claims each (booking, stage) by inserting a
  * row first (unique on org+booking+stage) so overlapping ticks never double-send,
  * then composes + sends via the gateway and records the outcome + a ledger entry.
+ * A stage past its time (spec 139 §6) is claimed and recorded `skipped` / `late`
+ * instead, outside the send budget, so it is never sent on a later tick.
  */
 export async function processOrgReminders(
   ctx: CoreCtx,
@@ -137,7 +157,7 @@ export async function processOrgReminders(
     if (budget <= 0) break;
     // Timing eligibility is per-stage; per-combo dedup is the claim insert below,
     // so pass an empty sent-set and let each (channel, role) claim guard itself.
-    const due = dueStages({
+    const plan = planStages({
       booking: {
         startTime: new Date(b.start_time),
         createdAt: new Date(b.created_at),
@@ -155,7 +175,11 @@ export async function processOrgReminders(
       staffEmail: b.staff_email,
     };
 
-    for (const stage of due) {
+    const work = [
+      ...plan.late.map((stage) => ({ stage, late: true })),
+      ...plan.send.map((stage) => ({ stage, late: false })),
+    ];
+    for (const { stage, late } of work) {
       if (budget <= 0) break;
       for (const chan of channels) {
         if (budget <= 0) break;
@@ -163,10 +187,12 @@ export async function processOrgReminders(
           if (budget <= 0) break;
           const comboKey = `${b.id}|${stage.key}|${chan.channel}|${role}`;
           if (doneCombos.has(comboKey)) continue;
-          budget -= 1;
+          // A late skip sends nothing, so it does not use the send budget.
+          if (!late) budget -= 1;
           const recipient = resolveRecipient(chan.channel, role as RecipientRole, contacts);
 
           // Claim the (booking, stage, channel, role) slot — skip on race.
+          // The insert must be `sending` (DB transition trigger); a late claim is finalised `skipped` below.
           const claimed = await withOrgCore(ctx, (tx) =>
             tx
               .insert(schedReminders)
@@ -214,6 +240,13 @@ export async function processOrgReminders(
                 ),
             );
 
+          // Past its time (paused tick, or booked too late for this stage): never sent (spec 139 §6).
+          if (late) {
+            await finalize('skipped', { error: 'late' });
+            result.skipped += 1;
+            continue;
+          }
+
           // Opt-out only silences the client; staff notifications still go out.
           if ((optedOut && role === 'client') || !recipient) {
             await finalize('skipped', {
@@ -229,6 +262,7 @@ export async function processOrgReminders(
             serviceTitle: b.service_title,
             staffName: b.staff_name,
             whenText: formatWhen(b.start_time, b.timezone, config.locale),
+            dayRelation: dayRelation(b.start_time, b.timezone, now),
             fromName: config.fromName || 'tu negocio',
             locale: config.locale,
           };
@@ -246,6 +280,9 @@ export async function processOrgReminders(
             ) {
               text = `${text}\n\n${confirmCta(config.locale)}`;
             }
+            // TODO(handoff): spec 139 §6 - sends go through the hub's SYSTEM gateway, not the org's lease
+            // (`gatewayCallAsUser(..., undefined, { orgId })`). Fine while the chosen account lives there; needed
+            // when the picker lacks the org's number or the number moves gateway. meta proposals/2026-10-10-hub-inbox-notifications-reminders.md.
             const res = await gatewayCall<{ messageId?: string; id?: string }>('channels.send', {
               channel: chan.channel,
               to: recipient,
@@ -299,6 +336,8 @@ export async function processOrgReminders(
               role,
               errName(e),
             );
+            // TODO(handoff): spec 139 §6 - a failed send is never retried; staff get the `reminders.send_failed`
+            // inbox notice instead. A capped retry (before the stage turns late) is open in the same proposal.
             await finalize('failed', {
               error: msg.slice(0, 500),
               ...(text ? { content: text } : {}),

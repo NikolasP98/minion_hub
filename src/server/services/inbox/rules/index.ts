@@ -10,6 +10,7 @@ import { crmDniPendingRule } from './crm-dni-pending';
 import { crmBirthdayRule } from './crm-birthday';
 import { appointmentReconfirmRule } from './appointment-reconfirm';
 import { sunatPendingRule } from './sunat-pending';
+import { remindersFailingRule } from './reminders-failing';
 import type { Rule } from './types';
 
 export type { Rule, RuleResult } from './types';
@@ -25,6 +26,8 @@ export type { Rule, RuleResult } from './types';
 // the way the other rules rely on a table. Build this once the gateway (or a
 // sync job) persists channel session state into a queryable column — do not
 // invent one here. See proposals/2026-10-10-hub-inbox-notifications-reminders.md.
+// Narrow exception: `reminders-failing.ts` asks that RPC (outside the DB transaction) only for the
+// accounts an org chose for reminders, and leaves its notice untouched when the gateway is silent.
 export const INBOX_RULES: Rule[] = [
   appointmentOverdueRule,
   visitUnpaidRule,
@@ -38,4 +41,5 @@ export const INBOX_RULES: Rule[] = [
   crmBirthdayRule,
   appointmentReconfirmRule,
   sunatPendingRule,
+  remindersFailingRule,
 ];

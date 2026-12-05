@@ -47,6 +47,25 @@ describe('reminderTemplate', () => {
     expect(h2).toContain('hoy');
   });
 
+  // Spec 139 §6: the day word comes from the dates, not from the stage.
+  it('24h names today, tomorrow or the date from dayRelation', () => {
+    const at = (dayRelation: 'today' | 'tomorrow' | 'later') =>
+      reminderTemplate({ ...base, stage: '24h', dayRelation });
+    expect(at('today')).toContain('para hoy, viernes 20 de junio');
+    expect(at('today')).not.toContain('mañana');
+    expect(at('tomorrow')).toContain('para mañana, viernes 20 de junio');
+    expect(at('later')).toContain('para el viernes 20 de junio');
+    expect(at('later')).not.toMatch(/mañana|hoy/);
+  });
+
+  it('2h says hoy or mañana from dayRelation (an appointment after midnight)', () => {
+    const at = (dayRelation: 'today' | 'tomorrow') =>
+      reminderTemplate({ ...base, stage: '2h', dayRelation });
+    expect(at('today')).toContain('es hoy a las');
+    expect(at('tomorrow')).toContain('es mañana, viernes 20 de junio');
+    expect(at('tomorrow')).not.toContain('hoy');
+  });
+
   it('handles missing name and staff gracefully', () => {
     const t = reminderTemplate({ ...base, attendeeName: null, staffName: null });
     expect(t).toContain('Hola 👋');

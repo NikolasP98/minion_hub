@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   dueStages,
+  planStages,
+  lateGraceMinutes,
   maxLeadMinutes,
   expandRoles,
   resolveRecipient,
@@ -109,20 +111,130 @@ describe('dueStages', () => {
     expect(due).toHaveLength(0);
   });
 
-  it('collapses multiple due stages when a booking is created inside both windows', () => {
-    // Created only 90 min before start: confirmation + 2h both due (24h window already elapsed → still "open" since fireAt is in the past, so 24h is also due).
-    const due = dueStages({
-      booking: booking({ created: '2026-06-20T13:30:00Z' }),
+  it('a booking made inside the 2h window gets the confirmation and the 2h, not a late 24h', () => {
+    // Created 100 min before start: the 24h window opened 22 h ago (late); the 2h one 20 min ago (on time).
+    const plan = planStages({
+      booking: booking({ created: '2026-06-20T13:20:00Z' }),
       stages: STAGES,
-      now: iso('2026-06-20T13:30:00Z'),
+      now: iso('2026-06-20T13:20:00Z'),
       sentStageKeys: [],
     });
-    expect(keys(due)).toEqual(['24h', '2h', 'confirmation']);
+    expect(keys(plan.send)).toEqual(['2h', 'confirmation']);
+    expect(keys(plan.late)).toEqual(['24h']);
   });
 
   it('maxLeadMinutes returns the widest time-based window', () => {
     expect(maxLeadMinutes(STAGES)).toBe(1440);
     expect(maxLeadMinutes([{ key: 'confirmation' }])).toBe(0);
+  });
+});
+
+// Spec 139 §6: after a pause, nothing late is sent; late stages are reported so the caller records them.
+describe('planStages: late stages are skipped', () => {
+  const LIMA_TODAY_16 = '2026-12-05T21:00:00Z'; // Sat 5 Dec 16:00 in Lima (UTC-5)
+  const LIMA_TODAY_09 = '2026-12-05T14:00:00Z'; // Sat 5 Dec 09:00 in Lima
+
+  it('grace is a quarter of the lead time, 10 min to 4 h', () => {
+    expect(lateGraceMinutes(1440)).toBe(240); // 24h: sent while >= 20 h remain
+    expect(lateGraceMinutes(120)).toBe(30); // 2h: sent while >= 90 min remain
+    expect(lateGraceMinutes(20)).toBe(10); // floor
+    expect(lateGraceMinutes(10_080)).toBe(240); // a week ahead: cap
+  });
+
+  it('booking made last week for today 16:00, first tick at 09:00 after a pause: nothing is sent', () => {
+    const plan = planStages({
+      booking: booking({ start: LIMA_TODAY_16, created: '2026-11-28T15:00:00Z' }),
+      stages: STAGES,
+      now: iso(LIMA_TODAY_09),
+      sentStageKeys: [],
+    });
+    expect(plan.send).toEqual([]);
+    expect(keys(plan.late)).toEqual(['24h', 'confirmation']);
+  });
+
+  it('the same booking still gets its 2h reminder at 14:00, on time', () => {
+    const plan = planStages({
+      booking: booking({ start: LIMA_TODAY_16, created: '2026-11-28T15:00:00Z' }),
+      stages: STAGES,
+      now: iso('2026-12-05T19:00:00Z'), // 14:00 in Lima
+      sentStageKeys: ['confirmation', '24h'],
+    });
+    expect(keys(plan.send)).toEqual(['2h']);
+    expect(plan.late).toEqual([]);
+  });
+
+  it('booking made 10 minutes ago for the day after tomorrow: the confirmation is sent', () => {
+    const plan = planStages({
+      booking: booking({ start: '2026-12-07T21:00:00Z', created: '2026-12-05T13:50:00Z' }),
+      stages: STAGES,
+      now: iso(LIMA_TODAY_09),
+      sentStageKeys: [],
+    });
+    expect(keys(plan.send)).toEqual(['confirmation']);
+    expect(plan.late).toEqual([]);
+  });
+
+  it('the 24h stage is sent while 20 h or more remain, late after', () => {
+    const at = (now: string) =>
+      planStages({
+        booking: booking(),
+        stages: STAGES,
+        now: iso(now),
+        sentStageKeys: ['confirmation'],
+      });
+    expect(keys(at('2026-06-19T19:00:00Z').send)).toEqual(['24h']); // exactly 20 h before
+    expect(keys(at('2026-06-19T19:01:00Z').late)).toEqual(['24h']);
+  });
+
+  it('the 2h stage is sent while 90 min or more remain, late after', () => {
+    const at = (now: string) =>
+      planStages({
+        booking: booking(),
+        stages: STAGES,
+        now: iso(now),
+        sentStageKeys: ['confirmation', '24h'],
+      });
+    expect(keys(at('2026-06-20T13:30:00Z').send)).toEqual(['2h']);
+    expect(keys(at('2026-06-20T13:31:00Z').late)).toEqual(['2h']);
+  });
+
+  it('the confirmation is on time for 6 h after the booking is made', () => {
+    const at = (now: string) =>
+      planStages({
+        booking: booking(),
+        stages: [{ key: 'confirmation' }],
+        now: iso(now),
+        sentStageKeys: [],
+      });
+    expect(keys(at('2026-06-10T06:00:00Z').send)).toEqual(['confirmation']);
+    expect(keys(at('2026-06-10T06:01:00Z').late)).toEqual(['confirmation']);
+  });
+
+  it('a recorded stage is neither sent nor late; a started appointment yields nothing', () => {
+    const recorded = planStages({
+      booking: booking(),
+      stages: STAGES,
+      now: iso('2026-06-20T14:00:00Z'),
+      sentStageKeys: ['confirmation', '24h', '2h'],
+    });
+    expect(recorded).toEqual({ send: [], late: [] });
+    const started = planStages({
+      booking: booking(),
+      stages: STAGES,
+      now: iso('2026-06-20T15:00:00Z'),
+      sentStageKeys: [],
+    });
+    expect(started).toEqual({ send: [], late: [] });
+  });
+
+  it('dueStages is the on-time half of planStages', () => {
+    const input = {
+      booking: booking({ start: LIMA_TODAY_16, created: '2026-11-28T15:00:00Z' }),
+      stages: STAGES,
+      now: iso(LIMA_TODAY_09),
+      sentStageKeys: [],
+    };
+    expect(dueStages(input)).toEqual(planStages(input).send);
   });
 });
 

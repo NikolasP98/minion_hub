@@ -45,6 +45,8 @@ const KIND_LABELS: Record<string, () => string> = {
   'package.expiring': () => m.inboxKind_package_expiring(),
   'plan.overdue': () => m.inboxKind_plan_overdue(),
   'finance.sync_failed': () => m.inboxKind_finance_sync_failed(),
+  'reminders.send_failed': () => m.inboxKind_reminders_send_failed(),
+  'reminders.account_unlinked': () => m.inboxKind_reminders_account_unlinked(),
   'pos.sunat_pending': () => m.inboxKind_pos_sunat_pending(),
   'crm.dni_pending': () => m.inboxKind_crm_dni_pending(),
   'crm.birthday': () => m.inboxKind_crm_birthday(),
