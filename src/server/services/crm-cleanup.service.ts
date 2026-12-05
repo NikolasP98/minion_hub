@@ -266,20 +266,16 @@ export async function findDuplicates(
   const ownerClause = ownerId ? sql`and c.owner_id = ${ownerId}` : sql``;
   const rows = (await withOrgCore(ctx, (tx) =>
     tx.execute(sql`
-      with msgs as (
-        select ci.contact_id, count(*) n
-        from crm_contact_identities ci
-        join messages m on m.org_id = ci.org_id and m.channel = ci.channel and m.chat_id = ci.external_id
-        where m.is_bot is not true group by ci.contact_id
-      )
+      -- crm_contact_activity_stats.message_count is the same non-bot ledger count,
+      -- kept exact at commit by triggers (20260825100000); no messages scan here.
       select c.id, c.display_name,
              nullif(c.custom_fields->>'dni','') as dni,
              nullif(c.custom_fields->>'telefono','') as phone,
              coalesce(c.custom_fields, '{}'::jsonb) as custom_fields,
-             coalesce(mm.n, 0) as messages,
+             coalesce(s.message_count, 0) as messages,
              coalesce(ids.list, '[]'::json) as identities
       from crm_contacts c
-      left join msgs mm on mm.contact_id = c.id
+      left join crm_contact_activity_stats s on s.contact_id = c.id and s.org_id = c.org_id
       left join lateral (
         select json_agg(json_build_object('channel', i.channel, 'value', coalesce(nullif(i.handle,''), i.external_id), 'externalId', i.external_id, 'handle', i.handle)) as list
         from crm_contact_identities i
@@ -383,19 +379,15 @@ export async function findBlanks(
   const ownerClause = ownerId ? sql`and c.owner_id = ${ownerId}` : sql``;
   const rows = (await withOrgCore(ctx, (tx) =>
     tx.execute(sql`
-      with msgs as (
-        select ci.contact_id, count(*) n
-        from crm_contact_identities ci
-        join messages m on m.org_id = ci.org_id and m.channel = ci.channel and m.chat_id = ci.external_id
-        where m.is_bot is not true group by ci.contact_id
-      )
+      -- crm_contact_activity_stats.message_count is the same non-bot ledger count,
+      -- kept exact at commit by triggers (20260825100000); no messages scan here.
       select c.id, c.display_name,
              nullif(c.custom_fields->>'dni','') as dni,
              nullif(c.custom_fields->>'telefono','') as phone,
-             coalesce(mm.n, 0) as messages,
+             coalesce(s.message_count, 0) as messages,
              coalesce(ids.list, '[]'::json) as identities
       from crm_contacts c
-      left join msgs mm on mm.contact_id = c.id
+      left join crm_contact_activity_stats s on s.contact_id = c.id and s.org_id = c.org_id
       left join lateral (
         select json_agg(json_build_object('channel', i.channel, 'value', coalesce(nullif(i.handle,''), i.external_id), 'externalId', i.external_id, 'handle', i.handle)) as list
         from crm_contact_identities i
@@ -403,7 +395,7 @@ export async function findBlanks(
       ) ids on true
       where c.org_id = ${ctx.tenantId} and c.deleted_at is null ${ownerClause}
         and char_length(regexp_replace(coalesce(c.display_name, ''), '[^[:alnum:]]+', '', 'g')) <= 1
-      order by coalesce(mm.n, 0) desc
+      order by coalesce(s.message_count, 0) desc, c.id
     `),
   )) as unknown as Array<{
     id: string;
