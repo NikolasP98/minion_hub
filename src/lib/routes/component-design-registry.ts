@@ -252,11 +252,11 @@ export const COMPONENT_DESIGN_REGISTRY = [
       keywords: ['input', 'text field', 'textbox', 'search', 'email', 'password'],
       a11y: {
         role: 'textbox (searchbox when type="search")',
-        name: '`label` — optional by type today, but an Input without it has no name (proposal slice S4b makes it required)',
+        name: 'required by type (FieldName): `label` (a visible <label>), `labelledBy` / `aria-labelledby` (the id of a visible label elsewhere, such as a column header or the hub FormField label, which hands out `aria-labelledby` with its control props) or `ariaLabel` / `aria-label` when nothing on screen names it; a native spelling wins over its camelCase twin',
         focus: 'native; error is linked through aria-describedby and aria-invalid',
       },
       do: [
-        'Always pass `label`; use `helper` for the format hint, `error` for the validation message',
+        'Pass `label` (or reuse a visible label with `labelledBy`); use `helper` for the format hint, `error` for the validation message',
         'Use `type="email"` / `"url"` so phones show the right keyboard',
       ],
       dont: ['Hand-write <input> with a local style', 'Put the label text in `placeholder` only'],
@@ -280,10 +280,13 @@ export const COMPONENT_DESIGN_REGISTRY = [
       keywords: ['textarea', 'multiline', 'notes', 'comment', 'message'],
       a11y: {
         role: 'textbox (multi-line)',
-        name: '`label` — optional by type today; without it the field has no name',
+        name: 'required by type (FieldName): `label` (a visible <label>), `labelledBy` / `aria-labelledby` (the id of a visible label elsewhere, such as a column header or the hub FormField label, which hands out `aria-labelledby` with its control props) or `ariaLabel` / `aria-label` when nothing on screen names it; a native spelling wins over its camelCase twin',
         focus: 'native; error is linked through aria-describedby and aria-invalid',
       },
-      do: ['Always pass `label`', 'Set `rows` to the expected length of the text'],
+      do: [
+        'Pass `label` (or reuse a visible label with `labelledBy`)',
+        'Set `rows` to the expected length of the text',
+      ],
       dont: ['Hand-write <textarea> with a local style'],
       example: 'atoms-inputs-textarea--default',
       replaces: ['raw <textarea>'],
@@ -305,7 +308,7 @@ export const COMPONENT_DESIGN_REGISTRY = [
       keywords: ['select', 'dropdown', 'choose', 'options', 'picker'],
       a11y: {
         role: 'combobox (native select)',
-        name: '`label` — optional by type today; without it the select has no name',
+        name: 'required by type (FieldName): `label` (a visible <label>), `labelledBy` / `aria-labelledby` (the id of a visible label elsewhere, such as a column header or the hub FormField label, which hands out `aria-labelledby` with its control props) or `ariaLabel` / `aria-label` when nothing on screen names it; a native spelling wins over its camelCase twin',
         keys: ['native: arrows, type-ahead, Enter / Space open'],
         focus: 'native',
       },
@@ -525,7 +528,7 @@ export const COMPONENT_DESIGN_REGISTRY = [
       keywords: ['select', 'dropdown', 'choose', 'options', 'picker'],
       a11y: {
         role: 'combobox (native select)',
-        name: '`label` — optional by type today; without it the select has no name',
+        name: 'required by type (FieldName): `label` (a visible <label>), `labelledBy` / `aria-labelledby` (the id of a visible label elsewhere, such as a column header or the hub FormField label, which hands out `aria-labelledby` with its control props) or `ariaLabel` / `aria-label` when nothing on screen names it; a native spelling wins over its camelCase twin',
         keys: ['native: arrows, type-ahead, Enter / Space open'],
         focus: 'native',
       },

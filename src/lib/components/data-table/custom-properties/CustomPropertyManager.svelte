@@ -1304,6 +1304,7 @@
             <div class="option-row" class:option-archived={!!option.archivedAt}>
               <Input
                 size="sm"
+                ariaLabel={m.custom_columns_option_name()}
                 value={option.label}
                 maxlength={CUSTOM_PROPERTY_LABEL_MAX}
                 disabled={!!option.archivedAt}
@@ -1398,6 +1399,7 @@
             {:else}
               <Input
                 size="sm"
+                ariaLabel={m.custom_columns_default()}
                 type={type === 'number' ? 'number' : 'text'}
                 bind:value={defaultText}
               />

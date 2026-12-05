@@ -61,6 +61,7 @@
   <div class="flex items-end gap-2 max-w-sm">
     <Input
       bind:value
+      ariaLabel={m.account_security_usernameTitle()}
       placeholder={m.account_security_usernamePlaceholder()}
       error={error ?? undefined}
       disabled={saving}

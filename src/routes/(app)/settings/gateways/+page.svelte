@@ -213,12 +213,14 @@
       </div>
       <div class="p-4 space-y-3">
         <Input
+          ariaLabel={m.hosts_name()}
           bind:value={name}
           placeholder={m.hosts_namePlaceholder()}
           class="w-full font-mono"
           disabled={!!repairDraft || addUnknown}
         />
         <Input
+          ariaLabel={m.hosts_url()}
           bind:value={url}
           type="url"
           placeholder={m.hosts_urlPlaceholder()}
@@ -226,6 +228,7 @@
           disabled={!!repairDraft || addUnknown}
         />
         <Input
+          ariaLabel={m.hosts_token()}
           bind:value={token}
           type="password"
           placeholder={m.hosts_tokenPlaceholder()}
@@ -271,12 +274,14 @@
             {#if editingId === host.id}
               <div class="p-3 space-y-2">
                 <Input
+                  ariaLabel={m.hosts_name()}
                   bind:value={editName}
                   size="sm"
                   placeholder={m.hosts_namePlaceholder()}
                   class="w-full font-mono"
                 />
                 <Input
+                  ariaLabel={m.hosts_url()}
                   bind:value={editUrl}
                   type="url"
                   size="sm"
@@ -284,6 +289,7 @@
                   class="w-full font-mono"
                 />
                 <Input
+                  ariaLabel={m.hosts_token()}
                   bind:value={editToken}
                   type="password"
                   size="sm"

@@ -200,16 +200,32 @@ export function extractComponentProps(
 
     // Defaults live in the `$props()` destructuring: the svelte2tsx output for a local file, the
     // published `.svelte` next to a package's `.svelte.d.ts` (declarations carry no defaults).
-    const declarationFile = [...byName.values()][0]?.symbol.declarations?.[0]?.getSourceFile();
-    const packageSource = declarationFile?.fileName.endsWith('.svelte.d.ts')
-      ? declarationFile.fileName.slice(0, -'.d.ts'.length)
-      : undefined;
-    const pattern =
-      packageSource && existsSync(packageSource)
+    // Read the component's own file first: a shared name union (FieldName in the package FormField)
+    // may declare its first props. Then the other declaring files, for a prop the component only
+    // forwards (PickerCombobox's `placeholder` falls back to Combobox's default).
+    const patternOf = (file: ts.SourceFile) => {
+      const packageSource = file.fileName.endsWith('.svelte.d.ts')
+        ? file.fileName.slice(0, -'.d.ts'.length)
+        : undefined;
+      return packageSource && existsSync(packageSource)
         ? propsPattern(svelteTsx(packageSource))
-        : declarationFile
-          ? propsPattern(declarationFile.text)
-          : new Map<string, { default?: string; bindable: boolean }>();
+        : propsPattern(file.text);
+    };
+    const ownFile = local ? local + VIRTUAL : `/${entry.exportName}.svelte.d.ts`;
+    const files = [
+      ...new Set(
+        [...byName.values()].flatMap(
+          ({ symbol }) => symbol.declarations?.[0]?.getSourceFile() ?? [],
+        ),
+      ),
+    ].sort((a, b) => Number(b.fileName.endsWith(ownFile)) - Number(a.fileName.endsWith(ownFile)));
+    const patterns = files.map(patternOf);
+    const pattern = new Map<string, { default?: string; bindable: boolean }>();
+    for (const name of byName.keys()) {
+      const found = patterns.map((map) => map.get(name)).filter((entry) => entry !== undefined);
+      const withValue = found.find((entry) => entry.default !== undefined || entry.bindable);
+      if (withValue ?? found[0]) pattern.set(name, withValue ?? found[0]!);
+    }
 
     const props = [...byName.entries()]
       .map(([name, { symbol, requiredIn }]): ExtractedProp => {

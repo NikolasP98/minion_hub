@@ -4693,6 +4693,7 @@
                       {:else}
                         <Input
                           size="sm"
+                          ariaLabel={m.data_table_bulk_edit_value()}
                           type={rules.type === 'number' ? 'number' : 'text'}
                           bind:value={bulkEditValue}
                         />
@@ -4717,6 +4718,7 @@
                       {:else}
                         <Input
                           size="sm"
+                          ariaLabel={m.data_table_bulk_edit_value()}
                           type={bt === 'number' ? 'number' : 'text'}
                           bind:value={bulkEditValue}
                         />

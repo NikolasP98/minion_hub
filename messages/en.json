@@ -8041,5 +8041,9 @@
   "record_locks_external_lifted": "Lock lifted",
   "record_locks_external_empty": "No external locks",
   "record_locks_external_empty_hint": "Call POST /api/hooks/record-locks with a key that has the “Record locks” scope.",
-  "record_locks_external_howto_title": "How to call it"
+  "record_locks_external_howto_title": "How to call it",
+  "channel_assignmentUserId": "User ID",
+  "channel_assignmentSessionId": "Session ID",
+  "custom_columns_option_name": "Option name",
+  "pos_category_name": "Category name"
 }

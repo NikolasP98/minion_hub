@@ -98,12 +98,15 @@
   }
 </script>
 
+<!-- shortcut: this wrapper's own name is still optional (see the TODO(handoff) above), so it passes
+     `label ?? ''` to satisfy the package's required name; an aria-label / aria-labelledby in `rest`
+     still names the control. Drop the fallback when SelectProps requires a name. -->
 <SharedSelect
   {...rest}
   value={sharedValue}
   options={sharedOptions}
   size={sharedSize}
-  {label}
+  label={label ?? ''}
   {helper}
   {error}
   {disabled}

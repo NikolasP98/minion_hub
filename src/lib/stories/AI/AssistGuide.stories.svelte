@@ -39,7 +39,7 @@
     </div>
     <label class="flex flex-col gap-1 t-caption text-muted-foreground">
       Contact
-      <span data-assist="demo.name"><Input placeholder="Ana Torres" /></span>
+      <span data-assist="demo.name"><Input ariaLabel="Contact" placeholder="Ana Torres" /></span>
     </label>
     <div class="mt-auto flex justify-end">
       <Button variant="primary" size="sm" data-assist="demo.save">Save</Button>

@@ -115,6 +115,9 @@
     <Input
       type="text"
       size="sm"
+      ariaLabel={targetType === 'user'
+        ? m.channel_assignmentUserId()
+        : m.channel_assignmentSessionId()}
       class="flex-1"
       placeholder="{targetType === 'user'
         ? m.channel_assignmentUser()

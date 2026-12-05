@@ -294,13 +294,19 @@
                 size="sm"
                 type="text"
                 inputmode="decimal"
+                ariaLabel={m.pos_acct_topup_amount()}
                 placeholder={m.pos_acct_topup_amount()}
                 error={topupAmount !== '' && !topupState.ok
                   ? m.pos_money_invalid_amount()
                   : undefined}
                 bind:value={topupAmount}
               />
-              <Input size="sm" placeholder={m.pos_acct_topup_note()} bind:value={topupNote} />
+              <Input
+                size="sm"
+                ariaLabel={m.pos_acct_topup_note()}
+                placeholder={m.pos_acct_topup_note()}
+                bind:value={topupNote}
+              />
               <Button
                 size="sm"
                 disabled={busy || !topupState.ok}

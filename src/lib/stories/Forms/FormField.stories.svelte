@@ -27,6 +27,7 @@
     <div class="w-80">
       <FormField {...args}>
         {#snippet children(c)}<Input
+            ariaLabel={args.label}
             id={c.id}
             disabled={c.disabled}
             required={c.required}
@@ -42,6 +43,7 @@
     <div class="w-80">
       <FormField {...args}>
         {#snippet children(c)}<Input
+            ariaLabel={args.label}
             id={c.id}
             disabled={c.disabled}
             required={c.required}
@@ -59,6 +61,7 @@
     <div class="w-80">
       <FormField {...args}>
         {#snippet children(c)}<Input
+            ariaLabel={args.label}
             id={c.id}
             error={c.invalid ? ' ' : undefined}
             disabled={c.disabled}
@@ -75,6 +78,7 @@
     <div class="w-80">
       <FormField {...args}>
         {#snippet children(c)}<Input
+            ariaLabel={args.label}
             id={c.id}
             disabled={c.disabled}
             required={c.required}
@@ -89,6 +93,7 @@
     <div class="w-80">
       <FormField {...args}>
         {#snippet children(c)}<Input
+            ariaLabel={args.label}
             id={c.id}
             disabled={c.disabled}
             required={c.required}
@@ -104,6 +109,7 @@
     <div class="w-80">
       <FormField {...args}>
         {#snippet children(c)}<Textarea
+            ariaLabel={args.label}
             id={c.id}
             disabled={c.disabled}
             required={c.required}
@@ -120,6 +126,7 @@
     <div class="w-80">
       <FormField {...args}>
         {#snippet children(c)}<Select
+            ariaLabel={args.label}
             id={c.id}
             disabled={c.disabled}
             required={c.required}
@@ -136,6 +143,7 @@
     <div class="w-80">
       <FormField {...args}>
         {#snippet children(c)}<Select
+            ariaLabel={args.label}
             id={c.id}
             disabled={c.disabled}
             required={c.required}
@@ -190,6 +198,7 @@
     <div class="w-64">
       <FormField {...args}>
         {#snippet children(c)}<Input
+            ariaLabel={args.label}
             id={c.id}
             disabled={c.disabled}
             required={c.required}
@@ -203,10 +212,15 @@
   {#snippet template()}
     <div role="form" class="w-80 flex flex-col gap-4">
       <FormField label="Full name" required>
-        {#snippet children(c)}<Input id={c.id} required={c.required} />{/snippet}
+        {#snippet children(c)}<Input
+            ariaLabel="Full name"
+            id={c.id}
+            required={c.required}
+          />{/snippet}
       </FormField>
       <FormField label="Document type" required>
         {#snippet children(c)}<Select
+            ariaLabel="Document type"
             id={c.id}
             required={c.required}
             {options}
@@ -214,10 +228,15 @@
           />{/snippet}
       </FormField>
       <FormField label="Email" error="Enter a valid email.">
-        {#snippet children(c)}<Input id={c.id} type="email" value="not-an-email" />{/snippet}
+        {#snippet children(c)}<Input
+            ariaLabel="Email"
+            id={c.id}
+            type="email"
+            value="not-an-email"
+          />{/snippet}
       </FormField>
       <FormField label="Notes" helper="Optional">
-        {#snippet children(c)}<Textarea id={c.id} rows={2} />{/snippet}
+        {#snippet children(c)}<Textarea ariaLabel="Notes" id={c.id} rows={2} />{/snippet}
       </FormField>
       <FormField label="Consent">
         {#snippet children(c)}<Checkbox id={c.id} label="Signed" />{/snippet}
@@ -235,10 +254,15 @@
   {#snippet template()}
     <div role="form" class="w-full flex flex-col gap-4">
       <FormField label="Full name" required>
-        {#snippet children(c)}<Input id={c.id} required={c.required} />{/snippet}
+        {#snippet children(c)}<Input
+            ariaLabel="Full name"
+            id={c.id}
+            required={c.required}
+          />{/snippet}
       </FormField>
       <FormField label="Document type" required>
         {#snippet children(c)}<Select
+            ariaLabel="Document type"
             id={c.id}
             required={c.required}
             {options}
@@ -246,10 +270,15 @@
           />{/snippet}
       </FormField>
       <FormField label="Email" error="Enter a valid email.">
-        {#snippet children(c)}<Input id={c.id} type="email" value="not-an-email" />{/snippet}
+        {#snippet children(c)}<Input
+            ariaLabel="Email"
+            id={c.id}
+            type="email"
+            value="not-an-email"
+          />{/snippet}
       </FormField>
       <FormField label="Notes" helper="Optional">
-        {#snippet children(c)}<Textarea id={c.id} rows={2} />{/snippet}
+        {#snippet children(c)}<Textarea ariaLabel="Notes" id={c.id} rows={2} />{/snippet}
       </FormField>
       <FormField label="Consent">
         {#snippet children(c)}<Checkbox id={c.id} label="Signed" />{/snippet}

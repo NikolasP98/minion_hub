@@ -8041,5 +8041,9 @@
   "record_locks_external_lifted": "Bloqueo quitado",
   "record_locks_external_empty": "Sin bloqueos externos",
   "record_locks_external_empty_hint": "Llama a POST /api/hooks/record-locks con una clave con alcance «Bloqueo de registros».",
-  "record_locks_external_howto_title": "Cómo llamarlo"
+  "record_locks_external_howto_title": "Cómo llamarlo",
+  "channel_assignmentUserId": "ID de usuario",
+  "channel_assignmentSessionId": "ID de sesión",
+  "custom_columns_option_name": "Nombre de la opción",
+  "pos_category_name": "Nombre de la categoría"
 }

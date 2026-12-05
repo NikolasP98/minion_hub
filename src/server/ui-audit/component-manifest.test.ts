@@ -69,6 +69,18 @@ describe('component manifest', () => {
     });
   });
 
+  it('reads defaults from the component file even when a shared name union declares props first', () => {
+    // FieldName lives in the package FormField; Input's own defaults must still win (S4b).
+    const input = fresh.components.find((entry) => entry.id === 'primitive.input');
+    const prop = (name: string) => input?.props.find((item) => item.name === name);
+    expect(prop('value')).toMatchObject({ default: "''", bindable: true });
+    expect(prop('size')).toMatchObject({ default: "'md'" });
+    expect(prop('ariaLabel')).toMatchObject({ required: 'conditional' });
+    // A forwarded prop still reports the default it falls back to (PickerCombobox ← Combobox).
+    const picker = fresh.components.find((entry) => entry.id === 'form.picker-combobox');
+    expect(picker?.props.find((item) => item.name === 'placeholder')?.default).toBe("'Search…'");
+  });
+
   it('fails an entry without summary, a11y or example, or naming a missing story', () => {
     const dialog = COMPONENT_DESIGN_REGISTRY.find((entry) => entry.codeId === 'overlay.dialog')!;
     const broken: ComponentDesignMeta[] = [
