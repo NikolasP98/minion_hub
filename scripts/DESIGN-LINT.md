@@ -41,4 +41,15 @@ so a raw value there is almost always a drifted control, not a one-off. Unlike t
 other rules it filters regex matches by parsed pixel value (see `filter` in
 `RULES`), since the violation is range-based rather than syntax-based.
 
+`raw-dialog`, `raw-text-input`, `raw-number-input`, `raw-checkbox` and
+`raw-date-input` count hand-made dialogs and form controls in shipped `.svelte`
+markup (AI-ready S5). They skip `src/lib/components/ui/` (the primitives), stories,
+tests and fixtures, and they ignore HTML and JS comments, so "the native `<dialog>`
+contract" in a comment is not a hit. `[role="dialog"]` as a selector is not a hit
+either. An `<input>` is sorted by its `type`: none or text-like goes to
+`raw-text-input`; a runtime `type={…}` goes by the first type literal in the
+expression. `file`, `range`, `color`, `hidden` and `radio` are not counted.
+`type="number"` has its own rule so its ceiling drops visibly when S7 adds NumberInput.
+To lower a ceiling after replacing callers, run `--update-baseline`.
+
 Styles in `.css` participate in the same per-file ratchet as Svelte styles. The app theme token definition file keeps its explicit raw-color exemption; other token rules still apply. A missing base is a failure locally as well as in CI.
