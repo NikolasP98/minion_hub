@@ -18,7 +18,6 @@ export const SEND_FAILED = 'reminders.send_failed';
 export const ACCOUNT_UNLINKED = 'reminders.account_unlinked';
 const KINDS = [SEND_FAILED, ACCOUNT_UNLINKED];
 const FAILED_WINDOW = sql`interval '1 hour'`;
-const HREF = '/scheduling/reminders';
 
 /** The dedupe key is unique forever (a resolved row blocks its key), so a key names one episode:
  *  the cause and the UTC day it was raised. shortcut: a failure that lasts past midnight UTC raises
@@ -56,7 +55,7 @@ function failedDraft(orgId: string, count: number, now: Date): Draft {
     severity: 'critical',
     title: 'Recordatorios sin enviar',
     body: `${count === 1 ? '1 recordatorio no se envió' : `${count} recordatorios no se enviaron`} en la última hora. Los clientes no lo recibieron y no se reintenta. Revisa el número de WhatsApp en Recordatorios.`,
-    href: HREF,
+    href: '/scheduling/reminders',
     subjectType: 'reminders',
     subjectId: orgId,
     dedupeKey: keyFor(SEND_FAILED, orgId, now),
@@ -73,7 +72,7 @@ function unlinkedDraft(orgId: string, accounts: UnlinkedAccount[], now: Date): D
     severity: 'critical',
     title: 'Recordatorios: WhatsApp desconectado',
     body: `El número «${accounts.map((a) => a.label).join(', ')}» elegido para los recordatorios no está vinculado, así que no se envía nada. Vuelve a vincularlo en Canales o elige otro número en Recordatorios.`,
-    href: HREF,
+    href: '/scheduling/reminders',
     subjectType: 'reminders',
     subjectId: orgId,
     dedupeKey: keyFor(ACCOUNT_UNLINKED, orgId, now),
