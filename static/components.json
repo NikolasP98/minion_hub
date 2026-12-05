@@ -464,7 +464,10 @@
         "Pass `label` (or reuse a visible label with `labelledBy`); use `helper` for the format hint, `error` for the validation message",
         "Use `type=\"email\"` / `\"url\"` so phones show the right keyboard"
       ],
-      "dont": ["Hand-write <input> with a local style", "Put the label text in `placeholder` only"],
+      "dont": [
+        "Hand-write a text or number <input> (lint: raw-text-input, raw-number-input)",
+        "Put the label text in `placeholder` only"
+      ],
       "example": "atoms-inputs-input--default",
       "replaces": ["raw <input>"]
     },
@@ -811,7 +814,7 @@
       ],
       "dont": [
         "Use a checkbox for an instant on/off setting: use primitive.toggle",
-        "Hand-write <input type=\"checkbox\">"
+        "Hand-write <input type=\"checkbox\"> (lint: raw-checkbox)"
       ],
       "example": "atoms-inputs-checkbox--default",
       "replaces": ["raw <input type=\"checkbox\">"]
@@ -1105,12 +1108,13 @@
         "focus": "error linked by aria-describedby and aria-errormessage, announced politely (role=\"status\")"
       },
       "do": [
-        "Spread the snippet argument onto the control: `{#snippet children(control)}<input {...control} />{/snippet}`",
+        "Spread the snippet argument onto the control: `{#snippet children(control)}<Input {...control} />{/snippet}`",
         "Use `orientation=\"inline\"` for a short control beside its label"
       ],
       "dont": [
         "Generate ids yourself or with an instance counter",
-        "Put a radio or checkbox group in it: use form.fieldset"
+        "Put a radio or checkbox group in it: use form.fieldset",
+        "Hand-write a date or time <input> outside it: until S7 adds DateInput/TimeInput it is counted either way (lint: raw-date-input), and here it at least gets its name"
       ],
       "example": "atoms-forms-field--with-error",
       "replaces": ["local label + error markup"]
@@ -1955,7 +1959,7 @@
         "Use `initialFocus` (a selector) to start on the first field"
       ],
       "dont": [
-        "Hand-write <dialog> or role=\"dialog\" markup (planned lint: raw-dialog)",
+        "Hand-write <dialog> or role=\"dialog\" markup (lint: raw-dialog)",
         "Use the deprecated ui/Modal in new code",
         "Build your own \"discard changes?\" prompt: `dirty` and `guardDismiss` already do it"
       ],
@@ -2065,7 +2069,11 @@
         "Use `tone=\"danger\"` for a destructive action and name the thing in `message`",
         "Return a promise from `onconfirm` so the dialog shows progress and failure"
       ],
-      "dont": ["Use window.confirm()", "Use it for a form: use overlay.dialog"],
+      "dont": [
+        "Use window.confirm()",
+        "Use it for a form: use overlay.dialog",
+        "Hand-write role=\"alertdialog\" markup (lint: raw-dialog)"
+      ],
       "example": "atoms-overlays-confirmdialog--open",
       "replaces": ["window.confirm()", "ad-hoc confirm modals"]
     },
@@ -2200,7 +2208,10 @@
         "Use for details or filters next to the content they belong to",
         "`placement=\"bottom\"` on phone-first flows"
       ],
-      "dont": ["Hand-write a fixed side panel with its own backdrop"],
+      "dont": [
+        "Hand-write a fixed side panel with its own backdrop",
+        "Hand-write <dialog> or role=\"dialog\" markup for it (lint: raw-dialog)"
+      ],
       "example": "atoms-overlays-sheet--right",
       "replaces": ["hand-made drawers"]
     },
