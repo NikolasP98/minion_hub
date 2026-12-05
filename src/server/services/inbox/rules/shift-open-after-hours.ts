@@ -174,9 +174,11 @@ export const shiftOpenAfterHoursRule: Rule = {
           severity: 'critical' as const,
           title: title(),
           body: body(shift.openedAt.toISOString()),
-          // TODO(handoff): ?shift= deep-link param is not wired into /pos/shifts yet;
-          // same open proposal as appointment-overdue.ts's href.
-          href: `/pos/shifts?shift=${shift.id}`,
+          // `/pos` redirects to the first POS page the role can view; the POS
+          // layout's ShiftBanner shows the open shift there.
+          // TODO(handoff): no shift-specific view exists, so the link cannot open
+          // this shift itself; same open proposal as appointment-overdue.ts's href.
+          href: '/pos',
           subjectType: 'pos_shift',
           subjectId: shift.id,
         };

@@ -72,7 +72,10 @@ export const crmDniPendingRule: Rule = {
           severity: 'info',
           title: title(),
           body: body(p.name, p.docNumber!),
-          href: `/crm/contacts?party=${p.id}`,
+          // TODO(handoff): the contact page loads by crm_contacts.id, not parties.id,
+          // so this lands on the customer list, not the person; linking the record
+          // needs a crm_contacts.party_id lookup (ledger: proposals/2026-10-10-hub-inbox-notifications-reminders.md).
+          href: '/crm/customers',
           subjectType: 'party',
           subjectId: p.id,
           dedupeKey: `crm-dni-pending:${ctx.tenantId}:${p.id}`,

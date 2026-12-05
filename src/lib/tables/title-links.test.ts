@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { routeExists } from '$lib/testing/route-exists';
 
 const ROUTES = 'src/routes';
-const APP = join(ROUTES, '(app)');
 
 function svelteFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -22,27 +22,6 @@ function titleHrefs(source: string): string[] {
     }
   }
   return out;
-}
-
-/** Walk src/routes/(app) — literal segments match dirs, `*` matches a [param] dir. */
-function routeExists(path: string): boolean {
-  let dir = APP;
-  for (const seg of path.split('/').filter(Boolean)) {
-    const entries = readdirSync(dir, { withFileTypes: true })
-      .filter((e) => e.isDirectory())
-      .map((e) => e.name);
-    const hit =
-      seg === '*'
-        ? entries.find((n) => n.startsWith('[') && n.endsWith(']'))
-        : entries.find((n) => n === seg);
-    if (!hit) return false;
-    dir = join(dir, hit);
-  }
-  try {
-    return statSync(join(dir, '+page.svelte')).isFile();
-  } catch {
-    return false;
-  }
 }
 
 describe('DataTable title links', () => {

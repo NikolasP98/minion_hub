@@ -26,7 +26,7 @@ describe('entryDocument', () => {
     expect(entryDocument('issue', { source: 'booking', sourceId: 'bk1' })).toEqual({
       kind: 'booking',
       id: 'bk1',
-      href: '/scheduling/bookings?booking=bk1',
+      href: '/scheduling/calendar?booking=bk1',
       labelFallback: 'bk1',
     });
   });

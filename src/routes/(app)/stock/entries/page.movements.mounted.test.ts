@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import type { ComponentProps } from 'svelte';
 import PageBody from './PageBody.svelte';
 import { toCsv } from '$lib/export/table-export';
+import { entryDocument } from '$lib/components/stock/entry-document';
 import * as m from '$lib/paraglide/messages';
 import { page } from '../../../../../tests/fixtures/pending-submission/page.svelte';
 
@@ -303,4 +304,14 @@ it('calculated amount is an exact decimal (3 x 0.1 = 0.3)', async () => {
   render(PageBody, { data: full([row]).stock });
   await fireEvent.click(screen.getAllByRole('button', { name: /expand|expandir/i })[0]);
   expect(screen.getByText('0.3')).toBeTruthy();
+});
+
+it('a booking-sourced entry links to that appointment in the scheduling calendar', () => {
+  const BK = '66666666-6666-4666-8666-666666666666';
+  const doc = entryDocument('issue', { source: 'booking', sourceId: BK });
+  render(PageBody, {
+    data: full([mkRow(1, { document: { ...doc, label: null }, sourceState: 'linked' })]).stock,
+  });
+  const link = screen.getByText(new RegExp(BK.slice(0, 8))).closest('a')!;
+  expect(link.getAttribute('href')).toBe(`/scheduling/calendar?booking=${BK}`);
 });
