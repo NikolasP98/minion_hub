@@ -35,6 +35,51 @@ const PRIMITIVE_DIR = /lib\/components\/ui\//;
 // Stories, tests and fixtures are not shipped UI: their literal labels are sample content.
 const NOT_PRODUCT = /\.stories\.svelte$|\/stories\/|\.(test|spec)\.|fixture|harness|\/_test\//i;
 
+// Raw form controls and dialogs (AI-ready S5). Counted in shipped .svelte markup only:
+// the primitives themselves (lib/components/ui/, incl. foundations) and stories/tests/fixtures
+// are exempt; @minion-stack/ui is a vendored tarball, not under src/, so it is never scanned.
+const RAW_MARKUP = (file) =>
+  /\.svelte$/.test(file) && !PRIMITIVE_DIR.test(file) && !NOT_PRODUCT.test(file);
+// One whole <input …> tag; attribute values may hold `>` inside braces (`oninput={(e) => …}`).
+const INPUT_TAG = /<input\b(?<attrs>(?:[^>{]|\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\})*)>/g;
+const INPUT_KIND = {
+  text: 'text',
+  search: 'text',
+  email: 'text',
+  url: 'text',
+  tel: 'text',
+  password: 'text',
+  number: 'number',
+  checkbox: 'checkbox',
+  date: 'date',
+  time: 'date',
+  'datetime-local': 'date',
+  month: 'date',
+  week: 'date',
+};
+/** Which raw-* rule an <input> tag belongs to; null = no rule (file, range, color, hidden, radio…). */
+function inputKind(attrs) {
+  const type = attrs.match(
+    /(?<![\w:-])type=(?:"(?<q>[^"]*)"|'(?<s>[^']*)'|\{(?<expr>[^}]*)\})|(?<![\w:-])\{type\}/,
+  );
+  if (!type) return 'text'; // no type attribute = a text field
+  const literal = type.groups.q ?? type.groups.s;
+  if (literal !== undefined) return INPUT_KIND[literal.trim().toLowerCase()] ?? null;
+  // Decided at runtime (`{withTime ? 'datetime-local' : 'date'}`): the first known type literal
+  // in the expression names it; a bare `{type}` or no literal counts as a text field.
+  for (const [, value] of (type.groups.expr ?? '').matchAll(/['"`]([\w-]+)['"`]/g)) {
+    if (value in INPUT_KIND) return INPUT_KIND[value];
+  }
+  return 'text';
+}
+const inputRule = (kind, desc) => ({
+  desc,
+  test: RAW_MARKUP,
+  code: true,
+  re: INPUT_TAG,
+  filter: (match) => inputKind(match.groups.attrs) === kind,
+});
+
 const RULES = {
   'raw-color': {
     desc: 'literal rgba()/rgb()/#hex in .svelte — use design tokens instead',
@@ -136,6 +181,30 @@ const RULES = {
     re: /(?<![\w-])(?:title|placeholder)="(?=[^"{]*\p{L}{3})[^"{]*"/gu,
     filter: (match) => !/="[YMDHhmsAaPp:\-\/. ]+"$/.test(match[0]),
   },
+  'raw-dialog': {
+    desc: 'hand-made <dialog> or role="dialog"/"alertdialog" outside ui/ — use Dialog, Sheet or ConfirmDialog from $lib/components/ui/foundations',
+    test: RAW_MARKUP,
+    code: true,
+    // `[role="dialog"]` (a CSS / querySelector selector) is not markup.
+    re: /<dialog[\s>]|(?<![[\w-])role=["'](?:alert)?dialog["']/g,
+  },
+  'raw-text-input': inputRule(
+    'text',
+    'raw text <input> outside ui/ — use Input from $lib/components/ui with label / labelledBy / ariaLabel',
+  ),
+  // Its own rule, not part of raw-text-input: S7 adds NumberInput, and a separate ceiling makes that drop visible.
+  'raw-number-input': inputRule(
+    'number',
+    'raw <input type="number"> outside ui/ — until S7 adds NumberInput, use Input type="number" with an accessible name',
+  ),
+  'raw-checkbox': inputRule(
+    'checkbox',
+    'raw <input type="checkbox"> outside ui/ — use Checkbox from @minion-stack/ui (Toggle for an instant on/off setting)',
+  ),
+  'raw-date-input': inputRule(
+    'date',
+    'raw date/time <input> outside ui/ — no DateInput/TimeInput until S7: use DateRangeControls for a range, else keep it inside FormField so it has an accessible name',
+  ),
   'raw-control-height': {
     desc: 'raw 20–48px height outside ui/ — use a --control-height-* token',
     test: (file) => /\.(svelte|css)$/.test(file) && !PRIMITIVE_DIR.test(file),
@@ -218,15 +287,26 @@ function allowance(file, rule) {
     .reduce((total, entry) => total + entry.allowance, 0);
 }
 
+/** Text without HTML and JS comments, for rules that count elements (`code: true`): a comment that
+ *  says "the native <dialog> contract" is not a hand-made dialog. `://` (URLs) is left alone. */
+function stripComments(text) {
+  return text
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:\\'"`])\/\/[^\n]*/g, '$1');
+}
+
 function countText(file, text) {
   const counts = {};
+  let code;
   for (const [key, rule] of Object.entries(RULES)) {
     let raw = 0;
     if (rule.test(file)) {
+      const source = rule.code ? (code ??= stripComments(text)) : text;
       if (rule.filter) {
-        for (const match of text.matchAll(rule.re)) if (rule.filter(match)) raw++;
+        for (const match of source.matchAll(rule.re)) if (rule.filter(match)) raw++;
       } else {
-        raw = (text.match(rule.re) || []).length;
+        raw = (source.match(rule.re) || []).length;
       }
     }
     counts[key] = { raw, governed: Math.max(0, raw - allowance(file, key)) };

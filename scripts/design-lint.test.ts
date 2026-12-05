@@ -30,7 +30,7 @@ function fixture() {
       },
       encoding: 'utf8',
     });
-  return { root, run };
+  return { root, run, git };
 }
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -136,5 +136,79 @@ describe('hardcoded-a11y-name and hardcoded-hint-text (spec 155)', { timeout: 30
     );
     expect(run('--update-baseline').status).toBe(0);
     expect(run().stdout).toMatch(/hardcoded-hint-text\s+2\b/);
+  });
+});
+
+describe('raw dialogs and form controls (AI-ready S5)', { timeout: 30_000 }, () => {
+  it('counts hand-made dialogs and inputs by type, and skips primitives, comments, selectors and stories', () => {
+    const { root, run } = fixture();
+    writeFileSync(
+      join(root, 'src/form.svelte'),
+      [
+        // Offenders: 2 dialogs, 3 text inputs, 1 number, 1 checkbox, 2 date inputs.
+        '<dialog bind:this={el}>…</dialog>',
+        '<div role="alertdialog" aria-modal="true">…</div>',
+        '<input bind:value={name} oninput={(e) => set(e.currentTarget.value)} />',
+        '<input type="email" bind:value={mail} />',
+        "<input type={show ? 'text' : 'password'} />",
+        '<input type="number" min="0" />',
+        '<input\n  type="checkbox"\n  bind:checked={on}\n/>',
+        '<input type="date" />',
+        "<input type={withTime ? 'datetime-local' : 'date'} />",
+        // Not counted: no rule for these types, comments, a CSS selector, the primitives.
+        '<input type="file" /><input type="range" /><input type="hidden" />',
+        '<!-- the native <dialog> contract owns Escape; never <input type="checkbox"> -->',
+        '<script>// Hub dialogs are native <dialog>.showModal()\n/* <input type="date"> */</script>',
+        '<style>[role="dialog"] { inset: 0; } input[type="checkbox"] { margin: 0; }</style>',
+        '<Dialog title="Edit"><Input label="Name" /><Checkbox label="On" /></Dialog>',
+      ].join('\n'),
+    );
+    mkdirSync(join(root, 'src/lib/components/ui/foundations'), { recursive: true });
+    writeFileSync(
+      join(root, 'src/lib/components/ui/foundations/Dialog.svelte'),
+      '<dialog><input type="checkbox" /></dialog>',
+    );
+    writeFileSync(join(root, 'src/form.stories.svelte'), '<dialog><input /></dialog>');
+    expect(run('--update-baseline').status).toBe(0);
+    const out = run().stdout;
+    expect(out).toMatch(/raw-dialog\s+2\b/);
+    expect(out).toMatch(/raw-text-input\s+3\b/);
+    expect(out).toMatch(/raw-number-input\s+1\b/);
+    expect(out).toMatch(/raw-checkbox\s+1\b/);
+    expect(out).toMatch(/raw-date-input\s+2\b/);
+    // The message names the primitive to use instead.
+    expect(out).toContain('use Checkbox from @minion-stack/ui');
+    expect(out).toContain('until S7 adds NumberInput');
+  });
+
+  it('fails a new raw element in a changed file and lets the ceiling drop after removal', () => {
+    const { root, run, git } = fixture();
+    const form = (checkboxes: number) =>
+      writeFileSync(
+        join(root, 'src/form.svelte'),
+        '<input type="checkbox" />\n'.repeat(checkboxes),
+      );
+    form(1);
+    git('add', 'src');
+    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-qm', 'one');
+    git('update-ref', 'refs/remotes/origin/master', 'HEAD');
+    expect(run('--update-baseline').status).toBe(0);
+    expect(run('--ci', '--strict-global').status).toBe(0);
+
+    form(2);
+    const added = run('--ci', '--strict-global');
+    expect(added.status).toBe(1);
+    expect(added.stdout).toMatch(/▲ raw-checkbox\s+1 → 2\s+src\/form\.svelte/);
+    expect(added.stdout).toMatch(/raw-checkbox\s+2\b.*OVER global ceiling/);
+    expect(run('--update-baseline').status).toBe(1);
+
+    form(0);
+    expect(run('--ci', '--strict-global').status).toBe(0);
+    expect(run('--update-baseline').status).toBe(0);
+    form(1);
+    // The ceiling went down to 0, so the old count is now over it.
+    expect(run('--ci', '--strict-global').stdout).toMatch(
+      /raw-checkbox\s+1\b.*OVER global ceiling/,
+    );
   });
 });
