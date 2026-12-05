@@ -63,6 +63,15 @@ export const NATIVE_POSTGRES_MANIFEST = {
       ],
     },
     {
+      file: 'src/server/services/crm-cleanup-counts.sql.integration.test.ts',
+      minimumAssertions: 3,
+      requiredBehaviors: [
+        'Hygiene counts from crm_contact_activity_stats findBlanks returns the same contacts and message counts as the ledger join',
+        'Hygiene counts from crm_contact_activity_stats findBlanks orders by message count, then contact id',
+        'Hygiene counts from crm_contact_activity_stats findDuplicates reports the ledger message count for every grouped contact',
+      ],
+    },
+    {
       file: 'src/server/services/crm-contacts.sql.integration.test.ts',
       minimumAssertions: 19,
       requiredBehaviors: [
