@@ -2469,6 +2469,10 @@ export async function listLedgerAccounts(ctx: CoreCtx): Promise<LedgerAccount[]>
  * message ingest busts the `crm`/messages tags, which would defeat the cache.
  * Saved account configs, names and pause state are read live by the caller.
  */
+// TODO(handoff): the first request after the cache empties (and a legacy org's
+// first account write) still runs the full aggregate (~50 s in production); a
+// covering index needs the production plan (report read 6). Ledger: meta
+// proposals/2026-12-04-crm-wait-fixes-open-ends.md.
 function listLedgerAccountsCached(ctx: CoreCtx): Promise<LedgerAccount[]> {
   return cached(
     keys.hub('crm-ledger-accounts', { t: ctx.tenantId }),
