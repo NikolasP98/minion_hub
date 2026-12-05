@@ -15,7 +15,7 @@ import { contactConnections } from '$server/services/connections.service';
 import { contactJourney } from '$server/services/crm-journey.service';
 import { listBookings } from '$server/services/scheduling-bookings.service';
 import { uuidParamOr404 } from '$server/utils/uuid-param';
-import { listAdultGuardianCandidates, listGuardians } from '$server/services/crm-guardians.service';
+import { listGuardians } from '$server/services/crm-guardians.service';
 import { describeFirstTouch } from '$server/services/doors.service';
 import { loadCustomPropertyBundle } from '$server/services/custom-property-bundle.service';
 
@@ -78,35 +78,28 @@ export const load: PageServerLoad = async ({ locals, params, depends, parent }) 
       )
     : [];
 
-  const [
-    finance,
-    cashflow,
-    connections,
-    journey,
-    bookings,
-    guardians,
-    guardianCandidates,
-    customProperties,
-  ] = await Promise.all([
-    isPersonal || isDenied(fin) ? Promise.resolve(null) : contactFinanceSummary(fin, id),
-    isPersonal && !isDenied(fin) ? contactCashflow(fin, id) : Promise.resolve(null),
-    contactConnections(ctx, id, activeOrgKind, viewableFeatures),
-    contactJourney(ctx, id, !isDenied(fin)),
-    // Fail-soft: scheduling can be disabled/absent for this org — the contact
-    // page must not 500 over an optional section (mirrors the stock-accrual
-    // try/catch in load-bookings-view.ts).
-    isDenied(sched)
-      ? Promise.resolve([])
-      : listBookings(sched, {
-          crmContactId: id,
-          limit: 20,
-          maskAttendeePii: maskBookingPii,
-        }).catch(() => []),
-    listGuardians(ctx, id, ownerId),
-    listAdultGuardianCandidates(ctx, id, ownerId),
-    // Overview card custom properties (spec 2026-09-28 Bundle F).
-    loadCustomPropertyBundle(locals, ctx, 'crm.customers', [id]),
-  ]);
+  const [finance, cashflow, connections, journey, bookings, guardians, customProperties] =
+    await Promise.all([
+      isPersonal || isDenied(fin) ? Promise.resolve(null) : contactFinanceSummary(fin, id),
+      isPersonal && !isDenied(fin) ? contactCashflow(fin, id) : Promise.resolve(null),
+      contactConnections(ctx, id, activeOrgKind, viewableFeatures),
+      contactJourney(ctx, id, !isDenied(fin)),
+      // Fail-soft: scheduling can be disabled/absent for this org — the contact
+      // page must not 500 over an optional section (mirrors the stock-accrual
+      // try/catch in load-bookings-view.ts).
+      isDenied(sched)
+        ? Promise.resolve([])
+        : listBookings(sched, {
+            crmContactId: id,
+            limit: 20,
+            maskAttendeePii: maskBookingPii,
+          }).catch(() => []),
+      listGuardians(ctx, id, ownerId),
+      // Guardian candidates are not loaded here: the picker fetches them on use
+      // (GET /api/crm/contacts/[id]/guardians?candidates=1, CRM edit, dob masked).
+      // Overview card custom properties (spec 2026-09-28 Bundle F).
+      loadCustomPropertyBundle(locals, ctx, 'crm.customers', [id]),
+    ]);
 
   const origin = await describeFirstTouch(ctx, record.contact.firstTouch).catch(() => null);
 
@@ -130,7 +123,6 @@ export const load: PageServerLoad = async ({ locals, params, depends, parent }) 
       journey,
       bookings,
       guardians,
-      guardianCandidates,
       customProperties,
       // Display hint only (the server enforces it): masked fields are read-only when false.
       canEditSensitiveFields: !maskPii,

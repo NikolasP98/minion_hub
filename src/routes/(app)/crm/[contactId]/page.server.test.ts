@@ -110,3 +110,29 @@ describe('crm contact detail loader — bookings fan-out (S10)', () => {
     expect(data.bookings).toEqual([]);
   });
 });
+
+describe('crm contact detail loader — guardian candidates load on demand', () => {
+  beforeEach(() => {
+    mocks.getCoreCtx.mockResolvedValue(CTX);
+    mocks.ownerFilter.mockResolvedValue(null);
+    mocks.shouldMaskSensitive.mockResolvedValue(true);
+    mocks.getContact.mockResolvedValue({
+      contact: { id: CONTACT_ID, displayName: 'Ana', customFields: {}, source: 'manual' },
+      identities: [],
+      stats: {},
+      party: null,
+    });
+    mocks.listGuardians.mockResolvedValue([]);
+    mocks.listAdultGuardianCandidates
+      .mockReset()
+      .mockResolvedValue([{ id: 'adult-1', displayName: 'Rosa', dob: '1980-04-12' }]);
+    mocks.listBookings.mockReset().mockResolvedValue([]);
+  });
+
+  it('sends no adult contacts or birth dates with the page', async () => {
+    const data = ((await load(event())) as { crm: Record<string, unknown> }).crm;
+    expect(data).not.toHaveProperty('guardianCandidates');
+    expect(mocks.listAdultGuardianCandidates).not.toHaveBeenCalled();
+    expect(JSON.stringify(data)).not.toContain('1980-04-12');
+  });
+});
