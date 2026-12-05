@@ -130,7 +130,6 @@ export const contactData: Data = {
   ],
   bookings: [],
   guardians: [],
-  guardianCandidates: [],
   customProperties: EMPTY_BUNDLE,
   canEditSensitiveFields: true,
 };

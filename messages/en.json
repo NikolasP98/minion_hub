@@ -1626,6 +1626,7 @@
   "crm_guardian_add": "Link guardian",
   "crm_guardian_remove": "Remove guardian",
   "crm_guardian_error": "Could not update the legal guardian.",
+  "crm_guardian_candidates_error": "Could not load adult contacts.",
   "crm_dup_folds": "merges in",
   "crm_dup_merge_summary": "{count} contact(s) will merge into the primary, then be deleted.",
   "crm_dup_primary": "Primary · keeps all data",
