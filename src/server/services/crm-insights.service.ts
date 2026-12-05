@@ -92,6 +92,11 @@ const emptySentimentBatch = (): SentimentBatchResult => ({
   affectedDays: [],
 });
 
+/** Sentiment scoring looks back 90 days (owner decision 2026-12-04), from the
+ *  start of today so chat-days stay whole; older messages are never scored.
+ *  Matches the weekly 90-day full rollup refresh. */
+const SENTIMENT_WINDOW_START = sql`date_trunc('day', now()) - interval '90 days'`;
+
 export async function scoreSentimentBatch(
   ctx: CoreCtx,
   opts?: { cap?: number },
@@ -109,6 +114,7 @@ export async function scoreSentimentBatch(
         where m.org_id = current_setting('app.current_org_id', true)
           and m.direction = 'inbound' and m.is_bot is not true
           and m.content is not null and length(trim(m.content)) > 0
+          and coalesce(m.occurred_at, m.created_at) >= ${SENTIMENT_WINDOW_START}
           and not exists (
             select 1 from crm_message_sentiment s
             where s.org_id = m.org_id and s.message_id = m.id
@@ -121,6 +127,9 @@ export async function scoreSentimentBatch(
       from pending_days p
       join messages m on m.org_id = current_setting('app.current_org_id', true)
         and m.chat_id = p.chat_id
+        -- Redundant with the day match (every p.day is inside the window), but it
+        -- lets the planner range-scan instead of reading every eligible message.
+        and coalesce(m.occurred_at, m.created_at) >= ${SENTIMENT_WINDOW_START}
         and date_trunc('day', coalesce(m.occurred_at, m.created_at)) = p.day
         and m.direction = 'inbound' and m.is_bot is not true
         and m.content is not null and length(trim(m.content)) > 0
