@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { getCoreDb } from '$server/db/pg-client';
-import { upsertNotification, resolveByKeys } from '$server/services/inbox/inbox.service';
+import { insertNotifications, resolveByKeys } from '$server/services/inbox/inbox.service';
 import { INBOX_RULES } from '$server/services/inbox/rules';
 import type { CoreCtx } from '$server/auth/core-ctx';
 
@@ -18,6 +18,7 @@ async function listEvaluableOrgIds(): Promise<string[]> {
 export interface EvaluateOrgResult {
   orgId: string;
   ok: boolean;
+  /** Rows newly inserted this tick; drafts whose dedupe key already exists are not counted. */
   upserted: number;
   resolved: number;
   error?: string;
@@ -33,10 +34,8 @@ async function evaluateOrg(ctx: CoreCtx, now: Date): Promise<EvaluateOrgResult> 
     for (const rule of INBOX_RULES) {
       try {
         const { upserts, resolve } = await rule.evaluate(ctx, now);
-        for (const draft of upserts) {
-          await upsertNotification(ctx, draft);
-          upserted++;
-        }
+        // One transaction per rule; rows whose key already exists are skipped.
+        if (upserts.length > 0) upserted += await insertNotifications(ctx, upserts);
         if (resolve.length > 0) {
           resolved += await resolveByKeys(ctx, resolve);
         }
