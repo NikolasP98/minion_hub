@@ -11,7 +11,7 @@
    */
   import { Input, Select } from '$lib/components/ui';
   import * as m from '$lib/paraglide/messages';
-  import { UOM_PRESETS } from './stock-ui';
+  import { uomChoices } from './stock-ui';
 
   let {
     id,
@@ -33,9 +33,7 @@
   } = $props();
 
   const OTHER = '\u0000other';
-  const known = $derived([
-    ...new Set([...options, ...UOM_PRESETS].map((u) => u.trim()).filter(Boolean)),
-  ]);
+  const known = $derived(uomChoices(options));
   /** Typing mode: the row was picked, or the current value is a unit nobody
    *  listed (an item edited before the list existed). */
   let custom = $state(false);

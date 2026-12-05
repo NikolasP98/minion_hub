@@ -23,7 +23,7 @@
   import InlineTagsCell from '$lib/components/tags/InlineTagsCell.svelte';
   import type { CalTag } from '$lib/components/scheduling/calendar/types';
   import { toastError } from '$lib/state/ui/toast.svelte';
-  import { UOM_PRESETS } from '$lib/components/stock/stock-ui';
+  import { uomChoices } from '$lib/components/stock/stock-ui';
 
   import { saveRowPatch, type RowSaveResult } from '$lib/components/data-table/row-save';
   import type { CommandContext } from '$lib/services/actions/definition';
@@ -130,7 +130,7 @@
   // derived from every item's own `uom`, so a row's current value is always
   // included here too (no separate "current value" union needed).
   function uomOptions() {
-    return [...new Set([...data.uoms, ...UOM_PRESETS].map((u) => u.trim()).filter(Boolean))]
+    return uomChoices(data.uoms)
       .sort((a, b) => a.localeCompare(b))
       .map((u) => ({ value: u, label: u }));
   }
