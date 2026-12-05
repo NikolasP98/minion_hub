@@ -2460,6 +2460,23 @@ export async function listLedgerAccounts(ctx: CoreCtx): Promise<LedgerAccount[]>
   }));
 }
 
+/**
+ * {@link listLedgerAccounts} for the account manager's display only: the
+ * aggregate scans the org's whole `messages` ledger (49.5 s mean in
+ * production), and every account add/rename/pause/remove re-reads the scope.
+ * Contact counts and "last active" may be up to 70 min old (10 min TTL + 1 h
+ * stale-while-revalidate). No tag on purpose: every account write and every
+ * message ingest busts the `crm`/messages tags, which would defeat the cache.
+ * Saved account configs, names and pause state are read live by the caller.
+ */
+function listLedgerAccountsCached(ctx: CoreCtx): Promise<LedgerAccount[]> {
+  return cached(
+    keys.hub('crm-ledger-accounts', { t: ctx.tenantId }),
+    { ttl: '10m', swr: '1h' },
+    () => listLedgerAccounts(ctx),
+  );
+}
+
 /** Digits-only key for matching ledger account ids to gateway catalog phones. */
 export const normPhone = (v: string | null | undefined): string => (v ?? '').replace(/\D/g, '');
 
@@ -2475,7 +2492,10 @@ export async function getAccountScope(
   ctx: CoreCtx,
   catalog?: ChannelCatalog | null,
 ): Promise<AccountScope> {
-  const [{ accounts }, ledger] = await Promise.all([getCrmSettings(ctx), listLedgerAccounts(ctx)]);
+  const [{ accounts }, ledger] = await Promise.all([
+    getCrmSettings(ctx),
+    listLedgerAccountsCached(ctx),
+  ]);
   const byKey = new Map(ledger.map((l) => [accountKey(l.channel, l.accountId), l]));
 
   const catAccounts = catalog?.accounts ?? [];
@@ -2565,6 +2585,8 @@ export async function getAccountScope(
 async function currentConfigs(ctx: CoreCtx): Promise<AccountConfig[]> {
   const { accounts } = await getCrmSettings(ctx);
   if (accounts !== null) return accounts;
+  // Live, never the cached display copy: this list becomes the saved harvest
+  // scope (getHarvestScope), so a stale ledger would silently drop an account.
   const ledger = await listLedgerAccounts(ctx);
   return ledger.map((l) => ({
     channel: l.channel,
