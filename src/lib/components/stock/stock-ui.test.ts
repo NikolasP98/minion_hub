@@ -83,8 +83,6 @@ describe('uomChoices', () => {
   });
 
   it('keeps two spellings the org itself stores, since each is a row value', () => {
-    expect(uomChoices(['unidad', 'Unidad'])).toEqual(
-      expect.arrayContaining(['unidad', 'Unidad']),
-    );
+    expect(uomChoices(['unidad', 'Unidad'])).toEqual(expect.arrayContaining(['unidad', 'Unidad']));
   });
 });
