@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildWarehouseTree, entryStatusVariant, gaugeMax } from './stock-ui';
+import { buildWarehouseTree, entryStatusVariant, gaugeMax, uomChoices } from './stock-ui';
 
 describe('buildWarehouseTree', () => {
   it('orders depth-first with children indented under their parent', () => {
@@ -51,5 +51,40 @@ describe('gaugeMax', () => {
 
   it('ignores non-positive subunits', () => {
     expect(gaugeMax({ uom: 'caja', unitsPerStockUom: 500, subunitsPerStockUom: 0 })).toBe(500);
+  });
+});
+
+describe('uomChoices', () => {
+  const lower = (list: string[]) => list.map((u) => u.toLowerCase());
+
+  it('lists one "unidad" entry, spelled the way the org stores it', () => {
+    const list = uomChoices(['unidad', 'ml']);
+    expect(lower(list).filter((u) => u === 'unidad')).toHaveLength(1);
+    expect(list).toContain('unidad');
+    expect(list).not.toContain('Unidad');
+  });
+
+  it('offers no "units" and no case-duplicates to an org without such items', () => {
+    const list = uomChoices([]);
+    expect(list).not.toContain('units');
+    expect(new Set(lower(list)).size).toBe(list.length);
+    expect(list).toEqual(['Unidad', 'Jeringa', 'ml', 'gr', 'caja', 'sesión']);
+  });
+
+  it('trims org units and puts them before the presets they replace', () => {
+    expect(uomChoices([' Jeringa ', 'ML', 'Jeringa'])).toEqual([
+      'Jeringa',
+      'ML',
+      'Unidad',
+      'gr',
+      'caja',
+      'sesión',
+    ]);
+  });
+
+  it('keeps two spellings the org itself stores, since each is a row value', () => {
+    expect(uomChoices(['unidad', 'Unidad'])).toEqual(
+      expect.arrayContaining(['unidad', 'Unidad']),
+    );
   });
 });

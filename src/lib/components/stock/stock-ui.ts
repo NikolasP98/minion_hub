@@ -71,8 +71,22 @@ export function buildWarehouseTree(rows: WarehouseRow[]): WarehouseTreeRow[] {
 
 // ── UOM conversion + consumption gauge (P5.1b) ──────────────────────────────
 
-/** Free-text presets offered in both the stock-uom and consumption-uom inputs. */
-export const UOM_PRESETS = ['Unidad', 'caja', 'ml', 'gr', 'units', 'unidad', 'sesión'];
+/** Free-text presets offered in both the stock-uom and consumption-uom inputs.
+ *  One spelling per unit: 'unidad'/'units' were duplicates of 'Unidad' (owner 2026-12-04). */
+export const UOM_PRESETS = ['Unidad', 'Jeringa', 'ml', 'gr', 'caja', 'sesión'];
+
+/**
+ * The unit picker's option list: every unit the org already stores (trimmed,
+ * exact-deduped, in the order given), then each preset the org does not already
+ * have under any capitalisation. The org's spelling wins over the preset's, so an
+ * org that stores "unidad" sees one entry, its own. Two spellings the org itself
+ * stores both stay listed: each is a real value some row must be able to show.
+ */
+export function uomChoices(orgUoms: readonly string[]): string[] {
+  const org = [...new Set(orgUoms.map((u) => u.trim()).filter(Boolean))];
+  const taken = new Set(org.map((u) => u.toLocaleLowerCase()));
+  return [...org, ...UOM_PRESETS.filter((p) => !taken.has(p.toLocaleLowerCase()))];
+}
 
 export interface UomConvertible {
   uom: string;
