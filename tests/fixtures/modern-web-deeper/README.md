@@ -17,6 +17,10 @@ MODERN_WEB_ENGINES and MODERN_WEB_FILTER are diagnostic only and exit nonzero.
 Missing engines, runtime failures, missing/duplicate/unexpected pairs cannot pass.
 Source head/diff/hashes and failure evidence remain in each output receipt.
 
+CI runs this matrix after the original 87 interaction pairs in the existing
+critical-browser job, sharing its three-engine installation. Both receipts and
+screenshots are retained in the `interaction-contracts-browser` artifact.
+
 Keyboard and pointer operations are trusted browser input. CompositionEvent and
 Enter229 are synthetic, not real OS IME. Mac Mod is navigator.platform emulation,
 not Apple Safari hardware. Firefox uses native pointer and the narrow shared floor;
