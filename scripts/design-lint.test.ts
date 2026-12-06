@@ -217,3 +217,38 @@ describe('raw dialogs and form controls (AI-ready S5)', { timeout: 30_000 }, () 
     );
   });
 });
+
+describe('unnamed-select (AI-ready gap 5a)', { timeout: 30_000 }, () => {
+  it('counts a hub Select with no name, and skips named ones, spreads and the package Select', () => {
+    const { root, run } = fixture();
+    writeFileSync(
+      join(root, 'src/hub.svelte'),
+      [
+        "<script>import { Button, Select } from '$lib/components/ui';</script>",
+        // Offenders: 2.
+        '<Select bind:value={a} options={[{ value: 1, label: m.one() }]} />',
+        '<Select\n  size="sm"\n  onchange={(v) => (b = v)}\n>…</Select>',
+        // Named, or named by a hub FormField spread.
+        '<Select label={m.kind()} bind:value={c} />',
+        '<Select labelledBy="kind-label" bind:value={c} />',
+        '<Select aria-label={m.kind()} bind:value={c} />',
+        '<Select {label} bind:value={c} />',
+        '<Select {...p} bind:value={c} />',
+        '<!-- <Select bind:value={x} /> in a comment -->',
+      ].join('\n'),
+    );
+    writeFileSync(
+      join(root, 'src/default.svelte'),
+      "<script>import Select from '$lib/components/ui/Select.svelte';</script>\n<Select bind:value={a} />",
+    );
+    // The package Select requires its name by type; this rule is only for the hub one.
+    writeFileSync(
+      join(root, 'src/package.svelte'),
+      "<script>import { Select } from '@minion-stack/ui';</script>\n<Select bind:value={a} />",
+    );
+    expect(run('--update-baseline').status).toBe(0);
+    const out = run().stdout;
+    expect(out).toMatch(/unnamed-select\s+3\b/);
+    expect(out).toContain('labelledBy for a visible <label for>');
+  });
+});
