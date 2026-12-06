@@ -1,0 +1,439 @@
+{
+  "runtimeHead": "8b16c643e6d6804d51f3366ad1403c1dc7562470",
+  "viewport": [
+    390,
+    844
+  ],
+  "cases": [
+    {
+      "row": 1,
+      "action": "Move down",
+      "result": {
+        "reorder": [
+          "b-visit-2",
+          "b-visit"
+        ]
+      },
+      "trigger": {
+        "x": 338,
+        "y": 396,
+        "width": 44,
+        "height": 44,
+        "hit": true
+      },
+      "target": {
+        "x": 248,
+        "y": 497,
+        "width": 214,
+        "height": 44,
+        "hit": true
+      },
+      "events": [
+        {
+          "type": "pointerdown",
+          "isTrusted": true,
+          "pointerType": "touch",
+          "visibility": "visible",
+          "role": null,
+          "name": "Actions for Botulinum toxin, three zones"
+        },
+        {
+          "type": "pointerup",
+          "isTrusted": true,
+          "pointerType": "touch",
+          "visibility": "visible",
+          "role": null,
+          "name": "Actions for Botulinum toxin, three zones"
+        },
+        {
+          "type": "click",
+          "isTrusted": true,
+          "pointerType": "touch",
+          "visibility": "visible",
+          "role": null,
+          "name": "Actions for Botulinum toxin, three zones"
+        },
+        {
+          "type": "pointerdown",
+          "isTrusted": true,
+          "pointerType": "touch",
+          "visibility": "visible",
+          "role": "menuitem",
+          "name": "Move down"
+        },
+        {
+          "type": "pointerup",
+          "isTrusted": true,
+          "pointerType": "touch",
+          "visibility": "visible",
+          "role": "menuitem",
+          "name": "Move down"
+        },
+        {
+          "type": "click",
+          "isTrusted": true,
+          "pointerType": "touch",
+          "visibility": "visible",
+          "role": "menuitem",
+          "name": "Move down"
+        }
+      ],
+      "writes": [
+        {
+          "method": "POST",
+          "url": "/api/scheduling/bookings/b-visit/group",
+          "body": "{\"reorder\":[\"b-visit-2\",\"b-visit\"]}"
+        }
+      ],
+      "blockedRead": false
+    },
+    {
+      "row": 2,
+      "action": "Move up",
+      "result": {
+        "reorder": [
+          "b-visit-2",
+          "b-visit"
+        ]
+      },
+      "trigger": {
+        "x": 338,
+        "y": 396,
+        "width": 44,
+        "height": 44,
+        "hit": true
+      },
+      "target": {
+        "x": 248,
+        "y": 453,
+        "width": 214,
+        "height": 44,
+        "hit": true
+      },
+      "events": [
+        {
+          "type": "pointerdown",
+          "isTrusted": true,
+          "pointerType": "touch",
+          "visibility": "visible",
+          "role": null,
+          "name": "Actions for Hydrafacial"
+        },
+        {
+          "type": "pointerup",
+          "isTrusted": true,
+          "pointerType": "touch",
+          "visibility": "visible",
+          "role": null,
+          "name": "Actions for Hydrafacial"
+        },
+        {
+          "type": "click",
+          "isTrusted": true,
+          "pointerType": "touch",
+          "visibility": "visible",
+          "role": null,
+          "name": "Actions for Hydrafacial"
+        },
+        {
+          "type": "pointerdown",
+          "isTrusted": true,
+          "pointerType": "touch",
+          "visibility": "visible",
+          "role": "menuitem",
+          "name": "Move up"
+        },
+        {
+          "type": "pointerup",
+          "isTrusted": true,
+          "pointerType": "touch",
+          "visibility": "visible",
+          "role": "menuitem",
+          "name": "Move up"
+        },
+        {
+          "type": "click",
+          "isTrusted": true,
+          "pointerType": "touch",
+          "visibility": "visible",
+          "role": "menuitem",
+          "name": "Move up"
+        }
+      ],
+      "writes": [
+        {
+          "method": "POST",
+          "url": "/api/scheduling/bookings/b-visit/group",
+          "body": "{\"reorder\":[\"b-visit-2\",\"b-visit\"]}"
+        }
+      ],
+      "blockedRead": false
+    },
+    {
+      "row": 1,
+      "action": "Separate into its own appointment",
+      "result": {
+        "detach": true
+      },
+      "trigger": {
+        "x": 338,
+        "y": 396,
+        "width": 44,
+        "height": 44,
+        "hit": true
+      },
+      "target": {
+        "x": 248,
+        "y": 545,
+        "width": 214,
+        "height": 52,
+        "hit": true
+      },
+      "events": [
+        {
+          "type": "pointerdown",
+          "isTrusted": true,
+          "pointerType": "touch",
+          "visibility": "visible",
+          "role": null,
+          "name": "Actions for Botulinum toxin, three zones"
+        },
+        {
+          "type": "pointerup",
+          "isTrusted": true,
+          "pointerType": "touch",
+          "visibility": "visible",
+          "role": null,
+          "name": "Actions for Botulinum toxin, three zones"
+        },
+        {
+          "type": "click",
+          "isTrusted": true,
+          "pointerType": "touch",
+          "visibility": "visible",
+          "role": null,
+          "name": "Actions for Botulinum toxin, three zones"
+        },
+        {
+          "type": "pointerdown",
+          "isTrusted": true,
+          "pointerType": "touch",
+          "visibility": "visible",
+          "role": "menuitem",
+          "name": "Separate into its own appointment"
+        },
+        {
+          "type": "pointerup",
+          "isTrusted": true,
+          "pointerType": "touch",
+          "visibility": "visible",
+          "role": "menuitem",
+          "name": "Separate into its own appointment"
+        },
+        {
+          "type": "click",
+          "isTrusted": true,
+          "pointerType": "touch",
+          "visibility": "visible",
+          "role": "menuitem",
+          "name": "Separate into its own appointment"
+        }
+      ],
+      "writes": [
+        {
+          "method": "POST",
+          "url": "/api/scheduling/bookings/b-visit/group",
+          "body": "{\"detach\":true}"
+        }
+      ],
+      "blockedRead": false
+    },
+    {
+      "row": 2,
+      "action": "Remove",
+      "result": "confirmation, no write",
+      "trigger": {
+        "x": 338,
+        "y": 396,
+        "width": 44,
+        "height": 44,
+        "hit": true
+      },
+      "target": {
+        "x": 248,
+        "y": 593,
+        "width": 214,
+        "height": 44,
+        "hit": true
+      },
+      "events": [
+        {
+          "type": "pointerdown",
+          "isTrusted": true,
+          "pointerType": "touch",
+          "visibility": "visible",
+          "role": null,
+          "name": "Actions for Hydrafacial"
+        },
+        {
+          "type": "pointerup",
+          "isTrusted": true,
+          "pointerType": "touch",
+          "visibility": "visible",
+          "role": null,
+          "name": "Actions for Hydrafacial"
+        },
+        {
+          "type": "click",
+          "isTrusted": true,
+          "pointerType": "touch",
+          "visibility": "visible",
+          "role": null,
+          "name": "Actions for Hydrafacial"
+        },
+        {
+          "type": "pointerdown",
+          "isTrusted": true,
+          "pointerType": "touch",
+          "visibility": "visible",
+          "role": "menuitem",
+          "name": "Remove"
+        },
+        {
+          "type": "pointerup",
+          "isTrusted": true,
+          "pointerType": "touch",
+          "visibility": "visible",
+          "role": "menuitem",
+          "name": "Remove"
+        },
+        {
+          "type": "click",
+          "isTrusted": true,
+          "pointerType": "touch",
+          "visibility": "visible",
+          "role": "menuitem",
+          "name": "Remove"
+        }
+      ],
+      "writes": [],
+      "blockedRead": false
+    }
+  ],
+  "blocked": {
+    "visibleReason": {
+      "disabled": "true",
+      "text": "Remove\nAlready paid, invoiced or consumed \u2014 cancel it or separate it instead",
+      "contrast": 10.462329273192188,
+      "visible": true
+    },
+    "newWritesAfterBlockedTap": 0,
+    "confirmationOpened": false,
+    "events": [
+      {
+        "type": "pointerdown",
+        "isTrusted": true,
+        "pointerType": "touch",
+        "visibility": "visible",
+        "role": null,
+        "name": "Actions for Botulinum toxin, three zones"
+      },
+      {
+        "type": "pointerup",
+        "isTrusted": true,
+        "pointerType": "touch",
+        "visibility": "visible",
+        "role": null,
+        "name": "Actions for Botulinum toxin, three zones"
+      },
+      {
+        "type": "click",
+        "isTrusted": true,
+        "pointerType": "touch",
+        "visibility": "visible",
+        "role": null,
+        "name": "Actions for Botulinum toxin, three zones"
+      },
+      {
+        "type": "pointerdown",
+        "isTrusted": true,
+        "pointerType": "touch",
+        "visibility": "visible",
+        "role": "menuitem",
+        "name": "Move down"
+      },
+      {
+        "type": "pointerup",
+        "isTrusted": true,
+        "pointerType": "touch",
+        "visibility": "visible",
+        "role": "menuitem",
+        "name": "Move down"
+      },
+      {
+        "type": "click",
+        "isTrusted": true,
+        "pointerType": "touch",
+        "visibility": "visible",
+        "role": "menuitem",
+        "name": "Move down"
+      },
+      {
+        "type": "pointerdown",
+        "isTrusted": true,
+        "pointerType": "touch",
+        "visibility": "visible",
+        "role": null,
+        "name": "Actions for Hydrafacial"
+      },
+      {
+        "type": "pointerup",
+        "isTrusted": true,
+        "pointerType": "touch",
+        "visibility": "visible",
+        "role": null,
+        "name": "Actions for Hydrafacial"
+      },
+      {
+        "type": "click",
+        "isTrusted": true,
+        "pointerType": "touch",
+        "visibility": "visible",
+        "role": null,
+        "name": "Actions for Hydrafacial"
+      },
+      {
+        "type": "pointerdown",
+        "isTrusted": true,
+        "pointerType": "touch",
+        "visibility": "visible",
+        "role": "menuitem",
+        "name": "Remove Already paid, invoiced or consumed \u2014 cancel it or separate it instead"
+      },
+      {
+        "type": "pointerup",
+        "isTrusted": true,
+        "pointerType": "touch",
+        "visibility": "visible",
+        "role": "menuitem",
+        "name": "Remove Already paid, invoiced or consumed \u2014 cancel it or separate it instead"
+      },
+      {
+        "type": "click",
+        "isTrusted": true,
+        "pointerType": "touch",
+        "visibility": "visible",
+        "role": "menuitem",
+        "name": "Remove Already paid, invoiced or consumed \u2014 cancel it or separate it instead"
+      }
+    ],
+    "writes": [
+      {
+        "method": "POST",
+        "url": "/api/scheduling/bookings/b-visit/group",
+        "body": "{\"reorder\":[\"b-visit-2\",\"b-visit\"]}"
+      }
+    ],
+    "blockedRead": true
+  }
+}
