@@ -14,7 +14,8 @@
     type FunnelStage,
   } from './crm-funnel';
   import { funnelStageLabel } from './crm-i18n';
-  import { hasFeature } from '$lib/access/premium';
+  import { hasFeature, isPremiumResponse } from '$lib/access/premium';
+  import { toastError } from '$lib/state/ui/toast.svelte';
 
   let {
     contactId,
@@ -74,7 +75,11 @@
     analyzing = true;
     try {
       const res = await fetch(`/api/crm/contacts/${contactId}/funnel/analyze`, { method: 'POST' });
-      if (!res.ok) return;
+      if (await isPremiumResponse(res)) return;
+      if (!res.ok) {
+        toastError(res.status === 403 ? m.crm_ai_no_permission() : m.crm_ai_failed());
+        return;
+      }
       const r = await res.json();
       if (r.applied) {
         suggestion = null;

@@ -29,7 +29,8 @@
   import { contactLabel, identityValue } from '$lib/components/crm/crm-format';
   import { metaLabel } from '$lib/components/crm/crm-meta';
   import CrmMergeResolver from '$lib/components/crm/CrmMergeResolver.svelte';
-  import { hasFeature } from '$lib/access/premium';
+  import { hasFeature, isPremiumResponse } from '$lib/access/premium';
+  import { toastError } from '$lib/state/ui/toast.svelte';
   import {
     applyContactMerge,
     fetchFreshMergeGroups,
@@ -188,7 +189,11 @@
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ items }),
       });
-      if (!res.ok) return;
+      if (await isPremiumResponse(res)) return;
+      if (!res.ok) {
+        toastError(res.status === 403 ? m.crm_ai_no_permission() : m.crm_ai_failed());
+        return;
+      }
       const { results } = await res.json();
       const byId = new Map(results.map((x: { id: string }) => [x.id, x]));
       rows = rows.map((r) => {

@@ -133,14 +133,20 @@
       const res = await fetch(`/api/crm/tags/${id}/evaluate`, { method: 'POST' });
       if (res.ok) {
         const r = await res.json();
+        const counts = { applied: r.applied ?? 0, evaluated: r.evaluated ?? 0 };
         evalResult = {
           ...evalResult,
-          [id]: m.crm_ai_eval_result({ applied: r.applied ?? 0, evaluated: r.evaluated ?? 0 }),
+          [id]: r.failed
+            ? m.crm_ai_eval_partial({ ...counts, failed: r.failed })
+            : m.crm_ai_eval_result(counts),
         };
         await invalidate('crm:contacts');
       } else if (!(await isPremiumResponse(res))) {
         const j = await res.json().catch(() => ({}));
-        evalResult = { ...evalResult, [id]: j.message ?? 'Error' };
+        evalResult = {
+          ...evalResult,
+          [id]: res.status === 502 ? m.crm_ai_failed() : (j.message ?? 'Error'),
+        };
       }
     } finally {
       evaluating = null;
