@@ -72,7 +72,7 @@
   } from './visit';
   import { serviceColumns } from './service-picker-columns';
   import { track } from '$lib/analytics/track';
-  import { refusalBody, refusalMessage } from './kit/write-refusal';
+  import { availabilityRefusalMessage, refusalBody, refusalMessage } from './kit/write-refusal';
 
   /**
    * The serialized shape of `BookingDetail` — a client component must not import
@@ -515,9 +515,10 @@
         // message — a bare "409" would tell the user nothing.
         const j = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
         err =
-          j.error === 'invalid_transition'
+          availabilityRefusalMessage(res.status, j) ??
+          (j.error === 'invalid_transition'
             ? m.sched_status_final()
-            : (j.message ?? String(res.status));
+            : (j.message ?? String(res.status)));
         return;
       }
       const j = await res.json();

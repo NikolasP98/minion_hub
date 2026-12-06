@@ -60,7 +60,7 @@ export const CORRECTION_STATUS: Record<CorrectionRefusalCode, number> = {
   stock_scope_required: 422,
   owner_evidence_required: 422,
   duplicate_source: 422,
-  module_disabled: 422,
+  module_disabled: 404,
   repost_pending: 422,
   unavailable: 503,
 };

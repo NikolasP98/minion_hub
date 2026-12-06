@@ -9,7 +9,8 @@ const CODES: Record<string, () => string> = {
 
 /** Rule 7, client half: a refused write becomes one localised sentence, never a status number. */
 export function refusalMessage(status: number, body: unknown): string {
-  if (status === 403) return m.no_permission();
+  const availability = availabilityRefusalMessage(status, body);
+  if (availability) return availability;
   const b = body && typeof body === 'object' ? (body as { code?: unknown; error?: unknown }) : {};
   const fromCode = typeof b.code === 'string' ? CODES[b.code] : undefined;
   const fromError = typeof b.error === 'string' ? CODES[b.error] : undefined;
@@ -19,23 +20,30 @@ export function refusalMessage(status: number, body: unknown): string {
 /** A refused reply's JSON body; a non-JSON or empty body becomes `null`. */
 export const refusalBody = (res: Response): Promise<unknown> => res.json().catch(() => null);
 
-async function isDisabledModuleRefusal(res: Response): Promise<boolean> {
-  if (res.status !== 404) return false;
-  const body = await refusalBody(res);
-  return Boolean(
-    body && typeof body === 'object' && 'code' in body && body.code === 'module_disabled',
+function isDisabledModuleRefusal(status: number, body: unknown): boolean {
+  return (
+    status === 404 &&
+    Boolean(body && typeof body === 'object' && 'code' in body && body.code === 'module_disabled')
   );
+}
+
+/** Keep permission, missing record, and module-off refusals distinct. */
+export function availabilityRefusalMessage(status: number, body: unknown): string | undefined {
+  if (status === 403) return m.no_permission();
+  if (isDisabledModuleRefusal(status, body)) return m.sched_write_module_disabled();
+  if (status === 404) return m.sched_detail_not_found();
 }
 
 export async function closureRefusalMessage(res: Response): Promise<string> {
   if (res.status === 403) return m.cal_closure_forbidden();
-  return (await isDisabledModuleRefusal(res))
+  return isDisabledModuleRefusal(res.status, await refusalBody(res))
     ? m.sched_write_module_disabled()
     : m.cal_closure_failed();
 }
 
 export async function reconfirmCloseRefusalMessage(res: Response): Promise<string> {
   if (res.status === 403) return m.sched_reconfirm_err_forbidden();
-  if (await isDisabledModuleRefusal(res)) return m.sched_write_module_disabled();
+  if (isDisabledModuleRefusal(res.status, await refusalBody(res)))
+    return m.sched_write_module_disabled();
   return res.status === 404 ? m.sched_reconfirm_err_not_found() : m.sched_reconfirm_err_generic();
 }

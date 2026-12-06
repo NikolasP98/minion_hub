@@ -7,6 +7,8 @@ vi.mock('$lib/paraglide/messages', () => ({
   sched_detail_service_remove_blocked: () => '<sched_detail_service_remove_blocked>',
   sched_visit_last_service: () => '<sched_visit_last_service>',
   sched_write_failed: () => '<sched_write_failed>',
+  sched_write_module_disabled: () => '<sched_write_module_disabled>',
+  sched_detail_not_found: () => '<sched_detail_not_found>',
 }));
 
 const ENGLISH = 'You do not have permission to perform this action.';
@@ -15,7 +17,7 @@ describe('refusalMessage', () => {
   const cases: [string, number, unknown, string][] = [
     ['central write gate 403', 403, { error: ENGLISH }, '<no_permission>'],
     ['requireOrgCapability 403', 403, { message: 'pos: edit required' }, '<no_permission>'],
-    ['module-off 403', 403, { message: 'scheduling module disabled' }, '<no_permission>'],
+    ['module-off 404', 404, { code: 'module_disabled' }, '<sched_write_module_disabled>'],
     [
       '409 conflict (scheduling shape)',
       409,
@@ -50,7 +52,7 @@ describe('refusalMessage', () => {
       '404 POS shape',
       404,
       { error: 'ticket not found', code: 'not_found' },
-      '<sched_write_failed>',
+      '<sched_detail_not_found>',
     ],
     ['401', 401, { error: 'Unauthorized' }, '<sched_write_failed>'],
     ['null body', 500, null, '<sched_write_failed>'],

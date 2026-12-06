@@ -14,6 +14,8 @@ vi.mock('$lib/paraglide/messages', () => ({
   sched_detail_service_remove_blocked: () => '<sched_detail_service_remove_blocked>',
   sched_visit_last_service: () => '<sched_visit_last_service>',
   sched_write_failed: () => '<sched_write_failed>',
+  sched_write_module_disabled: () => '<sched_write_module_disabled>',
+  sched_detail_not_found: () => '<sched_detail_not_found>',
 }));
 
 const jsonResponse = (body: unknown, status = 200) =>
@@ -151,6 +153,26 @@ describe('createBookingMover', () => {
 
     expect(onError).toHaveBeenCalledWith('<no_permission>');
   });
+
+  it.each(['/api/scheduling/bookings', '/api/pos/appointments'])(
+    'distinguishes module-off, row missing and permission refusals on %s',
+    async (apiBase) => {
+      const mover = createBookingMover({ apiBase, onError, refresh });
+      fetchMock
+        .mockResolvedValueOnce(jsonResponse({ code: 'module_disabled' }, 404))
+        .mockResolvedValueOnce(jsonResponse({ code: 'not_found' }, 404))
+        .mockResolvedValueOnce(jsonResponse({ message: 'edit required' }, 403))
+        .mockResolvedValueOnce(jsonResponse({ code: 'module_disabled' }, 404));
+      await mover.moveBooking('b1', next);
+      await mover.moveBooking('b1', next, { group: true });
+      await mover.reorderVisit('b1', ['b2', 'b1']);
+      await mover.setVisitStatus('b1', 'cancelled');
+      expect(onError).toHaveBeenNthCalledWith(1, '<sched_write_module_disabled>');
+      expect(onError).toHaveBeenNthCalledWith(2, '<sched_detail_not_found>');
+      expect(onError).toHaveBeenNthCalledWith(3, '<no_permission>');
+      expect(toastError).toHaveBeenCalledWith('<sched_write_module_disabled>');
+    },
+  );
 
   it('setStatus PATCHes {status} and refreshes', async () => {
     fetchMock.mockResolvedValue(jsonResponse({ ok: true }));
