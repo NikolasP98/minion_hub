@@ -1,0 +1,16 @@
+{
+  "afterHead": "bfa69364c207b15c157a3629a4beef3cabb96d85",
+  "viewport": [414, 360],
+  "tableLink": {
+    "x": 28,
+    "y": 93.5,
+    "width": 189.515625,
+    "height": 17,
+    "text": "Oak treatment - Volume Plus",
+    "href": "#row-1"
+  },
+  "proof": [
+    "Tab enters both grids, ArrowRight and F2 focus the same record link, and Enter sends a trusted click to the same href",
+    "Chromium exposes an icon-only native link named Open record, reachable by Tab and activated by a trusted Enter click"
+  ]
+}
