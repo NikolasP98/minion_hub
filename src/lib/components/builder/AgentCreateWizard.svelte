@@ -1,11 +1,8 @@
 <script lang="ts">
   import Dialog from '$lib/components/ui/foundations/Dialog.svelte';
   import { recordPathSegment } from '$lib/utils/record-path';
-  import { iconSizes, Button } from '$lib/components/ui';
-  import { normalizeButtonProps } from '$lib/components/users/button-props';
+  import { iconSizes, Button, Stepper } from '$lib/components/ui';
   import { X, ChevronLeft, ChevronRight, Check, Bot } from 'lucide-svelte';
-  import * as steps from '@zag-js/steps';
-  import { useMachine, normalizeProps } from '@zag-js/svelte';
   import { sendRequest } from '$lib/services/gateway.svelte';
   import { conn } from '$lib/state/gateway/connection.svelte';
   import { hostsState } from '$lib/state/features/hosts.svelte';
@@ -78,17 +75,10 @@
   let modelItems = $state<ModelItem[]>([]);
   let defaultModel = $state('');
 
-  // ── Zag.js steps machine ─────────────────────────────────────────────────
-  const STEP_COUNT = 2;
   const stepsData = [{ title: m.builder_stepIdentity() }, { title: m.builder_stepSkillsTools() }];
-
-  const service = useMachine(steps.machine, () => ({
-    id: 'agent-create-wizard',
-    count: stepsData.length,
-  }));
-  const api = $derived(steps.connect(service, normalizeProps));
-
-  const isLastStep = $derived(api.value === STEP_COUNT - 1);
+  const STEP_COUNT = stepsData.length;
+  let step = $state(0);
+  const isLastStep = $derived(step === STEP_COUNT - 1);
   const canAdvanceStep0 = $derived(name.trim().length >= 3);
 
   // ── Derived groups ──────────────────────────────────────────────────────
@@ -164,7 +154,7 @@
     if (isLastStep) {
       handleCreate();
     } else {
-      api.goToNextStep();
+      step += 1;
     }
   }
 
@@ -215,7 +205,7 @@
 
   // ── Derived: is Next/Create disabled? ────────────────────────────────────
   const isNextDisabled = $derived.by(() => {
-    if (api.value === 0) return !canAdvanceStep0;
+    if (step === 0) return !canAdvanceStep0;
     if (isLastStep) return creating;
     return false;
   });
@@ -250,73 +240,45 @@
       </Button>
     </div>
 
-    <!-- Step indicator -->
-    <div class="steps-root" {...api.getRootProps()}>
-      <div class="steps-list" {...api.getListProps()}>
-        {#each stepsData as stepData, index (index)}
-          <div class="step-item" {...api.getItemProps({ index })}>
-            <Button
-              variant="ghost"
-              {...normalizeButtonProps(api.getTriggerProps({ index }))}
-              class="step-trigger"
-            >
-              <span class="step-indicator" {...api.getIndicatorProps({ index })}>
-                {#if api.getItemState({ index }).completed}
-                  <Check size={iconSizes.xs} />
-                {:else}
-                  {index + 1}
-                {/if}
-              </span>
-              <span class="step-label">{stepData.title}</span>
-            </Button>
-            {#if index < STEP_COUNT - 1}
-              <div class="step-separator" {...api.getSeparatorProps({ index })}></div>
-            {/if}
-          </div>
-        {/each}
-      </div>
+    <Stepper label={m.builder_newAgent()} steps={stepsData} bind:step>
+      {#snippet children(api)}
+        <div class="step-content-area">
+          <Step0Identity
+            bind:name
+            bind:emoji
+            bind:model
+            {modelItems}
+            {defaultModel}
+            contentProps={api.getContentProps({ index: 0 })}
+          />
 
-      <!-- Step content -->
-      <div class="step-content-area">
-        <Step0Identity
-          bind:name
-          bind:emoji
-          bind:model
-          {modelItems}
-          {defaultModel}
-          contentProps={api.getContentProps({ index: 0 })}
-        />
-
-        <Step1SkillsTools
-          contentProps={api.getContentProps({ index: 1 })}
-          {skillsLoading}
-          {publishedSkills}
-          {selectedBuiltSkillIds}
-          {totalSelected}
-          {emoji}
-          {name}
-          {model}
-          {hoveredItem}
-          {tooltipPos}
-          {tooltipVisible}
-          {popoverData}
-          {toggleBuiltSkill}
-          {showPopover}
-          {trackCursor}
-          {hidePopover}
-        />
-      </div>
-    </div>
+          <Step1SkillsTools
+            contentProps={api.getContentProps({ index: 1 })}
+            {skillsLoading}
+            {publishedSkills}
+            {selectedBuiltSkillIds}
+            {totalSelected}
+            {emoji}
+            {name}
+            {model}
+            {hoveredItem}
+            {tooltipPos}
+            {tooltipVisible}
+            {popoverData}
+            {toggleBuiltSkill}
+            {showPopover}
+            {trackCursor}
+            {hidePopover}
+          />
+        </div>
+      {/snippet}
+    </Stepper>
 
     <!-- Footer -->
     <div class="modal-footer">
       <div class="footer-left">
-        {#if api.hasPrevStep}
-          <Button
-            variant="ghost"
-            {...normalizeButtonProps(api.getPrevTriggerProps())}
-            class="btn btn--ghost"
-          >
+        {#if step > 0}
+          <Button variant="ghost" onclick={() => (step -= 1)} class="btn btn--ghost">
             <ChevronLeft size={iconSizes.sm} />
             {m.common_back()}
           </Button>
@@ -324,7 +286,7 @@
       </div>
 
       <span class="step-counter">
-        {m.marketplace_wizardStepOf({ step: api.value + 1, total: STEP_COUNT })}
+        {m.marketplace_wizardStepOf({ step: step + 1, total: STEP_COUNT })}
       </span>
 
       <div class="footer-right">
@@ -402,100 +364,6 @@
   }
   .close-btn:hover {
     color: var(--color-foreground);
-  }
-
-  /* ── Steps indicator ─────────────────────────────────────────────────── */
-  .steps-root {
-    display: flex;
-    flex-direction: column;
-    flex: 1;
-    min-height: 0;
-  }
-
-  .steps-list {
-    display: flex;
-    align-items: center;
-    padding: var(--space-3) var(--space-6);
-    border-bottom: 1px solid var(--color-border);
-    flex-shrink: 0;
-    gap: 0;
-  }
-
-  .step-item {
-    display: flex;
-    align-items: center;
-    flex: 1;
-  }
-
-  .step-trigger {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    background: transparent;
-    border: none;
-    cursor: pointer;
-    padding: var(--space-0-5);
-    border-radius: var(--radius-sm);
-    white-space: nowrap;
-    transition: opacity var(--duration-fast);
-  }
-  .step-trigger:hover {
-    opacity: 0.8;
-  }
-
-  .step-indicator {
-    width: 22px;
-    height: 22px;
-    border-radius: var(--radius-full);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: var(--font-size-caption);
-    font-weight: 600;
-    flex-shrink: 0;
-    border: 1.5px solid var(--color-border);
-    color: var(--color-muted);
-    background: var(--color-bg2);
-    transition: all var(--duration-normal);
-  }
-
-  .step-trigger[data-current] .step-indicator {
-    border-color: var(--color-accent);
-    color: var(--color-link);
-    background: color-mix(in srgb, var(--color-accent) 12%, transparent);
-  }
-
-  .step-trigger[data-complete] .step-indicator {
-    border-color: var(--color-accent);
-    background: var(--color-accent);
-    color: white;
-  }
-
-  .step-label {
-    font-size: var(--font-size-caption);
-    color: var(--color-muted);
-    transition: color var(--duration-fast);
-  }
-
-  .step-trigger[data-current] .step-label {
-    color: var(--color-foreground);
-    font-weight: 600;
-  }
-
-  .step-trigger[data-complete] .step-label {
-    color: var(--color-foreground);
-  }
-
-  .step-separator {
-    flex: 1;
-    height: 1px;
-    background: var(--color-border);
-    margin: 0 var(--space-2);
-    min-width: 12px;
-  }
-
-  .step-trigger[data-complete] ~ .step-separator {
-    background: var(--color-accent);
   }
 
   /* ── Step content ────────────────────────────────────────────────────── */

@@ -60,3 +60,6 @@ export type {
 } from './picker';
 export type { ChipStatus } from './Chip.svelte';
 export type { AvatarSize } from './Avatar.svelte';
+
+export { default as Stepper } from './Stepper.svelte';
+export type { StepperApi, StepperProps } from './Stepper.svelte';
