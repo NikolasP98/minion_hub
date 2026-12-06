@@ -1,11 +1,12 @@
 // Write-endpoint inventory. Spec 138 H5. Loaded only by write-inventory.test.ts so `$server` resolves.
-// Known blind spots: handlers that re-export another route's handler, local wrappers such as `hrCtx`,
-// and catch-all routes scored as one URL.
+// Conservative syntax inventory. Unknown bodies remain listed; this does not prove runtime
+// authorization, resolve wrapper behavior, or expand catch-all routes into all possible URLs.
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
 import { apiWriteCapability } from '$server/services/rbac.service';
 import { strip, walk } from './scan.mjs';
+import { routeWriteAst } from './route-write-ast.mjs';
 
 export const WRITE_METHODS = ['POST', 'PUT', 'PATCH', 'DELETE'] as const;
 
@@ -25,7 +26,7 @@ export type Entry = {
   guard: Guard;
   class: string;
   reason: string;
-  fileLevel?: true;
+  unresolvedMethods?: string[];
 };
 export type Inventory = { todoCeiling: number; entries: Entry[] };
 export type Found = Omit<Entry, 'class' | 'reason'>;
@@ -44,41 +45,57 @@ export const urlFor = (file: string) =>
 export const enumerate = (root: string) =>
   walk(root, 'src/routes/api', ['+server.ts']).filter((f) => f.endsWith('/+server.ts'));
 
-/** Text of each exported write handler; `null` when the body cannot be isolated. */
 export function writeHandlers(text: string): Record<string, string | null> {
-  const sf = ts.createSourceFile('x.ts', text, ts.ScriptTarget.ES2022, true);
-  const decls = new Map<string, ts.Node>(); // top-level name -> node holding its body
-  for (const st of sf.statements) {
-    if (ts.isFunctionDeclaration(st) && st.name) decls.set(st.name.text, st);
-    if (ts.isVariableStatement(st))
-      for (const d of st.declarationList.declarations)
-        if (ts.isIdentifier(d.name) && d.initializer) decls.set(d.name.text, d.initializer);
-  }
-  const out: Record<string, string | null> = {};
-  const isExported = (n: ts.Node) =>
-    ts.canHaveModifiers(n) &&
-    (ts.getModifiers(n) ?? []).some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
-  const bodyOf = (node: ts.Node | undefined, depth = 0): string | null => {
-    if (!node) return null;
-    if (ts.isIdentifier(node) && depth < 3) return bodyOf(decls.get(node.text), depth + 1);
-    if (ts.isIdentifier(node)) return null;
-    return node.getText(sf);
-  };
-  for (const st of sf.statements) {
-    if (ts.isFunctionDeclaration(st) && isExported(st) && st.name) out[st.name.text] = bodyOf(st);
-    else if (ts.isVariableStatement(st) && isExported(st))
-      for (const d of st.declarationList.declarations)
-        if (ts.isIdentifier(d.name)) out[d.name.text] = bodyOf(d.initializer);
-    if (ts.isExportDeclaration(st) && !st.moduleSpecifier && st.exportClause)
-      if (ts.isNamedExports(st.exportClause))
-        for (const el of st.exportClause.elements)
-          out[el.name.text] = bodyOf((el.propertyName ?? el.name) as ts.Identifier);
-  }
+  const { source, handlers } = routeWriteAst(text);
   return Object.fromEntries(
-    Object.entries(out)
-      .filter(([k]) => (WRITE_METHODS as readonly string[]).includes(k))
-      .map(([k, v]) => [k, v === null ? null : strip(v)]),
+    [...handlers].map(([method, handler]) => [
+      method,
+      handler ? strip(handler.getText(source)) : null,
+    ]),
   );
+}
+
+function capabilityImports(source: ts.SourceFile) {
+  const names = new Set<string>();
+  for (const st of source.statements) {
+    if (
+      !ts.isImportDeclaration(st) ||
+      !ts.isStringLiteral(st.moduleSpecifier) ||
+      st.moduleSpecifier.text !== '$server/services/rbac.service' ||
+      st.importClause?.isTypeOnly
+    )
+      continue;
+    const named = st.importClause?.namedBindings;
+    if (named && ts.isNamedImports(named))
+      for (const el of named.elements)
+        if (!el.isTypeOnly && (el.propertyName ?? el.name).text === 'requireOrgCapability')
+          names.add(el.name.text);
+  }
+  return names;
+}
+
+function awaitsCapabilityFirst(
+  fn: ts.FunctionDeclaration | ts.ArrowFunction | ts.FunctionExpression,
+  names: Set<string>,
+) {
+  const body = fn.body;
+  if (!body || !ts.isBlock(body)) return false;
+  const first = body.statements[0];
+  const expression =
+    first &&
+    (ts.isExpressionStatement(first)
+      ? first.expression
+      : ts.isVariableStatement(first)
+        ? first.declarationList.declarations[0]?.initializer
+        : null);
+  if (
+    !expression ||
+    !ts.isAwaitExpression(expression) ||
+    !ts.isCallExpression(expression.expression)
+  )
+    return false;
+  const target = expression.expression.expression;
+  return ts.isIdentifier(target) && names.has(target.text);
 }
 
 const has = (t: string, ...names: string[]) => names.some((n) => new RegExp(`\\b${n}\\b`).test(t));
@@ -117,18 +134,22 @@ export function inventory(root: string): { found: Found[]; stats: Stats } {
   const stats: Stats = { files: 0, handlers: 0, uncoveredFiles: 0, uncoveredMethods: 0 };
   for (const file of enumerate(root)) {
     const text = fs.readFileSync(path.join(root, file), 'utf8');
-    const handlers = writeHandlers(text);
-    const methods = Object.keys(handlers).sort();
+    const { handlers, source } = routeWriteAst(text);
+    const methods = [...handlers.keys()].sort();
+    const names = capabilityImports(source);
     if (!methods.length) continue;
     stats.files++;
     stats.handlers += methods.length;
     const url = urlFor(file);
-    let fileLevel = false;
-    const uncovered = methods.filter((m) => {
-      if (apiWriteCapability(url, m)) return false;
-      const body = handlers[m];
-      if (body === null) fileLevel = true;
-      return !has(body ?? strip(text), 'requireOrgCapability');
+    const unresolvedMethods: string[] = [];
+    const uncovered = methods.filter((method) => {
+      if (apiWriteCapability(url, method)) return false;
+      const handler = handlers.get(method);
+      if (!handler) {
+        unresolvedMethods.push(method);
+        return true;
+      }
+      return !awaitsCapabilityFirst(handler, names);
     });
     if (!uncovered.length) continue;
     stats.uncoveredFiles++;
@@ -136,8 +157,10 @@ export function inventory(root: string): { found: Found[]; stats: Stats } {
     found.push({
       file,
       methods: uncovered,
-      guard: detectGuard(text),
-      ...(fileLevel ? { fileLevel: true as const } : {}),
+      guard: detectGuard(
+        uncovered.map((method) => handlers.get(method)?.getText(source) ?? '').join('\n'),
+      ),
+      ...(unresolvedMethods.length ? { unresolvedMethods } : {}),
     });
   }
   return { found: found.sort((a, b) => a.file.localeCompare(b.file)), stats };
@@ -162,7 +185,11 @@ export function diffInventory(current: Found[], committed: Inventory): Violation
   for (const [file, e] of cur) {
     const c = com.get(file);
     if (!c) v.push({ kind: 'new', file, detail: `${e.methods.join(',')} guard=${e.guard}` });
-    else if (c.methods.join() !== e.methods.join() || c.guard !== e.guard)
+    else if (
+      c.methods.join() !== e.methods.join() ||
+      c.guard !== e.guard ||
+      (c.unresolvedMethods ?? []).join() !== (e.unresolvedMethods ?? []).join()
+    )
       v.push({
         kind: 'changed',
         file,
