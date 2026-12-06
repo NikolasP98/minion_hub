@@ -1098,7 +1098,6 @@
     text-align: right;
     font-variant-numeric: tabular-nums;
   }
-  .inp,
   .qty-cell :global(.inp),
   .add-line-form :global(.inp) {
     height: var(--control-height-sm);
