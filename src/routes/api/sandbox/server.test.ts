@@ -621,7 +621,12 @@ describe('connections write (spec 150 FR-009)', () => {
     mocks.execute.mockResolvedValueOnce([]);
     const missing = await patch({ listens });
     expect(missing.status).toBe(400);
-    await expect(missing.json()).resolves.toEqual({ error: 'element not found', field: 'id' });
+    await expect(missing.json()).resolves.toEqual({
+      error: 'element not found',
+      field: 'id',
+      message: 'element not found',
+      code: 'sandbox_invalid',
+    });
 
     mocks.execute.mockReset().mockResolvedValueOnce([stored(null)]);
     const custom = await patch({ listens });
