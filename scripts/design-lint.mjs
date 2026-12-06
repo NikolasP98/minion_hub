@@ -78,7 +78,7 @@ const HUB_SELECT_IMPORT =
   /import\s*\{[^}]*\bSelect\b[^}]*\}\s*from\s*'\$lib\/components\/ui'|import\s+Select\s+from\s*'[^']*\/Select\.svelte'/;
 const SELECT_TAG = /<Select\b(?<attrs>(?:[^>{]|\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\})*)>/g;
 // shortcut: any spread counts as named (a hub FormField's control props carry aria-labelledby);
-// the gap-5d type flip checks spreads for real.
+// the hub SelectProps type (FieldName &) checks spreads for real.
 const SELECT_NAMED =
   /(?<![\w-])(?:label|labelledBy|ariaLabel|aria-label|aria-labelledby)=|\{(?:label|labelledBy|ariaLabel)\}|\{\.\.\./;
 
@@ -224,7 +224,7 @@ const RULES = {
     'raw date/time <input> outside ui/ — no DateInput/TimeInput until S7: use DateRangeControls for a range, else keep it inside FormField so it has an accessible name',
   ),
   'unnamed-select': {
-    desc: 'hub <Select> with no label / labelledBy / aria-label — name it (labelledBy for a visible <label for>); the type will require one once this reaches 0',
+    desc: 'hub <Select> with no label / labelledBy / aria-label — name it (labelledBy for a visible <label for>); the type requires one too, this flags it without a type check',
     test: RAW_MARKUP,
     code: true,
     re: SELECT_TAG,

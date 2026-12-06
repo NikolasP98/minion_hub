@@ -1,5 +1,6 @@
 <script lang="ts" module>
   import type { Snippet } from 'svelte';
+  import type { FieldName } from '@minion-stack/ui';
 
   export type SelectSize = 'xs' | 'sm' | 'md';
   export type SelectValue = string | number;
@@ -16,15 +17,12 @@
    * Compatibility contract for historical Hub call sites. New product surfaces
    * should import Select and its string-valued contract from `@minion-stack/ui`.
    */
-  // TODO(handoff): the name (`label`, `aria-label` or `aria-labelledby`) is still optional here.
-  // Call sites without one are counted by the design-lint `unnamed-select` ceiling (98 at gap 5a);
-  // gaps 5b/5c name them, 5d requires the name by type here once the count is 0 (meta
-  // proposals/2026-11-28-hub-components-ai-ready.md).
-  export interface SelectProps {
+  // A hub Select always has an accessible name, as in the package: `label`, `labelledBy`,
+  // `ariaLabel`, or a native `aria-labelledby` / `aria-label` (for example from a FormField).
+  export type SelectProps = FieldName & {
     value?: SelectValue;
     options?: SelectOption[];
     size?: SelectSize;
-    label?: string;
     helper?: string;
     error?: string;
     disabled?: boolean;
@@ -40,7 +38,7 @@
     onchange?: (value: SelectValue) => void;
     children?: Snippet;
     [key: string]: unknown;
-  }
+  };
 </script>
 
 <script lang="ts">
@@ -54,7 +52,6 @@
     value = $bindable(''),
     options,
     size = 'md',
-    label,
     helper,
     error,
     disabled = false,
@@ -99,15 +96,11 @@
   }
 </script>
 
-<!-- shortcut: this wrapper's own name is still optional (see the TODO(handoff) above), so it passes
-     `label ?? ''` to satisfy the package's required name; an aria-label / aria-labelledby in `rest`
-     still names the control. Drop the fallback when SelectProps requires a name. -->
 <SharedSelect
   {...rest}
   value={sharedValue}
   options={sharedOptions}
   size={sharedSize}
-  label={label ?? ''}
   {helper}
   {error}
   {disabled}
