@@ -586,13 +586,11 @@ try {
             await expect(panel()).toBeVisible();
             if (name === 'ESC-focus-redirect') {
               await panel().getByRole('button').first().focus();
-              await page
-                .locator('#outside')
-                .evaluate((el) =>
-                  el.addEventListener('focus', () => document.querySelector('#redirect').focus(), {
-                    once: true,
-                  }),
-                );
+              await page.locator('#outside').evaluate((el) =>
+                el.addEventListener('focus', () => document.querySelector('#redirect').focus(), {
+                  once: true,
+                }),
+              );
               await page.keyboard.press('Escape');
               await panel().waitFor({ state: 'detached' });
               await expect(page.locator('#redirect')).toBeFocused();
