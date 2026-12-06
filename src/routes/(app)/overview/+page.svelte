@@ -208,7 +208,10 @@
               >
             </div>
 
-            <Collapsible presentation="bare" label={`${m.overview_agents()} (${area.agentIds.length})`}>
+            <Collapsible
+              presentation="bare"
+              label={`${m.overview_agents()} (${area.agentIds.length})`}
+            >
               <!-- Each toggle PATCHes immediately (toggleAgent) — nothing is
                    lost by dismissing right after, so it must not mark the
                    sheet dirty. -->
@@ -230,7 +233,10 @@
               </div>
             </Collapsible>
 
-            <Collapsible presentation="bare" label={`${m.overview_users()} (${area.userIds.length})`}>
+            <Collapsible
+              presentation="bare"
+              label={`${m.overview_users()} (${area.userIds.length})`}
+            >
               <!-- Same immediate-PATCH toggle as the agents list above. -->
               <div class="assignment-list" data-dirty-ignore>
                 {#each members as member (member.id)}

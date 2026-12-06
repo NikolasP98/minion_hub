@@ -92,7 +92,12 @@
       {:else}
         {#if input}
           <div class="sect">{m.ai_toolArguments()}</div>
-          <CodeBlock presentation="bare" class="pre" ariaLabel={m.ai_toolArguments()} code={input} />
+          <CodeBlock
+            presentation="bare"
+            class="pre"
+            ariaLabel={m.ai_toolArguments()}
+            code={input}
+          />
         {/if}
         {#if result !== undefined}
           <div class="sect">{status === 'error' ? m.ai_toolError() : m.ai_toolResult()}</div>

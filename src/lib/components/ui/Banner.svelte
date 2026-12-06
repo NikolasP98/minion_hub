@@ -15,9 +15,12 @@
 
   const TONES: Record<BannerTone, string> = {
     info: 'bg-[var(--color-info-surface)] text-[var(--color-info-fg)] border-[var(--color-info-border)]',
-    success: 'bg-[var(--color-success-surface)] text-[var(--color-success-fg)] border-[var(--color-success-border)]',
-    warning: 'bg-[var(--color-warning-surface)] text-[var(--color-warning-fg)] border-[var(--color-warning-border)]',
-    danger: 'bg-[var(--color-danger-surface)] text-[var(--color-danger-fg)] border-[var(--color-danger-border)]',
+    success:
+      'bg-[var(--color-success-surface)] text-[var(--color-success-fg)] border-[var(--color-success-border)]',
+    warning:
+      'bg-[var(--color-warning-surface)] text-[var(--color-warning-fg)] border-[var(--color-warning-border)]',
+    danger:
+      'bg-[var(--color-danger-surface)] text-[var(--color-danger-fg)] border-[var(--color-danger-border)]',
   };
 </script>
 

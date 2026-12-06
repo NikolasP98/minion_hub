@@ -31,7 +31,14 @@
 </script>
 
 {#if issue}
-  <Banner label={notice} urgent tone="warning" presentation="bare" class="mutation-notice" aria-busy={busy}>
+  <Banner
+    label={notice}
+    urgent
+    tone="warning"
+    presentation="bare"
+    class="mutation-notice"
+    aria-busy={busy}
+  >
     <p class="t-body">{notice}</p>
     {#if canRefresh}
       <Button variant="outline" size="sm" disabled={busy} loading={busy} onclick={onrefresh}>

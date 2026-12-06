@@ -33,7 +33,14 @@
   $effect(() => void checkAccessibleName('Collapsible', { label }));
 </script>
 
-<details {...rest} bind:open name={group} class:panel={presentation === 'panel'} class={cls} data-component="collapsible">
+<details
+  {...rest}
+  bind:open
+  name={group}
+  class:panel={presentation === 'panel'}
+  class={cls}
+  data-component="collapsible"
+>
   <summary aria-label={label} class={summaryClass}>
     {#if summary}{@render summary()}{:else}{label}{/if}
   </summary>

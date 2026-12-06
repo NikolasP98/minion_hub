@@ -26,6 +26,7 @@
     border-radius: var(--radius-xs);
     background: var(--color-surface-3);
     color: var(--color-text-secondary);
-    font: var(--font-weight-medium) var(--font-size-label) / var(--line-height-compact) var(--font-mono);
+    font: var(--font-weight-medium) var(--font-size-label) / var(--line-height-compact)
+      var(--font-mono);
   }
 </style>

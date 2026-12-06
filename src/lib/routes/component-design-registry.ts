@@ -85,14 +85,17 @@ export const COMPONENT_DESIGN_REGISTRY = [
       },
     },
     {
-      summary: 'An inline, named notice that stays in the reading flow next to the affected content.',
+      summary:
+        'An inline, named notice that stays in the reading flow next to the affected content.',
       keywords: ['notice', 'alert', 'warning', 'status', 'inline banner'],
       a11y: {
         role: 'status by default, alert when urgent',
         name: 'required by FieldName, reuse the visible title when available',
         focus: 'does not steal focus; any child controls keep their native tab order',
       },
-      do: ['Use warning or danger for an actionable problem, and reserve urgent for immediate errors'],
+      do: [
+        'Use warning or danger for an actionable problem, and reserve urgent for immediate errors',
+      ],
       dont: ['Use it as a page header or a temporary toast'],
       example: 'foundations-staticprimitives--banner',
       replaces: ['hand-made inline notices'],
@@ -106,7 +109,8 @@ export const COMPONENT_DESIGN_REGISTRY = [
     ['color.surface-1', 'color.border-default', 'space.card'],
     { variantTypes: { presentation: { typeName: 'CollapsiblePresentation' } } },
     {
-      summary: 'A native named disclosure with optional custom summary content and bindable open state.',
+      summary:
+        'A native named disclosure with optional custom summary content and bindable open state.',
       keywords: ['details', 'summary', 'disclosure', 'expand', 'collapse', 'accordion'],
       a11y: {
         role: 'native summary disclosure button',
@@ -128,7 +132,8 @@ export const COMPONENT_DESIGN_REGISTRY = [
     ['color.surface-2', 'color.border-default', 'type.mono'],
     { variantTypes: { presentation: { typeName: 'CodeBlockPresentation' } } },
     {
-      summary: 'Preserves whitespace in a named code or tool-output region and displays a code string as text.',
+      summary:
+        'Preserves whitespace in a named code or tool-output region and displays a code string as text.',
       keywords: ['code', 'preformatted', 'logs', 'json', 'tool output'],
       a11y: {
         role: 'region containing native preformatted code',

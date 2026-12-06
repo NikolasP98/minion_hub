@@ -172,7 +172,8 @@
         autocomplete="off"
         spellcheck="false"
       />
-      <Kbd presentation="bare"
+      <Kbd
+        presentation="bare"
         class="hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-bg3 border border-border text-[length:var(--font-size-telemetry)] font-mono text-muted"
       >
         Esc
@@ -249,15 +250,21 @@
       class="px-4 py-2 border-t border-border flex items-center gap-4 text-[length:var(--font-size-telemetry)] text-muted-foreground"
     >
       <span class="flex items-center gap-1">
-        <Kbd presentation="bare" class="px-1 py-0.5 rounded bg-bg3 border border-border font-mono">&uarr;&darr;</Kbd>
+        <Kbd presentation="bare" class="px-1 py-0.5 rounded bg-bg3 border border-border font-mono"
+          >&uarr;&darr;</Kbd
+        >
         {m.command_hintNavigate()}
       </span>
       <span class="flex items-center gap-1">
-        <Kbd presentation="bare" class="px-1 py-0.5 rounded bg-bg3 border border-border font-mono">&crarr;</Kbd>
+        <Kbd presentation="bare" class="px-1 py-0.5 rounded bg-bg3 border border-border font-mono"
+          >&crarr;</Kbd
+        >
         {m.command_hintSelect()}
       </span>
       <span class="flex items-center gap-1">
-        <Kbd presentation="bare" class="px-1 py-0.5 rounded bg-bg3 border border-border font-mono">esc</Kbd>
+        <Kbd presentation="bare" class="px-1 py-0.5 rounded bg-bg3 border border-border font-mono"
+          >esc</Kbd
+        >
         {m.command_hintClose()}
       </span>
     </div>
