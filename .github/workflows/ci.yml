@@ -184,6 +184,9 @@ jobs:
       - name: Migration/seed pairing check (spec §6 rule 1)
         run: bun scripts/qa/check-migration-seed-pairing.ts
 
+      - name: Migration expand-then-contract check (contract-step label to allow)
+        run: bun scripts/qa/check-migration-compat.ts
+
   crm-deposit-rule-postgres:
     runs-on: ubuntu-latest
     services:

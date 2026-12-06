@@ -870,7 +870,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/scheduling-bookings.concurrency.sql.integration.test.ts',
-      minimumAssertions: 6,
+      minimumAssertions: 11,
       requiredBehaviors: [
         'calendar writers against native PostgreSQL two creates for one resource and start: exactly one books, the other is refused',
         'calendar writers against native PostgreSQL a create racing a human reschedule onto the same slot: exactly one lands',
@@ -878,6 +878,11 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'calendar writers against native PostgreSQL an overridden create does not wait and lands on top, as staff asked',
         'calendar writers against native PostgreSQL previews take no lock and answer while a writer holds the resource',
         'calendar writers against native PostgreSQL two writers locking overlapping resources in opposite input order both finish',
+        'calendar writers against native PostgreSQL a repeated agent booking returns the first booking and creates one row',
+        'calendar writers against native PostgreSQL a concurrent agent repeat waits for the first and returns it',
+        'calendar writers against native PostgreSQL the same contact, service and start with other details is refused',
+        'calendar writers against native PostgreSQL a retry with reworded notes replays and keeps the stored notes',
+        'calendar writers against native PostgreSQL a phone-only repeat replays; another start or no contact and no phone books as before',
       ],
     },
     {
@@ -986,12 +991,13 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/pulse-dispatch.store.test.ts',
-      minimumAssertions: 9,
+      minimumAssertions: 10,
       requiredBehaviors: [
         'actual Pulse migration and restricted owner storage excludes every owner-bound proposal from shared corpus content and identity even for its owner',
         'actual Pulse migration and restricted owner storage runs actual paired QA seed twice without replacing immutable decisions or duplicating receipts',
         'actual Pulse migration and restricted owner storage reruns actual migration without inventing legacy decisions or revision history',
         'actual Pulse migration and restricted owner storage uses the actual CLI migration core for independent-connection lock dedupe and rollback',
+        'actual Pulse migration and restricted owner storage fails a migration blocked by a held table lock after its retries, then applies once the reader is gone',
         'actual Pulse migration and restricted owner storage constrains unique revision/job binding, admission, immutable content and tombstone deletion',
         'actual Pulse migration and restricted owner storage detects the old mutable-approved-content counterexample when its actual SQL guard is deliberately removed',
         'actual Pulse migration and restricted owner storage FORCE RLS enforces org AND owner under the effective app role',

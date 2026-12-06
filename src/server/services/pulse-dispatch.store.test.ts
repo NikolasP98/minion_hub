@@ -1,6 +1,6 @@
-import { beforeAll, afterAll, describe, expect, it } from 'vitest';
+import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { applyHubMigration } from '../../../scripts/db-migrate-core';
+import { applyHubMigration, MIGRATION_LOCK_ATTEMPTS } from '../../../scripts/db-migrate-core';
 import { redactExpiredPulsePayloadsTx } from './pulse-dispatch.store';
 import { seed as seedPulse } from '../../../scripts/qa/seed/pulse';
 import { openPulsePostgres } from '../test-utils/pulse-postgres';
@@ -124,6 +124,42 @@ describe('actual Pulse migration and restricted owner storage', () => {
         ledgerSchema: 'public;drop schema public',
       }),
     ).rejects.toThrow('Invalid migration ledger schema');
+  });
+  it('fails a migration blocked by a held table lock after its retries, then applies once the reader is gone', async () => {
+    await fixture.pg.unsafe('create table pulse_fixture_locked(id integer)');
+    const blocked = {
+      version: 'fixture-lock-blocked',
+      body: 'alter table pulse_fixture_locked add column note text',
+      ledgerSchema: fixture.schema,
+      lockTimeout: '100ms',
+      retryPauseMs: 10,
+    };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let holding!: () => void;
+    const held = new Promise<void>((resolve) => (holding = resolve));
+    // A long reader: its share lock makes the ALTER wait for an exclusive lock.
+    const reader = fixture.peer.begin(async (tx) => {
+      await tx`select * from pulse_fixture_locked`;
+      holding();
+      await released;
+    });
+    await held;
+    try {
+      await expect(applyHubMigration(fixture.pg, blocked)).rejects.toMatchObject({
+        code: '55P03',
+      });
+    } finally {
+      release();
+      await reader;
+    }
+    expect(warn).toHaveBeenCalledTimes(MIGRATION_LOCK_ATTEMPTS - 1);
+    warn.mockRestore();
+    const [row] =
+      await fixture.pg`select (select count(*)::int from hub_migrations where version='fixture-lock-blocked') as ledger,(select count(*)::int from information_schema.columns where table_schema=${fixture.schema} and table_name='pulse_fixture_locked' and column_name='note') as added`;
+    expect(row).toEqual({ ledger: 0, added: 0 });
+    expect(await applyHubMigration(fixture.pg, blocked)).toBe(true);
   });
   it('constrains unique revision/job binding, admission, immutable content and tombstone deletion', async () => {
     const ids = await seed();
