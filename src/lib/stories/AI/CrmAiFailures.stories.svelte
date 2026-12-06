@@ -32,13 +32,28 @@
     rule: { description: 'Asked about lip or under-eye fillers' },
   });
   const settingsData = {
-    tags: [aiTag('t-down', 'Fillers (provider down)'), aiTag('t-partial', 'Fillers (one batch failed)')],
+    tags: [
+      aiTag('t-down', 'Fillers (provider down)'),
+      aiTag('t-partial', 'Fillers (one batch failed)'),
+    ],
     scope: Promise.resolve({ added: [], available: [], legacy: false }),
     cleanup: Promise.resolve({ fixes: [], groups: [], blanks: [] }),
   };
   const fixes = [
-    { contactId: 'c1', current: 'MARIA DE LOS ANGELES', proposed: 'Maria de los Angeles', issues: ['case'], needsReview: false },
-    { contactId: 'c2', current: '~~Gabi~~', proposed: 'Gabi', issues: ['symbols'], needsReview: true },
+    {
+      contactId: 'c1',
+      current: 'MARIA DE LOS ANGELES',
+      proposed: 'Maria de los Angeles',
+      issues: ['case'],
+      needsReview: false,
+    },
+    {
+      contactId: 'c2',
+      current: '~~Gabi~~',
+      proposed: 'Gabi',
+      issues: ['symbols'],
+      needsReview: true,
+    },
   ];
 
   const { Story } = defineMeta({
