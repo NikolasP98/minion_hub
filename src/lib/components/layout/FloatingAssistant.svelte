@@ -101,7 +101,7 @@
     toolResultsById as computeToolResultsById,
   } from '$lib/chat/blocks';
   import { page } from '$app/state';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { createHotkey } from '$lib/hotkeys';
   import { pillStatus } from '$lib/assistant/pill-status';
   import FactoryIntakeCard from '$lib/components/workforce/FactoryIntakeCard.svelte';
@@ -139,10 +139,6 @@
     (event) =>
       runAssistantModalHotkey(event, modalSuspended, () => {
         toggleAssistant();
-        if (assistant.open)
-          requestAnimationFrame(() => {
-            if (!modalSuspended()) inputEl?.focus();
-          });
       }),
     () => ({
       ...assistantModalHotkeyOptions(assistantSuspended),
@@ -154,6 +150,7 @@
   // (`allow` = shared ownership is intended; see ShortcutsOverlay).
   createHotkey(
     'Escape',
+    // TODO(handoff): qualify Escape owned by an ordinary modal outside this panel; meta proposals/2026-12-01-hub-modern-web-deeper.md D-03.
     (event) => runAssistantModalHotkey(event, modalSuspended, closeAssistant),
     () => ({
       ...assistantModalHotkeyOptions(assistantSuspended, assistant.open),
@@ -672,12 +669,108 @@
   };
 
   // ── Draggable, edge-snapping launcher ───────────────────────────────────
-  // The collapsed pill is icon-only and expands its label on hover. It can be
+  // The collapsed pill is icon-only and reveals its description on hover. It can be
   // dragged anywhere and snaps to the nearest screen edge on release (smooth),
   // persisting its spot. Anchored by whichever half it lands in so the
   // hover-expand always grows inward and never spills off-screen.
   const LAUNCH_MARGIN = 20;
   let launcherEl: HTMLElement | null = $state(null);
+  let collapsedOpeningControl: HTMLElement | null = null;
+  let panelEl = $state<HTMLDivElement | null>(null);
+  let focusSessionOpen = false;
+  let invokingControl: HTMLElement | null = null;
+  let panelOwnsFocus = false;
+  let outsideInteraction = 0;
+  let focusSession = 0;
+
+  function registerCollapsedOpeningControl(el: HTMLElement) {
+    collapsedOpeningControl = el;
+    return () => {
+      if (collapsedOpeningControl === el) collapsedOpeningControl = null;
+    };
+  }
+
+  onMount(() => {
+    const outsidePointer = (event: PointerEvent) => {
+      if (event.target instanceof Node && panelEl?.contains(event.target)) return;
+      panelOwnsFocus = false;
+      outsideInteraction++;
+    };
+    const trackFocus = (event: FocusEvent) => {
+      panelOwnsFocus = event.target instanceof Node && !!panelEl?.contains(event.target);
+      if (!panelOwnsFocus) outsideInteraction++;
+    };
+    document.addEventListener('pointerdown', outsidePointer, true);
+    document.addEventListener('focusin', trackFocus, true);
+    return () => {
+      document.removeEventListener('pointerdown', outsidePointer, true);
+      document.removeEventListener('focusin', trackFocus, true);
+    };
+  });
+
+  function focusReturnTarget(target: HTMLElement | null) {
+    if (!target?.isConnected || target === document.body || target === document.documentElement)
+      return false;
+    try {
+      target.focus();
+      return document.activeElement === target;
+    } catch {
+      return false;
+    }
+  }
+
+  $effect.pre(() => {
+    const open = assistant.open;
+    if (open === focusSessionOpen) return;
+    focusSessionOpen = open;
+    const active = document.activeElement;
+    const interaction = outsideInteraction;
+    const session = ++focusSession;
+    if (open) {
+      panelOwnsFocus = false;
+      invokingControl =
+        active instanceof HTMLElement &&
+        active !== document.body &&
+        active !== document.documentElement
+          ? active
+          : null;
+      void tick().then(() => {
+        if (
+          !assistant.open ||
+          session !== focusSession ||
+          interaction !== outsideInteraction ||
+          modalSuspended()
+        )
+          return;
+        // Nonmodal: an intentional page focus change wins over queued opening.
+        if (document.activeElement !== active && document.activeElement !== document.body) return;
+        const target =
+          inputEl && !inputEl.disabled
+            ? inputEl
+            : panelEl?.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled)');
+        target?.focus();
+      });
+    } else {
+      const ownedFocus = panelEl?.contains(active) || (panelOwnsFocus && active === document.body);
+      panelOwnsFocus = false;
+      const opener = invokingControl;
+      invokingControl = null;
+      void tick().then(() => {
+        const canReturnFocus = () =>
+          ownedFocus &&
+          !assistant.open &&
+          session === focusSession &&
+          interaction === outsideInteraction &&
+          !modalSuspended() &&
+          (document.activeElement === active || document.activeElement === document.body);
+        if (!canReturnFocus()) return;
+        // Collapsed openers remount after minimization; a Mod+J invoker may survive.
+        // The invoker's focus handler can synchronously choose another control.
+        if (!focusReturnTarget(opener) && canReturnFocus())
+          focusReturnTarget(collapsedOpeningControl);
+      });
+    }
+  });
   let pos = $state<{ left: number; top: number } | null>(null);
   let dragging = $state(false);
   let dragMoved = $state(false);
@@ -698,7 +791,7 @@
   // read `null` on every first paint (the ref was only assigned on
   // pointerdown), and `right: vw - left - 56` on a ~140px pill rendered it
   // ~80px away from where it was dropped. Sampled only while collapsed:
-  // hovering expands the label, which must NOT move the anchor.
+  // revealing the description must NOT move the anchor.
   let launcherSize = $state({ w: 56, h: 44 });
   // Saved/dragged `pos` stays raw; what is RENDERED is lifted above a corner a
   // page reserved (see corner-reserve), so the saved place never changes.
@@ -970,6 +1063,7 @@
         variant="ghost"
         size="xs"
         type="button"
+        {@attach registerCollapsedOpeningControl}
         onclick={() => (assistant.open = true)}
         class="flex items-center gap-2 group"
         title={m.a11y3_openCallTranscript()}
@@ -1021,36 +1115,42 @@
         style={`right:${LAUNCH_MARGIN - 12}px; bottom:${LAUNCH_MARGIN - 12 + cornerReserve.bottom}px; width:${launcherSize.w + 24}px; height:${launcherSize.h + 24}px;`}
       ></div>
     {/if}
-    <!-- `!fixed` / `!h-auto` below are load-bearing, not cosmetic: Button's base
-         class hardcodes `relative` and `h-[--control-height-xs]`, and Tailwind
-         emits `.relative` AFTER `.fixed`, so class-attribute order does not
-         decide the winner. Un-forced, the pill is position:relative — it renders
-         at its static flow position (document bottom-left) and dragging writes
-         left/top as RELATIVE offsets, throwing it off-screen. -->
-    <Button
-      variant="ghost"
-      size="xs"
-      type="button"
-      {@attach (el: HTMLElement) => {
-        launcherEl = el;
-        measureLauncher();
-      }}
-      onpointerdown={onLauncherPointerDown}
-      onpointermove={onLauncherPointerMove}
-      onpointerup={onLauncherPointerUp}
-      ontransitionend={homeSettled}
-      onclick={onLauncherClick}
-      class="!fixed z-[var(--layer-popover,40)] rounded-full shadow-[var(--shadow-elevation-3,var(--shadow-md))] transition-[background-color,border-color,box-shadow] group select-none touch-none {dragging
-        ? 'cursor-grabbing shadow-[var(--shadow-elevation-4,var(--shadow-lg))]'
-        : 'cursor-grab'} {pos
+    <!-- Position the button and its description together. The status bubble is
+         a sibling so its dynamic text describes, rather than labels, the action. -->
+    <div
+      class="fa-launcher-anchor fixed z-[var(--layer-popover,40)] h-[var(--control-height-touch)] w-11 {pos
         ? ''
-        : 'bottom-5 right-5'} fa-launcher !h-[var(--control-height-touch)] !w-11 !p-0 flex items-center justify-center bg-accent/10 border border-accent/20 hover:bg-accent/16 hover:border-accent/40"
+        : 'bottom-5 right-5'}"
       style={launcherStyle}
-      aria-label={m.floatingAssistant_openLabel()}
-      aria-describedby="fa-pill-bubble"
-      aria-keyshortcuts="Control+J Meta+J"
+      ontransitionend={homeSettled}
     >
-      <AiOrbFace diameter={32} status={faceState} />
+      <Button
+        variant="ghost"
+        size="xs"
+        type="button"
+        {@attach (el: HTMLElement) =>
+          untrack(() => {
+            const unregister = registerCollapsedOpeningControl(el);
+            launcherEl = el;
+            measureLauncher();
+            return () => {
+              unregister();
+              if (launcherEl === el) launcherEl = null;
+            };
+          })}
+        onpointerdown={onLauncherPointerDown}
+        onpointermove={onLauncherPointerMove}
+        onpointerup={onLauncherPointerUp}
+        onclick={onLauncherClick}
+        class="rounded-full shadow-[var(--shadow-elevation-3,var(--shadow-md))] transition-[background-color,border-color,box-shadow] group select-none touch-none {dragging
+          ? 'cursor-grabbing shadow-[var(--shadow-elevation-4,var(--shadow-lg))]'
+          : 'cursor-grab'} fa-launcher !h-[var(--control-height-touch)] !w-11 !p-0 flex items-center justify-center bg-accent/10 border border-accent/20 hover:bg-accent/16 hover:border-accent/40"
+        aria-label={m.floatingAssistant_openLabel()}
+        aria-describedby="fa-pill-bubble"
+        aria-keyshortcuts="Control+J Meta+J"
+      >
+        <AiOrbFace diameter={32} status={faceState} />
+      </Button>
       <!-- Hover bubble (replaces the old label + hotkey chip): "Ask anything" on
            an empty chat, otherwise the task and what the agent is doing now. -->
       <span
@@ -1072,10 +1172,12 @@
           <span class="t-caption fa-bubble-meta">{m.ai_toolUses({ count: pill.toolUses })}</span>
         {/if}
       </span>
-    </Button>
+    </div>
   {:else}
     <!-- Expanded panel — grows out of the launcher's corner, draggable by header -->
     <div
+      bind:this={panelEl}
+      data-assistant-panel
       class="fixed z-[var(--layer-popover,40)] w-[min(380px,calc(100vw-var(--space-page-gutter,16px)-var(--space-page-gutter,16px)))] h-[min(560px,calc(100dvh-var(--space-page-gutter,16px)-var(--space-page-gutter,16px)-env(safe-area-inset-bottom,0px)))] flex flex-col bg-bg2 border border-border rounded-xl shadow-[var(--shadow-overlay,var(--shadow-xl,var(--shadow-lg)))] overflow-hidden"
       style={panelStyle}
     >
@@ -1553,8 +1655,8 @@
   .fa-bubble.below.start {
     border-top-left-radius: var(--radius-xs);
   }
-  :global(.fa-launcher:hover) .fa-bubble,
-  :global(.fa-launcher:focus-visible) .fa-bubble {
+  .fa-launcher-anchor :global(.fa-launcher:hover + .fa-bubble),
+  .fa-launcher-anchor :global(.fa-launcher:focus-visible + .fa-bubble) {
     opacity: 1;
     transform: none;
   }

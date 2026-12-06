@@ -333,7 +333,8 @@
     flex: 0 0 auto;
     padding-inline: var(--space-2);
   }
-  .date-input {
+  /* Leave the shared coarse-pointer floor above this compact default. */
+  :where(.date-input) {
     width: 100%;
     min-height: var(--control-height-sm);
     border: 1px solid var(--color-border-subtle);

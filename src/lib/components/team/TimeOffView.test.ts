@@ -81,10 +81,7 @@ it('closes the old request on an organization change and ignores a late balance 
   await view.findByRole('dialog');
   await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
   await view.rerender({ ...props, scopeKey: 'org-b', employees: [], leaveTypes: [] });
-  const closing = view.getByRole('dialog');
-  await waitFor(() => expect(closing.hasAttribute('data-closing')).toBe(true));
-  // happy-dom does not run CSS; the native-browser lane covers animation and focus.
-  await fireEvent.animationEnd(closing.querySelector('[data-part="content"]')!);
+  // No running CSS animation in happy-dom: wait for the native close outcome.
   await waitFor(() => expect(view.container.querySelector('dialog[open]')).toBeNull());
   expect((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].signal?.aborted).toBe(true);
   finish(Response.json({ balance: { allocated: 999, available: 999, approved: 0, pending: 0 } }));

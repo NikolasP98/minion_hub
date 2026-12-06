@@ -106,6 +106,7 @@
   }
 
   function keydown(e: KeyboardEvent) {
+    // TODO(handoff): qualify Safari compositionend-before-Enter/229; meta proposals/2026-12-01-hub-modern-web-deeper.md D-01.
     onkeydown?.(e);
     if (e.defaultPrevented) return;
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
