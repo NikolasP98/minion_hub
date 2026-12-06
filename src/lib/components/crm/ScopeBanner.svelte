@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { iconSizes } from '$lib/components/ui';
+  import { iconSizes, Link } from '$lib/components/ui';
   import { canonicalPath } from '$lib/canonical-path';
   // Cross-module nav landing banner: when a list is scoped to one contact via
   // ?contact= (from the Connections panel count→list jump), tell the user it's
@@ -28,11 +28,13 @@
   <div class="scope">
     <span class="lbl">Showing {noun} for</span>
     {#if contactId}
-      <a class="who" href={`/crm/${contactId}`}>{name}</a>
+      <Link presentation="bare" class="who" href={`/crm/${contactId}`} text={name} />
     {:else}
       <span class="who">{name}</span>
     {/if}
-    <a class="clear" href={clearHref} title="Clear filter"><X size={iconSizes.xs} /> Clear</a>
+    <Link presentation="bare" class="clear" href={clearHref} title="Clear filter"
+      ><X size={iconSizes.xs} /> Clear</Link
+    >
   </div>
 {/if}
 
@@ -51,14 +53,15 @@
   .lbl {
     color: var(--color-muted-foreground);
   }
-  .who {
+  .who,
+  .scope :global(.who) {
     font-weight: 600;
     color: var(--color-link);
   }
-  a.who:hover {
+  .scope :global(a.who:hover) {
     text-decoration: underline;
   }
-  .clear {
+  .scope :global(.clear) {
     display: inline-flex;
     align-items: center;
     gap: var(--space-0-5);
@@ -67,7 +70,7 @@
     border-left: 1px solid var(--hairline);
     color: var(--color-muted-foreground);
   }
-  .clear:hover {
+  .scope :global(.clear:hover) {
     color: var(--color-foreground);
   }
 </style>
