@@ -178,6 +178,9 @@
     border: 1px solid color-mix(in srgb, var(--color-foreground) 8%, transparent);
     color: color-mix(in srgb, var(--color-foreground) 40%, transparent);
   }
+  .ip-search:has(input:focus-visible) {
+    box-shadow: var(--shadow-focus);
+  }
   .ip-search input {
     flex: 1;
     min-width: 0;
