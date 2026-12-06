@@ -176,22 +176,31 @@ try {
         for (const selector of ['.ai-sources-head', '.ai-tool-head', '.ai-steps-head']) {
           const target = scope.locator(selector).first();
           await target.waitFor();
-          const box = await target.boundingBox();
-          assert.ok(box);
+          const protocolBox = await target.boundingBox();
+          assert.ok(protocolBox);
+          const box = await target.evaluate((el) => {
+            const rect = el.getBoundingClientRect();
+            return {
+              x: rect.x,
+              y: rect.y,
+              width: rect.width,
+              height: rect.height,
+              minHeight: getComputedStyle(el).minHeight,
+            };
+          });
           observations.push({
             selector,
             box,
+            protocolBox,
             input:
               engine === 'firefox'
                 ? 'native pointer, narrow floor'
                 : 'native pointer or emulated touch',
           });
-          if (floor) assert.ok(box.height >= 44, `${selector} ${box.height}px below44`);
-          else
-            assert.ok(
-              Math.abs(box.height - (selector === '.ai-steps-head' ? 26 : 24)) < 0.01,
-              'fine baseline changed beyond subpixel serialization',
-            );
+          if (floor) {
+            assert.equal(box.minHeight, '44px', 'shared touch floor did not win');
+            assert.ok(box.height >= 44, `${selector} ${box.height}px below44`);
+          } else assert.equal(box.height, selector === '.ai-steps-head' ? 26 : 24);
           const initial = await target.getAttribute('aria-expanded');
           assert.equal(
             initial,

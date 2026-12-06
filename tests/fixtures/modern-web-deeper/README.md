@@ -27,8 +27,9 @@ Popover fallback case removes the fixture root's popover attribute and makes the
 The explicit Control helper case emulates Linux platform and user agent before
 module load; explicit Meta emulates Mac platform. Other Mod input follows the
 engine's actual platform/user-agent resolution (Linux WebKit can report Mac).
-Fine geometry retains24/24/26px within0.01px serialization precision; the shared
-44px narrow/coarse minimum is asserted directly. The redirect case exercises the
+Geometry uses the page's native DOMRect: fine24/24/26px exactly and narrow/coarse
+minimum44px directly, plus computed minimum44px. Protocol boxes are retained
+separately because their coordinate subtraction can serialize tiny height errors. The redirect case exercises the
 assistant invoker after an ordinary modal lifecycle, not a second restoration
 inside the ordinary Dialog itself; that independently reproduced pre-existing
 Dialog issue has an exact-site TODO and a separate draft proposal.
