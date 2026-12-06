@@ -254,6 +254,50 @@ export async function readAll(ctx: CoreCtx): Promise<number> {
   });
 }
 
+function draftRow(draft: Draft) {
+  return {
+    scope: draft.scope,
+    orgId: draft.orgId ?? null,
+    capability: draft.capability ?? null,
+    profileId: draft.profileId ?? null,
+    kind: draft.kind,
+    severity: draft.severity ?? 'info',
+    title: draft.title,
+    body: draft.body ?? null,
+    href: draft.href ?? null,
+    subjectType: draft.subjectType ?? null,
+    subjectId: draft.subjectId ?? null,
+    dedupeKey: draft.dedupeKey ?? null,
+    data: draft.data ?? {},
+    expiresAt: draft.expiresAt ?? null,
+  };
+}
+
+/** 14 bound values per row; PostgreSQL caps one statement at 65,535. */
+const INSERT_CHUNK = 1_000;
+
+/** Producer API for many drafts: insert-or-skip on the dedupe key, like
+ *  `upsertNotification`, in ONE transaction of ⌈N/1,000⌉ statements. Returns
+ *  the number of rows actually inserted (an existing or resolved key, or a key
+ *  repeated inside the batch, inserts nothing). A draft without a dedupe key
+ *  inserts every time, as it does through `upsertNotification`. */
+export async function insertNotifications(ctx: CoreCtx, drafts: Draft[]): Promise<number> {
+  if (drafts.length === 0) return 0;
+  return withOrgCore(ctx, async (tx) => {
+    let inserted = 0;
+    for (let i = 0; i < drafts.length; i += INSERT_CHUNK) {
+      const rows = await tx
+        .insert(a)
+        .values(drafts.slice(i, i + INSERT_CHUNK).map(draftRow))
+        // Same partial-index target as upsertNotification (see there).
+        .onConflictDoNothing({ target: a.dedupeKey, where: sql`${a.dedupeKey} is not null` })
+        .returning({ id: a.id });
+      inserted += rows.length;
+    }
+    return inserted;
+  });
+}
+
 /** Producer API: insert-or-skip on the dedupe key, returning the row's id
  *  either way (the existing id on a conflict). `ctx.tenantId` scopes the
  *  insert's RLS check for org/role/user drafts; global drafts (orgId
@@ -263,22 +307,7 @@ export async function upsertNotification(ctx: CoreCtx, draft: Draft): Promise<st
   return withOrgCore(ctx, async (tx) => {
     const [inserted] = await tx
       .insert(a)
-      .values({
-        scope: draft.scope,
-        orgId: draft.orgId ?? null,
-        capability: draft.capability ?? null,
-        profileId: draft.profileId ?? null,
-        kind: draft.kind,
-        severity: draft.severity ?? 'info',
-        title: draft.title,
-        body: draft.body ?? null,
-        href: draft.href ?? null,
-        subjectType: draft.subjectType ?? null,
-        subjectId: draft.subjectId ?? null,
-        dedupeKey: draft.dedupeKey ?? null,
-        data: draft.data ?? {},
-        expiresAt: draft.expiresAt ?? null,
-      })
+      .values(draftRow(draft))
       // `app_notifications_dedupe_key_uniq` is a PARTIAL unique index (`where
       // dedupe_key is not null`) — Postgres only infers a partial index for
       // ON CONFLICT when the target's WHERE matches the index predicate

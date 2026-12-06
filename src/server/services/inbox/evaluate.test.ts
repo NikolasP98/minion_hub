@@ -2,14 +2,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   getCoreDb: vi.fn(),
-  upsertNotification: vi.fn(),
+  insertNotifications: vi.fn(),
   resolveByKeys: vi.fn(),
   rule: vi.fn(),
 }));
 
 vi.mock('$server/db/pg-client', () => ({ getCoreDb: mocks.getCoreDb }));
 vi.mock('$server/services/inbox/inbox.service', () => ({
-  upsertNotification: mocks.upsertNotification,
+  insertNotifications: mocks.insertNotifications,
   resolveByKeys: mocks.resolveByKeys,
 }));
 vi.mock('$server/services/inbox/rules', () => ({
@@ -27,7 +27,7 @@ function dbWithOrgRows(orgIds: string[]) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.upsertNotification.mockResolvedValue('new-id');
+  mocks.insertNotifications.mockImplementation(async (_ctx, drafts: unknown[]) => drafts.length);
   mocks.resolveByKeys.mockResolvedValue(0);
 });
 
@@ -50,7 +50,7 @@ describe('evaluateInboxRules — per-org isolation', () => {
     expect(a.upserted).toBe(0);
     expect(b.ok).toBe(true);
     expect(b.upserted).toBe(1);
-    expect(mocks.upsertNotification).toHaveBeenCalledTimes(1);
+    expect(mocks.insertNotifications).toHaveBeenCalledTimes(1);
   });
 
   it('resolves dedupe keys the rule reports as cleared', async () => {
@@ -64,5 +64,36 @@ describe('evaluateInboxRules — per-org isolation', () => {
       'stale-key',
     ]);
     expect(result.resolved).toBe(1);
+  });
+
+  it('writes all of a rule’s drafts in one batch call, and counts only inserted rows', async () => {
+    mocks.getCoreDb.mockReturnValue(dbWithOrgRows([ORG_A]));
+    const drafts = ['k1', 'k2', 'k3'].map((dedupeKey) => ({
+      dedupeKey,
+      scope: 'org',
+      kind: 'test',
+      title: 't',
+    }));
+    mocks.rule.mockResolvedValue({ upserts: drafts, resolve: [] });
+    // Two of the three keys already exist: the batch inserts one row.
+    mocks.insertNotifications.mockResolvedValue(1);
+
+    const [result] = await evaluateInboxRules(new Date());
+
+    expect(mocks.insertNotifications).toHaveBeenCalledTimes(1);
+    expect(mocks.insertNotifications).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: ORG_A }),
+      drafts,
+    );
+    expect(result.upserted).toBe(1);
+  });
+
+  it('makes no write when a rule has no drafts', async () => {
+    mocks.getCoreDb.mockReturnValue(dbWithOrgRows([ORG_A]));
+    mocks.rule.mockResolvedValue({ upserts: [], resolve: [] });
+
+    await evaluateInboxRules(new Date());
+
+    expect(mocks.insertNotifications).not.toHaveBeenCalled();
   });
 });
