@@ -27,12 +27,16 @@ vi.mock('$server/db/with-org-core', () => ({
         state.ledgerRuns.push(ctx.tenantId);
         return state.ledger.get(ctx.tenantId) ?? [];
       },
-      // persistConfigs: insert … on conflict do update — store the new value.
+      // Scope save: insert … on conflict do update … returning — store the new
+      // value (no concurrent writer here, so the compare-and-set always wins).
       insert: () => ({
         values: (row: { orgId: string; value: Record<string, unknown> }) => ({
-          onConflictDoUpdate: async () => {
-            state.settings.set(row.orgId, { ...state.settings.get(row.orgId), ...row.value });
-          },
+          onConflictDoUpdate: () => ({
+            returning: async () => {
+              state.settings.set(row.orgId, { ...state.settings.get(row.orgId), ...row.value });
+              return [{ orgId: row.orgId }];
+            },
+          }),
         }),
       }),
     }),

@@ -6,6 +6,7 @@ import { maskPii } from '$lib/pii';
 import { parseBody } from '$server/api/validate';
 import { requireAssistantCapability } from '../../_shared/action-auth';
 import {
+  BookingConflictError,
   createBooking,
   previewAssistantBooking,
   SlotUnavailableError,
@@ -36,6 +37,13 @@ const bodySchema = z.object({
  * Nonexistent, foreign or deleted explicit crmContactId values fail with 409 rather
  * than falling back to phone/email; absent contact ids resolve/create only on
  * confirmation. Unavailable slots also return 409.
+ *
+ * A confirmed repeat (same contact, else phone; same service and start) returns the
+ * existing booking with `replayed: true` instead of booking again: the gateway gives up
+ * after 30 s and the model may call again. Notes are not compared: a retry with reworded
+ * notes is still a replay, the stored notes stay, and the booking carries
+ * `notesNotApplied: true`. The same key with another name, email, phone or requested
+ * resource is a 409 naming the existing booking.
  *
  * Uses internal-booking rules (bypasses minimum notice and the rolling booking
  * window, still checks availability and conflicts). Preview email/phone are
@@ -72,10 +80,14 @@ export const POST: RequestHandler = async ({ locals, url, request }) => {
       }
       return json({ preview: { action: 'booking-create', ...preview } });
     }
-    const booking = await createBooking(ctx, input);
-    return json({ booking });
+    const booking = await createBooking(ctx, { ...input, replayDuplicate: true });
+    if (!booking.replayed) return json({ booking });
+    // A replay returns a row this caller did not write: never echo notes it did not send.
+    const { notes, clientNote: _clientNote, ...replayed } = booking;
+    return json({ booking: booking.notesNotApplied ? replayed : { ...replayed, notes } });
   } catch (e) {
     if (e instanceof SlotUnavailableError) throw error(409, 'slot unavailable');
+    if (e instanceof BookingConflictError) throw error(409, e.message);
     throw e;
   }
 };

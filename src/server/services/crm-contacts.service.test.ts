@@ -149,7 +149,7 @@ describe('ensureAccountInScope', () => {
     const { db, resolveSequence } = createMockDb();
     resolveSequence([
       [{ value: { accounts: [{ channel: 'whatsapp', accountId: 'wa-1' }] } }], // getCrmSettings select
-      [], // persistConfigs insert().onConflictDoUpdate()
+      [{ orgId: 'org-1' }], // compare-and-set insert … on conflict do update … returning
     ]);
     const ctx = { db: db as never, tenantId: 'org-1' };
 

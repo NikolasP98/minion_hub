@@ -84,6 +84,28 @@ permutation matrix (every fixture's id, domain and reason) lives in `scripts/qa/
 the contract test that walks it is `scripts/qa/seed/seed.contract.test.ts` (`bun run
 qa:seed:verify`).
 
+**Migrations: expand, then contract.** Production migrations run inside the Vercel production
+build, before the new code is live (`scripts/db-migrate.ts`). Until then the previous deployment
+serves on the new schema, and it keeps doing so if the build fails or is rolled back; the netcup hub
+worker runs whatever build was last deployed there. So every migration must work with the code that
+is already running:
+
+1. **Expand:** add tables, nullable columns, defaults, new indexes. Ship the code that writes and
+   reads the new shape.
+2. **Contract** only in a later release, once no running code (Vercel _and_ the netcup worker) uses
+   the old shape: drop or rename columns/tables, add `NOT NULL`, change a column type, drop an
+   index or constraint (a unique one that old code names in `on conflict` breaks it). Such a PR
+   carries the
+   `contract-step` label and its body names the release that stopped using what is removed. CI's
+   `scripts/qa/check-migration-compat.ts` (in the `migration-seed-pairing` job) fails it otherwise.
+3. A release that contains migrations also redeploys the netcup hub worker
+   (`scripts/ops/hub-worker-release.md`).
+
+Each migration waits at most 5 s for a table lock (`lock_timeout`, set in
+`scripts/db-migrate-core.ts`), is retried twice, then fails the build, so an `ALTER` stuck behind
+a long reader cannot queue every later query on that table. A failed build leaves the previous
+deployment live; redeploy to retry.
+
 For day-to-day development, prefer `bun run dev:local` over `qa:up`: it brings up the same
 containerized, seeded Supabase backend (sharing `scripts/qa/backend.ts` with `qa:up` so the two
 can't drift) but runs the SvelteKit dev server on the host instead of in a container, so you get
