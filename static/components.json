@@ -445,7 +445,7 @@
         },
         {
           "name": "children",
-          "type": "never",
+          "type": "Snippet<[]>",
           "required": "conditional"
         },
         {
@@ -455,7 +455,7 @@
         },
         {
           "name": "download",
-          "type": "any",
+          "type": "string | boolean",
           "required": false
         },
         {
