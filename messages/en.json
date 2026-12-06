@@ -8085,5 +8085,6 @@
   "sched_rem_test_invalid": "“{phone}” is not a valid phone (8 to 15 digits).",
   "sched_rem_test_too_many": "At most {max} phones.",
   "sched_rem_test_save": "Save list",
-  "sched_rem_notice_test": "Test mode is on: reminders only go to the {count} listed phones. Other clients get nothing."
+  "sched_rem_notice_test": "Test mode is on: reminders only go to the {count} listed phones. Other clients get nothing.",
+  "chat_session_forbidden": "This conversation isn't yours to open. You can chat with your own assistant."
 }

@@ -99,6 +99,7 @@ describe('per-gateway issuance (spec 045 A2)', () => {
     expect(f.linked).toHaveBeenCalledWith('profile-1', 'gw-1');
     expect(f.issue).toHaveBeenCalledWith(expect.anything(), 'user', {
       audience: 'gw:gw.example.test:8443',
+      gatewayId: 'gw-1',
     });
   });
 
