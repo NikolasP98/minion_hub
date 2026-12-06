@@ -81,7 +81,7 @@ const posData = {
 function startAt(path: string) {
   const start = `${path}?date=${FIXTURE_DAY}&booking=bk-1`;
   history.replaceState({}, '', start);
-  page.url = new URL(start, location.origin);
+  page.url = new URL(start, location.origin) as unknown as typeof page.url;
 }
 
 beforeEach(() => {
