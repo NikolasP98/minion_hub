@@ -60,3 +60,6 @@ export type {
 } from './picker';
 export type { ChipStatus } from './Chip.svelte';
 export type { AvatarSize } from './Avatar.svelte';
+
+export { default as Link } from './Link.svelte';
+export type { LinkPresentation, LinkProps } from './Link.svelte';

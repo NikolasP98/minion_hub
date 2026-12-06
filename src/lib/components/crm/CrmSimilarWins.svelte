@@ -1,6 +1,6 @@
 <script lang="ts">
   import * as m from '$lib/paraglide/messages';
-  import { iconSizes, Button } from '$lib/components/ui';
+  import { Link, iconSizes, Button } from '$lib/components/ui';
   import { Trophy, Search } from 'lucide-svelte';
 
   type Win = {
@@ -45,7 +45,12 @@
       {#each wins as w (w.contactId)}
         <li class="win">
           <div class="win-top">
-            <a class="win-name" href={`/crm/${w.contactId}`}>{w.displayName ?? w.contactId}</a>
+            <Link
+              presentation="bare"
+              class="win-name"
+              href={`/crm/${w.contactId}`}
+              text={w.displayName ?? w.contactId}
+            />
             <span class="win-pct"
               >{m.crm_similar_match({ pct: Math.round(w.similarity * 100) })}</span
             >
@@ -102,11 +107,11 @@
     justify-content: space-between;
     gap: var(--space-2);
   }
-  .win-name {
+  .win-top :global(.win-name) {
     font-weight: 600;
     color: var(--color-link);
   }
-  .win-name:hover {
+  .win-top :global(.win-name:hover) {
     text-decoration: underline;
   }
   .win-pct {

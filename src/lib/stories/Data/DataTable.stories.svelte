@@ -5,7 +5,7 @@
     type DataColumn,
     type DataCellContext,
   } from '$lib/components/data-table/DataTable.svelte';
-  import { Badge, Button } from '$lib/components/ui';
+  import { Badge, Button, Link } from '$lib/components/ui';
 
   type Status = 'active' | 'paused' | 'archived';
   type Row = {
@@ -343,7 +343,7 @@
 </Story>
 
 {#snippet recordLinkCell(row: Row)}
-  <a class="link" href="#{row.id}">{row.name}</a>
+  <Link presentation="bare" class="link" href="#{row.id}" text={row.name} />
 {/snippet}
 
 <Story name="ExpandableRows" args={{ initialExpanded: ['row-1'] }}>

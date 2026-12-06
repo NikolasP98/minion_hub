@@ -6,7 +6,7 @@
 <script lang="ts">
   import { MessageCircle } from 'lucide-svelte';
   import * as m from '$lib/paraglide/messages';
-  import { iconSizes, Button, Chip, Input, Select, Toggle } from '$lib/components/ui';
+  import { Link, iconSizes, Button, Chip, Input, Select, Toggle } from '$lib/components/ui';
   import type { ChipStatus } from '$lib/components/ui';
   import { FormField } from '$lib/components/ui/foundations';
   import { toastSuccess } from '$lib/state/ui/toast.svelte';
@@ -215,7 +215,11 @@
       <ul class="rows">
         {#each view.rows as row (row.id)}
           <li>
-            <a href={`/crm/${row.contactId}`}>{row.contactName ?? m.doors_followup_unnamed()}</a>
+            <Link
+              presentation="bare"
+              href={`/crm/${row.contactId}`}
+              text={row.contactName ?? m.doors_followup_unnamed()}
+            />
             <Chip status={statusChip[row.status]}>{statusLabel(row.status)}</Chip>
             <span class="t-caption muted detail">{reasonLabel(row.reason) ?? row.error ?? ''}</span>
             <time class="t-caption muted" datetime={row.createdAt}

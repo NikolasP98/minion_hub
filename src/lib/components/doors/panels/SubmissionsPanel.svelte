@@ -6,7 +6,7 @@
 <script lang="ts">
   import { Inbox, Lock, User } from 'lucide-svelte';
   import * as m from '$lib/paraglide/messages';
-  import { iconSizes, Button, EmptyState, Skeleton } from '$lib/components/ui';
+  import { Link, iconSizes, Button, EmptyState, Skeleton } from '$lib/components/ui';
   import { formatDate } from '$lib/utils/format';
   import type { DoorPanelProps } from '$lib/doors/types';
   import type { FormField, SubmissionRow } from '$lib/doors/kinds/form';
@@ -119,9 +119,9 @@
           <div class="sub-h">
             <span class="t-caption muted">{when(row.createdAt)}</span>
             {#if row.contactId}
-              <a class="contact" href={`/crm/${row.contactId}`}>
+              <Link presentation="bare" class="contact" href={`/crm/${row.contactId}`}>
                 <User size={iconSizes.xs} />{row.contactName ?? row.contactId.slice(0, 8)}
-              </a>
+              </Link>
             {:else}
               <span class="t-caption muted">{m.doors_form_submission_no_contact()}</span>
             {/if}
@@ -175,7 +175,7 @@
   }
   .card-h span,
   .lock,
-  .contact {
+  .card :global(.contact) {
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
@@ -214,12 +214,12 @@
     align-items: center;
     gap: var(--space-2);
   }
-  .contact {
+  .card :global(.contact) {
     color: var(--color-link);
     font-size: var(--font-size-caption);
     text-decoration: none;
   }
-  .contact:hover {
+  .card :global(.contact:hover) {
     text-decoration: underline;
   }
   .kv {

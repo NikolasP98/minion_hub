@@ -3,6 +3,133 @@
   "generatedFrom": "src/lib/routes/component-design-registry.ts",
   "components": [
     {
+      "id": "navigation.link",
+      "import": "import { Link } from '$lib/components/ui';",
+      "source": "src/lib/components/ui/Link.svelte",
+      "summary": "Native destination link with an underlined inline default and a bare option for existing record layouts.",
+      "keywords": ["anchor", "navigation", "href", "record link", "external link"],
+      "props": [
+        {
+          "name": "aria-current",
+          "type": "\"date\" | \"page\" | Booleanish | \"step\" | \"location\" | \"time\"",
+          "required": false,
+          "description": "Indicates the element that represents the current item within a container or set of related elements."
+        },
+        {
+          "name": "aria-describedby",
+          "type": "string",
+          "required": false,
+          "description": "Identifies the element (or elements) that describes the object."
+        },
+        {
+          "name": "aria-label",
+          "type": "string",
+          "required": false,
+          "description": "Defines a string value that labels the current element."
+        },
+        {
+          "name": "aria-labelledby",
+          "type": "string",
+          "required": false,
+          "description": "Identifies the element (or elements) that labels the current element."
+        },
+        {
+          "name": "children",
+          "type": "Snippet<[]>",
+          "required": "conditional"
+        },
+        {
+          "name": "class",
+          "type": "ClassValue",
+          "required": false
+        },
+        {
+          "name": "download",
+          "type": "string | boolean",
+          "required": false
+        },
+        {
+          "name": "href",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "hreflang",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onclick",
+          "type": "MouseEventHandler<HTMLAnchorElement>",
+          "required": false
+        },
+        {
+          "name": "onkeydown",
+          "type": "KeyboardEventHandler<HTMLAnchorElement>",
+          "required": false
+        },
+        {
+          "name": "onpointerdown",
+          "type": "PointerEventHandler<HTMLAnchorElement>",
+          "required": false
+        },
+        {
+          "name": "presentation",
+          "type": "\"bare\" | \"inline\"",
+          "required": false,
+          "default": "'inline'"
+        },
+        {
+          "name": "referrerpolicy",
+          "type": "\"\" | \"no-referrer\" | \"no-referrer-when-downgrade\" | \"origin\" | \"origin-when-cross-origin\" | \"same-origin\" | \"strict-origin\" | \"strict-origin-when-cross-origin\" | \"unsafe-url\"",
+          "required": false
+        },
+        {
+          "name": "rel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "target",
+          "type": "HTMLAttributeAnchorTarget",
+          "required": false
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "required": "conditional"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "variants": {
+        "presentation": ["inline", "bare"]
+      },
+      "states": ["focus-visible"],
+      "tokenRoles": ["color.link", "space.0-5"],
+      "a11y": {
+        "role": "native link",
+        "name": "supply meaningful visible text or a snippet; name icon-only snippets with aria-label",
+        "keys": ["Enter: follow the destination", "Tab: move to the next control"],
+        "focus": "uses the native tab order and the application focus ring"
+      },
+      "do": [
+        "Keep a real href so browser actions like copying a link and opening it in a new tab work",
+        "Use the bare presentation if the parent owns an existing link style"
+      ],
+      "dont": ["Use a link for a command with no destination; use Button instead"],
+      "example": "foundations-link--inline",
+      "replaces": ["hand-made inline and record anchor wrappers"]
+    },
+    {
       "id": "primitive.button",
       "import": "import { Button } from '@minion-stack/ui';",
       "source": "@minion-stack/ui/dist/Button.svelte",

@@ -73,6 +73,32 @@ function component(
  */
 export const COMPONENT_DESIGN_REGISTRY = [
   component(
+    'navigation.link',
+    '$lib/components/ui/Link.svelte',
+    { presentation: ['inline', 'bare'] },
+    ['focus-visible'],
+    ['color.link', 'space.0-5'],
+    { variantTypes: { presentation: { typeName: 'LinkPresentation' } } },
+    {
+      summary:
+        'Native destination link with an underlined inline default and a bare option for existing record layouts.',
+      keywords: ['anchor', 'navigation', 'href', 'record link', 'external link'],
+      a11y: {
+        role: 'native link',
+        name: 'supply meaningful visible text or a snippet; name icon-only snippets with aria-label',
+        keys: ['Enter: follow the destination', 'Tab: move to the next control'],
+        focus: 'uses the native tab order and the application focus ring',
+      },
+      do: [
+        'Keep a real href so browser actions like copying a link and opening it in a new tab work',
+        'Use the bare presentation if the parent owns an existing link style',
+      ],
+      dont: ['Use a link for a command with no destination; use Button instead'],
+      example: 'foundations-link--inline',
+      replaces: ['hand-made inline and record anchor wrappers'],
+    },
+  ),
+  component(
     'primitive.button',
     '@minion-stack/ui#Button',
     {
