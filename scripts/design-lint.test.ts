@@ -161,6 +161,8 @@ describe('raw dialogs and form controls (AI-ready S5)', { timeout: 30_000 }, () 
         '<script>// Hub dialogs are native <dialog>.showModal()\n/* <input type="date"> */</script>',
         '<style>[role="dialog"] { inset: 0; } input[type="checkbox"] { margin: 0; }</style>',
         '<Dialog title="Edit"><Input label="Name" /><Checkbox label="On" /></Dialog>',
+        // A role passed to the foundation Dialog is a prop, not markup.
+        '<Dialog\n  title="Leave?"\n  role="alertdialog"\n  size="sm"\n>…</Dialog>',
       ].join('\n'),
     );
     mkdirSync(join(root, 'src/lib/components/ui/foundations'), { recursive: true });
