@@ -155,11 +155,44 @@ export function diff(current, baseline) {
   return v;
 }
 
-/** 1 for a route file that builds an error body by hand (`json({ error`) and does not import errorBody. */
+const literalProperty = (obj, name) =>
+  obj.properties.findLast(
+    (p) =>
+      ts.isPropertyAssignment(p) &&
+      p.name &&
+      (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) &&
+      p.name.text === name,
+  )?.initializer;
+
+/** Count direct json calls with an error literal or a coded refusal literal in route sources. */
 export const handbuiltErrorBody = (file, text) => {
   if (!file.startsWith('src/routes/')) return 0;
-  const s = strip(text);
-  return /json\(\s*\{\s*error\b/.test(s) && !/\bimport\b[^;]*\berrorBody\b/.test(s) ? 1 : 0;
+  let count = 0;
+  const visit = (node) => {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === 'json'
+    ) {
+      const [body, init] = node.arguments;
+      if (body && ts.isObjectLiteralExpression(body)) {
+        const propertyNames = new Set(
+          body.properties.map((p) =>
+            p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) ? p.name.text : null,
+          ),
+        );
+        const status =
+          init && ts.isObjectLiteralExpression(init) ? literalProperty(init, 'status') : undefined;
+        const failure =
+          literalProperty(body, 'ok')?.kind === ts.SyntaxKind.FalseKeyword ||
+          (status && ts.isNumericLiteral(status) && Number(status.text) >= 400);
+        if (propertyNames.has('error') || (propertyNames.has('code') && failure)) count++;
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile(file, text, ts.ScriptTarget.ES2022));
+  return count;
 };
 
 /** 1 for a service file with an import declaration from @sveltejs/kit. */
