@@ -65,6 +65,9 @@ import type { CoreTx } from '$server/db/with-org-core';
 import { DEFAULT_IGV_RATE, resolveIgvRate } from '$server/finance/tax';
 import { buildInvoiceXml, computeTotals } from '$server/finance/emission/ubl';
 
+/** A sale at 15:00 Lima on 4 Dec 2026 (Lima is UTC-5 all year). */
+const SALE_AT = new Date('2026-12-04T20:00:00Z');
+
 const dialect = new PgDialect();
 function renderedSql(call: unknown[]): { sql: string; params: unknown[] } {
   return dialect.sqlToQuery(call[0] as Parameters<PgDialect['sqlToQuery']>[0]);
@@ -210,13 +213,14 @@ describe('ticketToEmission', () => {
 
   it('no customer -> anonymous-consumer boleta convention', () => {
     const { invoice, docRequired } = ticketToEmission(
-      { subtotal: '100', total: '100' },
+      { subtotal: '100', total: '100', submittedAt: SALE_AT },
       [{ description: 'Servicio', qty: '1', total: '100' }],
       null,
       settings,
       allocation,
       emitter,
       DEFAULT_IGV_RATE,
+      'America/Lima',
     );
     expect(invoice.docType).toBe('03');
     expect(invoice.client).toEqual({ docType: '1', docNumber: '00000000', name: 'CLIENTE VARIOS' });
@@ -226,13 +230,14 @@ describe('ticketToEmission', () => {
   it('RUC customer -> factura, client doc carries the RUC', () => {
     const customer: PartyDocInfo = { docType: 'RUC', docNumber: '20611172967', name: 'ACME SAC' };
     const { invoice } = ticketToEmission(
-      { subtotal: '100', total: '100' },
+      { subtotal: '100', total: '100', submittedAt: SALE_AT },
       [{ description: 'Servicio', qty: '1', total: '100' }],
       customer,
       settings,
       allocation,
       emitter,
       DEFAULT_IGV_RATE,
+      'America/Lima',
     );
     expect(invoice.docType).toBe('01');
     expect(invoice.client).toEqual({ docType: '6', docNumber: '20611172967', name: 'ACME SAC' });
@@ -240,7 +245,7 @@ describe('ticketToEmission', () => {
 
   it('a 0-value line is not declared: SUNAT rejects a line without a tributo (Client.3105, spec 148 S2)', () => {
     const { invoice } = ticketToEmission(
-      { subtotal: '150', total: '150' },
+      { subtotal: '150', total: '150', submittedAt: SALE_AT },
       [
         { description: 'Control', qty: '1', total: '0' }, // price-0 control
         { description: 'Tratamiento', qty: '1', total: '150' },
@@ -252,6 +257,7 @@ describe('ticketToEmission', () => {
       allocation,
       emitter,
       DEFAULT_IGV_RATE,
+      'America/Lima',
     );
     expect(invoice.lines.map((l) => l.description)).toEqual(['Tratamiento', 'Centavo']);
   });
@@ -259,7 +265,7 @@ describe('ticketToEmission', () => {
   it('a ticket-level discount is folded proportionally into every line', () => {
     // subtotal 200 (two S/100 lines), ticket discount 20 -> total 180, ratio 0.9
     const { invoice } = ticketToEmission(
-      { subtotal: '200', total: '180' },
+      { subtotal: '200', total: '180', submittedAt: SALE_AT },
       [
         { description: 'Línea A', qty: '2', total: '100' }, // qty 2 @ 50 -> adjusted 90 -> unit 45
         { description: 'Línea B', qty: '1', total: '100' }, // adjusted 90 -> unit 90
@@ -269,6 +275,7 @@ describe('ticketToEmission', () => {
       allocation,
       emitter,
       DEFAULT_IGV_RATE,
+      'America/Lima',
     );
     expect(invoice.lines).toEqual([
       { description: 'Línea A', quantity: 2, unitPriceInclTax: 45 },
@@ -281,13 +288,14 @@ describe('ticketToEmission', () => {
 
   it('>= S/700 with no document flags docRequired without blocking the emission', () => {
     const { invoice, docRequired } = ticketToEmission(
-      { subtotal: '700', total: '700' },
+      { subtotal: '700', total: '700', submittedAt: SALE_AT },
       [{ description: 'Servicio', qty: '1', total: '700' }],
       null,
       settings,
       allocation,
       emitter,
       DEFAULT_IGV_RATE,
+      'America/Lima',
     );
     expect(docRequired).toBe(true);
     expect(invoice.client.docNumber).toBe('00000000'); // still emits — never blocks checkout
@@ -296,15 +304,43 @@ describe('ticketToEmission', () => {
   it('a DNI customer just under S/700 does not flag docRequired', () => {
     const customer: PartyDocInfo = { docType: 'DNI', docNumber: '12345678', name: 'Juan' };
     const { docRequired } = ticketToEmission(
-      { subtotal: '699.99', total: '699.99' },
+      { subtotal: '699.99', total: '699.99', submittedAt: SALE_AT },
       [{ description: 'Servicio', qty: '1', total: '699.99' }],
       customer,
       settings,
       allocation,
       emitter,
       DEFAULT_IGV_RATE,
+      'America/Lima',
     );
     expect(docRequired).toBe(false);
+  });
+});
+
+// SUNAT reads cbc:IssueDate as the org's local calendar day. Lima is UTC-5, so
+// a sale from 19:00 on is already the next day in UTC.
+describe('ticketToEmission — issue date is the sale day in the org time zone', () => {
+  const allocation = { serie: 'B999', correlativo: 7 };
+  const settings = { emission: { mode: 'shadow' as const, docTypeDefault: '03' as const } };
+
+  it.each([
+    ['18:59', '2026-12-04T23:59:00Z', '2026-12-04'],
+    ['19:00', '2026-12-05T00:00:00Z', '2026-12-04'],
+    ['23:59', '2026-12-05T04:59:00Z', '2026-12-04'],
+    ['00:01 the next day', '2026-12-05T05:01:00Z', '2026-12-05'],
+  ])('a sale at %s Lima (%s) carries %s', (_label, at, expected) => {
+    const { invoice } = ticketToEmission(
+      { subtotal: '100', total: '100', submittedAt: new Date(at) },
+      [{ description: 'Servicio', qty: '1', total: '100' }],
+      null,
+      settings,
+      allocation,
+      emitter,
+      DEFAULT_IGV_RATE,
+      'America/Lima',
+    );
+    expect(invoice.issueDate).toBe(expected);
+    expect(buildInvoiceXml(invoice)).toContain(`<cbc:IssueDate>${expected}</cbc:IssueDate>`);
   });
 });
 
@@ -317,7 +353,7 @@ describe('ticketToEmission — org IGV rate', () => {
   const settings = { emission: { mode: 'shadow' as const, docTypeDefault: '03' as const } };
   // One S/118 line: at 18% that is exactly 100.00 + 18.00, at 10% it is
   // 107.27 + 10.73 — different in both buckets, so a stuck rate can't pass.
-  const ticket = { subtotal: '118', total: '118' };
+  const ticket = { subtotal: '118', total: '118', submittedAt: SALE_AT };
   const lines = [{ description: 'Servicio', qty: '1', total: '118' }];
 
   function emit(finSettings: { taxRate?: number | null }) {
@@ -329,6 +365,7 @@ describe('ticketToEmission — org IGV rate', () => {
       allocation,
       emitter,
       resolveIgvRate(finSettings),
+      'America/Lima',
     );
     return { invoice, totals: computeTotals(invoice), xml: buildInvoiceXml(invoice) };
   }
@@ -380,6 +417,7 @@ describe('triggerShadowEmission — an unusable configured rate is recorded, not
     partyId: null,
     subtotal: '118',
     total: '118',
+    submittedAt: SALE_AT,
   } as unknown as PosTicket;
   const settings = {
     emission: { mode: 'shadow', docTypeDefault: '03' },
@@ -411,6 +449,7 @@ describe('triggerShadowEmission — an unusable configured rate is recorded, not
   it('writes a status=error emission row and never reaches SUNAT', async () => {
     vi.mocked(getFinSettings).mockResolvedValue({
       taxRate: 0,
+      timezone: 'America/Lima',
     } as Awaited<ReturnType<typeof getFinSettings>>);
 
     await expect(triggerShadowEmission(ctx, ticket, settings)).resolves.toBeUndefined();
@@ -433,6 +472,7 @@ describe('triggerShadowEmission — an unusable configured rate is recorded, not
   it('a usable rate still emits normally, at the rate the org configured', async () => {
     vi.mocked(getFinSettings).mockResolvedValue({
       taxRate: 0.1,
+      timezone: 'America/Lima',
     } as Awaited<ReturnType<typeof getFinSettings>>);
 
     await triggerShadowEmission(ctx, ticket, settings);
@@ -451,6 +491,7 @@ describe('triggerShadowEmission — an unusable configured rate is recorded, not
   ])('%s is written only to a row still pending', async (_label, fails) => {
     vi.mocked(getFinSettings).mockResolvedValue({
       taxRate: 0.18,
+      timezone: 'America/Lima',
     } as Awaited<ReturnType<typeof getFinSettings>>);
     if (fails) vi.mocked(emitToBeta).mockRejectedValue(new Error('beta down'));
 
@@ -463,6 +504,54 @@ describe('triggerShadowEmission — an unusable configured rate is recorded, not
     );
     expect(sql).toContain('"pos_emissions"."status" = $');
     expect(params).toEqual(['emission-1', 'org-1', 'pending']);
+  });
+});
+
+describe('triggerShadowEmission — a ticket sent on a later day keeps its sale date', () => {
+  const ctx = { tenantId: 'org-1' } as unknown as CoreCtx;
+  const settings = {
+    emission: { mode: 'shadow', docTypeDefault: '03' },
+  } as unknown as PosSettings;
+
+  beforeEach(() => {
+    ticketLineRows = [{ description: 'Servicio', qty: '1', total: '118' }];
+    inserted = [];
+    updated = [];
+    updatedWhere = [];
+    detached.length = 0;
+    vi.mocked(getSource).mockResolvedValue({
+      enabled: true,
+      config: { ruc: '20611172967', clientId: 'client-id', legalName: 'FACES BETA SAC' },
+    } as Awaited<ReturnType<typeof getSource>>);
+    vi.mocked(getFinSettings).mockResolvedValue({
+      taxRate: 0.18,
+      timezone: 'America/Lima',
+    } as Awaited<ReturnType<typeof getFinSettings>>);
+    vi.mocked(emitToBeta).mockReset();
+    vi.mocked(emitToBeta).mockResolvedValue({
+      responseCode: '0',
+      description: 'ACEPTADA',
+      xmlHash: 'hash-1',
+    } as Awaited<ReturnType<typeof emitToBeta>>);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  it('the shift close or the hourly re-send dates the document on the day of the sale', async () => {
+    // Sold 4 Dec 20:44 Lima (5 Dec in UTC); sent now, days later, by the
+    // after-midnight close or the spec 148 re-send. Both go through this trigger.
+    const ticket = {
+      id: 'ticket-1',
+      partyId: null,
+      subtotal: '118',
+      total: '118',
+      submittedAt: new Date('2026-12-05T01:44:00Z'),
+    } as unknown as PosTicket;
+
+    await triggerShadowEmission(ctx, ticket, settings);
+    await Promise.all(detached);
+
+    expect(emitToBeta).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(emitToBeta).mock.calls[0][0]).toMatchObject({ issueDate: '2026-12-04' });
   });
 });
 
