@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import type {
   ComponentA11yContract,
   ComponentDesignMeta,
@@ -39,8 +39,15 @@ export interface ManifestIssue {
   message: string;
 }
 
-/** Every Storybook story id, computed by the same indexer Storybook uses for `*.stories.svelte`. */
-export async function listStoryIds(projectRoot: string): Promise<Set<string>> {
+export interface StoryRef {
+  /** Repository-relative path of the `*.stories.svelte` file. */
+  file: string;
+  /** The story's named export in the compiled CSF module (what MDX `<Canvas of>` takes). */
+  exportName: string;
+}
+
+/** Story id → the file and export that render it, from the indexer Storybook uses for `*.stories.svelte`. */
+export async function listStories(projectRoot: string): Promise<Map<string, StoryRef>> {
   // The preset types `experimental_indexers` as a preset field (array | function); it is a function.
   const preset = (await import('@storybook/addon-svelte-csf/preset')) as unknown as {
     experimental_indexers: (existing: Indexer[], options: object) => Promise<Indexer[]>;
@@ -51,14 +58,17 @@ export async function listStoryIds(projectRoot: string): Promise<Set<string>> {
   const files = readdirSync(join(projectRoot, 'src'), { recursive: true, encoding: 'utf8' })
     .filter((file) => file.endsWith('.stories.svelte'))
     .map((file) => join(projectRoot, 'src', file));
-  const ids = new Set<string>();
+  const refs = new Map<string, StoryRef>();
   for (const file of files) {
     const stories = await indexer.createIndex(file, { makeTitle: (title?: string) => title ?? '' });
     for (const story of stories) {
-      ids.add(toId(story.title ?? '', storyNameFromExport(story.exportName)));
+      refs.set(toId(story.title ?? '', storyNameFromExport(story.exportName)), {
+        file: relative(projectRoot, file),
+        exportName: story.exportName,
+      });
     }
   }
-  return ids;
+  return refs;
 }
 
 function barrelName(projectRoot: string, barrel: string, file: string): string | undefined {
@@ -115,7 +125,7 @@ export async function buildComponentManifest(
   registry: readonly ComponentDesignMeta[],
   storyIds?: ReadonlySet<string>,
 ): Promise<{ manifest: ComponentManifest; issues: ManifestIssue[] }> {
-  const stories = storyIds ?? (await listStoryIds(projectRoot));
+  const stories = storyIds ?? new Set((await listStories(projectRoot)).keys());
   const props = extractComponentProps(
     projectRoot,
     registry.map((entry) => ({
