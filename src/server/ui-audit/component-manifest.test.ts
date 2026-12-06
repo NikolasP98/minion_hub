@@ -168,8 +168,8 @@ const NOT_COMPONENTS = new Set([
 const ADAPTERS: Record<string, string> = {
   Spinner: 'feedback.spinner',
   Skeleton: 'feedback.skeleton',
-  Select: 'form.select',
-  Toggle: 'form.toggle',
+  Select: 'primitive.select',
+  Toggle: 'primitive.toggle',
 };
 
 /** `export { … } from '…'` value exports of a barrel, as the registry `exportPath` they resolve to. */
