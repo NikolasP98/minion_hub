@@ -7,6 +7,7 @@ import { getCoreCtx } from '$server/auth/core-ctx';
 import { parseBody } from '$server/api/validate';
 import { recentNameFixes } from '$server/services/crm-cleanup.service';
 import { getOpenRouterModel } from '$server/llm';
+import { DEFAULT_AI_MODEL } from '$server/default-ai-model';
 import { requireFeature } from '$server/services/entitlements.service';
 
 const reviewItemSchema = z.object({
@@ -16,7 +17,7 @@ const reviewItemSchema = z.object({
   note: z.string().optional(),
 });
 
-const MODEL = env.CRM_CLEANUP_MODEL || env.NOTES_POLISH_MODEL || 'google/gemini-2.5-flash';
+const MODEL = env.CRM_CLEANUP_MODEL || env.NOTES_POLISH_MODEL || DEFAULT_AI_MODEL;
 const MAX_ITEMS = 120;
 
 /**
