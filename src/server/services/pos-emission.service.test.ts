@@ -523,10 +523,6 @@ describe('triggerShadowEmission — a ticket sent on a later day keeps its sale 
       enabled: true,
       config: { ruc: '20611172967', clientId: 'client-id', legalName: 'FACES BETA SAC' },
     } as Awaited<ReturnType<typeof getSource>>);
-    vi.mocked(getFinSettings).mockResolvedValue({
-      taxRate: 0.18,
-      timezone: 'America/Lima',
-    } as Awaited<ReturnType<typeof getFinSettings>>);
     vi.mocked(emitToBeta).mockReset();
     vi.mocked(emitToBeta).mockResolvedValue({
       responseCode: '0',
@@ -536,9 +532,16 @@ describe('triggerShadowEmission — a ticket sent on a later day keeps its sale 
     vi.spyOn(console, 'error').mockImplementation(() => {});
   });
 
-  it('the shift close or the hourly re-send dates the document on the day of the sale', async () => {
-    // Sold 4 Dec 20:44 Lima (5 Dec in UTC); sent now, days later, by the
-    // after-midnight close or the spec 148 re-send. Both go through this trigger.
+  it.each([
+    ['America/Lima', '2026-12-04'],
+    ['UTC', '2026-12-05'],
+  ])('dates a deferred emission on the sale day in %s', async (timezone, issueDate) => {
+    vi.mocked(getFinSettings).mockResolvedValue({
+      taxRate: 0.18,
+      timezone,
+    } as Awaited<ReturnType<typeof getFinSettings>>);
+    // The same sale instant is 4 Dec 20:44 Lima and 5 Dec 01:44 UTC.
+    // The after-midnight close and the hourly re-send both use this trigger.
     const ticket = {
       id: 'ticket-1',
       partyId: null,
@@ -551,7 +554,7 @@ describe('triggerShadowEmission — a ticket sent on a later day keeps its sale 
     await Promise.all(detached);
 
     expect(emitToBeta).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(emitToBeta).mock.calls[0][0]).toMatchObject({ issueDate: '2026-12-04' });
+    expect(vi.mocked(emitToBeta).mock.calls[0][0]).toMatchObject({ issueDate });
   });
 });
 
