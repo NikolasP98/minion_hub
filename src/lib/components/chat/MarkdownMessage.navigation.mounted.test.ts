@@ -4,6 +4,8 @@ import { cleanup, fireEvent, render } from '@testing-library/svelte';
 import MarkdownMessage from './MarkdownMessage.svelte';
 import { goto } from '$lib/navigation';
 import { setLanguageTag } from '$lib/paraglide/runtime';
+import { page } from '$app/state';
+import MarkdownMessageLocalized from './MarkdownMessageLocalized.fixture.svelte';
 
 const access = vi.hoisted(() => ({ allowed: true }));
 vi.mock('$lib/access/can.svelte', () => ({ canViewPath: () => access.allowed }));
@@ -58,6 +60,27 @@ describe('user-click navigation links', () => {
       '/es/pos/catalog?q=a+%26+b',
     );
   });
+  it.each([
+    ['en', '/crm/customers'],
+    ['es', '/scheduling/bookings'],
+  ] as const)(
+    'renders exactly one %s prefix in the actual translated assistant deep link',
+    (lang, path) => {
+      const previous = page.url;
+      Object.assign(page, { url: new URL(`https://hub.example.test/${lang}/home`) });
+      setLanguageTag(lang);
+      try {
+        const view = render(MarkdownMessageLocalized, {
+          languageTag: lang,
+          value: fence('hub.navigate', { path, params: { new: '1' } }),
+        });
+        const href = view.getByRole('link').getAttribute('href')!;
+        expect(new URL(href, page.url).href).toBe(`https://hub.example.test/${lang}${path}?new=1`);
+      } finally {
+        Object.assign(page, { url: previous });
+      }
+    },
+  );
   it('retains ordinary source-link clicks', async () => {
     const view = render(MarkdownMessage, { value: '[Catalog](/pos/catalog)' });
     await fireEvent.click(view.getByRole('link', { name: 'Catalog' }));

@@ -5,7 +5,8 @@
  * a chance to run, because that guard only fires on the NEXT navigation, not
  * on the import failure itself. The fix here is reactive — reload once, and
  * only once per minute, so a tab that's genuinely stuck on stale chunks for
- * another reason (offline, a broken deploy) doesn't reload-loop.
+ * another reason (offline, a broken deploy) doesn't reload-loop. If the
+ * per-tab guard can't be persisted, leave recovery to the user.
  */
 const STALE_CHUNK_RE =
   /dynamically imported module|Failed to fetch dynamically imported|Importing a module script failed|Loading chunk .* failed|Loading CSS chunk/i;
@@ -31,8 +32,6 @@ export function shouldReloadForStaleChunk(now: number, storage: ReloadGuardStora
     storage.setItem(RELOAD_GUARD_KEY, String(now));
     return true;
   } catch {
-    // Storage unavailable (private mode, quota) — reload is still the right
-    // call for a genuinely stale tab; we just lose the repeat-guard.
-    return true;
+    return false;
   }
 }

@@ -959,6 +959,7 @@ import type { HandleServerError } from '@sveltejs/kit';
 const serverErrorHandler: HandleServerError = ({ error, event, status }) => {
   // Server log keeps the full error: it stays on the host, unlike telemetry.
   console.error(`[handleError] ${event.request.method} ${event.url.pathname}`, error);
+  if (status === 404) return { message: 'Internal Error' };
   // OBS-01: the event carries sanitized execution identity (org/actor/request/
   // trace/agent-run ids, route TEMPLATE, release) and a digest of the message
   // — never the message itself, which routinely embeds SQL, tokens, headers or

@@ -73,7 +73,8 @@ vi.mock('$server/services/gateway.pg.service', () => ({
   isGatewayChannel: (channel: string) => ['prd', 'dev'].includes(channel),
 }));
 
-import { handle } from './hooks.server';
+import { handle, handleError } from './hooks.server';
+import { captureServerEvent } from '$lib/server/posthog';
 
 const kitRuntimePath = '@sveltejs/kit/internal/server';
 const kitRuntime = (await import(kitRuntimePath)) as {
@@ -110,6 +111,31 @@ function event(routeId: string, pathname: string, method = 'GET'): RequestEvent 
     setHeaders: vi.fn(),
   } as unknown as RequestEvent;
 }
+
+it('keeps a plain server 404 out of PostHog while reporting 5xx', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const request = event('/not-found', '/en/not-found');
+  try {
+    await handleError({
+      event: request,
+      error: new Error('miss'),
+      message: 'Not Found',
+      status: 404,
+    });
+    expect(captureServerEvent).not.toHaveBeenCalled();
+    await handleError({
+      event: request,
+      error: new Error('unexpected'),
+      message: 'Internal Error',
+      status: 500,
+    });
+    expect(captureServerEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'server_error' }),
+    );
+  } finally {
+    log.mockRestore();
+  }
+});
 
 /** A drizzle-ish transaction: hands the callback a tx that answers set_config. */
 function fakeTransaction() {

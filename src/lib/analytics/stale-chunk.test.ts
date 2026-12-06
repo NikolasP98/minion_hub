@@ -48,7 +48,7 @@ describe('shouldReloadForStaleChunk', () => {
     expect(shouldReloadForStaleChunk(1_000 + 60_000, storage)).toBe(true);
   });
 
-  it('defaults to reloading when storage access throws', () => {
+  it('does not reload when storage access throws', () => {
     const hostile: ReloadGuardStorage = {
       getItem: () => {
         throw new Error('private-storage-sentinel');
@@ -57,6 +57,6 @@ describe('shouldReloadForStaleChunk', () => {
         throw new Error('private-storage-sentinel');
       },
     };
-    expect(shouldReloadForStaleChunk(1_000, hostile)).toBe(true);
+    expect(shouldReloadForStaleChunk(1_000, hostile)).toBe(false);
   });
 });

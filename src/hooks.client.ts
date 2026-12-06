@@ -1,4 +1,5 @@
 import type { HandleClientError } from '@sveltejs/kit';
+import { navigating } from '$app/state';
 // Use static (build-time inlined) public env, not dynamic. Dynamic public env
 // reads `globalThis.__sveltekit_<hash>.env` at runtime, which throws on the
 // client when a deploy serves a server/client build with mismatched hashes.
@@ -6,11 +7,20 @@ import { PUBLIC_POSTHOG_KEY, PUBLIC_POSTHOG_HOST } from '$env/static/public';
 import { isStaleChunkError, shouldReloadForStaleChunk } from '$lib/analytics/stale-chunk';
 import { track } from '$lib/analytics/track';
 
-export function init() {
-  // D-08: skip PostHog initialization in desktop mode
-  if (import.meta.env.VITE_DESKTOP) return;
+function analyticsEnabled(): boolean {
+  // A locally served production build can have a real key too.
+  if (import.meta.env.DEV || import.meta.env.VITE_DESKTOP || !PUBLIC_POSTHOG_KEY) return false;
+  const host = window.location.hostname.replace(/\.$/, '');
+  return (
+    host !== 'localhost' &&
+    !host.endsWith('.localhost') &&
+    host !== '[::1]' &&
+    !/^127(?:\.\d{1,3}){3}$/.test(host)
+  );
+}
 
-  if (!PUBLIC_POSTHOG_KEY) return;
+export function init() {
+  if (!analyticsEnabled()) return;
 
   // Defer to first idle: posthog-js is ~213KB and has no business on the
   // boot-critical path. The initial $pageview is captured here on init since
@@ -42,27 +52,73 @@ export function init() {
   else setTimeout(() => void start(), 1000);
 }
 
-export const handleError: HandleClientError = async ({ error, status, message }) => {
+// While preloading route data, SvelteKit passes a serialized server error node
+// rather than an Error. Its outer hook status can be 500 even for a 4xx node.
+function isRouteDataError(
+  error: unknown,
+): error is { type: 'error'; error: unknown; status?: unknown } {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'type' in error &&
+    error.type === 'error' &&
+    'error' in error
+  );
+}
+
+export const handleError: HandleClientError = async ({ error, status, message, event }) => {
+  const routeDataError = isRouteDataError(error) ? error : undefined;
+  const dataStatus = routeDataError?.status;
+  if (
+    typeof dataStatus === 'number' &&
+    Number.isInteger(dataStatus) &&
+    dataStatus >= 400 &&
+    dataStatus < 600
+  ) {
+    status = dataStatus;
+  }
   // Surface the real cause in the console — PostHog capture alone made prod
   // failures undiagnosable (error page with zero local signal).
   console.error('[handleError]', status, message, error);
-  // Only capture exceptions if PostHog was initialized (non-desktop)
-  if (!import.meta.env.VITE_DESKTOP) {
-    const posthog = (await import('posthog-js')).default;
-    posthog.captureException(error);
-  }
-  // A deploy can rotate the `_app/immutable` chunk hashes while a tab is
-  // open; the NEXT lazy import() 404s before SvelteKit's own full-reload
-  // guard (+layout.svelte's `updated.current` check) ever runs. Reload once
-  // (guarded to once/60s via sessionStorage) rather than leave the tab dead.
-  try {
-    if (isStaleChunkError(message) && shouldReloadForStaleChunk(Date.now(), sessionStorage)) {
-      track('app_chunk_reload', { status });
-      location.reload();
+  if (status === 404 || (routeDataError && status >= 400 && status < 500))
+    return { message, status };
+
+  // SvelteKit gives ordinary TypeErrors a generic hook message. Read the
+  // actual cause, before touching the optional (also lazy-loaded) SDK.
+  const chunkMessage = error instanceof Error ? error.message : message;
+  if (!routeDataError && isStaleChunkError(chunkMessage)) {
+    try {
+      const { url } = event;
+      const currentDocument = url.href === location.href;
+      // Never discard the current screen because a speculative hover failed.
+      const acceptedNavigation = navigating.to?.url?.href === url.href;
+      if (
+        (currentDocument || acceptedNavigation) &&
+        url.origin === location.origin &&
+        navigator.onLine !== false &&
+        shouldReloadForStaleChunk(Date.now(), sessionStorage)
+      ) {
+        if (analyticsEnabled()) track('app_chunk_reload', { status });
+        if (currentDocument) location.reload();
+        else location.assign(url.href);
+      }
+    } catch {
+      // Storage access or document navigation may be blocked. Keep Kit's
+      // normal error handling, and never reload without a persisted guard.
     }
-  } catch {
-    // Referencing sessionStorage itself can throw (sandboxed iframe); a
-    // reload-on-deploy convenience must never crash error handling.
+    return { message, status };
+  }
+
+  if (analyticsEnabled()) {
+    try {
+      const posthog = (await import('posthog-js')).default;
+      // For a serialized response, report its category, not the potentially
+      // sensitive response body, target params, or target URL.
+      const exception = routeDataError ? new Error('SvelteKit route data request failed') : error;
+      posthog.captureException(exception, { status, route: event.route.id });
+    } catch {
+      // A failing analytics SDK must not replace the application error.
+    }
   }
   return { message, status };
 };
