@@ -133,6 +133,20 @@ describe('house rules harness', () => {
     expect(scan(RULES, root)['hand-401']).toEqual({ [guard]: 2 });
   });
 
+  it('counts each literal route refusal independently of its property order and helper use', () => {
+    const file = 'src/routes/api/example/+server.ts';
+    const root = fixtureRoot({
+      [file]: `
+        import { errorBody } from '$server/http/error-body';
+        if (a) return json(errorBody('forbidden', 'forbidden'), { status: 403 });
+        if (b) return json({ code: 'missing', error: 'Not found' }, { status: 404 });
+        if (c) return json({ ok: false, code: 'refused' }, { status: 422 });
+        return json({ code: data.code, ok: true });
+      `,
+    });
+    expect(scan(RULES, root)['handbuilt-error-body']).toEqual({ [file]: 2 });
+  });
+
   it('D2: a lowered count with an unchanged baseline is stale', () => {
     expect(diff({ r: { 'a.ts': 1 } }, { r: { 'a.ts': 2 } })).toEqual([
       { rule: 'r', file: 'a.ts', kind: 'stale', was: 2, now: 1 },

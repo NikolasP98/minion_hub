@@ -20,7 +20,11 @@ const STATUS_BY_CODE: Record<string, number> = {
 /** Re-throws a PosError as a SvelteKit HttpError; anything else passes through
  *  untouched (the caller's `catch` must rethrow). */
 export function rethrowPosError(e: unknown): never {
-  if (e instanceof PosError)
-    throw error(STATUS_BY_CODE[e.code] ?? 400, errorBody(e.message, e.code));
+  if (e instanceof PosError) {
+    const body = errorBody(e.message, e.code);
+    // The exhausted-package token shipped in message before the envelope.
+    if (e.code === 'package_exhausted') body.message = e.code;
+    throw error(STATUS_BY_CODE[e.code] ?? 400, body);
+  }
   throw e;
 }
