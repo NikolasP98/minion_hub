@@ -6,14 +6,20 @@ import {
 } from '$server/services/chat.service';
 import type { ChatMessageInput } from '$server/services/chat.service';
 import { requireCoreCtx } from '$server/auth/core-ctx';
-import { assertCanAccessStoredSession } from '$server/auth/authorize';
+import { chatKeyAgent, requireOwnStoredChat, storedChatAccess } from '$server/auth/chat-access';
 
 export const GET: RequestHandler = async ({ locals, params }) => {
   const ctx = await requireCoreCtx(locals);
 
   const sessionKey = decodeURIComponent(params.sessionKey!);
-  await assertCanAccessStoredSession(locals, { sessionKey });
-  const messages = await listChatMessagesBySessionKey(ctx, params.id!, sessionKey);
+  const access = await storedChatAccess(locals, ctx.tenantId, params.id!);
+  if (!access.audit) requireOwnStoredChat(access, chatKeyAgent(sessionKey));
+  const messages = await listChatMessagesBySessionKey(
+    ctx,
+    params.id!,
+    sessionKey,
+    access.audit ? undefined : access.own?.agentId,
+  );
   return json({ messages });
 };
 
@@ -24,12 +30,14 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
   const incoming: unknown[] = Array.isArray(body.messages) ? body.messages : [];
 
   const sessionKey = decodeURIComponent(params.sessionKey!);
-  await assertCanAccessStoredSession(locals, { sessionKey });
+  const access = await storedChatAccess(locals, ctx.tenantId, params.id!);
+  const boundAgent = chatKeyAgent(sessionKey);
+  requireOwnStoredChat(access, boundAgent);
   // chat-history reads rows by agent id: a member may not file rows under another agent.
   for (const agentId of new Set(
     incoming.map((m) => (m as { agentId?: unknown } | null)?.agentId),
   )) {
-    if (typeof agentId === 'string') await assertCanAccessStoredSession(locals, { agentId });
+    if (typeof agentId === 'string') requireOwnStoredChat(access, agentId);
   }
   const serverId = params.id!;
 
@@ -50,7 +58,12 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
               .join('');
       return {
         serverId,
-        agentId: typeof m.agentId === 'string' ? m.agentId : 'default',
+        agentId:
+          !access.platform && boundAgent
+            ? boundAgent
+            : typeof m.agentId === 'string'
+              ? m.agentId
+              : 'default',
         sessionKey,
         role: m.role as 'user' | 'assistant',
         content,

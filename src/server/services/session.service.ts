@@ -1,4 +1,4 @@
-import { eq, and, desc } from 'drizzle-orm';
+import { eq, and, desc, sql } from 'drizzle-orm';
 import { sessions } from '@minion-stack/db/pg';
 import { cached, invalidateTags, keys, tags } from '@minion-stack/cache';
 import { newId } from '$server/db/utils';
@@ -110,11 +110,11 @@ export async function upsertSession(ctx: CoreCtx, input: SessionInput) {
   return id;
 }
 
-export async function listSessions(ctx: CoreCtx, serverId: string) {
+export async function listSessions(ctx: CoreCtx, serverId: string, ownedAgentId?: string) {
   const gatewayId = await resolveGatewayId(serverId);
   if (!gatewayId) return [];
   return cached(
-    keys.hub('sessions', { t: ctx.tenantId, d: { serverId } }),
+    keys.hub('sessions', { t: ctx.tenantId, d: { serverId, ownedAgentId: ownedAgentId ?? '' } }),
     {
       ttl: '2m',
       swr: '30s',
@@ -125,7 +125,20 @@ export async function listSessions(ctx: CoreCtx, serverId: string) {
         const rows = await tx
           .select(sessionCols)
           .from(sessions)
-          .where(and(eq(sessions.gatewayId, gatewayId), eq(sessions.tenantId, ctx.tenantId)))
+          .where(
+            and(
+              eq(sessions.gatewayId, gatewayId),
+              eq(sessions.tenantId, ctx.tenantId),
+              ownedAgentId
+                ? and(
+                    sql`lower(${sessions.agentId}) = ${ownedAgentId.toLowerCase()}`,
+                    sql`lower(split_part(${sessions.sessionKey}, ':', 1)) = 'agent'`,
+                    sql`lower(split_part(${sessions.sessionKey}, ':', 2)) = ${ownedAgentId.toLowerCase()}`,
+                    sql`split_part(${sessions.sessionKey}, ':', 3) <> ''`,
+                  )
+                : undefined,
+            ),
+          )
           .orderBy(desc(sessions.updatedAt))
           .limit(1000);
         return rows.map((r) => reshape(r, serverId));

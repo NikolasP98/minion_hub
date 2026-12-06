@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   listSessions: vi.fn(),
   upsertSession: vi.fn(),
-  getPersonalAssistantId: vi.fn(),
+  getBoundPersonalAssistant: vi.fn(),
+  membership: vi.fn(),
 }));
 
 vi.mock('$server/auth/core-ctx', () => ({
@@ -15,7 +16,12 @@ vi.mock('$server/services/session.service', () => ({
   upsertSession: mocks.upsertSession,
 }));
 vi.mock('$server/services/personal-agent.service', () => ({
-  getPersonalAssistantId: mocks.getPersonalAssistantId,
+  getBoundPersonalAssistant: mocks.getBoundPersonalAssistant,
+}));
+
+vi.mock('$server/services/canonical-directory.service', async (original) => ({
+  ...(await original<typeof import('$server/services/canonical-directory.service')>()),
+  loadCanonicalMembershipRole: mocks.membership,
 }));
 
 import { GET, POST } from './+server';
@@ -34,23 +40,33 @@ const ids = async (res: Response) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.membership.mockResolvedValue('member');
   mocks.listSessions.mockResolvedValue(rows);
-  mocks.getPersonalAssistantId.mockResolvedValue('personal-legacy-abc');
+  mocks.getBoundPersonalAssistant.mockResolvedValue({
+    agentId: 'personal-legacy-abc',
+    gatewayId: 'gw-a',
+  });
 });
 
 describe('GET /api/servers/[id]/sessions', () => {
   test('a platform admin lists every session', async () => {
     expect(await ids(await GET(event(admin)))).toEqual(['s1', 's2', 's3']);
-    expect(mocks.getPersonalAssistantId).not.toHaveBeenCalled();
+    expect(mocks.getBoundPersonalAssistant).not.toHaveBeenCalled();
   });
 
   test('a member lists only their assistant sessions', async () => {
+    mocks.listSessions.mockResolvedValue([rows[0]]);
     expect(await ids(await GET(event(member)))).toEqual(['s1']);
-    expect(mocks.getPersonalAssistantId).toHaveBeenCalledWith('p-1');
+    expect(mocks.listSessions).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: 'org-a' }),
+      'server-1',
+      'personal-legacy-abc',
+    );
+    expect(mocks.getBoundPersonalAssistant).toHaveBeenCalledWith('p-1', 'org-a', 'server-1');
   });
 
   test('a member without an assistant lists nothing', async () => {
-    mocks.getPersonalAssistantId.mockResolvedValue(null);
+    mocks.getBoundPersonalAssistant.mockResolvedValue(null);
     expect(await ids(await GET(event(member)))).toEqual([]);
   });
 });

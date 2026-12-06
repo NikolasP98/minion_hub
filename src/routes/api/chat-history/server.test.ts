@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 // Spec 117 D8: stored chat rows belong to the person whose assistant they are.
 const mocks = vi.hoisted(() => ({
   listChatMessages: vi.fn(),
-  getPersonalAssistantId: vi.fn(),
+  getBoundPersonalAssistant: vi.fn(),
+  membership: vi.fn(),
 }));
 
 vi.mock('$server/auth/core-ctx', () => ({
@@ -11,7 +12,12 @@ vi.mock('$server/auth/core-ctx', () => ({
 }));
 vi.mock('$server/services/chat.service', () => ({ listChatMessages: mocks.listChatMessages }));
 vi.mock('$server/services/personal-agent.service', () => ({
-  getPersonalAssistantId: mocks.getPersonalAssistantId,
+  getBoundPersonalAssistant: mocks.getBoundPersonalAssistant,
+}));
+
+vi.mock('$server/services/canonical-directory.service', async (original) => ({
+  ...(await original<typeof import('$server/services/canonical-directory.service')>()),
+  loadCanonicalMembershipRole: mocks.membership,
 }));
 
 import { GET } from './+server';
@@ -28,7 +34,8 @@ function event(user: object, agentId: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.getPersonalAssistantId.mockResolvedValue('personal-u-1');
+  mocks.membership.mockResolvedValue('member');
+  mocks.getBoundPersonalAssistant.mockResolvedValue({ agentId: 'personal-u-1', gatewayId: 'gw-a' });
   mocks.listChatMessages.mockResolvedValue([{ role: 'user', content: 'hola' }]);
 });
 

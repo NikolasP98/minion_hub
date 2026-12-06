@@ -92,14 +92,25 @@ export async function createGroupchatRun(input: {
   return runId;
 }
 
-export async function getGroupchatRun(tenantId: string, runId: string) {
+export async function getGroupchatRunRecord(tenantId: string, runId: string) {
   const db = getCoreDb();
   const [run] = await db
     .select()
     .from(workshopGroupchatRuns)
     .where(and(eq(workshopGroupchatRuns.id, runId), eq(workshopGroupchatRuns.tenantId, tenantId)))
     .limit(1);
+  return run ?? null;
+}
+
+export async function getGroupchatRun(
+  tenantId: string,
+  runId: string,
+  authorize?: (userId: string | null) => void,
+) {
+  const run = await getGroupchatRunRecord(tenantId, runId);
   if (!run) return null;
+  authorize?.(run.userId);
+  const db = getCoreDb();
   const agents = await db
     .select()
     .from(workshopGroupchatAgents)

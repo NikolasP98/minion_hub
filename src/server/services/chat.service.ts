@@ -1,4 +1,4 @@
-import { eq, and, asc, lt } from 'drizzle-orm';
+import { eq, and, asc, lt, sql } from 'drizzle-orm';
 import { chatMessages } from '@minion-stack/db/pg';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { withOrgCore } from '$server/db/with-org-core';
@@ -50,7 +50,12 @@ export async function insertChatMessage(ctx: CoreCtx, msg: ChatMessageInput) {
   );
 }
 
-export async function listChatMessages(ctx: CoreCtx, agentId: string, limit = 200) {
+export async function listChatMessages(
+  ctx: CoreCtx,
+  agentId: string,
+  limit = 200,
+  ownedGatewayId?: string,
+) {
   // Keyed by agent_id + tenant_id (no gateway scope) — matches the Turso query.
   const rows = await withOrgCore(ctx, (tx) =>
     tx
@@ -61,7 +66,20 @@ export async function listChatMessages(ctx: CoreCtx, agentId: string, limit = 20
         timestamp: chatMessages.timestamp,
       })
       .from(chatMessages)
-      .where(and(eq(chatMessages.agentId, agentId), eq(chatMessages.tenantId, ctx.tenantId)))
+      .where(
+        and(
+          eq(chatMessages.tenantId, ctx.tenantId),
+          ownedGatewayId
+            ? and(
+                eq(chatMessages.gatewayId, ownedGatewayId),
+                sql`lower(${chatMessages.agentId}) = ${agentId.toLowerCase()}`,
+                sql`lower(split_part(${chatMessages.sessionKey}, ':', 1)) = 'agent'`,
+                sql`lower(split_part(${chatMessages.sessionKey}, ':', 2)) = ${agentId.toLowerCase()}`,
+                sql`split_part(${chatMessages.sessionKey}, ':', 3) <> ''`,
+              )
+            : eq(chatMessages.agentId, agentId),
+        ),
+      )
       .orderBy(asc(chatMessages.timestamp))
       .limit(limit),
   );
@@ -77,6 +95,7 @@ export async function listChatMessagesBySessionKey(
   ctx: CoreCtx,
   serverId: string,
   sessionKey: string,
+  ownedAgentId?: string,
   limit = 2000,
 ) {
   const gatewayId = await resolveGatewayId(serverId);
@@ -89,6 +108,9 @@ export async function listChatMessagesBySessionKey(
         and(
           eq(chatMessages.gatewayId, gatewayId),
           eq(chatMessages.sessionKey, sessionKey),
+          ownedAgentId
+            ? sql`lower(${chatMessages.agentId}) = ${ownedAgentId.toLowerCase()}`
+            : undefined,
           eq(chatMessages.tenantId, ctx.tenantId),
         ),
       )

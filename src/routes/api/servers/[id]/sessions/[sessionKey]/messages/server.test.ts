@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   listChatMessagesBySessionKey: vi.fn(),
   bulkInsertChatMessages: vi.fn(),
-  getPersonalAssistantId: vi.fn(),
+  getBoundPersonalAssistant: vi.fn(),
+  membership: vi.fn(),
 }));
 
 vi.mock('$server/auth/core-ctx', () => ({
@@ -15,7 +16,12 @@ vi.mock('$server/services/chat.service', () => ({
   bulkInsertChatMessages: mocks.bulkInsertChatMessages,
 }));
 vi.mock('$server/services/personal-agent.service', () => ({
-  getPersonalAssistantId: mocks.getPersonalAssistantId,
+  getBoundPersonalAssistant: mocks.getBoundPersonalAssistant,
+}));
+
+vi.mock('$server/services/canonical-directory.service', async (original) => ({
+  ...(await original<typeof import('$server/services/canonical-directory.service')>()),
+  loadCanonicalMembershipRole: mocks.membership,
 }));
 
 import { GET, POST } from './+server';
@@ -37,8 +43,12 @@ const forbidden = { status: 403, body: { message: expect.stringMatching(/role ca
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.membership.mockResolvedValue('member');
   // Stored mixed-case on purpose: the comparison is case-insensitive.
-  mocks.getPersonalAssistantId.mockResolvedValue('Personal-Legacy-ABC');
+  mocks.getBoundPersonalAssistant.mockResolvedValue({
+    agentId: 'Personal-Legacy-ABC',
+    gatewayId: 'gw-a',
+  });
   mocks.listChatMessagesBySessionKey.mockResolvedValue([{ id: 'm1' }]);
 });
 
@@ -46,13 +56,13 @@ describe('GET stored session messages', () => {
   test('a platform admin reads any session', async () => {
     const res = await GET(event(admin, FOREIGN));
     expect(await res.json()).toEqual({ messages: [{ id: 'm1' }] });
-    expect(mocks.getPersonalAssistantId).not.toHaveBeenCalled();
+    expect(mocks.getBoundPersonalAssistant).not.toHaveBeenCalled();
   });
 
   test('a member reads their own assistant session', async () => {
     const res = await GET(event(member, OWN));
     expect(await res.json()).toEqual({ messages: [{ id: 'm1' }] });
-    expect(mocks.getPersonalAssistantId).toHaveBeenCalledWith('p-1');
+    expect(mocks.getBoundPersonalAssistant).toHaveBeenCalledWith('p-1', 'org-a', 'server-1');
   });
 
   test.each([FOREIGN, 'agent:main:main', 'main'])(
@@ -64,7 +74,7 @@ describe('GET stored session messages', () => {
   );
 
   test('a member without an assistant is refused', async () => {
-    mocks.getPersonalAssistantId.mockResolvedValue(null);
+    mocks.getBoundPersonalAssistant.mockResolvedValue(null);
     await expect(GET(event(member, OWN))).rejects.toMatchObject(forbidden);
   });
 });
@@ -94,3 +104,32 @@ describe('POST stored session messages', () => {
     expect(mocks.bulkInsertChatMessages).not.toHaveBeenCalled();
   });
 });
+
+test('an organization admin reads old shared chats without writing or bypassing the tenant', async () => {
+  mocks.membership.mockResolvedValue('admin');
+  const old = 'agent:shared:workshop';
+  expect(await (await GET(event(member, old))).json()).toEqual({ messages: [{ id: 'm1' }] });
+  expect(mocks.listChatMessagesBySessionKey).toHaveBeenCalledWith(
+    expect.objectContaining({ tenantId: 'org-a' }),
+    'server-1',
+    old,
+    undefined,
+  );
+  expect(mocks.bulkInsertChatMessages).not.toHaveBeenCalled();
+  await expect(
+    POST(event(member, old, { messages: [{ role: 'user', content: 'foreign' }] })),
+  ).rejects.toMatchObject({ status: 403 });
+  expect(mocks.bulkInsertChatMessages).not.toHaveBeenCalled();
+});
+
+test.each(['removed admin', 'admin of another organization'])(
+  '%s cannot read old shared chats',
+  async () => {
+    mocks.membership.mockImplementation(async (profileId, orgId) =>
+      profileId === 'p-1' && orgId === 'org-b' ? 'admin' : null,
+    );
+    await expect(GET(event(member, 'agent:shared:main'))).rejects.toMatchObject({ status: 403 });
+    expect(mocks.membership).toHaveBeenCalledWith('p-1', 'org-a');
+    expect(mocks.listChatMessagesBySessionKey).not.toHaveBeenCalled();
+  },
+);
