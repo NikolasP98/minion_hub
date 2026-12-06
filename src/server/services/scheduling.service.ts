@@ -255,13 +255,6 @@ export async function replaceAvailability(
 // 2026-09-08-hub-scheduling-calendar-views-tags-spec §1/§2.1. Independent from
 // event types (bookable services), which each carry a default kind via kindId.
 
-const DEFAULT_KINDS: ReadonlyArray<{ name: string; color: string; isDefault: boolean }> = [
-  { name: 'Appointment', color: '#3b82f6', isDefault: true },
-  { name: 'Block', color: '#6b7280', isDefault: false },
-  { name: 'Meeting', color: '#a855f7', isDefault: false },
-  { name: 'Internal', color: '#f59e0b', isDefault: false },
-];
-
 function toCalKind(row: {
   id: string;
   name: string;
@@ -278,33 +271,16 @@ function toCalKind(row: {
   };
 }
 
-/** Ordered by position, name; lazily seeds the four default kinds when the org has none.
- * Two first loads can both see the org empty: the slower one's insert skips the rows the
- * faster one wrote (unique `sched_event_kinds_org_name_uniq`) and both re-read the same four. */
+/** Ordered by position, name. Read only: an org gets its default kinds when it is created
+ * (`bootstrapOrganization`); older orgs got them from the one-time fill migration
+ * `20261204120000_sched_event_kinds_default_fill.sql`. An org that still has none gets []. */
 export async function listEventKinds(ctx: CoreCtx): Promise<CalKind[]> {
   return withOrgCore(ctx, async (tx) => {
-    const read = () =>
-      tx
-        .select()
-        .from(schedEventKinds)
-        .where(eq(schedEventKinds.orgId, ctx.tenantId))
-        .orderBy(asc(schedEventKinds.position), asc(schedEventKinds.name));
-    let rows = await read();
-    if (!rows.length) {
-      await tx
-        .insert(schedEventKinds)
-        .values(
-          DEFAULT_KINDS.map((k, i) => ({
-            orgId: ctx.tenantId,
-            name: k.name,
-            color: k.color,
-            position: i,
-            isDefault: k.isDefault,
-          })),
-        )
-        .onConflictDoNothing();
-      rows = await read();
-    }
+    const rows = await tx
+      .select()
+      .from(schedEventKinds)
+      .where(eq(schedEventKinds.orgId, ctx.tenantId))
+      .orderBy(asc(schedEventKinds.position), asc(schedEventKinds.name));
     return rows.map(toCalKind);
   });
 }

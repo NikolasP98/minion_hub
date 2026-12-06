@@ -850,10 +850,9 @@ function sharesOrgTransaction(routeId: string | null): boolean {
  * TODO(handoff): two known limits of sharing one transaction across a load
  * tree. (1) A WRITE performed by a joined GET load is rolled back when a LATER
  * sibling statement fails — reads retry on a private transaction, writes do
- * not. One POS GET load writes today: /pos/appointments calls
- * `listEventKinds`, which seeds an org's default event kinds on its first
- * load; if a sibling fails, the seed rolls back and the next load seeds again.
- * Any other write must open its own transaction. (2) `cached()` lookups still
+ * not. No POS GET load writes today (`listEventKinds` stopped seeding on GET;
+ * orgs get their default event kinds at creation). A future write must open
+ * its own transaction. (2) `cached()` lookups still
  * run between the joined statements, so with CACHE_BACKEND=valkey the shared
  * transaction is briefly idle on a cache round trip (ms, against the 20s
  * idle_in_transaction guard) where it previously was closed. Open ends are
