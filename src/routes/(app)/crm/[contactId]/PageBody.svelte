@@ -173,6 +173,32 @@
   let newVal = $state('');
   let guardianId = $state('');
   let guardianBusy = $state(false);
+  // Adult contacts for the add-guardian picker, fetched on first use of the
+  // picker (not with the page): CRM edit only, birth dates masked server-side.
+  type GuardianCandidate = { id: string; displayName: string | null; dob: string | null };
+  let guardianCandidates = $state<GuardianCandidate[]>([]);
+  let candidatesFor = $state('');
+  let candidatesLoading = $state(false);
+  const loadedCandidates = $derived(candidatesFor === c.id ? guardianCandidates : []);
+
+  async function loadGuardianCandidates() {
+    const id = c.id;
+    if (candidatesLoading || candidatesFor === id) return;
+    candidatesLoading = true;
+    try {
+      const body = await fetchJson<{ candidates: GuardianCandidate[] }>(
+        `/api/crm/contacts/${id}/guardians?candidates=1`,
+      );
+      if (c.id === id) {
+        guardianCandidates = body.candidates;
+        candidatesFor = id;
+      }
+    } catch {
+      toastWarning(m.crm_guardian_candidates_error());
+    } finally {
+      candidatesLoading = false;
+    }
+  }
   const now = new Date();
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
@@ -907,9 +933,14 @@
     </ul>
     {#if canAct('crm', 'edit')}
       <div class="guardian-add">
-        <Select bind:value={guardianId}>
+        <Select
+          bind:value={guardianId}
+          onfocus={loadGuardianCandidates}
+          onpointerenter={loadGuardianCandidates}
+        >
           <option value="">{m.crm_guardian_choose()}</option>
-          {#each data.guardianCandidates.filter((candidate) => !data.guardians.some((g) => g.id === candidate.id)) as candidate (candidate.id)}
+          {#if candidatesLoading}<option value="" disabled>{m.common_loading()}</option>{/if}
+          {#each loadedCandidates.filter((candidate) => !data.guardians.some((g) => g.id === candidate.id)) as candidate (candidate.id)}
             <option value={candidate.id}
               >{candidate.displayName ?? m.party_picker_unnamed()}{candidate.dob
                 ? ` · ${displayDob(candidate.dob)}`

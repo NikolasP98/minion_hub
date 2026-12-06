@@ -1626,6 +1626,7 @@
   "crm_guardian_add": "Vincular apoderado",
   "crm_guardian_remove": "Quitar apoderado",
   "crm_guardian_error": "No se pudo actualizar el apoderado legal.",
+  "crm_guardian_candidates_error": "No se pudieron cargar los contactos adultos.",
   "crm_dup_folds": "se fusiona",
   "crm_dup_merge_summary": "{count} contacto(s) se fusionarán en el principal y luego se eliminarán.",
   "crm_dup_primary": "Principal · conserva todos los datos",

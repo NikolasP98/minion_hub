@@ -20,6 +20,10 @@ export function isGuardianEligibilityFailure(error: unknown): boolean {
   );
 }
 
+// TODO(handoff): `dob` here still reaches PII-masked callers (contact page data and
+// GET …/guardians) although no screen shows it; whether a birth date is masked PII
+// is an owner call (the open contact's own dob is shown unmasked today). Ledger:
+// meta proposals/2026-12-04-crm-wait-fixes-open-ends.md.
 export async function listGuardians(ctx: CoreCtx, wardContactId: string, ownerId?: string) {
   return withOrgCore(ctx, (tx) =>
     tx
@@ -49,6 +53,9 @@ export async function listGuardians(ctx: CoreCtx, wardContactId: string, ownerId
   );
 }
 
+// TODO(handoff): unbounded (≈2,366 rows per call in production); add `q` search
+// (escape % and _) and a limit when the picker becomes a search box. Ledger:
+// meta proposals/2026-12-04-crm-wait-fixes-open-ends.md.
 export async function listAdultGuardianCandidates(
   ctx: CoreCtx,
   wardContactId: string,
