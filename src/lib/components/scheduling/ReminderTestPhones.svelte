@@ -4,6 +4,7 @@
   phone is not a valid list, and this setting decides who receives messages.
 -->
 <script lang="ts">
+  import { tick } from 'svelte';
   import { Textarea } from '@minion-stack/ui';
   import { Button } from '$lib/components/ui';
   import * as m from '$lib/paraglide/messages';
@@ -48,6 +49,11 @@
     try {
       await onsave(entries);
       draft = null;
+      // Save disables itself once nothing changed; keep keyboard focus in the field, not on <body>.
+      await tick();
+      const a = document.activeElement as HTMLButtonElement | null;
+      if (!a || a === document.body || a.disabled)
+        document.getElementById('sched-rem-test-phones')?.focus();
     } catch {
       // The page's SaveIndicator reports the failure; the draft stays for a retry.
     } finally {

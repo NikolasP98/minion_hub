@@ -167,3 +167,16 @@ describe('test mode (spec 139 §7)', () => {
     expect(puts).toEqual([]);
   });
 });
+
+describe('test mode keyboard (spec 139 §7)', () => {
+  it('after a save the disabled button does not drop focus to the page', async () => {
+    const v = render(PageBody, { data: data() });
+    const ta = v.container.querySelector<HTMLTextAreaElement>('#sched-rem-test-phones')!;
+    await fireEvent.input(ta, { target: { value: '+51 900 000 738' } });
+    const btn = v.getByRole('button', { name: 'Save list' });
+    btn.focus();
+    await fireEvent.click(btn);
+    await waitFor(() => expect(puts).toHaveLength(1));
+    await waitFor(() => expect(document.activeElement).toBe(ta));
+  });
+});
