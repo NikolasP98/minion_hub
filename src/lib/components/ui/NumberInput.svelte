@@ -52,6 +52,7 @@
 <script lang="ts">
   import * as numberInput from '@zag-js/number-input';
   import { mergeProps, normalizeProps, useMachine } from '@zag-js/svelte';
+  import { checkAccessibleName } from './accessible-name';
 
   let {
     value = $bindable(null),
@@ -114,10 +115,40 @@
   });
 
   const api = $derived(numberInput.connect(service, normalizeProps));
+  const inputProps = $derived.by(() => {
+    const { onkeydown, ...props } = api.getInputProps();
+    return {
+      ...props,
+      onkeydown(event: Parameters<NonNullable<typeof onkeydown>>[0]) {
+        if (event.defaultPrevented || event.isComposing || disabled || readonly) return;
+        // Without a declared bound, let Home/End move the text caret instead of using
+        // Zag's internal safe-integer sentinels as user-facing values.
+        if ((event.key === 'Home' && min === undefined) || (event.key === 'End' && max === undefined))
+          return;
+        if (event.key === 'PageUp' || event.key === 'PageDown') {
+          if (event.altKey || event.ctrlKey || event.metaKey) return;
+          event.preventDefault();
+          service.send({
+            type: event.key === 'PageUp' ? 'INPUT.ARROW_UP' : 'INPUT.ARROW_DOWN',
+            step: 10 * (step ?? 1),
+          });
+          return;
+        }
+        onkeydown?.(event);
+      },
+    };
+  });
   const name = $derived({
     'aria-labelledby': nativeLabelledBy ?? labelledBy,
     'aria-label': nativeAriaLabel ?? ariaLabel,
   });
+  $effect(() =>
+    void checkAccessibleName('NumberInput', {
+      label,
+      labelledBy: name['aria-labelledby'],
+      ariaLabel: name['aria-label'],
+    }),
+  );
   const look = $derived(presentation === 'field' ? `${FIELD} ${SIZE[size]}` : '');
 </script>
 
@@ -125,7 +156,7 @@
   <label {...api.getLabelProps()} class="t-label mb-[var(--space-1)] block">{label}</label>
 {/if}
 <input
-  {...mergeProps(api.getInputProps(), rest)}
+  {...mergeProps(inputProps, rest)}
   {...name}
   {placeholder}
   class={`${look} ${cls}`}

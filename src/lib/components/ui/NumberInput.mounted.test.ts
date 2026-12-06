@@ -44,6 +44,26 @@ describe('NumberInput', () => {
     expect(onValueChange).toHaveBeenLastCalledWith(null);
   });
 
+  it('steps ten times with Page Up / Page Down and jumps to explicit bounds with Home / End', async () => {
+    const { input, onValueChange } = field({ min: 0, max: 100, step: 0.25 });
+    for (const [key, value] of [
+      ['PageUp', 5.5],
+      ['PageDown', 3],
+      ['Home', 0],
+      ['End', 100],
+    ] as const) {
+      await fireEvent.keyDown(input, { key });
+      await waitFor(() => expect(onValueChange).toHaveBeenLastCalledWith(value));
+    }
+  });
+
+  it('keeps Home / End as text navigation when the corresponding bounds are absent', async () => {
+    const { input, onValueChange } = field();
+    expect(await fireEvent.keyDown(input, { key: 'Home' })).toBe(true);
+    expect(await fireEvent.keyDown(input, { key: 'End' })).toBe(true);
+    expect(onValueChange).not.toHaveBeenCalled();
+  });
+
   it('keeps an out-of-range value as typed and marks it invalid, like a native field', async () => {
     const { input } = field({ min: 1, max: 10 });
     await fireEvent.input(input, { target: { value: '12' } });
