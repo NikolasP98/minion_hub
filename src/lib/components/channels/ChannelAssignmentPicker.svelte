@@ -108,7 +108,7 @@
       handleAssign();
     }}
   >
-    <Select bind:value={targetType} size="sm">
+    <Select ariaLabel={m.misc_type()} bind:value={targetType} size="sm">
       <option value="user">{m.channel_assignmentUser()}</option>
       <option value="session">{m.channel_assignmentSession()}</option>
     </Select>

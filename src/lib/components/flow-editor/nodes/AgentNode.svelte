@@ -191,6 +191,7 @@
 
   <!-- Type picker -->
   <Select
+    ariaLabel={m.prompt_layerAgentType()}
     size="sm"
     class="text-[length:var(--font-size-telemetry)] bg-bg3 border border-border rounded px-1 py-0.5 text-foreground"
     fieldClass="mt-1 w-full"
@@ -205,6 +206,7 @@
 
   <!-- Instance picker (disabled until a type is chosen) -->
   <Select
+    ariaLabel={m.common_agent()}
     size="sm"
     class="text-[length:var(--font-size-telemetry)] bg-bg3 border border-border rounded px-1 py-0.5 text-foreground disabled:opacity-50"
     fieldClass="mt-1 w-full"

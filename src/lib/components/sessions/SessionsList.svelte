@@ -147,7 +147,7 @@
       bind:value={search}
     />
     {#if uniqueAgents.length > 1}
-      <Select fieldClass="w-full" size="sm" bind:value={agentFilter}>
+      <Select ariaLabel={m.common_agent()} fieldClass="w-full" size="sm" bind:value={agentFilter}>
         <option value="">{m.sessions_allAgents()}</option>
         {#each uniqueAgents as aid (aid)}
           <option value={aid}>{aid}</option>

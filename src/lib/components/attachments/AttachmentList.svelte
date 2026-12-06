@@ -182,6 +182,7 @@
               {/snippet}
               <div class="link-form">
                 <Select
+                  ariaLabel={m.attachments_link_object_type()}
                   size="sm"
                   value={linkTypeByFile[row.file.id] ?? OBJECT_TYPE_OPTIONS[0].value}
                   onchange={(v) =>

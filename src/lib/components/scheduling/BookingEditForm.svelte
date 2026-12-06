@@ -298,7 +298,11 @@
   {#if kinds.length > 0}
     <label class="field">
       <span class="t-caption">{m.sched_kind_label()}</span>
-      <Select value={kindId} onchange={(v) => (kindId = String(v))}>
+      <Select
+        ariaLabel={m.sched_kind_label()}
+        value={kindId}
+        onchange={(v) => (kindId = String(v))}
+      >
         {#each kinds as k (k.id)}<option value={k.id}>{k.name}</option>{/each}
       </Select>
     </label>

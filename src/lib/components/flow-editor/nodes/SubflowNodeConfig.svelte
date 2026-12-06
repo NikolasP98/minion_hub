@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Select } from '$lib/components/ui';
-import { flowEditorState, updateNodeData } from '$lib/state/features/flow-editor.svelte';
+  import { flowEditorState, updateNodeData } from '$lib/state/features/flow-editor.svelte';
   import type { SubflowNodeData } from '$lib/state/features/flow-editor.svelte';
   import * as m from '$lib/paraglide/messages';
 
@@ -22,7 +22,10 @@ import { flowEditorState, updateNodeData } from '$lib/state/features/flow-editor
     void (async () => {
       try {
         const res = await fetch('/api/flows');
-        if (!res.ok) { loadError = true; return; }
+        if (!res.ok) {
+          loadError = true;
+          return;
+        }
         const body = (await res.json()) as { flows?: FlowMeta[] };
         flows = (body.flows ?? []).filter((f) => f.id !== flowEditorState.flowId);
         loaded = true;
@@ -46,8 +49,14 @@ import { flowEditorState, updateNodeData } from '$lib/state/features/flow-editor
 
 <div class="px-3 py-3 flex flex-col gap-3">
   <div class="flex flex-col gap-1">
-    <label for="sf-flow" class="text-[length:var(--font-size-caption)] font-medium text-foreground">Flow to run</label>
-    <Select size="sm"
+    <label
+      id="sf-flow-label"
+      for="sf-flow"
+      class="text-[length:var(--font-size-caption)] font-medium text-foreground">Flow to run</label
+    >
+    <Select
+      labelledBy="sf-flow-label"
+      size="sm"
       id="sf-flow"
       class="text-xs bg-bg3 border border-border rounded px-2 py-1 text-foreground"
       fieldClass="w-full"
@@ -64,9 +73,15 @@ import { flowEditorState, updateNodeData } from '$lib/state/features/flow-editor
       {/if}
     </Select>
     {#if loadError}
-      <p class="text-[length:var(--font-size-telemetry)] text-[var(--color-warning-fg)]/80 leading-snug">{m.flowcfg_couldntLoadFlows()}</p>
+      <p
+        class="text-[length:var(--font-size-telemetry)] text-[var(--color-warning-fg)]/80 leading-snug"
+      >
+        {m.flowcfg_couldntLoadFlows()}
+      </p>
     {:else if loaded && flows.length === 0}
-      <p class="text-[length:var(--font-size-telemetry)] text-muted leading-snug">{m.flowcfg_noOtherFlows()}</p>
+      <p class="text-[length:var(--font-size-telemetry)] text-muted leading-snug">
+        {m.flowcfg_noOtherFlows()}
+      </p>
     {:else}
       <p class="text-[length:var(--font-size-telemetry)] text-muted leading-snug">
         {m.flowcfg_subflowRunsDesc()}
@@ -75,7 +90,9 @@ import { flowEditorState, updateNodeData } from '$lib/state/features/flow-editor
   </div>
 
   <div class="flex flex-col gap-1">
-    <label for="sf-label" class="text-[length:var(--font-size-caption)] font-medium text-foreground">Label</label>
+    <label for="sf-label" class="text-[length:var(--font-size-caption)] font-medium text-foreground"
+      >Label</label
+    >
     <input
       id="sf-label"
       type="text"

@@ -3,7 +3,11 @@
   import { toastError } from '$lib/state/ui/toast.svelte';
   import { Button, Select } from '$lib/components/ui';
 
-  let { userId, onCancel, onLinked }: { userId: string; onCancel: () => void; onLinked: () => void } = $props();
+  let {
+    userId,
+    onCancel,
+    onLinked,
+  }: { userId: string; onCancel: () => void; onLinked: () => void } = $props();
 
   const CHANNELS = ['whatsapp', 'telegram', 'discord', 'email'] as const;
   let tab = $state<'manual' | 'verify'>('manual');
@@ -77,20 +81,40 @@
 
 <div class="bg-card border border-border rounded-md p-3 w-80 shadow-lg space-y-2">
   <div class="flex gap-2 text-[length:var(--font-size-telemetry)] uppercase tracking-wider">
-    <Button variant="ghost" size="xs" class="px-2 py-1 rounded {tab === 'manual' ? 'bg-accent text-accent-foreground' : 'text-muted'}" onclick={() => (tab = 'manual')}>{m.usersui_manual()}</Button>
-    <Button variant="ghost" size="xs" class="px-2 py-1 rounded {tab === 'verify' ? 'bg-accent text-accent-foreground' : 'text-muted'}" onclick={() => (tab = 'verify')}>{m.usersui_verifyCode()}</Button>
-    <Button variant="ghost" size="xs" class="ml-auto text-muted text-xs" onclick={onCancel}>✕</Button>
+    <Button
+      variant="ghost"
+      size="xs"
+      class="px-2 py-1 rounded {tab === 'manual'
+        ? 'bg-accent text-accent-foreground'
+        : 'text-muted'}"
+      onclick={() => (tab = 'manual')}>{m.usersui_manual()}</Button
+    >
+    <Button
+      variant="ghost"
+      size="xs"
+      class="px-2 py-1 rounded {tab === 'verify'
+        ? 'bg-accent text-accent-foreground'
+        : 'text-muted'}"
+      onclick={() => (tab = 'verify')}>{m.usersui_verifyCode()}</Button
+    >
+    <Button variant="ghost" size="xs" class="ml-auto text-muted text-xs" onclick={onCancel}
+      >✕</Button
+    >
   </div>
 
   <label class="grid grid-cols-[80px_1fr] gap-2 items-center text-xs">
     <span class="text-muted">{m.usersui_channel()}</span>
-    <Select bind:value={channel} size="sm">
+    <Select ariaLabel={m.usersui_channel()} bind:value={channel} size="sm">
       {#each CHANNELS as c (c)}<option value={c}>{c}</option>{/each}
     </Select>
   </label>
   <label class="grid grid-cols-[80px_1fr] gap-2 items-center text-xs">
     <span class="text-muted">{m.usersui_userId()}</span>
-    <input class="bg-bg border border-border rounded px-2 py-1" bind:value={channelUserId} placeholder={m.usersui_userIdPlaceholder()} />
+    <input
+      class="bg-bg border border-border rounded px-2 py-1"
+      bind:value={channelUserId}
+      placeholder={m.usersui_userIdPlaceholder()}
+    />
   </label>
 
   {#if tab === 'manual'}
@@ -98,16 +122,38 @@
       <span class="text-muted">{m.usersui_display()}</span>
       <input class="bg-bg border border-border rounded px-2 py-1" bind:value={displayName} />
     </label>
-    <Button variant="primary" size="sm" class="w-full" disabled={busy || !channelUserId} onclick={attachManual}>{m.usersui_attach()}</Button>
+    <Button
+      variant="primary"
+      size="sm"
+      class="w-full"
+      disabled={busy || !channelUserId}
+      onclick={attachManual}>{m.usersui_attach()}</Button
+    >
   {:else}
     {#if !requestId}
-      <Button variant="primary" size="sm" class="w-full" disabled={busy || !channelUserId} onclick={sendCode}>{m.usersui_sendCode()}</Button>
+      <Button
+        variant="primary"
+        size="sm"
+        class="w-full"
+        disabled={busy || !channelUserId}
+        onclick={sendCode}>{m.usersui_sendCode()}</Button
+      >
     {:else}
       <label class="grid grid-cols-[80px_1fr] gap-2 items-center text-xs">
         <span class="text-muted">{m.usersui_code()}</span>
-        <input class="bg-bg border border-border rounded px-2 py-1 tracking-widest" bind:value={code} placeholder="000000" />
+        <input
+          class="bg-bg border border-border rounded px-2 py-1 tracking-widest"
+          bind:value={code}
+          placeholder="000000"
+        />
       </label>
-      <Button variant="primary" size="sm" class="w-full" disabled={busy || code.length !== 6} onclick={confirmCode}>{m.usersui_confirmCode()}</Button>
+      <Button
+        variant="primary"
+        size="sm"
+        class="w-full"
+        disabled={busy || code.length !== 6}
+        onclick={confirmCode}>{m.usersui_confirmCode()}</Button
+      >
     {/if}
   {/if}
 </div>

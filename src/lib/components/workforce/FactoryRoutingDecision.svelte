@@ -190,6 +190,7 @@
         <label>
           {m.factoryRouting_repositoryKey()}
           <Select
+            ariaLabel={m.factoryRouting_repositoryKey()}
             class="repository-select"
             bind:value={repositoryKey}
             disabled={repositoryKeys.length === 0}

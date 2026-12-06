@@ -10,6 +10,7 @@
   } from '$lib/state/features/flow-editor.svelte';
   import { Cpu } from 'lucide-svelte';
   import { onMount } from 'svelte';
+  import * as m from '$lib/paraglide/messages';
   import { sendRequest } from '$lib/services/gateway.svelte';
 
   let { data, id }: NodeProps & { data: LLMNodeData } = $props();
@@ -36,7 +37,7 @@
       if (res?.models && res.models.length > 0) {
         models = res.models;
         if (!data.modelId && res.defaultModel) {
-          const found = res.models.find((m) => m.id === res.defaultModel);
+          const found = res.models.find((mdl) => mdl.id === res.defaultModel);
           pickModel(res.defaultModel, found?.name ?? res.defaultModel);
         }
       } else {
@@ -58,7 +59,7 @@
 
   function handleChange(value: string | number) {
     const modelId = String(value);
-    const label = models.find((m) => m.id === modelId)?.name ?? modelId;
+    const label = models.find((mdl) => mdl.id === modelId)?.name ?? modelId;
     pickModel(modelId, label);
   }
 </script>
@@ -93,6 +94,7 @@
   {/if}
 
   <Select
+    ariaLabel={m.common_model()}
     size="sm"
     class="text-[length:var(--font-size-telemetry)] bg-bg3 border border-border rounded px-1 py-0.5 text-foreground"
     fieldClass="w-full"
@@ -100,10 +102,10 @@
     onclick={(e: MouseEvent) => e.stopPropagation()}
     onchange={handleChange}
   >
-    {#each models as m (m.id)}
-      <option value={m.id}>{m.name ?? m.id}</option>
+    {#each models as mdl (mdl.id)}
+      <option value={mdl.id}>{mdl.name ?? mdl.id}</option>
     {/each}
-    {#if data.modelId && !models.some((m) => m.id === data.modelId)}
+    {#if data.modelId && !models.some((mdl) => mdl.id === data.modelId)}
       <option value={data.modelId}>{data.label || data.modelId}</option>
     {/if}
   </Select>

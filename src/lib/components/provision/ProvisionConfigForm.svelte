@@ -94,20 +94,34 @@
       </div>
       <div class="grid grid-cols-2 gap-2.5">
         <div>
-          <label class="text-xs text-muted-foreground mb-1 block" for="sandbox-mode"
-            >{m.provision_sandboxMode()}</label
+          <label
+            class="text-xs text-muted-foreground mb-1 block"
+            id="sandbox-mode-label"
+            for="sandbox-mode">{m.provision_sandboxMode()}</label
           >
-          <Select id="sandbox-mode" bind:value={provisionState.config.sandboxMode} size="md">
+          <Select
+            labelledBy="sandbox-mode-label"
+            id="sandbox-mode"
+            bind:value={provisionState.config.sandboxMode}
+            size="md"
+          >
             <option value="non-main">{m.provision_sandboxNonMain()}</option>
             <option value="always">{m.provision_sandboxAlways()}</option>
             <option value="never">{m.provision_sandboxNever()}</option>
           </Select>
         </div>
         <div>
-          <label class="text-xs text-muted-foreground mb-1 block" for="dm-policy"
-            >{m.provision_dmPolicy()}</label
+          <label
+            class="text-xs text-muted-foreground mb-1 block"
+            id="dm-policy-label"
+            for="dm-policy">{m.provision_dmPolicy()}</label
           >
-          <Select id="dm-policy" bind:value={provisionState.config.dmPolicy} size="md">
+          <Select
+            labelledBy="dm-policy-label"
+            id="dm-policy"
+            bind:value={provisionState.config.dmPolicy}
+            size="md"
+          >
             <option value="pairing">{m.provision_dmPairing()}</option>
             <option value="solo">{m.provision_dmSolo()}</option>
             <option value="disabled">{m.provision_dmDisabled()}</option>
@@ -127,19 +141,33 @@
     </h3>
     <div class="grid grid-cols-2 gap-2.5">
       <div>
-        <label class="text-xs text-muted-foreground mb-1 block" for="install-method"
-          >{m.provision_installMethod()}</label
+        <label
+          class="text-xs text-muted-foreground mb-1 block"
+          id="install-method-label"
+          for="install-method">{m.provision_installMethod()}</label
         >
-        <Select id="install-method" bind:value={provisionState.config.installMethod} size="md">
+        <Select
+          labelledBy="install-method-label"
+          id="install-method"
+          bind:value={provisionState.config.installMethod}
+          size="md"
+        >
           <option value="package">{m.provision_installPackage()}</option>
           <option value="source">{m.provision_installSource()}</option>
         </Select>
       </div>
       <div>
-        <label class="text-xs text-muted-foreground mb-1 block" for="pkg-manager"
-          >{m.provision_pkgManager()}</label
+        <label
+          class="text-xs text-muted-foreground mb-1 block"
+          id="pkg-manager-label"
+          for="pkg-manager">{m.provision_pkgManager()}</label
         >
-        <Select id="pkg-manager" bind:value={provisionState.config.pkgManager} size="md">
+        <Select
+          labelledBy="pkg-manager-label"
+          id="pkg-manager"
+          bind:value={provisionState.config.pkgManager}
+          size="md"
+        >
           <option value="npm">npm</option>
           <option value="bun">bun</option>
         </Select>
@@ -169,10 +197,15 @@
         />
       </div>
       <div>
-        <label class="text-xs text-muted-foreground mb-1 block" for="gw-bind"
+        <label class="text-xs text-muted-foreground mb-1 block" id="gw-bind-label" for="gw-bind"
           >{m.provision_bind()}</label
         >
-        <Select id="gw-bind" bind:value={provisionState.config.gatewayBind} size="md">
+        <Select
+          labelledBy="gw-bind-label"
+          id="gw-bind"
+          bind:value={provisionState.config.gatewayBind}
+          size="md"
+        >
           <option value="loopback">{m.provision_bindLoopback()}</option>
           <option value="all">{m.provision_bindAll()}</option>
         </Select>

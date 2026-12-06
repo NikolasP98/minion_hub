@@ -93,10 +93,12 @@
   <!-- Channel selector -->
   <div class="flex flex-col gap-1">
     <label
+      id="ch-channel-label"
       for="ch-channel"
       class="text-[length:var(--font-size-caption)] font-medium text-foreground">Channel</label
     >
     <Select
+      labelledBy="ch-channel-label"
       size="sm"
       id="ch-channel"
       class="text-xs bg-bg3 border border-border rounded px-2 py-1 text-foreground capitalize"
@@ -117,11 +119,13 @@
   <!-- Sending account (linked accounts only — no free text) -->
   <div class="flex flex-col gap-1">
     <label
+      id="ch-account-label"
       for="ch-account"
       class="text-[length:var(--font-size-caption)] font-medium text-foreground"
       >Sending account</label
     >
     <Select
+      labelledBy="ch-account-label"
       size="sm"
       id="ch-account"
       class="text-xs bg-bg3 border border-border rounded px-2 py-1 text-foreground disabled:opacity-50"
@@ -231,6 +235,7 @@
             </p>
           {:else}
             <Select
+              ariaLabel={m.common_recipient()}
               size="sm"
               class="text-xs bg-bg3 border border-border rounded px-2 py-1 text-foreground"
               fieldClass="w-full"
