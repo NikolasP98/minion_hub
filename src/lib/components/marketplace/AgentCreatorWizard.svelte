@@ -212,10 +212,11 @@
             />
           </div>
           <div class="flex flex-col gap-1.5">
-            <label class="text-xs text-muted" for="category-select"
+            <label id="category-select-label" class="text-xs text-muted" for="category-select"
               >{m.marketplace_wizardStep1CategoryLabel()}</label
             >
             <Select
+              labelledBy="category-select-label"
               id="category-select"
               bind:value={category}
               class="px-3 py-2 rounded-lg border border-border bg-bg3 text-sm text-foreground focus:outline-none focus:border-brand-pink/40 transition-colors capitalize"

@@ -452,6 +452,7 @@
           />
         {:else if definition.rules.type === 'boolean'}
           <Select
+            ariaLabel={definition.label}
             size="sm"
             value={draftBool}
             options={[

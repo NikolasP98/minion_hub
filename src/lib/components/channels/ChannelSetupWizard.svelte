@@ -364,10 +364,12 @@
       <Input id="wizard-label" type="text" label="Label" bind:value={label} />
       {#if mode.asksDmPolicy}
         <div>
-          <label for="wizard-dm" class="text-xs font-medium text-muted-foreground block mb-1"
-            >DM policy</label
+          <label
+            id="wizard-dm-label"
+            for="wizard-dm"
+            class="text-xs font-medium text-muted-foreground block mb-1">DM policy</label
           >
-          <Select id="wizard-dm" bind:value={dmPolicy} size="md">
+          <Select labelledBy="wizard-dm-label" id="wizard-dm" bind:value={dmPolicy} size="md">
             {#if MEMBER_MODE_CHANNELS.includes(channelType)}
               <option value="members">{m.channelWizard_dmMembers()}</option>
             {/if}

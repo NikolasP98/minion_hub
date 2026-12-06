@@ -15,10 +15,25 @@ export function runAssistantModalHotkey(
   event: KeyboardEvent,
   isSuspended: () => boolean,
   action: () => void,
+  assistantRoot: HTMLElement | null = null,
 ) {
   // The engine must not consume the event before this fresh DOM check: native
   // Escape belongs to the dialog even before reactive options have updated.
   if (isSuspended()) return;
+  if (event.key === 'Escape' && assistantRoot) {
+    const focused = assistantRoot.ownerDocument.activeElement;
+    if (focused && !assistantRoot.contains(focused)) {
+      const dialog = focused.closest('dialog[open]');
+      if (dialog) {
+        try {
+          if (dialog.matches(':modal')) return;
+        } catch {
+          // Engines without :modal still give the focused open dialog ownership.
+          return;
+        }
+      }
+    }
+  }
   event.preventDefault();
   action();
 }

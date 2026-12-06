@@ -66,10 +66,18 @@
     />
   </div>
   <div>
-    <label for="edit-dm" class="text-xs font-medium text-muted-foreground block mb-1"
-      >DM policy</label
+    <label
+      id="edit-dm-label"
+      for="edit-dm"
+      class="text-xs font-medium text-muted-foreground block mb-1">DM policy</label
     >
-    <Select id="edit-dm" bind:value={dmPolicy} onchange={commit} size="md">
+    <Select
+      labelledBy="edit-dm-label"
+      id="edit-dm"
+      bind:value={dmPolicy}
+      onchange={commit}
+      size="md"
+    >
       <option value="open">open</option>
       <option value="pairing">pairing</option>
       <option value="disabled">disabled</option>

@@ -322,7 +322,7 @@
 
           <label class="field">
             <span class="t-caption">{m.crm_tag_type()}</span>
-            <Select bind:value={kind} class="select-field">
+            <Select ariaLabel={m.crm_tag_type()} bind:value={kind} class="select-field">
               <option value="manual">{m.crm_tag_kind_manual()}</option>
               <option value="auto">{m.crm_tag_kind_auto()}</option>
               {#if hasFeature('ai')}<option value="ai">{m.crm_tag_kind_ai()}</option>{/if}
@@ -333,10 +333,10 @@
             <div class="rule">
               <span class="t-caption">{m.crm_auto_rule()}</span>
               <div class="rule-row">
-                <Select bind:value={field} class="select-field">
+                <Select ariaLabel={m.crm_rule_field()} bind:value={field} class="select-field">
                   {#each FIELDS as f (f.v)}<option value={f.v}>{f.label()}</option>{/each}
                 </Select>
-                <Select bind:value={op} class="select-field w-16">
+                <Select ariaLabel={m.crm_rule_op()} bind:value={op} class="select-field w-16">
                   {#each OPS as o (o)}<option value={o}>{o}</option>{/each}
                 </Select>
                 <input bind:value class="inp w-24" placeholder={m.crm_rule_value()} />

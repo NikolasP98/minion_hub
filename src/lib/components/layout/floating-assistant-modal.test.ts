@@ -203,3 +203,62 @@ describe('assistant ownership of authority dialogs', () => {
     expect(show).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('focused ordinary dialog Escape ownership', () => {
+  function focusedOrdinary(modal: boolean) {
+    const element = dialog(false);
+    const field = document.createElement('input');
+    element.append(field);
+    field.focus();
+    const original = element.matches.bind(element);
+    vi.spyOn(element, 'matches').mockImplementation((selector) =>
+      selector === ':modal' ? modal : original(selector),
+    );
+    return element;
+  }
+
+  it('yields only Escape to the focused modal outside its root', () => {
+    focusedOrdinary(true);
+    const action = vi.fn();
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+    runAssistantModalHotkey(escape, () => false, action, root);
+    expect(action).not.toHaveBeenCalled();
+    expect(escape.defaultPrevented).toBe(false);
+    const modJ = new KeyboardEvent('keydown', { key: 'j', ctrlKey: true, cancelable: true });
+    runAssistantModalHotkey(modJ, () => false, action, root);
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(modJ.defaultPrevented).toBe(true);
+  });
+
+  it('retains assistant ownership for modeless dialog and assistant focus', () => {
+    const element = focusedOrdinary(false);
+    const action = vi.fn();
+    runAssistantModalHotkey(
+      new KeyboardEvent('keydown', { key: 'Escape' }),
+      () => false,
+      action,
+      root,
+    );
+    element.append(root);
+    root.querySelector('textarea')!.focus();
+    runAssistantModalHotkey(
+      new KeyboardEvent('keydown', { key: 'Escape' }),
+      () => false,
+      action,
+      root,
+    );
+    expect(action).toHaveBeenCalledTimes(2);
+  });
+
+  it('uses focused open-dialog ownership when the modal selector is unavailable', () => {
+    const element = focusedOrdinary(true);
+    vi.mocked(element.matches).mockImplementation(() => {
+      throw new DOMException('Unsupported selector', 'SyntaxError');
+    });
+    const action = vi.fn();
+    const event = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+    runAssistantModalHotkey(event, () => false, action, root);
+    expect(action).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
+  });
+});

@@ -1363,6 +1363,7 @@
           {#if hasDefault}
             {#if type === 'boolean'}
               <Select
+                ariaLabel={m.custom_columns_default()}
                 size="sm"
                 bind:value={defaultBool}
                 options={[

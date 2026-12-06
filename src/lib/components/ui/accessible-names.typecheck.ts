@@ -11,6 +11,7 @@ import type Combobox from './Combobox.svelte';
 import type PickerCombobox from './PickerCombobox.svelte';
 import type Popover from './Popover.svelte';
 import type ProgressBar from './ProgressBar.svelte';
+import type HubSelect from './Select.svelte';
 
 declare const snippet: Snippet;
 
@@ -71,3 +72,13 @@ const select = { value: 'dni', options: [{ value: 'dni', label: 'DNI' }] };
 ({ ...select, ...control }) satisfies SelectProps;
 // @ts-expect-error a select with no name
 select satisfies SelectProps;
+
+// Gap 5d: the hub's own Select (numeric values, `xs` size) requires a name the same way.
+type HubSelectProps = ComponentProps<typeof HubSelect>;
+const hubSelect = { value: 1, size: 'xs' as const, options: [{ value: 1, label: 'One' }] };
+({ ...hubSelect, label: 'Quantity' }) satisfies HubSelectProps;
+({ ...hubSelect, labelledBy: 'qty-heading' }) satisfies HubSelectProps;
+({ ...hubSelect, ariaLabel: 'Quantity' }) satisfies HubSelectProps;
+({ ...hubSelect, ...control }) satisfies HubSelectProps;
+// @ts-expect-error a hub select with no name
+hubSelect satisfies HubSelectProps;

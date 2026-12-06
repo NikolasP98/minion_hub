@@ -94,7 +94,7 @@
     <div class="grid">
       <label
         >{m.wf_docType()}
-        <Select size="sm" bind:value={docType}>
+        <Select ariaLabel={m.wf_docType()} size="sm" bind:value={docType}>
           {#each data.docTypes as dt (dt)}<option value={dt}>{DOC_LABEL[dt] ?? dt}</option>{/each}
         </Select>
       </label>

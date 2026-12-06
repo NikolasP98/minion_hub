@@ -139,6 +139,7 @@
               >
             </span>
             <Select
+              ariaLabel={m.shared_accountType()}
               fieldClass="w-28 shrink-0"
               size="xs"
               value={isService ? 'service' : 'person'}
