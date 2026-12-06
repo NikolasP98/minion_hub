@@ -53,6 +53,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
@@ -129,8 +130,13 @@ describe('stale deploy recovery', () => {
   );
 
   it('uses the real exception message to reload the current document only once and leaves no exception', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(1_000);
     loc.href = target.href;
     await report(stale);
+    // The second document can also load slowly. A time-only guard would
+    // reload forever when a broken deployment takes over a minute to fail.
+    vi.setSystemTime(62_000);
     await report(stale);
     expect(reload).toHaveBeenCalledOnce();
     expect(sdk.capture).toHaveBeenCalledExactlyOnceWith('app_chunk_reload', { status: 500 });

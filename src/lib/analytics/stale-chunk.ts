@@ -2,17 +2,12 @@
  * A deploy that rotates the `_app/immutable` chunk hashes while a tab is open
  * strands that tab: its next lazy `import()` 404s before SvelteKit's own
  * `updated.current` full-reload guard (`src/routes/+layout.svelte`) ever gets
- * a chance to run, because that guard only fires on the NEXT navigation, not
- * on the import failure itself. The fix here is reactive — reload once, and
- * only once per minute, so a tab that's genuinely stuck on stale chunks for
- * another reason (offline, a broken deploy) doesn't reload-loop. If the
- * per-tab guard can't be persisted, leave recovery to the user.
+ * a chance to run. Recover once per build in a tab, even if the same broken
+ * build takes a long time to fail again. Without persistent per-tab storage,
+ * leave recovery to the user.
  */
 const STALE_CHUNK_RE =
-  /dynamically imported module|Failed to fetch dynamically imported|Importing a module script failed|Loading chunk .* failed|Loading CSS chunk/i;
-
-const RELOAD_GUARD_KEY = 'hub:chunk-reload';
-const RELOAD_GUARD_WINDOW_MS = 60_000;
+  /dynamically imported module|Importing a module script failed|Loading chunk .* failed|Loading CSS chunk|^Unable to preload CSS for .*\/_app\/immutable\//i;
 
 export function isStaleChunkError(message: string | null | undefined): boolean {
   return typeof message === 'string' && STALE_CHUNK_RE.test(message);
@@ -24,12 +19,11 @@ export interface ReloadGuardStorage {
   setItem(key: string, value: string): void;
 }
 
-export function shouldReloadForStaleChunk(now: number, storage: ReloadGuardStorage): boolean {
+export function shouldReloadForStaleChunk(version: string, storage: ReloadGuardStorage): boolean {
+  const key = `hub:chunk-reload:${version}`;
   try {
-    const stored = storage.getItem(RELOAD_GUARD_KEY);
-    const last = stored === null ? null : Number(stored);
-    if (last !== null && Number.isFinite(last) && now - last < RELOAD_GUARD_WINDOW_MS) return false;
-    storage.setItem(RELOAD_GUARD_KEY, String(now));
+    if (storage.getItem(key) !== null) return false;
+    storage.setItem(key, '1');
     return true;
   } catch {
     return false;

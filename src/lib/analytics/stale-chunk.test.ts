@@ -20,32 +20,32 @@ describe('isStaleChunkError', () => {
     expect(isStaleChunkError('Importing a module script failed')).toBe(true);
     expect(isStaleChunkError('Loading chunk 42 failed')).toBe(true);
     expect(isStaleChunkError('Loading CSS chunk 3 failed')).toBe(true);
+    expect(isStaleChunkError('Unable to preload CSS for /_app/immutable/assets/0.old.css')).toBe(
+      true,
+    );
   });
 
   it('does not match an unrelated error or non-string input', () => {
     expect(isStaleChunkError('TypeError: cannot read properties of undefined')).toBe(false);
+    expect(isStaleChunkError('Unable to preload CSS for /custom.css')).toBe(false);
     expect(isStaleChunkError(null)).toBe(false);
     expect(isStaleChunkError(undefined)).toBe(false);
   });
 });
 
 describe('shouldReloadForStaleChunk', () => {
-  it('reloads on first occurrence and sets the guard', () => {
+  it('reloads only once for a given build, using the same storage after reload', () => {
     const storage = memoryStorage();
-    expect(shouldReloadForStaleChunk(1_000, storage)).toBe(true);
-    expect(storage.getItem('hub:chunk-reload')).toBe('1000');
+    expect(shouldReloadForStaleChunk('build-a', storage)).toBe(true);
+    expect(shouldReloadForStaleChunk('build-a', storage)).toBe(false);
   });
 
-  it('refuses a second reload within the 60s window', () => {
+  it('allows recovery on a new build without resetting an older build guard', () => {
     const storage = memoryStorage();
-    expect(shouldReloadForStaleChunk(1_000, storage)).toBe(true);
-    expect(shouldReloadForStaleChunk(1_000 + 59_999, storage)).toBe(false);
-  });
-
-  it('allows a reload again once the window has passed', () => {
-    const storage = memoryStorage();
-    expect(shouldReloadForStaleChunk(1_000, storage)).toBe(true);
-    expect(shouldReloadForStaleChunk(1_000 + 60_000, storage)).toBe(true);
+    expect(shouldReloadForStaleChunk('build-a', storage)).toBe(true);
+    expect(shouldReloadForStaleChunk('build-b', storage)).toBe(true);
+    expect(shouldReloadForStaleChunk('build-a', storage)).toBe(false);
+    expect(shouldReloadForStaleChunk('build-b', storage)).toBe(false);
   });
 
   it('does not reload when storage access throws', () => {
@@ -57,6 +57,6 @@ describe('shouldReloadForStaleChunk', () => {
         throw new Error('private-storage-sentinel');
       },
     };
-    expect(shouldReloadForStaleChunk(1_000, hostile)).toBe(false);
+    expect(shouldReloadForStaleChunk('build-a', hostile)).toBe(false);
   });
 });

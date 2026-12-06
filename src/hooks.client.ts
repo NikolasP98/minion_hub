@@ -1,4 +1,5 @@
 import type { HandleClientError } from '@sveltejs/kit';
+import { version } from '$app/environment';
 import { navigating } from '$app/state';
 // Use static (build-time inlined) public env, not dynamic. Dynamic public env
 // reads `globalThis.__sveltekit_<hash>.env` at runtime, which throws on the
@@ -96,7 +97,7 @@ export const handleError: HandleClientError = async ({ error, status, message, e
         (currentDocument || acceptedNavigation) &&
         url.origin === location.origin &&
         navigator.onLine !== false &&
-        shouldReloadForStaleChunk(Date.now(), sessionStorage)
+        shouldReloadForStaleChunk(version, sessionStorage)
       ) {
         if (analyticsEnabled()) track('app_chunk_reload', { status });
         if (currentDocument) location.reload();
