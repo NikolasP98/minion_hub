@@ -119,14 +119,17 @@
   /** Appointments linked in this cart: only those can be unlinked here (a handoff from the agenda stays). */
   const linkedHere = new SvelteSet<string>();
   let otherOpen = $state<number | null>(null);
-  function linkAppointment(l: CartLine, a: CartAppointment) {
-    l.bookingId = a.bookingId;
+  function setAppointment(index: number, bookingId: string | null) {
+    lines = lines.map((line, i) => (i === index ? { ...line, bookingId } : line));
+  }
+  function linkAppointment(index: number, a: CartAppointment) {
+    setAppointment(index, a.bookingId);
     linkedHere.add(a.bookingId);
     otherOpen = null;
   }
-  function unlinkAppointment(l: CartLine) {
-    if (l.bookingId) linkedHere.delete(l.bookingId);
-    l.bookingId = null;
+  function unlinkAppointment(index: number, bookingId: string) {
+    linkedHere.delete(bookingId);
+    setAppointment(index, null);
   }
 
   // Discount is the rare field — it hides behind a per-line affordance so the
@@ -217,7 +220,7 @@
                   shape="icon"
                   title={m.pos_sell_appt_unlink()}
                   aria-label={m.pos_sell_appt_unlink()}
-                  onclick={() => unlinkAppointment(l)}><X size={iconSizes.xs} /></Button
+                  onclick={() => unlinkAppointment(i, l.bookingId ?? '')}><X size={iconSizes.xs} /></Button
                 >
               {/if}
             </div>
@@ -225,7 +228,7 @@
             {@const choices = appointmentChoicesFor(l, appointments, lines)}
             {#if choices.length}
               <div class="appt">
-                <Button variant="outline" size="xs" onclick={() => linkAppointment(l, choices[0])}>
+                <Button variant="outline" size="xs" onclick={() => linkAppointment(i, choices[0])}>
                   <CalendarCheck size={iconSizes.xs} aria-hidden="true" />
                   {m.pos_sell_appt_charge({ when: when(choices[0].startTime) })}
                 </Button>
@@ -242,7 +245,7 @@
               {#if otherOpen === i}
                 <div class="appt">
                   {#each choices.slice(1) as a (a.bookingId)}
-                    <Button variant="ghost" size="xs" onclick={() => linkAppointment(l, a)}
+                    <Button variant="ghost" size="xs" onclick={() => linkAppointment(i, a)}
                       >{m.pos_sell_appt_on({ when: when(a.startTime) })}</Button
                     >
                   {/each}
