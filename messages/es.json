@@ -8088,5 +8088,18 @@
   "sched_rem_notice_test": "Modo prueba activo: los recordatorios solo llegan a los {count} teléfonos de la lista. Los demás clientes no reciben nada.",
   "crm_ai_failed": "El análisis con IA falló. Inténtalo de nuevo en unos minutos.",
   "crm_ai_no_permission": "Tu rol no puede usar acciones de IA en el CRM. Pide acceso al CRM a un administrador.",
-  "crm_ai_eval_partial": "Aplicada a {applied} de {evaluated}; {failed} no se pudieron evaluar, inténtalo de nuevo"
+  "crm_ai_eval_partial": "Aplicada a {applied} de {evaluated}; {failed} no se pudieron evaluar, inténtalo de nuevo",
+  "sched_complete_issued_at_sale": "Los insumos ya salieron con la venta {sale}.",
+  "pos_sell_appt_on": "Cita del {when}",
+  "pos_sell_appt_booked": "Con cita",
+  "pos_sell_appt_charge": "Cobrar la cita del {when}",
+  "pos_sell_appt_other": "Otra cita",
+  "pos_sell_appt_unlink": "Quitar la cita",
+  "pos_sell_appt_charged": "Esta cita ya se cobró en {sale}.",
+  "pos_sell_appt_charged_hint": "Ábrela desde la agenda para revisar ese cobro, o cobra esta línea sin cita.",
+  "pos_sell_appt_open_agenda": "Abrir agenda",
+  "pos_sell_appt_other_client": "Esta cita es de otro cliente.",
+  "pos_sell_appt_gone": "Esta cita ya no está disponible (cancelada o eliminada).",
+  "pos_sched_use_appt": "Usar la cita del {when}",
+  "pos_sched_book_new": "Agendar nueva"
 }

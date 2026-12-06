@@ -21,6 +21,10 @@
    * ANY member (stock module off, no mapping) → empty state + a plain
    * Complete. Confirm POSTs `…/[memberId]/complete` for every member in turn
    * (`completionLinesFor` splits the merged row list back out per member).
+   *
+   * Spec 133 (coordinator C1): a member whose supplies already left with the
+   * sale that charges it (`issuedAtSale`) shows one line naming that sale in
+   * place of its rows and posts none of them; the server issues nothing for it.
    */
   import { RotateCcw } from 'lucide-svelte';
   import { untrack } from 'svelte';
@@ -69,6 +73,9 @@
   const members = $derived(membersProp ?? (bookingId ? [{ bookingId, productId, title: '' }] : []));
 
   let rows = $state<ConsumptionRow[]>([]);
+  /** bookingId → sale number whose movement already carried that member's supplies. */
+  let soldWith = $state<Record<string, string>>({});
+  const anySold = $derived(Object.keys(soldWith).length > 0);
   let loading = $state(false);
   let busy = $state(false);
   let err = $state<string | null>(null);
@@ -91,9 +98,9 @@
   async function loadRows(
     id: string,
     product: string | null,
-  ): Promise<Omit<ConsumptionRow, 'bookingId'>[]> {
-    const [{ accruals }, defaults] = await Promise.all([
-      readJson<{ accruals: AccrualRow[] }>(
+  ): Promise<{ rows: Omit<ConsumptionRow, 'bookingId'>[]; soldWith: string | null }> {
+    const [accrualRead, defaultsRead] = await Promise.allSettled([
+      readJson<{ accruals: AccrualRow[]; issuedAtSale?: { humanId: string } | null }>(
         `/api/stock/accruals?source=booking&sourceId=${id}&status=open`,
         { accruals: [] },
       ),
@@ -107,7 +114,12 @@
         ? readJson<AccrualRow[]>(`/api/stock/consumption?finProductId=${product}`, [])
         : Promise.resolve([] as AccrualRow[]),
     ]);
-    return mergeConsumptionRows(
+    if (accrualRead.status === 'rejected') throw accrualRead.reason;
+    const { accruals, issuedAtSale } = accrualRead.value;
+    if (issuedAtSale) return { rows: [], soldWith: issuedAtSale.humanId };
+    if (defaultsRead.status === 'rejected') throw defaultsRead.reason;
+    const defaults = defaultsRead.value;
+    const merged = mergeConsumptionRows(
       accruals.map((a) => ({
         itemId: a.itemId as string,
         itemName: a.itemName as string,
@@ -131,6 +143,7 @@
         actual: num(d.qtyPerUnit),
       })),
     );
+    return { rows: merged, soldWith: null };
   }
 
   let gen = 0;
@@ -141,19 +154,18 @@
     err = null;
     void (async () => {
       try {
-        const loaded = (
-          await Promise.all(
-            ms.map(async (mb) => {
-              const memberRows = await loadRows(mb.bookingId, mb.productId);
-              return memberRows.map((r) => ({ ...r, bookingId: mb.bookingId }));
-            }),
-          )
-        ).flat();
+        const loaded = await Promise.all(
+          ms.map(async (mb) => ({ mb, ...(await loadRows(mb.bookingId, mb.productId)) })),
+        );
         if (token !== gen) return;
-        rows = loaded;
+        rows = loaded.flatMap((l) => l.rows.map((r) => ({ ...r, bookingId: l.mb.bookingId })));
+        soldWith = Object.fromEntries(
+          loaded.flatMap((l) => (l.soldWith ? [[l.mb.bookingId, l.soldWith]] : [])),
+        );
       } catch {
         if (token !== gen) return;
         rows = [];
+        soldWith = {};
         loadError = true;
       } finally {
         if (token === gen) loading = false;
@@ -165,6 +177,7 @@
     if (!id) {
       ++gen;
       rows = [];
+      soldWith = {};
       err = null;
       loadError = false;
       return;
@@ -216,7 +229,12 @@
 </script>
 
 <!-- `md`, like the modal this replaced: a gauge row needs the width. -->
-<Dialog open={bookingId !== null} title={m.sched_complete_title()} {onclose}>
+<Dialog
+  open={bookingId !== null}
+  title={m.sched_complete_title()}
+  initialFocus=".complete-cancel"
+  {onclose}
+>
   <div class="body">
     {#if loading}
       <div class="center"><Spinner /></div>
@@ -225,13 +243,20 @@
         <p class="t-caption bad" role="status">{m.common_error()}</p>
         <Button size="sm" variant="ghost" onclick={() => load(members)}>{m.common_retry()}</Button>
       </div>
-    {:else if rows.length === 0}
+    {:else if rows.length === 0 && !anySold}
       <p class="t-caption">{m.sched_complete_no_defaults()}</p>
     {:else}
-      <p class="t-caption">{m.sched_complete_hint()}</p>
+      {#if rows.length > 0}<p class="t-caption">{m.sched_complete_hint()}</p>{/if}
       {#each members as mb (mb.bookingId)}
         {@const memberRows = rows.filter((r) => r.bookingId === mb.bookingId)}
-        {#if memberRows.length > 0}
+        {#if soldWith[mb.bookingId]}
+          {#if members.length > 1 && mb.title}
+            <p class="t-label member-heading">{mb.title}</p>
+          {/if}
+          <p class="t-caption">
+            {m.sched_complete_issued_at_sale({ sale: soldWith[mb.bookingId] })}
+          </p>
+        {:else if memberRows.length > 0}
           <!-- A single-member dialog has no caption: the heading would just
                repeat the dialog's own title. -->
           {#if members.length > 1 && mb.title}
@@ -287,7 +312,9 @@
       <Button disabled={busy || loading || loadError} loading={busy} onclick={confirm}>
         {rows.length === 0 ? m.sched_mark_complete() : m.sched_complete_confirm()}
       </Button>
-      <Button variant="ghost" disabled={busy} onclick={onclose}>{m.sched_cancel()}</Button>
+      <Button class="complete-cancel" variant="ghost" disabled={busy} onclick={onclose}
+        >{m.sched_cancel()}</Button
+      >
     </div>
   {/snippet}
 </Dialog>
