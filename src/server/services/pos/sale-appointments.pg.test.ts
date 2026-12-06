@@ -164,6 +164,31 @@ describe('the mark', () => {
     expect(await liveSaleMarkInTx(tx, ORG, a)).toBeNull();
   });
 
+  it('survives the agenda writes: reschedule (group keys stripped), visit restamp and a metadata patch', async () => {
+    const t = await sale(1);
+    const l = await line(1, t, null);
+    const a = await booking(1, { meta: { groupId: 'g', groupSeq: 0, groupLength: 1 } });
+    await client.query('UPDATE pos_ticket_lines SET booking_id = $1 WHERE id = $2', [a, l]);
+    const mark = { ticketId: t, humanId: 'POS-2026-00101', lineId: l, at: NOW.toISOString() };
+    await writeSaleMarkInTx(tx, ORG, a, { issuedAtSale: mark });
+    // The same jsonb expressions scheduling-bookings.service.ts uses: GROUP_KEYS_STRIPPED
+    // (reschedule out of a visit), the visit restamp, and patchBooking's metadata merge.
+    await client.query(
+      `UPDATE sched_bookings SET start_time = start_time + interval '1 day',
+         metadata = coalesce(metadata, '{}'::jsonb) - 'groupId' - 'groupSeq' - 'groupLength' WHERE id = $1`,
+      [a],
+    );
+    await client.query(
+      `UPDATE sched_bookings SET metadata = coalesce(metadata, '{}'::jsonb) || '{"groupId":"g2","groupSeq":1}'::jsonb WHERE id = $1`,
+      [a],
+    );
+    await client.query(
+      `UPDATE sched_bookings SET product_id = $2, metadata = coalesce(metadata, '{}'::jsonb) || '{"note":"x"}'::jsonb WHERE id = $1`,
+      [a, uuid(55)],
+    );
+    expect(await liveSaleMarkInTx(tx, ORG, a)).toEqual(mark);
+  });
+
   it('a void clears the marks naming its sale and reports which carried issuedTwice', async () => {
     const t = await sale(1);
     const mark = { ticketId: t, humanId: 'POS-2026-00101', lineId: uuid(201), at: '' };

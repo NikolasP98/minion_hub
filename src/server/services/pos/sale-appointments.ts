@@ -13,7 +13,8 @@
  * appointment had already issued its own movement before the link.
  */
 import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
-import type { CoreTx } from '$server/db/with-org-core';
+import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
+import type { CoreCtx } from '$server/auth/core-ctx';
 import { schedBookings } from '$server/db/pg-scheduling-schema';
 import { posTicketLines, posTickets } from '$server/db/pg-pos-schema';
 import { crmContacts } from '$server/db/pg-crm-schema';
@@ -123,6 +124,11 @@ export async function chargingSaleInTx(
     )
     .limit(1);
   return hit ? { ticketId: hit.ticketId, humanId: hit.humanId ?? '' } : null;
+}
+
+/** The till's read of `unchargedAppointmentsInTx`, for the client account the cart loads. */
+export function unchargedAppointments(ctx: CoreCtx, client: SaleClient): Promise<AppointmentChoice[]> {
+  return withOrgCore(ctx, (tx) => unchargedAppointmentsInTx(tx, ctx.tenantId, client));
 }
 
 /**

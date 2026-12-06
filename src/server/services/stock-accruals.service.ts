@@ -28,6 +28,7 @@ import {
 } from '$server/db/pg-schema/stock';
 import { consumptionToStockQty, edgesByParent, explodeToStockLeaves, round4 } from './stock.logic';
 import { memoRequest } from '$server/db/request-memo';
+import { liveSaleMarkInTx, type SaleStockMark } from './pos/sale-appointments';
 import {
   buildServiceIssuePreview,
   createServiceIssueInTx,
@@ -333,6 +334,54 @@ export interface RealizeResult {
   /** Set when the issue could not POST (negative_stock etc). The draft entry
    *  stands; accruals stay open; re-calling realizeAccruals retries it. */
   stockWarning: { code: string; message: string; draftEntryId?: string } | null;
+  /** Spec 133: the appointment's supplies already left with this sale, so nothing was issued. */
+  issuedAtSale?: SaleStockMark;
+}
+
+/** Spec 133: the sale whose stock movement already carried this appointment's supplies, if any. */
+export function bookingIssuedAtSale(ctx: CoreCtx, bookingId: string): Promise<SaleStockMark | null> {
+  return withOrgCore(ctx, (tx) => liveSaleMarkInTx(tx, ctx.tenantId, bookingId));
+}
+
+/**
+ * Spec 133 R8: the sale whose movement carried these appointments' supplies
+ * was voided and that movement reversed, so each appointment gets its own
+ * consumption back. A live one reserves again (its released rows reopen, or
+ * its recipe accrues); a completed one issues once now. One that already
+ * issued its own (`twice`) gets nothing more. Cancelled ones stay released.
+ */
+export async function restoreAfterSaleVoid(
+  ctx: CoreCtx,
+  bookings: { id: string; status: string; productId: string | null; twice: boolean }[],
+  actor: Actor,
+): Promise<void> {
+  for (const b of bookings) {
+    if (b.twice || !b.productId || ['cancelled', 'rejected', 'no_show'].includes(b.status)) continue;
+    const reopened = await withOrgCore(ctx, async (tx) => {
+      await lockStockWrite(tx, ctx);
+      return tx
+        .update(stkAccruals)
+        .set({ status: 'open', releasedAt: null, updatedAt: new Date() })
+        .where(
+          and(
+            eq(stkAccruals.orgId, ctx.tenantId),
+            eq(stkAccruals.source, 'booking'),
+            eq(stkAccruals.sourceId, b.id),
+            eq(stkAccruals.status, 'released'),
+          ),
+        )
+        .returning({ id: stkAccruals.id });
+    });
+    if (!reopened.length)
+      await accrueConsumption(ctx, { source: 'booking', sourceId: b.id, finProductId: b.productId });
+    if (b.status === 'completed')
+      await realizeAccruals(ctx, {
+        source: 'booking',
+        sourceId: b.id,
+        finProductId: b.productId,
+        actor,
+      });
+  }
 }
 
 export interface RealizeInput {
@@ -387,6 +436,15 @@ export async function realizeAccrualsInTx(
     );
 
   let entry = await findEntryBySourceInTx(tx, ctx, input.source, input.sourceId);
+  // Spec 133: the supplies left with the sale that charges this appointment →
+  // whatever the dialog sends, issue nothing (a submitted own movement stands).
+  if (input.source === 'booking' && entry?.status !== 'submitted') {
+    const issuedAtSale = await liveSaleMarkInTx(tx, ctx.tenantId, input.sourceId);
+    if (issuedAtSale) {
+      if (open.length) await releaseAccrualsInTx(tx, ctx, input.source, input.sourceId);
+      return { entry: null, realized: 0, stockWarning: null, issuedAtSale };
+    }
+  }
   // explicit [] = "confirmed nothing used": release, book nothing (null = realize as-is)
   if (!entry && Array.isArray(input.lines) && input.lines.length === 0) {
     await releaseAccrualsInTx(tx, ctx, input.source, input.sourceId);

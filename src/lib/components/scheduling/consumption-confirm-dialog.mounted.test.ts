@@ -84,3 +84,40 @@ describe('ConsumptionConfirmDialog waits for its rows (spec 116 FR-013)', () => 
     expect(view.queryByRole('button', { name: 'Retry' })).toBeNull();
   });
 });
+
+describe('ConsumptionConfirmDialog: supplies already out with the sale (spec 133, coordinator C1)', () => {
+  it('shows one line naming the sale instead of the recipe rows, and posts no recipe lines', async () => {
+    const posts: { url: string; body: unknown }[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (init?.method === 'POST') {
+          posts.push({ url, body: JSON.parse(String(init.body)) });
+          return Response.json({ ok: true, stockWarning: null });
+        }
+        if (url.startsWith('/api/stock/accruals'))
+          return Response.json({
+            accruals: [],
+            issuedAtSale: { ticketId: 't1', humanId: 'POS-2026-00161', lineId: 'l1', at: '' },
+          });
+        // The service's default recipe: must NOT be offered for issue again.
+        return Response.json([{ itemId: 'i1', itemName: 'Toxina', uom: 'vial', qtyPerUnit: 1 }]);
+      }),
+    );
+    const view = render(ConsumptionConfirmDialog, {
+      bookingId: 'b1',
+      productId: 'p1',
+      onclose: () => {},
+      oncompleted: () => {},
+    });
+
+    await view.findByText('Supplies already left with sale POS-2026-00161.');
+    expect(view.queryByText('Toxina')).toBeNull();
+    expect(view.queryByText('No stock defaults for this service.')).toBeNull();
+
+    await fireEvent.click(confirmButton(view));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toEqual({ url: '/api/scheduling/bookings/b1/complete', body: { lines: null } });
+  });
+});

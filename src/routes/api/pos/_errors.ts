@@ -75,6 +75,11 @@ const STATUS_BY_CODE: Record<string, number> = {
   method_not_sunat: 409,
   nothing_to_declare: 409,
   invalid_period: 400,
+  // spec 133: an appointment a sale line claims
+  booking_not_found: 404,
+  booking_other_client: 409,
+  booking_dead: 409,
+  booking_already_charged: 409,
 };
 
 /** Maps a PosError to an `{error, code}` json Response (caller must RETURN it); re-throws anything else untouched. */

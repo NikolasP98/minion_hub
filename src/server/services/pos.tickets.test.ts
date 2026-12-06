@@ -74,7 +74,9 @@ vi.mock('./stock.service', () => ({
 
 // ── stock-accruals.service mock (resolveDefaultWarehouse) ──
 const resolveDefaultWarehouseMock = vi.fn<(ctx: unknown) => Promise<string | null>>();
+const restoreAfterSaleVoidMock = vi.fn(async (..._args: unknown[]) => undefined);
 vi.mock('./stock-accruals.service', () => ({
+  restoreAfterSaleVoid: (...args: unknown[]) => restoreAfterSaleVoidMock(...args),
   resolveDefaultWarehouse: (ctx: unknown) => resolveDefaultWarehouseMock(ctx),
   defaultWarehouseInTx: (_tx: unknown, orgId: string) =>
     resolveDefaultWarehouseMock({ tenantId: orgId }),
@@ -1373,6 +1375,63 @@ describe('voidTicket', () => {
 
     expect(result.status).toBe('void');
     expect(result.stockWarning).toMatchObject({ code: 'void_stock_failed' });
+  });
+
+  const voidSequence = () => [
+    [ticketRow({ id: 't1', stockEntryId: 'entry-1' })],
+    [],
+    [{ id: 'shift-1' }],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [{ status: 'submitted' }],
+    [{ id: 'shift-1' }],
+    [],
+    [],
+    [ticketRow({ id: 't1', status: 'void', stockEntryId: 'entry-1' })],
+  ];
+  const cleared = [{ id: 'b-1', status: 'accepted', productId: 'svc-1', twice: false }];
+
+  it('spec 133: a reversed sale hands their supplies back to the appointments it marked', async () => {
+    const { db, resolveSequence } = createMockDb();
+    resolveSequence(voidSequence());
+    cancelEntryMock.mockResolvedValue({ id: 'entry-1' });
+    findEntryBySourceMock.mockResolvedValueOnce(null);
+    saleAppointments.clearSaleMarks.mockResolvedValueOnce(cleared);
+
+    await voidTicket(ctx(db), 't1', actor);
+
+    expect(saleAppointments.clearSaleMarks).toHaveBeenCalledWith(expect.anything(), 'org-1', 't1');
+    expect(restoreAfterSaleVoidMock).toHaveBeenCalledWith(expect.anything(), cleared, actor);
+  });
+
+  it('spec 133: a void whose stock reversal failed keeps the marks (supplies are still out)', async () => {
+    const { db, resolveSequence } = createMockDb();
+    resolveSequence(voidSequence());
+    cancelEntryMock.mockRejectedValue(new MockStockError('no ledger', 'no_ledger'));
+    findEntryBySourceMock.mockResolvedValueOnce(null); // the final sweep finds nothing more
+
+    await voidTicket(ctx(db), 't1', actor);
+
+    expect(saleAppointments.clearSaleMarks).not.toHaveBeenCalled();
+    expect(restoreAfterSaleVoidMock).not.toHaveBeenCalled();
+  });
+
+  it('spec 133: a restore failure never fails the committed void', async () => {
+    const { db, resolveSequence } = createMockDb();
+    resolveSequence(voidSequence());
+    cancelEntryMock.mockResolvedValue({ id: 'entry-1' });
+    findEntryBySourceMock.mockResolvedValueOnce(null);
+    saleAppointments.clearSaleMarks.mockResolvedValueOnce(cleared);
+    restoreAfterSaleVoidMock.mockRejectedValueOnce(new Error('boom'));
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const result = await voidTicket(ctx(db), 't1', actor);
+
+    expect(result.status).toBe('void');
+    spy.mockRestore();
   });
 
   it('a sale that moved no stock (services only, spec 120) voids cleanly: nothing to cancel, no warning', async () => {

@@ -557,7 +557,13 @@
    *  `silent` is the group loop (`scheduleGroup`): it owns the summary toast
    *  and the single refresh, and must not have the tray open on top of the
    *  bookings it already made.
-   *  @returns whether the line got booked. */
+   *  @returns whether the line got booked.
+   *
+   *  TODO(handoff): spec 133 G1 — the tray books a NEW appointment for a sold
+   *  line; it never offers the client's existing uncharged one ("Usar la cita"
+   *  lives only in the sell flow's ScheduleStep). The server marks supplies
+   *  that left at the sale either way. Proposal:
+   *  minion-meta proposals/2026-12-06-pos-existing-appointment-followups.md §G1. */
   async function scheduleLine(
     p: PendingLine,
     day: string,

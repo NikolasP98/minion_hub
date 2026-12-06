@@ -8,9 +8,16 @@ import { requireOrgCapability } from '$server/services/rbac.service';
 import { PosError } from '$server/services/pos.service';
 import {
   bookAndLinkTicketLine,
+  linkTicketLineToBooking,
   SlotUnavailableError,
 } from '$server/services/scheduling-bookings.service';
 import { handlePosError } from '../../../_errors';
+
+/** Spec 133 "Usar la cita del …": link the line to an appointment that already exists. */
+const linkSchema = z.object({
+  lineId: z.string().uuid(),
+  bookingId: z.string().uuid(),
+});
 
 const postSchema = z.object({
   lineId: z.string().uuid(),
@@ -55,7 +62,21 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
   if (!(await isModuleEnabled(ctx, 'pos'))) throw error(404);
   if (!(await isModuleEnabled(ctx, 'scheduling'))) throw error(403, 'scheduling module disabled');
   await requireOrgCapability(locals, 'scheduling', 'edit');
-  const b = await parseBody(request, postSchema);
+  // A body naming `bookingId` links; otherwise it books (the union tries link first).
+  const body = await parseBody(request, z.union([linkSchema, postSchema]));
+  if ('bookingId' in body) {
+    try {
+      const { booking, created, linked } = await linkTicketLineToBooking(ctx, {
+        ticketId: params.id!,
+        lineId: body.lineId,
+        bookingId: body.bookingId,
+      });
+      return json({ booking, created, linked });
+    } catch (e) {
+      return handlePosError(e);
+    }
+  }
+  const b = body;
   try {
     const { booking, created } = await bookAndLinkTicketLine(ctx, {
       ticketId: params.id!,

@@ -13,11 +13,17 @@
    *
    * The booking form itself is the shared `AppointmentForm`; this is deliberately
    * NOT a third copy of it.
+   *
+   * Spec 133: when the client already has an uncharged appointment for the
+   * line's service, "Usar la cita del …" links the line to it (no second
+   * appointment) and comes first; "Agendar nueva" stays as the alternative.
    */
-  import { ArrowRight, CalendarPlus, Check, Info } from 'lucide-svelte';
+  import { ArrowRight, CalendarCheck, CalendarPlus, Check, Info } from 'lucide-svelte';
   import * as m from '$lib/paraglide/messages';
   import { Badge, Button, EmptyState, Spinner, iconSizes } from '$lib/components/ui';
   import { formatDate } from '$lib/utils/format';
+  import { toastError } from '$lib/state/ui/toast.svelte';
+  import type { CartAppointment } from './sell-appointments';
   import { isPendingScheduling, isScheduled } from './schedule-lines';
   import AppointmentForm, {
     type AppointmentEventType,
@@ -54,6 +60,38 @@
   let customerName = $state<string | null>(null);
   let partyId = $state<string | null>(null);
   let activeLineId = $state<string | null>(null);
+  let appointments = $state<CartAppointment[]>([]);
+  let linking = $state<string | null>(null);
+  /** The closest uncharged appointment for this line's service, if any. */
+  const candidateFor = (l: Line) => appointments.find((a) => a.productId === l.finProductId) ?? null;
+  const when = (iso: string) =>
+    formatDate(iso, {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+      timeZone,
+    });
+
+  async function useAppointment(l: Line, a: CartAppointment) {
+    linking = l.id;
+    replay = null;
+    try {
+      const res = await fetch(`/api/pos/tickets/${ticketId}/schedule`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ lineId: l.id, bookingId: a.bookingId }),
+      });
+      if (!res.ok) {
+        const j = (await res.json().catch(() => ({}))) as { error?: string };
+        toastError(m.pos_sched_use_appt({ when: when(a.startTime) }), j.error ?? String(res.status));
+      }
+      await load();
+    } finally {
+      linking = null;
+    }
+  }
 
   /** ONE definition of "pending scheduling", shared with the /pos/accounts SQL
    *  derivation — and it excludes plan instalments, which ride as `kind:
@@ -70,7 +108,7 @@
     const token = ++seq;
     loading = true;
     try {
-      const res = await fetch(`/api/pos/tickets/${ticketId}`);
+      const res = await fetch(`/api/pos/tickets/${ticketId}?appointments`);
       if (token !== seq) return;
       if (!res.ok) {
         lines = [];
@@ -79,6 +117,7 @@
       const j = (await res.json()) as {
         ticket: { customerName: string | null; partyId: string | null; status: string };
         lines: Line[];
+        appointments?: CartAppointment[];
       };
       // A voided ticket (2026-09-16 lifecycle-b QA: `?step=schedule` on a
       // voided ticket after reload still booked) has nothing left to
@@ -88,6 +127,7 @@
       lines = j.ticket.status === 'void' ? [] : j.lines;
       customerName = j.ticket.customerName;
       partyId = j.ticket.partyId;
+      appointments = j.appointments ?? [];
     } finally {
       if (token === seq) loading = false;
     }
@@ -148,17 +188,46 @@
     <div class="sched-body">
       <ul class="line-list">
         {#each pending as l (l.id)}
-          <li class="line-row" class:is-active={activeLineId === l.id}>
+          {@const candidate = candidateFor(l)}
+          <li
+            class="line-row"
+            class:is-active={activeLineId === l.id}
+            class:has-actions={candidate !== null}
+          >
             <span class="line-name">{l.description}</span>
             <Badge variant="semantic" value="warning" size="sm">{m.pos_sched_pending()}</Badge>
-            <Button
-              size="sm"
-              variant={activeLineId === l.id ? 'primary' : 'outline'}
-              onclick={() => toggleLine(l.id)}
-            >
-              <CalendarPlus size={iconSizes.sm} />
-              {m.pos_sched_book()}
-            </Button>
+            {#if candidate}
+              <div class="line-actions">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  loading={linking === l.id}
+                  disabled={linking !== null}
+                  onclick={() => useAppointment(l, candidate)}
+                >
+                  <CalendarCheck size={iconSizes.sm} />
+                  {m.pos_sched_use_appt({ when: when(candidate.startTime) })}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={linking !== null}
+                  onclick={() => toggleLine(l.id)}
+                >
+                  <CalendarPlus size={iconSizes.sm} />
+                  {m.pos_sched_book_new()}
+                </Button>
+              </div>
+            {:else}
+              <Button
+                size="sm"
+                variant={activeLineId === l.id ? 'primary' : 'outline'}
+                onclick={() => toggleLine(l.id)}
+              >
+                <CalendarPlus size={iconSizes.sm} />
+                {m.pos_sched_book()}
+              </Button>
+            {/if}
           </li>
         {/each}
         {#each scheduled as l (l.id)}
@@ -256,6 +325,17 @@
     border: 1px solid var(--color-border-default);
     border-radius: var(--radius-md);
     background: var(--color-surface-1);
+  }
+  /* Spec 133: "Usar la cita" above "Agendar nueva", under the line name. */
+  .line-row.has-actions {
+    flex-wrap: wrap;
+  }
+  .line-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-1);
+    flex-basis: 100%;
   }
   /* Selected row = accent-TINTED surface + accent text (list-selection
      contract); the full-accent fill stays on the action Button. */

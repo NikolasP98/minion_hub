@@ -73,11 +73,13 @@
 </script>
 
 <script lang="ts">
-  import { Minus, Percent, Plus, Trash2 } from 'lucide-svelte';
+  import { CalendarCheck, Minus, Percent, Plus, Trash2, X } from 'lucide-svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import * as m from '$lib/paraglide/messages';
   import { Badge, Button, EmptyState, iconSizes } from '$lib/components/ui';
   import { canAct } from '$lib/access/can.svelte';
-  import { formatMoney } from '$lib/utils/format';
+  import { formatDate, formatMoney } from '$lib/utils/format';
+  import { appointmentChoicesFor, type CartAppointment } from './sell-appointments';
   import { decimalToNumber } from '$lib/money/decimal';
 
   interface Props {
@@ -86,9 +88,46 @@
     /** Read-only rendering for the payment step's order summary: no steppers,
      *  no inputs, no remove — the cart is settled, not edited, at that point. */
     readOnly?: boolean;
+    /** The client's uncharged appointments (spec 133): a service line may charge one. */
+    appointments?: readonly CartAppointment[];
+    /** Org timezone for the appointment times. */
+    timeZone?: string;
   }
 
-  let { lines = $bindable(), settings, readOnly = false }: Props = $props();
+  let {
+    lines = $bindable(),
+    settings,
+    readOnly = false,
+    appointments = [],
+    timeZone,
+  }: Props = $props();
+
+  // ── Spec 133: a service line charges the appointment the client already has.
+  const when = (iso: string) =>
+    formatDate(iso, {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+      ...(timeZone ? { timeZone } : {}),
+    });
+  function bookedLabel(l: CartLine): string {
+    const a = appointments.find((x) => x.bookingId === l.bookingId);
+    return a ? m.pos_sell_appt_on({ when: when(a.startTime) }) : m.pos_sell_appt_booked();
+  }
+  /** Appointments linked in this cart: only those can be unlinked here (a handoff from the agenda stays). */
+  const linkedHere = new SvelteSet<string>();
+  let otherOpen = $state<number | null>(null);
+  function linkAppointment(l: CartLine, a: CartAppointment) {
+    l.bookingId = a.bookingId;
+    linkedHere.add(a.bookingId);
+    otherOpen = null;
+  }
+  function unlinkAppointment(l: CartLine) {
+    if (l.bookingId) linkedHere.delete(l.bookingId);
+    l.bookingId = null;
+  }
 
   // Discount is the rare field — it hides behind a per-line affordance so the
   // common line is one row of name+total and one row of qty+price.
@@ -167,6 +206,50 @@
               >
             {/if}
           </div>
+          {#if l.bookingId}
+            <div class="appt">
+              <CalendarCheck size={iconSizes.xs} aria-hidden="true" />
+              <span>{bookedLabel(l)}</span>
+              {#if !readOnly && linkedHere.has(l.bookingId)}
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  shape="icon"
+                  title={m.pos_sell_appt_unlink()}
+                  aria-label={m.pos_sell_appt_unlink()}
+                  onclick={() => unlinkAppointment(l)}><X size={iconSizes.xs} /></Button
+                >
+              {/if}
+            </div>
+          {:else if !readOnly}
+            {@const choices = appointmentChoicesFor(l, appointments, lines)}
+            {#if choices.length}
+              <div class="appt">
+                <Button variant="outline" size="xs" onclick={() => linkAppointment(l, choices[0])}>
+                  <CalendarCheck size={iconSizes.xs} aria-hidden="true" />
+                  {m.pos_sell_appt_charge({ when: when(choices[0].startTime) })}
+                </Button>
+                {#if choices.length > 1}
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    aria-expanded={otherOpen === i}
+                    onclick={() => (otherOpen = otherOpen === i ? null : i)}
+                    >{m.pos_sell_appt_other()}</Button
+                  >
+                {/if}
+              </div>
+              {#if otherOpen === i}
+                <div class="appt">
+                  {#each choices.slice(1) as a (a.bookingId)}
+                    <Button variant="ghost" size="xs" onclick={() => linkAppointment(l, a)}
+                      >{m.pos_sell_appt_on({ when: when(a.startTime) })}</Button
+                    >
+                  {/each}
+                </div>
+              {/if}
+            {/if}
+          {/if}
           {#if readOnly}
             <span class="ro-row"
               >{m.pos_pay_line_detail({
@@ -361,5 +444,13 @@
   .req {
     font-size: var(--font-size-caption);
     color: var(--color-danger-fg);
+  }
+  .appt {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+    font-size: var(--font-size-caption);
+    color: var(--color-text-secondary);
   }
 </style>

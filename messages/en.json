@@ -8050,5 +8050,18 @@
   "channel_assignmentUserId": "User ID",
   "channel_assignmentSessionId": "Session ID",
   "custom_columns_option_name": "Option name",
-  "pos_category_name": "Category name"
+  "pos_category_name": "Category name",
+  "sched_complete_issued_at_sale": "Supplies already left with sale {sale}.",
+  "pos_sell_appt_on": "Appointment on {when}",
+  "pos_sell_appt_booked": "Booked",
+  "pos_sell_appt_charge": "Charge the appointment on {when}",
+  "pos_sell_appt_other": "Another appointment",
+  "pos_sell_appt_unlink": "Remove the appointment",
+  "pos_sell_appt_charged": "This appointment was already charged on {sale}.",
+  "pos_sell_appt_charged_hint": "Open it from the agenda to review that charge, or charge this line without the appointment.",
+  "pos_sell_appt_open_agenda": "Open agenda",
+  "pos_sell_appt_other_client": "This appointment belongs to another client.",
+  "pos_sell_appt_gone": "This appointment is no longer available (cancelled or removed).",
+  "pos_sched_use_appt": "Use the appointment on {when}",
+  "pos_sched_book_new": "Book new"
 }

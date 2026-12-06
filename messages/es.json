@@ -8050,5 +8050,18 @@
   "channel_assignmentUserId": "ID de usuario",
   "channel_assignmentSessionId": "ID de sesión",
   "custom_columns_option_name": "Nombre de la opción",
-  "pos_category_name": "Nombre de la categoría"
+  "pos_category_name": "Nombre de la categoría",
+  "sched_complete_issued_at_sale": "Los insumos ya salieron con la venta {sale}.",
+  "pos_sell_appt_on": "Cita del {when}",
+  "pos_sell_appt_booked": "Con cita",
+  "pos_sell_appt_charge": "Cobrar la cita del {when}",
+  "pos_sell_appt_other": "Otra cita",
+  "pos_sell_appt_unlink": "Quitar la cita",
+  "pos_sell_appt_charged": "Esta cita ya se cobró en {sale}.",
+  "pos_sell_appt_charged_hint": "Ábrela desde la agenda para revisar ese cobro, o cobra esta línea sin cita.",
+  "pos_sell_appt_open_agenda": "Abrir agenda",
+  "pos_sell_appt_other_client": "Esta cita es de otro cliente.",
+  "pos_sell_appt_gone": "Esta cita ya no está disponible (cancelada o eliminada).",
+  "pos_sched_use_appt": "Usar la cita del {when}",
+  "pos_sched_book_new": "Agendar nueva"
 }

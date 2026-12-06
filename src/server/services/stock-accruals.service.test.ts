@@ -5,9 +5,14 @@ import {
   releaseAccruals,
   resolveDefaultWarehouse,
   realizeAccruals,
+  restoreAfterSaleVoid,
   accrualSummaryForSources,
   availableToPromise,
 } from './stock-accruals.service';
+
+// Spec 133: the mark's own SQL is proven on PGlite (pos/sale-appointments.pg.test.ts).
+const liveMarkMock = vi.fn(async (): Promise<Record<string, string> | null> => null);
+vi.mock('./pos/sale-appointments', () => ({ liveSaleMarkInTx: () => liveMarkMock() }));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -307,6 +312,108 @@ describe('realizeAccruals', () => {
     expect(r.stockWarning).toMatchObject({ code: 'duplicate_source' });
     expect(r.realized).toBe(0);
     expect(db.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('realizeAccruals — supplies already out with the sale (spec 133)', () => {
+  const mark = { ticketId: 'tk-1', humanId: 'POS-2026-00161', lineId: 'ln-1', at: '' };
+  const openRow = {
+    id: 'a1',
+    itemId: 'i1',
+    qty: '1',
+    qtyConsumption: '30',
+    finProductId: 'p1',
+    warehouseId: 'w1',
+  };
+
+  it('a marked appointment issues nothing even with dialog lines; open rows are released', async () => {
+    const { db, resolveSequence } = createMockDb();
+    resolveSequence([
+      [openRow], // open accruals
+      [], // findEntryBySource
+      [], // release update
+    ]);
+    liveMarkMock.mockResolvedValueOnce(mark);
+    const r = await realizeAccruals(ctx(db), {
+      source: 'booking',
+      sourceId: 'b1',
+      lines: [{ itemId: 'i1', qty: 1, qtyConsumption: 30 }],
+      finProductId: 'p1',
+      actor,
+    });
+    expect(r).toEqual({ entry: null, realized: 0, stockWarning: null, issuedAtSale: mark });
+    expect(db.insert).not.toHaveBeenCalled();
+    expect(db.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('no mark (sale voided, or line unlinked) → realizes as before', async () => {
+    const { db, resolveSequence } = createMockDb();
+    resolveSequence([[], []]);
+    const r = await realizeAccruals(ctx(db), { source: 'booking', sourceId: 'b1', actor });
+    expect(r).toEqual({ entry: null, realized: 0, stockWarning: null });
+    expect(liveMarkMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('an appointment that already has its own submitted movement is not second-guessed', async () => {
+    const { db, resolveSequence } = createMockDb();
+    resolveSequence([
+      [openRow],
+      [{ id: 'e1', orgId: 'org-1', status: 'submitted', type: 'issue' }],
+      [{ itemId: 'i1', qtyDelta: '-1', valueDelta: '-1' }],
+      [],
+    ]);
+    const r = await realizeAccruals(ctx(db), { source: 'booking', sourceId: 'b1', actor });
+    expect(r.realized).toBe(1);
+    expect(liveMarkMock).not.toHaveBeenCalled();
+  });
+
+  it('other sources never look for a mark', async () => {
+    const { db, resolveSequence } = createMockDb();
+    resolveSequence([[], []]);
+    await realizeAccruals(ctx(db), { source: 'ticket', sourceId: 't1', actor });
+    expect(liveMarkMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('restoreAfterSaleVoid (spec 133 R8)', () => {
+  const b = (o: Record<string, unknown> = {}) => ({
+    id: 'b1',
+    status: 'accepted',
+    productId: 'p1',
+    twice: false,
+    ...o,
+  });
+
+  it('a live appointment gets its released reservation back, nothing issued', async () => {
+    const { db, resolveSequence } = createMockDb();
+    resolveSequence([[{ id: 'a1' }]]); // reopen … returning
+    await restoreAfterSaleVoid(ctx(db), [b()], actor);
+    expect(db.update).toHaveBeenCalledTimes(1);
+    expect(db.insert).not.toHaveBeenCalled();
+  });
+
+  it('a completed appointment issues once now (its own movement was never made)', async () => {
+    const { db, resolveSequence } = createMockDb();
+    resolveSequence([
+      [{ id: 'a1' }], // reopen … returning
+      [{ id: 'a1', itemId: 'i1', qty: '1', qtyConsumption: '1', finProductId: 'p1', warehouseId: 'w1' }],
+      [{ id: 'e1', orgId: 'org-1', status: 'submitted', type: 'issue' }], // its entry
+      [{ itemId: 'i1', qtyDelta: '-1', valueDelta: '-1' }],
+      [], // accrual → realized
+    ]);
+    await restoreAfterSaleVoid(ctx(db), [b({ status: 'completed' })], actor);
+    expect(db.update).toHaveBeenCalledTimes(2); // reopen, then realize
+  });
+
+  it('issuedTwice, cancelled and service-less appointments are left alone', async () => {
+    const { db } = createMockDb();
+    await restoreAfterSaleVoid(
+      ctx(db),
+      [b({ twice: true }), b({ status: 'cancelled' }), b({ productId: null })],
+      actor,
+    );
+    expect(db.update).not.toHaveBeenCalled();
+    expect(db.select).not.toHaveBeenCalled();
   });
 });
 

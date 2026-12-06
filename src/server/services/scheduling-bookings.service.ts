@@ -62,6 +62,7 @@ import {
   posPaymentPlans,
   posTickets,
   posTicketLines,
+  type PosTicketLine,
 } from '$server/db/pg-pos-schema';
 import { parties } from '$server/db/pg-party-schema';
 import { finInvoices, finProducts } from '$server/db/pg-finance-schema';
@@ -86,6 +87,14 @@ import {
   type AccrualSourceSummary,
 } from './stock-accruals.service';
 import { isModuleEnabled } from './modules.service';
+import { findEntryBySourceInTx } from './stock.service';
+import { lineIssuedAtSaleInTx } from './pos.service';
+import {
+  chargingSaleInTx,
+  sameClientInTx,
+  writeSaleMarkInTx,
+  type SaleStockMark,
+} from './pos/sale-appointments';
 import { PosError } from './pos/errors';
 import { isUniqueViolation } from './pos/db-errors';
 import { checkedTicket, checkedPayment } from './pos/read-money';
@@ -654,6 +663,10 @@ async function bookOccurrenceInTx(
   // Draw the session INSIDE this transaction: an exhausted/expired grant throws
   // and takes the booking row with it, so a session can never be handed out
   // without a booking (or a booking made without the session it claims).
+  // TODO(handoff): spec 133 G2 — an agenda booking for a session already drawn
+  // at the counter draws a SECOND one here, and the counter line stays
+  // "pendiente". Proposal: minion-meta
+  // proposals/2026-12-06-pos-existing-appointment-followups.md §G2.
   if (input.packageGrantId) {
     if (!occ.today) throw new Error('package redemption requires the org date key');
     await redeemSessionInTx(
@@ -807,6 +820,60 @@ export interface BookTicketLineResult {
   booking: SchedBooking;
   /** false = the line was ALREADY linked to this live booking (idempotent replay). */
   created: boolean;
+  /** true = the line was linked to an appointment that already existed (spec 133). */
+  linked?: true;
+}
+
+/** The sale and line a book/link call works on, read org-scoped in its transaction. */
+async function readSaleLineInTx(tx: CoreTx, ctx: CoreCtx, ticketId: string, lineId: string) {
+  const [ticket] = await tx
+    .select({
+      id: posTickets.id,
+      humanId: posTickets.humanId,
+      status: posTickets.status,
+      partyId: posTickets.partyId,
+      crmContactId: posTickets.crmContactId,
+      stockEntryId: posTickets.stockEntryId,
+    })
+    .from(posTickets)
+    .where(and(eq(posTickets.orgId, ctx.tenantId), eq(posTickets.id, ticketId)))
+    .limit(1);
+  // Org-scoped read: a foreign ticket id is "not found", never someone else's row.
+  if (!ticket) throw new PosError('ticket not found', 'not_found');
+  // BUG (2026-09-16 lifecycle-b QA): this compared against 'voided', but
+  // voidTicket persists status 'void' (pos.service.ts) — the check could
+  // never fire, so a voided ticket could still be scheduled after reload.
+  if (ticket.status === 'void') throw new PosError('ticket is void', 'ticket_void');
+  const [line] = await tx
+    .select()
+    .from(posTicketLines)
+    .where(
+      and(
+        eq(posTicketLines.orgId, ctx.tenantId),
+        eq(posTicketLines.id, lineId),
+        eq(posTicketLines.ticketId, ticketId),
+      ),
+    )
+    .limit(1);
+  if (!line) throw new PosError('line not found', 'not_found');
+  if (line.kind !== 'service') throw new PosError('line is not a service', 'line_not_service');
+  return { ticket, line };
+}
+
+/** Spec 133 R6: the mark an appointment gets when this line's supplies already left with its sale. */
+async function saleMarkForLineInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  ticket: { id: string; humanId: string | null; stockEntryId: string | null },
+  line: PosTicketLine,
+): Promise<SaleStockMark | null> {
+  if (!(await lineIssuedAtSaleInTx(tx, ctx, ticket, line))) return null;
+  return {
+    ticketId: ticket.id,
+    humanId: ticket.humanId ?? '',
+    lineId: line.id,
+    at: new Date().toISOString(),
+  };
 }
 
 /**
@@ -853,36 +920,9 @@ export async function bookAndLinkTicketLine(
 
   // The paid line's qty — the reservation covers all of it (spec 120).
   let lineQty = 1;
+  let marked = false;
   const out = await withOrgCore(ctx, async (tx): Promise<BookTicketLineResult> => {
-    const [ticket] = await tx
-      .select({ status: posTickets.status, partyId: posTickets.partyId })
-      .from(posTickets)
-      .where(and(eq(posTickets.orgId, ctx.tenantId), eq(posTickets.id, input.ticketId)))
-      .limit(1);
-    // Org-scoped read: a foreign ticket id is "not found", never someone else's row.
-    if (!ticket) throw new PosError('ticket not found', 'not_found');
-    // BUG (2026-09-16 lifecycle-b QA): this compared against 'voided', but
-    // voidTicket persists status 'void' (pos.service.ts) — the check could
-    // never fire, so a voided ticket could still be scheduled after reload.
-    if (ticket.status === 'void') throw new PosError('ticket is void', 'ticket_void');
-
-    const [line] = await tx
-      .select({
-        kind: posTicketLines.kind,
-        bookingId: posTicketLines.bookingId,
-        qty: posTicketLines.qty,
-      })
-      .from(posTicketLines)
-      .where(
-        and(
-          eq(posTicketLines.orgId, ctx.tenantId),
-          eq(posTicketLines.id, input.lineId),
-          eq(posTicketLines.ticketId, input.ticketId),
-        ),
-      )
-      .limit(1);
-    if (!line) throw new PosError('line not found', 'not_found');
-    if (line.kind !== 'service') throw new PosError('line is not a service', 'line_not_service');
+    const { ticket, line } = await readSaleLineInTx(tx, ctx, input.ticketId, input.lineId);
 
     if (line.bookingId) {
       const [existing] = await tx
@@ -947,11 +987,107 @@ export async function bookAndLinkTicketLine(
     // Lost the race for the line → the booking just inserted goes back with it.
     if (!claimed) throw new PosError('line already scheduled', 'line_already_scheduled');
 
+    // Spec 133: supplies that already left with the sale are not reserved or issued again.
+    const mark = await saleMarkForLineInTx(tx, ctx, ticket, line);
+    if (mark) {
+      await writeSaleMarkInTx(tx, ctx.tenantId, booked.row.id, { issuedAtSale: mark });
+      marked = true;
+    }
+
     lineQty = Number(line.qty) || 1;
     return { booking: booked.row, created: booked.created };
   });
 
-  if (out.created) await accrueForBooking(ctx, out.booking, input.consumption ?? null, lineQty);
+  if (out.created && !marked)
+    await accrueForBooking(ctx, out.booking, input.consumption ?? null, lineQty);
+  return out;
+}
+
+export interface LinkTicketLineInput {
+  ticketId: string;
+  lineId: string;
+  /** The client's appointment that already exists (spec 133 "Usar la cita"). */
+  bookingId: string;
+}
+
+/**
+ * Link a sold service line to an appointment that already exists — the
+ * schedule step's "Usar la cita del …" (meta spec 133 US3). Creates no
+ * appointment and opens no reservation.
+ *
+ * Inside ONE transaction: the appointment row is locked, then checked (alive,
+ * this client's, not charged by another live sale), and the line is claimed
+ * while its `booking_id is null`. When the line's supplies already left with
+ * the sale, the appointment is marked so its completion issues nothing; if it
+ * was already completed with its own movement, `issuedTwice` records the
+ * second deduction for a later stock correction (coordinator decision C2).
+ * After commit, fail-soft: the marked appointment's open reservation is released.
+ *
+ * Idempotent: replaying the same link returns the same appointment.
+ */
+export async function linkTicketLineToBooking(
+  ctx: CoreCtx,
+  input: LinkTicketLineInput,
+): Promise<BookTicketLineResult> {
+  let release = false;
+  const out = await withOrgCore(ctx, async (tx): Promise<BookTicketLineResult> => {
+    const { ticket, line } = await readSaleLineInTx(tx, ctx, input.ticketId, input.lineId);
+    const [booking] = await tx
+      .select()
+      .from(schedBookings)
+      .where(and(eq(schedBookings.orgId, ctx.tenantId), eq(schedBookings.id, input.bookingId)))
+      .limit(1)
+      .for('update');
+    if (line.bookingId) {
+      if (line.bookingId === input.bookingId && booking)
+        return { booking, created: false, linked: true };
+      throw new PosError('line already scheduled', 'line_already_scheduled');
+    }
+    if (!booking) throw new PosError('appointment not found', 'booking_not_found');
+    if (RELEASING.has(booking.status)) throw new PosError('appointment is cancelled', 'booking_dead');
+    const sale = { partyId: ticket.partyId, crmContactId: ticket.crmContactId };
+    const bothKnown = (booking.partyId || booking.crmContactId) && (sale.partyId || sale.crmContactId);
+    if (bothKnown && !(await sameClientInTx(tx, ctx.tenantId, booking, sale)))
+      throw new PosError('appointment belongs to another client', 'booking_other_client');
+    const other = line.planId ? null : await chargingSaleInTx(tx, ctx.tenantId, booking.id, line.id);
+    if (other)
+      throw new PosError(`appointment already charged on ${other.humanId}`, 'booking_already_charged');
+
+    const [claimed] = await tx
+      .update(posTicketLines)
+      .set({ bookingId: booking.id })
+      .where(
+        and(
+          eq(posTicketLines.orgId, ctx.tenantId),
+          eq(posTicketLines.id, line.id),
+          isNull(posTicketLines.bookingId),
+        ),
+      )
+      .returning({ id: posTicketLines.id });
+    if (!claimed) throw new PosError('line already scheduled', 'line_already_scheduled');
+
+    const mark = await saleMarkForLineInTx(tx, ctx, ticket, line);
+    if (mark) {
+      const own =
+        booking.status === 'completed'
+          ? await findEntryBySourceInTx(tx, ctx, 'booking', booking.id)
+          : null;
+      await writeSaleMarkInTx(tx, ctx.tenantId, booking.id, {
+        issuedAtSale: mark,
+        ...(own?.status === 'submitted' ? { issuedTwice: mark } : {}),
+      });
+      release = booking.status !== 'completed';
+    }
+    return { booking, created: false, linked: true };
+  });
+  if (release) {
+    try {
+      if (await isModuleEnabled(ctx, 'stock')) await releaseAccruals(ctx, 'booking', out.booking.id);
+    } catch (e) {
+      // The completion guard releases them anyway; this only frees the forecast early.
+      console.error('[scheduling] releaseAccruals after link failed (link stands)', e);
+    }
+  }
   return out;
 }
 
