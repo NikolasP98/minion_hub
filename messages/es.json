@@ -6968,6 +6968,8 @@
   "sched_detail_service_paid": "Pagado",
   "sched_detail_service_remove": "Quitar",
   "sched_detail_service_remove_blocked": "Ya está pagado, facturado o consumido: cancélalo o sepáralo en su lugar",
+  "sched_visit_last_service": "Una cita debe conservar al menos un servicio.",
+  "sched_write_failed": "No se pudo guardar el cambio. Inténtalo de nuevo.",
   "sched_detail_service_remove_message": "El servicio se elimina de esta cita. Su pago y su consumo de stock quedan intactos; un servicio pagado no se puede quitar, solo cancelar o separar.",
   "sched_detail_service_remove_title": "¿Quitar {service} de esta cita?",
   "sched_detail_service_separate": "Separar en una cita aparte",
