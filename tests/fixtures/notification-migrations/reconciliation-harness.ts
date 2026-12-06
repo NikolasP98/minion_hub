@@ -553,6 +553,8 @@ export const finalColumnNames = {
 const laterAdditions: ReadonlyArray<{
   version: string;
   marker: string;
+  /** For a migration that only adds a column: expected once that column exists on `marker`. */
+  markerColumn?: string;
   columns: Partial<Record<keyof typeof finalColumnNames, readonly string[]>>;
   constraints: readonly string[];
 }> = [
@@ -562,13 +564,24 @@ const laterAdditions: ReadonlyArray<{
     columns: { sched_reminder_config: ['negation_wait_hours'], sched_reminders: ['account_id'] },
     constraints: ['sched_reminder_config_negation_wait_hours_check'],
   },
+  {
+    version: '20261205120000', // reminders test list (spec 139 §7)
+    marker: 'public.sched_reminder_config',
+    markerColumn: 'test_phones',
+    columns: { sched_reminder_config: ['test_phones'] },
+    constraints: [],
+  },
 ];
 
 async function appliedLaterAdditions(db: Sql) {
   const applied: (typeof laterAdditions)[number][] = [];
   for (const addition of laterAdditions) {
-    const [{ present }] = await db<{ present: boolean }[]>`
-      SELECT to_regclass(${addition.marker}) IS NOT NULL AS present`;
+    const [{ present }] = addition.markerColumn
+      ? await db<{ present: boolean }[]>`
+          SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass(${addition.marker})
+            AND attname = ${addition.markerColumn} AND NOT attisdropped) AS present`
+      : await db<{ present: boolean }[]>`
+          SELECT to_regclass(${addition.marker}) IS NOT NULL AS present`;
     if (present) applied.push(addition);
   }
   return applied;
