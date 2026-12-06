@@ -3,33 +3,66 @@ import { describe, expect, it } from 'vitest';
 
 // Spec 138 H3: sales/stock documents are never deleted, so nothing may cascade a delete onto them.
 const FLOOR = '20261120130000';
-const PROTECTED = ['pos_tickets', 'fin_invoices', 'stk_entries', 'fin_purchases', 'stk_ledger'];
+const PROTECTED = [
+  'pos_tickets',
+  'pos_ticket_lines',
+  'pos_payments',
+  'fin_invoices',
+  'stk_entries',
+  'fin_purchases',
+  'stk_ledger',
+];
 const migrationsUrl = new URL('../../supabase/migrations/', import.meta.url);
 
-/** Statements that reference a protected table as an FK target and cascade deletes onto it. */
+/** Fast source gate for ordinary DDL. CI also checks the replayed native catalog. */
 export function cascadeViolations(sql: string): string[] {
-  const text = sql.replace(/--[^\n]*/g, '').toLowerCase();
-  const target = new RegExp(
-    `\\breferences\\s+(?:"?public"?\\.)?"?(?:${PROTECTED.join('|')})"?(?![\\w])`,
+  const text = sql
+    .replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'|\/\*[\s\S]*?\*\/|--[^\n]*/g, (token) =>
+      token.startsWith('"') ? token : ' ',
+    )
+    .toLowerCase();
+  const child = new RegExp(
+    `\\b(?:alter|create)\\s+table\\s+(?:if\\s+(?:not\\s+)?exists\\s+)?(?:only\\s+)?(?:"?public"?\\s*\\.\\s*)?"?(?:${PROTECTED.join('|')})"?(?![\\w."$])`,
   );
   return text
     .split(';')
     .map((s) => s.replace(/\s+/g, ' ').trim())
-    .filter((s) => target.test(s) && /\bon delete cascade\b/.test(s));
+    .filter((s) => child.test(s) && /\breferences\b[\s\S]*\bon delete cascade\b/.test(s));
 }
 
 describe('no new ON DELETE CASCADE onto document tables', () => {
-  it('rejects a synthetic migration that cascades onto a protected table (D9)', () => {
-    const bad = `create table public.x (id uuid, t uuid references public.pos_tickets(id)
-      ON  DELETE
-      CASCADE);`;
-    expect(cascadeViolations(bad)).toHaveLength(1);
+  it.each([
+    'pos_tickets',
+    'pos_ticket_lines',
+    'pos_payments',
+    'fin_invoices',
+    'stk_entries',
+    'fin_purchases',
+    'stk_ledger',
+  ])('rejects cascades that delete %s', (child) => {
+    expect(
+      cascadeViolations(`alter table only "public"."${child}"
+      add foreign key (org_id) references public.organizations (id)
+      on /* constraint action */ delete cascade;`),
+    ).toHaveLength(1);
   });
 
-  it('accepts RESTRICT and cascades onto other tables', () => {
-    const ok = `create table public.x (a uuid references public.pos_tickets(id) on delete restrict);
-      create table public.y (b uuid references public.other(id) on delete cascade);`;
-    expect(cascadeViolations(ok)).toEqual([]);
+  it('permits an unprotected child even if the parent is protected', () => {
+    expect(
+      cascadeViolations(`create table public.cache (
+      id uuid references public.pos_tickets(id) on delete cascade
+    );`),
+    ).toEqual([]);
+  });
+
+  it('does not confuse data strings or different tables with FK actions on a protected child', () => {
+    expect(
+      cascadeViolations(`create table public.pos_tickets (
+      org_id uuid references public.organizations(id) on delete restrict,
+      note text default 'ON DELETE CASCADE'
+    ); alter table public.cache add foreign key (org_id)
+      references public.organizations(id) on delete cascade;`),
+    ).toEqual([]);
   });
 
   it('no migration after the H3 revoke adds one', () => {

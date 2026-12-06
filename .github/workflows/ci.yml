@@ -577,6 +577,9 @@ jobs:
             exit 1
           fi
 
+      - name: Assert protected document cascade directions in the replayed catalog
+        run: psql -X -v ON_ERROR_STOP=1 "$SUPABASE_DB_URL" -f scripts/house-rules/document-cascades.sql
+
       # `supabase status -o env` prints KEY="value" lines (API_URL, DB_URL,
       # ANON_KEY, SERVICE_ROLE_KEY, …). Mask the two secrets before anything
       # else can print them, then export the four this job needs under the

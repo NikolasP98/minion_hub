@@ -1806,11 +1806,12 @@ describe('stock corrections against PostgreSQL', () => {
         expect(r, `${role} ${t}`).toEqual({ del: false, trunc: false });
       }
     }
-    for (const role of ['anon', 'authenticated', 'service_role']) {
+    for (const role of ['app_ledger', 'anon', 'authenticated', 'service_role']) {
       const [r] =
-        await owner`select has_table_privilege(${role}, 'public.stk_ledger', 'UPDATE') as upd,
-        has_table_privilege(${role}, 'public.stk_ledger', 'DELETE') as del`;
-      expect(r, `${role} stk_ledger`).toEqual({ upd: false, del: false });
+        await owner`select has_any_column_privilege(${role}, 'public.stk_ledger', 'UPDATE') as upd,
+          has_table_privilege(${role}, 'public.stk_ledger', 'DELETE') as del,
+          has_table_privilege(${role}, 'public.stk_ledger', 'TRUNCATE') as trunc`;
+      expect(r, `${role} stk_ledger`).toEqual({ upd: false, del: false, trunc: false });
     }
     const [app] = await owner`select
       has_table_privilege('app_ledger', 'public.stk_ledger', 'SELECT') as ledger_sel,
