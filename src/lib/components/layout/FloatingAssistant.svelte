@@ -151,7 +151,7 @@
   createHotkey(
     'Escape',
     // TODO(handoff): qualify Escape owned by an ordinary modal outside this panel; meta proposals/2026-12-01-hub-modern-web-deeper.md D-03.
-    (event) => runAssistantModalHotkey(event, modalSuspended, closeAssistant),
+    (event) => runAssistantModalHotkey(event, modalSuspended, closeAssistant, root),
     () => ({
       ...assistantModalHotkeyOptions(assistantSuspended, assistant.open),
       conflictBehavior: 'allow',

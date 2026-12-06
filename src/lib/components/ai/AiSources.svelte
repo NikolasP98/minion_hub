@@ -67,10 +67,12 @@
     max-width: 100%;
     min-width: 0;
   }
+  :where(.ai-sources :global(.ai-sources-head)) {
+    min-height: var(--control-height-xs);
+  }
   .ai-sources :global(.ai-sources-head) {
     /* TODO(handoff): honor the shared coarse-pointer floor; meta proposals/2026-12-01-hub-modern-web-deeper.md D-02. */
     height: auto;
-    min-height: var(--control-height-xs);
     padding: var(--space-0-5) var(--space-1);
     color: var(--color-text-tertiary);
     font-size: var(--font-size-caption);

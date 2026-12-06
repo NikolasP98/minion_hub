@@ -1,0 +1,25 @@
+# Hub interaction contracts
+
+Actual shared helpers and all seven bindings, composers, disclosures and native
+Dialog/Sheet/assistant. Synthetic input and service responses use no credentials.
+Every fetch is intercepted before mounting; browser HTTP/WebSockets outside the
+owned loopback server are denied. The original fixture's inert voice alias throws
+on call/microphone actions. Never mount a real service or production session.
+
+From Hub, compile i18n, then set MODERN_WEB_OUT to a fresh private directory and
+run `bun tests/fixtures/modern-web-deeper/build.mjs`. Set MODERN_WEB_EVIDENCE to a
+fresh evidence path, MODERN_WEB_WEBKIT_EXECUTABLE to the verified installed WebKit
+launcher if needed, and run `bun tests/fixtures/modern-web-deeper/verify.mjs`.
+Run policy tests with `node --test tests/fixtures/modern-web-deeper/qualification.test.mjs`.
+
+Qualification requires all38 scenarios in Chromium, Firefox and WebKit (114 pairs).
+MODERN_WEB_ENGINES and MODERN_WEB_FILTER are diagnostic only and exit nonzero.
+Missing engines, runtime failures, missing/duplicate/unexpected pairs cannot pass.
+Source head/diff/hashes and failure evidence remain in each output receipt.
+
+Keyboard and pointer operations are trusted browser input. CompositionEvent and
+Enter229 are synthetic, not real OS IME. Mac Mod is navigator.platform emulation,
+not Apple Safari hardware. Firefox uses native pointer and the narrow shared floor;
+other engines also exercise emulated touch. No physical-touch/speech claim is made.
+
+Popover fallback case removes the fixture root's popover attribute and makes the API throw, emulating an engine with no attribute/API behavior; native hidden-popover styling is not misclassified as the fallback.

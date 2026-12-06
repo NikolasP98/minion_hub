@@ -29,6 +29,9 @@
  */
 import { createHotkeyAttachment } from '@tanstack/svelte-hotkeys';
 import type { HotkeyCallback } from '@tanstack/svelte-hotkeys';
+import { isComposingEnter } from './composition';
+
+export { isComposingEnter } from './composition';
 
 export {
   createHotkey,
@@ -64,7 +67,7 @@ export type {
  */
 export function submitOnEnter(submit: HotkeyCallback) {
   // TODO(handoff): guard IME confirmation and Safari Enter/229 before submission; meta proposals/2026-12-01-hub-modern-web-deeper.md D-01.
-  return createHotkeyAttachment('Enter', submit, { ignoreInputs: false });
+  return composingSafeSubmit('Enter', submit);
 }
 
 /**
@@ -78,5 +81,20 @@ export function submitOnEnter(submit: HotkeyCallback) {
  * ```
  */
 export function submitOnModEnter(submit: HotkeyCallback) {
-  return createHotkeyAttachment('Mod+Enter', submit, { ignoreInputs: false });
+  return composingSafeSubmit('Mod+Enter', submit);
+}
+
+// Disable engine cancellation so confirmation reaches the native input untouched.
+// Ordinary matched submission retains the helpers' existing cancellation contract.
+function composingSafeSubmit(hotkey: 'Enter' | 'Mod+Enter', submit: HotkeyCallback) {
+  return createHotkeyAttachment(
+    hotkey,
+    (event, context) => {
+      if (isComposingEnter(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      submit(event, context);
+    },
+    { ignoreInputs: false, preventDefault: false, stopPropagation: false },
+  );
 }
