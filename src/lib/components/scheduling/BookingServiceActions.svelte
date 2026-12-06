@@ -77,7 +77,9 @@
     <span>
       {option.label}
       {#if option.value === 'remove' && removeBlocked}
-        <span class="block t-caption">{m.sched_detail_service_remove_blocked()}</span>
+        <span class="block t-caption booking-remove-reason"
+          >{m.sched_detail_service_remove_blocked()}</span
+        >
       {/if}
     </span>
   {/snippet}
@@ -90,6 +92,14 @@
     justify-content: center;
     min-inline-size: var(--control-height-xs);
     min-block-size: var(--control-height-xs);
+    color: var(--color-text-secondary);
+  }
+  /* The action is disabled, but its explanation still needs normal text contrast. */
+  :global(.booking-service-menu [aria-disabled='true']:has(.booking-remove-reason)) {
+    opacity: 1;
+    color: var(--color-text-disabled);
+  }
+  .booking-remove-reason {
     color: var(--color-text-secondary);
   }
   @media (pointer: coarse), (max-width: 767.98px) {
