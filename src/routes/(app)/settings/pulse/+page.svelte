@@ -83,11 +83,11 @@
       </label>
       <label class="field">
         <span class="field-label">{m.pulse_locale()}</span>
-        <Select size="sm" bind:value={locale} options={LOCALES} />
+        <Select ariaLabel={m.pulse_locale()} size="sm" bind:value={locale} options={LOCALES} />
       </label>
       <label class="field">
         <span class="field-label">{m.pulse_channel()}</span>
-        <Select size="sm" bind:value={channel} options={CHANNELS} />
+        <Select ariaLabel={m.pulse_channel()} size="sm" bind:value={channel} options={CHANNELS} />
       </label>
     </div>
 

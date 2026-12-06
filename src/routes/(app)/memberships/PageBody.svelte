@@ -156,7 +156,7 @@
         <div class="stack">
           {#if data.plans.length}
             <div class="card row new">
-              <Select size="sm" bind:value={newPlanId}>
+              <Select ariaLabel={m.common_plan()} size="sm" bind:value={newPlanId}>
                 <option value="">Choose plan…</option>
                 {#each data.plans as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
               </Select>
@@ -209,10 +209,10 @@
               <label>Price<input class="inp" type="number" bind:value={pPrice} /></label>
               <label>Currency<input class="inp" bind:value={pCurrency} /></label>
               <label
-                >Every
+                ><span id="plan-every-label">Every</span>
                 <div class="every">
                   <input class="inp narrow" type="number" min="1" bind:value={pCount} />
-                  <Select size="sm" bind:value={pUnit}>
+                  <Select labelledBy="plan-every-label" size="sm" bind:value={pUnit}>
                     <option value="day">day(s)</option>
                     <option value="week">week(s)</option>
                     <option value="month">month(s)</option>

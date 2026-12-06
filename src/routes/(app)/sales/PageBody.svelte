@@ -77,6 +77,7 @@
           <span class="cust t-caption">{o.customerName ?? '—'}</span>
           <span class="total">{o.total ? formatMoney(o.total, o.currency ?? undefined) : '—'}</span>
           <Select
+            ariaLabel={m.common_status()}
             size="sm"
             class="status-sel"
             fieldClass="status-field"

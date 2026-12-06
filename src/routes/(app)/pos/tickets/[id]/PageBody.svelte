@@ -642,6 +642,7 @@
       <label class="field">
         <span class="lbl">{m.pos_tender_new_method()}</span>
         <Select
+          ariaLabel={m.pos_tender_new_method()}
           bind:value={newMethod}
           options={data.methods
             .filter((x) => x.id !== editing?.method)

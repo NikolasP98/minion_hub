@@ -100,7 +100,7 @@
           placeholder="Ticket subject…"
           onkeydown={(e) => e.key === 'Enter' && create()}
         />
-        <Select class="inp sel" size="sm" bind:value={priority}>
+        <Select ariaLabel={m.common_priority()} class="inp sel" size="sm" bind:value={priority}>
           {#each PRIORITIES as p (p)}<option value={p}>{priorityLabel[p]}</option>{/each}
         </Select>
         <Button variant="primary" size="sm" onclick={create} disabled={busy || !subject.trim()}
