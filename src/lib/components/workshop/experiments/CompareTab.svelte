@@ -14,7 +14,7 @@
     type CompareOutput,
     type ModelItem,
   } from '$lib/state/workshop/experiments.svelte';
-  import { iconSizes, Button, Spinner } from '$lib/components/ui';
+  import { iconSizes, Button, NumberInput, Spinner } from '$lib/components/ui';
 
   let lbRefresh = $state(0);
 
@@ -32,6 +32,7 @@
 
   let prompt = $state('');
   let system = $state('');
+  const uid = $props.id();
   let temperature = $state(0.7);
   let maxTokens = $state(1024);
   let blind = $state(false);
@@ -351,22 +352,24 @@
         ></textarea>
         <div class="flex gap-4">
           <label class="flex items-center gap-2"
-            >{m.workshop_exp_temp()}
-            <input
-              type="number"
-              min="0"
-              max="2"
-              step="0.1"
+            ><span id="{uid}-temp">{m.workshop_exp_temp()}</span>
+            <NumberInput
+              presentation="bare"
+              labelledBy="{uid}-temp"
+              min={0}
+              max={2}
+              step={0.1}
               bind:value={temperature}
               class="w-16 rounded border border-border bg-bg2 px-1.5 py-0.5"
             />
           </label>
           <label class="flex items-center gap-2"
-            >{m.workshop_exp_max_tokens()}
-            <input
-              type="number"
-              min="1"
-              step="1"
+            ><span id="{uid}-max-tokens">{m.workshop_exp_max_tokens()}</span>
+            <NumberInput
+              presentation="bare"
+              labelledBy="{uid}-max-tokens"
+              min={1}
+              step={1}
               bind:value={maxTokens}
               class="w-20 rounded border border-border bg-bg2 px-1.5 py-0.5"
             />

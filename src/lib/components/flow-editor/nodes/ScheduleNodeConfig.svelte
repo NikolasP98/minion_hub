@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Select } from '$lib/components/ui';
+  import { NumberInput, Select } from '$lib/components/ui';
   import { flowEditorState, updateNodeData } from '$lib/state/features/flow-editor.svelte';
   import type { ScheduleNodeData } from '$lib/state/features/flow-editor.svelte';
   import * as m from '$lib/paraglide/messages';
@@ -24,15 +24,13 @@
       class="text-[length:var(--font-size-caption)] font-medium text-foreground">Run every</span
     >
     <div class="flex items-center gap-2">
-      <input
-        type="number"
-        min="1"
+      <NumberInput
+        presentation="bare"
+        labelledBy="{uid}-every"
+        min={1}
         class="w-20 text-xs bg-bg3 border border-border rounded px-2 py-1 text-foreground"
         value={typeof data.every === 'number' ? data.every : 1}
-        oninput={(e) => {
-          const v = Number((e.target as HTMLInputElement).value);
-          set({ every: Number.isFinite(v) && v > 0 ? v : 1 });
-        }}
+        onValueChange={(n) => set({ every: n !== null && n > 0 ? n : 1 })}
       />
       <Select
         labelledBy="{uid}-every"

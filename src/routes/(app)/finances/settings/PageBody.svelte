@@ -7,6 +7,7 @@
   import {
     PageHeader,
     Button,
+    NumberInput,
     Select,
     Toggle,
     ProgressBar,
@@ -58,11 +59,12 @@
   // ── Connector card ────────────────────────────────────────────────────────
   // svelte-ignore state_referenced_locally
   const src = data.source;
-  let businessId = $state(
+  const uid = $props.id();
+  let businessId = $state<number | null>(
     // svelte-ignore state_referenced_locally
     typeof (src?.config as Record<string, unknown> | null | undefined)?.businessId === 'number'
-      ? String((src?.config as Record<string, unknown>).businessId)
-      : '',
+      ? ((src?.config as Record<string, unknown>).businessId as number)
+      : null,
   );
   // svelte-ignore state_referenced_locally
   const hasCredentials = $state(src?.hasCredentials ?? false);
@@ -302,11 +304,11 @@
   let currency = $state(s0.currency);
   // Tax rate is a fraction in the DB (0.18); edited as a percent here.
   // svelte-ignore state_referenced_locally
-  let taxPct = $state(String(Math.round(s0.taxRate * 10000) / 100));
+  let taxPct = $state<number | null>(Math.round(s0.taxRate * 10000) / 100);
   // svelte-ignore state_referenced_locally
   let fxManual = $state(s0.fxMode === 'manual');
   // svelte-ignore state_referenced_locally
-  let fxManualRate = $state(s0.fxManualRate != null ? String(s0.fxManualRate) : '');
+  let fxManualRate = $state<number | null>(s0.fxManualRate ?? null);
   let fxAutoRate = $state(s0.fxAutoRate);
   let fxUpdatedAt = $state(s0.fxUpdatedAt);
   let fxBase = $state(s0.fxBase);
@@ -415,11 +417,12 @@
         </div>
 
         <label class="field">
-          <span class="t-caption">{m.fin_connector_business_id()}</span>
-          <input
+          <span id="{uid}-business-id" class="t-caption">{m.fin_connector_business_id()}</span>
+          <NumberInput
+            presentation="bare"
+            labelledBy="{uid}-business-id"
             class="inp"
-            type="number"
-            min="1"
+            min={1}
             bind:value={businessId}
             placeholder={m.fin_connector_business_id_ph()}
           />
@@ -713,27 +716,36 @@
         />
 
         <label class="field">
-          <span class="t-caption">{m.fin_money_tax_rate()}</span>
+          <span id="{uid}-tax" class="t-caption">{m.fin_money_tax_rate()}</span>
           <div class="pct-wrap">
-            <input class="inp" type="number" min="0" max="99.99" step="0.01" bind:value={taxPct} />
+            <NumberInput
+              presentation="bare"
+              labelledBy="{uid}-tax"
+              class="inp"
+              min={0}
+              max={99.99}
+              step={0.01}
+              bind:value={taxPct}
+            />
             <span class="pct-suffix">%</span>
           </div>
           <span class="t-caption hint">{m.fin_money_tax_hint()}</span>
         </label>
 
         <div class="field">
-          <span class="t-caption">{m.fin_fx_rate({ base: fxBase, quote: fxQuote })}</span>
+          <span id="{uid}-fx" class="t-caption">{m.fin_fx_rate({ base: fxBase, quote: fxQuote })}</span>
           <div class="fx-row">
             <Toggle bind:checked={fxManual} label={m.fin_fx_manual()} />
           </div>
           {#if fxManual}
             <div class="pct-wrap mt-2">
               <span class="pct-prefix">1 {fxBase} =</span>
-              <input
+              <NumberInput
+                presentation="bare"
+                labelledBy="{uid}-fx"
                 class="inp"
-                type="number"
-                min="0"
-                step="0.0001"
+                min={0}
+                step={0.0001}
                 bind:value={fxManualRate}
                 placeholder="3.7500"
               />
@@ -957,7 +969,8 @@
     gap: var(--space-field-gap, 8px);
     margin-bottom: var(--space-3, 12px);
   }
-  .inp {
+  .inp,
+  .field :global(.inp) {
     height: var(--control-height-md);
     padding: 0 var(--space-2);
     font-size: var(--font-size-body, 14px);
@@ -1055,7 +1068,8 @@
     align-items: center;
     gap: var(--space-2, 8px);
   }
-  .pct-wrap .inp {
+  .pct-wrap .inp,
+  .pct-wrap :global(.inp) {
     flex: 1;
     min-width: 0;
   }

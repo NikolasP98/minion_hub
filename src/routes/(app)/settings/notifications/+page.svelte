@@ -5,7 +5,7 @@
   import { invalidate } from '$app/navigation';
   import { page } from '$app/state';
   import { onDestroy, tick, untrack } from 'svelte';
-  import { PageHeader, Badge, Button, Card, Select } from '$lib/components/ui';
+  import { PageHeader, Badge, Button, Card, NumberInput, Select } from '$lib/components/ui';
   import NotificationWorkerHealthPanel from '$lib/components/notifications/NotificationWorkerHealthPanel.svelte';
   import { createNotificationHealthController } from '$lib/components/notifications/notification-health.svelte';
   import { tryUseActions } from '$lib/services/actions/context';
@@ -77,7 +77,8 @@
   let triggerTable = $state('support_issues');
   let triggerEvent = $state('insert');
   let dateField = $state('');
-  let dateOffsetMins = $state(0);
+  const uid = $props.id();
+  let dateOffsetMins = $state<number | null>(0);
   let channel = $state('whatsapp');
   let accountId = $state('');
   let conditionText = $state('[]');
@@ -377,9 +378,10 @@
           </Select>
         </label>
         <label
-          >{m.notif_offsetMins()}<input
+          ><span id="{uid}-offset">{m.notif_offsetMins()}</span><NumberInput
+            presentation="bare"
+            labelledBy="{uid}-offset"
             class="inp"
-            type="number"
             bind:value={dateOffsetMins}
           /></label
         >
@@ -501,7 +503,8 @@
     gap: var(--space-2);
     margin-bottom: var(--space-3);
   }
-  .inp {
+  .inp,
+  .grid :global(.inp) {
     padding: var(--space-2) var(--space-2);
     border: 1px solid var(--hairline);
     border-radius: var(--radius-md);

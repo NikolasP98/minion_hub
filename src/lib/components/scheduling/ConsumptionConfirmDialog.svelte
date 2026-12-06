@@ -24,7 +24,7 @@
    */
   import { RotateCcw } from 'lucide-svelte';
   import { untrack } from 'svelte';
-  import { Button, Spinner, iconSizes } from '$lib/components/ui';
+  import { Button, NumberInput, Spinner, iconSizes } from '$lib/components/ui';
   import { Dialog } from '$lib/components/ui/foundations';
   import ConsumptionGauge from '$lib/components/stock/ConsumptionGauge.svelte';
   import { gaugeMax } from '$lib/components/stock/stock-ui';
@@ -253,14 +253,13 @@
                   bind:value={() => r.actual, (v) => (r.actual = v)}
                 />
               {:else}
-                <input
+                <NumberInput
+                  presentation="bare"
                   class="qty"
-                  type="number"
-                  min="0"
-                  step="any"
-                  aria-label={r.itemName}
+                  min={0}
+                  ariaLabel={r.itemName}
                   value={r.actual}
-                  oninput={(e) => (r.actual = Number(e.currentTarget.value) || 0)}
+                  onValueChange={(n) => (r.actual = n ?? 0)}
                 />
                 <span class="t-caption">{unitOf(r)}</span>
               {/if}
@@ -325,7 +324,7 @@
   .line :global(.reset-btn) {
     color: var(--color-text-tertiary);
   }
-  .qty {
+  .line :global(.qty) {
     width: 6rem;
     height: var(--control-height-md);
     padding: 0 var(--space-3);

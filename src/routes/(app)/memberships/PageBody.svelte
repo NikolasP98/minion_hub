@@ -3,7 +3,7 @@
   import type { PageData as LoadedPageData } from './$types';
   import type { Granted } from '$lib/permissions';
   import { invalidate } from '$app/navigation';
-  import { PageHeader, Button, Badge, Select, Tabs } from '$lib/components/ui';
+  import { PageHeader, Button, Badge, NumberInput, Select, Tabs } from '$lib/components/ui';
   import { AsyncBoundary, PageBody, PageShell } from '$lib/components/ui/foundations';
   import type { TabItem } from '$lib/components/ui';
   import * as m from '$lib/paraglide/messages';
@@ -74,10 +74,11 @@
 
   // ── New plan (admin) ────────────────────────────────────────────────────────────
   let pName = $state('');
-  let pPrice = $state('');
+  const uid = $props.id();
+  let pPrice = $state<number | null>(null);
   let pCurrency = $state('PEN');
   let pUnit = $state('month');
-  let pCount = $state(1);
+  let pCount = $state<number | null>(1);
 
   async function createPlan() {
     if (!pName.trim()) return;
@@ -99,7 +100,7 @@
         },
         onSuccess: async () => {
           pName = '';
-          pPrice = '';
+          pPrice = null;
           await invalidate('memberships:list');
         },
       });
@@ -206,13 +207,26 @@
             <h3>New plan</h3>
             <div class="grid">
               <label>Name<input class="inp" bind:value={pName} /></label>
-              <label>Price<input class="inp" type="number" bind:value={pPrice} /></label>
+              <label
+                ><span id="{uid}-price">Price</span><NumberInput
+                  presentation="bare"
+                  labelledBy="{uid}-price"
+                  class="inp"
+                  bind:value={pPrice}
+                /></label
+              >
               <label>Currency<input class="inp" bind:value={pCurrency} /></label>
               <label
-                ><span id="plan-every-label">Every</span>
+                ><span id="{uid}-every">Every</span>
                 <div class="every">
-                  <input class="inp narrow" type="number" min="1" bind:value={pCount} />
-                  <Select labelledBy="plan-every-label" size="sm" bind:value={pUnit}>
+                  <NumberInput
+                    presentation="bare"
+                    labelledBy="{uid}-every"
+                    class="inp narrow"
+                    min={1}
+                    bind:value={pCount}
+                  />
+                  <Select labelledBy="{uid}-every" size="sm" bind:value={pUnit}>
                     <option value="day">day(s)</option>
                     <option value="week">week(s)</option>
                     <option value="month">month(s)</option>
@@ -297,7 +311,8 @@
     display: flex;
     gap: var(--space-2, 8px);
   }
-  .inp {
+  .inp,
+  .grid :global(.inp) {
     padding: var(--space-2, 8px) var(--space-2, 8px);
     border: 1px solid var(--hairline);
     border-radius: var(--radius-md);
@@ -305,7 +320,8 @@
     color: inherit;
     font-size: var(--font-size-body, 14px);
   }
-  .narrow {
+  .narrow,
+  .every :global(.narrow) {
     width: 4rem;
   }
   @media (max-width: 767.98px) {
@@ -334,7 +350,8 @@
       align-items: stretch;
       flex-direction: column;
     }
-    .narrow {
+    .narrow,
+    .every :global(.narrow) {
       width: 100%;
     }
   }

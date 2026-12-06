@@ -1,7 +1,7 @@
 <script lang="ts">
   import { provisionState, saveConfig } from '$lib/state/features/provision.svelte';
   import { Server, Bot, Package, Radio, Key, Save } from 'lucide-svelte';
-  import { iconSizes, Button, Select } from '$lib/components/ui';
+  import { iconSizes, Button, NumberInput, Select } from '$lib/components/ui';
   import { Checkbox } from '@minion-stack/ui';
   import * as m from '$lib/paraglide/messages';
 
@@ -56,12 +56,13 @@
           />
         </div>
         <div>
-          <label class="text-xs text-muted-foreground mb-1 block" for="ssh-port"
+          <label class="text-xs text-muted-foreground mb-1 block" for="ssh-port" id="ssh-port-label"
             >{m.provision_port()}</label
           >
-          <input
+          <NumberInput
+            presentation="bare"
             id="ssh-port"
-            type="number"
+            labelledBy="ssh-port-label"
             bind:value={provisionState.config.sshPort}
             placeholder="22"
             class="w-full bg-bg border border-border rounded px-2.5 py-1.5 text-sm text-foreground placeholder:text-muted-strong focus:outline-none focus:ring-1 focus:ring-focus-ring"
@@ -185,12 +186,13 @@
     </h3>
     <div class="grid grid-cols-2 gap-2.5">
       <div>
-        <label class="text-xs text-muted-foreground mb-1 block" for="gw-port"
+        <label class="text-xs text-muted-foreground mb-1 block" for="gw-port" id="gw-port-label"
           >{m.provision_port()}</label
         >
-        <input
+        <NumberInput
+          presentation="bare"
           id="gw-port"
-          type="number"
+          labelledBy="gw-port-label"
           bind:value={provisionState.config.gatewayPort}
           placeholder="18789"
           class="w-full bg-bg border border-border rounded px-2.5 py-1.5 text-sm text-foreground placeholder:text-muted-strong focus:outline-none focus:ring-1 focus:ring-focus-ring"

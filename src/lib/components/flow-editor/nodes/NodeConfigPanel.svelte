@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { iconSizes, Button, Select } from '$lib/components/ui';
+  import { iconSizes, Button, NumberInput, Select } from '$lib/components/ui';
   import {
     flowEditorState,
     descriptorForNode,
@@ -173,6 +173,7 @@
               <label
                 id="cfg-{field.key}-label"
                 for="cfg-{field.key}"
+                id="cfg-{field.key}-label"
                 class="text-[length:var(--font-size-caption)] font-medium text-foreground"
                 >{field.label}</label
               >
@@ -199,16 +200,14 @@
                   oninput={(e) => set(field.key, (e.target as HTMLTextAreaElement).value)}
                 ></textarea>
               {:else if field.type === 'number'}
-                <input
+                <NumberInput
+                  presentation="bare"
                   id="cfg-{field.key}"
-                  type="number"
+                  labelledBy="cfg-{field.key}-label"
                   class="w-full text-xs bg-bg3 border border-border rounded px-2 py-1 text-foreground"
                   placeholder={field.placeholder}
-                  value={disp(field)}
-                  oninput={(e) => {
-                    const v = (e.target as HTMLInputElement).value;
-                    set(field.key, v === '' ? undefined : Number(v));
-                  }}
+                  value={disp(field) === '' ? null : Number(disp(field))}
+                  onValueChange={(n) => set(field.key, n ?? undefined)}
                 />
               {:else if field.type === 'channel'}
                 <Select

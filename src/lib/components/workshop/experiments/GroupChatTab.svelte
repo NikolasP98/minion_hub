@@ -12,7 +12,7 @@
     type GroupchatCtx,
     type ModelItem,
   } from '$lib/state/workshop/experiments.svelte';
-  import { iconSizes, Button, Select, Spinner } from '$lib/components/ui';
+  import { iconSizes, Button, NumberInput, Select, Spinner } from '$lib/components/ui';
 
   type Step = 'prompt' | 'agents' | 'configure' | 'run';
   type PersonaDraft = { name: string; systemPrompt: string; modelId: string };
@@ -26,6 +26,7 @@
   let personas = $state<PersonaDraft[]>([]);
   let suggesting = $state(false);
 
+  const uid = $props.id();
   let rounds = $state(2);
   let infinite = $state(false);
   let style = $state<string>('debate');
@@ -267,10 +268,11 @@
       </p>
       <div class="space-y-3 text-xs font-mono">
         <div class="flex items-center gap-3">
-          <span class="text-muted w-28">{m.workshop_exp_rounds()}</span>
-          <input
-            type="number"
-            min="1"
+          <span id="{uid}-rounds" class="text-muted w-28">{m.workshop_exp_rounds()}</span>
+          <NumberInput
+            presentation="bare"
+            labelledBy="{uid}-rounds"
+            min={1}
             bind:value={rounds}
             disabled={infinite}
             class="w-20 rounded border border-border bg-bg2 px-2 py-1 disabled:opacity-40"

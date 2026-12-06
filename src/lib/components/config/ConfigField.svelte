@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Select, Tooltip, type SelectValue } from '$lib/components/ui';
+  import { Button, NumberInput, Select, Tooltip, type SelectValue } from '$lib/components/ui';
   import type { JsonSchemaNode, ConfigUiHint } from '$lib/types/config';
   import { REDACTED_SENTINEL } from '$lib/types/config';
   import { resolveFieldType } from '$lib/utils/config-schema';
@@ -76,14 +76,8 @@
     setField(path, (e.target as HTMLInputElement).value);
   }
 
-  function onNumberInput(e: Event) {
-    const raw = (e.target as HTMLInputElement).value;
-    if (raw === '') {
-      setField(path, undefined);
-    } else {
-      const num = Number(raw);
-      if (!Number.isNaN(num)) setField(path, num);
-    }
+  function onNumberChange(num: number | null) {
+    setField(path, num ?? undefined);
   }
 
   function onBooleanToggle(checked: boolean) {
@@ -217,11 +211,12 @@
   const inputClass =
     'bg-bg3 border border-border rounded-md text-foreground py-1 px-2 font-[inherit] text-xs outline-none transition-colors focus:border-focus-ring w-full';
   const labelClass = 'text-xs text-muted-foreground';
+  const labelId = $props.id();
 </script>
 
-{#snippet fieldLabel(text: string, tip: string)}
+{#snippet fieldLabel(text: string, tip: string, id?: string)}
   <span class="inline-flex items-center gap-1.5">
-    <span class={labelClass}>{text}</span>
+    <span {id} class={labelClass}>{text}</span>
     {#if tip}
       <Tooltip label={tip} openDelay={300}>
         <span
@@ -424,15 +419,16 @@
   </div>
 {:else if fieldType === 'number'}
   <div class="flex flex-col gap-1.5 py-1">
-    {@render fieldLabel(label, tooltipContent)}
-    <input
+    {@render fieldLabel(label, tooltipContent, labelId)}
+    <NumberInput
+      presentation="bare"
       class={inputClass}
-      type="number"
-      value={value ?? ''}
+      labelledBy={labelId}
+      value={value == null ? null : Number(value)}
       min={schema.minimum}
       max={schema.maximum}
       {placeholder}
-      oninput={onNumberInput}
+      onValueChange={onNumberChange}
     />
   </div>
 {:else if fieldType === 'string'}

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button } from '$lib/components/ui';
+  import { Button, NumberInput } from '$lib/components/ui';
   import { isDenied } from '$lib/permissions';
 
   import { page } from '$app/state';
@@ -10,6 +10,8 @@
   import { toastAsync } from '$lib/state/ui/toast.svelte';
   import { formatMoney } from '$lib/utils/format';
   import { getShiftDialogsController } from './shift-dialogs-context';
+  /** Prefix for the label ids that name each count field. */
+  const uid = $props.id();
 
   // Mounted ONCE by the POS layout, outside the section nav and the module-mode
   // strip: a native <dialog> under a `display: none` ancestor paints nothing but
@@ -229,8 +231,13 @@
     <div class="form">
       {#each countedMethods as mth (mth.id)}
         <label class="field">
-          <span class="lbl">{m.pos_shift_float()} · {mth.label}</span>
-          <input type="number" step="0.01" bind:value={openingFloat[mth.id]} />
+          <span id="{uid}-float-{mth.id}" class="lbl">{m.pos_shift_float()} · {mth.label}</span>
+          <NumberInput
+            presentation="bare"
+            labelledBy="{uid}-float-{mth.id}"
+            step={0.01}
+            bind:value={openingFloat[mth.id]}
+          />
         </label>
       {/each}
     </div>
@@ -257,8 +264,13 @@
             <span class="num expected">{formatMoney(expected[mth.id] ?? 0)}</span>
           </span>
           <label class="field cell">
-            <span class="lbl">{m.pos_shift_counted()}</span>
-            <input type="number" step="0.01" bind:value={counted[mth.id]} />
+            <span id="{uid}-counted-{mth.id}" class="lbl">{m.pos_shift_counted()}</span>
+            <NumberInput
+              presentation="bare"
+              labelledBy="{uid}-counted-{mth.id}"
+              step={0.01}
+              bind:value={counted[mth.id]}
+            />
           </label>
           <span class="cell">
             <span class="lbl">{m.pos_shift_difference()}</span>
@@ -319,7 +331,7 @@
     letter-spacing: 0.05em;
     color: var(--color-muted-foreground);
   }
-  input[type='number'],
+  .field :global(input),
   textarea {
     padding: var(--space-1) var(--space-2);
     border-radius: var(--radius-md, 6px);
@@ -390,7 +402,7 @@
   .expected {
     color: var(--color-text-secondary);
   }
-  .close-row .field input {
+  .close-row .field :global(input) {
     width: 100%;
     min-width: 0;
     height: var(--control-height-sm);

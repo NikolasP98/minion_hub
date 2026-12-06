@@ -1,6 +1,6 @@
 <script lang="ts">
   import { appLocale } from '$lib/utils/format';
-  import { iconSizes, Badge, Button } from '$lib/components/ui';
+  import { iconSizes, Badge, Button, NumberInput } from '$lib/components/ui';
   import { invalidate, goto } from '$lib/navigation';
   import { page } from '$app/state';
   import { onMount } from 'svelte';
@@ -211,12 +211,13 @@
           <p class="ledger-sub">{m.gmailch_ledgerSubtitle()}</p>
         </div>
         <div class="retention">
-          <label for="retention-days">{m.gmailch_retentionLabel()}</label>
-          <input
+          <label for="retention-days" id="retention-days-label">{m.gmailch_retentionLabel()}</label>
+          <NumberInput
+            presentation="bare"
             id="retention-days"
-            type="number"
-            min="0"
-            max="3650"
+            labelledBy="retention-days-label"
+            min={0}
+            max={3650}
             bind:value={retention}
             onchange={saveRetention}
             class="retention-input"
@@ -315,7 +316,7 @@
     color: var(--color-muted-foreground, var(--color-muted));
     flex-shrink: 0;
   }
-  .retention-input {
+  .retention :global(.retention-input) {
     width: 4.5rem;
     padding: var(--space-1, 0.25rem) var(--space-2, 0.5rem);
     border-radius: var(--radius-md);

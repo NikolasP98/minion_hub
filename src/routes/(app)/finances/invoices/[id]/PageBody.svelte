@@ -15,7 +15,16 @@
     Trash2,
     ListFilter,
   } from 'lucide-svelte';
-  import { PageHeader, Button, Modal, Select, Badge, iconSizes, Spinner } from '$lib/components/ui';
+  import {
+    PageHeader,
+    Button,
+    Modal,
+    NumberInput,
+    Select,
+    Badge,
+    iconSizes,
+    Spinner,
+  } from '$lib/components/ui';
   import { PageBody, PageShell } from '$lib/components/ui/foundations';
   import { createBackNav } from '$lib/nav/back-nav.svelte';
   import { canAct } from '$lib/access/can.svelte';
@@ -261,6 +270,9 @@
   let addItemPickerOpen = $state(false);
   let selectedAddItem = $state<StockItemOption | null>(null);
   let addQty = $state('');
+  /** The text quantities above as the number a NumberInput binds ('' ↔ null). */
+  const qtyNumber = (qty: string) => (qty === '' ? null : Number(qty));
+  const qtyText = (qty: number | null) => (qty === null ? '' : String(qty));
   const canAddLine = $derived(addItemId !== '' && Number(addQty) > 0);
   const addItemLabel = $derived(
     selectedAddItem ? `${selectedAddItem.code} — ${selectedAddItem.name}` : m.stock_field_item(),
@@ -703,7 +715,7 @@
         <thead>
           <tr>
             <th>{m.stock_field_item()}</th>
-            <th class="num">{m.stock_field_qty()}</th>
+            <th class="num" id="issue-qty-heading">{m.stock_field_qty()}</th>
             <th class="num">{m.fin_stock_available()}</th>
             <th></th>
           </tr>
@@ -715,12 +727,13 @@
               <td>{l.itemCode} — {l.itemName}</td>
               <td class="num">
                 <div class="qty-cell">
-                  <input
+                  <NumberInput
+                    presentation="bare"
+                    labelledBy="issue-qty-heading"
                     class="inp w-20 text-right"
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    bind:value={() => l.qty, (v) => setLineQty(l, v)}
+                    min={0}
+                    step={0.01}
+                    bind:value={() => qtyNumber(l.qty), (v) => setLineQty(l, qtyText(v))}
                   />
                   {#if gMax > 0}
                     <ConsumptionGauge
@@ -773,13 +786,14 @@
           <ListFilter size={iconSizes.sm} aria-hidden="true" />
           <span class="invoice-item-label">{addItemLabel}</span>
         </Button>
-        <input
+        <NumberInput
+          presentation="bare"
+          ariaLabel={m.stock_field_qty()}
           class="inp w-20 text-right"
-          type="number"
-          min="0"
-          step="0.01"
+          min={0}
+          step={0.01}
           placeholder={m.stock_field_qty()}
-          bind:value={addQty}
+          bind:value={() => qtyNumber(addQty), (v) => (addQty = qtyText(v))}
         />
         <Button variant="outline" size="sm" onclick={addPreviewLine} disabled={!canAddLine}
           >{m.stock_add_line()}</Button
@@ -1084,7 +1098,9 @@
     text-align: right;
     font-variant-numeric: tabular-nums;
   }
-  .inp {
+  .inp,
+  .qty-cell :global(.inp),
+  .add-line-form :global(.inp) {
     height: var(--control-height-sm);
     padding: 0 var(--space-2);
     font-size: var(--font-size-body, 14px);

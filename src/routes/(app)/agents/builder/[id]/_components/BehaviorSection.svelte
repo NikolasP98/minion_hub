@@ -1,5 +1,6 @@
 <script lang="ts">
   import * as m from '$lib/paraglide/messages';
+  import { NumberInput } from '$lib/components/ui';
 
   interface Props {
     temperature: number;
@@ -36,27 +37,31 @@
     </div>
 
     <div class="field-group">
-      <label class="field-label" for="max-tokens-input">{m.builder_maxTokens()}</label>
-      <input
+      <label class="field-label" for="max-tokens-input" id="max-tokens-label"
+        >{m.builder_maxTokens()}</label
+      >
+      <NumberInput
+        presentation="bare"
         id="max-tokens-input"
-        type="number"
+        labelledBy="max-tokens-label"
         class="field-input"
         bind:value={maxTokens}
-        min="1"
-        max="200000"
-        step="256"
+        min={1}
+        max={200000}
+        step={256}
       />
     </div>
 
     <div class="field-group">
-      <label class="field-label" for="retry-input">{m.builder_retryCount()}</label>
-      <input
+      <label class="field-label" for="retry-input" id="retry-label">{m.builder_retryCount()}</label>
+      <NumberInput
+        presentation="bare"
         id="retry-input"
-        type="number"
+        labelledBy="retry-label"
         class="field-input"
         bind:value={retryCount}
-        min="0"
-        max="10"
+        min={0}
+        max={10}
       />
     </div>
 
@@ -114,7 +119,8 @@
     color: var(--color-foreground);
   }
 
-  .field-input {
+  .field-input,
+  .field-group :global(.field-input) {
     width: 100%;
     font-size: var(--font-size-body);
     color: var(--color-foreground);
@@ -127,11 +133,13 @@
     transition: border-color var(--duration-fast) var(--ease-standard);
   }
 
-  .field-input:focus {
+  .field-input:focus,
+  .field-group :global(.field-input:focus) {
     border-color: var(--color-focus-ring);
   }
 
-  .field-input::placeholder {
+  .field-input::placeholder,
+  .field-group :global(.field-input::placeholder) {
     color: var(--color-muted);
   }
 

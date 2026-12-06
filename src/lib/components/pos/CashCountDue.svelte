@@ -2,12 +2,14 @@
   import { page } from '$app/state';
   import { invalidate } from '$app/navigation';
   import * as m from '$lib/paraglide/messages';
-  import { Button } from '$lib/components/ui';
+  import { Button, NumberInput } from '$lib/components/ui';
   import { Dialog } from '$lib/components/ui/foundations';
   import { canAct } from '$lib/access/can.svelte';
   import { isDenied } from '$lib/permissions';
   import { toastAsync } from '$lib/state/ui/toast.svelte';
   import { formatDate, formatMoney } from '$lib/utils/format';
+  /** Prefix for the label ids that name each count field. */
+  const uid = $props.id();
 
   // Spec 148 S2: an automatic close (midnight, or the first sale after it) records
   // counted = expected. When that shift took cash, nobody counted the drawer: the
@@ -63,9 +65,9 @@
       ? Math.round((counted[id] - expectedOf(id)) * 100) / 100
       : null;
   }
-  function setCount(id: string, raw: string) {
-    if (raw.trim() === '') delete counted[id];
-    else counted[id] = Number(raw);
+  function setCount(id: string, value: number | null) {
+    if (value === null) delete counted[id];
+    else counted[id] = value;
   }
 
   function remindLater() {
@@ -130,12 +132,13 @@
             <span class="num">{formatMoney(expectedOf(mth.id))}</span>
           </span>
           <label class="cell">
-            <span class="lbl">{m.pos_shift_counted()}</span>
-            <input
-              type="number"
-              step="0.01"
-              value={counted[mth.id] ?? ''}
-              oninput={(e) => setCount(mth.id, e.currentTarget.value)}
+            <span id="{uid}-counted-{mth.id}" class="lbl">{m.pos_shift_counted()}</span>
+            <NumberInput
+              presentation="bare"
+              labelledBy="{uid}-counted-{mth.id}"
+              step={0.01}
+              value={counted[mth.id] ?? null}
+              onValueChange={(n) => setCount(mth.id, n)}
             />
           </label>
           <span class="cell">
@@ -193,7 +196,7 @@
     white-space: nowrap;
     line-height: var(--control-height-sm);
   }
-  input {
+  .cell :global(input) {
     width: 100%;
     min-width: 0;
     height: var(--control-height-sm);

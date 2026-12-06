@@ -2,7 +2,7 @@
   import { createOptimistic } from '$lib/utils/optimistic';
   import type { PageData } from './$types';
   import { invalidate } from '$app/navigation';
-  import { iconSizes, PageHeader, Button, Select } from '$lib/components/ui';
+  import { iconSizes, PageHeader, Button, NumberInput, Select } from '$lib/components/ui';
   import { Flag, Plus, Clock, Boxes, Link2, Unlink, Workflow } from 'lucide-svelte';
   import DocTimeline from '$lib/components/shared/DocTimeline.svelte';
   import { toastError, toastWarning } from '$lib/state/ui/toast.svelte';
@@ -529,7 +529,14 @@
       <header class="ts-head"><Clock size={iconSizes.sm} /> Timesheets</header>
       <div class="ts-add">
         <input class="in date" type="date" bind:value={tsDate} />
-        <input class="in mins" type="number" min="1" bind:value={tsMinutes} title="Minutes" />
+        <NumberInput
+          presentation="bare"
+          class="in mins"
+          min={1}
+          bind:value={() => tsMinutes, (v) => (tsMinutes = v ?? 0)}
+          ariaLabel={m.workforce_timesheet_minutes()}
+          title={m.workforce_timesheet_minutes()}
+        />
         <input class="in" placeholder="What did you work on?" bind:value={tsDesc} />
         <Button variant="ghost" class="btn" disabled={busy || !data.selfPartyId} onclick={logTime}
           >Log</Button
@@ -641,7 +648,8 @@
     display: flex;
     gap: var(--space-2);
   }
-  .in {
+  .in,
+  .ts-add :global(.in) {
     height: var(--control-height-md);
     font-size: var(--font-size-body);
     border-radius: var(--radius-md);
@@ -654,7 +662,8 @@
   .in.date {
     flex: 0 0 9rem;
   }
-  .in.mins {
+  .in.mins,
+  .ts-add :global(.in.mins) {
     flex: 0 0 5rem;
   }
   .btn {
@@ -948,7 +957,8 @@
       flex-direction: column;
     }
     .in.date,
-    .in.mins {
+    .in.mins,
+    .ts-add :global(.in.mins) {
       flex-basis: auto;
       width: 100%;
     }

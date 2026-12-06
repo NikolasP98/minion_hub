@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { iconSizes, Button, Spinner } from '$lib/components/ui';
+  import { iconSizes, Button, NumberInput, Spinner } from '$lib/components/ui';
   import {
     ArrowLeft,
     BookOpen,
@@ -78,17 +78,15 @@
 
     <label class="max-cycles-control" title={m.builder_maxCycleIterations()}>
       <RotateCcw size={iconSizes.xs} class="max-cycles-icon" />
-      <input
-        type="number"
-        min="1"
-        max="20"
+      <NumberInput
+        presentation="bare"
+        ariaLabel={m.builder_maxCycleIterations()}
+        min={1}
+        max={20}
         class="max-cycles-input"
         value={skillEditorState.maxCycles}
-        oninput={(e) => {
-          skillEditorState.maxCycles = Math.max(
-            1,
-            parseInt((e.target as HTMLInputElement).value) || 1,
-          );
+        onValueChange={(n) => {
+          skillEditorState.maxCycles = Math.max(1, Math.trunc(n ?? 1) || 1);
           scheduleSave();
         }}
       />
@@ -306,7 +304,7 @@
     opacity: 0.7;
     flex-shrink: 0;
   }
-  .max-cycles-input {
+  .max-cycles-control :global(.max-cycles-input) {
     width: 2.5rem;
     padding: var(--space-1) var(--space-1);
     font-size: var(--font-size-caption);
@@ -319,11 +317,11 @@
     appearance: textfield;
     -moz-appearance: textfield;
   }
-  .max-cycles-input::-webkit-inner-spin-button,
-  .max-cycles-input::-webkit-outer-spin-button {
+  .max-cycles-control :global(.max-cycles-input::-webkit-inner-spin-button),
+  .max-cycles-control :global(.max-cycles-input::-webkit-outer-spin-button) {
     -webkit-appearance: none;
   }
-  .max-cycles-input:focus {
+  .max-cycles-control :global(.max-cycles-input:focus) {
     outline: none;
     border-color: var(--color-focus-ring);
   }

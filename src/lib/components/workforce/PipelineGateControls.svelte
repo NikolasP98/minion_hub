@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button } from '$lib/components/ui';
+  import { Button, NumberInput } from '$lib/components/ui';
 
   import * as m from '$lib/paraglide/messages';
   import {
@@ -195,18 +195,21 @@
     {#if gate || inlineGate}
       <div class="mt-3 flex flex-wrap items-end gap-3">
         <label class="text-xs font-medium text-foreground" for="pipeline-gate-score">
-          {gate?.permitsEvalScore
-            ? m.workforce_gate_scoreLabel()
-            : m.workforce_harness_optionalQualityScore()}
-          <input
+          <span id="pipeline-gate-score-label"
+            >{gate?.permitsEvalScore
+              ? m.workforce_gate_scoreLabel()
+              : m.workforce_harness_optionalQualityScore()}</span
+          >
+          <NumberInput
+            presentation="bare"
             id="pipeline-gate-score"
+            labelledBy="pipeline-gate-score-label"
             class="mt-1 block w-24 rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground disabled:cursor-not-allowed disabled:opacity-60"
-            type="number"
-            min="0"
+            min={0}
             max={gate?.permitsEvalScore ? (gate.stage.maxScore ?? undefined) : 10}
-            step="0.5"
+            step={0.5}
             disabled={busy || !workforceAvailable || !canEdit}
-            bind:value={scoreInput}
+            bind:value={() => scoreInput ?? null, (v) => (scoreInput = v ?? undefined)}
           />
         </label>
         {#if gate?.permitsEvalScore && gate.stage.minScore != null && gate.stage.maxScore != null}
