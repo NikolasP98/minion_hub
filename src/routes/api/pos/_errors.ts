@@ -1,5 +1,5 @@
 import { json } from '@sveltejs/kit';
-import { PosError } from '$server/services/pos.service';
+import { PosError } from '$server/services/pos/errors';
 import { reportStoredMoneyFailure } from '$server/services/pos/telemetry';
 
 // Leading underscore = not a SvelteKit route module, just a shared helper for

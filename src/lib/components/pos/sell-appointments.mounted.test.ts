@@ -4,7 +4,7 @@
  * (US2), and the schedule step offers it before booking a new one (US3).
  */
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('$lib/access/can.svelte', () => ({ canAct: () => true, canViewPath: () => true }));
 const toastErrorMock = vi.hoisted(() => vi.fn());
@@ -13,8 +13,13 @@ vi.mock('$lib/state/ui/toast.svelte', () => ({ toastError: toastErrorMock }));
 import SellCart, { type CartLine } from './SellCart.svelte';
 import ScheduleStep from './ScheduleStep.svelte';
 
+beforeEach(() => {
+  vi.setSystemTime(new Date('2026-12-06T12:00:00Z'));
+});
+
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   toastErrorMock.mockClear();
 });
@@ -47,15 +52,15 @@ describe('SellCart: charge the appointment the client already has (FR-002/FR-003
       timeZone: 'UTC',
     });
 
-    const charge = view.getByRole('button', { name: /Charge the appointment on 06\/12/ });
+    const charge = view.getByRole('button', { name: /Charge the appointment on 12\/06/ });
     view.getByRole('button', { name: 'Another appointment' });
     await fireEvent.click(charge);
 
-    await view.findByText(/Appointment on 06\/12/);
+    await view.findByText(/Appointment on 12\/06/);
     expect(view.queryByRole('button', { name: /Charge the appointment/ })).toBeNull();
 
     await fireEvent.click(view.getByRole('button', { name: 'Remove the appointment' }));
-    await view.findByRole('button', { name: /Charge the appointment on 06\/12/ });
+    await view.findByRole('button', { name: /Charge the appointment on 12\/06/ });
   });
 
   it('"Another appointment" lists the rest and links the one picked', async () => {
@@ -66,8 +71,8 @@ describe('SellCart: charge the appointment the client already has (FR-002/FR-003
       timeZone: 'UTC',
     });
     await fireEvent.click(view.getByRole('button', { name: 'Another appointment' }));
-    await fireEvent.click(view.getByRole('button', { name: /Appointment on 30\/12/ }));
-    await view.findByText(/Appointment on 30\/12/);
+    await fireEvent.click(view.getByRole('button', { name: /Appointment on 12\/30/ }));
+    await view.findByText(/Appointment on 12\/30/);
   });
 
   it('a line handed over from the agenda shows its appointment with no X', () => {
@@ -77,7 +82,7 @@ describe('SellCart: charge the appointment the client already has (FR-002/FR-003
       appointments: [appt('b-near', '2026-12-06T15:00:00Z')],
       timeZone: 'UTC',
     });
-    view.getByText(/Appointment on 06\/12/);
+    view.getByText(/Appointment on 12\/06/);
     expect(view.queryByRole('button', { name: 'Remove the appointment' })).toBeNull();
   });
 
@@ -131,7 +136,7 @@ describe('ScheduleStep: "Use the appointment" before "Book new" (US3)', () => {
       onexit: () => {},
     });
 
-    const use = await view.findByRole('button', { name: /Use the appointment on 06\/12/ });
+    const use = await view.findByRole('button', { name: /Use the appointment on 12\/06/ });
     const bookNew = view.getByRole('button', { name: 'Book new' });
     // "Use the appointment" comes first (FigCraft frame 3).
     expect(use.compareDocumentPosition(bookNew) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

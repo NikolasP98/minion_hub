@@ -138,6 +138,7 @@ const boundaryModules = [
   'pos-emission.service.ts',
   'pos/actor.ts',
   'pos/db-errors.ts',
+  'pos/sale-appointments.ts',
   'pos/settings.ts',
   'pos/accounts/decoders.ts',
   'pos/accounts/detail.ts',
@@ -171,6 +172,7 @@ const posRuntimeExports = [
   'getPosSettingsInTx',
   'getTicket',
   'isUniqueViolation',
+  'lineIssuedAtSaleInTx',
   'listCashCountsDue',
   'listPaymentsFor',
   'listPeriodLocks',
@@ -371,6 +373,7 @@ describe('POS service extraction boundaries', () => {
     await Promise.all([
       import('./pos/actor'),
       import('./pos/db-errors'),
+      import('./pos/sale-appointments'),
       import('./pos/settings'),
       import('./pos/accounts/decoders'),
       import('./pos/accounts/detail'),

@@ -5,7 +5,7 @@ import { getCoreCtx } from '$server/auth/core-ctx';
 import { parseBody } from '$server/api/validate';
 import { isModuleEnabled } from '$server/services/modules.service';
 import { requireOrgCapability } from '$server/services/rbac.service';
-import { PosError } from '$server/services/pos.service';
+import { PosError } from '$server/services/pos/errors';
 import {
   bookAndLinkTicketLine,
   linkTicketLineToBooking,
