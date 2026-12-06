@@ -375,7 +375,8 @@
     if (!viewOverride || viewWritten) return;
     const id = setTimeout(() => {
       try {
-        const params = new URLSearchParams(page.url.searchParams);
+        // The live address: a shallow replace (the `?booking=` removal) leaves `page.url` stale.
+        const params = new URLSearchParams(location.search);
         params.set('view', 'day');
         replaceState(`?${params}`, page.state);
         viewWritten = true;

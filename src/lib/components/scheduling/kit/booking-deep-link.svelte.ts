@@ -22,18 +22,18 @@ export interface BookingDeepLinkConfig {
 }
 
 export function readBookingDeepLink(config: BookingDeepLinkConfig): void {
-  let deepLinkRead = false;
   $effect(() => {
-    if (deepLinkRead) return;
-    deepLinkRead = true;
-    const id = config.searchParams().get('booking');
+    // Untracked: the effect runs once per mount, so only an unmount cancels the address write.
+    const id = untrack(() => config.searchParams().get('booking'));
     // The id becomes an API path segment (`${apiBase}/${id}`): accept only an id's characters, so a
     // crafted link (`?booking=../..`) cannot point the drawer's fetch at another endpoint.
     if (!id || !SAFE_ID.test(id)) return;
     untrack(() => config.open(id));
     const timer = setTimeout(() => {
       try {
-        const params = new URLSearchParams(config.searchParams());
+        // The live address, not `config.searchParams()`: SvelteKit's shallow `replaceState` does
+        // not update `page.url`, so rebuilding from it would undo the phone's `view=day` write.
+        const params = new URLSearchParams(location.search);
         params.delete('booking');
         config.replaceUrl(params);
       } catch {
