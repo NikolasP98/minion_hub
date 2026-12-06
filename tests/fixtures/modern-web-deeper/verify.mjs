@@ -55,6 +55,10 @@ try {
         route.request().url().startsWith(base) ? route.continue() : route.abort(),
       );
       await context.routeWebSocket('**/*', (route) => route.close());
+      if (name === 'IME-shared-mod-control') await context.addInitScript(() => {
+        Object.defineProperty(navigator, 'platform', {get: () => 'Linux x86_64'});
+        Object.defineProperty(navigator, 'userAgent', {get: () => 'Synthetic Linux hotkey platform'});
+      });
       if (name === 'IME-shared-mod-meta-emulated')
         await context.addInitScript(() =>
           Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' }),
@@ -76,6 +80,7 @@ try {
         });
       const page = await context.newPage();
       page.setDefaultTimeout(5000);
+      const modifier = await page.evaluate(() => /mac/i.test(navigator.platform + navigator.userAgent) ? 'Meta' : 'Control');
       page.on('pageerror', (error) => {
         pageErrors.push(String(error));
         console.error(engine, name, 'PAGE ERROR', String(error));
@@ -252,13 +257,13 @@ try {
             const input = page.locator('textarea');
             await input.fill(menu ? '@Syn' : 'Synthetic 日本');
             if (menu) await page.locator('[role=listbox]').waitFor();
-            await noSemantic(input, safari, capture ? 'Control' : undefined);
+            await noSemantic(input, safari, capture ? modifier : undefined);
             if (menu) {
               await expect(page.locator('[role=listbox]')).toBeVisible();
               assert.equal(await page.locator('.ref-pill').count(), 0);
             }
             await reset();
-            await page.keyboard.press(capture ? 'Control+Enter' : 'Enter');
+            await page.keyboard.press(capture ? `${modifier}+Enter` : 'Enter');
             if (menu) {
               await page.locator('[role=listbox]').waitFor({ state: 'detached' });
               await expect(input).toHaveValue('');
@@ -277,7 +282,7 @@ try {
           if (!menu && !capture) {
             for (const [key, kind] of [
               ['Alt+Enter', 'ask'],
-              ['Control+Enter', 'capture'],
+              [`${modifier}+Enter`, 'capture'],
             ]) {
               await visit('chat');
               await page.locator('textarea').fill('Synthetic');
@@ -347,7 +352,7 @@ try {
             'IME-caller-pipeline': 'pipeline',
           };
           const mode = modes[name],
-            mod = ['task', 'pipeline'].includes(mode) ? 'Control' : undefined;
+            mod = ['task', 'pipeline'].includes(mode) ? modifier : undefined;
           for (const safari of [false, true]) {
             await visit(mode);
             if (mode === 'hygiene') {
@@ -384,7 +389,7 @@ try {
             if (mode === 'contact')
               assert.equal(await page.locator('.pending-thread > li').count(), 0);
             await reset();
-            await page.keyboard.press(mod ? 'Control+Enter' : 'Enter');
+            await page.keyboard.press(mod ? `${mod}+Enter` : 'Enter');
             if (mode === 'dry-run') {
               await expect
                 .poll(
@@ -459,13 +464,13 @@ try {
           await visit(mode);
           if (name === 'ESC-ordinary-modal-first') {
             await focusedModal();
-            await page.keyboard.press('Control+j');
+            await page.keyboard.press(`${modifier}+j`);
             await panel().waitFor();
             await page.locator('#dialog-field').focus();
           } else {
             if (name === 'ESC-popover-fallback')
               await page.locator('.fa-root').evaluate((el) => el.removeAttribute('popover'));
-            await openAssistant();
+            if(name==='ESC-focus-redirect'){await page.locator('#outside').focus();await page.keyboard.press(`${modifier}+j`);await panel().waitFor();}else await openAssistant();
             if (!['ESC-page-focus', 'ESC-panel-focus'].includes(name)) await focusedModal();
           }
           observations.push(
@@ -528,10 +533,10 @@ try {
             await expect(modal()).toBeVisible();
             await expect(panel()).toBeVisible();
           } else if (name === 'ESC-mod-j') {
-            await page.keyboard.press('Control+j');
+            await page.keyboard.press(`${modifier}+j`);
             await panel().waitFor({ state: 'detached' });
             await expect(modal()).toBeVisible();
-            await page.keyboard.press('Control+j');
+            await page.keyboard.press(`${modifier}+j`);
             await panel().waitFor();
           } else if (['ESC-panel-focus', 'ESC-assistant-first-close'].includes(name)) {
             await panel().getByRole('button').first().focus();
@@ -548,17 +553,16 @@ try {
             await panel().waitFor({ state: 'detached' });
             await expect(page.locator('#outside')).toBeFocused();
           } else {
-            if (name === 'ESC-focus-redirect')
-              await page.locator('#open-modal').evaluate((el) =>
-                el.addEventListener('focus', () => document.querySelector('#redirect').focus(), {
-                  once: true,
-                }),
-              );
             await page.keyboard.press('Escape');
             await finishModal();
             await expect(panel()).toBeVisible();
-            if (name === 'ESC-focus-redirect')
+            if (name === 'ESC-focus-redirect') {
+              await panel().getByRole('button').first().focus();
+              await page.locator('#outside').evaluate(el => el.addEventListener('focus', () => document.querySelector('#redirect').focus(), {once:true}));
+              await page.keyboard.press('Escape');
+              await panel().waitFor({state:'detached'});
               await expect(page.locator('#redirect')).toBeFocused();
+            }
             if (name === 'ESC-modal-first-close') {
               await page.locator('#outside').focus();
               await page.keyboard.press('Escape');

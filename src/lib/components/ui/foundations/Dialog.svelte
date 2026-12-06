@@ -150,6 +150,7 @@
     releaseScrollLock?.();
     releaseScrollLock = undefined;
     const target = returnFocus;
+    // TODO(handoff): native close plus this queued focus overwrites a one-shot opener redirect; meta proposals/2026-12-06-dialog-opener-redirect.md.
     if (target?.isConnected) queueMicrotask(() => target.focus());
     returnFocus = null;
   }

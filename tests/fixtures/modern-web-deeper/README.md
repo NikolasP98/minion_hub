@@ -23,3 +23,12 @@ not Apple Safari hardware. Firefox uses native pointer and the narrow shared flo
 other engines also exercise emulated touch. No physical-touch/speech claim is made.
 
 Popover fallback case removes the fixture root's popover attribute and makes the API throw, emulating an engine with no attribute/API behavior; native hidden-popover styling is not misclassified as the fallback.
+
+The explicit Control helper case emulates Linux platform and user agent before
+module load; explicit Meta emulates Mac platform. Other Mod input follows the
+engine's actual platform/user-agent resolution (Linux WebKit can report Mac).
+Fine geometry retains24/24/26px within0.01px serialization precision; the shared
+44px narrow/coarse minimum is asserted directly. The redirect case exercises the
+assistant invoker after an ordinary modal lifecycle, not a second restoration
+inside the ordinary Dialog itself; that independently reproduced pre-existing
+Dialog issue has an exact-site TODO and a separate draft proposal.
