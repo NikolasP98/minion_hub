@@ -883,7 +883,7 @@ export const COMPONENT_DESIGN_REGISTRY = [
       keywords: ['popover', 'flyout', 'floating panel', 'anchored panel'],
       a11y: {
         role: 'dialog (non-modal) opened by a button',
-        name: 'required by type (PopoverName): `labelledBy` (the id of the visible text inside the trigger) or `label` for an icon-only trigger; the panel is named by its trigger',
+        name: "required by type (PopoverName): `labelledBy` (the id of the visible text inside the trigger) or `label` for an icon-only trigger; the panel is named by its trigger; a blank name (`''`) is a console error in dev",
         keys: ['Enter / Space on the trigger: open', 'Escape: close'],
         focus: 'moves into the panel on open; returns to the trigger on close',
       },
@@ -1280,7 +1280,7 @@ export const COMPONENT_DESIGN_REGISTRY = [
       keywords: ['combobox', 'autocomplete', 'typeahead', 'searchable select', 'filter list'],
       a11y: {
         role: 'combobox (input) + listbox of options',
-        name: 'required by type (ComboboxName): `label` (a visible <label>), `labelledBy` (the id of a visible label elsewhere, such as a column header) or `ariaLabel` when nothing on screen names it',
+        name: "required by type (ComboboxName): `label` (a visible <label>), `labelledBy` (the id of a visible label elsewhere, such as a column header) or `ariaLabel` when nothing on screen names it; a blank name (`''`) is a console error in dev",
         keys: [
           'type: filter the list',
           'ArrowDown / ArrowUp: open and move through options',
@@ -1534,7 +1534,7 @@ export const COMPONENT_DESIGN_REGISTRY = [
       keywords: ['progress', 'progress bar', 'loading bar', 'upload progress', 'percent'],
       a11y: {
         role: 'progressbar (aria-valuemin / max / now)',
-        name: 'required by type (ProgressBarName): `label` (text → aria-label; a snippet is linked by aria-labelledby) or `ariaLabel` for a bar with no visible label',
+        name: "required by type (ProgressBarName): `label` (text → aria-label; a snippet is linked by aria-labelledby) or `ariaLabel` for a bar with no visible label; a blank name (`''`) is a console error in dev",
         focus: 'not focusable',
       },
       do: [

@@ -23,6 +23,7 @@
   import { useMachine, normalizeProps } from '@zag-js/svelte';
   import { portalInLayer } from './portal-in-layer';
   import { registerLayer } from './floating-layer.svelte';
+  import { checkAccessibleName } from './accessible-name';
 
   type Placement = 'top' | 'bottom' | 'left' | 'right' | 'bottom-end';
 
@@ -73,8 +74,7 @@
     },
   }));
   const api = $derived(popover.connect(service, normalizeProps));
-  // TODO(handoff): when the panel has nothing focusable, focus stays on the trigger and Escape does
-  // not close it (seen on master too, Storybook "Trigger (closed)", AI-ready S4 real-key run).
+  $effect(() => void checkAccessibleName('Popover', { label, labelledBy }));
 
   // One floating layer at a time (see `floating-layer.svelte.ts`): registered
   // while OPEN, not while mounted — the positioner below is always in the DOM

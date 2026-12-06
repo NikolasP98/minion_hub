@@ -33,6 +33,7 @@
 <script lang="ts">
   import * as progress from '@zag-js/progress';
   import { useMachine, normalizeProps } from '@zag-js/svelte';
+  import { checkAccessibleName } from './accessible-name';
 
   let {
     value,
@@ -43,6 +44,7 @@
     size = 'md',
     class: cls = '',
   }: ProgressBarProps = $props();
+  $effect(() => void checkAccessibleName('ProgressBar', { label, ariaLabel }));
 
   const uid = $props.id();
 

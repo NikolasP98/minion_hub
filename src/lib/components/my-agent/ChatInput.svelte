@@ -9,7 +9,7 @@
     dragContextIcon,
     type DragContext,
   } from '$lib/utils/drag-context';
-  import { createHotkeysAttachment } from '$lib/hotkeys';
+  import { isComposingEnter, submitOnModEnter } from '$lib/hotkeys';
   import { tick } from 'svelte';
   import { nativeFieldSizing } from '$lib/utils/field-sizing';
   import { detectTrigger, matches, type Suggestion } from '$lib/chat/chat-suggest';
@@ -287,7 +287,7 @@
   // Popover-aware keys: arrows/enter/tab/escape drive the menu when it's open,
   // otherwise Enter sends. Mod+Enter always forces capture. Shift+Enter = newline.
   function onKeydown(e: KeyboardEvent) {
-    // TODO(handoff): guard composition before suggestion choice and send; meta proposals/2026-12-01-hub-modern-web-deeper.md D-01.
+    if (isComposingEnter(e)) return;
     if (menuOpen) {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -318,10 +318,7 @@
 
   // Mod+Enter (force capture) stays on the hotkeys attachment; plain Enter is
   // handled in onKeydown above so the popover can intercept it.
-  const composeKeys = createHotkeysAttachment(
-    [{ hotkey: 'Mod+Enter', callback: () => send('capture') }],
-    { ignoreInputs: false },
-  );
+  const composeKeys = submitOnModEnter(() => send('capture'));
 
   function onDragOver(e: DragEvent) {
     if (!hasDragContext(e)) return;
