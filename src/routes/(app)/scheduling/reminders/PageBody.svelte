@@ -13,6 +13,7 @@
     Sparkles,
     BellOff,
     WifiOff,
+    FlaskConical,
   } from 'lucide-svelte';
   import { invalidate } from '$app/navigation';
   import {
@@ -33,6 +34,7 @@
   import { fetchJson } from '$lib/api/fetch-json';
   import { hasFeature } from '$lib/access/premium';
   import SaveIndicator from '$lib/records/SaveIndicator.svelte';
+  import ReminderTestPhones from '$lib/components/scheduling/ReminderTestPhones.svelte';
 
   type PageData = Granted<LoadedPageData['scheduling']>;
   let { data }: { data: PageData } = $props();
@@ -155,6 +157,11 @@
     const snapshot = $state.snapshot(channels);
     return saveStatus.run(() => put({ channels: snapshot })).catch(() => {});
   };
+
+  // Spec 139 §7: test mode. The banner follows the SAVED list, never an unsaved draft.
+  const testPhones = $derived(data.config?.testPhones ?? null);
+  const saveTestPhones = (list: string[]) =>
+    saveStatus.run(() => put({ testPhones: list.length ? list : null }));
 
   const counts = $derived(data.activity?.counts ?? { sent: 0, failed: 0, skipped: 0 });
   const recent = $derived(data.activity?.recent ?? []);
@@ -291,6 +298,13 @@
       {/if}
     </Card>
 
+    {#if testPhones?.length}
+      <p class="notice notice-warning" role="status">
+        <FlaskConical size={iconSizes.md} />
+        <span>{m.sched_rem_notice_test({ count: testPhones.length })}</span>
+      </p>
+    {/if}
+
     <!-- Why nothing would be sent right now, each with its next step (spec 139). -->
     {#if !enabled.value}
       <p class="notice notice-warning" role="status">
@@ -334,6 +348,10 @@
           {/each}
         </div>
       {/if}
+    </Card>
+
+    <Card padding="lg">
+      <ReminderTestPhones phones={testPhones} onsave={saveTestPhones} />
     </Card>
 
     <!-- When notifications fire -->

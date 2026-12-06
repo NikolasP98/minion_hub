@@ -8,6 +8,7 @@ import { parseBody } from '$server/api/validate';
 import { isModuleEnabled } from '$server/services/modules.service';
 import { getReminderConfig, saveReminderConfig } from '$server/services/reminder-config.service';
 import type { ReminderStage, ReminderChannel } from '$server/db/pg-reminders-schema';
+import { normalizeTestPhones, TEST_PHONES_MAX } from '$server/services/reminder-egress';
 
 // stages/channels are loose JSON blobs — kept as z.unknown() per plan (no deep
 // structural schema in this pass); per-item shape is validated below as before.
@@ -22,6 +23,7 @@ const putSchema = z.object({
   locale: z.string().max(20).optional(),
   fromName: z.string().max(200).nullable().optional(),
   negationWaitHours: z.number().int().min(1).max(168).optional(),
+  testPhones: z.array(z.string().max(40)).max(TEST_PHONES_MAX).nullable().optional(),
 });
 
 export const GET: RequestHandler = async ({ locals }) => {
@@ -59,6 +61,12 @@ export const PUT: RequestHandler = async ({ locals, request }) => {
             }) as ReminderChannel,
         )
     : undefined;
+  let testPhones: string[] | null | undefined;
+  try {
+    testPhones = b.testPhones === undefined ? undefined : normalizeTestPhones(b.testPhones);
+  } catch {
+    throw error(400, 'invalid test phone');
+  }
   await saveReminderConfig(ctx, {
     ...(b.enabled !== undefined ? { enabled: b.enabled === true } : {}),
     ...(stages ? { stages } : {}),
@@ -72,6 +80,7 @@ export const PUT: RequestHandler = async ({ locals, request }) => {
     ...(b.locale !== undefined ? { locale: String(b.locale) } : {}),
     ...(b.fromName !== undefined ? { fromName: b.fromName ? String(b.fromName) : null } : {}),
     ...(b.negationWaitHours !== undefined ? { negationWaitHours: b.negationWaitHours } : {}),
+    ...(testPhones !== undefined ? { testPhones } : {}),
   });
   return json({ ok: true });
 };

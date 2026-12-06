@@ -131,3 +131,39 @@ describe('agent wait time', () => {
     expect(puts).toEqual([]);
   });
 });
+
+describe('test mode (spec 139 §7)', () => {
+  const box = (v: { container: HTMLElement }) =>
+    v.container.querySelector<HTMLTextAreaElement>('#sched-rem-test-phones')!;
+  const saveBtn = (v: { getByRole: (r: string, o: object) => HTMLElement }) =>
+    v.getByRole('button', { name: 'Save list' });
+
+  it('no list: no banner; a saved list: the banner says only those phones receive reminders', () => {
+    expect(render(PageBody, { data: data() }).queryByText(/Test mode is on/)).toBeNull();
+    cleanup();
+    const v = render(PageBody, { data: data({}, { testPhones: ['51900000738', '51999000111'] }) });
+    expect(v.getByText(/Test mode is on: reminders only go to the 2 listed phones\./)).toBeTruthy();
+    expect(box(v).value).toBe('51900000738\n51999000111');
+  });
+
+  it('saves the typed list, and an emptied list turns test mode off', async () => {
+    const v = render(PageBody, { data: data() });
+    await fireEvent.input(box(v), { target: { value: '+51 900 000 738\n' } });
+    await fireEvent.click(saveBtn(v));
+    await waitFor(() => expect(puts).toEqual([{ testPhones: ['+51 900 000 738'] }]));
+    cleanup();
+    puts = [];
+    const on = render(PageBody, { data: data({}, { testPhones: ['51900000738'] }) });
+    await fireEvent.input(box(on), { target: { value: '' } });
+    await fireEvent.click(saveBtn(on));
+    await waitFor(() => expect(puts).toEqual([{ testPhones: null }]));
+  });
+
+  it('a malformed phone shows why and cannot be saved', async () => {
+    const v = render(PageBody, { data: data() });
+    await fireEvent.input(box(v), { target: { value: '12345' } });
+    expect(v.getByText(/“12345” is not a valid phone/)).toBeTruthy();
+    expect((saveBtn(v) as HTMLButtonElement).disabled).toBe(true);
+    expect(puts).toEqual([]);
+  });
+});
