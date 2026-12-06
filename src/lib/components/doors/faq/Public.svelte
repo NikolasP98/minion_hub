@@ -30,7 +30,13 @@
     <p class="t-body muted">{m.doors_faq_public_empty()}</p>
   {:else}
     {#each entries as entry, i (i)}
-      <Collapsible presentation="bare" class="entry" group="faq-{uid}" label={entry.q} summaryClass="t-label">
+      <Collapsible
+        presentation="bare"
+        class="entry"
+        group="faq-{uid}"
+        label={entry.q}
+        summaryClass="t-label"
+      >
         <p class="t-body answer">{entry.a}</p>
       </Collapsible>
     {/each}

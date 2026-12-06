@@ -38,8 +38,9 @@
   class:code-block={presentation === 'block'}
   class:wrap
   class={cls}
-  data-component="code-block"
-><code>{#if children}{@render children()}{:else}{code}{/if}</code></pre>
+  data-component="code-block"><code
+    >{#if children}{@render children()}{:else}{code}{/if}</code
+  ></pre>
 
 <style>
   .code-block {

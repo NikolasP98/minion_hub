@@ -110,7 +110,9 @@
   >
     {#each visibleChords as c (c.key)}
       <span class="flex items-center gap-1 px-1.5 py-0.5 rounded bg-bg3 border border-border">
-        <Kbd presentation="bare" class="font-mono text-[length:var(--font-size-label)] font-semibold text-foreground"
+        <Kbd
+          presentation="bare"
+          class="font-mono text-[length:var(--font-size-label)] font-semibold text-foreground"
           >{c.key}</Kbd
         >
         <span class="text-[length:var(--font-size-label)] text-muted-foreground whitespace-nowrap"

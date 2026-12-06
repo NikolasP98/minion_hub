@@ -12,10 +12,14 @@ afterEach(cleanup);
 
 it('names a banner and changes the urgency without moving the content', () => {
   const banner = render(Banner, { props: { label: 'Service status', children: copy } });
-  expect(screen.getByRole('status', { name: 'Service status' }).textContent).toContain('Sample content');
+  expect(screen.getByRole('status', { name: 'Service status' }).textContent).toContain(
+    'Sample content',
+  );
   banner.unmount();
   render(Banner, { props: { ariaLabel: 'Service error', urgent: true, children: copy } });
-  expect(screen.getByRole('alert', { name: 'Service error' }).textContent).toContain('Sample content');
+  expect(screen.getByRole('alert', { name: 'Service error' }).textContent).toContain(
+    'Sample content',
+  );
 });
 
 it('preserves native disclosure markup, initial open state and grouping', () => {
