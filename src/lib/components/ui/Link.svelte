@@ -10,7 +10,6 @@
     | 'aria-label'
     | 'aria-labelledby'
     | 'class'
-    | 'download'
     | 'hreflang'
     | 'id'
     | 'onclick'
@@ -21,12 +20,13 @@
     | 'target'
     | 'title'
   > & {
+    download?: string | boolean;
     [attribute: `data-${string}`]: string | number | boolean | undefined;
   };
   export type LinkProps = LinkAttributes & {
     href: string;
     presentation?: LinkPresentation;
-  } & ({ text: string; children?: never } | { children: Snippet; text?: never });
+  } & ({ text: string; children?: Snippet } | { text?: string; children: Snippet });
 </script>
 
 <script lang="ts">
