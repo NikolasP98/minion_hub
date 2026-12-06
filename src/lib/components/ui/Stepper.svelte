@@ -71,7 +71,7 @@
           variant="ghost"
           {...normalizeButtonProps(api.getTriggerProps({ index }))}
           tabindex={index === Math.min(step, steps.length - 1) ? 0 : -1}
-          onkeydown={(event) => handleStepKey(event, index)}
+          onkeydown={(event: KeyboardEvent) => handleStepKey(event, index)}
           class="step-trigger"
         >
           <span class="step-indicator" {...api.getIndicatorProps({ index })}>
