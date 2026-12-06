@@ -80,6 +80,20 @@ vi.mock('./stock-accruals.service', () => ({
     resolveDefaultWarehouseMock({ tenantId: orgId }),
 }));
 
+// ── spec 133 sale↔appointment rules: their SQL is proven on PGlite in
+// pos/sale-appointments.pg.test.ts; here only the wiring is asserted.
+const saleAppointments = vi.hoisted(() => ({
+  assertLineBookings: vi.fn(async () => undefined),
+  markedLineIds: vi.fn(async () => new Set<string>()),
+  clearSaleMarks: vi.fn(async () => [] as unknown[]),
+}));
+vi.mock('./pos/sale-appointments', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./pos/sale-appointments')>()),
+  assertLineBookingsInTx: saleAppointments.assertLineBookings,
+  markedLineIdsInTx: saleAppointments.markedLineIds,
+  clearSaleMarksInTx: saleAppointments.clearSaleMarks,
+}));
+
 // ── modules.service mock (isModuleEnabled) ──
 vi.mock('./modules.service', () => ({ isModuleEnabled: async () => true }));
 
@@ -95,6 +109,8 @@ import {
   type SubmitTicketInput,
 } from './pos.service';
 import { paymentPolicyRevision } from './pos/credit-method-policy';
+import { PosError } from './pos/errors';
+import { resolveIssueLinesInTx } from './pos.service';
 import { posShifts, posTickets } from '$server/db/pg-pos-schema';
 
 const DEFAULT_POLICY_REVISION = paymentPolicyRevision(DEFAULT_POS_SETTINGS);
@@ -259,6 +275,27 @@ describe('submitTicket — validation guards', () => {
         paymentPolicyRevision: DEFAULT_POLICY_REVISION,
       }),
     ).rejects.toMatchObject({ code: 'pos_settings_changed' });
+    expect(db.insert).not.toHaveBeenCalled();
+  });
+
+  it('spec 133: every claimed appointment is checked in the money transaction; a refusal writes nothing', async () => {
+    const { db, resolveSequence } = createMockDb();
+    resolveSequence([[], []]); // settings, settings re-read under the lock
+    saleAppointments.assertLineBookings.mockRejectedValueOnce(
+      new PosError('appointment already charged on POS-2026-00161', 'booking_already_charged'),
+    );
+    const lines = [
+      { kind: 'service' as const, description: 'Afinamiento', qty: 1, unitPrice: 0, bookingId: 'bkg-1' },
+    ];
+    await expect(
+      submitTicket(ctx(db), { lines, payments: [], actor }),
+    ).rejects.toMatchObject({ code: 'booking_already_charged' });
+    expect(saleAppointments.assertLineBookings).toHaveBeenCalledWith(
+      expect.anything(),
+      'org-1',
+      lines,
+      { partyId: null, crmContactId: null },
+    );
     expect(db.insert).not.toHaveBeenCalled();
   });
 
@@ -1719,5 +1756,48 @@ describe('submitTicket — stock preflight uom conversion', () => {
       message: expect.stringContaining('requested 0.02, available 0.01'),
     });
     expect(db.insert).not.toHaveBeenCalled();
+  });
+});
+
+describe('spec 133 — where a redeemed service line takes its supplies', () => {
+  const svcLine = (over: Record<string, unknown> = {}) =>
+    ({
+      id: 'line-1',
+      orgId: 'org-1',
+      ticketId: 'ticket-1',
+      kind: 'service',
+      finProductId: 'fp-faf',
+      bookingId: null,
+      redemptionId: null,
+      planId: null,
+      modifiers: [],
+      qty: '1',
+      unitPrice: '0',
+      discount: '0',
+      total: '0',
+      lineNo: 0,
+      description: 'Afinamiento',
+      ...over,
+    }) as never;
+  const recipe = [{ finProductId: 'fp-faf', itemId: 'acido', qtyPerUnit: '6' }];
+
+  it('a redeemed line that charges its appointment issues nothing at the sale', async () => {
+    const { db } = createMockDb();
+    listAllComponentEdgesMock.mockResolvedValue([]);
+    const out = await resolveIssueLinesInTx(db as never, ctx(db), {} as never, [
+      svcLine({ redemptionId: 'red-1', bookingId: 'bkg-1' }),
+    ]);
+    expect(out).toEqual([]);
+  });
+
+  it('the same line booked AFTER the sale (named by the mark) still counts as issued at the sale', async () => {
+    const { db, resolveSequence } = createMockDb();
+    listAllComponentEdgesMock.mockResolvedValue([]);
+    saleAppointments.markedLineIds.mockResolvedValueOnce(new Set(['line-1']));
+    resolveSequence([recipe, [{ id: 'acido', unitsPerStockUom: null }]]);
+    const out = await resolveIssueLinesInTx(db as never, ctx(db), {} as never, [
+      svcLine({ redemptionId: 'red-1', bookingId: 'bkg-1' }),
+    ]);
+    expect(out.map((l) => l.itemId)).toEqual(['acido']);
   });
 });

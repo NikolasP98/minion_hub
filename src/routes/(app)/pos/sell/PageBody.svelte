@@ -78,6 +78,7 @@
     remainingMoneyState,
   } from '$lib/components/pos/checkout-money';
   import { createTenderRefitCoordinator } from '$lib/components/pos/tender-refit.svelte';
+  import { billSessionOnCart } from '$lib/components/pos/sell-appointments';
   import { decimalToNumber } from '$lib/money/decimal';
   import PaymentStep from '$lib/components/pos/PaymentStep.svelte';
   import PlanScheduleWarning from '$lib/components/pos/PlanScheduleWarning.svelte';
@@ -509,17 +510,8 @@
       };
       next = { ...minted.redemption, ticketId: null, redeemedAt: '', reversedAt: null };
     }
-    lines = [
-      {
-        sellable,
-        qty: 1,
-        unitPrice: 0,
-        discount: 0,
-        bookingId: next.bookingId,
-        redemptionId: next.id,
-      },
-      ...lines,
-    ];
+    // The appointment's own line becomes the session (spec 133): never a second line beside it.
+    lines = billSessionOnCart(lines, sellable, next);
   }
 
   function addInstalment(p: SellAccount['plans'][number]) {

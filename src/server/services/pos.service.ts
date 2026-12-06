@@ -126,6 +126,7 @@ import {
 } from '$lib/catalog/taxonomy';
 
 import { PosError } from './pos/errors';
+import { assertLineBookingsInTx, markedLineIdsInTx } from './pos/sale-appointments';
 import { validateTicketMoney } from './pos/ticket-money';
 export { computeTicketTotals } from './pos/ticket-money';
 import { lockGrantSources, lockPosIdentityShared } from './pos/lock-key';
@@ -1058,9 +1059,14 @@ async function resolveIssueLinesTx(
   const bundles = await bundleProductIds(tx, ctx, [
     ...new Set(awaiting.map((l) => l.finProductId as string)),
   ]);
+  // Spec 133: a line booked AFTER its sale, whose supplies left at the sale, is
+  // named by its appointment's mark; it still counts as issued here, so a
+  // re-derivation (spec 124 swap) matches the live movement.
+  const marked = await markedLineIdsInTx(tx, ctx.tenantId, lines);
   const issuesAtSale = (l: PosTicketLine): boolean => {
     if (!l.finProductId) return false; // unmapped
     if (l.kind === 'product') return true;
+    if (l.id && marked.has(l.id)) return true;
     if (l.bookingId) return false; // booking-owned: issued at completion
     return Boolean(l.redemptionId) || bundles.has(l.finProductId);
   };
@@ -2456,6 +2462,13 @@ export async function submitTicket(
       canonicalClient,
     );
     await validateCustomerAdmissionInTx(tx, ctx.tenantId, input, lockedSettings, canonicalClient);
+    // Spec 133: every appointment a line claims is this client's, alive, and not charged elsewhere.
+    await assertLineBookingsInTx(
+      tx,
+      ctx.tenantId,
+      input.lines,
+      canonicalClient ?? { partyId: null, crmContactId: null },
+    );
     if (lockedMoney.creditPaid > 0)
       await requireClientCredit(
         tx,
