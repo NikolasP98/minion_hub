@@ -139,9 +139,9 @@
         Number(waitDraft) <= WAIT_MAX
       ),
   );
-  function onWaitInput(e: Event) {
-    waitDraft = (e.currentTarget as HTMLInputElement).value;
-    if (!waitInvalid) waitHours.value = Number(waitDraft);
+  function onWaitInput(value: number | null) {
+    waitDraft = value === null ? '' : String(value);
+    if (value !== null && !waitInvalid) waitHours.value = value;
   }
   function onWaitBlur() {
     if (!waitInvalid) {
@@ -381,7 +381,7 @@
                     class="num"
                     min={0}
                     bind:value={() => s.minutesBefore ?? null, (v) => (s.minutesBefore = v ?? undefined)}
-                    onchange={saveStages}
+                    onValueCommit={saveStages}
                   />
                   <span id="{uid}-before-{s.key}" class="t-caption"
                     >{m.sched_rem_minutes_before()}</span
@@ -437,7 +437,7 @@
             value={waitValue}
             invalid={waitInvalid}
             aria-describedby="sched-rem-wait-help"
-            oninput={onWaitInput}
+            onValueChange={onWaitInput}
             onblur={onWaitBlur}
           />
           <span class="t-caption">{m.sched_rem_wait_unit()}</span>
@@ -594,7 +594,6 @@
     font-size: var(--font-size-body, 14px);
     width: 100%;
   }
-  .num,
   .stage-main :global(.num),
   .field :global(.num) {
     border: 1px solid var(--hairline);

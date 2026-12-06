@@ -26,7 +26,7 @@
 
   // Retention (days) is seeded once from the server; edits are user-driven.
   // svelte-ignore state_referenced_locally
-  // autosave (policy O): retention commits on blur/Enter (native `change`),
+  // autosave (policy O): retention commits on blur/Enter,
   // validated against the input's own bounds; the SaveIndicator is the feedback.
   const retentionStatus = createSaveStatus();
   const saveActions = tryUseActions();
@@ -220,7 +220,7 @@
             min={0}
             max={3650}
             bind:value={retention}
-            onchange={saveRetention}
+            onValueCommit={saveRetention}
             class="retention-input"
           />
           <SaveIndicator

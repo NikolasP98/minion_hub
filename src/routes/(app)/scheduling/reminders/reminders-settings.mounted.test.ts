@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
 import type { ComponentProps } from 'svelte';
+import * as m from '$lib/paraglide/messages';
 import PageBody from './PageBody.svelte';
 
 vi.mock('$app/environment', async (importOriginal) => ({
@@ -104,29 +105,41 @@ describe('reminders settings notices', () => {
 });
 
 describe('agent wait time', () => {
-  const field = (v: { container: HTMLElement }) =>
-    v.container.querySelector<HTMLInputElement>(
-      'input[type="number"][aria-describedby="sched-rem-wait-help"]',
-    )!;
+  const field = (v: ReturnType<typeof render>) =>
+    v.getByRole('spinbutton', { name: m.sched_rem_wait_label() }) as HTMLInputElement;
 
   it('shows the saved hours', () => {
-    expect(field(render(PageBody, { data: data({}, { negationWaitHours: 12 }) })).value).toBe('12');
+    const input = field(render(PageBody, { data: data({}, { negationWaitHours: 12 }) }));
+    expect(input.value).toBe('12');
+    expect(input.getAttribute('aria-describedby')).toBe('sched-rem-wait-help');
   });
 
   it('saves a valid value on blur', async () => {
     const v = render(PageBody, { data: data() });
-    await fireEvent.input(field(v), { target: { value: '12' } });
-    await fireEvent.blur(field(v));
+    const input = field(v);
+    input.focus();
+    await fireEvent.input(input, { target: { value: '12' } });
+    input.blur();
     await waitFor(() => expect(puts).toEqual([{ negationWaitHours: 12 }]));
+  });
+
+  it('saves an arrow-key edit on blur', async () => {
+    const input = field(render(PageBody, { data: data({}, { negationWaitHours: 12 }) }));
+    input.focus();
+    await fireEvent.keyDown(input, { key: 'ArrowUp' });
+    input.blur();
+    await waitFor(() => expect(puts).toEqual([{ negationWaitHours: 13 }]));
   });
 
   it('refuses 0 and 169 with the range message and sends nothing', async () => {
     const v = render(PageBody, { data: data() });
+    const input = field(v);
     for (const bad of ['0', '169', '2.5', '']) {
-      await fireEvent.input(field(v), { target: { value: bad } });
-      await fireEvent.blur(field(v));
+      input.focus();
+      await fireEvent.input(input, { target: { value: bad } });
+      input.blur();
       expect(v.getByText(/The wait time is 1 to 168 hours\./)).toBeTruthy();
-      expect(field(v).getAttribute('aria-invalid')).toBe('true');
+      expect(input.getAttribute('aria-invalid')).toBe('true');
     }
     expect(puts).toEqual([]);
   });

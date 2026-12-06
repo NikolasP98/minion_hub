@@ -27,7 +27,7 @@
     class?: string;
     /** Every change while typing or stepping. */
     onValueChange?: (value: number | null) => void;
-    /** On blur or Enter, once the value is settled. */
+    /** On blur or Enter, when the numeric value has changed. */
     onValueCommit?: (value: number | null) => void;
     /** Other input attributes and handlers (`onchange`, `onblur`, `onkeydown`, `data-*`, …). */
     [key: string]: unknown;
@@ -84,6 +84,7 @@
   // number; a new number from outside replaces it.
   let raw = $state(toRaw(value));
   const shown = $derived(toNumber(raw) === (value ?? null) ? raw : toRaw(value));
+  let committedValue: number | null = null;
 
   const service = useMachine(numberInput.machine, () => {
     // An `undefined` key would override Zag's own default (min, max, step), so leave it out.
@@ -108,8 +109,14 @@
         value = toNumber(details.value);
         onValueChange?.(value);
       },
+      onFocusChange({ focused }) {
+        if (focused) committedValue = toNumber(shown);
+      },
       onValueCommit(details: numberInput.ValueChangeDetails) {
-        onValueCommit?.(toNumber(details.value));
+        const next = toNumber(details.value);
+        if (next === committedValue) return;
+        committedValue = next;
+        onValueCommit?.(next);
       },
     };
   });

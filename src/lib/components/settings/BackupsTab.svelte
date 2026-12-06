@@ -356,7 +356,7 @@
           presentation="bare"
           labelledBy="{uid}-port"
           bind:value={backupPort}
-          onchange={saveConfig}
+          onValueCommit={saveConfig}
           class="mt-1 w-full bg-bg3 border border-border rounded-[var(--radius-sm)] text-foreground py-[var(--space-1)] px-[var(--space-2)] text-sm focus:outline-none focus:ring-1 focus:ring-focus-ring"
         />
       </label>
@@ -389,7 +389,7 @@
           presentation="bare"
           labelledBy="{uid}-keep"
           bind:value={retentionCount}
-          onchange={saveConfig}
+          onValueCommit={saveConfig}
           min={1}
           class="mt-1 w-full bg-bg3 border border-border rounded-[var(--radius-sm)] text-foreground py-[var(--space-1)] px-[var(--space-2)] text-sm focus:outline-none focus:ring-1 focus:ring-focus-ring"
         />

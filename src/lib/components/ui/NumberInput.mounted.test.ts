@@ -64,6 +64,19 @@ describe('NumberInput', () => {
     expect(onValueChange).not.toHaveBeenCalled();
   });
 
+  it('commits a keyboard edit once, without committing an unchanged blur', async () => {
+    const onValueCommit = vi.fn();
+    const { input } = field({ onValueCommit });
+    input.blur();
+    expect(onValueCommit).not.toHaveBeenCalled();
+    input.focus();
+    await fireEvent.keyDown(input, { key: 'ArrowUp' });
+    await fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onValueCommit).toHaveBeenCalledWith(4);
+    input.blur();
+    expect(onValueCommit).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps an out-of-range value as typed and marks it invalid, like a native field', async () => {
     const { input } = field({ min: 1, max: 10 });
     await fireEvent.input(input, { target: { value: '12' } });
