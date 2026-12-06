@@ -710,7 +710,8 @@
     padding: var(--space-0-5, 2px) var(--space-2, 8px);
     border-radius: var(--radius-full);
     font-size: var(--font-size-caption, 12px);
-    color: var(--c);
+    /* tag colour mixed toward the text colour: the raw hue fails 4.5:1 on its tint */
+    color: color-mix(in srgb, var(--c) 60%, var(--color-foreground));
     background: color-mix(in srgb, var(--c) 14%, transparent);
     border: 1px solid color-mix(in srgb, var(--c) 30%, transparent);
   }
