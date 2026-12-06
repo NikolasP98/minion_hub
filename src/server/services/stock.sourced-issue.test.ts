@@ -28,6 +28,8 @@ import {
   findEntryByInvoice,
   cancelEntry,
   createIssueFromInvoice,
+  getLedger,
+  getRecentLedger,
   submitEntry,
   updateEntry,
   deleteEntry,
@@ -469,7 +471,7 @@ describe('additive identity migration and preflight', () => {
       [E2, '2026-03-05T00:00:00.000Z'],
       [ORPHAN, '2026-03-07T00:00:00.000Z'],
     ]);
-    // A row written afterwards gets created_at from the default and never null.
+    // An ordinary insert that omits created_at uses the default.
     await client.query(
       `INSERT INTO stk_ledger (org_id,item_id,warehouse_id,entry_id,qty_delta,qty_after,valuation_rate,value_delta,posted_at)
        VALUES ($1,$2,$3,$4,1,1,1,1,'2020-01-01T00:00:00Z')`,
@@ -481,6 +483,19 @@ describe('additive identity migration and preflight', () => {
       )
     ).rows[0];
     expect(fresh.backdated).toBe(true);
+  });
+  it('reads a null created_at during the H4 expansion', async () => {
+    const entry = await createIssueFromInvoice(ctx, input);
+    // Model a row with an explicit NULL before the follow-up constraint.
+    await client.query('UPDATE stk_ledger SET created_at = NULL WHERE entry_id = $1', [entry.id]);
+    const row = {
+      entryId: entry.id,
+      itemId: ITEM,
+      createdAt: null,
+      qtyDelta: '-2',
+    };
+    await expect(getLedger(ctx, ITEM, WH)).resolves.toEqual([expect.objectContaining(row)]);
+    await expect(getRecentLedger(ctx)).resolves.toEqual([expect.objectContaining(row)]);
   });
   it('rejects unsafe or missing CLI mode without any database access', () => {
     expect(() => validatePreflightArgs(['--read-only'])).not.toThrow();

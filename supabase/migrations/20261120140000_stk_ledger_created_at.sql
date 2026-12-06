@@ -10,6 +10,7 @@
 -- stk_ledger has FORCE ROW LEVEL SECURITY with a policy on app.current_org_id, so an actor that
 -- does not bypass RLS would update zero rows. Require the visibility this backfill depends on
 -- (same guard as 20261003170000_notification_audience_projection.sql) rather than assuming it.
+-- This is the expansion release. Keep the column nullable until a later contract migration.
 -- No BEGIN/COMMIT: the runner wraps each file in a transaction (scripts/db-migrate-core.ts).
 
 do $$ begin
@@ -35,5 +36,4 @@ do $$ begin
 end $$;
 --> statement-breakpoint
 alter table public.stk_ledger
-  alter column created_at set default now(),
-  alter column created_at set not null;
+  alter column created_at set default now();
