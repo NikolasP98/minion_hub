@@ -52,6 +52,8 @@ export const schedReminderConfig = pgTable('sched_reminder_config', {
   fromName: text('from_name'),
   /** Spec 139: hours the agent waits for a client's answer after a "no" (1-168). */
   negationWaitHours: integer('negation_wait_hours').notNull().default(24),
+  /** Spec 139 §7: test mode. Non-empty = only these phones (digits only) receive anything. */
+  testPhones: text('test_phones').array(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 

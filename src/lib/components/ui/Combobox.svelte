@@ -21,6 +21,7 @@
   import { useMachine, normalizeProps } from '@zag-js/svelte';
   import * as m from '$lib/paraglide/messages';
   import { registerLayer } from './floating-layer.svelte';
+  import { checkAccessibleName } from './accessible-name';
   import { topLayer } from './portal-in-layer';
 
   type Props = ComboboxName & {
@@ -58,6 +59,7 @@
     disabled = false,
     item: itemSnippet,
   }: Props = $props();
+  $effect(() => void checkAccessibleName('Combobox', { label, labelledBy, ariaLabel }));
 
   // ── Internal filter state ───────────────────────────────────────────────
   let filterQuery = $state('');

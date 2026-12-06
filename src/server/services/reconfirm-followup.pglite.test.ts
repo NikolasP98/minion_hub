@@ -305,6 +305,33 @@ describe('reminders turned off: the agent writes nothing (FR-007)', () => {
   });
 });
 
+describe('test mode: follow-ups reach only listed phones (spec 139 §7)', () => {
+  it('an unlisted client gets no question and nothing is claimed; clearing the list lets the agent ask', async () => {
+    await inbound('no voy a poder', -2 * H);
+    await scanConfirmationReplies(ctx, new Date()); // case opened before the list was set
+    h.config = { ...h.config, testPhones: ['51900000738'] };
+    await inbound('hola?', 60_000);
+    await handleInboundForReminders(ctx, [PHONE]);
+    await advanceCases(ctx, new Date());
+    expect(h.send).not.toHaveBeenCalled();
+    expect((await caseRow()).agent_state).toBe('none');
+    const claims = await pg.query(
+      `select 1 from sched_reconfirm_events where kind = 'agent_message'`,
+    );
+    expect(claims.rows).toHaveLength(0);
+
+    h.config = { ...h.config, testPhones: null };
+    await advanceCases(ctx, new Date());
+    expect(sentTexts()).toHaveLength(1);
+    expect((await caseRow()).agent_state).toBe('asking');
+  });
+
+  it('a listed client is asked as usual', async () => {
+    h.config = { ...h.config, testPhones: [PHONE.replace(/\D/g, '')] };
+    await openAndAsk();
+  });
+});
+
 describe('concurrent ingest + tick: one question per case', () => {
   it('two waitUntil runs and a tick at once send exactly one question', async () => {
     await inbound('no voy a poder', -2 * H);
