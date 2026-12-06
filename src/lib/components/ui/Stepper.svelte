@@ -115,22 +115,6 @@
     flex: 1;
   }
 
-  .steps-list :global(.step-trigger) {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    background: transparent;
-    border: none;
-    cursor: pointer;
-    padding: var(--space-0-5);
-    border-radius: var(--radius-sm);
-    white-space: nowrap;
-    transition: opacity var(--duration-fast);
-  }
-  .steps-list :global(.step-trigger:hover) {
-    opacity: 0.8;
-  }
-
   .step-indicator {
     width: calc(var(--control-height-xs) - var(--space-0-5));
     height: calc(var(--control-height-xs) - var(--space-0-5));
