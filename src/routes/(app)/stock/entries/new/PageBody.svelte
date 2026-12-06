@@ -1192,13 +1192,11 @@
     color: var(--color-foreground);
     font-family: inherit;
   }
-  .cell-in,
   td :global(.cell-in) {
     min-height: 1.7rem;
     padding: 0 var(--space-1);
     width: 5.5rem;
   }
-  .cell-in.num,
   td :global(.cell-in.num) {
     text-align: right;
   }

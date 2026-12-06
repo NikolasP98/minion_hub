@@ -83,9 +83,11 @@ it('builds a canje in two sections with a live value preview and posts both side
   expect(view.getByText(m.stock_exchange_party())).toBeTruthy();
   await pick(m.stock_exchange_out(), 'HA Saypha Filler');
   await pick(m.stock_exchange_in(), 'HA Saypha Volume');
-  const qtys = view.container.querySelectorAll<HTMLInputElement>('input[type="number"]');
+  const qtys = view.getAllByRole('spinbutton', { name: m.stock_field_qty() });
   expect(qtys).toHaveLength(2);
+  qtys[0].focus();
   await fireEvent.input(qtys[0], { target: { value: '20' } });
+  qtys[1].focus();
   await fireEvent.input(qtys[1], { target: { value: '20' } });
 
   const status = view.getByRole('status');
@@ -115,7 +117,7 @@ it('keeps an item from merging across sides and explains the both-sides rule', a
   const view = render(StockEntry, { data });
   await pick(m.stock_exchange_out(), 'HA Saypha Filler');
   await pick(m.stock_exchange_in(), 'HA Saypha Filler');
-  expect(view.container.querySelectorAll('input[type="number"]')).toHaveLength(2);
+  expect(view.getAllByRole('spinbutton', { name: m.stock_field_qty() })).toHaveLength(2);
   expect(view.getByText(m.stock_exchange_item_both_sides())).toBeTruthy();
 });
 
@@ -124,7 +126,8 @@ it('refuses a shortage on the form with the amounts and "Editar", and retries th
   await fireEvent.click(view.getByRole('button', { name: 'set party' }));
   await pick(m.stock_exchange_out(), 'HA Saypha Filler');
   await pick(m.stock_exchange_in(), 'HA Saypha Volume');
-  const qtys = view.container.querySelectorAll<HTMLInputElement>('input[type="number"]');
+  const qtys = view.getAllByRole('spinbutton', { name: m.stock_field_qty() });
+  qtys[0].focus();
   await fireEvent.input(qtys[0], { target: { value: '20' } });
 
   const register = view.getByRole('button', { name: m.stock_exchange_submit() });
