@@ -6,6 +6,10 @@
 
 - [components.json](https://hub.minion-ai.org/components.json): every component entry as JSON (`schemaVersion`, `components[]`). Public; generated from the component registry and the components' own types.
 
+## Docs pages
+
+Every manifest entry also has a Storybook page with the same content and its example story rendered live: `https://components.minion-ai.org/?path=/docs/reference-<id with dots as dashes>--docs`, for example [overlay.dialog](https://components.minion-ai.org/?path=/docs/reference-overlay-dialog--docs). The Storybook site needs a Minion sign-in (Cloudflare Access); `components.json` and the MCP tools carry the same text without one.
+
 ## MCP tools
 
 The hub MCP endpoint is `POST https://hub.minion-ai.org/api/mcp` (JSON-RPC 2.0, MCP protocol `2025-06-18`). Authenticate with an organization API key (`Authorization: Bearer mk_…`, scope `sandbox`) or a connector signed in to the hub. Two read-only tools answer from the same manifest:
