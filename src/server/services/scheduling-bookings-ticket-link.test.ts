@@ -123,7 +123,13 @@ const preamble = (
   } = {},
 ) => [
   [{ id: 'tk-1', humanId: 'POS-2026-00161', status: opts.status ?? 'submitted', partyId: opts.partyId ?? null }],
-  [{ id: 'ln-1', kind: opts.kind ?? 'service', bookingId: opts.bookingId ?? null, qty: opts.qty ?? '1' }],
+  [{
+    id: 'ln-1',
+    kind: opts.kind ?? 'service',
+    bookingId: opts.bookingId ?? null,
+    qty: opts.qty ?? '1',
+    finProductId: 'prod-1',
+  }],
 ];
 
 const input = { ticketId: 'tk-1', lineId: 'ln-1', eventTypeId: 'et-1', start };
@@ -312,6 +318,7 @@ describe('linkTicketLineToBooking (spec 133 US3: "Usar la cita del …")', () =>
     ['a missing or foreign appointment', [], 'booking_not_found'],
     ['a cancelled appointment', [existing({ status: 'cancelled' })], 'booking_dead'],
     ['a no-show appointment', [existing({ status: 'no_show' })], 'booking_dead'],
+    ['a different service', [existing({ productId: 'prod-2' })], 'booking_not_found'],
   ])('refuses %s', async (_name, rows, code) => {
     const { db, resolveSequence } = createMockDb();
     resolveSequence([...preamble({ partyId: 'pt-1' }), rows]);

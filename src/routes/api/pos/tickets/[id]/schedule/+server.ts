@@ -21,6 +21,7 @@ const linkSchema = z.object({
 
 const postSchema = z.object({
   lineId: z.string().uuid(),
+  bookingId: z.never().optional(),
   eventTypeId: z.string().min(1).max(200),
   start: z.coerce.date(),
   attendeeName: z.string().max(500).nullable().optional(),
@@ -64,7 +65,7 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
   await requireOrgCapability(locals, 'scheduling', 'edit');
   // A body naming `bookingId` links; otherwise it books (the union tries link first).
   const body = await parseBody(request, z.union([linkSchema, postSchema]));
-  if ('bookingId' in body) {
+  if (body.bookingId !== undefined) {
     try {
       const { booking, created, linked } = await linkTicketLineToBooking(ctx, {
         ticketId: params.id!,

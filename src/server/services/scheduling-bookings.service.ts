@@ -1054,9 +1054,10 @@ export async function linkTicketLineToBooking(
     if (!booking) throw new PosError('appointment not found', 'booking_not_found');
     if (RELEASING.has(booking.status)) throw new PosError('appointment is cancelled', 'booking_dead');
     const sale = { partyId: ticket.partyId, crmContactId: ticket.crmContactId };
-    const bothKnown = (booking.partyId || booking.crmContactId) && (sale.partyId || sale.crmContactId);
-    if (bothKnown && !(await sameClientInTx(tx, ctx.tenantId, booking, sale)))
+    if (!(await sameClientInTx(tx, ctx.tenantId, booking, sale)))
       throw new PosError('appointment belongs to another client', 'booking_other_client');
+    if (!line.finProductId || booking.productId !== line.finProductId)
+      throw new PosError('matching appointment not found', 'booking_not_found');
     const other = line.planId ? null : await chargingSaleInTx(tx, ctx.tenantId, booking.id, line.id);
     if (other)
       throw new PosError(`appointment already charged on ${other.humanId}`, 'booking_already_charged');
