@@ -1,10 +1,9 @@
 <script module lang="ts">
   import { defineMeta } from '@storybook/addon-svelte-csf';
-  import { languageTag, setLanguageTag } from '$lib/paraglide/runtime';
   import BookingCalendar from '$lib/components/scheduling/BookingCalendar.svelte';
   import type { CalendarBooking } from '$lib/components/scheduling/calendar-window';
   import type { ComponentProps } from 'svelte';
-  import { onMount } from 'svelte';
+  import BookingLifecycleFixture from './_fixtures/BookingLifecycleFixture.svelte';
 
   const appointments: CalendarBooking[] = [
     {
@@ -69,24 +68,8 @@
   });
 </script>
 
-<script lang="ts">
-  let ready = $state(false);
-  let opened = $state('');
-  onMount(() => {
-    const previous = languageTag();
-    setLanguageTag('es');
-    ready = true;
-    return () => setLanguageTag(previous);
-  });
-</script>
-
 {#snippet template(args: ComponentProps<typeof BookingCalendar>)}
-  {#if ready}
-    <div style="height: 72vh; display: flex; flex-direction: column;">
-      <BookingCalendar {...args} onopen={(id) => (opened = id)} />
-    </div>
-    <output aria-label="Cita abierta">{opened}</output>
-  {/if}
+  <BookingLifecycleFixture {...args} />
 {/snippet}
 
 <Story name="Antes" args={{ bookingLifecycle: false }} />
