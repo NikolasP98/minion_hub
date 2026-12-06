@@ -2348,20 +2348,15 @@ export interface AccountConfig extends AccountRef {
 }
 
 /**
- * Per-org CRM preferences. Resilient by design: if the `crm_settings` table or
- * the org's row is absent, returns `accounts: null` (legacy — all linked
- * accounts in scope), so harvest + the account manager work even before the
- * migration applies.
+ * Per-org CRM preferences. A missing row reads as `accounts: null` (legacy —
+ * all linked accounts in scope). A read ERROR propagates: `null` widens the
+ * harvest to every account and, saved back, would undo removals and pauses.
  */
 export async function getCrmSettings(ctx: CoreCtx): Promise<CrmSettings> {
-  try {
-    // Same single `crm_settings` reader resolveDepositRule goes through — one
-    // query, one org-scoping/missing-row contract, per-key parsing on top.
-    const value = await readCrmSettingsValue(ctx);
-    return { accounts: parseAccountConfigs(value.accounts) };
-  } catch {
-    return { accounts: null };
-  }
+  // Same single `crm_settings` reader resolveDepositRule goes through — one
+  // query, one org-scoping/missing-row contract, per-key parsing on top.
+  const value = await readCrmSettingsValue(ctx);
+  return { accounts: parseAccountConfigs(value.accounts) };
 }
 
 /**
@@ -2378,11 +2373,15 @@ export async function ensureAccountInScope(
   accountId: string,
   name: string | null,
 ): Promise<void> {
-  const { accounts } = await getCrmSettings(ctx);
-  if (accounts === null) return;
   const k = accountKey(channel, accountId);
-  if (accounts.some((c) => accountKey(c.channel, c.accountId) === k)) return;
-  await persistConfigs(ctx, [...accounts, { channel, accountId, label: name, paused: false }]);
+  await saveScope(
+    ctx,
+    (configs) =>
+      configs.some((c) => accountKey(c.channel, c.accountId) === k)
+        ? null
+        : [...configs, { channel, accountId, label: name, paused: false }],
+    { legacy: 'skip' },
+  );
 }
 
 export interface LedgerAccount {
@@ -2585,10 +2584,8 @@ export async function getAccountScope(
   return { added, available, legacy };
 }
 
-/** Current explicit configs, materializing the legacy "all linked" set on first write. */
-async function currentConfigs(ctx: CoreCtx): Promise<AccountConfig[]> {
-  const { accounts } = await getCrmSettings(ctx);
-  if (accounts !== null) return accounts;
+/** The legacy "all linked" set, materialized on an org's first scope write. */
+async function legacyConfigs(ctx: CoreCtx): Promise<AccountConfig[]> {
   // Live, never the cached display copy: this list becomes the saved harvest
   // scope (getHarvestScope), so a stale ledger would silently drop an account.
   const ledger = await listLedgerAccounts(ctx);
@@ -2600,23 +2597,63 @@ async function currentConfigs(ctx: CoreCtx): Promise<AccountConfig[]> {
   }));
 }
 
-async function persistConfigs(ctx: CoreCtx, accounts: AccountConfig[]): Promise<void> {
+const SCOPE_SAVE_ATTEMPTS = 3;
+
+/**
+ * Applies `change` to the saved account list with a compare-and-set, so two
+ * overlapping saves both land: the write only happens while the stored list
+ * is still the one `change` saw; otherwise re-read and re-apply. `change`
+ * returns null for "nothing to write". `legacy: 'skip'` leaves an org with no
+ * saved list alone; 'materialize' snapshots the live ledger first.
+ */
+async function saveScope(
+  ctx: CoreCtx,
+  change: (configs: AccountConfig[]) => AccountConfig[] | null,
+  { legacy }: { legacy: 'skip' | 'materialize' },
+): Promise<void> {
+  for (let attempt = 0; attempt < SCOPE_SAVE_ATTEMPTS; attempt++) {
+    const read = await readCrmSettingsValue(ctx);
+    const saved = parseAccountConfigs(read.accounts);
+    if (saved === null && legacy === 'skip') return;
+    // The ledger scan runs here, outside any transaction (the RLS pool has one
+    // connection; nesting withOrgCore would wait on itself).
+    const next = change(saved ?? (await legacyConfigs(ctx)));
+    if (next === null) return;
+    if (await compareAndSetAccounts(ctx, read.accounts, next)) {
+      await bustCrmList(ctx.tenantId);
+      return;
+    }
+  }
+  throw error(409, 'CRM account settings changed while saving; try again');
+}
+
+/** Writes `accounts` only if the stored list still equals `expected` (absent key = undefined). */
+async function compareAndSetAccounts(
+  ctx: CoreCtx,
+  expected: unknown,
+  accounts: AccountConfig[],
+): Promise<boolean> {
   const value = { accounts };
-  // Shallow jsonb MERGE (||), not replace — crm_settings is a per-org KV shared
-  // with other keys (e.g. winAnalysis); replacing `value` would wipe them.
-  await withOrgCore(ctx, (tx) =>
+  const rows = await withOrgCore(ctx, (tx) =>
     tx
       .insert(crmSettings)
       .values({ orgId: ctx.tenantId, value })
       .onConflictDoUpdate({
         target: crmSettings.orgId,
+        // Shallow jsonb MERGE (||), not replace — crm_settings is a per-org KV
+        // shared with other keys (e.g. winAnalysis); replacing would wipe them.
         set: {
           value: sql`coalesce(${crmSettings.value}, '{}'::jsonb) || ${JSON.stringify(value)}::jsonb`,
           updatedAt: new Date(),
         },
-      }),
+        // Compare the list itself, not updated_at: other keys' writers bump it.
+        setWhere: sql`${crmSettings.value}->'accounts' is not distinct from ${
+          expected === undefined ? null : JSON.stringify(expected)
+        }::jsonb`,
+      })
+      .returning({ orgId: crmSettings.orgId }),
   );
-  await bustCrmList(ctx.tenantId);
+  return rows.length > 0;
 }
 
 /** Add a linked account to the CRM scope (idempotent). */
@@ -2625,12 +2662,15 @@ export async function addCrmAccount(
   channel: string,
   accountId: string,
 ): Promise<void> {
-  const configs = await currentConfigs(ctx);
   const k = accountKey(channel, accountId);
-  if (!configs.some((c) => accountKey(c.channel, c.accountId) === k)) {
-    configs.push({ channel, accountId, label: null, paused: false });
-  }
-  await persistConfigs(ctx, configs);
+  await saveScope(
+    ctx,
+    (configs) =>
+      configs.some((c) => accountKey(c.channel, c.accountId) === k)
+        ? configs
+        : [...configs, { channel, accountId, label: null, paused: false }],
+    { legacy: 'materialize' },
+  );
 }
 
 /** Remove an account from the CRM scope (stops harvesting; existing contacts stay). */
@@ -2639,11 +2679,11 @@ export async function removeCrmAccount(
   channel: string,
   accountId: string,
 ): Promise<void> {
-  const configs = await currentConfigs(ctx);
   const k = accountKey(channel, accountId);
-  await persistConfigs(
+  await saveScope(
     ctx,
-    configs.filter((c) => accountKey(c.channel, c.accountId) !== k),
+    (configs) => configs.filter((c) => accountKey(c.channel, c.accountId) !== k),
+    { legacy: 'materialize' },
   );
 }
 
@@ -2654,18 +2694,21 @@ export async function updateCrmAccount(
   accountId: string,
   patch: { label?: string | null; paused?: boolean },
 ): Promise<void> {
-  const configs = await currentConfigs(ctx);
   const k = accountKey(channel, accountId);
-  const next = configs.map((c) =>
-    accountKey(c.channel, c.accountId) === k
-      ? {
-          ...c,
-          ...(patch.label !== undefined ? { label: patch.label } : {}),
-          ...(patch.paused !== undefined ? { paused: patch.paused } : {}),
-        }
-      : c,
+  await saveScope(
+    ctx,
+    (configs) =>
+      configs.map((c) =>
+        accountKey(c.channel, c.accountId) === k
+          ? {
+              ...c,
+              ...(patch.label !== undefined ? { label: patch.label } : {}),
+              ...(patch.paused !== undefined ? { paused: patch.paused } : {}),
+            }
+          : c,
+      ),
+    { legacy: 'materialize' },
   );
-  await persistConfigs(ctx, next);
 }
 
 /** Accounts the harvest should pull from. `all=true` = legacy (every account). */
