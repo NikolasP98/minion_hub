@@ -1,0 +1,22 @@
+{
+  "afterHead": "7e3af6849f4d07133aa871e9ced6c55f8165899a",
+  "story": "foundations-navigationprimitives--steps",
+  "rule": "aria-required-children",
+  "scope": "#storybook-root",
+  "axeVersion": "4.14.0",
+  "violations": [],
+  "tabs": [
+    {
+      "name": "1 Identity",
+      "current": "step"
+    },
+    {
+      "name": "2 Skills and tools",
+      "current": null
+    },
+    {
+      "name": "3 Review",
+      "current": null
+    }
+  ]
+}

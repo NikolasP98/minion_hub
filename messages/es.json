@@ -2346,6 +2346,7 @@
   "feed_snooze24h": "Posponer 24h",
   "feed_today": "Hoy",
   "files_backToList": "Volver a la lista",
+  "files_treeLabel": "Archivos del agente",
   "files_emptyDirectory": "Directorio vacío",
   "files_errorLoading": "Error al cargar el contenido del archivo.",
   "files_loading": "Cargando archivos…",

@@ -73,6 +73,59 @@ function component(
  */
 export const COMPONENT_DESIGN_REGISTRY = [
   component(
+    'navigation.stepper',
+    '$lib/components/ui/Stepper.svelte',
+    {},
+    ['current', 'completed', 'upcoming', 'linear'],
+    ['color.accent', 'color.on-accent', 'color.border'],
+    undefined,
+    {
+      summary: 'Named sequence of setup steps with a bindable active index and linked panels.',
+      keywords: ['steps', 'wizard', 'progress', 'step indicator'],
+      a11y: {
+        role: 'named tablist with step tabs and their linked tabpanels',
+        name: 'required label describes the entire sequence; each step title names its tab',
+        keys: [
+          'Arrow Left/Right or Home/End: select the adjacent or outer step in a non-linear flow',
+          'Tab: leave the step list for the current panel',
+        ],
+        focus: 'moves with non-linear keyboard navigation; linear flows provide separate actions',
+      },
+      do: [
+        'Render a panel with getContentProps for every step and keep form validation in the flow',
+      ],
+      dont: ['Use step triggers to bypass a validation requirement in a linear flow'],
+      example: 'foundations-navigationprimitives--steps',
+      replaces: ['direct Zag steps chrome in multi-step forms'],
+    },
+  ),
+  component(
+    'navigation.tree-list',
+    '$lib/components/ui/TreeList.svelte',
+    {},
+    ['expanded', 'collapsed', 'selected', 'focus-visible'],
+    ['color.text-primary', 'color.surface-2', 'color.accent'],
+    undefined,
+    {
+      summary: 'Named, single-selection hierarchical list backed by a Zag tree collection.',
+      keywords: ['tree', 'files', 'hierarchy', 'directory', 'expand'],
+      a11y: {
+        role: 'tree with treeitems and nested groups',
+        name: 'required label describes the tree; the collection supplies item names',
+        keys: [
+          'Arrow Up/Down or Home/End: navigate visible items',
+          'Arrow Right/Left: expand, collapse, or move between levels',
+          'Enter or Space: select a leaf or toggle a branch',
+        ],
+        focus: 'one tab stop represents the focused tree item',
+      },
+      do: ['Use stable unique values and apply all Zag props when supplying custom rows'],
+      dont: ['Use a tree for controls or content without a hierarchy'],
+      example: 'foundations-navigationprimitives--files',
+      replaces: ['direct Zag tree root and list wrappers'],
+    },
+  ),
+  component(
     'primitive.button',
     '@minion-stack/ui#Button',
     {
