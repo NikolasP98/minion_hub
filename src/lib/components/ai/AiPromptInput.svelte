@@ -35,7 +35,7 @@
     onstop?: () => void;
     onattach?: () => void;
     onremoveattachment?: (id: string) => void;
-    /** Runs first; call `preventDefault()` to claim the key (history, mentions). */
+    /** After IME confirmation is excluded, runs first; preventDefault claims the key. */
     onkeydown?: (e: KeyboardEvent) => void;
     /** Allow sending with an empty draft (e.g. attachments only). */
     allowEmpty?: boolean;
@@ -107,7 +107,6 @@
   }
 
   function keydown(e: KeyboardEvent) {
-    // TODO(handoff): qualify Safari compositionend-before-Enter/229; meta proposals/2026-12-01-hub-modern-web-deeper.md D-01.
     if (isComposingEnter(e)) return;
     onkeydown?.(e);
     if (e.defaultPrevented) return;

@@ -287,7 +287,6 @@
   // Popover-aware keys: arrows/enter/tab/escape drive the menu when it's open,
   // otherwise Enter sends. Mod+Enter always forces capture. Shift+Enter = newline.
   function onKeydown(e: KeyboardEvent) {
-    // TODO(handoff): guard composition before suggestion choice and send; meta proposals/2026-12-01-hub-modern-web-deeper.md D-01.
     if (isComposingEnter(e)) return;
     if (menuOpen) {
       if (e.key === 'ArrowDown') {

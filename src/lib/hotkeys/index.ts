@@ -66,7 +66,6 @@ export type {
  * ```
  */
 export function submitOnEnter(submit: HotkeyCallback) {
-  // TODO(handoff): guard IME confirmation and Safari Enter/229 before submission; meta proposals/2026-12-01-hub-modern-web-deeper.md D-01.
   return composingSafeSubmit('Enter', submit);
 }
 

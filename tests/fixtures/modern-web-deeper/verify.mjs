@@ -55,10 +55,13 @@ try {
         route.request().url().startsWith(base) ? route.continue() : route.abort(),
       );
       await context.routeWebSocket('**/*', (route) => route.close());
-      if (name === 'IME-shared-mod-control') await context.addInitScript(() => {
-        Object.defineProperty(navigator, 'platform', {get: () => 'Linux x86_64'});
-        Object.defineProperty(navigator, 'userAgent', {get: () => 'Synthetic Linux hotkey platform'});
-      });
+      if (name === 'IME-shared-mod-control')
+        await context.addInitScript(() => {
+          Object.defineProperty(navigator, 'platform', { get: () => 'Linux x86_64' });
+          Object.defineProperty(navigator, 'userAgent', {
+            get: () => 'Synthetic Linux hotkey platform',
+          });
+        });
       if (name === 'IME-shared-mod-meta-emulated')
         await context.addInitScript(() =>
           Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' }),
@@ -80,7 +83,9 @@ try {
         });
       const page = await context.newPage();
       page.setDefaultTimeout(5000);
-      const modifier = await page.evaluate(() => /mac/i.test(navigator.platform + navigator.userAgent) ? 'Meta' : 'Control');
+      const modifier = await page.evaluate(() =>
+        /mac/i.test(navigator.platform + navigator.userAgent) ? 'Meta' : 'Control',
+      );
       page.on('pageerror', (error) => {
         pageErrors.push(String(error));
         console.error(engine, name, 'PAGE ERROR', String(error));
@@ -204,9 +209,28 @@ try {
             initial === 'true' ? 'false' : 'true',
           );
           await target.focus();
-          await page.keyboard.press('Space');
+          observations.push({
+            phase: 'before-Space',
+            selector,
+            focus: await target.evaluate((el) => ({
+              owns: el === document.activeElement,
+              active: document.activeElement?.outerHTML.slice(0, 200),
+            })),
+          });
+          await target.press('Space');
+          await expect(target).toBeFocused();
+          observations.push({
+            phase: 'after-Space',
+            selector,
+            focus: await target.evaluate((el) => ({
+              owns: el === document.activeElement,
+              expanded: el.getAttribute('aria-expanded'),
+              active: document.activeElement?.outerHTML.slice(0, 200),
+            })),
+          });
           await expect(target).toHaveAttribute('aria-expanded', initial);
-          await page.keyboard.press('Enter');
+          await target.press('Enter');
+          await expect(target).toBeFocused();
           await expect(target).toHaveAttribute(
             'aria-expanded',
             initial === 'true' ? 'false' : 'true',
@@ -470,7 +494,11 @@ try {
           } else {
             if (name === 'ESC-popover-fallback')
               await page.locator('.fa-root').evaluate((el) => el.removeAttribute('popover'));
-            if(name==='ESC-focus-redirect'){await page.locator('#outside').focus();await page.keyboard.press(`${modifier}+j`);await panel().waitFor();}else await openAssistant();
+            if (name === 'ESC-focus-redirect') {
+              await page.locator('#outside').focus();
+              await page.keyboard.press(`${modifier}+j`);
+              await panel().waitFor();
+            } else await openAssistant();
             if (!['ESC-page-focus', 'ESC-panel-focus'].includes(name)) await focusedModal();
           }
           observations.push(
@@ -558,9 +586,15 @@ try {
             await expect(panel()).toBeVisible();
             if (name === 'ESC-focus-redirect') {
               await panel().getByRole('button').first().focus();
-              await page.locator('#outside').evaluate(el => el.addEventListener('focus', () => document.querySelector('#redirect').focus(), {once:true}));
+              await page
+                .locator('#outside')
+                .evaluate((el) =>
+                  el.addEventListener('focus', () => document.querySelector('#redirect').focus(), {
+                    once: true,
+                  }),
+                );
               await page.keyboard.press('Escape');
-              await panel().waitFor({state:'detached'});
+              await panel().waitFor({ state: 'detached' });
               await expect(page.locator('#redirect')).toBeFocused();
             }
             if (name === 'ESC-modal-first-close') {
