@@ -187,6 +187,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
 });
 
 describe('/scheduling/bookings load — pinned key set', () => {
@@ -304,6 +305,21 @@ describe('/scheduling/bookings load — pinned key set', () => {
 });
 
 describe('/pos/appointments load — pinned key set', () => {
+  it('opts an allow-listed org into lifecycle presentation without rewriting wire bookings', async () => {
+    vi.stubEnv('HUB_BOOKING_LIFECYCLE_134_ORG_IDS', CTX.tenantId);
+    const { load } = await import('../../pos/appointments/+page.server');
+    const result = body(
+      await load({
+        cookies: NO_COOKIES,
+        locals: { orgKind: 'business', moduleStates: { stock: true } },
+        depends: vi.fn(),
+        url: POS_URL(),
+      } as never),
+    );
+    expect(result.bookingLifecycle).toBe(true);
+    expect(result.bookings).toEqual([expect.objectContaining({ id: 'b1', status: 'accepted' })]);
+  });
+
   it('returns a POS-shaped key set with a view-derived window and no contact scoping', async () => {
     const { load } = await import('../../pos/appointments/+page.server');
     const depends = vi.fn();
@@ -624,6 +640,22 @@ describe('/scheduling/calendar load — pinned key set', () => {
   const parent = (calendar: unknown) =>
     vi.fn().mockResolvedValue({ preferences: { preferences: { calendar } } });
   const parentWithPref = () => parent({ showInheritedTags: false });
+
+  it('opts the same organization into the team calendar presentation', async () => {
+    vi.stubEnv('HUB_BOOKING_LIFECYCLE_134_ORG_IDS', CTX.tenantId);
+    const { load } = await import('../calendar/+page.server');
+    const result = body(
+      await load({
+        cookies: NO_COOKIES,
+        locals: { orgKind: 'business', moduleStates: { stock: true } },
+        depends: vi.fn(),
+        url: new URL('http://localhost/scheduling/calendar'),
+        parent: parentWithPref(),
+      } as never),
+    );
+    expect(result.bookingLifecycle).toBe(true);
+    expect(result.bookings).toEqual([expect.objectContaining({ id: 'b1', status: 'accepted' })]);
+  });
 
   it('shares the POS calendar window read, without the POS-only halves', async () => {
     const { load } = await import('../calendar/+page.server');

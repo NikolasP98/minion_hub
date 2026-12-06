@@ -378,7 +378,7 @@
   // "Personal" filter's own option list, which must never narrow to whatever
   // is currently selected (that would make unpicked staff unreachable).
   const lifecycleDay = createBookingLifecycleDay(
-    () => data.bookingLifecycle,
+    () => data.bookingLifecycle === true,
     () => data.orgTz,
   );
   const bookingFilter = createBookingFilter({
@@ -1338,7 +1338,6 @@
             eventTypes={data.eventTypes}
             timeZone={data.orgTz}
             lifecycleToday={lifecycleDay.day}
-            bookingLifecycle={data.bookingLifecycle}
             {customValues}
             scopeKey="pos:scheduling.bookings"
             onopen={(id) => (detailId = id)}
@@ -1382,6 +1381,7 @@
           features={{ agenda: compactCalendar, tapSummary: true }}
           date={currentDay}
           timeZone={data.orgTz}
+          bookingLifecycle={data.bookingLifecycle}
           {mutationScope}
           bookings={shownBookings}
           resources={visibleResources}

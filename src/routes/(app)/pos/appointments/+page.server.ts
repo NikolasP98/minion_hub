@@ -115,7 +115,7 @@ export const load: PageServerLoad = async ({ locals, depends, url, cookies }) =>
     pos: {
       day,
       orgTz,
-      bookingLifecycle: bookingLifecycleEnabled(sched.tenantId),
+      ...(bookingLifecycleEnabled(sched.tenantId) ? { bookingLifecycle: true } : {}),
       calendarScope: calendarWindowScope(sched.tenantId, orgTz),
       view,
       pageView,

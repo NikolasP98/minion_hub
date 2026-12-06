@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { blockDetail, statusIcon, STATUS_ICONS } from './block-label';
-import { Circle } from 'lucide-svelte';
+import { Circle, Clock } from 'lucide-svelte';
 import { BOOKING_STATUSES } from './booking-status';
+import { TO_CLOSE } from './booking-lifecycle';
 
 describe('blockDetail', () => {
   const parts = { day: 'Tuesday, September 8', start: '10:00', end: '10:45', status: 'Confirmed' };
@@ -21,9 +22,10 @@ describe('blockDetail', () => {
 });
 
 describe('statusIcon', () => {
-  it('maps the six ids and falls back to Circle', () => {
-    expect(Object.keys(STATUS_ICONS).sort()).toEqual([...BOOKING_STATUSES].sort());
+  it('maps editable statuses and the clock-owned status without making it editable', () => {
+    expect(Object.keys(STATUS_ICONS).sort()).toEqual([...BOOKING_STATUSES, TO_CLOSE].sort());
     for (const id of BOOKING_STATUSES) expect(statusIcon(id)).not.toBe(Circle);
+    expect(statusIcon(TO_CLOSE)).toBe(Clock);
     expect(statusIcon('weird')).toBe(Circle);
   });
 });

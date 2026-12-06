@@ -114,7 +114,7 @@ export const load: PageServerLoad = async ({ locals, depends, url, parent, cooki
     scheduling: {
       day,
       orgTz,
-      bookingLifecycle: bookingLifecycleEnabled(ctx.tenantId),
+      ...(bookingLifecycleEnabled(ctx.tenantId) ? { bookingLifecycle: true } : {}),
       calendarScope: calendarWindowScope(ctx.tenantId, orgTz),
       view,
       pageView,

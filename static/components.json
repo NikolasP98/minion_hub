@@ -5064,7 +5064,7 @@
         },
         {
           "name": "columns",
-          "type": "readonly { id: string; label: string; color?: string | null | undefined; }[]",
+          "type": "readonly { id: string; label: string; color?: string | null | undefined; readOnly?: boolean | undefined; }[]",
           "required": true
         },
         {

@@ -332,7 +332,7 @@
   const customValues = createBookingCustomValues();
   // ── ONE filter for calendar / table / board (same kit as pos/appointments) ──
   const lifecycleDay = createBookingLifecycleDay(
-    () => data.bookingLifecycle,
+    () => data.bookingLifecycle === true,
     () => data.orgTz,
   );
   const bookingFilter = createBookingFilter({
