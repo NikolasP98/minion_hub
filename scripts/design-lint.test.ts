@@ -145,7 +145,7 @@ describe('raw dialogs and form controls (AI-ready S5)', { timeout: 30_000 }, () 
     writeFileSync(
       join(root, 'src/form.svelte'),
       [
-        // Offenders: 2 dialogs, 3 text inputs, 1 number, 1 checkbox, 2 date inputs.
+        // Offenders: 2 dialogs, 3 text inputs, 1 number, 1 checkbox, 2 date inputs, 1 radio.
         '<dialog bind:this={el}>…</dialog>',
         '<div role="alertdialog" aria-modal="true">…</div>',
         '<input bind:value={name} oninput={(e) => set(e.currentTarget.value)} />',
@@ -154,6 +154,7 @@ describe('raw dialogs and form controls (AI-ready S5)', { timeout: 30_000 }, () 
         '<input type="number" min="0" />',
         '<input\n  type="checkbox"\n  bind:checked={on}\n/>',
         '<input type="date" />',
+        '<input\n  type="radio"\n  bind:group={refund}\n  value="cash"\n/>',
         "<input type={withTime ? 'datetime-local' : 'date'} />",
         // Not counted: no rule for these types, comments, a CSS selector, the primitives.
         '<input type="file" /><input type="range" /><input type="hidden" />',
@@ -178,9 +179,11 @@ describe('raw dialogs and form controls (AI-ready S5)', { timeout: 30_000 }, () 
     expect(out).toMatch(/raw-number-input\s+1\b/);
     expect(out).toMatch(/raw-checkbox\s+1\b/);
     expect(out).toMatch(/raw-date-input\s+2\b/);
+    expect(out).toMatch(/raw-radio\s+1\b/);
     // The message names the primitive to use instead.
     expect(out).toContain('use Checkbox from @minion-stack/ui');
     expect(out).toContain('until S7 adds NumberInput');
+    expect(out).toContain('use Radio from @minion-stack/ui');
   });
 
   it('fails a new raw element in a changed file and lets the ceiling drop after removal', () => {
