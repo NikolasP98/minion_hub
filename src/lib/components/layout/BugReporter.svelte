@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import {
     X,
     Flame,
@@ -27,17 +28,19 @@
   import DraggableWindow from '$lib/components/ui/foundations/DraggableWindow.svelte';
 
   let screenshotOpen = $state(false);
+  let minimizedPill = $state<HTMLDivElement>();
 
   // The report opens docked bottom-right, where the old card sat (420 wide, 20 px margins).
   const WIN_W = 420;
+  const WIN_MAX_H = 660;
   let winX = $state(0);
   let winY = $state(0);
-  let winH = $state(560);
+  let winH = $state(WIN_MAX_H);
 
   const isOpen = $derived(bugReporter.phase === 'previewing');
   $effect.pre(() => {
     if (!isOpen) return;
-    winH = Math.min(560, window.innerHeight - 40);
+    winH = Math.min(WIN_MAX_H, window.innerHeight - 40);
     winX = Math.max(8, window.innerWidth - WIN_W - 20);
     winY = Math.max(8, window.innerHeight - winH - 20);
   });
@@ -54,6 +57,14 @@
 
   function openScreenshotDialog() {
     screenshotOpen = true;
+  }
+
+  async function minimizeDraft() {
+    minimizeReport();
+    await tick();
+    // A restore button is replaced when the draft expands. If the shared window
+    // couldn't restore focus to its original opener, focus the newly mounted pill.
+    if (document.activeElement === document.body) minimizedPill?.querySelector('button')?.focus();
   }
 
   const severityOptions = $derived([
@@ -117,7 +128,7 @@
     bind:y={winY}
     width={WIN_W}
     bind:height={winH}
-    onclose={minimizeReport}
+    onclose={minimizeDraft}
   >
     {#snippet toolbar()}
       <Button
@@ -126,7 +137,6 @@
         onclick={cancelReport}
         class="text-muted hover:text-destructive transition-colors p-0.5 rounded"
         aria-label={m.a11y_discard_report()}
-        title="Discard (ESC ESC)"
       >
         <Trash2 size={iconSizes.sm} />
       </Button>
@@ -290,6 +300,7 @@
 <!-- Minimized pill -->
 {#if isMinimized}
   <div
+    bind:this={minimizedPill}
     data-no-capture
     class="fixed bottom-5 right-5 z-[var(--layer-debug)] flex items-center gap-2 bg-bg2 border border-border rounded-full shadow-lg overflow-hidden"
   >
