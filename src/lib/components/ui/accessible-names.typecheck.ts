@@ -8,6 +8,7 @@ import type { ComponentProps, Snippet } from 'svelte';
 import type { Input, Select, Textarea } from '@minion-stack/ui';
 import type { FormControlProps } from './foundations/FormField.svelte';
 import type Combobox from './Combobox.svelte';
+import type NumberInput from './NumberInput.svelte';
 import type PickerCombobox from './PickerCombobox.svelte';
 import type Popover from './Popover.svelte';
 import type ProgressBar from './ProgressBar.svelte';
@@ -82,3 +83,13 @@ const hubSelect = { value: 1, size: 'xs' as const, options: [{ value: 1, label: 
 ({ ...hubSelect, ...control }) satisfies HubSelectProps;
 // @ts-expect-error a hub select with no name
 hubSelect satisfies HubSelectProps;
+
+// S7: NumberInput takes the same FieldName as the package fields.
+type NumberInputProps = ComponentProps<typeof NumberInput>;
+const numberInput = { value: 3, min: 0 };
+({ ...numberInput, label: 'Rounds' }) satisfies NumberInputProps;
+({ ...numberInput, labelledBy: 'rounds-heading' }) satisfies NumberInputProps;
+({ ...numberInput, ariaLabel: 'Rounds' }) satisfies NumberInputProps;
+({ ...numberInput, ...control }) satisfies NumberInputProps;
+// @ts-expect-error a number input with no name
+numberInput satisfies NumberInputProps;

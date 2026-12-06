@@ -260,11 +260,61 @@ export const COMPONENT_DESIGN_REGISTRY = [
         'Use `type="email"` / `"url"` so phones show the right keyboard',
       ],
       dont: [
-        'Hand-write a text or number <input> (lint: raw-text-input, raw-number-input)',
+        'Hand-write a text <input> (lint: raw-text-input)',
+        'Use `type="number"` for a number: use form.number-input',
         'Put the label text in `placeholder` only',
       ],
       example: 'atoms-inputs-input--default',
       replaces: ['raw <input>'],
+    },
+  ),
+  component(
+    'form.number-input',
+    '$lib/components/ui/NumberInput.svelte',
+    { size: ['sm', 'md'], presentation: ['field', 'bare'] },
+    ['empty', 'filled', 'focus-visible', 'out-of-range', 'invalid', 'disabled', 'readonly'],
+    ['color.field.*', 'space.control.*', 'radius.control', 'type.body'],
+    {
+      variantTypes: {
+        size: { typeName: 'NumberInputSize' },
+        presentation: { typeName: 'NumberInputPresentation' },
+      },
+    },
+    {
+      summary:
+        'A field for one number (Zag number-input): binds a `number | null`, steps with the arrow keys, and marks a value outside `min`–`max` as invalid. For money shown as text use formatMoney; for a range of numbers use two of these.',
+      keywords: [
+        'number input',
+        'numeric field',
+        'spinbutton',
+        'quantity',
+        'stepper field',
+        'integer',
+        'decimal',
+      ],
+      a11y: {
+        role: 'spinbutton (aria-roledescription "numberfield", aria-valuenow / valuemin / valuemax)',
+        name: 'required by type (FieldName): `label` (a visible <label>), `labelledBy` / `aria-labelledby` (the id of a visible label elsewhere, such as a column header or the hub FormField label) or `ariaLabel` / `aria-label` when nothing on screen names it',
+        keys: [
+          'type: digits, one decimal point and a leading minus only',
+          'Arrow Up / Arrow Down: add or remove one `step`',
+          'Page Up / Page Down (or Shift + Arrow): ten steps',
+          'Home / End: jump to `min` / `max`',
+          'Enter: commit (`onValueCommit`)',
+        ],
+        focus: 'native text input; aria-invalid when out of range or `invalid`',
+      },
+      do: [
+        'Bind a number: `bind:value={qty}` (it is `null` while the field is empty)',
+        'Set `min`, `max` and `step` so the arrow keys move in useful amounts',
+        'Use `presentation="bare"` and `class` only to keep an existing local look; new fields use the default',
+      ],
+      dont: [
+        'Hand-write <input type="number"> (lint: raw-number-input)',
+        'Clamp or round in `oninput`: set `min` / `max` / `step` and read the value on commit',
+      ],
+      example: 'atoms-inputs-numberinput--default',
+      replaces: ['raw <input type="number">', 'Input type="number"'],
     },
   ),
   component(

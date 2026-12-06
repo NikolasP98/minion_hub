@@ -13,6 +13,7 @@ export { default as PageHeader } from './PageHeader.svelte';
 export { default as Select } from './Select.svelte';
 export { default as MultiSelectFilter } from './MultiSelectFilter.svelte';
 export { default as Toggle } from './Toggle.svelte';
+export { default as NumberInput } from './NumberInput.svelte';
 export { default as Tabs } from './Tabs.svelte';
 export { default as SegmentedControl } from './SegmentedControl.svelte';
 export { default as EmptyState } from './EmptyState.svelte';
@@ -41,6 +42,11 @@ export type { ModalProps, ModalSize } from './Modal.svelte';
 export type { SelectProps, SelectSize, SelectOption, SelectValue } from './Select.svelte';
 export type { MultiSelectOption } from './MultiSelectFilter.svelte';
 export type { ToggleProps, ToggleSize } from './Toggle.svelte';
+export type {
+  NumberInputProps,
+  NumberInputSize,
+  NumberInputPresentation,
+} from './NumberInput.svelte';
 export type { SpinnerProps, SpinnerSize } from './Spinner.svelte';
 export type { SkeletonProps } from './Skeleton.svelte';
 export type { TabsSize, TabItem } from './Tabs.svelte';
