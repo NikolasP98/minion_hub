@@ -326,6 +326,7 @@
 
       <!-- Sort -->
       <Select
+        ariaLabel={m.common_sortBy()}
         bind:value={sortBy}
         size="xs"
         class="text-xs h-[var(--control-height-sm)] py-0 px-2 bg-bg3 text-foreground border border-border rounded-md focus:outline-none focus:border-[var(--color-brand-pink)] [color-scheme:dark] cursor-pointer transition-colors"
@@ -370,6 +371,7 @@
     <div class="flex items-center gap-2 px-4 pb-2.5">
       <!-- Status filter -->
       <Select
+        ariaLabel={m.common_status()}
         bind:value={statusFilter}
         size="xs"
         class="text-xs h-[var(--control-height-xs)] py-0 px-2 bg-bg3 text-muted-foreground border border-border rounded-md focus:outline-none [color-scheme:dark] cursor-pointer transition-colors hover:text-foreground"

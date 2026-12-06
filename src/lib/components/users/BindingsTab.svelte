@@ -178,12 +178,12 @@
             placeholder={m.bindings_peerIdPlaceholder()}
             bind:value={addPeerId}
           />
-          <Select bind:value={addChannel} size="sm">
+          <Select ariaLabel={m.usersui_channel()} bind:value={addChannel} size="sm">
             {#each CHANNELS as c (c)}
               <option value={c}>{c}</option>
             {/each}
           </Select>
-          <Select bind:value={addKind} size="sm">
+          <Select ariaLabel={m.misc_type()} bind:value={addKind} size="sm">
             <option value="dm">DM</option>
             <option value="group">Group</option>
           </Select>

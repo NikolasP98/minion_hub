@@ -163,9 +163,9 @@ jobs:
           path: test-results/a11y/report.json
           if-no-files-found: warn
 
-  # pull_request only: needs the PR's base sha + labels from the event payload,
-  # neither of which exist on a push build. No `bun install` — the script has
-  # zero third-party imports (node:fs/child_process/path/url only).
+  # Pull requests only: the checkout is GitHub's PR merge commit. Diff against
+  # its first parent, not the event's base SHA, which can lag behind that commit.
+  # Labels still come from the event. The scripts need no `bun install`.
   migration-seed-pairing:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -173,7 +173,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # The diff's base commit must be reachable locally.
+          # Keep the checked-out PR merge commit and its parents available.
           fetch-depth: 0
 
       - name: Setup Bun
@@ -182,10 +182,10 @@ jobs:
           bun-version: 1.4.4
 
       - name: Migration/seed pairing check (spec §6 rule 1)
-        run: bun scripts/qa/check-migration-seed-pairing.ts
+        run: bun scripts/qa/check-migration-seed-pairing.ts --base 'HEAD^1'
 
       - name: Migration expand-then-contract check (contract-step label to allow)
-        run: bun scripts/qa/check-migration-compat.ts
+        run: bun scripts/qa/check-migration-compat.ts --base 'HEAD^1'
 
   crm-deposit-rule-postgres:
     runs-on: ubuntu-latest
@@ -1037,6 +1037,40 @@ jobs:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/critical-playwright-browsers
           MINION_CRITICAL_RUN_ROOT: ${{ runner.temp }}/critical-journeys-run
         run: bun run test:critical-journeys
+
+      # Reuse this job's installed three-engine cache; each fixture owns and
+      # closes its loopback server/contexts before the next one starts.
+      - name: Qualify the original 87 interaction pairs
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/critical-playwright-browsers
+          MODERN_WEB_OUT: ${{ runner.temp }}/modern-web-five/build
+          MODERN_WEB_EVIDENCE: ${{ runner.temp }}/modern-web-five/evidence
+          NODE_OPTIONS: --max-old-space-size=3072
+        run: |
+          node --test tests/fixtures/modern-web-five/qualification.test.mjs
+          node tests/fixtures/modern-web-five/build.mjs
+          node tests/fixtures/modern-web-five/verify.mjs
+
+      - name: Qualify the 114 composition, disclosure and Escape pairs
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/critical-playwright-browsers
+          MODERN_WEB_OUT: ${{ runner.temp }}/modern-web-deeper/build
+          MODERN_WEB_EVIDENCE: ${{ runner.temp }}/modern-web-deeper/evidence
+          NODE_OPTIONS: --max-old-space-size=3072
+        run: |
+          node --test tests/fixtures/modern-web-deeper/qualification.test.mjs
+          node tests/fixtures/modern-web-deeper/build.mjs
+          node tests/fixtures/modern-web-deeper/verify.mjs
+
+      - name: Retain interaction qualification receipts and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: interaction-contracts-browser
+          path: |
+            ${{ runner.temp }}/modern-web-five/evidence
+            ${{ runner.temp }}/modern-web-deeper/evidence
+          if-no-files-found: error
 
       - name: Retain critical journey receipt and failures
         if: always()

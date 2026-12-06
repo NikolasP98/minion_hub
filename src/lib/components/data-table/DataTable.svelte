@@ -4462,6 +4462,7 @@
                     >
                       {#if isEditing && t === 'select'}
                         <Select
+                          ariaLabel={colLabel(c)}
                           size="xs"
                           selectClass="dt-inp"
                           value={editVal}
@@ -4642,6 +4643,7 @@
                     </p>
                   {/if}
                   <Select
+                    ariaLabel={m.data_table_bulk_edit()}
                     size="xs"
                     value={resolvedBulkEditKey ?? ''}
                     options={bulkEditAllCols.map((c) => ({ value: c.key, label: colLabel(c) }))}
@@ -4661,6 +4663,7 @@
                         />
                       {:else if rules.type === 'select'}
                         <Select
+                          ariaLabel={m.data_table_bulk_edit_value()}
                           size="xs"
                           value={bulkEditOptions[0] ?? ''}
                           options={rules.options
@@ -4712,6 +4715,7 @@
                         />
                       {:else if bt === 'select'}
                         <Select
+                          ariaLabel={m.data_table_bulk_edit_value()}
                           size="xs"
                           value={bulkEditValue}
                           options={bulkEditColumn.options?.() ?? []}

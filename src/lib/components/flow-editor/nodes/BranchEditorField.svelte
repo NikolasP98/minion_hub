@@ -138,6 +138,7 @@
 
 {#if aiEnabled && (value.mode === 'llm' || value.mode === 'hybrid')}
   <Select
+    ariaLabel={m.common_model()}
     size="sm"
     class="text-[length:var(--font-size-telemetry)] bg-bg3 border border-border rounded px-1 py-0.5 text-foreground"
     fieldClass="mb-2 w-full"
@@ -180,6 +181,7 @@
       {#if value.mode === 'rule' || value.mode === 'hybrid'}
         <div class="flex items-center gap-1 mt-1">
           <Select
+            ariaLabel={m.common_operator()}
             size="sm"
             class="text-[length:var(--font-size-telemetry)] bg-bg3 border border-border rounded px-0.5 py-0.5 text-foreground"
             value={branch.rule?.op ?? 'contains'}

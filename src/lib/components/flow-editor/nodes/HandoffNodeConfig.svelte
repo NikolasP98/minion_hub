@@ -12,6 +12,7 @@
   import { hasFeature } from '$lib/access/premium';
 
   let { nodeId }: { nodeId: string } = $props();
+  const uid = $props.id();
   const node = $derived(flowEditorState.nodes.find((n) => n.id === nodeId));
   const data = $derived((node?.data ?? {}) as HandoffNodeData);
 
@@ -82,8 +83,12 @@
     </label>
   {/if}
   <label class="flex flex-col gap-1">
-    <span class="text-[length:var(--font-size-caption)] font-medium text-foreground">Language</span>
+    <span
+      id="{uid}-language"
+      class="text-[length:var(--font-size-caption)] font-medium text-foreground">Language</span
+    >
     <Select
+      labelledBy="{uid}-language"
       size="sm"
       class="text-xs bg-bg3 border border-border rounded px-2 py-1 text-foreground"
       value={data.language ?? 'es'}

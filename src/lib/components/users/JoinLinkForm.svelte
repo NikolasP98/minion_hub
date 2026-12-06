@@ -106,6 +106,7 @@
   <div class="grid grid-cols-2 gap-3">
     {#if organizations.length > 1}
       <Select
+        ariaLabel={m.nav_organization()}
         bind:value={inviteOrg}
         size="sm"
         onchange={(value) => {
@@ -118,7 +119,7 @@
         {/each}
       </Select>
     {/if}
-    <Select bind:value={inviteRole} size="sm">
+    <Select ariaLabel={m.users_inviteRole()} bind:value={inviteRole} size="sm">
       {#each inviteRoles as r (r.key)}
         <option value={r.key}>{r.name}</option>
       {/each}

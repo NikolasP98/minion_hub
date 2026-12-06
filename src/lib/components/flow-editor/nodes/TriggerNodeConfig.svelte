@@ -65,10 +65,13 @@
 <div class="px-3 py-3 flex flex-col gap-3">
   <!-- Event -->
   <div class="flex flex-col gap-1">
-    <label for="tr-event" class="text-[length:var(--font-size-caption)] font-medium text-foreground"
-      >Event</label
+    <label
+      id="tr-event-label"
+      for="tr-event"
+      class="text-[length:var(--font-size-caption)] font-medium text-foreground">Event</label
     >
     <Select
+      labelledBy="tr-event-label"
       size="sm"
       id="tr-event"
       class="text-xs bg-bg3 border border-border rounded px-2 py-1 text-foreground"
@@ -114,6 +117,7 @@
         <div class="flex items-center gap-1.5">
           <!-- Channel -->
           <Select
+            ariaLabel={m.common_channel()}
             size="sm"
             class="text-xs bg-bg3 border border-border rounded px-2 py-1 text-foreground capitalize"
             fieldClass="min-w-0 flex-1"
@@ -142,6 +146,7 @@
         <!-- Account (linked) -->
         {#if s.channel}
           <Select
+            ariaLabel={m.common_account()}
             size="sm"
             class="text-[length:var(--font-size-caption)] bg-bg3 border border-border rounded px-2 py-1 text-foreground"
             fieldClass="w-full"

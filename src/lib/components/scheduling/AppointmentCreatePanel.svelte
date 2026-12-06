@@ -240,7 +240,7 @@
   {#if checkupMode && treatments.length}
     <FormField label={m.appt_checkup_follow_label()}>
       {#snippet children(field)}
-        <Select id={field.id} bind:value={followPick}>
+        <Select {...field} bind:value={followPick}>
           <option value="">{m.appt_checkup_follow_pick()}</option>
           {#each treatments as t (t.lineId)}
             <option value={t.lineId}>
@@ -259,7 +259,7 @@
   {#if drawable.length}
     <FormField label={m.appt_new_draw_from_package()}>
       {#snippet children(field)}
-        <Select id={field.id} bind:value={grantPick}>
+        <Select {...field} bind:value={grantPick}>
           <option value="">{m.appt_new_draw_pick()}</option>
           {#each drawable as g (g.grant.id)}
             <option value={g.grant.id}>

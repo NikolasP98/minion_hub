@@ -321,6 +321,7 @@ export const COMPONENT_DESIGN_REGISTRY = [
       ],
       dont: [
         'Hand-write <select> (lint: native-select)',
+        'Leave a hub $lib/components/ui Select unnamed (a type error; lint: unnamed-select)',
         'Use it for searchable or long lists: use the hub Combobox or Picker',
       ],
       example: 'atoms-inputs-select--default',
@@ -383,8 +384,13 @@ export const COMPONENT_DESIGN_REGISTRY = [
         'Wrap the group in form.fieldset so the question is the legend',
         'Bind `group` to the chosen value',
       ],
-      dont: ['A single radio on its own', 'More than about six radios: use a Select'],
+      dont: [
+        'A single radio on its own',
+        'More than about six radios: use a Select',
+        'Hand-write <input type="radio"> (lint: raw-radio)',
+      ],
       example: 'atoms-inputs-radio--group',
+      replaces: ['raw <input type="radio">'],
     },
   ),
   component(

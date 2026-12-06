@@ -513,6 +513,7 @@
     <label class="field">
       <span class="t-caption">{m.sched_kind_label()}</span>
       <Select
+        ariaLabel={m.sched_kind_label()}
         value={kindId}
         onchange={(v) => {
           kindId = String(v);
