@@ -185,7 +185,7 @@
         },
         {
           "name": "children",
-          "type": "never",
+          "type": "Snippet<[]>",
           "required": "conditional"
         },
         {
@@ -249,7 +249,7 @@
       "props": [
         {
           "name": "children",
-          "type": "never",
+          "type": "Snippet<[]>",
           "required": "conditional"
         },
         {

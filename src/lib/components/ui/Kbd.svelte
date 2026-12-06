@@ -5,7 +5,7 @@
   export type KbdProps = {
     presentation?: KbdPresentation;
     class?: string;
-  } & ({ text: string; children?: never } | { children: Snippet; text?: never });
+  } & ({ text: string; children?: Snippet } | { text?: string; children: Snippet });
 </script>
 
 <script lang="ts">
