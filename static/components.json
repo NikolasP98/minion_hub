@@ -563,7 +563,7 @@
           "name": "onValueCommit",
           "type": "(value: number | null) => void",
           "required": false,
-          "description": "On blur or Enter, once the value is settled."
+          "description": "On blur or Enter, when the numeric value has changed."
         },
         {
           "name": "placeholder",
