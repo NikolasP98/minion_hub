@@ -51,6 +51,9 @@ export const GET: RequestHandler = async ({ locals, url }) => {
     let audience: string | undefined;
     if (gatewayId) {
       const gatewayUrl = await getGatewayUrlForOrg(gatewayId, ctx.tenantId);
+      // TODO(handoff): allow a chat-audit-only credential for a canonical org
+      // admin who lacks the ordinary gateway link. Do not bypass this gate for
+      // a read+write token. See meta 2026-11-15-chat-privacy-followups.md item 18.
       const linked =
         gatewayUrl !== null &&
         (authUser.role === 'admin' ||
