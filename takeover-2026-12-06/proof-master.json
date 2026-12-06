@@ -1,0 +1,224 @@
+{
+  "variant": "master",
+  "layout": {
+    "390": {
+      "view": [
+        390,
+        844
+      ],
+      "rows": [
+        {
+          "height": 70,
+          "title": 0,
+          "buttons": [
+            {
+              "x": 215.84375,
+              "y": 108,
+              "width": 44,
+              "height": 44,
+              "label": "Move up"
+            },
+            {
+              "x": 261.84375,
+              "y": 108,
+              "width": 44,
+              "height": 44,
+              "label": "Move down"
+            },
+            {
+              "x": 307.84375,
+              "y": 108,
+              "width": 44,
+              "height": 44,
+              "label": "Separate into its own appointment"
+            },
+            {
+              "x": 353.84375,
+              "y": 108,
+              "width": 44,
+              "height": 44,
+              "label": "Remove"
+            }
+          ]
+        },
+        {
+          "height": 71,
+          "title": 0,
+          "buttons": [
+            {
+              "x": 215.84375,
+              "y": 179,
+              "width": 44,
+              "height": 44,
+              "label": "Move up"
+            },
+            {
+              "x": 261.84375,
+              "y": 179,
+              "width": 44,
+              "height": 44,
+              "label": "Move down"
+            },
+            {
+              "x": 307.84375,
+              "y": 179,
+              "width": 44,
+              "height": 44,
+              "label": "Separate into its own appointment"
+            },
+            {
+              "x": 353.84375,
+              "y": 179,
+              "width": 44,
+              "height": 44,
+              "label": "Remove"
+            }
+          ]
+        },
+        {
+          "height": 82,
+          "title": 121.234375,
+          "buttons": [
+            {
+              "x": 52.09375,
+              "y": 368,
+              "width": 44,
+              "height": 44,
+              "label": "Decrease quantity"
+            },
+            {
+              "x": 116.984375,
+              "y": 368,
+              "width": 44,
+              "height": 44,
+              "label": "Increase quantity"
+            },
+            {
+              "x": 316,
+              "y": 357,
+              "width": 44,
+              "height": 44,
+              "label": "Remove"
+            }
+          ]
+        }
+      ],
+      "clip": {
+        "x": 5,
+        "y": 58,
+        "width": 380,
+        "height": 435
+      }
+    },
+    "1440": {
+      "view": [
+        1440,
+        900
+      ],
+      "rows": [
+        {
+          "height": 54,
+          "title": 66.78125,
+          "buttons": [
+            {
+              "x": 1274,
+              "y": 228.59375,
+              "width": 30,
+              "height": 24,
+              "label": "Move up"
+            },
+            {
+              "x": 1306,
+              "y": 228.59375,
+              "width": 30,
+              "height": 24,
+              "label": "Move down"
+            },
+            {
+              "x": 1338,
+              "y": 228.59375,
+              "width": 30,
+              "height": 24,
+              "label": "Separate into its own appointment"
+            },
+            {
+              "x": 1370,
+              "y": 228.59375,
+              "width": 30,
+              "height": 24,
+              "label": "Remove"
+            }
+          ]
+        },
+        {
+          "height": 55,
+          "title": 66.78125,
+          "buttons": [
+            {
+              "x": 1274,
+              "y": 283.59375,
+              "width": 30,
+              "height": 24,
+              "label": "Move up"
+            },
+            {
+              "x": 1306,
+              "y": 283.59375,
+              "width": 30,
+              "height": 24,
+              "label": "Move down"
+            },
+            {
+              "x": 1338,
+              "y": 283.59375,
+              "width": 30,
+              "height": 24,
+              "label": "Separate into its own appointment"
+            },
+            {
+              "x": 1370,
+              "y": 283.59375,
+              "width": 30,
+              "height": 24,
+              "label": "Remove"
+            }
+          ]
+        },
+        {
+          "height": 62,
+          "title": 191.703125,
+          "buttons": [
+            {
+              "x": 1042.890625,
+              "y": 438.59375,
+              "width": 25.015625,
+              "height": 24,
+              "label": "Decrease quantity"
+            },
+            {
+              "x": 1090.59375,
+              "y": 438.59375,
+              "width": 25.015625,
+              "height": 24,
+              "label": "Increase quantity"
+            },
+            {
+              "x": 1370,
+              "y": 427.59375,
+              "width": 30,
+              "height": 24,
+              "label": "Remove"
+            }
+          ]
+        }
+      ],
+      "clip": {
+        "x": 997,
+        "y": 176,
+        "width": 428,
+        "height": 352
+      }
+    }
+  },
+  "keyboard": []
+}

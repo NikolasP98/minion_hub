@@ -1,0 +1,839 @@
+{
+  "variant": "B",
+  "layout": {
+    "390": {
+      "view": [
+        390,
+        844
+      ],
+      "rows": [
+        {
+          "height": 84,
+          "title": 218.4375,
+          "buttons": [
+            {
+              "x": 316,
+              "y": 127,
+              "width": 44,
+              "height": 44,
+              "label": "Actions for Botulinum toxin, three zones"
+            }
+          ]
+        },
+        {
+          "height": 85,
+          "title": 231.28125,
+          "buttons": [
+            {
+              "x": 316,
+              "y": 212,
+              "width": 44,
+              "height": 44,
+              "label": "Actions for Hydrafacial"
+            }
+          ]
+        },
+        {
+          "height": 84,
+          "title": 238.046875,
+          "buttons": [
+            {
+              "x": 52.09375,
+              "y": 398,
+              "width": 44,
+              "height": 44,
+              "label": "Decrease quantity"
+            },
+            {
+              "x": 111.875,
+              "y": 398,
+              "width": 44,
+              "height": 44,
+              "label": "Increase quantity"
+            },
+            {
+              "x": 316,
+              "y": 398,
+              "width": 44,
+              "height": 44,
+              "label": "Remove"
+            }
+          ]
+        }
+      ],
+      "clip": {
+        "x": 5,
+        "y": 58,
+        "width": 380,
+        "height": 465
+      },
+      "menuTargets": [
+        [
+          214,
+          44
+        ],
+        [
+          214,
+          44
+        ],
+        [
+          214,
+          52
+        ],
+        [
+          214,
+          44
+        ]
+      ],
+      "escape": {
+        "drawer": true,
+        "focus": true,
+        "visibility": "visible"
+      },
+      "forwardTab": true,
+      "reverseTab": true
+    },
+    "1440": {
+      "view": [
+        1440,
+        900
+      ],
+      "rows": [
+        {
+          "height": 64,
+          "title": 266.4375,
+          "buttons": [
+            {
+              "x": 1376,
+              "y": 223.59375,
+              "width": 24,
+              "height": 24,
+              "label": "Actions for Botulinum toxin, three zones"
+            }
+          ]
+        },
+        {
+          "height": 65,
+          "title": 279.28125,
+          "buttons": [
+            {
+              "x": 1376,
+              "y": 288.59375,
+              "width": 24,
+              "height": 24,
+              "label": "Actions for Hydrafacial"
+            }
+          ]
+        },
+        {
+          "height": 64,
+          "title": 286.046875,
+          "buttons": [
+            {
+              "x": 1044.09375,
+              "y": 438.59375,
+              "width": 25.78125,
+              "height": 24,
+              "label": "Decrease quantity"
+            },
+            {
+              "x": 1085.65625,
+              "y": 438.59375,
+              "width": 25.78125,
+              "height": 24,
+              "label": "Increase quantity"
+            },
+            {
+              "x": 1370,
+              "y": 438.59375,
+              "width": 30,
+              "height": 24,
+              "label": "Remove"
+            }
+          ]
+        }
+      ],
+      "clip": {
+        "x": 997,
+        "y": 154,
+        "width": 428,
+        "height": 374
+      },
+      "escape": {
+        "drawer": true,
+        "focus": true,
+        "visibility": "visible"
+      },
+      "forwardTab": true,
+      "reverseTab": true
+    }
+  },
+  "keyboard": [
+    {
+      "width": 390,
+      "row": 1,
+      "action": "Move down",
+      "result": {
+        "reorder": [
+          "b-visit-2",
+          "b-visit"
+        ]
+      },
+      "keys": [
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Enter",
+          true,
+          "visible"
+        ],
+        [
+          "Enter",
+          true,
+          "visible"
+        ]
+      ],
+      "writes": [
+        {
+          "method": "POST",
+          "url": "/api/scheduling/bookings/b-visit/group",
+          "body": "{\"reorder\":[\"b-visit-2\",\"b-visit\"]}"
+        }
+      ]
+    },
+    {
+      "width": 390,
+      "row": 2,
+      "action": "Move up",
+      "result": {
+        "reorder": [
+          "b-visit-2",
+          "b-visit"
+        ]
+      },
+      "keys": [
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Enter",
+          true,
+          "visible"
+        ],
+        [
+          "Enter",
+          true,
+          "visible"
+        ]
+      ],
+      "writes": [
+        {
+          "method": "POST",
+          "url": "/api/scheduling/bookings/b-visit/group",
+          "body": "{\"reorder\":[\"b-visit-2\",\"b-visit\"]}"
+        }
+      ]
+    },
+    {
+      "width": 390,
+      "row": 1,
+      "action": "Separate into its own appointment",
+      "result": {
+        "detach": true
+      },
+      "keys": [
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Enter",
+          true,
+          "visible"
+        ],
+        [
+          "ArrowDown",
+          true,
+          "visible"
+        ],
+        [
+          "Enter",
+          true,
+          "visible"
+        ]
+      ],
+      "writes": [
+        {
+          "method": "POST",
+          "url": "/api/scheduling/bookings/b-visit/group",
+          "body": "{\"detach\":true}"
+        }
+      ]
+    },
+    {
+      "width": 390,
+      "row": 2,
+      "action": "Remove",
+      "result": "confirm",
+      "keys": [
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Enter",
+          true,
+          "visible"
+        ],
+        [
+          "ArrowDown",
+          true,
+          "visible"
+        ],
+        [
+          "ArrowDown",
+          true,
+          "visible"
+        ],
+        [
+          "Enter",
+          true,
+          "visible"
+        ]
+      ],
+      "writes": []
+    },
+    {
+      "width": 390,
+      "row": 3,
+      "action": "Increase quantity",
+      "result": {
+        "setProductQty": {
+          "productId": "p-spf50",
+          "qty": 2
+        }
+      },
+      "keys": [
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Enter",
+          true,
+          "visible"
+        ]
+      ],
+      "writes": [
+        {
+          "method": "POST",
+          "url": "/api/scheduling/bookings/b-visit/group",
+          "body": "{\"setProductQty\":{\"productId\":\"p-spf50\",\"qty\":2}}"
+        }
+      ]
+    },
+    {
+      "width": 390,
+      "row": 3,
+      "action": "Remove",
+      "result": {
+        "removeProductId": "p-spf50"
+      },
+      "keys": [
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Enter",
+          true,
+          "visible"
+        ]
+      ],
+      "writes": [
+        {
+          "method": "POST",
+          "url": "/api/scheduling/bookings/b-visit/group",
+          "body": "{\"removeProductId\":\"p-spf50\"}"
+        }
+      ]
+    },
+    {
+      "width": 1440,
+      "row": 1,
+      "action": "Move down",
+      "result": {
+        "reorder": [
+          "b-visit-2",
+          "b-visit"
+        ]
+      },
+      "keys": [
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Enter",
+          true,
+          "visible"
+        ],
+        [
+          "Enter",
+          true,
+          "visible"
+        ]
+      ],
+      "writes": [
+        {
+          "method": "POST",
+          "url": "/api/scheduling/bookings/b-visit/group",
+          "body": "{\"reorder\":[\"b-visit-2\",\"b-visit\"]}"
+        }
+      ]
+    },
+    {
+      "width": 1440,
+      "row": 2,
+      "action": "Move up",
+      "result": {
+        "reorder": [
+          "b-visit-2",
+          "b-visit"
+        ]
+      },
+      "keys": [
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Enter",
+          true,
+          "visible"
+        ],
+        [
+          "Enter",
+          true,
+          "visible"
+        ]
+      ],
+      "writes": [
+        {
+          "method": "POST",
+          "url": "/api/scheduling/bookings/b-visit/group",
+          "body": "{\"reorder\":[\"b-visit-2\",\"b-visit\"]}"
+        }
+      ]
+    },
+    {
+      "width": 1440,
+      "row": 1,
+      "action": "Separate into its own appointment",
+      "result": {
+        "detach": true
+      },
+      "keys": [
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Enter",
+          true,
+          "visible"
+        ],
+        [
+          "ArrowDown",
+          true,
+          "visible"
+        ],
+        [
+          "Enter",
+          true,
+          "visible"
+        ]
+      ],
+      "writes": [
+        {
+          "method": "POST",
+          "url": "/api/scheduling/bookings/b-visit/group",
+          "body": "{\"detach\":true}"
+        }
+      ]
+    },
+    {
+      "width": 1440,
+      "row": 2,
+      "action": "Remove",
+      "result": "confirm",
+      "keys": [
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Enter",
+          true,
+          "visible"
+        ],
+        [
+          "ArrowDown",
+          true,
+          "visible"
+        ],
+        [
+          "ArrowDown",
+          true,
+          "visible"
+        ],
+        [
+          "Enter",
+          true,
+          "visible"
+        ]
+      ],
+      "writes": []
+    },
+    {
+      "width": 1440,
+      "row": 3,
+      "action": "Increase quantity",
+      "result": {
+        "setProductQty": {
+          "productId": "p-spf50",
+          "qty": 2
+        }
+      },
+      "keys": [
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Enter",
+          true,
+          "visible"
+        ]
+      ],
+      "writes": [
+        {
+          "method": "POST",
+          "url": "/api/scheduling/bookings/b-visit/group",
+          "body": "{\"setProductQty\":{\"productId\":\"p-spf50\",\"qty\":2}}"
+        }
+      ]
+    },
+    {
+      "width": 1440,
+      "row": 3,
+      "action": "Remove",
+      "result": {
+        "removeProductId": "p-spf50"
+      },
+      "keys": [
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Tab",
+          true,
+          "visible"
+        ],
+        [
+          "Enter",
+          true,
+          "visible"
+        ]
+      ],
+      "writes": [
+        {
+          "method": "POST",
+          "url": "/api/scheduling/bookings/b-visit/group",
+          "body": "{\"removeProductId\":\"p-spf50\"}"
+        }
+      ]
+    }
+  ]
+}
