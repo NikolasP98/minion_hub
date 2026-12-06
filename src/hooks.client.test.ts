@@ -21,12 +21,12 @@ vi.mock('$app/state', () => ({
 }));
 
 const origin = 'https://hub.example.test';
-const target = new URL('/en/crm/customers/private-id?private=secret#fragment', origin);
+const target = new URL('/en/crm/private-id?private=secret#fragment', origin);
 const event = {
   url: target,
-  route: { id: '/(app)/crm/customers/[id]' },
-  params: { id: 'private-id' },
-};
+  route: { id: '/(app)/crm/[contactId]' },
+  params: { contactId: 'private-id' },
+} satisfies Parameters<typeof handleError>[0]['event'];
 const idle = vi.fn();
 const reload = vi.fn();
 const assign = vi.fn();
