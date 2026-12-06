@@ -82,3 +82,17 @@ const hubSelect = { value: 1, size: 'xs' as const, options: [{ value: 1, label: 
 ({ ...hubSelect, ...control }) satisfies HubSelectProps;
 // @ts-expect-error a hub select with no name
 hubSelect satisfies HubSelectProps;
+
+import type { StepperApi, StepperProps } from './Stepper.svelte';
+import type { TreeListProps } from './TreeList.svelte';
+
+declare const stepPanels: Snippet<[StepperApi]>;
+const stepper = { steps: [{ title: 'Identity' }], children: stepPanels };
+({ ...stepper, label: 'Agent setup' }) satisfies StepperProps;
+// @ts-expect-error a step list with no name
+stepper satisfies StepperProps;
+
+declare const treeList: Pick<TreeListProps<{ id: string }>, 'collection'>;
+({ ...treeList, label: 'Agent files' }) satisfies TreeListProps<{ id: string }>;
+// @ts-expect-error a tree with no name
+treeList satisfies TreeListProps<{ id: string }>;

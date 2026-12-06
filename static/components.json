@@ -3,6 +3,133 @@
   "generatedFrom": "src/lib/routes/component-design-registry.ts",
   "components": [
     {
+      "id": "navigation.stepper",
+      "import": "import { Stepper } from '$lib/components/ui';",
+      "source": "src/lib/components/ui/Stepper.svelte",
+      "summary": "Named sequence of setup steps with a bindable active index and linked panels.",
+      "keywords": ["steps", "wizard", "progress", "step indicator"],
+      "props": [
+        {
+          "name": "children",
+          "type": "Snippet<[StepsApi<PropTypes>]>",
+          "required": true
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "linear",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "step",
+          "type": "number",
+          "required": false,
+          "default": "0",
+          "bindable": true
+        },
+        {
+          "name": "steps",
+          "type": "readonly { title: string; }[]",
+          "required": true
+        }
+      ],
+      "variants": {},
+      "states": ["current", "completed", "upcoming", "linear"],
+      "tokenRoles": ["color.accent", "color.on-accent", "color.border"],
+      "a11y": {
+        "role": "named tablist with step tabs and their linked tabpanels",
+        "name": "required label describes the entire sequence; each step title names its tab",
+        "keys": [
+          "Arrow Left/Right or Home/End: select the adjacent or outer step in a non-linear flow",
+          "Tab: leave the step list for the current panel"
+        ],
+        "focus": "moves with non-linear keyboard navigation; linear flows provide separate actions"
+      },
+      "do": [
+        "Render a panel with getContentProps for every step and keep form validation in the flow"
+      ],
+      "dont": ["Use step triggers to bypass a validation requirement in a linear flow"],
+      "example": "foundations-navigationprimitives--steps",
+      "replaces": ["direct Zag steps chrome in multi-step forms"]
+    },
+    {
+      "id": "navigation.tree-list",
+      "import": "import { TreeList } from '$lib/components/ui';",
+      "source": "src/lib/components/ui/TreeList.svelte",
+      "summary": "Named, single-selection hierarchical list backed by a Zag tree collection.",
+      "keywords": ["tree", "files", "hierarchy", "directory", "expand"],
+      "props": [
+        {
+          "name": "children",
+          "type": "Snippet<[TreeViewApi<PropTypes, object>]>",
+          "required": false
+        },
+        {
+          "name": "collection",
+          "type": "TreeCollection<object>",
+          "required": true
+        },
+        {
+          "name": "expandedValue",
+          "type": "string[]",
+          "required": false,
+          "default": "[]",
+          "bindable": true
+        },
+        {
+          "name": "focusedValue",
+          "type": "string",
+          "required": false,
+          "default": "null",
+          "bindable": true
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "onExpandedChange",
+          "type": "(details: ExpandedChangeDetails<object>) => void",
+          "required": false
+        },
+        {
+          "name": "onSelectionChange",
+          "type": "(details: SelectionChangeDetails<object>) => void",
+          "required": false
+        },
+        {
+          "name": "selectedValue",
+          "type": "string[]",
+          "required": false,
+          "default": "[]",
+          "bindable": true
+        }
+      ],
+      "variants": {},
+      "states": ["expanded", "collapsed", "selected", "focus-visible"],
+      "tokenRoles": ["color.text-primary", "color.surface-2", "color.accent"],
+      "a11y": {
+        "role": "tree with treeitems and nested groups",
+        "name": "required label describes the tree; the collection supplies item names",
+        "keys": [
+          "Arrow Up/Down or Home/End: navigate visible items",
+          "Arrow Right/Left: expand, collapse, or move between levels",
+          "Enter or Space: select a leaf or toggle a branch"
+        ],
+        "focus": "one tab stop represents the focused tree item"
+      },
+      "do": ["Use stable unique values and apply all Zag props when supplying custom rows"],
+      "dont": ["Use a tree for controls or content without a hierarchy"],
+      "example": "foundations-navigationprimitives--files",
+      "replaces": ["direct Zag tree root and list wrappers"]
+    },
+    {
       "id": "primitive.button",
       "import": "import { Button } from '@minion-stack/ui';",
       "source": "@minion-stack/ui/dist/Button.svelte",
