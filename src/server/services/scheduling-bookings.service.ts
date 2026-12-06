@@ -106,9 +106,16 @@ import type { Attribution } from '$lib/doors/attribution';
 import { grantToday } from './pos-accounts.logic';
 import { getFinSettings } from './finance.service';
 import type { Actor } from './pos/actor';
+import {
+  BOOKING_MIDNIGHT_REASON,
+  CLOCK_SOURCE_STATUSES,
+  isLiveBookingStatus,
+  LIVE_BOOKING_STATUSES,
+  TO_CLOSE,
+} from '$lib/components/scheduling/booking-lifecycle';
 
 const MS_PER_MIN = 60_000;
-export const ACTIVE_STATUSES = ['accepted', 'pending'] as const;
+export const ACTIVE_STATUSES = LIVE_BOOKING_STATUSES;
 
 export class SlotUnavailableError extends Error {
   /** `resource_not_assigned`: a forced/preferred resource is not an assignee of
@@ -1126,10 +1133,8 @@ export async function listBookings(
 }
 
 const SETTABLE = new Set(['accepted', 'pending', 'cancelled', 'rejected', 'completed', 'no_show']);
-/** Live = still ahead of the customer. Every other stored status (the four
- *  closed ones, or anything outside the six) is final (spec 116 FR-009). */
-const isLiveStatus = (status: string): boolean =>
-  (ACTIVE_STATUSES as readonly string[]).includes(status);
+/** Por cerrar is still actionable. It is not a public status target. */
+const isLiveStatus = isLiveBookingStatus;
 
 /** A status change out of a final status: a closed appointment is corrected by
  *  a new booking, never reopened. Routes answer it as 409 `invalid_transition`. */
@@ -1192,6 +1197,7 @@ export async function setBookingStatusInTx(
   status: string,
   opts: StatusChangeOpts,
 ): Promise<void> {
+  if (status === TO_CLOSE) throw new Error(`invalid status: ${status}`);
   // `for update` so two clerks racing cancel/no-show on the same booking
   // serialise here — the second sees the first's status and writes neither a
   // duplicate log row nor a second reversal.
@@ -1233,6 +1239,45 @@ export async function setBookingStatusInTx(
           ),
         ),
       );
+}
+
+/**
+ * Clock-only status gate. Candidate locks, the guarded status update and its
+ * log insert share one statement. Concurrent ticks or staff edits cannot
+ * double-log; rows busy with another edit are reconsidered next tick.
+ * No release, payment, stock, or notification effects are admitted here.
+ */
+export async function markPastBookingsToClose(ctx: CoreCtx, cutoff: Date): Promise<number> {
+  return withOrgCore(ctx, async (tx) => {
+    const from = sql.join(
+      CLOCK_SOURCE_STATUSES.map((status) => sql`${status}`),
+      sql`, `,
+    );
+    const boundary = cutoff.toISOString();
+    const changed = await tx.execute<{ booking_id: string }>(sql`
+      with candidates as (
+        select id, status
+        from ${schedBookings}
+        where org_id = ${ctx.tenantId} and status in (${from})
+          and start_time < ${boundary}::timestamptz
+        order by id
+        for update skip locked
+      ), transitioned as (
+        update ${schedBookings} as b
+        set status = ${TO_CLOSE}, updated_at = now()
+        from candidates
+        where b.org_id = ${ctx.tenantId} and b.id = candidates.id
+          and b.status = candidates.status and b.start_time < ${boundary}::timestamptz
+        returning b.org_id, b.id, candidates.status as from_status, b.status as to_status
+      )
+      insert into ${schedBookingStatusLog}
+        (org_id, booking_id, from_status, to_status, reason, changed_by)
+      select org_id, id, from_status, to_status, ${BOOKING_MIDNIGHT_REASON}, null
+      from transitioned
+      returning booking_id
+    `);
+    return changed.length;
+  });
 }
 
 export async function setBookingStatus(
@@ -1485,7 +1530,7 @@ export interface RescheduleBookingInput {
 /** Statuses a reschedule target must avoid clashing with (spec §3.2b) — wider
  *  than ACTIVE_STATUSES above (which only gates NEW-booking availability):
  *  a completed booking still occupies its resource's calendar slot. */
-const CONFLICT_STATUSES = ['accepted', 'pending', 'completed'] as const;
+const CONFLICT_STATUSES = [...ACTIVE_STATUSES, 'completed'] as const;
 
 /**
  * Every booking on `resourceId` that a `[start, end)` placement TRULY overlaps
@@ -1589,6 +1634,11 @@ async function rescheduleBookingInTx(
   if (!existing) throw new Error('booking not found');
   if (existing.status === 'cancelled' || existing.status === 'rejected')
     throw new Error(`cannot reschedule a ${existing.status} booking`);
+
+  // TODO(handoff): before activating spec 134 for an org, route a moved
+  // to_close booking through the Desagendar and reassignment flow. This slice
+  // keeps the old move path and does not invent a transition out of to_close.
+  // See meta proposals/2026-12-06-hub-booking-closure-activation.md.
 
   const resourceId = input.resourceId ?? existing.resourceId;
   if (input.resourceId) {

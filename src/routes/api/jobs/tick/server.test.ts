@@ -5,6 +5,7 @@ const h = vi.hoisted(() => ({
   inbox: vi.fn(),
   followUps: vi.fn(),
   reap: vi.fn(),
+  bookingLifecycle: vi.fn(),
 }));
 const env = vi.hoisted(() => ({ CRON_SECRET: 's3cret' }) as Record<string, string | undefined>);
 vi.mock('$env/dynamic/private', () => ({ env }));
@@ -12,6 +13,9 @@ vi.mock('$server/services/bg-runtime', () => ({ runTick: h.runTick }));
 vi.mock('$server/services/inbox/evaluate', () => ({ evaluateInboxRules: h.inbox }));
 vi.mock('$server/services/doors-followup.service', () => ({ runDoorFollowUps: h.followUps }));
 vi.mock('$server/services/stale-sends.service', () => ({ reapStaleSends: h.reap }));
+vi.mock('$server/services/booking-lifecycle-clock.service', () => ({
+  runBookingLifecycleClock: h.bookingLifecycle,
+}));
 vi.mock('$server/services/groupchat.service', () => ({}));
 vi.mock('$server/services/brains.service', () => ({}));
 vi.mock('$server/services/brain-corpus-jobs.service', () => ({}));
@@ -32,6 +36,21 @@ beforeEach(() => {
   h.inbox.mockResolvedValue([]);
   h.followUps.mockResolvedValue({ orgs: 1, sent: 1, failed: 0, skipped: 0, held: 0, errors: 0 });
   h.reap.mockResolvedValue({ reminders: 1, followups: 0, emissions: 2 });
+  h.bookingLifecycle.mockResolvedValue([]);
+});
+
+describe('GET /api/jobs/tick — appointment lifecycle clock', () => {
+  it('dispatches the clock but leaves the response unchanged when disabled', async () => {
+    const body = await (await call()).json();
+    expect(h.bookingLifecycle).toHaveBeenCalledTimes(1);
+    expect(body).not.toHaveProperty('bookingLifecycle');
+  });
+
+  it('reports enabled clock results to the tick caller', async () => {
+    h.bookingLifecycle.mockResolvedValue([{ orgId: 'fixture', changed: 2 }]);
+    const body = await (await call()).json();
+    expect(body.bookingLifecycle).toEqual([{ orgId: 'fixture', changed: 2 }]);
+  });
 });
 
 describe('GET /api/jobs/tick — door follow-ups (spec 041 S4)', () => {

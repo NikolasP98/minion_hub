@@ -75,9 +75,11 @@
   import DataView from '$lib/components/data-view/DataView.svelte';
   import FilterToolbar from '$lib/components/data-table/FilterToolbar.svelte';
   import { createBookingFilter } from '$lib/components/scheduling/kit/booking-filter.svelte';
+  import { createBookingLifecycleDay } from '$lib/components/scheduling/kit/booking-lifecycle-day.svelte';
   import type { BookingBox } from '$lib/components/scheduling/booking-groups';
   import BookingTable from '$lib/components/scheduling/BookingTable.svelte';
   import BookingBoard from '$lib/components/scheduling/BookingBoard.svelte';
+  import { isLiveBookingStatus } from '$lib/components/scheduling/booking-lifecycle';
   import { createBookingCustomValues } from '$lib/components/scheduling/kit/booking-custom-values.svelte';
   import { mondayOf } from '$lib/components/scheduling/runway';
   import { visibleTagOptions } from '$lib/components/scheduling/tag-filter-range';
@@ -375,11 +377,16 @@
   // `resources` is the FULL staff list, not `visibleResources`: it feeds the
   // "Personal" filter's own option list, which must never narrow to whatever
   // is currently selected (that would make unpicked staff unreachable).
+  const lifecycleDay = createBookingLifecycleDay(
+    () => data.bookingLifecycle,
+    () => data.orgTz,
+  );
   const bookingFilter = createBookingFilter({
     bookings: () => visibleBookings,
     resources: () => data.resources,
     eventTypes: () => data.eventTypes,
     timeZone: () => data.orgTz,
+    lifecycleToday: () => lifecycleDay.day,
     customValues,
   });
   const shownBookings = $derived(bookingFilter.shown);
@@ -1330,6 +1337,8 @@
             resources={visibleResources}
             eventTypes={data.eventTypes}
             timeZone={data.orgTz}
+            lifecycleToday={lifecycleDay.day}
+            bookingLifecycle={data.bookingLifecycle}
             {customValues}
             scopeKey="pos:scheduling.bookings"
             onopen={(id) => (detailId = id)}
@@ -1348,6 +1357,7 @@
             resources={visibleResources}
             eventTypes={data.eventTypes}
             timeZone={data.orgTz}
+            lifecycleToday={lifecycleDay.day}
             {customValues}
             axis={prefs.boardBy}
             onaxis={prefs.setBoardBy}
@@ -1482,7 +1492,7 @@
             <!-- Touch: labelled buttons only. Cancel and no-show stay in the
                  appointment drawer, behind their confirmations. -->
             {#if o?.touch}
-              {#if b.status === 'accepted' || b.status === 'pending'}
+              {#if isLiveBookingStatus(b.status)}
                 <Button
                   variant="outline"
                   size="md"
@@ -1493,7 +1503,7 @@
                   {m.sched_mark_complete()}
                 </Button>
               {/if}
-            {:else if b.status === 'accepted' || b.status === 'pending'}
+            {:else if isLiveBookingStatus(b.status)}
               <span
                 class="hc-act"
                 data-tip={canSchedule ? m.sched_mark_complete() : m.no_permission()}
@@ -1632,6 +1642,7 @@
   }}
   resources={data.resources}
   timeZone={data.orgTz}
+  lifecycleToday={lifecycleDay.day}
   {mutationScope}
   {customValues}
   onpay={canAct('pos', 'edit') ? chargeBooking : undefined}

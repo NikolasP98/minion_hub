@@ -7,9 +7,8 @@ import { schedBookings, schedResources } from '$server/db/pg-scheduling-schema';
 import { appNotifications } from '$server/db/pg-inbox-schema';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import type { Rule, RuleResult } from './types';
+import { LIVE_BOOKING_STATUSES } from '$lib/components/scheduling/booking-lifecycle';
 
-/** Booking statuses the spec treats as still "open" (AS-IS: pending|accepted = active). */
-const ACTIVE_STATUSES = ['accepted', 'pending'] as const;
 const GRACE_MS = 30 * 60 * 1000;
 
 /** Pure boundary check: an ACTIVE booking is overdue once `now` is more than
@@ -50,7 +49,7 @@ export const appointmentOverdueRule: Rule = {
         .where(
           and(
             eq(schedBookings.orgId, ctx.tenantId),
-            inArray(schedBookings.status, [...ACTIVE_STATUSES]),
+            inArray(schedBookings.status, LIVE_BOOKING_STATUSES),
             lt(schedBookings.endTime, new Date(now.getTime() - GRACE_MS)),
             sql`coalesce(${schedBookings.metadata} ->> 'groupSeq', '0') = '0'`,
           ),
@@ -116,7 +115,7 @@ export const appointmentOverdueRule: Rule = {
         .where(
           and(
             inArray(schedBookings.id, bookingIds),
-            inArray(schedBookings.status, [...ACTIVE_STATUSES]),
+            inArray(schedBookings.status, LIVE_BOOKING_STATUSES),
           ),
         );
       const activeSet = new Set(stillActive.map((r) => r.id));
