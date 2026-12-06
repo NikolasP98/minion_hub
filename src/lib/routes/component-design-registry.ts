@@ -76,7 +76,7 @@ export const COMPONENT_DESIGN_REGISTRY = [
     'navigation.link',
     '$lib/components/ui/Link.svelte',
     { presentation: ['inline', 'bare'] },
-    ['focus-visible', 'visited'],
+    ['focus-visible'],
     ['color.link', 'space.0-5'],
     { variantTypes: { presentation: { typeName: 'LinkPresentation' } } },
     {

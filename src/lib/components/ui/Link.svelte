@@ -3,7 +3,27 @@
   import type { HTMLAnchorAttributes } from 'svelte/elements';
 
   export type LinkPresentation = 'inline' | 'bare';
-  export type LinkProps = Omit<HTMLAnchorAttributes, 'href' | 'children'> & {
+  type LinkAttributes = Pick<
+    HTMLAnchorAttributes,
+    | 'aria-current'
+    | 'aria-describedby'
+    | 'aria-label'
+    | 'aria-labelledby'
+    | 'class'
+    | 'download'
+    | 'hreflang'
+    | 'id'
+    | 'onclick'
+    | 'onkeydown'
+    | 'onpointerdown'
+    | 'referrerpolicy'
+    | 'rel'
+    | 'target'
+    | 'title'
+  > & {
+    [attribute: `data-${string}`]: string | number | boolean | undefined;
+  };
+  export type LinkProps = LinkAttributes & {
     href: string;
     presentation?: LinkPresentation;
   } & ({ text: string; children?: never } | { children: Snippet; text?: never });
