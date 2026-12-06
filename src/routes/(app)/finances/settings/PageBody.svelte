@@ -733,7 +733,9 @@
         </label>
 
         <div class="field">
-          <span id="{uid}-fx" class="t-caption">{m.fin_fx_rate({ base: fxBase, quote: fxQuote })}</span>
+          <span id="{uid}-fx" class="t-caption"
+            >{m.fin_fx_rate({ base: fxBase, quote: fxQuote })}</span
+          >
           <div class="fx-row">
             <Toggle bind:checked={fxManual} label={m.fin_fx_manual()} />
           </div>

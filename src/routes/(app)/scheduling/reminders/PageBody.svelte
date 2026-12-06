@@ -380,7 +380,9 @@
                     labelledBy="{uid}-stage-{s.key} {uid}-before-{s.key}"
                     class="num"
                     min={0}
-                    bind:value={() => s.minutesBefore ?? null, (v) => (s.minutesBefore = v ?? undefined)}
+                    bind:value={
+                      () => s.minutesBefore ?? null, (v) => (s.minutesBefore = v ?? undefined)
+                    }
                     onValueCommit={saveStages}
                   />
                   <span id="{uid}-before-{s.key}" class="t-caption"

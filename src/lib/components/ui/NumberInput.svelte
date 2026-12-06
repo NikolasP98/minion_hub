@@ -130,7 +130,10 @@
         if (event.defaultPrevented || event.isComposing || disabled || readonly) return;
         // Without a declared bound, let Home/End move the text caret instead of using
         // Zag's internal safe-integer sentinels as user-facing values.
-        if ((event.key === 'Home' && min === undefined) || (event.key === 'End' && max === undefined))
+        if (
+          (event.key === 'Home' && min === undefined) ||
+          (event.key === 'End' && max === undefined)
+        )
           return;
         if (event.key === 'PageUp' || event.key === 'PageDown') {
           if (event.altKey || event.ctrlKey || event.metaKey) return;
@@ -149,12 +152,13 @@
     'aria-labelledby': nativeLabelledBy ?? labelledBy,
     'aria-label': nativeAriaLabel ?? ariaLabel,
   });
-  $effect(() =>
-    void checkAccessibleName('NumberInput', {
-      label,
-      labelledBy: name['aria-labelledby'],
-      ariaLabel: name['aria-label'],
-    }),
+  $effect(
+    () =>
+      void checkAccessibleName('NumberInput', {
+        label,
+        labelledBy: name['aria-labelledby'],
+        ariaLabel: name['aria-label'],
+      }),
   );
   const look = $derived(presentation === 'field' ? `${FIELD} ${SIZE[size]}` : '');
 </script>

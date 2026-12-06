@@ -166,7 +166,9 @@
     fieldErrors = [
       ...(!f.title.trim() ? [{ id: `${formId}-title`, message: m.sched_et_title() }] : []),
       ...(!f.slug.trim() ? [{ id: `${formId}-slug`, message: m.sched_et_slug() }] : []),
-      ...(!(f.length !== null && f.length > 0) ? [{ id: `${formId}-length`, message: m.sched_et_length() }] : []),
+      ...(!(f.length !== null && f.length > 0)
+        ? [{ id: `${formId}-length`, message: m.sched_et_length() }]
+        : []),
     ];
     if (fieldErrors.length) {
       err = m.common_error();
@@ -339,7 +341,9 @@
       />
     </label>
     <label class="field">
-      <span id={`${formId}-minimumBookingNotice-label`} class="t-caption">{m.sched_et_notice()}</span>
+      <span id={`${formId}-minimumBookingNotice-label`} class="t-caption"
+        >{m.sched_et_notice()}</span
+      >
       <NumberInput
         presentation="bare"
         labelledBy={`${formId}-minimumBookingNotice-label`}
