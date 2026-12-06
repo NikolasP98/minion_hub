@@ -1210,68 +1210,70 @@
                   —
                 {/if}
               </span>
-              <div class="svc-meta">
-                <span class="t-caption svc-mins">
-                  {m.cal_visit_member_length({ minutes: row.minutes })}
-                </span>
-                <Badge size="sm" {...statusBadge(row.status)}>{statusLabel(row.status)}</Badge>
-                {#if row.paid}
-                  <Badge size="sm" variant="semantic" value="success">
-                    {m.sched_detail_service_paid()}
-                  </Badge>
-                {:else}
-                  <Badge size="sm">{m.sched_detail_service_unpaid()}</Badge>
+              <div class="svc-line2">
+                <div class="svc-meta">
+                  <span class="t-caption svc-mins">
+                    {m.cal_visit_member_length({ minutes: row.minutes })}
+                  </span>
+                  <Badge size="sm" {...statusBadge(row.status)}>{statusLabel(row.status)}</Badge>
+                  {#if row.paid}
+                    <Badge size="sm" variant="semantic" value="success">
+                      {m.sched_detail_service_paid()}
+                    </Badge>
+                  {:else}
+                    <Badge size="sm">{m.sched_detail_service_unpaid()}</Badge>
+                  {/if}
+                </div>
+                {#if canEdit}
+                  <div class="svc-acts">
+                    <Button
+                      shape="icon"
+                      size="xs"
+                      variant="ghost"
+                      aria-label={m.sched_detail_service_move_up()}
+                      disabled={rowBusy || !!svcBusyId || idx === 0}
+                      onclick={() => reorderService(idx, -1)}
+                    >
+                      <ChevronUp size={iconSizes.xs} />
+                    </Button>
+                    <Button
+                      shape="icon"
+                      size="xs"
+                      variant="ghost"
+                      aria-label={m.sched_detail_service_move_down()}
+                      disabled={rowBusy || !!svcBusyId || idx === svcRows.length - 1}
+                      onclick={() => reorderService(idx, 1)}
+                    >
+                      <ChevronDown size={iconSizes.xs} />
+                    </Button>
+                    <span class="svc-acts-gap" aria-hidden="true"></span>
+                    <Button
+                      shape="icon"
+                      size="xs"
+                      variant="ghost"
+                      aria-label={m.sched_detail_service_separate()}
+                      disabled={rowBusy || !!svcBusyId || svcRows.length <= 1}
+                      onclick={() => separateService(row)}
+                    >
+                      <Ungroup size={iconSizes.xs} />
+                    </Button>
+                    <span class="svc-acts-gap" aria-hidden="true"></span>
+                    <Button
+                      shape="icon"
+                      size="xs"
+                      variant="ghost"
+                      aria-label={m.sched_detail_service_remove()}
+                      title={canRemoveService(row.referenced)
+                        ? undefined
+                        : m.sched_detail_service_remove_blocked()}
+                      disabled={rowBusy || !!svcBusyId || !canRemoveService(row.referenced)}
+                      onclick={() => openRemove(row)}
+                    >
+                      <Trash2 size={iconSizes.xs} />
+                    </Button>
+                  </div>
                 {/if}
               </div>
-              {#if canEdit}
-                <div class="svc-acts">
-                  <Button
-                    shape="icon"
-                    size="xs"
-                    variant="ghost"
-                    aria-label={m.sched_detail_service_move_up()}
-                    disabled={rowBusy || !!svcBusyId || idx === 0}
-                    onclick={() => reorderService(idx, -1)}
-                  >
-                    <ChevronUp size={iconSizes.xs} />
-                  </Button>
-                  <Button
-                    shape="icon"
-                    size="xs"
-                    variant="ghost"
-                    aria-label={m.sched_detail_service_move_down()}
-                    disabled={rowBusy || !!svcBusyId || idx === svcRows.length - 1}
-                    onclick={() => reorderService(idx, 1)}
-                  >
-                    <ChevronDown size={iconSizes.xs} />
-                  </Button>
-                  <span class="svc-acts-gap" aria-hidden="true"></span>
-                  <Button
-                    shape="icon"
-                    size="xs"
-                    variant="ghost"
-                    aria-label={m.sched_detail_service_separate()}
-                    disabled={rowBusy || !!svcBusyId || svcRows.length <= 1}
-                    onclick={() => separateService(row)}
-                  >
-                    <Ungroup size={iconSizes.xs} />
-                  </Button>
-                  <span class="svc-acts-gap" aria-hidden="true"></span>
-                  <Button
-                    shape="icon"
-                    size="xs"
-                    variant="ghost"
-                    aria-label={m.sched_detail_service_remove()}
-                    title={canRemoveService(row.referenced)
-                      ? undefined
-                      : m.sched_detail_service_remove_blocked()}
-                    disabled={rowBusy || !!svcBusyId || !canRemoveService(row.referenced)}
-                    onclick={() => openRemove(row)}
-                  >
-                    <Trash2 size={iconSizes.xs} />
-                  </Button>
-                </div>
-              {/if}
             </li>
           {/each}
         </ul>
@@ -1315,56 +1317,58 @@
                 <span class="t-body svc-money">
                   {row.unitPrice !== null ? formatMoney(row.unitPrice * row.qty) : '—'}
                 </span>
-                <div class="svc-meta">
+                <div class="svc-line2">
+                  <div class="svc-meta">
+                    {#if canEdit}
+                      <div class="svc-qty">
+                        <Button
+                          shape="icon"
+                          size="xs"
+                          variant="ghost"
+                          aria-label={m.sched_detail_product_qty_decrease()}
+                          disabled={rowBusy || row.qty <= 1}
+                          onclick={() => setProductQty(row.productId, row.qty - 1)}
+                        >
+                          −
+                        </Button>
+                        <span class="t-caption">{row.qty}</span>
+                        <Button
+                          shape="icon"
+                          size="xs"
+                          variant="ghost"
+                          aria-label={m.sched_detail_product_qty_increase()}
+                          disabled={rowBusy}
+                          onclick={() => setProductQty(row.productId, row.qty + 1)}
+                        >
+                          +
+                        </Button>
+                      </div>
+                    {:else}
+                      <span class="t-caption svc-mins">× {row.qty}</span>
+                    {/if}
+                    {#if row.paid}
+                      <Badge size="sm" variant="semantic" value="success">
+                        {m.sched_detail_service_paid()}
+                      </Badge>
+                    {:else}
+                      <Badge size="sm">{m.sched_detail_service_unpaid()}</Badge>
+                    {/if}
+                  </div>
                   {#if canEdit}
-                    <div class="svc-qty">
+                    <div class="svc-acts">
                       <Button
                         shape="icon"
                         size="xs"
                         variant="ghost"
-                        aria-label={m.sched_detail_product_qty_decrease()}
-                        disabled={rowBusy || row.qty <= 1}
-                        onclick={() => setProductQty(row.productId, row.qty - 1)}
-                      >
-                        −
-                      </Button>
-                      <span class="t-caption">{row.qty}</span>
-                      <Button
-                        shape="icon"
-                        size="xs"
-                        variant="ghost"
-                        aria-label={m.sched_detail_product_qty_increase()}
+                        aria-label={m.sched_detail_product_remove()}
                         disabled={rowBusy}
-                        onclick={() => setProductQty(row.productId, row.qty + 1)}
+                        onclick={() => removeProduct(row.productId)}
                       >
-                        +
+                        <Trash2 size={iconSizes.xs} />
                       </Button>
                     </div>
-                  {:else}
-                    <span class="t-caption svc-mins">× {row.qty}</span>
-                  {/if}
-                  {#if row.paid}
-                    <Badge size="sm" variant="semantic" value="success">
-                      {m.sched_detail_service_paid()}
-                    </Badge>
-                  {:else}
-                    <Badge size="sm">{m.sched_detail_service_unpaid()}</Badge>
                   {/if}
                 </div>
-                {#if canEdit}
-                  <div class="svc-acts">
-                    <Button
-                      shape="icon"
-                      size="xs"
-                      variant="ghost"
-                      aria-label={m.sched_detail_product_remove()}
-                      disabled={rowBusy}
-                      onclick={() => removeProduct(row.productId)}
-                    >
-                      <Trash2 size={iconSizes.xs} />
-                    </Button>
-                  </div>
-                {/if}
               </li>
             {/each}
           </ul>
@@ -1947,8 +1951,7 @@
   /* Services and products: one bordered list of cards. Each card reads top-down by
      importance: the name and what it costs, then quieter details (minutes or quantity,
      status, paid), then the actions, grouped by what they change (order · membership ·
-     removal). Wide drawers keep the actions beside the details; narrow ones (a phone)
-     give them their own line so the name always keeps the row's full width. */
+     removal). The name keeps the row's full width beside the price at any drawer width. */
   .svc-list {
     display: flex;
     flex-direction: column;
@@ -1965,7 +1968,7 @@
     grid-template-columns: max-content minmax(0, 1fr) max-content;
     grid-template-areas:
       'idx title money'
-      '.   meta  acts';
+      '.   line2 line2';
     align-items: center;
     column-gap: var(--space-3);
     row-gap: var(--space-1);
@@ -1997,8 +2000,18 @@
     font-variant-numeric: tabular-nums;
     text-align: right;
   }
+  /* Details then actions on one line; the actions wrap under the details only when
+     both do not fit (a phone with four 44px touch buttons), never over them. */
+  .svc-line2 {
+    grid-area: line2;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-1) var(--space-3);
+    min-width: 0;
+  }
   .svc-meta {
-    grid-area: meta;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -2020,25 +2033,14 @@
     color: var(--color-text-tertiary);
   }
   .svc-acts {
-    grid-area: acts;
     display: flex;
+    margin-left: auto;
     align-items: center;
     justify-content: flex-end;
     gap: var(--space-0-5);
   }
   .svc-acts-gap {
     width: var(--space-2);
-  }
-  .svc-wrap {
-    container: svclist / inline-size;
-  }
-  @container svclist (max-width: 24rem) {
-    .svc-row {
-      grid-template-areas:
-        'idx title money'
-        '.   meta  meta'
-        '.   acts  acts';
-    }
   }
   .svc-foot {
     display: flex;
