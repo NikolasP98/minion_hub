@@ -116,7 +116,8 @@
 
   // ── AI-tag evaluation ("Find matches") ──────────────────────────────────
   let evaluating = $state<string | null>(null);
-  let evalResult = $state<Record<string, string>>({});
+  // tone drives the colour: a failed or partial run must not read as success.
+  let evalResult = $state<Record<string, { text: string; tone: 'ok' | 'warn' | 'error' }>>({});
   function aiDescription(rule: unknown): string {
     if (
       rule &&
@@ -137,15 +138,18 @@
         evalResult = {
           ...evalResult,
           [id]: r.failed
-            ? m.crm_ai_eval_partial({ ...counts, failed: r.failed })
-            : m.crm_ai_eval_result(counts),
+            ? { text: m.crm_ai_eval_partial({ ...counts, failed: r.failed }), tone: 'warn' }
+            : { text: m.crm_ai_eval_result(counts), tone: 'ok' },
         };
         await invalidate('crm:contacts');
       } else if (!(await isPremiumResponse(res))) {
         const j = await res.json().catch(() => ({}));
         evalResult = {
           ...evalResult,
-          [id]: res.status === 502 ? m.crm_ai_failed() : (j.message ?? 'Error'),
+          [id]: {
+            text: res.status === 502 ? m.crm_ai_failed() : (j.message ?? 'Error'),
+            tone: 'error',
+          },
         };
       }
     } finally {
@@ -400,7 +404,12 @@
                         {evaluating === t.id ? m.crm_ai_finding() : m.crm_ai_find_matches()}
                       </Button>
                     {/if}
-                    {#if evalResult[t.id]}<span class="ai-result">{evalResult[t.id]}</span>{/if}
+                    {#if evalResult[t.id]}<span
+                        class="ai-result"
+                        data-tone={evalResult[t.id].tone}
+                        role={evalResult[t.id].tone === 'ok' ? 'status' : 'alert'}
+                        >{evalResult[t.id].text}</span
+                      >{/if}
                   {/if}
                   <Button
                     variant="ghost"
@@ -962,5 +971,11 @@
   .ai-result {
     font-size: var(--font-size-caption, 12px);
     color: var(--color-success, var(--color-emerald));
+  }
+  .ai-result[data-tone='warn'] {
+    color: var(--color-warning-fg);
+  }
+  .ai-result[data-tone='error'] {
+    color: var(--color-destructive);
   }
 </style>
