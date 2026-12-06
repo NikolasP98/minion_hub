@@ -101,6 +101,7 @@ export const load: LayoutServerLoad = async ({
         if (!isHttpError(cause) || cause.status !== 503) throw cause;
         return { ...(locals.roleSimulation ?? inactiveSimulation()), eligible: false, roles: [] };
       });
+  const appAvailability: Pick<App.Locals, 'orgApps'> = { orgApps: locals.orgApps };
   const emptyHosts: HostsLoadResult = {
     servers: [],
     authoritative: true,
@@ -119,7 +120,7 @@ export const load: LayoutServerLoad = async ({
       schedulingEnabled: false,
       stockEnabled: false,
       moduleStates: {},
-      orgApps: locals.orgApps,
+      ...appAvailability,
       workspaces: [],
       organizations: [],
       activeOrgId: null,
@@ -338,7 +339,7 @@ export const load: LayoutServerLoad = async ({
     schedulingEnabled: locals.moduleStates?.scheduling ?? true,
     stockEnabled: locals.moduleStates?.stock ?? true,
     moduleStates: locals.moduleStates ?? {},
-    orgApps: locals.orgApps,
+    ...appAvailability,
     workspaces,
     organizations: organizations.organizations,
     activeOrgId: organizations.activeOrgId,

@@ -43,5 +43,8 @@ export async function setOrgApp(
       await tx.delete(orgApps).where(and(eq(orgApps.orgId, ctx.tenantId), eq(orgApps.app, app)));
     }
   });
-  await invalidateTags([...appsTags(ctx.tenantId)]);
+  // tenantDomain also registers an org-wide and a cross-org tag for broader
+  // invalidation. An app mutation should evict only this org's app snapshot.
+  const [orgAppsTag] = appsTags(ctx.tenantId);
+  await invalidateTags([orgAppsTag]);
 }

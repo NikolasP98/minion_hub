@@ -96,7 +96,7 @@ describe('org app service', () => {
     expect(f.onConflictDoNothing).toHaveBeenCalledBefore(f.invalidate);
     await setOrgApp(ctx, 'clinic', false);
     expect(f.delete).toHaveBeenCalledWith(orgApps);
-    expect(f.invalidate.mock.calls).toEqual([[appTags], [appTags]]);
+    expect(f.invalidate.mock.calls).toEqual([[['t:org-a:apps']], [['t:org-a:apps']]]);
 
     f.onConflictDoNothing.mockRejectedValueOnce(Error('SQL error'));
     await expect(setOrgApp(ctx, 'clinic', true)).rejects.toThrow('SQL error');
