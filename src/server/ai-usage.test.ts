@@ -61,10 +61,10 @@ describe('buildUsageRow', () => {
 
   it('prices the default model at its real rate', () => {
     const row = buildUsageRow({
-      model: 'google/gemini-2.5-flash',
+      model: 'google/gemini-3.5-flash-lite',
       usage: { inputTokens: { noCache: 0 }, outputTokens: { total: 1_000_000 } },
     });
-    // Was $0.60 in the stale table; the real output rate is $2.50.
+    // Without its own row the prefix match billed it as gemini-3.5-flash ($9.00).
     expect(row.costUsd).toBeCloseTo(2.5, 6);
   });
 

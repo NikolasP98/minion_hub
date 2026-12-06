@@ -8,6 +8,7 @@ import type { CoreCtx } from '$server/auth/core-ctx';
 import { getCoreDb } from '$server/db/pg-client';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { getOpenRouterModel } from '$server/llm';
+import { DEFAULT_AI_MODEL } from '$server/default-ai-model';
 import {
   RELATIONSHIP_CATEGORIES,
   isRelationshipCategory,
@@ -54,7 +55,7 @@ const RELATIONSHIP_MODEL =
   env.CRM_SENTIMENT_MODEL ||
   env.CRM_FUNNEL_MODEL ||
   env.NOTES_POLISH_MODEL ||
-  'google/gemini-2.5-flash';
+  DEFAULT_AI_MODEL;
 
 const ORG_CAP = 5;
 /** Exported for the tick route's org-loop budget/deadline setup. */
