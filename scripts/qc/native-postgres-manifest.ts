@@ -869,6 +869,18 @@ export const NATIVE_POSTGRES_MANIFEST = {
       ],
     },
     {
+      file: 'src/server/services/scheduling-bookings.concurrency.sql.integration.test.ts',
+      minimumAssertions: 6,
+      requiredBehaviors: [
+        'calendar writers against native PostgreSQL two creates for one resource and start: exactly one books, the other is refused',
+        'calendar writers against native PostgreSQL a create racing a human reschedule onto the same slot: exactly one lands',
+        'calendar writers against native PostgreSQL a create racing an assistant reschedule onto the same slot: exactly one lands',
+        'calendar writers against native PostgreSQL an overridden create does not wait and lands on top, as staff asked',
+        'calendar writers against native PostgreSQL previews take no lock and answer while a writer holds the resource',
+        'calendar writers against native PostgreSQL two writers locking overlapping resources in opposite input order both finish',
+      ],
+    },
+    {
       file: 'src/server/services/role-simulation.sql.integration.test.ts',
       minimumAssertions: 9,
       requiredBehaviors: [
