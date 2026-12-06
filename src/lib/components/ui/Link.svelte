@@ -1,0 +1,43 @@
+<script lang="ts" module>
+  import type { Snippet } from 'svelte';
+  import type { HTMLAnchorAttributes } from 'svelte/elements';
+
+  export type LinkPresentation = 'inline' | 'bare';
+  export type LinkProps = Omit<HTMLAnchorAttributes, 'href' | 'children'> & {
+    href: string;
+    presentation?: LinkPresentation;
+  } & ({ text: string; children?: never } | { children: Snippet; text?: never });
+</script>
+
+<script lang="ts">
+  let {
+    href,
+    target,
+    rel,
+    children,
+    text,
+    presentation = 'inline',
+    class: cls,
+    ...rest
+  }: LinkProps = $props();
+</script>
+
+<a
+  {...rest}
+  {href}
+  {target}
+  rel={rel ?? (target === '_blank' ? 'noopener noreferrer' : undefined)}
+  class:inline-link={presentation === 'inline'}
+  class={cls}
+  data-component="link"
+>
+  {#if children}{@render children()}{:else}{text}{/if}
+</a>
+
+<style>
+  .inline-link {
+    color: var(--color-link);
+    text-decoration: underline;
+    text-underline-offset: var(--space-0-5);
+  }
+</style>
