@@ -58,11 +58,15 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-inline-size: var(--control-height-touch);
-    min-block-size: var(--control-height-touch);
+    min-inline-size: var(--control-height-xs);
+    min-block-size: var(--control-height-xs);
     color: var(--color-text-secondary);
   }
   @media (pointer: coarse), (max-width: 767.98px) {
+    .service-menu-trigger {
+      min-inline-size: var(--control-height-touch);
+      min-block-size: var(--control-height-touch);
+    }
     :global(.booking-service-menu [role='menuitem']) {
       min-block-size: var(--control-height-touch);
     }
