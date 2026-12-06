@@ -8,8 +8,8 @@
     ChevronDown,
     ChevronUp,
     ImagePlus,
-    Minimize2,
     Bug,
+    Trash2,
   } from 'lucide-svelte';
   import {
     bugReporter,
@@ -24,10 +24,23 @@
   import * as m from '$lib/paraglide/messages';
   import { iconSizes, Button } from '$lib/components/ui';
   import Dialog from '$lib/components/ui/foundations/Dialog.svelte';
+  import DraggableWindow from '$lib/components/ui/foundations/DraggableWindow.svelte';
 
   let screenshotOpen = $state(false);
 
+  // The report opens docked bottom-right, where the old card sat (420 wide, 20 px margins).
+  const WIN_W = 420;
+  let winX = $state(0);
+  let winY = $state(0);
+  let winH = $state(560);
+
   const isOpen = $derived(bugReporter.phase === 'previewing');
+  $effect.pre(() => {
+    if (!isOpen) return;
+    winH = Math.min(560, window.innerHeight - 40);
+    winX = Math.max(8, window.innerWidth - WIN_W - 20);
+    winY = Math.max(8, window.innerHeight - winH - 20);
+  });
   const isMinimized = $derived(bugReporter.phase === 'minimized');
   const showFlash = $derived(bugReporter.flashVisible);
 
@@ -92,193 +105,186 @@
     tabindex={-1}
   ></Button>
 
-  <!-- Non-blocking by design: the page stays usable while the report is open, so this is a
-       named non-modal dialog (like DraggableWindow), not a modal one. -->
-  <div
-    data-no-capture
-    class="fixed bottom-5 right-5 z-[var(--layer-debug)] w-[420px] max-sm:left-3 max-sm:right-3 max-sm:w-auto bg-bg2 border border-border rounded-xl shadow-lg overflow-hidden"
-    style="animation: card-expand var(--duration-normal) var(--ease-spring) forwards;"
-    role="dialog"
-    aria-modal="false"
-    aria-label={m.bug_dialogLabel()}
+  <!-- Non-blocking by design: the page stays usable while the report is open, so the shared
+       non-modal DraggableWindow (named, takes focus, gives it back). Its Close and Escape
+       minimize the draft (as before); the trash button discards it. -->
+  <DraggableWindow
+    open
+    title={m.bug_title()}
+    keyboardInstructions={m.bug_windowInstructions()}
+    compactPresentation="sheet"
+    bind:x={winX}
+    bind:y={winY}
+    width={WIN_W}
+    bind:height={winH}
+    onclose={minimizeReport}
   >
-    <!-- Header -->
-    <div class="flex items-center justify-between px-4 py-3 border-b border-border">
-      <h3 class="text-sm font-semibold text-foreground">{m.bug_title()}</h3>
-      <div class="flex items-center gap-1">
-        <Button
-          variant="ghost"
-          size="xs"
-          onclick={minimizeReport}
-          class="text-muted hover:text-foreground transition-colors p-0.5 rounded"
-          aria-label={m.floatingAssistant_minimize()}
-          title="Minimize (ESC)"
-        >
-          <Minimize2 size={iconSizes.sm} />
-        </Button>
-        <Button
-          variant="ghost"
-          size="xs"
-          onclick={cancelReport}
-          class="text-muted hover:text-destructive transition-colors p-0.5 rounded"
-          aria-label={m.a11y_discard_report()}
-          title="Discard (ESC ESC)"
-        >
-          <X size={iconSizes.md} />
-        </Button>
-      </div>
-    </div>
-
-    <div class="p-4 space-y-4 max-h-[70vh] overflow-y-auto">
-      <!-- Screenshot thumbnail -->
-      {#if bugReporter.screenshotDataUrl}
-        <Button
-          variant="ghost"
-          size="xs"
-          onclick={openScreenshotDialog}
-          class="w-full !h-auto aspect-video rounded-lg overflow-hidden border border-border hover:border-accent/40 transition-colors cursor-pointer [&>span]:w-full [&>span]:h-full"
-        >
-          <img
-            src={bugReporter.screenshotDataUrl}
-            alt={m.bug_screenshotPreviewAlt()}
-            class="w-full h-full object-cover"
-          />
-        </Button>
-      {:else}
-        <div
-          class="w-full aspect-video rounded-lg border border-border bg-bg3 flex items-center justify-center text-muted-foreground text-xs"
-        >
-          {m.bug_noScreenshot()}
-        </div>
-      {/if}
-
-      <!-- Pasted images -->
-      {#if bugReporter.pastedImages.length > 0}
-        <div>
-          <p class="text-xs text-muted mb-1.5 flex items-center gap-1">
-            <ImagePlus size={iconSizes.xs} />
-            Pasted images ({bugReporter.pastedImages.length})
-          </p>
-          <div class="flex flex-wrap gap-2">
-            {#each bugReporter.pastedImages as img, i}
-              <div class="relative group w-20 h-20 rounded-lg overflow-hidden border border-border">
-                <img
-                  src={img}
-                  alt={m.a11y_pasted_image({ number: i + 1 })}
-                  class="w-full h-full object-cover"
-                />
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  onclick={() => removePastedImage(i)}
-                  class="absolute top-0.5 right-0.5 p-0.5 rounded-full bg-bg/80 text-muted hover:text-foreground opacity-0 group-hover:opacity-100 transition-opacity"
-                  aria-label={m.noteImageStrip_removeImage()}
-                >
-                  <X size={iconSizes.xs} />
-                </Button>
-              </div>
-            {/each}
-          </div>
-        </div>
-      {:else if bugReporter.phase === 'previewing'}
-        <p class="text-[length:var(--font-size-label)] text-muted-strong text-center">
-          Paste images from clipboard (Ctrl+V)
-        </p>
-      {/if}
-
-      <!-- Console logs (collapsible) -->
-      {#if bugReporter.consoleLogs.length > 0}
-        <div class="border border-border rounded-lg overflow-hidden">
-          <Button
-            variant="ghost"
-            size="xs"
-            onclick={() => (bugReporter.logsCollapsed = !bugReporter.logsCollapsed)}
-            class="w-full !h-auto flex items-center justify-between px-3 py-2 text-xs font-medium text-muted hover:text-foreground transition-colors [&>span]:w-full [&>span]:justify-between"
-          >
-            <span>{m.bug_consoleLogs({ count: bugReporter.consoleLogs.length })}</span>
-            {#if bugReporter.logsCollapsed}
-              <ChevronDown size={iconSizes.sm} />
-            {:else}
-              <ChevronUp size={iconSizes.sm} />
-            {/if}
-          </Button>
-
-          {#if !bugReporter.logsCollapsed}
-            <div class="max-h-40 overflow-y-auto border-t border-border" role="log">
-              {#each bugReporter.consoleLogs.slice(-30) as entry}
-                <div
-                  class="flex items-start gap-2 px-3 py-1 text-[length:var(--font-size-label)] font-mono text-muted hover:bg-bg3/50"
-                >
-                  <span
-                    class="shrink-0 mt-1 w-2 h-2 rounded-full {logLevelDot[entry.level] ??
-                      'bg-muted-foreground'}"
-                  ></span>
-                  <span class="truncate">{entry.message}</span>
-                </div>
-              {/each}
-            </div>
-          {/if}
-        </div>
-      {/if}
-
-      <!-- Severity picker -->
-      <div role="radiogroup" aria-label={m.bug_severityLabel()}>
-        <p class="text-xs text-muted mb-2">{m.bug_severityLabel()}</p>
-        <div class="grid grid-cols-4 gap-1.5">
-          {#each severityOptions as opt}
-            <Button
-              variant="ghost"
-              size="xs"
-              onclick={() => (bugReporter.severity = opt.value)}
-              class="!h-auto flex flex-col items-center gap-1 px-2 py-2 rounded-lg border text-xs transition-all duration-[var(--duration-fast)] [&>span]:flex-col
-                {bugReporter.severity === opt.value
-                ? 'border-accent bg-accent/10 text-foreground'
-                : 'border-border text-muted hover:border-border hover:text-foreground hover:bg-bg3'}"
-              role="radio"
-              aria-checked={bugReporter.severity === opt.value}
-            >
-              <opt.Icon size={iconSizes.md} class={opt.color} />
-              <span>{opt.label}</span>
-            </Button>
-          {/each}
-        </div>
-      </div>
-
-      <!-- Comment textarea -->
-      <div>
-        <label for="bug-comment" class="text-xs text-muted block mb-1.5"
-          >{m.bug_commentLabel()}</label
-        >
-        <textarea
-          id="bug-comment"
-          bind:value={bugReporter.comment}
-          placeholder={m.bug_commentPlaceholder()}
-          rows={3}
-          class="w-full px-3 py-2 text-sm bg-bg border border-border rounded-lg text-foreground placeholder:text-muted-strong focus:outline-none focus:border-focus-ring resize-none"
-        ></textarea>
-      </div>
-    </div>
-
-    <!-- Action row -->
-    <div class="flex items-center justify-end gap-2 px-4 py-3 border-t border-border">
+    {#snippet toolbar()}
       <Button
         variant="ghost"
         size="xs"
         onclick={cancelReport}
-        class="px-3 py-1.5 text-xs text-muted hover:text-foreground transition-colors rounded-md"
+        class="text-muted hover:text-destructive transition-colors p-0.5 rounded"
+        aria-label={m.a11y_discard_report()}
+        title="Discard (ESC ESC)"
       >
-        {m.common_cancel()}
+        <Trash2 size={iconSizes.sm} />
       </Button>
-      <Button
-        variant="ghost"
-        size="xs"
-        onclick={() => submitReport()}
-        class="px-4 py-1.5 text-xs font-medium bg-accent text-accent-foreground rounded-md hover:bg-accent/90 transition-colors"
-      >
-        {m.bug_submit()}
-      </Button>
+    {/snippet}
+    <div class="flex flex-col h-full min-h-0">
+      <div class="p-4 space-y-4 flex-1 min-h-0 overflow-y-auto">
+        <!-- Screenshot thumbnail -->
+        {#if bugReporter.screenshotDataUrl}
+          <Button
+            variant="ghost"
+            size="xs"
+            onclick={openScreenshotDialog}
+            class="w-full !h-auto aspect-video rounded-lg overflow-hidden border border-border hover:border-accent/40 transition-colors cursor-pointer [&>span]:w-full [&>span]:h-full"
+          >
+            <img
+              src={bugReporter.screenshotDataUrl}
+              alt={m.bug_screenshotPreviewAlt()}
+              class="w-full h-full object-cover"
+            />
+          </Button>
+        {:else}
+          <div
+            class="w-full aspect-video rounded-lg border border-border bg-bg3 flex items-center justify-center text-muted-foreground text-xs"
+          >
+            {m.bug_noScreenshot()}
+          </div>
+        {/if}
+
+        <!-- Pasted images -->
+        {#if bugReporter.pastedImages.length > 0}
+          <div>
+            <p class="text-xs text-muted mb-1.5 flex items-center gap-1">
+              <ImagePlus size={iconSizes.xs} />
+              Pasted images ({bugReporter.pastedImages.length})
+            </p>
+            <div class="flex flex-wrap gap-2">
+              {#each bugReporter.pastedImages as img, i}
+                <div
+                  class="relative group w-20 h-20 rounded-lg overflow-hidden border border-border"
+                >
+                  <img
+                    src={img}
+                    alt={m.a11y_pasted_image({ number: i + 1 })}
+                    class="w-full h-full object-cover"
+                  />
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onclick={() => removePastedImage(i)}
+                    class="absolute top-0.5 right-0.5 p-0.5 rounded-full bg-bg/80 text-muted hover:text-foreground opacity-0 group-hover:opacity-100 transition-opacity"
+                    aria-label={m.noteImageStrip_removeImage()}
+                  >
+                    <X size={iconSizes.xs} />
+                  </Button>
+                </div>
+              {/each}
+            </div>
+          </div>
+        {:else if bugReporter.phase === 'previewing'}
+          <p class="text-[length:var(--font-size-label)] text-muted-strong text-center">
+            Paste images from clipboard (Ctrl+V)
+          </p>
+        {/if}
+
+        <!-- Console logs (collapsible) -->
+        {#if bugReporter.consoleLogs.length > 0}
+          <div class="border border-border rounded-lg overflow-hidden">
+            <Button
+              variant="ghost"
+              size="xs"
+              onclick={() => (bugReporter.logsCollapsed = !bugReporter.logsCollapsed)}
+              class="w-full !h-auto flex items-center justify-between px-3 py-2 text-xs font-medium text-muted hover:text-foreground transition-colors [&>span]:w-full [&>span]:justify-between"
+            >
+              <span>{m.bug_consoleLogs({ count: bugReporter.consoleLogs.length })}</span>
+              {#if bugReporter.logsCollapsed}
+                <ChevronDown size={iconSizes.sm} />
+              {:else}
+                <ChevronUp size={iconSizes.sm} />
+              {/if}
+            </Button>
+
+            {#if !bugReporter.logsCollapsed}
+              <div class="max-h-40 overflow-y-auto border-t border-border" role="log">
+                {#each bugReporter.consoleLogs.slice(-30) as entry}
+                  <div
+                    class="flex items-start gap-2 px-3 py-1 text-[length:var(--font-size-label)] font-mono text-muted hover:bg-bg3/50"
+                  >
+                    <span
+                      class="shrink-0 mt-1 w-2 h-2 rounded-full {logLevelDot[entry.level] ??
+                        'bg-muted-foreground'}"
+                    ></span>
+                    <span class="truncate">{entry.message}</span>
+                  </div>
+                {/each}
+              </div>
+            {/if}
+          </div>
+        {/if}
+
+        <!-- Severity picker -->
+        <div role="radiogroup" aria-label={m.bug_severityLabel()}>
+          <p class="text-xs text-muted mb-2">{m.bug_severityLabel()}</p>
+          <div class="grid grid-cols-4 gap-1.5">
+            {#each severityOptions as opt}
+              <Button
+                variant="ghost"
+                size="xs"
+                onclick={() => (bugReporter.severity = opt.value)}
+                class="!h-auto flex flex-col items-center gap-1 px-2 py-2 rounded-lg border text-xs transition-all duration-[var(--duration-fast)] [&>span]:flex-col
+                {bugReporter.severity === opt.value
+                  ? 'border-accent bg-accent/10 text-foreground'
+                  : 'border-border text-muted hover:border-border hover:text-foreground hover:bg-bg3'}"
+                role="radio"
+                aria-checked={bugReporter.severity === opt.value}
+              >
+                <opt.Icon size={iconSizes.md} class={opt.color} />
+                <span>{opt.label}</span>
+              </Button>
+            {/each}
+          </div>
+        </div>
+
+        <!-- Comment textarea -->
+        <div>
+          <label for="bug-comment" class="text-xs text-muted block mb-1.5"
+            >{m.bug_commentLabel()}</label
+          >
+          <textarea
+            id="bug-comment"
+            bind:value={bugReporter.comment}
+            placeholder={m.bug_commentPlaceholder()}
+            rows={3}
+            class="w-full px-3 py-2 text-sm bg-bg border border-border rounded-lg text-foreground placeholder:text-muted-strong focus:outline-none focus:border-focus-ring resize-none"
+          ></textarea>
+        </div>
+      </div>
+
+      <!-- Action row -->
+      <div class="flex items-center justify-end gap-2 px-4 py-3 border-t border-border">
+        <Button
+          variant="ghost"
+          size="xs"
+          onclick={cancelReport}
+          class="px-3 py-1.5 text-xs text-muted hover:text-foreground transition-colors rounded-md"
+        >
+          {m.common_cancel()}
+        </Button>
+        <Button
+          variant="ghost"
+          size="xs"
+          onclick={() => submitReport()}
+          class="px-4 py-1.5 text-xs font-medium bg-accent text-accent-foreground rounded-md hover:bg-accent/90 transition-colors"
+        >
+          {m.bug_submit()}
+        </Button>
+      </div>
     </div>
-  </div>
+  </DraggableWindow>
 {/if}
 
 <!-- Minimized pill -->
