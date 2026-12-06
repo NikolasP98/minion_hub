@@ -369,11 +369,20 @@ describe.skipIf(!databaseUrl)('calendar writers against native PostgreSQL', () =
   });
 
   it('the same contact, service and start with other details is refused', async () => {
-    const first = await createBooking(ctx, agent({ notes: 'first visit' }));
-    await expect(createBooking(ctx, agent({ notes: 'something else' }))).rejects.toMatchObject({
-      name: 'BookingConflictError',
-      conflicts: [{ id: first.id }],
-    });
+    const first = await createBooking(ctx, agent());
+    await expect(createBooking(ctx, agent({ attendeeName: 'Someone else' }))).rejects.toMatchObject(
+      { name: 'BookingConflictError', conflicts: [{ id: first.id }] },
+    );
+    expect(await bookingsAt(slot)).toHaveLength(1);
+  });
+
+  it('a retry with reworded notes replays and keeps the stored notes', async () => {
+    const first = await createBooking(ctx, agent({ notes: 'first visit, botox' }));
+    const again = await createBooking(ctx, agent({ notes: 'Botox - first time' }));
+    expect(again).toMatchObject({ id: first.id, replayed: true, notesNotApplied: true });
+    expect(again.notes).toBe('first visit, botox');
+    const same = await createBooking(ctx, agent({ notes: 'first visit, botox' }));
+    expect(same.notesNotApplied).toBeUndefined();
     expect(await bookingsAt(slot)).toHaveLength(1);
   });
 

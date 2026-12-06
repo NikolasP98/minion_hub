@@ -220,7 +220,7 @@ describe('POST /api/gateway/actions/booking-create', () => {
           eventTypeId: 'et1',
           start: '2026-08-01T10:00:00.000Z',
           crmContactId: 'c1',
-          notes: 'other',
+          attendeeName: 'Someone else',
         }),
       ),
     ).rejects.toMatchObject({ status: 409, body: { message: 'booking b1 already exists' } });

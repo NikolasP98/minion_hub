@@ -296,7 +296,8 @@ export interface CreateBookingInput {
   actor?: Actor;
   /** Agent route only: a repeat of a booking that already exists (same contact, else
    *  phone; same service and start) returns that booking instead of booking again. The
-   *  model re-calls a timed-out tool with a new call id, so the request itself is the key. */
+   *  model re-calls a timed-out tool with a new call id, so the request itself is the key.
+   *  Notes are not compared (a retry usually rewords them) and are never rewritten. */
   replayDuplicate?: boolean;
 }
 
@@ -467,7 +468,8 @@ async function prepareOccurrenceInTx(
 const digits = (v: string | null | undefined) => (v ?? '').replace(/\D/g, '');
 
 /** The live booking a `replayDuplicate` request repeats, or null. Keyed on the contact, else
- *  the phone; with neither there is no key. Same key with other details is refused (409). */
+ *  the phone; with neither there is no key. Same key with another name, email, phone or
+ *  requested resource is refused (409); notes are not compared. */
 async function findReplayInTx(
   tx: CoreTx,
   ctx: CoreCtx,
@@ -496,7 +498,6 @@ async function findReplayInTx(
   if (
     !same(hit.attendeeName, input.attendeeName) ||
     !same(hit.attendeeEmail, input.attendeeEmail) ||
-    !same(hit.notes, input.notes) ||
     digits(hit.attendeePhone) !== phone ||
     (input.preferredResourceId && input.preferredResourceId !== hit.resourceId)
   ) {
@@ -777,7 +778,7 @@ export async function previewAssistantBooking(ctx: CoreCtx, input: CreateBooking
 export async function createBooking(
   ctx: CoreCtx,
   input: CreateBookingInput,
-): Promise<SchedBooking & { replayed?: true }> {
+): Promise<SchedBooking & { replayed?: true; notesNotApplied?: true }> {
   if (input.overrideConflicts && !input.forceResourceId)
     throw new Error('overrideConflicts requires forceResourceId');
   const today = await orgDateKey(ctx, input.packageGrantId);
@@ -785,7 +786,10 @@ export async function createBooking(
     bookOccurrenceInTx(tx, ctx, input, { start: input.start, today }),
   );
   if (created) await accrueForBooking(ctx, row, input.consumption ?? null);
-  return replayed ? { ...row, replayed } : row;
+  if (!replayed) return row;
+  // The stored booking stands as it is; say so when the retry's notes were reworded.
+  const notesNotApplied = (row.notes ?? '').trim() !== (input.notes ?? '').trim();
+  return { ...row, replayed, ...(notesNotApplied ? { notesNotApplied } : {}) };
 }
 
 /** A booking these statuses mean "this appointment is gone" — a line pointing at

@@ -40,7 +40,10 @@ const bodySchema = z.object({
  *
  * A confirmed repeat (same contact, else phone; same service and start) returns the
  * existing booking with `replayed: true` instead of booking again: the gateway gives up
- * after 30 s and the model may call again. The same key with other details is a 409.
+ * after 30 s and the model may call again. Notes are not compared: a retry with reworded
+ * notes is still a replay, the stored notes stay, and the booking carries
+ * `notesNotApplied: true`. The same key with another name, email, phone or requested
+ * resource is a 409 naming the existing booking.
  *
  * Uses internal-booking rules (bypasses minimum notice and the rolling booking
  * window, still checks availability and conflicts). Preview email/phone are
