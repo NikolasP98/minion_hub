@@ -99,7 +99,7 @@
     id: string,
     product: string | null,
   ): Promise<{ rows: Omit<ConsumptionRow, 'bookingId'>[]; soldWith: string | null }> {
-    const [{ accruals, issuedAtSale }, defaults] = await Promise.all([
+    const [accrualRead, defaultsRead] = await Promise.allSettled([
       readJson<{ accruals: AccrualRow[]; issuedAtSale?: { humanId: string } | null }>(
         `/api/stock/accruals?source=booking&sourceId=${id}&status=open`,
         { accruals: [] },
@@ -114,7 +114,11 @@
         ? readJson<AccrualRow[]>(`/api/stock/consumption?finProductId=${product}`, [])
         : Promise.resolve([] as AccrualRow[]),
     ]);
+    if (accrualRead.status === 'rejected') throw accrualRead.reason;
+    const { accruals, issuedAtSale } = accrualRead.value;
     if (issuedAtSale) return { rows: [], soldWith: issuedAtSale.humanId };
+    if (defaultsRead.status === 'rejected') throw defaultsRead.reason;
+    const defaults = defaultsRead.value;
     const merged = mergeConsumptionRows(
       accruals.map((a) => ({
         itemId: a.itemId as string,
