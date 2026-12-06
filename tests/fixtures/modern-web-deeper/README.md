@@ -1,6 +1,6 @@
 # Hub interaction contracts
 
-Actual shared helpers and all seven bindings, composers, disclosures and native
+Actual shared helpers and all seven original binding sites, both composers, disclosures and native
 Dialog/Sheet/assistant. Synthetic input and service responses use no credentials.
 Every fetch is intercepted before mounting; browser HTTP/WebSockets outside the
 owned loopback server are denied. The original fixture's inert voice alias throws
