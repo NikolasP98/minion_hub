@@ -1193,16 +1193,11 @@
             {@const rowBusy = svcBusyId === row.id}
             <li class="svc-row" class:is-inactive={inactive}>
               <span class="t-caption svc-idx" aria-hidden="true">{idx + 1}</span>
-              <div class="svc-info">
-                <span class="t-body svc-title" title={row.title}>{row.title}</span>
-                <span class="t-caption svc-mins">
-                  {m.cal_visit_member_length({ minutes: row.minutes })}
-                </span>
-              </div>
+              <span class="t-body svc-title" title={row.title}>{row.title}</span>
               <!-- What this service costs, or took: the amount charged once it
                    is paid, its list price while it is not, and the funding
                    source in place of a price when the till is not the payer. -->
-              <span class="t-caption svc-money">
+              <span class="t-body svc-money">
                 {#if row.paid}
                   {formatMoney(row.paidAmount, row.currency ?? undefined)}
                 {:else if row.funding === 'grant'}
@@ -1215,7 +1210,10 @@
                   —
                 {/if}
               </span>
-              <div class="svc-chips">
+              <div class="svc-meta">
+                <span class="t-caption svc-mins">
+                  {m.cal_visit_member_length({ minutes: row.minutes })}
+                </span>
                 <Badge size="sm" {...statusBadge(row.status)}>{statusLabel(row.status)}</Badge>
                 {#if row.paid}
                   <Badge size="sm" variant="semantic" value="success">
@@ -1247,6 +1245,7 @@
                   >
                     <ChevronDown size={iconSizes.xs} />
                   </Button>
+                  <span class="svc-acts-gap" aria-hidden="true"></span>
                   <Button
                     shape="icon"
                     size="xs"
@@ -1257,6 +1256,7 @@
                   >
                     <Ungroup size={iconSizes.xs} />
                   </Button>
+                  <span class="svc-acts-gap" aria-hidden="true"></span>
                   <Button
                     shape="icon"
                     size="xs"
@@ -1308,14 +1308,16 @@
             {#each productRows as row (row.productId)}
               {@const rowBusy = productBusyId === row.productId}
               <li class="svc-row">
-                <!-- Same subgrid cells as a service row (idx | info | money | chips |
-                     acts): the index slot stays empty and the qty stepper rides in
-                     the info cell under the name, where a service shows its minutes. -->
+                <!-- Same cells as a service row: the index slot stays empty and the
+                     qty stepper opens the detail line, where a service shows its minutes. -->
                 <span class="svc-idx" aria-hidden="true"></span>
-                <div class="svc-info">
-                  <span class="t-body svc-title" title={row.name}>{row.name}</span>
+                <span class="t-body svc-title" title={row.name}>{row.name}</span>
+                <span class="t-body svc-money">
+                  {row.unitPrice !== null ? formatMoney(row.unitPrice * row.qty) : '—'}
+                </span>
+                <div class="svc-meta">
                   {#if canEdit}
-                    <div class="row">
+                    <div class="svc-qty">
                       <Button
                         shape="icon"
                         size="xs"
@@ -1339,13 +1341,8 @@
                       </Button>
                     </div>
                   {:else}
-                    <span class="t-caption">× {row.qty}</span>
+                    <span class="t-caption svc-mins">× {row.qty}</span>
                   {/if}
-                </div>
-                <span class="t-caption svc-money">
-                  {row.unitPrice !== null ? formatMoney(row.unitPrice * row.qty) : '—'}
-                </span>
-                <div class="svc-chips">
                   {#if row.paid}
                     <Badge size="sm" variant="semantic" value="success">
                       {m.sched_detail_service_paid()}
@@ -1947,12 +1944,14 @@
   .wrap {
     flex-wrap: wrap;
   }
-  /* Services: one bordered list, rows on a shared column grid (index · service
-     + minutes · money · status/paid chips · actions) so money, chips and
-     actions line up down the list instead of wrapping after each title. */
+  /* Services and products: one bordered list of cards. Each card reads top-down by
+     importance: the name and what it costs, then quieter details (minutes or quantity,
+     status, paid), then the actions, grouped by what they change (order · membership ·
+     removal). Wide drawers keep the actions beside the details; narrow ones (a phone)
+     give them their own line so the name always keeps the row's full width. */
   .svc-list {
-    display: grid;
-    grid-template-columns: max-content minmax(0, 1fr) max-content max-content max-content;
+    display: flex;
+    flex-direction: column;
     margin: 0;
     padding: 0;
     list-style: none;
@@ -1963,74 +1962,82 @@
   }
   .svc-row {
     display: grid;
-    grid-template-columns: subgrid;
-    grid-column: 1 / -1;
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
+    grid-template-areas:
+      'idx title money'
+      '.   meta  acts';
     align-items: center;
     column-gap: var(--space-3);
+    row-gap: var(--space-1);
     padding: var(--space-2) var(--space-3);
   }
   .svc-row + .svc-row {
     border-top: 1px solid var(--color-border);
   }
   .svc-idx {
+    grid-area: idx;
     color: var(--color-text-tertiary);
     font-variant-numeric: tabular-nums;
     min-width: 1ch;
     text-align: right;
   }
-  .svc-info {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-0-5);
-    min-width: 0;
-  }
   .svc-title {
+    grid-area: title;
+    font-weight: var(--font-weight-medium);
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  }
+  .svc-money {
+    grid-area: money;
+    align-self: start;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+  .svc-meta {
+    grid-area: meta;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+    min-width: 0;
   }
   .svc-mins {
     color: var(--color-text-tertiary);
     font-variant-numeric: tabular-nums;
   }
-  .svc-money {
-    color: var(--color-text-secondary);
-    font-variant-numeric: tabular-nums;
-    text-align: right;
-  }
-  .svc-chips {
+  .svc-qty {
     display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: var(--space-0-5);
+    align-items: center;
+    gap: var(--space-1);
+    font-variant-numeric: tabular-nums;
   }
   .svc-row.is-inactive .svc-title {
     text-decoration: line-through;
     color: var(--color-text-tertiary);
   }
   .svc-acts {
+    grid-area: acts;
     display: flex;
     align-items: center;
+    justify-content: flex-end;
     gap: var(--space-0-5);
-    padding-left: var(--space-2);
-    border-left: 1px solid var(--color-border);
   }
-  /* Narrow drawer (a phone): index · name · price · chips stay on line 1 and the action
-     buttons drop to line 2, as the drawer's own action bar does below 30rem. On one line the
-     44px touch buttons left the name column 0px wide and the minutes ran into the price. */
+  .svc-acts-gap {
+    width: var(--space-2);
+  }
   .svc-wrap {
     container: svclist / inline-size;
   }
   @container svclist (max-width: 24rem) {
-    .svc-list {
-      grid-template-columns: max-content minmax(0, 1fr) max-content max-content;
-    }
-    .svc-acts {
-      grid-column: 2 / -1;
-      grid-row: 2;
-      justify-self: end;
-      padding-left: 0;
-      border-left: 0;
+    .svc-row {
+      grid-template-areas:
+        'idx title money'
+        '.   meta  meta'
+        '.   acts  acts';
     }
   }
   .svc-foot {

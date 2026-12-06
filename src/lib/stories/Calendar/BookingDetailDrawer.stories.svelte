@@ -96,14 +96,15 @@
     const problems: string[] = [];
     for (const [i, row] of rows.entries()) {
       const list = row.closest('.svc-list')!.getBoundingClientRect();
-      const info = row.querySelector<HTMLElement>('.svc-info')!;
-      const title = info.querySelector<HTMLElement>('.svc-title')!.getBoundingClientRect();
-      const money = row.querySelector<HTMLElement>('.svc-money')!.getBoundingClientRect();
+      const title = row.querySelector<HTMLElement>('.svc-title')!.getBoundingClientRect();
       if (title.width < 48)
         problems.push(`row ${i + 1}: name is ${Math.round(title.width)}px wide`);
-      for (const part of info.children)
-        if (overlaps(part.getBoundingClientRect(), money))
-          problems.push(`row ${i + 1}: ${part.className} runs into the price`);
+      const cells = ['.svc-title', '.svc-money', '.svc-meta', '.svc-acts']
+        .map((sel) => [sel, row.querySelector<HTMLElement>(sel)?.getBoundingClientRect()] as const)
+        .filter((c): c is readonly [string, DOMRect] => !!c[1]);
+      for (const [j, [a, boxA]] of cells.entries())
+        for (const [b, boxB] of cells.slice(j + 1))
+          if (overlaps(boxA, boxB)) problems.push(`row ${i + 1}: ${a} runs into ${b}`);
       for (const button of row.querySelectorAll<HTMLElement>('.svc-acts button')) {
         const box = button.getBoundingClientRect();
         if (box.right > list.right + 1 || box.left < list.left - 1)
