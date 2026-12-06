@@ -28,7 +28,7 @@
   }
   let busy = $state(false);
   let newTaskTitle = $state('');
-  let tsMinutes = $state(60);
+  let tsMinutes = $state<number | null>(60);
   let tsDate = $state(new Date().toISOString().slice(0, 10));
   let tsDesc = $state('');
   let linkChoice = $state('');
@@ -175,7 +175,7 @@
     }
   }
   async function logTime() {
-    if (!data.selfPartyId || tsMinutes <= 0 || busy) return;
+    if (!data.selfPartyId || tsMinutes === null || tsMinutes <= 0 || busy) return;
     busy = true;
     try {
       const res = await fetch('/api/project-timesheets', {
@@ -533,7 +533,7 @@
           presentation="bare"
           class="in mins"
           min={1}
-          bind:value={() => tsMinutes, (v) => (tsMinutes = v ?? 0)}
+          bind:value={tsMinutes}
           ariaLabel={m.workforce_timesheet_minutes()}
           title={m.workforce_timesheet_minutes()}
         />

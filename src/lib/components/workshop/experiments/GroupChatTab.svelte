@@ -27,7 +27,7 @@
   let suggesting = $state(false);
 
   const uid = $props.id();
-  let rounds = $state(2);
+  let rounds = $state<number | null>(2);
   let infinite = $state(false);
   let style = $state<string>('debate');
   let includeOrchestrator = $state(true);
@@ -84,7 +84,7 @@
     try {
       runId = await createGroupchat({
         prompt,
-        rounds: infinite ? null : Math.max(1, rounds),
+        rounds: infinite ? null : Math.max(1, rounds ?? 0),
         style,
         includeOrchestrator,
         background,

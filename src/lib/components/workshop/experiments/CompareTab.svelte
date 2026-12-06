@@ -33,8 +33,8 @@
   let prompt = $state('');
   let system = $state('');
   const uid = $props.id();
-  let temperature = $state(0.7);
-  let maxTokens = $state(1024);
+  let temperature = $state<number | null>(0.7);
+  let maxTokens = $state<number | null>(1024);
   let blind = $state(false);
 
   let running = $state(false);
@@ -134,7 +134,7 @@
       selectedModels,
       prompt,
       system.trim() || undefined,
-      { temperature, maxTokens },
+      { temperature: temperature ?? undefined, maxTokens: maxTokens ?? undefined },
       outputs,
     );
 

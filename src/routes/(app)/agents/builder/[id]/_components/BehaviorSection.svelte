@@ -4,8 +4,8 @@
 
   interface Props {
     temperature: number;
-    maxTokens: number;
-    retryCount: number;
+    maxTokens: number | null;
+    retryCount: number | null;
     fallbackAgentId: string;
   }
 

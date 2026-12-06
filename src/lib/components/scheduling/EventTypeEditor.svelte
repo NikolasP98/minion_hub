@@ -39,6 +39,9 @@
     resourceIds: string[];
     kindId: string | null;
   }
+  type DraftNumber = 'length' | 'beforeBuffer' | 'afterBuffer' | 'minimumBookingNotice';
+  type EventTypeDraft = Omit<EventType, DraftNumber> & Record<DraftNumber, number | null>;
+
   let {
     eventType = null,
     preset = null,
@@ -75,7 +78,7 @@
       .replace(/^-+|-+$/g, '');
 
   // svelte-ignore state_referenced_locally
-  let f = $state<EventType>(
+  let f = $state<EventTypeDraft>(
     eventType
       ? { ...eventType }
       : {
@@ -163,7 +166,7 @@
     fieldErrors = [
       ...(!f.title.trim() ? [{ id: `${formId}-title`, message: m.sched_et_title() }] : []),
       ...(!f.slug.trim() ? [{ id: `${formId}-slug`, message: m.sched_et_slug() }] : []),
-      ...(!(f.length > 0) ? [{ id: `${formId}-length`, message: m.sched_et_length() }] : []),
+      ...(!(f.length !== null && f.length > 0) ? [{ id: `${formId}-length`, message: m.sched_et_length() }] : []),
     ];
     if (fieldErrors.length) {
       err = m.common_error();
@@ -314,7 +317,7 @@
         labelledBy={`${formId}-slotInterval-label`}
         class="txt"
         bind:value={f.slotInterval}
-        placeholder={String(f.length)}
+        placeholder={f.length === null ? undefined : String(f.length)}
       />
     </label>
     <label class="field">

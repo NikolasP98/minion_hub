@@ -21,8 +21,8 @@
   let model = $state('');
   let systemPrompt = $state('');
   let temperature = $state(0.7);
-  let maxTokens = $state(4096);
-  let retryCount = $state(3);
+  let maxTokens = $state<number | null>(4096);
+  let retryCount = $state<number | null>(3);
   let fallbackAgentId = $state('');
   let status: 'draft' | 'published' = $state('draft');
   let loading = $state(true);

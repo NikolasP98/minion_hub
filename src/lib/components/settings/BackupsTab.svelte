@@ -39,13 +39,13 @@
   let backupUser = $state(initialConfig?.backupUser ?? 'root');
   // svelte-ignore state_referenced_locally
   const uid = $props.id();
-  let backupPort = $state(initialConfig?.backupPort ?? 22);
+  let backupPort = $state<number | null>(initialConfig?.backupPort ?? 22);
   // svelte-ignore state_referenced_locally
   let backupBasePath = $state(initialConfig?.backupBasePath ?? '/mnt/agent-data/backups');
   // svelte-ignore state_referenced_locally
   let schedule = $state(initialConfig?.schedule ?? '');
   // svelte-ignore state_referenced_locally
-  let retentionCount = $state(initialConfig?.retentionCount ?? 7);
+  let retentionCount = $state<number | null>(initialConfig?.retentionCount ?? 7);
   // svelte-ignore state_referenced_locally
   let enabled = $state(!!initialConfig?.enabled);
   // autosave (policy O): every field commits on native `change` (blur/Enter/

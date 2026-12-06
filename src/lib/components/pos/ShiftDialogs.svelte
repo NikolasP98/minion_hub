@@ -56,7 +56,7 @@
 
   // ---- open shift ----
   let openModal = $state(false);
-  let openingFloat = $state<Record<string, number>>({});
+  let openingFloat = $state<Record<string, number | null>>({});
 
   function startOpen() {
     openingFloat = zeroedByMethod();
@@ -96,7 +96,7 @@
 
   // ---- close shift ----
   let closeModal = $state(false);
-  let counted = $state<Record<string, number>>({});
+  let counted = $state<Record<string, number | null>>({});
   let note = $state('');
   let expected = $state<Record<string, number>>({});
   // Cash count only if the shift took cash (spec 148 S2): the drawer methods with a

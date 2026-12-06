@@ -31,9 +31,10 @@
   const retentionStatus = createSaveStatus();
   const saveActions = tryUseActions();
   // svelte-ignore state_referenced_locally
-  let retention = $state<number>(data.retentionDays);
+  let retention = $state<number | null>(data.retentionDays);
   function saveRetention() {
-    if (!Number.isInteger(retention) || retention < 0 || retention > 3650) return;
+    if (retention === null || !Number.isInteger(retention) || retention < 0 || retention > 3650)
+      return;
     const retentionDays = retention;
     const scope = saveActions?.scopeVersion;
     void retentionStatus
