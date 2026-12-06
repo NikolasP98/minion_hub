@@ -111,7 +111,9 @@
           if (overlaps(boxA, boxB)) problems.push(`row ${i + 1}: ${a} runs into ${b}`);
       const namedButtons = within(row).queryAllByRole('button', { name: /\S/ });
       if (i < 2) {
-        const trigger = within(row).queryByRole('button', { name: `Actions for ${row.querySelector('.svc-title')?.textContent?.trim()}` });
+        const trigger = within(row).queryByRole('button', {
+          name: `Actions for ${row.querySelector('.svc-title')?.textContent?.trim()}`,
+        });
         if (namedButtons.length !== 1 || trigger?.getAttribute('aria-haspopup') !== 'menu')
           problems.push(`row ${i + 1}: expected one named service menu trigger`);
       }

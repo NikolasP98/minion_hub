@@ -15,14 +15,44 @@
     onremove: () => void;
   }
 
-  let { service, busy, first, last, onlyService, removeBlocked, onreorder, onseparate, onremove }: Props =
-    $props();
+  let {
+    service,
+    busy,
+    first,
+    last,
+    onlyService,
+    removeBlocked,
+    onreorder,
+    onseparate,
+    onremove,
+  }: Props = $props();
 
   const items = $derived([
-    { value: 'up', label: m.sched_detail_service_move_up(), icon: ChevronUp, disabled: busy || first },
-    { value: 'down', label: m.sched_detail_service_move_down(), icon: ChevronDown, disabled: busy || last },
-    { value: 'separate', label: m.sched_detail_service_separate(), icon: Ungroup, disabled: busy || onlyService },
-    { value: 'remove', label: m.sched_detail_service_remove(), icon: Trash2, danger: true, disabled: busy || removeBlocked },
+    {
+      value: 'up',
+      label: m.sched_detail_service_move_up(),
+      icon: ChevronUp,
+      disabled: busy || first,
+    },
+    {
+      value: 'down',
+      label: m.sched_detail_service_move_down(),
+      icon: ChevronDown,
+      disabled: busy || last,
+    },
+    {
+      value: 'separate',
+      label: m.sched_detail_service_separate(),
+      icon: Ungroup,
+      disabled: busy || onlyService,
+    },
+    {
+      value: 'remove',
+      label: m.sched_detail_service_remove(),
+      icon: Trash2,
+      danger: true,
+      disabled: busy || removeBlocked,
+    },
   ]);
 
   function select(value: string) {

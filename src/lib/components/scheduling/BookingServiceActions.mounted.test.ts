@@ -6,13 +6,29 @@ import BookingServiceActions from './BookingServiceActions.svelte';
 
 afterEach(cleanup);
 
-function mount(overrides: Partial<{ busy: boolean; first: boolean; last: boolean; onlyService: boolean; removeBlocked: boolean }> = {}) {
+function mount(
+  overrides: Partial<{
+    busy: boolean;
+    first: boolean;
+    last: boolean;
+    onlyService: boolean;
+    removeBlocked: boolean;
+  }> = {},
+) {
   const onreorder = vi.fn();
   const onseparate = vi.fn();
   const onremove = vi.fn();
   render(BookingServiceActions, {
-    service: 'Hydrafacial', busy: false, first: false, last: false, onlyService: false,
-    removeBlocked: false, onreorder, onseparate, onremove, ...overrides,
+    service: 'Hydrafacial',
+    busy: false,
+    first: false,
+    last: false,
+    onlyService: false,
+    removeBlocked: false,
+    onreorder,
+    onseparate,
+    onremove,
+    ...overrides,
   });
   const opener = screen.getByRole('button', { name: 'Actions for Hydrafacial' });
   return { opener, onreorder, onseparate, onremove };
@@ -35,7 +51,12 @@ describe('booking service actions', () => {
   it.each([false, true])('closes without canceling native Tab (shift=%s)', async (shiftKey) => {
     const { opener } = mount();
     const menu = await open(opener);
-    const tab = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true });
+    const tab = new KeyboardEvent('keydown', {
+      key: 'Tab',
+      shiftKey,
+      bubbles: true,
+      cancelable: true,
+    });
     menu.dispatchEvent(tab);
     expect(tab.defaultPrevented).toBe(false);
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
@@ -59,7 +80,12 @@ describe('booking service actions', () => {
   it('keeps unavailable actions disabled and explains a blocked removal', async () => {
     const actions = mount({ first: true, last: true, onlyService: true, removeBlocked: true });
     await open(actions.opener);
-    for (const name of ['Move up', 'Move down', 'Separate into its own appointment', /Remove.*Already paid/]) {
+    for (const name of [
+      'Move up',
+      'Move down',
+      'Separate into its own appointment',
+      /Remove.*Already paid/,
+    ]) {
       const item = screen.getByRole('menuitem', { name });
       expect(item.getAttribute('aria-disabled')).toBe('true');
       await fireEvent.pointerDown(item, { pointerType: 'touch' });
