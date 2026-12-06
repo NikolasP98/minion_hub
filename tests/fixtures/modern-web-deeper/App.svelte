@@ -182,9 +182,7 @@
         />
       </div>
       <div id="steps">
-        <AiSteps steps={[{ kind: 'tool', name: 'Synthetic tool', status: 'success' }]}
-          ><p>Synthetic detail</p></AiSteps
-        >
+        <AiSteps steps={[{ kind: 'tool', status: 'success' }]}><p>Synthetic detail</p></AiSteps>
       </div>
       <Button id="touch-reference">Reference control</Button>
     {:else if mode === 'transcript'}
