@@ -1489,11 +1489,6 @@
     EXP_W = 38;
   // A `fill` column absorbs leftover width, so the trailing spacer col/cells are dropped.
   const hasFill = $derived(visibleColumns.some((c) => c.fill));
-  const totalWidth = $derived(
-    (selectable ? SEL_W : 0) +
-      (expandEnabled ? EXP_W : 0) +
-      visibleColumns.reduce((s, c, i) => s + dataWidth(c, i), 0),
-  );
   /** Trailing sticky actions column, when `rowActions` is passed. */
   const ACT_W = $derived(rowActionsWidth);
   /** Trailing add-column affordance (Notion-style): NOT sticky, scrolls with
@@ -3473,6 +3468,15 @@
   /** Every rendered column, including the trailing spacer, actions and
    *  add-column cells. */
   const spanAll = $derived(colSpan + 1 + (rowActions ? 1 : 0) + (addColShown ? 1 : 0));
+  /** The table's min-width. Every fixed <col> counts: one left out is paid for by the fill column
+   *  in a narrow pane (fixed layout), which then clips its text and links instead of scrolling. */
+  const totalWidth = $derived(
+    (selectable ? SEL_W : 0) +
+      (expandEnabled ? EXP_W : 0) +
+      visibleColumns.reduce((s, c, i) => s + dataWidth(c, i), 0) +
+      (rowActions ? ACT_W : 0) +
+      (addColShown ? ADD_COL_W : 0),
+  );
   function cellAlign(a?: string) {
     return a === 'right' ? 'text-right' : a === 'center' ? 'text-center' : 'text-left';
   }

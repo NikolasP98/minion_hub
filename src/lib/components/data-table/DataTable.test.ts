@@ -858,6 +858,22 @@ describe('T1 · per-row actions', () => {
     always.unmount();
     cleanup();
   });
+
+  // Regression 2026-12-05 (sale ticket on a phone): the table's min-width left out the actions
+  // column, so in a narrow pane `table-layout: fixed` took its width from the fill column —
+  // "Descripción" shrank to ~64px and clipped the appointment link.
+  it('counts the actions column in the table min-width, so narrow panes scroll instead of squeezing', async () => {
+    const minWidth = (c: HTMLElement) =>
+      Number(/min-width:(\d+)px/.exec(styleOf(c.querySelector('table.dt-table')!))?.[1]);
+    const bare = await mountWide();
+    const without = minWidth(bare.container);
+    bare.unmount();
+    cleanup();
+    const withActions = await mountWide({ rowActions: actionSnippet, rowActionsWidth: 156 });
+    expect(minWidth(withActions.container)).toBe(without + 156);
+    withActions.unmount();
+    cleanup();
+  });
 });
 
 describe('T1 · row styling', () => {
