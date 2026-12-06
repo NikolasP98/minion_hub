@@ -428,7 +428,11 @@
   </PageHeader>
 
   <PageBody padding="compact" scroll="region" class="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
-    <div class="flex flex-col gap-4 min-h-0">
+    <!-- One column (phone): min-w-0, not min-h-0. The scroll region fixes the grid's height, so a
+         zero minimum height let this row shrink under its cards (Totals drew over Payments), and
+         the lines table's minimum width widened the page instead of scrolling in its card.
+         Two columns (lg): the table keeps its full width, as before. -->
+    <div class="flex flex-col gap-4 min-w-0 lg:min-w-auto">
       <section class="card">
         <header class="card-h">
           <span>{m.pos_ticket_section_lines()}</span>
@@ -638,6 +642,7 @@
       <label class="field">
         <span class="lbl">{m.pos_tender_new_method()}</span>
         <Select
+          ariaLabel={m.pos_tender_new_method()}
           bind:value={newMethod}
           options={data.methods
             .filter((x) => x.id !== editing?.method)

@@ -219,8 +219,9 @@
         <div class="line">Customer: {partyName(data.project.customerPartyId)}</div>
         <div class="line">Lead: {partyName(data.project.leadPartyId)}</div>
         <label class="line"
-          >Status:
+          ><span id="project-status-label">Status:</span>
           <Select
+            labelledBy="project-status-label"
             size="sm"
             value={projectView.status}
             disabled={busy || !canAct('projects', 'edit')}
@@ -284,6 +285,7 @@
                 <div class="tmeta">
                   {#if t.humanId}<span class="hid">{t.humanId}</span>{/if}
                   <Select
+                    ariaLabel={m.common_assignee()}
                     size="sm"
                     class="mini"
                     fieldClass="min-w-0 flex-1"
@@ -306,6 +308,7 @@
                   </Select>
                 </div>
                 <Select
+                  ariaLabel={m.common_status()}
                   size="sm"
                   class="mini status"
                   value={t.status}
@@ -406,6 +409,7 @@
               <label class="exec-meta t-caption">
                 {m.workforce_pipelines_title()}
                 <Select
+                  ariaLabel={m.workforce_pipelines_title()}
                   size="sm"
                   class="mini"
                   fieldClass="min-w-0 flex-1"
@@ -495,7 +499,13 @@
         </p>
       {:else}
         <div class="link-row">
-          <Select size="sm" class="in" fieldClass="min-w-0 flex-1" bind:value={linkChoice}>
+          <Select
+            ariaLabel={m.common_project()}
+            size="sm"
+            class="in"
+            fieldClass="min-w-0 flex-1"
+            bind:value={linkChoice}
+          >
             <option value="">Link a workforce project…</option>
             {#each data.linkable as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
           </Select>

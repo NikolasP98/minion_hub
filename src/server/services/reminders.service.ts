@@ -33,7 +33,7 @@ import type { Classified, ReminderContext, ReplyVerdict } from './reminder-compo
 import { CONFIDENCE_MIN, acted } from '$server/scheduling/reconfirm';
 import { agedUnclearVerdicts, lastInboundAt, logVerdict, openCase } from './reconfirm.service';
 import { BookingTransitionError, setBookingStatus } from './scheduling-bookings.service';
-import { gatewayCall } from '$lib/server/gateway-rpc';
+import { ReminderWithheldError, sendReminderMessage, testListAllows } from './reminder-egress';
 import { insertMessages } from './messages.service';
 import { dateKeyAddDays, instantDateKey } from '$lib/time/zoned';
 
@@ -187,9 +187,12 @@ export async function processOrgReminders(
           if (budget <= 0) break;
           const comboKey = `${b.id}|${stage.key}|${chan.channel}|${role}`;
           if (doneCombos.has(comboKey)) continue;
+          const recipient = resolveRecipient(chan.channel, role as RecipientRole, contacts);
+          // Spec 139 §7 test mode: an unlisted recipient is not claimed, so no row and no budget; it gets
+          // its stages normally once the list is cleared. `sendReminderMessage` enforces the list again.
+          if (!testListAllows(config.testPhones, recipient)) continue;
           // A late skip sends nothing, so it does not use the send budget.
           if (!late) budget -= 1;
-          const recipient = resolveRecipient(chan.channel, role as RecipientRole, contacts);
 
           // Claim the (booking, stage, channel, role) slot — skip on race.
           // The insert must be `sending` (DB transition trigger); a late claim is finalised `skipped` below.
@@ -283,14 +286,13 @@ export async function processOrgReminders(
             // TODO(handoff): spec 139 §6 - sends go through the hub's SYSTEM gateway, not the org's lease
             // (`gatewayCallAsUser(..., undefined, { orgId })`). Fine while the chosen account lives there; needed
             // when the picker lacks the org's number or the number moves gateway. meta proposals/2026-10-10-hub-inbox-notifications-reminders.md.
-            const res = await gatewayCall<{ messageId?: string; id?: string }>('channels.send', {
+            const messageId = await sendReminderMessage(ctx, {
               channel: chan.channel,
               to: recipient,
               text,
-              ...(chan.accountId ? { accountId: chan.accountId } : {}),
+              accountId: chan.accountId,
               idempotencyKey: `rem-${b.id}-${stage.key}-${chan.channel}-${role}`,
             });
-            const messageId = res?.messageId ?? res?.id ?? null;
             await finalize('sent', { content: text, ...(messageId ? { messageId } : {}) });
             // Mirror into the messages ledger so the reminder shows in the CRM timeline.
             try {
@@ -327,6 +329,12 @@ export async function processOrgReminders(
             }
             result.sent += 1;
           } catch (e) {
+            // The list changed during the tick: the gate refused what the check above allowed.
+            if (e instanceof ReminderWithheldError) {
+              await finalize('skipped', { error: 'test_mode' });
+              result.skipped += 1;
+              continue;
+            }
             const msg = e instanceof Error ? e.message : String(e);
             console.error(
               '[reminders] send failed',

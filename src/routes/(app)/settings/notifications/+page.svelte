@@ -347,13 +347,13 @@
       >
       <label
         >{m.notif_channel()}
-        <Select size="sm" bind:value={channel}
+        <Select ariaLabel={m.notif_channel()} size="sm" bind:value={channel}
           >{#each CHANNELS as c (c)}<option value={c}>{c}</option>{/each}</Select
         >
       </label>
       <label
         >{m.notif_whenTable()}
-        <Select size="sm" bind:value={triggerTable}
+        <Select ariaLabel={m.notif_whenTable()} size="sm" bind:value={triggerTable}
           >{#each data.tables as t (t.table)}<option value={t.table}
               >{TABLE_LABEL[t.table] ?? t.table}</option
             >{/each}</Select
@@ -361,7 +361,7 @@
       </label>
       <label
         >{m.notif_event()}
-        <Select size="sm" bind:value={triggerEvent}
+        <Select ariaLabel={m.notif_event()} size="sm" bind:value={triggerEvent}
           >{#each EVENTS as e (e)}<option value={e}>{e}</option>{/each}</Select
         >
       </label>
@@ -371,7 +371,7 @@
       <div class="grid">
         <label
           >{m.notif_dateField()}
-          <Select size="sm" bind:value={dateField}>
+          <Select ariaLabel={m.notif_dateField()} size="sm" bind:value={dateField}>
             <option value="">—</option>
             {#each dateFields as f (f)}<option value={f}>{f}</option>{/each}
           </Select>

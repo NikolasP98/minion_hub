@@ -12,6 +12,8 @@ afterEach(() => {
 function mount(query: string) {
   vi.useFakeTimers();
   const params = new URLSearchParams(query);
+  // The reader rebuilds the query from the live address when it drops `booking=`.
+  history.replaceState({}, '', `/?${query}`);
   const open = vi.fn();
   const replaceUrl = vi.fn();
   render(BookingDeepLinkHarness, { props: { searchParams: () => params, open, replaceUrl } });

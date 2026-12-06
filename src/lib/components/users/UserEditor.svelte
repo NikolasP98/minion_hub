@@ -149,7 +149,12 @@
     </label>
     <label class="grid grid-cols-[80px_1fr] gap-2 items-center text-xs">
       <span class="text-muted">{m.usersui_role()}</span>
-      <Select size="sm" value={role} onchange={(v) => (role = String(v) as 'user' | 'admin')}>
+      <Select
+        ariaLabel={m.usersui_role()}
+        size="sm"
+        value={role}
+        onchange={(v) => (role = String(v) as 'user' | 'admin')}
+      >
         <option value="user">{m.usersui_roleUser()}</option>
         <option value="admin">{m.usersui_roleAdmin()}</option>
       </Select>

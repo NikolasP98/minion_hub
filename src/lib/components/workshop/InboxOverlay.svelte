@@ -216,7 +216,7 @@
 
     <!-- Agent filter -->
     <div class="border-b border-border px-4 py-1.5">
-      <Select bind:value={filterAgentId} size="sm">
+      <Select ariaLabel={m.common_agent()} bind:value={filterAgentId} size="sm">
         <option value="">{m.inbox_allAgents()}</option>
         {#each gw.agents as agent (agent.id)}
           <option value={agent.id}>{agentDisplayName(agent)}</option>
@@ -322,6 +322,7 @@
               <div class="flex items-center gap-2">
                 <span class="text-xs text-muted">{m.inbox_status()}</span>
                 <Select
+                  ariaLabel={m.inbox_status()}
                   size="sm"
                   value={item.status}
                   onchange={(v) => handleStatusChange(item.id, String(v))}
@@ -341,8 +342,16 @@
     {#if composeOpen}
       <div class="border-t border-border p-3 space-y-2">
         <div class="flex items-center gap-2">
-          <label class="text-xs text-muted shrink-0" for="compose-to">{m.inbox_composeTo()}</label>
-          <Select id="compose-to" fieldClass="min-w-0 flex-1" bind:value={composeToId} size="sm">
+          <label id="compose-to-label" class="text-xs text-muted shrink-0" for="compose-to"
+            >{m.inbox_composeTo()}</label
+          >
+          <Select
+            labelledBy="compose-to-label"
+            id="compose-to"
+            fieldClass="min-w-0 flex-1"
+            bind:value={composeToId}
+            size="sm"
+          >
             <option value="" disabled>{m.inbox_selectAgent()}</option>
             {#each gw.agents as agent (agent.id)}
               <option value={agent.id}>{agentDisplayName(agent)}</option>

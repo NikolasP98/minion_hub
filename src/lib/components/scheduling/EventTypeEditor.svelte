@@ -329,6 +329,7 @@
     <label class="field">
       <span class="t-caption">{m.sched_et_schedulingType()}</span>
       <Select
+        ariaLabel={m.sched_et_schedulingType()}
         class="txt"
         value={f.schedulingType ?? ''}
         onchange={(value) => (f.schedulingType = value === '' ? null : String(value))}
@@ -348,6 +349,7 @@
       <label class="field">
         <span class="t-caption">{m.sched_kind_label()}</span>
         <Select
+          ariaLabel={m.sched_kind_label()}
           class="txt"
           value={f.kindId ?? ''}
           onchange={(value) => (f.kindId = value === '' ? null : String(value))}

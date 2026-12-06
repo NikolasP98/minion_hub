@@ -51,13 +51,14 @@ const INPUT_KIND = {
   password: 'text',
   number: 'number',
   checkbox: 'checkbox',
+  radio: 'radio',
   date: 'date',
   time: 'date',
   'datetime-local': 'date',
   month: 'date',
   week: 'date',
 };
-/** Which raw-* rule an <input> tag belongs to; null = no rule (file, range, color, hidden, radio…). */
+/** Which raw-* rule an <input> tag belongs to; null = no rule (file, range, color, hidden…). */
 function inputKind(attrs) {
   const type = attrs.match(
     /(?<![\w:-])type=(?:"(?<q>[^"]*)"|'(?<s>[^']*)'|\{(?<expr>[^}]*)\})|(?<![\w:-])\{type\}/,
@@ -72,6 +73,15 @@ function inputKind(attrs) {
   }
   return 'text';
 }
+// The hub's own Select (`$lib/components/ui`), not the package one, which requires a name by type.
+const HUB_SELECT_IMPORT =
+  /import\s*\{[^}]*\bSelect\b[^}]*\}\s*from\s*'\$lib\/components\/ui'|import\s+Select\s+from\s*'[^']*\/Select\.svelte'/;
+const SELECT_TAG = /<Select\b(?<attrs>(?:[^>{]|\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\})*)>/g;
+// shortcut: any spread counts as named (a hub FormField's control props carry aria-labelledby);
+// the hub SelectProps type (FieldName &) checks spreads for real.
+const SELECT_NAMED =
+  /(?<![\w-])(?:label|labelledBy|ariaLabel|aria-label|aria-labelledby)=|\{(?:label|labelledBy|ariaLabel)\}|\{\.\.\./;
+
 const inputRule = (kind, desc) => ({
   desc,
   test: RAW_MARKUP,
@@ -187,6 +197,10 @@ const RULES = {
     code: true,
     // `[role="dialog"]` (a CSS / querySelector selector) is not markup.
     re: /<dialog[\s>]|(?<![[\w-])role=["'](?:alert)?dialog["']/g,
+    // `<Dialog role="alertdialog">` passes a prop to the foundation Dialog: the tag the match
+    // sits in starts with a capital letter. A `<dialog` match is its own tag, so it always counts.
+    filter: (match) =>
+      !/^<[A-Z]/.test(match.input.slice(match.input.lastIndexOf('<', match.index), match.index)),
   },
   'raw-text-input': inputRule(
     'text',
@@ -201,10 +215,22 @@ const RULES = {
     'checkbox',
     'raw <input type="checkbox"> outside ui/ — use Checkbox from @minion-stack/ui (Toggle for an instant on/off setting)',
   ),
+  'raw-radio': inputRule(
+    'radio',
+    'raw <input type="radio"> outside ui/ — use Radio from @minion-stack/ui (label + bind:group)',
+  ),
   'raw-date-input': inputRule(
     'date',
     'raw date/time <input> outside ui/ — no DateInput/TimeInput until S7: use DateRangeControls for a range, else keep it inside FormField so it has an accessible name',
   ),
+  'unnamed-select': {
+    desc: 'hub <Select> with no label / labelledBy / aria-label — name it (labelledBy for a visible <label for>); the type requires one too, this flags it without a type check',
+    test: RAW_MARKUP,
+    code: true,
+    re: SELECT_TAG,
+    filter: (match) =>
+      HUB_SELECT_IMPORT.test(match.input) && !SELECT_NAMED.test(match.groups.attrs),
+  },
   'raw-control-height': {
     desc: 'raw 20–48px height outside ui/ — use a --control-height-* token',
     test: (file) => /\.(svelte|css)$/.test(file) && !PRIMITIVE_DIR.test(file),

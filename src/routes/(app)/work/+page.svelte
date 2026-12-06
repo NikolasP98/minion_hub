@@ -201,6 +201,7 @@
                   <a class="open-gate" href={it.href}>Open gate →</a>
                 {:else}
                   <Select
+                    ariaLabel={m.common_assignee()}
                     size="sm"
                     value={String(editOpt.get(`${it.docType}:${it.id}`, ''))}
                     disabled={editOpt.isPending(`${it.docType}:${it.id}`)}
@@ -237,15 +238,15 @@
             <input class="inp" placeholder="Rule name" bind:value={newName} />
             <div class="grid">
               <label
-                >Doc type
-                <Select size="sm" bind:value={newDocType}>
+                ><span id="new-rule-doc-type">Doc type</span>
+                <Select labelledBy="new-rule-doc-type" size="sm" bind:value={newDocType}>
                   {#each data.docTypes as dt (dt)}<option value={dt}>{DOC_LABEL[dt] ?? dt}</option
                     >{/each}
                 </Select>
               </label>
               <label
-                >Strategy
-                <Select size="sm" bind:value={newStrategy}>
+                ><span id="new-rule-strategy">Strategy</span>
+                <Select labelledBy="new-rule-strategy" size="sm" bind:value={newStrategy}>
                   <option value="round_robin">Round-robin</option>
                   <option value="least_open">Least open</option>
                 </Select>

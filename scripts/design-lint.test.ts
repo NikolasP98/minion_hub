@@ -145,7 +145,7 @@ describe('raw dialogs and form controls (AI-ready S5)', { timeout: 30_000 }, () 
     writeFileSync(
       join(root, 'src/form.svelte'),
       [
-        // Offenders: 2 dialogs, 3 text inputs, 1 number, 1 checkbox, 2 date inputs.
+        // Offenders: 2 dialogs, 3 text inputs, 1 number, 1 checkbox, 2 date inputs, 1 radio.
         '<dialog bind:this={el}>…</dialog>',
         '<div role="alertdialog" aria-modal="true">…</div>',
         '<input bind:value={name} oninput={(e) => set(e.currentTarget.value)} />',
@@ -154,6 +154,7 @@ describe('raw dialogs and form controls (AI-ready S5)', { timeout: 30_000 }, () 
         '<input type="number" min="0" />',
         '<input\n  type="checkbox"\n  bind:checked={on}\n/>',
         '<input type="date" />',
+        '<input\n  type="radio"\n  bind:group={refund}\n  value="cash"\n/>',
         "<input type={withTime ? 'datetime-local' : 'date'} />",
         // Not counted: no rule for these types, comments, a CSS selector, the primitives.
         '<input type="file" /><input type="range" /><input type="hidden" />',
@@ -161,6 +162,8 @@ describe('raw dialogs and form controls (AI-ready S5)', { timeout: 30_000 }, () 
         '<script>// Hub dialogs are native <dialog>.showModal()\n/* <input type="date"> */</script>',
         '<style>[role="dialog"] { inset: 0; } input[type="checkbox"] { margin: 0; }</style>',
         '<Dialog title="Edit"><Input label="Name" /><Checkbox label="On" /></Dialog>',
+        // A role passed to the foundation Dialog is a prop, not markup.
+        '<Dialog\n  title="Leave?"\n  role="alertdialog"\n  size="sm"\n>…</Dialog>',
       ].join('\n'),
     );
     mkdirSync(join(root, 'src/lib/components/ui/foundations'), { recursive: true });
@@ -176,9 +179,11 @@ describe('raw dialogs and form controls (AI-ready S5)', { timeout: 30_000 }, () 
     expect(out).toMatch(/raw-number-input\s+1\b/);
     expect(out).toMatch(/raw-checkbox\s+1\b/);
     expect(out).toMatch(/raw-date-input\s+2\b/);
+    expect(out).toMatch(/raw-radio\s+1\b/);
     // The message names the primitive to use instead.
     expect(out).toContain('use Checkbox from @minion-stack/ui');
     expect(out).toContain('until S7 adds NumberInput');
+    expect(out).toContain('use Radio from @minion-stack/ui');
   });
 
   it('fails a new raw element in a changed file and lets the ceiling drop after removal', () => {
@@ -210,5 +215,40 @@ describe('raw dialogs and form controls (AI-ready S5)', { timeout: 30_000 }, () 
     expect(run('--ci', '--strict-global').stdout).toMatch(
       /raw-checkbox\s+1\b.*OVER global ceiling/,
     );
+  });
+});
+
+describe('unnamed-select (AI-ready gap 5a)', { timeout: 30_000 }, () => {
+  it('counts a hub Select with no name, and skips named ones, spreads and the package Select', () => {
+    const { root, run } = fixture();
+    writeFileSync(
+      join(root, 'src/hub.svelte'),
+      [
+        "<script>import { Button, Select } from '$lib/components/ui';</script>",
+        // Offenders: 2.
+        '<Select bind:value={a} options={[{ value: 1, label: m.one() }]} />',
+        '<Select\n  size="sm"\n  onchange={(v) => (b = v)}\n>…</Select>',
+        // Named, or named by a hub FormField spread.
+        '<Select label={m.kind()} bind:value={c} />',
+        '<Select labelledBy="kind-label" bind:value={c} />',
+        '<Select aria-label={m.kind()} bind:value={c} />',
+        '<Select {label} bind:value={c} />',
+        '<Select {...p} bind:value={c} />',
+        '<!-- <Select bind:value={x} /> in a comment -->',
+      ].join('\n'),
+    );
+    writeFileSync(
+      join(root, 'src/default.svelte'),
+      "<script>import Select from '$lib/components/ui/Select.svelte';</script>\n<Select bind:value={a} />",
+    );
+    // The package Select requires its name by type; this rule is only for the hub one.
+    writeFileSync(
+      join(root, 'src/package.svelte'),
+      "<script>import { Select } from '@minion-stack/ui';</script>\n<Select bind:value={a} />",
+    );
+    expect(run('--update-baseline').status).toBe(0);
+    const out = run().stdout;
+    expect(out).toMatch(/unnamed-select\s+3\b/);
+    expect(out).toContain('labelledBy for a visible <label for>');
   });
 });
