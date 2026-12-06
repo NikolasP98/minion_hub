@@ -75,6 +75,16 @@
     { key: 'note', label: 'Note', defaultHidden: true, width: 240 },
   ];
 
+  // The sale ticket's line table: the name links to its record, money columns at fixed widths.
+  const linkColumns: DataColumn<Row>[] = [
+    { key: 'name', label: 'Description', fill: true, custom: true, sortable: false },
+    { key: 'qty', label: 'Qty', type: 'number', align: 'right', width: 90 },
+    { key: 'amount', label: 'Amount', money: true, align: 'right', width: 140 },
+  ];
+  const serviceRows = rows
+    .slice(0, 3)
+    .map((r) => ({ ...r, name: `${r.name} treatment - Volume Plus` }));
+
   const { Story } = defineMeta({
     title: 'Components/Data/DataTable',
     component: DataTable<Row>,
@@ -311,6 +321,29 @@
 
 {#snippet rowActions(row: Row)}
   <Button variant="ghost" size="xs" onclick={() => openRow(row.id)}>Open</Button>
+{/snippet}
+
+<!-- The sale-ticket shape on a phone: a link in the fill column beside always-on row actions. The
+     table scrolls sideways instead of squeezing the link column under the actions (2026-12-05). -->
+<Story
+  name="RowActions · Phone"
+  args={{
+    variant: 'plain',
+    height: undefined,
+    data: serviceRows,
+    columns: linkColumns,
+    rowActionsMode: 'always',
+    rowActionsWidth: 156,
+  }}
+  globals={{ viewport: { value: 'phone', isRotated: false } }}
+>
+  {#snippet template(args)}
+    <DataTable {...args} {rowActions} cell={recordLinkCell} />
+  {/snippet}
+</Story>
+
+{#snippet recordLinkCell(row: Row)}
+  <a class="link" href="#{row.id}">{row.name}</a>
 {/snippet}
 
 <Story name="ExpandableRows" args={{ initialExpanded: ['row-1'] }}>
