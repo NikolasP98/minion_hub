@@ -1185,7 +1185,7 @@
            booking renders as its own single row — the section never special-
            cases it (owner ask 2026-10-07: "a single event can contain one or
            more services… keep it simple for the users"). -->
-      <section class="blk">
+      <section class="blk svc-wrap">
         <h4 class="t-label">{m.sched_detail_services()}</h4>
         <ul class="svc-list">
           {#each svcRows as row, idx (row.id)}
@@ -1299,7 +1299,7 @@
            2026-10-10-hub-catalog-service-unification §Slice 4 — "allow
            products to be added to events as well"). A plan, not a stock
            movement; stock issues at ticket submission, unchanged. -->
-      <section class="blk">
+      <section class="blk svc-wrap">
         <h4 class="t-label">{m.sched_detail_products()}</h4>
         {#if productRows.length === 0}
           <p class="t-caption">{m.sched_detail_products_empty()}</p>
@@ -1615,6 +1615,7 @@
         <textarea
           class="txt"
           rows="3"
+          aria-label={m.sched_detail_notes()}
           bind:value={notes.value}
           onblur={() => {
             if (!detailIsCurrent) return;
@@ -2013,6 +2014,24 @@
     gap: var(--space-0-5);
     padding-left: var(--space-2);
     border-left: 1px solid var(--color-border);
+  }
+  /* Narrow drawer (a phone): index · name · price · chips stay on line 1 and the action
+     buttons drop to line 2, as the drawer's own action bar does below 30rem. On one line the
+     44px touch buttons left the name column 0px wide and the minutes ran into the price. */
+  .svc-wrap {
+    container: svclist / inline-size;
+  }
+  @container svclist (max-width: 24rem) {
+    .svc-list {
+      grid-template-columns: max-content minmax(0, 1fr) max-content max-content;
+    }
+    .svc-acts {
+      grid-column: 2 / -1;
+      grid-row: 2;
+      justify-self: end;
+      padding-left: 0;
+      border-left: 0;
+    }
   }
   .svc-foot {
     display: flex;
