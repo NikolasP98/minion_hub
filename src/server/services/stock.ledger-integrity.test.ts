@@ -81,6 +81,20 @@ beforeAll(async () => {
     CREATE TABLE stk_bins (org_id text NOT NULL, item_id uuid NOT NULL, warehouse_id uuid NOT NULL,
       qty numeric NOT NULL, valuation_rate numeric NOT NULL, updated_at timestamptz NOT NULL DEFAULT now(),
       PRIMARY KEY (org_id,item_id,warehouse_id));
+    -- cancelling a receipt reads the record-lock inputs (spec 140); same fixture as stock.exchange.test.ts
+    CREATE TABLE org_lock_policy (org_id text PRIMARY KEY, month_enabled boolean NOT NULL DEFAULT true,
+      days_enabled boolean NOT NULL DEFAULT false, days integer, sunat_enabled boolean NOT NULL DEFAULT false,
+      webhook_enabled boolean NOT NULL DEFAULT false, updated_by uuid, updated_at timestamptz NOT NULL DEFAULT now());
+    CREATE TABLE org_record_locks (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id text NOT NULL,
+      lifted_at timestamptz);
+    CREATE TABLE org_lock_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id text NOT NULL,
+      action text NOT NULL, record_type text, record_id uuid, rules jsonb NOT NULL DEFAULT '[]',
+      actor_kind text NOT NULL, actor_id uuid, actor_name text, reason text,
+      detail jsonb NOT NULL DEFAULT '{}', ref_event_id uuid, expires_at timestamptz,
+      occurred_at timestamptz NOT NULL DEFAULT now());
+    CREATE TABLE fin_settings (org_id text PRIMARY KEY, timezone text);
+    CREATE TABLE pos_period_locks (org_id text NOT NULL, period text NOT NULL);
+    CREATE TABLE stk_corrections (org_id text, kind text, source_entry_id uuid, replacement_entry_id uuid);
     GRANT USAGE ON SCHEMA public TO app_ledger;
     GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_ledger;
     REVOKE UPDATE, DELETE ON stk_ledger FROM app_ledger;
@@ -98,6 +112,10 @@ beforeEach(async () => {
     [ITEM, ORG],
   );
   await client.query('INSERT INTO stk_warehouses (id, org_id) VALUES ($1,$2)', [WH, ORG]);
+  await client.query(
+    "INSERT INTO fin_settings (org_id, timezone) VALUES ($1,'America/Lima') ON CONFLICT DO NOTHING",
+    [ORG],
+  );
 });
 
 describe('valuation residual (FR-001)', () => {
