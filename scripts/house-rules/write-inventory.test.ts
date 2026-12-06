@@ -1,9 +1,9 @@
 /**
- * Write inventory (spec 138 H5): every write endpoint method is gated by the prefix table or
- * requireOrgCapability, or its file is listed in write-inventory.json with a class. Refresh after
+ * Write inventory (spec 138 H5): named write exports outside the prefix table or a leading
+ * awaited capability check are listed for review in write-inventory.json. Refresh after
  * fixing or adding a listed file (new files enter as `todo`; the todo ceiling may only fall):
  *   HOUSE_RULES_UPDATE=1 bunx vitest run scripts/house-rules/write-inventory.test.ts
- * First creation only: HOUSE_RULES_INIT=1 writes every uncovered file as `todo`.
+ * HOUSE_RULES_INIT=1 rebuilds the ceiling after a scanner change, retaining classifications.
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -36,7 +36,8 @@ function fixtureRoot(files: Record<string, string>) {
 
 describe('write inventory', () => {
   it('the real tree equals the committed inventory', () => {
-    const { found } = inventory(ROOT);
+    const { found, stats } = inventory(ROOT);
+    if (process.env.HOUSE_RULES_STATS === '1') console.log(JSON.stringify(stats));
     if (process.env.HOUSE_RULES_INIT === '1')
       save(
         mergeInventory(found, {

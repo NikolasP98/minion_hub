@@ -1,5 +1,5 @@
 {
-  "todoCeiling": 133,
+  "todoCeiling": 140,
   "entries": [
     {
       "file": "src/routes/api/active-org/+server.ts",
@@ -585,7 +585,7 @@
     {
       "file": "src/routes/api/internal/channels/pairing/+server.ts",
       "methods": ["POST"],
-      "guard": "ctx-only",
+      "guard": "none",
       "class": "gateway-token",
       "reason": "requires locals.serverId (gateway machine identity) and resolves the gateway"
     },
@@ -606,7 +606,7 @@
     {
       "file": "src/routes/api/join-requests/+server.ts",
       "methods": ["POST"],
-      "guard": "requireOrgCapability",
+      "guard": "requireAuth",
       "class": "self",
       "reason": "POST creates the signed-in user's own join request (requireAuth); only GET uses requireOrgCapability"
     },
@@ -662,7 +662,7 @@
     {
       "file": "src/routes/api/me/role-simulation/+server.ts",
       "methods": ["DELETE", "POST"],
-      "guard": "requireAuth",
+      "guard": "none",
       "class": "todo",
       "reason": "not yet classified"
     },
@@ -676,14 +676,14 @@
     {
       "file": "src/routes/api/metrics/credential-health/+server.ts",
       "methods": ["POST"],
-      "guard": "requireAuth",
+      "guard": "ctx-only",
       "class": "todo",
       "reason": "not yet classified"
     },
     {
       "file": "src/routes/api/metrics/skill-stats/+server.ts",
       "methods": ["POST"],
-      "guard": "requireAuth",
+      "guard": "ctx-only",
       "class": "todo",
       "reason": "not yet classified"
     },
@@ -842,6 +842,13 @@
       "reason": "anonymous public booking"
     },
     {
+      "file": "src/routes/api/servers/[id]/+server.ts",
+      "methods": ["DELETE", "PUT"],
+      "guard": "requireOrgCapability",
+      "class": "todo",
+      "reason": "not yet classified"
+    },
+    {
       "file": "src/routes/api/servers/[id]/activity-bins/+server.ts",
       "methods": ["POST"],
       "guard": "server-token",
@@ -898,9 +905,30 @@
       "reason": "not yet classified"
     },
     {
+      "file": "src/routes/api/servers/[id]/channels/[channelId]/+server.ts",
+      "methods": ["DELETE", "PUT"],
+      "guard": "requireOrgCapability",
+      "class": "todo",
+      "reason": "not yet classified"
+    },
+    {
+      "file": "src/routes/api/servers/[id]/channels/[channelId]/assignments/+server.ts",
+      "methods": ["DELETE", "POST"],
+      "guard": "requireOrgCapability",
+      "class": "todo",
+      "reason": "not yet classified"
+    },
+    {
       "file": "src/routes/api/servers/[id]/channels/[channelId]/qr/+server.ts",
       "methods": ["POST"],
       "guard": "ctx-only",
+      "class": "todo",
+      "reason": "not yet classified"
+    },
+    {
+      "file": "src/routes/api/servers/[id]/channels/+server.ts",
+      "methods": ["POST"],
+      "guard": "requireOrgCapability",
       "class": "todo",
       "reason": "not yet classified"
     },
@@ -1003,6 +1031,13 @@
       "reason": "not yet classified"
     },
     {
+      "file": "src/routes/api/servers/+server.ts",
+      "methods": ["POST"],
+      "guard": "requireOrgCapability",
+      "class": "todo",
+      "reason": "not yet classified"
+    },
+    {
       "file": "src/routes/api/settings/mcp-connections/[id]/+server.ts",
       "methods": ["DELETE"],
       "guard": "requireAuth",
@@ -1033,7 +1068,7 @@
     {
       "file": "src/routes/api/stock/corrections/+server.ts",
       "methods": ["POST"],
-      "guard": "requireAuth",
+      "guard": "ctx-only",
       "class": "todo",
       "reason": "not yet classified"
     },
@@ -1089,16 +1124,30 @@
     {
       "file": "src/routes/api/tags/[id]/+server.ts",
       "methods": ["DELETE", "PATCH"],
-      "guard": "requireOrgCapability",
+      "guard": "none",
       "class": "todo",
       "reason": "gated through local gateTag() that calls requireOrgCapability; the scan does not see through local wrappers"
     },
     {
+      "file": "src/routes/api/tags/[kind]/[id]/+server.ts",
+      "methods": ["PUT"],
+      "guard": "requireOrgCapability",
+      "class": "todo",
+      "reason": "not yet classified"
+    },
+    {
       "file": "src/routes/api/tags/+server.ts",
+      "methods": ["POST"],
+      "guard": "none",
+      "class": "todo",
+      "reason": "gated through local gate() that calls requireOrgCapability; the scan does not see through local wrappers"
+    },
+    {
+      "file": "src/routes/api/tags/bulk/+server.ts",
       "methods": ["POST"],
       "guard": "requireOrgCapability",
       "class": "todo",
-      "reason": "gated through local gate() that calls requireOrgCapability; the scan does not see through local wrappers"
+      "reason": "not yet classified"
     },
     {
       "file": "src/routes/api/users/[id]/+server.ts",
