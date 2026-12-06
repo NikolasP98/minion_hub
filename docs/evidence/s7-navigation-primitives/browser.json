@@ -1,0 +1,29 @@
+{
+  "afterHead": "1a62b8ed0bc46b827838430a398a2ec5cf7188ce",
+  "viewport": [740, 640],
+  "steps": [
+    {
+      "scenario": "Existing new agent wizard at its second step",
+      "before": {
+        "x": 131,
+        "y": 161,
+        "width": 478,
+        "height": 69,
+        "selected": "2 Skills & Tools"
+      },
+      "after": {
+        "x": 131,
+        "y": 161,
+        "width": 478,
+        "height": 69,
+        "selected": "2 Skills & Tools"
+      }
+    },
+    {
+      "scenario": "Wizard: Tab reaches active step, ArrowRight/Home/End move focus and panel, Tab enters the panel"
+    },
+    {
+      "scenario": "Tree: Tab starts at Source; Right expands and moves to config, Enter selects it, End/Home reach outer nodes, Left collapses"
+    }
+  ]
+}
