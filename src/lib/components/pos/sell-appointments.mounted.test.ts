@@ -88,7 +88,9 @@ describe('SellCart: charge the appointment the client already has (FR-002/FR-003
 
   it('a product line is never offered an appointment', () => {
     const view = render(SellCart, {
-      lines: [{ sellable: { ...botox, kind: 'product' }, qty: '1', unitPrice: '900', discount: '0' }],
+      lines: [
+        { sellable: { ...botox, kind: 'product' }, qty: '1', unitPrice: '900', discount: '0' },
+      ],
       settings: { allowPriceOverride: false },
       appointments: [appt('b-near', '2026-12-06T15:00:00Z')],
       timeZone: 'UTC',
@@ -147,7 +149,9 @@ describe('ScheduleStep: "Use the appointment" before "Book new" (US3)', () => {
       url: '/api/pos/tickets/t-1/schedule',
       body: { lineId: 'l-1', bookingId: 'b-near' },
     });
-    await waitFor(() => expect(view.queryByRole('button', { name: /Use the appointment/ })).toBeNull());
+    await waitFor(() =>
+      expect(view.queryByRole('button', { name: /Use the appointment/ })).toBeNull(),
+    );
     expect(toastErrorMock).not.toHaveBeenCalled();
   });
 
@@ -158,7 +162,14 @@ describe('ScheduleStep: "Use the appointment" before "Book new" (US3)', () => {
         Response.json({
           ticket: { customerName: 'Ana', partyId: 'pt-1', status: 'submitted' },
           lines: [
-            { id: 'l-1', kind: 'service', description: 'Botox', finProductId: 'p-botox', bookingId: null, planId: null },
+            {
+              id: 'l-1',
+              kind: 'service',
+              description: 'Botox',
+              finProductId: 'p-botox',
+              bookingId: null,
+              planId: null,
+            },
           ],
           appointments: [],
         }),

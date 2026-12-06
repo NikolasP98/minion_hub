@@ -396,7 +396,16 @@ describe('restoreAfterSaleVoid (spec 133 R8)', () => {
     const { db, resolveSequence } = createMockDb();
     resolveSequence([
       [{ id: 'a1' }], // reopen … returning
-      [{ id: 'a1', itemId: 'i1', qty: '1', qtyConsumption: '1', finProductId: 'p1', warehouseId: 'w1' }],
+      [
+        {
+          id: 'a1',
+          itemId: 'i1',
+          qty: '1',
+          qtyConsumption: '1',
+          finProductId: 'p1',
+          warehouseId: 'w1',
+        },
+      ],
       [{ id: 'e1', orgId: 'org-1', status: 'submitted', type: 'issue' }], // its entry
       [{ itemId: 'i1', qtyDelta: '-1', valueDelta: '-1' }],
       [], // accrual → realized

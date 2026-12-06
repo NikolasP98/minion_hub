@@ -50,7 +50,9 @@ vi.mock('./pos.service', () => ({
 const writeMarkMock = vi.fn(async () => undefined);
 // The client and "charged elsewhere" SQL is proven on PGlite (sale-appointments.pg.test.ts).
 const sameClientMock = vi.fn(async () => true);
-const chargingSaleMock = vi.fn(async (): Promise<{ ticketId: string; humanId: string } | null> => null);
+const chargingSaleMock = vi.fn(
+  async (): Promise<{ ticketId: string; humanId: string } | null> => null,
+);
 vi.mock('./pos/sale-appointments', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./pos/sale-appointments')>()),
   writeSaleMarkInTx: (_tx: unknown, org: string, id: string, patch: unknown) =>
@@ -122,14 +124,23 @@ const preamble = (
     qty?: string;
   } = {},
 ) => [
-  [{ id: 'tk-1', humanId: 'POS-2026-00161', status: opts.status ?? 'submitted', partyId: opts.partyId ?? null }],
-  [{
-    id: 'ln-1',
-    kind: opts.kind ?? 'service',
-    bookingId: opts.bookingId ?? null,
-    qty: opts.qty ?? '1',
-    finProductId: 'prod-1',
-  }],
+  [
+    {
+      id: 'tk-1',
+      humanId: 'POS-2026-00161',
+      status: opts.status ?? 'submitted',
+      partyId: opts.partyId ?? null,
+    },
+  ],
+  [
+    {
+      id: 'ln-1',
+      kind: opts.kind ?? 'service',
+      bookingId: opts.bookingId ?? null,
+      qty: opts.qty ?? '1',
+      finProductId: 'prod-1',
+    },
+  ],
 ];
 
 const input = { ticketId: 'tk-1', lineId: 'ln-1', eventTypeId: 'et-1', start };
@@ -384,7 +395,10 @@ describe('linkTicketLineToBooking (spec 133 US3: "Usar la cita del …")', () =>
     await linkTicketLineToBooking(ctx(db), link);
 
     const mark = expect.objectContaining({ ticketId: 'tk-1', lineId: 'ln-1' });
-    expect(writeMarkMock).toHaveBeenCalledWith('org-1', 'b-9', { issuedAtSale: mark, issuedTwice: mark });
+    expect(writeMarkMock).toHaveBeenCalledWith('org-1', 'b-9', {
+      issuedAtSale: mark,
+      issuedTwice: mark,
+    });
     expect(accrueMock).not.toHaveBeenCalled();
   });
 });

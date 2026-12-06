@@ -79,7 +79,13 @@ import {
   type LineModifier,
 } from './stock.logic';
 import { transformFrozenIssueLines, type FrozenLine } from './stock-corrections.logic';
-import { stkItems, stkConsumption, stkBins, stkEntries, stkLedger } from '$server/db/pg-schema/stock';
+import {
+  stkItems,
+  stkConsumption,
+  stkBins,
+  stkEntries,
+  stkLedger,
+} from '$server/db/pg-schema/stock';
 import { schedBookings, schedBookingProducts } from '$server/db/pg-scheduling-schema';
 import { parties } from '$server/db/pg-party-schema';
 import {

@@ -70,6 +70,7 @@ export function appointmentChoicesFor(
     .filter((a) => a.productId === line.sellable.productId && !taken.has(a.bookingId))
     .sort(
       (a, b) =>
-        Math.abs(new Date(a.startTime).getTime() - t) - Math.abs(new Date(b.startTime).getTime() - t),
+        Math.abs(new Date(a.startTime).getTime() - t) -
+        Math.abs(new Date(b.startTime).getTime() - t),
     );
 }

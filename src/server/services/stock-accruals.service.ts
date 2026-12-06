@@ -339,7 +339,10 @@ export interface RealizeResult {
 }
 
 /** Spec 133: the sale whose stock movement already carried this appointment's supplies, if any. */
-export function bookingIssuedAtSale(ctx: CoreCtx, bookingId: string): Promise<SaleStockMark | null> {
+export function bookingIssuedAtSale(
+  ctx: CoreCtx,
+  bookingId: string,
+): Promise<SaleStockMark | null> {
   return withOrgCore(ctx, (tx) => liveSaleMarkInTx(tx, ctx.tenantId, bookingId));
 }
 
@@ -356,7 +359,8 @@ export async function restoreAfterSaleVoid(
   actor: Actor,
 ): Promise<void> {
   for (const b of bookings) {
-    if (b.twice || !b.productId || ['cancelled', 'rejected', 'no_show'].includes(b.status)) continue;
+    if (b.twice || !b.productId || ['cancelled', 'rejected', 'no_show'].includes(b.status))
+      continue;
     const reopened = await withOrgCore(ctx, async (tx) => {
       await lockStockWrite(tx, ctx);
       return tx
@@ -373,7 +377,11 @@ export async function restoreAfterSaleVoid(
         .returning({ id: stkAccruals.id });
     });
     if (!reopened.length)
-      await accrueConsumption(ctx, { source: 'booking', sourceId: b.id, finProductId: b.productId });
+      await accrueConsumption(ctx, {
+        source: 'booking',
+        sourceId: b.id,
+        finProductId: b.productId,
+      });
     if (b.status === 'completed')
       await realizeAccruals(ctx, {
         source: 'booking',

@@ -18,5 +18,8 @@ export const GET: RequestHandler = async ({ locals, params, url }) => {
   if (!result) throw error(404);
   if (!url.searchParams.has('appointments')) return json(result);
   const { partyId, crmContactId } = result.ticket;
-  return json({ ...result, appointments: await unchargedAppointments(ctx, { partyId, crmContactId }) });
+  return json({
+    ...result,
+    appointments: await unchargedAppointments(ctx, { partyId, crmContactId }),
+  });
 };

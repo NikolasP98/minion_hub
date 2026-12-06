@@ -220,7 +220,8 @@
                   shape="icon"
                   title={m.pos_sell_appt_unlink()}
                   aria-label={m.pos_sell_appt_unlink()}
-                  onclick={() => unlinkAppointment(i, l.bookingId ?? '')}><X size={iconSizes.xs} /></Button
+                  onclick={() => unlinkAppointment(i, l.bookingId ?? '')}
+                  ><X size={iconSizes.xs} /></Button
                 >
               {/if}
             </div>

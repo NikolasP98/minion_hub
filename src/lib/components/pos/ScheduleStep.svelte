@@ -63,7 +63,8 @@
   let appointments = $state<CartAppointment[]>([]);
   let linking = $state<string | null>(null);
   /** The closest uncharged appointment for this line's service, if any. */
-  const candidateFor = (l: Line) => appointments.find((a) => a.productId === l.finProductId) ?? null;
+  const candidateFor = (l: Line) =>
+    appointments.find((a) => a.productId === l.finProductId) ?? null;
   const when = (iso: string) =>
     formatDate(iso, {
       day: '2-digit',
@@ -85,7 +86,10 @@
       });
       if (!res.ok) {
         const j = (await res.json().catch(() => ({}))) as { error?: string };
-        toastError(m.pos_sched_use_appt({ when: when(a.startTime) }), j.error ?? String(res.status));
+        toastError(
+          m.pos_sched_use_appt({ when: when(a.startTime) }),
+          j.error ?? String(res.status),
+        );
       }
       await load();
     } finally {

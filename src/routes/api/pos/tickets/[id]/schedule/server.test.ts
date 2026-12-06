@@ -95,19 +95,23 @@ describe('POST /api/pos/tickets/[id]/schedule', () => {
   });
 
   it('does not create a new appointment when the existing appointment ID is invalid', async () => {
-    await expect(call({
-      lineId: LINE,
-      bookingId: 'invalid',
-      eventTypeId: 'et-1',
-      start: '2026-09-21T15:00:00.000Z',
-    })).rejects.toMatchObject({ status: 400 });
+    await expect(
+      call({
+        lineId: LINE,
+        bookingId: 'invalid',
+        eventTypeId: 'et-1',
+        start: '2026-09-21T15:00:00.000Z',
+      }),
+    ).rejects.toMatchObject({ status: 400 });
     expect(bookMock).not.toHaveBeenCalled();
     expect(linkMock).not.toHaveBeenCalled();
   });
 
   it('spec 133: a link refusal maps to its status and code', async () => {
     const { PosError } = await import('$server/services/pos/errors');
-    linkMock.mockRejectedValueOnce(new PosError('appointment already charged on POS-1', 'booking_already_charged'));
+    linkMock.mockRejectedValueOnce(
+      new PosError('appointment already charged on POS-1', 'booking_already_charged'),
+    );
     const res = await call({ lineId: LINE, bookingId: '99999999-2222-4333-8444-555555555555' });
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ code: 'booking_already_charged' });

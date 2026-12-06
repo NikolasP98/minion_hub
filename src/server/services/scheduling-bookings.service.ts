@@ -1052,15 +1052,21 @@ export async function linkTicketLineToBooking(
       throw new PosError('line already scheduled', 'line_already_scheduled');
     }
     if (!booking) throw new PosError('appointment not found', 'booking_not_found');
-    if (RELEASING.has(booking.status)) throw new PosError('appointment is cancelled', 'booking_dead');
+    if (RELEASING.has(booking.status))
+      throw new PosError('appointment is cancelled', 'booking_dead');
     const sale = { partyId: ticket.partyId, crmContactId: ticket.crmContactId };
     if (!(await sameClientInTx(tx, ctx.tenantId, booking, sale)))
       throw new PosError('appointment belongs to another client', 'booking_other_client');
     if (!line.finProductId || booking.productId !== line.finProductId)
       throw new PosError('matching appointment not found', 'booking_not_found');
-    const other = line.planId ? null : await chargingSaleInTx(tx, ctx.tenantId, booking.id, line.id);
+    const other = line.planId
+      ? null
+      : await chargingSaleInTx(tx, ctx.tenantId, booking.id, line.id);
     if (other)
-      throw new PosError(`appointment already charged on ${other.humanId}`, 'booking_already_charged');
+      throw new PosError(
+        `appointment already charged on ${other.humanId}`,
+        'booking_already_charged',
+      );
 
     const [claimed] = await tx
       .update(posTicketLines)
@@ -1091,7 +1097,8 @@ export async function linkTicketLineToBooking(
   });
   if (release) {
     try {
-      if (await isModuleEnabled(ctx, 'stock')) await releaseAccruals(ctx, 'booking', out.booking.id);
+      if (await isModuleEnabled(ctx, 'stock'))
+        await releaseAccruals(ctx, 'booking', out.booking.id);
     } catch (e) {
       // The completion guard releases them anyway; this only frees the forecast early.
       console.error('[scheduling] releaseAccruals after link failed (link stands)', e);

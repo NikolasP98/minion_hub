@@ -127,7 +127,10 @@ export async function chargingSaleInTx(
 }
 
 /** The till's read of `unchargedAppointmentsInTx`, for the client account the cart loads. */
-export function unchargedAppointments(ctx: CoreCtx, client: SaleClient): Promise<AppointmentChoice[]> {
+export function unchargedAppointments(
+  ctx: CoreCtx,
+  client: SaleClient,
+): Promise<AppointmentChoice[]> {
   return withOrgCore(ctx, (tx) => unchargedAppointmentsInTx(tx, ctx.tenantId, client));
 }
 
@@ -322,6 +325,9 @@ export async function assertLineBookingsInTx(
     if (!charges) continue;
     const other = await chargingSaleInTx(tx, orgId, id);
     if (other)
-      throw new PosError(`appointment already charged on ${other.humanId}`, 'booking_already_charged');
+      throw new PosError(
+        `appointment already charged on ${other.humanId}`,
+        'booking_already_charged',
+      );
   }
 }

@@ -16,4 +16,9 @@
   ]);
 </script>
 
-<SellCart bind:lines settings={{ allowPriceOverride: false }} {appointments} timeZone="America/Lima" />
+<SellCart
+  bind:lines
+  settings={{ allowPriceOverride: false }}
+  {appointments}
+  timeZone="America/Lima"
+/>

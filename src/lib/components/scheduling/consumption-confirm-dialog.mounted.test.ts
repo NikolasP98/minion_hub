@@ -118,6 +118,9 @@ describe('ConsumptionConfirmDialog: supplies already out with the sale (spec 133
 
     await fireEvent.click(confirmButton(view));
     await waitFor(() => expect(posts).toHaveLength(1));
-    expect(posts[0]).toEqual({ url: '/api/scheduling/bookings/b1/complete', body: { lines: null } });
+    expect(posts[0]).toEqual({
+      url: '/api/scheduling/bookings/b1/complete',
+      body: { lines: null },
+    });
   });
 });

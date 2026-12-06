@@ -1,9 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { CartLine, SellCartSellable } from './SellCart.svelte';
-import { appointmentChoicesFor, billSessionOnCart, type CartAppointment } from './sell-appointments';
+import {
+  appointmentChoicesFor,
+  billSessionOnCart,
+  type CartAppointment,
+} from './sell-appointments';
 
 /** Spec 133 US1/US2: the cart charges the appointment the client already has. */
-const svc = (productId = 'p-faf', kind: SellCartSellable['kind'] = 'service'): SellCartSellable => ({
+const svc = (
+  productId = 'p-faf',
+  kind: SellCartSellable['kind'] = 'service',
+): SellCartSellable => ({
   productId,
   code: productId,
   name: 'Afinamiento Facial',
@@ -34,7 +41,12 @@ describe('billSessionOnCart', () => {
     const gift = line({ sellable: svc('p-faja', 'product'), unitPrice: '0', bookingId: 'b-1' });
     const out = billSessionOnCart([booked, gift], svc(), { id: 'r-1', bookingId: null });
     expect(out).toHaveLength(2);
-    expect(out[0]).toMatchObject({ bookingId: 'b-1', redemptionId: 'r-1', unitPrice: 0, discount: 0 });
+    expect(out[0]).toMatchObject({
+      bookingId: 'b-1',
+      redemptionId: 'r-1',
+      unitPrice: 0,
+      discount: 0,
+    });
     expect(out[1]).toBe(gift);
   });
 
@@ -68,10 +80,9 @@ describe('appointmentChoicesFor', () => {
     const far = appt('b-far', '2026-11-25T15:00:00Z');
     const near = appt('b-near', '2026-11-18T22:15:00Z');
     const other = appt('b-other', '2026-11-18T22:00:00Z', 'p-botox');
-    expect(appointmentChoicesFor(line(), [far, other, near], [line()], now).map((a) => a.bookingId)).toEqual([
-      'b-near',
-      'b-far',
-    ]);
+    expect(
+      appointmentChoicesFor(line(), [far, other, near], [line()], now).map((a) => a.bookingId),
+    ).toEqual(['b-near', 'b-far']);
   });
 
   it('once one line takes an appointment, another line no longer offers it', () => {
@@ -83,7 +94,9 @@ describe('appointmentChoicesFor', () => {
   it('nothing for a booked line, a product, an instalment, or no appointments', () => {
     const a = appt('b-1', '2026-11-18T22:15:00Z');
     expect(appointmentChoicesFor(line({ bookingId: 'b-9' }), [a], [], now)).toEqual([]);
-    expect(appointmentChoicesFor(line({ sellable: svc('p-faf', 'product') }), [a], [], now)).toEqual([]);
+    expect(
+      appointmentChoicesFor(line({ sellable: svc('p-faf', 'product') }), [a], [], now),
+    ).toEqual([]);
     expect(appointmentChoicesFor(line({ planId: 'pl-1' }), [a], [], now)).toEqual([]);
     expect(appointmentChoicesFor(line(), [], [], now)).toEqual([]);
   });

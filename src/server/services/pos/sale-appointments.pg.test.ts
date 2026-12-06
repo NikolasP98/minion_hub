@@ -49,7 +49,13 @@ beforeEach(async () => {
 
 async function booking(
   n: number,
-  o: { start?: string; status?: string; partyId?: string | null; contact?: string | null; meta?: object } = {},
+  o: {
+    start?: string;
+    status?: string;
+    partyId?: string | null;
+    contact?: string | null;
+    meta?: object;
+  } = {},
 ) {
   await client.query(
     `INSERT INTO sched_bookings (id, org_id, uid, start_time, end_time, status, product_id, party_id, crm_contact_id, metadata)
@@ -87,7 +93,12 @@ describe('unchargedAppointmentsInTx', () => {
   it('offers the client’s live and completed appointments, closest first', async () => {
     const far = await booking(1, { start: '2026-11-25T15:00:00Z' });
     const near = await booking(2, { start: '2026-11-18T22:15:00Z', status: 'completed' });
-    const out = await unchargedAppointmentsInTx(tx, ORG, { partyId: PARTY, crmContactId: null }, NOW);
+    const out = await unchargedAppointmentsInTx(
+      tx,
+      ORG,
+      { partyId: PARTY, crmContactId: null },
+      NOW,
+    );
     expect(out.map((a) => a.bookingId)).toEqual([near, far]);
   });
 
@@ -99,7 +110,12 @@ describe('unchargedAppointmentsInTx', () => {
     await booking(5, { start: '2026-09-01T15:00:00Z' });
     const charged = await booking(6);
     await line(1, await sale(1), charged);
-    const out = await unchargedAppointmentsInTx(tx, ORG, { partyId: PARTY, crmContactId: null }, NOW);
+    const out = await unchargedAppointmentsInTx(
+      tx,
+      ORG,
+      { partyId: PARTY, crmContactId: null },
+      NOW,
+    );
     expect(out).toEqual([]);
   });
 
@@ -108,19 +124,31 @@ describe('unchargedAppointmentsInTx', () => {
     const b = await booking(2, { start: '2026-11-19T15:00:00Z' });
     await line(1, await sale(1, 'void'), a);
     await line(2, await sale(2), b, 'product');
-    const out = await unchargedAppointmentsInTx(tx, ORG, { partyId: PARTY, crmContactId: null }, NOW);
+    const out = await unchargedAppointmentsInTx(
+      tx,
+      ORG,
+      { partyId: PARTY, crmContactId: null },
+      NOW,
+    );
     expect(out.map((x) => x.bookingId).sort()).toEqual([a, b].sort());
   });
 
   it('matches a party-less appointment through the party’s CRM contact', async () => {
     const a = await booking(1, { partyId: null, contact: CONTACT });
-    const out = await unchargedAppointmentsInTx(tx, ORG, { partyId: PARTY, crmContactId: null }, NOW);
+    const out = await unchargedAppointmentsInTx(
+      tx,
+      ORG,
+      { partyId: PARTY, crmContactId: null },
+      NOW,
+    );
     expect(out.map((x) => x.bookingId)).toEqual([a]);
   });
 
   it('a walk-in with no client gets nothing', async () => {
     await booking(1);
-    expect(await unchargedAppointmentsInTx(tx, ORG, { partyId: null, crmContactId: null }, NOW)).toEqual([]);
+    expect(
+      await unchargedAppointmentsInTx(tx, ORG, { partyId: null, crmContactId: null }, NOW),
+    ).toEqual([]);
   });
 });
 
@@ -138,10 +166,19 @@ describe('sameClientInTx', () => {
   it('party, contact-of-party, and no-client rules', async () => {
     const sale = { partyId: PARTY, crmContactId: null };
     expect(await sameClientInTx(tx, ORG, { partyId: PARTY, crmContactId: null }, sale)).toBe(true);
-    expect(await sameClientInTx(tx, ORG, { partyId: OTHER_PARTY, crmContactId: null }, sale)).toBe(false);
-    expect(await sameClientInTx(tx, ORG, { partyId: null, crmContactId: CONTACT }, sale)).toBe(true);
+    expect(await sameClientInTx(tx, ORG, { partyId: OTHER_PARTY, crmContactId: null }, sale)).toBe(
+      false,
+    );
+    expect(await sameClientInTx(tx, ORG, { partyId: null, crmContactId: CONTACT }, sale)).toBe(
+      true,
+    );
     expect(
-      await sameClientInTx(tx, ORG, { partyId: PARTY, crmContactId: null }, { partyId: null, crmContactId: null }),
+      await sameClientInTx(
+        tx,
+        ORG,
+        { partyId: PARTY, crmContactId: null },
+        { partyId: null, crmContactId: null },
+      ),
     ).toBe(false);
   });
 });
@@ -154,10 +191,12 @@ describe('the mark', () => {
     const mark = { ticketId: t, humanId: 'POS-2026-00101', lineId: l, at: NOW.toISOString() };
     await writeSaleMarkInTx(tx, ORG, a, { issuedAtSale: mark });
     expect(await liveSaleMarkInTx(tx, ORG, a)).toEqual(mark);
-    const meta = (await client.query<{ metadata: Record<string, unknown> }>(
-      'SELECT metadata FROM sched_bookings WHERE id = $1',
-      [a],
-    )).rows[0].metadata;
+    const meta = (
+      await client.query<{ metadata: Record<string, unknown> }>(
+        'SELECT metadata FROM sched_bookings WHERE id = $1',
+        [a],
+      )
+    ).rows[0].metadata;
     expect(meta.groupId).toBe('g-1');
     expect(await markedLineIdsInTx(tx, ORG, [{ id: l, bookingId: a }])).toEqual(new Set([l]));
     await client.query('UPDATE pos_ticket_lines SET booking_id = NULL WHERE id = $1', [l]);
@@ -196,15 +235,24 @@ describe('the mark', () => {
     const b = await booking(2, { status: 'completed', meta: { issuedAtSale: mark } });
     await booking(3, { meta: { issuedAtSale: { ...mark, ticketId: uuid(999) } } });
     const cleared = await clearSaleMarksInTx(tx, ORG, t);
-    expect(cleared.map((c) => [c.id, c.twice]).sort()).toEqual([[a, true], [b, false]].sort());
-    const left = (await client.query<{ id: string; metadata: Record<string, unknown> }>(
-      "SELECT id, metadata FROM sched_bookings WHERE metadata ? 'issuedAtSale'",
-    )).rows;
+    expect(cleared.map((c) => [c.id, c.twice]).sort()).toEqual(
+      [
+        [a, true],
+        [b, false],
+      ].sort(),
+    );
+    const left = (
+      await client.query<{ id: string; metadata: Record<string, unknown> }>(
+        "SELECT id, metadata FROM sched_bookings WHERE metadata ? 'issuedAtSale'",
+      )
+    ).rows;
     expect(left.map((r) => r.id)).toEqual([uuid(3)]);
-    const kept = (await client.query<{ metadata: Record<string, unknown> }>(
-      'SELECT metadata FROM sched_bookings WHERE id = $1',
-      [a],
-    )).rows[0].metadata;
+    const kept = (
+      await client.query<{ metadata: Record<string, unknown> }>(
+        'SELECT metadata FROM sched_bookings WHERE id = $1',
+        [a],
+      )
+    ).rows[0].metadata;
     expect(kept).toEqual({ groupId: 'g' });
   });
 });
@@ -217,7 +265,9 @@ describe('assertLineBookingsInTx (submit, FR-006)', () => {
     await expect(assertLineBookingsInTx(tx, ORG, [svcLine(a)], client)).resolves.toBeUndefined();
   });
   it('refuses a foreign or missing appointment', async () => {
-    await expect(assertLineBookingsInTx(tx, ORG, [svcLine(uuid(77))], client)).rejects.toMatchObject({
+    await expect(
+      assertLineBookingsInTx(tx, ORG, [svcLine(uuid(77))], client),
+    ).rejects.toMatchObject({
       code: 'booking_not_found',
     });
   });

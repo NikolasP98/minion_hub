@@ -287,11 +287,17 @@ describe('submitTicket — validation guards', () => {
       new PosError('appointment already charged on POS-2026-00161', 'booking_already_charged'),
     );
     const lines = [
-      { kind: 'service' as const, description: 'Afinamiento', qty: 1, unitPrice: 0, bookingId: 'bkg-1' },
+      {
+        kind: 'service' as const,
+        description: 'Afinamiento',
+        qty: 1,
+        unitPrice: 0,
+        bookingId: 'bkg-1',
+      },
     ];
-    await expect(
-      submitTicket(ctx(db), { lines, payments: [], actor }),
-    ).rejects.toMatchObject({ code: 'booking_already_charged' });
+    await expect(submitTicket(ctx(db), { lines, payments: [], actor })).rejects.toMatchObject({
+      code: 'booking_already_charged',
+    });
     expect(saleAppointments.assertLineBookings).toHaveBeenCalledWith(
       expect.anything(),
       'org-1',

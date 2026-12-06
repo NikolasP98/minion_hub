@@ -155,7 +155,12 @@ describe('atomic booking changes', () => {
     expect(effects.release).toHaveBeenCalledOnce();
   });
   it('keeps the POS-owned stock marks through a calendar move and service edit', async () => {
-    const mark = { ticketId: missing, humanId: 'POS-2026-00001', lineId: missing, at: start.toISOString() };
+    const mark = {
+      ticketId: missing,
+      humanId: 'POS-2026-00001',
+      lineId: missing,
+      at: start.toISOString(),
+    };
     await client.query('UPDATE sched_bookings SET metadata = $2 WHERE id = $1', [
       id,
       JSON.stringify({ issuedAtSale: mark, issuedTwice: mark }),
@@ -165,14 +170,21 @@ describe('atomic booking changes', () => {
       [missing, ctx.tenantId],
     );
     const later = new Date('2026-09-12T16:00:00Z');
-    const moved = await patchBooking(ctx, id, { start: later, end: new Date('2026-09-12T17:00:00Z') });
+    const moved = await patchBooking(ctx, id, {
+      start: later,
+      end: new Date('2026-09-12T17:00:00Z'),
+    });
     expect(moved.startTime).toEqual(later);
     const edited = await updateBooking(ctx, id, {
       eventTypeId: missing,
       metadata: { note: 'Service updated', issuedAtSale: null, issuedTwice: null },
     });
     expect(edited.eventTypeId).toBe(missing);
-    expect(edited.metadata).toEqual({ issuedAtSale: mark, issuedTwice: mark, note: 'Service updated' });
+    expect(edited.metadata).toEqual({
+      issuedAtSale: mark,
+      issuedTwice: mark,
+      note: 'Service updated',
+    });
   });
   // Spec 116 slice 5 (FR-009, FR-011, FR-012) on real SQL.
   it('a cancel frees the paid service line of a live ticket only; product and void-ticket lines keep the link', async () => {

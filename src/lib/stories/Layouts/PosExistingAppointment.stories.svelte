@@ -22,14 +22,16 @@
       if (url === ticketPath + '?appointments') {
         return Response.json({
           ticket: { customerName: 'Ana Torres', partyId: 'party-demo', status: 'submitted' },
-          lines: [{
-            id: lineId,
-            kind: 'service',
-            description: botox.name,
-            finProductId: botox.productId,
-            bookingId,
-            planId: null,
-          }],
+          lines: [
+            {
+              id: lineId,
+              kind: 'service',
+              description: botox.name,
+              finProductId: botox.productId,
+              bookingId,
+              planId: null,
+            },
+          ],
           appointments: bookingId ? appointments.slice(1) : appointments,
         });
       }

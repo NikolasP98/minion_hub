@@ -244,7 +244,9 @@
           {#if members.length > 1 && mb.title}
             <p class="t-label member-heading">{mb.title}</p>
           {/if}
-          <p class="t-caption">{m.sched_complete_issued_at_sale({ sale: soldWith[mb.bookingId] })}</p>
+          <p class="t-caption">
+            {m.sched_complete_issued_at_sale({ sale: soldWith[mb.bookingId] })}
+          </p>
         {:else if memberRows.length > 0}
           <!-- A single-member dialog has no caption: the heading would just
                repeat the dialog's own title. -->
