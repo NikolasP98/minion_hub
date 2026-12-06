@@ -3,8 +3,11 @@ import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ limit: vi.fn() }));
+const mocks = vi.hoisted(() => ({ limit: vi.fn(), upsert: vi.fn() }));
 vi.mock('$server/auth/rate-limit', () => ({ checkRateLimit: mocks.limit }));
+// upsertNotification inserts with on conflict (dedupe_key) do nothing (inbox.service), so
+// the same dedupeKey on a repeat refusal means no second row.
+vi.mock('$server/services/inbox/inbox.service', () => ({ upsertNotification: mocks.upsert }));
 
 const db = new PGlite();
 const pg = drizzle(db);
@@ -37,6 +40,7 @@ beforeAll(async () => {
   await db.exec(`
     create role anon; create role authenticated;
     create table public.gateway (id uuid primary key, legacy_server_id text, org_id uuid, name text not null);
+    create table public.channels (type text, gateway_id uuid, account_id text, tenant_id uuid);
   `);
   // The real migration, so the primary key under test is the one production gets.
   await db.exec(
@@ -53,7 +57,7 @@ afterAll(() => db.close());
 beforeEach(async () => {
   vi.clearAllMocks();
   mocks.limit.mockReturnValue(true);
-  await db.exec(`truncate whatsapp_number_claims; delete from gateway;
+  await db.exec(`truncate whatsapp_number_claims; delete from gateway; delete from channels;
     insert into gateway values ('${faces}','srv-faces','${org}','faces'),
                                ('${fallback}','srv-default','${org}','default');`);
 });
@@ -134,6 +138,86 @@ describe('POST /api/gateway/whatsapp/claim', () => {
     expect(await claim('srv-faces', '51900000738')).toEqual({
       claimed: false,
       holder: { gateway: 'another organization', accountId: '' },
+    });
+  });
+
+  describe("only the number's own organization may claim it", () => {
+    const otherOrg = '10000000-0000-4000-8000-000000000002';
+    const acmeGw = '30000000-0000-4000-8000-000000000003';
+    const channel = (tenant: string, gateway: string, accountId = '+51900000738') =>
+      db.exec(`insert into channels values ('whatsapp','${gateway}','${accountId}','${tenant}')`);
+    const alerted = () =>
+      mocks.upsert.mock.calls.map(([ctx, draft]) => ({ org: ctx.tenantId, key: draft.dedupeKey }));
+
+    it('a number whose channel row is in the same org is allowed (any gateway of that org)', async () => {
+      await channel(org, acmeGw);
+      expect(await claim('srv-default', '+51900000738')).toEqual({ claimed: true });
+      expect(mocks.upsert).not.toHaveBeenCalled();
+    });
+
+    it('a number the hub has never seen is allowed (first pairing)', async () => {
+      await channel(otherOrg, acmeGw, '+51900000999');
+      expect(await claim('srv-faces', '+51900000738')).toEqual({ claimed: true });
+    });
+
+    it("another org's number is refused, nothing is claimed, and both orgs get one alert", async () => {
+      await channel(otherOrg, acmeGw);
+      expect(await claim('srv-faces', '+51900000738')).toEqual({
+        claimed: false,
+        holder: { gateway: 'another organization', accountId: '' },
+      });
+      expect((await db.query('select 1 from whatsapp_number_claims')).rows).toEqual([]);
+      expect(alerted()).toEqual([
+        { org, key: `wa-claim-refused:51900000738:${faces}:${org}` },
+        { org: otherOrg, key: `wa-claim-refused:51900000738:${faces}:${otherOrg}` },
+      ]);
+      const draft = mocks.upsert.mock.calls[0][1];
+      expect(draft).toMatchObject({
+        capability: 'channels:manage',
+        href: '/settings?s=comms',
+        kind: 'channel.whatsapp_claim_refused',
+      });
+      // What people read (title, subject, data) shows only the last three digits.
+      const shown = mocks.upsert.mock.calls.map(([, d]) => [d.title, d.subjectId, d.data]);
+      expect(JSON.stringify(shown)).not.toContain('900000738');
+      expect(JSON.stringify(shown)).toContain('…738');
+    });
+
+    it('a repeat refusal reuses the same dedupe keys (no new alerts)', async () => {
+      await channel(otherOrg, acmeGw);
+      await claim('srv-faces', '+51900000738');
+      const first = alerted();
+      mocks.upsert.mockClear();
+      await claim('srv-faces', '+51900000738');
+      expect(alerted()).toEqual(first);
+    });
+
+    it('a gateway whose own synced config carries the number for another org is allowed', async () => {
+      // e.g. a MINION gateway hosting a FACES account through channels.accountOrgs.
+      await channel(otherOrg, faces);
+      expect(await claim('srv-faces', '+51900000738')).toEqual({ claimed: true });
+      expect(mocks.upsert).not.toHaveBeenCalled();
+    });
+
+    it("a claim another org's gateway already holds alerts both orgs", async () => {
+      await db.exec(`insert into gateway values ('${acmeGw}','srv-other','${otherOrg}','acme');`);
+      await call(
+        { action: 'claim', number, accountId: 'acme-wa' },
+        { serverId: 'srv-other', tenantCtx: { tenantId: otherOrg } },
+      );
+      expect((await claim('srv-faces', '+51900000738')).claimed).toBe(false);
+      expect(alerted().map((a) => a.org)).toEqual([org, otherOrg]);
+    });
+
+    it('a failing alert still returns the refusal (an error would make the gateway start)', async () => {
+      await channel(otherOrg, acmeGw);
+      mocks.upsert
+        .mockRejectedValueOnce(new Error('db down'))
+        .mockRejectedValueOnce(new Error('db down'));
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      expect((await claim('srv-faces', '+51900000738')).claimed).toBe(false);
+      expect(log).toHaveBeenCalledTimes(2);
+      log.mockRestore();
     });
   });
 
