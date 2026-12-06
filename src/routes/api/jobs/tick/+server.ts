@@ -74,7 +74,7 @@ export const GET: RequestHandler = async ({ request }) => {
   return json(body);
 };
 
-/** True when any result, at any depth, carries a non-null `error` (sweep or per-org). */
+// True when any result, at any depth, carries a non-null `error` (sweep or per-org).
 function hasError(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(hasError);
   if (!value || typeof value !== 'object') return false;
@@ -82,7 +82,7 @@ function hasError(value: unknown): boolean {
   return (record.error ?? null) !== null || Object.values(record).some(hasError);
 }
 
-/** Unset = no ping. A failed ping is logged and never fails the tick. */
+// Unset = no ping. A failed ping is logged and never fails the tick.
 async function pingHeartbeat(): Promise<void> {
   const url = env.JOBS_TICK_HEARTBEAT_URL;
   if (!url) return;
