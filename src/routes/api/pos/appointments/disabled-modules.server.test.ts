@@ -40,12 +40,17 @@ it.each(cases)(
     for (const off of ['scheduling', 'pos'] as const) {
       fake.scheduling = off !== 'scheduling';
       fake.pos = off !== 'pos';
-      const result = await handler({
-        locals: {},
-        request: new Request(url, { method }),
-        url,
-        params: { id: 'book-1' },
-      } as Parameters<typeof handler>[0]).catch((failure: unknown) => failure);
+      let result: unknown;
+      try {
+        result = await handler({
+          locals: {},
+          request: new Request(url, { method }),
+          url,
+          params: { id: 'book-1' },
+        } as Parameters<typeof handler>[0]);
+      } catch (failure) {
+        result = failure;
+      }
       expect(result).toMatchObject({
         status: 404,
         body: { message: 'Not found', error: 'Not found', code: 'module_disabled' },
