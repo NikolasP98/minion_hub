@@ -49,6 +49,7 @@ export async function getReminderConfig(ctx: CoreCtx): Promise<SchedReminderConf
     locale: 'es',
     fromName: null,
     negationWaitHours: 24,
+    testPhones: null,
     updatedAt: new Date(),
   };
 }
@@ -65,6 +66,8 @@ export interface ReminderConfigPatch {
   fromName?: string | null;
   /** Hours the agent waits for a client's answer (1-168). */
   negationWaitHours?: number;
+  /** Spec 139 §7: digits-only test list (`normalizeTestPhones`); null = test mode off. */
+  testPhones?: string[] | null;
 }
 
 export async function saveReminderConfig(ctx: CoreCtx, patch: ReminderConfigPatch): Promise<void> {
@@ -83,6 +86,7 @@ export async function saveReminderConfig(ctx: CoreCtx, patch: ReminderConfigPatc
         locale: patch.locale ?? 'es',
         fromName: patch.fromName ?? null,
         negationWaitHours: patch.negationWaitHours ?? 24,
+        testPhones: patch.testPhones ?? null,
         updatedAt: new Date(),
       })
       .onConflictDoUpdate({
@@ -102,6 +106,7 @@ export async function saveReminderConfig(ctx: CoreCtx, patch: ReminderConfigPatc
           ...(patch.negationWaitHours !== undefined
             ? { negationWaitHours: patch.negationWaitHours }
             : {}),
+          ...(patch.testPhones !== undefined ? { testPhones: patch.testPhones } : {}),
           updatedAt: new Date(),
         },
       }),
