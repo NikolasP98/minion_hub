@@ -94,6 +94,10 @@
       Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
       Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
     const problems: string[] = [];
+    // Same query as app.css's touch-target rule: there, icon buttons must be 44px.
+    const phone = canvasElement.ownerDocument.defaultView!.matchMedia(
+      '(pointer: coarse), (max-width: 767.98px)',
+    ).matches;
     for (const [i, row] of rows.entries()) {
       const list = row.closest('.svc-list')!.getBoundingClientRect();
       const title = row.querySelector<HTMLElement>('.svc-title')!.getBoundingClientRect();
@@ -105,8 +109,12 @@
       for (const [j, [a, boxA]] of cells.entries())
         for (const [b, boxB] of cells.slice(j + 1))
           if (overlaps(boxA, boxB)) problems.push(`row ${i + 1}: ${a} runs into ${b}`);
-      for (const button of row.querySelectorAll<HTMLElement>('.svc-acts button')) {
+      for (const button of row.querySelectorAll<HTMLElement>('button')) {
         const box = button.getBoundingClientRect();
+        if (phone && (box.width < 44 || box.height < 44))
+          problems.push(
+            `row ${i + 1}: "${button.getAttribute('aria-label')}" is ${Math.round(box.width)}×${Math.round(box.height)}px, under 44px`,
+          );
         if (box.right > list.right + 1 || box.left < list.left - 1)
           problems.push(`row ${i + 1}: "${button.getAttribute('aria-label')}" is cut off`);
         if (!button.getAttribute('aria-label')?.trim())

@@ -1185,7 +1185,7 @@
            booking renders as its own single row — the section never special-
            cases it (owner ask 2026-10-07: "a single event can contain one or
            more services… keep it simple for the users"). -->
-      <section class="blk svc-wrap">
+      <section class="blk">
         <h4 class="t-label">{m.sched_detail_services()}</h4>
         <ul class="svc-list">
           {#each svcRows as row, idx (row.id)}
@@ -1193,7 +1193,9 @@
             {@const rowBusy = svcBusyId === row.id}
             <li class="svc-row" class:is-inactive={inactive}>
               <span class="t-caption svc-idx" aria-hidden="true">{idx + 1}</span>
-              <span class="t-body svc-title" title={row.title}>{row.title}</span>
+              <span class="t-body svc-title" id="svc-title-{row.id}" title={row.title}
+                >{row.title}</span
+              >
               <!-- What this service costs, or took: the amount charged once it
                    is paid, its list price while it is not, and the funding
                    source in place of a price when the till is not the payer. -->
@@ -1231,6 +1233,7 @@
                       size="xs"
                       variant="ghost"
                       aria-label={m.sched_detail_service_move_up()}
+                      aria-describedby="svc-title-{row.id}"
                       disabled={rowBusy || !!svcBusyId || idx === 0}
                       onclick={() => reorderService(idx, -1)}
                     >
@@ -1241,6 +1244,7 @@
                       size="xs"
                       variant="ghost"
                       aria-label={m.sched_detail_service_move_down()}
+                      aria-describedby="svc-title-{row.id}"
                       disabled={rowBusy || !!svcBusyId || idx === svcRows.length - 1}
                       onclick={() => reorderService(idx, 1)}
                     >
@@ -1252,6 +1256,7 @@
                       size="xs"
                       variant="ghost"
                       aria-label={m.sched_detail_service_separate()}
+                      aria-describedby="svc-title-{row.id}"
                       disabled={rowBusy || !!svcBusyId || svcRows.length <= 1}
                       onclick={() => separateService(row)}
                     >
@@ -1263,6 +1268,7 @@
                       size="xs"
                       variant="ghost"
                       aria-label={m.sched_detail_service_remove()}
+                      aria-describedby="svc-title-{row.id}"
                       title={canRemoveService(row.referenced)
                         ? undefined
                         : m.sched_detail_service_remove_blocked()}
@@ -1301,7 +1307,7 @@
            2026-10-10-hub-catalog-service-unification §Slice 4 — "allow
            products to be added to events as well"). A plan, not a stock
            movement; stock issues at ticket submission, unchanged. -->
-      <section class="blk svc-wrap">
+      <section class="blk">
         <h4 class="t-label">{m.sched_detail_products()}</h4>
         {#if productRows.length === 0}
           <p class="t-caption">{m.sched_detail_products_empty()}</p>
@@ -1313,7 +1319,9 @@
                 <!-- Same cells as a service row: the index slot stays empty and the
                      qty stepper opens the detail line, where a service shows its minutes. -->
                 <span class="svc-idx" aria-hidden="true"></span>
-                <span class="t-body svc-title" title={row.name}>{row.name}</span>
+                <span class="t-body svc-title" id="svc-title-p-{row.productId}" title={row.name}
+                  >{row.name}</span
+                >
                 <span class="t-body svc-money">
                   {row.unitPrice !== null ? formatMoney(row.unitPrice * row.qty) : '—'}
                 </span>
@@ -1326,6 +1334,7 @@
                           size="xs"
                           variant="ghost"
                           aria-label={m.sched_detail_product_qty_decrease()}
+                          aria-describedby="svc-title-p-{row.productId}"
                           disabled={rowBusy || row.qty <= 1}
                           onclick={() => setProductQty(row.productId, row.qty - 1)}
                         >
@@ -1337,6 +1346,7 @@
                           size="xs"
                           variant="ghost"
                           aria-label={m.sched_detail_product_qty_increase()}
+                          aria-describedby="svc-title-p-{row.productId}"
                           disabled={rowBusy}
                           onclick={() => setProductQty(row.productId, row.qty + 1)}
                         >
@@ -1361,6 +1371,7 @@
                         size="xs"
                         variant="ghost"
                         aria-label={m.sched_detail_product_remove()}
+                        aria-describedby="svc-title-p-{row.productId}"
                         disabled={rowBusy}
                         onclick={() => removeProduct(row.productId)}
                       >
@@ -1979,6 +1990,7 @@
   }
   .svc-idx {
     grid-area: idx;
+    align-self: start;
     color: var(--color-text-tertiary);
     font-variant-numeric: tabular-nums;
     min-width: 1ch;
