@@ -3,7 +3,7 @@
 The same fictional Storybook appointment (two services and one product) was rendered at 390 × 844 and 1440 × 900 in headless Chromium. On the master comparison, only the Storybook fixture was copied in. The drawer, application CSS and messages were from `8064731e2da501a9c89f818ad42a80ddeb446783`.
 
 - Option A, #796: `ce24ccdede73b622316c9eed14e0daa855cabf24`.
-- Option B, #821: `34c171027ff5695701baa22b660e09a7a0fa0dfc`.
+- Option B, #821: `a36327790958b6485c5c3b7e54e09344c1820996`.
 - Master: each service name measured 0 px at 390 px.
 - A and B: service names measured about 218 and 231 px at 390 px. Product names, prices and inline quantity controls remained visible.
 - B shows one 44 px trigger per service at phone width and uses the compact control height on a fine-pointer desktop. The 390 px menu screenshot was opened by touch, and the 1440 px menu screenshot by mouse.

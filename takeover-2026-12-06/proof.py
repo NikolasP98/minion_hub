@@ -38,6 +38,7 @@ def open_story(width, *, touch=False):
         story += '·-phone'
     goto_url(base_url + urllib.parse.quote(story) + '&proof=' + str(time.monotonic_ns()))
     eventually(lambda: js('document.querySelectorAll(".svc-row").length === 3'), 60)
+    js('document.fonts.ready.then(() => true)')
     visible()
 
 def screenshot(path, clip=None):
