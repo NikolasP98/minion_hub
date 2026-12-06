@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /** Spec 139 S3: the wait-time field and the two notices on the reminders settings page. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import type { ComponentProps } from 'svelte';
 import * as m from '$lib/paraglide/messages';
 import PageBody from './PageBody.svelte';
@@ -105,8 +105,10 @@ describe('reminders settings notices', () => {
 });
 
 describe('agent wait time', () => {
-  const field = (v: ReturnType<typeof render>) =>
-    v.getByRole('spinbutton', { name: m.sched_rem_wait_label() }) as HTMLInputElement;
+  const field = (v: { container: HTMLElement }) =>
+    within(v.container).getByRole('spinbutton', {
+      name: m.sched_rem_wait_label(),
+    }) as HTMLInputElement;
 
   it('shows the saved hours', () => {
     const input = field(render(PageBody, { data: data({}, { negationWaitHours: 12 }) }));
