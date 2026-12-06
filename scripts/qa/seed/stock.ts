@@ -173,7 +173,7 @@ export async function seed(ctx: SeedContext): Promise<void> {
     id: string,
     type: string,
     status: string,
-    metadata: Record<string, unknown>,
+    metadata: Record<string, string>,
   ) {
     await sql`
       insert into stk_entries (id, org_id, human_id, type, status, note, posted_at, created_by, metadata)
