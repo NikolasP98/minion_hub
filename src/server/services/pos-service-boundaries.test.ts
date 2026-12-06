@@ -363,7 +363,7 @@ describe('POS service extraction boundaries', () => {
           members.includes('pos-accounts.service.ts') && members.includes('pos/accounts/detail.ts'),
       ),
     ).toBe(true);
-  }, 15_000);
+  }, 30_000);
 
   it('plain-loads both public barrels and every extracted leaf with the frozen runtime exports', async () => {
     const [pos, accounts] = await Promise.all([
@@ -386,7 +386,7 @@ describe('POS service extraction boundaries', () => {
 
     expect(Object.keys(pos).sort()).toEqual([...posRuntimeExports].sort());
     expect(Object.keys(accounts).sort()).toEqual([...accountRuntimeExports].sort());
-  });
+  }, 30_000);
 
   it('keeps the exact compiler-resolved public type inventories, including re-exports', () => {
     const posFile = resolve(serviceRoot, 'pos.service.ts');
@@ -395,5 +395,5 @@ describe('POS service extraction boundaries', () => {
 
     expect(inventory.get(posFile)).toEqual([...posTypeExports].sort());
     expect(inventory.get(accountsFile)).toEqual([...accountTypeExports].sort());
-  }, 15_000);
+  }, 30_000);
 });

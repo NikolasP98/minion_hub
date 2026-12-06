@@ -47,7 +47,7 @@ const issuedAtSaleMock = vi.fn(async () => false);
 vi.mock('./pos.service', () => ({
   lineIssuedAtSaleInTx: () => issuedAtSaleMock(),
 }));
-const writeMarkMock = vi.fn(async () => undefined);
+const writeMarkMock = vi.fn(async (_org: string, _id: string, _patch: unknown) => undefined);
 // The client and "charged elsewhere" SQL is proven on PGlite (sale-appointments.pg.test.ts).
 const sameClientMock = vi.fn(async () => true);
 const chargingSaleMock = vi.fn(

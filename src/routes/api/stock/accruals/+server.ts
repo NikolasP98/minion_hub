@@ -21,7 +21,6 @@ export const GET: RequestHandler = async ({ locals, url }) => {
   });
   const source = url.searchParams.get('source');
   const sourceId = url.searchParams.get('sourceId');
-  const issuedAtSale =
-    source === 'booking' && sourceId ? await bookingIssuedAtSale(ctx, sourceId) : null;
-  return json({ accruals, issuedAtSale });
+  const mark = source === 'booking' && sourceId ? await bookingIssuedAtSale(ctx, sourceId) : null;
+  return json({ accruals, issuedAtSale: mark ? { humanId: mark.humanId } : null });
 };

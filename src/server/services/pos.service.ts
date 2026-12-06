@@ -2515,6 +2515,8 @@ export async function submitTicket(
     );
     await validateCustomerAdmissionInTx(tx, ctx.tenantId, input, lockedSettings, canonicalClient);
     // Spec 133: every appointment a line claims is this client's, alive, and not charged elsewhere.
+    // TODO(handoff): Reconcile a counter-drawn session with a separate session drawn at booking.
+    // See meta proposals/2026-12-06-pos-existing-appointment-followups.md (G4).
     await assertLineBookingsInTx(
       tx,
       ctx.tenantId,
