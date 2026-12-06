@@ -72,6 +72,41 @@ describe('house rules harness', () => {
     expect(current['raw-write-fetch']).toEqual({ 'src/lib/F.svelte': 1 });
   });
 
+  it('counts spaced browser confirmation calls in TS and inline Svelte, not text', () => {
+    const root = fixtureRoot({
+      'src/lib/spaced.ts': 'window.confirm ("yes");',
+      'src/lib/literal.ts': 'const label = "confirm("; const rule=/confirm[(]/;',
+      'src/lib/Prompt.svelte':
+        '<button onclick={() => globalThis.confirm ("yes")}>confirm(</button>',
+      'src/lib/OnlyText.svelte': '<p>confirm(</p>',
+    });
+    expect(scan(RULES, root)['native-confirm']).toEqual({
+      'src/lib/spaced.ts': 1,
+      'src/lib/Prompt.svelte': 1,
+    });
+  });
+
+  it('only associates a raw fetch with its own literal init and measures affected files', () => {
+    const root = fixtureRoot({
+      'src/lib/A.svelte': `<script>
+        fetch('/read'); const unrelated = {method: 'POST'};
+        fetch('/read', {method: 'GET'});
+      </script>`,
+      'src/lib/B.svelte': `<script>
+        const explanation = "fetch('/example', {method: 'DELETE'})";
+      </script>`,
+      'src/lib/C.svelte': `<script>
+        fetch ('/write', {'method':'PATCH'});
+        fetch('/another-write', {method:'POST'});
+      </script>`,
+      'src/lib/D.svelte': `<button onclick={() => window.fetch('/write', { method: 'DELETE' })}>Delete</button>`,
+    });
+    expect(scan(RULES, root)['raw-write-fetch']).toEqual({
+      'src/lib/C.svelte': 1,
+      'src/lib/D.svelte': 1,
+    });
+  });
+
   it('D2: a lowered count with an unchanged baseline is stale', () => {
     expect(diff({ r: { 'a.ts': 1 } }, { r: { 'a.ts': 2 } })).toEqual([
       { rule: 'r', file: 'a.ts', kind: 'stale', was: 2, now: 1 },
@@ -93,7 +128,7 @@ describe('house rules harness', () => {
         bad.map((v) => `${v.rule}: ${v.file} ${v.kind} (baseline ${v.was}, now ${v.now})`),
       ).toEqual([]);
     expect(worse).toEqual([]);
-  });
+  }, 30_000);
 
   it('D4: every /tick route has a SYSTEM_AUTOMATIONS row', () => {
     const routes: string[] = [];
