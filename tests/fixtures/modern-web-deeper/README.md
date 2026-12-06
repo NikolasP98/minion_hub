@@ -40,6 +40,13 @@ Enter229 are synthetic, not real OS IME. Mac Mod is navigator.platform emulation
 not Apple Safari hardware. Firefox uses native pointer and the narrow shared floor;
 other engines also exercise emulated touch. No physical-touch/speech claim is made.
 
+Touch-emulated transcript setup uses touch for the launcher and Steps as well as
+the disclosures; Firefox uses its native pointer at narrow widths. Immediate
+Space/Enter and all size, state and focus expectations are retained. A separate
+deliberate mixed mouse/touch-to-Space observation has a draft meta follow-up;
+consistent coarse setup does not prove that hybrid interval fixed. No inactive-CSS
+wait, timeout, retry, skip or baseline change is introduced.
+
 Popover fallback case removes the fixture root's popover attribute and makes the API throw, emulating an engine with no attribute/API behavior; native hidden-popover styling is not misclassified as the fallback.
 
 The explicit Control helper case emulates Linux platform and user agent before

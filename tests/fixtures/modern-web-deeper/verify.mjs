@@ -161,6 +161,15 @@ try {
         await page.locator('.fa-launcher').click();
         await panel().waitFor();
       };
+      const activatePointer = async (target, floor) => {
+        if (
+          floor &&
+          engine !== 'firefox' &&
+          (await page.evaluate(() => matchMedia('(pointer:coarse)').matches))
+        )
+          await target.tap();
+        else await target.click();
+      };
       const modal = () =>
         page.locator('dialog[open]').filter({ has: page.locator('#dialog-field') });
       const focusedModal = async () => {
@@ -206,13 +215,7 @@ try {
             initial,
             name === 'DISC-transcript' && selector === '.ai-steps-head' ? 'true' : 'false',
           );
-          if (
-            floor &&
-            engine !== 'firefox' &&
-            (await page.evaluate(() => matchMedia('(pointer:coarse)').matches))
-          )
-            await target.tap();
-          else await target.click();
+          await activatePointer(target, floor);
           await expect(target).toHaveAttribute(
             'aria-expanded',
             initial === 'true' ? 'false' : 'true',
@@ -467,11 +470,13 @@ try {
             await expect(page.locator('#tool button')).toBeDisabled();
             assert.equal(await page.locator('#tool button').getAttribute('aria-expanded'), null);
           } else if (name === 'DISC-transcript') {
+            // TODO(handoff): qualify deliberate mixed mouse/touch to Space; meta proposals/2026-12-06-transcript-hybrid-pointer-space.md.
             await visit('transcript', 390);
-            await page.locator('#conversation .ai-steps-head').click();
+            await activatePointer(page.locator('#conversation .ai-steps-head'), true);
             await dimensions(page.locator('#conversation'), true);
-            await openAssistant();
-            await panel().locator('.ai-steps-head').click();
+            await activatePointer(page.locator('.fa-launcher'), true);
+            await panel().waitFor();
+            await activatePointer(panel().locator('.ai-steps-head'), true);
             await dimensions(panel(), true);
           } else if (name === 'DISC-density-host') {
             for (const density of ['compact', 'comfortable'])
