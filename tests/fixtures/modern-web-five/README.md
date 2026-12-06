@@ -6,15 +6,22 @@ This extends the preserved 2026-12-01 audit fixture. All actors/data are synthet
 fetch responses and navigation are stubbed, and the verifier denies non-fixture
 network requests. No backend, database, messages or record creation are required.
 
-From the Hub:
+From the Hub, after installing the locked dependencies:
 
 ```sh
+bun run i18n:compile
 node tests/fixtures/modern-web-five/build.mjs
 node tests/fixtures/modern-web-five/verify.mjs
 ```
 
+Compile messages before building a fresh checkout; the fixture imports the generated
+Paraglide modules but its standalone builder does not generate them.
+
 `MODERN_WEB_OUT` selects the build directory (default `/tmp/minion-modern-web-five`).
 `MODERN_WEB_EVIDENCE` selects JSON/screenshots (default `/tmp/minion-modern-web-five-evidence`).
+Set both to fresh directories for each candidate and keep `MODERN_WEB_OUT` identical
+for build and verification. The builder clears its output directory; the verifier
+overwrites matching evidence filenames. Never reuse preserved baseline or receipt paths.
 `MODERN_WEB_ENGINES` defaults to `chromium,firefox,webkit`. The runner uses the installed
 `@playwright/test` browser versions. `MODERN_WEB_CHROMIUM_EXECUTABLE` (and the corresponding
 Firefox/WebKit variables) can select an explicitly qualified installed executable;
