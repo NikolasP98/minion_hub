@@ -163,3 +163,37 @@ describe('applyStandardization: owner scope', () => {
     expect(sql).not.toContain('owner_id');
   });
 });
+
+// Production (2026-10-12 → 2026-12-04): the per-contact message count joined the
+// whole `messages` ledger on every call (10.7 s / 9.2 s mean). The count is
+// already kept exact at commit in `crm_contact_activity_stats.message_count`.
+describe('cleanup scans: message counts come from the activity counts table', () => {
+  for (const [name, scan] of [
+    ['findDuplicates', () => findDuplicates(ctx)],
+    ['findBlanks', () => findBlanks(ctx)],
+  ] as const) {
+    it(`${name} reads crm_contact_activity_stats and never scans messages`, async () => {
+      executedQueries = [];
+      fixtureRows = [];
+      await scan();
+      const { sql } = sqlOf(executedQueries[0]);
+      expect(sql).toContain('crm_contact_activity_stats');
+      expect(sql).toMatch(/coalesce\(s\.message_count, 0\) as messages/);
+      expect(sql).not.toMatch(/\bmessages m\b/);
+    });
+  }
+
+  it('findBlanks orders most-active first with a stable contact-id tie-break', async () => {
+    executedQueries = [];
+    fixtureRows = [];
+    await findBlanks(ctx);
+    const { sql } = sqlOf(executedQueries[0]);
+    expect(sql).toMatch(/order by coalesce\(s\.message_count, 0\) desc, c\.id/);
+  });
+
+  it('keeps the message count the database returns', async () => {
+    fixtureRows = [{ ...blankRow, messages: '42' }];
+    const [b] = await findBlanks(ctx);
+    expect(b.messages).toBe(42);
+  });
+});
