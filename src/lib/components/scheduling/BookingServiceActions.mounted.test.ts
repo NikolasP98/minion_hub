@@ -32,6 +32,16 @@ describe('booking service actions', () => {
     await assertPattern(await open(opener), 'menu', { opener });
   });
 
+  it.each([false, true])('closes without canceling native Tab (shift=%s)', async (shiftKey) => {
+    const { opener } = mount();
+    const menu = await open(opener);
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true });
+    menu.dispatchEvent(tab);
+    expect(tab.defaultPrevented).toBe(false);
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    expect(document.activeElement).toBe(opener);
+  });
+
   it.each([
     ['Move up', 'onreorder', [-1]],
     ['Move down', 'onreorder', [1]],
