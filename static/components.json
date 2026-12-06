@@ -6682,11 +6682,11 @@
       "tokenRoles": ["color.surface.*", "space.control.*"],
       "a11y": {
         "role": "button (aria-haspopup=\"dialog\") that opens overlay.picker; a reset icon button when a service is chosen",
-        "name": "the button is named by its text: the chosen service or \"Choose a service\"; the field has no separate label, so wrap it in form.field",
+        "name": "the button is named \"Choose a service\" when empty, or \"Service\" plus the chosen service",
         "keys": ["Enter / Space: open the picker"],
         "focus": "returns to the button when the picker closes"
       },
-      "do": ["Wrap it in form.field so the question is visible above it"],
+      "do": ["Keep a visible field caption where the rest of the form uses captions"],
       "dont": ["Use a native select for services: the list is long and searchable"],
       "example": "components-forms-servicepickerfield--selected",
       "replaces": []
@@ -6698,6 +6698,13 @@
       "summary": "Multi-select team field for an event type: the chosen staff as badges, each with a remove button, and an \"add\" button that opens overlay.picker over active staff resources.",
       "keywords": ["team", "staff", "resources", "assignable", "event type team"],
       "props": [
+        {
+          "name": "label",
+          "type": "string",
+          "required": false,
+          "default": "m.sched_et_resources()",
+          "description": "Group name for the add button and selected staff."
+        },
         {
           "name": "resources",
           "type": "SchedulableResource[]",
@@ -6717,11 +6724,11 @@
       "tokenRoles": ["color.surface.*", "space.control.*"],
       "a11y": {
         "role": "badges with remove buttons, and a button (aria-haspopup=\"dialog\") that opens overlay.picker",
-        "name": "every remove button is named \"Remove\" without the member's name (known gap); wrap the field in form.field for its label",
+        "name": "the group defaults to \"Assigned team\"; remove buttons include the member name",
         "keys": ["Enter / Space: open the picker or remove"],
         "focus": "returns to the add button when the picker closes"
       },
-      "do": ["Wrap it in form.field"],
+      "do": ["Pass `label` if the form uses a different caption for the team field"],
       "dont": ["Use it for rooms or equipment: it lists staff only"],
       "example": "components-forms-resourcepickerfield--several-selected",
       "replaces": []
@@ -6751,11 +6758,11 @@
       "tokenRoles": ["color.surface.*", "space.control.*"],
       "a11y": {
         "role": "button (aria-haspopup=\"dialog\") that opens overlay.picker",
-        "name": "the button is named by its text (the chosen product or the prompt); wrap the field in form.field for its label",
+        "name": "the button is named by the prompt when empty, or \"Linked procedure\" plus the chosen product",
         "keys": ["Enter / Space: open the picker"],
         "focus": "returns to the button when the picker closes"
       },
-      "do": ["Wrap it in form.field"],
+      "do": ["Keep a visible field caption where the rest of the form uses captions"],
       "dont": ["Use it to pick bookable services: use form.service-picker"],
       "example": "components-forms-procedurepickerfield--selected",
       "replaces": []
@@ -7100,7 +7107,7 @@
       "tokenRoles": ["color.border.*", "color.surface.*"],
       "a11y": {
         "role": "separator (aria-valuenow, min, max) between the panels",
-        "name": "the separator has no accessible name (known gap); the collapsed tab is named \"Expand sidebar\"",
+        "name": "the separator is named \"Resize panels\"; the collapsed tab is named \"Expand sidebar\"",
         "keys": [
           "Arrow keys: resize",
           "Home / End: smallest / largest",
@@ -7136,7 +7143,7 @@
       "tokenRoles": ["color.text.*", "color.border.*", "type.caption"],
       "a11y": {
         "role": "an ordered list of entries; a text input and a button",
-        "name": "the comment input has only a placeholder, no label, and its texts are not translated (known gaps)",
+        "name": "the comment input is named \"Add a comment\" by its associated localized label",
         "keys": ["Enter in the input: post the comment"],
         "focus": "native"
       },
