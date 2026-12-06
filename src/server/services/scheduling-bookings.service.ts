@@ -250,6 +250,14 @@ export async function lockResourcesForWrite(
     );
 }
 
+// Only POS may stamp or clear these keys: the completion decision trusts them.
+function editableBookingMetadata(metadata: Record<string, unknown> = {}): Record<string, unknown> {
+  const editable = { ...metadata };
+  delete editable.issuedAtSale;
+  delete editable.issuedTwice;
+  return editable;
+}
+
 export interface CreateBookingInput {
   eventTypeId: string;
   start: Date;
@@ -631,7 +639,7 @@ async function bookOccurrenceInTx(
       endTime: end,
       status,
       title: input.title ?? et.title,
-      metadata: input.metadata ?? {},
+      metadata: editableBookingMetadata(input.metadata),
       notes: input.notes ?? null,
       clientNote: input.clientNote ?? null,
       attendeeName: input.attendeeName ?? null,
@@ -3324,8 +3332,11 @@ async function updateBookingInTx(
     setField('attendeePhone', patch.attendeePhone, existing.attendeePhone);
   if (patch.invoiceId !== undefined) setField('invoiceId', patch.invoiceId, existing.invoiceId);
   if (patch.metadata !== undefined) {
-    set.metadata = sql`coalesce(${schedBookings.metadata}, '{}'::jsonb) || ${JSON.stringify(patch.metadata)}::jsonb`;
-    changes.push({ field: 'metadata', label: 'metadata', old: null, new: patch.metadata });
+    const metadata = editableBookingMetadata(patch.metadata);
+    if (Object.keys(metadata).length) {
+      set.metadata = sql`coalesce(${schedBookings.metadata}, '{}'::jsonb) || ${JSON.stringify(metadata)}::jsonb`;
+      changes.push({ field: 'metadata', label: 'metadata', old: null, new: metadata });
+    }
   }
   if (resourceChanged)
     changes.push({
