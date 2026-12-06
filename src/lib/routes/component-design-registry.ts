@@ -73,6 +73,101 @@ function component(
  */
 export const COMPONENT_DESIGN_REGISTRY = [
   component(
+    'feedback.banner',
+    '$lib/components/ui/Banner.svelte',
+    { tone: ['info', 'success', 'warning', 'danger'], presentation: ['banner', 'bare'] },
+    ['status', 'alert'],
+    ['color.info.*', 'color.warning.*', 'color.success.*', 'color.danger.*'],
+    {
+      variantTypes: {
+        tone: { typeName: 'BannerTone' },
+        presentation: { typeName: 'BannerPresentation' },
+      },
+    },
+    {
+      summary:
+        'An inline, named notice that stays in the reading flow next to the affected content.',
+      keywords: ['notice', 'alert', 'warning', 'status', 'inline banner'],
+      a11y: {
+        role: 'status by default, alert when urgent',
+        name: 'required by FieldName, reuse the visible title when available',
+        focus: 'does not steal focus; any child controls keep their native tab order',
+      },
+      do: [
+        'Use warning or danger for an actionable problem, and reserve urgent for immediate errors',
+      ],
+      dont: ['Use it as a page header or a temporary toast'],
+      example: 'foundations-staticprimitives--banner',
+      replaces: ['hand-made inline notices'],
+    },
+  ),
+  component(
+    'navigation.collapsible',
+    '$lib/components/ui/Collapsible.svelte',
+    { presentation: ['panel', 'bare'] },
+    ['collapsed', 'expanded', 'focus-visible'],
+    ['color.surface-1', 'color.border-default', 'space.card'],
+    { variantTypes: { presentation: { typeName: 'CollapsiblePresentation' } } },
+    {
+      summary:
+        'A native named disclosure with optional custom summary content and bindable open state.',
+      keywords: ['details', 'summary', 'disclosure', 'expand', 'collapse', 'accordion'],
+      a11y: {
+        role: 'native summary disclosure button',
+        name: 'a label is required; custom visual summary content can include a count or icon',
+        keys: ['Enter or Space: toggle the disclosure', 'Tab: move through expanded content'],
+        focus: 'stays on the summary while toggling',
+      },
+      do: ['Use group to pair mutually exclusive disclosures, such as an FAQ'],
+      dont: ['Put another button or link inside the summary'],
+      example: 'foundations-staticprimitives--disclosure',
+      replaces: ['hand-made details/summary disclosures'],
+    },
+  ),
+  component(
+    'content.code-block',
+    '$lib/components/ui/CodeBlock.svelte',
+    { presentation: ['block', 'bare'] },
+    ['wrap', 'scroll'],
+    ['color.surface-2', 'color.border-default', 'type.mono'],
+    { variantTypes: { presentation: { typeName: 'CodeBlockPresentation' } } },
+    {
+      summary:
+        'Preserves whitespace in a named code or tool-output region and displays a code string as text.',
+      keywords: ['code', 'preformatted', 'logs', 'json', 'tool output'],
+      a11y: {
+        role: 'region containing native preformatted code',
+        name: 'required by FieldName, normally the visible heading above the block',
+        focus: 'no custom keyboard handler',
+      },
+      do: ['Pass a code string for escaped text, or a snippet for trusted rendered markup'],
+      dont: ['Use it as an editable code field'],
+      example: 'foundations-staticprimitives--tool-output',
+      replaces: ['hand-made preformatted tool outputs'],
+    },
+  ),
+  component(
+    'content.kbd',
+    '$lib/components/ui/Kbd.svelte',
+    { presentation: ['keycap', 'bare'] },
+    ['keycap', 'bare'],
+    ['color.surface-3', 'color.border-default', 'type.mono'],
+    { variantTypes: { presentation: { typeName: 'KbdPresentation' } } },
+    {
+      summary: 'Displays the key or chord in a shortcut hint using native keyboard-input markup.',
+      keywords: ['keyboard', 'keycap', 'shortcut', 'hotkey', 'kbd'],
+      a11y: {
+        role: 'native keyboard input text',
+        name: 'requires visible key text or a child snippet',
+        focus: 'not interactive and not a tab stop',
+      },
+      do: ['Keep the action description near the key or chord'],
+      dont: ['Use it as a replacement for a Button or create a keyboard handler on the keycap'],
+      example: 'foundations-staticprimitives--keys',
+      replaces: ['hand-made kbd keycaps'],
+    },
+  ),
+  component(
     'primitive.button',
     '@minion-stack/ui#Button',
     {

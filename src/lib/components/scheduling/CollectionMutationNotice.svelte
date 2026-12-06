@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button } from '$lib/components/ui';
+  import { Banner, Button } from '$lib/components/ui';
   import * as m from '$lib/paraglide/messages';
   import type { CollectionIssue } from './collection-mutations.svelte';
 
@@ -18,19 +18,28 @@
     onrefresh: () => void;
     ondiscard?: () => void;
   } = $props();
+
+  const notice = $derived(
+    issue === 'committed-refreshing'
+      ? m.asyncAction_refreshing()
+      : issue === 'unknown'
+        ? m.sched_mutation_unknown()
+        : issue === 'unconfirmed'
+          ? m.sched_mutation_present()
+          : m.sched_mutation_rejected(),
+  );
 </script>
 
 {#if issue}
-  <div role="alert" class="mutation-notice" aria-busy={busy}>
-    <p class="t-body">
-      {issue === 'committed-refreshing'
-        ? m.asyncAction_refreshing()
-        : issue === 'unknown'
-          ? m.sched_mutation_unknown()
-          : issue === 'unconfirmed'
-            ? m.sched_mutation_present()
-            : m.sched_mutation_rejected()}
-    </p>
+  <Banner
+    label={notice}
+    urgent
+    tone="warning"
+    presentation="bare"
+    class="mutation-notice"
+    aria-busy={busy}
+  >
+    <p class="t-body">{notice}</p>
     {#if canRefresh}
       <Button variant="outline" size="sm" disabled={busy} loading={busy} onclick={onrefresh}>
         {m.asyncAction_reload()}
@@ -41,11 +50,11 @@
         {m.sched_mutation_new_draft()}
       </Button>
     {/if}
-  </div>
+  </Banner>
 {/if}
 
 <style>
-  .mutation-notice {
+  :global(.mutation-notice[data-component='banner']) {
     display: flex;
     flex-wrap: wrap;
     align-items: center;

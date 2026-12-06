@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { iconSizes } from '$lib/components/ui';
+  import { iconSizes, Kbd } from '$lib/components/ui';
   import Dialog from '$lib/components/ui/foundations/Dialog.svelte';
   import { tick } from 'svelte';
   import { createHotkey } from '$lib/hotkeys';
@@ -172,11 +172,12 @@
         autocomplete="off"
         spellcheck="false"
       />
-      <kbd
+      <Kbd
+        presentation="bare"
         class="hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-bg3 border border-border text-[length:var(--font-size-telemetry)] font-mono text-muted"
       >
         Esc
-      </kbd>
+      </Kbd>
     </div>
 
     <!-- Results -->
@@ -249,15 +250,21 @@
       class="px-4 py-2 border-t border-border flex items-center gap-4 text-[length:var(--font-size-telemetry)] text-muted-foreground"
     >
       <span class="flex items-center gap-1">
-        <kbd class="px-1 py-0.5 rounded bg-bg3 border border-border font-mono">&uarr;&darr;</kbd>
+        <Kbd presentation="bare" class="px-1 py-0.5 rounded bg-bg3 border border-border font-mono"
+          >&uarr;&darr;</Kbd
+        >
         {m.command_hintNavigate()}
       </span>
       <span class="flex items-center gap-1">
-        <kbd class="px-1 py-0.5 rounded bg-bg3 border border-border font-mono">&crarr;</kbd>
+        <Kbd presentation="bare" class="px-1 py-0.5 rounded bg-bg3 border border-border font-mono"
+          >&crarr;</Kbd
+        >
         {m.command_hintSelect()}
       </span>
       <span class="flex items-center gap-1">
-        <kbd class="px-1 py-0.5 rounded bg-bg3 border border-border font-mono">esc</kbd>
+        <Kbd presentation="bare" class="px-1 py-0.5 rounded bg-bg3 border border-border font-mono"
+          >esc</Kbd
+        >
         {m.command_hintClose()}
       </span>
     </div>

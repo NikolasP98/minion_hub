@@ -1,6 +1,6 @@
 <script lang="ts">
   import Dialog from '$lib/components/ui/foundations/Dialog.svelte';
-  import { iconSizes, Button } from '$lib/components/ui';
+  import { iconSizes, Button, Kbd } from '$lib/components/ui';
 
   import * as m from '$lib/paraglide/messages';
   import { updateNote, setNoteIcon, type AgentNote } from '$lib/state/features/agent-notes.svelte';
@@ -218,7 +218,7 @@
               class="zen-hint"
               class:hot={(hint.group === 'alt' && heldAlt) || (hint.group === 'mod' && heldMod)}
             >
-              <kbd>{hint.combo}</kbd>
+              <Kbd presentation="bare">{hint.combo}</Kbd>
               {hint.label()}
             </span>
           {/each}
@@ -396,7 +396,7 @@
     color: color-mix(in srgb, var(--color-foreground) 30%, transparent);
     transition: color var(--duration-fast) ease;
   }
-  .zen-hint kbd {
+  .zen-hint :global(kbd) {
     font-family: ui-monospace, monospace;
     font-size: var(--font-size-telemetry);
     padding: var(--space-0-5) var(--space-1);
@@ -412,7 +412,7 @@
   .zen-hint.hot {
     color: color-mix(in srgb, var(--color-foreground) 75%, transparent);
   }
-  .zen-hint.hot kbd {
+  .zen-hint.hot :global(kbd) {
     color: var(--color-link);
     border-color: color-mix(in srgb, var(--color-accent) 55%, transparent);
     background: color-mix(in srgb, var(--color-accent) 12%, transparent);
