@@ -98,7 +98,7 @@
     if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
   }
   function dragOver(e: DragEvent, id: string | null) {
-    if (!dragging) return;
+    if (!dragging || !targets.includes(id)) return;
     e.preventDefault();
     over = id;
   }
