@@ -9,13 +9,15 @@ network requests. No backend, database, messages or record creation are required
 From the Hub, after installing the locked dependencies:
 
 ```sh
+bunx svelte-kit sync
 bun run i18n:compile
 node tests/fixtures/modern-web-five/build.mjs
 node tests/fixtures/modern-web-five/verify.mjs
 ```
 
-Compile messages before building a fresh checkout; the fixture imports the generated
-Paraglide modules but its standalone builder does not generate them.
+Generate SvelteKit's TypeScript configuration and compile messages before building
+a fresh checkout; the fixture imports the generated configuration and Paraglide
+modules but its standalone builder does not generate them.
 
 `MODERN_WEB_OUT` selects the build directory (default `/tmp/minion-modern-web-five`).
 `MODERN_WEB_EVIDENCE` selects JSON/screenshots (default `/tmp/minion-modern-web-five-evidence`).
