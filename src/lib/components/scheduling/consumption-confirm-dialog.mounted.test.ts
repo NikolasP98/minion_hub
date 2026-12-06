@@ -26,6 +26,44 @@ const confirmButton = (view: {
 }) => view.getByRole('button', { name: 'Mark completed' }) as HTMLButtonElement;
 
 describe('ConsumptionConfirmDialog waits for its rows (spec 116 FR-013)', () => {
+  it('renders a covered default-only item without an editor and sends it as stock intent', async () => {
+    const itemId = '30000000-0000-4000-8000-000000000001';
+    const countId = '30000000-0000-4000-8000-000000000002';
+    const oncompleted = vi.fn();
+    const fetcher = vi.fn<typeof fetch>(async (url) => {
+      if (String(url).includes('/accruals'))
+        return Response.json({
+          accruals: [],
+          checkpoints: {
+            [itemId]: {
+              countId,
+              humanId: 'CNT-TEST',
+              countedAt: '2026-11-18T21:00:00.000Z',
+              timeZone: 'America/Lima',
+            },
+          },
+        });
+      if (String(url).includes('/consumption'))
+        return Response.json([{ itemId, itemName: 'Dysport', uom: 'unit', qtyPerUnit: 6 }]);
+      return Response.json({ ok: true, entryId: 'movement', stockWarning: null });
+    });
+    const view = render(ConsumptionConfirmDialog, {
+      bookingId: 'b1',
+      productId: 'p1',
+      onclose: () => {},
+      oncompleted,
+      fetcher,
+    });
+    await view.findByText(/No stock deduction for Dysport/);
+    expect(view.queryByRole('spinbutton', { name: 'Dysport' })).toBeNull();
+    await fireEvent.click(confirmButton(view));
+    await waitFor(() => expect(oncompleted).toHaveBeenCalledOnce());
+    const [, request] = fetcher.mock.calls.find(([url]) => String(url).endsWith('/complete')) ?? [];
+    expect(JSON.parse(String(request?.body))).toEqual({
+      lines: [{ itemId, qty: 6, qtyConsumption: 6 }],
+      expectedCheckpointItems: [itemId],
+    });
+  });
   it('confirm is disabled while the rows load and sends nothing', async () => {
     const accruals = deferred<Response>();
     const posts: string[] = [];

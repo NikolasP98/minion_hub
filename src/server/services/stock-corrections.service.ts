@@ -35,6 +35,12 @@ import {
 } from '$server/auth/active-operator-principal';
 import { recordAuditInTx } from './activity.service';
 import {
+  checkpointsForBins,
+  checkpointsForEntry,
+  stockCheckpointsEnabled,
+} from './stock-checkpoints';
+import { binKey } from './stock.logic';
+import {
   consumeUnlockInTx,
   lockRefusalError,
   personActor,
@@ -276,6 +282,8 @@ interface ReceiptPlanned {
   originalLines: (typeof stkEntryLines.$inferSelect)[];
   replacement: ReceiptLine[];
   deltas: ReceiptDelta[];
+  checkpointExemptBins: ReadonlySet<string>;
+  absorbedLines: ReadonlySet<string>;
   period: ReceiptPeriodEvaluation;
   sourceId: string;
   sourceSnapshot: unknown;
@@ -371,6 +379,7 @@ async function plan(
         newLines: p.newLines,
         oldByItem: p.oldByItem,
         newByItem: p.newByItem,
+        ...(p.checkpointByItem ? { checkpoints: p.checkpointByItem } : {}),
       },
     };
   }
@@ -445,16 +454,74 @@ async function plan(
     itemId: l.itemId,
     warehouseId: l.toWarehouseId as string,
   }));
+  const keyForLine = new Map(
+    originalLines.map((l, i) => [l.id, binKey(binKeys[i].itemId, binKeys[i].warehouseId)]),
+  );
+  const changedQtyBins = new Set(
+    deltas.flatMap((d) => {
+      const key = keyForLine.get(d.lineId);
+      return d.kind === 'qty' && key ? [key] : [];
+    }),
+  );
+  const priorSkips = original.physicalAt
+    ? (await checkpointsForEntry(tx, ctx.tenantId, original.id)).filter(
+        (skip) => skip.phase === 'submit',
+      )
+    : [];
+  const checkpointsOn = stockCheckpointsEnabled(ctx.tenantId);
+  if (priorSkips.length && !checkpointsOn)
+    throw new CorrectionError(
+      'the receipt has stock checkpoint skips and checkpoints are switched off',
+      'dependent_history',
+    );
+  const previouslyAbsorbed = new Set(
+    priorSkips.map((skip) => binKey(skip.itemId, skip.warehouseId)),
+  );
+  const checkpointExemptBins = new Set(
+    [...keyForLine.values()].filter(
+      (key) => !changedQtyBins.has(key) && !previouslyAbsorbed.has(key),
+    ),
+  );
+  const covered = checkpointsOn
+    ? await checkpointsForBins(
+        tx,
+        ctx.tenantId,
+        [...changedQtyBins, ...previouslyAbsorbed],
+        original.physicalAt ?? original.postedAt,
+      )
+    : null;
+  const absorbedLines = new Set(
+    [...keyForLine].flatMap(([lineId, key]) => (covered?.has(key) ? [lineId] : [])),
+  );
+  // TODO(handoff): support one combined quantity/rate correction across lines in the same covered bin.
+  // Reversals have no original line ID to isolate the value effect. Keep the split until
+  // minion-meta proposals/2026-12-06-stock-checkpoint-activation-followups.md qualifies it.
+  if (
+    deltas.some(
+      (d) =>
+        d.kind === 'rate' &&
+        absorbedLines.has(d.lineId) &&
+        !previouslyAbsorbed.has(keyForLine.get(d.lineId) ?? ''),
+    )
+  )
+    throw new CorrectionError(
+      'correct quantity and cost for this counted item in separate operations',
+      'invalid_request',
+    );
+
+  const movingBins = binKeys.filter((k) => !covered?.has(binKey(k.itemId, k.warehouseId)));
   // No later movement on any affected bin (bigserial compare stays in SQL).
-  const [later] = rowsOf(
-    await tx.execute(sql`select count(*)::int as n from stk_ledger l
+  const [later] = movingBins.length
+    ? (rowsOf(
+        await tx.execute(sql`select count(*)::int as n from stk_ledger l
       where l.org_id = ${ctx.tenantId}
         and (l.item_id, l.warehouse_id) in (${sql.join(
-          binKeys.map((k) => sql`(${k.itemId}::uuid, ${k.warehouseId}::uuid)`),
+          movingBins.map((k) => sql`(${k.itemId}::uuid, ${k.warehouseId}::uuid)`),
           sql`, `,
         )})
         and l.id > (select max(id) from stk_ledger where entry_id = ${original.id}::uuid and org_id = ${ctx.tenantId})`),
-  ) as Array<{ n: number }>;
+      ) as Array<{ n: number }>)
+    : [];
   if ((later?.n ?? 0) > 0)
     throw new CorrectionError('later stock movements depend on this receipt', 'dependent_history');
 
@@ -472,6 +539,8 @@ async function plan(
     originalLines,
     replacement: request.replacement.lines,
     deltas,
+    checkpointExemptBins,
+    absorbedLines,
     period,
     sourceId: original.id,
     movesStock: true,
@@ -505,6 +574,7 @@ async function plan(
     stockSnapshot: {
       ledger: await ledgerSnapshot(tx, ctx, [original.id]),
       bins: await binSnapshot(tx, ctx, binKeys),
+      ...(covered?.size ? { checkpoints: [...covered.values()] } : {}),
     },
   };
 }
@@ -566,18 +636,21 @@ function describe(p: Planned, costVisible: boolean) {
     const items = new Set([...Object.keys(p.plan.oldByItem), ...Object.keys(p.plan.newByItem)]);
     return {
       productChange: { from: p.plan.oldProductId, to: p.plan.newProduct.id },
-      quantityEffects: [...items].sort().map((itemId) => ({
-        itemId,
-        before: String(-(p.plan.oldByItem[itemId] ?? 0)),
-        after: String(-(p.plan.newByItem[itemId] ?? 0)),
-      })),
+      quantityEffects: [...items]
+        .sort()
+        .filter((itemId) => !p.plan.checkpointByItem?.[itemId])
+        .map((itemId) => ({
+          itemId,
+          before: String(-(p.plan.oldByItem[itemId] ?? 0)),
+          after: String(-(p.plan.newByItem[itemId] ?? 0)),
+        })),
       cost: null,
     };
   }
   return {
     productChange: null,
     quantityEffects: p.deltas
-      .filter((d) => d.kind === 'qty')
+      .filter((d) => d.kind === 'qty' && !p.absorbedLines.has(d.lineId))
       .map((d) => ({
         itemId: p.originalLines.find((l) => l.id === d.lineId)!.itemId,
         before: d.before,
@@ -783,7 +856,12 @@ export async function applyStockCorrection(
               warehouseId: l.toWarehouseId as string,
             })),
           );
-          await cancelEntryInTx(tx, ctx, guard, p.original.id, actor, { bins });
+          const options = {
+            bins,
+            checkpointExemptBins: p.checkpointExemptBins,
+            physicalAt: p.original.physicalAt ?? p.original.postedAt ?? undefined,
+          };
+          await cancelEntryInTx(tx, ctx, guard, p.original.id, actor, options);
           const om = (p.original.metadata ?? {}) as Record<string, unknown>;
           const rateChanged = p.deltas.some((d) => d.kind === 'rate');
           const metadata: Record<string, unknown> = {
@@ -819,10 +897,14 @@ export async function applyStockCorrection(
             },
             actor,
           );
-          const { entry } = await submitEntryInTx(tx, ctx, guard, draft.id, actor, { bins });
+          const { entry } = await submitEntryInTx(tx, ctx, guard, draft.id, actor, options);
           sourceEntryId = p.original.id;
           replacementEntryId = entry.id;
-          after = { deltas: p.deltas, entryMap: { [p.original.id]: entry.id } };
+          after = {
+            deltas: p.deltas,
+            entryMap: { [p.original.id]: entry.id },
+            ...(p.absorbedLines.size ? { absorbedLines: [...p.absorbedLines].sort() } : {}),
+          };
         }
       } catch (e) {
         return mapPos(e);

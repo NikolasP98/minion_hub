@@ -679,6 +679,16 @@ export const MATRIX: readonly MatrixEntry[] = [
   },
   { id: 'stock.entry.transfer', domain: 'stock', why: 'from_warehouse_id -> to_warehouse_id' },
   { id: 'stock.entry.adjustment', domain: 'stock', why: 'positive rate-bearing adjustment line' },
+  {
+    id: 'stock.count.draft',
+    domain: 'stock',
+    why: 'an unfinished physical count does not cover a stock movement',
+  },
+  {
+    id: 'stock.count.line',
+    domain: 'stock',
+    why: 'one entered quantity on the draft count, not a checkpoint until lock',
+  },
   { id: 'stock.entry.cancelled', domain: 'stock', why: "status='cancelled'" },
   {
     id: 'stock.correction.receipt-replace',

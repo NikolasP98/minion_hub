@@ -31,8 +31,10 @@
   import { Button, Spinner, iconSizes } from '$lib/components/ui';
   import { Dialog } from '$lib/components/ui/foundations';
   import ConsumptionGauge from '$lib/components/stock/ConsumptionGauge.svelte';
+  import CheckpointNote from '$lib/components/stock/CheckpointNote.svelte';
   import { gaugeMax } from '$lib/components/stock/stock-ui';
   import * as m from '$lib/paraglide/messages';
+  import { z } from 'zod';
   import {
     completionLinesFor,
     mergeCompleteResults,
@@ -59,6 +61,7 @@
     onclose: () => void;
     /** Completion succeeded — the host refreshes and surfaces `stockWarning`. */
     oncompleted: (result: CompleteResult) => void | Promise<void>;
+    fetcher?: typeof fetch;
   };
 
   let {
@@ -68,6 +71,7 @@
     apiBase = '/api/scheduling/bookings',
     onclose,
     oncompleted,
+    fetcher = (...args) => fetch(...args),
   }: Props = $props();
 
   const members = $derived(membersProp ?? (bookingId ? [{ bookingId, productId, title: '' }] : []));
@@ -85,13 +89,22 @@
   /** Both reads 404 when the stock module is off (403 without stock access) —
    *  an absent map is not an error. Any other failure throws. */
   async function readJson<T>(url: string, fallback: T): Promise<T> {
-    const res = await fetch(url);
+    const res = await fetcher(url);
     if (res.status === 404 || res.status === 403) return fallback;
     if (!res.ok) throw new Error(String(res.status));
     return (await res.json()) as T;
   }
 
   type AccrualRow = Record<string, unknown>;
+  const checkpointsSchema = z.record(
+    z.string(),
+    z.object({
+      countId: z.uuid(),
+      humanId: z.string().min(1),
+      countedAt: z.iso.datetime(),
+      timeZone: z.string().min(1),
+    }),
+  );
   const num = (v: unknown) => Number(v ?? 0);
   const orNull = (v: unknown) => (v == null ? null : Number(v));
 
@@ -100,7 +113,11 @@
     product: string | null,
   ): Promise<{ rows: Omit<ConsumptionRow, 'bookingId'>[]; soldWith: string | null }> {
     const [accrualRead, defaultsRead] = await Promise.allSettled([
-      readJson<{ accruals: AccrualRow[]; issuedAtSale?: { humanId: string } | null }>(
+      readJson<{
+        accruals: AccrualRow[];
+        issuedAtSale?: { humanId: string } | null;
+        checkpoints?: unknown;
+      }>(
         `/api/stock/accruals?source=booking&sourceId=${id}&status=open`,
         { accruals: [] },
       ),
@@ -115,10 +132,11 @@
         : Promise.resolve([] as AccrualRow[]),
     ]);
     if (accrualRead.status === 'rejected') throw accrualRead.reason;
-    const { accruals, issuedAtSale } = accrualRead.value;
+    const { accruals, issuedAtSale, checkpoints } = accrualRead.value;
     if (issuedAtSale) return { rows: [], soldWith: issuedAtSale.humanId };
     if (defaultsRead.status === 'rejected') throw defaultsRead.reason;
     const defaults = defaultsRead.value;
+    const covered = checkpoints === undefined ? null : checkpointsSchema.parse(checkpoints);
     const merged = mergeConsumptionRows(
       accruals.map((a) => ({
         itemId: a.itemId as string,
@@ -142,7 +160,7 @@
         expected: num(d.qtyPerUnit),
         actual: num(d.qtyPerUnit),
       })),
-    );
+    ).map((row) => ({ ...row, checkpoint: covered?.[row.itemId] }));
     return { rows: merged, soldWith: null };
   }
 
@@ -207,10 +225,16 @@
       // same stock bins.
       let merged: CompleteResult | null = null;
       for (const mb of members) {
-        const res = await fetch(`${apiBase}/${mb.bookingId}/complete`, {
+        const expectedCheckpointItems = rows
+          .filter((row) => row.bookingId === mb.bookingId && row.checkpoint && row.actual > 0)
+          .map((row) => row.itemId);
+        const res = await fetcher(`${apiBase}/${mb.bookingId}/complete`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ lines: completionLinesFor(rows, mb.bookingId) }),
+          body: JSON.stringify({
+            lines: completionLinesFor(rows, mb.bookingId),
+            ...(expectedCheckpointItems.length ? { expectedCheckpointItems } : {}),
+          }),
         });
         if (!res.ok) throw new Error(String(res.status));
         merged = mergeCompleteResults(merged, (await res.json()) as CompleteResult);
@@ -271,35 +295,44 @@
                   >{m.sched_complete_expected({ qty: r.expected, unit: unitOf(r) })}</span
                 >
               </div>
-              {#if gMax > 0}
-                <ConsumptionGauge
-                  max={gMax}
-                  unit={unitOf(r)}
-                  bind:value={() => r.actual, (v) => (r.actual = v)}
+              {#if r.checkpoint}
+                <CheckpointNote
+                  countedAt={r.checkpoint.countedAt}
+                  timeZone={r.checkpoint.timeZone}
+                  item={r.itemName}
+                  count={r.checkpoint.humanId}
                 />
               {:else}
-                <input
-                  class="qty"
-                  type="number"
-                  min="0"
-                  step="any"
-                  aria-label={r.itemName}
-                  value={r.actual}
-                  oninput={(e) => (r.actual = Number(e.currentTarget.value) || 0)}
-                />
-                <span class="t-caption">{unitOf(r)}</span>
+                {#if gMax > 0}
+                  <ConsumptionGauge
+                    max={gMax}
+                    unit={unitOf(r)}
+                    bind:value={() => r.actual, (v) => (r.actual = v)}
+                  />
+                {:else}
+                  <input
+                    class="qty"
+                    type="number"
+                    min="0"
+                    step="any"
+                    aria-label={r.itemName}
+                    value={r.actual}
+                    oninput={(e) => (r.actual = Number(e.currentTarget.value) || 0)}
+                  />
+                  <span class="t-caption">{unitOf(r)}</span>
+                {/if}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  class="reset-btn"
+                  title={m.sched_complete_reset()}
+                  aria-label={m.sched_complete_reset()}
+                  disabled={r.actual === r.expected}
+                  onclick={() => (r.actual = r.expected)}
+                >
+                  <RotateCcw size={iconSizes.sm} />
+                </Button>
               {/if}
-              <Button
-                size="sm"
-                variant="ghost"
-                class="reset-btn"
-                title={m.sched_complete_reset()}
-                aria-label={m.sched_complete_reset()}
-                disabled={r.actual === r.expected}
-                onclick={() => (r.actual = r.expected)}
-              >
-                <RotateCcw size={iconSizes.sm} />
-              </Button>
             </div>
           {/each}
         {/if}
@@ -310,7 +343,7 @@
   {#snippet footer()}
     <div class="acts">
       <Button disabled={busy || loading || loadError} loading={busy} onclick={confirm}>
-        {rows.length === 0 ? m.sched_mark_complete() : m.sched_complete_confirm()}
+        {rows.some((row) => !row.checkpoint) ? m.sched_complete_confirm() : m.sched_mark_complete()}
       </Button>
       <Button class="complete-cancel" variant="ghost" disabled={busy} onclick={onclose}
         >{m.sched_cancel()}</Button

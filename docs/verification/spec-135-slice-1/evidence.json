@@ -1,0 +1,75 @@
+{
+  "before": {
+    "size": [1280, 800],
+    "sha256": "b87ba365cfd30afa9fcbdf389c6908fea4a168925715125661ccdeb8ac01ce00",
+    "enter": [
+      {
+        "key": "Enter",
+        "trusted": true,
+        "visible": "visible",
+        "focused": "Review consumption"
+      },
+      {
+        "key": "Enter",
+        "trusted": true,
+        "visible": "visible",
+        "focused": "Complete & post stock"
+      }
+    ],
+    "payload": {
+      "lines": [
+        {
+          "itemId": "20000000-0000-4000-8000-000000000001",
+          "qty": 6,
+          "qtyConsumption": 6
+        },
+        {
+          "itemId": "20000000-0000-4000-8000-000000000002",
+          "qty": 1,
+          "qtyConsumption": 1
+        }
+      ]
+    }
+  },
+  "after": {
+    "size": [1280, 800],
+    "sha256": "9f2ef88a94d2578ba0df4643db35826e91af811bee2d196b622b36103f026bd7",
+    "enter": [
+      {
+        "key": "Enter",
+        "trusted": true,
+        "visible": "visible",
+        "focused": "Review consumption"
+      },
+      {
+        "key": "Enter",
+        "trusted": true,
+        "visible": "visible",
+        "focused": "Complete & post stock"
+      }
+    ],
+    "payload": {
+      "lines": [
+        {
+          "itemId": "20000000-0000-4000-8000-000000000001",
+          "qty": 6,
+          "qtyConsumption": 6
+        },
+        {
+          "itemId": "20000000-0000-4000-8000-000000000002",
+          "qty": 1,
+          "qtyConsumption": 1
+        }
+      ],
+      "expectedCheckpointItems": ["20000000-0000-4000-8000-000000000001"]
+    }
+  },
+  "movement-before": {
+    "size": [1280, 800],
+    "sha256": "f9d883eff6c18be3d88adea4a9d4e38207bf365723312520cc567789357f92dd"
+  },
+  "movement-after": {
+    "size": [1280, 800],
+    "sha256": "eb8b225398bf5971b78b4edb5d812822f252c747268d3ab6c2af2bfacf594656"
+  }
+}
