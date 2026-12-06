@@ -1,4 +1,6 @@
 import type { EmissionDocType, EmissionInvoice, EmissionLine } from '$server/finance/emission';
+// Relative on purpose: this module must load under plain `bun run` (see below).
+import { instantDateKey } from '../../lib/time/zoned';
 
 /**
  * Ticket -> EmissionInvoice mapping (spec 2026-08-14-pos-shadow-emission-spec
@@ -58,6 +60,8 @@ export interface TicketEmissionLine {
 export interface TicketEmissionTotals {
   subtotal: string | number;
   total: string | number;
+  /** When the sale was made. Its local day is the document's issue date. */
+  submittedAt: Date;
 }
 
 export interface EmitterConfig {
@@ -97,6 +101,8 @@ export function ticketToEmission(
   allocation: { serie: string; correlativo: number },
   emitter: EmitterConfig,
   igvRate: number,
+  /** The org's IANA time zone (`fin_settings.timezone`), which defines its calendar day. */
+  timeZone: string,
 ): { invoice: EmissionInvoice; docRequired: boolean } {
   const docType = resolveEmissionDocType(customer, settings.emission.docTypeDefault);
   const client = resolveClient(customer);
@@ -127,7 +133,9 @@ export function ticketToEmission(
     docType,
     serie: allocation.serie,
     correlativo: String(allocation.correlativo),
-    issueDate: new Date().toISOString().slice(0, 10),
+    // The sale's local day, not the send time: a ticket is usually sent after
+    // the shift closes (at local midnight in auto mode, or by a later re-send).
+    issueDate: instantDateKey(ticket.submittedAt, timeZone),
     currency: 'PEN',
     igvRate,
     emitter,

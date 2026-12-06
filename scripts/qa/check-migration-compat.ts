@@ -9,8 +9,8 @@
  * the release that stopped using what is removed). See AGENTS.md.
  *
  * Usage:
- *   bun scripts/qa/check-migration-compat.ts          — CI mode (same diff/label
- *     source as check-migration-seed-pairing.ts)
+ *   bun scripts/qa/check-migration-compat.ts --base HEAD^1
+ *     — CI mode (same diff/label source as check-migration-seed-pairing.ts)
  *   bun scripts/qa/check-migration-compat.ts --files a.sql b.sql --labels contract-step
  */
 import { existsSync, readFileSync } from 'node:fs';
@@ -81,9 +81,13 @@ function main(): void {
     labels = at('--labels') !== -1 ? argv[at('--labels') + 1].split(',') : [];
   } else {
     const pr = readPrEvent();
+    const baseIndex = at('--base');
     const base =
-      pr.baseSha ?? (process.env.GITHUB_BASE_REF ? `origin/${process.env.GITHUB_BASE_REF}` : '');
-    if (!base) throw new Error('no base to diff against — pass --files, or run in a PR context');
+      (baseIndex === -1 ? undefined : argv[baseIndex + 1]) ??
+      pr.baseSha ??
+      (process.env.GITHUB_BASE_REF ? `origin/${process.env.GITHUB_BASE_REF}` : '');
+    if (!base)
+      throw new Error('no base to diff against — pass --base or --files, or run in a PR context');
     changed = changedFilesFromGit(base);
     labels = pr.labels;
   }
