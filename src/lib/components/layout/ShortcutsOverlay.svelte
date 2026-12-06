@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Kbd } from '$lib/components/ui';
     // `?` cheat-sheet — lists every live hotkey/sequence registration that
     // opted in with `meta` (see $lib/hotkeys), plus a static section for the
     // element-scoped DataTable grid keys (T1), which never carry `meta`
@@ -101,9 +102,9 @@
         >
             <div class="flex items-center justify-between px-4 py-3 border-b border-border shrink-0">
                 <span class="text-sm font-semibold text-foreground">{m.shortcuts_title()}</span>
-                <kbd class="px-1.5 py-0.5 rounded bg-bg3 border border-border font-mono text-[length:var(--font-size-telemetry)] text-muted">
+                <Kbd presentation="bare" class="px-1.5 py-0.5 rounded bg-bg3 border border-border font-mono text-[length:var(--font-size-telemetry)] text-muted">
                     {formatForDisplay('Escape')}
-                </kbd>
+                </Kbd>
             </div>
             <div class="flex-1 overflow-y-auto py-2">
                 {#each liveRows as row (row.id)}
@@ -114,9 +115,9 @@
                                 <p class="text-[length:var(--font-size-label)] text-muted-foreground truncate">{row.description}</p>
                             {/if}
                         </div>
-                        <kbd class="shrink-0 px-1.5 py-0.5 rounded bg-bg3 border border-border font-mono text-[length:var(--font-size-label)] text-muted-foreground">
+                        <Kbd presentation="bare" class="shrink-0 px-1.5 py-0.5 rounded bg-bg3 border border-border font-mono text-[length:var(--font-size-label)] text-muted-foreground">
                             {row.combo}
-                        </kbd>
+                        </Kbd>
                     </div>
                 {/each}
 
@@ -128,9 +129,9 @@
                 {#each gridRows as row (row.id)}
                     <div class="flex items-center justify-between gap-3 px-4 py-1.5">
                         <p class="text-sm text-foreground truncate">{row.name}</p>
-                        <kbd class="shrink-0 px-1.5 py-0.5 rounded bg-bg3 border border-border font-mono text-[length:var(--font-size-label)] text-muted-foreground">
+                        <Kbd presentation="bare" class="shrink-0 px-1.5 py-0.5 rounded bg-bg3 border border-border font-mono text-[length:var(--font-size-label)] text-muted-foreground">
                             {row.combo}
-                        </kbd>
+                        </Kbd>
                     </div>
                 {/each}
             </div>

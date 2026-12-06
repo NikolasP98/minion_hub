@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button } from '$lib/components/ui';
+  import { Button, Collapsible } from '$lib/components/ui';
 import { flowEditorState, updateNodeData } from '$lib/state/features/flow-editor.svelte';
   import type { DatabaseNodeData, DatabaseAction } from '$lib/state/features/flow-editor.svelte';
   import * as m from '$lib/paraglide/messages';
@@ -74,8 +74,12 @@ import { flowEditorState, updateNodeData } from '$lib/state/features/flow-editor
   </label>
 
   {#if isRead}
-    <details class="text-[length:var(--font-size-caption)]">
-      <summary class="cursor-pointer text-muted hover:text-foreground">{m.flowcfg_consumeMarkerOptional()}</summary>
+    <Collapsible
+      presentation="bare"
+      class="text-[length:var(--font-size-caption)]"
+      label={m.flowcfg_consumeMarkerOptional()}
+      summaryClass="cursor-pointer text-muted hover:text-foreground"
+    >
       <p class="text-[length:var(--font-size-telemetry)] text-muted leading-snug mt-1.5 mb-2">
         {m.flowcfg_consumeMarkerDesc()}
       </p>
@@ -108,7 +112,7 @@ import { flowEditorState, updateNodeData } from '$lib/state/features/flow-editor
           />
         </label>
       </div>
-    </details>
+    </Collapsible>
   {/if}
 
   <label class="flex flex-col gap-1">

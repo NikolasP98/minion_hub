@@ -8,7 +8,7 @@
   import { slide } from 'svelte/transition';
   import { prefersReducedMotion } from 'svelte/motion';
   import { ChevronRight } from 'lucide-svelte';
-  import { Button, iconSizes } from '$lib/components/ui';
+  import { Button, CodeBlock, iconSizes } from '$lib/components/ui';
   import * as m from '$lib/paraglide/messages';
   import AiToolStatusRing from './AiToolStatusRing.svelte';
   import type { AIToolStatus } from './ai-state';
@@ -92,11 +92,16 @@
       {:else}
         {#if input}
           <div class="sect">{m.ai_toolArguments()}</div>
-          <pre class="pre">{input}</pre>
+          <CodeBlock presentation="bare" class="pre" ariaLabel={m.ai_toolArguments()} code={input} />
         {/if}
         {#if result !== undefined}
           <div class="sect">{status === 'error' ? m.ai_toolError() : m.ai_toolResult()}</div>
-          <pre class="pre" class:err={status === 'error'}>{result}</pre>
+          <CodeBlock
+            presentation="bare"
+            class={`pre ${status === 'error' ? 'err' : ''}`}
+            ariaLabel={status === 'error' ? m.ai_toolError() : m.ai_toolResult()}
+            code={result}
+          />
         {:else if statusLabel}
           <div class="pending">{statusLabel}…</div>
         {/if}
@@ -172,7 +177,7 @@
     color: var(--color-text-tertiary);
     margin-top: var(--space-0-5);
   }
-  .pre {
+  .body :global(.pre) {
     margin: 0;
     padding: var(--space-2);
     border-radius: var(--radius-md);
@@ -188,7 +193,7 @@
     overflow: auto;
     scrollbar-width: thin;
   }
-  .pre.err {
+  .body :global(.pre.err) {
     color: var(--color-danger-fg);
   }
   .pending {
