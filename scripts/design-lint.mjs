@@ -51,13 +51,14 @@ const INPUT_KIND = {
   password: 'text',
   number: 'number',
   checkbox: 'checkbox',
+  radio: 'radio',
   date: 'date',
   time: 'date',
   'datetime-local': 'date',
   month: 'date',
   week: 'date',
 };
-/** Which raw-* rule an <input> tag belongs to; null = no rule (file, range, color, hidden, radio…). */
+/** Which raw-* rule an <input> tag belongs to; null = no rule (file, range, color, hidden…). */
 function inputKind(attrs) {
   const type = attrs.match(
     /(?<![\w:-])type=(?:"(?<q>[^"]*)"|'(?<s>[^']*)'|\{(?<expr>[^}]*)\})|(?<![\w:-])\{type\}/,
@@ -204,6 +205,10 @@ const RULES = {
   'raw-checkbox': inputRule(
     'checkbox',
     'raw <input type="checkbox"> outside ui/ — use Checkbox from @minion-stack/ui (Toggle for an instant on/off setting)',
+  ),
+  'raw-radio': inputRule(
+    'radio',
+    'raw <input type="radio"> outside ui/ — use Radio from @minion-stack/ui (label + bind:group)',
   ),
   'raw-date-input': inputRule(
     'date',
