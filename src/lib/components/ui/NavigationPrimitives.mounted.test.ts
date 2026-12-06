@@ -13,11 +13,14 @@ it('names the step list and makes keyboard focus follow the selected panel', asy
   const review = screen.getByRole('tab', { name: 'Review' });
   expect(screen.getByRole('tablist', { name: 'Agent setup' })).toBeTruthy();
   expect(identity.tabIndex).toBe(0);
+  expect(identity.getAttribute('aria-current')).toBe('step');
+  expect(identity.parentElement?.getAttribute('aria-current')).toBeNull();
   expect(review.tabIndex).toBe(-1);
   identity.focus();
   await fireEvent.keyDown(identity, { key: 'End' });
   await waitFor(() => expect(document.activeElement).toBe(review));
   expect(review.getAttribute('aria-selected')).toBe('true');
+  expect(review.getAttribute('aria-current')).toBe('step');
   expect(screen.getByRole('tabpanel', { name: 'Review' }).textContent).toBe('Review settings');
 });
 

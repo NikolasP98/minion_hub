@@ -64,12 +64,24 @@
 </script>
 
 <div class="steps-root" {...api.getRootProps()} data-component="stepper">
-  <div class="steps-list" {...api.getListProps()} aria-label={label} bind:this={list}>
+  <div
+    class="steps-list"
+    {...api.getListProps()}
+    aria-label={label}
+    aria-owns={undefined}
+    bind:this={list}
+  >
     {#each steps as item, index (index)}
-      <div class="step-item" {...api.getItemProps({ index })}>
+      <div
+        class="step-item"
+        {...api.getItemProps({ index })}
+        role="presentation"
+        aria-current={undefined}
+      >
         <Button
           variant="ghost"
           {...normalizeButtonProps(api.getTriggerProps({ index }))}
+          aria-current={index === step ? 'step' : undefined}
           tabindex={index === Math.min(step, steps.length - 1) ? 0 : -1}
           onkeydown={(event: KeyboardEvent) => handleStepKey(event, index)}
           class="step-trigger"
@@ -84,7 +96,11 @@
           <span class="step-label">{item.title}</span>
         </Button>
         {#if index < steps.length - 1}
-          <div class="step-separator" {...api.getSeparatorProps({ index })}></div>
+          <div
+            class="step-separator"
+            {...api.getSeparatorProps({ index })}
+            aria-hidden="true"
+          ></div>
         {/if}
       </div>
     {/each}
