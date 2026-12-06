@@ -344,6 +344,7 @@
               <div class="card-h">{m.stock_gaps_list_title()}</div>
               <p class="t-caption">{m.stock_gaps_list_hint()}</p>
               <DataTable
+                ariaLabel={m.stock_gaps_list_title()}
                 variant="plain"
                 data={data.gaps}
                 columns={gapColumns}
