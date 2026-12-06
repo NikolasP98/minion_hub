@@ -72,7 +72,7 @@
   } from './visit';
   import { serviceColumns } from './service-picker-columns';
   import { track } from '$lib/analytics/track';
-  import { refusalBody, refusalMessage } from './kit/write-refusal';
+  import { availabilityRefusalMessage, refusalBody, refusalMessage } from './kit/write-refusal';
 
   /**
    * The serialized shape of `BookingDetail` — a client component must not import
@@ -515,9 +515,10 @@
         // message — a bare "409" would tell the user nothing.
         const j = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
         err =
-          j.error === 'invalid_transition'
+          availabilityRefusalMessage(res.status, j, apiBase) ??
+          (j.error === 'invalid_transition'
             ? m.sched_status_final()
-            : (j.message ?? String(res.status));
+            : (j.message ?? String(res.status)));
         return;
       }
       const j = await res.json();
@@ -593,7 +594,7 @@
             body: JSON.stringify(move),
           });
       if (!res.ok) {
-        err = refusalMessage(res.status, await refusalBody(res));
+        err = refusalMessage(res.status, await refusalBody(res), apiBase);
         return;
       }
       editOpen = false;
@@ -670,7 +671,7 @@
         body: JSON.stringify({ reorder: next }),
       });
       if (!res.ok) {
-        err = refusalMessage(res.status, await refusalBody(res));
+        err = refusalMessage(res.status, await refusalBody(res), apiBase);
         return;
       }
       await reloadDetail();
@@ -692,7 +693,7 @@
         body: JSON.stringify({ detach: true }),
       });
       if (!res.ok) {
-        err = refusalMessage(res.status, await refusalBody(res));
+        err = refusalMessage(res.status, await refusalBody(res), apiBase);
         return;
       }
       track('visit_service_separated', { members: detail?.visit?.members.length ?? 1 });
@@ -730,7 +731,7 @@
         track('visit_service_remove_blocked', {
           references: ((j as { references?: string[] } | null)?.references ?? []).join(','),
         });
-      removeFailure = refusalMessage(res.status, j);
+      removeFailure = refusalMessage(res.status, j, apiBase);
       throw new Error('refused'); // keeps ConfirmDialog open on failureMessage
     }
     track('visit_service_removed', { members: detail?.visit?.members.length ?? 1 });
@@ -791,7 +792,7 @@
         return;
       }
       if (!res.ok) {
-        err = refusalMessage(res.status, await refusalBody(res));
+        err = refusalMessage(res.status, await refusalBody(res), apiBase);
         return;
       }
       await reloadDetail();
@@ -813,7 +814,7 @@
       body: JSON.stringify({ addEventTypeId: conflictEventTypeId, overrideConflicts: true }),
     });
     if (!res.ok) {
-      overrideFailure = refusalMessage(res.status, await refusalBody(res));
+      overrideFailure = refusalMessage(res.status, await refusalBody(res), apiBase);
       throw new Error('refused'); // keeps ConfirmDialog open on failureMessage
     }
     track('visit_service_added', {
@@ -888,7 +889,7 @@
         body: JSON.stringify({ addProductId: productId }),
       });
       if (!res.ok) {
-        err = refusalMessage(res.status, await refusalBody(res));
+        err = refusalMessage(res.status, await refusalBody(res), apiBase);
         return;
       }
       await reloadDetail();
@@ -909,7 +910,7 @@
         body: JSON.stringify({ removeProductId: productId }),
       });
       if (!res.ok) {
-        err = refusalMessage(res.status, await refusalBody(res));
+        err = refusalMessage(res.status, await refusalBody(res), apiBase);
         return;
       }
       await reloadDetail();
@@ -930,7 +931,7 @@
         body: JSON.stringify({ setProductQty: { productId, qty } }),
       });
       if (!res.ok) {
-        err = refusalMessage(res.status, await refusalBody(res));
+        err = refusalMessage(res.status, await refusalBody(res), apiBase);
         return;
       }
       await reloadDetail();

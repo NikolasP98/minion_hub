@@ -34,7 +34,7 @@ import { createOptimistic } from '$lib/utils/optimistic';
 import { toastError } from '$lib/state/ui/toast.svelte';
 import * as m from '$lib/paraglide/messages';
 import type { MoveConflict, MoveOpts, MoveResult } from '../move-conflict';
-import { refusalMessage } from './write-refusal';
+import { availabilityRefusalMessage, refusalMessage } from './write-refusal';
 
 export interface BookingMoverConfig {
   /** e.g. `/api/pos/appointments` or `/api/scheduling/bookings`. */
@@ -114,7 +114,7 @@ export function createBookingMover(config: BookingMoverConfig): BookingMover {
       config.onError(
         j.error === 'property'
           ? m.cal_move_property_refused({ code: j.code ?? j.message ?? `HTTP ${res.status}` })
-          : refusalMessage(res.status, j),
+          : refusalMessage(res.status, j, config.apiBase),
       );
     }
     await config.refresh();
@@ -131,21 +131,24 @@ export function createBookingMover(config: BookingMoverConfig): BookingMover {
     init: RequestInit,
   ): Promise<void> {
     let refusal: string | undefined;
+    let availability: string | undefined;
     const ok = await statusOverlay.run(id, status, async () => {
       const res = await fetch(url, init);
-      if (res.status === 409) {
-        const j = (await res.json().catch(() => ({}))) as { error?: string };
-        refusal = j.error;
+      if (!res.ok) {
+        const j = (await res.json().catch(() => null)) as { error?: string } | null;
+        availability = availabilityRefusalMessage(res.status, j, config.apiBase);
+        if (res.status === 409) refusal = j?.error;
       }
       return res.ok;
     });
     if (!ok)
       toastError(
-        refusal === 'consumption_confirmation_required'
-          ? m.sched_status_needs_consumption()
-          : refusal === 'invalid_transition'
-            ? m.sched_status_final()
-            : m.sched_status_failed(),
+        availability ??
+          (refusal === 'consumption_confirmation_required'
+            ? m.sched_status_needs_consumption()
+            : refusal === 'invalid_transition'
+              ? m.sched_status_final()
+              : m.sched_status_failed()),
       );
     await config.refresh();
   }
@@ -173,8 +176,12 @@ export function createBookingMover(config: BookingMoverConfig): BookingMover {
       body: JSON.stringify({ reorder: ids }),
     });
     if (!res.ok) {
-      const j = (await res.json().catch(() => ({}))) as { message?: string };
-      config.onError(j.message ?? `HTTP ${res.status}`);
+      const j = (await res.json().catch(() => null)) as { message?: string } | null;
+      config.onError(
+        availabilityRefusalMessage(res.status, j, config.apiBase) ??
+          j?.message ??
+          `HTTP ${res.status}`,
+      );
     }
     await config.refresh();
   }

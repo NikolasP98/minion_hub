@@ -20,6 +20,22 @@ describe('rethrowPosError', () => {
     );
   });
 
+  it('the exhausted-package body keeps the legacy message token and adds the error sentence and code', () => {
+    try {
+      rethrowPosError(new PosError('package has no sessions left', 'package_exhausted'));
+      expect.unreachable();
+    } catch (e) {
+      expect(e).toMatchObject({
+        status: 409,
+        body: {
+          message: 'package_exhausted',
+          error: 'package has no sessions left',
+          code: 'package_exhausted',
+        },
+      });
+    }
+  });
+
   it('re-throws a non-PosError untouched', () => {
     const boom = new Error('boom');
     expect(() => rethrowPosError(boom)).toThrow(boom);

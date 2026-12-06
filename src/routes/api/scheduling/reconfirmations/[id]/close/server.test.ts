@@ -84,7 +84,10 @@ describe('POST /api/scheduling/reconfirmations/[id]/close', () => {
 
   it('is refused when the scheduling module is off', async () => {
     mocks.isModuleEnabled.mockResolvedValue(false);
-    await expect(call()).rejects.toMatchObject({ status: 403 });
+    await expect(call()).rejects.toMatchObject({
+      status: 404,
+      body: { message: 'Not found', error: 'Not found', code: 'module_disabled' },
+    });
     expect(mocks.closeCase).not.toHaveBeenCalled();
   });
 

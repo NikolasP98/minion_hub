@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { getCoreCtx } from '$server/auth/core-ctx';
 import { requireOrgCapability } from '$server/services/rbac.service';
 import { parseBody } from '$server/api/validate';
-import { isModuleEnabled } from '$server/services/modules.service';
+import { requireModuleEnabled } from '$server/http/require-module';
 import { closeCase } from '$server/services/reconfirm.service';
 
 const bodySchema = z.object({ note: z.string().max(500).nullable().optional() });
@@ -19,7 +19,7 @@ export const POST: RequestHandler = async ({ locals, request, params }) => {
   await requireOrgCapability(locals, 'scheduling', 'manage');
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401);
-  if (!(await isModuleEnabled(ctx, 'scheduling'))) throw error(403, 'scheduling module disabled');
+  await requireModuleEnabled(ctx, 'scheduling');
   const { note } = await parseBody(request, bodySchema);
   const id = uuid.safeParse(params.id);
   if (!id.success) return json({ ok: false, code: 'not_found' }, { status: 404 });

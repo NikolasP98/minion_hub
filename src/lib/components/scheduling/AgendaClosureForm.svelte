@@ -8,6 +8,7 @@
   import { FormField } from '$lib/components/ui/foundations';
   import { toastError, toastSuccess } from '$lib/state/ui/toast.svelte';
   import * as m from '$lib/paraglide/messages';
+  import { closureRefusalMessage } from './kit/write-refusal';
 
   let {
     initialDate,
@@ -66,7 +67,7 @@
         }),
       });
       if (!res.ok) {
-        err = res.status === 403 ? m.cal_closure_forbidden() : m.cal_closure_failed();
+        err = await closureRefusalMessage(res);
         toastError(err);
         return;
       }

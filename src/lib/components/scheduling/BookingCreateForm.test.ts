@@ -262,3 +262,41 @@ it.each(['lookup', 'create'] as const)(
     }
   },
 );
+
+describe('BookingCreateForm module refusal', () => {
+  const moduleOff = () =>
+    Response.json(
+      { message: 'Not found', error: 'Not found', code: 'module_disabled' },
+      { status: 404 },
+    );
+
+  it('tells the user why the Scheduling slot lookup was refused', async () => {
+    fetchMock.mockResolvedValue(moduleOff());
+    const view = render(BookingCreateForm, {
+      props: { eventTypes, contact, timeZone: 'America/Lima', mutationScope: 'scheduling:org-1' },
+    });
+    await fireEvent.click(view.getByRole('button', { name: 'Select Consulta' }));
+    expect(await view.findByText('Scheduling is turned off for this organization.')).toBeTruthy();
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).startsWith('/api/scheduling/slots?')),
+    ).toBe(true);
+    expect(gotoMock).not.toHaveBeenCalled();
+  });
+
+  it('tells the user why create was refused after a successful slot lookup', async () => {
+    fetchMock.mockImplementation((_url, init) =>
+      Promise.resolve(init?.method === 'POST' ? moduleOff() : slotResponse()),
+    );
+    const view = render(BookingCreateForm, {
+      props: { eventTypes, contact, timeZone: 'America/Lima', mutationScope: 'scheduling:org-1' },
+    });
+    await fireEvent.click(view.getByRole('button', { name: 'Select Consulta' }));
+    await fireEvent.click(await view.findByRole('button', { name: '09:00' }));
+    await fireEvent.click(view.getByRole('button', { name: 'Confirm booking' }));
+    expect(await view.findByText('Scheduling is turned off for this organization.')).toBeTruthy();
+    expect(
+      fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST').map(([url]) => url),
+    ).toEqual(['/api/scheduling/bookings']);
+    expect(gotoMock).not.toHaveBeenCalled();
+  });
+});

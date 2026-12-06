@@ -8,6 +8,7 @@
   import { Calendar, Check, MessageCircle, Phone, X } from 'lucide-svelte';
   import { Badge, Button, iconSizes } from '$lib/components/ui';
   import * as m from '$lib/paraglide/messages';
+  import { reconfirmCloseRefusalMessage } from './kit/write-refusal';
 
   /** The serialized `ReconfirmCaseView` (dates arrive as ISO strings). */
   export type ReconfirmCase = {
@@ -145,12 +146,7 @@
         body: '{}',
       });
       if (!res.ok) {
-        err =
-          res.status === 403
-            ? m.sched_reconfirm_err_forbidden()
-            : res.status === 404
-              ? m.sched_reconfirm_err_not_found()
-              : m.sched_reconfirm_err_generic();
+        err = await reconfirmCloseRefusalMessage(res);
         return;
       }
       await onclosed();

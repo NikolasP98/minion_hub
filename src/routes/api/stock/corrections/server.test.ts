@@ -103,6 +103,24 @@ describe('stock corrections routes', () => {
     expect(await res.json()).toMatchObject({ code, outcome: 'not_applied' });
   });
 
+  it('reports a disabled module with the canonical 404 in both preview and apply', async () => {
+    const error = new CorrectionError('Stock is disabled', 'module_disabled');
+    mocks.preview.mockRejectedValue(error);
+    mocks.apply.mockRejectedValue(error);
+    for (const res of [
+      await post(PREVIEW, { request, reason: 'wrong size' }),
+      await post(APPLY, command),
+    ]) {
+      expect(res.status).toBe(404);
+      expect(res.headers.get('cache-control')).toBe('no-store');
+      expect(await res.json()).toEqual({
+        error: 'Stock is disabled',
+        code: 'module_disabled',
+        outcome: 'not_applied',
+      });
+    }
+  });
+
   it('GET reports the recorded outcome for a known key and validates the hash', async () => {
     mocks.status.mockResolvedValue({ outcome: 'not_found' });
     const url = (h: string) =>
