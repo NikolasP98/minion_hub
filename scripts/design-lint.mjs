@@ -187,6 +187,10 @@ const RULES = {
     code: true,
     // `[role="dialog"]` (a CSS / querySelector selector) is not markup.
     re: /<dialog[\s>]|(?<![[\w-])role=["'](?:alert)?dialog["']/g,
+    // `<Dialog role="alertdialog">` passes a prop to the foundation Dialog: the tag the match
+    // sits in starts with a capital letter. A `<dialog` match is its own tag, so it always counts.
+    filter: (match) =>
+      !/^<[A-Z]/.test(match.input.slice(match.input.lastIndexOf('<', match.index), match.index)),
   },
   'raw-text-input': inputRule(
     'text',

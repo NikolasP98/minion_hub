@@ -23,26 +23,24 @@
   } from '$lib/state/ui/bug-reporter.svelte';
   import * as m from '$lib/paraglide/messages';
   import { iconSizes, Button } from '$lib/components/ui';
+  import Dialog from '$lib/components/ui/foundations/Dialog.svelte';
 
-  let dialogEl: HTMLDialogElement | undefined = $state();
+  let screenshotOpen = $state(false);
 
   const isOpen = $derived(bugReporter.phase === 'previewing');
   const isMinimized = $derived(bugReporter.phase === 'minimized');
   const showFlash = $derived(bugReporter.flashVisible);
 
   function handleKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape' && (isOpen || isMinimized)) {
+    // The lightbox's own Escape closes only the lightbox, not the report under it.
+    if (e.key === 'Escape' && !screenshotOpen && (isOpen || isMinimized)) {
       e.preventDefault();
       handleEsc();
     }
   }
 
   function openScreenshotDialog() {
-    dialogEl?.showModal();
-  }
-
-  function closeScreenshotDialog() {
-    dialogEl?.close();
+    screenshotOpen = true;
   }
 
   const severityOptions = $derived([
@@ -317,13 +315,15 @@
   </div>
 {/if}
 
-<!-- Full-size screenshot dialog -->
-<dialog
-  bind:this={dialogEl}
-  class="max-w-[90vw] max-h-[90vh] p-0 bg-transparent backdrop:bg-[var(--color-overlay)] rounded-xl"
-  onclick={(e) => {
-    if (e.target === dialogEl) closeScreenshotDialog();
-  }}
+<!-- Full-size screenshot: the shared modal Dialog (named, Escape and a click outside close,
+     focus returns to the thumbnail). The class keeps the lightbox's own size and backdrop. -->
+<Dialog
+  bind:open={screenshotOpen}
+  presentation="bare"
+  title={m.bug_screenshotFullAlt()}
+  hideClose
+  guardDismiss={false}
+  class="!w-auto !max-w-[90vw] !max-h-[90vh] backdrop:!bg-[var(--color-overlay)] backdrop:!backdrop-filter-none"
 >
   {#if bugReporter.screenshotDataUrl}
     <img
@@ -332,4 +332,4 @@
       class="max-w-full max-h-[90vh] rounded-xl"
     />
   {/if}
-</dialog>
+</Dialog>
