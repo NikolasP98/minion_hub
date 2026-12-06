@@ -6,7 +6,11 @@ import { servers, userAgents } from '@minion-stack/db/schema';
 import { sealSecret, openSecret } from '@minion-stack/db/pg';
 import { env } from '$env/dynamic/private';
 import type { TenantContext } from './base';
-import { hasCanonicalMembership, loadCanonicalProfile } from './canonical-directory.service';
+import {
+  canAuditOrganizationChats,
+  loadCanonicalMembershipRole,
+  loadCanonicalProfile,
+} from './canonical-directory.service';
 import {
   insertGatewaySigningKey,
   listActiveGatewaySigningKeys,
@@ -21,6 +25,10 @@ export interface GatewayJwtClaims {
   role: 'admin' | 'user';
   agentIds: string[];
   orgId: string | null;
+  /** A read-only capability. It is never an operator scope. */
+  chatAudit?: true;
+  /** A stored, gateway-bound personal assistant, distinct from general assignments. */
+  personalChatAgentId?: string;
   /** Spec 043 plan claims; only `/api/gateway/jwt` with ENTITLEMENTS_ENFORCED on adds them. */
   plan?: string;
   features?: string[];
@@ -164,7 +172,11 @@ export async function getJwksPublicKeys(): Promise<JWK[]> {
 export async function issueGatewayJwt(
   ctx: TenantContext,
   userId: string,
-  opts: { audience?: string; entitlements?: { plan: string; features: string[] } } = {},
+  opts: {
+    audience?: string;
+    gatewayId?: string;
+    entitlements?: { plan: string; features: string[] };
+  } = {},
 ): Promise<{ token: string; expiresAt: number }> {
   rejectSimulatedDelegation();
   // 1. Role from canonical Postgres. Do not route authentication through
@@ -172,7 +184,8 @@ export async function issueGatewayJwt(
   // into a misleading "User not found" 500 while direct Postgres was healthy.
   // Identity enrichment is cached elsewhere, but a new credential must never
   // resurrect access removed from the canonical organization membership.
-  if (!ctx.tenantId || !(await hasCanonicalMembership(userId, ctx.tenantId))) {
+  const orgRole = ctx.tenantId ? await loadCanonicalMembershipRole(userId, ctx.tenantId) : null;
+  if (!orgRole) {
     throw new GatewayJwtAccessDenied('Active organization membership required');
   }
   const profile = await loadCanonicalProfile(userId);
@@ -191,15 +204,21 @@ export async function issueGatewayJwt(
     .where(and(eq(userAgents.userId, userId), eq(servers.tenantId, ctx.tenantId)));
   const agentIds = [...new Set(agentRows.map((r) => r.agentId))];
 
-  // Spec 117: the gateway gives a person only their own assistant's sessions, so
-  // the list names the caller's stored assistant id, lower-cased like the
-  // gateway's agent ids. A lookup failure must not block issuance.
-  try {
-    const { getPersonalAssistantId } = await import('./personal-agent.service');
-    const assistantId = (await getPersonalAssistantId(userId))?.toLowerCase();
-    if (assistantId && !agentIds.includes(assistantId)) agentIds.push(assistantId);
-  } catch (err) {
-    console.warn('[gateway-jwt] personal assistant lookup failed; token keeps assignments', err);
+  const chatCredential = Boolean(opts.gatewayId && opts.audience?.startsWith('gw:'));
+  let personalChatAgentId: string | undefined;
+  if (chatCredential) {
+    try {
+      const { getBoundPersonalAssistant } = await import('./personal-agent.service');
+      const assistant = await getBoundPersonalAssistant(userId, ctx.tenantId, opts.gatewayId);
+      if (assistant && gatewayAudience(assistant.gatewayUrl) === opts.audience) {
+        personalChatAgentId = assistant.agentId.toLowerCase();
+        if (!agentIds.some((id) => id.toLowerCase() === personalChatAgentId)) {
+          agentIds.push(personalChatAgentId);
+        }
+      }
+    } catch {
+      console.warn('Gateway JWT personal chat binding unavailable');
+    }
   }
 
   // 3. Sign with the standalone key.
@@ -213,6 +232,12 @@ export async function issueGatewayJwt(
     role,
     agentIds,
     orgId: ctx.tenantId,
+    ...(personalChatAgentId && { personalChatAgentId }),
+    ...(chatCredential &&
+      role === 'user' &&
+      canAuditOrganizationChats(orgRole) && {
+        chatAudit: true as const,
+      }),
     ...(opts.entitlements && {
       plan: opts.entitlements.plan,
       features: opts.entitlements.features,

@@ -1,6 +1,6 @@
 import { eq, and, inArray, lt, sql } from 'drizzle-orm';
 import { error as httpError } from '@sveltejs/kit';
-import { personalAgents, profiles } from '@minion-stack/db/pg';
+import { gateway, personalAgents, profiles } from '@minion-stack/db/pg';
 import { newId } from '$server/db/utils';
 import { getDb } from '$server/db/client';
 import { getCoreDb } from '$server/db/pg-client';
@@ -176,13 +176,27 @@ export async function getPersonalAgent(
  * The stored agent id of this profile's personal assistant, or null. Never derive
  * it as `personal-<userId>`: legacy rows keep a different id (spec 117 A7).
  */
-export async function getPersonalAssistantId(profileId: string): Promise<string | null> {
+export async function getBoundPersonalAssistant(
+  profileId: string,
+  orgId: string,
+  serverId?: string,
+): Promise<{ agentId: string; gatewayUrl: string; gatewayId: string } | null> {
+  const gatewayId = serverId ? await resolveGatewayId(serverId) : null;
+  if (serverId && !gatewayId) return null;
   const [row] = await getCoreDb()
-    .select({ agentId: personalAgents.agentId })
+    .select({ agentId: personalAgents.agentId, gatewayUrl: gateway.url, gatewayId: gateway.id })
     .from(personalAgents)
-    .where(eq(personalAgents.profileId, profileId))
+    .innerJoin(gateway, eq(gateway.id, personalAgents.gatewayId))
+    .where(
+      and(
+        eq(personalAgents.profileId, profileId),
+        eq(personalAgents.provisioningStatus, 'active'),
+        eq(gateway.orgId, orgId),
+        gatewayId ? eq(gateway.id, gatewayId) : undefined,
+      ),
+    )
     .limit(1);
-  return row?.agentId ?? null;
+  return row ?? null;
 }
 
 export async function updatePersonalAgent(
