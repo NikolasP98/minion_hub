@@ -206,10 +206,10 @@ const RULES = {
     'text',
     'raw text <input> outside ui/ — use Input from $lib/components/ui with label / labelledBy / ariaLabel',
   ),
-  // Its own rule, not part of raw-text-input: S7 adds NumberInput, and a separate ceiling makes that drop visible.
+  // Its own rule so NumberInput adoption is tracked separately from raw text inputs.
   'raw-number-input': inputRule(
     'number',
-    'raw <input type="number"> outside ui/ — until S7 adds NumberInput, use Input type="number" with an accessible name',
+    'raw <input type="number"> outside ui/ — use NumberInput from $lib/components/ui with an accessible name',
   ),
   'raw-checkbox': inputRule(
     'checkbox',
