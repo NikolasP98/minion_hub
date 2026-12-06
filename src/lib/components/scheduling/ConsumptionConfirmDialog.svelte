@@ -229,7 +229,12 @@
 </script>
 
 <!-- `md`, like the modal this replaced: a gauge row needs the width. -->
-<Dialog open={bookingId !== null} title={m.sched_complete_title()} {onclose}>
+<Dialog
+  open={bookingId !== null}
+  title={m.sched_complete_title()}
+  initialFocus=".complete-cancel"
+  {onclose}
+>
   <div class="body">
     {#if loading}
       <div class="center"><Spinner /></div>
@@ -307,7 +312,9 @@
       <Button disabled={busy || loading || loadError} loading={busy} onclick={confirm}>
         {rows.length === 0 ? m.sched_mark_complete() : m.sched_complete_confirm()}
       </Button>
-      <Button variant="ghost" disabled={busy} onclick={onclose}>{m.sched_cancel()}</Button>
+      <Button class="complete-cancel" variant="ghost" disabled={busy} onclick={onclose}
+        >{m.sched_cancel()}</Button
+      >
     </div>
   {/snippet}
 </Dialog>
