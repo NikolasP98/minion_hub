@@ -1,0 +1,332 @@
+import { randomUUID } from 'node:crypto';
+import postgres from 'postgres';
+import { drizzle } from 'drizzle-orm/postgres-js';
+import { getTableConfig } from 'drizzle-orm/pg-core';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CoreCtx } from '$server/auth/core-ctx';
+import { testDatabaseUrl } from '$server/test-utils/test-db-url';
+import {
+  schedBookings,
+  schedBookingStatusLog,
+  schedEventTypes,
+  schedEventTypeResources,
+  schedResources,
+  schedSchedules,
+  schedAvailability,
+} from '$server/db/pg-scheduling-schema';
+import { crmContacts } from '$server/db/pg-crm-schema';
+import { hrEmployees, hrHolidays, hrLeaveRequests, hrSettings } from '$server/db/pg-hr-schema';
+
+// Real withOrgCore, app_ledger role, RLS and scheduling SQL. Only unrelated effect adapters
+// are synthetic; `emitHubEvent` is also the pause point: it runs inside the booking
+// transaction after the insert, so a paused create holds its locks without committing.
+const hooks = vi.hoisted(() => ({ emit: vi.fn() }));
+vi.mock('$server/events/emit', () => ({ emitHubEvent: hooks.emit }));
+vi.mock('./finance.service', () => ({
+  getFinSettings: async () => ({ timezone: 'America/Lima' }),
+}));
+vi.mock('./tag-links.service', () => ({ getTagLinks: vi.fn(), getContactTagsBulk: vi.fn() }));
+vi.mock('./custom-properties.service', () => ({ putCustomPropertyValueInTx: vi.fn() }));
+vi.mock('./stock-accruals.service', () => ({
+  accrueConsumption: vi.fn(),
+  accrualSummaryForSources: vi.fn(),
+  releaseAccruals: vi.fn(),
+}));
+vi.mock('./activity.service', () => ({ recordAuditInTx: vi.fn() }));
+vi.mock('./pos-packages.service', () => ({
+  getGrant: vi.fn(),
+  redeemSessionInTx: vi.fn(),
+  reverseRedemptionInTx: vi.fn(),
+}));
+vi.mock('./pos-accounts.service', () => ({ getPlan: vi.fn() }));
+vi.mock('./crm-contact-ensure', () => ({ ensureCrmContact: vi.fn() }));
+vi.mock('./pos-accounts.logic', () => ({ grantToday: vi.fn() }));
+import {
+  BookingConflictError,
+  SlotUnavailableError,
+  createBooking,
+  lockResourcesForWrite,
+  previewAssistantBooking,
+  previewAssistantReschedule,
+  rescheduleAssistantBooking,
+  rescheduleBooking,
+} from './scheduling-bookings.service';
+
+const databaseUrl = testDatabaseUrl();
+if (process.env.REQUIRE_QA_NATIVE_POSTGRES && !databaseUrl)
+  throw new Error('REQUIRE_QA_NATIVE_POSTGRES requires explicit HUB_TEST_DB_URL');
+if (databaseUrl) {
+  const target = new URL(databaseUrl);
+  if (!['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname) || !target.port)
+    throw new Error('Calendar lock qualification requires an explicit loopback PostgreSQL port');
+}
+const schema = `sched_lock_${randomUUID().replaceAll('-', '')}`;
+const application = `sched-lock-native-${randomUUID()}`;
+const owner = databaseUrl
+  ? postgres(databaseUrl, { max: 1, prepare: false, onnotice: () => {} })
+  : null;
+const app = databaseUrl
+  ? postgres(databaseUrl, {
+      max: 6,
+      prepare: false,
+      onnotice: () => {},
+      connection: { search_path: `${schema},pg_catalog`, application_name: application },
+    })
+  : null;
+const db = app ? drizzle(app) : null;
+const org = 'fixture-org';
+const profile = '10000000-0000-4000-8000-000000000001';
+// Ascending ids: R1 < R2, so "R2 then R1" is the reverse of the lock order.
+const R1 = '20000000-0000-4000-8000-000000000001';
+const R2 = '20000000-0000-4000-8000-000000000002';
+const eventType = '30000000-0000-4000-8000-000000000001';
+const schedule = '50000000-0000-4000-8000-000000000001';
+// 2030-01-07 is a Monday; 10:00 in Lima is 15:00Z.
+const slot = new Date('2030-01-07T15:00:00Z');
+const later = new Date('2030-01-07T17:00:00Z');
+const hour = 60 * 60_000;
+const ctx = { db: db as unknown as CoreCtx['db'], tenantId: org, profileId: profile };
+const tables = [
+  schedBookings,
+  schedBookingStatusLog,
+  schedEventTypes,
+  schedEventTypeResources,
+  schedResources,
+  schedSchedules,
+  schedAvailability,
+  crmContacts,
+  hrEmployees,
+  hrHolidays,
+  hrLeaveRequests,
+  hrSettings,
+];
+let created = false;
+const releases = new Set<() => void>();
+
+function gate() {
+  let open!: () => void;
+  const opened = new Promise<void>((done) => (open = done));
+  releases.add(open);
+  return { opened, open };
+}
+
+/** Starts a create that stops inside its transaction, after its insert, holding its locks. */
+async function pausedCreate(start = slot) {
+  const reached = gate();
+  const release = gate();
+  hooks.emit.mockImplementationOnce(async () => {
+    reached.open();
+    await release.opened;
+  });
+  const done = createBooking(ctx, { eventTypeId: eventType, start, attendeeName: 'First' });
+  await Promise.race([reached.opened, done]);
+  return { done, release: release.open };
+}
+
+/** 'blocked' once a second writer waits on a PostgreSQL lock, 'settled' if it finished first. */
+async function blockedOrSettled(task: Promise<unknown>): Promise<'blocked' | 'settled'> {
+  let settled = false;
+  task.then(
+    () => (settled = true),
+    () => (settled = true),
+  );
+  for (let attempt = 0; attempt < 250; attempt++) {
+    if (settled) return 'settled';
+    const [row] = await owner!`select count(*)::int as n from pg_stat_activity
+      where application_name=${application} and wait_event_type='Lock'`;
+    if (row.n >= 1) return 'blocked';
+    await new Promise((done) => setTimeout(done, 20));
+  }
+  throw new Error('the second writer neither waited on a lock nor finished');
+}
+
+async function lockWaiters() {
+  const [row] = await owner!`select count(*)::int as n from pg_stat_activity
+    where application_name=${application} and wait_event_type='Lock'`;
+  return row.n as number;
+}
+
+async function seedBooking(start: Date, resource = R1) {
+  const id = randomUUID();
+  await app!`insert into sched_bookings(id,org_id,uid,event_type_id,resource_id,start_time,end_time,
+    status,metadata,source,created_at,updated_at)
+    values(${id},${org},${id},${eventType},${resource},${start.toISOString()},
+      ${new Date(start.getTime() + hour).toISOString()},'accepted','{}'::jsonb,'internal',now(),now())`;
+  return id;
+}
+
+async function bookingsAt(start: Date) {
+  return app!`select id,resource_id from sched_bookings
+    where start_time=${start.toISOString()} and status in ('accepted','pending')`;
+}
+
+describe.skipIf(!databaseUrl)('calendar writers against native PostgreSQL', () => {
+  beforeAll(async () => {
+    await owner!
+      .unsafe(`do $$ begin create role app_ledger nologin noinherit nosuperuser nobypassrls;
+      exception when duplicate_object then null; end $$`);
+    await owner!.unsafe(`create schema "${schema}"`);
+    created = true;
+    await owner!.unsafe(`grant usage on schema "${schema}" to app_ledger`);
+    for (const table of tables) {
+      const config = getTableConfig(table);
+      const columns = config.columns.map((column) => `"${column.name}" ${column.getSQLType()}`);
+      await owner!.unsafe(`create table "${schema}"."${config.name}" (${columns.join(',')})`);
+      await owner!
+        .unsafe(`grant select,insert,update,delete on "${schema}"."${config.name}" to app_ledger;
+        alter table "${schema}"."${config.name}" enable row level security;
+        alter table "${schema}"."${config.name}" force row level security;
+        create policy fixture_org_guc on "${schema}"."${config.name}" for all to app_ledger
+          using(org_id::text=current_setting('app.current_org_id',true))
+          with check(org_id::text=current_setting('app.current_org_id',true))`);
+    }
+    // The column projection carries no defaults or indexes; add the ones a create relies on.
+    await owner!.unsafe(`set search_path to "${schema}";
+      alter table sched_bookings alter column id set default gen_random_uuid(),
+        alter column created_at set default now(), alter column updated_at set default now();
+      create unique index on sched_bookings(org_id, uid);
+      alter table sched_booking_status_log alter column id set default gen_random_uuid(),
+        alter column changed_at set default now();
+      reset search_path`);
+  });
+  beforeEach(async () => {
+    hooks.emit.mockReset();
+    await app!.unsafe(
+      'truncate ' + tables.map((table) => '"' + getTableConfig(table).name + '"').join(','),
+    );
+    await app!`insert into sched_resources(id,org_id,kind,name,timezone,active,metadata,created_at,updated_at)
+      values(${R1},${org},'staff','Doctor one','America/Lima',true,'{}'::jsonb,now(),now()),
+      (${R2},${org},'staff','Doctor two','America/Lima',true,'{}'::jsonb,now(),now())`;
+    await app!`insert into sched_event_types(id,org_id,slug,title,active,length,slot_interval,
+      before_buffer,after_buffer,minimum_booking_notice,period_type,requires_confirmation,
+      use_custom_schedule,schedule_rules,public,metadata,created_at,updated_at)
+      values(${eventType},${org},'consult','Consult',true,60,15,0,0,0,'unlimited',false,
+      false,'[]'::jsonb,true,'{}'::jsonb,now(),now())`;
+    await app!`insert into sched_event_type_resources(org_id,event_type_id,resource_id)
+      values(${org},${eventType},${R1})`;
+    await app!`insert into sched_schedules(id,org_id,resource_id,name,timezone,is_default,metadata,created_at,updated_at)
+      values(${schedule},${org},${R1},'Hours','America/Lima',true,'{}'::jsonb,now(),now())`;
+    await app!`insert into sched_availability(id,org_id,schedule_id,days,start_time,end_time,metadata)
+      values(${randomUUID()},${org},${schedule},array[1,2,3,4,5],'08:00','18:00','{}'::jsonb)`;
+  });
+  afterEach(async () => {
+    for (const release of releases) release();
+    releases.clear();
+  });
+  afterAll(async () => {
+    await app?.end({ timeout: 5 });
+    try {
+      if (created) await owner!.unsafe(`drop schema "${schema}" cascade`);
+    } finally {
+      await owner?.end({ timeout: 5 });
+    }
+  });
+
+  it('two creates for one resource and start: exactly one books, the other is refused', async () => {
+    const first = await pausedCreate();
+    const second = createBooking(ctx, { eventTypeId: eventType, start: slot, attendeeName: 'B' });
+    const state = await blockedOrSettled(second);
+    first.release();
+    const results = await Promise.allSettled([first.done, second]);
+    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected']);
+    expect((results[1] as PromiseRejectedResult).reason).toBeInstanceOf(SlotUnavailableError);
+    expect(await bookingsAt(slot)).toHaveLength(1);
+    // The second writer waited on the lock, not on luck.
+    expect(state).toBe('blocked');
+  });
+
+  it('a create racing a human reschedule onto the same slot: exactly one lands', async () => {
+    const moving = await seedBooking(later);
+    const first = await pausedCreate();
+    const move = rescheduleBooking(ctx, moving, {
+      start: slot,
+      end: new Date(slot.getTime() + hour),
+    });
+    const state = await blockedOrSettled(move);
+    first.release();
+    const results = await Promise.allSettled([first.done, move]);
+    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected']);
+    expect((results[1] as PromiseRejectedResult).reason).toBeInstanceOf(BookingConflictError);
+    expect(await bookingsAt(slot)).toHaveLength(1);
+    // The second writer waited on the lock, not on luck.
+    expect(state).toBe('blocked');
+  });
+
+  it('a create racing an assistant reschedule onto the same slot: exactly one lands', async () => {
+    const moving = await seedBooking(later);
+    const preview = await previewAssistantReschedule(ctx, moving, { start: slot });
+    const first = await pausedCreate();
+    const move = rescheduleAssistantBooking(ctx, moving, {
+      start: slot,
+      expectedUpdatedAt: new Date(preview.expectedUpdatedAt),
+    });
+    const state = await blockedOrSettled(move);
+    first.release();
+    const results = await Promise.allSettled([first.done, move]);
+    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected']);
+    const reason = (results[1] as PromiseRejectedResult).reason;
+    expect(reason instanceof SlotUnavailableError || reason instanceof BookingConflictError).toBe(
+      true,
+    );
+    expect(await bookingsAt(slot)).toHaveLength(1);
+    // The second writer waited on the lock, not on luck.
+    expect(state).toBe('blocked');
+  });
+
+  it('an overridden create does not wait and lands on top, as staff asked', async () => {
+    const first = await pausedCreate();
+    const forced = createBooking(ctx, {
+      eventTypeId: eventType,
+      start: slot,
+      attendeeName: 'Walk-in',
+      forceResourceId: R1,
+      overrideConflicts: true,
+    });
+    const state = await blockedOrSettled(forced);
+    first.release();
+    const results = await Promise.allSettled([first.done, forced]);
+    expect(state).toBe('settled');
+    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled']);
+    expect(await bookingsAt(slot)).toHaveLength(2);
+  });
+
+  it('previews take no lock and answer while a writer holds the resource', async () => {
+    const moving = await seedBooking(later);
+    const first = await pausedCreate();
+    const reads = Promise.all([
+      previewAssistantBooking(ctx, {
+        eventTypeId: eventType,
+        start: new Date(slot.getTime() + hour),
+      }),
+      previewAssistantReschedule(ctx, moving, { start: new Date(slot.getTime() + hour) }),
+    ]);
+    const state = await blockedOrSettled(reads);
+    first.release();
+    await first.done;
+    expect(state).toBe('settled');
+    const [booking, move] = await reads;
+    expect(booking.reservesSlot).toBe(false);
+    expect(move.reservesSlot).toBe(false);
+  });
+
+  it('two writers locking overlapping resources in opposite input order both finish', async () => {
+    // A third transaction holds R1, so the other two queue on it in a known order: the first
+    // asks for [R1, R2]; the second for [R2, R1]. Unsorted, the second would take R2 and wait
+    // on R1 while the first, granted R1, waits on R2: a deadlock PostgreSQL aborts.
+    const held = gate();
+    const holding = gate();
+    const holder = ctx.db.transaction(async (tx) => {
+      await lockResourcesForWrite(tx, org, [R1]);
+      holding.open();
+      await held.opened;
+    });
+    await holding.opened;
+    const forward = ctx.db.transaction((tx) => lockResourcesForWrite(tx, org, [R1, R2]));
+    while ((await lockWaiters()) < 1) await new Promise((done) => setTimeout(done, 20));
+    const reverse = ctx.db.transaction((tx) => lockResourcesForWrite(tx, org, [R2, R1]));
+    while ((await lockWaiters()) < 2) await new Promise((done) => setTimeout(done, 20));
+    held.open();
+    const results = await Promise.allSettled([holder, forward, reverse]);
+    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled', 'fulfilled']);
+  });
+});
