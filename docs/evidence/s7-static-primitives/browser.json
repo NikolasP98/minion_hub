@@ -1,0 +1,28 @@
+{
+  "afterHead": "ae731749b1a2001268a17d4aab9a08d1d48a98b1",
+  "viewport": [
+    600,
+    360
+  ],
+  "steps": [
+    {
+      "scenario": "FAQ: Tab, Enter and Space toggle the disclosure on both builds",
+      "bounds": {
+        "x": 16,
+        "y": 16,
+        "width": 568,
+        "height": 62,
+        "text": "WHAT ARE YOUR OPENING HOURS?\n\nMonday to Friday, 9:00 to 18:00."
+      }
+    },
+    {
+      "scenario": "Banner AX status is named Stock period warning"
+    },
+    {
+      "scenario": "CodeBlock AX region is named Tool result and preserves code text"
+    },
+    {
+      "scenario": "Kbd shows Ctrl and K without inserting a tab stop"
+    }
+  ]
+}
