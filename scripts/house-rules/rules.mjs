@@ -18,7 +18,7 @@ export const RULES = [
         reason: 'defines its own local function named confirm',
       },
     ],
-    match: (_file, text) => countConfirm(text),
+    match: countConfirm,
   },
   {
     id: 'deprecated-modal',
@@ -36,7 +36,7 @@ export const RULES = [
     kind: 'count',
     exts: ['.svelte'],
     exceptions: [],
-    match: (_file, text) => sendsRawWrite(text),
+    match: sendsRawWrite,
   },
   {
     id: 'tick-routes-listed',

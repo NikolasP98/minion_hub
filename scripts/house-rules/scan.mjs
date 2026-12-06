@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
+import { browserCallCounts } from './browser-calls.mjs';
 
 const SKIP_DIR = /(^|\/)(node_modules|_test|fixtures|__fixtures__)$|^src\/lib\/stories$/;
 const SKIP_FILE = /\.(test|spec)\./;
@@ -26,11 +27,16 @@ export function scriptText(file, text) {
   return [...text.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join('\n');
 }
 
-/** Counts calls to the browser confirm. */
-export const countConfirm = (text) => {
-  const s = strip(text).replace(/function\s+confirm\s*\(/g, '');
-  return (s.match(/(^|[^.\w$])confirm\(|(window|globalThis)\.confirm\(/g) ?? []).length;
-};
+function browserCounts(file, text, cache) {
+  const hit = cache?.get(file);
+  if (hit) return hit;
+  const result = browserCallCounts(file, text);
+  cache?.set(file, result);
+  return result;
+}
+
+/** Count direct calls to browser confirm (no scope/alias resolution). */
+export const countConfirm = (file, text, cache) => browserCounts(file, text, cache).confirm;
 
 /** 1 when the file imports Modal.svelte or the name `Modal` from $lib/components/ui. */
 export const importsDeprecatedModal = (file, text) => {
@@ -48,19 +54,19 @@ export const importsDeprecatedModal = (file, text) => {
   return 0;
 };
 
-/** 1 when a write-method fetch appears in the file. */
-export const sendsRawWrite = (text) =>
-  /fetch\([\s\S]{0,300}?method:\s*['"](POST|PUT|PATCH|DELETE)['"]/.test(strip(text)) ? 1 : 0;
+/** 1 for a Svelte file with at least one raw fetch with a literal write method. */
+export const sendsRawWrite = (file, text, cache) => Number(browserCounts(file, text, cache).write);
 
 /** { ruleId: { file: n } } for the counted rules; files with 0 are omitted. */
 export function scan(rules, root) {
   const out = {};
+  const browserCache = new Map();
   for (const rule of rules.filter((r) => r.kind === 'count')) {
     const counts = (out[rule.id] = {});
     const skip = new Set(rule.exceptions.map((e) => e.path));
     for (const file of walk(root, 'src', rule.exts)) {
       if (skip.has(file)) continue;
-      const n = rule.match(file, fs.readFileSync(path.join(root, file), 'utf8'));
+      const n = rule.match(file, fs.readFileSync(path.join(root, file), 'utf8'), browserCache);
       if (n > 0) counts[file] = n;
     }
   }
