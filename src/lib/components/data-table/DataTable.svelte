@@ -219,7 +219,6 @@
     Popover,
     Toggle,
     Input,
-    NumberInput,
     SegmentedControl,
     iconSizes,
   } from '$lib/components/ui';
@@ -4474,23 +4473,11 @@
                           }}
                           onkeydown={onEditorKeydown}
                         />
-                      {:else if isEditing && t === 'number'}
-                        <NumberInput
-                          presentation="bare"
-                          ariaLabel={colLabel(c)}
-                          class="dt-inp w-full {c.align === 'right' ? 'text-right' : ''}"
-                          bind:value={
-                            () => (editVal === '' ? null : Number(editVal)),
-                            (v) => (editVal = v === null ? '' : String(v))
-                          }
-                          onkeydown={onEditorKeydown}
-                          onblur={() => commitEdit()}
-                          {@attach autofocus}
-                        />
                       {:else if isEditing}
                         <input
                           class="dt-inp w-full {c.align === 'right' ? 'text-right' : ''}"
-                          type={t === 'date' ? 'date' : 'text'}
+                          type={t === 'number' ? 'number' : t === 'date' ? 'date' : 'text'}
+                          step={t === 'number' ? 'any' : undefined}
                           bind:value={editVal}
                           onkeydown={onEditorKeydown}
                           onblur={() => commitEdit()}
@@ -5572,8 +5559,7 @@
     color: var(--color-on-accent);
   }
 
-  .dt-inp,
-  .dt-cell :global(input.dt-inp) {
+  .dt-inp {
     height: var(--control-height-sm);
     padding: 0 var(--space-2);
     font-size: var(--font-size-body);
