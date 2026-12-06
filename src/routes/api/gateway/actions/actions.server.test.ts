@@ -189,7 +189,13 @@ describe('POST /api/gateway/actions/booking-create', () => {
       orgId: 'org1',
       capabilities: makeCaps({ 'scheduling.create': true }),
     });
-    mockCreateBooking.mockResolvedValue({ id: 'b1', replayed: true });
+    mockCreateBooking.mockResolvedValue({
+      id: 'b1',
+      replayed: true,
+      notesNotApplied: true,
+      notes: 'stored internal note',
+      clientNote: 'stored client note',
+    });
     const res = await bookingCreatePOST(
       makeEvent('/api/gateway/actions/booking-create', {
         confirm: true,
@@ -198,7 +204,10 @@ describe('POST /api/gateway/actions/booking-create', () => {
         crmContactId: 'c1',
       }),
     );
-    expect(await res.json()).toEqual({ booking: { id: 'b1', replayed: true } });
+    // The stored notes the retry did not send are not echoed back.
+    expect(await res.json()).toEqual({
+      booking: { id: 'b1', replayed: true, notesNotApplied: true },
+    });
     expect(mockCreateBooking).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ tenantId: 'org1' }),
       expect.objectContaining({ crmContactId: 'c1', replayDuplicate: true }),

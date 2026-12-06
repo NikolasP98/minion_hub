@@ -81,7 +81,10 @@ export const POST: RequestHandler = async ({ locals, url, request }) => {
       return json({ preview: { action: 'booking-create', ...preview } });
     }
     const booking = await createBooking(ctx, { ...input, replayDuplicate: true });
-    return json({ booking });
+    if (!booking.replayed) return json({ booking });
+    // A replay returns a row this caller did not write: never echo notes it did not send.
+    const { notes, clientNote: _clientNote, ...replayed } = booking;
+    return json({ booking: booking.notesNotApplied ? replayed : { ...replayed, notes } });
   } catch (e) {
     if (e instanceof SlotUnavailableError) throw error(409, 'slot unavailable');
     if (e instanceof BookingConflictError) throw error(409, e.message);
