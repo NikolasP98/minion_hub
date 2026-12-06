@@ -5289,7 +5289,7 @@
           "name": "onkeydown",
           "type": "(e: KeyboardEvent) => void",
           "required": false,
-          "description": "Runs first; call `preventDefault()` to claim the key (history, mentions)."
+          "description": "After IME confirmation is excluded, runs first; preventDefault claims the key."
         },
         {
           "name": "onremoveattachment",
