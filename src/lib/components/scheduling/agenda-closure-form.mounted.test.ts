@@ -9,10 +9,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function mount(status: number) {
-  const fetchMock = vi.fn(
-    async () => new Response(JSON.stringify({ groupId: 'g', count: 3 }), { status }),
-  );
+function mount(status: number, body: unknown = { groupId: 'g', count: 3 }) {
+  const fetchMock = vi.fn(async () => Response.json(body, { status }));
   vi.stubGlobal('fetch', fetchMock);
   const onclosed = vi.fn();
   render(AgendaClosureForm, {
@@ -52,6 +50,15 @@ describe('AgendaClosureForm', () => {
     await fillAndSubmit();
     expect((await screen.findByRole('alert')).textContent).toContain(
       'Your role cannot close the agenda',
+    );
+    expect(onclosed).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes disabled Scheduling from a permission refusal', async () => {
+    const { onclosed } = mount(404, { message: 'Not found', code: 'module_disabled' });
+    await fillAndSubmit();
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Scheduling is turned off for this organization.',
     );
     expect(onclosed).not.toHaveBeenCalled();
   });

@@ -8030,6 +8030,7 @@
   "sched_reconfirm_attended": "Atendido",
   "sched_reconfirm_attended_label": "Marcar como atendido",
   "sched_reconfirm_conversation": "Ver conversación",
+  "sched_write_module_disabled": "La agenda está desactivada para esta organización.",
   "sched_reconfirm_err_forbidden": "Tu rol no puede cerrar este seguimiento. Pide a un administrador el permiso de gestionar la agenda.",
   "sched_reconfirm_err_not_found": "Este seguimiento ya no existe. Actualiza la cita para ver su estado.",
   "sched_reconfirm_err_generic": "No se pudo marcar como atendido. Inténtalo de nuevo.",

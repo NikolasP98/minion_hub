@@ -42,14 +42,16 @@ const mount = (
 
 let posts: string[];
 let status = 200;
+let code: string | undefined;
 beforeEach(() => {
   posts = [];
   status = 200;
+  code = undefined;
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
       posts.push(String(url));
-      return Response.json({ ok: status === 200 }, { status });
+      return Response.json({ ok: status === 200, code }, { status });
     }),
   );
 });
@@ -127,6 +129,19 @@ describe('ReconfirmSection', () => {
     const v = mount(caseOf({ agentState: 'done', result: 'declined' }), {}, { onclosed });
     await fireEvent.click(v.getByRole('button', { name: 'Mark as handled' }));
     await waitFor(() => expect(v.getByRole('alert').textContent).toMatch(/Your role cannot close/));
+    expect(onclosed).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['module_disabled', 'Scheduling is turned off for this organization.'],
+    ['not_found', 'This follow-up no longer exists.'],
+  ])('a 404 with code %s reports its actual cause', async (refusalCode, description) => {
+    status = 404;
+    code = refusalCode;
+    const onclosed = vi.fn();
+    const v = mount(caseOf({ agentState: 'done', result: 'declined' }), {}, { onclosed });
+    await fireEvent.click(v.getByRole('button', { name: 'Mark as handled' }));
+    await waitFor(() => expect(v.getByRole('alert').textContent).toContain(description));
     expect(onclosed).not.toHaveBeenCalled();
   });
 

@@ -18,3 +18,24 @@ export function refusalMessage(status: number, body: unknown): string {
 
 /** A refused reply's JSON body; a non-JSON or empty body becomes `null`. */
 export const refusalBody = (res: Response): Promise<unknown> => res.json().catch(() => null);
+
+async function isDisabledModuleRefusal(res: Response): Promise<boolean> {
+  if (res.status !== 404) return false;
+  const body = await refusalBody(res);
+  return Boolean(
+    body && typeof body === 'object' && 'code' in body && body.code === 'module_disabled',
+  );
+}
+
+export async function closureRefusalMessage(res: Response): Promise<string> {
+  if (res.status === 403) return m.cal_closure_forbidden();
+  return (await isDisabledModuleRefusal(res))
+    ? m.sched_write_module_disabled()
+    : m.cal_closure_failed();
+}
+
+export async function reconfirmCloseRefusalMessage(res: Response): Promise<string> {
+  if (res.status === 403) return m.sched_reconfirm_err_forbidden();
+  if (await isDisabledModuleRefusal(res)) return m.sched_write_module_disabled();
+  return res.status === 404 ? m.sched_reconfirm_err_not_found() : m.sched_reconfirm_err_generic();
+}
