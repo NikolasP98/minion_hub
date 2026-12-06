@@ -8,7 +8,7 @@
     class?: string;
     /** Keep a long line on one line with horizontal scrolling by default. */
     wrap?: boolean;
-  } & ({ code: string; children?: never } | { children: Snippet; code?: never });
+  } & ({ code: string; children?: Snippet } | { code?: string; children: Snippet });
 </script>
 
 <script lang="ts">
