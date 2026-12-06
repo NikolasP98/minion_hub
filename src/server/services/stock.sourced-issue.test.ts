@@ -67,6 +67,10 @@ const h4Migration = readFileSync(
   new URL('../../../supabase/migrations/20261120140000_stk_ledger_created_at.sql', import.meta.url),
   'utf8',
 );
+const h4Batch = readFileSync(
+  new URL('../../../scripts/house-rules/ledger-created-at-batch.sql', import.meta.url),
+  'utf8',
+);
 const migration = readFileSync(
   new URL(
     '../../../supabase/migrations/20260909090200_stock_invoice_issue_identity.sql',
@@ -436,7 +440,7 @@ describe('additive identity migration and preflight', () => {
       await client.exec(migration);
     },
   );
-  it('H4 fills created_at with the later of posted_at and the entry creation, then defaults new rows', async () => {
+  it('H4 applies the default on new rows and separately fills historical rows from the two timestamps', async () => {
     // The fixture above already ran H4; rewind to the pre-H4 shape and seed before re-running it.
     await client.exec('ALTER TABLE stk_ledger DROP COLUMN created_at');
     const E1 = '50000000-0000-4000-8000-000000000001';
@@ -461,6 +465,12 @@ describe('additive identity migration and preflight', () => {
         [ORG, ITEM, WH, entry, posted],
       );
     await client.exec(h4Migration);
+    expect((await client.query('SELECT created_at FROM stk_ledger')).rows).toEqual([
+      { created_at: null },
+      { created_at: null },
+      { created_at: null },
+    ]);
+    await client.query(h4Batch, [1, 1000, 250]);
     const fill = (
       await client.query<{ entry_id: string; created_at: string }>(
         'SELECT entry_id, created_at::text FROM stk_ledger ORDER BY entry_id',

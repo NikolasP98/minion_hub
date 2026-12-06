@@ -190,6 +190,7 @@ export const stkLedger = pgTable(
     valuationRate: numeric('valuation_rate').notNull(),
     valueDelta: numeric('value_delta').notNull(),
     postedAt: timestamp('posted_at', { withTimezone: true }).notNull().defaultNow(),
+    // Transaction start for new rows. Historical rows may remain null until the separate backfill.
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow(),
   },
   (t) => [
