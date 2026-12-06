@@ -45,6 +45,13 @@ export interface MatrixEntry {
 export const MATRIX_VERSION = 'qa-seed-v1';
 
 export const MATRIX: readonly MatrixEntry[] = [
+  ...['business', 'personal'].flatMap((kind) =>
+    ['clinic', 'extras'].map((app) => ({
+      id: `tenancy.org-app.${kind}.${app}`,
+      domain: 'tenancy' as const,
+      why: `spec 156: the creation trigger gives the ${kind} org ${app} without changing module switches`,
+    })),
+  ),
   ...['owner', 'staff', 'admin'].map((key) => ({
     id: `tenancy.user.branding-${key}`,
     domain: 'tenancy' as const,
