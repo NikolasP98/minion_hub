@@ -2,6 +2,7 @@
   import { provisionState, saveConfig } from '$lib/state/features/provision.svelte';
   import { Server, Bot, Package, Radio, Key, Save } from 'lucide-svelte';
   import { iconSizes, Button, Select } from '$lib/components/ui';
+  import { Checkbox } from '@minion-stack/ui';
   import * as m from '$lib/paraglide/messages';
 
   interface Props {
@@ -185,30 +186,9 @@
       {m.provision_channels()}
     </h3>
     <div class="space-y-2">
-      <label class="flex items-center gap-2.5 cursor-pointer">
-        <input
-          type="checkbox"
-          bind:checked={provisionState.config.enableWhatsapp}
-          class="accent-accent"
-        />
-        <span class="text-sm text-foreground">WhatsApp</span>
-      </label>
-      <label class="flex items-center gap-2.5 cursor-pointer">
-        <input
-          type="checkbox"
-          bind:checked={provisionState.config.enableTelegram}
-          class="accent-accent"
-        />
-        <span class="text-sm text-foreground">Telegram</span>
-      </label>
-      <label class="flex items-center gap-2.5 cursor-pointer">
-        <input
-          type="checkbox"
-          bind:checked={provisionState.config.enableDiscord}
-          class="accent-accent"
-        />
-        <span class="text-sm text-foreground">Discord</span>
-      </label>
+      <Checkbox label="WhatsApp" bind:checked={provisionState.config.enableWhatsapp} />
+      <Checkbox label="Telegram" bind:checked={provisionState.config.enableTelegram} />
+      <Checkbox label="Discord" bind:checked={provisionState.config.enableDiscord} />
     </div>
   </div>
 
