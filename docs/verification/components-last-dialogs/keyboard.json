@@ -2,445 +2,151 @@
   {
     "revision": "before",
     "story": "components-overlays-bugreporter--previewing-with-screenshot-logs-and-pasted-images",
-    "viewport": [
-      1280,
-      800
-    ],
-    "focusAtLoad": [
-      "BODY",
-      null,
-      "",
-      null,
-      null
-    ],
-    "initialDialogNames": [
-      "Bug report"
-    ],
+    "viewport": [1280, 800],
+    "focusAtLoad": ["BODY", null, "", null, null],
+    "initialDialogNames": ["Bug report"],
     "initialNamedRegions": [],
     "thumbnailReachableByTab": true,
-    "lightboxNames": [
-      "Full screenshot"
-    ],
+    "lightboxNames": ["Full screenshot"],
     "lightboxDismissedWithoutMinimizing": true,
     "lightboxFocusReturned": true,
-    "focusAfterMinimize": [
-      "BODY",
-      null,
-      "",
-      null,
-      null
-    ],
+    "focusAfterMinimize": ["BODY", null, "", null, null],
     "minimized": true,
     "restoreReachableByTab": true,
     "reopenedWithDraft": true,
-    "focusAfterRestore": [
-      "BODY",
-      null,
-      "",
-      null,
-      null
-    ]
+    "focusAfterRestore": ["BODY", null, "", null, null]
   },
   {
     "revision": "after",
     "story": "components-overlays-bugreporter--previewing-with-screenshot-logs-and-pasted-images",
-    "viewport": [
-      1280,
-      800
-    ],
-    "focusAtLoad": [
-      "DIV",
-      null,
-      "",
-      "window",
-      "c2-title"
-    ],
-    "initialDialogNames": [
-      "Report a Bug"
-    ],
+    "viewport": [1280, 800],
+    "focusAtLoad": ["DIV", null, "", "window", "c2-title"],
+    "initialDialogNames": ["Report a Bug"],
     "initialNamedRegions": [],
     "thumbnailReachableByTab": true,
-    "lightboxNames": [
-      "Full screenshot"
-    ],
+    "lightboxNames": ["Full screenshot"],
     "lightboxDismissedWithoutMinimizing": true,
     "lightboxFocusReturned": true,
-    "focusAfterMinimize": [
-      "BUTTON",
-      "Restore bug report",
-      "",
-      "button",
-      null
-    ],
+    "focusAfterMinimize": ["BUTTON", "Restore bug report", "", "button", null],
     "minimized": true,
     "restoreReachableByTab": true,
     "reopenedWithDraft": true,
-    "focusAfterRestore": [
-      "DIV",
-      null,
-      "",
-      "window",
-      "c3-title"
-    ]
+    "focusAfterRestore": ["DIV", null, "", "window", "c3-title"]
   },
   {
     "revision": "before",
     "story": "components-overlays-noteiconbutton--no-icon",
-    "viewport": [
-      1280,
-      800
-    ],
-    "focusAtLoad": [
-      "BODY",
-      null,
-      "",
-      null,
-      null
-    ],
-    "opener": [
-      "BUTTON",
-      "Choose an icon",
-      "",
-      "button",
-      null
-    ],
-    "focusAtOpen": [
-      "BUTTON",
-      "Choose an icon",
-      "",
-      "button",
-      null
-    ],
+    "viewport": [1280, 800],
+    "focusAtLoad": ["BODY", null, "", null, null],
+    "opener": ["BUTTON", "Choose an icon", "", "button", null],
+    "focusAtOpen": ["BUTTON", "Choose an icon", "", "button", null],
     "pickerPaintedAtCenter": true,
-    "initialDialogNames": [
-      "Pick an icon"
-    ],
+    "initialDialogNames": ["Pick an icon"],
     "initialNamedRegions": [],
-    "afterTab": [
-      "BUTTON",
-      null,
-      "",
-      "button",
-      null
-    ],
-    "afterEscape": [
-      "BODY",
-      null,
-      "",
-      null,
-      null
-    ],
+    "afterTab": ["BUTTON", null, "", "button", null],
+    "afterEscape": ["BODY", null, "", null, null],
     "dismissed": true,
     "focusReturned": false
   },
   {
     "revision": "after",
     "story": "components-overlays-noteiconbutton--no-icon",
-    "viewport": [
-      1280,
-      800
-    ],
-    "focusAtLoad": [
-      "BODY",
-      null,
-      "",
-      null,
-      null
-    ],
-    "opener": [
-      "BUTTON",
-      "Choose an icon",
-      "popover:ui-popover-0:trigger",
-      "trigger",
-      null
-    ],
-    "focusAtOpen": [
-      "INPUT",
-      "Search icons",
-      "",
-      null,
-      null
-    ],
+    "viewport": [1280, 800],
+    "focusAtLoad": ["BODY", null, "", null, null],
+    "opener": ["BUTTON", "Choose an icon", "popover:ui-popover-0:trigger", "trigger", null],
+    "focusAtOpen": ["INPUT", "Search icons", "", null, null],
     "pickerPaintedAtCenter": true,
-    "initialDialogNames": [
-      "Choose an icon"
-    ],
+    "initialDialogNames": ["Choose an icon"],
     "initialNamedRegions": [],
-    "afterTab": [
-      "BUTTON",
-      null,
-      "",
-      "button",
-      null
-    ],
-    "afterEscape": [
-      "BUTTON",
-      "Choose an icon",
-      "popover:ui-popover-0:trigger",
-      "trigger",
-      null
-    ],
+    "afterTab": ["BUTTON", null, "", "button", null],
+    "afterEscape": ["BUTTON", "Choose an icon", "popover:ui-popover-0:trigger", "trigger", null],
     "dismissed": true,
     "focusReturned": true
   },
   {
     "revision": "before",
     "story": "components-overlays-chaptereditor--editing-a-chapter",
-    "viewport": [
-      1280,
-      800
-    ],
-    "focusAtLoad": [
-      "BODY",
-      null,
-      "",
-      null,
-      null
-    ],
-    "initialDialogNames": [
-      "Edit Chapter: Confirm the appointment"
-    ],
+    "viewport": [1280, 800],
+    "focusAtLoad": ["BODY", null, "", null, null],
+    "initialDialogNames": ["Edit Chapter: Confirm the appointment"],
     "initialNamedRegions": [],
-    "afterTab": [
-      "BUTTON",
-      "Close",
-      "",
-      "button",
-      null
-    ],
-    "afterEscape": [
-      "BUTTON",
-      "Close",
-      "",
-      "button",
-      null
-    ],
+    "afterTab": ["BUTTON", "Close", "", "button", null],
+    "afterEscape": ["BUTTON", "Close", "", "button", null],
     "stillPresentInStaticFixture": true
   },
   {
     "revision": "after",
     "story": "components-overlays-chaptereditor--editing-a-chapter",
-    "viewport": [
-      1280,
-      800
-    ],
-    "focusAtLoad": [
-      "BODY",
-      null,
-      "",
-      null,
-      null
-    ],
+    "viewport": [1280, 800],
+    "focusAtLoad": ["BODY", null, "", null, null],
     "initialDialogNames": [],
-    "initialNamedRegions": [
-      "Edit Chapter: Confirm the appointment"
-    ],
-    "afterTab": [
-      "BUTTON",
-      "Close",
-      "",
-      "button",
-      null
-    ],
-    "afterEscape": [
-      "BUTTON",
-      "Close",
-      "",
-      "button",
-      null
-    ],
+    "initialNamedRegions": ["Edit Chapter: Confirm the appointment"],
+    "afterTab": ["BUTTON", "Close", "", "button", null],
+    "afterEscape": ["BUTTON", "Close", "", "button", null],
     "stillPresentInStaticFixture": true
   },
   {
     "revision": "before",
     "story": "components-overlays-nodeconfigpanel--schedule-node",
-    "viewport": [
-      1280,
-      800
-    ],
-    "focusAtLoad": [
-      "BODY",
-      null,
-      "",
-      null,
-      null
-    ],
-    "initialDialogNames": [
-      "Node configuration"
-    ],
+    "viewport": [1280, 800],
+    "focusAtLoad": ["BODY", null, "", null, null],
+    "initialDialogNames": ["Node configuration"],
     "initialNamedRegions": [],
-    "afterTab": [
-      "BUTTON",
-      "Close",
-      "",
-      "button",
-      null
-    ],
+    "afterTab": ["BUTTON", "Close", "", "button", null],
     "dismissedViaClose": true,
-    "focusAfterClose": [
-      "BODY",
-      null,
-      "",
-      null,
-      null
-    ]
+    "focusAfterClose": ["BODY", null, "", null, null]
   },
   {
     "revision": "after",
     "story": "components-overlays-nodeconfigpanel--schedule-node",
-    "viewport": [
-      1280,
-      800
-    ],
-    "focusAtLoad": [
-      "BODY",
-      null,
-      "",
-      null,
-      null
-    ],
+    "viewport": [1280, 800],
+    "focusAtLoad": ["BODY", null, "", null, null],
     "initialDialogNames": [],
-    "initialNamedRegions": [
-      "Node configuration"
-    ],
-    "afterTab": [
-      "BUTTON",
-      "Close",
-      "",
-      "button",
-      null
-    ],
+    "initialNamedRegions": ["Node configuration"],
+    "afterTab": ["BUTTON", "Close", "", "button", null],
     "dismissedViaClose": true,
-    "focusAfterClose": [
-      "BODY",
-      null,
-      "",
-      null,
-      null
-    ]
+    "focusAfterClose": ["BODY", null, "", null, null]
   },
   {
     "revision": "before",
     "story": "components-ai-assistguide--step-1-of-3",
-    "viewport": [
-      1280,
-      800
-    ],
-    "focusAtLoad": [
-      "BODY",
-      null,
-      "",
-      null,
-      null
-    ],
-    "initialDialogNames": [
-      "Click \"New booking\" to open the form."
-    ],
+    "viewport": [1280, 800],
+    "focusAtLoad": ["BODY", null, "", null, null],
+    "initialDialogNames": ["Click \"New booking\" to open the form."],
     "initialNamedRegions": [],
-    "afterTab": [
-      "BUTTON",
-      null,
-      "",
-      "button",
-      null
-    ],
-    "nextDialogName": [
-      "Type the contact name here. The field auto-advances once you type."
-    ],
+    "afterTab": ["BUTTON", null, "", "button", null],
+    "nextDialogName": ["Type the contact name here. The field auto-advances once you type."],
     "dismissed": true,
-    "afterEscape": [
-      "BUTTON",
-      null,
-      "",
-      "button",
-      null
-    ]
+    "afterEscape": ["BUTTON", null, "", "button", null]
   },
   {
     "revision": "after",
     "story": "components-ai-assistguide--step-1-of-3",
-    "viewport": [
-      1280,
-      800
-    ],
-    "focusAtLoad": [
-      "BODY",
-      null,
-      "",
-      null,
-      null
-    ],
-    "initialDialogNames": [
-      "Click \"New booking\" to open the form."
-    ],
+    "viewport": [1280, 800],
+    "focusAtLoad": ["BODY", null, "", null, null],
+    "initialDialogNames": ["Click \"New booking\" to open the form."],
     "initialNamedRegions": [],
-    "afterTab": [
-      "BUTTON",
-      null,
-      "",
-      "button",
-      null
-    ],
-    "nextDialogName": [
-      "Type the contact name here. The field auto-advances once you type."
-    ],
+    "afterTab": ["BUTTON", null, "", "button", null],
+    "nextDialogName": ["Type the contact name here. The field auto-advances once you type."],
     "dismissed": true,
-    "afterEscape": [
-      "BUTTON",
-      null,
-      "",
-      "button",
-      null
-    ]
+    "afterEscape": ["BUTTON", null, "", "button", null]
   },
   {
     "revision": "before",
     "story": "components-overlays-bugreporter--previewing-with-screenshot-logs-and-pasted-images",
-    "viewport": [
-      390,
-      844
-    ],
-    "focusAtLoad": [
-      "BODY",
-      null,
-      "",
-      null,
-      null
-    ],
-    "initialDialogNames": [
-      "Bug report"
-    ],
+    "viewport": [390, 844],
+    "focusAtLoad": ["BODY", null, "", null, null],
+    "initialDialogNames": ["Bug report"],
     "initialNamedRegions": [],
-    "windowRect": [
-      12,
-      93.203125,
-      366,
-      730.796875
-    ]
+    "windowRect": [12, 93.203125, 366, 730.796875]
   },
   {
     "revision": "after",
     "story": "components-overlays-bugreporter--previewing-with-screenshot-logs-and-pasted-images",
-    "viewport": [
-      390,
-      844
-    ],
-    "focusAtLoad": [
-      "DIV",
-      null,
-      "",
-      "window",
-      "c2-title"
-    ],
-    "initialDialogNames": [
-      "Report a Bug"
-    ],
+    "viewport": [390, 844],
+    "focusAtLoad": ["DIV", null, "", "window", "c2-title"],
+    "initialDialogNames": ["Report a Bug"],
     "initialNamedRegions": [],
-    "windowRect": [
-      0,
-      84.390625,
-      390,
-      759.609375
-    ]
+    "windowRect": [0, 84.390625, 390, 759.609375]
   }
 ]

@@ -10,14 +10,14 @@ The icon-picker story uses a full-height canvas for both captures so the previou
 overlay does not clip at the bottom of the short Storybook fixture. Its trigger was opened
 with Enter in both captures.
 
-| Surface | Before | After |
-| --- | --- | --- |
-| Bug report, desktop | [Capture](bug-reporter-before.png) | [Capture](bug-reporter-after.png) |
-| Bug report, phone | [Capture](bug-reporter-phone-before.png) | [Capture](bug-reporter-phone-after.png) |
-| Note icon picker | [Capture](note-icon-picker-before.png) | [Capture](note-icon-picker-after.png) |
-| Chapter editor | [Capture](chapter-editor-before.png) | [Capture](chapter-editor-after.png) |
-| Node inspector | [Capture](node-config-panel-before.png) | [Capture](node-config-panel-after.png) |
-| AssistGuide | [Capture](assist-guide-before.png) | [Capture](assist-guide-after.png) |
+| Surface             | Before                                   | After                                   |
+| ------------------- | ---------------------------------------- | --------------------------------------- |
+| Bug report, desktop | [Capture](bug-reporter-before.png)       | [Capture](bug-reporter-after.png)       |
+| Bug report, phone   | [Capture](bug-reporter-phone-before.png) | [Capture](bug-reporter-phone-after.png) |
+| Note icon picker    | [Capture](note-icon-picker-before.png)   | [Capture](note-icon-picker-after.png)   |
+| Chapter editor      | [Capture](chapter-editor-before.png)     | [Capture](chapter-editor-after.png)     |
+| Node inspector      | [Capture](node-config-panel-before.png)  | [Capture](node-config-panel-after.png)  |
+| AssistGuide         | [Capture](assist-guide-before.png)       | [Capture](assist-guide-after.png)       |
 
 The chapter editor, node inspector and AssistGuide pairs have identical pixels. The app chrome
 behind the overlays is omitted intentionally. These are isolated stories, not production captures.
