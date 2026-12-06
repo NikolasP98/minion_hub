@@ -16,7 +16,9 @@ The script commits at most one page per invocation. It reads `stk_entries` and
 updates only null `stk_ledger.created_at` values. Set
 `STOCK_LEDGER_BACKFILL_DB_URL` explicitly using your approved secret source. Run
 `bun scripts/backfill-stock-ledger-created-at.ts --batch-size 250` for the first
-page. This command writes. Keep the emitted `through` upper ID and each successful
+page. This command writes. If the approved preflight shows at most 2,500 rows,
+the operator can use `--batch-size 2500` to cover that snapshot in one bounded
+update instead. Keep the emitted `through` upper ID and each successful
 `last` ID. Resume with the same bound using
 `--after <last> --through <through>`. A connection or lock error does not advance
 the cursor. An uncertain result can be retried from the same cursor because

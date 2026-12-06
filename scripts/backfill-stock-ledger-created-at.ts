@@ -17,6 +17,7 @@ const { values } = parseArgs({
 
 const MIN_ID = -(2n ** 63n);
 const MAX_ID = 2n ** 63n - 1n;
+const MAX_PAGE_SIZE = 2_500;
 
 function ledgerId(value: string | undefined, label: string): bigint | null {
   if (value === undefined) return null;
@@ -35,8 +36,8 @@ type Batch = {
 
 async function main() {
   const batchSize = Number(values['batch-size']);
-  if (!Number.isSafeInteger(batchSize) || batchSize < 1 || batchSize > 1_000) {
-    throw new Error('--batch-size must be an integer between 1 and 1000');
+  if (!Number.isSafeInteger(batchSize) || batchSize < 1 || batchSize > MAX_PAGE_SIZE) {
+    throw new Error(`--batch-size must be an integer between 1 and ${MAX_PAGE_SIZE}`);
   }
   const after = ledgerId(values.after, '--after');
   const requestedThrough = ledgerId(values.through, '--through');

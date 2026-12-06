@@ -82,3 +82,18 @@ it('reports both kinds of blocked historical row and commits no changes for that
     Array.from({ length: 4 }, () => ({ created_at: null })),
   );
 });
+
+it('can finish the preflight-sized ledger in a single bounded statement', async () => {
+  await db.exec(`
+    DELETE FROM stk_ledger;
+    INSERT INTO stk_ledger (id, org_id, entry_id, posted_at)
+    SELECT id, 'a', 'entry-a', '2026-04-01T00:00:00Z' FROM generate_series(1, 2208) AS rows(id);
+  `);
+  await db.exec(expand);
+  expect(await runPage(1, 2208, 2500)).toEqual([
+    { last: '2208', examined: 2208, updated: 2208, blockers: [] },
+  ]);
+  expect(await runPage(1, 2208, 2500)).toEqual([
+    { last: '2208', examined: 2208, updated: 0, blockers: [] },
+  ]);
+});
