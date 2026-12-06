@@ -934,6 +934,7 @@
     {#if canAct('crm', 'edit')}
       <div class="guardian-add">
         <Select
+          ariaLabel={m.crm_guardian_choose()}
           bind:value={guardianId}
           onfocus={loadGuardianCandidates}
           onpointerenter={loadGuardianCandidates}
@@ -1015,6 +1016,7 @@
       <label class="field">
         <span class="t-caption">{m.crm_stage_label()}</span>
         <Select
+          ariaLabel={m.crm_stage_label()}
           value={stageOpt.get(c.id, c.lifecycleOverride ?? 'auto')}
           onchange={setStage}
           disabled={busy}

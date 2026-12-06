@@ -385,7 +385,12 @@
             </div>
             <label class="recip">
               <span class="t-caption">{m.sched_rem_recipient()}</span>
-              <Select class="num" bind:value={s.recipients} onchange={saveStages}>
+              <Select
+                ariaLabel={m.sched_rem_recipient()}
+                class="num"
+                bind:value={s.recipients}
+                onchange={saveStages}
+              >
                 <option value="client">{m.sched_rem_recipient_client()}</option>
                 <option value="team">{m.sched_rem_recipient_team()}</option>
                 <option value="both">{m.sched_rem_recipient_both()}</option>

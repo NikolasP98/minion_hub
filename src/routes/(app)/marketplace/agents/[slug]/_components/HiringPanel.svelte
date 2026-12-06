@@ -70,7 +70,11 @@
         <a href="/" class="connect-link">{m.marketplace_agentDetailConnectFirst()}</a>
       </div>
     {:else}
-      <Select bind:value={selectedServerId} class="server-select">
+      <Select
+        ariaLabel={m.marketplace_agentDetailDeployTo()}
+        bind:value={selectedServerId}
+        class="server-select"
+      >
         {#each hostsState.hosts as host}
           <option value={host.id}>{host.name} — {host.url}</option>
         {/each}

@@ -425,6 +425,7 @@
             </div>
             <div class="cell">
               <Select
+                ariaLabel={m.pos_settings_surcharge_type()}
                 fieldClass="surcharge-type-field"
                 size="sm"
                 disabled={!canManage}
