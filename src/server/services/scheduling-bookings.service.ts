@@ -294,6 +294,10 @@ export interface CreateBookingInput {
   metadata?: Record<string, unknown>;
   /** Who is acting. Stamped on the redemption and on the status-log row. */
   actor?: Actor;
+  /** Agent route only: a repeat of a booking that already exists (same contact, else
+   *  phone; same service and start) returns that booking instead of booking again. The
+   *  model re-calls a timed-out tool with a new call id, so the request itself is the key. */
+  replayDuplicate?: boolean;
 }
 
 /** Where one occurrence lands, plus the series bookkeeping it carries. */
@@ -383,6 +387,10 @@ async function prepareOccurrenceInTx(
     chosen = candidateIds[0];
   } else {
     if (lock) await lockResourcesForWrite(tx, ctx.tenantId, candidateIds);
+    // After the lock, so a concurrent repeat waits for the first call's commit and finds it.
+    const replay =
+      lock && input.replayDuplicate ? await findReplayInTx(tx, ctx, input, et.id) : null;
+    if (replay) return { et, start, end, chosen: replay.resourceId, replay };
     const availability = await loadAvailability(tx, ctx.tenantId, candidateIds);
     if (availability.length) {
       const dates = availability
@@ -452,7 +460,59 @@ async function prepareOccurrenceInTx(
     }
   }
 
-  return { et, start, end, chosen };
+  return { et, start, end, chosen, replay: null };
+}
+
+/** Same rule as crm-contacts `normPhone` (digits only); not imported to keep this module light. */
+const digits = (v: string | null | undefined) => (v ?? '').replace(/\D/g, '');
+
+/** The live booking a `replayDuplicate` request repeats, or null. Keyed on the contact, else
+ *  the phone; with neither there is no key. Same key with other details is refused (409). */
+async function findReplayInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  input: CreateBookingInput,
+  eventTypeId: string,
+): Promise<SchedBooking | null> {
+  const phone = digits(input.attendeePhone);
+  if (!input.crmContactId && !phone) return null;
+  const live = await tx
+    .select()
+    .from(schedBookings)
+    .where(
+      and(
+        eq(schedBookings.orgId, ctx.tenantId),
+        eq(schedBookings.eventTypeId, eventTypeId),
+        eq(schedBookings.startTime, input.start),
+        notInArray(schedBookings.status, [...DEAD_BOOKING_STATUSES]),
+      ),
+    );
+  const hit = live.find((b) =>
+    input.crmContactId ? b.crmContactId === input.crmContactId : digits(b.attendeePhone) === phone,
+  );
+  if (!hit) return null;
+  const same = (a: string | null | undefined, b: string | null | undefined) =>
+    (a ?? '').trim() === (b ?? '').trim();
+  if (
+    !same(hit.attendeeName, input.attendeeName) ||
+    !same(hit.attendeeEmail, input.attendeeEmail) ||
+    !same(hit.notes, input.notes) ||
+    digits(hit.attendeePhone) !== phone ||
+    (input.preferredResourceId && input.preferredResourceId !== hit.resourceId)
+  ) {
+    const conflict = {
+      id: hit.id,
+      title: hit.title ?? null,
+      start: hit.startTime.toISOString(),
+      end: hit.endTime.toISOString(),
+      resourceId: hit.resourceId,
+    };
+    throw new BookingConflictError(
+      `booking ${hit.id} already exists for this contact, service and start with different details`,
+      [conflict],
+    );
+  }
+  return hit;
 }
 
 /**
@@ -470,8 +530,9 @@ async function bookOccurrenceInTx(
   ctx: CoreCtx,
   input: CreateBookingInput,
   occ: OccurrenceOpts,
-): Promise<{ row: SchedBooking; created: boolean }> {
-  const { et, start, end, chosen } = await prepareOccurrenceInTx(tx, ctx, input, occ, true);
+): Promise<{ row: SchedBooking; created: boolean; replayed?: true }> {
+  const { et, start, end, chosen, replay } = await prepareOccurrenceInTx(tx, ctx, input, occ, true);
+  if (replay) return { row: replay, created: false, replayed: true };
 
   // Validate client-supplied crmContactId under the RLS-scoped tx. Shared UI
   // callers retain phone/email fallback for foreign/stale ids; strict assistant
@@ -716,15 +777,15 @@ export async function previewAssistantBooking(ctx: CoreCtx, input: CreateBooking
 export async function createBooking(
   ctx: CoreCtx,
   input: CreateBookingInput,
-): Promise<SchedBooking> {
+): Promise<SchedBooking & { replayed?: true }> {
   if (input.overrideConflicts && !input.forceResourceId)
     throw new Error('overrideConflicts requires forceResourceId');
   const today = await orgDateKey(ctx, input.packageGrantId);
-  const { row, created } = await withOrgCore(ctx, (tx) =>
+  const { row, created, replayed } = await withOrgCore(ctx, (tx) =>
     bookOccurrenceInTx(tx, ctx, input, { start: input.start, today }),
   );
   if (created) await accrueForBooking(ctx, row, input.consumption ?? null);
-  return row;
+  return replayed ? { ...row, replayed } : row;
 }
 
 /** A booking these statuses mean "this appointment is gone" — a line pointing at
