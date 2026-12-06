@@ -63,3 +63,6 @@ export type { AvatarSize } from './Avatar.svelte';
 
 export { default as Stepper } from './Stepper.svelte';
 export type { StepperApi, StepperProps } from './Stepper.svelte';
+
+export { default as TreeList } from './TreeList.svelte';
+export type { TreeListApi, TreeListProps } from './TreeList.svelte';

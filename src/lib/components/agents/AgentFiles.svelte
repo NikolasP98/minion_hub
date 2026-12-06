@@ -1,13 +1,12 @@
 <script lang="ts">
   import { appLocale } from '$lib/utils/format';
-  import { Button, Spinner } from '$lib/components/ui';
+  import { Button, Spinner, TreeList } from '$lib/components/ui';
   import { normalizeButtonProps } from '$lib/components/users/button-props';
   import { sendRequest } from '$lib/services/gateway.svelte';
   import { Carta, Markdown, MarkdownEditor } from 'carta-md';
   import * as m from '$lib/paraglide/messages';
   import 'carta-md/default.css';
   import * as tree from '@zag-js/tree-view';
-  import { useMachine, normalizeProps } from '@zag-js/svelte';
   import DOMPurify from 'dompurify';
 
   let { agentId }: { agentId: string } = $props();
@@ -64,21 +63,18 @@
     }),
   );
 
-  const treeService = useMachine(tree.machine, () => ({
-    id: `files-tree-${agentId}`,
-    collection: treeCollection,
-    selectionMode: 'single' as const,
-    onExpandedChange({ expandedValue }: { expandedValue: string[] }) {
-      for (const id of expandedValue) maybeLoadDirectory(id);
-    },
-    onSelectionChange({ selectedValue }: { selectedValue: string[] }) {
-      const path = selectedValue[0];
-      const node = path ? findNode(treeRootNode, path) : null;
-      if (node && !node.isDir && !node.missing) openFile(path);
-    },
-  }));
+  let expandedValue = $state<string[]>([]);
+  let selectedValue = $state<string[]>([]);
+  let focusedValue = $state<string | null>(null);
 
-  const api = $derived(tree.connect(treeService, normalizeProps));
+  function expandDirectories({ expandedValue: ids }: tree.ExpandedChangeDetails<FileNode>) {
+    for (const id of ids) maybeLoadDirectory(id);
+  }
+
+  function selectFile({ selectedNodes }: tree.SelectionChangeDetails<FileNode>) {
+    const node = selectedNodes[0];
+    if (node && !node.isDir && !node.missing) openFile(node.id);
+  }
 
   // ─── Tree helpers ─────────────────────────────────────────────────────────
   function findNode(root: FileNode, id: string): FileNode | null {
@@ -333,8 +329,16 @@
       {:else if (treeRootNode.children?.length ?? 0) === 0}
         <p class="text-muted text-xs text-center mt-8">{m.files_noFiles()}</p>
       {:else}
-        <div {...api.getRootProps()}>
-          <div {...api.getTreeProps()}>
+        <TreeList
+          label={m.files_treeLabel()}
+          collection={treeCollection}
+          bind:expandedValue
+          bind:selectedValue
+          bind:focusedValue
+          onExpandedChange={expandDirectories}
+          onSelectionChange={selectFile}
+        >
+          {#snippet children(api)}
             {#snippet renderNodes(nodes: FileNode[], parentPath: number[], depth: number)}
               {#each nodes as node, i}
                 {@const indexPath = [...parentPath, i]}
@@ -454,8 +458,8 @@
               {/each}
             {/snippet}
             {@render renderNodes(treeRootNode.children ?? [], [], 0)}
-          </div>
-        </div>
+          {/snippet}
+        </TreeList>
       {/if}
     </div>
   {/if}

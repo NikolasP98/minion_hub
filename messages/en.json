@@ -2346,6 +2346,7 @@
   "feed_snooze24h": "Snooze 24h",
   "feed_today": "Today",
   "files_backToList": "Back to file list",
+  "files_treeLabel": "Agent files",
   "files_emptyDirectory": "Empty directory",
   "files_errorLoading": "Error loading file content.",
   "files_loading": "Loading files…",
