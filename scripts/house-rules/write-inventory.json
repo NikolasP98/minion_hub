@@ -1,5 +1,5 @@
 {
-  "todoCeiling": 137,
+  "todoCeiling": 133,
   "entries": [
     {
       "file": "src/routes/api/active-org/+server.ts",
@@ -32,21 +32,21 @@
     {
       "file": "src/routes/api/agent-memories/delete/+server.ts",
       "methods": ["POST"],
-      "guard": "ctx-only",
+      "guard": "server-token",
       "class": "todo",
       "reason": "session tenantCtx check only, no capability"
     },
     {
       "file": "src/routes/api/agent-memories/ingest/+server.ts",
       "methods": ["POST"],
-      "guard": "requireFeature",
+      "guard": "server-token",
       "class": "todo",
       "reason": "not yet classified"
     },
     {
       "file": "src/routes/api/agent-memories/recall/+server.ts",
       "methods": ["POST"],
-      "guard": "requireFeature",
+      "guard": "server-token",
       "class": "todo",
       "reason": "not yet classified"
     },
@@ -296,62 +296,6 @@
       "reason": "not yet classified"
     },
     {
-      "file": "src/routes/api/flow-groups/[id]/+server.ts",
-      "methods": ["DELETE", "PATCH"],
-      "guard": "requireAuth",
-      "class": "todo",
-      "reason": "not yet classified"
-    },
-    {
-      "file": "src/routes/api/flow-groups/+server.ts",
-      "methods": ["POST"],
-      "guard": "requireAuth",
-      "class": "todo",
-      "reason": "not yet classified"
-    },
-    {
-      "file": "src/routes/api/flows/[flowId]/exports/+server.ts",
-      "methods": ["PATCH"],
-      "guard": "requireAdmin",
-      "class": "todo",
-      "reason": "not yet classified"
-    },
-    {
-      "file": "src/routes/api/flows/[id]/+server.ts",
-      "methods": ["DELETE", "PUT"],
-      "guard": "requireAuth",
-      "class": "todo",
-      "reason": "not yet classified"
-    },
-    {
-      "file": "src/routes/api/flows/[id]/copilot/+server.ts",
-      "methods": ["POST"],
-      "guard": "requireFeature",
-      "class": "todo",
-      "reason": "not yet classified"
-    },
-    {
-      "file": "src/routes/api/flows/[id]/runs/+server.ts",
-      "methods": ["POST"],
-      "guard": "requireAuth",
-      "class": "todo",
-      "reason": "not yet classified"
-    },
-    {
-      "file": "src/routes/api/flows/+server.ts",
-      "methods": ["POST"],
-      "guard": "requireAuth",
-      "class": "todo",
-      "reason": "not yet classified"
-    },
-    {
-      "file": "src/routes/api/flows/reconcile/+server.ts",
-      "methods": ["POST"],
-      "guard": "requireAuth",
-      "class": "todo",
-      "reason": "not yet classified"
-    },
-    {
       "file": "src/routes/api/gateway/actions/booking-cancel/+server.ts",
       "methods": ["POST"],
       "guard": "assistant-principal",
@@ -555,6 +499,20 @@
       "reason": "not yet classified"
     },
     {
+      "file": "src/routes/api/gateway/whatsapp/claim/+server.ts",
+      "methods": ["POST"],
+      "guard": "server-token",
+      "class": "todo",
+      "reason": "not yet classified"
+    },
+    {
+      "file": "src/routes/api/gateway/whatsapp/logout-alert/+server.ts",
+      "methods": ["POST"],
+      "guard": "server-token",
+      "class": "todo",
+      "reason": "not yet classified"
+    },
+    {
       "file": "src/routes/api/gateway/whatsapp/member/+server.ts",
       "methods": ["POST"],
       "guard": "server-token",
@@ -579,6 +537,13 @@
       "file": "src/routes/api/gateways/+server.ts",
       "methods": ["POST"],
       "guard": "requireAdmin",
+      "class": "todo",
+      "reason": "not yet classified"
+    },
+    {
+      "file": "src/routes/api/hooks/record-locks/+server.ts",
+      "methods": ["POST"],
+      "guard": "none",
       "class": "todo",
       "reason": "not yet classified"
     },
@@ -655,7 +620,7 @@
     {
       "file": "src/routes/api/marketplace/install/+server.ts",
       "methods": ["POST"],
-      "guard": "requireFeature",
+      "guard": "server-token",
       "class": "todo",
       "reason": "not yet classified"
     },
@@ -663,6 +628,13 @@
       "file": "src/routes/api/marketplace/sync/+server.ts",
       "methods": ["POST"],
       "guard": "requireAdmin",
+      "class": "todo",
+      "reason": "not yet classified"
+    },
+    {
+      "file": "src/routes/api/mcp/+server.ts",
+      "methods": ["POST"],
+      "guard": "none",
       "class": "todo",
       "reason": "not yet classified"
     },
@@ -697,7 +669,7 @@
     {
       "file": "src/routes/api/messages/ingest/+server.ts",
       "methods": ["POST"],
-      "guard": "ctx-only",
+      "guard": "server-token",
       "class": "todo",
       "reason": "tenantCtx check; serverId read is optional so it is not token-only (could be gateway-token if made mandatory)"
     },
@@ -786,6 +758,20 @@
       "reason": "gated by requireNotificationRuleManager (requireNotificationAdmission 'manage'); the scan does not see the helper"
     },
     {
+      "file": "src/routes/api/oauth/register/+server.ts",
+      "methods": ["POST"],
+      "guard": "none",
+      "class": "todo",
+      "reason": "not yet classified"
+    },
+    {
+      "file": "src/routes/api/oauth/token/+server.ts",
+      "methods": ["POST"],
+      "guard": "none",
+      "class": "todo",
+      "reason": "not yet classified"
+    },
+    {
       "file": "src/routes/api/org-areas/[id]/+server.ts",
       "methods": ["DELETE", "PATCH"],
       "guard": "requireAdmin",
@@ -856,16 +842,9 @@
       "reason": "anonymous public booking"
     },
     {
-      "file": "src/routes/api/servers/[id]/+server.ts",
-      "methods": ["DELETE", "PUT"],
-      "guard": "requireAuth",
-      "class": "todo",
-      "reason": "not yet classified"
-    },
-    {
       "file": "src/routes/api/servers/[id]/activity-bins/+server.ts",
       "methods": ["POST"],
-      "guard": "ctx-only",
+      "guard": "server-token",
       "class": "todo",
       "reason": "not yet classified"
     },
@@ -893,7 +872,7 @@
     {
       "file": "src/routes/api/servers/[id]/agents/+server.ts",
       "methods": ["POST"],
-      "guard": "ctx-only",
+      "guard": "server-token",
       "class": "todo",
       "reason": "not yet classified"
     },
@@ -1024,8 +1003,8 @@
       "reason": "not yet classified"
     },
     {
-      "file": "src/routes/api/servers/+server.ts",
-      "methods": ["POST"],
+      "file": "src/routes/api/settings/mcp-connections/[id]/+server.ts",
+      "methods": ["DELETE"],
       "guard": "requireAuth",
       "class": "todo",
       "reason": "not yet classified"
@@ -1120,13 +1099,6 @@
       "guard": "requireOrgCapability",
       "class": "todo",
       "reason": "gated through local gate() that calls requireOrgCapability; the scan does not see through local wrappers"
-    },
-    {
-      "file": "src/routes/api/tenants/me/+server.ts",
-      "methods": ["PATCH"],
-      "guard": "ctx-only",
-      "class": "todo",
-      "reason": "session tenantCtx check only, no capability; PATCH updates the tenant"
     },
     {
       "file": "src/routes/api/users/[id]/+server.ts",
