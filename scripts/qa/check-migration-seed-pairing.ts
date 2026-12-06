@@ -82,12 +82,12 @@ function argValue(argv: string[], flag: string): string | undefined {
   return i === -1 ? undefined : argv[i + 1];
 }
 
-interface PrEvent {
+export interface PrEvent {
   baseSha?: string;
   labels: string[];
 }
 
-function readPrEvent(): PrEvent {
+export function readPrEvent(): PrEvent {
   const eventPath = process.env.GITHUB_EVENT_PATH;
   if (!eventPath || !existsSync(eventPath)) return { labels: [] };
   const event = JSON.parse(readFileSync(eventPath, 'utf8')) as {
@@ -100,7 +100,7 @@ function readPrEvent(): PrEvent {
   };
 }
 
-function changedFilesFromGit(base: string): string[] {
+export function changedFilesFromGit(base: string): string[] {
   const result = spawnSync('git', ['diff', '--name-only', `${base}...HEAD`], {
     cwd: ROOT,
     encoding: 'utf8',

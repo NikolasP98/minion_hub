@@ -222,6 +222,25 @@ async function loadBusyInTx(
   return rows.map((r) => ({ resourceId: r.resourceId, start: r.start, end: r.end }));
 }
 
+/**
+ * The one exclusion every calendar writer takes before it reads a resource's free time, so
+ * two writers to one resource run one after the other and the second sees the first's row.
+ * Transaction-scoped advisory locks (no row lock, so no clash with foreign-key checks), one
+ * per resource in ascending id order so overlapping sets never deadlock. Callers take their
+ * booking-row locks first. Relies on READ COMMITTED: the read after the lock sees the commit.
+ */
+export async function lockResourcesForWrite(
+  tx: CoreTx,
+  orgId: string,
+  resourceIds: readonly string[],
+): Promise<void> {
+  const org = orgId.toLowerCase();
+  for (const id of [...new Set(resourceIds.map((r) => r.toLowerCase()))].sort())
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${`minion:sched-resource-write:v1:${org}:${id}`}::text, 0))`,
+    );
+}
+
 export interface CreateBookingInput {
   eventTypeId: string;
   start: Date;
@@ -275,6 +294,11 @@ export interface CreateBookingInput {
   metadata?: Record<string, unknown>;
   /** Who is acting. Stamped on the redemption and on the status-log row. */
   actor?: Actor;
+  /** Agent route only: a repeat of a booking that already exists (same contact, else
+   *  phone; same service and start) returns that booking instead of booking again. The
+   *  model re-calls a timed-out tool with a new call id, so the request itself is the key.
+   *  Notes are not compared (a retry usually rewords them) and are never rewritten. */
+  replayDuplicate?: boolean;
 }
 
 /** Where one occurrence lands, plus the series bookkeeping it carries. */
@@ -301,12 +325,14 @@ interface OccurrenceOpts {
   status?: string;
 }
 
-/** Read-only native slot preflight, shared by previews and the write transaction. */
+/** Native slot preflight, shared by previews and the write transaction. Only a write
+ *  passes `lock`; previews stay read-only and never wait on a writer. */
 async function prepareOccurrenceInTx(
   tx: CoreTx,
   ctx: CoreCtx,
   input: CreateBookingInput,
   occ: OccurrenceOpts,
+  lock = false,
 ) {
   const [et] = await tx
     .select()
@@ -361,6 +387,11 @@ async function prepareOccurrenceInTx(
     // interval by every future computeSlots call (no special-casing needed there).
     chosen = candidateIds[0];
   } else {
+    if (lock) await lockResourcesForWrite(tx, ctx.tenantId, candidateIds);
+    // After the lock, so a concurrent repeat waits for the first call's commit and finds it.
+    const replay =
+      lock && input.replayDuplicate ? await findReplayInTx(tx, ctx, input, et.id) : null;
+    if (replay) return { et, start, end, chosen: replay.resourceId, replay };
     const availability = await loadAvailability(tx, ctx.tenantId, candidateIds);
     if (availability.length) {
       const dates = availability
@@ -430,7 +461,59 @@ async function prepareOccurrenceInTx(
     }
   }
 
-  return { et, start, end, chosen };
+  return { et, start, end, chosen, replay: null };
+}
+
+/** Same rule as crm-contacts `normPhone` (digits only); not imported to keep this module light. */
+const digits = (v: string | null | undefined) => (v ?? '').replace(/\D/g, '');
+
+/** The live booking a `replayDuplicate` request repeats, or null. Keyed on the contact, else
+ *  the phone; with neither there is no key. Same key with another name, email, phone or
+ *  requested resource is refused (409); notes are not compared. */
+async function findReplayInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  input: CreateBookingInput,
+  eventTypeId: string,
+): Promise<SchedBooking | null> {
+  const phone = digits(input.attendeePhone);
+  if (!input.crmContactId && !phone) return null;
+  const live = await tx
+    .select()
+    .from(schedBookings)
+    .where(
+      and(
+        eq(schedBookings.orgId, ctx.tenantId),
+        eq(schedBookings.eventTypeId, eventTypeId),
+        eq(schedBookings.startTime, input.start),
+        notInArray(schedBookings.status, [...DEAD_BOOKING_STATUSES]),
+      ),
+    );
+  const hit = live.find((b) =>
+    input.crmContactId ? b.crmContactId === input.crmContactId : digits(b.attendeePhone) === phone,
+  );
+  if (!hit) return null;
+  const same = (a: string | null | undefined, b: string | null | undefined) =>
+    (a ?? '').trim() === (b ?? '').trim();
+  if (
+    !same(hit.attendeeName, input.attendeeName) ||
+    !same(hit.attendeeEmail, input.attendeeEmail) ||
+    digits(hit.attendeePhone) !== phone ||
+    (input.preferredResourceId && input.preferredResourceId !== hit.resourceId)
+  ) {
+    const conflict = {
+      id: hit.id,
+      title: hit.title ?? null,
+      start: hit.startTime.toISOString(),
+      end: hit.endTime.toISOString(),
+      resourceId: hit.resourceId,
+    };
+    throw new BookingConflictError(
+      `booking ${hit.id} already exists for this contact, service and start with different details`,
+      [conflict],
+    );
+  }
+  return hit;
 }
 
 /**
@@ -448,8 +531,9 @@ async function bookOccurrenceInTx(
   ctx: CoreCtx,
   input: CreateBookingInput,
   occ: OccurrenceOpts,
-): Promise<{ row: SchedBooking; created: boolean }> {
-  const { et, start, end, chosen } = await prepareOccurrenceInTx(tx, ctx, input, occ);
+): Promise<{ row: SchedBooking; created: boolean; replayed?: true }> {
+  const { et, start, end, chosen, replay } = await prepareOccurrenceInTx(tx, ctx, input, occ, true);
+  if (replay) return { row: replay, created: false, replayed: true };
 
   // Validate client-supplied crmContactId under the RLS-scoped tx. Shared UI
   // callers retain phone/email fallback for foreign/stale ids; strict assistant
@@ -694,15 +778,18 @@ export async function previewAssistantBooking(ctx: CoreCtx, input: CreateBooking
 export async function createBooking(
   ctx: CoreCtx,
   input: CreateBookingInput,
-): Promise<SchedBooking> {
+): Promise<SchedBooking & { replayed?: true; notesNotApplied?: true }> {
   if (input.overrideConflicts && !input.forceResourceId)
     throw new Error('overrideConflicts requires forceResourceId');
   const today = await orgDateKey(ctx, input.packageGrantId);
-  const { row, created } = await withOrgCore(ctx, (tx) =>
+  const { row, created, replayed } = await withOrgCore(ctx, (tx) =>
     bookOccurrenceInTx(tx, ctx, input, { start: input.start, today }),
   );
   if (created) await accrueForBooking(ctx, row, input.consumption ?? null);
-  return row;
+  if (!replayed) return row;
+  // The stored booking stands as it is; say so when the retry's notes were reworded.
+  const notesNotApplied = (row.notes ?? '').trim() !== (input.notes ?? '').trim();
+  return { ...row, replayed, ...(notesNotApplied ? { notesNotApplied } : {}) };
 }
 
 /** A booking these statuses mean "this appointment is gone" — a line pointing at
@@ -1492,11 +1579,13 @@ async function rescheduleBookingInTx(
   minimumUpdatedAt?: Date,
 ): Promise<SchedBooking> {
   if (!(input.end.getTime() > input.start.getTime())) throw new Error('end must be after start');
+  // Row lock before the resource lock: the one lock order every calendar writer keeps.
   const [existing] = await tx
     .select()
     .from(schedBookings)
     .where(and(eq(schedBookings.id, id), eq(schedBookings.orgId, ctx.tenantId)))
-    .limit(1);
+    .limit(1)
+    .for('update');
   if (!existing) throw new Error('booking not found');
   if (existing.status === 'cancelled' || existing.status === 'rejected')
     throw new Error(`cannot reschedule a ${existing.status} booking`);
@@ -1517,6 +1606,7 @@ async function rescheduleBookingInTx(
     if (!res) throw new Error('invalid resourceId');
   }
 
+  if (!input.overrideConflicts) await lockResourcesForWrite(tx, ctx.tenantId, [resourceId]);
   const conflicts = await findBookingConflicts(tx, ctx, {
     resourceId,
     start: input.start,
@@ -1650,12 +1740,10 @@ async function prepareAssistantRescheduleInTx(
     .from(schedResources)
     .where(and(eq(schedResources.id, resourceId), eq(schedResources.orgId, ctx.tenantId)))
     .limit(1);
-  // Assistant moves to the same resource serialize before reading availability.
-  // A same-target replay needs no resource lock and never writes again.
-  // TODO(handoff): legacy create/group/human writers do not share this exclusion;
-  // a global calendar-lock policy must preserve explicit human overlap overrides.
-  // See proposals/2026-11-06-agent-transcript-evals-and-runtime-improvements.md.
-  const [resource] = await (commit && !sameTarget ? resourceQuery.for('update') : resourceQuery);
+  // A move serializes with every other calendar writer before reading availability. A
+  // same-target replay needs no lock and never writes again; a preview never locks.
+  if (commit && !sameTarget) await lockResourcesForWrite(tx, ctx.tenantId, [resourceId]);
+  const [resource] = await resourceQuery;
   if (!resource || (!sameTarget && !resource.active)) throw new SlotUnavailableError();
 
   const end = new Date(input.start.getTime() + duration);
@@ -2281,6 +2369,7 @@ export async function groupBookingWith(
     const members: GroupRow[] = siblings.length ? siblings : [target];
 
     const { window, stamps } = planGroupMerge(members, moved);
+    if (!opts.overrideConflicts) await lockResourcesForWrite(tx, ctx.tenantId, [target.resourceId]);
     const conflicts = await findBookingConflicts(tx, ctx, {
       resourceId: target.resourceId,
       start: window.start,
@@ -2392,6 +2481,7 @@ export async function moveGroup(
     }
     const ordered = sortGroupMembers(members);
     const resourceId = input.resourceId ?? ordered[0].resourceId;
+    if (!input.overrideConflicts) await lockResourcesForWrite(tx, ctx.tenantId, [resourceId]);
     const conflicts = await findBookingConflicts(tx, ctx, {
       resourceId,
       start: input.start,
@@ -2468,6 +2558,7 @@ export async function ungroupBooking(
     const wasAnchor = sortGroupMembers(members)[0]?.id === id;
     const memberIds = members.map((m) => m.id);
     const conflicts: BookingConflict[] = [];
+    if (!opts.overrideConflicts) await lockResourcesForWrite(tx, ctx.tenantId, [row.resourceId]);
     // Only the rows that LEAVE can clash: whoever keeps the window keeps a
     // placement the container already occupied.
     for (const r of plan.rows) {
@@ -2652,6 +2743,7 @@ export async function addServiceToVisit(
     if (members.length + 1 > MAX_GROUP_MEMBERS)
       throw new Error(`a visit is capped at ${MAX_GROUP_MEMBERS} procedures`);
     const lead = sortGroupMembers(members)[0];
+    if (!opts.overrideConflicts) await lockResourcesForWrite(tx, ctx.tenantId, [lead.resourceId]);
 
     const { window, stamps } = planGroupMerge(members, {
       // A placeholder stand-in for the row that does not exist yet: only its

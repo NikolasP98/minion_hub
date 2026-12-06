@@ -34,6 +34,7 @@ vi.mock('$server/services/scheduling-bookings.service', () => ({
   getBooking: (...args: unknown[]) => mockGetBooking(...args),
   setBookingStatus: (...args: unknown[]) => mockSetBookingStatus(...args),
   SlotUnavailableError: class SlotUnavailableError extends Error {},
+  BookingConflictError: class BookingConflictError extends Error {},
   BookingTransitionError: FakeBookingTransitionError,
 }));
 vi.mock('$server/services/stock-accruals.service', () => ({
@@ -180,6 +181,58 @@ describe('POST /api/gateway/actions/booking-create', () => {
       }),
     );
     expect(mockCreateBooking).not.toHaveBeenCalled();
+  });
+
+  it('confirm:true asks for replay, so a retried call gets the first booking back', async () => {
+    mockResolveAssistantPrincipal.mockResolvedValue({
+      principalId: 'u1',
+      orgId: 'org1',
+      capabilities: makeCaps({ 'scheduling.create': true }),
+    });
+    mockCreateBooking.mockResolvedValue({
+      id: 'b1',
+      replayed: true,
+      notesNotApplied: true,
+      notes: 'stored internal note',
+      clientNote: 'stored client note',
+    });
+    const res = await bookingCreatePOST(
+      makeEvent('/api/gateway/actions/booking-create', {
+        confirm: true,
+        eventTypeId: 'et1',
+        start: '2026-08-01T10:00:00.000Z',
+        crmContactId: 'c1',
+      }),
+    );
+    // The stored notes the retry did not send are not echoed back.
+    expect(await res.json()).toEqual({
+      booking: { id: 'b1', replayed: true, notesNotApplied: true },
+    });
+    expect(mockCreateBooking).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ tenantId: 'org1' }),
+      expect.objectContaining({ crmContactId: 'c1', replayDuplicate: true }),
+    );
+  });
+
+  it('the same contact, service and start with other details answers 409', async () => {
+    mockResolveAssistantPrincipal.mockResolvedValue({
+      principalId: 'u1',
+      orgId: 'org1',
+      capabilities: makeCaps({ 'scheduling.create': true }),
+    });
+    const { BookingConflictError } = await import('$server/services/scheduling-bookings.service');
+    mockCreateBooking.mockRejectedValue(new BookingConflictError('booking b1 already exists'));
+    await expect(
+      bookingCreatePOST(
+        makeEvent('/api/gateway/actions/booking-create', {
+          confirm: true,
+          eventTypeId: 'et1',
+          start: '2026-08-01T10:00:00.000Z',
+          crmContactId: 'c1',
+          attendeeName: 'Someone else',
+        }),
+      ),
+    ).rejects.toMatchObject({ status: 409, body: { message: 'booking b1 already exists' } });
   });
 });
 

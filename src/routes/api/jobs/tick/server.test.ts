@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   runTick: vi.fn(),
@@ -6,7 +6,8 @@ const h = vi.hoisted(() => ({
   followUps: vi.fn(),
   reap: vi.fn(),
 }));
-vi.mock('$env/dynamic/private', () => ({ env: { CRON_SECRET: 's3cret' } }));
+const env = vi.hoisted(() => ({ CRON_SECRET: 's3cret' }) as Record<string, string | undefined>);
+vi.mock('$env/dynamic/private', () => ({ env }));
 vi.mock('$server/services/bg-runtime', () => ({ runTick: h.runTick }));
 vi.mock('$server/services/inbox/evaluate', () => ({ evaluateInboxRules: h.inbox }));
 vi.mock('$server/services/doors-followup.service', () => ({ runDoorFollowUps: h.followUps }));
@@ -70,6 +71,62 @@ describe('GET /api/jobs/tick — stale sends (spec 118 slice 2)', () => {
     expect(body.staleSends).toEqual({ error: 'stale_sends_failed' });
     expect(body.inbox).toEqual([]);
     expect(body.followUps.sent).toBe(1);
+    err.mockRestore();
+  });
+});
+
+describe('GET /api/jobs/tick — heartbeat (review finding 7)', () => {
+  const url = 'https://heartbeat.invalid/ping/abc';
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    env.JOBS_TICK_HEARTBEAT_URL = url;
+    fetchMock.mockReset().mockResolvedValue(new Response('ok'));
+    vi.stubGlobal('fetch', fetchMock);
+  });
+  afterEach(() => {
+    delete env.JOBS_TICK_HEARTBEAT_URL;
+    vi.unstubAllGlobals();
+  });
+
+  it('pings once after a tick where nothing reported an error', async () => {
+    const res = await call('?jobs=1');
+    expect(res.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe(url);
+  });
+
+  it('does not ping when a sweep failed', async () => {
+    h.reap.mockRejectedValue(new Error('boom'));
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect((await call()).status).toBe(200);
+    expect(fetchMock).not.toHaveBeenCalled();
+    err.mockRestore();
+  });
+
+  it('does not ping when one org failed inside a sweep', async () => {
+    h.inbox.mockResolvedValue([{ orgId: 'org-1', created: 0, error: 'timeout' }]);
+    await call();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('does not ping, and does not fail, when the variable is unset', async () => {
+    delete env.JOBS_TICK_HEARTBEAT_URL;
+    expect((await call()).status).toBe(200);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['rejects', () => fetchMock.mockRejectedValue(new TypeError('fetch failed'))],
+    ['answers 500', () => fetchMock.mockResolvedValue(new Response('no', { status: 500 }))],
+  ])('a ping that %s still returns 200 with the same body', async (_name, arrange) => {
+    const clean = await (await call()).json();
+    arrange();
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const res = await call();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual(clean);
+    expect(JSON.stringify(err.mock.calls)).not.toContain('abc');
     err.mockRestore();
   });
 });
