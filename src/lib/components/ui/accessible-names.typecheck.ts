@@ -140,11 +140,11 @@ declare const treeList: Pick<TreeListProps<{ id: string }>, 'collection'>;
 // @ts-expect-error a tree with no name
 treeList satisfies TreeListProps<{ id: string }>;
 
-({ href: '/records', text: 'Records' }) satisfies LinkProps;
-({ href: '/records', children: snippet, 'aria-label': 'Records' }) satisfies LinkProps;
-const linkWithoutDestination = { text: 'Records' };
+({ href: '/crm', text: 'Contacts' }) satisfies LinkProps;
+({ href: '/crm', children: snippet, 'aria-label': 'Contacts' }) satisfies LinkProps;
+const linkWithoutDestination = { text: 'Contacts' };
 // @ts-expect-error a link must have a destination
 linkWithoutDestination satisfies LinkProps;
-const linkWithoutContent = { href: '/records' };
+const linkWithoutContent = { href: '/crm' };
 // @ts-expect-error a link must have text or content
 linkWithoutContent satisfies LinkProps;
