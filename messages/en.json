@@ -8031,6 +8031,7 @@
   "sched_reconfirm_attended_label": "Mark as handled",
   "sched_reconfirm_conversation": "View conversation",
   "sched_write_module_disabled": "Scheduling is turned off for this organization.",
+  "sched_booking_module_disabled": "A module required for this appointment is turned off for this organization.",
   "sched_reconfirm_err_forbidden": "Your role cannot close this follow-up. Ask an administrator for the permission to manage the schedule.",
   "sched_reconfirm_err_not_found": "This follow-up no longer exists. Refresh the appointment to see its state.",
   "sched_reconfirm_err_generic": "Could not mark it as handled. Try again.",

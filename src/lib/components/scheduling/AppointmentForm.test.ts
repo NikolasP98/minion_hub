@@ -411,3 +411,73 @@ describe('AppointmentForm — slot lookup failures', () => {
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
   });
 });
+
+describe.each([
+  [
+    '/api/scheduling/bookings',
+    '/api/scheduling/slots',
+    'Scheduling is turned off for this organization.',
+  ],
+  [
+    '/api/pos/appointments',
+    '/api/pos/appointments/slots',
+    'A module required for this appointment is turned off for this organization.',
+  ],
+  [
+    '/api/pos/tickets/t1/schedule',
+    '/api/pos/appointments/slots',
+    'A module required for this appointment is turned off for this organization.',
+  ],
+])('AppointmentForm module refusal for %s', (bookEndpoint, slotsEndpoint, message) => {
+  const mount = () => {
+    const onbooked = vi.fn();
+    const view = render(AppointmentForm, {
+      props: {
+        eventTypes,
+        resources: [],
+        ...temporalProps,
+        initialDate: '2026-10-03',
+        initialCustomerName: 'Synthetic client',
+        eventTypeId: 'e1',
+        canBook: true,
+        bookEndpoint,
+        onbooked,
+        oncancel: vi.fn(),
+      },
+    });
+    return { view, onbooked };
+  };
+  const moduleOff = () =>
+    Response.json(
+      { message: 'Not found', error: 'Not found', code: 'module_disabled' },
+      { status: 404 },
+    );
+
+  it('shows typed module-off feedback for a refusable slot lookup', async () => {
+    fetchMock.mockResolvedValue(moduleOff());
+    const { view } = mount();
+    expect(await view.findByText(message)).toBeTruthy();
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain(`${slotsEndpoint}?`);
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+  });
+
+  it('shows typed module-off feedback when the module is disabled after listing slots', async () => {
+    fetchMock.mockImplementation((_url, init) =>
+      init?.method === 'POST'
+        ? Promise.resolve(moduleOff())
+        : Promise.resolve(
+            Response.json({
+              slots: [{ start: '2026-10-03T14:00:00.000Z', end: '2026-10-03T14:30:00.000Z' }],
+            }),
+          ),
+    );
+    const { view, onbooked } = mount();
+    await fireEvent.click(await view.findByRole('button', { name: '09:00' }));
+    await fireEvent.click(view.getByRole('button', { name: 'Confirm booking' }));
+    expect(await view.findByText(message)).toBeTruthy();
+    expect(
+      fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST').map(([url]) => url),
+    ).toEqual([bookEndpoint]);
+    expect(onbooked).not.toHaveBeenCalled();
+  });
+});

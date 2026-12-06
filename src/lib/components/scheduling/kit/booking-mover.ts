@@ -114,7 +114,7 @@ export function createBookingMover(config: BookingMoverConfig): BookingMover {
       config.onError(
         j.error === 'property'
           ? m.cal_move_property_refused({ code: j.code ?? j.message ?? `HTTP ${res.status}` })
-          : refusalMessage(res.status, j),
+          : refusalMessage(res.status, j, config.apiBase),
       );
     }
     await config.refresh();
@@ -136,7 +136,7 @@ export function createBookingMover(config: BookingMoverConfig): BookingMover {
       const res = await fetch(url, init);
       if (!res.ok) {
         const j = (await res.json().catch(() => null)) as { error?: string } | null;
-        availability = availabilityRefusalMessage(res.status, j);
+        availability = availabilityRefusalMessage(res.status, j, config.apiBase);
         if (res.status === 409) refusal = j?.error;
       }
       return res.ok;
@@ -178,7 +178,9 @@ export function createBookingMover(config: BookingMoverConfig): BookingMover {
     if (!res.ok) {
       const j = (await res.json().catch(() => null)) as { message?: string } | null;
       config.onError(
-        availabilityRefusalMessage(res.status, j) ?? j?.message ?? `HTTP ${res.status}`,
+        availabilityRefusalMessage(res.status, j, config.apiBase) ??
+          j?.message ??
+          `HTTP ${res.status}`,
       );
     }
     await config.refresh();

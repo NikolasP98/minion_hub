@@ -8,8 +8,8 @@ const CODES: Record<string, () => string> = {
 };
 
 /** Rule 7, client half: a refused write becomes one localised sentence, never a status number. */
-export function refusalMessage(status: number, body: unknown): string {
-  const availability = availabilityRefusalMessage(status, body);
+export function refusalMessage(status: number, body: unknown, endpoint?: string): string {
+  const availability = availabilityRefusalMessage(status, body, endpoint);
   if (availability) return availability;
   const b = body && typeof body === 'object' ? (body as { code?: unknown; error?: unknown }) : {};
   const fromCode = typeof b.code === 'string' ? CODES[b.code] : undefined;
@@ -27,11 +27,30 @@ function isDisabledModuleRefusal(status: number, body: unknown): boolean {
   );
 }
 
+/** The shared envelope intentionally does not identify which module refused.
+ * POS booking routes can gate both modules, so their feedback must not guess. */
+export function moduleOffRefusalMessage(
+  status: number,
+  body: unknown,
+  endpoint?: string,
+): string | undefined {
+  if (!isDisabledModuleRefusal(status, body)) return;
+  return endpoint?.startsWith('/api/pos/')
+    ? m.sched_booking_module_disabled()
+    : m.sched_write_module_disabled();
+}
+
 /** Keep permission, missing record, and module-off refusals distinct. */
-export function availabilityRefusalMessage(status: number, body: unknown): string | undefined {
+export function availabilityRefusalMessage(
+  status: number,
+  body: unknown,
+  endpoint?: string,
+): string | undefined {
   if (status === 403) return m.no_permission();
-  if (isDisabledModuleRefusal(status, body)) return m.sched_write_module_disabled();
-  if (status === 404) return m.sched_detail_not_found();
+  return (
+    moduleOffRefusalMessage(status, body, endpoint) ??
+    (status === 404 ? m.sched_detail_not_found() : undefined)
+  );
 }
 
 export async function closureRefusalMessage(res: Response): Promise<string> {

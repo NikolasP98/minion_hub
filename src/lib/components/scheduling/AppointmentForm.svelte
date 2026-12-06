@@ -58,6 +58,7 @@
   import { todayIn } from './calendar-window';
   import { resolveCalendarInstant, schedulingSlotWindow } from './calendar-time';
   import { serviceColumns } from './service-picker-columns';
+  import { moduleOffRefusalMessage, refusalBody } from './kit/write-refusal';
 
   interface Props {
     eventTypes: AppointmentEventType[];
@@ -349,7 +350,10 @@
       const res = await fetch(
         `${slotsEndpoint}?eventTypeId=${eventTypeId}&from=${window.from.toISOString()}&to=${window.to.toISOString()}${withIds}`,
       );
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        const message = moduleOffRefusalMessage(res.status, await refusalBody(res), slotsEndpoint);
+        throw new MutationRejected(res.status, message ?? m.sched_slots_unavailable());
+      }
       const nextSlots = ((await res.json()).slots ?? []) as Array<{ start: string; end: string }>;
       if (
         token !== slotsGeneration ||
@@ -372,7 +376,7 @@
         }
         pendingTime = null;
       }
-    } catch {
+    } catch (failure) {
       if (
         token !== slotsGeneration ||
         requestScope.mutationScope !== mutationScope ||
@@ -381,7 +385,8 @@
         return;
       slots = [];
       slotScope = null;
-      slotError = m.sched_slots_unavailable();
+      slotError =
+        failure instanceof MutationRejected ? failure.message : m.sched_slots_unavailable();
     } finally {
       if (token === slotsGeneration) slotsLoading = false;
     }
@@ -480,7 +485,14 @@
                       : m.sched_book_unavailable();
               throw new MutationRejected(response.status, message);
             }
-            if (!response.ok) throw new MutationRejected(response.status, m.appt_new_failed());
+            if (!response.ok) {
+              const message = moduleOffRefusalMessage(
+                response.status,
+                await refusalBody(response),
+                requestEndpoint,
+              );
+              throw new MutationRejected(response.status, message ?? m.appt_new_failed());
+            }
             acceptedResponse = response;
             return response;
           },

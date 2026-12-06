@@ -23,7 +23,9 @@
   import { tryUseActions } from '$lib/services/actions/context';
   import { todayIn } from './calendar-window';
   import { schedulingSlotWindow } from './calendar-time';
+  import { moduleOffRefusalMessage, refusalBody } from './kit/write-refusal';
   import {
+    MutationRejected,
     requireOk,
     runCompoundMutation,
     runTrackedCommand,
@@ -189,7 +191,10 @@
         { signal },
       );
       if (!isEffectCurrent(lease) || signal?.aborted) return;
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        const message = moduleOffRefusalMessage(res.status, await refusalBody(res));
+        throw new MutationRejected(res.status, message ?? m.sched_slots_unavailable());
+      }
       const nextSlots = ((await res.json()).slots ?? []) as typeof slots;
       if (
         !isEffectCurrent(lease) ||
@@ -210,7 +215,7 @@
         if (hit) slot = hit.start;
         prefillTime = null; // apply once only
       }
-    } catch {
+    } catch (failure) {
       if (
         !isEffectCurrent(lease) ||
         signal?.aborted ||
@@ -221,7 +226,8 @@
         return;
       slots = [];
       slotScope = null;
-      slotError = m.sched_slots_unavailable();
+      slotError =
+        failure instanceof MutationRejected ? failure.message : m.sched_slots_unavailable();
     } finally {
       // Release only this request's busy flag; stale data/error projections above stay fenced.
       if (token === slotsGeneration) slotsLoading = false;
@@ -398,6 +404,13 @@
               body: JSON.stringify(primarySnapshot),
               signal,
             });
+            if (response.status === 404) {
+              const message = moduleOffRefusalMessage(
+                response.status,
+                await refusalBody(response.clone()),
+              );
+              if (message) throw new MutationRejected(response.status, message);
+            }
             await requireOk(response, m.sched_book_unavailable());
             return ((await response.json()) as { booking: { id: string } }).booking.id;
           },

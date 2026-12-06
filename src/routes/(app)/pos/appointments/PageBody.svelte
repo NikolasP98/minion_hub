@@ -615,7 +615,10 @@
       return false;
     }
     if (!res.ok) {
-      toastError(m.sched_move_failed(), refusalMessage(res.status, await refusalBody(res)));
+      toastError(
+        m.sched_move_failed(),
+        refusalMessage(res.status, await refusalBody(res), '/api/pos/appointments'),
+      );
       return false;
     }
     if (!silent) {
@@ -930,7 +933,7 @@
       if (!res.ok) {
         toastError(
           m.pos_appt_ctx_split_failed(),
-          refusalMessage(res.status, await refusalBody(res)),
+          refusalMessage(res.status, await refusalBody(res), '/api/pos/appointments'),
         );
         break;
       }

@@ -15,6 +15,7 @@ vi.mock('$lib/paraglide/messages', () => ({
   sched_visit_last_service: () => '<sched_visit_last_service>',
   sched_write_failed: () => '<sched_write_failed>',
   sched_write_module_disabled: () => '<sched_write_module_disabled>',
+  sched_booking_module_disabled: () => '<sched_booking_module_disabled>',
   sched_detail_not_found: () => '<sched_detail_not_found>',
 }));
 
@@ -167,10 +168,13 @@ describe('createBookingMover', () => {
       await mover.moveBooking('b1', next, { group: true });
       await mover.reorderVisit('b1', ['b2', 'b1']);
       await mover.setVisitStatus('b1', 'cancelled');
-      expect(onError).toHaveBeenNthCalledWith(1, '<sched_write_module_disabled>');
+      const disabled = apiBase.startsWith('/api/pos/')
+        ? '<sched_booking_module_disabled>'
+        : '<sched_write_module_disabled>';
+      expect(onError).toHaveBeenNthCalledWith(1, disabled);
       expect(onError).toHaveBeenNthCalledWith(2, '<sched_detail_not_found>');
       expect(onError).toHaveBeenNthCalledWith(3, '<no_permission>');
-      expect(toastError).toHaveBeenCalledWith('<sched_write_module_disabled>');
+      expect(toastError).toHaveBeenCalledWith(disabled);
     },
   );
 
