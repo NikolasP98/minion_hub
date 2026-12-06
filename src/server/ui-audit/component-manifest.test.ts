@@ -9,11 +9,13 @@ import {
   COMPONENT_MANIFEST_PATH,
   buildComponentManifest,
   compareManifests,
-  listStoryIds,
+  listStories,
   validateComponentDocs,
   type ComponentManifest,
   type ManifestIssue,
+  type StoryRef,
 } from './component-manifest';
+import { buildDocsPages, compareDocsPages, docsPagePath } from './component-docs-pages';
 import { extractComponentProps } from './component-props';
 
 const root = process.cwd();
@@ -23,17 +25,23 @@ const committed = JSON.parse(
 const codes = (issues: ManifestIssue[]) => issues.map(({ code, subject }) => ({ code, subject }));
 
 let stories: Set<string>;
+let storyRefs: Map<string, StoryRef>;
 let fresh: ComponentManifest;
 let buildIssues: ManifestIssue[];
+let pages: Map<string, string>;
 
 // One TypeScript program over every registered component: ~20 s, more under CI load.
 beforeAll(async () => {
-  stories = await listStoryIds(root);
+  storyRefs = await listStories(root);
+  stories = new Set(storyRefs.keys());
   ({ manifest: fresh, issues: buildIssues } = await buildComponentManifest(
     root,
     COMPONENT_DESIGN_REGISTRY,
     stories,
   ));
+  const docs = await buildDocsPages(root, fresh, storyRefs);
+  pages = docs.pages;
+  buildIssues.push(...docs.issues);
 }, 180_000);
 
 describe('component manifest', () => {
@@ -44,6 +52,25 @@ describe('component manifest', () => {
 
   it('is committed up to date (`bun run components:manifest`)', () => {
     expect(compareManifests(committed, fresh)).toEqual([]);
+  });
+
+  it('has a current Storybook docs page for every entry and no page without one', () => {
+    expect(pages.size).toBe(fresh.components.length);
+    expect(compareDocsPages(root, pages)).toEqual([]);
+  });
+
+  it('fails a missing, stale or left-over docs page', async () => {
+    const scratch = structuredClone(fresh);
+    const dialog = scratch.components.find((entry) => entry.id === 'overlay.dialog')!;
+    scratch.components.push({ ...dialog, id: 'scratch.entry' });
+    scratch.components = scratch.components.filter((entry) => entry.id !== 'overlay.sheet');
+    const { pages: scratchPages } = await buildDocsPages(root, scratch, storyRefs);
+    scratchPages.set(docsPagePath('overlay.dialog'), 'edited by hand');
+    expect(codes(compareDocsPages(root, scratchPages))).toEqual([
+      { code: 'docs.page-stale', subject: docsPagePath('overlay.dialog') },
+      { code: 'docs.page-missing', subject: docsPagePath('scratch.entry') },
+      { code: 'docs.page-orphan', subject: docsPagePath('overlay.sheet') },
+    ]);
   });
 
   it('reads Dialog props from its own types, name rule included', () => {
@@ -141,8 +168,8 @@ const NOT_COMPONENTS = new Set([
 const ADAPTERS: Record<string, string> = {
   Spinner: 'feedback.spinner',
   Skeleton: 'feedback.skeleton',
-  Select: 'form.select',
-  Toggle: 'form.toggle',
+  Select: 'primitive.select',
+  Toggle: 'primitive.toggle',
 };
 
 /** `export { … } from '…'` value exports of a barrel, as the registry `exportPath` they resolve to. */

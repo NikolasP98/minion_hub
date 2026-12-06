@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { componentTools } from '$server/mcp/component-tools';
 import { COMPONENTS, getComponent, searchComponents } from './component-search';
+import { docsPageId } from './component-docs-pages';
 
 describe('component search (AI-ready S2)', () => {
   it('ranks overlay.dialog first for "dialog"', () => {
@@ -34,13 +35,14 @@ describe('component search (AI-ready S2)', () => {
     });
   });
 
-  it('llms.txt names both tools, the CLI and /components.json', () => {
+  it('llms.txt names both tools, the CLI, /components.json and a real docs page URL', () => {
     const text = readFileSync('static/llms.txt', 'utf8');
     for (const needle of [
       'components_search',
       'components_get',
       'bun run components',
       '/components.json',
+      `?path=/docs/${docsPageId('overlay.dialog')}`,
     ])
       expect(text).toContain(needle);
   });

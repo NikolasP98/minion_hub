@@ -324,7 +324,11 @@ export const COMPONENT_DESIGN_REGISTRY = [
         'Use it for searchable or long lists: use the hub Combobox or Picker',
       ],
       example: 'atoms-inputs-select--default',
-      replaces: ['raw <select>', '$lib/components/ui Select (legacy props adapter)'],
+      replaces: [
+        'raw <select>',
+        '$lib/components/ui Select (legacy props adapter)',
+        'form.select (merged into this entry)',
+      ],
     },
   ),
   component(
@@ -412,7 +416,10 @@ export const COMPONENT_DESIGN_REGISTRY = [
         'Put "on/off" in the label; the switch already says it',
       ],
       example: 'atoms-inputs-toggle--default',
-      replaces: ['$lib/components/ui Toggle (legacy props adapter)'],
+      replaces: [
+        '$lib/components/ui Toggle (legacy props adapter)',
+        'form.toggle (merged into this entry)',
+      ],
     },
   ),
   component(
@@ -514,70 +521,6 @@ export const COMPONENT_DESIGN_REGISTRY = [
       ],
       dont: ['Nest fieldsets', 'Use it for unrelated fields: use form.field-group'],
       example: 'atoms-forms-fieldset--checkbox-group',
-    },
-  ),
-  component(
-    'form.select',
-    '@minion-stack/ui#Select',
-    { size: ['sm', 'md', 'lg', 'touch'] },
-    ['default', 'focus-visible', 'invalid', 'disabled'],
-    ['color.field.*', 'space.control.*', 'radius.control', 'layer.popover'],
-    {
-      exportName: 'Select',
-      variantTypes: { size: { typeName: 'SelectSize' } },
-    },
-    {
-      summary:
-        'A native <select> with label, helper and error, from @minion-stack/ui. Options come from `options` or children.',
-      keywords: ['select', 'dropdown', 'choose', 'options', 'picker'],
-      a11y: {
-        role: 'combobox (native select)',
-        name: 'required by type (FieldName): `label` (a visible <label>), `labelledBy` / `aria-labelledby` (the id of a visible label elsewhere, such as a column header or the hub FormField label, which hands out `aria-labelledby` with its control props) or `ariaLabel` / `aria-label` when nothing on screen names it; a native spelling wins over its camelCase twin',
-        keys: ['native: arrows, type-ahead, Enter / Space open'],
-        focus: 'native',
-      },
-      do: [
-        'Use for a short fixed list (under about 15 options)',
-        'Use `placeholder` for "choose one" instead of a fake first option',
-      ],
-      dont: [
-        'Hand-write <select> (lint: native-select)',
-        'Use it for searchable or long lists: use the hub Combobox or Picker',
-      ],
-      example: 'atoms-inputs-select--default',
-      replaces: ['raw <select>', '$lib/components/ui Select (legacy props adapter)'],
-    },
-  ),
-  component(
-    'form.toggle',
-    '@minion-stack/ui#Toggle',
-    { size: ['sm', 'md', 'touch'] },
-    ['off', 'on', 'focus-visible', 'disabled'],
-    ['color.action.*', 'color.border.*', 'radius.pill', 'motion.interaction.*'],
-    {
-      exportName: 'Toggle',
-      variantTypes: { size: { typeName: 'ToggleSize' } },
-    },
-    {
-      summary:
-        'An on/off switch that applies immediately. `pressed` is the state; `onchange` receives the new value.',
-      keywords: ['toggle', 'switch', 'on off', 'enable', 'setting'],
-      a11y: {
-        role: 'switch (aria-checked)',
-        name: 'required by type: `label` → aria-label',
-        keys: ['Enter / Space: toggle'],
-        focus: 'native button',
-      },
-      do: [
-        'Use for a setting that takes effect at once',
-        'Show the saved state optimistically and roll back on error',
-      ],
-      dont: [
-        'Use inside a form that only saves on submit: use a checkbox',
-        'Put "on/off" in the label; the switch already says it',
-      ],
-      example: 'atoms-inputs-toggle--default',
-      replaces: ['$lib/components/ui Toggle (legacy props adapter)'],
     },
   ),
   component(
@@ -979,7 +922,7 @@ export const COMPONENT_DESIGN_REGISTRY = [
       },
       do: ['Use `href` on an item that navigates', 'Mark destructive items with `danger`'],
       dont: [
-        'Use it to choose a form value: use form.select or a Combobox',
+        'Use it to choose a form value: use primitive.select or a Combobox',
         'Put a form inside: use overlay.popover',
       ],
       example: 'atoms-overlays-dropdown--open',
@@ -1353,7 +1296,7 @@ export const COMPONENT_DESIGN_REGISTRY = [
         'Use for one value out of a list too long to scan (more than about 15)',
       ],
       dont: [
-        'Use for a short fixed list: use form.select',
+        'Use for a short fixed list: use primitive.select',
         'Use for several values: use form.multi-select-filter or overlay.picker with selectionMode="multiple"',
       ],
       example: 'atoms-inputs-combobox--default',
@@ -1387,7 +1330,7 @@ export const COMPONENT_DESIGN_REGISTRY = [
         'Pre-filter `items` once (for example a service’s assignees): both paths respect it',
         'Give `columns` that tell similar records apart (code, phone, date)',
       ],
-      dont: ['Use when the list is short enough to scan: use form.combobox or form.select'],
+      dont: ['Use when the list is short enough to scan: use form.combobox or primitive.select'],
       example: 'atoms-inputs-pickercombobox--default',
       replaces: ['a combobox next to a separate "browse" button'],
     },
@@ -1523,7 +1466,7 @@ export const COMPONENT_DESIGN_REGISTRY = [
       ],
       dont: [
         'Use for navigation between pages or panels: use navigation.tabs',
-        'Use for more than about five options: use form.select',
+        'Use for more than about five options: use primitive.select',
       ],
       example: 'atoms-inputs-segmentedcontrol--default',
       replaces: ['hand-made button groups'],
@@ -2157,6 +2100,508 @@ export const COMPONENT_DESIGN_REGISTRY = [
       ],
       dont: ['Ask the same question again in the bubble and the card'],
       example: 'components-ai-aiapproval--pending',
+    },
+  ),
+  // ── Outside the barrels, imported by pages (S6): each has a story and a docs page. ──
+  component(
+    'data.sparkline',
+    '$lib/components/Sparkline.svelte',
+    {},
+    ['empty', 'drawn'],
+    ['color.text.*'],
+    undefined,
+    {
+      summary:
+        'A small line-and-area trend drawn as one SVG at a fixed `width` × `height`, in the current text colour. For a full-width card trend use data.sparkline-smooth; for bar or stepped styles use data.sparkline-echarts.',
+      keywords: ['sparkline', 'trend', 'mini chart', 'line', 'spend trend'],
+      a11y: {
+        role: 'img (svg)',
+        name: 'required by type: `ariaLabel` (what the trend shows), or `decorative` when the figure beside it already says it (then aria-hidden)',
+        focus: 'not focusable',
+      },
+      do: [
+        'Set the colour with a text-colour class on a wrapper (`stroke` and `fill` default to currentColor)',
+        'Pass `decorative` when a number next to it states the same trend',
+      ],
+      dont: [
+        'Draw fewer than two values: nothing is drawn',
+        'Use it as the only place a value is shown without `ariaLabel`',
+      ],
+      example: 'components-charts-linesparkline--default',
+    },
+  ),
+  component(
+    'data.sparkline-smooth',
+    '$lib/components/charts/Sparkline.svelte',
+    {},
+    ['empty', 'drawn', 'glow'],
+    ['color.accent', 'color.text.*'],
+    undefined,
+    {
+      summary:
+        'A smooth (Catmull-Rom) SVG trend with a gradient fill that fills its container width at 20px high. Used by the sandbox KPI block; for a fixed-size line use data.sparkline.',
+      keywords: ['sparkline', 'trend', 'smooth', 'kpi trend', 'bins'],
+      a11y: {
+        role: 'img (wrapper div)',
+        name: 'required by type: `ariaLabel`, or `decorative` (then aria-hidden)',
+        focus: 'not focusable',
+      },
+      do: [
+        'Give the container its width; the sparkline stretches to it',
+        'Pass `color` as a token: `var(--color-success-fg)`',
+      ],
+      dont: ['Pass a raw hex colour', 'Use `glow` for anything but an emphasised KPI'],
+      example: 'components-charts-sparkline--default',
+    },
+  ),
+  component(
+    'data.sparkline-echarts',
+    '$lib/components/charts/EChartsSparkline.svelte',
+    {},
+    ['empty', 'area', 'line', 'bar', 'stepped', 'glow'],
+    ['color.accent', 'color.text.*'],
+    undefined,
+    {
+      summary:
+        'A 20px-high ECharts trend whose style (area, line, bar, stepped) follows `chartStyle`, the user preference set in Settings. Used by agent rows and the agent dashboard.',
+      keywords: ['sparkline', 'echarts', 'bar sparkline', 'activity', 'agent activity'],
+      a11y: {
+        role: 'img (wrapper div; the canvas inside is not read)',
+        name: 'required by type: `ariaLabel`, or `decorative` (then aria-hidden)',
+        focus: 'not focusable',
+      },
+      do: ["Pass the user's sparkline style when the surface honours the preference"],
+      dont: [
+        'Pass `color` as a CSS `var()` string: the canvas needs a resolved colour (`cssVar()` / `chartColors()`)',
+      ],
+      example: 'components-charts-echartssparkline--area',
+    },
+  ),
+  component(
+    'data.tag-chip',
+    '$lib/components/tags/TagChip.svelte',
+    {},
+    ['default', 'small', 'dashed', 'removable', 'with-origin'],
+    ['color.link', 'radius.pill', 'type.caption'],
+    undefined,
+    {
+      summary:
+        "One tag pill: the name in the tag's own colour, an optional origin label (own, contact, service, ingredient), and a × when `onremove` is passed. For picking tags use form.tags-field.",
+      keywords: ['tag', 'chip', 'label', 'pill', 'tag chip'],
+      a11y: {
+        role: 'text; the × is a button',
+        name: 'the × is named "Remove" plus the tag name (aria-labelledby over its own label and the name)',
+        keys: ['Enter / Space on the ×: remove'],
+        focus: 'the × is a native button',
+      },
+      do: [
+        "Pass the tag's stored `color`; without one the chip uses the accent",
+        'Use `dashed` for tags the system derived, not the user',
+      ],
+      dont: ['Hand-roll a tag pill with local colours', 'Use it for status: use primitive.badge'],
+      example: 'components-tags-tagchip--removable',
+      replaces: ['hand-made tag pills (TagsField, CRM contact page, EventHoverCard, POS catalog)'],
+    },
+  ),
+  component(
+    'form.tags-field',
+    '$lib/components/tags/TagsField.svelte',
+    {},
+    ['empty', 'selected', 'pending', 'disabled', 'table-mode'],
+    ['color.surface.*', 'color.border.*', 'space.control.*', 'radius.pill'],
+    undefined,
+    {
+      summary:
+        'Notion-style multi-select over one scope\'s tags: selected tags as removable chips and a "+" pill that opens the tag list (search, toggle, create, rename, recolour, delete). It only manages the id list; the caller saves.',
+      keywords: ['tags', 'tag picker', 'multi-select', 'labels', 'add tag'],
+      a11y: {
+        role: 'a group of data.tag-chip chips plus an overlay.popover trigger',
+        name: 'the popover is named "Add tag"; with tags selected the "+" trigger shows only an icon',
+        keys: ['Enter / Space: open the list', 'Escape: close it (overlay.popover)'],
+        focus: 'returns to the "+" trigger when the list closes',
+      },
+      do: [
+        'Return the save promise from `onchange` so the field shows pending and rolls back on a 4xx',
+        'Pass `onregistrychange` so sibling rows see a created or renamed tag',
+      ],
+      dont: [
+        'Mix scopes: `allTags` must be the list for `scope`',
+        'Save inside the field and again in the caller',
+      ],
+      example: 'components-tags-tagsfield--selected',
+    },
+  ),
+  component(
+    'form.tag-filter',
+    '$lib/components/tags/TagFilter.svelte',
+    {},
+    ['all', 'active'],
+    ['color.accent', 'color.surface.*', 'radius.pill'],
+    undefined,
+    {
+      summary:
+        'A toolbar tag filter for calendars: a trigger with the selected count and the same tag list as form.tags-field, with an "All" row on top. An empty selection means no filtering. Tables filter tags with the DataTable column filter instead.',
+      keywords: ['tag filter', 'filter by tag', 'calendar filter', 'tags'],
+      a11y: {
+        role: 'overlay.popover trigger with a listbox of tag options',
+        name: 'the popover is named by the trigger text (`label`, default "Tags")',
+        keys: ['Enter / Space: open', 'Escape: close'],
+        focus: 'returns to the trigger on close',
+      },
+      do: ['Reload the page data in `ontagschange` after a tag is created, renamed or deleted'],
+      dont: ['Use it in a DataTable toolbar: the column filter already filters tags'],
+      example: 'components-tags-tagfilter--active-2-selected',
+    },
+  ),
+  component(
+    'primitive.entity-chip',
+    '$lib/components/ui/EntityChip.svelte',
+    { size: ['sm', 'md'] },
+    ['text', 'link', 'with-image'],
+    ['color.text.*', 'radius.control', 'type.caption'],
+    { variantProperties: { size: { propertyName: 'size' } } },
+    {
+      summary:
+        "An org, area, agent, skill, tool or user shown inline in a sentence: a kind icon (or the ref's image) and its label, tinted with the ref's colour. It is a link when the ref has an `href`.",
+      keywords: ['entity', 'chip', 'mention', 'reference', 'agent chip', 'user chip'],
+      a11y: {
+        role: 'link when the ref has an href and `link` is true, otherwise text',
+        name: "the ref's label; the icon and image are hidden",
+        focus: 'native link',
+      },
+      do: ['Build the ref with the helpers in `$lib/types/entities` (orgRef, areaRef, agentRef…)'],
+      dont: ['Pass `link={false}` inside another link or button'],
+      example: 'atoms-display-entitychip--inline-in-a-sentence',
+    },
+  ),
+  component(
+    'ai.thinking-shader',
+    '$lib/components/assistant/ThinkingShader.svelte',
+    {},
+    ['animated', 'still (reduced motion)', 'fallback spinner'],
+    ['color.accent'],
+    undefined,
+    {
+      summary:
+        'The assistant\'s "thinking" mark: a small WebGL shader in the accent colour, in the material the user picked in Appearance (or `style`). It holds still under reduced motion and falls back to a spinner without WebGL.',
+      keywords: ['thinking', 'loading', 'assistant', 'shader', 'working indicator'],
+      a11y: {
+        role: 'none (canvas is aria-hidden)',
+        name: 'none: put the status in text next to it, as the assistant does',
+        focus: 'not focusable',
+      },
+      do: ['Pair it with a text status ("Thinking…") in a live region'],
+      dont: [
+        'Use it as the only sign that work is in progress',
+        'Use it for non-AI loading: use feedback.spinner',
+      ],
+      example: 'components-ai-thinkingshader--inline-with-text',
+    },
+  ),
+  component(
+    'form.date-range-controls',
+    '$lib/components/dashboard/DateRangeControls.svelte',
+    {},
+    ['preset', 'custom range', 'open bound', 'with time'],
+    ['color.accent', 'color.surface.*', 'space.control.*'],
+    undefined,
+    {
+      summary:
+        'The dashboard date picker: inclusive from/to dates, quick-range pills, a ⋯ menu (also right-click) to show or hide ranges and pick the default, and a period picker that disables granularities too coarse for the span.',
+      keywords: [
+        'date range',
+        'period',
+        'from to',
+        'dashboard dates',
+        'last 30 days',
+        'quick range',
+      ],
+      a11y: {
+        role: 'two labelled date inputs, two radio groups (form.segmented-control) and a menu',
+        name: 'the inputs by their visible From / To labels; the groups by aria-label (quick ranges, period); the ⋯ button by aria-label',
+        keys: [
+          'Arrow keys: move within a pill group',
+          'Shift+F10 / ContextMenu on the quick ranges: open the range menu',
+          'Escape: close the menu',
+        ],
+        focus: 'the range menu returns focus to ⋯ when it closes',
+      },
+      do: [
+        'Treat `to` as inclusive (see the range rules in ui-design-governance)',
+        'Pass `periods={[]}` on a dashboard that does not bucket by period',
+        'Pass `storageKey` so each user keeps their pills and default',
+      ],
+      dont: [
+        'Hand-roll from/to inputs on a dashboard',
+        'Use `withTime` outside telemetry surfaces',
+      ],
+      example: 'components-calendar-daterangecontrols--last-30-days-preset-match',
+      replaces: ['page-local from/to date inputs and range buttons'],
+    },
+  ),
+  component(
+    'form.customer-picker',
+    '$lib/components/pos/CustomerPicker.svelte',
+    {},
+    ['empty', 'empty-required', 'selected', 'missing-requirement', 'editing'],
+    ['color.surface.*', 'color.status.*', 'space.form.*'],
+    undefined,
+    {
+      summary:
+        "The POS customer field: one button opens overlay.picker over the org's parties (search by name, email, document or phone; create in place), and the chosen customer shows as a summary with document, phone and missing-requirement badges.",
+      keywords: ['customer', 'client', 'party', 'pos customer', 'cliente', 'dni'],
+      a11y: {
+        role: 'a button that opens overlay.picker (a dialog); a summary with a "Remove" button once chosen',
+        name: '`label` is visible text above the control; the open button is named by its own text',
+        keys: ['Enter / Space: open the picker', 'see overlay.picker for keys inside it'],
+        focus: 'returns to the open button when the picker closes',
+      },
+      do: [
+        'Bind `partyId`, `customerName`, `phone` and `docNumber` together',
+        'Pass the org `requirements` so a missing document or phone shows before checkout',
+      ],
+      dont: ['Add a second search input next to it: search and create live inside the picker'],
+      example: 'components-forms-customerpicker--selected',
+    },
+  ),
+  component(
+    'form.uom-picker',
+    '$lib/components/stock/UomPicker.svelte',
+    {},
+    ['select', 'other (typing)', 'disabled'],
+    ['color.field.*', 'space.control.*'],
+    undefined,
+    {
+      summary:
+        'A unit-of-measure field: primitive.select over the preset units plus the units the org already uses, with an "Other unit…" row that swaps in a text input for a new unit.',
+      keywords: ['unit', 'uom', 'unit of measure', 'unidad', 'stock unit'],
+      a11y: {
+        role: 'combobox (native select), or textbox after "Other unit…"',
+        name: 'required by type: `label`, visible, on both the select and the input',
+        keys: ['native select keys'],
+        focus: 'native',
+      },
+      do: ["Pass the org's units in `options` so existing spellings are reused"],
+      dont: ['Use a free-text input for units: duplicates like "Unidad" / "unidad" follow'],
+      example: 'components-forms-uompicker--presets-only',
+    },
+  ),
+  component(
+    'form.service-picker',
+    '$lib/components/scheduling/ServicePickerField.svelte',
+    {},
+    ['empty', 'selected', 'inactive-selected'],
+    ['color.surface.*', 'space.control.*'],
+    undefined,
+    {
+      summary:
+        'Single-select booking service (event type) field: a button showing the chosen service opens overlay.picker; inactive services are hidden from the list but still resolve when already selected.',
+      keywords: ['service', 'event type', 'booking service', 'procedure', 'servicio'],
+      a11y: {
+        role: 'button (aria-haspopup="dialog") that opens overlay.picker; a reset icon button when a service is chosen',
+        name: 'the button is named by its text: the chosen service or "Choose a service"; the field has no separate label, so wrap it in form.field',
+        keys: ['Enter / Space: open the picker'],
+        focus: 'returns to the button when the picker closes',
+      },
+      do: ['Wrap it in form.field so the question is visible above it'],
+      dont: ['Use a native select for services: the list is long and searchable'],
+      example: 'components-forms-servicepickerfield--selected',
+    },
+  ),
+  component(
+    'form.resource-picker',
+    '$lib/components/scheduling/ResourcePickerField.svelte',
+    {},
+    ['empty', 'selected', 'inactive-selected'],
+    ['color.surface.*', 'space.control.*'],
+    undefined,
+    {
+      summary:
+        'Multi-select team field for an event type: the chosen staff as badges, each with a remove button, and an "add" button that opens overlay.picker over active staff resources.',
+      keywords: ['team', 'staff', 'resources', 'assignable', 'event type team'],
+      a11y: {
+        role: 'badges with remove buttons, and a button (aria-haspopup="dialog") that opens overlay.picker',
+        name: 'every remove button is named "Remove" without the member\'s name (known gap); wrap the field in form.field for its label',
+        keys: ['Enter / Space: open the picker or remove'],
+        focus: 'returns to the add button when the picker closes',
+      },
+      do: ['Wrap it in form.field'],
+      dont: ['Use it for rooms or equipment: it lists staff only'],
+      example: 'components-forms-resourcepickerfield--several-selected',
+    },
+  ),
+  component(
+    'form.procedure-picker',
+    '$lib/components/scheduling/ProcedurePickerField.svelte',
+    {},
+    ['empty', 'selected'],
+    ['color.surface.*', 'space.control.*'],
+    undefined,
+    {
+      summary:
+        'Single-select "linked procedure" field: a button that opens overlay.picker over the catalog\'s service products, and a reset icon button once one is chosen.',
+      keywords: ['procedure', 'product', 'linked procedure', 'catalog service'],
+      a11y: {
+        role: 'button (aria-haspopup="dialog") that opens overlay.picker',
+        name: 'the button is named by its text (the chosen product or the prompt); wrap the field in form.field for its label',
+        keys: ['Enter / Space: open the picker'],
+        focus: 'returns to the button when the picker closes',
+      },
+      do: ['Wrap it in form.field'],
+      dont: ['Use it to pick bookable services: use form.service-picker'],
+      example: 'components-forms-procedurepickerfield--selected',
+    },
+  ),
+  component(
+    'ai.markdown-message',
+    '$lib/components/chat/MarkdownMessage.svelte',
+    {},
+    ['streaming', 'settled', 'user tone', 'assistant tone', 'block-only'],
+    ['color.text.*', 'color.surface.*', 'type.body'],
+    undefined,
+    {
+      summary:
+        "Renders a chat message's Markdown (GFM tables, code, task lists) sanitized and reactive while streaming. It strips UI tool-call fences, shows `ui.choice` calls as buttons, wraps tables in a scroll container, and keeps internal links inside the app.",
+      keywords: ['markdown', 'message', 'chat message', 'render markdown', 'assistant reply'],
+      a11y: {
+        role: 'the rendered document (headings, lists, tables, links); choice buttons are buttons',
+        name: 'from the content; table scroll toggles and choice buttons carry their own names',
+        focus: 'native links and buttons; choice buttons are disabled without `onChoice`',
+      },
+      do: ['Pass `onChoice` where the surface can send the next turn'],
+      dont: [
+        'Render model output with {@html} yourself',
+        'Use it for page copy: it is for chat turns',
+      ],
+      example: 'components-chat-markdownmessage--lists',
+    },
+  ),
+  component(
+    'layout.editable-grid',
+    '$lib/components/dashboard/EditableGrid.svelte',
+    {},
+    ['view', 'editing', 'compact', 'read-only'],
+    ['color.surface.*', 'color.border.*', 'space.section.*'],
+    undefined,
+    {
+      summary:
+        'A dashboard grid of cards the user can reorder, resize and hide in an edit mode, saved per user (or as the org default by admins). In controlled mode the caller owns the layout through `onchange`.',
+      keywords: ['dashboard', 'grid', 'layout', 'widgets', 'reorder cards', 'resize cards'],
+      a11y: {
+        role: 'group; in edit mode each card has a menu button and drag / resize buttons',
+        name: "each card's menu and handles are named with the card label (`getItemLabel`)",
+        keys: ["Enter / Space on a card's menu: move, resize or hide it without dragging"],
+        focus: 'changes are announced in a status line',
+      },
+      do: [
+        'Pass `getItemLabel` so handles and menus name their card',
+        'Set `readonly` for roles that cannot change the module',
+      ],
+      dont: ['Rely on drag alone: the card menu is the keyboard path'],
+      example: 'components-cards-editablegrid--editing',
+    },
+  ),
+  component(
+    'data.view',
+    '$lib/components/data-view/DataView.svelte',
+    {},
+    ['one view (no switcher)', 'several views'],
+    ['color.accent'],
+    undefined,
+    {
+      summary:
+        'Headless view host for a collection page: it owns which views (table, board, calendar, gallery) are offered and which is active, and hands the page a `switcher` snippet to place in its toolbar. It renders no data itself.',
+      keywords: ['view switcher', 'table board calendar', 'data view', 'views'],
+      a11y: {
+        role: 'the switcher is a form.segmented-control (radio group) of icon-only options',
+        name: 'the switcher group by aria-label ("Switch view"); each option by its view name',
+        keys: ['Arrow keys: move between views'],
+        focus: 'native radio group behaviour',
+      },
+      do: [
+        'Keep `value` in the URL or a preference so the view survives a reload',
+        'Render the active view inside `children`',
+      ],
+      dont: ["Add a second switcher in a view's own toolbar"],
+      example: 'components-data-dataview--interactive',
+    },
+  ),
+  component(
+    'feedback.collection-state',
+    '$lib/components/data-view/CollectionState.svelte',
+    {},
+    [
+      'initial-load',
+      'refreshing',
+      'stale',
+      'partial',
+      'empty',
+      'no-results',
+      'denied',
+      'failed',
+      'recovered',
+    ],
+    ['color.status.*', 'color.text.*', 'type.caption'],
+    undefined,
+    {
+      summary:
+        "The one presentation of a collection's state: skeleton rows in the view's shape on first load, a caption for refresh / stale / partial, and feedback.async-boundary for empty, no results, denied and failed. Placed above the renderer or in DataTable's empty / error snippets.",
+      keywords: ['loading', 'empty', 'error', 'collection state', 'no results', 'stale'],
+      a11y: {
+        role: 'status for the caption states; feedback.async-boundary for the terminal ones',
+        name: 'the message text',
+        focus: 'the retry button is a native button; retry only re-reads',
+      },
+      do: [
+        'Pass `onRetry` that re-reads, never writes',
+        'Give `empty` its create action and `no-results` its clear-filters action',
+      ],
+      dont: ['Add an overlay spinner on top of it', 'Hand-write "no X yet" markup'],
+      example: 'components-data-collectionstate--partial',
+    },
+  ),
+  component(
+    'layout.splitter',
+    '$lib/components/layout/Splitter.svelte',
+    {},
+    ['expanded', 'mini', 'collapsed'],
+    ['color.border.*', 'color.surface.*'],
+    undefined,
+    {
+      summary:
+        'A two-pane layout with a resizable left panel (Zag splitter) that snaps between expanded, a mini bar and collapsed, and remembers its size under `storageKey`. When collapsed a small tab brings it back.',
+      keywords: ['splitter', 'resizable panel', 'sidebar', 'split view', 'panes'],
+      a11y: {
+        role: 'separator (aria-valuenow, min, max) between the panels',
+        name: 'the separator has no accessible name (known gap); the collapsed tab is named "Expand sidebar"',
+        keys: ['Arrow keys: resize', 'Home / End: smallest / largest', 'Enter: collapse or expand'],
+        focus: 'the separator is one Tab stop',
+      },
+      do: ['Render the panel from the `collapseLevel` it receives'],
+      dont: ['Nest splitters for one page'],
+      example: 'components-navigation-splitter--expanded',
+    },
+  ),
+  component(
+    'data.doc-timeline',
+    '$lib/components/shared/DocTimeline.svelte',
+    {},
+    ['empty', 'comments', 'audit entries', 'mixed'],
+    ['color.text.*', 'color.border.*', 'type.caption'],
+    undefined,
+    {
+      summary:
+        "A record's activity timeline: comments and field changes in the order `items` gives them (the loader merges them by time), with a comment box on top that calls `onComment`.",
+      keywords: ['timeline', 'activity', 'comments', 'audit log', 'history'],
+      a11y: {
+        role: 'an ordered list of entries; a text input and a button',
+        name: 'the comment input has only a placeholder, no label, and its texts are not translated (known gaps)',
+        keys: ['Enter in the input: post the comment'],
+        focus: 'native',
+      },
+      do: ['Pass `items` already merged and sorted by the record loader'],
+      dont: ['Build a second comment box for a record that has this one'],
+      example: 'components-cards-doctimeline--mixed',
     },
   ),
 ] as const satisfies readonly ComponentDesignMeta[];

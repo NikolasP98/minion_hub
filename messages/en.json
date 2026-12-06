@@ -8064,5 +8064,11 @@
   "stock_cost_warn_high": "{rate} per unit is {times} times the average cost ({avg}).",
   "stock_cost_warn_low": "{rate} per unit is {times} times lower than the average cost ({avg}).",
   "stock_cost_warn_total_hint": "Is it the line total? With {qty} units it would be {unit} per unit.",
-  "stock_cost_warn_is_total": "It's the total"
+  "stock_cost_warn_is_total": "It's the total",
+  "sched_rem_test_label": "Test mode: only these phones receive reminders",
+  "sched_rem_test_help": "One phone per line, with country code. While phones are listed here, nobody else gets reminders or follow-ups. Empty the list and save to send to everyone again.",
+  "sched_rem_test_invalid": "“{phone}” is not a valid phone (8 to 15 digits).",
+  "sched_rem_test_too_many": "At most {max} phones.",
+  "sched_rem_test_save": "Save list",
+  "sched_rem_notice_test": "Test mode is on: reminders only go to the {count} listed phones. Other clients get nothing."
 }

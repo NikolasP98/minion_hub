@@ -9,7 +9,7 @@
 import { sql } from 'drizzle-orm';
 import { withOrgCore } from '$server/db/with-org-core';
 import type { CoreCtx } from '$server/auth/core-ctx';
-import { gatewayCall } from '$lib/server/gateway-rpc';
+import { recipientAllowed, sendReminderMessage } from './reminder-egress';
 import { reconfirmAskTemplate } from './reminder-compose';
 import type { Classified, ReplyVerdict } from './reminder-compose';
 import { getReminderConfig } from './reminder-config.service';
@@ -524,6 +524,9 @@ export async function sendAgentMessage(
   now: Date,
   onSent?: (tx: Parameters<Parameters<typeof withOrgCore>[1]>[0]) => Promise<void>,
 ): Promise<'sent' | 'claimed' | 'failed'> {
+  // Spec 139 §7 test mode: an unlisted phone gets nothing and nothing is claimed, so the case waits
+  // as it is ('claimed' = nothing to report). `sendReminderMessage` enforces the list again.
+  if (!(await recipientAllowed(ctx, c.recipient))) return 'claimed';
   // Staff may have written since the caller last looked (the classifier and the slot search take
   // seconds): re-check right before the message goes out. Nothing is claimed or sent. For the ask and
   // the offer this reads as 'claimed' and the next tick ends the agent's part as `staff_handling`; a
@@ -559,14 +562,13 @@ export async function sendAgentMessage(
   if (!claimed[0]) return 'claimed';
   let messageId: string | null;
   try {
-    const res = await gatewayCall<{ messageId?: string; id?: string }>('channels.send', {
+    messageId = await sendReminderMessage(ctx, {
       channel: c.channel,
       to: c.recipient,
       text,
-      ...(c.account_id ? { accountId: c.account_id } : {}),
+      accountId: c.account_id,
       idempotencyKey: `reconf-${c.id}-${step}`,
     });
-    messageId = res?.messageId ?? res?.id ?? null;
   } catch (e) {
     console.error('[reconfirm] send failed', c.id, errName(e));
     // ask/offer callers end the agent's part; confirm/closing have no caller to do it, so record it.
