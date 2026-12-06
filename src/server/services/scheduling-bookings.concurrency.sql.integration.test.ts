@@ -45,6 +45,7 @@ import {
   BookingConflictError,
   SlotUnavailableError,
   createBooking,
+  type CreateBookingInput,
   lockResourcesForWrite,
   previewAssistantBooking,
   previewAssistantReschedule,
@@ -81,6 +82,18 @@ const R1 = '20000000-0000-4000-8000-000000000001';
 const R2 = '20000000-0000-4000-8000-000000000002';
 const eventType = '30000000-0000-4000-8000-000000000001';
 const schedule = '50000000-0000-4000-8000-000000000001';
+const contact = '40000000-0000-4000-8000-000000000001';
+// What the agent route sends on confirm (`booking-create/+server.ts`).
+const agent = (extra: Partial<CreateBookingInput> = {}): CreateBookingInput => ({
+  eventTypeId: eventType,
+  start: slot,
+  attendeeName: 'First',
+  crmContactId: contact,
+  strictContactReference: true,
+  bypassRules: true,
+  replayDuplicate: true,
+  ...extra,
+});
 // 2030-01-07 is a Monday; 10:00 in Lima is 15:00Z.
 const slot = new Date('2030-01-07T15:00:00Z');
 const later = new Date('2030-01-07T17:00:00Z');
@@ -111,14 +124,19 @@ function gate() {
 }
 
 /** Starts a create that stops inside its transaction, after its insert, holding its locks. */
-async function pausedCreate(start = slot) {
+async function pausedCreate(start = slot, extra: Partial<CreateBookingInput> = {}) {
   const reached = gate();
   const release = gate();
   hooks.emit.mockImplementationOnce(async () => {
     reached.open();
     await release.opened;
   });
-  const done = createBooking(ctx, { eventTypeId: eventType, start, attendeeName: 'First' });
+  const done = createBooking(ctx, {
+    eventTypeId: eventType,
+    start,
+    attendeeName: 'First',
+    ...extra,
+  });
   await Promise.race([reached.opened, done]);
   return { done, release: release.open };
 }
@@ -208,6 +226,7 @@ describe.skipIf(!databaseUrl)('calendar writers against native PostgreSQL', () =
       values(${schedule},${org},${R1},'Hours','America/Lima',true,'{}'::jsonb,now(),now())`;
     await app!`insert into sched_availability(id,org_id,schedule_id,days,start_time,end_time,metadata)
       values(${randomUUID()},${org},${schedule},array[1,2,3,4,5],'08:00','18:00','{}'::jsonb)`;
+    await app!`insert into crm_contacts(id,org_id,display_name) values(${contact},${org},'Patient')`;
   });
   afterEach(async () => {
     for (const release of releases) release();
@@ -328,5 +347,47 @@ describe.skipIf(!databaseUrl)('calendar writers against native PostgreSQL', () =
     held.open();
     const results = await Promise.allSettled([holder, forward, reverse]);
     expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled', 'fulfilled']);
+  });
+
+  it('a repeated agent booking returns the first booking and creates one row', async () => {
+    const first = await createBooking(ctx, agent());
+    const again = await createBooking(ctx, agent());
+    expect(first.replayed).toBeUndefined();
+    expect(again).toMatchObject({ id: first.id, replayed: true });
+    expect(await bookingsAt(slot)).toHaveLength(1);
+  });
+
+  it('a concurrent agent repeat waits for the first and returns it', async () => {
+    const first = await pausedCreate(slot, agent());
+    const repeat = createBooking(ctx, agent());
+    const state = await blockedOrSettled(repeat);
+    first.release();
+    const [made, replayed] = await Promise.all([first.done, repeat]);
+    expect(replayed).toMatchObject({ id: made.id, replayed: true });
+    expect(await bookingsAt(slot)).toHaveLength(1);
+    expect(state).toBe('blocked');
+  });
+
+  it('the same contact, service and start with other details is refused', async () => {
+    const first = await createBooking(ctx, agent({ notes: 'first visit' }));
+    await expect(createBooking(ctx, agent({ notes: 'something else' }))).rejects.toMatchObject({
+      name: 'BookingConflictError',
+      conflicts: [{ id: first.id }],
+    });
+    expect(await bookingsAt(slot)).toHaveLength(1);
+  });
+
+  it('a phone-only repeat replays; another start or no contact and no phone books as before', async () => {
+    const byPhone = { crmContactId: null, attendeePhone: '+51 999 888 777' };
+    const first = await createBooking(ctx, agent(byPhone));
+    const again = await createBooking(ctx, agent({ ...byPhone, attendeePhone: '51999888777' }));
+    expect(again).toMatchObject({ id: first.id, replayed: true });
+    const other = await createBooking(ctx, agent({ ...byPhone, start: later }));
+    expect(other.id).not.toBe(first.id);
+    await expect(
+      createBooking(ctx, agent({ crmContactId: null, attendeePhone: null })),
+    ).rejects.toBeInstanceOf(SlotUnavailableError);
+    expect(await bookingsAt(slot)).toHaveLength(1);
+    expect(await bookingsAt(later)).toHaveLength(1);
   });
 });
