@@ -7,6 +7,7 @@
     resetPromptSectionsForAgent,
   } from '$lib/state/features/prompt-sections.svelte';
 
+  const uid = $props.id();
   const agents = $derived(visibleAgents.value);
   const activeAgent = $derived(
     promptSections.agentId ? agents.find((a) => a.id === promptSections.agentId) : null,
@@ -18,9 +19,10 @@
 </script>
 
 <label class="agent-selector">
-  <span class="sr-only">Agent</span>
+  <span id="{uid}-agent" class="sr-only">Agent</span>
   <div class="relative inline-flex items-center nav-pill {activeAgent ? 'active-accent' : ''}">
     <Select
+      labelledBy="{uid}-agent"
       size="sm"
       value={promptSections.agentId ?? ''}
       onchange={handleChange}

@@ -112,6 +112,7 @@
   </div>
 
   <Select
+    ariaLabel={m.common_model()}
     size="sm"
     class="text-[length:var(--font-size-telemetry)] bg-bg3 border border-border rounded px-1 py-0.5 text-foreground"
     fieldClass="mb-2 w-full"

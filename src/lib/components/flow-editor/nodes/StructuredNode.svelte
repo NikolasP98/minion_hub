@@ -11,6 +11,7 @@
   import { sendRequest } from '$lib/services/gateway.svelte';
   import { Braces } from 'lucide-svelte';
   import { onMount } from 'svelte';
+  import * as m from '$lib/paraglide/messages';
 
   let { data, id }: NodeProps & { data: StructuredNodeData } = $props();
 
@@ -68,6 +69,7 @@
     <span class="text-xs font-semibold text-foreground truncate">{data.label || 'Structured'}</span>
   </div>
   <Select
+    ariaLabel={m.common_model()}
     size="sm"
     class="text-[length:var(--font-size-telemetry)] bg-bg3 border border-border rounded px-1 py-0.5 text-foreground"
     fieldClass="mb-1 w-full"

@@ -395,7 +395,12 @@
 {:else if fieldType === 'enum'}
   <div class="flex flex-col gap-1.5 py-1">
     {@render fieldLabel(label, tooltipContent)}
-    <Select class={inputClass} value={String(value ?? '__NONE__')} onchange={onEnumSelect}>
+    <Select
+      ariaLabel={label}
+      class={inputClass}
+      value={String(value ?? '__NONE__')}
+      onchange={onEnumSelect}
+    >
       <option value="__NONE__">{m.config_noneOption()}</option>
       {#each schema.enum ?? [] as option}
         <option value={String(option)}>{String(option)}</option>
@@ -406,6 +411,7 @@
   <div class="flex flex-col gap-1.5 py-1">
     {@render fieldLabel(label, tooltipContent)}
     <Select
+      ariaLabel={label}
       class={inputClass}
       value={value !== undefined ? JSON.stringify(value) : '__NONE__'}
       onchange={onSelectChange}

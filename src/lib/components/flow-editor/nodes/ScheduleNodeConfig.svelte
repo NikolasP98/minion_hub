@@ -1,10 +1,11 @@
 <script lang="ts">
   import { Select } from '$lib/components/ui';
-import { flowEditorState, updateNodeData } from '$lib/state/features/flow-editor.svelte';
+  import { flowEditorState, updateNodeData } from '$lib/state/features/flow-editor.svelte';
   import type { ScheduleNodeData } from '$lib/state/features/flow-editor.svelte';
   import * as m from '$lib/paraglide/messages';
 
   let { nodeId }: { nodeId: string } = $props();
+  const uid = $props.id();
 
   const node = $derived(flowEditorState.nodes.find((n) => n.id === nodeId));
   const data = $derived((node?.data ?? {}) as ScheduleNodeData);
@@ -18,7 +19,10 @@ import { flowEditorState, updateNodeData } from '$lib/state/features/flow-editor
 
 <div class="px-3 py-3 flex flex-col gap-3">
   <div class="flex flex-col gap-1">
-    <span class="text-[length:var(--font-size-caption)] font-medium text-foreground">Run every</span>
+    <span
+      id="{uid}-every"
+      class="text-[length:var(--font-size-caption)] font-medium text-foreground">Run every</span
+    >
     <div class="flex items-center gap-2">
       <input
         type="number"
@@ -30,7 +34,9 @@ import { flowEditorState, updateNodeData } from '$lib/state/features/flow-editor
           set({ every: Number.isFinite(v) && v > 0 ? v : 1 });
         }}
       />
-      <Select size="sm"
+      <Select
+        labelledBy="{uid}-every"
+        size="sm"
         class="text-xs bg-bg3 border border-border rounded px-2 py-1 text-foreground"
         fieldClass="min-w-0 flex-1"
         value={unit}
@@ -48,14 +54,18 @@ import { flowEditorState, updateNodeData } from '$lib/state/features/flow-editor
 
   {#if unit === 'days'}
     <label class="flex flex-col gap-1">
-      <span class="text-[length:var(--font-size-caption)] font-medium text-foreground">At time (optional)</span>
+      <span class="text-[length:var(--font-size-caption)] font-medium text-foreground"
+        >At time (optional)</span
+      >
       <input
         type="time"
         class="w-32 text-xs bg-bg3 border border-border rounded px-2 py-1 text-foreground"
         value={data.atTime ?? ''}
         oninput={(e) => set({ atTime: (e.target as HTMLInputElement).value || undefined })}
       />
-      <p class="text-[length:var(--font-size-telemetry)] text-muted leading-snug">{m.flowcfg_atTimeDesc()}</p>
+      <p class="text-[length:var(--font-size-telemetry)] text-muted leading-snug">
+        {m.flowcfg_atTimeDesc()}
+      </p>
     </label>
   {/if}
 

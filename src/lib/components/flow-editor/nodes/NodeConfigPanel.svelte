@@ -171,12 +171,14 @@
               {/if}
             {:else}
               <label
+                id="cfg-{field.key}-label"
                 for="cfg-{field.key}"
                 class="text-[length:var(--font-size-caption)] font-medium text-foreground"
                 >{field.label}</label
               >
               {#if field.type === 'select'}
                 <Select
+                  labelledBy="cfg-{field.key}-label"
                   size="sm"
                   id="cfg-{field.key}"
                   class="text-xs bg-bg3 border border-border rounded px-2 py-1 text-foreground"
@@ -210,6 +212,7 @@
                 />
               {:else if field.type === 'channel'}
                 <Select
+                  labelledBy="cfg-{field.key}-label"
                   size="sm"
                   id="cfg-{field.key}"
                   class="text-xs bg-bg3 border border-border rounded px-2 py-1 text-foreground capitalize"

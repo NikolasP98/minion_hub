@@ -123,6 +123,7 @@
         {#each rows as row, i (i)}
           <div class="flex items-center gap-2 rounded-lg border border-border bg-bg3 p-2">
             <Select
+              ariaLabel={m.brains_access_type()}
               size="sm"
               fieldClass="w-28 shrink-0"
               bind:value={row.principalType}
@@ -133,7 +134,12 @@
               ]}
             />
             {#if row.principalType === 'role'}
-              <Select size="sm" fieldClass="min-w-0 flex-1" bind:value={row.principalId}>
+              <Select
+                ariaLabel={m.brains_access_principal()}
+                size="sm"
+                fieldClass="min-w-0 flex-1"
+                bind:value={row.principalId}
+              >
                 <option value="">{m.brains_access_principal_ph()}</option>
                 {#each roles as r (r.key)}<option value={r.key}>{r.name}</option>{/each}
               </Select>
@@ -146,6 +152,7 @@
               />
             {/if}
             <Select
+              ariaLabel={m.brains_access_level()}
               size="sm"
               fieldClass="w-24 shrink-0"
               bind:value={row.level}

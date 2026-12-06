@@ -213,7 +213,7 @@
               placeholder={m.workshop_exp_name()}
               class="flex-1 h-[var(--control-height-sm)] rounded border border-border bg-bg3 px-2 text-xs font-mono outline-none"
             />
-            <Select bind:value={p.modelId} size="sm" class="font-mono">
+            <Select ariaLabel={m.common_model()} bind:value={p.modelId} size="sm" class="font-mono">
               {#each models as mo (mo.id)}<option value={mo.id}>{mo.name}</option>{/each}
             </Select>
             <Button
@@ -282,7 +282,7 @@
         </div>
         <div class="flex items-center gap-3">
           <span class="text-muted w-28">{m.workshop_exp_style()}</span>
-          <Select bind:value={style} size="sm">
+          <Select ariaLabel={m.workshop_exp_style()} bind:value={style} size="sm">
             {#each STYLES as s (s)}<option value={s}>{s}</option>{/each}
           </Select>
         </div>

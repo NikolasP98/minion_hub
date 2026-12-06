@@ -4,6 +4,7 @@
   import { promptSections } from '$lib/state/features/prompt-sections.svelte';
   import type { PromptMode } from '@minion-stack/shared';
 
+  const uid = $props.id();
   const modes: PromptMode[] = ['full', 'minimal', 'none'];
 
   function handleModeChange(value: string | number) {
@@ -15,8 +16,9 @@
   <AgentSelector />
   <div class="h-4 w-px bg-border/60"></div>
   <label class="flex items-center gap-1.5 text-xs text-muted">
-    <span class="font-medium">Mode</span>
+    <span id="{uid}-mode" class="font-medium">Mode</span>
     <Select
+      labelledBy="{uid}-mode"
       size="sm"
       value={promptSections.mode}
       onchange={handleModeChange}
