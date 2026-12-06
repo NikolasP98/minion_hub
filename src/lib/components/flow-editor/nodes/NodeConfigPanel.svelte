@@ -173,7 +173,6 @@
               <label
                 id="cfg-{field.key}-label"
                 for="cfg-{field.key}"
-                id="cfg-{field.key}-label"
                 class="text-[length:var(--font-size-caption)] font-medium text-foreground"
                 >{field.label}</label
               >
