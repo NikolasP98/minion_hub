@@ -60,3 +60,50 @@
     </div>
   {/snippet}
 </Story>
+
+<!-- Both fixtures mirror EventTypeEditor's before-buffer label and field styles.
+     Keep the viewport and hover state identical when capturing visual evidence. -->
+{#snippet eventTypeBuffer(native: boolean)}
+  <label class="event-buffer">
+    <span id="sb-event-buffer" class="t-caption">Buffer before (min)</span>
+    {#if native}
+      <input type="number" class="event-buffer-input" value={5} />
+    {:else}
+      <NumberInput
+        presentation="bare"
+        labelledBy="sb-event-buffer"
+        class="event-buffer-input"
+        value={5}
+      />
+    {/if}
+  </label>
+{/snippet}
+
+<Story name="Event type buffer before migration">
+  {#snippet template()}
+    {@render eventTypeBuffer(true)}
+  {/snippet}
+</Story>
+
+<Story name="Event type buffer after migration">
+  {#snippet template()}
+    {@render eventTypeBuffer(false)}
+  {/snippet}
+</Story>
+
+<style>
+  .event-buffer {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    width: calc(var(--space-12) * 5);
+  }
+  .event-buffer :global(.event-buffer-input) {
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-lg);
+    padding: var(--space-2) var(--space-2);
+    background: var(--color-card);
+    font-size: var(--font-size-body);
+    width: 100%;
+  }
+</style>
