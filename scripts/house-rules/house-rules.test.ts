@@ -107,6 +107,32 @@ describe('house rules harness', () => {
     });
   });
 
+  it('counts an unsafe write handler even if a different method parses its body', () => {
+    const file = 'src/routes/api/mixed/+server.ts';
+    const root = fixtureRoot({
+      [file]: `
+        export const POST = async ({request}) => parseBody(request, schema);
+        const unsafe = async ({request}) => request . json ();
+        export { unsafe as PATCH };
+        export const DELETE = async (event) => event.request.json();
+        export const GET = async ({request}) => request.json();
+      `,
+    });
+    expect(scan(RULES, root)['raw-request-json']).toEqual({ [file]: 2 });
+  });
+
+  it('counts braced and spaced handwritten 401s but not comments or strings', () => {
+    const guard = 'src/routes/api/auth-fixture/+server.ts';
+    const text = 'src/routes/api/text-fixture/+server.ts';
+    const root = fixtureRoot({
+      [guard]: `if ( !ctx ) { throw error ( 401, 'missing context'); }
+        if (!other) throw error(401);`,
+      [text]: `const example = "if (!ctx) throw error(401)";
+        // if (!ctx) throw error(401)`,
+    });
+    expect(scan(RULES, root)['hand-401']).toEqual({ [guard]: 2 });
+  });
+
   it('D2: a lowered count with an unchanged baseline is stale', () => {
     expect(diff({ r: { 'a.ts': 1 } }, { r: { 'a.ts': 2 } })).toEqual([
       { rule: 'r', file: 'a.ts', kind: 'stale', was: 2, now: 1 },

@@ -38,7 +38,12 @@ describe('write inventory', () => {
   it('the real tree equals the committed inventory', () => {
     const { found } = inventory(ROOT);
     if (process.env.HOUSE_RULES_INIT === '1')
-      save(mergeInventory(found, { todoCeiling: found.length, entries: [] }));
+      save(
+        mergeInventory(found, {
+          ...JSON.parse(readFileSync(PATH, 'utf8')),
+          todoCeiling: found.length,
+        }),
+      );
     const committed: Inventory = JSON.parse(readFileSync(PATH, 'utf8'));
     if (process.env.HOUSE_RULES_UPDATE === '1') {
       const next = mergeInventory(found, committed);
@@ -57,7 +62,7 @@ describe('write inventory', () => {
       'src/routes/api/widgets/[id]/+server.ts':
         'export const PATCH: RequestHandler = async ({ locals }) => { const ctx = getCoreCtx(locals); return json({}); };\nexport const GET = () => json({});',
       'src/routes/api/gadgets/(g)/+server.ts':
-        "export const POST: RequestHandler = async (e) => { await requireOrgCapability(e, 'crm', 'edit'); return json({}); };",
+        "import { requireOrgCapability } from '$server/services/rbac.service'; export const POST: RequestHandler = async (e) => { await requireOrgCapability(e, 'crm', 'edit'); return json({}); };",
       'src/routes/api/pos/tickets/+server.ts': 'export const POST = async () => json({});',
     });
     const { found, stats } = inventory(root);
@@ -78,6 +83,29 @@ describe('write inventory', () => {
     expect(h.DELETE).toContain('return 1');
     expect(h.PUT).not.toContain('requireOrgCapability');
     expect(urlFor('src/routes/api/a/(grp)/[id]/b/[...path]/+server.ts')).toBe('/api/a/x/b/x');
+  });
+
+  it('lists external and locally imported write exports without borrowing another handler guard', () => {
+    const a = 'src/routes/api/customa/+server.ts';
+    const b = 'src/routes/api/customb/+server.ts';
+    const root = fixtureRoot({
+      [a]: "export { run as POST } from './forwarded';",
+      [b]: `
+        import { requireOrgCapability } from '$server/services/rbac.service';
+        import { send } from './forwarded';
+        export const PUT = send;
+        export async function PATCH(e) { await requireOrgCapability(e, 'crm', 'edit'); return json({}); }
+        export const DELETE = async (e) => { if (e.locals.active) await requireOrgCapability(e, 'crm', 'edit'); return json({}); };
+        export const POST = async () => { const unused = requireOrgCapability; return json({}); };
+      `,
+    });
+    const { found, stats } = inventory(root);
+    expect(stats.handlers).toBe(5);
+    expect(found.map((e) => [e.file, e.methods])).toEqual([
+      [a, ['POST']],
+      [b, ['DELETE', 'POST', 'PUT']],
+    ]);
+    expect(found.map((e) => e.unresolvedMethods)).toEqual([['POST'], ['PUT']]);
   });
 
   it('D12: diffInventory reports changed, stale and a todo count above the ceiling', () => {
