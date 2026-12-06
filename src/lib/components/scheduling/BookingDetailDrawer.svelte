@@ -13,13 +13,10 @@
     ArrowRight,
     Ban,
     Check,
-    ChevronDown,
-    ChevronUp,
     Pencil,
     Plus,
     ShoppingCart,
     Trash2,
-    Ungroup,
     UserX,
     X,
   } from 'lucide-svelte';
@@ -47,6 +44,7 @@
   import type { CalTag } from '$lib/components/scheduling/calendar/types';
   import PlanScheduleWarning from '$lib/components/pos/PlanScheduleWarning.svelte';
   import BookingCustomFields from './BookingCustomFields.svelte';
+  import BookingServiceActions from './BookingServiceActions.svelte';
   import ReconfirmSection from './ReconfirmSection.svelte';
   import type { ReconfirmCase } from './ReconfirmSection.svelte';
   import type { BookingCustomValues } from './kit/booking-custom-values.svelte';
@@ -1190,19 +1188,15 @@
         <ul class="svc-list">
           {#each svcRows as row, idx (row.id)}
             {@const inactive = isInactiveMemberStatus(row.status)}
-            {@const rowBusy = svcBusyId === row.id}
             <li class="svc-row" class:is-inactive={inactive}>
               <span class="t-caption svc-idx" aria-hidden="true">{idx + 1}</span>
-              <div class="svc-info">
-                <span class="t-body svc-title" title={row.title}>{row.title}</span>
-                <span class="t-caption svc-mins">
-                  {m.cal_visit_member_length({ minutes: row.minutes })}
-                </span>
-              </div>
+              <span class="t-body svc-title" id="svc-title-{row.id}" title={row.title}
+                >{row.title}</span
+              >
               <!-- What this service costs, or took: the amount charged once it
                    is paid, its list price while it is not, and the funding
                    source in place of a price when the till is not the payer. -->
-              <span class="t-caption svc-money">
+              <span class="t-body svc-money">
                 {#if row.paid}
                   {formatMoney(row.paidAmount, row.currency ?? undefined)}
                 {:else if row.funding === 'grant'}
@@ -1215,63 +1209,36 @@
                   —
                 {/if}
               </span>
-              <div class="svc-chips">
-                <Badge size="sm" {...statusBadge(row.status)}>{statusLabel(row.status)}</Badge>
-                {#if row.paid}
-                  <Badge size="sm" variant="semantic" value="success">
-                    {m.sched_detail_service_paid()}
-                  </Badge>
-                {:else}
-                  <Badge size="sm">{m.sched_detail_service_unpaid()}</Badge>
+              <div class="svc-line2">
+                <div class="svc-meta">
+                  <span class="t-caption svc-mins">
+                    {m.cal_visit_member_length({ minutes: row.minutes })}
+                  </span>
+                  <Badge size="sm" {...statusBadge(row.status)}>{statusLabel(row.status)}</Badge>
+                  {#if row.paid}
+                    <Badge size="sm" variant="semantic" value="success">
+                      {m.sched_detail_service_paid()}
+                    </Badge>
+                  {:else}
+                    <Badge size="sm">{m.sched_detail_service_unpaid()}</Badge>
+                  {/if}
+                </div>
+                {#if canEdit}
+                  <div class="svc-acts">
+                    <BookingServiceActions
+                      service={row.title}
+                      busy={svcBusyId !== null}
+                      first={idx === 0}
+                      last={idx === svcRows.length - 1}
+                      onlyService={svcRows.length <= 1}
+                      removeBlocked={!canRemoveService(row.referenced)}
+                      onreorder={(direction) => reorderService(idx, direction)}
+                      onseparate={() => separateService(row)}
+                      onremove={() => openRemove(row)}
+                    />
+                  </div>
                 {/if}
               </div>
-              {#if canEdit}
-                <div class="svc-acts">
-                  <Button
-                    shape="icon"
-                    size="xs"
-                    variant="ghost"
-                    aria-label={m.sched_detail_service_move_up()}
-                    disabled={rowBusy || !!svcBusyId || idx === 0}
-                    onclick={() => reorderService(idx, -1)}
-                  >
-                    <ChevronUp size={iconSizes.xs} />
-                  </Button>
-                  <Button
-                    shape="icon"
-                    size="xs"
-                    variant="ghost"
-                    aria-label={m.sched_detail_service_move_down()}
-                    disabled={rowBusy || !!svcBusyId || idx === svcRows.length - 1}
-                    onclick={() => reorderService(idx, 1)}
-                  >
-                    <ChevronDown size={iconSizes.xs} />
-                  </Button>
-                  <Button
-                    shape="icon"
-                    size="xs"
-                    variant="ghost"
-                    aria-label={m.sched_detail_service_separate()}
-                    disabled={rowBusy || !!svcBusyId || svcRows.length <= 1}
-                    onclick={() => separateService(row)}
-                  >
-                    <Ungroup size={iconSizes.xs} />
-                  </Button>
-                  <Button
-                    shape="icon"
-                    size="xs"
-                    variant="ghost"
-                    aria-label={m.sched_detail_service_remove()}
-                    title={canRemoveService(row.referenced)
-                      ? undefined
-                      : m.sched_detail_service_remove_blocked()}
-                    disabled={rowBusy || !!svcBusyId || !canRemoveService(row.referenced)}
-                    onclick={() => openRemove(row)}
-                  >
-                    <Trash2 size={iconSizes.xs} />
-                  </Button>
-                </div>
-              {/if}
             </li>
           {/each}
         </ul>
@@ -1308,66 +1275,70 @@
             {#each productRows as row (row.productId)}
               {@const rowBusy = productBusyId === row.productId}
               <li class="svc-row">
-                <!-- Same subgrid cells as a service row (idx | info | money | chips |
-                     acts): the index slot stays empty and the qty stepper rides in
-                     the info cell under the name, where a service shows its minutes. -->
+                <!-- Same cells as a service row: the index slot stays empty and the
+                     qty stepper opens the detail line, where a service shows its minutes. -->
                 <span class="svc-idx" aria-hidden="true"></span>
-                <div class="svc-info">
-                  <span class="t-body svc-title" title={row.name}>{row.name}</span>
-                  {#if canEdit}
-                    <div class="row">
-                      <Button
-                        shape="icon"
-                        size="xs"
-                        variant="ghost"
-                        aria-label={m.sched_detail_product_qty_decrease()}
-                        disabled={rowBusy || row.qty <= 1}
-                        onclick={() => setProductQty(row.productId, row.qty - 1)}
-                      >
-                        −
-                      </Button>
-                      <span class="t-caption">{row.qty}</span>
-                      <Button
-                        shape="icon"
-                        size="xs"
-                        variant="ghost"
-                        aria-label={m.sched_detail_product_qty_increase()}
-                        disabled={rowBusy}
-                        onclick={() => setProductQty(row.productId, row.qty + 1)}
-                      >
-                        +
-                      </Button>
-                    </div>
-                  {:else}
-                    <span class="t-caption">× {row.qty}</span>
-                  {/if}
-                </div>
-                <span class="t-caption svc-money">
+                <span class="t-body svc-title" id="svc-title-p-{row.productId}" title={row.name}
+                  >{row.name}</span
+                >
+                <span class="t-body svc-money">
                   {row.unitPrice !== null ? formatMoney(row.unitPrice * row.qty) : '—'}
                 </span>
-                <div class="svc-chips">
-                  {#if row.paid}
-                    <Badge size="sm" variant="semantic" value="success">
-                      {m.sched_detail_service_paid()}
-                    </Badge>
-                  {:else}
-                    <Badge size="sm">{m.sched_detail_service_unpaid()}</Badge>
+                <div class="svc-line2">
+                  <div class="svc-meta">
+                    {#if canEdit}
+                      <div class="svc-qty">
+                        <Button
+                          shape="icon"
+                          size="xs"
+                          variant="ghost"
+                          aria-label={m.sched_detail_product_qty_decrease()}
+                          aria-describedby="svc-title-p-{row.productId}"
+                          disabled={rowBusy || row.qty <= 1}
+                          onclick={() => setProductQty(row.productId, row.qty - 1)}
+                        >
+                          −
+                        </Button>
+                        <span class="t-caption">{row.qty}</span>
+                        <Button
+                          shape="icon"
+                          size="xs"
+                          variant="ghost"
+                          aria-label={m.sched_detail_product_qty_increase()}
+                          aria-describedby="svc-title-p-{row.productId}"
+                          disabled={rowBusy}
+                          onclick={() => setProductQty(row.productId, row.qty + 1)}
+                        >
+                          +
+                        </Button>
+                      </div>
+                    {:else}
+                      <span class="t-caption svc-mins">× {row.qty}</span>
+                    {/if}
+                    {#if row.paid}
+                      <Badge size="sm" variant="semantic" value="success">
+                        {m.sched_detail_service_paid()}
+                      </Badge>
+                    {:else}
+                      <Badge size="sm">{m.sched_detail_service_unpaid()}</Badge>
+                    {/if}
+                  </div>
+                  {#if canEdit}
+                    <div class="svc-acts">
+                      <Button
+                        shape="icon"
+                        size="xs"
+                        variant="ghost"
+                        aria-label={m.sched_detail_product_remove()}
+                        aria-describedby="svc-title-p-{row.productId}"
+                        disabled={rowBusy}
+                        onclick={() => removeProduct(row.productId)}
+                      >
+                        <Trash2 size={iconSizes.xs} />
+                      </Button>
+                    </div>
                   {/if}
                 </div>
-                {#if canEdit}
-                  <div class="svc-acts">
-                    <Button
-                      shape="icon"
-                      size="xs"
-                      variant="ghost"
-                      aria-label={m.sched_detail_product_remove()}
-                      disabled={rowBusy}
-                      onclick={() => removeProduct(row.productId)}
-                    >
-                      <Trash2 size={iconSizes.xs} />
-                    </Button>
-                  </div>
-                {/if}
               </li>
             {/each}
           </ul>
@@ -1615,6 +1586,7 @@
         <textarea
           class="txt"
           rows="3"
+          aria-label={m.sched_detail_notes()}
           bind:value={notes.value}
           onblur={() => {
             if (!detailIsCurrent) return;
@@ -1946,12 +1918,13 @@
   .wrap {
     flex-wrap: wrap;
   }
-  /* Services: one bordered list, rows on a shared column grid (index · service
-     + minutes · money · status/paid chips · actions) so money, chips and
-     actions line up down the list instead of wrapping after each title. */
+  /* Services and products: one bordered list of cards. Each card reads top-down by
+     importance: the name and what it costs, then quieter details (minutes or quantity,
+     status, paid), then the actions, grouped by what they change (order · membership ·
+     removal). The name keeps the row's full width beside the price at any drawer width. */
   .svc-list {
-    display: grid;
-    grid-template-columns: max-content minmax(0, 1fr) max-content max-content max-content;
+    display: flex;
+    flex-direction: column;
     margin: 0;
     padding: 0;
     list-style: none;
@@ -1962,46 +1935,68 @@
   }
   .svc-row {
     display: grid;
-    grid-template-columns: subgrid;
-    grid-column: 1 / -1;
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
+    grid-template-areas:
+      'idx title money'
+      '.   line2 line2';
     align-items: center;
     column-gap: var(--space-3);
+    row-gap: var(--space-1);
     padding: var(--space-2) var(--space-3);
   }
   .svc-row + .svc-row {
     border-top: 1px solid var(--color-border);
   }
   .svc-idx {
+    grid-area: idx;
+    align-self: start;
     color: var(--color-text-tertiary);
     font-variant-numeric: tabular-nums;
     min-width: 1ch;
     text-align: right;
   }
-  .svc-info {
+  .svc-title {
+    grid-area: title;
+    font-weight: var(--font-weight-medium);
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+  }
+  .svc-money {
+    grid-area: money;
+    align-self: start;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+  /* Keep details and actions apart if unusually long labels need more room. */
+  .svc-line2 {
+    grid-area: line2;
     display: flex;
-    flex-direction: column;
-    gap: var(--space-0-5);
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-1) var(--space-3);
     min-width: 0;
   }
-  .svc-title {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .svc-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-2);
+    min-width: 0;
   }
   .svc-mins {
     color: var(--color-text-tertiary);
     font-variant-numeric: tabular-nums;
   }
-  .svc-money {
-    color: var(--color-text-secondary);
-    font-variant-numeric: tabular-nums;
-    text-align: right;
-  }
-  .svc-chips {
+  .svc-qty {
     display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: var(--space-0-5);
+    align-items: center;
+    gap: var(--space-1);
+    font-variant-numeric: tabular-nums;
   }
   .svc-row.is-inactive .svc-title {
     text-decoration: line-through;
@@ -2009,10 +2004,9 @@
   }
   .svc-acts {
     display: flex;
+    margin-left: auto;
     align-items: center;
-    gap: var(--space-0-5);
-    padding-left: var(--space-2);
-    border-left: 1px solid var(--color-border);
+    justify-content: flex-end;
   }
   .svc-foot {
     display: flex;

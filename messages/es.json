@@ -6982,6 +6982,7 @@
   "sched_detail_service_overlap_message": "¿Agregar este servicio de todos modos?",
   "sched_detail_service_overlap_title": "Se superpone con otra cita",
   "sched_detail_service_paid": "Pagado",
+  "sched_detail_service_actions": "Acciones para {service}",
   "sched_detail_service_remove": "Quitar",
   "sched_detail_service_remove_blocked": "Ya está pagado, facturado o consumido: cancélalo o sepáralo en su lugar",
   "sched_visit_last_service": "Una cita debe conservar al menos un servicio.",
