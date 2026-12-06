@@ -2346,6 +2346,49 @@ export const COMPONENT_DESIGN_REGISTRY = [
     },
   ),
   component(
+    'form.party-picker',
+    '$lib/components/crm/PartyPicker.svelte',
+    {},
+    ['search', 'selected', 'browse', 'create'],
+    ['color.field.*', 'space.control.*'],
+    undefined,
+    {
+      summary:
+        'Find a CRM party by typing into a field or browsing the shared picker. Use form.customer-picker for checkout where document and phone requirements must be visible.',
+      keywords: ['party', 'contact', 'customer', 'supplier', 'contraparte', 'CRM'],
+      a11y: {
+        role: 'textbox and a button that opens the named party-picker dialog',
+        name: 'the supplied visible label, or the localized "Search parties…" fallback',
+        keys: ['Tab to Browse parties', 'Enter or Space to open the dialog'],
+      },
+      do: ['Pass a visible label when the form distinguishes the party role, such as Supplier'],
+      dont: ['Use it to create a stock item or pick a sellable'],
+      example: 'components-forms-partypicker--search-field',
+    },
+  ),
+  component(
+    'form.stock-item-picker',
+    '$lib/components/stock/StockItemPicker.svelte',
+    { selectionMode: ['single', 'multiple'] },
+    ['open', 'empty', 'selected', 'create'],
+    ['color.surface.*', 'color.field.*', 'space.control.*'],
+    undefined,
+    {
+      summary:
+        'Browse stocked items by code, name and unit of measure with overlay.picker. Pass the allowed rows and optionally let authorized users create a missing item.',
+      keywords: ['stock item', 'inventory', 'SKU', 'material', 'artículo', 'warehouse'],
+      a11y: {
+        role: 'dialog through overlay.picker',
+        name: 'the supplied title or the localized "Add items" default',
+        keys: ['Escape closes', 'see overlay.picker for row navigation and selection'],
+        focus: 'the shared picker returns focus to the opener when it closes',
+      },
+      do: ['Supply a named opener and bind `open` to its state'],
+      dont: ['Use it to choose a warehouse, unit of measure or sales procedure'],
+      example: 'components-forms-stockitempicker--open',
+    },
+  ),
+  component(
     'form.customer-picker',
     '$lib/components/pos/CustomerPicker.svelte',
     {},
@@ -2586,6 +2629,48 @@ export const COMPONENT_DESIGN_REGISTRY = [
       do: ['Render the panel from the `collapseLevel` it receives'],
       dont: ['Nest splitters for one page'],
       example: 'components-navigation-splitter--expanded',
+    },
+  ),
+  component(
+    'feedback.live-indicator',
+    '$lib/components/LiveIndicator.svelte',
+    {},
+    ['default label', 'custom label and interval'],
+    ['color.status.*', 'color.text.*', 'type.caption'],
+    undefined,
+    {
+      summary:
+        'A visible Live label with a pulsing dot and an interval hint. The parent owns refreshing the data.',
+      keywords: ['live', 'polling', 'refresh', 'status', 'en vivo'],
+      a11y: {
+        role: 'static text, not a live region',
+        name: 'the supplied label or the localized "Live" default',
+      },
+      do: ['Pass the actual polling interval in milliseconds'],
+      dont: ['Assume rendering the indicator starts polling or announces an update'],
+      example: 'components-shared-liveindicator--default',
+    },
+  ),
+  component(
+    'primitive.channel-brand-icon',
+    '$lib/components/channels/ChannelBrandIcon.svelte',
+    {},
+    ['known brand', 'alias', 'initial fallback'],
+    ['color.text.*', 'icon.size.*'],
+    undefined,
+    {
+      summary:
+        "Render a channel's brand mark or its initial when it has no known mark. Known aliases share their brand path.",
+      keywords: ['channel', 'brand', 'icon', 'WhatsApp', 'Telegram', 'Gmail'],
+      a11y: {
+        role: 'named SVG graphic',
+        name: 'the channel identifier',
+      },
+      do: [
+        'Pair the graphic with readable channel text when the surrounding UI needs identification',
+      ],
+      dont: ['Rely on this graphic to label an icon-only action'],
+      example: 'components-channels-channelbrandicon--known-brands',
     },
   ),
   component(
