@@ -147,13 +147,13 @@
     transition: all var(--duration-normal);
   }
 
-  .steps-list :global(.step-trigger[data-current]) .step-indicator {
+  .steps-list :global(.step-trigger[data-current] .step-indicator) {
     border-color: var(--color-accent);
     color: var(--color-link);
     background: color-mix(in srgb, var(--color-accent) 12%, transparent);
   }
 
-  .steps-list :global(.step-trigger[data-complete]) .step-indicator {
+  .steps-list :global(.step-trigger[data-complete] .step-indicator) {
     border-color: var(--color-accent);
     background: var(--color-accent);
     color: var(--color-on-accent);
@@ -165,12 +165,12 @@
     transition: color var(--duration-fast);
   }
 
-  .steps-list :global(.step-trigger[data-current]) .step-label {
+  .steps-list :global(.step-trigger[data-current] .step-label) {
     color: var(--color-foreground);
     font-weight: 600;
   }
 
-  .steps-list :global(.step-trigger[data-complete]) .step-label {
+  .steps-list :global(.step-trigger[data-complete] .step-label) {
     color: var(--color-foreground);
   }
 
@@ -182,7 +182,7 @@
     min-width: var(--space-3);
   }
 
-  .steps-list :global(.step-trigger[data-complete]) ~ .step-separator {
+  .steps-list :global(.step-trigger[data-complete] ~ .step-separator) {
     background: var(--color-accent);
   }
 </style>
