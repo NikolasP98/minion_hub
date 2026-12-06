@@ -17,8 +17,9 @@
    * should import Select and its string-valued contract from `@minion-stack/ui`.
    */
   // TODO(handoff): the name (`label`, `aria-label` or `aria-labelledby`) is still optional here.
-  // Requiring it by type, as ComboboxName does, reds 116 call sites in 62 files, so it was left
-  // out of AI-ready S4 (meta proposals/2026-11-28-hub-components-ai-ready.md, Fix item 4; S4b).
+  // Call sites without one are counted by the design-lint `unnamed-select` ceiling (98 at gap 5a);
+  // gaps 5b/5c name them, 5d requires the name by type here once the count is 0 (meta
+  // proposals/2026-11-28-hub-components-ai-ready.md).
   export interface SelectProps {
     value?: SelectValue;
     options?: SelectOption[];

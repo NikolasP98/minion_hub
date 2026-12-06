@@ -321,6 +321,7 @@ export const COMPONENT_DESIGN_REGISTRY = [
       ],
       dont: [
         'Hand-write <select> (lint: native-select)',
+        'Leave a hub $lib/components/ui Select unnamed (lint: unnamed-select)',
         'Use it for searchable or long lists: use the hub Combobox or Picker',
       ],
       example: 'atoms-inputs-select--default',

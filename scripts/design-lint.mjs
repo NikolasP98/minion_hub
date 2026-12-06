@@ -73,6 +73,15 @@ function inputKind(attrs) {
   }
   return 'text';
 }
+// The hub's own Select (`$lib/components/ui`), not the package one, which requires a name by type.
+const HUB_SELECT_IMPORT =
+  /import\s*\{[^}]*\bSelect\b[^}]*\}\s*from\s*'\$lib\/components\/ui'|import\s+Select\s+from\s*'[^']*\/Select\.svelte'/;
+const SELECT_TAG = /<Select\b(?<attrs>(?:[^>{]|\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\})*)>/g;
+// shortcut: any spread counts as named (a hub FormField's control props carry aria-labelledby);
+// the gap-5d type flip checks spreads for real.
+const SELECT_NAMED =
+  /(?<![\w-])(?:label|labelledBy|ariaLabel|aria-label|aria-labelledby)=|\{(?:label|labelledBy|ariaLabel)\}|\{\.\.\./;
+
 const inputRule = (kind, desc) => ({
   desc,
   test: RAW_MARKUP,
@@ -214,6 +223,14 @@ const RULES = {
     'date',
     'raw date/time <input> outside ui/ — no DateInput/TimeInput until S7: use DateRangeControls for a range, else keep it inside FormField so it has an accessible name',
   ),
+  'unnamed-select': {
+    desc: 'hub <Select> with no label / labelledBy / aria-label — name it (labelledBy for a visible <label for>); the type will require one once this reaches 0',
+    test: RAW_MARKUP,
+    code: true,
+    re: SELECT_TAG,
+    filter: (match) =>
+      HUB_SELECT_IMPORT.test(match.input) && !SELECT_NAMED.test(match.groups.attrs),
+  },
   'raw-control-height': {
     desc: 'raw 20–48px height outside ui/ — use a --control-height-* token',
     test: (file) => /\.(svelte|css)$/.test(file) && !PRIMITIVE_DIR.test(file),
