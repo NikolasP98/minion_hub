@@ -103,7 +103,8 @@ beforeAll(async () => {
   await client.exec(`CREATE ROLE app_ledger; CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
     CREATE TABLE fin_invoices (id uuid PRIMARY KEY, org_id text NOT NULL, provider_ref text);
     CREATE TABLE fin_products (id uuid PRIMARY KEY, org_id text NOT NULL, name text NOT NULL);
-    CREATE TABLE sched_bookings (id uuid PRIMARY KEY, org_id text NOT NULL, start_time timestamptz NOT NULL, product_id uuid);
+    CREATE TABLE sched_bookings (id uuid PRIMARY KEY, org_id text NOT NULL, start_time timestamptz NOT NULL, product_id uuid, metadata jsonb NOT NULL DEFAULT '{}');
+    CREATE TABLE pos_ticket_lines (id uuid PRIMARY KEY, org_id text NOT NULL, booking_id uuid);
     CREATE TABLE stk_items (id uuid PRIMARY KEY, org_id text NOT NULL, units_per_stock_uom numeric, is_stock_item boolean default true,
       code text NOT NULL DEFAULT 'FIXTURE-ITEM', name text NOT NULL DEFAULT 'Fixture Item');
     CREATE TABLE stk_warehouses (id uuid PRIMARY KEY, org_id text NOT NULL, archived_at timestamptz, name text not null default 'Almacén Principal');
@@ -156,7 +157,7 @@ beforeEach(async () => {
   boundaries.afterTransaction.mockReset();
   boundaries.role = 'owner';
   await client.exec(
-    'TRUNCATE stk_ledger, stk_bins, stk_entry_lines, stk_entries, fin_invoices, stk_items, stk_warehouses, fin_products, sched_bookings CASCADE',
+    'TRUNCATE stk_ledger, stk_bins, stk_entry_lines, stk_entries, fin_invoices, stk_items, stk_warehouses, fin_products, sched_bookings, pos_ticket_lines CASCADE',
   );
   await client.query('INSERT INTO fin_invoices VALUES ($1,$2,$3)', [
     INVOICE,
@@ -309,6 +310,40 @@ describe('appointment stock checkpoint posting on embedded PostgreSQL', () => {
     expect((await client.query('select count(*)::int as n from stk_ledger')).rows).toEqual([
       { n: 4 },
     ]);
+  });
+
+  it('preserves a live sale-issued mark on both booking completion and manual draft retry', async () => {
+    vi.stubEnv('HUB_STOCK_CHECKPOINT_135_ORG_IDS', ORG);
+    await fixture({ mixed: true });
+    await client.query('update stk_bins set qty=0 where item_id=$1', [ITEM_OPEN]);
+    const failed = await realize();
+    expect(failed.stockWarning?.code).toBe('negative_stock');
+    if (!failed.entry) throw new Error('expected the pre-sale stock draft');
+
+    const lineId = randomUUID();
+    await client.query('insert into pos_ticket_lines values ($1,$2,$3)', [lineId, ORG, BOOKING]);
+    await client.query('update sched_bookings set metadata = $2 where id=$1', [
+      BOOKING,
+      {
+        issuedAtSale: { ticketId: randomUUID(), lineId, humanId: 'POS-FIXTURE', at },
+      },
+    ]);
+    await client.query('update stk_bins set qty=10 where item_id=$1', [ITEM_OPEN]);
+
+    await expect(submitEntry(ctx, failed.entry.id, actor)).rejects.toMatchObject({
+      code: 'booking_stock_issued_at_sale',
+    });
+    expect(await realize()).toMatchObject({
+      entry: null,
+      realized: 0,
+      issuedAtSale: { humanId: 'POS-FIXTURE' },
+    });
+    expect((await client.query('select status from stk_accruals order by item_id')).rows).toEqual([
+      { status: 'released' },
+      { status: 'released' },
+    ]);
+    expect((await client.query('select id from stk_ledger')).rows).toEqual([]);
+    expect((await client.query('select id from stk_checkpoint_skips')).rows).toEqual([]);
   });
 });
 

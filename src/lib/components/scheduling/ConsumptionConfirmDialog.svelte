@@ -117,10 +117,7 @@
         accruals: AccrualRow[];
         issuedAtSale?: { humanId: string } | null;
         checkpoints?: unknown;
-      }>(
-        `/api/stock/accruals?source=booking&sourceId=${id}&status=open`,
-        { accruals: [] },
-      ),
+      }>(`/api/stock/accruals?source=booking&sourceId=${id}&status=open`, { accruals: [] }),
       // TODO(handoff): the defaults read posts stk_consumption item ids
       // straight through, but `resolveConsumptionLines` (stock.service.ts) does
       // NOT explode a composite/recipe item into its stock leaves the way

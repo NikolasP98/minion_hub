@@ -24,6 +24,7 @@ import {
   type StockCheckpointSkip,
 } from './stock-checkpoints';
 import { settleCheckpointBookingAccruals } from './stock-booking-settlement';
+import { issuedAtSaleOf, liveSaleMarkInTx } from './pos/sale-appointments';
 import { emitHubEvent } from '$server/events/emit';
 import {
   stkItems,
@@ -1172,22 +1173,31 @@ export async function submitEntryInTx(
   const sourceMetadata = entry.metadata as { source?: unknown; sourceId?: unknown };
   let physicalAt = enabled ? options.physicalAt : undefined;
   if (enabled && type === 'issue' && sourceMetadata.source === 'booking') {
-    const booking =
-      typeof sourceMetadata.sourceId === 'string'
-        ? await checkpointBookingFacts(tx, orgId, sourceMetadata.sourceId)
-        : null;
+    const bookingId = typeof sourceMetadata.sourceId === 'string' ? sourceMetadata.sourceId : '';
+    const booking = await checkpointBookingFacts(tx, orgId, bookingId);
     if (!booking)
       throw new StockError(
         'booking stock movement has no appointment date',
         'booking_date_required',
       );
+    // A saved draft may predate the sale link. Match #810 before manually retrying stock.
+    const alreadyIssued = issuedAtSaleOf(booking.metadata)
+      ? await liveSaleMarkInTx(tx, orgId, bookingId)
+      : null;
+    if (alreadyIssued)
+      throw new StockError(
+        'appointment stock was already issued with its sale',
+        'booking_stock_issued_at_sale',
+        { sale: alreadyIssued.humanId },
+      );
     physicalAt = booking.startTime;
   }
   const eligibleKeys = [...binKeys].filter((key) => !options.checkpointExemptBins?.has(key));
-  const checkpoints =
-    physicalAt || (enabled && options.postedAt)
-      ? await checkpointsForBins(tx, orgId, eligibleKeys, physicalAt ?? options.postedAt)
-      : null;
+  // TODO(handoff): FR-006's general backdated-posting refusal is S3, not S1.
+  // See minion-meta proposals/2026-12-06-stock-checkpoint-activation-followups.md.
+  const checkpoints = physicalAt
+    ? await checkpointsForBins(tx, orgId, eligibleKeys, physicalAt)
+    : null;
   if (
     options.expectedCheckpointItems?.some((itemId) =>
       lineLikes.some(
@@ -1201,18 +1211,6 @@ export async function submitEntryInTx(
       'the count changed before posting; review the stock draft and retry',
       'checkpoint_changed',
     );
-  if (enabled && options.postedAt && checkpoints?.size) {
-    const first = checkpoints.values().next().value;
-    if (first)
-      throw new StockError(
-        `posting date is at or before count ${first.humanId}`,
-        'before_checkpoint',
-        {
-          count: first.humanId,
-          countedAt: first.countedAt.toISOString(),
-        },
-      );
-  }
   const movedKeys = new Set([...binKeys].filter((key) => !checkpoints?.has(key)));
   const binMap = await legBins(tx, ctx, guard, movedKeys, options.bins);
   if (options.postedAt) await assertPostedAtAdmissible(tx, orgId, options.postedAt, binKeys);

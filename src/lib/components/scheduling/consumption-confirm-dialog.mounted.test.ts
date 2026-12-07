@@ -133,6 +133,7 @@ describe('ConsumptionConfirmDialog: supplies already out with the sale (spec 133
         Response.json({
           accruals: [],
           issuedAtSale: { humanId: 'POS-2026-00161' },
+          checkpoints: { ignored: 'sale provenance is authoritative before checkpoint parsing' },
         }),
       ),
     );

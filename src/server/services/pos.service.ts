@@ -1964,7 +1964,7 @@ export async function planSaleVariantInTx(
         qty: round4(q),
         qtyConsumption: round4(q),
       })),
-    ].filter((l) => !covered?.has(binKey(l.itemId, warehouseId))),
+    ],
     warehouseId,
   );
   if (shortfalls.length)

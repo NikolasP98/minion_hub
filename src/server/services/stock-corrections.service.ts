@@ -509,19 +509,16 @@ async function plan(
       'invalid_request',
     );
 
-  const movingBins = binKeys.filter((k) => !covered?.has(binKey(k.itemId, k.warehouseId)));
-  // No later movement on any affected bin (bigserial compare stays in SQL).
-  const [later] = movingBins.length
-    ? (rowsOf(
-        await tx.execute(sql`select count(*)::int as n from stk_ledger l
+  // Keep the existing correction eligibility even when both posting halves would be absorbed.
+  const [later] = rowsOf(
+    await tx.execute(sql`select count(*)::int as n from stk_ledger l
       where l.org_id = ${ctx.tenantId}
         and (l.item_id, l.warehouse_id) in (${sql.join(
-          movingBins.map((k) => sql`(${k.itemId}::uuid, ${k.warehouseId}::uuid)`),
+          binKeys.map((k) => sql`(${k.itemId}::uuid, ${k.warehouseId}::uuid)`),
           sql`, `,
         )})
         and l.id > (select max(id) from stk_ledger where entry_id = ${original.id}::uuid and org_id = ${ctx.tenantId})`),
-      ) as Array<{ n: number }>)
-    : [];
+  ) as Array<{ n: number }>;
   if ((later?.n ?? 0) > 0)
     throw new CorrectionError('later stock movements depend on this receipt', 'dependent_history');
 

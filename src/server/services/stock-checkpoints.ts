@@ -1,5 +1,7 @@
 import { and, asc, desc, eq, gte, inArray, ne, or, sql } from 'drizzle-orm';
 import { env } from '$env/dynamic/private';
+import { instantDateKey } from '$lib/time/zoned';
+import type { CoreCtx } from '$server/auth/core-ctx';
 import { schedBookings } from '$server/db/pg-scheduling-schema';
 import { finSettings } from '$server/db/pg-finance-schema';
 import {
@@ -9,7 +11,7 @@ import {
   stkEntries,
   stkLedger,
 } from '$server/db/pg-schema/stock';
-import type { CoreTx } from '$server/db/with-org-core';
+import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { binKey } from './stock.logic';
 
 export function stockCheckpointsEnabled(orgId: string): boolean {
@@ -25,7 +27,11 @@ const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 export async function checkpointBookingFacts(tx: CoreTx, orgId: string, bookingId: string) {
   if (!UUID.test(bookingId)) return null;
   const [booking] = await tx
-    .select({ startTime: schedBookings.startTime, productId: schedBookings.productId })
+    .select({
+      startTime: schedBookings.startTime,
+      productId: schedBookings.productId,
+      metadata: schedBookings.metadata,
+    })
     .from(schedBookings)
     .where(and(eq(schedBookings.orgId, orgId), eq(schedBookings.id, bookingId)));
   return booking ?? null;
@@ -38,8 +44,8 @@ export async function stockCheckpointTimeZone(tx: CoreTx, orgId: string): Promis
     .where(eq(finSettings.orgId, orgId));
   if (settings?.timeZone) {
     try {
-      return new Intl.DateTimeFormat('en', { timeZone: settings.timeZone }).resolvedOptions()
-        .timeZone;
+      instantDateKey(new Date(0), settings.timeZone);
+      return settings.timeZone;
     } catch {
       // Old finance settings can predate timezone validation.
     }
@@ -173,4 +179,18 @@ export async function checkpointsForEntry(tx: CoreTx, orgId: string, entryId: st
     .innerJoin(stkCounts, countLineParent)
     .where(and(eq(stkCheckpointSkips.orgId, orgId), eq(stkCheckpointSkips.entryId, entryId)))
     .orderBy(asc(stkCheckpointSkips.id));
+}
+
+/** Read skip receipts from an already tenant-scoped entry, including after feature disable. */
+export async function stockEntryCheckpointHistory(
+  ctx: CoreCtx,
+  entry: { id: string; physicalAt: Date | null },
+) {
+  if (!entry.physicalAt && !stockCheckpointsEnabled(ctx.tenantId)) return null;
+  return withOrgCore(ctx, async (tx) => {
+    const skips = await checkpointsForEntry(tx, ctx.tenantId, entry.id);
+    return skips.length
+      ? { skips, timeZone: await stockCheckpointTimeZone(tx, ctx.tenantId) }
+      : null;
+  });
 }

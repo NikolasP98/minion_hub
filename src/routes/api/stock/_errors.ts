@@ -12,8 +12,8 @@ const STATUS_BY_CODE: Record<string, number> = {
   negative_stock: 409,
   no_ledger: 409,
   count_adjustment: 409,
-  before_checkpoint: 409,
   booking_date_required: 409,
+  booking_stock_issued_at_sale: 409,
   checkpoint_changed: 409,
   cycle: 409,
   invoice_not_found: 404,
@@ -35,13 +35,14 @@ const STATUS_BY_CODE: Record<string, number> = {
 export function handleStockError(e: unknown): never {
   if (e instanceof StockError) {
     const count = e.details?.count;
+    const sale = e.details?.sale;
     const message =
       e.code === 'count_adjustment' && typeof count === 'string'
         ? m.stock_checkpoint_adjustment_refusal({ count })
-        : e.code === 'before_checkpoint' && typeof count === 'string'
-          ? m.stock_checkpoint_backdate_refusal({ count })
-          : e.code === 'booking_date_required'
-            ? m.sched_complete_booking_date_required()
+        : e.code === 'booking_date_required'
+          ? m.sched_complete_booking_date_required()
+          : e.code === 'booking_stock_issued_at_sale' && typeof sale === 'string'
+            ? m.sched_complete_issued_at_sale({ sale })
             : e.message;
     throw error(STATUS_BY_CODE[e.code] ?? 400, {
       message,

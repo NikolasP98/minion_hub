@@ -1218,7 +1218,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/stock-corrections.sql.integration.test.ts',
-      minimumAssertions: 17,
+      minimumAssertions: 18,
       exactAssertions: true,
       requiredBehaviors: [
         'stock corrections against PostgreSQL refuses a purchase correction under the organization lock policy (spec 140)',

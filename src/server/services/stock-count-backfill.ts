@@ -220,19 +220,17 @@ export async function registerHistoricalStockCount(ctx: CoreCtx, entryId: string
       })
       .returning({ id: stkCounts.id });
     if (!count) throw new Error('count was not created');
-    await tx
-      .insert(stkCountLines)
-      .values(
-        proposed.rows.map((row) => ({
-          orgId,
-          countId: count.id,
-          itemId: row.itemId,
-          warehouseId: proposed.warehouseId,
-          countedQty: row.qty,
-          systemQty: row.system,
-          note: row.note,
-        })),
-      );
+    await tx.insert(stkCountLines).values(
+      proposed.rows.map((row) => ({
+        orgId,
+        countId: count.id,
+        itemId: row.itemId,
+        warehouseId: proposed.warehouseId,
+        countedQty: row.qty,
+        systemQty: row.system,
+        note: row.note,
+      })),
+    );
     await tx
       .update(stkEntries)
       .set({ physicalAt: proposed.countedAt })
