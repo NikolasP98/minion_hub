@@ -13,10 +13,18 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
   const [config, activity, catalog] = await Promise.all([
     getReminderConfig(ctx).catch(() => null),
     getReminderActivity(ctx).catch(() => null),
-    isDenied(chan) ? Promise.resolve(null) : getChannelCatalog(chan).catch(() => null),
+    isDenied(chan) ? Promise.resolve(null) : getChannelCatalog(chan, 'prd'),
   ]);
   // `channelsChecked`: true = the gateway answered; false = it did not (notice: "could not check");
   // null = this viewer has no channels access (no notice either way).
   const channelsChecked = isDenied(chan) ? null : catalog !== null;
-  return { scheduling: { config, activity, channels: catalog?.accounts ?? [], channelsChecked } };
+  return {
+    scheduling: {
+      config,
+      activity,
+      channels: catalog?.accounts ?? [],
+      channelsChecked,
+      hasUntaggedAccounts: !!catalog?.untaggedAccountCount,
+    },
+  };
 };

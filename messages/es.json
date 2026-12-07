@@ -8057,6 +8057,8 @@
   "sched_rem_notice_off": "Recordatorios apagados. Los clientes no reciben mensajes ni seguimiento. Actívalos arriba para empezar.",
   "sched_rem_notice_wa": "WhatsApp desconectado. El número «{name}» no está vinculado, así que no se envía nada. Vuelve a vincularlo en Canales.",
   "sched_rem_notice_unchecked": "No pudimos comprobar la conexión de WhatsApp. Vuelve a intentarlo en unos minutos.",
+  "sched_rem_notice_sender_missing": "Un remitente guardado no está disponible. Selecciona una cuenta de la lista o pide a quien administra tu gateway que revise la etiqueta de organización del remitente.",
+  "sched_rem_notice_untagged": "Algunas cuentas del gateway están ocultas porque no tienen etiqueta de organización. Si falta tu cuenta, pide a quien administra tu gateway que la etiquete para esta organización.",
   "settings_developers_scope_locks": "Bloqueo de registros",
   "settings_developers_scope_locks_hint": "Permite que un sistema externo bloquee registros hasta una fecha o por id. No puede leer datos ni desbloquear.",
   "settings_developers_locks_owner_required": "Solo un propietario puede crear una clave con alcance «Bloqueo de registros». Pídeselo a un propietario de la organización.",

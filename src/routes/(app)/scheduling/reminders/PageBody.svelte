@@ -167,8 +167,7 @@
   const recent = $derived(data.activity?.recent ?? []);
   const catalog = $derived(data.channels ?? []);
 
-  // Notices (spec 139): why nothing is being sent, each with its next step. Both only matter for an
-  // org that chose a WhatsApp account; `channelsChecked === null` = this viewer has no channels access.
+  // `channelsChecked === null` means the viewer has no channels access.
   const chosenWhatsApp = $derived(channels.filter((c) => c.channel === 'whatsapp'));
   const unlinkedNames = $derived(
     chosenWhatsApp
@@ -177,6 +176,14 @@
       .map((a) => a.name ?? a.phone ?? a.accountId),
   );
   const gatewayUnchecked = $derived(chosenWhatsApp.length > 0 && data.channelsChecked === false);
+  const savedSenderMissing = $derived(
+    data.channelsChecked === true &&
+      channels.some(
+        (c) =>
+          c.accountId &&
+          !catalog.some((a) => a.channel === c.channel && a.accountId === c.accountId),
+      ),
+  );
 
   const STAGE_LABEL: Record<string, () => string> = {
     confirmation: () => m.sched_rem_stage_confirmation(),
@@ -191,11 +198,19 @@
   function chanSelected(c: { channel: string; accountId: string | null }) {
     return channels.some((x) => chanKey(x) === chanKey(c));
   }
+  function listedSender(c: Chan) {
+    return catalog.some((a) => a.channel === c.channel && a.accountId === c.accountId);
+  }
   function toggleChannel(c: { channel: string; accountId: string | null }) {
     const k = chanKey(c);
     channels = chanSelected(c)
       ? channels.filter((x) => chanKey(x) !== k)
-      : [...channels, { channel: c.channel, accountId: c.accountId }];
+      : [
+          // An unavailable legacy sender on this channel would claim the reminder
+          // before the replacement. Drop it only when the user selects a replacement.
+          ...channels.filter((x) => x.channel !== c.channel || listedSender(x)),
+          { channel: c.channel, accountId: c.accountId },
+        ];
     void saveChannels();
   }
 
@@ -291,7 +306,7 @@
           ariaLabel={m.sched_rem_enabled()}
         />
       </div>
-      {#if enabled.value && channels.length === 0}
+      {#if enabled.value && !channels.some((c) => c.accountId)}
         <p class="t-caption mt-2" style="color:var(--color-destructive)">
           {m.sched_rem_needs_account()}
         </p>
@@ -329,6 +344,12 @@
     <Card padding="lg">
       <div class="t-label">{m.sched_rem_channels()}</div>
       <p class="t-caption mb-2">{m.sched_rem_channels_help()}</p>
+      {#if savedSenderMissing}
+        <p class="notice notice-warning" role="status">{m.sched_rem_notice_sender_missing()}</p>
+      {/if}
+      {#if data.hasUntaggedAccounts}
+        <p class="notice notice-warning" role="status">{m.sched_rem_notice_untagged()}</p>
+      {/if}
       {#if catalog.length === 0}
         <p class="t-caption">{m.sched_rem_no_channels()}</p>
       {:else}
