@@ -17,6 +17,7 @@ import { PgTable } from 'drizzle-orm/pg-core';
 import * as stock from '../src/server/db/pg-schema/stock';
 import * as fin from '../src/server/db/pg-finance-schema';
 import * as pos from '../src/server/db/pg-pos-schema';
+import * as apps from '../src/server/db/pg-schema/org-apps';
 
 const url = (
   process.env.SUPABASE_DB_URL ??
@@ -39,7 +40,7 @@ for (const r of await sql<{ table_name: string; column_name: string }[]>`
 }
 
 let bad = 0;
-for (const mod of [stock, fin, pos]) {
+for (const mod of [stock, fin, pos, apps]) {
   for (const v of Object.values(mod)) {
     if (!is(v, PgTable)) continue;
     const name = getTableName(v);
