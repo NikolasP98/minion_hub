@@ -20,8 +20,16 @@ const mockUser =
   >();
 const mockSystem =
   vi.fn<(preferredUrl?: string) => Promise<{ url: string; token: string } | null>>();
+const mockTarget =
+  vi.fn<
+    (
+      orgId: string,
+      channel: string,
+    ) => Promise<{ gatewayId: string; url: string; token: string } | null>
+  >();
 vi.mock('$server/services/gateway-lease.service', () => ({
   resolveOrgChannelCredentials: (orgId: string, channel: string) => mockOrg(orgId, channel),
+  resolveOrgChannelTarget: (orgId: string, channel: string) => mockTarget(orgId, channel),
 }));
 vi.mock('$server/services/gateway.pg.service', () => ({
   getUserGatewayCredentials: (profileId: string, orgId: string, channel: string) =>
@@ -29,13 +37,56 @@ vi.mock('$server/services/gateway.pg.service', () => ({
   getSystemGatewayCredentials: (preferredUrl?: string) => mockSystem(preferredUrl),
 }));
 
-import { resolveCredentialsForUser, gatewayCall, pluginsUiList } from './gateway-rpc';
+import {
+  resolveCredentialsForUser,
+  gatewayCall,
+  gatewayCallForOrg,
+  pluginsUiList,
+} from './gateway-rpc';
+import { runWithBuildChannel } from '$server/gateway-channel';
 
 beforeEach(() => {
   vi.clearAllMocks();
   mockOrg.mockResolvedValue(null);
   mockUser.mockResolvedValue(null);
   mockSystem.mockResolvedValue(null);
+  mockTarget.mockReset().mockResolvedValue(null);
+});
+
+describe('gatewayCallForOrg', () => {
+  it('requires an org production gateway outside a request, without fallback', async () => {
+    mockSystem.mockResolvedValue({ url: 'wss://system-gw', token: 'system-tok' });
+    mockUser.mockResolvedValue({ url: 'wss://user-gw', token: 'user-tok' });
+    await expect(gatewayCallForOrg('org-A', 'channels.send')).rejects.toThrow(
+      'No gateway is assigned to this organization for the prd channel',
+    );
+    expect(mockTarget).toHaveBeenCalledWith('org-A', 'prd');
+    expect(mockSystem).not.toHaveBeenCalled();
+    expect(mockUser).not.toHaveBeenCalled();
+  });
+
+  it('honors the request channel unless the caller explicitly pins it', async () => {
+    await runWithBuildChannel('dev', async () => {
+      await expect(gatewayCallForOrg('org-A', 'playground.complete')).rejects.toThrow(
+        'dev channel',
+      );
+      await expect(
+        gatewayCallForOrg('org-A', 'channels.status', {}, { channel: 'prd' }),
+      ).rejects.toThrow('prd channel');
+    });
+    expect(mockTarget.mock.calls).toEqual([
+      ['org-A', 'dev'],
+      ['org-A', 'prd'],
+    ]);
+  });
+
+  it('propagates an org lookup failure without trying system credentials', async () => {
+    mockTarget.mockRejectedValue(new Error('database unavailable'));
+    await expect(gatewayCallForOrg('org-A', 'channels.send')).rejects.toThrow(
+      'database unavailable',
+    );
+    expect(mockSystem).not.toHaveBeenCalled();
+  });
 });
 
 describe('gateway-rpc helper', () => {
