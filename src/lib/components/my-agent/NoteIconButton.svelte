@@ -1,12 +1,11 @@
 <script lang="ts">
-  import { Button } from '$lib/components/ui';
+  import { Popover } from '$lib/components/ui';
 
   import * as m from '$lib/paraglide/messages';
   import { StickyNote } from 'lucide-svelte';
   import IconPicker from './IconPicker.svelte';
   import { iconComp } from './note-icons';
 
-  import { floatingLayer } from '$lib/components/ui/floating-layer.svelte';
   let {
     icon = '',
     onpick,
@@ -23,46 +22,26 @@
   }
 </script>
 
-<div class="ni-wrap">
-  <Button
-    type="button"
-    class="ni-btn"
-    title={m.noteIconButton_chooseIcon()}
-    aria-label={m.noteIconButton_chooseIcon()}
-    aria-haspopup="dialog"
-    aria-expanded={open}
-    onclick={() => (open = !open)}
-  >
-    {#if isEmoji}
-      <span class="ni-emoji" style:font-size="{size}px">{icon}</span>
-    {:else if LucideComp}
-      <LucideComp {size} />
-    {:else}
-      <StickyNote {size} />
-    {/if}
-  </Button>
+<!-- The shared Popover owns outside click, Escape and focus return; the panel is named by the trigger. -->
+<Popover bind:open label={m.noteIconButton_chooseIcon()} bare>
+  {#snippet trigger()}
+    <span class="ni-btn" title={m.noteIconButton_chooseIcon()}>
+      {#if isEmoji}
+        <span class="ni-emoji" style:font-size="{size}px">{icon}</span>
+      {:else if LucideComp}
+        <LucideComp {size} />
+      {:else}
+        <StickyNote {size} />
+      {/if}
+    </span>
+  {/snippet}
   {#if open}
-    <div use:floatingLayer class="ni-pop">
-      <IconPicker current={icon} onpick={choose} onclose={() => (open = false)} />
-    </div>
+    <IconPicker current={icon} onpick={choose} onclose={() => (open = false)} />
   {/if}
-</div>
-
-<svelte:window
-  onpointerdown={(e) => {
-    if (open && e.target instanceof Element && !e.target.closest('.ni-wrap')) open = false;
-  }}
-  onkeydown={(e) => {
-    if (e.key === 'Escape' && open) open = false;
-  }}
-/>
+</Popover>
 
 <style>
-  .ni-wrap {
-    position: relative;
-    display: inline-flex;
-  }
-  :global(.ni-btn) {
+  .ni-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -74,16 +53,10 @@
     color: var(--color-link);
     transition: background var(--duration-fast) ease;
   }
-  :global(.ni-btn):hover {
+  .ni-btn:hover {
     background: color-mix(in srgb, var(--color-foreground) 8%, transparent);
   }
   .ni-emoji {
     line-height: 1;
-  }
-  .ni-pop {
-    position: absolute;
-    top: calc(100% + 6px);
-    left: 0;
-    z-index: var(--layer-debug);
   }
 </style>

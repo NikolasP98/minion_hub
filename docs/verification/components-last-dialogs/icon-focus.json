@@ -1,0 +1,244 @@
+[
+  {
+    "active": {
+      "tag": "BUTTON",
+      "label": "Choose an icon",
+      "id": "",
+      "focusVisible": true,
+      "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgb(9, 9, 11) 0px 0px 0px 2px, rgb(37, 99, 235) 0px 0px 0px 4px",
+      "outlineWidth": "2px",
+      "outlineStyle": "none",
+      "outlineColor": "rgb(37, 99, 235)"
+    },
+    "trigger": {
+      "tag": "BUTTON",
+      "label": "Choose an icon",
+      "id": "",
+      "focusVisible": true,
+      "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgb(9, 9, 11) 0px 0px 0px 2px, rgb(37, 99, 235) 0px 0px 0px 4px",
+      "outlineWidth": "2px",
+      "outlineStyle": "none",
+      "outlineColor": "rgb(37, 99, 235)"
+    },
+    "focusOnTrigger": true,
+    "expanded": "false",
+    "state": null,
+    "triggerRect": {
+      "x": 16,
+      "y": 16,
+      "w": 28,
+      "h": 32,
+      "bottom": 48,
+      "right": 44
+    },
+    "panelRect": null,
+    "gap": null,
+    "searchRing": null,
+    "revision": "before",
+    "step": "tab"
+  },
+  {
+    "active": {
+      "tag": "BUTTON",
+      "label": "Choose an icon",
+      "id": "",
+      "focusVisible": true,
+      "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgb(9, 9, 11) 0px 0px 0px 2px, rgb(37, 99, 235) 0px 0px 0px 4px",
+      "outlineWidth": "2px",
+      "outlineStyle": "none",
+      "outlineColor": "rgb(37, 99, 235)"
+    },
+    "trigger": {
+      "tag": "BUTTON",
+      "label": "Choose an icon",
+      "id": "",
+      "focusVisible": true,
+      "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgb(9, 9, 11) 0px 0px 0px 2px, rgb(37, 99, 235) 0px 0px 0px 4px",
+      "outlineWidth": "2px",
+      "outlineStyle": "none",
+      "outlineColor": "rgb(37, 99, 235)"
+    },
+    "focusOnTrigger": true,
+    "expanded": "true",
+    "state": null,
+    "triggerRect": {
+      "x": 16,
+      "y": 16,
+      "w": 28,
+      "h": 32,
+      "bottom": 48,
+      "right": 44
+    },
+    "panelRect": {
+      "x": 16,
+      "y": 54,
+      "w": 280,
+      "h": 334,
+      "bottom": 388,
+      "right": 296
+    },
+    "gap": 6,
+    "searchRing": "none",
+    "revision": "before",
+    "step": "enter"
+  },
+  {
+    "active": {
+      "tag": "BUTTON",
+      "label": "Choose an icon",
+      "id": "",
+      "focusVisible": true,
+      "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgb(9, 9, 11) 0px 0px 0px 2px, rgb(37, 99, 235) 0px 0px 0px 4px",
+      "outlineWidth": "2px",
+      "outlineStyle": "none",
+      "outlineColor": "rgb(37, 99, 235)"
+    },
+    "trigger": {
+      "tag": "BUTTON",
+      "label": "Choose an icon",
+      "id": "",
+      "focusVisible": true,
+      "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgb(9, 9, 11) 0px 0px 0px 2px, rgb(37, 99, 235) 0px 0px 0px 4px",
+      "outlineWidth": "2px",
+      "outlineStyle": "none",
+      "outlineColor": "rgb(37, 99, 235)"
+    },
+    "focusOnTrigger": true,
+    "expanded": "false",
+    "state": null,
+    "triggerRect": {
+      "x": 16,
+      "y": 16,
+      "w": 28,
+      "h": 32,
+      "bottom": 48,
+      "right": 44
+    },
+    "panelRect": null,
+    "gap": null,
+    "searchRing": null,
+    "revision": "before",
+    "step": "escape"
+  },
+  {
+    "active": {
+      "tag": "BUTTON",
+      "label": "Choose an icon",
+      "id": "popover:ui-popover-0:trigger",
+      "focusVisible": true,
+      "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgb(37, 99, 235) 0px 0px 0px 2px, rgba(0, 0, 0, 0) 0px 0px 0px 0px",
+      "outlineWidth": "2px",
+      "outlineStyle": "none",
+      "outlineColor": "rgb(37, 99, 235)"
+    },
+    "trigger": {
+      "tag": "BUTTON",
+      "label": "Choose an icon",
+      "id": "popover:ui-popover-0:trigger",
+      "focusVisible": true,
+      "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgb(37, 99, 235) 0px 0px 0px 2px, rgba(0, 0, 0, 0) 0px 0px 0px 0px",
+      "outlineWidth": "2px",
+      "outlineStyle": "none",
+      "outlineColor": "rgb(37, 99, 235)"
+    },
+    "focusOnTrigger": true,
+    "expanded": "false",
+    "state": "closed",
+    "triggerRect": {
+      "x": 16,
+      "y": 16,
+      "w": 28,
+      "h": 28,
+      "bottom": 44,
+      "right": 44
+    },
+    "panelRect": null,
+    "gap": null,
+    "searchRing": null,
+    "revision": "after",
+    "step": "tab"
+  },
+  {
+    "active": {
+      "tag": "INPUT",
+      "label": "Search icons",
+      "id": "",
+      "focusVisible": true,
+      "boxShadow": "none",
+      "outlineWidth": "3px",
+      "outlineStyle": "none",
+      "outlineColor": "color(srgb 0.980392 0.980392 0.980392 / 0.9)"
+    },
+    "trigger": {
+      "tag": "BUTTON",
+      "label": "Choose an icon",
+      "id": "popover:ui-popover-0:trigger",
+      "focusVisible": false,
+      "boxShadow": "none",
+      "outlineWidth": "3px",
+      "outlineStyle": "none",
+      "outlineColor": "rgb(250, 250, 250)"
+    },
+    "focusOnTrigger": false,
+    "expanded": "true",
+    "state": "open",
+    "triggerRect": {
+      "x": 16,
+      "y": 16,
+      "w": 28,
+      "h": 28,
+      "bottom": 44,
+      "right": 44
+    },
+    "panelRect": {
+      "x": 16,
+      "y": 52,
+      "w": 280,
+      "h": 334,
+      "bottom": 386,
+      "right": 296
+    },
+    "gap": 8,
+    "searchRing": "rgb(9, 9, 11) 0px 0px 0px 2px, rgb(37, 99, 235) 0px 0px 0px 4px",
+    "revision": "after",
+    "step": "enter"
+  },
+  {
+    "active": {
+      "tag": "BUTTON",
+      "label": "Choose an icon",
+      "id": "popover:ui-popover-0:trigger",
+      "focusVisible": true,
+      "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgb(37, 99, 235) 0px 0px 0px 2px, rgba(0, 0, 0, 0) 0px 0px 0px 0px",
+      "outlineWidth": "2px",
+      "outlineStyle": "none",
+      "outlineColor": "rgb(37, 99, 235)"
+    },
+    "trigger": {
+      "tag": "BUTTON",
+      "label": "Choose an icon",
+      "id": "popover:ui-popover-0:trigger",
+      "focusVisible": true,
+      "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgb(37, 99, 235) 0px 0px 0px 2px, rgba(0, 0, 0, 0) 0px 0px 0px 0px",
+      "outlineWidth": "2px",
+      "outlineStyle": "none",
+      "outlineColor": "rgb(37, 99, 235)"
+    },
+    "focusOnTrigger": true,
+    "expanded": "false",
+    "state": "closed",
+    "triggerRect": {
+      "x": 16,
+      "y": 16,
+      "w": 28,
+      "h": 28,
+      "bottom": 44,
+      "right": 44
+    },
+    "panelRect": null,
+    "gap": null,
+    "searchRing": null,
+    "revision": "after",
+    "step": "escape"
+  }
+]

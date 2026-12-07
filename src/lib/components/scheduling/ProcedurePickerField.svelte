@@ -12,6 +12,9 @@
     products: Product[];
     value?: string | null;
   } = $props();
+  const uid = $props.id();
+  const fieldLabelId = `${uid}-procedure`;
+  const valueLabelId = `${uid}-value`;
 
   const selected = $derived(products.find((p) => p.id === value) ?? null);
   let open = $state(false);
@@ -29,15 +32,17 @@
 </script>
 
 <div class="procedure-field">
+  <span class="sr-only" id={fieldLabelId}>{m.sched_et_product()}</span>
   <Button
     type="button"
     variant="outline"
     size="sm"
     class="procedure-trigger"
     aria-haspopup="dialog"
+    aria-labelledby={selected ? `${fieldLabelId} ${valueLabelId}` : valueLabelId}
     onclick={() => (open = true)}
   >
-    <span class="procedure-label" class:is-placeholder={!selected}>
+    <span class="procedure-label" class:is-placeholder={!selected} id={valueLabelId}>
       {selected?.name ?? m.sched_et_pick_procedure()}
     </span>
     <ListFilter size={iconSizes.sm} aria-hidden="true" />

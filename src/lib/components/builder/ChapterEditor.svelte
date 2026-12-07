@@ -296,13 +296,9 @@
 
 <svelte:window onkeydown={handleKeydown} />
 
-<!-- Drawer (right side, no backdrop — sits inside the editor layout) -->
-<div
-  class="chapter-drawer"
-  role="dialog"
-  tabindex="-1"
-  aria-label={m.builder_editChapterLabel({ name })}
->
+<!-- Side panel (no backdrop, sits in the editor layout beside the canvas), so a named
+     complementary region like ValidationPanel and DryRunPanel in the same slot, not a dialog. -->
+<aside class="chapter-drawer" aria-label={m.builder_editChapterLabel({ name })}>
   <DrawerHeader {totalConflicts} {onClose} />
 
   <!-- Scrollable body -->
@@ -398,7 +394,7 @@
   </div>
 
   <DrawerFooter {totalConflicts} {onClose} onSave={handleSave} />
-</div>
+</aside>
 
 <style>
   /* ── Drawer ──────────────────────────────────────────────────────────── */
