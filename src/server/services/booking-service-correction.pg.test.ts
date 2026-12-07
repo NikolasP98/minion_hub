@@ -626,6 +626,21 @@ describe('booking service correction transaction', () => {
     expect(await immutableMoney()).toEqual(before);
   });
 
+  it('requires an explicit unlinked sale line before adopting a replacement', async () => {
+    const w = await world({ link: 'unlinked', replacement: 'accepted', targetUnit: '1200' });
+    const selection = { mode: 'adopt', replacementBookingId: w.replacement };
+    await expect(previewBookingServiceCorrection(ctx, w.booking, selection)).rejects.toMatchObject({
+      code: 'line_not_linkable',
+      detail: { cause: 'select_sold_service', lineId: w.line, ticketLabel: 'POS-FIXTURE' },
+    });
+    const before = await immutableMoney();
+    const { answer } = await apply(w.booking, { ...selection, ticketLineId: w.line });
+    expect(answer.receipt.saleLine).toMatchObject({ action: 'link', lineId: w.line });
+    expect(await one('select booking_id from pos_ticket_lines where id=$1', [w.line]))
+      .toEqual({ booking_id: w.replacement });
+    expect(await immutableMoney()).toEqual(before);
+  });
+
   it('refuses an adoption across clients or with another live service charge', async () => {
     const w = await world({ link: 'replacement', replacement: 'accepted' });
     const selection = { mode: 'adopt', replacementBookingId: w.replacement };

@@ -20,7 +20,7 @@
     | { mode: 'in_place'; toProductId: string; ticketLineId?: string }
     | { mode: 'in_place'; toEventTypeId: string; ticketLineId?: string }
     | { mode: 'adopt'; replacementBookingId: string }
-  ) & { choices?: Choice[] };
+  ) & { ticketLineId?: string; choices?: Choice[] };
   export type CorrectionRequest = {
     bookingId: string;
     eventTypeId?: string;
@@ -97,9 +97,12 @@
   let movedToSheet = false;
   let busy = $state(false);
   let operationKey = '';
-  let failure = $state<{ message: string; ticketId: string | null; prompts?: Prompt[] } | null>(
-    null,
-  );
+  let failure = $state<{
+    message: string;
+    ticketId: string | null;
+    prompts?: Prompt[];
+    lineChoice?: { id: string; ticketLabel: string };
+  } | null>(null);
   let replies = $state<Record<string, string>>({});
   let preview = $state<Preview | null>(null);
   let receipt = $state<BookingCorrectionReceipt | null>(null);
@@ -139,6 +142,9 @@
         ticketId?: string;
         item?: string;
         requested?: string | number;
+        cause?: string;
+        lineId?: string;
+        ticketLabel?: string;
       };
       recipePrompts?: Prompt[];
     } | null;
@@ -152,6 +158,12 @@
           : (body?.message ?? m.sched_correction_error_manual()),
       ticketId: body?.error === 'price_change_not_allowed' ? (body.detail?.ticketId ?? null) : null,
       prompts: body?.error === 'choice_required' ? body.recipePrompts : undefined,
+      lineChoice:
+        body?.error === 'line_not_linkable' &&
+        body.detail?.cause === 'select_sold_service' &&
+        body.detail.lineId
+          ? { id: body.detail.lineId, ticketLabel: body.detail.ticketLabel || '—' }
+          : undefined,
     };
   }
 
@@ -420,6 +432,12 @@
     {/if}
     {#if failure}
       <p role="alert" class="t-caption correction-error">{failure.message}</p>
+      {#if failure.lineChoice && selected}
+        {@const selection = { ...selected, ticketLineId: failure.lineChoice.id }}
+        <Button variant="outline" size="sm" onclick={() => stage(selection)}>
+          {m.sched_correction_preview_sold_line({ ticket: failure.lineChoice.ticketLabel })}
+        </Button>
+      {/if}
       {#if failure.prompts?.length}
         {#each failure.prompts as prompt (promptKey(prompt))}
           {@const key = promptKey(prompt)}

@@ -8194,6 +8194,7 @@
   "sched_correction_select_service": "Elige un servicio",
   "sched_correction_select_appointment": "Elige la cita de reemplazo",
   "sched_correction_review_sale": "Revisar venta sin cambios",
+  "sched_correction_preview_sold_line": "Revisar línea cobrada en {ticket}",
   "sched_correction_stock_keep": "Conserva la salida de stock existente",
   "sched_correction_stock_reverse": "Devuelve el stock de la salida anterior",
   "sched_correction_stock_issue": "Registra la salida de los insumos correctos",

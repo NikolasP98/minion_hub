@@ -23,7 +23,9 @@
     referenced: [],
   });
   let id = $state<string | null>(null);
+  let lifecycleToday = $state<string | undefined>(undefined);
   let mode: 'in_place' | 'adopt' = 'in_place';
+  let adoptUnlinked = false;
   let applied = false;
   const saleLine = {
     ticketId: 'fixture-sale',
@@ -41,7 +43,7 @@
     survivingBookingId: mode === 'adopt' ? replacement : original,
     previousTitle: 'Rino Sculpt Aileene',
     nextTitle: 'Rino Sculpt Saypha',
-    saleLine: { ...saleLine, action: mode === 'adopt' ? 'keep' : 'link' },
+    saleLine: { ...saleLine, action: mode === 'adopt' && !adoptUnlinked ? 'keep' : 'link' },
     stockLines: quantities,
   });
   const receipt = () => ({
@@ -120,11 +122,29 @@
   }
 
   onMount(() => {
+    const query = new URLSearchParams(location.search);
+    adoptUnlinked = query.has('adoptUnlinked');
+    lifecycleToday = query.has('lifecycle') ? '2026-12-07' : undefined;
     const native = window.fetch;
     window.fetch = async (input, init) => {
       const url = String(input instanceof Request ? input.url : input);
       if (url.includes('/service-correction/preview')) {
-        mode = JSON.parse(String(init?.body)).mode;
+        const selection = JSON.parse(String(init?.body));
+        mode = selection.mode;
+        if (adoptUnlinked && mode === 'adopt' && selection.ticketLineId !== 'fixture-line') {
+          return Response.json(
+            {
+              error: 'line_not_linkable',
+              message: 'Confirma qué línea ya se cobró.',
+              detail: {
+                cause: 'select_sold_service',
+                lineId: 'fixture-line',
+                ticketLabel: 'POS-FIXTURE',
+              },
+            },
+            { status: 409 },
+          );
+        }
         return Response.json({
           ...summary(),
           previewHash: 'fixture',
@@ -166,6 +186,7 @@
 
 <BookingDetailDrawer
   bookingId={id}
+  {lifecycleToday}
   canEdit
   canCorrect
   timeZone="America/Lima"

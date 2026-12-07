@@ -243,7 +243,11 @@ async function planSale(
     // operator to pick it explicitly, independently of the booking's name.
     if (keep.crmContactId || keep.partyId) {
       const possible = await tx
-        .select({ ticket: posTickets, lineId: posTicketLines.id })
+        .select({
+          ticket: posTickets,
+          lineId: posTicketLines.id,
+          modifiers: posTicketLines.modifiers,
+        })
         .from(posTicketLines)
         .innerJoin(
           posTickets,
@@ -255,17 +259,30 @@ async function planSale(
             eq(posTickets.status, 'submitted'),
             eq(posTicketLines.kind, 'service'),
             isNull(posTicketLines.bookingId),
+            isNull(posTicketLines.planId),
+            isNull(posTicketLines.redemptionId),
             eq(posTicketLines.finProductId, service.productId),
             sql`abs(extract(epoch from (${posTickets.submittedAt} - ${original.startTime.toISOString()}::timestamptz))) <= 86400`,
           ),
         );
       const zone = possible.length ? await stockCheckpointTimeZone(tx, org) : '';
-      for (const { ticket } of possible)
+      let candidate: { lineId: string; ticketLabel: string } | null = null;
+      for (const { ticket, lineId, modifiers } of possible)
         if (
           instantDateKey(original.startTime, zone) === instantDateKey(ticket.submittedAt, zone) &&
           (await sameClientInTx(tx, org, keep, ticket))
-        )
-          throw new BookingCorrectionError('line_not_linkable', { cause: 'select_sold_service' });
+        ) {
+          // A plausible but unsupported or second matching line means we
+          // cannot resolve the charge in this limited correction flow.
+          if (candidate || !Array.isArray(modifiers) || modifiers.length)
+            throw new BookingCorrectionError('line_not_linkable', { cause: 'ambiguous_sold_service' });
+          candidate = { lineId, ticketLabel: ticket.humanId ?? '' };
+        }
+      if (candidate)
+        throw new BookingCorrectionError('line_not_linkable', {
+          cause: 'select_sold_service',
+          ...candidate,
+        });
     }
     return null;
   }
