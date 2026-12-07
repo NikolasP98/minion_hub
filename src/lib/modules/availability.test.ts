@@ -1,6 +1,7 @@
 import { describe, test, expect } from 'vitest';
 import { readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import type { OrgKind } from '$lib/org-kind';
 import {
   MODULE_MANIFEST,
   resolveModuleForPath,
@@ -53,13 +54,45 @@ describe('resolveModuleForPath', () => {
     expect(resolveModuleForPath('/team/roster')?.moduleId).toBe('team');
   });
 
-  test('/settings/team resolves to team via longest-prefix, not a bare /settings entry', () => {
-    expect(resolveModuleForPath('/settings/team')?.moduleId).toBe('team');
+  test('/settings/team resolves to base teamSettings rather than Clinic team', () => {
+    expect(resolveModuleForPath('/settings/team')?.moduleId).toBe('teamSettings');
   });
 
   test('unknown path resolves to null', () => {
     expect(resolveModuleForPath('/home')).toBeNull();
     expect(resolveModuleForPath('/nonexistent')).toBeNull();
+  });
+});
+
+describe('spec 156 app availability', () => {
+  test('both apps preserve every kind and module-switch combination', () => {
+    const kinds: readonly (OrgKind | undefined)[] = ['business', 'personal', undefined];
+    const switches = [undefined, true, false] as const;
+    for (const moduleId of Object.keys(MODULE_MANIFEST)) {
+      for (const kind of kinds) {
+        // Separate switches for the composite /pos/appointments case.
+        for (const state of switches) {
+          for (const scheduling of switches) {
+            const moduleStates: Record<string, boolean> = {};
+            if (state !== undefined) moduleStates[moduleId] = moduleStates.pos = state;
+            if (moduleId !== 'scheduling' && scheduling !== undefined)
+              moduleStates.scheduling = scheduling;
+            const ctx = { kind, moduleStates };
+            expect(isModuleAvailable(moduleId, { ...ctx, apps: ['clinic', 'extras'] })).toBe(
+              isModuleAvailable(moduleId, ctx),
+            );
+          }
+        }
+      }
+    }
+  });
+
+  test('app membership neither replaces a switch nor grants anything for unknown app keys', () => {
+    const ctx = { kind: 'business' as const, moduleStates: { pos: false } };
+    expect(isModuleAvailable('pos', { ...ctx, apps: ['clinic'] })).toBe(false);
+    expect(isModuleAvailable('crm', { ...ctx, apps: ['clinic', 'future'] })).toBe(true);
+    expect(isModuleAvailable('crm', { ...ctx, apps: ['extras', 'future'] })).toBe(false);
+    expect(isModuleAvailable('support', { ...ctx, apps: ['clinic', 'future'] })).toBe(false);
   });
 });
 
@@ -230,7 +263,7 @@ const CORE_UNMANAGED: Record<string, string> = {
     'admin-only POC surface gated by org capability settings:manage (route-access-registry), no module toggle',
   sessions: 'core, no module toggle',
   settings:
-    'core settings shell; /settings/pulse and /settings/team specifically are mapped via the pulse/team entries',
+    'core settings shell; /settings/pulse and /settings/team are mapped via pulse/teamSettings',
   shells: 'core terminal shells, no module toggle',
   terminal: 'core terminal access, no module toggle',
   tools: 'core agent-stack (aliased with /capabilities), no module toggle',

@@ -17,5 +17,14 @@ const LABEL: Record<string, () => string> = {
   rejected: m.sched_status_rejected,
   completed: m.sched_status_completed,
   no_show: m.sched_status_no_show,
+  to_close: m.sched_status_to_close,
 };
-export const bookingStatusLabel = (status: string): string => LABEL[status]?.() ?? status;
+
+const LIFECYCLE_LABEL: Record<string, () => string> = {
+  pending: m.sched_status_agendada,
+  cancelled: m.sched_status_anulada,
+  no_show: m.sched_status_legacy_no_show,
+};
+
+export const bookingStatusLabel = (status: string, lifecycle = false): string =>
+  (lifecycle ? LIFECYCLE_LABEL[status]?.() : undefined) ?? LABEL[status]?.() ?? status;

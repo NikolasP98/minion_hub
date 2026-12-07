@@ -5,8 +5,8 @@ import {
   resolveModuleForPath,
   isModuleAvailable,
   type ModuleAvailability,
+  type ModuleAvailabilityContext,
   type ModuleId,
-  type ModuleStates,
 } from './availability';
 
 /**
@@ -53,7 +53,7 @@ function isKindRestricted(moduleId: string, seen: Set<string> = new Set()): bool
   return (entry.requires ?? []).some((dep) => isKindRestricted(dep, seen));
 }
 
-export type RouteGuardContext = {
+export type RouteGuardContext = ModuleAvailabilityContext & {
   /**
    * Org kind resolved during identity resolution. Undefined/null means the
    * hook could not resolve it — this FAILS CLOSED below for kind-restricted
@@ -61,14 +61,13 @@ export type RouteGuardContext = {
    * (org-kind.ts:13, characterized in availability.test.ts).
    */
   kind: OrgKind | undefined | null;
-  moduleStates: ModuleStates;
   /** Plan features (spec 043). Absent = not checked, as before entitlements existed. */
   features?: readonly string[];
 };
 
 /**
- * True when `canonicalPath` must 404 for this org (kind-restricted, plan-gated or
- * toggled-off module). Caller canonicalizes the path first (locale-strip
+ * True when `canonicalPath` must 404 for this org (kind, app, plan or module switch).
+ * Caller canonicalizes the path first (locale-strip
  * only, `$lib/canonical-path` — kept as a separate operation per R6).
  * Unmapped paths and unmanaged module ids always pass.
  */
