@@ -275,7 +275,9 @@ async function planSale(
           // A plausible but unsupported or second matching line means we
           // cannot resolve the charge in this limited correction flow.
           if (candidate || !Array.isArray(modifiers) || modifiers.length)
-            throw new BookingCorrectionError('line_not_linkable', { cause: 'ambiguous_sold_service' });
+            throw new BookingCorrectionError('line_not_linkable', {
+              cause: 'ambiguous_sold_service',
+            });
           candidate = { lineId, ticketLabel: ticket.humanId ?? '' };
         }
       if (candidate)

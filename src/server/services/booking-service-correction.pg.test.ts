@@ -512,9 +512,15 @@ describe('booking service correction transaction', () => {
     const [booking] = await db.select().from(schedBookings).where(eq(schedBookings.id, w.booking));
     expect(booking).toBeDefined();
     await expect(getBookingServiceCorrectionHint(ctx, booking!)).resolves.toMatchObject({
-      bookingId: w.booking, lineId: w.line, productId: w.target, ticketId: w.sale,
+      bookingId: w.booking,
+      lineId: w.line,
+      productId: w.target,
+      ticketId: w.sale,
     });
-    await client.query('update pos_ticket_lines set booking_id=$1 where id=$2', [w.booking, w.line]);
+    await client.query('update pos_ticket_lines set booking_id=$1 where id=$2', [
+      w.booking,
+      w.line,
+    ]);
     await expect(getBookingServiceCorrectionHint(ctx, booking!)).resolves.toBeNull();
   });
 
@@ -589,9 +595,13 @@ describe('booking service correction transaction', () => {
     );
     await expect(
       previewBookingServiceCorrection(ctx, w.booking, { mode: 'in_place', toProductId: w.target }),
-    ).rejects.toMatchObject({ code: 'manual_review', detail: { cause: 'potential_detached_issue' } });
-    expect(await one("select count(*)::int as n from stk_entries where status='submitted'"))
-      .toEqual({ n: 2 });
+    ).rejects.toMatchObject({
+      code: 'manual_review',
+      detail: { cause: 'potential_detached_issue' },
+    });
+    expect(
+      await one("select count(*)::int as n from stk_entries where status='submitted'"),
+    ).toEqual({ n: 2 });
     expect(await one('select count(*)::int as n from stk_corrections')).toEqual({ n: 0 });
   });
 
@@ -605,12 +615,17 @@ describe('booking service correction transaction', () => {
     );
     authority.manage = true;
     await expect(
-      applyBookingServiceCorrection(ctx, w.booking, {
-        selection,
-        reason: 'Accounting period fixture',
-        previewHash: preview.previewHash,
-        operationKey: randomUUID(),
-      }, actor),
+      applyBookingServiceCorrection(
+        ctx,
+        w.booking,
+        {
+          selection,
+          reason: 'Accounting period fixture',
+          previewHash: preview.previewHash,
+          operationKey: randomUUID(),
+        },
+        actor,
+      ),
     ).rejects.toMatchObject({ code: 'period_locked' });
     expect(await one('select status from stk_entries')).toEqual({ status: 'submitted' });
     expect(await one('select count(*)::int as n from stk_corrections')).toEqual({ n: 0 });
@@ -619,10 +634,17 @@ describe('booking service correction transaction', () => {
   it('moves the existing sale link to the replacement without changing the frozen line amounts', async () => {
     const w = await world({ link: 'original', replacement: 'accepted' });
     const before = await immutableMoney();
-    const { answer } = await apply(w.booking, { mode: 'adopt', replacementBookingId: w.replacement });
-    expect(answer.receipt.saleLine).toMatchObject({ action: 'move_and_substitute', lineId: w.line });
-    expect(await one('select booking_id,fin_product_id from pos_ticket_lines where id=$1', [w.line]))
-      .toEqual({ booking_id: w.replacement, fin_product_id: w.target });
+    const { answer } = await apply(w.booking, {
+      mode: 'adopt',
+      replacementBookingId: w.replacement,
+    });
+    expect(answer.receipt.saleLine).toMatchObject({
+      action: 'move_and_substitute',
+      lineId: w.line,
+    });
+    expect(
+      await one('select booking_id,fin_product_id from pos_ticket_lines where id=$1', [w.line]),
+    ).toEqual({ booking_id: w.replacement, fin_product_id: w.target });
     expect(await immutableMoney()).toEqual(before);
   });
 
@@ -636,8 +658,9 @@ describe('booking service correction transaction', () => {
     const before = await immutableMoney();
     const { answer } = await apply(w.booking, { ...selection, ticketLineId: w.line });
     expect(answer.receipt.saleLine).toMatchObject({ action: 'link', lineId: w.line });
-    expect(await one('select booking_id from pos_ticket_lines where id=$1', [w.line]))
-      .toEqual({ booking_id: w.replacement });
+    expect(await one('select booking_id from pos_ticket_lines where id=$1', [w.line])).toEqual({
+      booking_id: w.replacement,
+    });
     expect(await immutableMoney()).toEqual(before);
   });
 

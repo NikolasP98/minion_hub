@@ -1958,7 +1958,8 @@
       request={correction}
       onclose={() => (correction = null)}
       onapplied={correctionApplied}
-      onreceipt={(receipt) => openCorrectionReceipt(receipt.originalBookingId, receipt.correctionId)}
+      onreceipt={(receipt) =>
+        openCorrectionReceipt(receipt.originalBookingId, receipt.correctionId)}
     />
   {/key}
 {/if}
