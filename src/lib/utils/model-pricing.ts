@@ -58,9 +58,12 @@ export const MODEL_PRICING: Record<string, ModelPricing> = {
   'o4-mini': { inputPerMillion: 1.1, outputPerMillion: 4.4 },
 
   // Google — verified 2026-08-16 against the live OpenRouter /models catalog.
-  // `gemini-2.5-flash` is the hub's actual default model and was understated
-  // 4.2x on output ($0.60 vs the real $2.50), so every cost figure the
-  // dashboards have ever shown for the default path was far too low.
+  // `gemini-3.5-flash-lite` (checked 2026-12-06) is the hub's default model
+  // (`DEFAULT_AI_MODEL`); it needs its own row, or the prefix match below would
+  // bill it as `gemini-3.5-flash` (5x input, 3.6x output). `gemini-2.5-flash`
+  // was the default until OpenRouter retired it in late 2026-11; its row stays
+  // for the usage rows already recorded under it.
+  'gemini-3.5-flash-lite': { inputPerMillion: 0.3, outputPerMillion: 2.5 },
   'gemini-3.5-flash': { inputPerMillion: 1.5, outputPerMillion: 9.0 },
   'gemini-3.1-pro': { inputPerMillion: 2.0, outputPerMillion: 12.0 },
   'gemini-3.1-flash-lite': { inputPerMillion: 0.25, outputPerMillion: 1.5 },

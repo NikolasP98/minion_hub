@@ -5,6 +5,7 @@ import { env } from '$env/dynamic/private';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { withOrgCore } from '$server/db/with-org-core';
 import { getOpenRouterModel } from '$server/llm';
+import { DEFAULT_AI_MODEL } from '$server/default-ai-model';
 import {
   chunkConversation,
   convoKeyOf,
@@ -40,10 +41,7 @@ const DEFAULT_ANALYZE_BATCH = 120; // LLM cost cap (spec: "Cap 120/run").
 const CONCURRENCY = 10;
 
 const ANALYSIS_MODEL =
-  env.CRM_SENTIMENT_MODEL ||
-  env.CRM_FUNNEL_MODEL ||
-  env.NOTES_POLISH_MODEL ||
-  'google/gemini-2.5-flash';
+  env.CRM_SENTIMENT_MODEL || env.CRM_FUNNEL_MODEL || env.NOTES_POLISH_MODEL || DEFAULT_AI_MODEL;
 
 const analysisResultSchema = z.object({
   primary_intent: z.string().default(''),

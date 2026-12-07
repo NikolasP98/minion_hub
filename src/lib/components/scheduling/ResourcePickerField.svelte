@@ -17,10 +17,13 @@
   let {
     resources,
     value = $bindable([]),
+    label = m.sched_et_resources(),
   }: {
     resources: SchedulableResource[];
     /** Selected resource ids (the event type's assignable team). */
     value?: string[];
+    /** Group name for the add button and selected staff. */
+    label?: string;
   } = $props();
 
   // Internal workers only: staff resources that are available. An already-assigned
@@ -28,7 +31,11 @@
   const staff = $derived(
     resources.filter((r) => (r.kind ?? 'staff') === 'staff' && r.active !== false),
   );
-  const selected = $derived(value.map((id) => resources.find((r) => r.id === id)).filter(Boolean));
+  const selected = $derived(
+    value
+      .map((id) => resources.find((r) => r.id === id))
+      .filter((r): r is SchedulableResource => r !== undefined),
+  );
   const pickedIds = $derived(new Set(value));
   let open = $state(false);
 
@@ -58,18 +65,18 @@
   };
 </script>
 
-<div class="team-field">
+<div class="team-field" role="group" aria-label={label.trim() || m.sched_et_resources()}>
   <div class="chips">
-    {#each selected as r (r!.id)}
+    {#each selected as r (r.id)}
       <Badge size="sm">
-        {r!.name}
+        {r.name}
         <Button
           type="button"
           variant="ghost"
           size="xs"
           shape="icon"
-          aria-label={m.common_remove()}
-          onclick={() => remove(r!.id)}
+          aria-label={m.common_removeNamed({ name: r.name })}
+          onclick={() => remove(r.id)}
         >
           <X size={iconSizes.xs} aria-hidden="true" />
         </Button>

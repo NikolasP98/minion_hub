@@ -312,6 +312,7 @@ export async function triggerShadowEmission(
         allocation,
         emitter,
         igvRate,
+        finSettings.timezone,
       );
       const [row] = await tx
         .insert(posEmissions)
