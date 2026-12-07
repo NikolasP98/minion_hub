@@ -52,6 +52,12 @@
   {/snippet}
 </Story>
 
+<Story name="Zag keyboard opt-in" args={{ engine: 'zag' }}>
+  {#snippet template(args)}
+    <div class="w-40"><NumberInput {...args} /></div>
+  {/snippet}
+</Story>
+
 <Story name="Named by a visible label elsewhere">
   {#snippet template()}
     <div class="flex items-center gap-[var(--space-2)]">

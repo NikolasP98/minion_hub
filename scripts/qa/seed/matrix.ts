@@ -45,6 +45,13 @@ export interface MatrixEntry {
 export const MATRIX_VERSION = 'qa-seed-v1';
 
 export const MATRIX: readonly MatrixEntry[] = [
+  ...['business', 'personal'].flatMap((kind) =>
+    ['clinic', 'extras'].map((app) => ({
+      id: `tenancy.org-app.${kind}.${app}`,
+      domain: 'tenancy' as const,
+      why: `spec 156: the creation trigger gives the ${kind} org ${app} without changing module switches`,
+    })),
+  ),
   ...['owner', 'staff', 'admin'].map((key) => ({
     id: `tenancy.user.branding-${key}`,
     domain: 'tenancy' as const,
@@ -679,6 +686,16 @@ export const MATRIX: readonly MatrixEntry[] = [
   },
   { id: 'stock.entry.transfer', domain: 'stock', why: 'from_warehouse_id -> to_warehouse_id' },
   { id: 'stock.entry.adjustment', domain: 'stock', why: 'positive rate-bearing adjustment line' },
+  {
+    id: 'stock.count.draft',
+    domain: 'stock',
+    why: 'an unfinished physical count does not cover a stock movement',
+  },
+  {
+    id: 'stock.count.line',
+    domain: 'stock',
+    why: 'one entered quantity on the draft count, not a checkpoint until lock',
+  },
   { id: 'stock.entry.cancelled', domain: 'stock', why: "status='cancelled'" },
   {
     id: 'stock.correction.receipt-replace',

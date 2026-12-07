@@ -127,6 +127,8 @@ export const stkEntries = pgTable(
     note: text('note'),
     /** Set at submit. */
     postedAt: timestamp('posted_at', { withTimezone: true }),
+    /** Physical time when different from posting time (e.g. booking start). */
+    physicalAt: timestamp('physical_at', { withTimezone: true }),
     createdBy: text('created_by'),
     metadata: jsonb('metadata').notNull().default({}),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -168,6 +170,54 @@ export const stkEntryLines = pgTable(
     index('stk_entry_lines_org_idx').on(t.orgId),
   ],
 );
+
+// Spec 135 S1. The SQL migration owns RLS, constraints and immutable locks.
+export const stkCounts = pgTable('stk_counts', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  orgId: text('org_id').notNull(),
+  humanId: text('human_id').notNull(),
+  warehouseId: uuid('warehouse_id').notNull(),
+  countedAt: timestamp('counted_at', { withTimezone: true }).notNull(),
+  status: text('status', { enum: ['draft', 'locked'] })
+    .notNull()
+    .default('draft'),
+  note: text('note'),
+  createdBy: uuid('created_by').notNull(),
+  lockedBy: uuid('locked_by'),
+  lockedAt: timestamp('locked_at', { withTimezone: true }),
+  adjustmentEntryId: uuid('adjustment_entry_id'),
+  metadata: jsonb('metadata').notNull().default({}),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const stkCountLines = pgTable('stk_count_lines', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  orgId: text('org_id').notNull(),
+  countId: uuid('count_id').notNull(),
+  itemId: uuid('item_id').notNull(),
+  warehouseId: uuid('warehouse_id').notNull(),
+  countedQty: numeric('counted_qty'),
+  systemQty: numeric('system_qty'),
+  note: text('note'),
+  prevLineId: uuid('prev_line_id'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const stkCheckpointSkips = pgTable('stk_checkpoint_skips', {
+  id: bigserial('id', { mode: 'number' }).primaryKey(),
+  orgId: text('org_id').notNull(),
+  countLineId: uuid('count_line_id').notNull(),
+  entryId: uuid('entry_id').notNull(),
+  entryLineId: uuid('entry_line_id'),
+  itemId: uuid('item_id').notNull(),
+  warehouseId: uuid('warehouse_id').notNull(),
+  qtyDelta: numeric('qty_delta').notNull(),
+  phase: text('phase', { enum: ['submit', 'cancel'] }).notNull(),
+  physicalAt: timestamp('physical_at', { withTimezone: true }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
 
 /**
  * APPEND-ONLY. `id` is a bigserial (not uuid) so it doubles as the strict

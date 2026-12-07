@@ -127,6 +127,83 @@ afterAll(async () => {
 });
 
 describe('stock corrections against PostgreSQL', () => {
+  it('absorbs both halves of a counted receipt quantity correction but still applies a rate correction', async () => {
+    const wd = await world();
+    vi.stubEnv('HUB_STOCK_CHECKPOINT_135_ORG_IDS', wd.org);
+    try {
+      for (const correction of ['quantity', 'rate'] as const) {
+        const item = randomUUID();
+        const count = randomUUID();
+        await owner`insert into stk_items (id,org_id,code,name) values (${item},${wd.org},${item},${correction})`;
+        const draft = await createEntry(
+          wd.ownerCtx,
+          { type: 'receipt', lines: [{ itemId: item, qty: 10, rate: 2, toWarehouseId: wd.wh }] },
+          actorOf(wd.boss),
+        );
+        await submitEntry(wd.ownerCtx, draft.id, actorOf(wd.boss));
+        await asApp(wd.org, wd.boss, async (tx) => {
+          await tx.execute(sql`insert into stk_counts (id,org_id,human_id,warehouse_id,counted_at,created_by)
+            select ${count},${wd.org},${count},${wd.wh},posted_at,${wd.boss} from stk_entries where id=${draft.id}`);
+          await tx.execute(sql`insert into stk_count_lines (org_id,count_id,item_id,warehouse_id,counted_qty,system_qty)
+            values (${wd.org},${count},${item},${wd.wh},10,10)`);
+          await tx.execute(
+            sql`update stk_counts set status='locked',locked_at=now(),locked_by=${wd.boss} where id=${count}`,
+          );
+        });
+        const [line] = await owner<
+          { id: string }[]
+        >`select id from stk_entry_lines where entry_id=${draft.id}`;
+        const request = {
+          mode: 'receipt_replace' as const,
+          sourceType: 'stock_receipt' as const,
+          sourceId: draft.id,
+          replacement: {
+            lines: [
+              {
+                originalLineId: line.id,
+                itemId: item,
+                uom: 'unit',
+                toWarehouseId: wd.wh,
+                qty: correction === 'quantity' ? '9' : '10',
+                rate: correction === 'rate' ? '3' : '2',
+              },
+            ],
+          },
+        };
+        const reason = `Correct receipt ${correction}`;
+        const preview = await previewStockCorrection(wd.ownerCtx, request, reason);
+        expect(preview.eligible).toBe(true);
+        const applied = await applyStockCorrection(
+          wd.ownerCtx,
+          {
+            request,
+            reason,
+            operationKey: randomUUID(),
+            previewHash: preview.previewHash,
+            payloadHash: preview.payloadHash,
+          },
+          actorOf(wd.boss),
+        );
+        expect(applied.outcome).toBe('applied');
+        const [balance] =
+          await owner`select qty::text, valuation_rate::text as rate from stk_bins where item_id=${item}`;
+        expect(balance).toEqual({ qty: '10', rate: correction === 'rate' ? '3' : '2' });
+        const skips =
+          await owner`select phase, qty_delta::text as qty from stk_checkpoint_skips where item_id=${item} order by id`;
+        expect(skips).toEqual(
+          correction === 'quantity'
+            ? [
+                { phase: 'cancel', qty: '-10' },
+                { phase: 'submit', qty: '9' },
+              ]
+            : [],
+        );
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('refuses a purchase correction under the organization lock policy (spec 140)', async () => {
     const wd = await world();
     const item = randomUUID();

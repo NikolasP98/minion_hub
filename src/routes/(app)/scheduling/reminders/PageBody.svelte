@@ -42,7 +42,7 @@
 
   type Stage = {
     key: string;
-    minutesBefore?: number;
+    minutesBefore?: number | null;
     enabled: boolean;
     recipients: 'client' | 'team' | 'both';
   };
@@ -126,10 +126,7 @@
     keepDraftOnError: true,
   });
   let waitDraft = $state<string | null>(null);
-  /** The draft as the number the field shows; an empty draft is an empty field. */
-  const waitValue = $derived(
-    waitDraft === null ? waitHours.value : waitDraft.trim() === '' ? null : Number(waitDraft),
-  );
+  const waitText = $derived(waitDraft ?? String(waitHours.value));
   const waitInvalid = $derived(
     waitDraft !== null &&
       !(
@@ -139,9 +136,9 @@
         Number(waitDraft) <= WAIT_MAX
       ),
   );
-  function onWaitInput(value: number | null) {
-    waitDraft = value === null ? '' : String(value);
-    if (value !== null && !waitInvalid) waitHours.value = value;
+  function onWaitInput(e: Event) {
+    waitDraft = (e.currentTarget as HTMLInputElement).value;
+    if (!waitInvalid) waitHours.value = Number(waitDraft);
   }
   function onWaitBlur() {
     if (!waitInvalid) {
@@ -380,10 +377,8 @@
                     labelledBy="{uid}-stage-{s.key} {uid}-before-{s.key}"
                     class="num"
                     min={0}
-                    bind:value={
-                      () => s.minutesBefore ?? null, (v) => (s.minutesBefore = v ?? undefined)
-                    }
-                    onValueCommit={saveStages}
+                    bind:value={s.minutesBefore}
+                    onchange={saveStages}
                   />
                   <span id="{uid}-before-{s.key}" class="t-caption"
                     >{m.sched_rem_minutes_before()}</span
@@ -436,10 +431,11 @@
             min={WAIT_MIN}
             max={WAIT_MAX}
             step={1}
-            value={waitValue}
+            binding="controlled"
+            nativeValue={waitText}
             invalid={waitInvalid}
             aria-describedby="sched-rem-wait-help"
-            onValueChange={onWaitInput}
+            oninput={onWaitInput}
             onblur={onWaitBlur}
           />
           <span class="t-caption">{m.sched_rem_wait_unit()}</span>

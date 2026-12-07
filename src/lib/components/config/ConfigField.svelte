@@ -76,8 +76,14 @@
     setField(path, (e.target as HTMLInputElement).value);
   }
 
-  function onNumberChange(num: number | null) {
-    setField(path, num ?? undefined);
+  function onNumberInput(e: Event) {
+    const raw = (e.target as HTMLInputElement).value;
+    if (raw === '') {
+      setField(path, undefined);
+    } else {
+      const num = Number(raw);
+      if (!Number.isNaN(num)) setField(path, num);
+    }
   }
 
   function onBooleanToggle(checked: boolean) {
@@ -424,11 +430,12 @@
       presentation="bare"
       class={inputClass}
       labelledBy={labelId}
-      value={value == null ? null : Number(value)}
+      binding="controlled"
+      nativeValue={value == null ? '' : String(value)}
       min={schema.minimum}
       max={schema.maximum}
       {placeholder}
-      onValueChange={onNumberChange}
+      oninput={onNumberInput}
     />
   </div>
 {:else if fieldType === 'string'}

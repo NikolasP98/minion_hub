@@ -74,10 +74,26 @@ vi.mock('./stock.service', () => ({
 
 // ── stock-accruals.service mock (resolveDefaultWarehouse) ──
 const resolveDefaultWarehouseMock = vi.fn<(ctx: unknown) => Promise<string | null>>();
+const restoreAfterSaleVoidMock = vi.fn(async (..._args: unknown[]) => undefined);
 vi.mock('./stock-accruals.service', () => ({
+  restoreAfterSaleVoid: (...args: unknown[]) => restoreAfterSaleVoidMock(...args),
   resolveDefaultWarehouse: (ctx: unknown) => resolveDefaultWarehouseMock(ctx),
   defaultWarehouseInTx: (_tx: unknown, orgId: string) =>
     resolveDefaultWarehouseMock({ tenantId: orgId }),
+}));
+
+// ── spec 133 sale↔appointment rules: their SQL is proven on PGlite in
+// pos/sale-appointments.pg.test.ts; here only the wiring is asserted.
+const saleAppointments = vi.hoisted(() => ({
+  assertLineBookings: vi.fn(async () => undefined),
+  markedLineIds: vi.fn(async () => new Set<string>()),
+  clearSaleMarks: vi.fn(async () => [] as unknown[]),
+}));
+vi.mock('./pos/sale-appointments', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./pos/sale-appointments')>()),
+  assertLineBookingsInTx: saleAppointments.assertLineBookings,
+  markedLineIdsInTx: saleAppointments.markedLineIds,
+  clearSaleMarksInTx: saleAppointments.clearSaleMarks,
 }));
 
 // ── modules.service mock (isModuleEnabled) ──
@@ -95,6 +111,8 @@ import {
   type SubmitTicketInput,
 } from './pos.service';
 import { paymentPolicyRevision } from './pos/credit-method-policy';
+import { PosError } from './pos/errors';
+import { resolveIssueLinesInTx } from './pos.service';
 import { posShifts, posTickets } from '$server/db/pg-pos-schema';
 
 const DEFAULT_POLICY_REVISION = paymentPolicyRevision(DEFAULT_POS_SETTINGS);
@@ -259,6 +277,33 @@ describe('submitTicket — validation guards', () => {
         paymentPolicyRevision: DEFAULT_POLICY_REVISION,
       }),
     ).rejects.toMatchObject({ code: 'pos_settings_changed' });
+    expect(db.insert).not.toHaveBeenCalled();
+  });
+
+  it('spec 133: every claimed appointment is checked in the money transaction; a refusal writes nothing', async () => {
+    const { db, resolveSequence } = createMockDb();
+    resolveSequence([[], []]); // settings, settings re-read under the lock
+    saleAppointments.assertLineBookings.mockRejectedValueOnce(
+      new PosError('appointment already charged on POS-2026-00161', 'booking_already_charged'),
+    );
+    const lines = [
+      {
+        kind: 'service' as const,
+        description: 'Afinamiento',
+        qty: 1,
+        unitPrice: 0,
+        bookingId: 'bkg-1',
+      },
+    ];
+    await expect(submitTicket(ctx(db), { lines, payments: [], actor })).rejects.toMatchObject({
+      code: 'booking_already_charged',
+    });
+    expect(saleAppointments.assertLineBookings).toHaveBeenCalledWith(
+      expect.anything(),
+      'org-1',
+      lines,
+      { partyId: null, crmContactId: null },
+    );
     expect(db.insert).not.toHaveBeenCalled();
   });
 
@@ -1338,6 +1383,63 @@ describe('voidTicket', () => {
     expect(result.stockWarning).toMatchObject({ code: 'void_stock_failed' });
   });
 
+  const voidSequence = () => [
+    [ticketRow({ id: 't1', stockEntryId: 'entry-1' })],
+    [],
+    [{ id: 'shift-1' }],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [{ status: 'submitted' }],
+    [{ id: 'shift-1' }],
+    [],
+    [],
+    [ticketRow({ id: 't1', status: 'void', stockEntryId: 'entry-1' })],
+  ];
+  const cleared = [{ id: 'b-1', status: 'accepted', productId: 'svc-1', twice: false }];
+
+  it('spec 133: a reversed sale hands their supplies back to the appointments it marked', async () => {
+    const { db, resolveSequence } = createMockDb();
+    resolveSequence(voidSequence());
+    cancelEntryMock.mockResolvedValue({ id: 'entry-1' });
+    findEntryBySourceMock.mockResolvedValueOnce(null);
+    saleAppointments.clearSaleMarks.mockResolvedValueOnce(cleared);
+
+    await voidTicket(ctx(db), 't1', actor);
+
+    expect(saleAppointments.clearSaleMarks).toHaveBeenCalledWith(expect.anything(), 'org-1', 't1');
+    expect(restoreAfterSaleVoidMock).toHaveBeenCalledWith(expect.anything(), cleared, actor);
+  });
+
+  it('spec 133: a void whose stock reversal failed keeps the marks (supplies are still out)', async () => {
+    const { db, resolveSequence } = createMockDb();
+    resolveSequence(voidSequence());
+    cancelEntryMock.mockRejectedValue(new MockStockError('no ledger', 'no_ledger'));
+    findEntryBySourceMock.mockResolvedValueOnce(null); // the final sweep finds nothing more
+
+    await voidTicket(ctx(db), 't1', actor);
+
+    expect(saleAppointments.clearSaleMarks).not.toHaveBeenCalled();
+    expect(restoreAfterSaleVoidMock).not.toHaveBeenCalled();
+  });
+
+  it('spec 133: a restore failure never fails the committed void', async () => {
+    const { db, resolveSequence } = createMockDb();
+    resolveSequence(voidSequence());
+    cancelEntryMock.mockResolvedValue({ id: 'entry-1' });
+    findEntryBySourceMock.mockResolvedValueOnce(null);
+    saleAppointments.clearSaleMarks.mockResolvedValueOnce(cleared);
+    restoreAfterSaleVoidMock.mockRejectedValueOnce(new Error('boom'));
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const result = await voidTicket(ctx(db), 't1', actor);
+
+    expect(result.status).toBe('void');
+    spy.mockRestore();
+  });
+
   it('a sale that moved no stock (services only, spec 120) voids cleanly: nothing to cancel, no warning', async () => {
     const { db, resolveSequence } = createMockDb();
     resolveSequence([
@@ -1719,5 +1821,48 @@ describe('submitTicket — stock preflight uom conversion', () => {
       message: expect.stringContaining('requested 0.02, available 0.01'),
     });
     expect(db.insert).not.toHaveBeenCalled();
+  });
+});
+
+describe('spec 133 — where a redeemed service line takes its supplies', () => {
+  const svcLine = (over: Record<string, unknown> = {}) =>
+    ({
+      id: 'line-1',
+      orgId: 'org-1',
+      ticketId: 'ticket-1',
+      kind: 'service',
+      finProductId: 'fp-faf',
+      bookingId: null,
+      redemptionId: null,
+      planId: null,
+      modifiers: [],
+      qty: '1',
+      unitPrice: '0',
+      discount: '0',
+      total: '0',
+      lineNo: 0,
+      description: 'Afinamiento',
+      ...over,
+    }) as never;
+  const recipe = [{ finProductId: 'fp-faf', itemId: 'acido', qtyPerUnit: '6' }];
+
+  it('a redeemed line that charges its appointment issues nothing at the sale', async () => {
+    const { db } = createMockDb();
+    listAllComponentEdgesMock.mockResolvedValue([]);
+    const out = await resolveIssueLinesInTx(db as never, ctx(db), {} as never, [
+      svcLine({ redemptionId: 'red-1', bookingId: 'bkg-1' }),
+    ]);
+    expect(out).toEqual([]);
+  });
+
+  it('the same line booked AFTER the sale (named by the mark) still counts as issued at the sale', async () => {
+    const { db, resolveSequence } = createMockDb();
+    listAllComponentEdgesMock.mockResolvedValue([]);
+    saleAppointments.markedLineIds.mockResolvedValueOnce(new Set(['line-1']));
+    resolveSequence([recipe, [{ id: 'acido', unitsPerStockUom: null }]]);
+    const out = await resolveIssueLinesInTx(db as never, ctx(db), {} as never, [
+      svcLine({ redemptionId: 'red-1', bookingId: 'bkg-1' }),
+    ]);
+    expect(out.map((l) => l.itemId)).toEqual(['acido']);
   });
 });

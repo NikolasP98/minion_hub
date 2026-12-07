@@ -319,7 +319,7 @@
         labelledBy={`${formId}-slotInterval-label`}
         class="txt"
         bind:value={f.slotInterval}
-        placeholder={f.length === null ? undefined : String(f.length)}
+        placeholder={String(f.length)}
       />
     </label>
     <label class="field">

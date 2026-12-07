@@ -80,12 +80,12 @@
 </script>
 
 {#if node && (isChannel || isHandoff || isReaction || isSubflow || isDatabase || isFileWrite || isSchedule || isTrigger || fields.length > 0)}
-  <div
+  <!-- An inspector for the selected node, inside the canvas (the page stays usable, Escape on
+       the canvas closes it): a named complementary region, like the skill editor's side panels. -->
+  <aside
     class="absolute top-3 right-3 z-[var(--layer-dropdown)] {isChannel || isHandoff || isTrigger
       ? 'w-80'
       : 'w-72'} max-h-[calc(100%-1.5rem)] overflow-y-auto bg-bg2 border border-border rounded-xl shadow-xl flex flex-col"
-    role="dialog"
-    tabindex="-1"
     aria-label={m.flowcfg_nodeConfig()}
   >
     <div class="flex items-center justify-between px-3 py-2.5 border-b border-border shrink-0">
@@ -205,8 +205,12 @@
                   labelledBy="cfg-{field.key}-label"
                   class="w-full text-xs bg-bg3 border border-border rounded px-2 py-1 text-foreground"
                   placeholder={field.placeholder}
-                  value={disp(field) === '' ? null : Number(disp(field))}
-                  onValueChange={(n) => set(field.key, n ?? undefined)}
+                  binding="controlled"
+                  nativeValue={disp(field)}
+                  oninput={(e) => {
+                    const v = (e.target as HTMLInputElement).value;
+                    set(field.key, v === '' ? undefined : Number(v));
+                  }}
                 />
               {:else if field.type === 'channel'}
                 <Select
@@ -246,5 +250,5 @@
         {/each}
       </div>
     {/if}
-  </div>
+  </aside>
 {/if}

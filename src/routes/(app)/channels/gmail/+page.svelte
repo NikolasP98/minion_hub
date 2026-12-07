@@ -220,7 +220,7 @@
             min={0}
             max={3650}
             bind:value={retention}
-            onValueCommit={saveRetention}
+            onchange={saveRetention}
             class="retention-input"
           />
           <SaveIndicator

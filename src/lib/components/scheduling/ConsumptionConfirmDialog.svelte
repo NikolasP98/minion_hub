@@ -21,14 +21,20 @@
    * ANY member (stock module off, no mapping) → empty state + a plain
    * Complete. Confirm POSTs `…/[memberId]/complete` for every member in turn
    * (`completionLinesFor` splits the merged row list back out per member).
+   *
+   * Spec 133 (coordinator C1): a member whose supplies already left with the
+   * sale that charges it (`issuedAtSale`) shows one line naming that sale in
+   * place of its rows and posts none of them; the server issues nothing for it.
    */
   import { RotateCcw } from 'lucide-svelte';
   import { untrack } from 'svelte';
   import { Button, NumberInput, Spinner, iconSizes } from '$lib/components/ui';
   import { Dialog } from '$lib/components/ui/foundations';
   import ConsumptionGauge from '$lib/components/stock/ConsumptionGauge.svelte';
+  import CheckpointNote from '$lib/components/stock/CheckpointNote.svelte';
   import { gaugeMax } from '$lib/components/stock/stock-ui';
   import * as m from '$lib/paraglide/messages';
+  import { z } from 'zod';
   import {
     completionLinesFor,
     mergeCompleteResults,
@@ -55,6 +61,7 @@
     onclose: () => void;
     /** Completion succeeded — the host refreshes and surfaces `stockWarning`. */
     oncompleted: (result: CompleteResult) => void | Promise<void>;
+    fetcher?: typeof fetch;
   };
 
   let {
@@ -64,11 +71,15 @@
     apiBase = '/api/scheduling/bookings',
     onclose,
     oncompleted,
+    fetcher = (...args) => fetch(...args),
   }: Props = $props();
 
   const members = $derived(membersProp ?? (bookingId ? [{ bookingId, productId, title: '' }] : []));
 
   let rows = $state<ConsumptionRow[]>([]);
+  /** bookingId → sale number whose movement already carried that member's supplies. */
+  let soldWith = $state<Record<string, string>>({});
+  const anySold = $derived(Object.keys(soldWith).length > 0);
   let loading = $state(false);
   let busy = $state(false);
   let err = $state<string | null>(null);
@@ -78,25 +89,35 @@
   /** Both reads 404 when the stock module is off (403 without stock access) —
    *  an absent map is not an error. Any other failure throws. */
   async function readJson<T>(url: string, fallback: T): Promise<T> {
-    const res = await fetch(url);
+    const res = await fetcher(url);
     if (res.status === 404 || res.status === 403) return fallback;
     if (!res.ok) throw new Error(String(res.status));
     return (await res.json()) as T;
   }
 
   type AccrualRow = Record<string, unknown>;
+  const checkpointsSchema = z.record(
+    z.string(),
+    z.object({
+      countId: z.uuid(),
+      humanId: z.string().min(1),
+      countedAt: z.iso.datetime(),
+      timeZone: z.string().min(1),
+    }),
+  );
   const num = (v: unknown) => Number(v ?? 0);
   const orNull = (v: unknown) => (v == null ? null : Number(v));
 
   async function loadRows(
     id: string,
     product: string | null,
-  ): Promise<Omit<ConsumptionRow, 'bookingId'>[]> {
-    const [{ accruals }, defaults] = await Promise.all([
-      readJson<{ accruals: AccrualRow[] }>(
-        `/api/stock/accruals?source=booking&sourceId=${id}&status=open`,
-        { accruals: [] },
-      ),
+  ): Promise<{ rows: Omit<ConsumptionRow, 'bookingId'>[]; soldWith: string | null }> {
+    const [accrualRead, defaultsRead] = await Promise.allSettled([
+      readJson<{
+        accruals: AccrualRow[];
+        issuedAtSale?: { humanId: string } | null;
+        checkpoints?: unknown;
+      }>(`/api/stock/accruals?source=booking&sourceId=${id}&status=open`, { accruals: [] }),
       // TODO(handoff): the defaults read posts stk_consumption item ids
       // straight through, but `resolveConsumptionLines` (stock.service.ts) does
       // NOT explode a composite/recipe item into its stock leaves the way
@@ -107,7 +128,13 @@
         ? readJson<AccrualRow[]>(`/api/stock/consumption?finProductId=${product}`, [])
         : Promise.resolve([] as AccrualRow[]),
     ]);
-    return mergeConsumptionRows(
+    if (accrualRead.status === 'rejected') throw accrualRead.reason;
+    const { accruals, issuedAtSale, checkpoints } = accrualRead.value;
+    if (issuedAtSale) return { rows: [], soldWith: issuedAtSale.humanId };
+    if (defaultsRead.status === 'rejected') throw defaultsRead.reason;
+    const defaults = defaultsRead.value;
+    const covered = checkpoints === undefined ? null : checkpointsSchema.parse(checkpoints);
+    const merged = mergeConsumptionRows(
       accruals.map((a) => ({
         itemId: a.itemId as string,
         itemName: a.itemName as string,
@@ -130,7 +157,8 @@
         expected: num(d.qtyPerUnit),
         actual: num(d.qtyPerUnit),
       })),
-    );
+    ).map((row) => ({ ...row, checkpoint: covered?.[row.itemId] }));
+    return { rows: merged, soldWith: null };
   }
 
   let gen = 0;
@@ -141,19 +169,18 @@
     err = null;
     void (async () => {
       try {
-        const loaded = (
-          await Promise.all(
-            ms.map(async (mb) => {
-              const memberRows = await loadRows(mb.bookingId, mb.productId);
-              return memberRows.map((r) => ({ ...r, bookingId: mb.bookingId }));
-            }),
-          )
-        ).flat();
+        const loaded = await Promise.all(
+          ms.map(async (mb) => ({ mb, ...(await loadRows(mb.bookingId, mb.productId)) })),
+        );
         if (token !== gen) return;
-        rows = loaded;
+        rows = loaded.flatMap((l) => l.rows.map((r) => ({ ...r, bookingId: l.mb.bookingId })));
+        soldWith = Object.fromEntries(
+          loaded.flatMap((l) => (l.soldWith ? [[l.mb.bookingId, l.soldWith]] : [])),
+        );
       } catch {
         if (token !== gen) return;
         rows = [];
+        soldWith = {};
         loadError = true;
       } finally {
         if (token === gen) loading = false;
@@ -165,6 +192,7 @@
     if (!id) {
       ++gen;
       rows = [];
+      soldWith = {};
       err = null;
       loadError = false;
       return;
@@ -194,10 +222,16 @@
       // same stock bins.
       let merged: CompleteResult | null = null;
       for (const mb of members) {
-        const res = await fetch(`${apiBase}/${mb.bookingId}/complete`, {
+        const expectedCheckpointItems = rows
+          .filter((row) => row.bookingId === mb.bookingId && row.checkpoint && row.actual > 0)
+          .map((row) => row.itemId);
+        const res = await fetcher(`${apiBase}/${mb.bookingId}/complete`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ lines: completionLinesFor(rows, mb.bookingId) }),
+          body: JSON.stringify({
+            lines: completionLinesFor(rows, mb.bookingId),
+            ...(expectedCheckpointItems.length ? { expectedCheckpointItems } : {}),
+          }),
         });
         if (!res.ok) throw new Error(String(res.status));
         merged = mergeCompleteResults(merged, (await res.json()) as CompleteResult);
@@ -216,7 +250,12 @@
 </script>
 
 <!-- `md`, like the modal this replaced: a gauge row needs the width. -->
-<Dialog open={bookingId !== null} title={m.sched_complete_title()} {onclose}>
+<Dialog
+  open={bookingId !== null}
+  title={m.sched_complete_title()}
+  initialFocus=".complete-cancel"
+  {onclose}
+>
   <div class="body">
     {#if loading}
       <div class="center"><Spinner /></div>
@@ -225,13 +264,20 @@
         <p class="t-caption bad" role="status">{m.common_error()}</p>
         <Button size="sm" variant="ghost" onclick={() => load(members)}>{m.common_retry()}</Button>
       </div>
-    {:else if rows.length === 0}
+    {:else if rows.length === 0 && !anySold}
       <p class="t-caption">{m.sched_complete_no_defaults()}</p>
     {:else}
-      <p class="t-caption">{m.sched_complete_hint()}</p>
+      {#if rows.length > 0}<p class="t-caption">{m.sched_complete_hint()}</p>{/if}
       {#each members as mb (mb.bookingId)}
         {@const memberRows = rows.filter((r) => r.bookingId === mb.bookingId)}
-        {#if memberRows.length > 0}
+        {#if soldWith[mb.bookingId]}
+          {#if members.length > 1 && mb.title}
+            <p class="t-label member-heading">{mb.title}</p>
+          {/if}
+          <p class="t-caption">
+            {m.sched_complete_issued_at_sale({ sale: soldWith[mb.bookingId] })}
+          </p>
+        {:else if memberRows.length > 0}
           <!-- A single-member dialog has no caption: the heading would just
                repeat the dialog's own title. -->
           {#if members.length > 1 && mb.title}
@@ -246,34 +292,45 @@
                   >{m.sched_complete_expected({ qty: r.expected, unit: unitOf(r) })}</span
                 >
               </div>
-              {#if gMax > 0}
-                <ConsumptionGauge
-                  max={gMax}
-                  unit={unitOf(r)}
-                  bind:value={() => r.actual, (v) => (r.actual = v)}
+              {#if r.checkpoint}
+                <CheckpointNote
+                  countedAt={r.checkpoint.countedAt}
+                  timeZone={r.checkpoint.timeZone}
+                  item={r.itemName}
+                  count={r.checkpoint.humanId}
                 />
               {:else}
-                <NumberInput
-                  presentation="bare"
-                  class="qty"
-                  min={0}
-                  ariaLabel={r.itemName}
-                  value={r.actual}
-                  onValueChange={(n) => (r.actual = n ?? 0)}
-                />
-                <span class="t-caption">{unitOf(r)}</span>
+                {#if gMax > 0}
+                  <ConsumptionGauge
+                    max={gMax}
+                    unit={unitOf(r)}
+                    bind:value={() => r.actual, (v) => (r.actual = v)}
+                  />
+                {:else}
+                  <NumberInput
+                    presentation="bare"
+                    class="qty"
+                    min={0}
+                    step="any"
+                    ariaLabel={r.itemName}
+                    binding="controlled"
+                    nativeValue={r.actual}
+                    oninput={(e) => (r.actual = Number(e.currentTarget.value) || 0)}
+                  />
+                  <span class="t-caption">{unitOf(r)}</span>
+                {/if}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  class="reset-btn"
+                  title={m.sched_complete_reset()}
+                  aria-label={m.sched_complete_reset()}
+                  disabled={r.actual === r.expected}
+                  onclick={() => (r.actual = r.expected)}
+                >
+                  <RotateCcw size={iconSizes.sm} />
+                </Button>
               {/if}
-              <Button
-                size="sm"
-                variant="ghost"
-                class="reset-btn"
-                title={m.sched_complete_reset()}
-                aria-label={m.sched_complete_reset()}
-                disabled={r.actual === r.expected}
-                onclick={() => (r.actual = r.expected)}
-              >
-                <RotateCcw size={iconSizes.sm} />
-              </Button>
             </div>
           {/each}
         {/if}
@@ -284,9 +341,11 @@
   {#snippet footer()}
     <div class="acts">
       <Button disabled={busy || loading || loadError} loading={busy} onclick={confirm}>
-        {rows.length === 0 ? m.sched_mark_complete() : m.sched_complete_confirm()}
+        {rows.some((row) => !row.checkpoint) ? m.sched_complete_confirm() : m.sched_mark_complete()}
       </Button>
-      <Button variant="ghost" disabled={busy} onclick={onclose}>{m.sched_cancel()}</Button>
+      <Button class="complete-cancel" variant="ghost" disabled={busy} onclick={onclose}
+        >{m.sched_cancel()}</Button
+      >
     </div>
   {/snippet}
 </Dialog>

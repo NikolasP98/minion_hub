@@ -80,8 +80,9 @@
         min={0}
         max={5}
         class="text-xs bg-bg3 border border-border rounded px-2 py-1 text-foreground"
-        value={data.suggestionCount ?? 3}
-        onValueChange={(n) => set('suggestionCount', n ?? 0)}
+        binding="controlled"
+        nativeValue={data.suggestionCount ?? 3}
+        oninput={(e) => set('suggestionCount', Number((e.target as HTMLInputElement).value))}
       />
     </label>
   {/if}

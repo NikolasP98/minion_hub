@@ -125,10 +125,14 @@ describe('agent wait time', () => {
     await waitFor(() => expect(puts).toEqual([{ negationWaitHours: 12 }]));
   });
 
-  it('saves an arrow-key edit on blur', async () => {
+  it('saves the input event from a native step on blur', async () => {
     const input = field(render(PageBody, { data: data({}, { negationWaitHours: 12 }) }));
     input.focus();
-    await fireEvent.keyDown(input, { key: 'ArrowUp' });
+    // The DOM harness does not perform the default action of a keydown.
+    // Browser keyboard and step parity are covered by the S7 receipt suite.
+    input.stepUp();
+    expect(input.value).toBe('13');
+    await fireEvent.input(input);
     input.blur();
     await waitFor(() => expect(puts).toEqual([{ negationWaitHours: 13 }]));
   });

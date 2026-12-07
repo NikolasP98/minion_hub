@@ -134,7 +134,7 @@
       selectedModels,
       prompt,
       system.trim() || undefined,
-      { temperature: temperature ?? undefined, maxTokens: maxTokens ?? undefined },
+      { temperature, maxTokens },
       outputs,
     );
 

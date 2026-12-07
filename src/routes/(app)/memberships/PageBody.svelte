@@ -75,7 +75,7 @@
   // ── New plan (admin) ────────────────────────────────────────────────────────────
   let pName = $state('');
   const uid = $props.id();
-  let pPrice = $state<number | null>(null);
+  let pPrice = $state<string | number | null>('');
   let pCurrency = $state('PEN');
   let pUnit = $state('month');
   let pCount = $state<number | null>(1);
@@ -100,7 +100,7 @@
         },
         onSuccess: async () => {
           pName = '';
-          pPrice = null;
+          pPrice = '';
           await invalidate('memberships:list');
         },
       });
@@ -212,7 +212,8 @@
                   presentation="bare"
                   labelledBy="{uid}-price"
                   class="inp"
-                  bind:value={pPrice}
+                  binding="draft"
+                  bind:draft={pPrice}
                 /></label
               >
               <label>Currency<input class="inp" bind:value={pCurrency} /></label>
@@ -320,7 +321,6 @@
     color: inherit;
     font-size: var(--font-size-body, 14px);
   }
-  .narrow,
   .every :global(.narrow) {
     width: 4rem;
   }
@@ -350,7 +350,6 @@
       align-items: stretch;
       flex-direction: column;
     }
-    .narrow,
     .every :global(.narrow) {
       width: 100%;
     }

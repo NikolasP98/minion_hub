@@ -1,4 +1,5 @@
 import { and, eq, inArray, gte, lt, sql } from 'drizzle-orm';
+import { alias, type AnyPgColumn } from 'drizzle-orm/pg-core';
 import { withOrgCore } from '$server/db/with-org-core';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import {
@@ -6,7 +7,9 @@ import {
   schedSchedules,
   schedAvailability,
   schedBookings,
+  schedBookingStatusLog,
 } from '$server/db/pg-scheduling-schema';
+import { BOOKING_MIDNIGHT_REASON, TO_CLOSE } from '$lib/components/scheduling/booking-lifecycle';
 import { availableMinutes } from '$server/scheduling/slots';
 import type { ResourceAvailability } from '$server/scheduling/slots';
 
@@ -17,6 +20,20 @@ import type { ResourceAvailability } from '$server/scheduling/slots';
  */
 
 const MS_PER_DAY = 86_400_000;
+
+/** Do not retroactively count pending visits as accepted, or lose confirmed
+ * visits from historical totals when the midnight clock relabels them. */
+function countedAsBooked(b: Record<'id' | 'orgId' | 'status', AnyPgColumn>) {
+  const log = schedBookingStatusLog;
+  return sql`(${b.status} in ('accepted','completed') or (
+    ${b.status} = ${TO_CLOSE} and (
+      select ${log.fromStatus} from ${log}
+      where ${log.orgId} = ${b.orgId} and ${log.bookingId} = ${b.id}
+        and ${log.toStatus} = ${TO_CLOSE} and ${log.reason} = ${BOOKING_MIDNIGHT_REASON}
+      order by ${log.changedAt} desc, ${log.id} desc limit 1
+    ) = 'accepted'
+  ))`;
+}
 
 export interface UtilizationDay {
   date: string; // 'YYYY-MM-DD'
@@ -39,7 +56,11 @@ export interface ResourceUtilization {
  *  breakdown for the heatmap. `to` is the exclusive end instant — to cover a whole
  *  calendar day, pass the start of the NEXT day (a midnight `to` compared with `<=`
  *  yields a day column that can only ever hold 00:00:00.000 bookings). */
-export async function utilizationHeatmap(ctx: CoreCtx, from: Date, to: Date): Promise<ResourceUtilization[]> {
+export async function utilizationHeatmap(
+  ctx: CoreCtx,
+  from: Date,
+  to: Date,
+): Promise<ResourceUtilization[]> {
   return withOrgCore(ctx, async (tx) => {
     const resources = await tx
       .select()
@@ -52,9 +73,18 @@ export async function utilizationHeatmap(ctx: CoreCtx, from: Date, to: Date): Pr
       .from(schedSchedules)
       .where(eq(schedSchedules.orgId, ctx.tenantId));
     const schedByResource = new Map<string, (typeof scheds)[number]>();
-    for (const s of scheds) if (!schedByResource.has(s.resourceId)) schedByResource.set(s.resourceId, s);
+    for (const s of scheds)
+      if (!schedByResource.has(s.resourceId)) schedByResource.set(s.resourceId, s);
     const rules = scheds.length
-      ? await tx.select().from(schedAvailability).where(inArray(schedAvailability.scheduleId, scheds.map((s) => s.id)))
+      ? await tx
+          .select()
+          .from(schedAvailability)
+          .where(
+            inArray(
+              schedAvailability.scheduleId,
+              scheds.map((s) => s.id),
+            ),
+          )
       : [];
     const rulesBySched = new Map<string, typeof rules>();
     for (const r of rules) {
@@ -73,7 +103,7 @@ export async function utilizationHeatmap(ctx: CoreCtx, from: Date, to: Date): Pr
       .where(
         and(
           eq(schedBookings.orgId, ctx.tenantId),
-          inArray(schedBookings.status, ['accepted', 'completed']),
+          countedAsBooked(schedBookings),
           gte(schedBookings.startTime, from),
           lt(schedBookings.startTime, to),
         ),
@@ -87,7 +117,11 @@ export async function utilizationHeatmap(ctx: CoreCtx, from: Date, to: Date): Pr
 
     // Day buckets across the range.
     const dayKeys: string[] = [];
-    for (let t = Date.parse(from.toISOString().slice(0, 10) + 'T00:00:00Z'); t < to.getTime(); t += MS_PER_DAY) {
+    for (
+      let t = Date.parse(from.toISOString().slice(0, 10) + 'T00:00:00Z');
+      t < to.getTime();
+      t += MS_PER_DAY
+    ) {
       dayKeys.push(new Date(t).toISOString().slice(0, 10));
     }
 
@@ -97,7 +131,12 @@ export async function utilizationHeatmap(ctx: CoreCtx, from: Date, to: Date): Pr
         resourceId: res.id,
         timezone: sched?.timezone ?? res.timezone,
         rules: sched
-          ? (rulesBySched.get(sched.id) ?? []).map((r) => ({ days: r.days, startTime: r.startTime, endTime: r.endTime, date: r.date }))
+          ? (rulesBySched.get(sched.id) ?? []).map((r) => ({
+              days: r.days,
+              startTime: r.startTime,
+              endTime: r.endTime,
+              date: r.date,
+            }))
           : [],
       };
       const resBookings = bookedByResource.get(res.id) ?? [];
@@ -135,7 +174,11 @@ export interface SchedulingSummary {
   eventTypeCount: number;
 }
 
-export async function schedulingSummary(ctx: CoreCtx, from: Date, to: Date): Promise<SchedulingSummary> {
+export async function schedulingSummary(
+  ctx: CoreCtx,
+  from: Date,
+  to: Date,
+): Promise<SchedulingSummary> {
   // Bind dates as ISO strings with an explicit ::timestamptz cast: a bare JS
   // Date inside a raw `sql` filter gives Postgres no type to infer for the
   // param and the query throws ("could not determine data type of parameter").
@@ -144,8 +187,8 @@ export async function schedulingSummary(ctx: CoreCtx, from: Date, to: Date): Pro
   return withOrgCore(ctx, async (tx) => {
     const [row] = (await tx.execute(sql`
       select
-        count(*) filter (where status in ('accepted','pending') and start_time >= now()) as upcoming,
-        count(*) filter (where status in ('accepted','completed') and start_time >= ${f}::timestamptz and start_time < ${t}::timestamptz) as booked,
+        count(*) filter (where status in ('accepted','pending',${TO_CLOSE}) and start_time >= now()) as upcoming,
+        count(*) filter (where ${countedAsBooked(schedBookings)} and start_time >= ${f}::timestamptz and start_time < ${t}::timestamptz) as booked,
         count(*) filter (where status = 'cancelled' and start_time >= ${f}::timestamptz and start_time < ${t}::timestamptz) as cancelled,
         count(*) filter (where status = 'no_show' and start_time >= ${f}::timestamptz and start_time < ${t}::timestamptz) as no_show
       from sched_bookings where org_id = ${ctx.tenantId}
@@ -181,17 +224,22 @@ export interface ResourceRevenue {
  * (last-9-digit phone match, the established crm-finance bridge). Returns [] if
  * the CRM/finance tables aren't present.
  */
-export async function revenueByResource(ctx: CoreCtx, from: Date, to: Date): Promise<ResourceRevenue[]> {
+export async function revenueByResource(
+  ctx: CoreCtx,
+  from: Date,
+  to: Date,
+): Promise<ResourceRevenue[]> {
   const f = from.toISOString();
   const t = to.toISOString();
   return withOrgCore(ctx, async (tx) => {
+    const b = alias(schedBookings, 'b');
     // Cheap gate first: if no bookings in range carry a CRM link, there is no
     // overlay to compute — skip the (potentially expensive) phone×invoice join
     // entirely. This keeps the dashboard fast when scheduling is fresh/empty.
     const gate = (await tx.execute(sql`
       select count(*)::int as n from sched_bookings
       where org_id = ${ctx.tenantId} and start_time >= ${f}::timestamptz and start_time < ${t}::timestamptz
-        and status in ('accepted','completed') and crm_contact_id is not null
+        and ${countedAsBooked(schedBookings)} and crm_contact_id is not null
     `)) as unknown as Array<{ n: number }>;
     if (!gate.length || Number(gate[0].n) === 0) return [];
 
@@ -203,7 +251,7 @@ export async function revenueByResource(ctx: CoreCtx, from: Date, to: Date): Pro
         select b.resource_id, b.crm_contact_id, count(*)::int as bookings
         from sched_bookings b
         where b.org_id = ${ctx.tenantId} and b.start_time >= ${f}::timestamptz and b.start_time < ${t}::timestamptz
-          and b.status in ('accepted','completed') and b.crm_contact_id is not null
+          and ${countedAsBooked(b)} and b.crm_contact_id is not null
         group by b.resource_id, b.crm_contact_id
       ),
       phones as (

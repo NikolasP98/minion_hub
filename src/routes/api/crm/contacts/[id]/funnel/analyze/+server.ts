@@ -11,20 +11,20 @@ import {
 } from '$server/services/crm-contacts.service';
 import { coerceFunnelStage, type FunnelStage } from '$lib/components/crm/crm-funnel';
 import { getOpenRouterModel } from '$server/llm';
+import { DEFAULT_AI_MODEL } from '$server/default-ai-model';
 import { getTenant } from '$server/services/tenant.service';
 import { requireFeature } from '$server/services/entitlements.service';
 
+// Enum + required fields: with all-optional fields gemini-3.5-flash-lite skipped
+// confidence/reason and garbled `stage` ("opportunityjson") in 2 of 5 calls.
 const funnelResultSchema = z.object({
-  stage: z.string().optional(),
-  confidence: z.number().optional(),
-  reason: z.string().optional(),
+  stage: z.enum(['lead', 'opportunity', 'customer']),
+  confidence: z.number(),
+  reason: z.string(),
 });
 
 const MODEL =
-  env.CRM_FUNNEL_MODEL ||
-  env.CRM_CLEANUP_MODEL ||
-  env.NOTES_POLISH_MODEL ||
-  'google/gemini-2.5-flash';
+  env.CRM_FUNNEL_MODEL || env.CRM_CLEANUP_MODEL || env.NOTES_POLISH_MODEL || DEFAULT_AI_MODEL;
 const MAX_MSGS = 20;
 
 /**

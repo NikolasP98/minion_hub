@@ -68,9 +68,6 @@
 
   type PageData = Granted<LoadedPageData['stock']>;
   let { data }: { data: PageData } = $props();
-  /** Line qty / rate are kept as text; a NumberInput binds the number ('' ↔ null). */
-  const textNumber = (text: string) => (text === '' ? null : Number(text));
-  const numberText = (value: number | null) => (value === null ? '' : String(value));
   const uid = $props.id();
 
   function isEntryType(v: string | null): v is EntryType {
@@ -998,7 +995,8 @@
                 class="inp cell-in num"
                 min={0}
                 step={0.01}
-                bind:value={() => textNumber(l.qty), (v) => (l.qty = numberText(v))}
+                binding="draft"
+                bind:draft={l.qty}
                 ariaLabel={m.stock_field_qty()}
                 data-assist="stock_entry.qty"
               />
@@ -1045,7 +1043,8 @@
                     class="inp cell-in num {warn ? 'cost-warn-in' : ''}"
                     min={0}
                     step={0.01}
-                    bind:value={() => textNumber(l.rate), (v) => (l.rate = numberText(v))}
+                    binding="draft"
+                    bind:draft={l.rate}
                     ariaLabel={m.stock_field_rate()}
                     aria-describedby={warn ? `cost-warn-${i}` : undefined}
                     data-assist="stock_entry.rate"

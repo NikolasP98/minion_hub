@@ -23,7 +23,7 @@ vi.mock('$server/db/pg-client', async (importOriginal) => ({
   getCoreDb: () => h.coreDb,
 }));
 vi.mock('./finance.service', () => ({
-  getFinSettings: async () => ({ taxRate: 0.18 }),
+  getFinSettings: async () => ({ taxRate: 0.18, timezone: 'America/Lima' }),
   getSource: async () => ({
     enabled: true,
     config: { ruc: '20611172967', clientId: 'client-id', legalName: 'FACES BETA SAC' },
@@ -48,7 +48,14 @@ let ctxB: CoreCtx;
 const fixtureSchema = `qc_job_stock_${crypto.randomUUID().replaceAll('-', '')}`;
 const ORG = 'pos-emission-native-org';
 const ticket = (id: string) =>
-  ({ id, orgId: ORG, partyId: null, subtotal: '118', total: '118' }) as unknown as PosTicket;
+  ({
+    id,
+    orgId: ORG,
+    partyId: null,
+    subtotal: '118',
+    total: '118',
+    submittedAt: new Date('2026-12-04T20:00:00Z'),
+  }) as unknown as PosTicket;
 const settings = { emission: { mode: 'shadow', docTypeDefault: '03' } } as unknown as PosSettings;
 const migration = (file: string) =>
   readFileSync(new URL(`../../../supabase/migrations/${file}`, import.meta.url), 'utf8').replaceAll(

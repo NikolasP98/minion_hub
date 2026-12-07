@@ -14,7 +14,8 @@
     type FunnelStage,
   } from './crm-funnel';
   import { funnelStageLabel } from './crm-i18n';
-  import { hasFeature } from '$lib/access/premium';
+  import { hasFeature, isPremiumResponse } from '$lib/access/premium';
+  import { toastError } from '$lib/state/ui/toast.svelte';
 
   let {
     contactId,
@@ -74,7 +75,11 @@
     analyzing = true;
     try {
       const res = await fetch(`/api/crm/contacts/${contactId}/funnel/analyze`, { method: 'POST' });
-      if (!res.ok) return;
+      if (await isPremiumResponse(res)) return;
+      if (!res.ok) {
+        toastError(res.status === 403 ? m.crm_ai_no_permission() : m.crm_ai_failed());
+        return;
+      }
       const r = await res.json();
       if (r.applied) {
         suggestion = null;
@@ -150,7 +155,10 @@
     {#if current}
       <span class="cur-line">
         {m.crm_funnel_current()}
-        <strong style:color={funnelStageColor(current)}>{funnelStageLabel(current)}</strong>
+        <strong
+          style:color={`color-mix(in srgb, ${funnelStageColor(current)} 60%, var(--color-foreground))`}
+          >{funnelStageLabel(current)}</strong
+        >
         {#if overridden}<span class="badge">{m.crm_funnel_pinned()}</span>{/if}
       </span>
       {#if byBilling}
@@ -292,8 +300,9 @@
   .funnel :global(.row.reached .name) {
     color: var(--color-foreground);
   }
+  /* stage colour mixed toward the text colour: the raw stage hue fails 4.5:1 on its tint */
   .funnel :global(.row.current .name) {
-    color: var(--c);
+    color: color-mix(in srgb, var(--c) 60%, var(--color-foreground));
     font-weight: 700;
   }
   .now {
@@ -302,7 +311,7 @@
     white-space: nowrap;
     font-size: var(--font-size-caption);
     font-weight: 600;
-    color: var(--c);
+    color: color-mix(in srgb, var(--c) 60%, var(--color-foreground));
   }
   :global(.row .chk) {
     color: color-mix(in srgb, var(--c) 80%, var(--color-foreground));

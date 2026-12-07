@@ -31,6 +31,7 @@ export function createBookingFilter(opts: {
   resources: () => Resources;
   eventTypes: () => EventTypes;
   timeZone: () => string;
+  lifecycleToday?: () => string | undefined;
   customValues: ReturnType<typeof createBookingCustomValues>;
 }) {
   let filters = $state<Record<string, FilterValue>>({});
@@ -42,6 +43,7 @@ export function createBookingFilter(opts: {
       resources: opts.resources(),
       eventTypes: opts.eventTypes(),
       timeZone: opts.timeZone(),
+      lifecycleToday: opts.lifecycleToday?.(),
       rows: boxes,
     }),
     ...customPropertyColumns<BookingBox>(opts.customValues.bundle(), (box) => box.lead.id).map(

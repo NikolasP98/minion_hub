@@ -37,8 +37,8 @@
   let backupHost = $state(initialConfig?.backupHost ?? '');
   // svelte-ignore state_referenced_locally
   let backupUser = $state(initialConfig?.backupUser ?? 'root');
-  // svelte-ignore state_referenced_locally
   const uid = $props.id();
+  // svelte-ignore state_referenced_locally
   let backupPort = $state<number | null>(initialConfig?.backupPort ?? 22);
   // svelte-ignore state_referenced_locally
   let backupBasePath = $state(initialConfig?.backupBasePath ?? '/mnt/agent-data/backups');
@@ -356,7 +356,7 @@
           presentation="bare"
           labelledBy="{uid}-port"
           bind:value={backupPort}
-          onValueCommit={saveConfig}
+          onchange={saveConfig}
           class="mt-1 w-full bg-bg3 border border-border rounded-[var(--radius-sm)] text-foreground py-[var(--space-1)] px-[var(--space-2)] text-sm focus:outline-none focus:ring-1 focus:ring-focus-ring"
         />
       </label>
@@ -389,7 +389,7 @@
           presentation="bare"
           labelledBy="{uid}-keep"
           bind:value={retentionCount}
-          onValueCommit={saveConfig}
+          onchange={saveConfig}
           min={1}
           class="mt-1 w-full bg-bg3 border border-border rounded-[var(--radius-sm)] text-foreground py-[var(--space-1)] px-[var(--space-2)] text-sm focus:outline-none focus:ring-1 focus:ring-focus-ring"
         />

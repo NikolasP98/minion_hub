@@ -78,6 +78,7 @@
     remainingMoneyState,
   } from '$lib/components/pos/checkout-money';
   import { createTenderRefitCoordinator } from '$lib/components/pos/tender-refit.svelte';
+  import { billSessionOnCart } from '$lib/components/pos/sell-appointments';
   import { decimalToNumber } from '$lib/money/decimal';
   import PaymentStep from '$lib/components/pos/PaymentStep.svelte';
   import PlanScheduleWarning from '$lib/components/pos/PlanScheduleWarning.svelte';
@@ -509,17 +510,8 @@
       };
       next = { ...minted.redemption, ticketId: null, redeemedAt: '', reversedAt: null };
     }
-    lines = [
-      {
-        sellable,
-        qty: 1,
-        unitPrice: 0,
-        discount: 0,
-        bookingId: next.bookingId,
-        redemptionId: next.id,
-      },
-      ...lines,
-    ];
+    // The appointment's own line becomes the session (spec 133): never a second line beside it.
+    lines = billSessionOnCart(lines, sellable, next);
   }
 
   function addInstalment(p: SellAccount['plans'][number]) {
@@ -815,6 +807,22 @@
     if (code === 'identity_document_required')
       return toastError(m.pos_customer_identity_required());
     if (code === 'phone_required') return toastError(m.pos_customer_phone_required());
+    // Spec 133: the server re-checks every appointment the cart claims.
+    if (code === 'booking_already_charged') {
+      const sale =
+        (failure instanceof Error ? failure.message : '').match(/POS-[\w.-]+/)?.[0] ?? '';
+      const booked = lines.filter((l) => l.bookingId && l.sellable.kind !== 'product');
+      const href =
+        booked.length === 1
+          ? `/pos/appointments?booking=${booked[0].bookingId}`
+          : '/pos/appointments';
+      return toastError(m.pos_sell_appt_charged({ sale }), m.pos_sell_appt_charged_hint(), {
+        action: { label: m.pos_sell_appt_open_agenda(), onClick: () => void goto(href) },
+      });
+    }
+    if (code === 'booking_other_client') return toastError(m.pos_sell_appt_other_client());
+    if (code === 'booking_not_found' || code === 'booking_dead')
+      return toastError(m.pos_sell_appt_gone());
     if (code === 'insufficient_stock') {
       const items =
         (failure as { items?: { itemName: string; requested: number; available: number }[] })
@@ -1511,6 +1519,8 @@
             <SellCart
               bind:lines
               settings={{ allowPriceOverride: posSettings.allowPriceOverride }}
+              appointments={account?.appointments ?? []}
+              timeZone={data.orgTz}
             />
           </div>
           <div class="charge-bar">

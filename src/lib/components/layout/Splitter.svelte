@@ -200,6 +200,7 @@
     <!-- Resize handle (double-click toggles expanded↔mini) -->
     <div
       {...api.getResizeTriggerProps({ id: 'panel:content' })}
+      aria-label={m.splitter_resize_panels()}
       class="splitter-handle"
       ondblclick={handleDoubleClick}
     >

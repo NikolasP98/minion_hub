@@ -133,6 +133,22 @@ export async function seed(ctx: SeedContext): Promise<void> {
     if (it.matrixId) register(it.matrixId, { table: 'stk_items', where: { id: it.id } });
   }
 
+  const countId = matrixUuid('stock.count.draft');
+  const countLineId = matrixUuid('stock.count.line');
+  await sql`
+    insert into stk_counts (id, org_id, human_id, warehouse_id, counted_at, created_by)
+    values (${countId}, ${ORG_BUSINESS}, ${humanId('CNT', 'stock.count.draft')},
+      ${WH_DEFAULT}, ${now.toISOString()}, ${createdBy})
+    on conflict (id) do nothing
+  `;
+  await sql`
+    insert into stk_count_lines (id, org_id, count_id, item_id, warehouse_id, counted_qty)
+    values (${countLineId}, ${ORG_BUSINESS}, ${countId}, ${ITEM_CHAIN}, ${WH_DEFAULT}, 0)
+    on conflict (id) do nothing
+  `;
+  register('stock.count.draft', { table: 'stk_counts', where: { id: countId, status: 'draft' } });
+  register('stock.count.line', { table: 'stk_count_lines', where: { id: countLineId } });
+
   await sql`
     insert into stk_item_components (org_id, parent_item_id, child_item_id, qty, optional, default_included)
     values (${ORG_BUSINESS}, ${ITEM_RECIPE_PARENT}, ${ITEM_RECIPE_CHILD}, 1, true, false)
@@ -157,7 +173,7 @@ export async function seed(ctx: SeedContext): Promise<void> {
     id: string,
     type: string,
     status: string,
-    metadata: Record<string, unknown>,
+    metadata: Record<string, string>,
   ) {
     await sql`
       insert into stk_entries (id, org_id, human_id, type, status, note, posted_at, created_by, metadata)

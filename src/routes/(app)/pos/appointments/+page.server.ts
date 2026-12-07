@@ -10,6 +10,7 @@ import {
 import { listProductCategories } from '$server/services/pos-categories.service';
 import { listPendingSchedulingLines } from '$server/services/pos-accounts.service';
 import { loadCalendarWindow } from '$server/services/calendar-window.service';
+import { bookingLifecycleEnabled } from '$server/services/booking-lifecycle-config';
 import {
   DEFAULT_CALENDAR_VIEW,
   calendarLoadWindow,
@@ -114,6 +115,7 @@ export const load: PageServerLoad = async ({ locals, depends, url, cookies }) =>
     pos: {
       day,
       orgTz,
+      ...(bookingLifecycleEnabled(sched.tenantId) ? { bookingLifecycle: true } : {}),
       calendarScope: calendarWindowScope(sched.tenantId, orgTz),
       view,
       pageView,

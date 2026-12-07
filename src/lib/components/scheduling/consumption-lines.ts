@@ -9,6 +9,13 @@
  * the stock entry, so variance analysis has both numbers.
  */
 
+export type ConsumptionCheckpoint = {
+  countId: string;
+  humanId: string;
+  countedAt: string;
+  timeZone: string;
+};
+
 export type ConsumptionRow = {
   /** Which visit member this row belongs to — a merged visit's dialog loads
    *  every member's rows into one list and completes each separately. */
@@ -26,6 +33,7 @@ export type ConsumptionRow = {
   expected: number;
   /** What the user confirms was consumed, in the consumption UOM. */
   actual: number;
+  checkpoint?: ConsumptionCheckpoint;
 };
 
 export type CompletionLine = { itemId: string; qty: number; qtyConsumption: number };

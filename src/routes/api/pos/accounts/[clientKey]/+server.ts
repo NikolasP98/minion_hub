@@ -5,12 +5,15 @@ import { isModuleEnabled } from '$server/services/modules.service';
 import { requireOrgCapability } from '$server/services/rbac.service';
 import { getClientAccountDetail } from '$server/services/pos-accounts.service';
 import { PosError } from '$server/services/pos/errors';
+import { unchargedAppointments } from '$server/services/pos/sale-appointments';
 import { handlePosError } from '../../_errors';
 
 /**
  * GET /api/pos/accounts/:clientKey — one client's ledger, package grants and
  * payment plans. `clientKey` is `contact:<uuid>` or `party:<uuid>`
- * (`clientKeyOf` in pos-accounts.service.ts).
+ * (`clientKeyOf` in pos-accounts.service.ts). `appointments` lists the
+ * client's appointments no live sale charges yet, so a cart line can charge
+ * one instead of booking a second (spec 133).
  */
 export const GET: RequestHandler = async ({ locals, params }) => {
   const ctx = await getCoreCtx(locals);
@@ -23,7 +26,7 @@ export const GET: RequestHandler = async ({ locals, params }) => {
   try {
     const detail = await getClientAccountDetail(ctx, params.clientKey as string);
     if (!detail) throw new PosError('client account not found', 'not_found');
-    return json(detail);
+    return json({ ...detail, appointments: await unchargedAppointments(ctx, detail.client) });
   } catch (e) {
     return handlePosError(e);
   }

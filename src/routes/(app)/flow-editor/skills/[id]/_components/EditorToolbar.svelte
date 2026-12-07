@@ -84,9 +84,13 @@
         min={1}
         max={20}
         class="max-cycles-input"
-        value={skillEditorState.maxCycles}
-        onValueChange={(n) => {
-          skillEditorState.maxCycles = Math.max(1, Math.trunc(n ?? 1) || 1);
+        binding="controlled"
+        nativeValue={skillEditorState.maxCycles}
+        oninput={(e) => {
+          skillEditorState.maxCycles = Math.max(
+            1,
+            parseInt((e.target as HTMLInputElement).value) || 1,
+          );
           scheduleSave();
         }}
       />

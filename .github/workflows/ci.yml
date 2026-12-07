@@ -163,9 +163,9 @@ jobs:
           path: test-results/a11y/report.json
           if-no-files-found: warn
 
-  # pull_request only: needs the PR's base sha + labels from the event payload,
-  # neither of which exist on a push build. No `bun install` — the script has
-  # zero third-party imports (node:fs/child_process/path/url only).
+  # Pull requests only: the checkout is GitHub's PR merge commit. Diff against
+  # its first parent, not the event's base SHA, which can lag behind that commit.
+  # Labels still come from the event. The scripts need no `bun install`.
   migration-seed-pairing:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -173,7 +173,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # The diff's base commit must be reachable locally.
+          # Keep the checked-out PR merge commit and its parents available.
           fetch-depth: 0
 
       - name: Setup Bun
@@ -182,10 +182,10 @@ jobs:
           bun-version: 1.4.4
 
       - name: Migration/seed pairing check (spec §6 rule 1)
-        run: bun scripts/qa/check-migration-seed-pairing.ts
+        run: bun scripts/qa/check-migration-seed-pairing.ts --base 'HEAD^1'
 
       - name: Migration expand-then-contract check (contract-step label to allow)
-        run: bun scripts/qa/check-migration-compat.ts
+        run: bun scripts/qa/check-migration-compat.ts --base 'HEAD^1'
 
   crm-deposit-rule-postgres:
     runs-on: ubuntu-latest
@@ -752,6 +752,7 @@ jobs:
           HUB_TEST_DB_URL: postgresql://postgres:postgres@127.0.0.1:54422/postgres
           REQUIRE_QA_NATIVE_POSTGRES: '1'
           REQUIRE_ORG_ROLES_POSTGRES: '1'
+          REQUIRE_ORG_APPS_POSTGRES: '1'
           MINION_QC_DISPOSABLE: '1'
           MINION_QC_DATABASE_URL: postgres://minion_qc:disposable-ci-only@127.0.0.1:55462/minion_qc_vectors
         run: |

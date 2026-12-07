@@ -65,9 +65,9 @@
       ? Math.round((counted[id] - expectedOf(id)) * 100) / 100
       : null;
   }
-  function setCount(id: string, value: number | null) {
-    if (value === null) delete counted[id];
-    else counted[id] = value;
+  function setCount(id: string, raw: string) {
+    if (raw.trim() === '') delete counted[id];
+    else counted[id] = Number(raw);
   }
 
   function remindLater() {
@@ -137,8 +137,9 @@
               presentation="bare"
               labelledBy="{uid}-counted-{mth.id}"
               step={0.01}
-              value={counted[mth.id] ?? null}
-              onValueChange={(n) => setCount(mth.id, n)}
+              binding="controlled"
+              nativeValue={counted[mth.id] ?? ''}
+              oninput={(e) => setCount(mth.id, e.currentTarget.value)}
             />
           </label>
           <span class="cell">

@@ -1,6 +1,7 @@
 import { generateText } from 'ai';
 import { env } from '$env/dynamic/private';
 import { getOpenRouterModel } from '$server/llm';
+import { DEFAULT_AI_MODEL } from '$server/default-ai-model';
 import { recordAiUsage } from '$server/ai-usage';
 import { assertAiCallAllowed, isEnforced } from './entitlements.service';
 
@@ -11,7 +12,7 @@ import { assertAiCallAllowed, isEnforced } from './entitlements.service';
  * out. The template is also what unit tests assert against.
  */
 
-const REMINDER_MODEL = env.REMINDER_MODEL || env.CRM_SENTIMENT_MODEL || 'google/gemini-2.5-flash';
+const REMINDER_MODEL = env.REMINDER_MODEL || env.CRM_SENTIMENT_MODEL || DEFAULT_AI_MODEL;
 
 export interface ReminderContext {
   stage: string; // 'confirmation' | '24h' | '2h' | …

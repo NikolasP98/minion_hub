@@ -26,8 +26,22 @@ import {
   type StkAccrual,
   type StkEntry,
 } from '$server/db/pg-schema/stock';
-import { consumptionToStockQty, edgesByParent, explodeToStockLeaves, round4 } from './stock.logic';
+import {
+  binKey,
+  consumptionToStockQty,
+  edgesByParent,
+  explodeToStockLeaves,
+  round4,
+} from './stock.logic';
+import {
+  checkpointBookingFacts,
+  checkpointsForBins,
+  stockCheckpointsEnabled,
+  stockCheckpointTimeZone,
+} from './stock-checkpoints';
+import { settleCheckpointBookingAccruals } from './stock-booking-settlement';
 import { memoRequest } from '$server/db/request-memo';
+import { liveSaleMarkInTx, type SaleStockMark } from './pos/sale-appointments';
 import {
   buildServiceIssuePreview,
   createServiceIssueInTx,
@@ -333,6 +347,62 @@ export interface RealizeResult {
   /** Set when the issue could not POST (negative_stock etc). The draft entry
    *  stands; accruals stay open; re-calling realizeAccruals retries it. */
   stockWarning: { code: string; message: string; draftEntryId?: string } | null;
+  /** Spec 133: the appointment's supplies already left with this sale, so nothing was issued. */
+  issuedAtSale?: SaleStockMark;
+}
+
+/** Spec 133: the sale whose stock movement already carried this appointment's supplies, if any. */
+export function bookingIssuedAtSale(
+  ctx: CoreCtx,
+  bookingId: string,
+): Promise<SaleStockMark | null> {
+  return withOrgCore(ctx, (tx) => liveSaleMarkInTx(tx, ctx.tenantId, bookingId));
+}
+
+/**
+ * Spec 133 R8: the sale whose movement carried these appointments' supplies
+ * was voided and that movement reversed, so each appointment gets its own
+ * consumption back. A live one reserves again (its released rows reopen, or
+ * its recipe accrues); a completed one issues once now. One that already
+ * issued its own (`twice`) gets nothing more. Cancelled ones stay released.
+ */
+export async function restoreAfterSaleVoid(
+  ctx: CoreCtx,
+  bookings: { id: string; status: string; productId: string | null; twice: boolean }[],
+  actor: Actor,
+): Promise<void> {
+  for (const b of bookings) {
+    if (b.twice || !b.productId || ['cancelled', 'rejected', 'no_show'].includes(b.status))
+      continue;
+    const reopened = await withOrgCore(ctx, async (tx) => {
+      await lockStockWrite(tx, ctx);
+      return tx
+        .update(stkAccruals)
+        .set({ status: 'open', releasedAt: null, updatedAt: new Date() })
+        .where(
+          and(
+            eq(stkAccruals.orgId, ctx.tenantId),
+            eq(stkAccruals.source, 'booking'),
+            eq(stkAccruals.sourceId, b.id),
+            eq(stkAccruals.status, 'released'),
+          ),
+        )
+        .returning({ id: stkAccruals.id });
+    });
+    if (!reopened.length)
+      await accrueConsumption(ctx, {
+        source: 'booking',
+        sourceId: b.id,
+        finProductId: b.productId,
+      });
+    if (b.status === 'completed')
+      await realizeAccruals(ctx, {
+        source: 'booking',
+        sourceId: b.id,
+        finProductId: b.productId,
+        actor,
+      });
+  }
 }
 
 export interface RealizeInput {
@@ -340,6 +410,7 @@ export interface RealizeInput {
   sourceId: string;
   /** Completion-dialog adjustments: absent/null → the open accruals as-is; [] → confirmed nothing used (release, no entry); non-empty → issue those lines. */
   lines?: CreateIssueFromInvoiceLine[] | null;
+  expectedCheckpointItems?: readonly string[];
   warehouseId?: string | null;
   /** Fallback when no accruals exist (e.g. accrue was lost) — booking.productId. */
   finProductId?: string | null;
@@ -374,7 +445,7 @@ export async function realizeAccrualsInTx(
   guard: StockWriteGuard,
   input: RealizeInput,
 ): Promise<RealizeResult> {
-  const open = await tx
+  const openQuery = tx
     .select()
     .from(stkAccruals)
     .where(
@@ -385,8 +456,21 @@ export async function realizeAccrualsInTx(
         eq(stkAccruals.status, 'open'),
       ),
     );
+  const checkpointsOn = input.source === 'booking' && stockCheckpointsEnabled(ctx.tenantId);
+  const open = await (checkpointsOn
+    ? openQuery.orderBy(desc(stkAccruals.createdAt), asc(stkAccruals.id))
+    : openQuery);
 
   let entry = await findEntryBySourceInTx(tx, ctx, input.source, input.sourceId);
+  // Spec 133: the supplies left with the sale that charges this appointment →
+  // whatever the dialog sends, issue nothing (a submitted own movement stands).
+  if (input.source === 'booking' && entry?.status !== 'submitted') {
+    const issuedAtSale = await liveSaleMarkInTx(tx, ctx.tenantId, input.sourceId);
+    if (issuedAtSale) {
+      if (open.length) await releaseAccrualsInTx(tx, ctx, input.source, input.sourceId);
+      return { entry: null, realized: 0, stockWarning: null, issuedAtSale };
+    }
+  }
   // explicit [] = "confirmed nothing used": release, book nothing (null = realize as-is)
   if (!entry && Array.isArray(input.lines) && input.lines.length === 0) {
     await releaseAccrualsInTx(tx, ctx, input.source, input.sourceId);
@@ -432,7 +516,11 @@ export async function realizeAccrualsInTx(
     // ponytail: a draft left by an earlier failed attempt posts as-is; retry
     // lines don't rewrite it (adjust the draft in Stock → Entries if needed).
     try {
-      entry = (await submitEntryInTx(tx, ctx, guard, entry.id, input.actor)).entry;
+      entry = (
+        await submitEntryInTx(tx, ctx, guard, entry.id, input.actor, {
+          expectedCheckpointItems: input.expectedCheckpointItems,
+        })
+      ).entry;
     } catch (e) {
       if (e instanceof StockError) {
         return {
@@ -446,6 +534,12 @@ export async function realizeAccrualsInTx(
   }
 
   const entryId = entry.id;
+  if (checkpointsOn)
+    return {
+      entry,
+      realized: await settleCheckpointBookingAccruals(tx, ctx.tenantId, input.sourceId, entryId),
+      stockWarning: null,
+    };
   const realized = await (async () => {
     const ledger = await tx
       .select({
@@ -463,14 +557,15 @@ export async function realizeAccrualsInTx(
     }
     let n = 0;
     for (const a of open) {
-      if (qtyByItem.has(a.itemId)) {
+      const qty = qtyByItem.get(a.itemId);
+      if (qty !== undefined) {
         await tx
           .update(stkAccruals)
           .set({
             status: 'realized',
             realizedEntryId: entryId,
-            realizedQty: String(round4(qtyByItem.get(a.itemId)!)),
-            realizedValue: String(round4(valByItem.get(a.itemId)!)),
+            realizedQty: String(round4(qty)),
+            realizedValue: String(round4(valByItem.get(a.itemId) ?? 0)),
             realizedAt: new Date(),
             updatedAt: new Date(),
           })
@@ -524,7 +619,7 @@ export function listAccruals(
       .from(stkAccruals)
       .innerJoin(stkItems, eq(stkAccruals.itemId, stkItems.id))
       .where(and(...conds))
-      .orderBy(desc(stkAccruals.createdAt))
+      .orderBy(desc(stkAccruals.createdAt), asc(stkAccruals.id))
       .limit(1000);
     return rows.map((r) => ({
       ...r.accrual,
@@ -536,6 +631,52 @@ export function listAccruals(
       subunitsPerStockUom: r.subunitsPerStockUom,
       diagramEnabled: r.diagramEnabled,
     }));
+  });
+}
+
+/** One booking and its actual posting warehouse. Also covers default-only dialog rows. */
+export async function previewBookingStockCheckpoints(
+  ctx: CoreCtx,
+  bookingId: string,
+  open: AccrualListRow[],
+) {
+  if (!stockCheckpointsEnabled(ctx.tenantId)) return null;
+  return withOrgCore(ctx, async (tx) => {
+    const orgId = ctx.tenantId;
+    const booking = await checkpointBookingFacts(tx, orgId, bookingId);
+    if (!booking) return null;
+    const warehouseId = open[0]?.warehouseId ?? (await defaultWarehouseInTx(tx, orgId));
+    if (!warehouseId) return null;
+    const defaults = booking.productId
+      ? await tx
+          .select({ id: stkConsumption.itemId })
+          .from(stkConsumption)
+          .where(
+            and(
+              eq(stkConsumption.orgId, orgId),
+              eq(stkConsumption.finProductId, booking.productId),
+            ),
+          )
+      : [];
+    const items = [...open.map((row) => row.itemId), ...defaults.map((row) => row.id)];
+    const covered = await checkpointsForBins(
+      tx,
+      orgId,
+      items.map((id) => binKey(id, warehouseId)),
+      booking.startTime,
+    );
+    const timeZone = covered.size ? await stockCheckpointTimeZone(tx, orgId) : null;
+    return Object.fromEntries(
+      [...covered.values()].map((row) => [
+        row.itemId,
+        {
+          countId: row.countId,
+          humanId: row.humanId,
+          countedAt: row.countedAt,
+          timeZone,
+        },
+      ]),
+    );
   });
 }
 

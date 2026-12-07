@@ -194,12 +194,13 @@
   // qtyConsumption/consumptionUom/unitsPerStockUom/subunitsPerStockUom/diagramEnabled:
   // P5.1b contract fields — server fills them once the parallel UOM-conversion migration
   // lands; until then we backfill from data.stockItems so the gauge still renders.
+  type NumericDraft = string | number | null;
   type PreviewLine = {
     itemId: string;
     itemName: string;
     itemCode: string;
     uom: string;
-    qty: string;
+    qty: NumericDraft;
     available: number | null;
     qtyConsumption?: number;
     consumptionUom?: string | null;
@@ -211,7 +212,7 @@
     Partial<UomConvertible> & { diagramEnabled?: boolean };
   const stockItemById = $derived(new Map((data.stockItems as ItemUom[]).map((i) => [i.id, i])));
 
-  type PartialPreviewInput = { itemId: string; qty: string | number } & Partial<
+  type PartialPreviewInput = { itemId: string; qty: NumericDraft } & Partial<
     Omit<PreviewLine, 'itemId' | 'qty'>
   >;
 
@@ -248,7 +249,7 @@
   }
 
   /** Sync qty(stock uom) ↔ qtyConsumption whichever direction the user edited from. */
-  function setLineQty(l: PreviewLine, qty: string) {
+  function setLineQty(l: PreviewLine, qty: NumericDraft) {
     l.qty = qty;
     if (l.unitsPerStockUom) l.qtyConsumption = Number(qty) * Number(l.unitsPerStockUom);
   }
@@ -269,10 +270,7 @@
   let addItemId = $state('');
   let addItemPickerOpen = $state(false);
   let selectedAddItem = $state<StockItemOption | null>(null);
-  let addQty = $state('');
-  /** The text quantities above as the number a NumberInput binds ('' ↔ null). */
-  const qtyNumber = (qty: string) => (qty === '' ? null : Number(qty));
-  const qtyText = (qty: number | null) => (qty === null ? '' : String(qty));
+  let addQty = $state<NumericDraft>('');
   const canAddLine = $derived(addItemId !== '' && Number(addQty) > 0);
   const addItemLabel = $derived(
     selectedAddItem ? `${selectedAddItem.code} — ${selectedAddItem.name}` : m.stock_field_item(),
@@ -733,7 +731,8 @@
                     class="inp w-20 text-right"
                     min={0}
                     step={0.01}
-                    bind:value={() => qtyNumber(l.qty), (v) => setLineQty(l, qtyText(v))}
+                    binding="draft"
+                    bind:draft={() => l.qty, (v) => setLineQty(l, v)}
                   />
                   {#if gMax > 0}
                     <ConsumptionGauge
@@ -793,7 +792,8 @@
           min={0}
           step={0.01}
           placeholder={m.stock_field_qty()}
-          bind:value={() => qtyNumber(addQty), (v) => (addQty = qtyText(v))}
+          binding="draft"
+          bind:draft={addQty}
         />
         <Button variant="outline" size="sm" onclick={addPreviewLine} disabled={!canAddLine}
           >{m.stock_add_line()}</Button

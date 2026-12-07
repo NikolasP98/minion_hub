@@ -60,11 +60,11 @@
   // svelte-ignore state_referenced_locally
   const src = data.source;
   const uid = $props.id();
-  let businessId = $state<number | null>(
+  let businessId = $state<string | number | null>(
     // svelte-ignore state_referenced_locally
     typeof (src?.config as Record<string, unknown> | null | undefined)?.businessId === 'number'
-      ? ((src?.config as Record<string, unknown>).businessId as number)
-      : null,
+      ? String((src?.config as Record<string, unknown>).businessId)
+      : '',
   );
   // svelte-ignore state_referenced_locally
   const hasCredentials = $state(src?.hasCredentials ?? false);
@@ -304,11 +304,13 @@
   let currency = $state(s0.currency);
   // Tax rate is a fraction in the DB (0.18); edited as a percent here.
   // svelte-ignore state_referenced_locally
-  let taxPct = $state<number | null>(Math.round(s0.taxRate * 10000) / 100);
+  let taxPct = $state<string | number | null>(String(Math.round(s0.taxRate * 10000) / 100));
   // svelte-ignore state_referenced_locally
   let fxManual = $state(s0.fxMode === 'manual');
   // svelte-ignore state_referenced_locally
-  let fxManualRate = $state<number | null>(s0.fxManualRate ?? null);
+  let fxManualRate = $state<string | number | null>(
+    s0.fxManualRate != null ? String(s0.fxManualRate) : '',
+  );
   let fxAutoRate = $state(s0.fxAutoRate);
   let fxUpdatedAt = $state(s0.fxUpdatedAt);
   let fxBase = $state(s0.fxBase);
@@ -423,7 +425,8 @@
             labelledBy="{uid}-business-id"
             class="inp"
             min={1}
-            bind:value={businessId}
+            binding="draft"
+            bind:draft={businessId}
             placeholder={m.fin_connector_business_id_ph()}
           />
         </label>
@@ -725,7 +728,8 @@
               min={0}
               max={99.99}
               step={0.01}
-              bind:value={taxPct}
+              binding="draft"
+              bind:draft={taxPct}
             />
             <span class="pct-suffix">%</span>
           </div>
@@ -748,7 +752,8 @@
                 class="inp"
                 min={0}
                 step={0.0001}
-                bind:value={fxManualRate}
+                binding="draft"
+                bind:draft={fxManualRate}
                 placeholder="3.7500"
               />
               <span class="pct-suffix">{fxQuote}</span>
@@ -1070,7 +1075,6 @@
     align-items: center;
     gap: var(--space-2, 8px);
   }
-  .pct-wrap .inp,
   .pct-wrap :global(.inp) {
     flex: 1;
     min-width: 0;

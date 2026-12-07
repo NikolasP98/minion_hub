@@ -11,6 +11,7 @@ import {
   setBookingStatus,
 } from '$server/services/scheduling-bookings.service';
 import { realizeAccruals } from '$server/services/stock-accruals.service';
+import * as m from '$lib/paraglide/messages';
 
 const postSchema = z.object({
   lines: z
@@ -24,6 +25,7 @@ const postSchema = z.object({
     .nullable()
     .optional(),
   warehouseId: z.string().max(200).nullable().optional(),
+  expectedCheckpointItems: z.array(z.uuid()).max(1000).optional(),
 });
 
 /**
@@ -57,6 +59,7 @@ export const POST: RequestHandler = async ({ locals, request, params }) => {
       source: 'booking',
       sourceId: params.id!,
       lines: b.lines ?? null,
+      ...(b.expectedCheckpointItems ? { expectedCheckpointItems: b.expectedCheckpointItems } : {}),
       warehouseId: b.warehouseId ?? null,
       finProductId: booking.productId ?? null,
       partyId: booking.partyId ?? null,
@@ -66,7 +69,14 @@ export const POST: RequestHandler = async ({ locals, request, params }) => {
         name: locals.user?.displayName ?? locals.user?.email ?? null,
       },
     });
-    return json({ ok: true, entryId: r.entry?.id ?? null, stockWarning: r.stockWarning });
+    const warning = r.stockWarning;
+    const stockWarning =
+      warning?.code === 'checkpoint_changed'
+        ? { ...warning, message: m.sched_complete_checkpoint_changed() }
+        : warning?.code === 'booking_date_required'
+          ? { ...warning, message: m.sched_complete_booking_date_required() }
+          : warning;
+    return json({ ok: true, entryId: r.entry?.id ?? null, stockWarning });
   } catch (e) {
     return json({
       ok: true,

@@ -32,7 +32,7 @@
   } = $props();
 
   let summary = $state('');
-  let scoreInput = $state<number | undefined>(undefined);
+  let scoreInput = $state<number | null | undefined>(undefined);
   let busy = $state(false);
   let submitError = $state('');
 
@@ -209,7 +209,7 @@
             max={gate?.permitsEvalScore ? (gate.stage.maxScore ?? undefined) : 10}
             step={0.5}
             disabled={busy || !workforceAvailable || !canEdit}
-            bind:value={() => scoreInput ?? null, (v) => (scoreInput = v ?? undefined)}
+            bind:value={scoreInput}
           />
         </label>
         {#if gate?.permitsEvalScore && gate.stage.minScore != null && gate.stage.maxScore != null}
