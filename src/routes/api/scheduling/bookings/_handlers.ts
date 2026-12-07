@@ -14,6 +14,7 @@ import {
   SlotUnavailableError,
   BookingConflictError,
   BookingTransitionError,
+  BookingServiceCorrectionRequiredError,
   groupBookingWith,
   ungroupBooking,
   moveGroup,
@@ -40,6 +41,7 @@ import { requireCustomPropertyAccess } from '$server/services/custom-properties-
 import { authorizeCustomPropertyRecords } from '$server/services/custom-property-entities.service';
 import type { BookingPropertyWrite } from '$server/services/scheduling-bookings.service';
 import { rethrowPosError } from '../_errors';
+import { getBookingServiceCorrectionHint } from '$server/services/booking-service-correction.service';
 
 /**
  * Booking create / detail / patch handler bodies, shared by
@@ -215,7 +217,8 @@ export async function bookingDetailResponse(
     maskAttendeePii: await shouldMaskSensitive(locals, 'scheduling'),
   });
   if (!detail) throw error(404, 'booking not found');
-  return json(detail);
+  const serviceCorrectionHint = await getBookingServiceCorrectionHint(ctx, detail.booking);
+  return json({ ...detail, serviceCorrectionHint });
 }
 
 /** Trimmed nullable string: '' and missing both collapse to null (spec S5 —
@@ -325,6 +328,13 @@ export async function applyBookingStatus(
   input: z.infer<typeof patchSchema>,
 ): Promise<ApplyBookingStatusResult> {
   const { scope, reason, properties: propertyInput, ...fields } = input;
+  // Cancellation is a separate command (it can reach the rest of a series).
+  // A subsequent refused service patch must never leave a cancelled booking.
+  if (
+    fields.status === 'cancelled' &&
+    (fields.eventTypeId !== undefined || fields.productId !== undefined)
+  )
+    throw new BookingServiceCorrectionRequiredError();
   // HC-011: the lane writes ride INTO `patchBooking`'s own transaction, so a
   // refused value rolls the reschedule back with it. Already authorized by the
   // caller (`patchBookingResponse`) before this function opened anything.
@@ -398,7 +408,7 @@ function statusFailureResponse(e: unknown, prefix = '', extra?: Record<string, u
       { error: 'conflict', message: prefix + e.message, conflicts: e.conflicts, ...extra },
       { status: 409 },
     );
-  if (e instanceof BookingTransitionError)
+  if (e instanceof BookingTransitionError || e instanceof BookingServiceCorrectionRequiredError)
     return json({ error: e.code, message: prefix + e.message, ...extra }, { status: 409 });
   throw error(400, prefix + (e instanceof Error ? e.message : 'invalid'));
 }

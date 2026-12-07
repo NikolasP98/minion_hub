@@ -138,6 +138,7 @@ beforeAll(async () => {
       emission jsonb NOT NULL DEFAULT '{"mode":"off","docTypeDefault":"03"}',
       requirements jsonb NOT NULL DEFAULT '{}',
       shift_mode text NOT NULL DEFAULT 'manual' CHECK (shift_mode IN ('manual','auto')),
+      service_correction_window_hours integer NOT NULL DEFAULT 24,
       created_at timestamptz NOT NULL DEFAULT now(),
       updated_at timestamptz NOT NULL DEFAULT now()
     );

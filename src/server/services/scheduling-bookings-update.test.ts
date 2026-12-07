@@ -11,6 +11,8 @@ vi.mock('./scheduling-slots.service', () => ({ serviceRulesOf: () => undefined }
 vi.mock('$server/events/emit', () => ({ emitHubEvent: async () => {} }));
 vi.mock('./stock-accruals.service', () => ({
   accrueConsumption: async () => 0,
+  planBookingReservationInTx: async () => [],
+  replaceOpenBookingReservationInTx: async () => undefined,
   releaseAccruals: (ctx: unknown, source: string, sourceId: string) =>
     mocks.releaseAccruals(ctx, source, sourceId),
 }));
@@ -58,6 +60,10 @@ describe('updateBooking', () => {
     resolveSequence([
       [existing], // getBooking (existing)
       [{ productId: 'p-new' }], // event-type lookup for the new eventTypeId
+      [], // no live charge
+      [{ id: 'p-new' }], // target catalog service
+      [], // no active issue or draft
+      [], // stock module enabled by default
       [], // update(schedBookings)...set(...) — result unused
       [], // recordAuditInTx insert(docAuditLog)
       [{ ...existing, eventTypeId: 'et-2', productId: 'p-new' }], // getBooking (final)
@@ -74,6 +80,10 @@ describe('updateBooking', () => {
     resolveSequence([
       [existing],
       [{ productId: 'p-new' }],
+      [],
+      [{ id: 'p-explicit' }],
+      [],
+      [],
       [],
       [],
       [{ ...existing, eventTypeId: 'et-2', productId: 'p-explicit' }],

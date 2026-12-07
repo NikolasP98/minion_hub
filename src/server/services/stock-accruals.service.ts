@@ -42,8 +42,11 @@ import {
 } from './stock-checkpoints';
 import { settleCheckpointBookingAccruals } from './stock-booking-settlement';
 import { memoRequest } from '$server/db/request-memo';
+import { schedBookings } from '$server/db/pg-scheduling-schema';
+import { isLiveBookingStatus } from '$lib/components/scheduling/booking-lifecycle';
 import { liveSaleMarkInTx, type SaleStockMark } from './pos/sale-appointments';
 import {
+  assertStockWriteGuard,
   buildServiceIssuePreview,
   createServiceIssueInTx,
   findEntryBySourceInTx,
@@ -90,6 +93,23 @@ export interface AccrueInput {
   lines?: AccrualLineInput[] | null;
   /** Units of service for the defaults path (bookings are always 1). */
   quantity?: number;
+  /** A post-commit booking creation must not overwrite a later service edit. */
+  expectedBookingEventTypeId?: string;
+  recipeAnswers?: RecipeAnswer[];
+}
+
+export type RecipeAnswer = { parentItemId: string; group: string; childItemId: string | null };
+export type RecipePrompt = {
+  parentItemId: string;
+  group: string;
+  label: string;
+  optional: boolean;
+  options: { id: string; name: string }[];
+};
+export class StockRecipeChoiceRequired extends StockError {
+  constructor(readonly prompts: RecipePrompt[]) {
+    super('this recipe needs an explicit ingredient choice', 'choice_required');
+  }
 }
 
 /**
@@ -101,6 +121,24 @@ export async function accrueConsumption(ctx: CoreCtx, input: AccrueInput): Promi
   return withOrgCore(ctx, async (tx) => {
     await lockStockWrite(tx, ctx);
     const orgId = ctx.tenantId;
+    if (input.source === 'booking' && input.expectedBookingEventTypeId !== undefined) {
+      const [booking] = await tx
+        .select({
+          eventTypeId: schedBookings.eventTypeId,
+          productId: schedBookings.productId,
+          status: schedBookings.status,
+        })
+        .from(schedBookings)
+        .where(and(eq(schedBookings.orgId, orgId), eq(schedBookings.id, input.sourceId)))
+        .for('update');
+      if (
+        !booking ||
+        !isLiveBookingStatus(booking.status) ||
+        booking.productId !== input.finProductId ||
+        booking.eventTypeId !== input.expectedBookingEventTypeId
+      )
+        return 0;
+    }
     const existing = await tx
       .select({ id: stkAccruals.id, status: stkAccruals.status })
       .from(stkAccruals)
@@ -113,114 +151,7 @@ export async function accrueConsumption(ctx: CoreCtx, input: AccrueInput): Promi
       );
     if (existing.some((r) => r.status !== 'open')) return 0; // settled — never resurrect
 
-    const warehouseId = input.warehouseId ?? (await defaultWarehouseInTx(tx, orgId));
-    if (!warehouseId) return 0; // nothing to commit against
-
-    let lines = (input.lines ?? []).filter((l) => l.qtyConsumption > 0);
-    if (!lines.length) {
-      if (!input.finProductId) return 0;
-      const quantity = input.quantity && input.quantity > 0 ? input.quantity : 1;
-      const mapping = await tx
-        .select({ itemId: stkConsumption.itemId, qtyPerUnit: stkConsumption.qtyPerUnit })
-        .from(stkConsumption)
-        .where(
-          and(eq(stkConsumption.orgId, orgId), eq(stkConsumption.finProductId, input.finProductId)),
-        );
-      const byItem = new Map<string, number>();
-      for (const m of mapping)
-        byItem.set(m.itemId, (byItem.get(m.itemId) ?? 0) + quantity * Number(m.qtyPerUnit));
-      lines = [...byItem]
-        .filter(([, q]) => q > 0) // a 0-qty mapping accrues nothing
-        .map(([itemId, qtyConsumption]) => ({ itemId, qtyConsumption }));
-    }
-    if (!lines.length) return 0; // unmapped product
-
-    // Slice 1b: a mapped item may itself be a RECIPE — expand to stock leaves so
-    // a booked composite accrues its ingredients. Done inline on `tx` rather
-    // than via pos.service's helper because withOrgCore does not nest.
-    // Identity when nothing is composed, so existing accruals are untouched.
-    const edgeRows = await tx
-      .select({
-        parentItemId: stkItemComponents.parentItemId,
-        childItemId: stkItemComponents.childItemId,
-        qty: stkItemComponents.qty,
-      })
-      .from(stkItemComponents)
-      .where(eq(stkItemComponents.orgId, orgId));
-    if (edgeRows.length) {
-      const byParent = edgesByParent(
-        edgeRows.map((e) => ({
-          parentItemId: e.parentItemId,
-          childItemId: e.childItemId,
-          qty: Number(e.qty),
-        })),
-      );
-      const involved = new Set<string>([
-        ...lines.map((l) => l.itemId),
-        ...edgeRows.flatMap((e) => [e.parentItemId, e.childItemId]),
-      ]);
-      const flagRows = await tx
-        .select({ id: stkItems.id, isStockItem: stkItems.isStockItem })
-        .from(stkItems)
-        .where(and(eq(stkItems.orgId, orgId), inArray(stkItems.id, [...involved])));
-      const stockFlag = new Map(flagRows.map((r) => [r.id, r.isStockItem]));
-      const expanded = new Map<string, number>();
-      for (const l of lines) {
-        explodeToStockLeaves(
-          l.itemId,
-          l.qtyConsumption,
-          byParent,
-          (id) => stockFlag.get(id) ?? true,
-          expanded,
-        );
-      }
-      lines = [...expanded].map(([itemId, qtyConsumption]) => ({ itemId, qtyConsumption }));
-      if (!lines.length) return 0; // everything expanded to non-stock leaves
-    }
-
-    const itemIds = [...new Set(lines.map((l) => l.itemId))];
-    const items = await tx
-      .select({ id: stkItems.id, unitsPerStockUom: stkItems.unitsPerStockUom })
-      .from(stkItems)
-      .where(and(eq(stkItems.orgId, orgId), inArray(stkItems.id, itemIds)));
-    const upsByItem = new Map(
-      items.map((i) => [i.id, i.unitsPerStockUom == null ? null : Number(i.unitsPerStockUom)]),
-    );
-    const bins = await tx
-      .select({ itemId: stkBins.itemId, valuationRate: stkBins.valuationRate })
-      .from(stkBins)
-      .where(
-        and(
-          eq(stkBins.orgId, orgId),
-          eq(stkBins.warehouseId, warehouseId),
-          inArray(stkBins.itemId, itemIds),
-        ),
-      );
-    const rateByItem = new Map(bins.map((b) => [b.itemId, Number(b.valuationRate)]));
-
-    const rows = lines
-      .filter((l) => upsByItem.has(l.itemId)) // unknown item id → skip, not fail
-      .map((l) => {
-        const qty = round4(
-          consumptionToStockQty(
-            { unitsPerStockUom: upsByItem.get(l.itemId) ?? null },
-            l.qtyConsumption,
-          ),
-        );
-        const rate = rateByItem.get(l.itemId) ?? 0;
-        return {
-          orgId,
-          source: input.source,
-          sourceId: input.sourceId,
-          finProductId: input.finProductId,
-          itemId: l.itemId,
-          warehouseId,
-          qtyConsumption: String(l.qtyConsumption),
-          qty: String(qty),
-          estUnitCost: String(rate),
-          estValue: String(round4(qty * rate)),
-        };
-      });
+    const rows = await planAccrualRows(tx, orgId, input, false);
     if (!rows.length) return 0; // all lines unknown → treat as malformed input, do NOT wipe the open set
 
     await tx
@@ -236,6 +167,296 @@ export async function accrueConsumption(ctx: CoreCtx, input: AccrueInput): Promi
     await tx.insert(stkAccruals).values(rows);
     return rows.length;
   });
+}
+
+type PlannedAccrual = Pick<
+  StkAccrual,
+  | 'orgId'
+  | 'source'
+  | 'sourceId'
+  | 'finProductId'
+  | 'itemId'
+  | 'warehouseId'
+  | 'qtyConsumption'
+  | 'qty'
+  | 'estUnitCost'
+  | 'estValue'
+>;
+
+async function planAccrualRows(
+  tx: CoreTx,
+  orgId: string,
+  input: AccrueInput,
+  strict: boolean,
+): Promise<PlannedAccrual[]> {
+  const warehouseId = input.warehouseId ?? (await defaultWarehouseInTx(tx, orgId));
+  if (!warehouseId && !strict) return [];
+
+  let lines = (input.lines ?? []).filter((l) => l.qtyConsumption > 0);
+  if (!lines.length) {
+    if (!input.finProductId) return [];
+    const quantity = input.quantity && input.quantity > 0 ? input.quantity : 1;
+    const mapping = await tx
+      .select({ itemId: stkConsumption.itemId, qtyPerUnit: stkConsumption.qtyPerUnit })
+      .from(stkConsumption)
+      .where(
+        and(eq(stkConsumption.orgId, orgId), eq(stkConsumption.finProductId, input.finProductId)),
+      );
+    const byItem = new Map<string, number>();
+    for (const m of mapping)
+      byItem.set(m.itemId, (byItem.get(m.itemId) ?? 0) + quantity * Number(m.qtyPerUnit));
+    lines = [...byItem]
+      .filter(([, q]) => q > 0) // a 0-qty mapping accrues nothing
+      .map(([itemId, qtyConsumption]) => ({ itemId, qtyConsumption }));
+  }
+  if (!lines.length) return []; // unmapped product
+
+  // Slice 1b: a mapped item may itself be a RECIPE — expand to stock leaves so
+  // a booked composite accrues its ingredients. Done inline on `tx` rather
+  // than via pos.service's helper because withOrgCore does not nest.
+  // Identity when nothing is composed, so existing accruals are untouched.
+  const edgeRows = await tx
+    .select({
+      parentItemId: stkItemComponents.parentItemId,
+      childItemId: stkItemComponents.childItemId,
+      optional: stkItemComponents.optional,
+      choiceGroup: stkItemComponents.choiceGroup,
+      qty: stkItemComponents.qty,
+    })
+    .from(stkItemComponents)
+    .where(eq(stkItemComponents.orgId, orgId));
+  if (edgeRows.length) {
+    // Booking corrections cannot silently default an optional ingredient or choose
+    // a substitute. Only graph edges reachable from this recipe are relevant.
+    let selectedEdges = edgeRows;
+    const emptyParents = new Set<string>();
+    if (strict) {
+      const work = lines.map((line) => line.itemId);
+      const visited = new Set<string>();
+      const edges = new Map<string, typeof edgeRows>();
+      const replies = new Map(
+        (input.recipeAnswers ?? []).map((answer) => [
+          JSON.stringify([answer.parentItemId, answer.group]),
+          answer,
+        ]),
+      );
+      const acceptedEdges: typeof edgeRows = [];
+      const unresolved: {
+        parentItemId: string;
+        group: string;
+        label: string;
+        optional: boolean;
+        ids: string[];
+      }[] = [];
+      if (replies.size !== (input.recipeAnswers ?? []).length)
+        throw new StockError('duplicate ingredient decision', 'manual_review');
+      for (const row of edgeRows) {
+        const siblings = edges.get(row.parentItemId);
+        if (siblings) siblings.push(row);
+        else edges.set(row.parentItemId, [row]);
+      }
+      for (const id of work) {
+        if (visited.has(id)) continue;
+        visited.add(id);
+        const children = edges.get(id) ?? [];
+        const groups = new Map<string, { optional: boolean; rows: typeof edgeRows }>();
+        for (const edge of children) {
+          if (edge.optional || edge.choiceGroup) {
+            const group = edge.choiceGroup
+              ? `group:${edge.choiceGroup}`
+              : `optional:${edge.childItemId}`;
+            const current = groups.get(group);
+            if (current) current.rows.push(edge);
+            else groups.set(group, { optional: !edge.choiceGroup, rows: [edge] });
+            continue;
+          }
+          acceptedEdges.push(edge);
+          work.push(edge.childItemId);
+        }
+        for (const [group, info] of groups) {
+          const key = JSON.stringify([id, group]);
+          const answer = replies.get(key);
+          const selected = info.rows.find((edge) => edge.childItemId === answer?.childItemId);
+          if (!answer || (!selected && !(info.optional && answer.childItemId === null))) {
+            unresolved.push({
+              parentItemId: id,
+              group,
+              label: info.rows[0]?.choiceGroup ?? '',
+              optional: info.optional,
+              ids: info.rows.map((edge) => edge.childItemId).sort(),
+            });
+            continue;
+          }
+          replies.delete(key);
+          if (selected) {
+            acceptedEdges.push(selected);
+            work.push(selected.childItemId);
+          }
+        }
+        if (children.length && !acceptedEdges.some((edge) => edge.parentItemId === id))
+          emptyParents.add(id);
+      }
+      if (unresolved.length) {
+        const allIds = [...new Set(unresolved.flatMap((option) => option.ids))];
+        const names = new Map(
+          (
+            await tx
+              .select({ id: stkItems.id, name: stkItems.name })
+              .from(stkItems)
+              .where(and(eq(stkItems.orgId, orgId), inArray(stkItems.id, allIds)))
+          ).map((item) => [item.id, item.name]),
+        );
+        throw new StockRecipeChoiceRequired(
+          unresolved.map(({ ids, ...prompt }) => ({
+            ...prompt,
+            options: ids.map((id) => ({ id, name: names.get(id) ?? id })),
+          })),
+        );
+      }
+      if (replies.size) throw new StockError('ingredient choice no longer exists', 'manual_review');
+      // A recipe with all optional components explicitly omitted doesn't
+      // become a stock leaf just because its selected edge list is empty.
+      selectedEdges = acceptedEdges;
+      lines = lines.filter((line) => !emptyParents.has(line.itemId));
+    }
+    const byParent = edgesByParent(
+      selectedEdges.map((e) => ({
+        parentItemId: e.parentItemId,
+        childItemId: e.childItemId,
+        qty: Number(e.qty),
+      })),
+    );
+    const involved = new Set<string>([
+      ...lines.map((l) => l.itemId),
+      ...edgeRows.flatMap((e) => [e.parentItemId, e.childItemId]),
+    ]);
+    const flagRows = await tx
+      .select({ id: stkItems.id, isStockItem: stkItems.isStockItem })
+      .from(stkItems)
+      .where(and(eq(stkItems.orgId, orgId), inArray(stkItems.id, [...involved])));
+    const stockFlag = new Map(flagRows.map((r) => [r.id, r.isStockItem]));
+    for (const parentId of emptyParents) stockFlag.set(parentId, false);
+    const expanded = new Map<string, number>();
+    for (const l of lines) {
+      explodeToStockLeaves(
+        l.itemId,
+        l.qtyConsumption,
+        byParent,
+        (id) => stockFlag.get(id) ?? true,
+        expanded,
+      );
+    }
+    lines = [...expanded].map(([itemId, qtyConsumption]) => ({ itemId, qtyConsumption }));
+    if (!lines.length) return []; // everything expanded to non-stock leaves
+  }
+
+  if (!warehouseId) throw new StockError('no warehouse for this recipe', 'no_warehouse');
+  const itemIds = [...new Set(lines.map((l) => l.itemId))];
+  const items = await tx
+    .select({ id: stkItems.id, unitsPerStockUom: stkItems.unitsPerStockUom })
+    .from(stkItems)
+    .where(and(eq(stkItems.orgId, orgId), inArray(stkItems.id, itemIds)));
+  const upsByItem = new Map(
+    items.map((i) => [i.id, i.unitsPerStockUom == null ? null : Number(i.unitsPerStockUom)]),
+  );
+  if (strict && items.length !== itemIds.length)
+    throw new StockError('recipe references unknown stock items', 'manual_review');
+  const bins = await tx
+    .select({ itemId: stkBins.itemId, valuationRate: stkBins.valuationRate })
+    .from(stkBins)
+    .where(
+      and(
+        eq(stkBins.orgId, orgId),
+        eq(stkBins.warehouseId, warehouseId),
+        inArray(stkBins.itemId, itemIds),
+      ),
+    );
+  const rateByItem = new Map(bins.map((b) => [b.itemId, Number(b.valuationRate)]));
+
+  const rows = lines
+    .filter((l) => upsByItem.has(l.itemId)) // unknown item id → skip, not fail
+    .map((l) => {
+      const qty = round4(
+        consumptionToStockQty(
+          { unitsPerStockUom: upsByItem.get(l.itemId) ?? null },
+          l.qtyConsumption,
+        ),
+      );
+      const rate = rateByItem.get(l.itemId) ?? 0;
+      return {
+        orgId,
+        source: input.source,
+        sourceId: input.sourceId,
+        finProductId: input.finProductId,
+        itemId: l.itemId,
+        warehouseId,
+        qtyConsumption: String(l.qtyConsumption),
+        qty: String(qty),
+        estUnitCost: String(rate),
+        estValue: String(round4(qty * rate)),
+      };
+    });
+  if (strict && rows.some((row) => !Number.isFinite(Number(row.qty)) || Number(row.qty) <= 0))
+    throw new StockError('recipe quantities are not usable in stock units', 'manual_review');
+  return rows;
+}
+
+/** Read-only default recipe. Empty means replace with no reservation, not leave the old set open. */
+export function planBookingReservationInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  input: {
+    bookingId: string;
+    productId: string | null;
+    warehouseId?: string | null;
+    recipeAnswers?: RecipeAnswer[];
+  },
+): Promise<PlannedAccrual[]> {
+  return planAccrualRows(
+    tx,
+    ctx.tenantId,
+    {
+      source: 'booking',
+      sourceId: input.bookingId,
+      finProductId: input.productId,
+      warehouseId: input.warehouseId,
+      recipeAnswers: input.recipeAnswers,
+    },
+    true,
+  );
+}
+
+/** Caller owns the booking row and stock gate. Never overwrite settled history. */
+export async function replaceOpenBookingReservationInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  guard: StockWriteGuard,
+  bookingId: string,
+  rows: PlannedAccrual[],
+  options?: { allowReleasedHistory: true },
+): Promise<void> {
+  assertStockWriteGuard(tx, ctx, guard);
+  const source = and(
+    eq(stkAccruals.orgId, ctx.tenantId),
+    eq(stkAccruals.source, 'booking'),
+    eq(stkAccruals.sourceId, bookingId),
+  );
+  const existing = await tx.select({ status: stkAccruals.status }).from(stkAccruals).where(source);
+  if (
+    existing.some(
+      (row) =>
+        row.status !== 'open' && !(options?.allowReleasedHistory && row.status === 'released'),
+    )
+  )
+    throw new StockError('booking stock is already settled', 'manual_review');
+  if (
+    rows.some(
+      (row) => row.orgId !== ctx.tenantId || row.source !== 'booking' || row.sourceId !== bookingId,
+    )
+  )
+    throw new StockError('recipe belongs to a different source', 'manual_review');
+  await tx.delete(stkAccruals).where(and(source, eq(stkAccruals.status, 'open')));
+  if (rows.length) await tx.insert(stkAccruals).values(rows);
 }
 
 /** Cancel / no-show path: open rows → released. Idempotent. */
@@ -429,6 +650,8 @@ export interface RealizeInput {
   warehouseId?: string | null;
   /** Fallback when no accruals exist (e.g. accrue was lost) — booking.productId. */
   finProductId?: string | null;
+  /** Completion saw this service before committing its lifecycle change. */
+  expectedBookingService?: { eventTypeId: string; productId: string | null };
   partyId?: string | null;
   note?: string | null;
   actor: Actor;
@@ -463,6 +686,32 @@ export async function realizeAccrualsInTx(
   guard: StockWriteGuard,
   input: RealizeInput,
 ): Promise<RealizeResult> {
+  if (input.source === 'booking' && input.expectedBookingService) {
+    const [booking] = await tx
+      .select({
+        status: schedBookings.status,
+        eventTypeId: schedBookings.eventTypeId,
+        productId: schedBookings.productId,
+      })
+      .from(schedBookings)
+      .where(and(eq(schedBookings.orgId, ctx.tenantId), eq(schedBookings.id, input.sourceId)))
+      .for('update');
+    const expected = input.expectedBookingService;
+    if (
+      !booking ||
+      booking.status !== 'completed' ||
+      booking.eventTypeId !== expected.eventTypeId ||
+      booking.productId !== expected.productId
+    )
+      return {
+        entry: null,
+        realized: 0,
+        stockWarning: {
+          code: 'booking_service_changed',
+          message: 'La cita cambió. Vuelve a abrirla y verifica el servicio.',
+        },
+      };
+  }
   const openQuery = tx
     .select()
     .from(stkAccruals)

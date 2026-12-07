@@ -22,6 +22,7 @@ import {
 import { lockPosSettingsExclusive, lockPosSettingsShared } from './lock-key';
 import { currencyReadPolicy, requirePosCurrency } from './money';
 import { memoRequest } from '$server/db/request-memo';
+import { resolveFreshOperatorCapabilitiesForWriteInTransaction } from '../rbac.service';
 
 /**
  * POS settings normalization and admission. Every transaction-aware reader keeps
@@ -173,6 +174,7 @@ function normalizeEmission(raw: unknown): EmissionSettings {
 const normalizeRequirements = reqNormalize;
 
 export interface PosSettingsRead extends PosSettings {
+  serviceCorrectionWindowHours: number;
   currencyIssue: 'unsupported_pos_currency' | null;
   supportedCurrencies: readonly string[];
   paymentPolicyRevision: string;
@@ -202,6 +204,7 @@ function settingsRead(row?: SettingsRow | null): PosSettingsRead {
   const read = { ...base, ...currencyReadPolicy(base.currency) };
   return {
     ...read,
+    serviceCorrectionWindowHours: row?.serviceCorrectionWindowHours ?? 24,
     paymentPolicyRevision: paymentPolicyRevision(read),
     updatedAt: row?.updatedAt ?? null,
   };
@@ -302,6 +305,43 @@ export type PosSettingsPatch = Omit<Partial<PosSettings>, 'requirements' | 'meth
   methods?: PaymentMethodWrite[];
   requirements?: Partial<Reqs>;
 };
+
+/** A correction policy change must not also touch payment, fiscal or shift settings. */
+export async function setPosBookingServiceCorrectionWindow(
+  ctx: CoreCtx,
+  hours: number,
+  expectedUpdatedAt?: Date,
+) {
+  if (!Number.isInteger(hours) || hours < 1 || hours > 8760)
+    throw new PosError('invalid service correction window', 'invalid_service_correction_window');
+  const profile = ctx.profileId;
+  if (!profile) throw new PosError('owner or administrator required', 'forbidden');
+  return withOrgCore(ctx, async (tx) => {
+    // Same order as the correction (authority before POS settings).
+    const authority = await resolveFreshOperatorCapabilitiesForWriteInTransaction(
+      tx,
+      ctx.tenantId,
+      profile,
+    );
+    if (authority.membershipRole !== 'owner' && authority.membershipRole !== 'admin')
+      throw new PosError('owner or administrator required', 'forbidden');
+    await lockPosSettingsExclusive(tx, ctx.tenantId);
+    const scope = eq(posSettings.orgId, ctx.tenantId);
+    const [before] = await tx.select().from(posSettings).where(scope);
+    const [row] = before
+      ? await tx
+          .update(posSettings)
+          .set({ serviceCorrectionWindowHours: hours, updatedAt: new Date() })
+          .where(and(scope, staleGuard(posSettings.updatedAt, expectedUpdatedAt)))
+          .returning()
+      : await tx
+          .insert(posSettings)
+          .values({ orgId: ctx.tenantId, serviceCorrectionWindowHours: hours })
+          .returning();
+    if (!row) throw new StaleWriteError(settingsRead(before));
+    return settingsRead(row);
+  });
+}
 
 export async function updatePosSettings(
   ctx: CoreCtx,

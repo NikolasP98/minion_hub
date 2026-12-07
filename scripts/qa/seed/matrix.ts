@@ -460,7 +460,7 @@ export const MATRIX: readonly MatrixEntry[] = [
   {
     id: 'pos.settings.business',
     domain: 'pos',
-    why: "methods incl. credit + yape/plin/transfer (all takesTendered:false), card surcharge, emission.mode='shadow'",
+    why: "methods incl. credit + yape/plin/transfer, card surcharge, emission.mode='shadow', service correction window 168h",
   },
   { id: 'pos.series.beta-01', domain: 'pos', why: "doc_type='01' beta series" },
   { id: 'pos.series.beta-03', domain: 'pos', why: "doc_type='03' beta series" },

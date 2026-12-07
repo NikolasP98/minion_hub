@@ -28,6 +28,7 @@ import type {
   VisitProductLine,
 } from '$lib/components/scheduling/visit';
 import { withOrgCore } from '$server/db/with-org-core';
+import { appModules } from '$server/db/pg-modules-schema';
 import { StaleWriteError, staleGuard } from './errors';
 import { maskPii } from '$lib/pii';
 import type { CoreTx } from '$server/db/with-org-core';
@@ -67,7 +68,7 @@ import {
 import { parties } from '$server/db/pg-party-schema';
 import { finInvoices, finProducts } from '$server/db/pg-finance-schema';
 import { salesOrders } from '$server/db/pg-sales-schema';
-import { stkAccruals } from '$server/db/pg-schema/stock';
+import { stkAccruals, stkCorrections } from '$server/db/pg-schema/stock';
 import { computeSlots, intervalsOverlap } from '$server/scheduling/slots';
 import type { ResourceAvailability, BusyInterval } from '$server/scheduling/slots';
 import { serviceRulesOf } from './scheduling-slots.service';
@@ -82,15 +83,19 @@ import { emitHubEvent } from '$server/events/emit';
 import {
   accrueConsumption,
   accrualSummaryForSources,
+  planBookingReservationInTx,
   releaseAccruals,
+  replaceOpenBookingReservationInTx,
   type AccrualLineInput,
   type AccrualSourceSummary,
 } from './stock-accruals.service';
 import { isModuleEnabled } from './modules.service';
-import { findEntryBySourceInTx } from './stock.service';
+import { findEntryBySourceInTx, lockStockWrite, type StockWriteGuard } from './stock.service';
 import { lineIssuedAtSaleInTx } from './pos.service';
 import {
   chargingSaleInTx,
+  issuedAtSaleOf,
+  issuedTwiceOf,
   sameClientInTx,
   writeSaleMarkInTx,
   type SaleStockMark,
@@ -120,6 +125,7 @@ import {
   CLOCK_SOURCE_STATUSES,
   isLiveBookingStatus,
   LIVE_BOOKING_STATUSES,
+  RETIRED_SERVICE_STATUS,
   TO_CLOSE,
 } from '$lib/components/scheduling/booking-lifecycle';
 
@@ -741,6 +747,7 @@ async function accrueForBooking(
         finProductId: row.productId,
         lines,
         quantity,
+        expectedBookingEventTypeId: row.eventTypeId,
       });
     }
   } catch (e) {
@@ -822,7 +829,7 @@ export async function createBooking(
 
 /** A booking these statuses mean "this appointment is gone" — a line pointing at
  *  one is stuck, not idempotently re-playable. */
-const DEAD_BOOKING_STATUSES = new Set(['cancelled', 'rejected']);
+const DEAD_BOOKING_STATUSES = new Set(['cancelled', 'rejected', RETIRED_SERVICE_STATUS]);
 
 export interface BookTicketLineInput extends CreateBookingInput {
   /** The submitted POS ticket the service was sold on. */
@@ -1059,7 +1066,7 @@ export async function linkTicketLineToBooking(
       throw new PosError('line already scheduled', 'line_already_scheduled');
     }
     if (!booking) throw new PosError('appointment not found', 'booking_not_found');
-    if (RELEASING.has(booking.status))
+    if (RELEASING.has(booking.status) || booking.status === RETIRED_SERVICE_STATUS)
       throw new PosError('appointment is cancelled', 'booking_dead');
     const sale = { partyId: ticket.partyId, crmContactId: ticket.crmContactId };
     if (!(await sameClientInTx(tx, ctx.tenantId, booking, sale)))
@@ -1183,7 +1190,10 @@ export interface ListBookingsOpts {
 }
 
 function bookingListConditions(ctx: CoreCtx, opts: ListBookingsOpts) {
-  const conds = [eq(schedBookings.orgId, ctx.tenantId)];
+  const conds = [
+    eq(schedBookings.orgId, ctx.tenantId),
+    ne(schedBookings.status, RETIRED_SERVICE_STATUS),
+  ];
   if (opts.from) conds.push(gte(schedBookings.startTime, opts.from));
   if (opts.to) conds.push(lte(schedBookings.startTime, opts.to));
   if (opts.status?.length) conds.push(inArray(schedBookings.status, opts.status));
@@ -1464,7 +1474,13 @@ export async function setBookingKind(
     await tx
       .update(schedBookings)
       .set({ kindId, updatedAt: new Date() })
-      .where(and(eq(schedBookings.id, id), eq(schedBookings.orgId, ctx.tenantId)));
+      .where(
+        and(
+          eq(schedBookings.id, id),
+          eq(schedBookings.orgId, ctx.tenantId),
+          ne(schedBookings.status, RETIRED_SERVICE_STATUS),
+        ),
+      );
   });
 }
 
@@ -1637,7 +1653,11 @@ export async function updateBookingNotes(
   };
   if ('notes' in patch) set.notes = patch.notes ?? null;
   if ('clientNote' in patch) set.clientNote = patch.clientNote ?? null;
-  const scope = and(eq(schedBookings.id, id), eq(schedBookings.orgId, ctx.tenantId));
+  const scope = and(
+    eq(schedBookings.id, id),
+    eq(schedBookings.orgId, ctx.tenantId),
+    ne(schedBookings.status, RETIRED_SERVICE_STATUS),
+  );
   return withOrgCore(ctx, async (tx) => {
     const [row] = await tx
       .update(schedBookings)
@@ -1784,7 +1804,7 @@ async function rescheduleBookingInTx(
     .limit(1)
     .for('update');
   if (!existing) throw new Error('booking not found');
-  if (existing.status === 'cancelled' || existing.status === 'rejected')
+  if (DEAD_BOOKING_STATUSES.has(existing.status))
     throw new Error(`cannot reschedule a ${existing.status} booking`);
 
   // TODO(handoff): before activating spec 134 for an org, route a moved
@@ -3298,7 +3318,25 @@ export async function updateBooking(
   id: string,
   patch: UpdateBookingInput,
 ): Promise<SchedBooking> {
-  return withOrgCore(ctx, (tx) => updateBookingInTx(tx, ctx, id, patch));
+  return withOrgCore(ctx, async (tx) =>
+    updateBookingInTx(tx, ctx, id, patch, await serviceEditGate(tx, ctx, patch)),
+  );
+}
+
+export class BookingServiceCorrectionRequiredError extends Error {
+  readonly code = 'use_service_correction';
+  constructor() {
+    super('Usa Corregir servicio para cambiar el servicio de esta cita.');
+    this.name = 'BookingServiceCorrectionRequiredError';
+  }
+}
+
+function serviceEditGate(tx: CoreTx, ctx: CoreCtx, patch: UpdateBookingInput) {
+  // Stock and authority must precede booking rows. A correction and a normal
+  // editor can both take these locks, so never acquire them after FOR UPDATE.
+  return patch.eventTypeId !== undefined || patch.productId !== undefined
+    ? lockStockWrite(tx, ctx)
+    : null;
 }
 
 async function updateBookingInTx(
@@ -3306,6 +3344,7 @@ async function updateBookingInTx(
   ctx: CoreCtx,
   id: string,
   patch: UpdateBookingInput,
+  stockGuard: StockWriteGuard | null,
 ): Promise<SchedBooking> {
   const [existing] = await tx
     .select()
@@ -3314,6 +3353,14 @@ async function updateBookingInTx(
     .limit(1)
     .for('update');
   if (!existing) throw new Error('booking not found');
+
+  const eventTypeChanged =
+    patch.eventTypeId !== undefined && patch.eventTypeId !== existing.eventTypeId;
+  const productChanged = patch.productId !== undefined && patch.productId !== existing.productId;
+  if (existing.status === RETIRED_SERVICE_STATUS)
+    throw new BookingTransitionError(existing.status, 'edited');
+  if ((eventTypeChanged || productChanged) && !isLiveBookingStatus(existing.status))
+    throw new BookingServiceCorrectionRequiredError();
 
   const resourceChanged =
     patch.resourceId !== undefined && patch.resourceId !== existing.resourceId;
@@ -3332,16 +3379,64 @@ async function updateBookingInTx(
   // booking, same rule createBooking uses — unless the caller passed an
   // explicit productId of its own.
   let productId = patch.productId;
-  if (patch.eventTypeId !== undefined && patch.eventTypeId !== existing.eventTypeId) {
+  if (eventTypeChanged) {
     const [et] = await tx
       .select({ productId: schedEventTypes.productId })
       .from(schedEventTypes)
       .where(
-        and(eq(schedEventTypes.id, patch.eventTypeId!), eq(schedEventTypes.orgId, ctx.tenantId)),
+        and(
+          eq(schedEventTypes.id, patch.eventTypeId!),
+          eq(schedEventTypes.orgId, ctx.tenantId),
+          eq(schedEventTypes.active, true),
+        ),
       )
       .limit(1);
     if (!et) throw new Error('invalid eventTypeId');
     if (productId === undefined) productId = et.productId;
+  }
+
+  if (stockGuard && (eventTypeChanged || productChanged)) {
+    // The ordinary editor may replace the reservation of an unpaid live
+    // booking. Money or a posted/draft stock movement needs an explicit plan.
+    if (
+      existing.invoiceId ||
+      existing.packageGrantId ||
+      existing.paymentPlanId ||
+      issuedAtSaleOf(existing.metadata) ||
+      issuedTwiceOf(existing.metadata) ||
+      (await chargingSaleInTx(tx, ctx.tenantId, id))
+    )
+      throw new BookingServiceCorrectionRequiredError();
+    if (existing.productId || productId) {
+      if (productId != null && productId !== existing.productId) {
+        const [service] = await tx
+          .select({ id: finProducts.id })
+          .from(finProducts)
+          .where(
+            and(
+              eq(finProducts.orgId, ctx.tenantId),
+              eq(finProducts.id, productId),
+              eq(finProducts.active, true),
+              eq(finProducts.kind, 'service'),
+            ),
+          );
+        if (!service) throw new Error('invalid productId');
+      }
+      if (await findEntryBySourceInTx(tx, ctx, 'booking', id))
+        throw new BookingServiceCorrectionRequiredError();
+      const [stockModule] = await tx
+        .select({ enabled: appModules.enabled })
+        .from(appModules)
+        .where(and(eq(appModules.orgId, ctx.tenantId), eq(appModules.moduleId, 'stock')));
+      const reservation =
+        stockModule?.enabled === false
+          ? []
+          : await planBookingReservationInTx(tx, ctx, {
+              bookingId: id,
+              productId: productId === undefined ? existing.productId : productId,
+            });
+      await replaceOpenBookingReservationInTx(tx, ctx, stockGuard, id, reservation);
+    }
   }
 
   // A client-supplied crmContactId must belong to this org (same guard
@@ -3466,11 +3561,14 @@ export async function patchBookingInTx(
   ctx: CoreCtx,
   id: string,
   patch: BookingPatch,
+  /** The caller's stock gate when it already holds one (completion); else taken here. */
+  stockGuard?: StockWriteGuard | null,
 ): Promise<SchedBooking> {
   if ((patch.start === undefined) !== (patch.end === undefined))
     throw new Error('start and end must be provided together');
   if (patch.status !== undefined && !SETTABLE.has(patch.status))
     throw new Error(`invalid status: ${patch.status}`);
+  const guard = stockGuard ?? (await serviceEditGate(tx, ctx, patch));
   // Lock before any component write so concurrent PATCHes cannot interleave.
   const [existing] = await tx
     .select({ id: schedBookings.id, status: schedBookings.status })
@@ -3487,10 +3585,13 @@ export async function patchBookingInTx(
       overrideConflicts: patch.overrideConflicts,
     });
   }
-  const updated = await updateBookingInTx(tx, ctx, id, {
-    ...patch,
-    resourceId: patch.start ? undefined : patch.resourceId,
-  });
+  const updated = await updateBookingInTx(
+    tx,
+    ctx,
+    id,
+    { ...patch, resourceId: patch.start ? undefined : patch.resourceId },
+    guard,
+  );
   // After the conflict checks above, before commit: a refused value (version,
   // archived option/property) rolls the reschedule back with it.
   await writeBookingProperties(tx, ctx, patch.properties, [id]);
@@ -3648,8 +3749,11 @@ export async function deleteBooking(ctx: CoreCtx, id: string): Promise<void> {
       .select({ id: schedBookings.id, status: schedBookings.status })
       .from(schedBookings)
       .where(and(eq(schedBookings.id, id), eq(schedBookings.orgId, ctx.tenantId)))
-      .limit(1);
+      .limit(1)
+      .for('update');
     if (!existing) throw new Error('booking not found');
+    if (existing.status === RETIRED_SERVICE_STATUS)
+      throw new BookingTransitionError(existing.status, 'deleted');
 
     const references = (await collectBookingReferences(tx, ctx, [id])).get(id) ?? [];
     if (references.length) throw new BookingReferencedError(references);
@@ -3858,6 +3962,7 @@ async function visitForBooking(ctx: CoreCtx, booking: SchedBooking): Promise<Boo
     const rows = await tx
       .select({
         id: schedBookings.id,
+        title: schedBookings.title,
         startTime: schedBookings.startTime,
         endTime: schedBookings.endTime,
         metadata: schedBookings.metadata,
@@ -3876,7 +3981,34 @@ async function visitForBooking(ctx: CoreCtx, booking: SchedBooking): Promise<Boo
         ),
       );
     if (!rows.length) return null;
-    const ordered = sortGroupMembers(rows);
+    const retiredRows = rows.filter((row) => row.status === RETIRED_SERVICE_STATUS);
+    const retired = retiredRows.length
+      ? (
+          await tx
+            .selectDistinctOn([stkCorrections.sourceId], {
+              bookingId: stkCorrections.sourceId,
+              receiptId: stkCorrections.id,
+            })
+            .from(stkCorrections)
+            .where(
+              and(
+                eq(stkCorrections.orgId, ctx.tenantId),
+                eq(stkCorrections.kind, 'booking_service'),
+                eq(stkCorrections.sourceType, 'sched_booking'),
+                inArray(
+                  stkCorrections.sourceId,
+                  retiredRows.map((row) => row.id),
+                ),
+                sql`${stkCorrections.after}->>'mode' = 'adopt'`,
+              ),
+            )
+            .orderBy(stkCorrections.sourceId, desc(stkCorrections.appliedAt))
+        ).map((row) => ({
+          ...row,
+          title: retiredRows.find((old) => old.id === row.bookingId)?.title ?? null,
+        }))
+      : [];
+    const ordered = sortGroupMembers(rows.filter((row) => row.status !== RETIRED_SERVICE_STATUS));
     const ids = ordered.map((m) => m.id);
     const services = new Map(
       (
@@ -3978,7 +4110,7 @@ async function visitForBooking(ctx: CoreCtx, booking: SchedBooking): Promise<Boo
         referenced: references.get(m.id) ?? [],
       };
     });
-    return { groupId, members };
+    return { groupId, members, ...(retired.length ? { retired } : {}) };
   }).catch((e: unknown) => {
     rethrowFinancialReadFailure(e);
     console.error('[scheduling] visit lookup failed (detail stands)', e);
@@ -4183,7 +4315,7 @@ export async function getBookingDetail(
       .from(schedBookings)
       .where(and(eq(schedBookings.id, id), eq(schedBookings.orgId, ctx.tenantId)))
       .limit(1);
-    if (!booking) return null;
+    if (!booking || booking.status === RETIRED_SERVICE_STATUS) return null;
     const [eventType] = await tx
       .select()
       .from(schedEventTypes)
