@@ -316,15 +316,7 @@
     if (serverId && conn.connected && !configState.baseHash) loadConfig();
   });
 
-  async function handleSave(
-    channelId: string,
-    data: {
-      type: ChannelType;
-      label: string;
-      credentials?: Record<string, string>;
-      credentialsMeta: Record<string, string>;
-    },
-  ) {
+  async function handleSave(channelId: string, data: { label: string }) {
     if (!serverId) return;
     const owner = deleteOwner();
     await updateChannel(serverId, channelId, data, () => owner === deleteOwner());

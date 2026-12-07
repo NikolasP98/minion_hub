@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { iconSizes, Button, Toggle } from '$lib/components/ui';
-  import type { Channel, ChannelType } from '$lib/types/channels';
+  import type { Channel } from '$lib/types/channels';
   import { CHANNEL_TYPE_LABELS, CHANNEL_FIELDS } from '$lib/types/channels';
   import { Trash2, ChevronDown, Pencil, Power, RefreshCw } from 'lucide-svelte';
   import { sendRequest } from '$lib/services/gateway.svelte';
@@ -29,12 +30,7 @@
     serverId: string;
     onclick?: () => void;
     ondelete?: () => void;
-    onsave?: (data: {
-      type: ChannelType;
-      label: string;
-      credentials?: Record<string, string>;
-      credentialsMeta: Record<string, string>;
-    }) => Promise<void>;
+    onsave?: (data: { label: string }) => Promise<void>;
     transportEnabled?: boolean;
     onreauthenticate?: () => void;
   }
@@ -97,10 +93,11 @@
     }
   }
 
-  // `username` is shown as @handle in the header — exclude it from the credentials grid
-  // to avoid double-display.
+  // The header already shows username. Only the gateway snapshot reports a live DM policy.
   const metaEntries = $derived(
-    Object.entries(channel.credentialsMeta ?? {}).filter(([k, v]) => v && k !== 'username'),
+    Object.entries(channel.credentialsMeta ?? {}).filter(
+      ([key, value]) => value && key !== 'username' && (key !== 'dmPolicy' || isGateway),
+    ),
   );
 
   const GATEWAY_META_LABELS: Record<string, string> = {
@@ -204,11 +201,15 @@
     }
   }
 
-  // --- Behavior controls (replies + allowFrom → DB; the gateway mirror reads them) ---
+  // --- Behavior controls (replies + allowFrom on the Hub row) ---
   // autosave (policy O): the allowlist textarea commits on native `change`
   // (blur); `behaviorStatus` drives the SaveIndicator for every behavior write.
   const behaviorStatus = createSaveStatus();
   let behaviorSaving = $state(false);
+  let destroyed = false;
+  onDestroy(() => {
+    destroyed = true;
+  });
   /** Current behavior mode derived from the DB-backed channel row. */
   const behaviorMode = $derived<'receive' | 'allowlist' | 'open'>(
     channel.replies === 'none'
@@ -228,14 +229,15 @@
       .filter(Boolean);
   }
 
-  /** Persist a behavior change via the same PUT path the enable toggle uses. */
+  /** Persist the Hub row and read back the same source that drives the controls. */
   async function saveBehavior(body: Record<string, unknown>) {
     if (behaviorSaving) return;
     behaviorSaving = true;
     const owner = `${serverId}:${channel.id}`;
     const url = `/api/servers/${serverId}/channels/${channel.id}`;
     const payload = JSON.stringify(body);
-    const current = () => owner === `${serverId}:${channel.id}`;
+    const sid = serverId;
+    const current = () => !destroyed && owner === `${serverId}:${channel.id}`;
     try {
       await behaviorStatus.run(
         async () => {
@@ -248,7 +250,7 @@
               });
               await requireOk(res, m.common_error());
             },
-            () => loadConfig(),
+            () => fetchChannels(sid, current),
             current,
           );
         },
@@ -262,13 +264,14 @@
   }
 
   function handleSelectMode(mode: 'receive' | 'allowlist' | 'open') {
-    if (mode === behaviorMode && mode !== 'allowlist') return;
+    if (mode === behaviorMode) return;
     if (mode === 'receive') {
       void saveBehavior({ replies: 'none' });
     } else if (mode === 'open') {
       void saveBehavior({ replies: 'bound', allowFrom: ['*'] });
+    } else {
+      handleSaveAllowlist();
     }
-    // 'allowlist' is applied when the textarea commits (needs the list).
   }
 
   function handleSaveAllowlist() {
@@ -420,16 +423,6 @@
       confirmRemove = false;
     }
   }
-
-  async function handleInlineSave(data: {
-    type: ChannelType;
-    label: string;
-    credentials?: Record<string, string>;
-    credentialsMeta: Record<string, string>;
-  }) {
-    await onsave?.(data);
-    showEditForm = false;
-  }
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -526,6 +519,7 @@
   <!-- Expanded accordion content -->
   <div
     id={`channel-details-${channel.id}`}
+    inert={!expanded}
     class="grid transition-[grid-template-rows] duration-[var(--duration-fast)] ease-out"
     style="grid-template-rows: {expanded ? '1fr' : '0fr'}"
   >
@@ -572,8 +566,8 @@
         <!-- Assignments (route incoming messages from this channel to specific users/sessions) -->
         <ChannelAssignmentPicker {serverId} channelId={channel.id} />
 
-        <!-- Behavior: how the agent interacts on this linked channel (DB-driven via the mirror) -->
-        {#if isGateway}
+        <!-- Behavior writes the Hub row, so gateway-only synthetic IDs cannot use it. -->
+        {#if !isGateway}
           <div>
             <h4 class="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
               {m.channel_behaviorTitle()}
@@ -717,16 +711,7 @@
             <div class="bg-bg2 border border-border rounded-md p-3">
               <ChannelEditForm
                 initialLabel={channel.label}
-                initialMeta={channel.credentialsMeta ?? {}}
-                channelType={channel.type}
-                onsave={(data) =>
-                  // No `credentials` key: an empty map would overwrite the
-                  // stored secret (channel.service encrypts whatever it gets).
-                  onsave?.({
-                    type: channel.type,
-                    label: data.label,
-                    credentialsMeta: data.credentialsMeta,
-                  })}
+                onsave={(data) => onsave?.(data)}
                 oncancel={() => {
                   showEditForm = false;
                 }}
