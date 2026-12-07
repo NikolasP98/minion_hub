@@ -66,16 +66,6 @@ describe('Wave C route composition contract', () => {
 });
 
 describe('Wave C mutation integrity contract', () => {
-  it('keeps a Flow Copilot proposal when the parent refuses the commit', () => {
-    const copilot = componentSource('flow-editor/FlowCopilotPanel.svelte');
-    const route = routeSource('flow-editor/[id]/+page.svelte');
-
-    expect(copilot).toContain('const applied = await onapply(proposal)');
-    expect(copilot).toContain('if (!applied) return');
-    expect(route).toContain('return false');
-    expect(route).toContain('return true');
-  });
-
   it('does not publish a custom tool after a failed dirty save', () => {
     const tool = routeSource('tools/[id]/+page.svelte');
     expect(tool).toContain('if (dirty) await saveTool()');

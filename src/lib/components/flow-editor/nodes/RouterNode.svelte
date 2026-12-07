@@ -9,6 +9,7 @@
     FlowNodePreset,
   } from '$lib/state/features/flow-editor.svelte';
   import {
+    canEditFlow,
     flowEditorState,
     setNodes,
     openNodeContextMenu,
@@ -83,22 +84,24 @@
     <span class="text-xs font-semibold text-foreground truncate">{data.label || 'Router'}</span>
   </div>
 
-  <BranchEditorField
-    {value}
-    onChange={handleChange}
-    presets={routerPresets}
-    onApplyPreset={applyPreset}
-  >
-    {#snippet branchHandle(branchId)}
-      <Handle
-        type="source"
-        position={Position.Right}
-        id={branchId}
-        style="top: 13px; right: -21px;"
-        class="!w-3 !h-3 !border-2 !border-[var(--color-warning-border)] !bg-[var(--color-warning-surface)]"
-      />
-    {/snippet}
-  </BranchEditorField>
+  <fieldset class="contents" disabled={!canEditFlow()}>
+    <BranchEditorField
+      {value}
+      onChange={handleChange}
+      presets={routerPresets}
+      onApplyPreset={applyPreset}
+    >
+      {#snippet branchHandle(branchId)}
+        <Handle
+          type="source"
+          position={Position.Right}
+          id={branchId}
+          style="top: 13px; right: -21px;"
+          class="!w-3 !h-3 !border-2 !border-[var(--color-warning-border)] !bg-[var(--color-warning-surface)]"
+        />
+      {/snippet}
+    </BranchEditorField>
+  </fieldset>
 
   <div
     class="relative mt-2 pt-1.5 border-t border-border/50 text-[length:var(--font-size-telemetry)] text-muted"

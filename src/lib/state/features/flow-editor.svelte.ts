@@ -1,3 +1,13 @@
+import { page } from '$app/state';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+import {
+  FLOW_ORG_HEADER,
+  FLOW_VERSION_CONFLICT,
+  flowVersion,
+  type FlowProposal,
+} from '$lib/flows/editor-scope';
+import { getClient } from '$lib/services/gateway-rpc';
+import { canAct } from '$lib/access/can.svelte';
 import { recordPathSegment } from '$lib/utils/record-path';
 // Flow Editor State — Svelte 5 runes
 import { readSseStream } from './flow-run';
@@ -366,6 +376,11 @@ export type NodeRunState = {
 
 // ─── State ────────────────────────────────────────────────────────────────────
 
+/** Read the effective capability at action time, including queued autosaves. */
+export function canEditFlow(): boolean {
+  return canAct('flows', 'edit');
+}
+
 export const flowEditorState = $state({
   flowId: null as string | null,
   flowName: '',
@@ -375,6 +390,15 @@ export const flowEditorState = $state({
   isDirty: false,
   isSaving: false,
   isRunning: false,
+  runPending: false,
+  draftConflict: false,
+  get draftInMemory() {
+    const scope = captureFlowScope();
+    return (
+      !!scope?.actorId && !!scope.orgId && canEditFlow() && memoryRecovery.has(getDraftKey(scope))
+    );
+  },
+  graphWriteHeld: false,
   flowActive: false,
   /** Owning plugin id when this flow was imported from a plugin; null otherwise. */
   flowPluginId: null as string | null,
@@ -507,6 +531,7 @@ export function triggerChannelFilter(data: TriggerNodeData): {
  *  nodes (e.g. the channel node) that store structured data directly on `data`
  *  rather than under `data.config`. */
 export function updateNodeData(nodeId: string, patch: Record<string, unknown>) {
+  if (!canEditFlow()) return;
   flowEditorState.nodes = flowEditorState.nodes.map((n) =>
     n.id === nodeId
       ? ({ ...n, data: { ...(n.data as Record<string, unknown>), ...patch } } as FlowNode)
@@ -517,6 +542,7 @@ export function updateNodeData(nodeId: string, patch: Record<string, unknown>) {
 
 /** Set one config value on a node and persist. */
 export function updateNodeConfig(nodeId: string, key: string, value: unknown) {
+  if (!canEditFlow()) return;
   flowEditorState.nodes = flowEditorState.nodes.map((n) => {
     if (n.id !== nodeId) return n;
     const data = n.data as Record<string, unknown> & { config?: Record<string, unknown> };
@@ -530,71 +556,222 @@ export function updateNodeConfig(nodeId: string, key: string, value: unknown) {
 
 // ─── Auto-save ────────────────────────────────────────────────────────────────
 
+let view = 0;
+let revision = 0;
+let writer = '';
+let knownDraft: string | null = null;
+let serverVersion: number | undefined;
+type ProposalPreview = {
+  version: number;
+  canvasVersion: number | undefined;
+  saveVersion: number | undefined;
+  renderedRevision: number;
+  priorDrafts: Set<string>;
+  applying: { latestDraft: string | null } | null;
+};
+let proposalPreview: ProposalPreview | null = null;
+let heldApplyDraft: { key: string; version: number | undefined; draft: string | null } | null =
+  null;
+const memoryRecovery = new SvelteMap<string, Set<string>>();
+const storedRecovery = new SvelteSet<string>();
+
+function identity() {
+  const data = page.data as { activeOrgId?: string; user?: { id?: string } };
+  return { orgId: data.activeOrgId ?? null, actorId: data.user?.id ?? null };
+}
+
+export function captureFlowScope() {
+  const flowId = flowEditorState.flowId;
+  return flowId ? { ...identity(), flowId, view } : null;
+}
+
+type FlowScope = NonNullable<ReturnType<typeof captureFlowScope>>;
+
+export function isFlowScopeCurrent(scope: FlowScope) {
+  const current = identity();
+  return current.orgId === scope.orgId && current.actorId === scope.actorId;
+}
+
+export function isFlowScopeVisible(scope: FlowScope) {
+  return (
+    isFlowScopeCurrent(scope) && flowEditorState.flowId === scope.flowId && view === scope.view
+  );
+}
+
+export function flowScopeHeaders(scope: FlowScope): Record<string, string> {
+  return scope.orgId
+    ? { 'Content-Type': 'application/json', [FLOW_ORG_HEADER]: scope.orgId }
+    : { 'Content-Type': 'application/json' };
+}
+
 const autoSaveDebouncer = new Debouncer(() => saveFlow(), { wait: 2000 });
+const saving = new Map<string, Promise<void>>();
 
-function scheduleAutoSave() {
-  autoSaveDebouncer.maybeExecute();
+function getDraftKey(scope: FlowScope) {
+  if (!scope.orgId || !scope.actorId) return `flow-editor:draft:${scope.flowId}`;
+  return `flow-editor:draft:v2:${JSON.stringify([scope.actorId, scope.orgId, scope.flowId])}`;
 }
 
-// ─── Draft persistence ────────────────────────────────────────────────────────
+type EditorDraft = {
+  name?: string;
+  nodes: FlowNode[];
+  edges: FlowEdge[];
+  serverVersion?: number;
+  revision?: number;
+  writer?: string;
+  previewRevision?: number;
+};
 
-function getDraftKey(id: string) {
-  return `flow-editor:draft:${id}`;
-}
-
-function saveDraft() {
-  if (!flowEditorState.flowId) return;
+function getDraftRaw(key: string) {
   try {
-    localStorage.setItem(
-      getDraftKey(flowEditorState.flowId),
-      JSON.stringify({ nodes: flowEditorState.nodes, edges: flowEditorState.edges }),
-    );
-  } catch {
-    // ignore storage errors
-  }
-}
-
-function loadDraft(id: string): { nodes: FlowNode[]; edges: FlowEdge[] } | null {
-  try {
-    const raw = localStorage.getItem(getDraftKey(id));
-    if (!raw) return null;
-    return JSON.parse(raw);
+    return localStorage.getItem(key);
   } catch {
     return null;
   }
 }
 
-function clearDraft(id: string) {
+function parseDraft(raw: string | null): EditorDraft | null {
   try {
-    localStorage.removeItem(getDraftKey(id));
+    return raw ? JSON.parse(raw) : null;
   } catch {
-    // ignore
+    return null;
   }
 }
 
-// ─── Actions ──────────────────────────────────────────────────────────────────
+function recoveryKey(key: string) {
+  return `${key}:recovery`;
+}
 
-export async function loadFlow(id: string) {
-  flowEditorState.flowId = id;
+function recoveredDrafts(key: string): string[] {
+  try {
+    const value: unknown = JSON.parse(getDraftRaw(recoveryKey(key)) ?? '[]');
+    return Array.isArray(value)
+      ? value.filter((item): item is string => typeof item === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function keepRecoveryDrafts(key: string, drafts: Iterable<string>) {
+  const copies = new Set(recoveredDrafts(key));
+  const before = copies.size;
+  for (const draft of drafts) copies.add(draft);
+  if (copies.size > before) {
+    localStorage.setItem(recoveryKey(key), JSON.stringify([...copies]));
+    storedRecovery.add(key);
+  }
+}
+
+function keepMemoryRecovery(key: string, drafts: Iterable<string>) {
+  const copies = memoryRecovery.get(key) ?? new Set<string>();
+  for (const draft of drafts) copies.add(draft);
+  if (copies.size) memoryRecovery.set(key, copies);
+  return copies;
+}
+
+function serializeEditorDraft(version: number | undefined) {
+  return JSON.stringify({
+    name: flowEditorState.flowName,
+    nodes: flowEditorState.nodes,
+    edges: flowEditorState.edges,
+    serverVersion: version,
+    revision,
+    writer,
+    previewRevision: proposalPreview?.renderedRevision,
+  } satisfies EditorDraft);
+}
+
+/** Recovery belongs to the actor/org/flow, not the departed view that registered it. */
+export function flowDraftRecoveryAvailable() {
+  const scope = captureFlowScope();
+  if (!scope || !canEditFlow()) return false;
+  const key = getDraftKey(scope);
+  return (
+    flowEditorState.draftConflict ||
+    flowEditorState.draftInMemory ||
+    (storedRecovery.has(key) && recoveredDrafts(key).length > 0)
+  );
+}
+
+export function downloadFlowDrafts() {
+  const scope = captureFlowScope();
+  if (!scope || !canEditFlow()) return;
+  const key = getDraftKey(scope);
+  const pending = getDraftRaw(key);
+  const snapshots = new Set([...recoveredDrafts(key), ...(memoryRecovery.get(key) ?? [])]);
+  if (pending) snapshots.add(pending);
+  if (!snapshots.size) return;
+  const drafts = [...snapshots].map(parseDraft).filter((draft) => draft !== null);
+  const url = URL.createObjectURL(
+    new Blob([JSON.stringify({ flowId: scope.flowId, drafts }, null, 2)], {
+      type: 'application/json',
+    }),
+  );
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'flow-local-drafts.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+export async function loadFlow(id: string, signal?: AbortSignal) {
+  const opening = { ...identity(), flowId: id, view: ++view };
+  autoSaveDebouncer.cancel();
+  proposalPreview = null;
+  heldApplyDraft = null;
+  flowEditorState.flowId = null;
+  flowEditorState.flowName = '';
+  flowEditorState.nodes = [];
+  flowEditorState.edges = [];
+  flowEditorState.flowActive = false;
+  flowEditorState.flowOwnerId = null;
+  flowEditorState.flowPluginId = null;
   flowEditorState.isDirty = false;
+  flowEditorState.isSaving = false;
+  flowEditorState.isRunning = false;
+  flowEditorState.consoleOpen = false;
+  flowEditorState.historyOpen = false;
+  flowEditorState.selectedNodeIds = [];
+  flowEditorState.draftConflict = false;
+  flowEditorState.graphWriteHeld = false;
+  clearLogs();
+  resetNodeRuns();
+  flowEditorState.previewDiff = null;
+  flowEditorState.contextMenu.open = false;
+  closeNodeConfig();
 
-  // Check for unsaved draft first
-  const draft = loadDraft(id);
-
-  const res = await fetch(`/api/flows/${recordPathSegment(id)}`);
+  const key = getDraftKey(opening);
+  // If this view is returning to an in-flight edit in the same local scope,
+  // read after its acknowledgement can update the stored draft's base.
+  const pending = canEditFlow() ? saving.get(key) : undefined;
+  if (pending) await pending.catch(() => {});
+  const stillOpening = () =>
+    !signal?.aborted && opening.view === view && isFlowScopeCurrent(opening);
+  if (!stillOpening()) return;
+  const res = await fetch(`/api/flows/${recordPathSegment(id)}`, { signal });
   if (!res.ok) throw new Error('Failed to load flow');
-
   const { flow } = await res.json();
+  if (!stillOpening()) return;
+  flowEditorState.flowId = id;
   flowEditorState.flowName = flow.name;
-
-  // Use draft if it's newer than server state
-  if (draft) {
+  flowEditorState.nodes = flow.nodes;
+  flowEditorState.edges = flow.edges;
+  serverVersion = flowVersion(flow.updatedAt);
+  writer = crypto.randomUUID();
+  revision += 1;
+  const editable = canEditFlow();
+  knownDraft = editable ? getDraftRaw(key) : null;
+  const draft = parseDraft(knownDraft);
+  flowEditorState.draftConflict = editable && recoveredDrafts(key).length > 0;
+  if (draft && serverVersion !== undefined && draft.serverVersion === serverVersion) {
+    flowEditorState.flowName = draft.name ?? flow.name;
     flowEditorState.nodes = draft.nodes;
     flowEditorState.edges = draft.edges;
     flowEditorState.isDirty = true;
-  } else {
-    flowEditorState.nodes = flow.nodes;
-    flowEditorState.edges = flow.edges;
+    autoSaveDebouncer.maybeExecute();
+  } else if (draft) {
+    flowEditorState.draftConflict = true;
   }
 
   flowEditorState.flowActive = flow.active ?? false;
@@ -602,42 +779,340 @@ export async function loadFlow(id: string) {
   flowEditorState.flowOwnerId = flow.userId ?? null;
 }
 
-export async function saveFlow() {
-  if (!flowEditorState.flowId) return;
+type SaveSnapshot = {
+  scope: FlowScope;
+  key: string;
+  writer: string;
+  revision: number;
+  version: number | undefined;
+  preview: ProposalPreview | null;
+  submittedDraft: string | null;
+};
 
-  flowEditorState.isSaving = true;
-  try {
-    const res = await fetch(`/api/flows/${recordPathSegment(flowEditorState.flowId)}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: flowEditorState.flowName,
-        nodes: flowEditorState.nodes,
-        edges: flowEditorState.edges,
-      }),
-    });
+function acknowledgedFlowVersion(value: unknown, expectedVersion?: number) {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !('updatedAt' in value) ||
+    !('previousUpdatedAt' in value)
+  )
+    return;
+  const updatedAt = flowVersion(value.updatedAt);
+  const previousUpdatedAt = flowVersion(value.previousUpdatedAt);
+  if (
+    updatedAt === undefined ||
+    previousUpdatedAt === undefined ||
+    updatedAt <= previousUpdatedAt ||
+    (expectedVersion !== undefined && previousUpdatedAt !== expectedVersion)
+  )
+    return;
 
-    if (res.ok) {
-      flowEditorState.isDirty = false;
-      clearDraft(flowEditorState.flowId);
+  return updatedAt;
+}
+
+function acknowledgeFlowSave(snapshot: SaveSnapshot, value: unknown, clearsDraft: boolean) {
+  const updatedAt = acknowledgedFlowVersion(value, snapshot.version);
+  if (updatedAt === undefined) return;
+
+  const { scope, key } = snapshot;
+  const visible = isFlowScopeVisible(scope) && canEditFlow();
+  if (visible && serverVersion === snapshot.version) serverVersion = updatedAt;
+  const preview = snapshot.preview;
+  if (
+    visible &&
+    clearsDraft &&
+    preview &&
+    proposalPreview === preview &&
+    preview.canvasVersion === preview.version &&
+    preview.saveVersion === snapshot.version
+  ) {
+    // Only this rendered canvas (and subsequent edits to it) descends from the
+    // graph just saved. Apply still uses preview.version, the model's source.
+    preview.saveVersion = updatedAt;
+  }
+
+  // A late acknowledgement may repair only the original draft's metadata.
+  // It never applies its graph to a new view, even for the same flow ID.
+  const raw = getDraftRaw(key);
+  const current = parseDraft(raw);
+  if (visible && clearsDraft && revision === snapshot.revision) flowEditorState.isDirty = false;
+  if (current && current.serverVersion === snapshot.version) {
+    const exact = raw === snapshot.submittedDraft;
+    const samePreview = current.previewRevision === preview?.renderedRevision;
+    const eligible = clearsDraft
+      ? samePreview || (exact && !preview) // Resumed drafts can carry a previous view's marker.
+      : current.previewRevision === undefined; // Activation does not acknowledge a rendered graph.
+    if (!eligible) return;
+    try {
+      if (clearsDraft && raw === snapshot.submittedDraft) {
+        localStorage.removeItem(key);
+        if (visible && knownDraft === raw) knownDraft = null;
+      } else if (raw === snapshot.submittedDraft || current.writer === snapshot.writer) {
+        const next = JSON.stringify({ ...current, serverVersion: updatedAt } satisfies EditorDraft);
+        localStorage.setItem(key, next);
+        if (visible && knownDraft === raw) knownDraft = next;
+      }
+    } catch {
+      // Keep the draft on storage failure rather than assuming it was cleared.
     }
+  }
+}
+
+function snapshotFor(scope: FlowScope): SaveSnapshot {
+  const key = getDraftKey(scope);
+  return {
+    scope,
+    key,
+    writer,
+    revision,
+    version: serverVersion,
+    preview: proposalPreview,
+    submittedDraft: knownDraft,
+  };
+}
+
+/** Capture a detail-side mutation before the request. Its acknowledgement only
+ * advances a draft descended from the exact version that the server replaced. */
+export function captureFlowWriteAcknowledgement(scope: FlowScope) {
+  if (!isFlowScopeVisible(scope) || !canEditFlow()) return () => {};
+  const snapshot = snapshotFor(scope);
+  return (value: unknown) => acknowledgeFlowSave(snapshot, value, false);
+}
+
+function graphSaveVersion() {
+  return proposalPreview ? proposalPreview.saveVersion : serverVersion;
+}
+
+/** Keep the original canvas base through every revision of this preview. */
+export function previewFlowProposal(version: number, nodes: FlowNode[], edges: FlowEdge[]) {
+  if (!canEditFlow() || heldApplyDraft) return;
+  const priorDrafts = proposalPreview?.priorDrafts ?? new Set<string>();
+  if (flowEditorState.isDirty && revision !== proposalPreview?.renderedRevision) {
+    priorDrafts.add(serializeEditorDraft(graphSaveVersion()));
+  }
+  const canvasVersion = proposalPreview ? proposalPreview.canvasVersion : serverVersion;
+  proposalPreview = {
+    version,
+    canvasVersion,
+    // Removed items from the original canvas remain in the rendered overlay.
+    // Do not write that overlay under just one input's newer revision.
+    saveVersion: canvasVersion === undefined ? undefined : Math.min(canvasVersion, version),
+    renderedRevision: revision + 1,
+    priorDrafts,
+    applying: null,
+  };
+  flowEditorState.nodes = nodes;
+  flowEditorState.edges = edges;
+  markDirty();
+}
+
+export function clearFlowProposalPreview() {
+  proposalPreview = null;
+}
+
+/** Pause this preview's timer during explicit Apply and bind recovery to this
+ * dispatch. A response may preserve only its originating local draft. */
+export function beginFlowProposalApply(scope: FlowScope, proposal: FlowProposal) {
+  const preview = proposalPreview;
+  if (
+    !preview ||
+    preview.applying ||
+    preview.version !== proposal.baseUpdatedAt ||
+    !scope.actorId ||
+    !scope.orgId ||
+    !isFlowScopeVisible(scope) ||
+    !canEditFlow()
+  )
+    return null;
+  const dispatched = snapshotFor(scope);
+  const version = graphSaveVersion();
+  const pending = {
+    latestDraft:
+      flowEditorState.isDirty && dispatched.revision !== preview.renderedRevision
+        ? serializeEditorDraft(version)
+        : null,
+  };
+  preview.applying = pending;
+  autoSaveDebouncer.cancel();
+  const submitted = JSON.stringify({
+    name: flowEditorState.flowName,
+    nodes: proposal.flow.nodes,
+    edges: proposal.flow.edges,
+    serverVersion: proposal.baseUpdatedAt,
+  } satisfies EditorDraft);
+
+  return (committed: boolean) => {
+    preview.applying = null;
+    const { key } = dispatched;
+    const visible = isFlowScopeVisible(scope) && canEditFlow() && proposalPreview === preview;
+    const raw = getDraftRaw(key);
+    const stored = parseDraft(raw);
+    const owned = stored?.writer === dispatched.writer ? raw : null;
+    const drafts = new Set(preview.priorDrafts);
+    if (owned && stored?.revision !== preview.renderedRevision) drafts.add(owned);
+    if (pending.latestDraft) drafts.add(pending.latestDraft);
+    if (!committed) drafts.add(submitted);
+    try {
+      // Persist before discarding the merged canvas (which can include removed nodes).
+      keepRecoveryDrafts(key, drafts);
+      if (owned) localStorage.removeItem(key);
+      if (visible) {
+        if (owned && knownDraft === owned) knownDraft = null;
+        flowEditorState.isDirty = false;
+        flowEditorState.draftConflict = recoveredDrafts(key).length > 0 || !!(raw && !owned);
+      }
+      return true;
+    } catch {
+      // A refusal with no durable copy keeps the original proposal open.
+      if (!committed) return false;
+      // A confirmed Apply is separate from whatever the editor typed while it
+      // waited. Keep that scoped work even if localStorage never saw it.
+      const draft = pending.latestDraft ?? (visible ? serializeEditorDraft(version) : null);
+      if (draft) drafts.add(draft);
+      keepMemoryRecovery(key, drafts);
+      if (visible) {
+        autoSaveDebouncer.cancel();
+        heldApplyDraft = { key, version, draft };
+        flowEditorState.graphWriteHeld = true;
+        flowEditorState.isDirty = true;
+      }
+      return false;
+    }
+  };
+}
+
+/** Record the confirmed revision, but adopt its graph only once local work is safe. */
+export function commitFlowProposal(
+  scope: FlowScope,
+  proposal: FlowProposal,
+  result: unknown,
+  adoptGraph: boolean,
+) {
+  if (!isFlowScopeVisible(scope) || !canEditFlow()) return false;
+  const committed = acknowledgedFlowVersion(result, proposal.baseUpdatedAt);
+  if (committed === undefined || (serverVersion !== undefined && serverVersion > committed)) {
+    return false;
+  }
+  serverVersion = committed;
+  clearFlowProposalPreview();
+  flowEditorState.previewDiff = null;
+  if (
+    !adoptGraph ||
+    !result ||
+    typeof result !== 'object' ||
+    !('name' in result) ||
+    typeof result.name !== 'string'
+  )
+    return false;
+  flowEditorState.flowName = result.name;
+  flowEditorState.nodes = proposal.flow.nodes;
+  flowEditorState.edges = proposal.flow.edges;
+  return true;
+}
+
+export async function saveFlow() {
+  const scope = captureFlowScope();
+  if (
+    !canEditFlow() ||
+    !scope ||
+    !flowEditorState.isDirty ||
+    proposalPreview?.applying ||
+    heldApplyDraft
+  )
+    return;
+  const version = graphSaveVersion();
+  if (version === undefined) {
+    flowEditorState.draftConflict = true;
+    return;
+  }
+  const snapshot = { ...snapshotFor(scope), version };
+  const { key } = snapshot;
+  if (saving.has(key)) return;
+  const body = JSON.stringify({
+    name: flowEditorState.flowName,
+    nodes: flowEditorState.nodes,
+    edges: flowEditorState.edges,
+    expectedUpdatedAt: snapshot.version,
+  });
+
+  autoSaveDebouncer.cancel();
+  flowEditorState.isSaving = true;
+  let versionConflict = false;
+  const work = (async () => {
+    const res = await fetch(`/api/flows/${recordPathSegment(scope.flowId)}`, {
+      method: 'PUT',
+      headers: flowScopeHeaders(scope),
+      body,
+    });
+    const result: unknown = await res.json().catch(() => null);
+    if (res.ok) {
+      acknowledgeFlowSave(snapshot, result, true);
+    } else if (
+      res.status === 409 &&
+      result &&
+      typeof result === 'object' &&
+      'code' in result &&
+      result.code === FLOW_VERSION_CONFLICT &&
+      isFlowScopeVisible(scope) &&
+      canEditFlow()
+    ) {
+      versionConflict = true;
+      flowEditorState.draftConflict = true;
+    }
+  })();
+  saving.set(key, work);
+  try {
+    await work;
   } finally {
-    flowEditorState.isSaving = false;
+    saving.delete(key);
+    if (isFlowScopeVisible(scope)) {
+      flowEditorState.isSaving = false;
+      if (revision !== snapshot.revision && canEditFlow() && !versionConflict && !heldApplyDraft) {
+        autoSaveDebouncer.maybeExecute();
+      }
+    }
   }
 }
 
 export function markDirty() {
+  const scope = captureFlowScope();
+  if (!canEditFlow() || !scope) return;
   flowEditorState.isDirty = true;
-  saveDraft();
-  scheduleAutoSave();
+  revision += 1;
+  const key = getDraftKey(scope);
+  if (heldApplyDraft?.key === key) {
+    const next = serializeEditorDraft(heldApplyDraft.version);
+    const copies = keepMemoryRecovery(key, [next]);
+    if (heldApplyDraft.draft && heldApplyDraft.draft !== next) copies.delete(heldApplyDraft.draft);
+    heldApplyDraft.draft = next;
+    return;
+  }
+  const version = graphSaveVersion();
+  const next = serializeEditorDraft(version);
+  const pending = proposalPreview?.applying;
+  if (pending) pending.latestDraft = next;
+  try {
+    const existing = getDraftRaw(key);
+    if (existing && (existing !== knownDraft || parseDraft(existing)?.serverVersion !== version)) {
+      keepRecoveryDrafts(key, [existing]);
+      flowEditorState.draftConflict = true;
+    }
+    localStorage.setItem(key, next);
+    knownDraft = next;
+  } catch {
+    // Do not replace another draft if we couldn't keep its recovery copy.
+  }
+  autoSaveDebouncer.maybeExecute();
 }
 
 export function setNodes(nodes: FlowNode[]) {
+  if (!canEditFlow()) return;
   flowEditorState.nodes = nodes;
   markDirty();
 }
 
 export function setEdges(edges: FlowEdge[]) {
+  if (!canEditFlow()) return;
   flowEditorState.edges = edges;
   markDirty();
 }
@@ -743,12 +1218,14 @@ export function toggleHistory() {
 /** Open the node context menu at the cursor, suppressing the browser default.
  *  Shared by every node component so right-click is consistent across the editor. */
 export function openNodeContextMenu(e: MouseEvent, nodeId: string) {
+  if (!canEditFlow()) return;
   e.preventDefault();
   e.stopPropagation();
   flowEditorState.contextMenu = { open: true, x: e.clientX, y: e.clientY, nodeId };
 }
 
 export function deleteNode(nodeId: string) {
+  if (!canEditFlow()) return;
   flowEditorState.nodes = flowEditorState.nodes.filter((n) => n.id !== nodeId);
   flowEditorState.edges = flowEditorState.edges.filter(
     (e) => e.source !== nodeId && e.target !== nodeId,
@@ -757,6 +1234,7 @@ export function deleteNode(nodeId: string) {
 }
 
 export function duplicateNode(nodeId: string) {
+  if (!canEditFlow()) return;
   const node = flowEditorState.nodes.find((n) => n.id === nodeId);
   if (!node) return;
   const newNode: FlowNode = {
@@ -806,13 +1284,13 @@ function runStatusOf(events: RunnerEvent[]): 'completed' | 'error' {
 }
 
 /** Best-effort: persist a finished Test Run to the history table. */
-async function persistRun(startedAt: number, events: RunnerEvent[]) {
-  const flowId = flowEditorState.flowId;
-  if (!flowId || events.length === 0) return;
+async function persistRun(scope: FlowScope, startedAt: number, events: RunnerEvent[]) {
+  const flowId = scope.flowId;
+  if (!isFlowScopeCurrent(scope) || !canEditFlow() || events.length === 0) return;
   try {
     await fetch(`/api/flows/${recordPathSegment(flowId)}/runs`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: flowScopeHeaders(scope),
       body: JSON.stringify({
         startedAt,
         durationMs: Date.now() - startedAt,
@@ -836,7 +1314,13 @@ async function persistRun(startedAt: number, events: RunnerEvent[]) {
  * runner), fall back to the direct SSE fetch (no live frames).
  */
 export async function runFlow() {
-  if (flowEditorState.isRunning) return;
+  const scope = captureFlowScope();
+  if (!canEditFlow() || !scope || flowEditorState.runPending) return;
+  const socket = getClient();
+  const publish = (event: RunnerEvent) => {
+    if (isFlowScopeVisible(scope)) applyRunEvent(event);
+  };
+  flowEditorState.runPending = true;
   flowEditorState.isRunning = true;
   flowEditorState.consoleOpen = true;
   flowEditorState.historyOpen = false;
@@ -851,10 +1335,10 @@ export async function runFlow() {
   // Live per-node events streamed from the gateway during the WS run.
   const onLive = (e: Event) => {
     const ev = (e as CustomEvent).detail?.event as RunnerEvent | undefined;
-    if (!ev) return;
+    if (!ev || getClient() !== socket || !isFlowScopeVisible(scope)) return;
     liveCount++;
     collected.push(ev);
-    applyRunEvent(ev);
+    publish(ev);
   };
   if (typeof window !== 'undefined') {
     window.addEventListener('flows.run.event', onLive);
@@ -881,13 +1365,13 @@ export async function runFlow() {
       const events = res?.events ?? [];
       // If the live stream delivered nothing (older gateway / missed frames),
       // replay the batched events so the console is never empty.
-      if (liveCount === 0) {
+      if (liveCount === 0 && isFlowScopeVisible(scope)) {
         if (events.length === 0) {
           appendLog({ level: 'warn', message: 'Flow run returned no output.' });
         }
-        for (const ev of events) applyRunEvent(ev);
+        for (const ev of events) publish(ev);
       }
-      void persistRun(startedAt, events.length ? events : collected);
+      void persistRun(scope, startedAt, events.length ? events : collected);
       return;
     }
 
@@ -903,23 +1387,24 @@ export async function runFlow() {
     });
 
     if (!res.ok || !res.body) {
-      appendLog({ level: 'error', message: `Flow runner returned ${res.status}.` });
+      publish({ level: 'error', message: `Flow runner returned ${res.status}.` });
       return;
     }
 
     for await (const event of readSseStream(res.body)) {
       const ev = event as RunnerEvent;
       collected.push(ev);
-      applyRunEvent(ev);
+      publish(ev);
     }
-    void persistRun(startedAt, collected);
+    void persistRun(scope, startedAt, collected);
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
-    appendLog({ level: 'error', message: `Flow run failed: ${detail}` });
+    publish({ level: 'error', message: `Flow run failed: ${detail}` });
   } finally {
     if (typeof window !== 'undefined') {
       window.removeEventListener('flows.run.event', onLive);
     }
-    flowEditorState.isRunning = false;
+    if (isFlowScopeVisible(scope)) flowEditorState.isRunning = false;
+    flowEditorState.runPending = false;
   }
 }

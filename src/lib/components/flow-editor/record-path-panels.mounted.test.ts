@@ -51,21 +51,28 @@ it('copilot POST uses the decoded selected flow after a native composer action',
     });
     return Response.json({
       message: '',
+      baseUpdatedAt: 8,
       proposedFlow: { nodes: [], edges: [] },
       validation: { ok: true, issues: [] },
     });
   });
   vi.stubGlobal('fetch', fetcher);
-  const preview = vi.fn();
+  const preview = vi.fn(() => true);
   const view = render(FlowCopilotPanel, {
     flowId: id,
+    headers: { 'Content-Type': 'application/json' },
     onpreview: preview,
     onapply: () => true,
     onreject: () => {},
   });
   await fireEvent.input(view.getByRole('textbox'), { target: { value: 'Inspect /%2F' } });
   await fireEvent.click(view.getByRole('button', { name: 'Send' }));
-  await waitFor(() => expect(preview).toHaveBeenCalledExactlyOnceWith({ nodes: [], edges: [] }));
+  await waitFor(() =>
+    expect(preview).toHaveBeenCalledExactlyOnceWith({
+      flow: { nodes: [], edges: [] },
+      baseUpdatedAt: 8,
+    }),
+  );
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
@@ -80,4 +87,26 @@ it('opening history GET uses the selected flow ID with encoded delimiters', asyn
   flowEditorState.historyOpen = true;
   render(FlowHistoryPanel);
   await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+});
+
+it('does not expose Apply for a proposal without a numeric source revision', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      Response.json({ message: 'Proposal', proposedFlow: { nodes: [], edges: [] } }),
+    ),
+  );
+  const preview = vi.fn(() => true);
+  const view = render(FlowCopilotPanel, {
+    flowId: 'fixture',
+    headers: { 'Content-Type': 'application/json' },
+    onpreview: preview,
+    onapply: () => true,
+    onreject: () => {},
+  });
+  await fireEvent.input(view.getByRole('textbox'), { target: { value: 'Change the graph' } });
+  await fireEvent.click(view.getByRole('button', { name: 'Send' }));
+  expect(await view.findByRole('alert')).toBeTruthy();
+  expect(view.queryByRole('button', { name: 'Apply changes' })).toBeNull();
+  expect(preview).not.toHaveBeenCalled();
 });
