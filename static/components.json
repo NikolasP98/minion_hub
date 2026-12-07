@@ -6517,6 +6517,208 @@
       "replaces": ["page-local from/to date inputs and range buttons"]
     },
     {
+      "id": "form.party-picker",
+      "import": "import PartyPicker from '$lib/components/crm/PartyPicker.svelte';",
+      "source": "src/lib/components/crm/PartyPicker.svelte",
+      "summary": "Find a CRM party by typing into a field or browsing the shared picker. Use form.customer-picker for checkout where document and phone requirements must be visible.",
+      "keywords": ["party", "contact", "customer", "supplier", "contraparte", "CRM"],
+      "props": [
+        {
+          "name": "allowCreate",
+          "type": "boolean",
+          "required": false,
+          "default": "true"
+        },
+        {
+          "name": "columnsConfigurable",
+          "type": "boolean",
+          "required": false,
+          "default": "true"
+        },
+        {
+          "name": "doc",
+          "type": "\"dni\" | \"ruc\"",
+          "required": false,
+          "default": "undefined",
+          "description": "Restrict results to holders of one document shape (DNI = 8 digits,\nRUC = 11). With `docLookup`, only that shape is looked up."
+        },
+        {
+          "name": "docLookup",
+          "type": "boolean",
+          "required": false,
+          "default": "false",
+          "description": "Offer DNI/RUC registry autofill for bare 8- or 11-digit queries."
+        },
+        {
+          "name": "initialName",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "initialVerifiedOnly",
+          "type": "boolean",
+          "required": false,
+          "description": "Show only DNI-verified parties before search. Defaults on for customer\ncontexts and off when the accepted types include system agents."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "onPicked",
+          "type": "(party: PartyOption) => void",
+          "required": false
+        },
+        {
+          "name": "pickerColumns",
+          "type": "PickerColumn<PartyOption>[]",
+          "required": false
+        },
+        {
+          "name": "pickerStorageKey",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "placeholder",
+          "type": "string",
+          "required": false,
+          "default": "m.party_picker_search()"
+        },
+        {
+          "name": "types",
+          "type": "string",
+          "required": false,
+          "default": "undefined",
+          "description": "Comma-separated party types to filter, e.g. `person,company`."
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": false,
+          "default": "null",
+          "bindable": true
+        }
+      ],
+      "variants": {},
+      "states": ["search", "selected", "browse", "create"],
+      "tokenRoles": ["color.field.*", "space.control.*"],
+      "a11y": {
+        "role": "textbox and a button that opens the named party-picker dialog",
+        "name": "the supplied visible label, or the localized \"Search parties…\" fallback",
+        "keys": ["Tab to Browse parties", "Enter or Space to open the dialog"]
+      },
+      "do": ["Pass a visible label when the form distinguishes the party role, such as Supplier"],
+      "dont": ["Use it to create a stock item or pick a sellable"],
+      "example": "components-forms-partypicker--search-field",
+      "replaces": []
+    },
+    {
+      "id": "form.stock-item-picker",
+      "import": "import StockItemPicker from '$lib/components/stock/StockItemPicker.svelte';",
+      "source": "src/lib/components/stock/StockItemPicker.svelte",
+      "summary": "Browse stocked items by code, name and unit of measure with overlay.picker. Pass the allowed rows and optionally let authorized users create a missing item.",
+      "keywords": ["stock item", "inventory", "SKU", "material", "artículo", "warehouse"],
+      "props": [
+        {
+          "name": "allowCreate",
+          "type": "boolean",
+          "required": false,
+          "default": "true"
+        },
+        {
+          "name": "columns",
+          "type": "PickerColumn<StockItemOption>[]",
+          "required": false
+        },
+        {
+          "name": "columnsConfigurable",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "duplicatePolicy",
+          "type": "\"allow\" | \"prevent\"",
+          "required": false,
+          "default": "'prevent'"
+        },
+        {
+          "name": "filter",
+          "type": "(item: StockItemOption) => boolean",
+          "required": false
+        },
+        {
+          "name": "items",
+          "type": "StockItemOption[]",
+          "required": true
+        },
+        {
+          "name": "onPick",
+          "type": "(item: StockItemOption) => void",
+          "required": true
+        },
+        {
+          "name": "onUnpick",
+          "type": "(item: StockItemOption) => void",
+          "required": false,
+          "description": "Supply to make picked rows removable from inside the picker."
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "required": false,
+          "default": "false",
+          "bindable": true
+        },
+        {
+          "name": "pickedIds",
+          "type": "ReadonlySet<string>",
+          "required": false
+        },
+        {
+          "name": "selectionMode",
+          "type": "\"multiple\" | \"single\"",
+          "required": false,
+          "default": "'single'"
+        },
+        {
+          "name": "storageKey",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "subtitle",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": false,
+          "default": "m.stock_add_items()"
+        }
+      ],
+      "variants": {
+        "selectionMode": ["single", "multiple"]
+      },
+      "states": ["open", "empty", "selected", "create"],
+      "tokenRoles": ["color.surface.*", "color.field.*", "space.control.*"],
+      "a11y": {
+        "role": "dialog through overlay.picker",
+        "name": "the supplied title or the localized \"Add items\" default",
+        "keys": ["Escape closes", "see overlay.picker for row navigation and selection"],
+        "focus": "the shared picker returns focus to the opener when it closes"
+      },
+      "do": ["Supply a named opener and bind `open` to its state"],
+      "dont": ["Use it to choose a warehouse, unit of measure or sales procedure"],
+      "example": "components-forms-stockitempicker--open",
+      "replaces": []
+    },
+    {
       "id": "form.customer-picker",
       "import": "import CustomerPicker from '$lib/components/pos/CustomerPicker.svelte';",
       "source": "src/lib/components/pos/CustomerPicker.svelte",
@@ -6682,11 +6884,11 @@
       "tokenRoles": ["color.surface.*", "space.control.*"],
       "a11y": {
         "role": "button (aria-haspopup=\"dialog\") that opens overlay.picker; a reset icon button when a service is chosen",
-        "name": "the button is named by its text: the chosen service or \"Choose a service\"; the field has no separate label, so wrap it in form.field",
+        "name": "the button is named \"Choose a service\" when empty, or \"Service\" plus the chosen service",
         "keys": ["Enter / Space: open the picker"],
         "focus": "returns to the button when the picker closes"
       },
-      "do": ["Wrap it in form.field so the question is visible above it"],
+      "do": ["Keep a visible field caption where the rest of the form uses captions"],
       "dont": ["Use a native select for services: the list is long and searchable"],
       "example": "components-forms-servicepickerfield--selected",
       "replaces": []
@@ -6698,6 +6900,13 @@
       "summary": "Multi-select team field for an event type: the chosen staff as badges, each with a remove button, and an \"add\" button that opens overlay.picker over active staff resources.",
       "keywords": ["team", "staff", "resources", "assignable", "event type team"],
       "props": [
+        {
+          "name": "label",
+          "type": "string",
+          "required": false,
+          "default": "m.sched_et_resources()",
+          "description": "Group name for the add button and selected staff."
+        },
         {
           "name": "resources",
           "type": "SchedulableResource[]",
@@ -6717,11 +6926,11 @@
       "tokenRoles": ["color.surface.*", "space.control.*"],
       "a11y": {
         "role": "badges with remove buttons, and a button (aria-haspopup=\"dialog\") that opens overlay.picker",
-        "name": "every remove button is named \"Remove\" without the member's name (known gap); wrap the field in form.field for its label",
+        "name": "the group defaults to \"Assigned team\"; remove buttons include the member name",
         "keys": ["Enter / Space: open the picker or remove"],
         "focus": "returns to the add button when the picker closes"
       },
-      "do": ["Wrap it in form.field"],
+      "do": ["Pass `label` if the form uses a different caption for the team field"],
       "dont": ["Use it for rooms or equipment: it lists staff only"],
       "example": "components-forms-resourcepickerfield--several-selected",
       "replaces": []
@@ -6751,11 +6960,11 @@
       "tokenRoles": ["color.surface.*", "space.control.*"],
       "a11y": {
         "role": "button (aria-haspopup=\"dialog\") that opens overlay.picker",
-        "name": "the button is named by its text (the chosen product or the prompt); wrap the field in form.field for its label",
+        "name": "the button is named by the prompt when empty, or \"Linked procedure\" plus the chosen product",
         "keys": ["Enter / Space: open the picker"],
         "focus": "returns to the button when the picker closes"
       },
-      "do": ["Wrap it in form.field"],
+      "do": ["Keep a visible field caption where the rest of the form uses captions"],
       "dont": ["Use it to pick bookable services: use form.service-picker"],
       "example": "components-forms-procedurepickerfield--selected",
       "replaces": []
@@ -7100,7 +7309,7 @@
       "tokenRoles": ["color.border.*", "color.surface.*"],
       "a11y": {
         "role": "separator (aria-valuenow, min, max) between the panels",
-        "name": "the separator has no accessible name (known gap); the collapsed tab is named \"Expand sidebar\"",
+        "name": "the separator is named \"Resize panels\"; the collapsed tab is named \"Expand sidebar\"",
         "keys": [
           "Arrow keys: resize",
           "Home / End: smallest / largest",
@@ -7111,6 +7320,77 @@
       "do": ["Render the panel from the `collapseLevel` it receives"],
       "dont": ["Nest splitters for one page"],
       "example": "components-navigation-splitter--expanded",
+      "replaces": []
+    },
+    {
+      "id": "feedback.live-indicator",
+      "import": "import LiveIndicator from '$lib/components/LiveIndicator.svelte';",
+      "source": "src/lib/components/LiveIndicator.svelte",
+      "summary": "A visible Live label with a pulsing dot and an interval hint. The parent owns refreshing the data.",
+      "keywords": ["live", "polling", "refresh", "status", "en vivo"],
+      "props": [
+        {
+          "name": "intervalMs",
+          "type": "number",
+          "required": false,
+          "default": "5000"
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": false,
+          "default": "m.live_default()"
+        }
+      ],
+      "variants": {},
+      "states": ["default label", "custom label and interval"],
+      "tokenRoles": ["color.status.*", "color.text.*", "type.caption"],
+      "a11y": {
+        "role": "static text, not a live region",
+        "name": "the supplied label or the localized \"Live\" default"
+      },
+      "do": ["Pass the actual polling interval in milliseconds"],
+      "dont": ["Assume rendering the indicator starts polling or announces an update"],
+      "example": "components-shared-liveindicator--default",
+      "replaces": []
+    },
+    {
+      "id": "primitive.channel-brand-icon",
+      "import": "import ChannelBrandIcon from '$lib/components/channels/ChannelBrandIcon.svelte';",
+      "source": "src/lib/components/channels/ChannelBrandIcon.svelte",
+      "summary": "Render a channel's brand mark or its initial when it has no known mark. Known aliases share their brand path.",
+      "keywords": ["channel", "brand", "icon", "WhatsApp", "Telegram", "Gmail"],
+      "props": [
+        {
+          "name": "channel",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "size",
+          "type": "number",
+          "required": false,
+          "default": "16"
+        }
+      ],
+      "variants": {},
+      "states": ["known brand", "alias", "initial fallback"],
+      "tokenRoles": ["color.text.*", "icon.size.*"],
+      "a11y": {
+        "role": "named SVG graphic",
+        "name": "the channel identifier"
+      },
+      "do": [
+        "Pair the graphic with readable channel text when the surrounding UI needs identification"
+      ],
+      "dont": ["Rely on this graphic to label an icon-only action"],
+      "example": "components-channels-channelbrandicon--known-brands",
       "replaces": []
     },
     {
@@ -7136,7 +7416,7 @@
       "tokenRoles": ["color.text.*", "color.border.*", "type.caption"],
       "a11y": {
         "role": "an ordered list of entries; a text input and a button",
-        "name": "the comment input has only a placeholder, no label, and its texts are not translated (known gaps)",
+        "name": "the comment input is named \"Add a comment\" by its associated localized label",
         "keys": ["Enter in the input: post the comment"],
         "focus": "native"
       },

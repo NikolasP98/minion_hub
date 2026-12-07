@@ -293,7 +293,7 @@
   </div>
   <div class="field">
     <span class="t-caption">{m.sched_team_member()}</span>
-    <ResourcePickerField {resources} bind:value={resourceIds} />
+    <ResourcePickerField {resources} bind:value={resourceIds} label={m.sched_team_member()} />
   </div>
   {#if kinds.length > 0}
     <label class="field">

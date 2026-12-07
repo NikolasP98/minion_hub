@@ -59,6 +59,7 @@
     pickerColumns?: PickerColumn<PartyOption>[];
     pickerStorageKey?: string;
   } = $props();
+  const fieldName = $derived(label.trim() ? { label } : { ariaLabel: m.party_picker_search() });
 
   // svelte-ignore state_referenced_locally -- seed the editable query once from the prop
   let q = $state(initialName);
@@ -256,7 +257,7 @@
   <div class="party-field">
     <Input
       size="sm"
-      {label}
+      {...fieldName}
       {placeholder}
       inputClass="party-input"
       value={q}
