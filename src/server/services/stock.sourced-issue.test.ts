@@ -1,13 +1,14 @@
 import { readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { SQL, is } from 'drizzle-orm';
 import { getTableConfig, PgDialect } from 'drizzle-orm/pg-core';
 import { stkEntries } from '$server/db/pg-schema/stock';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CoreCtx } from '$server/auth/core-ctx';
 
-const boundaries = vi.hoisted(() => ({ audit: vi.fn(), afterTransaction: vi.fn() }));
+const boundaries = vi.hoisted(() => ({ audit: vi.fn(), afterTransaction: vi.fn(), role: 'owner' }));
 vi.mock('$server/db/pg-client', () => ({
   getOrgTransactionDb: (db: {
     transaction: (callback: (tx: unknown) => Promise<unknown>) => Promise<unknown>;
@@ -24,6 +25,14 @@ vi.mock('./notif.service', () => ({ registerNotifCandidateSource: vi.fn() }));
 // Sequence formatting is unrelated; actual ledger, bins, entry transactions and
 // PostgreSQL row locks/constraints execute. Multi-connection races remain 10-03.
 vi.mock('./naming-series', () => ({ nextSerialId: async () => 'STE-FIXTURE' }));
+vi.mock('./rbac.service', async (load) => ({
+  ...(await load<typeof import('./rbac.service')>()),
+  resolveFreshOperatorCapabilitiesForWriteInTransaction: async () => ({
+    membershipRole: boundaries.role,
+    roles: [boundaries.role],
+    realRoles: [boundaries.role],
+  }),
+}));
 import {
   findEntryByInvoice,
   cancelEntry,
@@ -32,6 +41,8 @@ import {
   updateEntry,
   deleteEntry,
 } from './stock.service';
+import { realizeAccruals } from './stock-accruals.service';
+import { registerHistoricalStockCount } from './stock-count-backfill';
 import {
   invoiceCollisionSql,
   invoiceInvalidIdentitySql,
@@ -52,6 +63,10 @@ const OTHER = '10000000-0000-4000-8000-000000000002';
 const INVOICE = '20000000-0000-4000-8000-abcdef000001';
 const ITEM = '30000000-0000-4000-8000-000000000001';
 const WH = '40000000-0000-4000-8000-000000000001';
+const BOOKING = '60000000-0000-4000-8000-000000000001';
+const PRODUCT = '60000000-0000-4000-8000-000000000002';
+const ITEM_OPEN = '60000000-0000-4000-8000-000000000003';
+const PROFILE = '60000000-0000-4000-8000-000000000004';
 const ctx: CoreCtx = { tenantId: ORG, db: db as unknown as CoreCtx['db'] };
 const actor = { id: null, name: null };
 const input = {
@@ -85,15 +100,18 @@ async function addEntry(org: string, status: string, metadata: unknown) {
 }
 
 beforeAll(async () => {
-  await client.exec(`CREATE ROLE app_ledger;
+  await client.exec(`CREATE ROLE app_ledger; CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
     CREATE TABLE fin_invoices (id uuid PRIMARY KEY, org_id text NOT NULL, provider_ref text);
-    CREATE TABLE stk_items (id uuid PRIMARY KEY, org_id text NOT NULL, units_per_stock_uom numeric,
+    CREATE TABLE fin_products (id uuid PRIMARY KEY, org_id text NOT NULL, name text NOT NULL);
+    CREATE TABLE sched_bookings (id uuid PRIMARY KEY, org_id text NOT NULL, start_time timestamptz NOT NULL, product_id uuid, metadata jsonb NOT NULL DEFAULT '{}');
+    CREATE TABLE pos_ticket_lines (id uuid PRIMARY KEY, org_id text NOT NULL, booking_id uuid);
+    CREATE TABLE stk_items (id uuid PRIMARY KEY, org_id text NOT NULL, units_per_stock_uom numeric, is_stock_item boolean default true,
       code text NOT NULL DEFAULT 'FIXTURE-ITEM', name text NOT NULL DEFAULT 'Fixture Item');
-    CREATE TABLE stk_warehouses (id uuid PRIMARY KEY, org_id text NOT NULL, archived_at timestamptz);
+    CREATE TABLE stk_warehouses (id uuid PRIMARY KEY, org_id text NOT NULL, archived_at timestamptz, name text not null default 'Almacén Principal');
     CREATE TABLE stk_entries (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id text NOT NULL,
       human_id text, type text NOT NULL, status text NOT NULL DEFAULT 'draft', party_id uuid,
       note text, posted_at timestamptz, created_by text, metadata jsonb NOT NULL DEFAULT '{}',
-      created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
+      created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), UNIQUE(org_id,id));
     CREATE TABLE stk_entry_lines (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id text NOT NULL,
       entry_id uuid NOT NULL REFERENCES stk_entries, item_id uuid NOT NULL, qty numeric NOT NULL, uom text,
       rate numeric, from_warehouse_id uuid, to_warehouse_id uuid, line_no integer NOT NULL DEFAULT 0);
@@ -121,6 +139,14 @@ beforeAll(async () => {
       WITH CHECK (org_id = current_setting('app.current_org_id',true));`);
   }
   await client.exec(migration);
+  for (const filename of [
+    '20260705230000_stock_accruals.sql',
+    '20261206153000_stock_checkpoints.sql',
+  ]) {
+    await client.exec(
+      readFileSync(new URL(`../../../supabase/migrations/${filename}`, import.meta.url), 'utf8'),
+    );
+  }
 }, 30_000);
 afterAll(async () => {
   await client.close();
@@ -129,8 +155,9 @@ beforeEach(async () => {
   queries.length = 0;
   boundaries.audit.mockReset();
   boundaries.afterTransaction.mockReset();
+  boundaries.role = 'owner';
   await client.exec(
-    'TRUNCATE stk_ledger, stk_bins, stk_entry_lines, stk_entries, fin_invoices, stk_items, stk_warehouses CASCADE',
+    'TRUNCATE stk_ledger, stk_bins, stk_entry_lines, stk_entries, fin_invoices, stk_items, stk_warehouses, fin_products, sched_bookings, pos_ticket_lines CASCADE',
   );
   await client.query('INSERT INTO fin_invoices VALUES ($1,$2,$3)', [
     INVOICE,
@@ -146,6 +173,238 @@ beforeEach(async () => {
     'INSERT INTO stk_bins (org_id,item_id,warehouse_id,qty,valuation_rate) VALUES ($1,$2,$3,10,5)',
     [ORG, ITEM, WH],
   );
+});
+afterEach(() => vi.unstubAllEnvs());
+
+describe('appointment stock checkpoint posting on embedded PostgreSQL', () => {
+  const at = '2026-11-18T21:00:00Z';
+  async function fixture({ mixed = false, start = at }: { mixed?: boolean; start?: string } = {}) {
+    await client.query('insert into sched_bookings values ($1,$2,$3,$4)', [
+      BOOKING,
+      ORG,
+      start,
+      PRODUCT,
+    ]);
+    await client.query("insert into fin_products values ($1,$2,'Synthetic treatment')", [
+      PRODUCT,
+      ORG,
+    ]);
+    await client.exec(`select set_config('app.current_profile_id', '${PROFILE}', false);
+      insert into stk_counts (id, org_id, human_id, warehouse_id, counted_at, created_by)
+      values ('${INVOICE}', '${ORG}', 'CNT-FIXTURE', '${WH}', '${at}', '${PROFILE}');
+      insert into stk_count_lines (org_id,count_id,item_id,warehouse_id,counted_qty,system_qty)
+      values ('${ORG}','${INVOICE}','${ITEM}','${WH}',10,10);
+      update stk_counts set status='locked', locked_at=now(), locked_by='${PROFILE}' where id='${INVOICE}';
+    `);
+    if (mixed) {
+      await client.query('insert into stk_items (id,org_id) values ($1,$2)', [ITEM_OPEN, ORG]);
+      await client.query(
+        'insert into stk_bins (org_id,item_id,warehouse_id,qty,valuation_rate) values ($1,$2,$3,10,5)',
+        [ORG, ITEM_OPEN, WH],
+      );
+    }
+    for (const id of mixed ? [ITEM, ITEM_OPEN] : [ITEM]) {
+      await client.query(
+        `insert into stk_accruals (org_id,source,source_id,fin_product_id,item_id,warehouse_id,qty_consumption,qty)
+        values ($1,'booking',$2,$3,$4,$5,2,2)`,
+        [ORG, BOOKING, PRODUCT, id, WH],
+      );
+    }
+  }
+  const realize = () => realizeAccruals(ctx, { source: 'booking', sourceId: BOOKING, actor });
+
+  it('at the exact cutoff issues only the uncounted item, releases the covered one, and retries once', async () => {
+    vi.stubEnv('HUB_STOCK_CHECKPOINT_135_ORG_IDS', ORG);
+    await fixture({ mixed: true });
+    const first = await realize();
+    expect(first).toMatchObject({
+      entry: { status: 'submitted', physicalAt: new Date(at) },
+      realized: 1,
+      stockWarning: null,
+    });
+    expect((await realize()).entry?.id).toBe(first.entry?.id);
+    expect((await client.query('select item_id, qty_delta::text from stk_ledger')).rows).toEqual([
+      { item_id: ITEM_OPEN, qty_delta: '-2' },
+    ]);
+    expect(
+      (await client.query('select item_id, status from stk_accruals order by item_id')).rows,
+    ).toEqual([
+      { item_id: ITEM, status: 'released' },
+      { item_id: ITEM_OPEN, status: 'realized' },
+    ]);
+    expect(
+      (await client.query('select item_id, qty_delta::text from stk_checkpoint_skips')).rows,
+    ).toEqual([{ item_id: ITEM, qty_delta: '-0.2' }]);
+  });
+
+  it('posts a zero-ledger movement and can cancel it after the flag is unset', async () => {
+    vi.stubEnv('HUB_STOCK_CHECKPOINT_135_ORG_IDS', ORG);
+    await fixture();
+    const posted = await realize();
+    if (!posted.entry) throw new Error('expected an auditable movement');
+    expect(await counts()).toEqual({ entries: 1, ledger: 0, qty: '10' });
+    vi.stubEnv('HUB_STOCK_CHECKPOINT_135_ORG_IDS', '');
+    expect((await cancelEntry(ctx, posted.entry.id, actor)).status).toBe('cancelled');
+    expect(await counts()).toEqual({ entries: 1, ledger: 0, qty: '10' });
+    expect((await client.query('select phase from stk_checkpoint_skips')).rows).toEqual([
+      { phase: 'submit' },
+    ]);
+  });
+
+  it('leaves stock behavior unchanged when only another organization is enabled', async () => {
+    vi.stubEnv('HUB_STOCK_CHECKPOINT_135_ORG_IDS', `${OTHER}, *`);
+    await fixture();
+    expect(await realize()).toMatchObject({
+      entry: { status: 'submitted', physicalAt: null },
+      realized: 1,
+    });
+    expect((await counts()).ledger).toBe(1);
+    expect((await client.query('select phase from stk_checkpoint_skips')).rows).toEqual([]);
+  });
+
+  it('physically later bookings still deduct, even when a checkpoint exists', async () => {
+    vi.stubEnv('HUB_STOCK_CHECKPOINT_135_ORG_IDS', ORG);
+    await fixture({ start: '2026-11-18T21:00:01Z' });
+    expect(await realize()).toMatchObject({ entry: { status: 'submitted' }, realized: 1 });
+    expect((await counts()).ledger).toBe(1);
+  });
+
+  it('manually posts a frozen booking draft without bypassing the count or keeping its reservations', async () => {
+    vi.stubEnv('HUB_STOCK_CHECKPOINT_135_ORG_IDS', ORG);
+    await fixture({ mixed: true });
+    await client.query('update stk_bins set qty=0 where item_id=$1', [ITEM_OPEN]);
+    const failed = await realize();
+    expect(failed.stockWarning?.code).toBe('negative_stock');
+    if (!failed.entry) throw new Error('expected the draft to be retained');
+    await client.query('update stk_bins set qty=10 where item_id=$1', [ITEM_OPEN]);
+    await submitEntry(ctx, failed.entry.id, actor);
+    expect((await client.query('select status from stk_accruals order by item_id')).rows).toEqual([
+      { status: 'released' },
+      { status: 'realized' },
+    ]);
+    expect((await client.query('select phase from stk_checkpoint_skips')).rows).toEqual([
+      { phase: 'submit' },
+    ]);
+  });
+
+  it('cancels an old sale issue without returning the covered item or its value residual', async () => {
+    vi.stubEnv('HUB_STOCK_CHECKPOINT_135_ORG_IDS', ORG);
+    await fixture({ mixed: true });
+    const oldIssue = randomUUID();
+    await client.exec(`insert into stk_entries(id,org_id,type,status,posted_at,metadata)
+      values ('${oldIssue}','${ORG}','issue','submitted','2026-10-01T12:00Z','{"source":"pos"}');
+      insert into stk_ledger (org_id,item_id,warehouse_id,entry_id,qty_delta,qty_after,valuation_rate,value_delta)
+      values ('${ORG}','${ITEM}','${WH}','${oldIssue}',-4,10,5,-20),
+             ('${ORG}','${ITEM}','${WH}','${oldIssue}',0,10,5,0.05),
+             ('${ORG}','${ITEM_OPEN}','${WH}','${oldIssue}',-2,10,5,-10);`);
+    await cancelEntry(ctx, oldIssue, actor);
+    expect(
+      (await client.query('select item_id, qty::text from stk_bins order by item_id')).rows,
+    ).toEqual([
+      { item_id: ITEM, qty: '10' },
+      { item_id: ITEM_OPEN, qty: '12' },
+    ]);
+    expect(
+      (await client.query('select item_id, qty_delta::text, phase from stk_checkpoint_skips')).rows,
+    ).toEqual([{ item_id: ITEM, qty_delta: '4', phase: 'cancel' }]);
+    expect((await client.query('select count(*)::int as n from stk_ledger')).rows).toEqual([
+      { n: 4 },
+    ]);
+  });
+
+  it('preserves a live sale-issued mark on both booking completion and manual draft retry', async () => {
+    vi.stubEnv('HUB_STOCK_CHECKPOINT_135_ORG_IDS', ORG);
+    await fixture({ mixed: true });
+    await client.query('update stk_bins set qty=0 where item_id=$1', [ITEM_OPEN]);
+    const failed = await realize();
+    expect(failed.stockWarning?.code).toBe('negative_stock');
+    if (!failed.entry) throw new Error('expected the pre-sale stock draft');
+
+    const lineId = randomUUID();
+    await client.query('insert into pos_ticket_lines values ($1,$2,$3)', [lineId, ORG, BOOKING]);
+    await client.query('update sched_bookings set metadata = $2 where id=$1', [
+      BOOKING,
+      {
+        issuedAtSale: { ticketId: randomUUID(), lineId, humanId: 'POS-FIXTURE', at },
+      },
+    ]);
+    await client.query('update stk_bins set qty=10 where item_id=$1', [ITEM_OPEN]);
+
+    await expect(submitEntry(ctx, failed.entry.id, actor)).rejects.toMatchObject({
+      code: 'booking_stock_issued_at_sale',
+    });
+    expect(await realize()).toMatchObject({
+      entry: null,
+      realized: 0,
+      issuedAtSale: { humanId: 'POS-FIXTURE' },
+    });
+    expect((await client.query('select status from stk_accruals order by item_id')).rows).toEqual([
+      { status: 'released' },
+      { status: 'released' },
+    ]);
+    expect((await client.query('select id from stk_ledger')).rows).toEqual([]);
+    expect((await client.query('select id from stk_checkpoint_skips')).rows).toEqual([]);
+  });
+});
+
+it('adopts six historical count lines without writing balances and makes the second apply a no-op', async () => {
+  const earlier = randomUUID();
+  const adjustment = randomUUID();
+  await client.exec(`insert into stk_entries (id,org_id,human_id,type,status,posted_at,metadata)
+    values ('${earlier}','${ORG}','STE-2026-00690','receipt','submitted','2026-11-18T19:00Z','{}'),
+           ('${adjustment}','${ORG}','STE-2026-00694','adjustment','submitted','2026-11-19T00:00Z',
+           '{"countedAt":"2026-11-18T16:00:00-05:00","reconciliation":true}');`);
+  const items = [
+    ['Toxina Botulinica Dysport', 1500],
+    ['Toxina Botulinica INIBO', 641],
+    ['HA Saypha Filler', 33],
+    ['HA Saypha Volume Plus', 78],
+    ['HA Saypha Volume', 31],
+    ['Ácido Desoxicolico', 302],
+  ] as const;
+  for (const [i, [name, qty]] of items.entries()) {
+    const itemId = randomUUID();
+    await client.query('insert into stk_items(id,org_id,name) values ($1,$2,$3)', [
+      itemId,
+      ORG,
+      name,
+    ]);
+    await client.query(
+      `insert into stk_bins (org_id,item_id,warehouse_id,qty,valuation_rate)
+      values ($1,$2,$3,$4,1)`,
+      [ORG, itemId, WH, qty],
+    );
+    await client.query(
+      `insert into stk_ledger (org_id,item_id,warehouse_id,entry_id,qty_delta,qty_after,valuation_rate,value_delta)
+      values ($1,$2,$3,$4,$5,$5,1,$5)`,
+      [ORG, itemId, WH, earlier, i ? qty : qty + 4],
+    );
+    if (!i)
+      await client.query(
+        `insert into stk_ledger (org_id,item_id,warehouse_id,entry_id,qty_delta,qty_after,valuation_rate,value_delta)
+      values ($1,$2,$3,$4,-4,$5,1,-4)`,
+        [ORG, itemId, WH, adjustment, qty],
+      );
+  }
+  const ownerCtx = { ...ctx, profileId: PROFILE };
+  boundaries.role = 'staff';
+  await expect(registerHistoricalStockCount(ownerCtx, adjustment, true)).rejects.toThrow(
+    'organization owner',
+  );
+  boundaries.role = 'owner';
+  expect((await registerHistoricalStockCount(ownerCtx, adjustment, true)).state).toBe('registered');
+  expect((await registerHistoricalStockCount(ownerCtx, adjustment, true)).state).toBe(
+    'already_registered',
+  );
+  expect((await client.query(`select count(*)::int as n from stk_count_lines`)).rows).toEqual([
+    { n: 6 },
+  ]);
+  expect((await client.query(`select count(*)::int as n from stk_ledger`)).rows).toEqual([
+    { n: 7 },
+  ]);
+  await expect(cancelEntry(ctx, adjustment, actor)).rejects.toMatchObject({
+    code: 'count_adjustment',
+  });
 });
 
 describe('invoice issue retry behavior on embedded PostgreSQL', () => {

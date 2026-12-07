@@ -10,6 +10,7 @@
   import { page } from '$app/state';
   import CorrectionFlow from '$lib/components/stock/CorrectionFlow.svelte';
   import LockNotice from '$lib/components/stock/LockNotice.svelte';
+  import StockCheckpointHistory from '$lib/components/stock/StockCheckpointHistory.svelte';
   import { lockReason } from '$lib/components/stock/lock-reasons';
   import { canAct } from '$lib/access/can.svelte';
   import { entryStatusVariant } from '$lib/components/stock/stock-ui';
@@ -282,6 +283,8 @@
           <dd>{new Date(entry.postedAt).toLocaleString(appLocale())}</dd>{/if}
       </dl>
     </div>
+
+    <StockCheckpointHistory history={data.checkpointHistory} />
 
     {#if isExchange}
       {#each [{ out: true, title: m.stock_exchange_out() }, { out: false, title: m.stock_exchange_in() }] as sec (sec.out)}
