@@ -23,6 +23,7 @@
   import { servicesTitle } from './visit';
   import type { MoveOpts } from './move-conflict';
   import { BOOKING_STATUSES, bookingStatusLabel } from './booking-status';
+  import { calendarBoxStatus, isLiveBookingStatus, TO_CLOSE } from './booking-lifecycle';
   import { PROP_PREFIX, type BookingCustomValues } from './kit/booking-custom-values.svelte';
 
   let {
@@ -30,6 +31,7 @@
     resources,
     eventTypes,
     timeZone,
+    lifecycleToday,
     customValues,
     axis,
     onaxis,
@@ -42,6 +44,7 @@
     resources: CalendarResource[];
     eventTypes: Array<{ id: string; title: string }>;
     timeZone: string;
+    lifecycleToday?: string;
     customValues: BookingCustomValues;
     /** `status` | `staff` | `prop:<id>` (the page persists it). */
     axis: string;
@@ -91,13 +94,21 @@
         .map((o) => ({ id: o.id, label: o.label, color: o.color }));
     if (axisKind === 'staff')
       return resources.map((r) => ({ id: r.id, label: r.name, color: r.color ?? null }));
-    return BOOKING_STATUSES.map((s) => ({ id: s, label: bookingStatusLabel(s) }));
+    const hasToClose = boxes.some(
+      (box) => calendarBoxStatus(box, lifecycleToday, timeZone) === TO_CLOSE,
+    );
+    return [...BOOKING_STATUSES, ...(hasToClose ? [TO_CLOSE] : [])].map((s) => ({
+      id: s,
+      label: bookingStatusLabel(s, lifecycleToday !== undefined),
+      readOnly: s === TO_CLOSE,
+    }));
   });
   function columnOf(box: BookingBox): string | null {
     if (prop) return customValues.valueOf(box.lead.id, prop);
-    return axisKind === 'staff' ? box.lead.resourceId || null : box.statusLead.status;
+    return axisKind === 'staff'
+      ? box.lead.resourceId || null
+      : calendarBoxStatus(box, lifecycleToday, timeZone);
   }
-  const LIVE_STATUSES = new Set(['pending', 'accepted']);
   const canMove = $derived(
     prop ? true : axisKind === 'staff' ? onstaff !== undefined : onstatus !== undefined,
   );
@@ -121,7 +132,7 @@
     if (!columnId) return false;
     // A closed appointment is final (spec 116): it never leaves its status
     // column; the server refuses it too.
-    if (axisKind === 'status' && !LIVE_STATUSES.has(box.statusLead.status)) {
+    if (axisKind === 'status' && !isLiveBookingStatus(box.statusLead.status)) {
       toastError(m.sched_status_final());
       return false;
     }

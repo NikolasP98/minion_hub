@@ -5,6 +5,7 @@ import { posShifts, posTickets, posTicketLines } from '$server/db/pg-pos-schema'
 import { appNotifications } from '$server/db/pg-inbox-schema';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { getUserNames } from '$server/services/user.service';
+import { LIVE_BOOKING_STATUSES } from '$lib/components/scheduling/booking-lifecycle';
 
 /** POS stores money as numeric(…,2). */
 const MONEY_DECIMALS = 2;
@@ -157,7 +158,7 @@ export async function getDailyFeedView(ctx: CoreCtx, dateStr?: string): Promise<
           eq(schedBookings.orgId, ctx.tenantId),
           gte(schedBookings.startTime, today.start),
           lt(schedBookings.startTime, today.end),
-          inArray(schedBookings.status, ['accepted', 'pending', 'completed', 'no_show']),
+          inArray(schedBookings.status, [...LIVE_BOOKING_STATUSES, 'completed', 'no_show']),
         ),
       );
 

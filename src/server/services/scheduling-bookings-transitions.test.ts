@@ -110,6 +110,7 @@ describe('setBookingStatusInTx guard (FR-009, FR-011)', () => {
     ['accepted', 'pending'],
     ['accepted', 'completed'],
     ['pending', 'no_show'],
+    ['to_close', 'completed'],
   ] as const) {
     it(`live ${from} → ${to} writes the row and one log row, and keeps every ticket link`, async () => {
       const { db, resolveSequence } = createMockDb();
@@ -125,6 +126,12 @@ describe('setBookingStatusInTx guard (FR-009, FR-011)', () => {
       expect(lineClears(writes)).toEqual([]);
     });
   }
+
+  it('does not let the generic status setter assign the clock-owned status', async () => {
+    const { db } = createMockDb();
+    await expect(setBookingStatus(ctx(db), 'b1', 'to_close')).rejects.toThrow('invalid status');
+    expect(db.transaction).not.toHaveBeenCalled();
+  });
 });
 
 describe('setBookingStatusInTx releases paid service lines (FR-012)', () => {

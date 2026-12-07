@@ -5,6 +5,7 @@ import * as m from '$lib/paraglide/messages';
 export const STATUS_ICONS = {
   accepted: Check,
   pending: Clock,
+  to_close: Clock,
   completed: CheckCheck,
   rejected: X,
   no_show: UserX,

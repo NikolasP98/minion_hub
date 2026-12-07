@@ -9,7 +9,12 @@ const RULES = 'src/server/services/inbox/rules';
 const FILES = readdirSync(RULES)
   .filter((n) => n.endsWith('.ts') && !n.endsWith('.test.ts'))
   .map((n) => join(RULES, n))
-  .concat('src/lib/components/stock/entry-document.ts');
+  .concat(
+    'src/lib/components/stock/entry-document.ts',
+    // Gateway routes that write inbox notices directly.
+    'src/routes/api/gateway/whatsapp/claim/+server.ts',
+    'src/routes/api/gateway/whatsapp/logout-alert/+server.ts',
+  );
 
 /** Path part of every `href: '…'` / `href = `…`` literal, with `${…}` → `*`. */
 function hrefPaths(source: string): string[] {

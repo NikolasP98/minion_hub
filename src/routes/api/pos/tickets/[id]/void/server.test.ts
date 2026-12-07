@@ -1,15 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { PosError } from '$server/services/pos/errors';
 
 const mocks = vi.hoisted(() => ({
   voidTicket: vi.fn(),
-  PosError: class PosError extends Error {
-    constructor(
-      message: string,
-      readonly code: string,
-    ) {
-      super(message);
-    }
-  },
 }));
 vi.mock('$server/auth/core-ctx', () => ({
   getCoreCtx: () => Promise.resolve({ db: {}, tenantId: 'org-1', profileId: 'me' }),
@@ -20,7 +13,6 @@ vi.mock('$server/services/modules.service', () => ({
 vi.mock('$server/services/rbac.service', () => ({ requireOrgCapability: () => Promise.resolve() }));
 vi.mock('$server/services/pos.service', () => ({
   voidTicket: (...args: unknown[]) => mocks.voidTicket(...args),
-  PosError: mocks.PosError,
 }));
 import { POST } from './+server';
 
@@ -63,7 +55,7 @@ describe('POST /api/pos/tickets/:id/void', () => {
   });
 
   it.each(['no_open_shift', 'no_party'])('maps %s to 409 {error, code}', async (code) => {
-    mocks.voidTicket.mockRejectedValue(new mocks.PosError('refused', code));
+    mocks.voidTicket.mockRejectedValue(new PosError('refused', code));
     const res = await POST(post({ refund: 'cash' }));
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({ error: 'refused', code });

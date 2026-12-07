@@ -37,7 +37,11 @@ import {
 import { nextSerialId } from './naming-series';
 import { isModuleEnabled } from './modules.service';
 import { syncEventTypeForSellable } from './scheduling-catalog-sync';
-import { resolveDefaultWarehouse, defaultWarehouseInTx } from './stock-accruals.service';
+import {
+  resolveDefaultWarehouse,
+  defaultWarehouseInTx,
+  restoreAfterSaleVoid,
+} from './stock-accruals.service';
 import {
   createSourcedIssue,
   createSourcedIssueInTx,
@@ -75,7 +79,13 @@ import {
   type LineModifier,
 } from './stock.logic';
 import { transformFrozenIssueLines, type FrozenLine } from './stock-corrections.logic';
-import { stkItems, stkConsumption, stkBins, stkEntries } from '$server/db/pg-schema/stock';
+import {
+  stkItems,
+  stkConsumption,
+  stkBins,
+  stkEntries,
+  stkLedger,
+} from '$server/db/pg-schema/stock';
 import { schedBookings, schedBookingProducts } from '$server/db/pg-scheduling-schema';
 import { parties } from '$server/db/pg-party-schema';
 import {
@@ -126,6 +136,11 @@ import {
 } from '$lib/catalog/taxonomy';
 
 import { PosError } from './pos/errors';
+import {
+  assertLineBookingsInTx,
+  clearSaleMarksInTx,
+  markedLineIdsInTx,
+} from './pos/sale-appointments';
 import { validateTicketMoney } from './pos/ticket-money';
 export { computeTicketTotals } from './pos/ticket-money';
 import { lockGrantSources, lockPosIdentityShared } from './pos/lock-key';
@@ -1028,6 +1043,44 @@ async function bundleProductIds(
   return new Set(rows.map((r) => r.id));
 }
 
+/**
+ * Did this sale line's recipe leave stock with the sale itself (spec 133 R6)?
+ * A service line that is a package session or a bundle, whose sale's live
+ * movement holds every stock item of its recipe. Re-derived from the movement,
+ * not from the line's shape, so a line that was linked at submit (nothing
+ * issued then) and later lost its appointment to a cancel is not mistaken.
+ */
+export async function lineIssuedAtSaleInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  ticket: { stockEntryId: string | null },
+  line: PosTicketLine,
+): Promise<boolean> {
+  if (line.kind !== 'service' || !line.finProductId || line.planId || !ticket.stockEntryId)
+    return false;
+  if (!line.redemptionId && !(await bundleProductIds(tx, ctx, [line.finProductId])).size)
+    return false;
+  const recipe = await resolveIssueLinesTx(tx, ctx, [{ ...line, id: '', bookingId: null }]);
+  const items = new Set(recipe.map((r) => r.itemId));
+  if (!items.size) return false;
+  const moved = await tx
+    .select({ itemId: stkLedger.itemId })
+    .from(stkLedger)
+    .innerJoin(
+      stkEntries,
+      and(eq(stkEntries.id, stkLedger.entryId), eq(stkEntries.orgId, ctx.tenantId)),
+    )
+    .where(
+      and(
+        eq(stkLedger.orgId, ctx.tenantId),
+        eq(stkLedger.entryId, ticket.stockEntryId),
+        eq(stkEntries.status, 'submitted'),
+      ),
+    );
+  const out = new Set(moved.map((m) => m.itemId));
+  return [...items].every((i) => out.has(i));
+}
+
 function resolveIssueLines(
   ctx: CoreCtx,
   lines: PosTicketLine[],
@@ -1058,9 +1111,14 @@ async function resolveIssueLinesTx(
   const bundles = await bundleProductIds(tx, ctx, [
     ...new Set(awaiting.map((l) => l.finProductId as string)),
   ]);
+  // Spec 133: a line booked AFTER its sale, whose supplies left at the sale, is
+  // named by its appointment's mark; it still counts as issued here, so a
+  // re-derivation (spec 124 swap) matches the live movement.
+  const marked = await markedLineIdsInTx(tx, ctx.tenantId, lines);
   const issuesAtSale = (l: PosTicketLine): boolean => {
     if (!l.finProductId) return false; // unmapped
     if (l.kind === 'product') return true;
+    if (l.id && marked.has(l.id)) return true;
     if (l.bookingId) return false; // booking-owned: issued at completion
     return Boolean(l.redemptionId) || bundles.has(l.finProductId);
   };
@@ -2456,6 +2514,15 @@ export async function submitTicket(
       canonicalClient,
     );
     await validateCustomerAdmissionInTx(tx, ctx.tenantId, input, lockedSettings, canonicalClient);
+    // Spec 133: every appointment a line claims is this client's, alive, and not charged elsewhere.
+    // TODO(handoff): Reconcile a counter-drawn session with a separate session drawn at booking.
+    // See meta proposals/2026-12-06-pos-existing-appointment-followups.md (G4).
+    await assertLineBookingsInTx(
+      tx,
+      ctx.tenantId,
+      input.lines,
+      canonicalClient ?? { partyId: null, crmContactId: null },
+    );
     if (lockedMoney.creditPaid > 0)
       await requireClientCredit(
         tx,
@@ -3065,6 +3132,15 @@ export async function voidTicket(
         .where(and(eq(posTickets.id, id), eq(posTickets.orgId, ctx.tenantId))),
     ).catch(() => {});
     return { ...row, stockWarning: warning };
+  }
+  // Spec 133: only a reversed movement hands supplies back to the appointments it carried.
+  if (!stockWarning) {
+    try {
+      const cleared = await withOrgCore(ctx, (tx) => clearSaleMarksInTx(tx, ctx.tenantId, id));
+      if (cleared.length) await restoreAfterSaleVoid(ctx, cleared, actor);
+    } catch (e) {
+      console.error('[pos] restoring appointment consumption after void failed (void stands)', e);
+    }
   }
   return row;
 }
