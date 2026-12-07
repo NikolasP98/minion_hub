@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { withOrgCore } from '$server/db/with-org-core';
 import type { CoreCtx } from '$server/auth/core-ctx';
-import { gatewayCall } from '$lib/server/gateway-rpc';
+import { resolveOrgGatewayRpc } from '$lib/server/gateway-rpc';
 import { insertMessages, type IngestRow } from './messages.service';
 
 /** The gateway accepted the message but the timeline (ledger) insert failed: it WAS sent. */
@@ -71,26 +71,24 @@ export async function sendContactMessage(
   // Recipient + originating account resolved together in one round-trip.
   const resolved = (await withOrgCore(ctx, (tx) =>
     tx.execute(sql`
-      select i.external_id as to,
-             m.account_id  as account_id,
-             m.gateway_id  as gateway_id
+      select i.external_id as to, m.account_id as account_id
       from crm_contact_identities i
       left join lateral (
-        select account_id, gateway_id from messages
+        select account_id from messages
         where org_id = ${ctx.tenantId} and channel = ${channel} and chat_id = i.external_id
         order by occurred_at desc nulls last limit 1
       ) m on true
       where i.contact_id = ${contactId} and i.channel = ${channel}
       limit 1
     `),
-  )) as unknown as Array<{ to: string; account_id: string | null; gateway_id: string | null }>;
+  )) as unknown as Array<{ to: string; account_id: string | null }>;
 
   const to = resolved[0]?.to;
   if (!to) throw new Error(`Contact has no ${channel} identity`);
   const accountId = opts?.accountId ?? resolved[0]?.account_id ?? null;
-  const gatewayId = resolved[0]?.gateway_id ?? null;
+  const gateway = await resolveOrgGatewayRpc(ctx.tenantId);
 
-  await gatewayCall('channels.send', {
+  await gateway.call('channels.send', {
     channel,
     to,
     text: body,
@@ -99,7 +97,7 @@ export async function sendContactMessage(
   });
 
   try {
-    await insertMessages(ctx.tenantId, gatewayId, [
+    await insertMessages(ctx.tenantId, gateway.gatewayId, [
       buildOutboundRow({
         contactId,
         channel,
@@ -131,19 +129,19 @@ export async function sendConversationMessage(
 
   const resolved = (await withOrgCore(ctx, (tx) =>
     tx.execute(sql`
-      select account_id, gateway_id, is_group from messages
+      select account_id, is_group from messages
       where org_id = ${ctx.tenantId} and channel = ${args.channel} and chat_id = ${args.chatId}
       order by occurred_at desc nulls last limit 1
     `),
   )) as unknown as Array<{
     account_id: string | null;
-    gateway_id: string | null;
     is_group: boolean | null;
   }>;
   if (resolved.length === 0) throw new Error('Unknown conversation');
   const accountId = resolved[0].account_id ?? null;
 
-  await gatewayCall('channels.send', {
+  const gateway = await resolveOrgGatewayRpc(ctx.tenantId);
+  await gateway.call('channels.send', {
     channel: args.channel,
     to: args.chatId,
     text: body,
@@ -152,7 +150,7 @@ export async function sendConversationMessage(
   });
 
   const occurredAt = Date.now();
-  await insertMessages(ctx.tenantId, resolved[0].gateway_id ?? null, [
+  await insertMessages(ctx.tenantId, gateway.gatewayId, [
     {
       clientId: args.clientId ?? `omni-send:${args.chatId}:${occurredAt}`,
       direction: 'outbound',

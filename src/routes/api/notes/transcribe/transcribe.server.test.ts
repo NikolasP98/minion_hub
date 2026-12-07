@@ -1,21 +1,26 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const envObj: Record<string, string> = {};
-vi.mock('$env/dynamic/private', () => ({ env: new Proxy(envObj, { get: (t, p) => t[p as string] }) }));
+vi.mock('$env/dynamic/private', () => ({
+  env: new Proxy(envObj, { get: (t, p) => t[p as string] }),
+}));
 
-const gatewayCall = vi.fn<() => Promise<{ text?: string }>>();
-vi.mock('$lib/server/gateway-rpc', () => ({ gatewayCall: () => gatewayCall() }));
+const gatewayCall = vi.fn();
+vi.mock('$lib/server/gateway-rpc', () => ({
+  gatewayCallForOrg: (...args: unknown[]) => gatewayCall(...args),
+}));
 
-function makeLocals(auth = true): App.Locals {
+function makeLocals(auth = true, org = true): App.Locals {
   return {
     user: auth ? { id: 'u1', email: 't@t.com', displayName: 'T', role: 'user' } : undefined,
+    tenantCtx: org ? { tenantId: 'org-1', db: null as never } : undefined,
   } as App.Locals;
 }
 
-function callForm(form: FormData, auth = true) {
+function callForm(form: FormData, auth = true, org = true) {
   return import('./+server').then(({ POST }) =>
     POST({
-      locals: makeLocals(auth),
+      locals: makeLocals(auth, org),
       request: new Request('http://x/api/notes/transcribe', { method: 'POST', body: form }),
     } as Parameters<typeof POST>[0]),
   );
@@ -45,7 +50,12 @@ describe('POST /api/notes/transcribe', () => {
     gatewayCall.mockResolvedValue({ text: 'hello world' });
     const res = await callForm(audioForm());
     expect(await res.json()).toEqual({ text: 'hello world' });
-    expect(gatewayCall).toHaveBeenCalledTimes(1);
+    expect(gatewayCall).toHaveBeenCalledExactlyOnceWith(
+      'org-1',
+      'media.transcribe',
+      expect.objectContaining({ mimeType: 'audio/webm' }),
+      { timeoutMs: 60_000 },
+    );
   });
 
   it('400s when no file is provided', async () => {
@@ -55,6 +65,11 @@ describe('POST /api/notes/transcribe', () => {
 
   it('401s when unauthenticated', async () => {
     expect(await statusOf(callForm(audioForm(), false))).toBe(401);
+    expect(gatewayCall).not.toHaveBeenCalled();
+  });
+
+  it('403s without a resolved org rather than using the system gateway', async () => {
+    expect(await statusOf(callForm(audioForm(), true, false))).toBe(403);
     expect(gatewayCall).not.toHaveBeenCalled();
   });
 

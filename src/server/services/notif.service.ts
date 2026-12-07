@@ -2,7 +2,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { getCoreDb } from '$server/db/pg-client';
 import { notifRules, notifLog, type NotifRule } from '$server/db/pg-notifications-schema';
-import { gatewayCall } from '$lib/server/gateway-rpc';
+import { gatewayCallForOrg } from '$lib/server/gateway-rpc';
 import type { CoreCtx } from '$server/auth/core-ctx';
 
 /**
@@ -250,13 +250,18 @@ export async function processOrgNotifications(ctx: CoreCtx, now: Date): Promise<
           continue;
         }
         try {
-          await gatewayCall('channels.send', {
-            channel: rule.channel,
-            to,
-            text,
-            ...(rule.accountId ? { accountId: rule.accountId } : {}),
-            idempotencyKey: `notif-${rule.id}-${entityId}-${triggerKey}-${to}`,
-          });
+          await gatewayCallForOrg(
+            ctx.tenantId,
+            'channels.send',
+            {
+              channel: rule.channel,
+              to,
+              text,
+              ...(rule.accountId ? { accountId: rule.accountId } : {}),
+              idempotencyKey: `notif-${rule.id}-${entityId}-${triggerKey}-${to}`,
+            },
+            { channel: 'prd' },
+          );
           res.sent++;
         } catch (e) {
           res.failed++;
