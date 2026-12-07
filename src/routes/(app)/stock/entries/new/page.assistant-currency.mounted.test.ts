@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { flushSync, tick, type ComponentProps } from 'svelte';
 import StockEntry from './PageBody.svelte';
 import { page } from '../../../../../../tests/fixtures/pending-submission/page.svelte';
@@ -27,11 +27,9 @@ const data = {
 } as unknown as ComponentProps<typeof StockEntry>['data'];
 
 const numbers = (view: { container: HTMLElement }, index = 0) =>
-  [
-    ...view.container
-      .querySelectorAll<HTMLTableRowElement>('table.mini-table tbody tr')
-      [index].querySelectorAll<HTMLInputElement>('input[type="number"]'),
-  ].map((input) => input.value);
+  within(view.container.querySelectorAll<HTMLTableRowElement>('table.mini-table tbody tr')[index])
+    .getAllByRole('spinbutton')
+    .map((input) => (input as HTMLInputElement).value);
 const fill = async (input: Record<string, unknown>) => {
   const result = JSON.parse(await executeTool('fill_stock_entry', input));
   await tick();

@@ -49,6 +49,7 @@ describe('CashCountDue (spec 148 S2)', () => {
     // Blank is "not counted yet", never 0: nothing can be saved until a figure is typed.
     expect(input.value).toBe('');
     expect(save.disabled).toBe(true);
+    input.focus();
     await fireEvent.input(input, { target: { value: '100' } });
     expect(save.disabled).toBe(false);
     await fireEvent.click(screen.getByRole('button', { name: m.pos_cash_count_save() }));

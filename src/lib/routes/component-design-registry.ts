@@ -260,11 +260,70 @@ export const COMPONENT_DESIGN_REGISTRY = [
         'Use `type="email"` / `"url"` so phones show the right keyboard',
       ],
       dont: [
-        'Hand-write a text or number <input> (lint: raw-text-input, raw-number-input)',
+        'Hand-write a text <input> (lint: raw-text-input)',
+        'Use `type="number"` for a number: use form.number-input',
         'Put the label text in `placeholder` only',
       ],
       example: 'atoms-inputs-input--default',
       replaces: ['raw <input>'],
+    },
+  ),
+  component(
+    'form.number-input',
+    '$lib/components/ui/NumberInput.svelte',
+    {
+      size: ['sm', 'md'],
+      presentation: ['field', 'bare'],
+      engine: ['native', 'zag'],
+      binding: ['value', 'draft', 'controlled'],
+    },
+    ['empty', 'filled', 'focus-visible', 'out-of-range', 'invalid', 'disabled', 'readonly'],
+    ['color.field.*', 'space.control.*', 'radius.control', 'type.body'],
+    {
+      variantTypes: {
+        size: { typeName: 'NumberInputSize' },
+        presentation: { typeName: 'NumberInputPresentation' },
+        engine: { typeName: 'NumberInputEngine' },
+        binding: { typeName: 'NumberInputBinding' },
+      },
+    },
+    {
+      summary:
+        'A native number field by default: binds a `number | null` and preserves browser typing, clipboard, step alignment and bounds. For money shown as text use formatMoney; for a range use two fields.',
+      keywords: [
+        'number input',
+        'numeric field',
+        'spinbutton',
+        'quantity',
+        'stepper field',
+        'integer',
+        'decimal',
+      ],
+      a11y: {
+        role: 'spinbutton (native unless engine="zag")',
+        name: 'required by type (FieldName): `label` (a visible <label>), `labelledBy` / `aria-labelledby` (the id of a visible label elsewhere, such as a column header or the hub FormField label) or `ariaLabel` / `aria-label` when nothing on screen names it',
+        keys: [
+          'Native: browser numeric grammar, clipboard and step alignment',
+          'Zag opt-in: Arrow keys add or remove one step; Page Up / Page Down use ten steps',
+          'Zag opt-in: Home / End jump to explicit bounds',
+          'Enter: commit (`onValueCommit`)',
+        ],
+        focus: 'native number input; aria-invalid is forwarded unless out of range or `invalid`',
+      },
+      do: [
+        'Bind a number: `bind:value={qty}` (it is `null` while the field is empty)',
+        'Choose binding once per instance. Use `binding="draft" bind:draft={draft}` for a textual seed, or `binding="controlled" nativeValue={draft} oninput={handler}` to keep the parent in control. Neither mode changes when the draft is unset.',
+        'Forward input metadata via `name`, `form`, `autocomplete`, `inputmode`, `title`, `tabindex`, native accessible naming and description attributes, and app-specific `data-*` attributes. The wrapper owns the input type, value and component state.',
+        'Set `min`, `max` and `step` so the arrow keys move in useful amounts',
+        'Use `engine="zag"` only when intentionally choosing its different parser and keyboard behavior',
+        'Use `presentation="bare"` and `class` only to keep an existing local look; new fields use the default',
+      ],
+      dont: [
+        'Hand-write <input type="number"> (lint: raw-number-input)',
+        'Clamp or round in `oninput`: set `min` / `max` / `step` and read the value on commit',
+      ],
+      example: 'atoms-inputs-numberinput--default',
+      replaces: ['raw <input type="number">', 'Input type="number"'],
     },
   ),
   component(

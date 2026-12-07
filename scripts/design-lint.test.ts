@@ -182,7 +182,7 @@ describe('raw dialogs and form controls (AI-ready S5)', { timeout: 30_000 }, () 
     expect(out).toMatch(/raw-radio\s+1\b/);
     // The message names the primitive to use instead.
     expect(out).toContain('use Checkbox from @minion-stack/ui');
-    expect(out).toContain('until S7 adds NumberInput');
+    expect(out).toContain('use NumberInput from $lib/components/ui');
     expect(out).toContain('use Radio from @minion-stack/ui');
   });
 
