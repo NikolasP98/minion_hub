@@ -61,7 +61,7 @@ export async function runComparison(
   models: ModelItem[],
   prompt: string,
   system: string | undefined,
-  params: { temperature?: number; maxTokens?: number } | undefined,
+  params: { temperature?: number | null; maxTokens?: number | null } | undefined,
   outputs: CompareOutput[],
 ): Promise<void> {
   await Promise.all(
@@ -173,7 +173,10 @@ export async function suggestSubagents(
       },
       60_000,
     )) as { text: string };
-    const raw = (res.text ?? '').replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+    const raw = (res.text ?? '')
+      .replace(/^```(?:json)?/i, '')
+      .replace(/```$/, '')
+      .trim();
     const parsed = JSON.parse(raw) as { name?: string; systemPrompt?: string }[];
     return parsed
       .filter((p) => p.name && p.systemPrompt)
@@ -217,10 +220,7 @@ export async function cancelGroupchat(runId: string): Promise<void> {
 }
 
 /** Suggest category tags for a prompt via one cheap model call. */
-export async function suggestCategories(
-  model: ModelItem,
-  prompt: string,
-): Promise<string[]> {
+export async function suggestCategories(model: ModelItem, prompt: string): Promise<string[]> {
   try {
     const res = (await sendRequest(
       'playground.complete',

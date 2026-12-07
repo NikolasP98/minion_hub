@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { flushSync, tick, type ComponentProps } from 'svelte';
 import StockEntry from './PageBody.svelte';
 import { page } from '../../../../../../tests/fixtures/pending-submission/page.svelte';
@@ -141,11 +141,9 @@ const supplier = {
   docNumber: '20123456789',
 };
 const rowNumbers = (view: { container: HTMLElement }, index = 0) =>
-  [
-    ...view.container
-      .querySelectorAll<HTMLTableRowElement>('table.mini-table tbody tr')
-      [index].querySelectorAll<HTMLInputElement>('input[type="number"]'),
-  ].map((input) => input.value);
+  within(view.container.querySelectorAll<HTMLTableRowElement>('table.mini-table tbody tr')[index])
+    .getAllByRole('spinbutton')
+    .map((input) => (input as HTMLInputElement).value);
 
 it.each(['current', 'stop', 'expiry'] as const)(
   'supplier body parsing remains inside %s accepted lifetime',

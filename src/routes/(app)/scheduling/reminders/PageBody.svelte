@@ -24,6 +24,7 @@
     Toggle,
     EmptyState,
     Badge,
+    NumberInput,
     Select,
   } from '$lib/components/ui';
   import { PageBody, PageShell } from '$lib/components/ui/foundations';
@@ -41,7 +42,7 @@
 
   type Stage = {
     key: string;
-    minutesBefore?: number;
+    minutesBefore?: number | null;
     enabled: boolean;
     recipients: 'client' | 'team' | 'both';
   };
@@ -114,6 +115,7 @@
   });
   // Wait time the agent gives a client who said "no" (spec 139): 1-168 whole hours. An invalid
   // draft is never sent; the range message shows until it is fixed.
+  const uid = $props.id();
   const WAIT_MIN = 1;
   const WAIT_MAX = 168;
   const waitHours = createAutosave<number>({
@@ -367,17 +369,20 @@
               ariaLabel={stageLabel(s.key)}
             />
             <div class="stage-main">
-              <div class="font-medium text-sm">{stageLabel(s.key)}</div>
+              <div id="{uid}-stage-{s.key}" class="font-medium text-sm">{stageLabel(s.key)}</div>
               {#if s.minutesBefore != null}
                 <div class="flex items-center gap-1">
-                  <input
+                  <NumberInput
+                    presentation="bare"
+                    labelledBy="{uid}-stage-{s.key} {uid}-before-{s.key}"
                     class="num"
-                    type="number"
-                    min="0"
+                    min={0}
                     bind:value={s.minutesBefore}
                     onchange={saveStages}
                   />
-                  <span class="t-caption">{m.sched_rem_minutes_before()}</span>
+                  <span id="{uid}-before-{s.key}" class="t-caption"
+                    >{m.sched_rem_minutes_before()}</span
+                  >
                 </div>
               {:else}
                 <div class="t-caption">{m.sched_rem_confirmation_note()}</div>
@@ -416,17 +421,19 @@
     <!-- How long the agent waits for a client who said "no" (spec 139). -->
     <Card padding="lg">
       <label class="field max-w-xs">
-        <span class="t-label">{m.sched_rem_wait_label()}</span>
+        <span id="{uid}-wait" class="t-label">{m.sched_rem_wait_label()}</span>
         <span class="flex items-center gap-2">
-          <input
+          <NumberInput
+            presentation="bare"
+            labelledBy="{uid}-wait"
             class="num"
-            type="number"
             inputmode="numeric"
             min={WAIT_MIN}
             max={WAIT_MAX}
-            step="1"
-            value={waitText}
-            aria-invalid={waitInvalid}
+            step={1}
+            binding="controlled"
+            nativeValue={waitText}
+            invalid={waitInvalid}
             aria-describedby="sched-rem-wait-help"
             oninput={onWaitInput}
             onblur={onWaitBlur}
@@ -585,7 +592,8 @@
     font-size: var(--font-size-body, 14px);
     width: 100%;
   }
-  .num {
+  .stage-main :global(.num),
+  .field :global(.num) {
     border: 1px solid var(--hairline);
     border-radius: var(--radius-md);
     height: var(--control-height-sm);

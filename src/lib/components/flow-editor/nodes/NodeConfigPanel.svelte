@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { iconSizes, Button, Select } from '$lib/components/ui';
+  import { iconSizes, Button, NumberInput, Select } from '$lib/components/ui';
   import {
     flowEditorState,
     descriptorForNode,
@@ -199,12 +199,14 @@
                   oninput={(e) => set(field.key, (e.target as HTMLTextAreaElement).value)}
                 ></textarea>
               {:else if field.type === 'number'}
-                <input
+                <NumberInput
+                  presentation="bare"
                   id="cfg-{field.key}"
-                  type="number"
+                  labelledBy="cfg-{field.key}-label"
                   class="w-full text-xs bg-bg3 border border-border rounded px-2 py-1 text-foreground"
                   placeholder={field.placeholder}
-                  value={disp(field)}
+                  binding="controlled"
+                  nativeValue={disp(field)}
                   oninput={(e) => {
                     const v = (e.target as HTMLInputElement).value;
                     set(field.key, v === '' ? undefined : Number(v));

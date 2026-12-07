@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Select } from '$lib/components/ui';
+  import { Button, NumberInput, Select } from '$lib/components/ui';
   import type { PageData } from './$types';
   import type { Pipeline } from '@minion-stack/workforce-client';
   import { invalidate } from '$app/navigation';
@@ -16,6 +16,7 @@
   } from '$lib/components/workforce/pipeline-draft';
 
   let { data }: { data: PageData } = $props();
+  const uid = $props.id();
 
   const ORIGIN_KINDS = ['github_issue', 'manual', 'routine_execution'];
   const PRIORITIES = ['critical', 'high', 'medium', 'low'];
@@ -366,17 +367,19 @@
                     bind:value={step.rubric}></textarea>
                   <div class="flex items-center gap-3">
                     <label class="flex items-center gap-1.5 text-xs text-muted-foreground">
-                      {m.workforce_pipelines_minScore()}
-                      <input
-                        type="number"
+                      <span id="{uid}-min-{step.key}">{m.workforce_pipelines_minScore()}</span>
+                      <NumberInput
+                        presentation="bare"
+                        labelledBy="{uid}-min-{step.key}"
                         class="w-20 rounded-md border border-border bg-background px-2 py-1 text-sm"
                         bind:value={step.minScore}
                       />
                     </label>
                     <label class="flex items-center gap-1.5 text-xs text-muted-foreground">
-                      {m.workforce_pipelines_maxScore()}
-                      <input
-                        type="number"
+                      <span id="{uid}-max-{step.key}">{m.workforce_pipelines_maxScore()}</span>
+                      <NumberInput
+                        presentation="bare"
+                        labelledBy="{uid}-max-{step.key}"
                         class="w-20 rounded-md border border-border bg-background px-2 py-1 text-sm"
                         bind:value={step.maxScore}
                       />

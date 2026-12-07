@@ -5,7 +5,7 @@
   import * as m from '$lib/paraglide/messages';
   import { conn } from '$lib/state/gateway/connection.svelte';
   import { hostsState } from '$lib/state/features/hosts.svelte';
-  import { iconSizes, Button, Badge } from '$lib/components/ui';
+  import { iconSizes, Button, Badge, NumberInput } from '$lib/components/ui';
   import type { SemanticValue } from '@minion-stack/ui';
   import { fetchJson } from '$lib/api/fetch-json';
   import { jsonMutation, mutationErrorMessage } from '$lib/api/json-mutation';
@@ -37,14 +37,15 @@
   let backupHost = $state(initialConfig?.backupHost ?? '');
   // svelte-ignore state_referenced_locally
   let backupUser = $state(initialConfig?.backupUser ?? 'root');
+  const uid = $props.id();
   // svelte-ignore state_referenced_locally
-  let backupPort = $state(initialConfig?.backupPort ?? 22);
+  let backupPort = $state<number | null>(initialConfig?.backupPort ?? 22);
   // svelte-ignore state_referenced_locally
   let backupBasePath = $state(initialConfig?.backupBasePath ?? '/mnt/agent-data/backups');
   // svelte-ignore state_referenced_locally
   let schedule = $state(initialConfig?.schedule ?? '');
   // svelte-ignore state_referenced_locally
-  let retentionCount = $state(initialConfig?.retentionCount ?? 7);
+  let retentionCount = $state<number | null>(initialConfig?.retentionCount ?? 7);
   // svelte-ignore state_referenced_locally
   let enabled = $state(!!initialConfig?.enabled);
   // autosave (policy O): every field commits on native `change` (blur/Enter/
@@ -350,9 +351,10 @@
         />
       </label>
       <label class="block">
-        <span class="text-xs text-muted-foreground">{m.backup_port()}</span>
-        <input
-          type="number"
+        <span id="{uid}-port" class="text-xs text-muted-foreground">{m.backup_port()}</span>
+        <NumberInput
+          presentation="bare"
+          labelledBy="{uid}-port"
           bind:value={backupPort}
           onchange={saveConfig}
           class="mt-1 w-full bg-bg3 border border-border rounded-[var(--radius-sm)] text-foreground py-[var(--space-1)] px-[var(--space-2)] text-sm focus:outline-none focus:ring-1 focus:ring-focus-ring"
@@ -382,12 +384,13 @@
         />
       </label>
       <label class="block">
-        <span class="text-xs text-muted-foreground">{m.backup_keepLast()}</span>
-        <input
-          type="number"
+        <span id="{uid}-keep" class="text-xs text-muted-foreground">{m.backup_keepLast()}</span>
+        <NumberInput
+          presentation="bare"
+          labelledBy="{uid}-keep"
           bind:value={retentionCount}
           onchange={saveConfig}
-          min="1"
+          min={1}
           class="mt-1 w-full bg-bg3 border border-border rounded-[var(--radius-sm)] text-foreground py-[var(--space-1)] px-[var(--space-2)] text-sm focus:outline-none focus:ring-1 focus:ring-focus-ring"
         />
       </label>

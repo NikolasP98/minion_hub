@@ -21,6 +21,7 @@
     PageHeader,
     Button,
     Combobox,
+    NumberInput,
     SegmentedControl,
     PickerCombobox,
     type PickerColumn,
@@ -989,13 +990,14 @@
               </div>
             </td>
             <td class="num">
-              <input
+              <NumberInput
+                presentation="bare"
                 class="inp cell-in num"
-                type="number"
-                min="0"
-                step="0.01"
-                bind:value={l.qty}
-                aria-label={m.stock_field_qty()}
+                min={0}
+                step={0.01}
+                binding="draft"
+                bind:draft={l.qty}
+                ariaLabel={m.stock_field_qty()}
                 data-assist="stock_entry.qty"
               />
             </td>
@@ -1036,14 +1038,14 @@
             {#if needsRate}
               <td class="num">
                 {#if rateRequired(l)}
-                  <input
-                    class="inp cell-in num"
-                    class:cost-warn-in={warn}
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    bind:value={l.rate}
-                    aria-label={m.stock_field_rate()}
+                  <NumberInput
+                    presentation="bare"
+                    class="inp cell-in num {warn ? 'cost-warn-in' : ''}"
+                    min={0}
+                    step={0.01}
+                    binding="draft"
+                    bind:draft={l.rate}
+                    ariaLabel={m.stock_field_rate()}
                     aria-describedby={warn ? `cost-warn-${i}` : undefined}
                     data-assist="stock_entry.rate"
                   />
@@ -1178,7 +1180,8 @@
     font-size: var(--font-size-body);
     color: var(--color-muted-foreground);
   }
-  .inp {
+  .inp,
+  td :global(.inp) {
     min-height: var(--control-height-md);
     padding: var(--space-2) var(--space-2);
     font-size: var(--font-size-body);
@@ -1188,12 +1191,12 @@
     color: var(--color-foreground);
     font-family: inherit;
   }
-  .cell-in {
+  td :global(.cell-in) {
     min-height: 1.7rem;
     padding: 0 var(--space-1);
     width: 5.5rem;
   }
-  .cell-in.num {
+  td :global(.cell-in.num) {
     text-align: right;
   }
   /* TODO(handoff): on adjustment/transfer entries (5 columns: item, qty,
@@ -1414,7 +1417,7 @@
   .mini-table tr.cost-warn-row td {
     padding: var(--space-2) 0;
   }
-  .inp.cost-warn-in {
+  .mini-table :global(.inp.cost-warn-in) {
     border-color: var(--color-warning-border);
   }
 </style>

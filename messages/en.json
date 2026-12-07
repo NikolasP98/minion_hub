@@ -5684,6 +5684,7 @@
   "workforce_pipelines_labelsPlaceholder": "bug, urgent (comma-separated)",
   "workforce_pipelines_maxScore": "Max score",
   "workforce_pipelines_minScore": "Min score",
+  "workforce_timesheet_minutes": "Minutes",
   "workforce_pipelines_moveDown": "Move down",
   "workforce_pipelines_moveUp": "Move up",
   "workforce_pipelines_name": "Name",

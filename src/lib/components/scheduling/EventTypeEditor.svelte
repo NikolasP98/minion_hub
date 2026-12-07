@@ -2,7 +2,7 @@
   import { ErrorSummary } from '$lib/components/ui/foundations';
   import { Select } from '$lib/components/ui';
 
-  import { Button, Toggle } from '$lib/components/ui';
+  import { Button, NumberInput, Toggle } from '$lib/components/ui';
   import WeekHoursEditor from './WeekHoursEditor.svelte';
   import ResourcePickerField, { type SchedulableResource } from './ResourcePickerField.svelte';
   import ProcedurePickerField from './ProcedurePickerField.svelte';
@@ -39,6 +39,9 @@
     resourceIds: string[];
     kindId: string | null;
   }
+  type DraftNumber = 'length' | 'beforeBuffer' | 'afterBuffer' | 'minimumBookingNotice';
+  type EventTypeDraft = Omit<EventType, DraftNumber> & Record<DraftNumber, number | null>;
+
   let {
     eventType = null,
     preset = null,
@@ -75,7 +78,7 @@
       .replace(/^-+|-+$/g, '');
 
   // svelte-ignore state_referenced_locally
-  let f = $state<EventType>(
+  let f = $state<EventTypeDraft>(
     eventType
       ? { ...eventType }
       : {
@@ -163,7 +166,9 @@
     fieldErrors = [
       ...(!f.title.trim() ? [{ id: `${formId}-title`, message: m.sched_et_title() }] : []),
       ...(!f.slug.trim() ? [{ id: `${formId}-slug`, message: m.sched_et_slug() }] : []),
-      ...(!(f.length > 0) ? [{ id: `${formId}-length`, message: m.sched_et_length() }] : []),
+      ...(!(f.length !== null && f.length > 0)
+        ? [{ id: `${formId}-length`, message: m.sched_et_length() }]
+        : []),
     ];
     if (fieldErrors.length) {
       err = m.common_error();
@@ -297,34 +302,63 @@
       />
     </label>
     <label class="field">
-      <span class="t-caption">{m.sched_et_length()}</span>
-      <input
+      <span id={`${formId}-length-label`} class="t-caption">{m.sched_et_length()}</span>
+      <NumberInput
+        presentation="bare"
         id={`${formId}-length`}
-        aria-invalid={fieldErrors.some((error) => error.id === `${formId}-length`) || undefined}
+        labelledBy={`${formId}-length-label`}
+        invalid={fieldErrors.some((error) => error.id === `${formId}-length`)}
         class="txt"
-        type="number"
         bind:value={f.length}
       />
     </label>
     <label class="field">
-      <span class="t-caption">{m.sched_et_interval()}</span>
-      <input class="txt" type="number" bind:value={f.slotInterval} placeholder={String(f.length)} />
+      <span id={`${formId}-slotInterval-label`} class="t-caption">{m.sched_et_interval()}</span>
+      <NumberInput
+        presentation="bare"
+        labelledBy={`${formId}-slotInterval-label`}
+        class="txt"
+        bind:value={f.slotInterval}
+        placeholder={String(f.length)}
+      />
     </label>
     <label class="field">
-      <span class="t-caption">{m.sched_et_bufferBefore()}</span>
-      <input class="txt" type="number" bind:value={f.beforeBuffer} />
+      <span id={`${formId}-beforeBuffer-label`} class="t-caption">{m.sched_et_bufferBefore()}</span>
+      <NumberInput
+        presentation="bare"
+        labelledBy={`${formId}-beforeBuffer-label`}
+        class="txt"
+        bind:value={f.beforeBuffer}
+      />
     </label>
     <label class="field">
-      <span class="t-caption">{m.sched_et_bufferAfter()}</span>
-      <input class="txt" type="number" bind:value={f.afterBuffer} />
+      <span id={`${formId}-afterBuffer-label`} class="t-caption">{m.sched_et_bufferAfter()}</span>
+      <NumberInput
+        presentation="bare"
+        labelledBy={`${formId}-afterBuffer-label`}
+        class="txt"
+        bind:value={f.afterBuffer}
+      />
     </label>
     <label class="field">
-      <span class="t-caption">{m.sched_et_notice()}</span>
-      <input class="txt" type="number" bind:value={f.minimumBookingNotice} />
+      <span id={`${formId}-minimumBookingNotice-label`} class="t-caption"
+        >{m.sched_et_notice()}</span
+      >
+      <NumberInput
+        presentation="bare"
+        labelledBy={`${formId}-minimumBookingNotice-label`}
+        class="txt"
+        bind:value={f.minimumBookingNotice}
+      />
     </label>
     <label class="field">
-      <span class="t-caption">{m.sched_et_periodDays()}</span>
-      <input class="txt" type="number" bind:value={f.periodDays} />
+      <span id={`${formId}-periodDays-label`} class="t-caption">{m.sched_et_periodDays()}</span>
+      <NumberInput
+        presentation="bare"
+        labelledBy={`${formId}-periodDays-label`}
+        class="txt"
+        bind:value={f.periodDays}
+      />
     </label>
     <label class="field">
       <span class="t-caption">{m.sched_et_schedulingType()}</span>
@@ -438,7 +472,8 @@
     flex-direction: column;
     gap: var(--space-1);
   }
-  .txt {
+  .txt,
+  .field :global(.txt) {
     border: 1px solid var(--hairline);
     border-radius: var(--radius-lg);
     padding: var(--space-2) var(--space-2);
