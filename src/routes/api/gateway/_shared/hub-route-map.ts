@@ -34,6 +34,7 @@ export const HUB_ROUTE_MAP: Array<[route: string, description: string]> = [
   ['/flow-editor', 'Agent Builder — visual flow editor.'],
   ['/marketplace', 'Agent + skill marketplace.'],
   ['/capabilities', 'Capabilities + MCPs.'],
+  ['/home/pages', 'Custom pages — build a typed draft on an open page and let the user Apply it.'],
   ['/home', 'Personal agent chat (this same assistant, full-screen).'],
   [
     '/overview',
