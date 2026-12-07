@@ -165,6 +165,7 @@ export const SEEDED_TABLES: readonly string[] = [
   'org_record_locks',
   'org_lock_events',
   'org_plans',
+  'org_apps',
 ];
 
 /** Sum of row counts across every seeded table — cheap, table-shaped proxy for

@@ -13,9 +13,10 @@ vi.mock('$lib/permissions', async (orig) => ({
 const pageData: {
   navConfig?: unknown;
   user: { role: 'user' | 'admin' };
-  permissions: { permissions: string[] };
+  permissions: { permissions: string[]; pageRules?: Record<string, boolean> };
   activeOrgKind?: 'business' | 'personal' | null;
   entitlements?: { plan: string; features: string[] };
+  orgApps?: readonly string[];
 } = {
   // Platform admins receive the full PERMISSIONS set (loadPermissionsForUser
   // short-circuit); users.manage + reliability.monitor are now permission-driven
@@ -48,7 +49,46 @@ beforeEach(() => {
   pageData.activeOrgKind = 'business';
   pageData.navConfig = undefined;
   pageData.entitlements = undefined;
+  pageData.orgApps = undefined;
   enforced.list = [];
+});
+
+describe('canViewPath — installed apps', () => {
+  test('hides native Clinic destinations, but does not hide base settings or Extras', async () => {
+    const { canViewPath } = await import('./can.svelte');
+    const clinic = [
+      '/finances',
+      '/stock',
+      '/pos/appointments',
+      '/sales',
+      '/scheduling',
+      '/team',
+      '/crm',
+      '/socials',
+    ];
+    const others = [
+      '/home',
+      '/settings/team',
+      '/memberships',
+      '/support',
+      '/overview',
+      '/workforce',
+    ];
+    const saved = pageData.permissions;
+    pageData.permissions = {
+      permissions: saved.permissions,
+      pageRules: Object.fromEntries([...clinic, ...others].map((path) => [path, true])),
+    };
+    try {
+      expect([...clinic, ...others].filter(canViewPath)).toEqual([...clinic, ...others]);
+      pageData.orgApps = ['clinic', 'extras'];
+      expect([...clinic, ...others].filter(canViewPath)).toEqual([...clinic, ...others]);
+      pageData.orgApps = ['extras'];
+      expect([...clinic, ...others].filter(canViewPath)).toEqual(others);
+    } finally {
+      pageData.permissions = saved;
+    }
+  });
 });
 
 describe('canClient', () => {
@@ -151,6 +191,14 @@ describe('canViewPath — nav instances', () => {
     as(['pos:view']);
     expect(canViewPath('/staff/sell~k3x9q2')).toBe(false);
     as(['page:k3x9q2:view']);
+    expect(canViewPath('/staff/sell~k3x9q2')).toBe(false);
+  });
+
+  test('an aliased Clinic page is hidden without Clinic even with its page grant', async () => {
+    const { canViewPath } = await import('./can.svelte');
+    as(['page:k3x9q2:view', 'pos:view']);
+    expect(canViewPath('/staff/sell~k3x9q2')).toBe(true);
+    pageData.orgApps = ['extras'];
     expect(canViewPath('/staff/sell~k3x9q2')).toBe(false);
   });
 
