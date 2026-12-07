@@ -7001,6 +7001,7 @@
   "sched_detail_service_overlap_message": "Add this service anyway?",
   "sched_detail_service_overlap_title": "Overlaps another appointment",
   "sched_detail_service_paid": "Paid",
+  "sched_detail_service_actions": "Actions for {service}",
   "sched_detail_service_remove": "Remove",
   "sched_detail_service_remove_blocked": "Already paid, invoiced or consumed — cancel it or separate it instead",
   "sched_visit_last_service": "An appointment must keep at least one service.",

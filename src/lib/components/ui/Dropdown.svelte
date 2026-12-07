@@ -82,6 +82,9 @@
    *  direction. (The menu is portalled to the end of the page, so Tab had nowhere to go.) */
   function leaveOnTab(e: KeyboardEvent) {
     if (e.key !== 'Tab') return;
+    // Zag otherwise vetoes Tab from its menu container. Keep the native default
+    // so the browser can advance (or reverse) from the trigger we just focused.
+    e.stopImmediatePropagation();
     triggerEl?.focus();
     api.setOpen(false);
   }
