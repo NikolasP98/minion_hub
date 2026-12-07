@@ -5,6 +5,7 @@ import { env } from '$env/dynamic/private';
 import { withOrgCore } from '$server/db/with-org-core';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { getOpenRouterModel } from '$server/llm';
+import { DEFAULT_AI_MODEL } from '$server/default-ai-model';
 import { FAQ_A_MAX, FAQ_Q_MAX } from '$lib/doors/kinds/faq';
 
 /**
@@ -105,7 +106,7 @@ export async function draftFaqsFromConversations(ctx: CoreCtx): Promise<{ drafts
   const sample = await sampleCustomerQuestions(ctx);
   if (sample.length === 0) return { drafts: [] };
   const { object } = await generateObject({
-    model: getOpenRouterModel(env.CRM_FAQ_MODEL || 'google/gemini-2.5-flash'),
+    model: getOpenRouterModel(env.CRM_FAQ_MODEL || DEFAULT_AI_MODEL),
     schema: draftSchema,
     prompt: buildFaqPrompt(sample),
     temperature: 0.2,

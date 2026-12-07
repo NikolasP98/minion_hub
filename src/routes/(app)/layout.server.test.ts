@@ -89,6 +89,8 @@ function makeEvent(
     session: unknown;
     orgId: string;
     orgKind: string;
+    orgApps: readonly string[];
+    moduleStates: Record<string, boolean>;
     entitlements: { plan: string; features: string[] };
   }> = {},
 ) {
@@ -100,6 +102,8 @@ function makeEvent(
       orgId: overrides.orgId,
       orgKind: overrides.orgKind,
       entitlements: overrides.entitlements,
+      orgApps: overrides.orgApps,
+      moduleStates: overrides.moduleStates,
     } as never,
     depends: vi.fn(),
     request: new Request('http://localhost/'),
@@ -203,6 +207,24 @@ describe('(app)/+layout.server load', () => {
     const out = (await load(ev)) as { entitlements: unknown };
     expect(out.entitlements).toEqual({ plan: 'base', features: [] });
   });
+
+  it.each([{ orgApps: undefined }, { orgApps: ['extras'] }, { orgApps: ['clinic', 'extras'] }])(
+    'passes $orgApps to navigation without changing data-bearing flags',
+    async ({ orgApps }) => {
+      const ev = makeEvent({
+        user: { id: 'u-1', email: 'a@b.com', role: 'admin', onboardedAt: '2026-01-01T00:00:00Z' },
+        session: { activeOrganizationId: 'tenant-x', id: 's1' },
+        orgApps,
+        moduleStates: { scheduling: true, stock: false },
+      }) as unknown as Parameters<typeof load>[0];
+      expect(await load(ev)).toMatchObject({
+        orgApps,
+        schedulingEnabled: true,
+        stockEnabled: false,
+        moduleStates: { scheduling: true, stock: false },
+      });
+    },
+  );
 
   it('keeps the org table config for a role denied every dataset (shell read, spec 039)', async () => {
     const { readTableConfig } = await import('$server/services/table-config.service');

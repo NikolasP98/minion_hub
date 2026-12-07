@@ -291,6 +291,18 @@ export async function seed(ctx: SeedContext): Promise<void> {
     on conflict (id) do update set name = excluded.name, slug = excluded.slug, kind = excluded.kind,
       onboarded_at = excluded.onboarded_at
   `;
+  // Do not seed apps through JS. The contract checks what the migration/trigger wrote.
+  for (const [kind, orgId] of [
+    ['business', ORG_BUSINESS],
+    ['personal', ORG_PERSONAL],
+  ] as const) {
+    for (const app of ['clinic', 'extras']) {
+      register(`tenancy.org-app.${kind}.${app}`, {
+        table: 'org_apps',
+        where: { org_id: orgId, app },
+      });
+    }
+  }
   for (const [id, matrixId] of [
     [ORG_BUSINESS, 'tenancy.org.business'],
     [ORG_PERSONAL, 'tenancy.org.personal'],

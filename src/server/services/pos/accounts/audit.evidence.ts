@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { LIVE_BOOKING_STATUSES } from '$lib/components/scheduling/booking-lifecycle';
 
 /**
  * Pure admission of the owner-approved external evidence manifest (contracts/evidence-and-proposals.md).
@@ -17,7 +18,13 @@ const SHA = /^[0-9a-f]{64}$/;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 const QTY = /^(?=.{1,19}$)\d+(\.\d{1,4})?$/;
 const MONEY = /^\d+(\.\d{1,2})?$/;
-const STATUSES = new Set(['accepted', 'pending', 'completed', 'cancelled', 'rejected', 'no_show']);
+const STATUSES = new Set<string>([
+  ...LIVE_BOOKING_STATUSES,
+  'completed',
+  'cancelled',
+  'rejected',
+  'no_show',
+]);
 const KINDS = [
   'identity_binding',
   'service_delivery',

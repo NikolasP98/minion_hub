@@ -23,6 +23,9 @@
     value?: string;
     onchange?: (id: string) => void;
   } = $props();
+  const uid = $props.id();
+  const fieldLabelId = `${uid}-service`;
+  const valueLabelId = `${uid}-value`;
 
   // Dormant (inactive) services never show in the picker; an already-selected
   // one still resolves its label so an open form never reads as blank.
@@ -59,15 +62,17 @@
 </script>
 
 <div class="service-field">
+  <span class="sr-only" id={fieldLabelId}>{m.sched_booking_service()}</span>
   <Button
     type="button"
     variant="outline"
     size="sm"
     class="service-trigger"
     aria-haspopup="dialog"
+    aria-labelledby={selected ? `${fieldLabelId} ${valueLabelId}` : valueLabelId}
     onclick={() => (open = true)}
   >
-    <span class="service-label" class:is-placeholder={!selected}>
+    <span class="service-label" class:is-placeholder={!selected} id={valueLabelId}>
       {selected?.title ?? m.sched_book_choose_service()}
     </span>
     <ListFilter size={iconSizes.sm} aria-hidden="true" />

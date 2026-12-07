@@ -415,6 +415,11 @@
     "class": "todo"
   },
   {
+    "file": "src/server/services/booking-lifecycle-clock.service.ts",
+    "calls": ["getCoreDb"],
+    "class": "org-scoped"
+  },
+  {
     "file": "src/server/services/brain-business-corpus-jobs.service.ts",
     "calls": ["getCoreDb"],
     "class": "cross-org-by-design"

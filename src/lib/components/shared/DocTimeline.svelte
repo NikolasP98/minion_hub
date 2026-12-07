@@ -5,11 +5,13 @@
   import { MessageSquare, GitCommit } from 'lucide-svelte';
   import { iconSizes, Button } from '$lib/components/ui';
   import { relativeTime } from '$lib/components/crm/crm-format';
+  import * as m from '$lib/paraglide/messages';
 
   let {
     items,
     onComment,
   }: { items: TimelineItem[]; onComment: (body: string) => Promise<void> | void } = $props();
+  const commentId = $props.id();
 
   let draft = $state('');
   let busy = $state(false);
@@ -36,14 +38,16 @@
 
 <div class="timeline">
   <div class="composer">
+    <label class="sr-only" for={commentId}>{m.docTimeline_addComment()}</label>
     <input
+      id={commentId}
       class="inp"
       bind:value={draft}
-      placeholder="Add a comment…"
+      placeholder={m.docTimeline_commentPlaceholder()}
       onkeydown={(e) => e.key === 'Enter' && submit()}
     />
     <Button variant="secondary" size="sm" onclick={submit} disabled={busy || !draft.trim()}
-      >Comment</Button
+      >{m.docTimeline_comment()}</Button
     >
   </div>
 
@@ -54,7 +58,7 @@
           <MessageSquare size={iconSizes.sm} class="ic" />
           <div class="bubble">
             <div class="meta">
-              <span class="who">{it.actorName ?? 'System'}</span><span class="ts"
+              <span class="who">{it.actorName ?? m.docTimeline_system()}</span><span class="ts"
                 >{relativeTime(it.ts)}</span
               >
             </div>
@@ -63,14 +67,14 @@
         {:else}
           <GitCommit size={iconSizes.xs} class="ic muted" />
           <span class="audit-line">
-            <strong>{it.actorName ?? 'System'}</strong>
+            <strong>{it.actorName ?? m.docTimeline_system()}</strong>
             {changeText(it.changes)}
             <span class="ts">· {relativeTime(it.ts)}</span>
           </span>
         {/if}
       </li>
     {:else}
-      <li class="t-caption empty">No activity yet.</li>
+      <li class="t-caption empty">{m.docTimeline_empty()}</li>
     {/each}
   </ol>
 </div>

@@ -32,7 +32,10 @@
     initialTime?: string | null;
     initialResourceId?: string | null;
     /** Reached with a POS ticket line: books through the single book-and-link
-     *  endpoint so the line's `booking_id` always gets stamped. */
+     *  endpoint so the line's `booking_id` always gets stamped.
+     *  TODO(handoff): spec 133 G1 — this sale-line mode creates a new
+     *  appointment and never offers the client's existing one; see
+     *  minion-meta proposals/2026-12-06-pos-existing-appointment-followups.md §G1. */
     ticketId?: string | null;
     lineId?: string | null;
     /** Customer + service already settled by the sold line (drop/pick

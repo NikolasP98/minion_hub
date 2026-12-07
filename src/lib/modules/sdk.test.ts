@@ -42,6 +42,7 @@ describe('module SDK parity — stock', () => {
       'scheduling',
       'memberships',
       'team',
+      'teamSettings',
       'pulse',
       'pos',
       'stock',

@@ -30,14 +30,8 @@
   }
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div
-  class="ip"
-  onmousedown={(e) => e.stopPropagation()}
-  role="dialog"
-  tabindex="-1"
-  aria-label={m.iconPicker_pickIcon()}
->
+<!-- Rendered inside the shared Popover (NoteIconButton), which is the dialog and names it. -->
+<div class="ip">
   <div class="ip-head">
     <div class="ip-tabs" role="tablist">
       <Button
@@ -183,6 +177,9 @@
     background: color-mix(in srgb, var(--color-foreground) 5%, transparent);
     border: 1px solid color-mix(in srgb, var(--color-foreground) 8%, transparent);
     color: color-mix(in srgb, var(--color-foreground) 40%, transparent);
+  }
+  .ip-search:has(input:focus-visible) {
+    box-shadow: var(--shadow-focus);
   }
   .ip-search input {
     flex: 1;

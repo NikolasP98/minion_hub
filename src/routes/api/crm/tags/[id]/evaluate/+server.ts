@@ -6,6 +6,7 @@ import { env } from '$env/dynamic/private';
 import { getCoreCtx } from '$server/auth/core-ctx';
 import { getTag, getAiTagCandidates, applyTagBulk } from '$server/services/crm-contacts.service';
 import { getOpenRouterModel } from '$server/llm';
+import { DEFAULT_AI_MODEL } from '$server/default-ai-model';
 import { requireFeature } from '$server/services/entitlements.service';
 
 const evalItemSchema = z.object({ i: z.number(), qualifies: z.boolean() });
@@ -15,7 +16,7 @@ const MODEL =
   env.CRM_FUNNEL_MODEL ||
   env.CRM_CLEANUP_MODEL ||
   env.NOTES_POLISH_MODEL ||
-  'google/gemini-2.5-flash';
+  DEFAULT_AI_MODEL;
 const BATCH = 15; // candidates per LLM call
 
 /**
@@ -24,7 +25,7 @@ const BATCH = 15; // candidates per LLM call
  *   recent inbound messages and APPLIES the tag to those that match. Bounded by
  *   getAiTagCandidates' cap (cost). Additive + idempotent (un-applying contacts
  *   that no longer qualify is a follow-up).
- *   ← { evaluated, matched, applied, model }
+ *   ← { evaluated, matched, applied, failed, model }; 502 when every batch fails
  */
 export const POST: RequestHandler = async ({ locals, params }) => {
   await requireFeature(locals, 'ai');
@@ -45,9 +46,10 @@ export const POST: RequestHandler = async ({ locals, params }) => {
   const candidates = (await getAiTagCandidates(ctx, { cap: 120 })).filter(
     (c) => c.snippets.length > 0,
   );
-  if (candidates.length === 0) return json({ evaluated: 0, matched: 0, applied: 0 });
+  if (candidates.length === 0) return json({ evaluated: 0, matched: 0, applied: 0, failed: 0 });
 
   const matchedIds: string[] = [];
+  let failed = 0; // contacts in batches the model call failed for: unknown, not "no match"
 
   for (let start = 0; start < candidates.length; start += BATCH) {
     const batch = candidates.slice(start, start + BATCH);
@@ -82,7 +84,8 @@ ${list}`;
       });
       parsed = object;
     } catch {
-      continue; // a failed batch shouldn't abort the whole run
+      failed += batch.length; // a failed batch shouldn't abort the whole run
+      continue;
     }
     for (const p of parsed) {
       if (typeof p.i === 'number' && p.qualifies === true && batch[p.i]) {
@@ -91,6 +94,14 @@ ${list}`;
     }
   }
 
+  // Every batch failed = the model is down; say so instead of "applied 0 of N".
+  if (failed === candidates.length) throw error(502, 'AI evaluation failed');
   const applied = await applyTagBulk(ctx, tag.id, matchedIds);
-  return json({ evaluated: candidates.length, matched: matchedIds.length, applied, model: MODEL });
+  return json({
+    evaluated: candidates.length - failed,
+    matched: matchedIds.length,
+    applied,
+    failed,
+    model: MODEL,
+  });
 };

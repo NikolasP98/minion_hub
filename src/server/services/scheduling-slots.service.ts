@@ -11,6 +11,7 @@ import {
   schedBookings,
 } from '$server/db/pg-scheduling-schema';
 import { computeSlots } from '$server/scheduling/slots';
+import { LIVE_BOOKING_STATUSES } from '$lib/components/scheduling/booking-lifecycle';
 import { loadDayOffOverrides } from './hr.service';
 import { applyDayOffOverrides } from '$server/scheduling/day-off';
 import type {
@@ -110,7 +111,7 @@ async function loadBusy(
   const conds = [
     eq(schedBookings.orgId, orgId),
     inArray(schedBookings.resourceId, resourceIds),
-    inArray(schedBookings.status, ['accepted', 'pending']),
+    inArray(schedBookings.status, LIVE_BOOKING_STATUSES),
     lte(schedBookings.startTime, to),
     gte(schedBookings.endTime, from),
   ];
