@@ -162,7 +162,11 @@ describe('native PostgreSQL semantic report gate', () => {
 
     it('keeps an omitted flag additive for legacy admissions', () => {
       const report = completeReport('qa-native');
-      const legacy = report.testResults.find((row) => !row.name.endsWith(`/${AUDIT}`))!;
+      const legacyIndex = nativePostgresAdmissions('qa-native').findIndex(
+        ({ exactAssertions }) => exactAssertions === undefined,
+      );
+      expect(legacyIndex).toBeGreaterThanOrEqual(0);
+      const legacy = report.testResults[legacyIndex];
       legacy.assertionResults.push({ status: 'passed', fullName: 'extra legacy behavior' });
       bump(report);
       expect(assertNativePostgresReport('qa-native', report).passed).toBe(report.numTotalTests);

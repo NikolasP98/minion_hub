@@ -15,6 +15,8 @@
   import { createBookingMover } from './kit/booking-mover';
   import { createBookingCustomValues } from './kit/booking-custom-values.svelte';
   import BookingCustomFields from './BookingCustomFields.svelte';
+  import { isLiveBookingStatus } from './booking-lifecycle';
+  import { bookingStatusLabel } from './booking-status';
   import {
     bookingsLabels,
     type BookingCapabilities,
@@ -47,15 +49,6 @@
 
   const resourceName = (id: string) => data.resources.find((r) => r.id === id)?.name ?? '—';
   const eventTitle = (id: string) => data.eventTypes.find((e) => e.id === id)?.title ?? '—';
-
-  const STATUS_LABEL: Record<string, () => string> = {
-    accepted: () => m.sched_status_accepted(),
-    pending: () => m.sched_status_pending(),
-    cancelled: () => m.sched_status_cancelled(),
-    rejected: () => m.sched_status_rejected(),
-    completed: () => m.sched_status_completed(),
-    no_show: () => m.sched_status_no_show(),
-  };
 
   function fmt(d: string | Date): string {
     const dt = typeof d === 'string' ? new Date(d) : d;
@@ -192,7 +185,7 @@
                 <div class="text-sm">{b.attendeeName ?? '—'}</div>
                 <div class="t-caption">{b.attendeePhone ?? ''}</div>
               </div>
-              <Badge>{(STATUS_LABEL[b.status] ?? (() => b.status))()}</Badge>
+              <Badge>{bookingStatusLabel(b.status)}</Badge>
               {#if accrualBySource.get(b.id)}
                 {@const acc = accrualBySource.get(b.id)!}
                 {#if acc.open > 0}
@@ -242,7 +235,7 @@
                 >
                   <Pencil size={iconSizes.sm} />
                 </Button>
-                {#if b.status === 'accepted' || b.status === 'pending'}
+                {#if isLiveBookingStatus(b.status)}
                   <Button
                     variant="ghost"
                     size="sm"

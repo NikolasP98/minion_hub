@@ -185,6 +185,14 @@
     reconfirm?: ReconfirmCase | null;
   };
 
+  import { bookingStatusLabel } from './booking-status';
+  import {
+    BOOKING_MIDNIGHT_REASON,
+    calendarPresentationStatus,
+    isLiveBookingStatus,
+    TO_CLOSE,
+  } from './booking-lifecycle';
+
   type Props = {
     /** Non-null opens the drawer and triggers the fetch. */
     bookingId: string | null;
@@ -207,6 +215,7 @@
     canEdit?: boolean;
     /** IANA organization timezone used for every label and reschedule write. */
     timeZone: string;
+    lifecycleToday?: string;
     /** Active organization + action boundary captured when editing begins. */
     mutationScope: string;
     /** The host's custom-column store (HC-019): the drawer shows the org's
@@ -232,6 +241,7 @@
     apiBase = '/api/scheduling/bookings',
     canEdit: canEditProp,
     timeZone,
+    lifecycleToday,
     mutationScope,
     customValues,
     startInReschedule = false,
@@ -394,15 +404,11 @@
     }
   }
 
-  const STATUS_LABEL: Record<string, () => string> = {
-    accepted: () => m.sched_status_accepted(),
-    pending: () => m.sched_status_pending(),
-    cancelled: () => m.sched_status_cancelled(),
-    rejected: () => m.sched_status_rejected(),
-    completed: () => m.sched_status_completed(),
-    no_show: () => m.sched_status_no_show(),
-  };
-  const statusLabel = (s: string) => (STATUS_LABEL[s] ?? (() => s))();
+  const statusLabel = (s: string) => bookingStatusLabel(s, lifecycleToday !== undefined);
+  const displayStatus = (status: string, start: string) =>
+    lifecycleToday === undefined
+      ? status
+      : calendarPresentationStatus({ status, start }, lifecycleToday, timeZone, true);
 
   /** One fixed semantic ramp — the same hue on every surface (governance §ramp),
    *  identical to the calendar's legend: pending amber, confirmed blue,
@@ -413,6 +419,7 @@
     rejected: 'error',
     no_show: 'error',
     pending: 'warning',
+    to_close: 'warning',
     accepted: 'info',
   };
   /** `Badge` props for a status: the semantic tone, or the neutral variant. */
@@ -461,7 +468,18 @@
   const headStatus = $derived(
     visitHeaderStatus(detail?.visit?.members ?? [], detail?.booking.status ?? ''),
   );
-  const isLive = $derived(headStatus === 'accepted' || headStatus === 'pending');
+  const isLive = $derived(isLiveBookingStatus(headStatus));
+  const headDisplayStatus = $derived(
+    detail &&
+      lifecycleToday !== undefined &&
+      (detail.visit?.members ?? []).some(
+        (member) => displayStatus(member.status, detail!.booking.startTime) === TO_CLOSE,
+      )
+      ? TO_CLOSE
+      : detail
+        ? displayStatus(headStatus, detail.booking.startTime)
+        : headStatus,
+  );
   /** A visit's services, in order, " · "-joined — a multi-service event has no
    *  title of its own; a single-service one keeps its event type's. */
   const headTitle = $derived(
@@ -1058,8 +1076,8 @@
                title of its own, and the full string stays readable on hover. -->
           <h3 class="t-title head-title" title={headTitle}>{headTitle}</h3>
           <span class="head-badges">
-            <Badge {...statusBadge(headStatus)}>
-              {statusLabel(headStatus)}
+            <Badge {...statusBadge(headDisplayStatus)}>
+              {statusLabel(headDisplayStatus)}
             </Badge>
             <!-- Derived from an open follow-up (spec 139), not a status: the appointment keeps its own. -->
             {#if d.reconfirm?.open}
@@ -1671,7 +1689,13 @@
                         name: h.changedByName,
                       })}{/if}
                   </p>
-                  {#if h.reason}<p class="t-caption hist-reason">{h.reason}</p>{/if}
+                  {#if h.reason}
+                    <p class="t-caption hist-reason">
+                      {h.toStatus === TO_CLOSE && h.reason === BOOKING_MIDNIGHT_REASON
+                        ? m.sched_status_clock_local_midnight()
+                        : h.reason}
+                    </p>
+                  {/if}
                 </div>
               </li>
             {/each}

@@ -1,4 +1,5 @@
 import { isModuleVisibleForKind, type OrgKind } from '$lib/org-kind';
+import { appOfModule } from './apps';
 import { manifestFrom } from './sdk';
 import { stockFacts } from './stock/facts';
 
@@ -83,12 +84,14 @@ export const MODULE_MANIFEST = {
     appPrefixes: ['/memberships'],
     kinds: ['business'],
   },
-  // Core organization nav (route-access-registry gated, not module-toggle
-  // gated) — was CORE_UNMANAGED until the S3/WP1 kind-matrix expansion added
-  // team to personal.hiddenModules (org-kind.ts). /settings/team included so
-  // the settings-side tab 404s too (longest-prefix, mirrors pulse's pattern).
+  // The Team pages are part of Clinic. Base Settings → Team keeps the same
+  // business-only rule, but remains available without Clinic (spec 156).
   team: {
-    appPrefixes: ['/team', '/settings/team'],
+    appPrefixes: ['/team'],
+    kinds: ['business'],
+  },
+  teamSettings: {
+    appPrefixes: ['/settings/team'],
     kinds: ['business'],
   },
   // /settings/pulse must win over any (currently nonexistent) /settings
@@ -196,6 +199,8 @@ export type ModuleStates = Record<string, boolean>;
 export type ModuleAvailabilityContext = {
   kind: OrgKind | undefined | null;
   moduleStates: ModuleStates;
+  /** App keys for page/navigation gating. Absent means the app rule is not checked. */
+  apps?: readonly string[];
 };
 
 // Local normalizer for MODULE_MANIFEST's `entry.kinds` membership check below
@@ -206,12 +211,14 @@ function resolvedKind(kind: OrgKind | undefined | null): OrgKind {
   return kind === 'personal' ? 'personal' : 'business';
 }
 
-/** Pure predicate: is `moduleId` available given the org's kind and module-toggle snapshot? Unknown ids are unmanaged → always available. */
+/** Pure page/navigation predicate. Unknown module ids are unmanaged → always available. */
 export function isModuleAvailable(moduleId: string, ctx: ModuleAvailabilityContext): boolean {
   const entry = MODULE_MANIFEST[moduleId as ModuleId] as ModuleAvailability | undefined;
   if (!entry) return true;
   if (entry.kinds && !(entry.kinds as readonly OrgKind[]).includes(resolvedKind(ctx.kind)))
     return false;
+  const app = appOfModule(moduleId);
+  if (app && ctx.apps && !ctx.apps.includes(app)) return false;
   if (entry.toggleId && ctx.moduleStates[entry.toggleId] === false) return false;
   if (entry.requires) {
     for (const dep of entry.requires) {
