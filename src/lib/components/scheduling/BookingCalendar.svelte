@@ -87,6 +87,7 @@
   export const DEFAULT_STATUS_TONES: Record<string, CalendarTone> = {
     accepted: 'info',
     pending: 'warning',
+    to_close: 'warning',
     completed: 'success',
     rejected: 'error',
     no_show: 'error',
@@ -182,6 +183,8 @@
   import * as m from '$lib/paraglide/messages';
   import { announce } from '$lib/a11y/announce';
   import { blockDetail, statusIcon } from './block-label';
+  import { calendarBoxStatus, calendarPresentationStatus, TO_CLOSE } from './booking-lifecycle';
+  import { bookingStatusLabel } from './booking-status';
   import { formatDate, formatMoney, formatTime, weekdayLabels } from '$lib/utils/format';
   import { dateKeyWeekday, instantDateKey, instantParts } from '$lib/time/zoned';
   import {
@@ -428,6 +431,7 @@
     /** Status → semantic tone. A surface with its own status vocabulary maps it
      *  here; an unmapped status reads neutral. */
     statusTones?: Record<string, CalendarTone>;
+    bookingLifecycle?: boolean;
     /** Tone → the border colour the `status` colour source paints as a sliver. */
     toneBorders?: Record<string, string>;
     /** Which colour sources the kebab's pickers offer, in this order. Default =
@@ -518,6 +522,7 @@
     headHeightPx = DEFAULT_HEAD_HEIGHT_PX,
     gutterPx = DEFAULT_GUTTER_PX,
     statusTones = DEFAULT_STATUS_TONES,
+    bookingLifecycle = false,
     toneBorders = DEFAULT_TONE_BORDERS,
     colorSources = COLOR_SOURCES,
     hoverFieldCatalog = HOVER_FIELDS,
@@ -1180,13 +1185,14 @@
   let nowMinutes = $state(untrack(nowMinutesInZone));
   $effect(() => {
     void timeZone;
+    let timer: ReturnType<typeof setTimeout>;
     const tick = () => {
       today = todayIn(timeZone);
       nowMinutes = nowMinutesInZone();
+      timer = setTimeout(tick, 60_000 - (Date.now() % 60_000));
     };
     tick();
-    const id = setInterval(tick, 60_000);
-    return () => clearInterval(id);
+    return () => clearTimeout(timer);
   });
   /** px offset of the rule inside a track, or `null` when now is off-window. */
   const nowTop = $derived(nowLineTop(nowMinutes, startHour, endHour, hourPx));
@@ -1251,6 +1257,7 @@
    *  `optimistic` paints its time (HC-011). */
   function facetsOf(b: CalendarBooking): (string | null)[] {
     if (subProp) return [b.id in optimisticLane ? optimisticLane[b.id] : cv.valueOf(b.id, subProp)];
+    if (subBy === 'status' && bookingLifecycle) return [presentedStatus(b)];
     return bookingFacets(subBy as ColorSource, b, colorCtx);
   }
   /** The lane value(s) a whole VISIT box projects into. A visit is several
@@ -1263,6 +1270,7 @@
    *  rest are not asked for here. */
   function facetsOfBox(b: BookingBox): (string | null)[] {
     const source = subBy as ColorSource;
+    if (source === 'status' && bookingLifecycle) return [presentedBoxStatus(b)];
     if (subProp || (source !== 'tags' && source !== 'category')) return facetsOf(b.lead);
     const ids = new Set<string>();
     for (const m of b.members)
@@ -1847,17 +1855,11 @@
     pickerOpen = false;
   }
 
-  const statusLabel = (status: string): string =>
-    (
-      ({
-        accepted: m.sched_status_accepted,
-        pending: m.sched_status_pending,
-        cancelled: m.sched_status_cancelled,
-        rejected: m.sched_status_rejected,
-        completed: m.sched_status_completed,
-        no_show: m.sched_status_no_show,
-      }) as Record<string, () => string>
-    )[status]?.() ?? status;
+  const statusLabel = (status: string): string => bookingStatusLabel(status, bookingLifecycle);
+  const presentedStatus = (b: CalendarBooking) =>
+    calendarPresentationStatus(b, today, timeZone, bookingLifecycle);
+  const presentedBoxStatus = (box: BookingBox) =>
+    calendarBoxStatus(box, bookingLifecycle ? today : undefined, timeZone);
 
   // ── Configurable hover-card rows (per viewer) ─────────────────────────────
   // Same UX as a DataTable column menu: a checkbox per field plus a drag handle
@@ -3094,7 +3096,8 @@
 <!-- The per-booking hover card of a LONE booking. A multi-service event shows
      `defaultVisitCard` instead, and its per-service detail lives in the tray. -->
 {#snippet defaultBookingCard(sel: CalendarBooking, touch: boolean = false)}
-  {@const selTone = statusTones[sel.status] ?? null}
+  {@const displayStatus = presentedStatus(sel)}
+  {@const selTone = statusTones[displayStatus] ?? null}
   {@const sold = productsForVisit([sel])}
   <div class="hover-card">
     <div class="hc-head">
@@ -3102,9 +3105,9 @@
       <span class="hc-head-end">
         {#if touch || !hoverHidden.has('status')}
           {#if selTone}
-            <Badge variant="semantic" value={selTone} size="sm">{statusLabel(sel.status)}</Badge>
+            <Badge variant="semantic" value={selTone} size="sm">{statusLabel(displayStatus)}</Badge>
           {:else}
-            <Badge size="sm">{statusLabel(sel.status)}</Badge>
+            <Badge size="sm">{statusLabel(displayStatus)}</Badge>
           {/if}
         {/if}
         {#if sel.reconfirm}
@@ -3196,7 +3199,8 @@
      appointment, and the hint says so. -->
 {#snippet defaultVisitCard(box: BookingBox, touch: boolean = false)}
   {@const b = box.statusLead}
-  {@const tone = statusTones[b.status] ?? null}
+  {@const displayStatus = presentedBoxStatus(box)}
+  {@const tone = statusTones[displayStatus] ?? null}
   {@const cancelledN = inactiveMemberCount(box)}
   <div class="hover-card">
     <div class="hc-head">
@@ -3204,9 +3208,9 @@
       <span class="hc-head-end">
         {#if touch || !hoverHidden.has('status')}
           {#if tone}
-            <Badge variant="semantic" value={tone} size="sm">{statusLabel(b.status)}</Badge>
+            <Badge variant="semantic" value={tone} size="sm">{statusLabel(displayStatus)}</Badge>
           {:else}
-            <Badge size="sm">{statusLabel(b.status)}</Badge>
+            <Badge size="sm">{statusLabel(displayStatus)}</Badge>
           {/if}
         {/if}
         {#if box.members.some((x) => x.reconfirm)}
@@ -3764,7 +3768,8 @@
             {#each group.boxes as box (box.key)}
               {@const b = box.statusLead}
               {@const visit = box.members.length > 1}
-              {@const tone = statusTones[b.status] ?? null}
+              {@const displayStatus = presentedBoxStatus(box)}
+              {@const tone = statusTones[displayStatus] ?? null}
               {@const sliver =
                 sliverColorBy === 'status'
                   ? (toneBorders[tone ?? ''] ?? 'var(--color-border-strong)')
@@ -3811,10 +3816,10 @@
                         </span>
                         {#if tone}
                           <Badge variant="semantic" value={tone} size="sm"
-                            >{statusLabel(b.status)}</Badge
+                            >{statusLabel(displayStatus)}</Badge
                           >
                         {:else}
-                          <Badge size="sm">{statusLabel(b.status)}</Badge>
+                          <Badge size="sm">{statusLabel(displayStatus)}</Badge>
                         {/if}
                       {:else}
                         <span class="ag-time">{hhmm(box.start)} – {hhmm(box.end)}</span>
@@ -3972,7 +3977,8 @@
                       {#each monthHint === cell.day ? [] : cell.boxes as box (box.key)}
                         {@const b = box.statusLead}
                         {@const visit = box.members.length > 1}
-                        {@const tone = statusTones[b.status] ?? null}
+                        {@const displayStatus = presentedBoxStatus(box)}
+                        {@const tone = statusTones[displayStatus] ?? null}
                         {@const blockBg = bookingColor(blockColorBy, b, colorCtx)}
                         {@const sliver =
                           sliverColorBy === 'status'
@@ -4009,7 +4015,7 @@
                               {...trigger ?? {}}
                               variant="ghost"
                               size="xs"
-                              class="m-chip {b.status} {blockColorBy === 'status'
+                              class="m-chip {displayStatus} {blockColorBy === 'status'
                                 ? tone
                                   ? `tone-${tone}`
                                   : 'tone-neutral'
@@ -4027,6 +4033,9 @@
                             >
                               <span class="m-chip-t">{hhmm(box.start)}</span>
                               <span class="m-chip-n truncate">{chipLabel(box)}</span>
+                              {#if displayStatus === TO_CLOSE}
+                                <span class="sr-only">{statusLabel(displayStatus)}</span>
+                              {/if}
                               {#if visit}
                                 <span class="m-chip-c" aria-hidden="true"
                                   >×{box.members.length}</span
@@ -4272,7 +4281,8 @@
                     {@const b = box.statusLead}
                     {@const visit = box.members.length > 1}
                     {@const cancelledN = visit ? inactiveMemberCount(box) : 0}
-                    {@const tone = statusTones[b.status] ?? null}
+                    {@const displayStatus = presentedBoxStatus(box)}
+                    {@const tone = statusTones[displayStatus] ?? null}
                     {@const blockBg = bookingColor(blockColorBy, b, colorCtx)}
                     {@const sliver =
                       sliverColorBy === 'status'
@@ -4306,7 +4316,7 @@
                           <Button
                             {...trigger ?? {}}
                             variant="ghost"
-                            class="evt {b.status} {blockColorBy === 'status'
+                            class="evt {displayStatus} {blockColorBy === 'status'
                               ? tone
                                 ? `tone-${tone}`
                                 : 'tone-neutral'
@@ -4409,10 +4419,10 @@
                               {/if}
                               <!-- Same inline height the block is painted with: no measuring. -->
                               {#if clip.height >= STATUS_LINE_MIN_PX + (cancelledN > 0 ? STATUS_LINE_EXTRA_PX : 0) + (clip.clippedBottom ? STATUS_LINE_EXTRA_PX : 0)}
-                                {@const StatusIcon = statusIcon(b.status)}
+                                {@const StatusIcon = statusIcon(displayStatus)}
                                 <span class="evt-status t-caption" aria-hidden="true">
                                   <StatusIcon size={iconSizes.xs} aria-hidden="true" />
-                                  <span class="truncate">{statusLabel(b.status)}</span>
+                                  <span class="truncate">{statusLabel(displayStatus)}</span>
                                 </span>
                               {/if}
                               <!-- Day, full range and status for screen readers, after the
@@ -4426,7 +4436,7 @@
                                   }),
                                   start: hhmm(box.start),
                                   end: hhmm(box.end),
-                                  status: statusLabel(b.status),
+                                  status: statusLabel(displayStatus),
                                 })}</span
                               >
                               {#if onmove}
@@ -5667,6 +5677,11 @@
     display: flex;
     color: var(--color-text-secondary);
   }
+  .track :global(.evt.to_close),
+  .m-body :global(.m-chip.to_close) {
+    border-left-style: dashed;
+  }
+
   .evt-status {
     display: flex;
     align-items: center;

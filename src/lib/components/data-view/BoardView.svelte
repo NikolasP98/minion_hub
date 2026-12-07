@@ -46,7 +46,7 @@
     fit = false,
     unclassified = true,
   }: {
-    columns: readonly { id: string; label: string; color?: string | null }[];
+    columns: readonly { id: string; label: string; color?: string | null; readOnly?: boolean }[];
     rows: readonly T[];
     /** The column a row sits in; `null` = unclassified. */
     columnOf: (row: T) => string | null;
@@ -98,7 +98,7 @@
     if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
   }
   function dragOver(e: DragEvent, id: string | null) {
-    if (!dragging) return;
+    if (!dragging || !targets.includes(id)) return;
     e.preventDefault();
     over = id;
   }
@@ -113,7 +113,10 @@
   /** `DropdownItem.value` is a string; the unclassified target rides on a sentinel. */
   const UNSET = '\0unset';
   const moveItems = (row: T) =>
-    [...columns, ...(unclassified ? [{ id: UNSET, label: unclassifiedLabel }] : [])].map((c) => ({
+    [
+      ...columns.filter((c) => !c.readOnly),
+      ...(unclassified ? [{ id: UNSET, label: unclassifiedLabel }] : []),
+    ].map((c) => ({
       value: c.id,
       label: c.label,
       disabled: (columnOf(row) ?? UNSET) === c.id,
@@ -129,7 +132,7 @@
   /** Space also clicks a button; the click that follows a pick-up or drop is swallowed. */
   let swallowClick = false;
   const targets = $derived<(string | null)[]>([
-    ...columns.map((c) => c.id),
+    ...columns.filter((c) => !c.readOnly).map((c) => c.id),
     ...(unclassified ? [null] : []),
   ]);
   /** A row's column as the board shows it (an unknown id sits in "unset"). */
@@ -208,6 +211,7 @@
   /** ONE write, whatever opened it (menu or drop); then the card keeps focus in
    *  its new column and the live region says so. */
   async function moveTo(row: T, id: string | null) {
+    if (!targets.includes(id)) return;
     const key = rowKey(row);
     // A keyboard drag ends on the card; a menu move ends on the menu trigger, as before.
     const fromCard = !!document.activeElement?.closest('.bcard');
