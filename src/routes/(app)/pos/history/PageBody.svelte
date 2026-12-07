@@ -22,6 +22,7 @@
 
   type PageData = Granted<LoadedPageData['pos']>;
   let { data }: { data: PageData } = $props();
+  const readOnlyReview = $derived(page.url.searchParams.get('review') === 'service-correction');
   type Ticket = PageData['tickets'][number];
   type Shift = PageData['shifts'][number];
   type View = PageData['view'];
@@ -242,7 +243,7 @@
     {#if c.missing}<Badge variant="neutral" size="sm"
         >{m.pos_history_emit_missing({ count: String(c.missing) })}</Badge
       >{/if}
-    {#if s.closedAt && c.retriable && canAct('pos', 'manage')}
+    {#if !readOnlyReview && s.closedAt && c.retriable && canAct('pos', 'manage')}
       <Button
         variant="ghost"
         size="xs"
@@ -259,6 +260,7 @@
     tickets={ticketsByShift.get(s.id) ?? []}
     methodTotals={data.methodTotals[s.id] ?? {}}
     search={pageSearch}
+    {readOnlyReview}
   />
 {/snippet}
 
@@ -342,6 +344,7 @@
                 shift={s}
                 tickets={ticketsByShift.get(s.id) ?? []}
                 methodTotals={data.methodTotals[s.id] ?? {}}
+                {readOnlyReview}
               />
             </section>
           {/each}

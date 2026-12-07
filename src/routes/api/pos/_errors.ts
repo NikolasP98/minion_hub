@@ -45,6 +45,8 @@ const STATUS_BY_CODE: Record<string, number> = {
   ticket_void: 409,
   // A correction the sale's current state does not allow (spec 120).
   line_changed: 409,
+  booking_service_not_allowed: 409,
+  price_change_not_allowed: 409,
   line_not_product: 409,
   price_differs: 409,
   stock_drift: 409,

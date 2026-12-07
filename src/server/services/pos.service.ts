@@ -209,6 +209,7 @@ export { isUniqueViolation } from './pos/db-errors';
 import { assertTicketMutable, effectiveMethod, planTenderChange } from './pos/tender-correction';
 import { recordAuditInTx } from './activity.service';
 import { isTicketPeriodLocked, normalizePeriod, periodLockExists } from './pos/period-locks';
+import { applyCheckoutBookingServiceChangesInTx } from './pos/booking-service-change';
 
 const round2 = moneyNumber;
 
@@ -846,6 +847,7 @@ export interface TicketLineInput {
   kind: 'service' | 'product';
   finProductId?: string | null;
   bookingId?: string | null;
+  bookingServiceChange?: { fromProductId: string };
   description: string;
   qty: number;
   unitPrice: number;
@@ -2541,6 +2543,9 @@ export async function submitTicket(
   const ticket = await withOrgCore(ctx, async (tx) => {
     // A sale waiting on a closing shift fails after 5 s instead of stalling the pooled connection.
     await tx.execute(sql`set local lock_timeout = '5s'`);
+    const serviceChangeGuard = input.lines.some((line) => line.bookingServiceChange)
+      ? await lockStockWrite(tx, ctx)
+      : null;
     const lockedSettings = await getPosSettingsInTx(tx, ctx.tenantId);
     if (input.paymentPolicyRevision !== lockedSettings.paymentPolicyRevision)
       throw new PosError('POS settings changed. Review the sale again.', 'pos_settings_changed');
@@ -2583,6 +2588,15 @@ export async function submitTicket(
       input.lines,
       canonicalClient ?? { partyId: null, crmContactId: null },
     );
+    if (serviceChangeGuard)
+      await applyCheckoutBookingServiceChangesInTx(
+        tx,
+        ctx,
+        serviceChangeGuard,
+        input.lines,
+        canonicalClient ?? { partyId: null, crmContactId: null },
+        input.actor,
+      );
     if (lockedMoney.creditPaid > 0)
       await requireClientCredit(
         tx,

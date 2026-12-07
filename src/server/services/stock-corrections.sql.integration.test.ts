@@ -34,10 +34,10 @@ import {
   cancelEntryInTx,
 } from './stock.service';
 import { setModuleEnabled } from './modules.service';
-import { realizeAccruals } from './stock-accruals.service';
+import { accrueConsumption, realizeAccruals } from './stock-accruals.service';
 import { setConsumption, updateWarehouse } from './stock.service';
 import { updateFinSettings } from './finance.service';
-import { postTicketStock, setBundleComponent } from './pos.service';
+import { getPosSettings, postTicketStock, setBundleComponent, submitTicket } from './pos.service';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { withOrgCore } from '$server/db/with-org-core';
 import { assertStockModulesEnabledInTx } from './stock.service';
@@ -191,6 +191,69 @@ describe('stock corrections against PostgreSQL', () => {
       ),
       'member may not edit the correction window',
     ).toBe(false);
+  });
+
+  it('charges a spec 149 checkout switch once without issuing its appointment stock at the till', async () => {
+    const wd = await world();
+    const booking = randomUUID();
+    const party = randomUUID();
+    const resource = randomUUID();
+    const original = randomUUID();
+    const target = randomUUID();
+    const expensive = randomUUID();
+    const oldEvent = randomUUID();
+    const targetEvent = randomUUID();
+    const expensiveEvent = randomUUID();
+    await owner`insert into parties (id,org_id,name) values (${party},${wd.org},'Checkout fixture')`;
+    await owner`insert into sched_resources (id,org_id,name) values (${resource},${wd.org},'Checkout resource')`;
+    await owner`insert into fin_products (id,org_id,code,name,kind,unit_price) values
+      (${original},${wd.org},'149-old','Original service','service',900),
+      (${target},${wd.org},'149-next','Corrected service','service',900),
+      (${expensive},${wd.org},'149-high','Different price','service',910)`;
+    await owner`insert into sched_event_types (id,org_id,slug,title,length,product_id) values
+      (${oldEvent},${wd.org},'149-old','Original service',30,${original}),
+      (${targetEvent},${wd.org},'149-next','Corrected service',30,${target}),
+      (${expensiveEvent},${wd.org},'149-high','Different price',30,${expensive})`;
+    await owner`insert into stk_consumption (org_id,fin_product_id,item_id,qty_per_unit) values
+      (${wd.org},${original},${wd.M},1),
+      (${wd.org},${target},${wd.L},1)`;
+    await owner`insert into sched_bookings (id,org_id,uid,event_type_id,product_id,resource_id,party_id,status,start_time,end_time)
+      values (${booking},${wd.org},'checkout-switch',${oldEvent},${original},${resource},${party},'accepted',now(),now()+interval '30 minutes')`;
+    await accrueConsumption(wd.ownerCtx, { source: 'booking', sourceId: booking, finProductId: original });
+
+    const settings = await getPosSettings(wd.ownerCtx);
+    expect(settings.emission.mode).toBe('off');
+    const ticketId = randomUUID();
+    const sale = (product: string) => submitTicket(wd.ownerCtx, {
+      ticketId, partyId: party, actor: actorOf(wd.boss),
+      paymentPolicyRevision: settings.paymentPolicyRevision,
+      payments: [{ method: 'cash', amount: 850, tendered: 850 }],
+      lines: [{
+        kind: 'service', finProductId: product, bookingId: booking, description: 'Service',
+        qty: 1, unitPrice: 900, discount: 50, bookingServiceChange: { fromProductId: original },
+      }],
+    });
+    const identity = () => owner`select product_id, event_type_id from sched_bookings where org_id=${wd.org} and id=${booking}`;
+    const accrued = () => owner`select item_id, status, qty::text from stk_accruals where org_id=${wd.org} and source='booking' and source_id=${booking} and status='open'`;
+    await expect(sale(target)).rejects.toMatchObject({ code: 'no_open_shift' });
+    expect(await identity()).toEqual([{ product_id: original, event_type_id: oldEvent }]);
+    expect(await accrued()).toEqual([{ item_id: wd.M, status: 'open', qty: '1' }]);
+    await owner`insert into public.pos_shifts(org_id,status,opened_by) values (${wd.org},'open',${wd.boss})`;
+    await expect(sale(expensive)).rejects.toMatchObject({ code: 'price_change_not_allowed' });
+    expect(await identity()).toEqual([{ product_id: original, event_type_id: oldEvent }]);
+    expect(await owner`select id from pos_tickets where org_id=${wd.org}`).toEqual([]);
+
+    const first = await sale(target);
+    expect(first).toMatchObject({ ticket: { id: ticketId, stockEntryId: null }, stockWarning: null });
+    expect(await sale(target)).toMatchObject({ ticket: { id: ticketId }, replayed: true });
+    expect(await identity()).toEqual([{ product_id: target, event_type_id: targetEvent }]);
+    expect(await accrued()).toEqual([{ item_id: wd.L, status: 'open', qty: '1' }]);
+    const lines = await owner`select fin_product_id, booking_id, unit_price::text, discount::text, total::text from pos_ticket_lines where org_id=${wd.org} and ticket_id=${ticketId}`;
+    expect(lines.map((line) => [line.fin_product_id, line.booking_id, Number(line.unit_price), Number(line.discount), Number(line.total)]))
+      .toEqual([[target, booking, 900, 50, 850]]);
+    const payments = await owner`select method, amount::text from pos_payments where org_id=${wd.org} and ticket_id=${ticketId}`;
+    expect(payments.map((payment) => [payment.method, Number(payment.amount)])).toEqual([['cash', 850]]);
+    expect(await owner`select id from stk_entries where org_id=${wd.org} and type='issue'`).toEqual([]);
   });
 
   it('absorbs both halves of a counted receipt quantity correction but still applies a rate correction', async () => {

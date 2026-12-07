@@ -1245,10 +1245,11 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/stock-corrections.sql.integration.test.ts',
-      minimumAssertions: 19,
+      minimumAssertions: 20,
       exactAssertions: true,
       requiredBehaviors: [
         'stock corrections against PostgreSQL serializes spec 149 in-place and adoption under independent app transactions',
+        'stock corrections against PostgreSQL charges a spec 149 checkout switch once without issuing its appointment stock at the till',
         'stock corrections against PostgreSQL refuses a purchase correction under the organization lock policy (spec 140)',
         'stock corrections against PostgreSQL absorbs both halves of a counted receipt quantity correction but still applies a rate correction',
         'stock corrections against PostgreSQL lets an owner unlock one locked purchase for exactly one correction (spec 140)',

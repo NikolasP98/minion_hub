@@ -5,6 +5,9 @@ import { eq, is, SQL } from 'drizzle-orm';
 import { getTableConfig, PgDialect, type AnyPgTable } from 'drizzle-orm/pg-core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CoreCtx } from '$server/auth/core-ctx';
+import { withOrgCore } from '$server/db/with-org-core';
+import { lockStockWrite } from './stock.service';
+import { applyCheckoutBookingServiceChangesInTx } from './pos/booking-service-change';
 import { appModules } from '$server/db/pg-modules-schema';
 import { docAuditLog } from '$server/db/pg-activity-schema';
 import { finProductComponents, finProducts, finSettings } from '$server/db/pg-finance-schema';
@@ -44,7 +47,7 @@ import {
   stkWarehouses,
 } from '$server/db/pg-schema/stock';
 
-const authority = vi.hoisted(() => ({ edit: true, manage: false }));
+const authority = vi.hoisted(() => ({ edit: true, manage: false, create: true }));
 vi.mock('$server/db/pg-client', () => ({
   getOrgTransactionDb: (db: ReturnType<typeof drizzle>) => ({
     transaction: (run: (tx: unknown) => Promise<unknown>) =>
@@ -71,9 +74,11 @@ vi.mock('./rbac.service', async (load) => {
   const snapshot = async () => ({
     capabilities: {
       can: (module: string, action: string) =>
-        module === 'scheduling' && action === 'edit'
-          ? authority.edit
-          : module === 'stock' && action === 'manage' && authority.manage,
+        module === 'pos' && action === 'create'
+          ? authority.create
+          : module === 'scheduling' && action === 'edit'
+            ? authority.edit
+            : module === 'stock' && action === 'manage' && authority.manage,
     },
   });
   return {
@@ -183,6 +188,7 @@ afterAll(() => client.close());
 beforeEach(async () => {
   authority.edit = true;
   authority.manage = false;
+  authority.create = true;
   await client.exec('truncate ' + tables.map((table) => getTableConfig(table).name).join(','));
 });
 
@@ -382,6 +388,62 @@ async function apply(id: string, selection: unknown, operationKey = randomUUID()
   };
   return { answer: await applyBookingServiceCorrection(ctx, id, command, actor), command };
 }
+
+describe('checkout service change transaction participant', () => {
+  const submitParticipant = (w: Awaited<ReturnType<typeof world>>, fail?: boolean) =>
+    withOrgCore(ctx, async (tx) => {
+      await applyCheckoutBookingServiceChangesInTx(
+        tx,
+        ctx,
+        await lockStockWrite(tx, ctx),
+        [
+          {
+            kind: 'service',
+            bookingId: w.booking,
+            finProductId: w.target,
+            qty: 1,
+            unitPrice: 900,
+            bookingServiceChange: { fromProductId: w.old },
+            description: 'Target service',
+            discount: 50,
+          },
+        ],
+        { partyId: w.party, crmContactId: null },
+        actor,
+      );
+      if (fail) throw new Error('downstream sale failed');
+    });
+
+  it('swaps a pending booking and its reservation, rolling both back when the sale aborts', async () => {
+    const w = await world({ fromStatus: 'accepted' });
+    await expect(submitParticipant(w, true)).rejects.toThrow('downstream sale failed');
+    expect(await one('select product_id from sched_bookings')).toEqual({ product_id: w.old });
+    expect(await one('select item_id from stk_accruals')).toEqual({ item_id: w.oldItem });
+    await submitParticipant(w);
+    expect(await one('select product_id from sched_bookings')).toEqual({ product_id: w.target });
+    expect(await one('select item_id,status from stk_accruals')).toEqual({
+      item_id: w.targetItem,
+      status: 'open',
+    });
+    expect(await one('select count(*)::int as n from stk_ledger')).toEqual({ n: 0 });
+  });
+
+  it('refuses direct checkout input with a different price before changing the booking', async () => {
+    const w = await world({ fromStatus: 'accepted', targetUnit: '950' });
+    await expect(submitParticipant(w)).rejects.toMatchObject({ code: 'price_change_not_allowed' });
+    expect(await one('select product_id from sched_bookings')).toEqual({ product_id: w.old });
+    expect(await one('select item_id from stk_accruals')).toEqual({ item_id: w.oldItem });
+    authority.create = false;
+    await expect(submitParticipant(w)).rejects.toMatchObject({
+      code: 'booking_service_not_allowed',
+    });
+    authority.create = true;
+    authority.edit = false;
+    await expect(submitParticipant(w)).rejects.toMatchObject({
+      code: 'booking_service_not_allowed',
+    });
+  });
+});
 
 describe('booking service correction transaction', () => {
   it('keeps the accrual conflict arbiter and archives a released shared ingredient exactly once', async () => {

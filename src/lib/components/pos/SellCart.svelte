@@ -25,6 +25,7 @@
     discount: MoneyDraft;
     /** Set when the line rings up a completed appointment (POS "Cobrar" handoff). */
     bookingId?: string | null;
+    bookingServiceChange?: { fromProductId: string; originalUnitPrice: MoneyDraft };
     /** This line is covered by a package session already drawn at booking time
      *  (`pos_package_redemptions.id`); it rings up at 0 and is priced by the
      *  package, not by the cashier. */
@@ -73,14 +74,18 @@
 </script>
 
 <script lang="ts">
-  import { CalendarCheck, Minus, Percent, Plus, Trash2, X } from 'lucide-svelte';
+  import { CalendarCheck, Minus, Percent, Plus, RefreshCw, Trash2, X } from 'lucide-svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import * as m from '$lib/paraglide/messages';
-  import { Badge, Button, EmptyState, iconSizes } from '$lib/components/ui';
+  import { Badge, Button, EmptyState, Picker, iconSizes } from '$lib/components/ui';
   import { canAct } from '$lib/access/can.svelte';
   import { formatDate, formatMoney } from '$lib/utils/format';
   import { appointmentChoicesFor, type CartAppointment } from './sell-appointments';
   import { decimalToNumber } from '$lib/money/decimal';
+  import { serviceColumns } from '$lib/components/scheduling/service-picker-columns';
+  import { isLiveBookingStatus } from '$lib/components/scheduling/booking-lifecycle';
+  import { sameCheckoutServiceBasis } from './booking-service-price';
+  import { toastInfo } from '$lib/state/ui/toast.svelte';
 
   interface Props {
     lines: CartLine[];
@@ -90,6 +95,8 @@
     readOnly?: boolean;
     /** The client's uncharged appointments (spec 133): a service line may charge one. */
     appointments?: readonly CartAppointment[];
+    serviceChoices?: readonly SellCartSellable[];
+    allowBookingServiceChange?: boolean;
     /** Org timezone for the appointment times. */
     timeZone?: string;
   }
@@ -99,6 +106,8 @@
     settings,
     readOnly = false,
     appointments = [],
+    serviceChoices = [],
+    allowBookingServiceChange = false,
     timeZone,
   }: Props = $props();
 
@@ -116,6 +125,24 @@
     const a = appointments.find((x) => x.bookingId === l.bookingId);
     return a ? m.pos_sell_appt_on({ when: when(a.startTime) }) : m.pos_sell_appt_booked();
   }
+  function canChangeBookedService(line: CartLine) {
+    if (
+      !allowBookingServiceChange ||
+      !line.bookingId ||
+      line.sellable.kind !== 'service' ||
+      Number(line.qty) !== 1 ||
+      line.planId ||
+      line.redemptionId
+    )
+      return false;
+    const a = appointments.find((choice) => choice.bookingId === line.bookingId);
+    return (
+      !!a &&
+      isLiveBookingStatus(a.status) &&
+      lines.filter((row) => row.bookingId === line.bookingId && row.sellable.kind === 'service')
+        .length === 1
+    );
+  }
   /** Appointments linked in this cart: only those can be unlinked here (a handoff from the agenda stays). */
   const linkedHere = new SvelteSet<string>();
   let otherOpen = $state<number | null>(null);
@@ -130,6 +157,46 @@
   function unlinkAppointment(index: number, bookingId: string) {
     linkedHere.delete(bookingId);
     setAppointment(index, null);
+  }
+
+  let servicePickerOpen = $state(false);
+  let changingBooking = $state<string | null>(null);
+  let serviceChangeRefused = $state(false);
+  const switchOptions = $derived(
+    serviceChoices
+      .filter((row) => row.active && row.kind === 'service')
+      .map((row) => ({ ...row, title: row.name })),
+  );
+  const switchColumns = serviceColumns<(typeof switchOptions)[number]>();
+  const switchingLine = $derived(
+    lines.find((line) => line.bookingId === changingBooking && line.sellable.kind === 'service'),
+  );
+  function openServicePicker(line: CartLine) {
+    changingBooking = line.bookingId ?? null;
+    serviceChangeRefused = false;
+    servicePickerOpen = true;
+  }
+  function chooseService(option: SellCartSellable) {
+    const old = switchingLine;
+    if (!old || !old.bookingId) return;
+    const basis = old.bookingServiceChange?.originalUnitPrice ?? old.sellable.unitPrice;
+    if (!sameCheckoutServiceBasis(basis, option.unitPrice, old.unitPrice)) {
+      serviceChangeRefused = true;
+      return;
+    }
+    const fromProductId = old.bookingServiceChange?.fromProductId ?? old.sellable.productId;
+    lines = lines.map((line) =>
+      line !== old
+        ? line
+        : {
+            ...line,
+            sellable: option,
+            bookingServiceChange:
+              fromProductId !== option.productId && basis != null
+                ? { fromProductId, originalUnitPrice: basis }
+                : undefined,
+          },
+    );
   }
 
   // Discount is the rare field — it hides behind a per-line affordance so the
@@ -149,13 +216,15 @@
 
   function priceEditable(l: CartLine): boolean {
     // A redeemed session is priced by the package, not by the cashier.
-    if (l.redemptionId) return false;
+    if (l.redemptionId || l.bookingServiceChange) return false;
     return l.sellable.unitPrice == null || (settings.allowPriceOverride && canAct('pos', 'manage'));
   }
   function setQty(l: CartLine, raw: string) {
+    if (l.bookingServiceChange) return;
     l.qty = raw;
   }
   function stepQty(l: CartLine, delta: number) {
+    if (l.bookingServiceChange) return;
     try {
       const current = decimalToNumber(l.qty);
       l.qty = String(Math.max(1, Math.round(current) + delta));
@@ -167,6 +236,7 @@
     l.unitPrice = raw;
   }
   function setDiscount(l: CartLine, raw: string) {
+    if (l.bookingServiceChange) return;
     l.discount = raw;
   }
   function issueMessage(code: string): string {
@@ -176,6 +246,9 @@
     return m.pos_money_invalid_price();
   }
   function remove(i: number) {
+    const line = lines[i];
+    if (line?.bookingId && line.sellable.kind === 'service')
+      toastInfo(m.sched_correction_checkout_pending({ appointment: bookedLabel(line) }));
     lines = lines.filter((_, idx) => idx !== i);
   }
 </script>
@@ -199,6 +272,17 @@
             {/if}
             <span class="line-total">{money.ok ? formatMoney(money.value.total) : '—'}</span>
             {#if !readOnly}
+              {#if serviceChoices.length && canChangeBookedService(l)}
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  shape="icon"
+                  aria-label={m.sched_correction_checkout_change()}
+                  onclick={() => openServicePicker(l)}
+                >
+                  <RefreshCw size={iconSizes.xs} aria-hidden="true" />
+                </Button>
+              {/if}
               <Button
                 variant="ghost"
                 size="xs"
@@ -213,7 +297,9 @@
             <div class="appt">
               <CalendarCheck size={iconSizes.xs} aria-hidden="true" />
               <span>{bookedLabel(l)}</span>
-              {#if !readOnly && linkedHere.has(l.bookingId)}
+              {#if l.bookingServiceChange}<span>{m.sched_correction_checkout_on_charge()}</span
+                >{/if}
+              {#if !readOnly && !l.bookingServiceChange && linkedHere.has(l.bookingId)}
                 <Button
                   variant="ghost"
                   size="xs"
@@ -271,6 +357,7 @@
                   size="xs"
                   shape="icon"
                   class="step"
+                  disabled={!!l.bookingServiceChange}
                   title={m.pos_pay_qty_less()}
                   onclick={() => stepQty(l, -1)}><Minus size={iconSizes.xs} /></Button
                 >
@@ -281,6 +368,7 @@
                   aria-label={m.pos_sell_qty()}
                   aria-invalid={!money.ok && money.code === 'invalid_qty'}
                   value={l.qty}
+                  disabled={!!l.bookingServiceChange}
                   oninput={(e) => setQty(l, (e.currentTarget as HTMLInputElement).value)}
                 />
                 <Button
@@ -288,6 +376,7 @@
                   size="xs"
                   shape="icon"
                   class="step"
+                  disabled={!!l.bookingServiceChange}
                   title={m.pos_pay_qty_more()}
                   onclick={() => stepQty(l, 1)}><Plus size={iconSizes.xs} /></Button
                 >
@@ -313,6 +402,7 @@
                   aria-invalid={!money.ok && money.code === 'invalid_discount'}
                   title={m.pos_sell_discount()}
                   value={l.discount}
+                  disabled={!!l.bookingServiceChange}
                   oninput={(e) => setDiscount(l, (e.currentTarget as HTMLInputElement).value)}
                 />
               {:else}
@@ -321,6 +411,7 @@
                   size="xs"
                   shape="icon"
                   class="disc-btn"
+                  disabled={!!l.bookingServiceChange}
                   title={m.pos_sell_discount()}
                   aria-label={m.pos_sell_discount()}
                   onclick={() => (discountOpen[keys[i]] = true)}
@@ -338,7 +429,31 @@
   {/if}
 </div>
 
+{#if !readOnly}
+  <Picker
+    bind:open={servicePickerOpen}
+    title={m.sched_correction_checkout_change()}
+    columns={switchColumns}
+    rows={switchOptions}
+    getRowId={(option) => option.productId}
+    searchText={(option) => option.name}
+    selectionMode="single"
+    pickedIds={new Set(switchingLine ? [switchingLine.sellable.productId] : [])}
+    onPick={chooseService}
+    storageKey="pos-booked-service-change"
+  />
+  {#if serviceChangeRefused}
+    <p role="alert" class="t-caption cart-price-refused">{m.sched_correction_checkout_price()}</p>
+    <Button variant="outline" size="xs" href="/pos/history?review=service-correction">
+      {m.sched_correction_review_sale()}
+    </Button>
+  {/if}
+{/if}
+
 <style>
+  .cart-price-refused {
+    color: var(--color-danger-fg);
+  }
   .cart {
     display: flex;
     flex-direction: column;

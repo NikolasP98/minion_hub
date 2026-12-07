@@ -823,6 +823,14 @@
     if (code === 'booking_other_client') return toastError(m.pos_sell_appt_other_client());
     if (code === 'booking_not_found' || code === 'booking_dead')
       return toastError(m.pos_sell_appt_gone());
+    if (code === 'price_change_not_allowed')
+      return toastError(m.sched_correction_checkout_price(), undefined, {
+        action: {
+          label: m.sched_correction_review_sale(),
+          onClick: () => void goto('/pos/history?review=service-correction'),
+        },
+      });
+    if (code === 'booking_service_not_allowed') return toastError(m.sched_correction_error_manual());
     if (code === 'insufficient_stock') {
       const items =
         (failure as { items?: { itemName: string; requested: number; available: number }[] })
@@ -871,6 +879,9 @@
         // treatment — the plan itself carries the product.
         finProductId: line.planId ? null : line.sellable.productId,
         bookingId: line.bookingId ?? null,
+        ...(line.bookingServiceChange
+          ? { bookingServiceChange: { fromProductId: line.bookingServiceChange.fromProductId } }
+          : {}),
         description: line.sellable.name,
         qty: checkedCart.value.lines[index].qty,
         unitPrice: checkedCart.value.lines[index].unitPrice,
@@ -1520,6 +1531,8 @@
               bind:lines
               settings={{ allowPriceOverride: posSettings.allowPriceOverride }}
               appointments={account?.appointments ?? []}
+              allowBookingServiceChange={canAct('scheduling', 'edit')}
+              serviceChoices={data.sellables}
               timeZone={data.orgTz}
             />
           </div>
