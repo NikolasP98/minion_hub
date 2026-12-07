@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('$lib/server/gateway-rpc', () => ({ gatewayCall: vi.fn() }));
+vi.mock('$lib/server/gateway-rpc', () => ({ resolveOrgGatewayRpc: vi.fn() }));
 
 import { dayRelation } from './reminders.service';
 

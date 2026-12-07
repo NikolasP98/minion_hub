@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import type { SQL } from 'drizzle-orm';
+import { reminderGatewayFixture } from '$server/test-utils/reminder-gateway';
 
 /**
  * The final write of a claimed reminder must only touch a row still `sending`:
@@ -51,7 +52,7 @@ vi.mock('./reminder-config.service', () => ({
     locale: 'es',
     fromName: 'FACES',
   }),
-  effectiveChannels: () => [{ channel: 'whatsapp', accountId: null }],
+  effectiveChannels: () => [{ channel: 'whatsapp', accountId: 'acct' }],
 }));
 vi.mock('./entitlements.service', () => ({ orgAllows: async () => false }));
 vi.mock('$server/scheduling/reminders', async (importOriginal) => ({
@@ -64,7 +65,10 @@ vi.mock('./reminder-compose', () => ({
 }));
 vi.mock('./scheduling-bookings.service', () => ({ setBookingStatus: vi.fn() }));
 const gatewayCall = vi.fn();
-vi.mock('$lib/server/gateway-rpc', () => ({ gatewayCall: (...a: unknown[]) => gatewayCall(...a) }));
+const resolveGateway = vi.fn();
+vi.mock('$lib/server/gateway-rpc', () => ({
+  resolveOrgGatewayRpc: (orgId: string, channel: string) => resolveGateway(orgId, channel),
+}));
 vi.mock('./messages.service', () => ({ insertMessages: async () => undefined }));
 
 import { processOrgReminders } from './reminders.service';
@@ -76,6 +80,9 @@ beforeEach(() => {
   h.wheres = [];
   h.sets = [];
   gatewayCall.mockReset();
+  resolveGateway.mockReset().mockImplementation((orgId: string) =>
+    reminderGatewayFixture(orgId, 'acct', gatewayCall),
+  );
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
@@ -101,5 +108,35 @@ describe('processOrgReminders final write', () => {
     expect(r.failed).toBe(1);
     expect(h.sets[0]).toMatchObject({ status: 'failed' });
     expect(finalWhere().params).toContain('sending');
+  });
+
+  it('records a missing org gateway as failed without dispatching a send', async () => {
+    resolveGateway.mockRejectedValue(new Error('No assigned gateway'));
+    const r = await processOrgReminders(ctx, new Date('2026-11-19T15:00:00.000Z'));
+    expect(r.failed).toBe(1);
+    expect(h.sets[0]).toMatchObject({
+      status: 'failed',
+      error: expect.stringContaining('No production gateway could be resolved for this organization'),
+    });
+    expect(resolveGateway).toHaveBeenCalledWith('org-1', 'prd');
+    expect(gatewayCall).not.toHaveBeenCalled();
+  });
+
+  it('records a sender missing the org tag as failed without trying the gateway default', async () => {
+    const call = vi.fn(async () => ({
+      channelAccounts: { whatsapp: [{ accountId: 'acct', orgIds: [] }] },
+      channelDefaultAccountId: { whatsapp: 'acct' },
+    }));
+    resolveGateway.mockResolvedValue({
+      call,
+    });
+    const r = await processOrgReminders(ctx, new Date('2026-11-19T15:00:00.000Z'));
+    expect(r.failed).toBe(1);
+    expect(h.sets[0]).toMatchObject({
+      status: 'failed',
+      error: expect.stringContaining('channels.accountOrgs.whatsapp[<exact account ID>]'),
+    });
+    expect(gatewayCall).not.toHaveBeenCalled();
+    expect(call.mock.calls).toEqual([['channels.status', {}, { timeoutMs: 2500 }]]);
   });
 });

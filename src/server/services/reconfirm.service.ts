@@ -9,7 +9,11 @@
 import { sql } from 'drizzle-orm';
 import { withOrgCore } from '$server/db/with-org-core';
 import type { CoreCtx } from '$server/auth/core-ctx';
-import { recipientAllowed, sendReminderMessage } from './reminder-egress';
+import {
+  recipientAllowed,
+  ReminderSenderUnavailableError,
+  sendReminderMessage,
+} from './reminder-egress';
 import { reconfirmAskTemplate } from './reminder-compose';
 import type { Classified, ReplyVerdict } from './reminder-compose';
 import { getReminderConfig } from './reminder-config.service';
@@ -571,13 +575,19 @@ export async function sendAgentMessage(
     });
   } catch (e) {
     console.error('[reconfirm] send failed', c.id, errName(e));
-    // ask/offer callers end the agent's part; confirm/closing have no caller to do it, so record it.
-    if (step === 'confirm' || step === 'closing')
+    // ask/offer callers end the agent's part. Keep the specific pre-send
+    // refusal in the append-only log for every step, including ask/offer.
+    const senderFailure = e instanceof ReminderSenderUnavailableError ? e.message : null;
+    if (senderFailure || step === 'confirm' || step === 'closing')
       await withOrgCore(ctx, (tx) =>
         tx.execute(sql`
           insert into sched_reconfirm_events (org_id, booking_id, case_id, kind, step, data)
           values (${ctx.tenantId}, ${c.booking_id}::uuid, ${c.id}::uuid, 'system', ${step},
-            ${JSON.stringify({ step, error: 'send' })}::jsonb)
+            ${JSON.stringify({
+              step,
+              error: 'send',
+              ...(senderFailure ? { reason: 'sender_unavailable', detail: senderFailure } : {}),
+            })}::jsonb)
         `),
       );
     return 'failed';
