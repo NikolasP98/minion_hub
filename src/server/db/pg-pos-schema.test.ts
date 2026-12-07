@@ -32,7 +32,7 @@ const cols = (t: Parameters<typeof getTableColumns>[0]) =>
     .sort();
 
 describe('pos schema column sets match their migrations', () => {
-  it('pos_settings owns `surcharges` (20260725130000), `emission` (20260814040000) and `requirements` (20260915000000)', () => {
+  it('pos_settings owns every column in its schema migrations', () => {
     expect(cols(posSettings)).toEqual(
       [
         'org_id',
@@ -47,6 +47,8 @@ describe('pos schema column sets match their migrations', () => {
         'requirements',
         // spec 148 "Caja automática" — 20261124180000_pos_settings_shift_mode.sql.
         'shift_mode',
+        // Spec 149, 20261207120000_stk_booking_service_corrections.sql.
+        'service_correction_window_hours',
         'created_at',
         'updated_at',
       ].sort(),

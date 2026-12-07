@@ -1,5 +1,13 @@
 <script lang="ts">
-  import { ChevronDown, ChevronUp, MoreHorizontal, Trash2, Ungroup } from 'lucide-svelte';
+  import {
+    ChevronDown,
+    ChevronUp,
+    MoreHorizontal,
+    RefreshCw,
+    Replace,
+    Trash2,
+    Ungroup,
+  } from 'lucide-svelte';
   import { Dropdown, iconSizes } from '$lib/components/ui';
   import * as m from '$lib/paraglide/messages';
 
@@ -13,6 +21,8 @@
     onreorder: (direction: -1 | 1) => void;
     onseparate: () => void;
     onremove: () => void;
+    oncorrect?: () => void;
+    onadopt?: () => void;
   }
 
   let {
@@ -25,9 +35,17 @@
     onreorder,
     onseparate,
     onremove,
+    oncorrect,
+    onadopt,
   }: Props = $props();
 
   const items = $derived([
+    ...(oncorrect
+      ? [{ value: 'correct', label: m.sched_correction_title(), icon: RefreshCw, disabled: busy }]
+      : []),
+    ...(onadopt
+      ? [{ value: 'adopt', label: m.sched_correction_adopt(), icon: Replace, disabled: busy }]
+      : []),
     {
       value: 'up',
       label: m.sched_detail_service_move_up(),
@@ -57,6 +75,8 @@
 
   function select(value: string) {
     if (busy) return;
+    if (value === 'correct') oncorrect?.();
+    if (value === 'adopt') onadopt?.();
     if (value === 'up' && !first) onreorder(-1);
     if (value === 'down' && !last) onreorder(1);
     if (value === 'separate' && !onlyService) onseparate();

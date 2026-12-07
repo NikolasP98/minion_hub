@@ -10,6 +10,7 @@ const boundary = vi.hoisted(() => ({
   enabled: vi.fn(),
   bookings: vi.fn(),
   detail: vi.fn(),
+  correctionReceipt: vi.fn(),
   resources: vi.fn(),
   eventTypes: vi.fn(),
   calendar: vi.fn(),
@@ -60,6 +61,10 @@ vi.mock('$server/services/scheduling-bookings.service', async (original) => ({
   ...(await original<object>()),
   listBookings: boundary.bookings,
   getBookingDetail: boundary.detail,
+}));
+vi.mock('$server/services/booking-service-correction.service', async (original) => ({
+  ...(await original<object>()),
+  readBookingServiceCorrectionReceipt: boundary.correctionReceipt,
 }));
 vi.mock('$server/services/scheduling.service', async (original) => ({
   ...(await original<object>()),
@@ -164,6 +169,7 @@ beforeEach(() => {
   boundary.enabled.mockResolvedValue(true);
   boundary.bookings.mockResolvedValue([{ id: 'booking-fixture' }]);
   boundary.detail.mockResolvedValue({ booking: { id: 'booking-fixture' } });
+  boundary.correctionReceipt.mockResolvedValue(null);
   boundary.resources.mockResolvedValue([{ timezone: 'America/Lima' }]);
   boundary.eventTypes.mockResolvedValue([]);
   boundary.calendar.mockResolvedValue({ bookings: [], tagOptions: [] });
@@ -192,6 +198,7 @@ describe('scheduling read authority inventory', () => {
         'bookings/+server.ts',
         'bookings/[id]/+server.ts',
         'bookings/[id]/complete/+server.ts',
+        'bookings/[id]/service-correction/+server.ts',
         'calendar/+server.ts',
         'event-kinds/+server.ts',
         'event-types/+server.ts',
@@ -224,9 +231,31 @@ describe('scheduling read authority inventory', () => {
       expect(boundary.db).not.toHaveBeenCalled();
       expect(boundary.bookings).not.toHaveBeenCalled();
       expect(boundary.detail).not.toHaveBeenCalled();
+      expect(boundary.correctionReceipt).not.toHaveBeenCalled();
       expect(boundary.slots).not.toHaveBeenCalled();
     });
   }
+
+  it('reads a correction receipt with the authorized org context and never caches it', async () => {
+    allow('scheduling');
+    const path = '/src/routes/api/scheduling/bookings/[id]/service-correction/+server.ts';
+    const bookingId = '00000000-0000-4000-8000-000000000149';
+    const receiptId = '00000000-0000-4000-8000-000000000001';
+    const fixture = event('/api/scheduling/bookings/fixture/service-correction', {
+      params: { id: bookingId },
+      url: new URL(`http://localhost/service-correction?receiptId=${receiptId}`),
+    });
+    boundary.correctionReceipt.mockResolvedValueOnce({ correctionId: receiptId });
+    const response = await handlers.get(path)!(fixture);
+    expect(response.headers.get('cache-control')).toContain('no-store');
+    expect(await response.json()).toEqual({ correctionId: receiptId });
+    expect(boundary.correctionReceipt).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: 'org-fixture' }),
+      bookingId,
+      receiptId,
+    );
+    await expect(handlers.get(path)!(fixture)).rejects.toMatchObject({ status: 404 });
+  });
 
   for (const suffix of ['bookings', 'bookings/[id]', 'calendar']) {
     it(`preserves authorized ${suffix} reads`, async () => {

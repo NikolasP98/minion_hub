@@ -38,4 +38,12 @@ describe('bookingHref', () => {
     pageData.permissions.permissions = ['crm:view', 'finance:view'];
     expect(bookingHref('b1')).toBeUndefined();
   });
+
+  test('retired services deep-link into the surviving visit and never the retired drawer', async () => {
+    const { retiredServiceHref } = await import('./booking-href');
+    pageData.permissions.permissions = ['scheduling:view'];
+    expect(retiredServiceHref('surviving', 'retired id')).toBe(
+      '/scheduling/calendar?booking=surviving&retiredService=retired%20id',
+    );
+  });
 });

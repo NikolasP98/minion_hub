@@ -374,6 +374,8 @@ async function eligibility(
       { type: 'sched_booking', id: booking.id, postedAt: booking.startTime },
       { now },
     );
+    // TODO(handoff): keep booking-specific owner unlock fail-closed until the
+    // approved record-ID route exists. See specs/149-booking-service-correction/plan.md.
     if (lock.locked) throw new BookingCorrectionError('record_locked');
     locks.push({ id: booking.id, lock });
   }

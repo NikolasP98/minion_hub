@@ -22,7 +22,10 @@ import {
 import { lockPosSettingsExclusive, lockPosSettingsShared } from './lock-key';
 import { currencyReadPolicy, requirePosCurrency } from './money';
 import { memoRequest } from '$server/db/request-memo';
-import { resolveFreshOperatorCapabilitiesForWriteInTransaction } from '../rbac.service';
+import {
+  resolveFreshCapabilitiesReadOnlyInTransaction,
+  resolveFreshOperatorCapabilitiesForWriteInTransaction,
+} from '../rbac.service';
 
 /**
  * POS settings normalization and admission. Every transaction-aware reader keeps
@@ -307,6 +310,16 @@ export type PosSettingsPatch = Omit<Partial<PosSettings>, 'requirements' | 'meth
 };
 
 /** A correction policy change must not also touch payment, fiscal or shift settings. */
+/** Page visibility only. The mutation independently locks and rechecks authority. */
+export async function canEditBookingServiceCorrectionWindow(ctx: CoreCtx): Promise<boolean> {
+  const profile = ctx.profileId;
+  if (!profile) return false;
+  const authority = await withOrgCore(ctx, (tx) =>
+    resolveFreshCapabilitiesReadOnlyInTransaction(tx, ctx.tenantId, profile),
+  );
+  return authority.membershipRole === 'owner' || authority.membershipRole === 'admin';
+}
+
 export async function setPosBookingServiceCorrectionWindow(
   ctx: CoreCtx,
   hours: number,

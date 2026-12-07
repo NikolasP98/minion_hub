@@ -55,7 +55,7 @@ export function correctionRefusal(cause: unknown) {
     not_found: m.sched_correction_error_not_found,
     forbidden: m.sched_correction_error_forbidden,
     stale_preview: m.sched_correction_error_stale,
-    already_corrected: m.sched_correction_error_stale,
+    already_corrected: m.sched_correction_error_already,
     key_reuse: m.sched_correction_error_stale,
     period_locked: m.sched_correction_error_period,
     record_locked: m.sched_correction_error_lock,

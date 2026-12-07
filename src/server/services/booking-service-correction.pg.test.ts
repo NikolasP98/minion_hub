@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
-import { is, SQL } from 'drizzle-orm';
+import { eq, is, SQL } from 'drizzle-orm';
 import { getTableConfig, PgDialect, type AnyPgTable } from 'drizzle-orm/pg-core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CoreCtx } from '$server/auth/core-ctx';
@@ -84,6 +84,7 @@ vi.mock('./rbac.service', async (load) => {
 });
 import {
   applyBookingServiceCorrection,
+  getBookingServiceCorrectionHint,
   previewBookingServiceCorrection,
 } from './booking-service-correction.service';
 
@@ -506,6 +507,17 @@ describe('booking service correction transaction', () => {
     expect(await one('select count(*)::int as n from stk_corrections')).toEqual({ n: 0 });
   });
 
+  it('hints only on the unlinked sale topology, never an intentional name mismatch', async () => {
+    const w = await world({ link: 'unlinked' });
+    const [booking] = await db.select().from(schedBookings).where(eq(schedBookings.id, w.booking));
+    expect(booking).toBeDefined();
+    await expect(getBookingServiceCorrectionHint(ctx, booking!)).resolves.toMatchObject({
+      bookingId: w.booking, lineId: w.line, productId: w.target, ticketId: w.sale,
+    });
+    await client.query('update pos_ticket_lines set booking_id=$1 where id=$2', [w.booking, w.line]);
+    await expect(getBookingServiceCorrectionHint(ctx, booking!)).resolves.toBeNull();
+  });
+
   it('fails closed on cross-org, outside-window and no-edit requests', async () => {
     const w = await world({ hoursAgo: 25 });
     const selection = { mode: 'in_place', toProductId: w.target };
@@ -560,6 +572,58 @@ describe('booking service correction transaction', () => {
     expect(
       await one("select count(*)::int as n from stk_entries where status='submitted'"),
     ).toEqual({ n: 1 });
+  });
+
+  it('leaves a plausible detached issue and the original issue untouched', async () => {
+    const w = await world();
+    const detached = randomUUID();
+    await client.query(
+      `insert into stk_entries (id,org_id,type,status,party_id,posted_at)
+        values ($1,$2,'issue','submitted',$3,now() - interval '1 minute')`,
+      [detached, org, w.party],
+    );
+    await client.query(
+      `insert into stk_ledger (org_id,entry_id,item_id,warehouse_id,qty_delta,qty_after,valuation_rate,value_delta)
+        values ($1,$2,$3,$4,-1,9,30,-30)`,
+      [org, detached, w.targetItem, w.warehouse],
+    );
+    await expect(
+      previewBookingServiceCorrection(ctx, w.booking, { mode: 'in_place', toProductId: w.target }),
+    ).rejects.toMatchObject({ code: 'manual_review', detail: { cause: 'potential_detached_issue' } });
+    expect(await one("select count(*)::int as n from stk_entries where status='submitted'"))
+      .toEqual({ n: 2 });
+    expect(await one('select count(*)::int as n from stk_corrections')).toEqual({ n: 0 });
+  });
+
+  it('refuses a locked accounting period even with manager authority', async () => {
+    const w = await world();
+    const selection = { mode: 'in_place', toProductId: w.target };
+    const preview = await previewBookingServiceCorrection(ctx, w.booking, selection);
+    await client.query(
+      "insert into pos_period_locks(org_id,period) values($1,to_char(now() at time zone 'America/Lima','YYYY-MM'))",
+      [org],
+    );
+    authority.manage = true;
+    await expect(
+      applyBookingServiceCorrection(ctx, w.booking, {
+        selection,
+        reason: 'Accounting period fixture',
+        previewHash: preview.previewHash,
+        operationKey: randomUUID(),
+      }, actor),
+    ).rejects.toMatchObject({ code: 'period_locked' });
+    expect(await one('select status from stk_entries')).toEqual({ status: 'submitted' });
+    expect(await one('select count(*)::int as n from stk_corrections')).toEqual({ n: 0 });
+  });
+
+  it('moves the existing sale link to the replacement without changing the frozen line amounts', async () => {
+    const w = await world({ link: 'original', replacement: 'accepted' });
+    const before = await immutableMoney();
+    const { answer } = await apply(w.booking, { mode: 'adopt', replacementBookingId: w.replacement });
+    expect(answer.receipt.saleLine).toMatchObject({ action: 'move_and_substitute', lineId: w.line });
+    expect(await one('select booking_id,fin_product_id from pos_ticket_lines where id=$1', [w.line]))
+      .toEqual({ booking_id: w.replacement, fin_product_id: w.target });
+    expect(await immutableMoney()).toEqual(before);
   });
 
   it('refuses an adoption across clients or with another live service charge', async () => {

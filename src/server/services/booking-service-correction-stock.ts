@@ -2,7 +2,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import type { CoreTx } from '$server/db/with-org-core';
 import type { SchedBooking } from '$server/db/pg-scheduling-schema';
-import { stkAccruals, stkBins, stkEntries, stkLedger } from '$server/db/pg-schema/stock';
+import { stkAccruals, stkBins, stkEntries, stkItems, stkLedger } from '$server/db/pg-schema/stock';
 import { checkpointsForBins, checkpointsForEntry } from './stock-checkpoints';
 import {
   planBookingReservationInTx,
@@ -272,12 +272,18 @@ export async function planBookingCorrectionStockInTx(
   if (action.issue || action.reserve)
     for (const row of recipe) {
       const available = onHand.get(binKey(row.itemId, row.warehouseId)) ?? 0;
-      if (available < Number(row.qty))
+      if (available < Number(row.qty)) {
+        const [item] = await tx
+          .select({ name: stkItems.name })
+          .from(stkItems)
+          .where(and(eq(stkItems.orgId, ctx.tenantId), eq(stkItems.id, row.itemId)));
         throw new BookingCorrectionError('negative_stock', {
           itemId: row.itemId,
+          item: item?.name ?? row.itemId,
           requested: row.qty,
           available,
         });
+      }
     }
   return {
     action,

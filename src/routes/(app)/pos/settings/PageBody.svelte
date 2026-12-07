@@ -179,6 +179,40 @@
   });
 
   const canManage = $derived(canAct('pos', 'manage'));
+  let correctionWindowDraft = $state('');
+  let correctionWindowBusy = $state(false);
+  let correctionWindowError = $state<string | null>(null);
+  const correctionWindowValue = $derived(
+    /^\d{1,4}$/.test(correctionWindowDraft) ? Number(correctionWindowDraft) : null,
+  );
+  const correctionWindowValid = $derived(
+    correctionWindowValue !== null && correctionWindowValue >= 1 && correctionWindowValue <= 8760,
+  );
+  $effect(() => {
+    correctionWindowDraft = String(data.settings.serviceCorrectionWindowHours);
+  });
+  async function saveCorrectionWindow() {
+    const value = correctionWindowValue;
+    if (!correctionWindowValid || value === null || correctionWindowBusy) return;
+    correctionWindowBusy = true;
+    correctionWindowError = null;
+    try {
+      const result = await fetchJson<{ settings: PageData['settings'] }>('/api/pos/settings', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          serviceCorrectionWindowHours: value,
+          expectedUpdatedAt: settingsUpdatedAt,
+        }),
+      });
+      settingsUpdatedAt = result.settings.updatedAt;
+      await invalidate('pos:settings');
+    } catch (error) {
+      correctionWindowError = error instanceof Error ? error.message : m.sched_write_failed();
+    } finally {
+      correctionWindowBusy = false;
+    }
+  }
 
   function slugId(label: string): string {
     return label
@@ -500,6 +534,35 @@
         label={m.pos_settings_shift_auto()}
         description={m.pos_settings_shift_auto_hint()}
       />
+    </section>
+
+    <section class="card max-w-4xl req-card">
+      <header class="card-h">
+        <span>{m.sched_correction_window()}</span>
+      </header>
+      <p class="t-caption">{m.sched_correction_window_help()}</p>
+      <div class="flex flex-wrap items-center gap-2">
+        <Input
+          inputmode="numeric"
+          maxlength={4}
+          aria-label={m.sched_correction_window()}
+          aria-invalid={!correctionWindowValid}
+          bind:value={correctionWindowDraft}
+          disabled={!data.canEditServiceCorrectionWindow || !canManage || correctionWindowBusy}
+        />
+        {#if data.canEditServiceCorrectionWindow && canManage}
+          <Button
+            variant="outline"
+            size="sm"
+            loading={correctionWindowBusy}
+            disabled={correctionWindowBusy ||
+              !correctionWindowValid ||
+              correctionWindowValue === data.settings.serviceCorrectionWindowHours}
+            onclick={saveCorrectionWindow}>{m.common_save()}</Button
+          >
+        {/if}
+      </div>
+      {#if correctionWindowError}<p role="alert" class="err-msg">{correctionWindowError}</p>{/if}
     </section>
 
     <section class="card max-w-4xl req-card">

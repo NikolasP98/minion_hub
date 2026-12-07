@@ -66,6 +66,13 @@
         {api.description}
       </p>
     {/if}
+    {#if toastProps.action}
+      <Button
+        variant="ghost"
+        size="xs"
+        {...api.getActionTriggerProps() as Record<string, unknown>}
+      >{toastProps.action.label}</Button>
+    {/if}
   </div>
   <Button
     variant="ghost"
