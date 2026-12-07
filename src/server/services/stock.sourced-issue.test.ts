@@ -213,6 +213,58 @@ describe('appointment stock checkpoint posting on embedded PostgreSQL', () => {
   }
   const realize = () => realizeAccruals(ctx, { source: 'booking', sourceId: BOOKING, actor });
 
+  it('releases exactly the realized accrual owned by a cancelled booking movement', async () => {
+    await fixture();
+    const posted = await realize();
+    if (!posted.entry) throw new Error('expected an issued booking movement');
+    const unrelated = randomUUID();
+    await client.query(
+      `insert into stk_accruals (org_id,source,source_id,fin_product_id,item_id,warehouse_id,
+        qty_consumption,qty,status,realized_entry_id) values ($1,'booking',$2,$3,$4,$5,2,2,'realized',$6)`,
+      [ORG, unrelated, PRODUCT, ITEM, WH, posted.entry.id],
+    );
+
+    await cancelEntry(ctx, posted.entry.id, actor);
+
+    const accrual = (id: string) =>
+      client.query(
+        'select status, realized_entry_id, released_at is not null as released from stk_accruals where source_id = $1',
+        [id],
+      );
+    expect((await accrual(BOOKING)).rows).toEqual([
+      { status: 'released', realized_entry_id: posted.entry.id, released: true },
+    ]);
+    expect((await accrual(unrelated)).rows).toEqual([
+      { status: 'realized', realized_entry_id: posted.entry.id, released: false },
+    ]);
+    expect((await counts()).qty).toBe('10');
+  });
+
+  it('rolls back the movement cancellation when the booking accrual cannot be released', async () => {
+    await fixture();
+    const posted = await realize();
+    if (!posted.entry) throw new Error('expected an issued booking movement');
+    const before = await counts();
+    await client.exec(`create function fixture_refuse_release() returns trigger language plpgsql as $$
+      begin raise exception 'fixture refuses release'; end; $$;
+      create trigger fixture_refuse_release before update on stk_accruals for each row
+      when (old.status = 'realized' and new.status = 'released') execute function fixture_refuse_release();`);
+    try {
+      await expect(cancelEntry(ctx, posted.entry.id, actor)).rejects.toThrow();
+      expect(await counts()).toEqual(before);
+      expect((await client.query('select status from stk_entries')).rows).toEqual([
+        { status: 'submitted' },
+      ]);
+      expect((await client.query('select status from stk_accruals')).rows).toEqual([
+        { status: 'realized' },
+      ]);
+    } finally {
+      await client.exec(
+        'drop trigger fixture_refuse_release on stk_accruals; drop function fixture_refuse_release()',
+      );
+    }
+  });
+
   it('at the exact cutoff issues only the uncounted item, releases the covered one, and retries once', async () => {
     vi.stubEnv('HUB_STOCK_CHECKPOINT_135_ORG_IDS', ORG);
     await fixture({ mixed: true });
