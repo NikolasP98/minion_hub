@@ -6,6 +6,7 @@ import { getParty } from '$server/services/party.service';
 import { getReplacementEntryId } from '$server/services/stock-corrections.service';
 import { isOrgOwner, recordLockForCtx } from '$server/services/record-locks.service';
 import { uuidParamOr404 } from '$server/utils/uuid-param';
+import { stockEntryCheckpointHistory } from '$server/services/stock-checkpoints';
 
 export const load: PageServerLoad = async ({ locals, params, depends }) => {
   uuidParamOr404(params.id);
@@ -26,6 +27,15 @@ export const load: PageServerLoad = async ({ locals, params, depends }) => {
 
   const itemById = new Map(items.map((i) => [i.id, i]));
   const warehouseById = new Map(warehouses.map((w) => [w.id, w]));
+  const history = await stockEntryCheckpointHistory(ctx, result.entry);
+  const checkpointHistory = history && {
+    timeZone: history.timeZone,
+    skips: history.skips.map((skip) => ({
+      ...skip,
+      item: itemById.get(skip.itemId)?.name ?? skip.itemId,
+      warehouse: warehouseById.get(skip.warehouseId)?.name ?? skip.warehouseId,
+    })),
+  };
   const party =
     result.entry.partyId && !isDenied(crm) ? await getParty(crm, result.entry.partyId) : null;
 
@@ -50,6 +60,7 @@ export const load: PageServerLoad = async ({ locals, params, depends }) => {
   return {
     stock: {
       entry: result.entry,
+      ...(checkpointHistory ? { checkpointHistory } : {}),
       replacementEntryId,
       lock,
       isOwner: lock ? await isOrgOwner(ctx).catch(() => false) : false,
