@@ -1,7 +1,7 @@
 {
   "before": {
     "size": [1280, 800],
-    "sha256": "b87ba365cfd30afa9fcbdf389c6908fea4a168925715125661ccdeb8ac01ce00",
+    "sha256": "060454684c30e4418efa7198f1d8413d2408ba46f129e5146ba404a8972a556f",
     "enter": [
       {
         "key": "Enter",
@@ -33,7 +33,7 @@
   },
   "after": {
     "size": [1280, 800],
-    "sha256": "9f2ef88a94d2578ba0df4643db35826e91af811bee2d196b622b36103f026bd7",
+    "sha256": "23b63a0e499a2fa4d3c4d9b10838a2723329641eb5676ae1dc167ac22cc7c0bb",
     "enter": [
       {
         "key": "Enter",
