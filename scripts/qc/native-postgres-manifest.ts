@@ -1230,10 +1230,11 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/stock-corrections.sql.integration.test.ts',
-      minimumAssertions: 17,
+      minimumAssertions: 18,
       exactAssertions: true,
       requiredBehaviors: [
         'stock corrections against PostgreSQL refuses a purchase correction under the organization lock policy (spec 140)',
+        'stock corrections against PostgreSQL absorbs both halves of a counted receipt quantity correction but still applies a rate correction',
         'stock corrections against PostgreSQL lets an owner unlock one locked purchase for exactly one correction (spec 140)',
         'stock corrections against PostgreSQL a webhook key lifts only its own locks and locks only receipts by id (spec 140)',
         'stock corrections against PostgreSQL two webhook keys hold the same record and date as separate locks (spec 140)',

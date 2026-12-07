@@ -43,6 +43,11 @@ import {
   restoreAfterSaleVoid,
 } from './stock-accruals.service';
 import {
+  checkpointsForBins,
+  checkpointsForEntry,
+  stockCheckpointsEnabled,
+} from './stock-checkpoints';
+import {
   createSourcedIssue,
   createSourcedIssueInTx,
   findEntryBySource,
@@ -69,6 +74,7 @@ import {
   type CreateIssueFromInvoiceLine,
 } from './stock.service';
 import {
+  binKey,
   consumptionToStockQty,
   edgesByParent,
   explodeIssueRoots,
@@ -1742,6 +1748,8 @@ export interface SaleVariantPlan {
   newByItem: Record<string, number>;
   /** Replacement issue lines: frozen originals minus the old product plus the new one. */
   newLines: FrozenLine[];
+  checkpointPhysicalAt?: Date;
+  checkpointByItem?: Record<string, string>;
   warehouseId: string | null;
   visitRows: { id: string; productId: string; qty: string }[];
 }
@@ -1927,6 +1935,25 @@ export async function planSaleVariantInTx(
   const newLines = transformFrozenIssueLines(frozenOriginal, oldMap, newMap, warehouseId).map(
     (l) => l,
   );
+  const checkpointsOn = stockCheckpointsEnabled(ctx.tenantId);
+  const checkpointPhysicalAt = live.entry.physicalAt ?? live.entry.postedAt;
+  if (
+    !checkpointsOn &&
+    live.entry.physicalAt &&
+    (await checkpointsForEntry(tx, ctx.tenantId, live.entry.id)).some(
+      (skip) => skip.phase === 'submit',
+    )
+  )
+    throw drift('the movement has stock checkpoint skips and checkpoints are switched off');
+  const covered =
+    checkpointsOn && checkpointPhysicalAt
+      ? await checkpointsForBins(
+          tx,
+          ctx.tenantId,
+          [...frozenOriginal, ...newLines].map((l) => binKey(l.itemId, l.fromWarehouseId)),
+          checkpointPhysicalAt,
+        )
+      : null;
   const shortfalls = await checkStockShortfallsTx(
     tx,
     ctx,
@@ -1949,6 +1976,14 @@ export async function planSaleVariantInTx(
     frozenOriginal,
     newLines,
     warehouseId,
+    ...(checkpointsOn && checkpointPhysicalAt ? { checkpointPhysicalAt } : {}),
+    ...(covered?.size
+      ? {
+          checkpointByItem: Object.fromEntries(
+            [...covered.values()].map((c) => [c.itemId, c.countLineId]),
+          ),
+        }
+      : {}),
   };
 }
 
@@ -2040,7 +2075,10 @@ export async function applySaleVariantPlanInTx(
         },
         opts.actor,
       );
-      const { entry } = await submitEntryInTx(tx, ctx, guard, draft.id, opts.actor, { bins });
+      const { entry } = await submitEntryInTx(tx, ctx, guard, draft.id, opts.actor, {
+        bins,
+        physicalAt: plan.checkpointPhysicalAt,
+      });
       replacementEntryId = entry.id;
       await stampTicketStockInTx(tx, ctx, ticket.id, {
         stockEntryId: entry.id,
