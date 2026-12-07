@@ -333,9 +333,7 @@ export const stkAccruals = pgTable(
     releasedAt: timestamp('released_at', { withTimezone: true }),
   },
   (t) => [
-    uniqueIndex('stk_accruals_org_source_item_uniq')
-      .on(t.orgId, t.source, t.sourceId, t.itemId)
-      .where(sql`status <> 'released'`),
+    uniqueIndex('stk_accruals_org_source_item_uniq').on(t.orgId, t.source, t.sourceId, t.itemId),
     index('stk_accruals_org_status_idx').on(t.orgId, t.status),
     index('stk_accruals_org_item_wh_status_idx').on(t.orgId, t.itemId, t.warehouseId, t.status),
     index('stk_accruals_source_idx').on(t.source, t.sourceId),

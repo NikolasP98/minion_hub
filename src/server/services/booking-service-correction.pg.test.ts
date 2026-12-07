@@ -169,7 +169,7 @@ beforeAll(async () => {
   for (const table of tables) await client.exec(fixtureDdl(table));
   await client.exec(`
     create unique index fixture_bin on stk_bins (org_id,item_id,warehouse_id);
-    create unique index fixture_live_accrual on stk_accruals (org_id,source,source_id,item_id) where status <> 'released';
+    create unique index fixture_live_accrual on stk_accruals (org_id,source,source_id,item_id);
     create unique index fixture_operation on stk_corrections (org_id,operation_key);
     create function public.pos_advisory_key_v1(text,text,text,text) returns bigint
       language sql immutable as 'select hashtextextended(concat_ws(''|'', $1,$2,$3,$4), 0)';
@@ -383,6 +383,30 @@ async function apply(id: string, selection: unknown, operationKey = randomUUID()
 }
 
 describe('booking service correction transaction', () => {
+  it('keeps the accrual conflict arbiter and archives a released shared ingredient exactly once', async () => {
+    const w = await world();
+    await client.query(
+      'update stk_consumption set item_id=$1,qty_per_unit=2 where fin_product_id=$2',
+      [w.oldItem, w.target],
+    );
+    const previous = await one<{ id: string }>('select id from stk_accruals');
+    const { answer } = await apply(w.booking, { mode: 'in_place', toProductId: w.target });
+    const archived = await one(`select "before"->'archivedAccruals'->0->>'id' as id,
+      "before"->'archivedAccruals'->0->>'status' as status,
+      "before"->'archivedAccruals'->0->>'realizedEntryId' as entry from stk_corrections`);
+    expect(archived).toEqual({ id: previous?.id, status: 'released', entry: w.entry });
+    expect(
+      await one('select item_id,realized_qty::text,realized_entry_id from stk_accruals'),
+    ).toEqual({
+      item_id: w.oldItem,
+      realized_qty: '2',
+      realized_entry_id: answer.receipt.issuedEntryId,
+    });
+    expect(await one('select qty::text from stk_bins where item_id=$1', [w.oldItem])).toEqual({
+      qty: '8',
+    });
+  });
+
   it('keeps the same booking, links the already sold target, and replaces only its proven issue', async () => {
     const w = await world({ link: 'unlinked', targetUnit: '1200' });
     const before = await immutableMoney();

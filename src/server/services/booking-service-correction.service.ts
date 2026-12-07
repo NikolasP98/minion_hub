@@ -774,7 +774,7 @@ export async function applyBookingServiceCorrection(
           })
           .where(and(eq(posTicketLines.orgId, org), eq(posTicketLines.id, sale.line.id)));
       }
-      const issuedEntryId = await applyBookingCorrectionStockInTx(
+      const { entryId: issuedEntryId, archivedAccruals } = await applyBookingCorrectionStockInTx(
         tx,
         ctx,
         guard,
@@ -796,7 +796,11 @@ export async function applyBookingServiceCorrection(
           previewHash,
           reason,
           actorId: profile,
-          before: { bookings: plan.snapshot.bookings, ticket: plan.snapshot.ticket },
+          before: {
+            bookings: plan.snapshot.bookings,
+            ticket: plan.snapshot.ticket,
+            archivedAccruals,
+          },
           intended: { selection },
           after: { ...plan.view, issuedEntryId },
           appliedAt: now,

@@ -331,11 +331,18 @@ export async function applyBookingCorrectionStockInTx(
   }
   if (second && first.bookingId !== keep.id)
     await releaseAccrualsInTx(tx, ctx, 'booking', first.bookingId);
-  if (action.retain) return null;
-  await replaceOpenBookingReservationInTx(tx, ctx, guard, keep.id, recipe, {
-    allowReleasedHistory: true,
-  });
-  if (!action.issue) return null;
+  if (action.retain) return { entryId: null, archivedAccruals: [] };
+  const archivedAccruals = await replaceOpenBookingReservationInTx(
+    tx,
+    ctx,
+    guard,
+    keep.id,
+    recipe,
+    {
+      archiveReleasedOverlap: true,
+    },
+  );
+  if (!action.issue) return { entryId: null, archivedAccruals };
   const warehouseId = recipe[0]?.warehouseId;
   if (!warehouseId) refuse('no_warehouse');
   const entry = await createServiceIssueInTx(tx, ctx, guard, {
@@ -356,5 +363,5 @@ export async function applyBookingCorrectionStockInTx(
   await submitEntryInTx(tx, ctx, guard, entry.id, actor);
   const count = await settleCheckpointBookingAccruals(tx, orgId, keep.id, entry.id);
   if (count !== recipe.length) refuse('stock_result_changed');
-  return entry.id;
+  return { entryId: entry.id, archivedAccruals };
 }

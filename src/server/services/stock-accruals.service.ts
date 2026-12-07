@@ -433,8 +433,8 @@ export async function replaceOpenBookingReservationInTx(
   guard: StockWriteGuard,
   bookingId: string,
   rows: PlannedAccrual[],
-  options?: { allowReleasedHistory: true },
-): Promise<void> {
+  options?: { archiveReleasedOverlap: true },
+): Promise<StkAccrual[]> {
   assertStockWriteGuard(tx, ctx, guard);
   const source = and(
     eq(stkAccruals.orgId, ctx.tenantId),
@@ -445,7 +445,7 @@ export async function replaceOpenBookingReservationInTx(
   if (
     existing.some(
       (row) =>
-        row.status !== 'open' && !(options?.allowReleasedHistory && row.status === 'released'),
+        row.status !== 'open' && !(options?.archiveReleasedOverlap && row.status === 'released'),
     )
   )
     throw new StockError('booking stock is already settled', 'manual_review');
@@ -456,7 +456,27 @@ export async function replaceOpenBookingReservationInTx(
   )
     throw new StockError('recipe belongs to a different source', 'manual_review');
   await tx.delete(stkAccruals).where(and(source, eq(stkAccruals.status, 'open')));
+  // Preserve the active source/item uniqueness and every old SQL conflict
+  // arbiter. The correction must store these complete released rows in its
+  // immutable receipt before the surrounding transaction can commit.
+  const archived =
+    options?.archiveReleasedOverlap && rows.length
+      ? await tx
+          .delete(stkAccruals)
+          .where(
+            and(
+              source,
+              eq(stkAccruals.status, 'released'),
+              inArray(
+                stkAccruals.itemId,
+                rows.map((row) => row.itemId),
+              ),
+            ),
+          )
+          .returning()
+      : [];
   if (rows.length) await tx.insert(stkAccruals).values(rows);
+  return archived;
 }
 
 /** Cancel / no-show path: open rows → released. Idempotent. */

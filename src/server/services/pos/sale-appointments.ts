@@ -183,7 +183,7 @@ export async function unchargedAppointmentsInTx(
       and(
         eq(schedBookings.orgId, orgId),
         sql`(${sameClient})`,
-        notInArray(schedBookings.status, UNCHARGEABLE_STATUSES),
+        notInArray(schedBookings.status, [...UNCHARGEABLE_STATUSES]),
         sql`${schedBookings.startTime} between ${from} and ${to}`,
         sql`not exists (select 1 from ${posTicketLines} l join ${posTickets} t on t.id = l.ticket_id and t.org_id = l.org_id where l.org_id = ${orgId} and l.booking_id = ${schedBookings.id} and l.kind = 'service' and l.plan_id is null and t.status = 'submitted')`,
       ),

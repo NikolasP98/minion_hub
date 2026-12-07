@@ -14,13 +14,9 @@ alter table public.stk_corrections
     or (kind in ('receipt_replace', 'receipt_chain') and source_type = 'stock_receipt' and source_entry_id is not null and replacement_entry_id is not null)
     or (kind = 'booking_service' and source_type = 'sched_booking'));
 
--- A correction may retain the same ingredient in the active recipe. Preserve
--- the released row as history but keep one current row per source and item.
--- No deployed writer targets the old index as an ON CONFLICT arbiter.
-drop index public.stk_accruals_org_source_item_uniq;
-create unique index stk_accruals_org_source_item_uniq
-  on public.stk_accruals (org_id, source, source_id, item_id)
-  where status <> 'released';
+-- Keep the existing accrual conflict arbiter. When a corrected recipe reuses
+-- an ingredient, the transaction archives the exact released row in the
+-- immutable correction receipt before replacing the projected reservation.
 
 -- Generic org default only. No tenant data or rollout setting is changed here.
 alter table public.pos_settings
