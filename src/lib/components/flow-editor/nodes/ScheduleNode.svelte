@@ -3,7 +3,11 @@
   import { Handle, Position } from '@xyflow/svelte';
   import type { NodeProps } from '@xyflow/svelte';
   import type { ScheduleNodeData } from '$lib/state/features/flow-editor.svelte';
-  import { openNodeContextMenu, openNodeConfig } from '$lib/state/features/flow-editor.svelte';
+  import {
+    canEditFlow,
+    openNodeContextMenu,
+    openNodeConfig,
+  } from '$lib/state/features/flow-editor.svelte';
   import { Clock, Settings2 } from 'lucide-svelte';
   import * as m from '$lib/paraglide/messages';
 
@@ -40,8 +44,8 @@
     <Button
       variant="ghost"
       class="shrink-0 text-muted/60 hover:text-foreground transition-colors"
-      title={m.flownode_configureSchedule()}
-      aria-label={m.flownode_configureSchedule()}
+      title={canEditFlow() ? m.flownode_configureSchedule() : m.flow_inspectNode()}
+      aria-label={canEditFlow() ? m.flownode_configureSchedule() : m.flow_inspectNode()}
       onclick={(e) => {
         e.stopPropagation();
         openNodeConfig(id);

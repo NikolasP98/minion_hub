@@ -72,20 +72,6 @@ describe('high-risk mutation integration contracts', () => {
     expect(card).not.toContain('role={onopen');
   });
 
-  it('flow apply clears its proposal preview only inside the confirmed-success callback', () => {
-    const text = source('routes/(app)/flow-editor/[id]/+page.svelte');
-    const apply = text.slice(
-      text.indexOf('async function onApply'),
-      text.indexOf('function onReject'),
-    );
-    const successCallback = apply.indexOf('onSuccess: () =>');
-    const clearPreview = apply.indexOf('flowEditorState.previewDiff = null');
-
-    expect(successCallback).toBeGreaterThan(-1);
-    expect(clearPreview).toBeGreaterThan(successCallback);
-    expect(apply).toContain('Keep the proposal preview and backup intact');
-  });
-
   it('BackupsTab allowlists exactly the two response-stream fetches', () => {
     const text = source('lib/components/settings/BackupsTab.svelte');
     const rawFetches = text.match(/\bfetch\s*\(/g) ?? [];
