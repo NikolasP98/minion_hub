@@ -80,9 +80,9 @@ beforeEach(() => {
   h.wheres = [];
   h.sets = [];
   gatewayCall.mockReset();
-  resolveGateway.mockReset().mockImplementation((orgId: string) =>
-    reminderGatewayFixture(orgId, 'acct', gatewayCall),
-  );
+  resolveGateway
+    .mockReset()
+    .mockImplementation((orgId: string) => reminderGatewayFixture(orgId, 'acct', gatewayCall));
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
@@ -116,7 +116,9 @@ describe('processOrgReminders final write', () => {
     expect(r.failed).toBe(1);
     expect(h.sets[0]).toMatchObject({
       status: 'failed',
-      error: expect.stringContaining('No production gateway could be resolved for this organization'),
+      error: expect.stringContaining(
+        'No production gateway could be resolved for this organization',
+      ),
     });
     expect(resolveGateway).toHaveBeenCalledWith('org-1', 'prd');
     expect(gatewayCall).not.toHaveBeenCalled();
