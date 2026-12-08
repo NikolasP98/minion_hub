@@ -660,6 +660,18 @@ export const NATIVE_POSTGRES_MANIFEST = {
   ],
   'qa-native': [
     {
+      file: 'src/server/services/org-apps.sql.integration.test.ts',
+      minimumAssertions: 5,
+      exactAssertions: true,
+      requiredBehaviors: [
+        'organization apps on PostgreSQL backfills every preexisting org and preserves all rows when the exact migration is repeated',
+        'organization apps on PostgreSQL restricts select, insert and delete to the app ledger organization scope',
+        'organization apps on PostgreSQL seeds both apps for the legacy creator without changing its transaction scope',
+        'organization apps on PostgreSQL seeds both apps on bootstrap and on provisioning including a successful retry',
+        'organization apps on PostgreSQL adds and removes an app idempotently with attribution under the real write policies',
+      ],
+    },
+    {
       file: 'src/server/services/organization-branding.sql.integration.test.ts',
       minimumAssertions: 8,
       requiredBehaviors: [
@@ -1218,10 +1230,11 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/stock-corrections.sql.integration.test.ts',
-      minimumAssertions: 17,
+      minimumAssertions: 18,
       exactAssertions: true,
       requiredBehaviors: [
         'stock corrections against PostgreSQL refuses a purchase correction under the organization lock policy (spec 140)',
+        'stock corrections against PostgreSQL absorbs both halves of a counted receipt quantity correction but still applies a rate correction',
         'stock corrections against PostgreSQL lets an owner unlock one locked purchase for exactly one correction (spec 140)',
         'stock corrections against PostgreSQL a webhook key lifts only its own locks and locks only receipts by id (spec 140)',
         'stock corrections against PostgreSQL two webhook keys hold the same record and date as separate locks (spec 140)',

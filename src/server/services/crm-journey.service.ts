@@ -9,6 +9,7 @@ import type { CoreCtx } from '$server/auth/core-ctx';
 import { bothEnabled } from './modules.service';
 import { setContactCustomField, type JsonValue } from './crm-contacts.service';
 import { getOpenRouterModel } from '$server/llm';
+import { DEFAULT_AI_MODEL } from '$server/default-ai-model';
 import { depositMatchSql, depositSortKeySql, notDepositMatchSql } from './crm-deposit-rule';
 import { resolveDepositRule } from './crm-settings.service';
 
@@ -37,10 +38,7 @@ export interface Milestone {
 }
 
 const JOURNEY_MODEL =
-  env.CRM_JOURNEY_MODEL ||
-  env.CRM_FUNNEL_MODEL ||
-  env.NOTES_POLISH_MODEL ||
-  'google/gemini-2.5-flash';
+  env.CRM_JOURNEY_MODEL || env.CRM_FUNNEL_MODEL || env.NOTES_POLISH_MODEL || DEFAULT_AI_MODEL;
 
 /** Deterministic milestones from structured events (no model). Newest first. */
 async function deterministicMilestones(

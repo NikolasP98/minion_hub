@@ -1,7 +1,14 @@
+import {
+  FLOW_ACTOR_HEADER,
+  FLOW_ORG_HEADER,
+  FLOW_VERSION_CONFLICT,
+  flowVersion,
+} from '$lib/flows/editor-scope';
 import type { RequestHandler } from '@sveltejs/kit';
 import { json, error } from '@sveltejs/kit';
 import { flows } from '$server/db/pg-schema/flows';
 import { and, eq } from 'drizzle-orm';
+import { nextFlowWriteVersion } from '$server/db/flow-write-version';
 import { invalidateTags, tags } from '@minion-stack/cache';
 import { requireAuth } from '$server/auth/authorize';
 import { getFlowsCtx, type FlowsCtx } from '$server/auth/flows-ctx';
@@ -46,26 +53,58 @@ export const GET: RequestHandler = async ({ locals, params }) => {
 };
 
 export const PUT: RequestHandler = async ({ locals, params, request }) => {
-  requireAuth(locals);
+  const actor = requireAuth(locals);
   const ctx = await getFlowsCtx(locals);
   if (!ctx) throw error(401);
-
-  const existing = await requireFlowInOrg(ctx.tenantId, params.id!, ctx);
+  const expectedOrg = request.headers.get(FLOW_ORG_HEADER);
+  if (expectedOrg && expectedOrg !== ctx.tenantId) throw error(409, 'Flow organization changed');
+  const expectedActor = request.headers.get(FLOW_ACTOR_HEADER);
+  if (expectedActor && expectedActor !== actor.id) throw error(409, 'Flow editor changed');
 
   const body = await request.json();
-  const { name, nodes, edges, active } = body as { name?: string; nodes?: unknown[]; edges?: unknown[]; active?: boolean };
+  const { name, nodes, edges, active, expectedUpdatedAt } = body as {
+    name?: string;
+    nodes?: unknown[];
+    edges?: unknown[];
+    active?: boolean;
+    expectedUpdatedAt?: unknown;
+  };
+  const expectedVersion = flowVersion(expectedUpdatedAt);
+  if (expectedUpdatedAt !== undefined && expectedVersion === undefined) {
+    throw error(400, 'Invalid flow version');
+  }
 
-  const updates: Record<string, unknown> = { updatedAt: Date.now() };
-  if (name !== undefined) updates.name = name;
-  if (nodes !== undefined) updates.nodes = JSON.stringify(nodes);
-  if (edges !== undefined) updates.edges = JSON.stringify(edges);
-  if (active !== undefined) updates.active = active;
-
-  await withOrgCore(ctx, (tx) => tx.update(flows).set(updates).where(eq(flows.id, existing.id)));
+  const target = and(eq(flows.id, params.id!), eq(flows.tenantId, ctx.tenantId));
+  const saved = await withOrgCore(ctx, async (tx) => {
+    // Read the version and write under the same row lock. This identifies the
+    // exact version a successful PUT replaced, even with two independent editors.
+    const [previous] = await tx
+      .select({ updatedAt: flows.updatedAt })
+      .from(flows)
+      .where(target)
+      .for('update');
+    if (!previous) throw error(404, 'Flow not found');
+    if (expectedVersion !== undefined && previous.updatedAt !== expectedVersion) {
+      throw error(409, { message: 'The saved flow changed', code: FLOW_VERSION_CONFLICT });
+    }
+    const [committed] = await tx
+      .update(flows)
+      .set({
+        updatedAt: nextFlowWriteVersion(),
+        ...(name !== undefined ? { name } : {}),
+        ...(nodes !== undefined ? { nodes: JSON.stringify(nodes) } : {}),
+        ...(edges !== undefined ? { edges: JSON.stringify(edges) } : {}),
+        ...(active !== undefined ? { active } : {}),
+      })
+      .where(target)
+      .returning({ updatedAt: flows.updatedAt, name: flows.name });
+    if (!committed) throw error(404, 'Flow not found');
+    return { ...committed, previousUpdatedAt: previous.updatedAt };
+  });
 
   await invalidateTags(tags.tenantDomain(ctx.tenantId, 'flows'));
 
-  return json({ ok: true });
+  return json({ ok: true, ...saved });
 };
 
 export const DELETE: RequestHandler = async ({ locals, params }) => {

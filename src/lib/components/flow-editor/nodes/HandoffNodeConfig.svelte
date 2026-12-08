@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Select } from '$lib/components/ui';
+  import { NumberInput, Select } from '$lib/components/ui';
   import { flowEditorState, updateNodeData } from '$lib/state/features/flow-editor.svelte';
   import type {
     HandoffNodeData,
@@ -69,15 +69,19 @@
   <!-- Spec 043: suggested replies come from a model; the runner sends 0 for an org without `ai`. -->
   {#if hasFeature('ai')}
     <label class="flex flex-col gap-1">
-      <span class="text-[length:var(--font-size-caption)] font-medium text-foreground"
+      <span
+        id="{uid}-suggestions"
+        class="text-[length:var(--font-size-caption)] font-medium text-foreground"
         >Suggested replies</span
       >
-      <input
-        type="number"
-        min="0"
-        max="5"
+      <NumberInput
+        presentation="bare"
+        labelledBy="{uid}-suggestions"
+        min={0}
+        max={5}
         class="text-xs bg-bg3 border border-border rounded px-2 py-1 text-foreground"
-        value={data.suggestionCount ?? 3}
+        binding="controlled"
+        nativeValue={data.suggestionCount ?? 3}
         oninput={(e) => set('suggestionCount', Number((e.target as HTMLInputElement).value))}
       />
     </label>

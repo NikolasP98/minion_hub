@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   perms: vi.fn(),
   explicit: vi.fn(),
   moduleStates: vi.fn(),
+  orgAppsRows: vi.fn(),
   enforced: { list: [] as string[] },
   planRows: vi.fn(),
   prefs: vi.fn(),
@@ -51,11 +52,19 @@ vi.mock('@minion-stack/cache', async (orig) => ({
   cached: (_key: unknown, _opts: unknown, load: () => unknown) => load(),
 }));
 vi.mock('$server/db/pg-client', () => ({
-  // Only the entitlements plan lookup executes SQL in this suite (spec 043).
   getCoreDb: () => ({ execute: mocks.planRows }),
-  // ambientOrgTxHandle's handle — never reached here (no POS GET in this suite).
-  getOrgTransactionDb: vi.fn(),
+  getOrgTransactionDb: () => ({
+    transaction: async (run: (tx: unknown) => Promise<unknown>) =>
+      run({
+        execute: async () => [],
+        select: () => ({ from: () => ({ where: mocks.orgAppsRows }) }),
+      }),
+  }),
 }));
+vi.mock('$server/services/org-apps.service', async (original) => {
+  const service = await original<typeof import('$server/services/org-apps.service')>();
+  return { ...service, listOrgApps: vi.fn(service.listOrgApps) };
+});
 vi.mock('$server/supabase', () => ({ supabaseAdmin: () => ({ from: mocks.globalOrg }) }));
 vi.mock('$server/services/server.service', () => ({ upsertServer: mocks.upsert }));
 vi.mock('$server/services/hosts.service', () => ({ loadHostsForUser: vi.fn() }));
@@ -96,6 +105,7 @@ vi.mock('$server/services/gateway.pg.service', () => ({
 
 import { handle } from './hooks.server';
 import { currentAiUsageScope } from '$server/ai-usage';
+import { listOrgApps } from '$server/services/org-apps.service';
 
 // SvelteKit's real sequence requires the request store normally opened by its server.
 const kitRuntimePath = '@sveltejs/kit/internal/server';
@@ -165,6 +175,7 @@ beforeEach(() => {
   mocks.writeCap.mockReturnValue(null);
   mocks.hasCap.mockResolvedValue(false);
   mocks.moduleStates.mockReturnValue({});
+  mocks.orgAppsRows.mockResolvedValue([{ app: 'clinic' }, { app: 'extras' }]);
   mocks.perms.mockReturnValue([]);
   mocks.explicit.mockReturnValue(undefined);
   mocks.enforced.list = [];
@@ -562,6 +573,7 @@ describe('plan-gated pages through the module guard', () => {
       'marketplace.dashboard:view',
       'crm:view',
       'crm.dashboard:view',
+      'users:manage',
     ]);
     const input = event(path, 'GET');
     (input as { route: { id: string } }).route = { id: '/(app)/x' };
@@ -630,4 +642,37 @@ describe('plan-gated pages through the module guard', () => {
     mocks.planRows.mockResolvedValue([{ kind: 'business', plan_key: 'premium' }]);
     expect(await at()).toBe('/es/agents/autonomous');
   });
+
+  it('an org with only Extras cannot open CRM but keeps Settings → Team and Home', async () => {
+    mocks.orgAppsRows.mockResolvedValue([{ app: 'extras' }]);
+    expect(await open('/es/crm')).toMatchObject({ status: 404, locals: { orgApps: ['extras'] } });
+    expect((await open('/en/settings/team')).status).toBe(200);
+    expect((await open('/es/home')).status).toBe(200);
+    expect(mocks.orgAppsRows).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(['empty', 'database error', 'service rejection'] as const)(
+    'fails open and logs once per request when the app lookup returns %s',
+    async (mode) => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        if (mode === 'empty') mocks.orgAppsRows.mockResolvedValueOnce([]);
+        if (mode === 'database error')
+          mocks.orgAppsRows.mockRejectedValueOnce(new Error('DB down'));
+        if (mode === 'service rejection')
+          vi.mocked(listOrgApps).mockRejectedValueOnce(Error('down'));
+        expect(await open('/en/crm')).toMatchObject({
+          status: 200,
+          locals: { orgApps: undefined },
+        });
+        expect(
+          warn.mock.calls.filter(([message]) => String(message).startsWith('[org-apps]')),
+        ).toEqual([
+          [`[org-apps] ${mode === 'empty' ? 'empty' : 'unreadable'}`, { orgId: 'member-org' }],
+        ]);
+      } finally {
+        warn.mockRestore();
+      }
+    },
+  );
 });

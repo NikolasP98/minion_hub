@@ -31,7 +31,7 @@ const emitter: EmitterConfig = {
 // A synthetic ticket shaped exactly like what submitTicket persists: two
 // lines, a ticket-level discount, no customer -> the real-world common case
 // (anonymous-consumer boleta below S/700).
-const ticket = { subtotal: '237.80', total: '227.80' }; // S/10 ticket-level discount
+const ticket = { subtotal: '237.80', total: '227.80', submittedAt: new Date() }; // S/10 ticket-level discount
 const lines = [
   { description: 'Servicio de prueba 1', qty: '1', total: '118' },
   { description: 'Servicio de prueba 2', qty: '2', total: '119.80' },
@@ -51,6 +51,7 @@ const { invoice, docRequired } = ticketToEmission(
   allocation,
   emitter,
   igvRate,
+  'America/Lima',
 );
 
 console.log(

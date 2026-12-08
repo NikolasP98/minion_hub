@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { Select } from '$lib/components/ui';
+  import { NumberInput, Select } from '$lib/components/ui';
   import { flowEditorState, updateNodeData } from '$lib/state/features/flow-editor.svelte';
   import type { ScheduleNodeData } from '$lib/state/features/flow-editor.svelte';
   import * as m from '$lib/paraglide/messages';
 
   let { nodeId }: { nodeId: string } = $props();
   const uid = $props.id();
+  const intervalLabelId = `${uid}-interval`;
 
   const node = $derived(flowEditorState.nodes.find((n) => n.id === nodeId));
   const data = $derived((node?.data ?? {}) as ScheduleNodeData);
@@ -20,23 +21,26 @@
 <div class="px-3 py-3 flex flex-col gap-3">
   <div class="flex flex-col gap-1">
     <span
-      id="{uid}-every"
-      class="text-[length:var(--font-size-caption)] font-medium text-foreground">Run every</span
+      id={intervalLabelId}
+      class="text-[length:var(--font-size-caption)] font-medium text-foreground"
+      >{m.flowcfg_runEvery()}</span
     >
     <div class="flex items-center gap-2">
-      <input
-        type="number"
-        min="1"
+      <NumberInput
+        presentation="bare"
+        labelledBy={intervalLabelId}
+        min={1}
         class="w-20 text-xs bg-bg3 border border-border rounded px-2 py-1 text-foreground"
-        value={typeof data.every === 'number' ? data.every : 1}
+        binding="controlled"
+        nativeValue={typeof data.every === 'number' ? data.every : 1}
         oninput={(e) => {
           const v = Number((e.target as HTMLInputElement).value);
           set({ every: Number.isFinite(v) && v > 0 ? v : 1 });
         }}
       />
       <Select
-        labelledBy="{uid}-every"
         size="sm"
+        aria-label={m.flowcfg_scheduleUnit()}
         class="text-xs bg-bg3 border border-border rounded px-2 py-1 text-foreground"
         fieldClass="min-w-0 flex-1"
         value={unit}

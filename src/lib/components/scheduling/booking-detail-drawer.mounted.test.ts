@@ -10,7 +10,7 @@
  *   3. completing a visit hands the dialog only its live members.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
 
 vi.mock('$app/state', async (original) => {
   const actual = await original<typeof import('$app/state')>();
@@ -302,7 +302,7 @@ describe('a refused write says why, never a status number (spec 158)', () => {
       products: [{ productId: 'p1', name: 'Crema', unitPrice: 10, qty: 1, paid: false }],
     });
     const view = render(BookingDetailDrawer, props('V1'));
-    await view.findAllByRole('button', { name: 'Move down' });
+    await view.findByRole('button', { name: 'Actions for Service V1' });
     return view;
   };
   const reply = (status: number, body: unknown) => () => Response.json(body, { status });
@@ -312,23 +312,32 @@ describe('a refused write says why, never a status number (spec 158)', () => {
       expect(bad).not.toBeNull();
       return bad!.textContent!.trim();
     });
-  /** Services' Remove buttons come first in the DOM, the product's last. */
-  const removeButtons = (view: Awaited<ReturnType<typeof mountVisit>>) =>
-    view.getAllByRole('button', { name: 'Remove' });
+  const chooseServiceAction = async (
+    view: Awaited<ReturnType<typeof mountVisit>>,
+    serviceId: string,
+    action: string,
+  ) => {
+    const name = `Actions for Service ${serviceId}`;
+    const opener = view.getByRole('button', { name });
+    opener.focus();
+    await fireEvent.click(opener);
+    const menu = await view.findByRole('menu', { name });
+    await waitFor(() => expect(menu.ownerDocument.activeElement).toBe(menu));
+    const item = within(menu).getByRole('menuitem', { name: action });
+    await fireEvent.pointerDown(item, { pointerType: 'touch' });
+    await fireEvent.click(item);
+  };
   const removeService = async (view: Awaited<ReturnType<typeof mountVisit>>) => {
-    await fireEvent.click(removeButtons(view)[1]);
+    await chooseServiceAction(view, 'V2', 'Remove');
     const dialog = await view.findByRole('alertdialog');
-    const confirm = Array.from(dialog.querySelectorAll('button')).find(
-      (b) => b.textContent?.trim() === 'Remove',
-    );
-    await fireEvent.click(confirm!);
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
     return dialog;
   };
 
   it('reorder refused with 403 reads "no permission"', async () => {
     const view = await mountVisit();
     net.writeReply = reply(403, ENGLISH_403);
-    await fireEvent.click(view.getAllByRole('button', { name: 'Move down' })[0]);
+    await chooseServiceAction(view, 'V1', 'Move down');
     expect(await errLine(view)).toBe("You don't have permission for this.");
     expect(view.container.textContent).not.toContain('403');
   });
@@ -362,17 +371,14 @@ describe('a refused write says why, never a status number (spec 158)', () => {
   it('remove product refused with 500 reads the generic sentence', async () => {
     const view = await mountVisit();
     net.writeReply = reply(500, { message: 'Internal Error' });
-    const buttons = removeButtons(view);
-    await fireEvent.click(buttons[buttons.length - 1]);
+    await fireEvent.click(view.getByRole('button', { name: 'Remove' }));
     expect(await errLine(view)).toBe('The change could not be saved. Please try again.');
   });
 
   it('separate on a network failure reads the generic sentence, not "Failed to fetch"', async () => {
     const view = await mountVisit();
     net.throws = true;
-    await fireEvent.click(
-      view.getAllByRole('button', { name: 'Separate into its own appointment' })[0],
-    );
+    await chooseServiceAction(view, 'V1', 'Separate into its own appointment');
     expect(await errLine(view)).toBe('The change could not be saved. Please try again.');
   });
 });

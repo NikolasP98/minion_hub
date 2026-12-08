@@ -38,6 +38,46 @@ describe('shouldApplyOrganizationRouteGuards — organization recovery boundary'
   });
 });
 
+describe('spec 156 apps affect pages only', () => {
+  const business = { kind: 'business' as const, moduleStates: {} };
+
+  test.each([
+    '/finances/invoices',
+    '/stock/items',
+    '/pos/sell',
+    '/pos/appointments',
+    '/sales',
+    '/scheduling/calendar',
+    '/team',
+    '/crm',
+    '/socials',
+  ])('%s requires Clinic', (path) => {
+    expect(isAppRouteBlocked(path, { ...business, apps: ['extras'] })).toBe(true);
+    expect(isAppRouteBlocked(path, { ...business, apps: ['clinic'] })).toBe(false);
+  });
+
+  test('base pages, Extras, and the existing kind and platform plan gates are independent', () => {
+    const withoutClinic = { ...business, apps: ['extras'] };
+    for (const path of [
+      '/settings/team',
+      '/workforce',
+      '/home',
+      '/overview',
+      '/memberships',
+      '/support',
+    ]) {
+      expect(isAppRouteBlocked(path, withoutClinic)).toBe(false);
+    }
+    expect(isAppRouteBlocked('/pulse', { ...withoutClinic, kind: 'personal' })).toBe(false);
+    expect(isAppRouteBlocked('/settings/team', { ...withoutClinic, kind: 'personal' })).toBe(true);
+    for (const path of ['/agents', '/workforce']) {
+      expect(isAppRouteBlocked(path, { ...withoutClinic, features: [] })).toBe(true);
+      expect(isAppRouteBlocked(path, { ...withoutClinic, features: ['ai'] })).toBe(false);
+    }
+    expect(isAppRouteBlocked('/memberships', { ...business, apps: ['clinic'] })).toBe(true);
+  });
+});
+
 describe('isAppRouteBlocked — locale + longest-prefix composition (R6: canonicalization stays separate)', () => {
   test('locale-prefixed path resolves the same as its canonical form', () => {
     const ctx = { kind: 'business' as const, moduleStates: {} };

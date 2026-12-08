@@ -23,6 +23,7 @@ import {
   type SellChargeStorage,
 } from './sell-charge-handoff';
 import type { CartLine, SellCartSellable } from './SellCart.svelte';
+import type { CartAppointment } from './sell-appointments';
 
 export interface SellSessionIdentity {
   actorId: string;
@@ -49,6 +50,8 @@ export interface SellAccount {
     nextDue: { dueOn: string; amount: number } | null;
     scheduleIssue: 'invalid_rows' | 'principal_mismatch' | 'too_many_rows' | null;
   }>;
+  /** Spec 133: the client's appointments no live sale charges yet. */
+  appointments?: CartAppointment[];
 }
 
 interface SellSessionOptions {

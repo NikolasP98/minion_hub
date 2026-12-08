@@ -4,6 +4,64 @@ import { sql } from 'drizzle-orm';
 import { getCoreDb } from '$server/db/pg-client';
 import { checkRateLimit } from '$server/auth/rate-limit';
 import { normalizeChannelUserId } from '$server/identity/channel-claim.service';
+import { upsertNotification } from '$server/services/inbox/inbox.service';
+
+type CoreDb = ReturnType<typeof getCoreDb>;
+const OTHER_ORG = { claimed: false, holder: { gateway: 'another organization', accountId: '' } };
+
+/** One inbox alert per side of a refused cross-org claim. Never throws: the refusal must
+ *  still reach the gateway (an error answer makes it start the number anyway). */
+async function alertRefusedClaim(
+  db: CoreDb,
+  claim: {
+    number: string;
+    gatewayId: string;
+    gatewayName: string | null;
+    accountId: string;
+    orgId: string;
+  },
+  ownerOrgs: string[],
+): Promise<void> {
+  const masked = `…${claim.number.slice(-3)}`;
+  // TODO(handoff): Localize alert copy per viewer. This producer uses fixed Spanish
+  // like the existing inbox rules. See proposals/2026-12-06-whatsapp-claim-org-rule.md.
+  const sides = [
+    {
+      org: claim.orgId,
+      title: `WhatsApp ${masked} pertenece a otra organización · no se inició en ${claim.gatewayName ?? 'este gateway'}`,
+    },
+    ...ownerOrgs
+      .filter((org) => org !== claim.orgId)
+      .map((org) => ({
+        org,
+        title: `WhatsApp ${masked}: un gateway de otra organización intentó usar este número`,
+      })),
+  ];
+  for (const side of sides) {
+    try {
+      await upsertNotification(
+        { db, tenantId: side.org },
+        {
+          scope: 'role',
+          orgId: side.org,
+          capability: 'channels:manage',
+          kind: 'channel.whatsapp_claim_refused',
+          severity: 'critical',
+          title: side.title,
+          body: null,
+          href: '/settings?s=comms',
+          subjectType: 'whatsapp_number',
+          subjectId: masked,
+          // Fixed per number, asking gateway and side: the 5-minute retry never adds a row.
+          dedupeKey: `wa-claim-refused:${claim.number}:${claim.gatewayId}:${side.org}`,
+          data: { number: masked },
+        },
+      );
+    } catch (e) {
+      console.error('[whatsapp/claim] refused-claim alert failed', e);
+    }
+  }
+}
 
 /**
  * Gateway → hub: may this gateway account run this WhatsApp number? (meta proposal
@@ -50,8 +108,8 @@ export const POST: RequestHandler = async ({ locals, request }) => {
   const db = getCoreDb();
   // Same gateway resolution as /member: an ambiguous alias proves no gateway, and the
   // token's org must be this gateway's org.
-  const gateways = await db.execute<{ id: string; org_id: string | null }>(sql`
-    select id, org_id from gateway
+  const gateways = await db.execute<{ id: string; org_id: string | null; name: string | null }>(sql`
+    select id, org_id, name from gateway
     where legacy_server_id = ${serverId} or id::text = ${serverId} limit 2
   `);
   if (gateways.length !== 1 || gateways[0].org_id !== orgId) throw error(401, 'Unauthorized');
@@ -64,6 +122,29 @@ export const POST: RequestHandler = async ({ locals, request }) => {
       returning number
     `);
     return json({ released: released.length === 1 });
+  }
+
+  // Only the number's own organization may claim it (meta proposal
+  // 2026-12-06-whatsapp-claim-org-rule): allowed when the hub has no channel row for the
+  // number (first pairing), a row is this org's, or a row is on this gateway (its synced
+  // config carries the number, e.g. a gateway hosting another org's account).
+  // TODO(handoff): Validate accountOrgs at channel sync. The last clause relies on
+  // gateway-reported rows, which can be self-attested or stale. See
+  // proposals/2026-12-06-whatsapp-claim-org-rule.md.
+  // TODO(handoff): Add pairing proof before classifying ownership. Without it, an
+  // authenticated caller can probe ownership and generate alerts for distinct numbers.
+  // See proposals/2026-12-06-whatsapp-claim-org-rule.md.
+  const owners = await db.execute<{ tenant_id: string; gateway_id: string | null }>(sql`
+    select distinct tenant_id, gateway_id from channels
+    where type = 'whatsapp' and regexp_replace(account_id, '[^0-9]', '', 'g') = ${number}
+  `);
+  const claimInfo = { number, gatewayId, gatewayName: gateways[0].name, accountId, orgId };
+  if (
+    owners.length > 0 &&
+    !owners.some((o) => o.tenant_id === orgId || o.gateway_id === gatewayId)
+  ) {
+    await alertRefusedClaim(db, claimInfo, [...new Set(owners.map((o) => o.tenant_id))]);
+    return json(OTHER_ORG);
   }
 
   // The update only applies to this gateway's own claim (a repeat claim, or a pairing
@@ -93,7 +174,8 @@ export const POST: RequestHandler = async ({ locals, request }) => {
   // (released between the two statements) is reported as a conflict anyway; the
   // gateway's next start or health check claims again.
   if (!holder || holder.org_id !== orgId) {
-    return json({ claimed: false, holder: { gateway: 'another organization', accountId: '' } });
+    if (holder?.org_id) await alertRefusedClaim(db, claimInfo, [holder.org_id]);
+    return json(OTHER_ORG);
   }
   return json({
     claimed: false,

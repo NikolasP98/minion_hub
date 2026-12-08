@@ -9,6 +9,7 @@ import { bothEnabled } from './modules.service';
 import { embedText, embedTexts, embeddingsEnabled, toVectorLiteral } from './embeddings';
 import { buildConversationText, isThin } from '$lib/components/crm/crm-similarity';
 import { getOpenRouterModel } from '$server/llm';
+import { DEFAULT_AI_MODEL } from '$server/default-ai-model';
 import { notDepositMatchSql, type DepositRule } from './crm-deposit-rule';
 import { resolveDepositRule } from './crm-settings.service';
 
@@ -29,10 +30,7 @@ const winAnalysisResultSchema = z.object({
 });
 
 const WIN_MODEL =
-  env.CRM_FUNNEL_MODEL ||
-  env.CRM_SENTIMENT_MODEL ||
-  env.NOTES_POLISH_MODEL ||
-  'google/gemini-2.5-flash';
+  env.CRM_FUNNEL_MODEL || env.CRM_SENTIMENT_MODEL || env.NOTES_POLISH_MODEL || DEFAULT_AI_MODEL;
 
 /** A conversation excerpt (Master-Brain corpus chunk) that justifies a win point. */
 export interface WinSource {

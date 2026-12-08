@@ -20,6 +20,7 @@ interface ClientAccessData {
   permissions?: { permissions?: string[]; pageRules?: Record<string, boolean> } | null;
   activeOrgKind?: OrgKind | null;
   moduleStates?: ModuleStates;
+  orgApps?: readonly string[];
 }
 
 function accessData(): ClientAccessData {
@@ -81,16 +82,16 @@ export function adminOnlyUrlHidden(pathname: string): boolean {
  * hotkey chords (GNav.svelte), and SettingsNav all route through this one
  * function, so kind-hidden modules (Team/Stock/POS/Workforce/… for personal
  * orgs) stop being offered client-side without duplicating the check at each
- * call site. Kind-only (no moduleStates) — the toggle-state gate stays
- * server-side via `locals.moduleStates`/the hook guard; this is a UI-offer
- * check, not the enforcement boundary.
+ * call site. The same snapshot includes module switches and org apps. This is
+ * a UI-offer check, not the enforcement boundary.
  */
 export function canViewPath(path: string): boolean {
   if (accessData().roleSimulation?.invalid)
     return canonicalPath(path.split(/[?#]/, 1)[0]) === '/account/home';
   // Spec 045: pages that only a gateway admin's pass can serve are not offered to anyone else.
   if (adminOnlyUrlHidden(path)) return false;
-  const kind = accessData().activeOrgKind;
+  const { activeOrgKind: kind, moduleStates = {}, orgApps: apps } = accessData();
+  const availability = { kind, moduleStates, apps };
   // Spec 037: an instance path is judged by its TARGET's kind visibility plus the
   // page grant AND the module floor (same `instanceAllowed` resolve + guards use),
   // so the sidebar never offers a link that would 403.
@@ -102,8 +103,7 @@ export function canViewPath(path: string): boolean {
     const m = resolveModuleForPath(hit.target);
     if (
       m &&
-      (!isModuleVisibleForKind(m.moduleId, kind) ||
-        !isModuleAvailable(m.moduleId, { kind, moduleStates: accessData().moduleStates ?? {} }))
+      (!isModuleVisibleForKind(m.moduleId, kind) || !isModuleAvailable(m.moduleId, availability))
     )
       return false;
     return instanceAllowed(hit.page, new Set(accessData().permissions?.permissions ?? []));
@@ -112,7 +112,7 @@ export function canViewPath(path: string): boolean {
   if (
     match &&
     (!isModuleVisibleForKind(match.moduleId, kind) ||
-      !isModuleAvailable(match.moduleId, { kind, moduleStates: accessData().moduleStates ?? {} }))
+      !isModuleAvailable(match.moduleId, availability))
   )
     return false;
   const nativeRule = accessData().permissions?.pageRules?.[canonical];

@@ -5,6 +5,7 @@ import { runTick } from '$server/services/bg-runtime';
 import { evaluateInboxRules } from '$server/services/inbox/evaluate';
 import { runDoorFollowUps } from '$server/services/doors-followup.service';
 import { reapStaleSends } from '$server/services/stale-sends.service';
+import { runBookingLifecycleClock } from '$server/services/booking-lifecycle-clock.service';
 // Importing the service registers its bg-runtime handler (side effect).
 import '$server/services/groupchat.service';
 import '$server/services/brains.service';
@@ -69,7 +70,14 @@ export const GET: RequestHandler = async ({ request }) => {
     console.error('[jobs/tick] stale-send sweep failed', err instanceof Error ? err.name : 'error');
     staleSends = { error: 'stale_sends_failed' };
   }
-  const body = { ...res, inbox, followUps, staleSends };
+  const bookingLifecycle = await runBookingLifecycleClock();
+  const body = {
+    ...res,
+    inbox,
+    followUps,
+    staleSends,
+    ...(bookingLifecycle.length ? { bookingLifecycle } : {}),
+  };
   if (!hasError(body)) await pingHeartbeat();
   return json(body);
 };

@@ -4,6 +4,9 @@
   import { iconSizes, Button } from '$lib/components/ui';
   import {
     flowEditorState,
+    canEditFlow,
+    captureFlowScope,
+    isFlowScopeVisible,
     loadHistoryRun,
     type RunnerEvent,
   } from '$lib/state/features/flow-editor.svelte';
@@ -25,19 +28,22 @@
   let selectedId = $state<string | null>(null);
 
   async function load() {
-    const flowId = flowEditorState.flowId;
-    if (!flowId) return;
+    const scope = captureFlowScope();
+    if (!scope) return;
+    const flowId = scope.flowId;
+    runs = [];
+    selectedId = null;
     loading = true;
     loadError = null;
     try {
       const res = await fetch(`/api/flows/${recordPathSegment(flowId)}/runs`);
       if (!res.ok) throw new Error(`Failed to load history (HTTP ${res.status})`);
       const data = (await res.json()) as { runs?: Run[] };
-      runs = data.runs ?? [];
+      if (isFlowScopeVisible(scope)) runs = data.runs ?? [];
     } catch (e) {
-      loadError = e instanceof Error ? e.message : String(e);
+      if (isFlowScopeVisible(scope)) loadError = e instanceof Error ? e.message : String(e);
     } finally {
-      loading = false;
+      if (isFlowScopeVisible(scope)) loading = false;
     }
   }
 
@@ -111,7 +117,7 @@
         </p>
       {:else if runs.length === 0}
         <p class="px-2 py-4 text-[length:var(--font-size-caption)] italic text-muted/40">
-          {m.flownode_noRunsYetHitTestRun()}
+          {canEditFlow() ? m.flownode_noRunsYetHitTestRun() : m.flow_noRunsYet()}
         </p>
       {:else}
         <div class="space-y-1">

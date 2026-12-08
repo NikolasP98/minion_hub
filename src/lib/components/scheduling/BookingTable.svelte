@@ -23,6 +23,7 @@
   import { servicesTitle } from './visit';
   import type { MoveOpts } from './move-conflict';
   import { bookingStatusLabel } from './booking-status';
+  import { calendarBoxStatus } from './booking-lifecycle';
   import { bookingBoxColumns } from './booking-columns';
   import { BOOKINGS_TABLE, type BookingCustomValues } from './kit/booking-custom-values.svelte';
 
@@ -31,6 +32,7 @@
     resources,
     eventTypes,
     timeZone,
+    lifecycleToday,
     customValues,
     scopeKey,
     onopen,
@@ -45,6 +47,7 @@
     resources: CalendarResource[];
     eventTypes: Array<{ id: string; title: string }>;
     timeZone: string;
+    lifecycleToday?: string;
     customValues: BookingCustomValues;
     /** Org-scoped cache key for the table's custom cells. */
     scopeKey: string;
@@ -102,6 +105,7 @@
       resources,
       eventTypes,
       timeZone,
+      lifecycleToday,
       rows: boxes,
       editableStatus: onstatus !== undefined,
       editableStaff: onstaff !== undefined,
@@ -160,9 +164,10 @@
 >
   {#snippet cell(box, col)}
     {#if col.key === 'status'}
-      {@const tone = DEFAULT_STATUS_TONES[box.statusLead.status]}
+      {@const status = calendarBoxStatus(box, lifecycleToday, timeZone)}
+      {@const tone = DEFAULT_STATUS_TONES[status]}
       <Badge variant={tone ? 'semantic' : undefined} value={tone ?? undefined} size="sm"
-        >{bookingStatusLabel(box.statusLead.status)}</Badge
+        >{bookingStatusLabel(status, lifecycleToday !== undefined)}</Badge
       >
     {:else if col.key === 'service'}
       <span class="bt-service">

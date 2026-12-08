@@ -16,6 +16,15 @@ import {
   recordLockFor,
 } from './record-locks.service';
 import { CorrectionError } from './stock-corrections.logic';
+import {
+  checkpointBookingFacts,
+  checkpointsForBins,
+  recordSkips,
+  stockCheckpointsEnabled,
+  type StockCheckpointSkip,
+} from './stock-checkpoints';
+import { settleCheckpointBookingAccruals } from './stock-booking-settlement';
+import { issuedAtSaleOf, liveSaleMarkInTx } from './pos/sale-appointments';
 import { emitHubEvent } from '$server/events/emit';
 import {
   stkItems,
@@ -24,6 +33,8 @@ import {
   stkEntryLines,
   stkLedger,
   stkBins,
+  stkCounts,
+  stkCheckpointSkips,
   stkConsumption,
   stkItemComponents,
   type StkItem,
@@ -717,6 +728,10 @@ export interface StockPostingOptions {
   readonly entryId?: string;
   /** Server/approved manifest only; normal callers use now. */
   readonly postedAt?: Date;
+  /** The original movement's time for the new half of a stock correction. */
+  readonly physicalAt?: Date;
+  /** Only a receipt replacement whose quantity is unchanged in these bins may pass this. */
+  readonly checkpointExemptBins?: ReadonlySet<string>;
   readonly bins?: LockedBins;
   /** Spec 140: refuse when the organization's lock policy holds this receipt (the public cancel sets it; corrections check their own). */
   readonly checkRecordLock?: boolean;
@@ -725,6 +740,8 @@ export interface SubmitEntryOptions extends StockPostingOptions {
   /** Default false: a non-draft entry refuses `not_draft`. */
   readonly acceptSubmitted?: boolean;
   readonly expectedInvoice?: { invoiceId: string; lines: string[] };
+  /** A displayed no-deduction promise must never turn into a deduction on submit. */
+  readonly expectedCheckpointItems?: readonly string[];
 }
 
 /**
@@ -1017,9 +1034,25 @@ async function submitEntryOwning(
   actor: Actor,
   options: SubmitEntryOptions,
 ): Promise<StkEntry> {
-  const result = await withOrgCore(ctx, async (tx) =>
-    submitEntryInTx(tx, ctx, await lockStockWrite(tx, ctx), id, actor, options),
-  );
+  const result = await withOrgCore(ctx, async (tx) => {
+    const result = await submitEntryInTx(
+      tx,
+      ctx,
+      await lockStockWrite(tx, ctx),
+      id,
+      actor,
+      options,
+    );
+    const source = result.entry.metadata as { source?: unknown; sourceId?: unknown };
+    if (
+      result.transitioned &&
+      result.entry.physicalAt &&
+      source.source === 'booking' &&
+      typeof source.sourceId === 'string'
+    )
+      await settleCheckpointBookingAccruals(tx, ctx.tenantId, source.sourceId, id);
+    return result;
+  });
   if (result.transitioned)
     await recordAudit(ctx, {
       refType: 'stk_entry',
@@ -1136,10 +1169,53 @@ export async function submitEntryInTx(
   const binKeys = new Set<string>();
   for (const l of lineLikes)
     for (const leg of expandLine(type, l)) binKeys.add(binKey(l.itemId, leg.warehouseId));
-  const binMap = await legBins(tx, ctx, guard, binKeys, options.bins);
-
+  const enabled = stockCheckpointsEnabled(orgId);
+  const sourceMetadata = entry.metadata as { source?: unknown; sourceId?: unknown };
+  let physicalAt = enabled ? options.physicalAt : undefined;
+  if (enabled && type === 'issue' && sourceMetadata.source === 'booking') {
+    const bookingId = typeof sourceMetadata.sourceId === 'string' ? sourceMetadata.sourceId : '';
+    const booking = await checkpointBookingFacts(tx, orgId, bookingId);
+    if (!booking)
+      throw new StockError(
+        'booking stock movement has no appointment date',
+        'booking_date_required',
+      );
+    // A saved draft may predate the sale link. Match #810 before manually retrying stock.
+    const alreadyIssued = issuedAtSaleOf(booking.metadata)
+      ? await liveSaleMarkInTx(tx, orgId, bookingId)
+      : null;
+    if (alreadyIssued)
+      throw new StockError(
+        'appointment stock was already issued with its sale',
+        'booking_stock_issued_at_sale',
+        { sale: alreadyIssued.humanId },
+      );
+    physicalAt = booking.startTime;
+  }
+  const eligibleKeys = [...binKeys].filter((key) => !options.checkpointExemptBins?.has(key));
+  // TODO(handoff): FR-006's general backdated-posting refusal is S3, not S1.
+  // See minion-meta proposals/2026-12-06-stock-checkpoint-activation-followups.md.
+  const checkpoints = physicalAt
+    ? await checkpointsForBins(tx, orgId, eligibleKeys, physicalAt)
+    : null;
+  if (
+    options.expectedCheckpointItems?.some((itemId) =>
+      lineLikes.some(
+        (line) =>
+          line.itemId === itemId &&
+          expandLine(type, line).some((leg) => !checkpoints?.has(binKey(itemId, leg.warehouseId))),
+      ),
+    )
+  )
+    throw new StockError(
+      'the count changed before posting; review the stock draft and retry',
+      'checkpoint_changed',
+    );
+  const movedKeys = new Set([...binKeys].filter((key) => !checkpoints?.has(key)));
+  const binMap = await legBins(tx, ctx, guard, movedKeys, options.bins);
   if (options.postedAt) await assertPostedAtAdmissible(tx, orgId, options.postedAt, binKeys);
   const ledgerInserts: Array<typeof stkLedger.$inferInsert> = [];
+  const skips: StockCheckpointSkip[] = [];
   /** Posts one line's legs into binMap/ledgerInserts; returns Σ valueDelta. */
   const postLine = (l: (typeof lineLikes)[number]): number => {
     let lineValue = 0;
@@ -1147,6 +1223,21 @@ export async function submitEntryInTx(
     let carryRate: number | null = null; // transfer: the out-leg's rateUsed feeds the in-leg
     for (const leg of legs) {
       const key = binKey(l.itemId, leg.warehouseId);
+      const checkpoint = checkpoints?.get(key);
+      if (physicalAt && checkpoint) {
+        skips.push({
+          orgId,
+          entryId: id,
+          entryLineId: l.id,
+          countLineId: checkpoint.countLineId,
+          itemId: l.itemId,
+          warehouseId: leg.warehouseId,
+          qtyDelta: String(leg.qtyDelta),
+          phase: 'submit',
+          physicalAt,
+        });
+        continue;
+      }
       const bin = binMap.get(key)!;
       const rate = leg.rate ?? carryRate;
       if (leg.qtyDelta < 0 && !ALLOW_NEGATIVE_STOCK_V1 && wouldGoNegative(bin, leg.qtyDelta)) {
@@ -1208,8 +1299,9 @@ export async function submitEntryInTx(
     }
   } else for (const l of lineLikes) postLine(l);
 
-  await tx.insert(stkLedger).values(ledgerInserts);
-  await writeBins(tx, orgId, binMap, binKeys);
+  if (ledgerInserts.length) await tx.insert(stkLedger).values(ledgerInserts);
+  await writeBins(tx, orgId, binMap, movedKeys);
+  await recordSkips(tx, skips);
 
   const humanId = entry.humanId ?? (await nextSerialId(tx, orgId, 'STE-.YYYY.-', new Date()));
   const [updated] = await tx
@@ -1218,6 +1310,7 @@ export async function submitEntryInTx(
       status: 'submitted',
       humanId,
       postedAt: options.postedAt ?? new Date(),
+      ...(physicalAt ? { physicalAt } : {}),
       updatedAt: new Date(),
     })
     .where(eq(stkEntries.id, id))
@@ -1267,6 +1360,28 @@ export async function cancelEntryInTx(
   if (!entry) throw new StockError('entry not found', 'not_found');
   if (entry.status !== 'submitted')
     throw new StockError(`entry is ${entry.status}, not submitted`, 'not_submitted');
+  const enabled = stockCheckpointsEnabled(orgId);
+  // Once adopted, an adjustment remains a locked count's source even on rollback of the opt-in.
+  if (entry.type === 'adjustment' && (enabled || entry.physicalAt)) {
+    const [count] = await tx
+      .select({ humanId: stkCounts.humanId })
+      .from(stkCounts)
+      .where(
+        and(
+          eq(stkCounts.orgId, orgId),
+          eq(stkCounts.adjustmentEntryId, id),
+          eq(stkCounts.status, 'locked'),
+        ),
+      );
+    if (count)
+      throw new StockError(
+        `movement is the adjustment for count ${count.humanId}`,
+        'count_adjustment',
+        {
+          count: count.humanId,
+        },
+      );
+  }
   if (options.checkRecordLock && entry.type === 'receipt' && entry.postedAt) {
     // An org without finance settings could always cancel; corrections refuse it (spec 124). With the default
     // policy cancel keeps today's behaviour (spec 140 FR-006); once the org saved its own rules it fails closed.
@@ -1305,17 +1420,62 @@ export async function cancelEntryInTx(
     .from(stkLedger)
     .where(and(eq(stkLedger.entryId, id), eq(stkLedger.orgId, orgId)))
     .orderBy(asc(stkLedger.id));
-  if (!origRows.length) throw new StockError('no ledger rows to reverse', 'no_ledger');
+  if (!origRows.length) {
+    const [priorSkip] = entry.physicalAt
+      ? await tx
+          .select({ id: stkCheckpointSkips.id })
+          .from(stkCheckpointSkips)
+          .where(
+            and(
+              eq(stkCheckpointSkips.orgId, orgId),
+              eq(stkCheckpointSkips.entryId, id),
+              eq(stkCheckpointSkips.phase, 'submit'),
+            ),
+          )
+          .limit(1)
+      : [];
+    if (!priorSkip) throw new StockError('no ledger rows to reverse', 'no_ledger');
+  }
 
   const binKeys = new Set(origRows.map((r) => binKey(r.itemId, r.warehouseId)));
-  const binMap = await legBins(tx, ctx, guard, binKeys, options.bins);
+  // TODO(handoff): verify older entries whose posting time is not a reliable physical-time proxy
+  // before activation. See minion-meta proposals/2026-12-06-stock-checkpoint-activation-followups.md.
+  const originalTime = entry.physicalAt ?? entry.postedAt;
+  const checkpoints =
+    enabled && originalTime
+      ? await checkpointsForBins(
+          tx,
+          orgId,
+          [...binKeys].filter((key) => !options.checkpointExemptBins?.has(key)),
+          originalTime,
+        )
+      : null;
+  const movedKeys = new Set([...binKeys].filter((key) => !checkpoints?.has(key)));
+  const binMap = await legBins(tx, ctx, guard, movedKeys, options.bins);
   if (options.postedAt) await assertPostedAtAdmissible(tx, orgId, options.postedAt, binKeys);
 
   const ledgerInserts: Array<typeof stkLedger.$inferInsert> = [];
+  const skips: StockCheckpointSkip[] = [];
   for (const r of origRows) {
     const key = binKey(r.itemId, r.warehouseId);
-    const bin = binMap.get(key)!;
     const qtyDelta = -Number(r.qtyDelta);
+    const checkpoint = checkpoints?.get(key);
+    if (originalTime && checkpoint) {
+      // The residual paired with an absorbed movement must not post on its own.
+      if (qtyDelta !== 0)
+        skips.push({
+          orgId,
+          entryId: id,
+          countLineId: checkpoint.countLineId,
+          itemId: r.itemId,
+          warehouseId: r.warehouseId,
+          qtyDelta: String(qtyDelta),
+          phase: 'cancel',
+          physicalAt: originalTime,
+        });
+      continue;
+    }
+    const bin = binMap.get(key)!;
     const valueDelta = -Number(r.valueDelta);
     if (qtyDelta < 0 && !ALLOW_NEGATIVE_STOCK_V1 && wouldGoNegative(bin, qtyDelta)) {
       throw new StockError(
@@ -1343,12 +1503,17 @@ export async function cancelEntryInTx(
     );
   }
 
-  await tx.insert(stkLedger).values(ledgerInserts);
-  await writeBins(tx, orgId, binMap, binKeys);
+  if (ledgerInserts.length) await tx.insert(stkLedger).values(ledgerInserts);
+  await writeBins(tx, orgId, binMap, movedKeys);
+  await recordSkips(tx, skips);
 
   const [updated] = await tx
     .update(stkEntries)
-    .set({ status: 'cancelled', updatedAt: new Date() })
+    .set({
+      status: 'cancelled',
+      ...(skips.length ? { physicalAt: originalTime } : {}),
+      updatedAt: new Date(),
+    })
     .where(eq(stkEntries.id, id))
     .returning();
   return updated;

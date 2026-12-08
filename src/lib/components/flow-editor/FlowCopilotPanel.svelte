@@ -6,19 +6,24 @@
   import ChatMessage from '$lib/components/chat/ChatMessage.svelte';
   import Spinner from '$lib/components/ui/Spinner.svelte';
   import type { WorkingFlow } from '$lib/flows/flow-ops';
+  import { flowVersion, type FlowProposal } from '$lib/flows/editor-scope';
   import { Button, Textarea } from '@minion-stack/ui';
   import { fetchJson } from '$lib/api/fetch-json';
   import { isPremiumRequired } from '$lib/access/premium';
 
   let {
     flowId,
+    headers,
+    paused = false,
     onpreview,
     onapply,
     onreject,
   }: {
     flowId: string;
-    onpreview: (proposed: WorkingFlow | null) => void;
-    onapply: (proposed: WorkingFlow) => boolean | Promise<boolean>;
+    headers: Record<string, string>;
+    paused?: boolean;
+    onpreview: (proposed: FlowProposal) => boolean;
+    onapply: (proposed: FlowProposal) => boolean | Promise<boolean>;
     onreject: () => void;
   } = $props();
 
@@ -26,13 +31,20 @@
   let messages = $state<Turn[]>([]);
   let input = $state('');
   let busy = $state(false);
-  let proposal = $state<WorkingFlow | null>(null);
+  let proposal = $state.raw<{
+    value: FlowProposal;
+    apply: typeof onapply;
+    reject: typeof onreject;
+  } | null>(null);
   let validation = $state<{ ok: boolean; issues: string[] } | null>(null);
   let errorMsg = $state('');
 
   async function send() {
     const text = input.trim();
-    if (!text || busy) return;
+    if (!text || busy || paused) return;
+    const preview = onpreview;
+    const apply = onapply;
+    const reject = onreject;
     messages = [...messages, { role: 'user', content: text }];
     input = '';
     busy = true;
@@ -41,16 +53,20 @@
       const data = await fetchJson<{
         message: string;
         proposedFlow: WorkingFlow;
+        baseUpdatedAt: unknown;
         validation: { ok: boolean; issues: string[] };
       }>(`/api/flows/${recordPathSegment(flowId)}/copilot`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ messages }),
       });
+      const baseUpdatedAt = flowVersion(data.baseUpdatedAt);
+      if (baseUpdatedAt === undefined) throw new Error(m.common_error());
+      const value = { flow: data.proposedFlow, baseUpdatedAt };
+      if (!preview(value)) return;
       messages = [...messages, { role: 'assistant', content: data.message }];
-      proposal = data.proposedFlow;
+      proposal = { value, apply, reject };
       validation = data.validation;
-      onpreview(data.proposedFlow);
     } catch (e) {
       // Spec 043: a premium_required answer (tab opened before a downgrade) is dropped silently.
       if (!isPremiumRequired(e)) errorMsg = e instanceof Error ? e.message : m.common_error();
@@ -61,14 +77,14 @@
 
   async function apply() {
     if (!proposal || busy) return;
+    const { value, apply } = proposal;
     busy = true;
     errorMsg = '';
     try {
-      const applied = await onapply(proposal);
+      const applied = await apply(value);
       if (!applied) return;
       proposal = null;
       validation = null;
-      onpreview(null);
     } catch (error) {
       errorMsg = error instanceof Error ? error.message : m.common_error();
     } finally {
@@ -76,10 +92,9 @@
     }
   }
   function reject() {
+    proposal?.reject();
     proposal = null;
     validation = null;
-    onpreview(null);
-    onreject();
   }
 
   function handleInputKeydown(event: KeyboardEvent) {
@@ -131,6 +146,7 @@
     <div class="composer-row">
       <Textarea
         label={m.flow_copilot_placeholder()}
+        disabled={paused}
         bind:value={input}
         rows={2}
         resize="none"
@@ -142,7 +158,7 @@
         size="touch"
         shape="icon"
         onclick={send}
-        disabled={busy || !input.trim()}
+        disabled={busy || paused || !input.trim()}
         aria-label={m.chat_send()}
       >
         {#snippet icon()}<Send size={iconSizes.md} aria-hidden="true" />{/snippet}

@@ -48,7 +48,7 @@ export const PUT: RequestHandler = async ({ locals, params, request }) => {
       input.status = body.status;
     }
     if (typeof body.enabled === 'boolean') input.enabled = body.enabled;
-    // Behavior controls (DB-authoritative; the gateway mirror reads these).
+    // Behavior controls stored on the Hub row.
     if (body.replies !== undefined) {
       if (body.replies !== 'none' && body.replies !== 'bound') {
         throw error(400, `Invalid replies: ${body.replies} (expected 'none' | 'bound')`);
@@ -93,9 +93,10 @@ export const PUT: RequestHandler = async ({ locals, params, request }) => {
       await ensureGatewayWhatsappAccountSafe(ctx.gatewayId, input.accountId, label);
     }
 
-    // Tracer (P1-T0): publish the account's resolved projection + fire the change
-    // signal so the gateway can mirror-compare. Fire-and-forget; self-gates to
-    // phone-keyed whatsapp rows. Observe-only on the gateway — no runtime effect yet.
+    // Signal a mirror refresh for account-keyed channels and warm the WhatsApp projection.
+    // A matching mirror entry affects WhatsApp access only in CHANNEL_CONFIG_SOURCE=db mode.
+    // TODO(handoff): Qualify the gateway source before resuming WhatsApp reminders. JSON mode
+    // ignores these values. See proposals/2026-12-06-qualify-whatsapp-reply-config-source.md.
     void publishChannel(ctx, params.channelId!);
 
     return json({ ok: true });

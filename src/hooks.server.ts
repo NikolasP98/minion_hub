@@ -71,6 +71,7 @@ import {
   resolveNavInstance,
 } from '$lib/nav/custom-sections';
 import { listModuleStates } from '$server/services/modules.service';
+import { listOrgApps } from '$server/services/org-apps.service';
 import { isAppRouteBlocked, shouldApplyOrganizationRouteGuards } from '$lib/modules/route-guard';
 import { featureForPath } from '$lib/modules/availability';
 import { resolveEntitlements } from '$server/services/entitlements.service';
@@ -446,8 +447,8 @@ async function applyRouteAccessGuard(
  * Module-availability guard for authenticated `(app)` page requests
  * (routing-simplification spec S2). Populates locals.moduleStates as a
  * per-request snapshot (one cached listModuleStates read — R3) that
- * data-bearing route loads also consume, then 404s if the resolved module is
- * kind-restricted or toggled off for this org.
+ * data-bearing route loads also consume. App membership is a separate snapshot
+ * for pages and navigation only (spec 156).
  */
 async function applyModuleAvailabilityGuard(
   event: Parameters<Handle>[0]['event'],
@@ -464,22 +465,29 @@ async function applyModuleAvailabilityGuard(
   }
   const tenantId = event.locals.tenantCtx?.tenantId;
   if (!tenantId) return;
-  const [moduleStates, entitlements] = await Promise.all([
-    listModuleStates({
-      db: getCoreDb(),
-      tenantId,
-      profileId: event.locals.user?.supabaseId,
-    }),
+  const scope = {
+    db: getCoreDb(),
+    tenantId,
+    profileId: event.locals.user?.supabaseId,
+  };
+  const [moduleStates, entitlements, apps] = await Promise.all([
+    listModuleStates(scope),
     // Spec 043: flag off or a lookup error resolve to the full catalog, so the UI is unchanged.
     resolveEntitlements(tenantId),
+    listOrgApps(scope).catch(() => {
+      console.warn('[org-apps] unreadable', { orgId: tenantId });
+      return undefined;
+    }),
   ]);
   event.locals.moduleStates = moduleStates;
+  event.locals.orgApps = apps;
   event.locals.entitlements = { plan: entitlements.plan, features: entitlements.features };
   if (
     isAppRouteBlocked(guardPath ?? canonicalPath(event.url.pathname), {
       kind: event.locals.orgKind,
       moduleStates,
       features: entitlements.features,
+      apps,
     })
   ) {
     throw error(404, 'Not found');

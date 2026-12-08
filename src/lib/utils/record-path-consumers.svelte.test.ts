@@ -9,6 +9,7 @@ import {
 } from '$lib/state/builder/skill-editor.core.svelte';
 import {
   loadFlow,
+  markDirty,
   saveFlow,
   runFlow,
   flowEditorState,
@@ -17,6 +18,15 @@ import { sendRequest } from '$lib/services/gateway.svelte';
 import { conn } from '$lib/state/gateway';
 import { deleteWorkspaceSave } from '$lib/state/workshop/workshop.svelte';
 
+// The save and run cases exercise an editor's transport. View-only refusal has its own tests.
+vi.mock('$lib/access/can.svelte', async (original) => {
+  const actual = await original<typeof import('$lib/access/can.svelte')>();
+  return {
+    ...actual,
+    canAct: (module: string, action: string) =>
+      (module === 'flows' && action === 'edit') || actual.canAct(module, action),
+  };
+});
 vi.mock('$lib/services/gateway.svelte', () => ({ sendRequest: vi.fn() }));
 vi.mock('$lib/state/gateway', () => ({ conn: { connected: false } }));
 vi.mock('$lib/state/features/hosts.svelte', () => ({
@@ -110,10 +120,14 @@ describe('real data consumers preserve decoded record IDs', () => {
       vi.fn(async (input: string, init?: RequestInit) => {
         expect(kitParams('/api/flows/[id]', input)?.id).toBe(id);
         calls.push(init?.method ?? 'GET');
-        return Response.json({ flow: { name: 'Fixture', nodes: [], edges: [] }, ok: true });
+        return init?.method === 'PUT'
+          ? Response.json({ ok: true, previousUpdatedAt: 1, updatedAt: 2 })
+          : Response.json({ flow: { name: 'Fixture', nodes: [], edges: [], updatedAt: 1 } });
       }),
     );
     await loadFlow(id);
+    flowEditorState.flowName = 'Renamed';
+    markDirty();
     await saveFlow();
     expect(calls).toEqual(['GET', 'PUT']);
     expect(flowEditorState.flowId).toBe(id);

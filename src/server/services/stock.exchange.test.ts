@@ -77,7 +77,7 @@ beforeAll(async () => {
     CREATE TABLE stk_warehouses (id uuid PRIMARY KEY, org_id text NOT NULL, archived_at timestamptz);
     CREATE TABLE stk_entries (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id text NOT NULL,
       human_id text, type text NOT NULL, status text NOT NULL DEFAULT 'draft', party_id uuid,
-      note text, posted_at timestamptz, created_by text, metadata jsonb NOT NULL DEFAULT '{}',
+      note text, posted_at timestamptz, physical_at timestamptz, created_by text, metadata jsonb NOT NULL DEFAULT '{}',
       created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
     CREATE TABLE stk_entry_lines (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id text NOT NULL,
       entry_id uuid NOT NULL REFERENCES stk_entries, item_id uuid NOT NULL, qty numeric NOT NULL, uom text,

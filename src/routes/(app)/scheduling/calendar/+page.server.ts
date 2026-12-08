@@ -8,6 +8,7 @@ import {
 } from '$server/services/scheduling.service';
 import { listProductCategories } from '$server/services/pos-categories.service';
 import { loadCalendarWindow } from '$server/services/calendar-window.service';
+import { bookingLifecycleEnabled } from '$server/services/booking-lifecycle-config';
 import {
   DEFAULT_CALENDAR_VIEW,
   calendarLoadWindow,
@@ -113,6 +114,7 @@ export const load: PageServerLoad = async ({ locals, depends, url, parent, cooki
     scheduling: {
       day,
       orgTz,
+      ...(bookingLifecycleEnabled(ctx.tenantId) ? { bookingLifecycle: true } : {}),
       calendarScope: calendarWindowScope(ctx.tenantId, orgTz),
       view,
       pageView,

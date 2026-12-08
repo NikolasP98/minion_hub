@@ -116,7 +116,8 @@
 
   // ── AI-tag evaluation ("Find matches") ──────────────────────────────────
   let evaluating = $state<string | null>(null);
-  let evalResult = $state<Record<string, string>>({});
+  // tone drives the colour: a failed or partial run must not read as success.
+  let evalResult = $state<Record<string, { text: string; tone: 'ok' | 'warn' | 'error' }>>({});
   function aiDescription(rule: unknown): string {
     if (
       rule &&
@@ -133,14 +134,23 @@
       const res = await fetch(`/api/crm/tags/${id}/evaluate`, { method: 'POST' });
       if (res.ok) {
         const r = await res.json();
+        const counts = { applied: r.applied ?? 0, evaluated: r.evaluated ?? 0 };
         evalResult = {
           ...evalResult,
-          [id]: m.crm_ai_eval_result({ applied: r.applied ?? 0, evaluated: r.evaluated ?? 0 }),
+          [id]: r.failed
+            ? { text: m.crm_ai_eval_partial({ ...counts, failed: r.failed }), tone: 'warn' }
+            : { text: m.crm_ai_eval_result(counts), tone: 'ok' },
         };
         await invalidate('crm:contacts');
       } else if (!(await isPremiumResponse(res))) {
         const j = await res.json().catch(() => ({}));
-        evalResult = { ...evalResult, [id]: j.message ?? 'Error' };
+        evalResult = {
+          ...evalResult,
+          [id]: {
+            text: res.status === 502 ? m.crm_ai_failed() : (j.message ?? 'Error'),
+            tone: 'error',
+          },
+        };
       }
     } finally {
       evaluating = null;
@@ -394,7 +404,12 @@
                         {evaluating === t.id ? m.crm_ai_finding() : m.crm_ai_find_matches()}
                       </Button>
                     {/if}
-                    {#if evalResult[t.id]}<span class="ai-result">{evalResult[t.id]}</span>{/if}
+                    {#if evalResult[t.id]}<span
+                        class="ai-result"
+                        data-tone={evalResult[t.id].tone}
+                        role={evalResult[t.id].tone === 'ok' ? 'status' : 'alert'}
+                        >{evalResult[t.id].text}</span
+                      >{/if}
                   {/if}
                   <Button
                     variant="ghost"
@@ -695,7 +710,8 @@
     padding: var(--space-0-5, 2px) var(--space-2, 8px);
     border-radius: var(--radius-full);
     font-size: var(--font-size-caption, 12px);
-    color: var(--c);
+    /* tag colour mixed toward the text colour: the raw hue fails 4.5:1 on its tint */
+    color: color-mix(in srgb, var(--c) 60%, var(--color-foreground));
     background: color-mix(in srgb, var(--c) 14%, transparent);
     border: 1px solid color-mix(in srgb, var(--c) 30%, transparent);
   }
@@ -956,5 +972,11 @@
   .ai-result {
     font-size: var(--font-size-caption, 12px);
     color: var(--color-success, var(--color-emerald));
+  }
+  .ai-result[data-tone='warn'] {
+    color: var(--color-warning-fg);
+  }
+  .ai-result[data-tone='error'] {
+    color: var(--color-destructive);
   }
 </style>

@@ -13,11 +13,13 @@ import type { CalendarResource } from './calendar-window';
 import type { BookingBox } from './booking-groups';
 import { servicesTitle } from './visit';
 import { BOOKING_STATUSES, bookingStatusLabel } from './booking-status';
+import { calendarBoxStatus } from './booking-lifecycle';
 
 export interface BookingColumnOpts {
   resources: readonly CalendarResource[];
   eventTypes: readonly { id: string; title: string }[];
   timeZone: string;
+  lifecycleToday?: string;
   /** The rows the enum filters list values from (the loaded events). */
   rows: readonly BookingBox[];
   /** Inline cell editing — only where the host passed the matching write. */
@@ -26,7 +28,9 @@ export interface BookingColumnOpts {
 }
 
 export function bookingBoxColumns(opts: BookingColumnOpts): DataColumn<BookingBox>[] {
-  const { resources, eventTypes, timeZone, rows } = opts;
+  const { resources, eventTypes, timeZone, rows, lifecycleToday } = opts;
+  const statusOf = (box: BookingBox) => calendarBoxStatus(box, lifecycleToday, timeZone);
+  const label = (status: string) => bookingStatusLabel(status, lifecycleToday !== undefined);
   const eventTitle = (id: string) => eventTypes.find((e) => e.id === id)?.title ?? '—';
   return [
     {
@@ -67,15 +71,19 @@ export function bookingBoxColumns(opts: BookingColumnOpts): DataColumn<BookingBo
       accessor: (box) => box.statusLead.status,
       editable: opts.editableStatus,
       type: 'select',
-      options: () => BOOKING_STATUSES.map((st) => ({ value: st, label: bookingStatusLabel(st) })),
+      options: () => BOOKING_STATUSES.map((st) => ({ value: st, label: label(st) })),
+      sortFn:
+        lifecycleToday === undefined
+          ? undefined
+          : (a, b) => label(statusOf(a)).localeCompare(label(statusOf(b))),
       filter: {
         kind: 'enum',
         options: () =>
-          [...new Set(rows.map((box) => box.statusLead.status))].map((s) => ({
+          [...new Set(rows.map(statusOf))].map((s) => ({
             value: s,
-            label: bookingStatusLabel(s),
+            label: label(s),
           })),
-        match: (box) => box.statusLead.status,
+        match: statusOf,
       },
     },
   ];
