@@ -1,3 +1,7 @@
+import { parseDateKey } from '$lib/time/zoned';
+import { DEFAULT_GRAPH_BASE_URL } from './graph-read';
+import type { MetaSyncOutcome } from './meta-sync.service';
+
 /** `cs` = the ads sync's current time-window since-date (chunked pulls only);
  *  `f` = consecutive failed attempts at that window (parked-for-retry). */
 export type Resume = { i: number; next?: string; cs?: string; f?: number };
@@ -45,14 +49,89 @@ export function cursorAfterPage(options: {
   return null;
 }
 
-/** Tick HTTP status. The cron wrapper only sees the status code, so a tick that
- * cannot do its work must not answer 2xx: 500 when every claimed job threw,
- * 503 when a sync kind has had no success for over a day. */
+type AdsCursorIdentity = {
+  account: number;
+  window: string | null;
+  page: string | null;
+  retrying: boolean;
+};
+
+/** Comparison only. Never store or fetch the sorted URL. */
+function adsPageIdentity(next: string): string | null {
+  const sanitized = sanitizeGraphPagingUrl(next);
+  if (!sanitized) return null;
+  const url = new URL(sanitized);
+  if (
+    url.protocol !== 'https:' ||
+    url.origin !== DEFAULT_GRAPH_BASE_URL ||
+    url.username ||
+    url.password ||
+    url.hash
+  )
+    return null;
+  const after = url.searchParams.getAll('after');
+  if (!after.length || after.some((token) => !token.trim())) return null;
+  // Stable by name: retain the order and multiplicity of values for each repeated key.
+  url.searchParams.sort();
+  return url.href;
+}
+
+function readAdsCursorIdentity(cursor: string): AdsCursorIdentity | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(cursor);
+  } catch {
+    return null;
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  if (
+    Object.keys(value).some((key) => key !== 'i' && key !== 'cs' && key !== 'next' && key !== 'f')
+  )
+    return null;
+  const { i, cs, next, f } = value as Record<string, unknown>;
+  if (typeof i !== 'number' || !Number.isSafeInteger(i) || i < 0) return null;
+  if (cs !== undefined && (typeof cs !== 'string' || !parseDateKey(cs))) return null;
+  if (next !== undefined && (typeof next !== 'string' || cs === undefined)) return null;
+  if (
+    f !== undefined &&
+    (typeof f !== 'number' ||
+      !Number.isSafeInteger(f) ||
+      f < 1 ||
+      cs === undefined ||
+      next !== undefined)
+  )
+    return null;
+  const page = next === undefined ? null : adsPageIdentity(next);
+  if (next !== undefined && !page) return null;
+  return { account: i, window: cs ?? null, page, retrying: f !== undefined };
+}
+
+/** Compare adjacent committed-cursor positions, not the history of opaque Graph tokens. */
+export function hasAdsCursorProgress(previous: string | null, current: string): boolean {
+  const from =
+    previous === null ? { account: 0, window: null, page: null } : readAdsCursorIdentity(previous);
+  const to = readAdsCursorIdentity(current);
+  if (!from || !to || to.retrying) return false;
+  if (from.account !== to.account) return to.account > from.account;
+  if (from.window !== to.window)
+    return to.window !== null && (from.window === null || to.window > from.window);
+  return to.page !== null && to.page !== from.page;
+}
+
+/** The body reports age since the last completed job. HTTP 503 signals an
+ * org/kind that is still stale after this tick and did not progress in it. */
 export const SYNC_STALE_ALERT_MS = 24 * 60 * 60_000;
 export function tickStatus(
-  results: ReadonlyArray<{ ok: boolean }>,
+  results: ReadonlyArray<{
+    orgId: string;
+    kind: string;
+    ok: boolean;
+    outcome: MetaSyncOutcome;
+  }>,
   stale: readonly string[],
 ): 200 | 500 | 503 {
-  if (results.length > 0 && results.every((r) => !r.ok)) return 500;
-  return stale.length > 0 ? 503 : 200;
+  const attempted = results.filter((r) => r.outcome !== 'skipped');
+  if (attempted.length > 0 && attempted.every((r) => r.outcome === 'failed')) return 500;
+  const progressed = new Set(results.filter((r) => r.ok).map((r) => `${r.orgId}:${r.kind}`));
+  return stale.some((key) => !progressed.has(key)) ? 503 : 200;
 }
