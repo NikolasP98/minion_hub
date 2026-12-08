@@ -1,4 +1,4 @@
-import { building } from '$app/environment';
+import { building, dev } from '$app/environment';
 import { env } from '$env/dynamic/public';
 import type { PostHog } from 'posthog-node';
 import { isServerEvent, sanitizeEventProperties } from './observability-context';
@@ -7,7 +7,7 @@ let clientPromise: Promise<PostHog> | null = null;
 
 // Private: every server producer must use the bounded capture boundary below.
 function getPostHogClient(): Promise<PostHog | null> {
-  if (building || !env.PUBLIC_POSTHOG_KEY) return Promise.resolve(null);
+  if (building || dev || !env.PUBLIC_POSTHOG_KEY) return Promise.resolve(null);
   if (!clientPromise) {
     clientPromise = import('posthog-node')
       .then(({ PostHog }) => {

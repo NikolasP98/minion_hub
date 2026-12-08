@@ -714,7 +714,11 @@ function publishAuthenticatedSession(
       host.id,
       { name: entry.name, url: entry.url, lastConnectedAt: conn.connectedAt },
       { silent: true },
-    );
+    ).catch(() => {
+      // A failed background stamp must not turn a healthy socket into an
+      // unhandled rejection. Foreground updateHost callers still see errors.
+      console.debug('[gateway] Could not persist last-connected timestamp');
+    });
     saveLastActiveHost(host.id);
   }
   onHelloOk(hello, client, current);
