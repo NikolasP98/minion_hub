@@ -23,6 +23,7 @@ export interface SitePage {
  */
 export const PAGE_KEYWORDS: Record<string, string> = {
   '/home': 'chat assistant asistente inicio',
+  '/home/pages': 'custom pages agent table filter páginas personalizadas',
   '/overview': 'dashboard resumen panel metrics kpis',
   '/work': 'tasks tareas pendientes my work',
   '/team':
