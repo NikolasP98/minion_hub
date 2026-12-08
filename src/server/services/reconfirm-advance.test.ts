@@ -13,7 +13,12 @@ const h = vi.hoisted(() => ({
 vi.mock('$server/db/with-org-core', () => ({
   withOrgCore: (_ctx: unknown, fn: (tx: unknown) => unknown) => fn(h.tx),
 }));
-vi.mock('$lib/server/gateway-rpc', () => ({ gatewayCall: h.gateway }));
+vi.mock('$lib/server/gateway-rpc', async () => {
+  const { reminderGatewayFixture } = await import('$server/test-utils/reminder-gateway');
+  return {
+    resolveOrgGatewayRpc: (orgId: string) => reminderGatewayFixture(orgId, 'acct', h.gateway),
+  };
+});
 vi.mock('./messages.service', () => ({ insertMessages: h.insertMessages }));
 vi.mock('./reminder-config.service', () => ({ getReminderConfig: async () => h.config }));
 

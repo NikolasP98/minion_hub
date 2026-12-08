@@ -102,6 +102,22 @@ describe('reminders settings notices', () => {
     const denied = render(PageBody, { data: data({ channelsChecked: null, channels: [] }) });
     expect(denied.queryByText(/could not check/)).toBeNull();
   });
+
+  it('explains hidden accounts and lets staff replace a saved unavailable sender', async () => {
+    const v = render(PageBody, {
+      data: data(
+        { hasUntaggedAccounts: true },
+        { channels: [{ channel: 'whatsapp', accountId: 'old-sender' }] },
+      ),
+    });
+    expect(v.getByText(/accounts are hidden because they have no organization tag/)).toBeTruthy();
+    expect(v.getByText(/A saved sender is unavailable/)).toBeTruthy();
+    expect(puts).toEqual([]);
+    await fireEvent.click(v.getByRole('button', { name: /FACES Recepción/ }));
+    await waitFor(() =>
+      expect(puts).toEqual([{ channels: [{ channel: 'whatsapp', accountId: 'acct-1' }] }]),
+    );
+  });
 });
 
 describe('agent wait time', () => {

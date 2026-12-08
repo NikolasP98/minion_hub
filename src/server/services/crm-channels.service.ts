@@ -6,14 +6,13 @@
  * showed a raw id / "Default account" instead of their configured name. This
  * bridges the gateway truth into the account manager.
  *
- * Org-scoping: `gatewayCall` connects with system/admin creds (no JWT orgId),
- * so the gateway returns EVERY account — including ones tagged to other orgs via
- * `channels.accountOrgs`. We therefore re-apply the gateway's own visibility
- * rule (`org-scope.ts#orgScopeVisible`) on the hub using each account's `orgIds`
- * tag, so a tenant only ever sees its own + globally-unscoped accounts.
+ * Even an org-assigned gateway may be physically shared. The RPC uses operator
+ * credentials, so the Hub must filter the accounts by their explicit org tags
+ * before returning them to an organization.
  */
-import { gatewayCall } from '$lib/server/gateway-rpc';
+import { resolveOrgGatewayRpc, type OrgGatewayRpc } from '$lib/server/gateway-rpc';
 import type { CoreCtx } from '$server/auth/core-ctx';
+import type { GatewayChannel } from './gateway.pg.service';
 import {
   getAccountScope,
   type AccountScope,
@@ -32,18 +31,47 @@ interface RawAccountSnapshot {
   orgIds?: string[];
 }
 
-/**
- * Mirror of gateway `org-scope.ts#orgScopeVisible` (fail-open, back-compat):
- * an account with no `orgIds` is global; otherwise it's visible only to the
- * orgs it's tagged with. Kept inline to avoid importing gateway source.
- */
-function orgVisible(
+export function orgVisible(
   resourceOrgIds: string[] | undefined,
   clientOrgId: string | undefined,
 ): boolean {
   if (!clientOrgId) return true;
-  if (!resourceOrgIds || resourceOrgIds.length === 0) return true;
-  return resourceOrgIds.includes(clientOrgId);
+  return Array.isArray(resourceOrgIds) && resourceOrgIds.includes(clientOrgId);
+}
+
+type OrgChannelCatalog = ChannelCatalog & { untaggedAccountCount: number };
+
+/** Also used by reminder egress, which must check the sender on its exact send target. */
+export async function readOrgChannelCatalog(
+  orgId: string,
+  call: OrgGatewayRpc['call'],
+): Promise<OrgChannelCatalog> {
+  const res = await call<{
+    channelAccounts?: Record<string, RawAccountSnapshot[]>;
+    channelDefaultAccountId?: Record<string, string>;
+  }>('channels.status', {}, { timeoutMs: 2500 });
+  const accounts: CatalogAccount[] = [];
+  const defaults: Record<string, string> = {};
+  let untaggedAccountCount = 0;
+  for (const [channel, list] of Object.entries(res?.channelAccounts ?? {})) {
+    for (const a of list ?? []) {
+      if (typeof a?.accountId !== 'string' || !a.accountId) continue;
+      if (!orgVisible(a.orgIds, orgId)) {
+        if (!Array.isArray(a.orgIds) || !a.orgIds.length) untaggedAccountCount += 1;
+        continue;
+      }
+      accounts.push({
+        channel,
+        accountId: a.accountId,
+        name: a.name?.trim() || null,
+        phone: a.self?.e164 ?? a.self?.jid ?? null,
+        enabled: a.enabled !== false,
+        linked: typeof a.linked === 'boolean' ? a.linked : null,
+      });
+      if (a.accountId === res.channelDefaultAccountId?.[channel]) defaults[channel] = a.accountId;
+    }
+  }
+  return { accounts, defaults, untaggedAccountCount };
 }
 
 /**
@@ -51,29 +79,13 @@ function orgVisible(
  * returns `null` if the gateway is unreachable / lacks `channels.status`, so the
  * account manager cleanly degrades to the ledger-only view.
  */
-export async function getChannelCatalog(ctx: CoreCtx): Promise<ChannelCatalog | null> {
+export async function getChannelCatalog(
+  ctx: CoreCtx,
+  channel?: GatewayChannel,
+): Promise<OrgChannelCatalog | null> {
   try {
-    const res = await gatewayCall<{
-      channelAccounts?: Record<string, RawAccountSnapshot[]>;
-      channelDefaultAccountId?: Record<string, string>;
-    }>('channels.status', {}, { timeoutMs: 2500 });
-    const defaults = res?.channelDefaultAccountId ?? {};
-    const accounts: CatalogAccount[] = [];
-    for (const [channel, list] of Object.entries(res?.channelAccounts ?? {})) {
-      for (const a of list ?? []) {
-        if (!a || !a.accountId) continue;
-        if (!orgVisible(a.orgIds, ctx.tenantId)) continue;
-        accounts.push({
-          channel,
-          accountId: a.accountId,
-          name: a.name?.trim() || null,
-          phone: a.self?.e164 ?? a.self?.jid ?? null,
-          enabled: a.enabled !== false,
-          linked: typeof a.linked === 'boolean' ? a.linked : null,
-        });
-      }
-    }
-    return { accounts, defaults };
+    const gateway = await resolveOrgGatewayRpc(ctx.tenantId, channel);
+    return await readOrgChannelCatalog(ctx.tenantId, gateway.call);
   } catch {
     return null;
   }

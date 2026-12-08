@@ -52,7 +52,12 @@ vi.mock('./reminder-config.service', async (orig) => ({
   }),
 }));
 vi.mock('./entitlements.service', () => ({ orgAllows: async () => false }));
-vi.mock('$lib/server/gateway-rpc', () => ({ gatewayCall: h.send }));
+vi.mock('$lib/server/gateway-rpc', async () => {
+  const { reminderGatewayFixture } = await import('$server/test-utils/reminder-gateway');
+  return {
+    resolveOrgGatewayRpc: (orgId: string) => reminderGatewayFixture(orgId, '51900000833', h.send),
+  };
+});
 vi.mock('./messages.service', () => ({ insertMessages: async () => {} }));
 
 import { processOrgReminders } from './reminders.service';

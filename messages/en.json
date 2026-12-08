@@ -8066,6 +8066,8 @@
   "sched_rem_notice_off": "Reminders are off. Clients receive no messages or follow-up. Turn them on above to start.",
   "sched_rem_notice_wa": "WhatsApp disconnected. The number “{name}” is not linked, so nothing is sent. Link it again in Channels.",
   "sched_rem_notice_unchecked": "We could not check the WhatsApp connection. Try again in a few minutes.",
+  "sched_rem_notice_sender_missing": "A saved sender is unavailable. Select an account below or ask your gateway administrator to check the sender’s organization tag.",
+  "sched_rem_notice_untagged": "Some gateway accounts are hidden because they have no organization tag. If your account is missing, ask your gateway administrator to tag it for this organization.",
   "settings_developers_scope_locks": "Record locks",
   "settings_developers_scope_locks_hint": "Lets an outside system lock records up to a date or by id. It cannot read data or unlock.",
   "settings_developers_locks_owner_required": "Only an owner can create a key with the Record locks scope. Ask an owner of the organization.",

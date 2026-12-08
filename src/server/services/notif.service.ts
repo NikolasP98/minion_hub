@@ -2,7 +2,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { getCoreDb } from '$server/db/pg-client';
 import { notifRules, notifLog, type NotifRule } from '$server/db/pg-notifications-schema';
-import { gatewayCall } from '$lib/server/gateway-rpc';
+import { gatewayCallForOrg } from '$lib/server/gateway-rpc';
 import type { CoreCtx } from '$server/auth/core-ctx';
 
 /**
@@ -11,11 +11,23 @@ import type { CoreCtx } from '$server/auth/core-ctx';
  * used in raw SQL, so it can never be user-controlled). Add a table = one line.
  */
 const TABLE_META: Record<string, { created: string; updated: string; dateFields: string[] }> = {
-  support_issues: { created: 'created_at', updated: 'updated_at', dateFields: ['created_at', 'response_by', 'resolution_by', 'resolved_at'] },
+  support_issues: {
+    created: 'created_at',
+    updated: 'updated_at',
+    dateFields: ['created_at', 'response_by', 'resolution_by', 'resolved_at'],
+  },
   sales_orders: { created: 'created_at', updated: 'updated_at', dateFields: ['created_at'] },
   crm_contacts: { created: 'created_at', updated: 'updated_at', dateFields: ['created_at'] },
-  sched_bookings: { created: 'created_at', updated: 'updated_at', dateFields: ['created_at', 'start_time', 'end_time'] },
-  fin_invoices: { created: 'created_at', updated: 'synced_at', dateFields: ['issued_at', 'synced_at'] },
+  sched_bookings: {
+    created: 'created_at',
+    updated: 'updated_at',
+    dateFields: ['created_at', 'start_time', 'end_time'],
+  },
+  fin_invoices: {
+    created: 'created_at',
+    updated: 'synced_at',
+    dateFields: ['issued_at', 'synced_at'],
+  },
 };
 
 // Belt-and-suspenders: a column identifier can only ever be a plain snake_case name.
@@ -31,7 +43,10 @@ const COL_RE = /^[a-z_][a-z0-9_]*$/;
  * include `id` (used as notifLog.entityId) plus whatever fields the rule's
  * condition/template reference.
  */
-export type CandidateSource = (tx: CoreTx, orgId: string) => Promise<Array<Record<string, unknown>>>;
+export type CandidateSource = (
+  tx: CoreTx,
+  orgId: string,
+) => Promise<Array<Record<string, unknown>>>;
 const candidateSources = new Map<string, CandidateSource>();
 export function registerNotifCandidateSource(key: string, source: CandidateSource): void {
   candidateSources.set(key, source);
@@ -42,9 +57,9 @@ export function isTriggerTableAllowed(t: string): boolean {
 }
 
 /** Allowlisted trigger tables + their date-offset columns — drives the rules UI. */
-export const NOTIF_TABLES: Array<{ table: string; dateFields: string[] }> = Object.entries(TABLE_META).map(
-  ([table, m]) => ({ table, dateFields: m.dateFields }),
-);
+export const NOTIF_TABLES: Array<{ table: string; dateFields: string[] }> = Object.entries(
+  TABLE_META,
+).map(([table, m]) => ({ table, dateFields: m.dateFields }));
 
 /** A date_offset rule's dateField must be an allowlisted timestamp column for
  *  its table (it is interpolated into raw SQL — never trust the rule value). */
@@ -69,7 +84,9 @@ export function evaluateCondition(filters: Filter[], row: Record<string, unknown
       case 'neq':
         return v !== f.value;
       case 'contains':
-        return String(v ?? '').toLowerCase().includes(String(f.value).toLowerCase());
+        return String(v ?? '')
+          .toLowerCase()
+          .includes(String(f.value).toLowerCase());
       case 'in':
         return Array.isArray(f.value) && f.value.includes(v);
       case 'gt':
@@ -128,11 +145,17 @@ export type NewRuleInput = Omit<
 
 export async function createRule(ctx: CoreCtx, input: NewRuleInput): Promise<NotifRule> {
   if (!isTriggerTableAllowed(input.triggerTable)) throw new Error('trigger_table not allowed');
-  if (input.triggerEvent === 'date_offset' && !isDateFieldAllowed(input.triggerTable, input.dateField))
+  if (
+    input.triggerEvent === 'date_offset' &&
+    !isDateFieldAllowed(input.triggerTable, input.dateField)
+  )
     throw new Error('date_field not allowed for this table');
   const [row] = await withOrgCore(ctx, (tx) =>
     // lastRunAt = now so the rule never fires on pre-existing rows.
-    tx.insert(notifRules).values({ ...input, orgId: ctx.tenantId, lastRunAt: new Date() }).returning(),
+    tx
+      .insert(notifRules)
+      .values({ ...input, orgId: ctx.tenantId, lastRunAt: new Date() })
+      .returning(),
   );
   return row;
 }
@@ -142,10 +165,15 @@ export async function updateRule(
   id: string,
   patch: Partial<NewRuleInput>,
 ): Promise<NotifRule | null> {
-  if (patch.triggerTable && !isTriggerTableAllowed(patch.triggerTable)) throw new Error('trigger_table not allowed');
+  if (patch.triggerTable && !isTriggerTableAllowed(patch.triggerTable))
+    throw new Error('trigger_table not allowed');
   // If a dateField is being set, it must be allowlisted for the (given) table.
   // The getCandidates sink re-checks regardless, so this is defense-in-depth.
-  if (patch.dateField != null && patch.triggerTable && !isDateFieldAllowed(patch.triggerTable, patch.dateField))
+  if (
+    patch.dateField != null &&
+    patch.triggerTable &&
+    !isDateFieldAllowed(patch.triggerTable, patch.dateField)
+  )
     throw new Error('date_field not allowed for this table');
   const [row] = await withOrgCore(ctx, (tx) =>
     tx
@@ -181,9 +209,12 @@ async function getCandidates(
   else if (rule.triggerEvent === 'date_offset') {
     // SQLi guard: dateField is interpolated into raw SQL — require it be an
     // allowlisted column for this table (+ regex) before use.
-    if (!isDateFieldAllowed(rule.triggerTable, rule.dateField) || rule.dateOffsetMins == null) return [];
+    if (!isDateFieldAllowed(rule.triggerTable, rule.dateField) || rule.dateOffsetMins == null)
+      return [];
     // notify instant = date_field + offset minutes (offset negative = before).
-    instant = sql.raw(`(${rule.dateField} + (${Number(rule.dateOffsetMins)} || ' minutes')::interval)`);
+    instant = sql.raw(
+      `(${rule.dateField} + (${Number(rule.dateOffsetMins)} || ' minutes')::interval)`,
+    );
   } else return [];
 
   const rows = (await tx.execute(sql`
@@ -204,7 +235,10 @@ export interface NotifRunResult {
 export async function processOrgNotifications(ctx: CoreCtx, now: Date): Promise<NotifRunResult> {
   const res: NotifRunResult = { sent: 0, failed: 0, skipped: 0 };
   const rules = await withOrgCore(ctx, (tx) =>
-    tx.select().from(notifRules).where(and(eq(notifRules.orgId, ctx.tenantId), eq(notifRules.enabled, true))),
+    tx
+      .select()
+      .from(notifRules)
+      .where(and(eq(notifRules.orgId, ctx.tenantId), eq(notifRules.enabled, true))),
   );
 
   for (const rule of rules) {
@@ -223,7 +257,11 @@ export async function processOrgNotifications(ctx: CoreCtx, now: Date): Promise<
       // Registered sources are LEVEL alerts, not time-window events — a fixed
       // triggerKey dedupes once per entity via notif_log's existing unique
       // (rule, entity, key), matching how 'insert' fires once per entity ever.
-      const triggerKey = source ? 'threshold' : rule.triggerEvent === 'update' ? `update:${row.updated_at ?? ''}` : rule.triggerEvent;
+      const triggerKey = source
+        ? 'threshold'
+        : rule.triggerEvent === 'update'
+          ? `update:${row.updated_at ?? ''}`
+          : rule.triggerEvent;
       const recipients = resolveRecipients(recipientSpec, row);
       const text = renderTemplate(rule.template, row);
 
@@ -250,13 +288,18 @@ export async function processOrgNotifications(ctx: CoreCtx, now: Date): Promise<
           continue;
         }
         try {
-          await gatewayCall('channels.send', {
-            channel: rule.channel,
-            to,
-            text,
-            ...(rule.accountId ? { accountId: rule.accountId } : {}),
-            idempotencyKey: `notif-${rule.id}-${entityId}-${triggerKey}-${to}`,
-          });
+          await gatewayCallForOrg(
+            ctx.tenantId,
+            'channels.send',
+            {
+              channel: rule.channel,
+              to,
+              text,
+              ...(rule.accountId ? { accountId: rule.accountId } : {}),
+              idempotencyKey: `notif-${rule.id}-${entityId}-${triggerKey}-${to}`,
+            },
+            { channel: 'prd' },
+          );
           res.sent++;
         } catch (e) {
           res.failed++;
@@ -264,7 +307,13 @@ export async function processOrgNotifications(ctx: CoreCtx, now: Date): Promise<
             tx
               .update(notifLog)
               .set({ status: 'failed', error: e instanceof Error ? e.message : String(e) })
-              .where(and(eq(notifLog.ruleId, rule.id), eq(notifLog.entityId, entityId), eq(notifLog.triggerKey, `${triggerKey}:${to}`))),
+              .where(
+                and(
+                  eq(notifLog.ruleId, rule.id),
+                  eq(notifLog.entityId, entityId),
+                  eq(notifLog.triggerKey, `${triggerKey}:${to}`),
+                ),
+              ),
           );
         }
       }

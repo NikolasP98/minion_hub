@@ -18,7 +18,7 @@ vi.mock('$server/db/pg-pool', () => ({
 vi.mock('./activity.service', () => ({ recordAudit: boundary.audit }));
 vi.mock('./notif.service', () => ({ registerNotifCandidateSource: vi.fn() }));
 vi.mock('./naming-series', () => ({ nextSerialId: async () => 'STE-NATIVE-FIXTURE' }));
-vi.mock('$lib/server/gateway-rpc', () => ({ gatewayCall: boundary.provider }));
+vi.mock('$lib/server/gateway-rpc', () => ({ gatewayCallForOrg: boundary.provider }));
 import { getCoreDb } from '$server/db/pg-client';
 import {
   advanceJob,
@@ -482,6 +482,12 @@ if (crashChildSchema) {
       DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION require_job_terminal();`);
         try {
           await on(a, () => advanceJob(jobId));
+          expect(boundary.provider).toHaveBeenCalledWith(
+            ORG,
+            'playground.complete',
+            expect.any(Object),
+            { timeoutMs: 120_000 },
+          );
           expect(await job(jobId)).toMatchObject({ status: 'done' });
           expect(
             (await owner`SELECT status FROM workshop_groupchat_runs WHERE id=${runId}`)[0].status,
