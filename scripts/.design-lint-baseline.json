@@ -20,10 +20,10 @@
     "hardcoded-hint-text": 70,
     "raw-dialog": 1,
     "raw-text-input": 178,
-    "raw-number-input": 1,
+    "raw-number-input": 0,
     "raw-checkbox": 25,
     "raw-radio": 1,
-    "raw-date-input": 40,
+    "raw-date-input": 0,
     "unnamed-select": 0,
     "raw-control-height": 187
   },

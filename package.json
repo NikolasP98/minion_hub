@@ -51,6 +51,7 @@
     "@wterm/dom": "^0.3.0",
     "@xyflow/svelte": "^1.6.2",
     "@zag-js/combobox": "^1.42.0",
+    "@zag-js/date-picker": "^1.42.0",
     "@zag-js/dialog": "^1.42.0",
     "@zag-js/editable": "^1.42.0",
     "@zag-js/file-upload": "^1.42.0",

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack as dirtyUntrack } from 'svelte';
   import { Archive, Check, Plus, RotateCcw, Settings2, X } from 'lucide-svelte';
-  import { Button, Input, Modal, Select, Toggle, iconSizes } from '$lib/components/ui';
+  import { Button, Input, Modal, Select, Toggle, iconSizes, DateInput } from '$lib/components/ui';
   import { FormField } from '$lib/components/ui/foundations';
   import TagChip from '$lib/components/tags/TagChip.svelte';
   import * as m from '$lib/paraglide/messages';
@@ -1086,18 +1086,18 @@
       {:else if type === 'date'}
         <div class="form-grid">
           <FormField label={m.custom_columns_min()}
-            >{#snippet children(p)}<input
+            >{#snippet children(p)}<DateInput
+                presentation="bare"
                 {...p}
                 class="date-input"
-                type="date"
                 bind:value={min}
               />{/snippet}</FormField
           >
           <FormField label={m.custom_columns_max()}
-            >{#snippet children(p)}<input
+            >{#snippet children(p)}<DateInput
+                presentation="bare"
                 {...p}
                 class="date-input"
-                type="date"
                 bind:value={max}
               />{/snippet}</FormField
           >
@@ -1392,9 +1392,11 @@
                 {/each}
               </div>
             {:else if type === 'date'}
-              <input
+              <DateInput
+                ariaLabel={m.custom_columns_default()}
+                presentation="bare"
                 class="date-input"
-                type={includeTime ? 'datetime-local' : 'date'}
+                kind={includeTime ? 'datetime-local' : 'date'}
                 bind:value={defaultText}
               />
             {:else}
@@ -1579,7 +1581,8 @@
     color: var(--color-text-primary);
     background: var(--color-surface-1);
   }
-  .date-input {
+  .form-grid :global(.date-input),
+  .default-block :global(.date-input) {
     width: 100%;
     min-height: var(--control-height-sm);
     padding-inline: var(--space-2);

@@ -747,6 +747,330 @@
       "replaces": ["raw <input type=\"number\">", "Input type=\"number\""]
     },
     {
+      "id": "form.date-input",
+      "import": "import { DateInput } from '$lib/components/ui';",
+      "source": "src/lib/components/ui/DateInput.svelte",
+      "summary": "Binds a native local date, date and time, or month string. The optional Zag day calendar shares the date-only value with the native field. An empty control binds an empty string.",
+      "keywords": ["date", "month", "calendar", "datetime-local", "date picker"],
+      "props": [
+        {
+          "name": "aria-label",
+          "type": "string",
+          "required": "conditional",
+          "description": "Native spelling of `ariaLabel`."
+        },
+        {
+          "name": "aria-labelledby",
+          "type": "string",
+          "required": "conditional",
+          "description": "Native spelling of `labelledBy`, for callers that hand out ARIA attributes (a form-field wrapper)."
+        },
+        {
+          "name": "ariaLabel",
+          "type": "string",
+          "required": "conditional",
+          "description": "Name for assistive technology when nothing on screen names the field."
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''",
+          "description": "Classes for the native control."
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "kind",
+          "type": "\"date\" | \"datetime-local\" | \"month\"",
+          "required": false,
+          "default": "'date'"
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": "conditional",
+          "description": "Visible label above the control."
+        },
+        {
+          "name": "labelledBy",
+          "type": "string",
+          "required": "conditional",
+          "description": "Id of a visible label elsewhere on screen (for example a column header)."
+        },
+        {
+          "name": "max",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "min",
+          "type": "string",
+          "required": false,
+          "description": "Inclusive bounds in the same format as the value."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onblur",
+          "type": "FocusEventHandler<HTMLInputElement>",
+          "required": false
+        },
+        {
+          "name": "onchange",
+          "type": "ChangeEventHandler<HTMLInputElement>",
+          "required": false
+        },
+        {
+          "name": "oninput",
+          "type": "FormEventHandler<HTMLInputElement>",
+          "required": false
+        },
+        {
+          "name": "onkeydown",
+          "type": "KeyboardEventHandler<HTMLInputElement>",
+          "required": false
+        },
+        {
+          "name": "onValueChange",
+          "type": "(value: string) => void",
+          "required": false,
+          "description": "Whenever the native field or calendar changes the selected value."
+        },
+        {
+          "name": "picker",
+          "type": "\"calendar\" | \"native\"",
+          "required": false,
+          "default": "'native'",
+          "description": "Opt into the shared date-only calendar. Other kinds use their native UI."
+        },
+        {
+          "name": "presentation",
+          "type": "\"bare\" | \"field\"",
+          "required": false,
+          "default": "'field'"
+        },
+        {
+          "name": "readonly",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "required",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "size",
+          "type": "\"md\" | \"sm\"",
+          "required": false,
+          "default": "'md'"
+        },
+        {
+          "name": "step",
+          "type": "number | \"any\"",
+          "required": false,
+          "description": "Step in the native unit, such as seconds for a time."
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": false,
+          "default": "''",
+          "bindable": true,
+          "description": "The browser's normalized date or time string, or an empty string (bindable)."
+        }
+      ],
+      "variants": {
+        "kind": ["date", "datetime-local", "month"],
+        "picker": ["native", "calendar"],
+        "presentation": ["field", "bare"],
+        "size": ["sm", "md"]
+      },
+      "states": ["empty", "filled", "focus-visible", "disabled", "readonly", "invalid"],
+      "tokenRoles": ["color.field.*", "space.control.*", "radius.control", "type.body"],
+      "a11y": {
+        "role": "native date control, with an optional calendar grid",
+        "name": "required by FieldName: label, labelledBy, ariaLabel, or the native ARIA spelling",
+        "keys": [
+          "Tab and arrow keys: native date segments",
+          "Enter on the calendar button: open the optional day grid",
+          "Arrow keys or Page Up / Down in the grid: navigate days or months",
+          "Enter in the grid: select a date. Escape closes the calendar"
+        ],
+        "focus": "native field focus, with the calendar taking focus while navigating dates"
+      },
+      "do": [
+        "Use `bind:value` to read a local string without converting time zones",
+        "Use `kind=\"month\"` or `kind=\"datetime-local\"` when the value is not just a day",
+        "Use `presentation=\"bare\"` to keep existing field styles"
+      ],
+      "dont": [
+        "Hand-write <input type=\"date\"> (lint: raw-date-input)",
+        "Use the calendar picker for month-only or date-time fields"
+      ],
+      "example": "atoms-inputs-dateinput--default",
+      "replaces": ["raw date, datetime-local and month inputs"]
+    },
+    {
+      "id": "form.time-input",
+      "import": "import { TimeInput } from '$lib/components/ui';",
+      "source": "src/lib/components/ui/TimeInput.svelte",
+      "summary": "Binds a local time of day with native platform time segments and time picker. An empty control binds an empty string.",
+      "keywords": ["time", "time picker", "clock time", "schedule"],
+      "props": [
+        {
+          "name": "aria-label",
+          "type": "string",
+          "required": "conditional",
+          "description": "Native spelling of `ariaLabel`."
+        },
+        {
+          "name": "aria-labelledby",
+          "type": "string",
+          "required": "conditional",
+          "description": "Native spelling of `labelledBy`, for callers that hand out ARIA attributes (a form-field wrapper)."
+        },
+        {
+          "name": "ariaLabel",
+          "type": "string",
+          "required": "conditional",
+          "description": "Name for assistive technology when nothing on screen names the field."
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''",
+          "description": "Classes for the native control."
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": "conditional",
+          "description": "Visible label above the control."
+        },
+        {
+          "name": "labelledBy",
+          "type": "string",
+          "required": "conditional",
+          "description": "Id of a visible label elsewhere on screen (for example a column header)."
+        },
+        {
+          "name": "max",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "min",
+          "type": "string",
+          "required": false,
+          "description": "Inclusive bounds in the same format as the value."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onblur",
+          "type": "FocusEventHandler<HTMLInputElement>",
+          "required": false
+        },
+        {
+          "name": "onchange",
+          "type": "ChangeEventHandler<HTMLInputElement>",
+          "required": false
+        },
+        {
+          "name": "oninput",
+          "type": "FormEventHandler<HTMLInputElement>",
+          "required": false
+        },
+        {
+          "name": "onkeydown",
+          "type": "KeyboardEventHandler<HTMLInputElement>",
+          "required": false
+        },
+        {
+          "name": "presentation",
+          "type": "\"bare\" | \"field\"",
+          "required": false
+        },
+        {
+          "name": "readonly",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "required",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "size",
+          "type": "\"md\" | \"sm\"",
+          "required": false
+        },
+        {
+          "name": "step",
+          "type": "number | \"any\"",
+          "required": false,
+          "description": "Step in the native unit, such as seconds for a time."
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": false,
+          "description": "The browser's normalized date or time string, or an empty string (bindable)."
+        }
+      ],
+      "variants": {
+        "presentation": ["field", "bare"],
+        "size": ["sm", "md"]
+      },
+      "states": ["empty", "filled", "focus-visible", "disabled", "readonly", "invalid"],
+      "tokenRoles": ["color.field.*", "space.control.*", "radius.control", "type.body"],
+      "a11y": {
+        "role": "native time control",
+        "name": "required by FieldName: label, labelledBy, ariaLabel, or the native ARIA spelling",
+        "keys": ["Tab and arrow keys: native time segments"],
+        "focus": "native; follows browser and platform conventions"
+      },
+      "do": [
+        "Set `min`, `max`, and numeric `step` in seconds when the caller restricts time slots",
+        "Use `presentation=\"bare\"` to keep existing field styles"
+      ],
+      "dont": ["Hand-write <input type=\"time\"> (lint: raw-date-input)"],
+      "example": "atoms-inputs-timeinput--default",
+      "replaces": ["raw <input type=\"time\">"]
+    },
+    {
       "id": "primitive.textarea",
       "import": "import { Textarea } from '@minion-stack/ui';",
       "source": "@minion-stack/ui/dist/Textarea.svelte",
@@ -1401,7 +1725,7 @@
       "dont": [
         "Generate ids yourself or with an instance counter",
         "Put a radio or checkbox group in it: use form.fieldset",
-        "Hand-write a date or time <input> outside it: until S7 adds DateInput/TimeInput it is counted either way (lint: raw-date-input), and here it at least gets its name"
+        "Hand-write a date or time <input>: use form.date-input or form.time-input with the supplied control props"
       ],
       "example": "atoms-forms-field--with-error",
       "replaces": ["local label + error markup"]

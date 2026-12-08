@@ -8,7 +8,9 @@ import type { ComponentProps, Snippet } from 'svelte';
 import type { Input, Select, Textarea } from '@minion-stack/ui';
 import type { FormControlProps } from './foundations/FormField.svelte';
 import type Combobox from './Combobox.svelte';
+import type DateInput from './DateInput.svelte';
 import type NumberInput from './NumberInput.svelte';
+import type TimeInput from './TimeInput.svelte';
 import type PickerCombobox from './PickerCombobox.svelte';
 import type Popover from './Popover.svelte';
 import type ProgressBar from './ProgressBar.svelte';
@@ -93,3 +95,16 @@ const numberInput = { value: 3, min: 0 };
 ({ ...numberInput, ...control }) satisfies NumberInputProps;
 // @ts-expect-error a number input with no name
 numberInput satisfies NumberInputProps;
+
+type DateInputProps = ComponentProps<typeof DateInput>;
+type TimeInputProps = ComponentProps<typeof TimeInput>;
+const dateInput = { value: '2026-11-28' };
+const timeInput = { value: '09:30' };
+({ ...dateInput, ...control }) satisfies DateInputProps;
+({ ...dateInput, labelledBy: 'due-label' }) satisfies DateInputProps;
+({ ...timeInput, ariaLabel: 'Start time' }) satisfies TimeInputProps;
+({ ...timeInput, label: 'Start time' }) satisfies TimeInputProps;
+// @ts-expect-error a date input with no name
+dateInput satisfies DateInputProps;
+// @ts-expect-error a time input with no name
+timeInput satisfies TimeInputProps;

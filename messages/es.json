@@ -8131,5 +8131,18 @@
   "pos_sell_appt_other_client": "Esta cita es de otro cliente.",
   "pos_sell_appt_gone": "Esta cita ya no está disponible (cancelada o eliminada).",
   "pos_sched_use_appt": "Usar la cita del {when}",
-  "pos_sched_book_new": "Agendar nueva"
+  "pos_sched_book_new": "Agendar nueva",
+  "date_input_calendar": "Calendario",
+  "date_input_prev_month": "Mes anterior",
+  "date_input_next_month": "Próximo mes",
+  "date_input_day_unavailable": "No disponible. {date}",
+  "date_input_day_selected": "Fecha seleccionada. {date}",
+  "date_input_day_choose": "Elegir {date}",
+  "date_input_choose_month": "Seleccionar mes",
+  "date_input_choose_year": "Seleccionar año",
+  "date_input_choose_range": "Seleccionar del {start} al {end}",
+  "date_input_clear": "Borrar la fecha seleccionada",
+  "flowcfg_atTime": "A las (opcional)",
+  "workforce_project_target_date": "Fecha objetivo",
+  "workforce_timesheet_date": "Fecha trabajada"
 }

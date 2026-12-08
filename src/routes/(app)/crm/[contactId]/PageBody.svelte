@@ -22,7 +22,15 @@
     MessageCircle,
     Bookmark,
   } from 'lucide-svelte';
-  import { PageHeader, Button, Select, Badge, Toggle, iconSizes } from '$lib/components/ui';
+  import {
+    PageHeader,
+    Button,
+    Select,
+    Badge,
+    Toggle,
+    iconSizes,
+    DateInput,
+  } from '$lib/components/ui';
   import { PageBody, PageShell } from '$lib/components/ui/foundations';
   import { CRM_PII_FIELD_KEYS } from '$lib/pii';
   import { appLocale, formatDate, formatMoney } from '$lib/utils/format';
@@ -780,10 +788,11 @@
               </div>
             {:else if f.kind === 'dob'}
               <div class="dob-edit">
-                <input
+                <DateInput
+                  ariaLabel={f.label()}
+                  presentation="bare"
                   id={`std-${f.id}`}
                   class="meta-val"
-                  type="date"
                   max={today}
                   bind:value={stdDraft[f.id]}
                 />
@@ -1840,7 +1849,8 @@
     gap: var(--space-2, 8px);
   }
   .meta-key,
-  .meta-val {
+  .meta-val,
+  .dob-edit :global(.meta-val) {
     height: 1.8rem;
     padding: 0 var(--space-2);
     font-size: var(--font-size-body, 14px);
@@ -1853,7 +1863,8 @@
     flex-shrink: 0;
     text-transform: capitalize;
   }
-  .meta-val {
+  .meta-val,
+  .dob-edit :global(.meta-val) {
     flex: 1;
     min-width: 0;
   }

@@ -41,6 +41,8 @@
     iconSizes,
     type DropdownItem,
     type PickerColumn,
+    DateInput,
+    TimeInput,
   } from '$lib/components/ui';
   import { FormField } from '$lib/components/ui/foundations';
   import DataTable, { type DataColumn } from '$lib/components/data-table/DataTable.svelte';
@@ -728,7 +730,14 @@
 
   <FormField label={m.sched_book_pick_time()}>
     {#snippet children(field)}
-      <input id={field.id} class="txt" type="date" bind:value={day} onchange={loadSlots} />
+      <DateInput
+        ariaLabel={m.sched_cal_pick_date()}
+        presentation="bare"
+        id={field.id}
+        class="txt"
+        bind:value={day}
+        onchange={loadSlots}
+      />
     {/snippet}
   </FormField>
 
@@ -765,7 +774,12 @@
         <span class="t-caption">{m.pos_walkin_override()}</span>
       </label>
       {#if overrideChecked}
-        <input class="txt txt-narrow" type="time" bind:value={overrideTime} />
+        <TimeInput
+          ariaLabel={m.sched_detail_edit_time()}
+          presentation="bare"
+          class="txt txt-narrow"
+          bind:value={overrideTime}
+        />
       {/if}
     </div>
   {/if}
@@ -809,7 +823,8 @@
     gap: var(--space-4);
     max-width: 44rem;
   }
-  .txt {
+  .appt-form :global(.txt[data-component='date-input']),
+  .appt-form :global(.txt[data-component='time-input']) {
     width: 100%;
     height: var(--control-height-md);
     padding: 0 var(--space-3);
@@ -819,7 +834,7 @@
     color: var(--color-text-primary);
     font-size: var(--font-size-body);
   }
-  .txt-narrow {
+  .appt-form :global(.txt-narrow) {
     width: 7rem;
   }
   .svc-section {

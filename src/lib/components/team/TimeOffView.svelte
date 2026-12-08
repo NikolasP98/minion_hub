@@ -18,6 +18,7 @@
     Select,
     Toggle,
     iconSizes,
+    DateInput,
   } from '$lib/components/ui';
   import type { DropdownItem, SelectOption } from '$lib/components/ui';
   import { AsyncBoundary, FormField, Sheet } from '$lib/components/ui/foundations';
@@ -472,12 +473,12 @@
     <div class="hr-inline">
       <FormField label={m.team_from()} required>
         {#snippet children(control)}
-          <input {...control} class="hr-date" type="date" bind:value={reqFrom} />
+          <DateInput presentation="bare" {...control} class="hr-date" bind:value={reqFrom} />
         {/snippet}
       </FormField>
       <FormField label={m.team_to()} required>
         {#snippet children(control)}
-          <input {...control} class="hr-date" type="date" bind:value={reqTo} />
+          <DateInput presentation="bare" {...control} class="hr-date" bind:value={reqTo} />
         {/snippet}
       </FormField>
     </div>

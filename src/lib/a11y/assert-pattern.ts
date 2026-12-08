@@ -423,7 +423,9 @@ async function grid(run: Run, root: Element): Promise<void> {
   const el = find(root, '[role="grid"]');
   if (!el) return run.fail('role', 'an element with role="grid"', root);
   run.name(el, 'the grid');
-  const rows = [...el.querySelectorAll('[role="row"]')]
+  // Native table rows already expose the row role, including inside a table
+  // with an explicit grid role. Do not require redundant markup for those.
+  const rows = [...el.querySelectorAll('[role="row"], tr')]
     .filter((row) => !isHidden(row))
     .map((row) => [...row.querySelectorAll(CELL)])
     .filter((cells) => cells.length > 0);

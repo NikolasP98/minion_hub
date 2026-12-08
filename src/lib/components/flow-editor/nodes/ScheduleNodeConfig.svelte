@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { NumberInput, Select } from '$lib/components/ui';
+  import { NumberInput, Select, TimeInput } from '$lib/components/ui';
   import { flowEditorState, updateNodeData } from '$lib/state/features/flow-editor.svelte';
   import type { ScheduleNodeData } from '$lib/state/features/flow-editor.svelte';
   import * as m from '$lib/paraglide/messages';
@@ -59,10 +59,11 @@
   {#if unit === 'days'}
     <label class="flex flex-col gap-1">
       <span class="text-[length:var(--font-size-caption)] font-medium text-foreground"
-        >At time (optional)</span
+        >{m.flowcfg_atTime()}</span
       >
-      <input
-        type="time"
+      <TimeInput
+        ariaLabel={m.flowcfg_atTime()}
+        presentation="bare"
         class="w-32 text-xs bg-bg3 border border-border rounded px-2 py-1 text-foreground"
         value={data.atTime ?? ''}
         oninput={(e) => set({ atTime: (e.target as HTMLInputElement).value || undefined })}
