@@ -57,7 +57,9 @@ async function typeLine(qty: string, rate: string) {
   await fireEvent.click(screen.getByRole('button', { name: m.stock_add_items() }));
   await fireEvent.click(screen.getByRole('button', { name: 'pick HA Saypha Volume Plus' }));
   const [q, r] = screen.getAllByRole('spinbutton') as HTMLInputElement[];
+  q.focus();
   await fireEvent.input(q, { target: { value: qty } });
+  r.focus();
   await fireEvent.input(r, { target: { value: rate } });
   return r;
 }
@@ -74,15 +76,19 @@ it('warns on a total typed as unit cost, and "Es el total" makes it the line tot
     m.stock_cost_warn_total_hint({ qty: '89', unit: formatMoney(61.51) }),
   );
   expect(rate.getAttribute('aria-describedby')).toBe(warning.id);
+  expect(rate.classList.contains('cost-warn-in')).toBe(true);
   // Never blocks: registering stays available.
   expect(
     (screen.getByRole('button', { name: m.stock_submit() }) as HTMLButtonElement).disabled,
   ).toBe(false);
 
-  await fireEvent.click(screen.getByRole('button', { name: m.stock_cost_warn_is_total() }));
+  const convert = screen.getByRole('button', { name: m.stock_cost_warn_is_total() });
+  convert.focus();
+  await fireEvent.click(convert);
   expect(rate.value).toBe('61.5121');
   expect(screen.queryByRole('button', { name: m.stock_cost_warn_is_total() })).toBeNull();
   expect(rate.getAttribute('aria-describedby')).toBeNull();
+  expect(rate.classList.contains('cost-warn-in')).toBe(false);
 });
 
 it('a plausible cost shows no warning', async () => {

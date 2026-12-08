@@ -67,14 +67,17 @@ export function hasActiveInlinePipelineGate(issue: PipelineGateIssue): boolean {
 export function buildInlinePipelineGateMutation(input: {
   decision: PipelineGateDecision;
   comment: string;
-  feedbackScore?: number;
+  feedbackScore?: number | null;
 }): InlinePipelineGateMutationResult {
   const comment = input.comment.trim();
   if (!comment) return { ok: false, error: 'summary_required' };
   if (comment.length > 4_000) return { ok: false, error: 'summary_too_long' };
   if (
     input.feedbackScore !== undefined &&
-    (!Number.isFinite(input.feedbackScore) || input.feedbackScore < 0 || input.feedbackScore > 10)
+    (input.feedbackScore === null ||
+      !Number.isFinite(input.feedbackScore) ||
+      input.feedbackScore < 0 ||
+      input.feedbackScore > 10)
   ) {
     return { ok: false, error: 'score_invalid' };
   }
@@ -153,8 +156,8 @@ export function buildPipelineGateMutation(input: {
   gate: PipelineGate;
   decision: PipelineGateDecision;
   summary: string;
-  evalScore?: number;
-  feedbackScore?: number;
+  evalScore?: number | null;
+  feedbackScore?: number | null;
 }): PipelineGateMutationResult {
   const summary = input.summary.trim();
   if (!summary) return { ok: false, error: 'summary_required' };
@@ -176,7 +179,12 @@ export function buildPipelineGateMutation(input: {
       return { ok: false, error: 'score_contract_missing' };
     }
     if (input.evalScore === undefined) return { ok: false, error: 'score_required' };
-    if (!Number.isFinite(input.evalScore) || input.evalScore < 0 || input.evalScore > maxScore) {
+    if (
+      input.evalScore === null ||
+      !Number.isFinite(input.evalScore) ||
+      input.evalScore < 0 ||
+      input.evalScore > maxScore
+    ) {
       return { ok: false, error: 'score_invalid' };
     }
     if (input.decision === 'approve' && input.evalScore < minScore) {
@@ -185,6 +193,7 @@ export function buildPipelineGateMutation(input: {
     evalScore = input.evalScore;
   } else if (input.feedbackScore !== undefined) {
     if (
+      input.feedbackScore === null ||
       !Number.isFinite(input.feedbackScore) ||
       input.feedbackScore < 0 ||
       input.feedbackScore > 10

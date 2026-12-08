@@ -4,6 +4,7 @@
   import type { NodeProps } from '@xyflow/svelte';
   import type { StructuredNodeData } from '$lib/state/features/flow-editor.svelte';
   import {
+    canEditFlow,
     flowEditorState,
     setNodes,
     openNodeContextMenu,
@@ -69,6 +70,7 @@
     <span class="text-xs font-semibold text-foreground truncate">{data.label || 'Structured'}</span>
   </div>
   <Select
+    disabled={!canEditFlow()}
     ariaLabel={m.common_model()}
     size="sm"
     class="text-[length:var(--font-size-telemetry)] bg-bg3 border border-border rounded px-1 py-0.5 text-foreground"
@@ -82,6 +84,7 @@
     {/each}
   </Select>
   <textarea
+    readonly={!canEditFlow()}
     class="w-full text-[length:var(--font-size-telemetry)] bg-bg3 border border-border rounded px-1 py-0.5 text-foreground resize-y min-h-12 font-mono"
     placeholder={'{ "type": "object", "properties": {} }'}
     value={data.schema}

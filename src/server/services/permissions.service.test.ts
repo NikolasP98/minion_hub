@@ -42,6 +42,21 @@ describe('capsToLegacyPermissions — RBAC → legacy nav vocab', () => {
       expect(p.has('users:manage')).toBe(false);
     }
   });
+  test('flows expose view, create, edit and delete independently', () => {
+    const flowPerms = (p: Set<string>) => [...p].filter((key) => key.startsWith('flows:'));
+    expect(flowPerms(permsFor('manager'))).toEqual(['flows:view']);
+    expect(flowPerms(permsFor('owner'))).toEqual([
+      'flows:view',
+      'flows:create',
+      'flows:edit',
+      'flows:delete',
+    ]);
+    const caps = buildCapabilities(
+      ['custom-flow-editor'],
+      [rule('custom-flow-editor', 'flows', ['view', 'edit'])],
+    );
+    expect(flowPerms(new Set(capsToLegacyPermissions(caps)))).toEqual(['flows:view', 'flows:edit']);
+  });
   test('Team management never implies role CRUD', () => {
     const p = new Set(
       capsToLegacyPermissions(

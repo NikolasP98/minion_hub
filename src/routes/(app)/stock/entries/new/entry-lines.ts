@@ -1,11 +1,14 @@
 import { expandLine, type EntryType } from '$lib/stock/entry-legs';
 import type { UomConvertible } from '$lib/components/stock/stock-ui';
 
+// Native number fields keep seeded text until editing, then bind a number or null.
+type NumericDraft = string | number | null;
+
 /** One row of a stock entry draft (`/stock/entries/new`). */
 export type EntryLine = {
   itemId: string;
-  qty: string;
-  rate: string;
+  qty: NumericDraft;
+  rate: NumericDraft;
   fromWarehouseId: string;
   toWarehouseId: string;
   /** Canje (spec 142) only: the section the line sits in — out = "Entregas", in = "Recibes". */
@@ -60,7 +63,7 @@ export function mergePickedLine(
 export type RateMode = 'unit' | 'total';
 
 /** The per-unit rate the server expects, from what was typed in `mode`. */
-export function unitRate(typed: string, qty: string, mode: RateMode): number | null {
+export function unitRate(typed: NumericDraft, qty: NumericDraft, mode: RateMode): number | null {
   if (typed === '') return null;
   const value = Number(typed);
   if (mode === 'unit') return value;

@@ -11,14 +11,14 @@ export interface PhaseInfo {
 export interface ProvisionConfigState {
   sshHost: string;
   sshUser: string;
-  sshPort: number;
+  sshPort: number | null;
   apiKey: string;
   agentName: string;
   sandboxMode: string;
   dmPolicy: string;
   installMethod: string;
   pkgManager: string;
-  gatewayPort: number;
+  gatewayPort: number | null;
   gatewayBind: string;
   enableWhatsapp: boolean;
   enableTelegram: boolean;

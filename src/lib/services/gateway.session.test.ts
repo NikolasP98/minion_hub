@@ -72,6 +72,7 @@ import { wsConnect, wsDisconnect, cutoverToHost } from './gateway.svelte';
 import { conn } from '$lib/state/gateway/connection.svelte';
 import { gw } from '$lib/state/gateway/gateway-data.svelte';
 import { getClient } from './gateway-rpc';
+import { updateHost } from '$lib/state/features/hosts.svelte';
 const settle = async () => {
   for (let i = 0; i < 16; i++) await Promise.resolve();
 };
@@ -112,6 +113,25 @@ afterEach(async () => {
 });
 
 describe('real Hub gateway facade session hook', () => {
+  it('keeps an authenticated socket usable when the best-effort connection stamp rejects', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    vi.mocked(updateHost).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    try {
+      await wsConnect();
+      const client = authenticate(0, 'wifi-roam');
+      await settle();
+      expect(conn.connected).toBe(true);
+      expect(client.request.mock.calls.some(([method]) => method === 'agents.list')).toBe(true);
+      expect(debug).toHaveBeenCalledExactlyOnceWith(
+        '[gateway] Could not persist last-connected timestamp',
+      );
+    } finally {
+      warn.mockRestore();
+      debug.mockRestore();
+    }
+  });
+
   it('publishes initial and automatic reconnect exactly once and reloads bootstrap data', async () => {
     await wsConnect();
     const client = authenticate(0, 'one');

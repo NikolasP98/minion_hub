@@ -465,11 +465,286 @@
         "Use `type=\"email\"` / `\"url\"` so phones show the right keyboard"
       ],
       "dont": [
-        "Hand-write a text or number <input> (lint: raw-text-input, raw-number-input)",
+        "Hand-write a text <input> (lint: raw-text-input)",
+        "Use `type=\"number\"` for a number: use form.number-input",
         "Put the label text in `placeholder` only"
       ],
       "example": "atoms-inputs-input--default",
       "replaces": ["raw <input>"]
+    },
+    {
+      "id": "form.number-input",
+      "import": "import { NumberInput } from '$lib/components/ui';",
+      "source": "src/lib/components/ui/NumberInput.svelte",
+      "summary": "A native number field by default: binds a `number | null` and preserves browser typing, clipboard, step alignment and bounds. For money shown as text use formatMoney; for a range use two fields.",
+      "keywords": [
+        "number input",
+        "numeric field",
+        "spinbutton",
+        "quantity",
+        "stepper field",
+        "integer",
+        "decimal"
+      ],
+      "props": [
+        {
+          "name": "aria-describedby",
+          "type": "string",
+          "required": false,
+          "description": "Identifies the element (or elements) that describes the object."
+        },
+        {
+          "name": "aria-errormessage",
+          "type": "string",
+          "required": false,
+          "description": "Identifies the element that provides an error message for the object."
+        },
+        {
+          "name": "aria-invalid",
+          "type": "Booleanish | \"grammar\" | \"spelling\"",
+          "required": false,
+          "description": "Native only. Forwarded unless the wrapper marks the field invalid."
+        },
+        {
+          "name": "aria-label",
+          "type": "string",
+          "required": "conditional",
+          "description": "Native spelling of `ariaLabel`."
+        },
+        {
+          "name": "aria-labelledby",
+          "type": "string",
+          "required": "conditional",
+          "description": "Native spelling of `labelledBy`, for callers that hand out ARIA attributes (a form-field wrapper)."
+        },
+        {
+          "name": "ariaLabel",
+          "type": "string",
+          "required": "conditional",
+          "description": "Name for assistive technology when nothing on screen names the field."
+        },
+        {
+          "name": "autocomplete",
+          "type": "FullAutoFill",
+          "required": false
+        },
+        {
+          "name": "binding",
+          "type": "\"controlled\" | \"draft\" | \"value\"",
+          "required": false,
+          "default": "'value'",
+          "description": "Native only. Select once per instance: bind:value (default), bind:draft, or parent-controlled nativeValue."
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "draft",
+          "type": "string | number",
+          "required": false,
+          "bindable": true,
+          "description": "With binding=\"draft\", accepts a textual or unset seed and writes numeric/null edits."
+        },
+        {
+          "name": "engine",
+          "type": "\"native\" | \"zag\"",
+          "required": false,
+          "default": "'native'",
+          "description": "Native by default. Opt in to Zag only to choose its parser and keyboard behavior."
+        },
+        {
+          "name": "form",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "inputmode",
+          "type": "\"decimal\" | \"email\" | \"none\" | \"numeric\" | \"search\" | \"tel\" | \"text\" | \"url\"",
+          "required": false,
+          "description": "Hints at the type of data that might be entered by the user while editing the element or its contents"
+        },
+        {
+          "name": "invalid",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": "conditional",
+          "description": "Visible label above the control."
+        },
+        {
+          "name": "labelledBy",
+          "type": "string",
+          "required": "conditional",
+          "description": "Id of a visible label elsewhere on screen (for example a column header)."
+        },
+        {
+          "name": "max",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "min",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "nativeValue",
+          "type": "string | number",
+          "required": false,
+          "description": "With binding=\"controlled\", the parent owns the draft and updates it from oninput."
+        },
+        {
+          "name": "onblur",
+          "type": "FocusEventHandler<HTMLInputElement>",
+          "required": false
+        },
+        {
+          "name": "onchange",
+          "type": "ChangeEventHandler<HTMLInputElement>",
+          "required": false
+        },
+        {
+          "name": "onfocus",
+          "type": "FocusEventHandler<HTMLInputElement>",
+          "required": false
+        },
+        {
+          "name": "oninput",
+          "type": "FormEventHandler<HTMLInputElement>",
+          "required": false
+        },
+        {
+          "name": "onkeydown",
+          "type": "KeyboardEventHandler<HTMLInputElement>",
+          "required": false
+        },
+        {
+          "name": "onValueChange",
+          "type": "(value: number | null) => void",
+          "required": false
+        },
+        {
+          "name": "onValueCommit",
+          "type": "(value: number | null) => void",
+          "required": false,
+          "description": "On blur or Enter, when the numeric value has changed."
+        },
+        {
+          "name": "placeholder",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "presentation",
+          "type": "\"bare\" | \"field\"",
+          "required": false,
+          "default": "'field'"
+        },
+        {
+          "name": "readonly",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "required",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "size",
+          "type": "\"md\" | \"sm\"",
+          "required": false,
+          "default": "'md'"
+        },
+        {
+          "name": "step",
+          "type": "number | \"any\"",
+          "required": false,
+          "description": "Native supports `any`. Zag uses a numeric step (default 1)."
+        },
+        {
+          "name": "tabindex",
+          "type": "number",
+          "required": false
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "value",
+          "type": "number",
+          "required": false,
+          "bindable": true
+        }
+      ],
+      "variants": {
+        "size": ["sm", "md"],
+        "presentation": ["field", "bare"],
+        "engine": ["native", "zag"],
+        "binding": ["value", "draft", "controlled"]
+      },
+      "states": [
+        "empty",
+        "filled",
+        "focus-visible",
+        "out-of-range",
+        "invalid",
+        "disabled",
+        "readonly"
+      ],
+      "tokenRoles": ["color.field.*", "space.control.*", "radius.control", "type.body"],
+      "a11y": {
+        "role": "spinbutton (native unless engine=\"zag\")",
+        "name": "required by type (FieldName): `label` (a visible <label>), `labelledBy` / `aria-labelledby` (the id of a visible label elsewhere, such as a column header or the hub FormField label) or `ariaLabel` / `aria-label` when nothing on screen names it",
+        "keys": [
+          "Native: browser numeric grammar, clipboard and step alignment",
+          "Zag opt-in: Arrow keys add or remove one step; Page Up / Page Down use ten steps",
+          "Zag opt-in: Home / End jump to explicit bounds",
+          "Enter: commit (`onValueCommit`)"
+        ],
+        "focus": "native number input; aria-invalid is forwarded unless out of range or `invalid`"
+      },
+      "do": [
+        "Bind a number: `bind:value={qty}` (it is `null` while the field is empty)",
+        "Choose binding once per instance. Use `binding=\"draft\" bind:draft={draft}` for a textual seed, or `binding=\"controlled\" nativeValue={draft} oninput={handler}` to keep the parent in control. Neither mode changes when the draft is unset.",
+        "Forward input metadata via `name`, `form`, `autocomplete`, `inputmode`, `title`, `tabindex`, native accessible naming and description attributes, and app-specific `data-*` attributes. The wrapper owns the input type, value and component state.",
+        "Set `min`, `max` and `step` so the arrow keys move in useful amounts",
+        "Use `engine=\"zag\"` only when intentionally choosing its different parser and keyboard behavior",
+        "Use `presentation=\"bare\"` and `class` only to keep an existing local look; new fields use the default"
+      ],
+      "dont": [
+        "Hand-write <input type=\"number\"> (lint: raw-number-input)",
+        "Clamp or round in `oninput`: set `min` / `max` / `step` and read the value on commit"
+      ],
+      "example": "atoms-inputs-numberinput--default",
+      "replaces": ["raw <input type=\"number\">", "Input type=\"number\""]
     },
     {
       "id": "primitive.textarea",

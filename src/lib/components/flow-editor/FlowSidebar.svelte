@@ -54,6 +54,7 @@
   import { hasFeature } from '$lib/access/premium';
   import { isAiFlowNode } from '$lib/flows/ai-nodes';
 
+  let { canEdit }: { canEdit: boolean } = $props();
   let collapsed = $state(false);
 
   interface FlowNodeDescriptor {
@@ -615,7 +616,11 @@
 </script>
 
 <aside
-  class="shrink-0 bg-bg2 border-r border-border flex flex-col overflow-hidden transition-all duration-[var(--duration-normal)] {collapsed
+  hidden={!canEdit}
+  inert={!canEdit}
+  class="shrink-0 bg-bg2 border-r border-border {canEdit
+    ? 'flex'
+    : 'hidden'} flex-col overflow-hidden transition-all duration-[var(--duration-normal)] {collapsed
     ? 'w-9'
     : 'w-52'}"
 >
@@ -703,7 +708,7 @@
       {#each paletteCategories as cat (cat.title)}
         <div>
           <p
-            class="text-[length:var(--font-size-telemetry)] font-semibold text-muted/50 uppercase tracking-widest px-1 mb-1.5"
+            class="text-[length:var(--font-size-telemetry)] font-semibold text-muted uppercase tracking-widest px-1 mb-1.5"
           >
             {cat.title}
           </p>
@@ -741,7 +746,7 @@
         {#each uncategorizedGroups as [pluginId, nodes] (pluginId)}
           <div>
             <p
-              class="text-[length:var(--font-size-telemetry)] font-semibold text-muted/50 uppercase tracking-widest px-1 mb-1.5"
+              class="text-[length:var(--font-size-telemetry)] font-semibold text-muted uppercase tracking-widest px-1 mb-1.5"
             >
               {pluginId}
             </p>

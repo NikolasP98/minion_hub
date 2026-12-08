@@ -165,6 +165,7 @@
       <p class="navigation-offer">
         <a
           href={localizePath(proposal.href)}
+          data-no-translate
           onclick={(event) => onNavigationClick(event, input)}
           onauxclick={(event) => onNavigationClick(event, input)}
         >
