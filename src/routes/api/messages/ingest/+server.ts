@@ -11,6 +11,7 @@ import {
 import { getCoreCtx } from '$server/auth/core-ctx';
 import { handleInboundForReminders } from '$server/services/reminder-reply-trigger.service';
 import { advanceBrainCorpusJobNow } from '$server/services/brain-corpus-jobs.service';
+import { isDevCopyClientId, isDevCopySlot } from '$server/services/whatsapp-dev-copy.service';
 
 export const POST: RequestHandler = async ({ locals, request }) => {
   // Gateway token only: a browser session has tenantCtx but no serverId.
@@ -18,10 +19,18 @@ export const POST: RequestHandler = async ({ locals, request }) => {
   const orgId = tenantCtx.tenantId;
 
   const body = (await request.json()) as { rows?: IngestRow[]; patches?: RoutingPatch[] };
-  const rows = (Array.isArray(body.rows) ? body.rows : []).filter(
+  const submittedRows = (Array.isArray(body.rows) ? body.rows : []).filter(
     (r): r is IngestRow => typeof r?.clientId === 'string' && r.clientId.length > 0,
   );
-  const patches = Array.isArray(body.patches) ? body.patches : [];
+  const submittedPatches = Array.isArray(body.patches) ? body.patches : [];
+  // Dev copies have their own forever-reserved slot namespace. A late outbox
+  // retry after unlink is still a copy and must never re-enter the org ledger.
+  const isDevRow = (r: IngestRow) =>
+    r.channel === 'whatsapp' && (isDevCopySlot(r.accountId) || isDevCopyClientId(r.clientId));
+  const droppedRows = submittedRows.filter(isDevRow);
+  const rows = submittedRows.filter((r) => !isDevRow(r));
+  const droppedPatches = submittedPatches.filter((p) => isDevCopyClientId(p?.clientId));
+  const patches = submittedPatches.filter((p) => !isDevCopyClientId(p?.clientId));
 
   const ingest = await insertMessagesDetailed(orgId, serverId, rows);
   await applyRoutingPatches(orgId, patches);
@@ -76,9 +85,9 @@ export const POST: RequestHandler = async ({ locals, request }) => {
 
   return json({
     ok: true,
-    accepted: ingest.accepted,
-    acceptedClientIds: ingest.acceptedClientIds,
-    patched: patches.length,
-    patchedClientIds: patches.map((patch) => patch.clientId),
+    accepted: ingest.accepted + droppedRows.length,
+    acceptedClientIds: [...ingest.acceptedClientIds, ...droppedRows.map((row) => row.clientId)],
+    patched: submittedPatches.length,
+    patchedClientIds: [...patches, ...droppedPatches].map((patch) => patch.clientId),
   });
 };
