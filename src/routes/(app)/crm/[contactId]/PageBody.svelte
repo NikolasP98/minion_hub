@@ -1218,7 +1218,9 @@
     subtitle={c.source === 'manual' ? m.crm_manual_contact() : m.crm_harvested()}
   >
     {#snippet titleContent(headingId)}
-      <h1 bind:this={contactTitle} id={headingId} tabindex="-1">{contactLabel(c.displayName)}</h1>
+      <h1 bind:this={contactTitle} id={headingId} tabindex="-1" class="t-heading truncate">
+        {contactLabel(c.displayName)}
+      </h1>
     {/snippet}
     {#snippet leading()}
       <Button
