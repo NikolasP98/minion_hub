@@ -49,15 +49,18 @@
   const canDelete = $derived(canAct('flows', 'delete'));
   let loadError = $state<string | null>(null);
 
-  const identity = $derived.by(() => {
-    const data = page.data as { activeOrgId?: string | null; user?: { id?: string } };
-    return { orgId: data.activeOrgId ?? null, actorId: data.user?.id ?? null };
-  });
+  const activeOrgId = $derived(
+    (page.data as { activeOrgId?: string | null }).activeOrgId ?? null,
+  );
+  const activeActorId = $derived(
+    (page.data as { user?: { id?: string } }).user?.id ?? null,
+  );
   let loadGeneration = 0;
 
   $effect(() => {
     // Subscribe before starting the async work without tracking its internal reads.
-    void identity;
+    void activeOrgId;
+    void activeActorId;
     flows = [];
     groups = [];
     createError = null;
@@ -68,7 +71,8 @@
   });
 
   $effect(() => {
-    const { orgId, actorId } = identity;
+    const orgId = activeOrgId;
+    const actorId = activeActorId;
     const owner = captureGatewaySessionOwner();
     const mayReadTemplates = canCreate || canEdit;
     pluginTemplates = {};
@@ -79,10 +83,11 @@
   });
 
   async function loadAll() {
-    const { orgId, actorId } = identity;
+    const orgId = activeOrgId;
+    const actorId = activeActorId;
     const request = ++loadGeneration;
     const current = () =>
-      request === loadGeneration && identity.orgId === orgId && identity.actorId === actorId;
+      request === loadGeneration && activeOrgId === orgId && activeActorId === actorId;
     loading = true;
     loadError = null;
     try {
@@ -103,7 +108,7 @@
   async function reconcile(owner: GatewaySessionOwner, signal: AbortSignal) {
     const current = () =>
       !signal.aborted && owner.current() &&
-      identity.orgId === owner.orgId && identity.actorId === owner.actorId;
+      activeOrgId === owner.orgId && activeActorId === owner.actorId;
     if (!current()) return;
     try {
       const res = (await owner.request('flows.templates.list', {})) as {
