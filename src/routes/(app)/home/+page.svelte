@@ -116,12 +116,23 @@
   import { hasFeature } from '$lib/access/premium';
   import { canAct } from '$lib/access/can.svelte';
 
+  import { gateWorkspaceFeed, workspaceOff } from '$lib/services/workspace-availability';
   import { floatingLayer } from '$lib/components/ui/floating-layer.svelte';
-  const { data }: { data: PageData } = $props();
+  type HomeProps = Pick<PageData, 'userName' | 'greeting' | 'openedIds'> &
+    Partial<Pick<PageData, 'workspace'>>;
+  const { data }: { data: HomeProps } = $props();
 
   let observations = $state<ObservationRow[]>([]);
-  let calendarItems = $state<CalendarItem[]>([]);
-  let emailItems = $state<EmailItem[]>([]);
+  const workspace = $derived(data.workspace ?? workspaceOff);
+  let workspaceSnapshot = $state<{ calendarItems: CalendarItem[]; emailItems: EmailItem[] }>({
+    calendarItems: [],
+    emailItems: [],
+  });
+  const visibleWorkspace = $derived(gateWorkspaceFeed(workspaceSnapshot, workspace));
+  const calendarItems = $derived(visibleWorkspace.calendarItems);
+  const emailItems = $derived(visibleWorkspace.emailItems);
+  let workspaceGeneration = 0;
+  let currentRequest = 0;
   let loading = $state(false);
   let errorMsg = $state<string | null>(null);
   let lastFetchedAt = $state<number | null>(null);
@@ -250,10 +261,12 @@
   let emailModalOpen = $state(false);
 
   function openEvent(ev: CalendarItem) {
+    if (!workspace.calendar) return;
     selectedEvent = ev;
     eventModalOpen = true;
   }
   function openEmail(mail: EmailItem) {
+    if (!workspace.gmail) return;
     markEmailOpened(mail.id);
     selectedEmail = mail;
     emailModalOpen = true;
@@ -397,61 +410,69 @@
   // A single bottom-center handle (below both columns) drives the shared state.
   const hasFeed = $derived(calendarItems.length > 0 || emailItems.length > 0);
 
-  // Last-known feed snapshot, persisted so a revisit paints instantly instead
-  // of "Loading…" while the WS connects and the gateway (cold) shells out to
-  // gws. Stale-while-refresh: cached cards render at once, then the fresh RPC
-  // result silently replaces them.
-  const FEED_CACHE_KEY = 'minion:my-agent:feed-snapshot';
+  // Keep legacy cache bytes, but never hydrate its managed Google cards.
+  // Only the separate baseline observation list may use browser hydration.
+  const LEGACY_FEED_CACHE_KEY = 'minion:my-agent:feed-snapshot';
+  const OBSERVATION_CACHE_KEY = 'minion:my-agent:observation-snapshot';
   const FEED_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
   $effect(() => {
     if (typeof localStorage === 'undefined' || lastFetchedAt !== null) return;
     try {
-      const raw = localStorage.getItem(FEED_CACHE_KEY);
+      const raw =
+        localStorage.getItem(OBSERVATION_CACHE_KEY) ?? localStorage.getItem(LEGACY_FEED_CACHE_KEY);
       if (!raw) return;
-      const snap = JSON.parse(raw) as {
-        observations?: ObservationRow[];
-        calendarItems?: CalendarItem[];
-        emailItems?: EmailItem[];
-        at?: number;
-      };
+      const snap = JSON.parse(raw) as { observations?: ObservationRow[]; at?: number };
       if (!snap.at || Date.now() - snap.at > FEED_CACHE_MAX_AGE_MS) return;
-      // Only seed while we still have nothing — never clobber fresh data.
-      if (lastFetchedAt === null) {
-        observations = snap.observations ?? [];
-        calendarItems = snap.calendarItems ?? [];
-        emailItems = snap.emailItems ?? [];
-      }
+      if (lastFetchedAt === null) observations = snap.observations ?? [];
     } catch {
-      /* corrupt cache — ignore, the live fetch repopulates it */
+      /* corrupt cache — live fetch repopulates observations */
+    }
+  });
+
+  const workspaceKey = $derived(`${workspace.calendar}:${workspace.gmail}`);
+  $effect(() => {
+    void workspaceKey;
+    workspaceGeneration++;
+    workspaceSnapshot = { calendarItems: [], emailItems: [] };
+    if (!workspace.calendar) {
+      selectedEvent = null;
+      eventModalOpen = false;
+    }
+    if (!workspace.gmail) {
+      selectedEmail = null;
+      emailModalOpen = false;
     }
   });
 
   async function loadFeed() {
+    const id = ++currentRequest;
+    const requested = workspace;
+    const generation = workspaceGeneration;
     loading = true;
     errorMsg = null;
     try {
-      const res = await getFeedToday();
+      const res = await getFeedToday({ workspace: requested });
+      if (id !== currentRequest) return;
       observations = res.observations;
-      calendarItems = res.calendarItems;
-      emailItems = res.emailItems;
+      if (generation === workspaceGeneration) {
+        workspaceSnapshot = gateWorkspaceFeed(res, {
+          calendar: requested.calendar && workspace.calendar,
+          gmail: requested.gmail && workspace.gmail,
+        });
+      }
       lastFetchedAt = Date.now();
       try {
         localStorage.setItem(
-          FEED_CACHE_KEY,
-          JSON.stringify({
-            observations: res.observations,
-            calendarItems: res.calendarItems,
-            emailItems: res.emailItems,
-            at: lastFetchedAt,
-          }),
+          OBSERVATION_CACHE_KEY,
+          JSON.stringify({ observations: res.observations, at: lastFetchedAt }),
         );
       } catch {
-        /* quota/unavailable — instant-paint cache is best-effort */
+        /* quota/unavailable — observation caching is best-effort */
       }
     } catch (err) {
-      errorMsg = err instanceof Error ? err.message : String(err);
+      if (id === currentRequest) errorMsg = err instanceof Error ? err.message : String(err);
     } finally {
-      loading = false;
+      if (id === currentRequest) loading = false;
     }
   }
 
@@ -1033,115 +1054,117 @@
 						     agenda runs as a band at the top, and stack vertically when the
 						     agenda becomes a narrow column during a call. A lone section (only
 						     events OR only emails) spans the full width via :only-child. -->
-            <div class="feed-group">
-              <div class="feed-grid">
-                <!-- Upcoming calendar events (next 24h across linked Google calendars). -->
-                {#if calendarItems.length > 0}
-                  <FeedSection
-                    label={m.feed_eventsLabel()}
-                    count={calendarItems.length}
-                    providers={eventProviders}
-                    bind:collapsed={feedCollapsed}
-                    scrollable
-                  >
-                    {#each eventGroups as day (day.key)}
-                      <div class="day-divider">
-                        <span class="day-label">{day.label}</span>
-                        <span class="day-rule"></span>
-                        <span class="day-count">{day.items.length}</span>
-                      </div>
-                      {#each day.items as ev (ev.sourceEmail + ':' + ev.id)}
-                        <EventCard item={ev} {nowMs} onopen={() => openEvent(ev)} />
+            {#if hasFeed}
+              <div class="feed-group">
+                <div class="feed-grid">
+                  <!-- Upcoming calendar events (next 24h across linked Google calendars). -->
+                  {#if calendarItems.length > 0}
+                    <FeedSection
+                      label={m.feed_eventsLabel()}
+                      count={calendarItems.length}
+                      providers={eventProviders}
+                      bind:collapsed={feedCollapsed}
+                      scrollable
+                    >
+                      {#each eventGroups as day (day.key)}
+                        <div class="day-divider">
+                          <span class="day-label">{day.label}</span>
+                          <span class="day-rule"></span>
+                          <span class="day-count">{day.items.length}</span>
+                        </div>
+                        {#each day.items as ev (ev.sourceEmail + ':' + ev.id)}
+                          <EventCard item={ev} {nowMs} onopen={() => openEvent(ev)} />
+                        {/each}
                       {/each}
-                    {/each}
 
-                    {#snippet summary()}
-                      {#if nextEvent}
-                        {@const ev = nextEvent}
-                        <EventCard item={ev} {nowMs} onopen={() => openEvent(ev)} />
-                        {#if calendarItems.length > 1}
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            class="more-row"
-                            onclick={() => (feedCollapsed = false)}
-                          >
-                            {m.feed_more({ count: calendarItems.length - 1 })}
-                          </Button>
+                      {#snippet summary()}
+                        {#if nextEvent}
+                          {@const ev = nextEvent}
+                          <EventCard item={ev} {nowMs} onopen={() => openEvent(ev)} />
+                          {#if calendarItems.length > 1}
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              class="more-row"
+                              onclick={() => (feedCollapsed = false)}
+                            >
+                              {m.feed_more({ count: calendarItems.length - 1 })}
+                            </Button>
+                          {/if}
                         {/if}
-                      {/if}
-                    {/snippet}
-                  </FeedSection>
-                {/if}
+                      {/snippet}
+                    </FeedSection>
+                  {/if}
 
-                <!-- Inbox emails across linked Google identities. -->
-                {#if emailItems.length > 0}
-                  <FeedSection
-                    label={m.feed_emailsLabel()}
-                    count={emailItems.length}
-                    providers={emailProviders}
-                    bind:collapsed={feedCollapsed}
-                    scrollable
-                  >
-                    {#each emailGroups as day (day.key)}
-                      <div class="day-divider">
-                        <span class="day-label">{day.label}</span>
-                        <span class="day-rule"></span>
-                        <span class="day-count">{day.items.length}</span>
-                      </div>
-                      {#each day.items as mail (mail.sourceEmail + ':' + mail.id)}
-                        <EmailCard
-                          item={mail}
-                          {nowMs}
-                          isNew={isEmailNew(mail)}
-                          opened={isEmailOpened(mail)}
-                          onopen={() => openEmail(mail)}
-                        />
+                  <!-- Inbox emails across linked Google identities. -->
+                  {#if emailItems.length > 0}
+                    <FeedSection
+                      label={m.feed_emailsLabel()}
+                      count={emailItems.length}
+                      providers={emailProviders}
+                      bind:collapsed={feedCollapsed}
+                      scrollable
+                    >
+                      {#each emailGroups as day (day.key)}
+                        <div class="day-divider">
+                          <span class="day-label">{day.label}</span>
+                          <span class="day-rule"></span>
+                          <span class="day-count">{day.items.length}</span>
+                        </div>
+                        {#each day.items as mail (mail.sourceEmail + ':' + mail.id)}
+                          <EmailCard
+                            item={mail}
+                            {nowMs}
+                            isNew={isEmailNew(mail)}
+                            opened={isEmailOpened(mail)}
+                            onopen={() => openEmail(mail)}
+                          />
+                        {/each}
                       {/each}
-                    {/each}
 
-                    {#snippet summary()}
-                      {#if latestEmail}
-                        {@const mail = latestEmail}
-                        <EmailCard
-                          item={mail}
-                          {nowMs}
-                          isNew={isEmailNew(mail)}
-                          opened={isEmailOpened(mail)}
-                          onopen={() => openEmail(mail)}
-                        />
-                        {#if emailItems.length > 1}
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            class="more-row"
-                            onclick={() => (feedCollapsed = false)}
-                          >
-                            {m.feed_more({ count: emailItems.length - 1 })}
-                          </Button>
+                      {#snippet summary()}
+                        {#if latestEmail}
+                          {@const mail = latestEmail}
+                          <EmailCard
+                            item={mail}
+                            {nowMs}
+                            isNew={isEmailNew(mail)}
+                            opened={isEmailOpened(mail)}
+                            onopen={() => openEmail(mail)}
+                          />
+                          {#if emailItems.length > 1}
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              class="more-row"
+                              onclick={() => (feedCollapsed = false)}
+                            >
+                              {m.feed_more({ count: emailItems.length - 1 })}
+                            </Button>
+                          {/if}
                         {/if}
-                      {/if}
-                    {/snippet}
-                  </FeedSection>
+                      {/snippet}
+                    </FeedSection>
+                  {/if}
+                </div>
+
+                {#if hasFeed}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    class="feed-toggle {!feedCollapsed ? 'open' : ''}"
+                    aria-expanded={!feedCollapsed}
+                    title={feedCollapsed ? m.feed_expand() : m.feed_collapse()}
+                    onclick={() => (feedCollapsed = !feedCollapsed)}
+                  >
+                    <ChevronDown size={iconSizes.sm} />
+                  </Button>
                 {/if}
               </div>
-
-              {#if hasFeed}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  class="feed-toggle {!feedCollapsed ? 'open' : ''}"
-                  aria-expanded={!feedCollapsed}
-                  title={feedCollapsed ? m.feed_expand() : m.feed_collapse()}
-                  onclick={() => (feedCollapsed = !feedCollapsed)}
-                >
-                  <ChevronDown size={iconSizes.sm} />
-                </Button>
-              {/if}
-            </div>
+            {/if}
 
             <!-- Recent cross-channel agent activity, grouped by channel. -->
             {#each grouped as group (group.channel)}
@@ -1435,18 +1458,22 @@
   }}
 />
 
-<EventModal
-  bind:open={eventModalOpen}
-  item={selectedEvent}
-  onask={askAgent}
-  onclose={() => (selectedEvent = null)}
-/>
-<EmailModal
-  bind:open={emailModalOpen}
-  item={selectedEmail}
-  onask={askAgent}
-  onclose={() => (selectedEmail = null)}
-/>
+{#if workspace.calendar}
+  <EventModal
+    bind:open={eventModalOpen}
+    item={selectedEvent}
+    onask={askAgent}
+    onclose={() => (selectedEvent = null)}
+  />
+{/if}
+{#if workspace.gmail}
+  <EmailModal
+    bind:open={emailModalOpen}
+    item={selectedEmail}
+    onask={askAgent}
+    onclose={() => (selectedEmail = null)}
+  />
+{/if}
 
 <style>
   :global(.layout) {
