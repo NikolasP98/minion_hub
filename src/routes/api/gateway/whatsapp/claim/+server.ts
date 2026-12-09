@@ -5,6 +5,15 @@ import { getCoreDb } from '$server/db/pg-client';
 import { checkRateLimit } from '$server/auth/rate-limit';
 import { normalizeChannelUserId } from '$server/identity/channel-claim.service';
 import { upsertNotification } from '$server/services/inbox/inbox.service';
+import {
+  checkDevCopy,
+  claimDevCopy,
+  consumeDevCopySend,
+  isDevCopyPermitId,
+  isDevCopyRecipient,
+  isDevCopySlot,
+  releaseDevCopy,
+} from '$server/services/whatsapp-dev-copy.service';
 
 type CoreDb = ReturnType<typeof getCoreDb>;
 const OTHER_ORG = { claimed: false, holder: { gateway: 'another organization', accountId: '' } };
@@ -67,10 +76,9 @@ async function alertRefusedClaim(
  * Gateway → hub: may this gateway account run this WhatsApp number? (meta proposal
  * 2026-12-02-whatsapp-stop-unrequested-relinks, slice S1.)
  *
- * One claim per number (`whatsapp_number_claims.number` is the primary key), so two
- * gateways — or two accounts in one gateway — can never both hold it. The gateway
- * claims at pairing and at account start, and releases when the hub removes the
- * account. Auth = the gateway server token + x-minion-server-id, as for /member.
+ * One primary claim per number. New clients can request a separate manual-only
+ * dev-copy slot with its own actions below. Old callers cannot create one.
+ * Auth = the gateway server token + x-minion-server-id, as for /member.
  *
  *   { action: 'claim', number, accountId, fromAccountId? } → { claimed: true } | { claimed: false, holder }
  *   { action: 'release', number, accountId } → { released: boolean }
@@ -88,8 +96,17 @@ export const POST: RequestHandler = async ({ locals, request }) => {
     number?: unknown;
     accountId?: unknown;
     fromAccountId?: unknown;
+    permitId?: unknown;
+    to?: unknown;
+    text?: unknown;
   } | null;
-  const action = body?.action === 'release' ? 'release' : body?.action === 'claim' ? 'claim' : '';
+  const action = body?.action;
+  const devAction =
+    action === 'can-pair-dev-copy' ||
+    action === 'claim-dev-copy' ||
+    action === 'check-dev-copy' ||
+    action === 'release-dev-copy' ||
+    action === 'consume-dev-copy-send';
   const accountId = typeof body?.accountId === 'string' ? body.accountId.trim() : '';
   const fromAccountId =
     typeof body?.fromAccountId === 'string' && body.fromAccountId.trim()
@@ -97,7 +114,15 @@ export const POST: RequestHandler = async ({ locals, request }) => {
       : accountId;
   const number =
     typeof body?.number === 'string' ? normalizeChannelUserId('whatsapp', body.number) : '';
-  if (!action || !accountId || !/^\d{6,20}$/.test(number)) {
+  if (
+    (!devAction && action !== 'claim' && action !== 'release') ||
+    !accountId ||
+    accountId.length > 200 ||
+    (action !== 'consume-dev-copy-send' &&
+      action !== 'can-pair-dev-copy' &&
+      !/^\d{6,20}$/.test(number)) ||
+    devAction !== isDevCopySlot(accountId)
+  ) {
     throw error(400, 'action, number and accountId are required');
   }
   // A gateway claims at start, pairing and a 5-minute retry: 30/min is plenty, and it
@@ -108,12 +133,48 @@ export const POST: RequestHandler = async ({ locals, request }) => {
   const db = getCoreDb();
   // Same gateway resolution as /member: an ambiguous alias proves no gateway, and the
   // token's org must be this gateway's org.
-  const gateways = await db.execute<{ id: string; org_id: string | null; name: string | null }>(sql`
-    select id, org_id, name from gateway
+  const gateways = await db.execute<{
+    id: string;
+    org_id: string | null;
+    name: string | null;
+    channel: string;
+  }>(sql`
+    select id, org_id, name, channel from gateway
     where legacy_server_id = ${serverId} or id::text = ${serverId} limit 2
   `);
   if (gateways.length !== 1 || gateways[0].org_id !== orgId) throw error(401, 'Unauthorized');
   const gatewayId = gateways[0].id;
+
+  if (action === 'release-dev-copy') {
+    // An old Dev registration can be demoted, but can still clean up only its own row.
+    return json({ released: await releaseDevCopy(db, gatewayId, number, accountId) });
+  }
+  if (devAction && gateways[0].channel !== 'dev') throw error(403, 'A Dev gateway is required');
+  if (action === 'can-pair-dev-copy') return json({ authorized: true, mode: 'dev-copy' });
+  if (action === 'claim-dev-copy' || action === 'check-dev-copy') {
+    const granted = await (action === 'claim-dev-copy' ? claimDevCopy : checkDevCopy)(
+      db,
+      gatewayId,
+      number,
+      accountId,
+    );
+    return json(granted ? { claimed: true, mode: 'dev-copy' } : { claimed: false });
+  }
+  if (action === 'consume-dev-copy-send') {
+    const { permitId, to, text } = body ?? {};
+    if (
+      !isDevCopyPermitId(permitId) ||
+      !isDevCopyRecipient(to) ||
+      typeof text !== 'string' ||
+      !text.trim() ||
+      text.length > 2000
+    ) {
+      throw error(400, 'Invalid dev-copy send');
+    }
+    return json({
+      authorized: await consumeDevCopySend(db, gatewayId, permitId, { accountId, to, text }),
+    });
+  }
 
   if (action === 'release') {
     const released = await db.execute(sql`
