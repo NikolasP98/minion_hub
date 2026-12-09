@@ -327,6 +327,90 @@ export const COMPONENT_DESIGN_REGISTRY = [
     },
   ),
   component(
+    'form.date-input',
+    '$lib/components/ui/DateInput.svelte',
+    {
+      kind: ['date', 'datetime-local', 'month'],
+      picker: ['native', 'calendar'],
+      presentation: ['field', 'bare'],
+      size: ['sm', 'md'],
+    },
+    ['empty', 'filled', 'focus-visible', 'disabled', 'readonly', 'invalid'],
+    ['color.field.*', 'space.control.*', 'radius.control', 'type.body'],
+    {
+      variantTypes: {
+        kind: { typeName: 'DateInputKind' },
+        picker: { typeName: 'DateInputPicker' },
+        presentation: {
+          typeName: 'TemporalInputPresentation',
+          sourcePath: '$lib/components/ui/temporal-input.ts',
+        },
+        size: { typeName: 'TemporalInputSize', sourcePath: '$lib/components/ui/temporal-input.ts' },
+      },
+    },
+    {
+      summary:
+        'Binds a native local date, date and time, or month string. The optional Zag day calendar shares the date-only value with the native field. An empty control binds an empty string.',
+      keywords: ['date', 'month', 'calendar', 'datetime-local', 'date picker'],
+      a11y: {
+        role: 'native date control, with an optional calendar grid',
+        name: 'required by FieldName: label, labelledBy, ariaLabel, or the native ARIA spelling',
+        keys: [
+          'Tab and arrow keys: native date segments',
+          'Enter on the calendar button: open the optional day grid',
+          'Arrow keys or Page Up / Down in the grid: navigate days or months',
+          'Enter in the grid: select a date. Escape closes the calendar',
+        ],
+        focus: 'native field focus, with the calendar taking focus while navigating dates',
+      },
+      do: [
+        'Use `bind:value` to read a local string without converting time zones',
+        'Use `kind="month"` or `kind="datetime-local"` when the value is not just a day',
+        'Use `presentation="bare"` to keep existing field styles',
+      ],
+      dont: [
+        'Hand-write <input type="date"> (lint: raw-date-input)',
+        'Use the calendar picker for month-only or date-time fields',
+      ],
+      example: 'atoms-inputs-dateinput--default',
+      replaces: ['raw date, datetime-local and month inputs'],
+    },
+  ),
+  component(
+    'form.time-input',
+    '$lib/components/ui/TimeInput.svelte',
+    { presentation: ['field', 'bare'], size: ['sm', 'md'] },
+    ['empty', 'filled', 'focus-visible', 'disabled', 'readonly', 'invalid'],
+    ['color.field.*', 'space.control.*', 'radius.control', 'type.body'],
+    {
+      variantTypes: {
+        presentation: {
+          typeName: 'TemporalInputPresentation',
+          sourcePath: '$lib/components/ui/temporal-input.ts',
+        },
+        size: { typeName: 'TemporalInputSize', sourcePath: '$lib/components/ui/temporal-input.ts' },
+      },
+    },
+    {
+      summary:
+        'Binds a local time of day with native platform time segments and time picker. An empty control binds an empty string.',
+      keywords: ['time', 'time picker', 'clock time', 'schedule'],
+      a11y: {
+        role: 'native time control',
+        name: 'required by FieldName: label, labelledBy, ariaLabel, or the native ARIA spelling',
+        keys: ['Tab and arrow keys: native time segments'],
+        focus: 'native; follows browser and platform conventions',
+      },
+      do: [
+        'Set `min`, `max`, and numeric `step` in seconds when the caller restricts time slots',
+        'Use `presentation="bare"` to keep existing field styles',
+      ],
+      dont: ['Hand-write <input type="time"> (lint: raw-date-input)'],
+      example: 'atoms-inputs-timeinput--default',
+      replaces: ['raw <input type="time">'],
+    },
+  ),
+  component(
     'primitive.textarea',
     '@minion-stack/ui#Textarea',
     { size: ['sm', 'md', 'lg'] },
@@ -535,7 +619,7 @@ export const COMPONENT_DESIGN_REGISTRY = [
       dont: [
         'Generate ids yourself or with an instance counter',
         'Put a radio or checkbox group in it: use form.fieldset',
-        'Hand-write a date or time <input> outside it: until S7 adds DateInput/TimeInput it is counted either way (lint: raw-date-input), and here it at least gets its name',
+        'Hand-write a date or time <input>: use form.date-input or form.time-input with the supplied control props',
       ],
       example: 'atoms-forms-field--with-error',
       replaces: ['local label + error markup'],

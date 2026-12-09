@@ -1,6 +1,15 @@
 <script lang="ts">
   import { Check, Pencil, RotateCcw, TriangleAlert } from 'lucide-svelte';
-  import { Button, Input, Popover, Select, Spinner, Tooltip, iconSizes } from '$lib/components/ui';
+  import {
+    Button,
+    Input,
+    Popover,
+    Select,
+    Spinner,
+    Tooltip,
+    iconSizes,
+    DateInput,
+  } from '$lib/components/ui';
   import TagChip from '$lib/components/tags/TagChip.svelte';
   import * as m from '$lib/paraglide/messages';
   import { languageTag } from '$lib/paraglide/runtime';
@@ -440,9 +449,11 @@
         {:else if definition.rules.type === 'date'}
           {@const bound = (day: string | null, end: boolean) =>
             day == null ? undefined : dateIncludeTime ? `${day}T${end ? '23:59' : '00:00'}` : day}
-          <input
+          <DateInput
+            ariaLabel={definition.label}
+            presentation="bare"
             class="date-input"
-            type={dateIncludeTime ? 'datetime-local' : 'date'}
+            kind={dateIncludeTime ? 'datetime-local' : 'date'}
             value={draftText}
             min={bound(definition.rules.min, false)}
             max={bound(definition.rules.max, true)}
@@ -729,7 +740,7 @@
     border-radius: var(--radius-md);
     background: var(--color-surface-2);
   }
-  .date-input {
+  .editor :global(.date-input) {
     min-height: var(--control-height-sm);
     padding-inline: var(--space-2);
     border: 1px solid var(--color-border);

@@ -30,6 +30,8 @@
     Spinner,
     Tooltip,
     iconSizes,
+    DateInput,
+    TimeInput,
   } from '$lib/components/ui';
   import { ConfirmDialog, Sheet } from '$lib/components/ui/foundations';
   import { untrack } from 'svelte';
@@ -1144,11 +1146,22 @@
               <div class="row">
                 <label class="fld">
                   <span class="t-caption">{m.sched_detail_edit_date()}</span>
-                  <input class="txt" type="date" bind:value={editDay} />
+                  <DateInput
+                    ariaLabel={m.sched_detail_edit_date()}
+                    presentation="bare"
+                    class="txt"
+                    bind:value={editDay}
+                  />
                 </label>
                 <label class="fld">
                   <span class="t-caption">{m.sched_detail_edit_time()}</span>
-                  <input class="txt" type="time" step="900" bind:value={editTime} />
+                  <TimeInput
+                    ariaLabel={m.sched_detail_edit_time()}
+                    presentation="bare"
+                    class="txt"
+                    step={900}
+                    bind:value={editTime}
+                  />
                 </label>
               </div>
               {#if resources?.length}
@@ -2112,7 +2125,9 @@
     color: var(--color-link);
     text-decoration: none;
   }
-  .txt {
+  .txt,
+  .fld :global(.txt[data-component='date-input']),
+  .fld :global(.txt[data-component='time-input']) {
     width: 100%;
     border: 1px solid var(--color-border);
     border-radius: var(--radius-md);

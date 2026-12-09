@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { TimeInput } from '$lib/components/ui';
   /**
    * 7-day weekly hours editor (Sun–Sat): one row per weekday with an enable
    * toggle and start/end times. Parent owns the `week` model + persistence;
@@ -26,9 +27,19 @@
         <span>{dayLabels[i]}</span>
       </label>
       {#if d.enabled}
-        <input type="time" bind:value={d.start} class="time-in" aria-label={m.sched_start()} />
+        <TimeInput
+          presentation="bare"
+          bind:value={d.start}
+          class="time-in"
+          aria-label={m.sched_start()}
+        />
         <span class="dash">–</span>
-        <input type="time" bind:value={d.end} class="time-in" aria-label={m.sched_end()} />
+        <TimeInput
+          presentation="bare"
+          bind:value={d.end}
+          class="time-in"
+          aria-label={m.sched_end()}
+        />
       {:else}
         <span class="t-caption off">—</span>
       {/if}
@@ -56,7 +67,7 @@
     font-size: var(--font-size-body);
     cursor: pointer;
   }
-  .time-in {
+  .day-row :global(.time-in) {
     border: 1px solid var(--hairline);
     border-radius: var(--radius-md);
     padding: var(--space-0-5) var(--space-2);

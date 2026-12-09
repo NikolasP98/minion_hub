@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Input, Select, Tooltip, iconSizes } from '$lib/components/ui';
+  import { Button, Input, Select, Tooltip, iconSizes, DateInput } from '$lib/components/ui';
   import { Sparkles } from 'lucide-svelte';
   import { FormField } from '$lib/components/ui/foundations';
   import * as m from '$lib/paraglide/messages';
@@ -261,10 +261,10 @@
     </div>
     {#if type === 'person'}
       <FormField label={m.crm_std_dob()}>
-        {#snippet children(control)}<input
+        {#snippet children(control)}<DateInput
+            presentation="bare"
             {...control}
             class="date-input"
-            type="date"
             max={localToday}
             bind:value={dob}
           />{/snippet}
@@ -334,7 +334,7 @@
     padding-inline: var(--space-2);
   }
   /* Leave the shared coarse-pointer floor above this compact default. */
-  :where(.date-input) {
+  :where(.fields :global(.date-input)) {
     width: 100%;
     min-height: var(--control-height-sm);
     border: 1px solid var(--color-border-subtle);

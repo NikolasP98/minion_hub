@@ -8131,5 +8131,18 @@
   "pos_sell_appt_other_client": "This appointment belongs to another client.",
   "pos_sell_appt_gone": "This appointment is no longer available (cancelled or removed).",
   "pos_sched_use_appt": "Use the appointment on {when}",
-  "pos_sched_book_new": "Book new"
+  "pos_sched_book_new": "Book new",
+  "date_input_calendar": "Calendar",
+  "date_input_prev_month": "Previous month",
+  "date_input_next_month": "Next month",
+  "date_input_day_unavailable": "Not available. {date}",
+  "date_input_day_selected": "Selected date. {date}",
+  "date_input_day_choose": "Choose {date}",
+  "date_input_choose_month": "Select month",
+  "date_input_choose_year": "Select year",
+  "date_input_choose_range": "Select {start} to {end}",
+  "date_input_clear": "Clear selected date",
+  "flowcfg_atTime": "At time (optional)",
+  "workforce_project_target_date": "Target date",
+  "workforce_timesheet_date": "Date worked"
 }

@@ -27,6 +27,7 @@
     Picker,
     Select,
     iconSizes,
+    DateInput,
   } from '$lib/components/ui';
   import type { DropdownItem, PickerColumn, SelectOption } from '$lib/components/ui';
   import { AsyncBoundary, FormField, Sheet } from '$lib/components/ui/foundations';
@@ -826,7 +827,12 @@
     />
     <FormField label={m.team_joined_on()}>
       {#snippet children(control)}
-        <input {...control} class="hr-date" type="date" bind:value={editJoinedOn.value} />
+        <DateInput
+          presentation="bare"
+          {...control}
+          class="hr-date"
+          bind:value={editJoinedOn.value}
+        />
       {/snippet}
     </FormField>
   </div>
@@ -836,7 +842,7 @@
   <div class="hr-form">
     <FormField label={m.team_left_on()} required>
       {#snippet children(control)}
-        <input {...control} class="hr-date" type="date" bind:value={leftOn} />
+        <DateInput presentation="bare" {...control} class="hr-date" bind:value={leftOn} />
       {/snippet}
     </FormField>
   </div>

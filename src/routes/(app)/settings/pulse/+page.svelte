@@ -3,7 +3,7 @@
   // auto_approve graduation switches are scaffold-only in slice 1 — see below.
   import type { PageData } from './$types';
   import { invalidate } from '$app/navigation';
-  import { PageHeader, Button, Select, Toggle } from '$lib/components/ui';
+  import { PageHeader, Button, Select, Toggle, TimeInput } from '$lib/components/ui';
   import { jsonMutation, mutationErrorMessage } from '$lib/api/json-mutation';
   import * as m from '$lib/paraglide/messages';
 
@@ -79,7 +79,12 @@
     <div class="grid">
       <label class="field">
         <span class="field-label">{m.pulse_briefingTime()}</span>
-        <input class="inp" type="time" bind:value={briefingTime} />
+        <TimeInput
+          ariaLabel={m.pulse_briefingTime()}
+          presentation="bare"
+          class="inp"
+          bind:value={briefingTime}
+        />
       </label>
       <label class="field">
         <span class="field-label">{m.pulse_locale()}</span>
@@ -148,7 +153,7 @@
     font-size: var(--font-size-body);
     color: var(--color-text-secondary);
   }
-  .inp {
+  .wrap :global(.inp[data-component='time-input']) {
     padding: var(--space-2) var(--space-2);
     border: 1px solid var(--hairline);
     border-radius: var(--radius-md);

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Input, Select, iconSizes } from '$lib/components/ui';
+  import { Button, Input, Select, iconSizes, DateInput } from '$lib/components/ui';
   import { Check } from 'lucide-svelte';
   import * as m from '$lib/paraglide/messages';
   import type { Snippet } from 'svelte';
@@ -171,9 +171,9 @@
           />
         {:else}
           <div class="fre-pair">
-            <input
+            <DateInput
+              presentation="bare"
               class="fre-date"
-              type="date"
               value={dateValue.min ?? ''}
               aria-label={op === 'between'
                 ? m.data_table_filter_min()
@@ -182,9 +182,9 @@
             />
             {#if op === 'between'}
               <span class="fre-and">{m.data_table_filter_and()}</span>
-              <input
+              <DateInput
+                presentation="bare"
                 class="fre-date"
-                type="date"
                 value={dateValue.max ?? ''}
                 aria-label={m.data_table_filter_max()}
                 oninput={(e) => setDateBound('max', (e.currentTarget as HTMLInputElement).value)}
@@ -232,7 +232,7 @@
     outline: none;
     border-color: var(--color-focus-ring);
   }
-  .fre-date {
+  .fre :global(.fre-date) {
     flex: 1;
     min-width: 0;
     height: 1.65rem;
@@ -243,7 +243,7 @@
     border: 1px solid var(--hairline);
     border-radius: var(--radius-sm);
   }
-  .fre-date:focus {
+  .fre :global(.fre-date:focus) {
     outline: none;
     border-color: var(--color-focus-ring);
   }
