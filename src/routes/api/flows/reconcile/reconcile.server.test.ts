@@ -28,6 +28,23 @@ function body(plugins: unknown) {
 }
 
 describe('POST /api/flows/reconcile', () => {
+  it.each([
+    ['x-hub-flow-org', 'departed-org'],
+    ['x-hub-flow-actor', 'departed-member'],
+  ])('refuses a stale %s before reading bookkeeping or writing flows', async (header, value) => {
+    const { db } = createMockDb();
+    mockGetFlowsCtx.mockResolvedValue({ db, tenantId: 'org-1' });
+    mockGetTenantCtx.mockResolvedValue({ db, tenantId: 'org-1' });
+    const { POST } = await import('./+server');
+    const request = body([]);
+    request.headers.set(header, value);
+    await expect(
+      POST({ locals: makeLocals(), request } as Parameters<typeof POST>[0]),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(mockGetPrefs).not.toHaveBeenCalled();
+    expect(db.insert).not.toHaveBeenCalled();
+  });
+
   it('creates a group + seeds instances for a freshly enabled plugin', async () => {
     const { db, resolveSequence } = createMockDb();
     // 1st select → existing groups (none); 2nd select → ungrouped flows (none)
