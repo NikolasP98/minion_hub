@@ -44,6 +44,8 @@
   import ContactChat from '$lib/components/crm/ContactChat.svelte';
   import CrmSimilarWins from '$lib/components/crm/CrmSimilarWins.svelte';
   import CrmNextOffers from '$lib/components/crm/CrmNextOffers.svelte';
+  import { moduleSlotRenderers } from '$lib/components/modules/module-slot-renderers';
+  import { crmFacts } from '$lib/modules/crm/facts';
   import Connections from '$lib/components/crm/Connections.svelte';
   import ChannelBrandIcon from '$lib/components/channels/ChannelBrandIcon.svelte';
   import { AttachmentButton, AttachmentList } from '$lib/components/attachments';
@@ -75,6 +77,7 @@
   import { watchMessageChanges } from '$lib/realtime/message-refresh';
 
   type PageData = Granted<LoadedPageData['crm']>;
+  const OffersRenderer = moduleSlotRenderers[crmFacts.slots[0]].offers;
   const stageOpt = createOptimistic<string>();
   const optOutOpt = createOptimistic<boolean>();
   let { data }: { data: PageData } = $props();
@@ -584,6 +587,13 @@
   // Personal orgs de-emphasize the sales funnel (WP2): no funnel card, and the
   // finance card is the cashflow bridge (fin_transactions) instead.
   const isPersonal = $derived(page.data.activeOrgKind === 'personal');
+  let offersHost = $state<HTMLElement>();
+  $effect.pre(() => {
+    if (!data.canShowOffers && offersHost?.contains(document.activeElement)) {
+      document.getElementById('crm-contact-title')?.focus();
+    }
+  });
+
   const gridItems = $derived(
     [
       { id: 'details', w: 4, h: 4 },
@@ -597,7 +607,7 @@
       data.finance ? { id: 'financials', w: 2, h: 2 } : null,
       // Spec 043: similar wins come from the AI win index; no empty cell without `ai`.
       data.finance && hasFeature('ai') ? { id: 'wins', w: 2, h: 2 } : null,
-      isPersonal ? null : { id: 'offers', w: 2, h: 2 },
+      data.canShowOffers ? { id: 'offers', w: 2, h: 2 } : null,
       { id: 'bookings', w: 2, h: 2 },
       { id: 'attachments', w: 2, h: 2 },
     ].filter((x): x is { id: string; w: number; h: number } => x !== null),
@@ -1125,7 +1135,17 @@
   {:else if idv === 'wins'}
     {#if data.finance && hasFeature('ai')}<CrmSimilarWins contactId={c.id} />{/if}
   {:else if idv === 'offers'}
-    {#if !isPersonal}<CrmNextOffers contactId={c.id} />{/if}
+    {#if data.canShowOffers}
+      <div class="contents" bind:this={offersHost}>
+        {#key `${c.orgId}:${c.id}`}
+          {#if data.useOffersSlot}
+            <OffersRenderer contactId={c.id} />
+          {:else}
+            <CrmNextOffers contactId={c.id} />
+          {/if}
+        {/key}
+      </div>
+    {/if}
   {:else if idv === 'bookings'}
     <section class="card">
       <header class="card-h">
@@ -1197,6 +1217,9 @@
     title={contactLabel(c.displayName)}
     subtitle={c.source === 'manual' ? m.crm_manual_contact() : m.crm_harvested()}
   >
+    {#snippet titleContent(headingId)}
+      <h1 id={headingId} tabindex="-1">{contactLabel(c.displayName)}</h1>
+    {/snippet}
     {#snippet leading()}
       <Button
         variant="ghost"

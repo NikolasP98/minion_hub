@@ -1,4 +1,5 @@
 import { error } from '@sveltejs/kit';
+import { env } from '$env/dynamic/private';
 import type { PageServerLoad } from './$types';
 import { datasetCtx, isDenied, viewableModules } from '$server/auth/dataset-ctx';
 import { ownerFilter, shouldMaskSensitive } from '$server/services/rbac.service';
@@ -142,6 +143,7 @@ export const load: PageServerLoad = async ({ locals, params, depends, parent }) 
       guardians,
       customProperties,
       canShowOffers,
+      useOffersSlot: env.HUB_MODULE_SLOTS_PILOT === 'on',
       // Display hint only (the server enforces it): masked fields are read-only when false.
       canEditSensitiveFields: !maskPii,
     },

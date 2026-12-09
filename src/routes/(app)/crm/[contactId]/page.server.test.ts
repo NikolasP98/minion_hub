@@ -175,6 +175,22 @@ describe('crm contact detail loader — POS slot occupancy', () => {
     expect(mocks.readOffers).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [undefined, false],
+    ['off', false],
+    ['on', true],
+  ])(
+    'selects the mount from HUB_MODULE_SLOTS_PILOT=%s without altering occupancy',
+    async (flag, useOffersSlot) => {
+      vi.stubEnv('HUB_MODULE_SLOTS_PILOT', flag);
+      try {
+        expect(await offersVisible()).toMatchObject({ canShowOffers: true, useOffersSlot });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
   it.each(['crm', 'pos'])(
     'omits occupancy on missing fresh %s view without failing CRM',
     async (denied) => {

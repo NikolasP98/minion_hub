@@ -132,5 +132,6 @@ export const contactData: Data = {
   guardians: [],
   customProperties: EMPTY_BUNDLE,
   canShowOffers: true,
+  useOffersSlot: false,
   canEditSensitiveFields: true,
 };
