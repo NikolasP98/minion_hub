@@ -1,9 +1,4 @@
 {
-  "git": {
-    "deploymentEnabled": {
-      "fix/whatsapp-dock-live": false
-    }
-  },
   "crons": [
     {
       "path": "/api/finances/sync/daily",
