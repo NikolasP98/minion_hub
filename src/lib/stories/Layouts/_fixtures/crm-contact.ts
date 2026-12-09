@@ -131,5 +131,6 @@ export const contactData: Data = {
   bookings: [],
   guardians: [],
   customProperties: EMPTY_BUNDLE,
+  canShowOffers: true,
   canEditSensitiveFields: true,
 };

@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 
 // Mock every service the loader fans out to, before importing the module.
 const mocks = vi.hoisted(() => ({
@@ -9,6 +11,10 @@ const mocks = vi.hoisted(() => ({
   listBookings: vi.fn(),
   listGuardians: vi.fn(),
   listAdultGuardianCandidates: vi.fn(),
+  freshCapabilities: vi.fn(),
+  execute: vi.fn(),
+  transaction: vi.fn(),
+  readOffers: vi.fn(),
 }));
 
 vi.mock('$server/auth/dataset-ctx', () => ({
@@ -19,6 +25,14 @@ vi.mock('$server/auth/dataset-ctx', () => ({
 vi.mock('$server/services/rbac.service', () => ({
   ownerFilter: (l: unknown, m: unknown) => mocks.ownerFilter(l, m),
   shouldMaskSensitive: (l: unknown, m: unknown) => mocks.shouldMaskSensitive(l, m),
+  resolveFreshCapabilitiesReadOnlyInTransaction: mocks.freshCapabilities,
+}));
+vi.mock('$server/db/pg-client', () => ({
+  getOrgTransactionDb: () => ({ transaction: mocks.transaction }),
+}));
+vi.mock('$server/db/with-org-core', () => ({ applyOrgTxScope: vi.fn() }));
+vi.mock('$server/services/pos-next-offers.service', () => ({
+  readPosNextOffers: mocks.readOffers,
 }));
 vi.mock('$server/services/crm-contacts.service', () => ({
   getContact: (...args: unknown[]) => mocks.getContact(...args),
@@ -59,10 +73,11 @@ const { load } = await import('./+page.server');
 
 const CTX = { db: {}, tenantId: 'org-1' };
 const CONTACT_ID = '11111111-1111-1111-1111-111111111111';
+const PROFILE_ID = '22222222-2222-4222-8222-222222222222';
 
-function event() {
+function event(locals: App.Locals = {}) {
   return {
-    locals: {},
+    locals,
     params: { contactId: CONTACT_ID },
     depends: vi.fn(),
     parent: vi.fn(async () => ({ activeOrgKind: 'business' })),
@@ -108,6 +123,100 @@ describe('crm contact detail loader — bookings fan-out (S10)', () => {
     const data = ((await load(event())) as { crm: Record<string, unknown> }).crm;
 
     expect(data.bookings).toEqual([]);
+  });
+});
+
+describe('crm contact detail loader — POS slot occupancy', () => {
+  const ctx = { ...CTX, profileId: PROFILE_ID };
+  const member = {
+    user: {
+      id: PROFILE_ID,
+      supabaseId: PROFILE_ID,
+      email: 'fixture@invalid',
+      displayName: null,
+      role: 'user',
+    },
+    tenantCtx: ctx,
+    orgKind: 'business',
+  } as App.Locals;
+  const contact = {
+    id: CONTACT_ID,
+    displayName: 'Fixture contact',
+    customFields: {},
+    source: 'manual',
+  };
+  const offersVisible = async (locals = member) => (await load(event(locals))).crm;
+  const grants = (denied?: string, ownerScoped = false) => ({
+    capabilities: { can: (module: string) => module !== denied, ownerScoped: () => ownerScoped },
+  });
+
+  beforeEach(() => {
+    mocks.getCoreCtx.mockResolvedValue(ctx);
+    mocks.ownerFilter.mockResolvedValue(undefined);
+    mocks.getContact.mockResolvedValue({ contact, identities: [], stats: {}, party: null });
+    mocks.shouldMaskSensitive.mockResolvedValue(false);
+    mocks.listBookings.mockResolvedValue([]);
+    mocks.listGuardians.mockResolvedValue([]);
+    mocks.freshCapabilities.mockResolvedValue(grants());
+    mocks.transaction.mockReset().mockImplementation((read) => read({ execute: mocks.execute }));
+    mocks.execute
+      .mockReset()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ app: 'clinic' }])
+      .mockResolvedValueOnce([{ id: CONTACT_ID, partyId: 'fixture-party' }]);
+    mocks.readOffers.mockClear();
+  });
+
+  it('serializes one occupancy boolean and never reads or serializes offers in SSR', async () => {
+    const crm = await offersVisible();
+    expect(crm).toMatchObject({ contact, canShowOffers: true });
+    expect(crm).not.toHaveProperty('bought');
+    expect(JSON.stringify(crm)).not.toContain('fixture-party');
+    expect(mocks.readOffers).not.toHaveBeenCalled();
+  });
+
+  it.each(['crm', 'pos'])(
+    'omits occupancy on missing fresh %s view without failing CRM',
+    async (denied) => {
+      mocks.freshCapabilities.mockResolvedValue(grants(denied));
+      expect(await offersVisible()).toMatchObject({ contact, canShowOffers: false });
+      expect(mocks.execute).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('keeps the slot empty when a cached CRM owner check admits the page but fresh scope denies the contact', async () => {
+    mocks.freshCapabilities.mockResolvedValue(grants(undefined, true));
+    mocks.execute.mockReset().mockResolvedValue([]);
+    expect(await offersVisible()).toMatchObject({ contact, canShowOffers: false });
+    const query = new PgDialect().sqlToQuery(mocks.execute.mock.calls[2][0] as SQL);
+    expect(query.sql).toContain('and owner_id =');
+    expect(query.params).toContain(PROFILE_ID);
+    expect(mocks.getContact).toHaveBeenCalledWith(ctx, CONTACT_ID, undefined, false);
+  });
+
+  it('omits occupancy when Clinic is missing or the org is personal', async () => {
+    mocks.execute
+      .mockReset()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ app: 'extras' }]);
+    expect(await offersVisible()).toMatchObject({ contact, canShowOffers: false });
+    mocks.transaction.mockClear();
+    expect(await offersVisible({ ...member, orgKind: 'personal' })).toMatchObject({
+      contact,
+      canShowOffers: false,
+    });
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it('returns the contact with no occupancy if the optional authority lookup fails', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mocks.execute.mockReset().mockRejectedValueOnce(new Error('fixture database failure'));
+    try {
+      expect(await offersVisible()).toMatchObject({ contact, canShowOffers: false });
+      expect(warn).toHaveBeenCalledWith('[crm-contact] POS offers authority unavailable');
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 
