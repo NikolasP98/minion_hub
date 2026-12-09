@@ -1,4 +1,4 @@
-import { subscribeMessageCommitted, type MessageCommittedEvent } from './org-events';
+import { subscribeMessageCommitted } from './org-events';
 
 const BURST_MS = 100;
 
@@ -8,15 +8,14 @@ const BURST_MS = 100;
  */
 export function watchMessageChanges({
   orgId,
+  profileId,
   fallbackMs,
   refresh,
-  matches,
 }: {
   orgId: string;
+  profileId?: string;
   fallbackMs: number;
   refresh: () => Promise<unknown>;
-  /** Optional routing filter only. An unfiltered watcher never inspects IDs. */
-  matches?: (event: MessageCommittedEvent) => boolean;
 }) {
   let stopped = false;
   let live = false;
@@ -55,20 +54,16 @@ export function watchMessageChanges({
 
   document.addEventListener('visibilitychange', schedule);
   setFallbackMs(fallbackMs);
-  const unsubscribe = subscribeMessageCommitted(
-    orgId,
-    (event) => {
-      if (!matches || matches(event)) schedule();
-    },
-    (status) => {
-      const subscribed = status === 'SUBSCRIBED';
-      if (subscribed !== live) {
-        live = subscribed;
-        setFallbackMs(fallbackMs);
-      }
-      if (subscribed) schedule();
-    },
-  );
+  const unsubscribe = profileId
+    ? subscribeMessageCommitted(orgId, profileId, schedule, (status) => {
+        const subscribed = status === 'SUBSCRIBED';
+        if (subscribed !== live) {
+          live = subscribed;
+          setFallbackMs(fallbackMs);
+        }
+        if (subscribed) schedule();
+      })
+    : undefined;
   schedule();
 
   return {
@@ -78,7 +73,7 @@ export function watchMessageChanges({
       clearTimeout(burst);
       clearInterval(poll);
       document.removeEventListener('visibilitychange', schedule);
-      unsubscribe();
+      unsubscribe?.();
     },
   };
 }

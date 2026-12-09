@@ -301,6 +301,7 @@ const sites: Site[] = [
         ),
       );
       (page.data as Record<string, unknown>).activeOrgId = 'org-keyboard-fixture';
+      (page.data as Record<string, unknown>).permissions = { permissions: ['crm:view'] };
       vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
       notesState.open = true;
       const v = render(OmnichatDock);
@@ -376,6 +377,7 @@ HTMLCanvasElement.prototype.getContext = (() => inertCtx) as never;
 afterEach(() => {
   cleanup();
   delete (page.data as Record<string, unknown>).activeOrgId;
+  delete (page.data as Record<string, unknown>).permissions;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   conn.connected = false;

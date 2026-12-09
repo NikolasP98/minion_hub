@@ -5,9 +5,10 @@
     type OmnichatThreadMessage as CachedThreadMessage,
   } from './omnichat-thread-cache';
 
-  function createDockCache(orgId: string | null) {
+  function createDockCache(orgId: string | null, viewerId?: string) {
     return {
       orgId,
+      viewerId,
       convos: [] as RecentConversation[],
       loaded: false,
       hasMore: true,
@@ -16,10 +17,11 @@
     };
   }
 
-  // Keep the warm cache across remounts, never across an organization switch.
+  // Keep the warm cache across remounts, never across a viewer or org switch.
   let dockCache = createDockCache(null);
-  function cacheFor(orgId: string | null) {
-    if (dockCache.orgId !== orgId) dockCache = createDockCache(orgId);
+  function cacheFor(orgId: string | null, viewerId?: string) {
+    if (dockCache.orgId !== orgId || dockCache.viewerId !== viewerId)
+      dockCache = createDockCache(orgId, viewerId);
     return dockCache;
   }
 
@@ -38,6 +40,8 @@
   import { onDestroy, untrack } from 'svelte';
   import { browser } from '$app/environment';
   import { page } from '$app/state';
+  import { invalidate } from '$app/navigation';
+  import { canAct } from '$lib/access/can.svelte';
   import { Button, EmptyState, Spinner, iconSizes } from '$lib/components/ui';
   import { buttonKeys } from '$lib/a11y/button-keys';
   import * as m from '$lib/paraglide/messages';
@@ -67,9 +71,15 @@
   }
   const { rail = false }: Props = $props();
 
-  const orgId = $derived(page.data.activeOrgId ?? null);
-  const initialCache = untrack(() => (browser ? cacheFor(orgId) : createDockCache(orgId)));
+  const canRead = $derived(canAct('crm', 'view'));
+  const orgId = $derived(canRead ? (page.data.activeOrgId ?? null) : null);
+  const viewerId = $derived(page.data.user?.supabaseId ?? page.data.user?.id);
+  const initialCache = untrack(() =>
+    browser ? cacheFor(orgId, viewerId) : createDockCache(orgId, viewerId),
+  );
   let scope = $state.raw(initialCache);
+  let deniedScope = $state.raw<typeof initialCache>();
+  const admitted = $derived(canRead && deniedScope !== scope);
   let convos = $state<RecentConversation[]>(initialCache.convos);
   let loaded = $state(initialCache.loaded);
   let hasMore = $state(initialCache.hasMore);
@@ -80,7 +90,22 @@
   });
 
   function isCurrent(cache: typeof initialCache) {
-    return !disposed && cache === scope && cache.orgId === orgId;
+    return (
+      !disposed &&
+      admitted &&
+      cache === scope &&
+      cache.orgId === orgId &&
+      cache.viewerId === viewerId
+    );
+  }
+
+  function denyRead(cache: typeof initialCache) {
+    if (!isCurrent(cache)) return;
+    deniedScope = cache;
+    cache.convos = [];
+    cache.threads.clear();
+    cache.loaded = false;
+    void invalidate('app:permissions');
   }
 
   // ─── Channel filter (header icons) ───
@@ -113,9 +138,10 @@
 
   $effect.pre(() => {
     const nextOrgId = orgId;
+    const nextViewerId = viewerId;
     untrack(() => {
-      if (scope.orgId === nextOrgId) return;
-      scope = cacheFor(nextOrgId);
+      if (scope.orgId === nextOrgId && scope.viewerId === nextViewerId) return;
+      scope = cacheFor(nextOrgId, nextViewerId);
       convos = scope.convos;
       loaded = scope.loaded;
       hasMore = scope.hasMore;
@@ -134,6 +160,7 @@
     const requestId = cache.requests.begin('conversations');
     try {
       const res = await fetch(`/api/messages?view=conversations&limit=${PAGE}`, FRESH_READ);
+      if (res.status === 403) denyRead(cache);
       if (!res.ok) return;
       const page = ((await res.json()).conversations ?? []) as RecentConversation[];
       if (!isCurrent(cache) || !cache.requests.isLatest('conversations', requestId)) return;
@@ -163,6 +190,7 @@
       const res = await fetch(
         `/api/messages?view=conversations&limit=${PAGE}&offset=${convos.length}`,
       );
+      if (res.status === 403) denyRead(cache);
       if (!res.ok) return;
       const page = ((await res.json()).conversations ?? []) as RecentConversation[];
       if (!isCurrent(cache)) return;
@@ -191,6 +219,7 @@
         limit: '60',
       });
       const res = await fetch(`/api/messages?${q}`, FRESH_READ);
+      if (res.status === 403) denyRead(cache);
       if (!res.ok) return;
       const rows = ((await res.json()).messages ?? []) as OmnichatThreadMessage[];
       const asc = rows.slice().reverse();
@@ -279,9 +308,10 @@
 
   $effect(() => {
     const activeOrg = orgId;
-    if (!activeOrg || rail || !notesState.open) return;
+    if (!admitted || !activeOrg || rail || !notesState.open) return;
     const watcher = watchMessageChanges({
       orgId: activeOrg,
+      profileId: page.data.user?.supabaseId,
       fallbackMs: untrack(() => (selected ? THREAD_POLL_MS : LIST_POLL_MS)),
       refresh: () => (selected ? refreshThread(selected) : refresh()),
     });
@@ -319,14 +349,14 @@
   }
 </script>
 
-{#if rail}
+{#if admitted && rail}
   <aside class="omni-panel collapsed" aria-label={m.omni_ariaLabel()}>
     <Button type="button" class="omni-rail" onclick={togglePanel} aria-label={m.omni_openPanel()}>
       <span class="rail-icon"><MessagesSquare size={iconSizes.md} /></span>
       <span class="rail-label">{m.omni_panelTitle()}</span>
     </Button>
   </aside>
-{:else}
+{:else if admitted}
   <aside class="omni-panel" aria-label={m.omni_ariaLabel()}>
     <header class="panel-head">
       {#if selected}

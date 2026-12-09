@@ -2,11 +2,12 @@
 import { cleanup, render, screen } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import { contactData } from '$lib/stories/Layouts/_fixtures/crm-contact';
-import type { MessageCommittedEvent, OrgRealtimeStatus } from '$lib/realtime/org-events';
+import type { OrgRealtimeStatus } from '$lib/realtime/org-events';
+import { page } from '../../../../../tests/fixtures/pending-submission/page.svelte';
 import PageBody from './PageBody.svelte';
 
 const realtime = vi.hoisted(() => ({
-  committed: (_event: unknown) => {},
+  committed: () => {},
   subscribed: (_status: unknown) => {},
   join: vi.fn(),
   leave: vi.fn(),
@@ -27,11 +28,12 @@ vi.mock('$lib/attachments/upload', async (original) => ({
 vi.mock('$lib/realtime/org-events', () => ({
   subscribeMessageCommitted: (
     orgId: string,
-    event: (payload: MessageCommittedEvent) => void,
+    profileId: string,
+    event: () => void,
     status: (state: OrgRealtimeStatus) => void,
   ) => {
-    realtime.join(orgId);
-    realtime.committed = (payload) => event(payload as MessageCommittedEvent);
+    realtime.join(orgId, profileId);
+    realtime.committed = event;
     realtime.subscribed = (state) => status(state as OrgRealtimeStatus);
     return realtime.leave;
   },
@@ -51,13 +53,14 @@ afterEach(() => {
 
 it('reloads the authorized CRM timeline and paints one WhatsApp bubble per committed row', async () => {
   vi.useFakeTimers();
+  Object.assign(page.data.user, { supabaseId: 'profile-a' });
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => Response.json({})),
   );
   const view = render(PageBody, { data: contactData });
-  expect(realtime.join).toHaveBeenCalledWith('org-a');
+  expect(realtime.join).toHaveBeenCalledWith('org-a', 'profile-a');
   realtime.subscribed('SUBSCRIBED');
   await vi.advanceTimersByTimeAsync(150);
   realtime.invalidate.mockClear();
@@ -82,12 +85,8 @@ it('reloads the authorized CRM timeline and paints one WhatsApp bubble per commi
       },
     });
   });
-  realtime.committed({ channel: 'whatsapp', chatId: 'unrelated-peer' });
-  await vi.advanceTimersByTimeAsync(150);
-  expect(realtime.invalidate).not.toHaveBeenCalled();
-  const event = { channel: 'whatsapp', chatId: '51900000128' };
-  realtime.committed(event);
-  realtime.committed(event);
+  realtime.committed();
+  realtime.committed();
   await vi.advanceTimersByTimeAsync(150);
 
   expect(realtime.invalidate.mock.calls).toEqual([['crm:contact']]);

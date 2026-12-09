@@ -34,7 +34,11 @@ vi.mock('$lib/supabase/client', () => ({
   supabaseBrowser: () => mocks.client,
 }));
 
-import { disconnectOrgRealtime, orgRealtimeTopic, subscribeMessageCommitted } from './org-events';
+import {
+  disconnectOrgRealtime,
+  messageRealtimeTopic,
+  subscribeMessageCommitted,
+} from './org-events';
 
 describe('org realtime channel', () => {
   beforeEach(() => {
@@ -51,13 +55,13 @@ describe('org realtime channel', () => {
   it('shares one private channel and one auth join per org', async () => {
     const first = vi.fn();
     const second = vi.fn();
-    const unsubscribeFirst = subscribeMessageCommitted('org-1', first);
-    const unsubscribeSecond = subscribeMessageCommitted('org-1', second);
+    const unsubscribeFirst = subscribeMessageCommitted('org-1', 'profile-1', first);
+    const unsubscribeSecond = subscribeMessageCommitted('org-1', 'profile-1', second);
 
     await Promise.resolve();
 
     expect(mocks.client.channel).toHaveBeenCalledTimes(1);
-    expect(mocks.client.channel).toHaveBeenCalledWith(orgRealtimeTopic('org-1'), {
+    expect(mocks.client.channel).toHaveBeenCalledWith(messageRealtimeTopic('org-1', 'profile-1'), {
       config: { private: true },
     });
     expect(mocks.client.realtime.setAuth).toHaveBeenCalledTimes(1);
@@ -71,22 +75,10 @@ describe('org realtime channel', () => {
 
   it('dispatches only valid message.committed payloads', async () => {
     const handler = vi.fn();
-    subscribeMessageCommitted('org-1', handler);
+    subscribeMessageCommitted('org-1', 'profile-1', handler);
     await Promise.resolve();
 
-    mocks.getBroadcastHandler()?.({
-      event: 'message.committed',
-      payload: {
-        version: 1,
-        id: 'message-1',
-        clientId: 'client-1',
-        channel: 'whatsapp',
-        accountId: 'account-1',
-        chatId: 'chat-1',
-        direction: 'inbound',
-        occurredAt: '2026-07-25T22:30:00.000Z',
-      },
-    });
+    mocks.getBroadcastHandler()?.({ event: 'message.committed', payload: {} });
     mocks.getBroadcastHandler()?.({
       event: 'message.committed',
       payload: { version: 1, id: 'incomplete' },
@@ -97,12 +89,12 @@ describe('org realtime channel', () => {
     });
 
     expect(handler).toHaveBeenCalledTimes(1);
-    expect(handler).toHaveBeenCalledWith(expect.objectContaining({ id: 'message-1' }));
+    expect(handler).toHaveBeenCalledWith();
   });
 
   it('reports private-channel status without creating another channel', async () => {
     const status = vi.fn();
-    subscribeMessageCommitted('org-1', vi.fn(), status);
+    subscribeMessageCommitted('org-1', 'profile-1', vi.fn(), status);
     await Promise.resolve();
 
     expect(status).toHaveBeenCalledWith('CONNECTING');
@@ -114,7 +106,7 @@ describe('org realtime channel', () => {
     vi.useFakeTimers();
     mocks.client.realtime.setAuth.mockRejectedValueOnce(new Error('session unavailable'));
     const status = vi.fn();
-    subscribeMessageCommitted('org-1', vi.fn(), status);
+    subscribeMessageCommitted('org-1', 'profile-1', vi.fn(), status);
     await vi.advanceTimersByTimeAsync(0);
     expect(status).toHaveBeenLastCalledWith('CHANNEL_ERROR', expect.any(Error));
     expect(mocks.client.channel).not.toHaveBeenCalled();
@@ -127,8 +119,8 @@ describe('org realtime channel', () => {
     expect(status).toHaveBeenLastCalledWith('CLOSED', undefined);
     await vi.advanceTimersByTimeAsync(5_000);
     expect(mocks.client.channel.mock.calls).toEqual([
-      ['org:org-1:events', { config: { private: true } }],
-      ['org:org-1:events', { config: { private: true } }],
+      ['org:org-1:crm-messages:v1:profile-1', { config: { private: true } }],
+      ['org:org-1:crm-messages:v1:profile-1', { config: { private: true } }],
     ]);
     mocks.getSubscribeHandler()?.('SUBSCRIBED');
     expect(status).toHaveBeenLastCalledWith('SUBSCRIBED', undefined);
