@@ -71,6 +71,7 @@ const hubSchema = `
 `;
 
 const permissionMigration = '20261209120000_crm_message_broadcast.sql';
+const realtimeHardening = '20260913200000_security_hardening.sql';
 const migration = (name: string) =>
   readFileSync(new URL(`../../../supabase/migrations/${name}`, import.meta.url), 'utf8');
 
@@ -103,7 +104,7 @@ beforeAll(async () => {
   `);
   for (const name of [
     '20260725223000_messages_realtime_broadcast.sql',
-    '20260913200000_security_hardening.sql',
+    realtimeHardening,
     permissionMigration,
   ]) {
     await db.exec(migration(name));
@@ -212,10 +213,31 @@ describe('CRM message Broadcast and authorized reads', () => {
       const disposable = new PGlite();
       try {
         await disposable.exec(hubSchema);
+        // The QA baseline restores the legacy function as supabase_admin.
+        // The runner owns public.messages but does not own that function.
+        await disposable.exec(migration(realtimeHardening));
+        await disposable.exec(`
+          create role baseline_owner;
+          create role migration_writer;
+          grant usage, create on schema public to baseline_owner, migration_writer;
+          alter function public.hub_broadcast_message_committed() owner to baseline_owner;
+          create trigger messages_realtime_broadcast after insert on public.messages
+          for each row execute function public.hub_broadcast_message_committed();
+          alter table public.messages owner to migration_writer;
+        `);
         if (fixture === 'realtime schema without messages') {
-          await disposable.exec('create schema realtime');
+          await disposable.exec(
+            'create schema realtime; grant usage on schema realtime to migration_writer',
+          );
         }
+        await disposable.exec('set role migration_writer');
         await disposable.exec(migration(permissionMigration));
+        const { rows } = await disposable.query(`
+          select proname
+          from pg_trigger join pg_proc on tgfoid = pg_proc.oid
+          where tgrelid = 'public.messages'::regclass and tgname = 'messages_realtime_broadcast'
+        `);
+        expect(rows).toEqual([{ proname: 'hub_broadcast_crm_message_committed' }]);
         await drizzle(disposable).transaction((tx) => ingest(tx, base));
         expect((await disposable.query('select client_id from public.messages')).rows).toEqual([
           { client_id: base.clientId },

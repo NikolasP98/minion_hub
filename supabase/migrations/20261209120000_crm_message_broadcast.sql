@@ -80,7 +80,9 @@ do $$ begin
   end if;
 end $$;
 
-create or replace function public.hub_broadcast_message_committed()
+-- A restored baseline may own the legacy function under a different role.
+-- Replace its trigger on public.messages without modifying the old function.
+create function public.hub_broadcast_crm_message_committed()
 returns trigger
 language plpgsql security definer set search_path = ''
 as $$
@@ -107,10 +109,13 @@ begin
 end;
 $$;
 
+revoke all on function public.hub_broadcast_crm_message_committed()
+  from public, anon, authenticated, service_role;
+
 create or replace trigger messages_realtime_broadcast
 after insert on public.messages
 referencing new table as crm_committed_messages
-for each statement execute function public.hub_broadcast_message_committed();
+for each statement execute function public.hub_broadcast_crm_message_committed();
 
-comment on function public.hub_broadcast_message_committed() is
+comment on function public.hub_broadcast_crm_message_committed() is
   'Sends an empty private invalidation only to profiles eligible to view CRM in each inserted organization.';
