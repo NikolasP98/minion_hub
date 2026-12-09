@@ -17,7 +17,7 @@ vi.mock('$server/db/pg-ledger-client', () => ({
     load: (tx: {
       execute: (query: SQL) => Promise<unknown[]>;
       select: typeof sql.select;
-    }) => unknown,
+    }) => Promise<unknown>,
   ) =>
     sql.transaction((tx) =>
       load({
