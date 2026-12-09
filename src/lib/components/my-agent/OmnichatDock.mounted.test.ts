@@ -57,17 +57,7 @@ function conversation(content: string) {
 function commit() {
   return {
     event: 'message.committed',
-    payload: {
-      version: 1,
-      id: 'fixture-message',
-      clientId: 'fixture-client-id',
-      channel: 'whatsapp',
-      accountId: 'synthetic-account',
-      chatId: 'synthetic-thread',
-      direction: 'inbound',
-      occurredAt: '2026-12-08T12:00:00Z',
-      content: 'Never render this wire text',
-    },
+    payload: {},
   };
 }
 
@@ -105,6 +95,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   wire.channels.clear();
   page.data.activeOrgId = 'org-a';
+  Object.assign(page.data.user, { supabaseId: 'profile-a' });
+  page.data.permissions.permissions = ['crm:view'];
   listPreview = 'Initial conversation';
   threadContent = 'Initial bubble';
   vi.stubGlobal('fetch', readMessages);
@@ -119,13 +111,36 @@ afterEach(() => {
 });
 
 describe('home dock message freshness', () => {
+  it('does not render, read or subscribe for a member without CRM view', async () => {
+    page.data.permissions.permissions = [];
+    const view = render(OmnichatDock);
+    await advance(60_500);
+    expect(view.container.querySelector('aside')).toBeNull();
+    expect(readMessages).not.toHaveBeenCalled();
+    expect(wire.client.channel).not.toHaveBeenCalled();
+  });
+
+  it('hides and disconnects a previously visible dock on a refreshed permission denial', async () => {
+    page.data.activeOrgId = 'org-revoked';
+    const view = render(OmnichatDock);
+    await advance(150);
+    const channel = wire.channels.get('org:org-revoked:crm-messages:v1:profile-a')!;
+    expect(screen.getByText('Initial conversation')).toBeTruthy();
+    readMessages.mockResolvedValueOnce(new Response(null, { status: 403 }));
+
+    channel.handlers.receive(commit());
+    await advance(150);
+    expect(view.container.querySelector('aside')).toBeNull();
+    expect(wire.client.removeChannel).toHaveBeenCalledWith(channel);
+  });
+
   it('updates the list and open thread from HTTP on a private Broadcast, with no healthy polls', async () => {
     render(OmnichatDock);
     await advance(0);
-    expect(wire.client.channel).toHaveBeenCalledWith('org:org-a:events', {
+    expect(wire.client.channel).toHaveBeenCalledWith('org:org-a:crm-messages:v1:profile-a', {
       config: { private: true },
     });
-    const channel = wire.channels.get('org:org-a:events')!;
+    const channel = wire.channels.get('org:org-a:crm-messages:v1:profile-a')!;
     channel.handlers.status('SUBSCRIBED');
     await advance(150);
     expect(screen.getByText('Initial conversation')).toBeTruthy();
@@ -147,7 +162,6 @@ describe('home dock message freshness', () => {
     channel.handlers.receive(commit());
     await advance(150);
     expect(screen.getAllByText('New committed bubble')).toHaveLength(1);
-    expect(screen.queryByText('Never render this wire text')).toBeNull();
     expect(readsOf('thread')).toHaveLength(2);
     expect(readsOf('thread').at(-1)?.[1]?.cache).toBe('no-store');
     expect(new Headers(readsOf('thread').at(-1)?.[1]?.headers).get('cache-control')).toBe(
@@ -168,14 +182,14 @@ describe('home dock message freshness', () => {
     );
     render(OmnichatDock);
     await advance(150);
-    const previous = wire.channels.get('org:org-switch-from:events')!;
+    const previous = wire.channels.get('org:org-switch-from:crm-messages:v1:profile-a')!;
     expect(returnOldRead).toBeTypeOf('function');
 
     listPreview = 'New org preview';
     page.data.activeOrgId = 'org-switch-to';
     await tick();
     await advance(150);
-    expect(wire.channels.has('org:org-switch-to:events')).toBe(true);
+    expect(wire.channels.has('org:org-switch-to:crm-messages:v1:profile-a')).toBe(true);
     expect(wire.client.removeChannel).toHaveBeenCalledWith(previous);
 
     returnOldRead?.(Response.json({ conversations: [conversation('Late old org preview')] }));
@@ -190,7 +204,7 @@ describe('home dock message freshness', () => {
     page.data.activeOrgId = 'org-recovery';
     render(OmnichatDock);
     await advance(150);
-    const channel = wire.channels.get('org:org-recovery:events')!;
+    const channel = wire.channels.get('org:org-recovery:crm-messages:v1:profile-a')!;
 
     // No subscription yet. The existing list cadence still works.
     listPreview = 'Found by the list fallback';
