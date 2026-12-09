@@ -72,14 +72,6 @@
     "reverifiedAt": null
   },
   {
-    "page": "/channels/gmail",
-    "rule": "archetype",
-    "class": null,
-    "reason": null,
-    "drift": "PageShell \"collection\" (account list + config) vs manifest \"form-settings\"",
-    "reverifiedAt": null
-  },
-  {
     "page": "/cloud",
     "rule": "archetype",
     "class": null,
