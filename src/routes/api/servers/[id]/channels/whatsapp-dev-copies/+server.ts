@@ -56,7 +56,11 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
       cleared?: boolean;
       devCopy?: boolean;
       remoteUnlinked?: boolean;
-    }>('channels.logout', { channel: 'whatsapp', accountId: body.accountId });
+    }>(
+      'channels.logout',
+      { channel: 'whatsapp', accountId: body.accountId },
+      { timeoutMs: 35_000 },
+    );
     if (result?.devCopy !== true || result.cleared !== true)
       throw error(502, 'Removal not confirmed');
     await finalizeDevCopyRemoval(ctx.db, ctx.gatewayId, ctx.tenantId, body.accountId);
