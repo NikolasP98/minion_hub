@@ -1,5 +1,7 @@
 import { isModuleVisibleForKind, type OrgKind } from '$lib/org-kind';
 import { appOfModule } from './apps';
+import { crmFacts } from './crm/facts';
+import { posFacts } from './pos/facts';
 import { manifestFrom } from './sdk';
 import { stockFacts } from './stock/facts';
 
@@ -41,15 +43,7 @@ export type ModuleAvailability = {
 };
 
 export const MODULE_MANIFEST = {
-  crm: {
-    appPrefixes: ['/crm'],
-    // settings/modules exposes a toggle for 'crm'. No (app)/crm route calls
-    // isModuleEnabled('crm') itself, but none needs to: the hook's
-    // applyModuleAvailabilityGuard → isAppRouteBlocked → isModuleAvailable
-    // already 404s every toggleId module (crm included) when its app_modules
-    // row is false.
-    toggleId: 'crm',
-  },
+  ...manifestFrom([crmFacts]),
   finances: {
     appPrefixes: ['/finances'],
     toggleId: 'finances',
@@ -102,18 +96,7 @@ export const MODULE_MANIFEST = {
     appPrefixes: ['/pulse', '/settings/pulse'],
     kinds: ['personal'],
   },
-  // pos/stock/workforce: org-kind.ts hides these for personal orgs, but
-  // (per the routing-simplification spec's problem statement) that's
-  // ENFORCED ONLY VIA NAV for pos/stock/workforce today — no route-level
-  // kind check exists yet (unlike pulse). `kinds` here characterizes the
-  // POLICY as it exists in org-kind.ts, not today's route enforcement gap.
-  pos: {
-    appPrefixes: ['/pos'],
-    toggleId: 'pos',
-    kinds: ['business'],
-  },
-  // Derived from the module definition (spec 047): `$lib/modules/stock/facts`.
-  ...manifestFrom([stockFacts]),
+  ...manifestFrom([posFacts, stockFacts]),
   // No isModuleEnabled('workforce') call anywhere — /workforce/+layout.server.ts
   // only gates on org provisioning (ensureWorkforceCompany), not a toggle.
   // The nested /workforce/projects subpage gates on a DIFFERENT id,
