@@ -587,10 +587,12 @@
   // Personal orgs de-emphasize the sales funnel (WP2): no funnel card, and the
   // finance card is the cashflow bridge (fin_transactions) instead.
   const isPersonal = $derived(page.data.activeOrgKind === 'personal');
-  let offersHost = $state<HTMLElement>();
+  let contactTitle = $state<HTMLHeadingElement>();
   $effect.pre(() => {
-    if (!data.canShowOffers && offersHost?.contains(document.activeElement)) {
-      document.getElementById('crm-contact-title')?.focus();
+    if (data.canShowOffers || !contactTitle) return;
+    const focusedCell = document.activeElement?.closest('[data-grid-id="offers"]');
+    if (focusedCell && contactTitle.closest('.crm-contact-surface')?.contains(focusedCell)) {
+      contactTitle.focus();
     }
   });
 
@@ -1136,15 +1138,13 @@
     {#if data.finance && hasFeature('ai')}<CrmSimilarWins contactId={c.id} />{/if}
   {:else if idv === 'offers'}
     {#if data.canShowOffers}
-      <div class="contents" bind:this={offersHost}>
-        {#key `${c.orgId}:${c.id}`}
-          {#if data.useOffersSlot}
-            <OffersRenderer contactId={c.id} />
-          {:else}
-            <CrmNextOffers contactId={c.id} />
-          {/if}
-        {/key}
-      </div>
+      {#key `${c.orgId}:${c.id}`}
+        {#if data.useOffersSlot}
+          <OffersRenderer contactId={c.id} />
+        {:else}
+          <CrmNextOffers contactId={c.id} />
+        {/if}
+      {/key}
     {/if}
   {:else if idv === 'bookings'}
     <section class="card">
@@ -1218,7 +1218,7 @@
     subtitle={c.source === 'manual' ? m.crm_manual_contact() : m.crm_harvested()}
   >
     {#snippet titleContent(headingId)}
-      <h1 id={headingId} tabindex="-1">{contactLabel(c.displayName)}</h1>
+      <h1 bind:this={contactTitle} id={headingId} tabindex="-1">{contactLabel(c.displayName)}</h1>
     {/snippet}
     {#snippet leading()}
       <Button

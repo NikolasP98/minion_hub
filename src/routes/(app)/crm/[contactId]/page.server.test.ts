@@ -128,7 +128,7 @@ describe('crm contact detail loader — bookings fan-out (S10)', () => {
 
 describe('crm contact detail loader — POS slot occupancy', () => {
   const ctx = { ...CTX, profileId: PROFILE_ID };
-  const member = {
+  const member: App.Locals = {
     user: {
       id: PROFILE_ID,
       supabaseId: PROFILE_ID,
@@ -136,16 +136,20 @@ describe('crm contact detail loader — POS slot occupancy', () => {
       displayName: null,
       role: 'user',
     },
-    tenantCtx: ctx,
+    tenantCtx: { tenantId: ctx.tenantId, db: {} as NonNullable<App.Locals['tenantCtx']>['db'] },
     orgKind: 'business',
-  } as App.Locals;
+  };
   const contact = {
     id: CONTACT_ID,
     displayName: 'Fixture contact',
     customFields: {},
     source: 'manual',
   };
-  const offersVisible = async (locals = member) => (await load(event(locals))).crm;
+  const offersVisible = async (locals = member) => {
+    const data = await load(event(locals));
+    if (!data) throw new Error('Expected a CRM loader response');
+    return data.crm;
+  };
   const grants = (denied?: string, ownerScoped = false) => ({
     capabilities: { can: (module: string) => module !== denied, ownerScoped: () => ownerScoped },
   });
