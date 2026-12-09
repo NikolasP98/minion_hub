@@ -13,7 +13,7 @@ export const GET: RequestHandler = async (event) => {
     kept ?? normalizeLoginRedirect(event.url.searchParams.get('next'), event.url.origin) ?? '/home';
   if (!code) throw redirect(303, '/login?error=missing_code');
 
-  const supabase = supabaseServer(event);
+  const supabase = supabaseServer(event, 'oauth-callback');
   const { data, error } = await supabase.auth.exchangeCodeForSession(code);
   if (error || !data.session || !data.user) throw redirect(303, '/login?error=exchange_failed');
 
