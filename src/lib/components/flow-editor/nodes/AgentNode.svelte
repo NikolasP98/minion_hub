@@ -5,7 +5,7 @@
   import type { NodeProps } from '@xyflow/svelte';
   import type { AgentNodeData } from '$lib/state/features/flow-editor.svelte';
   import {
-    canEditFlow,
+    canEditFlowGraph,
     openNodeContextMenu,
     flowEditorState,
     setNodes,
@@ -192,7 +192,7 @@
 
   <!-- Type picker -->
   <Select
-    disabled={!canEditFlow()}
+    disabled={!canEditFlowGraph()}
     ariaLabel={m.prompt_layerAgentType()}
     size="sm"
     class="text-[length:var(--font-size-telemetry)] bg-bg3 border border-border rounded px-1 py-0.5 text-foreground"
@@ -213,7 +213,7 @@
     class="text-[length:var(--font-size-telemetry)] bg-bg3 border border-border rounded px-1 py-0.5 text-foreground disabled:opacity-50"
     fieldClass="mt-1 w-full"
     value={data.agentId}
-    disabled={!canEditFlow() || !data.agentKind}
+    disabled={!canEditFlowGraph() || !data.agentKind}
     onclick={(e: MouseEvent) => e.stopPropagation()}
     onchange={pickInstance}
   >
@@ -235,7 +235,7 @@
   <!-- Session mode toggle -->
   <div class="mt-1.5 flex gap-1">
     <Button
-      disabled={!canEditFlow()}
+      disabled={!canEditFlowGraph()}
       variant="ghost"
       class="flex-1 text-[length:var(--font-size-telemetry)] font-semibold rounded px-1 py-0.5 transition-colors
         {(data.sessionMode ?? 'ephemeral') === 'ephemeral'
@@ -249,7 +249,7 @@
       Ephemeral
     </Button>
     <Button
-      disabled={!canEditFlow()}
+      disabled={!canEditFlowGraph()}
       variant="ghost"
       class="flex-1 text-[length:var(--font-size-telemetry)] font-semibold rounded px-1 py-0.5 transition-colors
         {(data.sessionMode ?? 'ephemeral') === 'shared'

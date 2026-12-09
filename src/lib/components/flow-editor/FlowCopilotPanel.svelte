@@ -15,6 +15,7 @@
     flowId,
     headers,
     paused = false,
+    applyDisabled = false,
     onpreview,
     onapply,
     onreject,
@@ -22,6 +23,7 @@
     flowId: string;
     headers: Record<string, string>;
     paused?: boolean;
+    applyDisabled?: boolean;
     onpreview: (proposed: FlowProposal) => boolean;
     onapply: (proposed: FlowProposal) => boolean | Promise<boolean>;
     onreject: () => void;
@@ -76,7 +78,7 @@
   }
 
   async function apply() {
-    if (!proposal || busy) return;
+    if (!proposal || busy || paused || applyDisabled) return;
     const { value, apply } = proposal;
     busy = true;
     errorMsg = '';
@@ -130,7 +132,7 @@
         <p class="proposal-warning">{m.flow_copilot_invalid()}</p>
       {/if}
       <div class="proposal-actions">
-        <Button variant="primary" size="sm" loading={busy} onclick={apply}>
+        <Button variant="primary" size="sm" loading={busy} disabled={paused || applyDisabled} onclick={apply}>
           {#snippet icon()}<Check size={iconSizes.sm} aria-hidden="true" />{/snippet}
           {m.flow_copilot_confirm()}
         </Button>

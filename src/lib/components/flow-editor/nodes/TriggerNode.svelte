@@ -4,7 +4,7 @@
   import type { NodeProps } from '@xyflow/svelte';
   import type { TriggerNodeData } from '$lib/state/features/flow-editor.svelte';
   import {
-    canEditFlow,
+    canEditFlowGraph,
     openNodeContextMenu,
     openNodeConfig,
     triggerSources,
@@ -50,8 +50,8 @@
     <Button
       variant="ghost"
       class="shrink-0 text-muted/60 hover:text-foreground transition-colors"
-      title={canEditFlow() ? m.flownode_configureTrigger() : m.flow_inspectNode()}
-      aria-label={canEditFlow() ? m.flownode_configureTrigger() : m.flow_inspectNode()}
+      title={canEditFlowGraph() ? m.flownode_configureTrigger() : m.flow_inspectNode()}
+      aria-label={canEditFlowGraph() ? m.flownode_configureTrigger() : m.flow_inspectNode()}
       onclick={(e) => {
         e.stopPropagation();
         openNodeConfig(id);

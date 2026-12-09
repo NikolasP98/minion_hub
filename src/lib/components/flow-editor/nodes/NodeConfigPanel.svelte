@@ -2,7 +2,7 @@
   import { iconSizes, Button, NumberInput, Select } from '$lib/components/ui';
   import {
     flowEditorState,
-    canEditFlow,
+    canEditFlowGraph,
     descriptorForNode,
     updateNodeConfig,
     closeNodeConfig,
@@ -87,7 +87,7 @@
     class="absolute top-3 right-3 z-[var(--layer-dropdown)] {isChannel || isHandoff || isTrigger
       ? 'w-80'
       : 'w-72'} max-h-[calc(100%-1.5rem)] overflow-y-auto bg-bg2 border border-border rounded-xl shadow-xl flex flex-col"
-    aria-label={canEditFlow() ? m.flowcfg_nodeConfig() : m.flow_inspectNode()}
+    aria-label={canEditFlowGraph() ? m.flowcfg_nodeConfig() : m.flow_inspectNode()}
   >
     <div class="flex items-center justify-between px-3 py-2.5 border-b border-border shrink-0">
       <div class="flex items-center gap-2 min-w-0">
@@ -108,7 +108,7 @@
       </Button>
     </div>
 
-    <fieldset class="contents" disabled={!canEditFlow()}>
+    <fieldset class="contents" disabled={!canEditFlowGraph()}>
       {#if isChannel}
         <ChannelNodeConfig nodeId={node.id} />
       {:else if isHandoff}

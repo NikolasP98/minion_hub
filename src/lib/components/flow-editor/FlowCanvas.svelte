@@ -39,6 +39,7 @@
   import {
     flowEditorState,
     canEditFlow,
+    canEditFlowGraph,
     setNodes,
     setEdges,
     setRelationshipMode,
@@ -93,7 +94,8 @@
     context: ContextEdgeComponent,
   };
 
-  const canEdit = $derived(canEditFlow());
+  const canEdit = $derived(canEditFlowGraph());
+  const preview = $derived(canEditFlow() ? flowEditorState.previewGraph : null);
   const colorMode: ColorMode = $derived(theme.mode);
 
   // Decorate nodes with a run-status class so the status-colored outline (the
@@ -105,7 +107,7 @@
     skipped: 'flow-status-skipped',
   };
   function diffRing(id: string): string {
-    const s = flowEditorState.previewDiff?.nodes[id];
+    const s = preview && flowEditorState.previewDiff?.nodes[id];
     return s === 'added'
       ? 'ring-2 ring-[var(--color-success-border)]'
       : s === 'changed'
@@ -115,7 +117,7 @@
           : '';
   }
   const decoratedNodes = $derived(
-    flowEditorState.nodes.map((n) => {
+    (preview?.nodes ?? flowEditorState.nodes).map((n) => {
       const status = flowEditorState.nodeRuns[n.id]?.status;
       const cls = [status ? statusClass[status] : '', diffRing(n.id)].filter(Boolean).join(' ');
       const styled = cls ? { ...n, class: cls } : n;
@@ -140,7 +142,7 @@
 
   function handleDrop(e: DragEvent) {
     e.preventDefault();
-    if (!canEditFlow()) return;
+    if (!canEditFlowGraph()) return;
     const raw = e.dataTransfer?.getData('application/flow-node');
     if (!raw) return;
 
@@ -381,7 +383,7 @@
   }
 
   function handleConnect(connection: Connection) {
-    if (!canEditFlow()) return;
+    if (!canEditFlowGraph()) return;
     // Infer edge type from target handle: bottom handle → context, others → flow
     const isContext =
       connection.targetHandle?.includes('ctx') || connection.sourceHandle?.includes('ctx');
@@ -398,7 +400,7 @@
   }
 
   function handleKeyDown(e: KeyboardEvent) {
-    if (e.key === 'Shift' && canEditFlow()) setRelationshipMode(true);
+    if (e.key === 'Shift' && canEditFlowGraph()) setRelationshipMode(true);
     if (e.key === 'Escape') {
       flowEditorState.contextMenu.open = false;
       closeNodeConfig();
@@ -440,7 +442,7 @@
 >
   <SvelteFlow
     nodes={decoratedNodes}
-    edges={flowEditorState.edges}
+    edges={preview?.edges ?? flowEditorState.edges}
     {nodeTypes}
     {edgeTypes}
     {colorMode}
@@ -449,7 +451,7 @@
     nodesDraggable={canEdit}
     nodesConnectable={canEdit}
     deleteKey={canEdit ? undefined : null}
-    onbeforedelete={async () => canEditFlow()}
+    onbeforedelete={async () => canEditFlowGraph()}
     nodesFocusable
     edgesFocusable
     elementsSelectable
@@ -458,13 +460,14 @@
       flowEditorState.selectedNodeIds = selected.map((n) => n.id);
     }}
     onnodedragstop={({ targetNode }) => {
-      if (!canEditFlow() || !targetNode) return;
+      if (!canEditFlowGraph() || !targetNode) return;
       const updated = flowEditorState.nodes.map((n) =>
         n.id === targetNode.id ? { ...n, position: targetNode.position } : n,
       );
       setNodes(updated);
     }}
     ondelete={({ nodes: deletedNodes, edges: deletedEdges }) => {
+      if (!canEditFlowGraph()) return;
       if (deletedNodes.length > 0) {
         const ids = new Set(deletedNodes.map((n) => n.id));
         setNodes(flowEditorState.nodes.filter((n) => !ids.has(n.id)));

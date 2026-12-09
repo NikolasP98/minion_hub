@@ -362,6 +362,50 @@ it('commits only one valid Apply and uses its new row for the next graph save', 
   expect(await readback()).toMatchObject({ name: 'After Apply', updated_at: 3 });
 });
 
+it('keeps a Copilot preview out of both local drafts and server saves until Apply', async () => {
+  const modeled = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  auth.model.mockImplementationOnce(async () => {
+    modeled.resolve();
+    await release.promise;
+  });
+  const ui = render(Editor);
+  const panel = await sendProposal(ui.container);
+  await modeled.promise;
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  release.resolve();
+  for (let spin = 0; spin < 40 && !panel.queryByRole('button', { name: 'Apply changes' }); spin++)
+    await new Promise((resolve) => setImmediate(resolve));
+  expect(panel.getByRole('button', { name: 'Apply changes' })).toBeTruthy();
+  expect(flowEditorState.previewDiff).not.toBeNull();
+  expect(flowEditorState.isDirty).toBe(false);
+  expect(localStorage.getItem(durableKey)).toBeNull();
+  await saveFlow();
+  await vi.advanceTimersByTimeAsync(2500);
+  expect(received).toEqual([]);
+  expect(await readback()).toMatchObject({ updated_at: 1, nodes: JSON.stringify([]) });
+});
+
+it('keeps a pre-upgrade mixed preview draft downloadable but never autosaves it', async () => {
+  localStorage.setItem(
+    durableKey,
+    JSON.stringify({
+      name: 'Old mixed draft',
+      nodes: [graphNode('unaccepted')],
+      edges: [],
+      serverVersion: 1,
+      previewRevision: 42,
+    }),
+  );
+  await loadFlow('flow-a');
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  await vi.advanceTimersByTimeAsync(2500);
+  await saveFlow();
+  expect(flowEditorState).toMatchObject({ flowName: 'First', draftConflict: true, isDirty: false });
+  expect(localStorage.getItem(durableKey)).toContain('unaccepted');
+  expect(received).toEqual([]);
+});
+
 it.each(['Apply', 'manual Save', 'autosave'])(
   '%s cannot relabel a proposal from row 1 with a newer loaded editor version',
   async (mode) => {
@@ -393,17 +437,23 @@ it.each(['Apply', 'manual Save', 'autosave'])(
       await new Promise((resolve) => setImmediate(resolve));
     }
     const apply = panel.getByRole('button', { name: 'Apply changes' });
-    const attempt = holdNextAck();
-    if (mode === 'Apply') await fireEvent.click(apply);
-    if (mode === 'manual Save') {
-      const actions = render(FlowActionIsland);
-      await fireEvent.click(actions.getByRole('button', { name: 'Save changes' }));
+    if (mode === 'Apply') {
+      await fireEvent.click(apply);
+      await waitFor(() => expect(statuses).toEqual([200, 409]));
+      expect(received.map((body) => body.expectedUpdatedAt)).toEqual([1, 1]);
+    } else {
+      if (mode === 'manual Save') {
+        const actions = render(FlowActionIsland);
+        const save = actions.getByRole('button', {
+          name: 'All changes saved',
+        }) as HTMLButtonElement;
+        expect(save.disabled).toBe(true);
+        await fireEvent.click(save);
+      }
+      if (mode === 'autosave') await vi.advanceTimersByTimeAsync(2000);
+      expect(received.map((body) => body.expectedUpdatedAt)).toEqual([1]);
+      expect(statuses).toEqual([200]);
     }
-    if (mode === 'autosave') await vi.advanceTimersByTimeAsync(2000);
-    await attempt.committed;
-    attempt.release();
-    expect(received.map((body) => body.expectedUpdatedAt)).toEqual([1, 1]);
-    expect(statuses).toEqual([200, 409]);
     expect(await readback()).toMatchObject({
       updated_at: 2,
       nodes: expect.stringContaining('external'),
@@ -430,21 +480,23 @@ it('cannot save an older canvas overlay under a Copilot revision newer than the 
   ).toBe(200);
   const panel = await sendProposal(ui.container);
   const apply = await panel.findByRole('button', { name: 'Apply changes' });
-  expect(flowEditorState.nodes.map((node) => node.id)).toContain('removed-canvas-node');
+  expect(flowEditorState.previewGraph?.nodes.map((node) => node.id)).toContain(
+    'removed-canvas-node',
+  );
 
   await saveFlow();
   expect(await readback()).toMatchObject({
     updated_at: 2,
     nodes: JSON.stringify([graphNode('external')]),
   });
-  expect(received.map((body) => body.expectedUpdatedAt)).toEqual([1]);
-  expect(statuses).toEqual([409]);
+  expect(received).toEqual([]);
+  expect(statuses).toEqual([]);
 
-  // Unlike saving the merged canvas, explicit Apply sends exactly the graph derived from row 2.
+  // Only explicit Apply sends the exact proposed graph derived from row 2.
   await fireEvent.click(apply);
   await waitFor(() => expect(flowEditorState.previewDiff).toBeNull());
-  expect(received.map((body) => body.expectedUpdatedAt)).toEqual([1, 2]);
-  expect(statuses).toEqual([409, 200]);
+  expect(received.map((body) => body.expectedUpdatedAt)).toEqual([2]);
+  expect(statuses).toEqual([200]);
   const row = await readback();
   expect(row).toMatchObject({ updated_at: 3, nodes: expect.stringContaining('Copilot proposed') });
   expect(row?.nodes).toContain('external');
@@ -554,7 +606,9 @@ it('preserves the exact rejected proposal visibly when localStorage cannot write
   await waitFor(() => expect(statuses).toEqual([409]));
   await waitFor(() => expect((apply as HTMLButtonElement).disabled).toBe(false));
   expect(panel.getByRole('button', { name: 'Apply changes' })).toBe(apply);
-  expect(flowEditorState.nodes.some((node) => node.data.label === 'Copilot proposed')).toBe(true);
+  expect(
+    flowEditorState.previewGraph?.nodes.some((node) => node.data.label === 'Copilot proposed'),
+  ).toBe(true);
   expect(ui.queryByRole('button', { name: 'Download local drafts' })).toBeNull();
   expect(await readback()).toEqual(rival);
 });
@@ -647,7 +701,7 @@ it('does not discard a newer local edit when valid Apply acknowledges and storag
 });
 
 it.each(['manual', 'autosave'] as const)(
-  'advances %s Save after the editor’s own successful preview save but not the proposal revision',
+  'advances %s Save for the editor’s real edits while keeping the proposal revision unchanged',
   async (mode) => {
     vi.spyOn(Date, 'now').mockReturnValue(2);
     const ui = render(Editor);
@@ -655,13 +709,16 @@ it.each(['manual', 'autosave'] as const)(
     await panel.findByRole('button', { name: 'Apply changes' });
     const actions = render(FlowActionIsland);
     const save = () => fireEvent.click(actions.getByRole('button', { name: 'Save changes' }));
+    await fireEvent.input(ui.getByRole('textbox', { name: 'Flow name' }), {
+      target: { value: 'First real edit' },
+    });
     const first = holdNextAck();
     await save();
     await first.committed;
     first.release();
     await waitFor(() => expect(flowEditorState.isSaving).toBe(false));
     expect(statuses).toEqual([200]);
-    expect(await readback()).toMatchObject({ updated_at: 2 });
+    expect(await readback()).toMatchObject({ name: 'First real edit', updated_at: 2, nodes: '[]' });
     expect(localStorage.getItem(durableKey)).toBeNull();
 
     if (mode === 'autosave') vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -695,29 +752,41 @@ it.each(['manual', 'autosave'] as const)(
   },
 );
 
-it('does not retoken a different mixed preview draft when the earlier Save acknowledges late', async () => {
+it('recovers a newer real edit even if the displayed preview changes before a late save ack', async () => {
   vi.spyOn(Date, 'now').mockReturnValue(2);
   const ui = render(Editor);
   const panel = await sendProposal(ui.container);
   await panel.findByRole('button', { name: 'Apply changes' });
+  rename('First manual edit');
   const first = holdNextAck();
   const saved = saveFlow();
   try {
     await first.committed;
+    rename('Second manual edit');
     await sendProposal(ui.container);
-    await waitFor(() => expect(flowEditorState.nodes).toHaveLength(2));
-    expect(await readback()).toMatchObject({ updated_at: 2 });
+    await waitFor(() => expect(flowEditorState.previewGraph).not.toBeNull());
+    expect(JSON.parse(localStorage.getItem(durableKey) ?? '{}')).toMatchObject({
+      name: 'Second manual edit',
+      nodes: [],
+      serverVersion: 1,
+    });
+    expect(await readback()).toMatchObject({ updated_at: 2, nodes: '[]' });
   } finally {
     first.release();
   }
   await saved;
   await loadFlow('flow-b');
   await loadFlow('flow-a');
-  expect(flowEditorState).toMatchObject({ isDirty: false, draftConflict: true });
-  expect(flowEditorState.nodes).toHaveLength(1);
-  const draft = JSON.parse(localStorage.getItem(durableKey) ?? '{}');
-  expect(draft).toMatchObject({ serverVersion: 1, nodes: expect.any(Array) });
-  expect(draft.nodes).toHaveLength(2);
+  expect(flowEditorState).toMatchObject({
+    flowName: 'Second manual edit',
+    isDirty: true,
+    draftConflict: false,
+    previewGraph: null,
+  });
+  expect(JSON.parse(localStorage.getItem(durableKey) ?? '{}')).toMatchObject({
+    serverVersion: 2,
+    nodes: [],
+  });
   expect(statuses).toEqual([200]);
 });
 
@@ -749,7 +818,7 @@ it.each([undefined, '1', -1, 1.5])(
 );
 
 // Independent mounted/PGlite follow-ups. Append only in a disposable exact-tree export.
-it('advances the same-preview autosave lineage for a newer edit made before the first ack', async () => {
+it('advances the manual-edit autosave lineage without writing the displayed proposal', async () => {
   vi.spyOn(Date, 'now').mockReturnValue(2);
   const modeled = Promise.withResolvers<void>();
   const releaseModel = Promise.withResolvers<void>();
@@ -768,6 +837,7 @@ it('advances the same-preview autosave lineage for a newer edit made before the 
     expect(check()).toBe(true);
   };
   await eventually(() => Boolean(panel.queryByRole('button', { name: 'Apply changes' })));
+  rename('First scheduled save');
   const first = holdNextAck();
   await vi.advanceTimersByTimeAsync(1999);
   expect(received).toEqual([]);
@@ -792,12 +862,20 @@ it('advances the same-preview autosave lineage for a newer edit made before the 
   await eventually(() => !flowEditorState.isDirty);
   expect(received.map((body) => body.expectedUpdatedAt)).toEqual([1, 2]);
   expect(statuses).toEqual([200, 200]);
-  expect(await readback()).toMatchObject({ name: 'Second scheduled save', updated_at: 3 });
+  expect(await readback()).toMatchObject({
+    name: 'Second scheduled save',
+    updated_at: 3,
+    nodes: '[]',
+  });
   await fireEvent.click(panel.getByRole('button', { name: 'Apply changes' }));
   await eventually(() => statuses.length === 3);
   expect(received.map((body) => body.expectedUpdatedAt)).toEqual([1, 2, 1]);
   expect(statuses).toEqual([200, 200, 409]);
-  expect(await readback()).toMatchObject({ name: 'Second scheduled save', updated_at: 3 });
+  expect(await readback()).toMatchObject({
+    name: 'Second scheduled save',
+    updated_at: 3,
+    nodes: '[]',
+  });
 });
 
 it.each(['memory', 'storage'] as const)(

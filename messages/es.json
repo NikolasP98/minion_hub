@@ -2637,7 +2637,7 @@
   "flow_copilot_confirm": "Aplicar cambios",
   "flow_copilot_invalid": "Aviso: la propuesta tiene advertencias de validación.",
   "flow_copilot_placeholder": "Describe el cambio que quieres…",
-  "flow_copilot_proposed": "Cambios propuestos — revísalos en el lienzo.",
+  "flow_copilot_proposed": "Solo vista previa. Revisa los cambios en el lienzo y aplícalos para guardarlos.",
   "flow_copilot_reject": "Descartar",
   "flow_copilot_thinking": "Pensando…",
   "flow_copilot_title": "Copiloto de flujo",
