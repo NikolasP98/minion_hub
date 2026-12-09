@@ -132,7 +132,13 @@
         <p class="proposal-warning">{m.flow_copilot_invalid()}</p>
       {/if}
       <div class="proposal-actions">
-        <Button variant="primary" size="sm" loading={busy} disabled={paused || applyDisabled} onclick={apply}>
+        <Button
+          variant="primary"
+          size="sm"
+          loading={busy}
+          disabled={paused || applyDisabled}
+          onclick={apply}
+        >
           {#snippet icon()}<Check size={iconSizes.sm} aria-hidden="true" />{/snippet}
           {m.flow_copilot_confirm()}
         </Button>

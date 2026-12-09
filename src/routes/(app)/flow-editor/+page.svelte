@@ -49,12 +49,8 @@
   const canDelete = $derived(canAct('flows', 'delete'));
   let loadError = $state<string | null>(null);
 
-  const activeOrgId = $derived(
-    (page.data as { activeOrgId?: string | null }).activeOrgId ?? null,
-  );
-  const activeActorId = $derived(
-    (page.data as { user?: { id?: string } }).user?.id ?? null,
-  );
+  const activeOrgId = $derived((page.data as { activeOrgId?: string | null }).activeOrgId ?? null);
+  const activeActorId = $derived((page.data as { user?: { id?: string } }).user?.id ?? null);
   let loadGeneration = 0;
 
   $effect(() => {
@@ -64,7 +60,9 @@
     flows = [];
     groups = [];
     createError = null;
-    untrack(() => { void loadAll(); });
+    untrack(() => {
+      void loadAll();
+    });
     return () => {
       loadGeneration += 1;
     };
@@ -76,9 +74,18 @@
     const owner = captureGatewaySessionOwner();
     const mayReadTemplates = canCreate || canEdit;
     pluginTemplates = {};
-    if (!mayReadTemplates || !orgId || !actorId || owner?.orgId !== orgId || owner.actorId !== actorId) return;
+    if (
+      !mayReadTemplates ||
+      !orgId ||
+      !actorId ||
+      owner?.orgId !== orgId ||
+      owner.actorId !== actorId
+    )
+      return;
     const controller = new AbortController();
-    untrack(() => { void reconcile(owner, controller.signal); });
+    untrack(() => {
+      void reconcile(owner, controller.signal);
+    });
     return () => controller.abort();
   });
 
@@ -107,8 +114,10 @@
 
   async function reconcile(owner: GatewaySessionOwner, signal: AbortSignal) {
     const current = () =>
-      !signal.aborted && owner.current() &&
-      activeOrgId === owner.orgId && activeActorId === owner.actorId;
+      !signal.aborted &&
+      owner.current() &&
+      activeOrgId === owner.orgId &&
+      activeActorId === owner.actorId;
     if (!current()) return;
     try {
       const res = (await owner.request('flows.templates.list', {})) as {
