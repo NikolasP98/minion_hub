@@ -1,0 +1,230 @@
+// @vitest-environment happy-dom
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { tick } from 'svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { page } from '../../../../tests/fixtures/pending-submission/page.svelte';
+import OmnichatDock from './OmnichatDock.svelte';
+
+const wire = vi.hoisted(() => {
+  type Frame = { event: string; payload: unknown };
+  function createChannel() {
+    const handlers = {
+      receive: (_frame: Frame) => {},
+      status: (_status: string) => {},
+    };
+    return {
+      handlers,
+      on: (_type: string, _filter: object, receive: typeof handlers.receive) => {
+        handlers.receive = receive;
+      },
+      subscribe: (status: typeof handlers.status) => {
+        handlers.status = status;
+      },
+    };
+  }
+  const channels = new Map<string, ReturnType<typeof createChannel>>();
+  const client = {
+    realtime: { setAuth: vi.fn(async () => {}) },
+    channel: vi.fn((topic: string, _options: object) => {
+      const channel = createChannel();
+      channels.set(topic, channel);
+      return channel;
+    }),
+    removeChannel: vi.fn(async () => 'ok'),
+  };
+  return { channels, client };
+});
+
+vi.mock('$app/state', () => import('../../../../tests/fixtures/pending-submission/page.svelte'));
+vi.mock('$app/environment', () => ({ browser: true, dev: true, building: false, version: 'test' }));
+vi.mock('$lib/supabase/client', () => ({ supabaseBrowser: () => wire.client }));
+vi.mock('$lib/state/features/agent-notes.svelte', () => ({
+  notesState: { open: true },
+  togglePanel: vi.fn(),
+}));
+
+function conversation(content: string) {
+  return {
+    channel: 'whatsapp',
+    chatId: 'synthetic-thread',
+    accountId: 'synthetic-account',
+    senderName: 'Fixture customer',
+    direction: 'inbound',
+    content,
+  };
+}
+
+function commit() {
+  return {
+    event: 'message.committed',
+    payload: {
+      version: 1,
+      id: 'fixture-message',
+      clientId: 'fixture-client-id',
+      channel: 'whatsapp',
+      accountId: 'synthetic-account',
+      chatId: 'synthetic-thread',
+      direction: 'inbound',
+      occurredAt: '2026-12-08T12:00:00Z',
+      content: 'Never render this wire text',
+    },
+  };
+}
+
+async function advance(ms: number) {
+  await vi.advanceTimersByTimeAsync(ms);
+  await tick();
+}
+
+let listPreview: string;
+let threadContent: string;
+const readMessages = vi.fn(async (input: string, _init?: RequestInit): Promise<Response> => {
+  const view = new URL(input, 'https://fixture.invalid').searchParams.get('view');
+  if (view === 'conversations')
+    return Response.json({ conversations: [conversation(listPreview)] });
+  if (view === 'thread') {
+    return Response.json({
+      messages: [
+        {
+          clientId: 'fixture-client-id',
+          direction: 'inbound',
+          senderName: 'Fixture customer',
+          content: threadContent,
+        },
+      ],
+    });
+  }
+  throw new Error(`Unexpected request: ${input}`);
+});
+
+const readsOf = (view: string) =>
+  readMessages.mock.calls.filter(([url]) => url.includes(`view=${view}`));
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.clearAllMocks();
+  wire.channels.clear();
+  page.data.activeOrgId = 'org-a';
+  listPreview = 'Initial conversation';
+  threadContent = 'Initial bubble';
+  vi.stubGlobal('fetch', readMessages);
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe('home dock message freshness', () => {
+  it('updates the list and open thread from HTTP on a private Broadcast, with no healthy polls', async () => {
+    render(OmnichatDock);
+    await advance(0);
+    expect(wire.client.channel).toHaveBeenCalledWith('org:org-a:events', {
+      config: { private: true },
+    });
+    const channel = wire.channels.get('org:org-a:events')!;
+    channel.handlers.status('SUBSCRIBED');
+    await advance(150);
+    expect(screen.getByText('Initial conversation')).toBeTruthy();
+
+    listPreview = 'New committed preview';
+    channel.handlers.receive(commit());
+    channel.handlers.receive(commit());
+    await advance(150);
+    expect(screen.getByText('New committed preview')).toBeTruthy();
+    expect(readsOf('conversations')).toHaveLength(2);
+    await advance(60_000);
+    expect(readsOf('conversations')).toHaveLength(2);
+
+    await fireEvent.click(screen.getByText('Fixture customer'));
+    await advance(0);
+    expect(screen.getByText('Initial bubble')).toBeTruthy();
+    threadContent = 'New committed bubble';
+    channel.handlers.receive(commit());
+    channel.handlers.receive(commit());
+    await advance(150);
+    expect(screen.getAllByText('New committed bubble')).toHaveLength(1);
+    expect(screen.queryByText('Never render this wire text')).toBeNull();
+    expect(readsOf('thread')).toHaveLength(2);
+    expect(readsOf('thread').at(-1)?.[1]?.cache).toBe('no-store');
+    expect(new Headers(readsOf('thread').at(-1)?.[1]?.headers).get('cache-control')).toBe(
+      'no-cache',
+    );
+    await advance(15_000);
+    expect(readsOf('thread')).toHaveLength(2);
+  });
+
+  it('drops an old org in-flight read, catches up the new org and ignores late old-topic frames', async () => {
+    page.data.activeOrgId = 'org-switch-from';
+    let returnOldRead: ((response: Response) => void) | undefined;
+    readMessages.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          returnOldRead = resolve;
+        }),
+    );
+    render(OmnichatDock);
+    await advance(150);
+    const previous = wire.channels.get('org:org-switch-from:events')!;
+    expect(returnOldRead).toBeTypeOf('function');
+
+    listPreview = 'New org preview';
+    page.data.activeOrgId = 'org-switch-to';
+    await tick();
+    await advance(150);
+    expect(wire.channels.has('org:org-switch-to:events')).toBe(true);
+    expect(wire.client.removeChannel).toHaveBeenCalledWith(previous);
+
+    returnOldRead?.(Response.json({ conversations: [conversation('Late old org preview')] }));
+    previous.handlers.receive(commit());
+    await advance(150);
+    expect(screen.getByText('New org preview')).toBeTruthy();
+    expect(screen.queryByText('Late old org preview')).toBeNull();
+    expect(readsOf('conversations')).toHaveLength(2);
+  });
+
+  it('uses only outage polling, then catches up after a rejoin and a hidden-tab gap', async () => {
+    page.data.activeOrgId = 'org-recovery';
+    render(OmnichatDock);
+    await advance(150);
+    const channel = wire.channels.get('org:org-recovery:events')!;
+
+    // No subscription yet. The existing list cadence still works.
+    listPreview = 'Found by the list fallback';
+    await advance(60_000);
+    expect(screen.getByText('Found by the list fallback')).toBeTruthy();
+    expect(readsOf('conversations')).toHaveLength(2);
+
+    await fireEvent.click(screen.getByText('Fixture customer'));
+    await advance(0);
+    channel.handlers.status('SUBSCRIBED');
+    await advance(150);
+    const joinedReads = readsOf('thread').length;
+    channel.handlers.status('TIMED_OUT');
+    threadContent = 'Found by the thread fallback';
+    await advance(15_150);
+    expect(readsOf('thread')).toHaveLength(joinedReads + 1);
+    expect(screen.getByText('Found by the thread fallback')).toBeTruthy();
+
+    // The source committed more rows without a matching event reaching the app.
+    threadContent = 'Recovered on rejoin';
+    channel.handlers.status('SUBSCRIBED');
+    await advance(150);
+    expect(screen.getByText('Recovered on rejoin')).toBeTruthy();
+    await advance(30_000);
+    expect(readsOf('thread')).toHaveLength(joinedReads + 2);
+
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    threadContent = 'Recovered on tab visibility';
+    await advance(150);
+    expect(readsOf('thread')).toHaveLength(joinedReads + 2);
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await advance(150);
+    expect(screen.getByText('Recovered on tab visibility')).toBeTruthy();
+  });
+});

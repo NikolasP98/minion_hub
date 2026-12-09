@@ -394,7 +394,11 @@ export async function listRecentConversations(
   orgId: string,
   limit = 25,
   offset = 0,
+  { fresh = false } = {},
 ): Promise<RecentConversation[]> {
+  // TODO(handoff): add the sending account to conversation and thread keys
+  // together. See meta: proposals/2026-12-08-whatsapp-persistent-hub-inbox.md (slice 7).
+  if (fresh) return loadRecentConversations(orgId, limit, offset);
   return cached(
     keys.hub('omnichat-convos', { t: orgId, d: { n: limit, o: offset } }),
     { ttl: '2m', swr: '30s', tags: [...messageTags(orgId)] },
@@ -491,7 +495,9 @@ export async function listThreadMessages(
   channel: string,
   chatId: string,
   limit = 60,
+  { fresh = false } = {},
 ): Promise<LedgerMessage[]> {
+  if (fresh) return listMessages(orgId, { channel, chatId, limit });
   return cached(
     keys.hub('omnichat-thread', { t: orgId, d: { c: channel, id: chatId, n: limit } }),
     { ttl: '2m', swr: '30s', tags: [...messageTags(orgId)] },

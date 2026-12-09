@@ -8,11 +8,20 @@ import {
   listThreadMessages,
 } from '$server/services/messages.service';
 
-export const GET: RequestHandler = async ({ locals, url }) => {
+export const GET: RequestHandler = async ({ locals, request, url }) => {
+  // TODO(handoff): apply inbox read permission and projection together with
+  // the topic change in meta: proposals/2026-12-08-whatsapp-persistent-hub-inbox.md.
   const ctx = requireTenantCtx(locals);
   const num = (k: string) =>
     url.searchParams.get(k) ? Number(url.searchParams.get(k)) : undefined;
   const view = url.searchParams.get('view');
+  // A commit notification can arrive before the tag invalidation. Honor an
+  // explicit revalidation request without changing the tenant or read access.
+  const fresh =
+    request.headers
+      .get('cache-control')
+      ?.split(',')
+      .some((directive) => directive.trim().toLowerCase() === 'no-cache') ?? false;
 
   // Omnichat dock: latest thread per (channel, chat_id) across all channels.
   if (view === 'conversations') {
@@ -20,6 +29,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
       ctx.tenantId,
       num('limit') ?? 25,
       num('offset') ?? 0,
+      { fresh },
     );
     return json({ conversations });
   }
@@ -29,7 +39,9 @@ export const GET: RequestHandler = async ({ locals, url }) => {
     const channel = url.searchParams.get('channel');
     const chatId = url.searchParams.get('chatId');
     if (!channel || !chatId) throw error(400, 'channel and chatId are required');
-    const rows = await listThreadMessages(ctx.tenantId, channel, chatId, num('limit') ?? 60);
+    const rows = await listThreadMessages(ctx.tenantId, channel, chatId, num('limit') ?? 60, {
+      fresh,
+    });
     return json({ messages: rows });
   }
 

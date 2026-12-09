@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => {
   let broadcastHandler: ((payload: unknown) => void) | null = null;
@@ -41,6 +41,11 @@ describe('org realtime channel', () => {
     disconnectOrgRealtime();
     mocks.resetHandlers();
     vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    disconnectOrgRealtime();
+    vi.useRealTimers();
   });
 
   it('shares one private channel and one auth join per org', async () => {
@@ -101,6 +106,30 @@ describe('org realtime channel', () => {
     await Promise.resolve();
 
     expect(status).toHaveBeenCalledWith('CONNECTING');
+    mocks.getSubscribeHandler()?.('SUBSCRIBED');
+    expect(status).toHaveBeenLastCalledWith('SUBSCRIBED', undefined);
+  });
+
+  it('recovers from an auth failure and a terminal close on the same private topic', async () => {
+    vi.useFakeTimers();
+    mocks.client.realtime.setAuth.mockRejectedValueOnce(new Error('session unavailable'));
+    const status = vi.fn();
+    subscribeMessageCommitted('org-1', vi.fn(), status);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(status).toHaveBeenLastCalledWith('CHANNEL_ERROR', expect.any(Error));
+    expect(mocks.client.channel).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    mocks.getSubscribeHandler()?.('SUBSCRIBED');
+    expect(status).toHaveBeenLastCalledWith('SUBSCRIBED', undefined);
+
+    mocks.getSubscribeHandler()?.('CLOSED');
+    expect(status).toHaveBeenLastCalledWith('CLOSED', undefined);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(mocks.client.channel.mock.calls).toEqual([
+      ['org:org-1:events', { config: { private: true } }],
+      ['org:org-1:events', { config: { private: true } }],
+    ]);
     mocks.getSubscribeHandler()?.('SUBSCRIBED');
     expect(status).toHaveBeenLastCalledWith('SUBSCRIBED', undefined);
   });

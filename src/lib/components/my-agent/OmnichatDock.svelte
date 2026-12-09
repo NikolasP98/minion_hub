@@ -5,18 +5,39 @@
     type OmnichatThreadMessage as CachedThreadMessage,
   } from './omnichat-thread-cache';
 
-  // Module-level caches survive unmount/remount (collapse, nav away and back),
-  // so the dock paints instantly instead of repopulating on every mount.
-  let convosCache: RecentConversation[] = [];
-  let convosLoaded = false;
-  let convosHasMore = true;
-  const threadCache = new Map<string, CachedThreadMessage[]>();
-  const threadRequests = new LatestThreadRequests();
+  function createDockCache(orgId: string | null) {
+    return {
+      orgId,
+      convos: [] as RecentConversation[],
+      loaded: false,
+      hasMore: true,
+      threads: new Map<string, CachedThreadMessage[]>(),
+      requests: new LatestThreadRequests(),
+    };
+  }
+
+  // Keep the warm cache across remounts, never across an organization switch.
+  let dockCache = createDockCache(null);
+  function cacheFor(orgId: string | null) {
+    if (dockCache.orgId !== orgId) dockCache = createDockCache(orgId);
+    return dockCache;
+  }
+
   const threadKey = (c: RecentConversation) => `${c.channel}:${c.chatId}`;
   const PAGE = 25;
+  const LIST_POLL_MS = 60_000;
+  const THREAD_POLL_MS = 15_000;
+  // A DB commit can reach Broadcast before the server busts its message cache.
+  const FRESH_READ: RequestInit = {
+    cache: 'no-store',
+    headers: { 'cache-control': 'no-cache' },
+  };
 </script>
 
 <script lang="ts">
+  import { onDestroy, untrack } from 'svelte';
+  import { browser } from '$app/environment';
+  import { page } from '$app/state';
   import { Button, EmptyState, Spinner, iconSizes } from '$lib/components/ui';
   import { buttonKeys } from '$lib/a11y/button-keys';
   import * as m from '$lib/paraglide/messages';
@@ -33,6 +54,7 @@
   import { setDragContext } from '$lib/utils/drag-context';
   import { fmtTimeAgo } from '$lib/utils/format';
   import ChannelBrandIcon from '$lib/components/channels/ChannelBrandIcon.svelte';
+  import { watchMessageChanges } from '$lib/realtime/message-refresh';
   import {
     mergeServerThread,
     settleOptimisticMessage,
@@ -45,10 +67,21 @@
   }
   const { rail = false }: Props = $props();
 
-  let convos = $state<RecentConversation[]>(convosCache);
-  let loaded = $state(convosLoaded);
-  let hasMore = $state(convosHasMore);
+  const orgId = $derived(page.data.activeOrgId ?? null);
+  const initialCache = untrack(() => (browser ? cacheFor(orgId) : createDockCache(orgId)));
+  let scope = $state.raw(initialCache);
+  let convos = $state<RecentConversation[]>(initialCache.convos);
+  let loaded = $state(initialCache.loaded);
+  let hasMore = $state(initialCache.hasMore);
   let loadingMore = $state(false);
+  let disposed = false;
+  onDestroy(() => {
+    disposed = true;
+  });
+
+  function isCurrent(cache: typeof initialCache) {
+    return !disposed && cache === scope && cache.orgId === orgId;
+  }
 
   // ─── Channel filter (header icons) ───
   // 1 channel: inert gray indicator. 2 channels: single-select (gray pair =
@@ -76,12 +109,34 @@
   let draft = $state('');
   let sendSeq = 0;
   let threadEl = $state<HTMLDivElement | null>(null);
+  let messageRefresh: ReturnType<typeof watchMessageChanges> | undefined;
+
+  $effect.pre(() => {
+    const nextOrgId = orgId;
+    untrack(() => {
+      if (scope.orgId === nextOrgId) return;
+      scope = cacheFor(nextOrgId);
+      convos = scope.convos;
+      loaded = scope.loaded;
+      hasMore = scope.hasMore;
+      loadingMore = false;
+      chanSel = [];
+      selected = null;
+      thread = [];
+      threadLoading = false;
+      draft = '';
+    });
+  });
 
   async function refresh() {
+    const cache = scope;
+    if (!cache.orgId || !isCurrent(cache)) return;
+    const requestId = cache.requests.begin('conversations');
     try {
-      const res = await fetch(`/api/messages?view=conversations&limit=${PAGE}`);
+      const res = await fetch(`/api/messages?view=conversations&limit=${PAGE}`, FRESH_READ);
       if (!res.ok) return;
       const page = ((await res.json()).conversations ?? []) as RecentConversation[];
+      if (!isCurrent(cache) || !cache.requests.isLatest('conversations', requestId)) return;
       // Replace the first page, keep any load-more tail (deduped — a thread that
       // moved up into page 1 is dropped from the tail).
       const tail = convos
@@ -90,16 +145,19 @@
       convos = [...page, ...tail];
       loaded = true;
       if (tail.length === 0) hasMore = page.length === PAGE;
-      convosCache = convos;
-      convosLoaded = true;
-      convosHasMore = hasMore;
+      cache.convos = convos;
+      cache.loaded = true;
+      cache.hasMore = hasMore;
     } catch {
-      /* transient — next poll retries */
+      /* transient — keep the last good list */
+    } finally {
+      cache.requests.finish('conversations', requestId);
     }
   }
 
   async function loadMore() {
-    if (loadingMore) return;
+    const cache = scope;
+    if (!cache.orgId || !isCurrent(cache) || loadingMore) return;
     loadingMore = true;
     try {
       const res = await fetch(
@@ -107,21 +165,24 @@
       );
       if (!res.ok) return;
       const page = ((await res.json()).conversations ?? []) as RecentConversation[];
+      if (!isCurrent(cache)) return;
       const fresh = page.filter((p) => !convos.some((c) => threadKey(c) === threadKey(p)));
       convos = [...convos, ...fresh];
       hasMore = page.length === PAGE;
-      convosCache = convos;
-      convosHasMore = hasMore;
+      cache.convos = convos;
+      cache.hasMore = hasMore;
     } catch {
       /* transient */
     } finally {
-      loadingMore = false;
+      if (isCurrent(cache)) loadingMore = false;
     }
   }
 
   async function refreshThread(c: RecentConversation) {
+    const cache = scope;
+    if (!cache.orgId || !isCurrent(cache)) return;
     const key = threadKey(c);
-    const requestId = threadRequests.begin(key);
+    const requestId = cache.requests.begin(key);
     try {
       const q = new URLSearchParams({
         view: 'thread',
@@ -129,25 +190,30 @@
         chatId: c.chatId,
         limit: '60',
       });
-      const res = await fetch(`/api/messages?${q}`);
+      const res = await fetch(`/api/messages?${q}`, FRESH_READ);
       if (!res.ok) return;
       const rows = ((await res.json()).messages ?? []) as OmnichatThreadMessage[];
       const asc = rows.slice().reverse();
-      if (!threadRequests.isLatest(key, requestId)) return;
+      if (!isCurrent(cache) || !cache.requests.isLatest(key, requestId)) return;
 
       // Merge against this conversation's cache, never whichever thread happens
       // to be visible after navigation while the request was in flight.
-      const merged = mergeServerThread(asc, threadCache.get(key) ?? []);
-      threadCache.set(key, merged);
+      const merged = mergeServerThread(asc, cache.threads.get(key) ?? []);
+      cache.threads.set(key, merged);
       if (selected && threadKey(selected) === key) {
         thread = merged;
       }
     } catch {
-      /* transient — next poll retries */
+      /* transient — keep the last good thread */
     } finally {
       // An older request must not clear the spinner for a newer request, and a
       // response for the previous conversation must not clear the current one.
-      if (threadRequests.finish(key, requestId) && selected && threadKey(selected) === key) {
+      if (
+        cache.requests.finish(key, requestId) &&
+        isCurrent(cache) &&
+        selected &&
+        threadKey(selected) === key
+      ) {
         threadLoading = false;
       }
     }
@@ -155,20 +221,24 @@
 
   function openThread(c: RecentConversation) {
     selected = c;
-    thread = threadCache.get(threadKey(c)) ?? [];
+    thread = scope.threads.get(threadKey(c)) ?? [];
     threadLoading = thread.length === 0;
+    messageRefresh?.setFallbackMs(THREAD_POLL_MS);
     void refreshThread(c);
   }
 
   function backToList() {
     selected = null;
     draft = '';
+    messageRefresh?.setFallbackMs(LIST_POLL_MS);
+    void refresh();
   }
 
   async function sendReply() {
+    const cache = scope;
     const c = selected;
     const text = draft.trim();
-    if (!c || !text) return;
+    if (!cache.orgId || !isCurrent(cache) || !c || !text) return;
     const key = threadKey(c);
     const clientId = `omni-send:${c.chatId}:${Date.now()}-${sendSeq++}`;
     const bubble: OmnichatThreadMessage = {
@@ -179,8 +249,8 @@
       occurredAt: new Date().toISOString(),
       pending: true,
     };
-    const optimistic = [...(threadCache.get(key) ?? thread), bubble];
-    threadCache.set(key, optimistic);
+    const optimistic = [...(cache.threads.get(key) ?? thread), bubble];
+    cache.threads.set(key, optimistic);
     thread = optimistic;
     draft = '';
     try {
@@ -190,29 +260,32 @@
         body: JSON.stringify({ channel: c.channel, chatId: c.chatId, text, clientId }),
       });
       if (!res.ok) throw new Error(String(res.status));
-      const settled = settleOptimisticMessage(threadCache.get(key) ?? optimistic, clientId, false);
-      threadCache.set(key, settled);
+      if (!isCurrent(cache)) return;
+      const settled = settleOptimisticMessage(cache.threads.get(key) ?? optimistic, clientId, false);
+      cache.threads.set(key, settled);
       if (selected && threadKey(selected) === key) thread = settled;
       void refresh();
     } catch {
-      const settled = settleOptimisticMessage(threadCache.get(key) ?? optimistic, clientId, true);
-      threadCache.set(key, settled);
+      if (!isCurrent(cache)) return;
+      const settled = settleOptimisticMessage(cache.threads.get(key) ?? optimistic, clientId, true);
+      cache.threads.set(key, settled);
       if (selected && threadKey(selected) === key) thread = settled;
     }
   }
 
-  // List poll (60s) on the list view; thread poll (15s) while a conversation is
-  // open. ponytail: polling — no WS push exists for ledger messages.
   $effect(() => {
-    if (rail || !notesState.open) return;
-    if (selected) {
-      const c = selected;
-      const id = setInterval(() => void refreshThread(c), 15_000);
-      return () => clearInterval(id);
-    }
-    void refresh();
-    const id = setInterval(() => void refresh(), 60_000);
-    return () => clearInterval(id);
+    const activeOrg = orgId;
+    if (!activeOrg || rail || !notesState.open) return;
+    const watcher = watchMessageChanges({
+      orgId: activeOrg,
+      fallbackMs: untrack(() => (selected ? THREAD_POLL_MS : LIST_POLL_MS)),
+      refresh: () => (selected ? refreshThread(selected) : refresh()),
+    });
+    messageRefresh = watcher;
+    return () => {
+      watcher.stop();
+      messageRefresh = undefined;
+    };
   });
 
   // Pin the thread scroll to the newest message.
