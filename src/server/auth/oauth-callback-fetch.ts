@@ -52,7 +52,17 @@ export function oauthCallbackFetch(supabaseUrl: string, transport: typeof fetch)
     const response = await transport(input, { ...options, redirect: 'error' });
     if (!response.ok) return response;
 
-    const body: unknown = await response.clone().json();
+    let body: unknown;
+    try {
+      body = await response.clone().json();
+    } catch {
+      // Auth-js logs rejected fetches. Return a stable auth error, not the
+      // parser error, which can contain part of the upstream response.
+      return Response.json(
+        { code: 'unexpected_failure', message: 'Invalid OAuth exchange response.' },
+        { status: 400 },
+      );
+    }
     const session = record(body);
     if (
       !session ||

@@ -40,6 +40,7 @@ function createCallbackFixture({
   next = '/home?view=recent',
   continuation,
   exchangeError = false,
+  exchangeMalformed = false,
 }: {
   identities?: string[];
   providers?: string[];
@@ -50,6 +51,7 @@ function createCallbackFixture({
   next?: string;
   continuation?: string;
   exchangeError?: boolean;
+  exchangeMalformed?: boolean;
 } = {}) {
   const outgoing: { name: string; value: string; httpOnly?: boolean; maxAge?: number }[] = [];
   const browserJar = new Map([[sessionKey + '-code-verifier', JSON.stringify('inert-verifier')]]);
@@ -73,6 +75,12 @@ function createCallbackFixture({
       expect(init?.redirect).toBe('error');
       const body = JSON.parse(String(init?.body));
       expect(body.auth_code === 'synthetic' && body.code_verifier === 'inert-verifier').toBe(true);
+      if (exchangeMalformed) {
+        return new Response('{"provider_token": synthetic-parser-marker}', {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
       if (exchangeError) {
         return Response.json(
           { code: 'bad_code_verifier', message: 'fixture error' },
@@ -277,4 +285,23 @@ it('retains the native password session without using the callback transport', a
   expect(error).toBeNull();
   expectFields(f.readSession());
   expect(f.writes).toHaveLength(0);
+});
+
+it('recovers from malformed exchange JSON without logging its contents', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const f = createCallbackFixture({ exchangeMalformed: true });
+    await expect(GET(f.event)).rejects.toMatchObject({
+      status: 303,
+      location: '/login?error=exchange_failed',
+    });
+    expect(f.browserJar.has(sessionKey)).toBe(false);
+    expect(f.writes).toHaveLength(0);
+    const rawResponseExcerptLogged = log.mock.calls
+      .flat()
+      .some((arg) => String(arg).includes('synthetic-'));
+    expect({ rawResponseExcerptLogged }).toEqual({ rawResponseExcerptLogged: false });
+  } finally {
+    log.mockRestore();
+  }
 });
