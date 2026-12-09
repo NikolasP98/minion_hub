@@ -41,6 +41,8 @@ function createCallbackFixture({
   continuation,
   exchangeError = false,
   exchangeMalformed = false,
+  exchangeResponse,
+  transformExchange,
 }: {
   identities?: string[];
   providers?: string[];
@@ -52,6 +54,8 @@ function createCallbackFixture({
   continuation?: string;
   exchangeError?: boolean;
   exchangeMalformed?: boolean;
+  exchangeResponse?: () => Response;
+  transformExchange?: (body: Record<string, unknown>) => Record<string, unknown>;
 } = {}) {
   const outgoing: { name: string; value: string; httpOnly?: boolean; maxAge?: number }[] = [];
   const browserJar = new Map([[sessionKey + '-code-verifier', JSON.stringify('inert-verifier')]]);
@@ -75,6 +79,7 @@ function createCallbackFixture({
       expect(init?.redirect).toBe('error');
       const body = JSON.parse(String(init?.body));
       expect(body.auth_code === 'synthetic' && body.code_verifier === 'inert-verifier').toBe(true);
+      if (exchangeResponse) return exchangeResponse();
       if (exchangeMalformed) {
         return new Response('{"provider_token": synthetic-parser-marker}', {
           status: 200,
@@ -87,7 +92,7 @@ function createCallbackFixture({
           { status: 400 },
         );
       }
-      return Response.json({
+      const session = {
         access_token: appAccess,
         refresh_token: appRefresh,
         token_type: 'bearer',
@@ -95,7 +100,8 @@ function createCallbackFixture({
         provider_token: upstreamAccess,
         ...(hasRefresh && { provider_refresh_token: upstreamRefresh }),
         user,
-      });
+      };
+      return Response.json(transformExchange?.(session) ?? session);
     }
     if (
       url.pathname === '/auth/v1/token' &&
@@ -305,3 +311,148 @@ it('recovers from malformed exchange JSON without logging its contents', async (
     log.mockRestore();
   }
 });
+
+const rawDiagnosticMarker = 'synthetic-private-exchange-detail';
+const genericExchangeMessage = 'Invalid OAuth exchange response.';
+
+function hasRawDiagnostic(values: readonly unknown[]): boolean {
+  return values.some((value) => String(value).includes(rawDiagnosticMarker));
+}
+
+it.each([
+  {
+    name: 'malformed HTTP failure',
+    response: () => new Response(`{"error": ${rawDiagnosticMarker}}`, { status: 400 }),
+  },
+  {
+    name: 'structured HTTP failure',
+    response: () => Response.json({ message: rawDiagnosticMarker }, { status: 403 }),
+  },
+  {
+    name: 'transport rejection',
+    response: () => {
+      throw new Error(rawDiagnosticMarker);
+    },
+  },
+])('redacts $name before SDK error decoding, with generic route recovery', async ({ response }) => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const sdk = createCallbackFixture({ exchangeResponse: response });
+    const { error } = await supabaseServer(sdk.event, 'oauth-callback').auth.exchangeCodeForSession(
+      'synthetic',
+    );
+    const fallback = createCallbackFixture({ exchangeResponse: response });
+    await expect(GET(fallback.event)).rejects.toMatchObject({
+      status: 303,
+      location: '/login?error=exchange_failed',
+    });
+    const diagnostic = error as (Error & { originalError?: unknown }) | null;
+    expect({
+      genericSdkError: error?.message === genericExchangeMessage && error.status === 400,
+      exposedRawDetail: hasRawDiagnostic([
+        diagnostic,
+        diagnostic?.originalError,
+        diagnostic?.cause,
+        ...log.mock.calls.flat(),
+      ]),
+      retainedLowLevelError: diagnostic?.originalError != null || diagnostic?.cause != null,
+      wroteNativeSession: sdk.browserJar.has(sessionKey) || fallback.browserJar.has(sessionKey),
+      mirrorWrites: sdk.writes.length + fallback.writes.length,
+    }).toEqual({
+      genericSdkError: true,
+      exposedRawDetail: false,
+      retainedLowLevelError: false,
+      wroteNativeSession: false,
+      mirrorWrites: 0,
+    });
+  } finally {
+    log.mockRestore();
+  }
+});
+
+it.each([
+  { name: 'object instead of identity ledger', replace: { identities: { provider: 'google' } } },
+  { name: 'primitive identity entry', replace: { identities: [rawDiagnosticMarker] } },
+  { name: 'null identity entry', replace: { identities: [null] } },
+  { name: 'identity entry without provider', replace: { identities: [{ identity_data: {} }] } },
+  { name: 'malformed Hub user id', replace: { id: 42 } },
+])('fails closed before cookie storage for $name', async ({ replace }) => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const f = createCallbackFixture({
+      transformExchange: (session) => ({
+        ...session,
+        user: { ...(session.user as Record<string, unknown>), ...replace },
+      }),
+    });
+    const result: unknown = await Promise.resolve()
+      .then(() => GET(f.event))
+      .catch((error: unknown) => error);
+    const outcome = result as { status?: number; location?: string } | undefined;
+    expect({
+      genericRecovery:
+        outcome?.status === 303 && outcome.location === '/login?error=exchange_failed',
+      wroteSession: f.browserJar.has(sessionKey),
+      mirrorWrites: f.writes.length,
+      loggedRawDetail: hasRawDiagnostic(log.mock.calls.flat()),
+    }).toEqual({
+      genericRecovery: true,
+      wroteSession: false,
+      mirrorWrites: 0,
+      loggedRawDetail: false,
+    });
+  } finally {
+    log.mockRestore();
+  }
+});
+
+it.each([
+  { name: 'non-string native access token', replace: { access_token: 42 } },
+  { name: 'empty native refresh token', replace: { refresh_token: ' ' } },
+  { name: 'invalid native relative expiry', replace: { expires_in: -1 } },
+])('blocks a malformed native session with $name before SDK storage', async ({ replace }) => {
+  const f = createCallbackFixture({
+    transformExchange: (session) => ({ ...session, ...replace }),
+  });
+  const result: unknown = await Promise.resolve()
+    .then(() => GET(f.event))
+    .catch((error: unknown) => error);
+  const outcome = result as { status?: number; location?: string } | undefined;
+  expect({
+    genericRecovery: outcome?.status === 303 && outcome.location === '/login?error=exchange_failed',
+    wroteSession: f.browserJar.has(sessionKey),
+    mirrorWrites: f.writes.length,
+  }).toEqual({ genericRecovery: true, wroteSession: false, mirrorWrites: 0 });
+});
+
+it.each(['absent', 'null', 'flat'])(
+  'accepts a compatible session when optional fields are %s',
+  async (shape) => {
+    const f = createCallbackFixture({
+      transformExchange: (session) => {
+        const user = session.user as Record<string, unknown>;
+        const native = { ...session };
+        delete native.user;
+        delete native.token_type;
+        const compatibleUser = { ...user, email: null };
+        if (shape === 'flat') {
+          return { ...native, ...compatibleUser, identities: [] };
+        }
+        return {
+          ...native,
+          user: {
+            id: user.id,
+            email: compatibleUser.email,
+            ...(shape === 'null' && { identities: null }),
+          },
+        };
+      },
+    });
+    await expect(GET(f.event)).rejects.toMatchObject({
+      status: 303,
+      location: '/home?view=recent',
+    });
+    expectFields(f.readSession());
+    expect(f.writes.length).toBe(0);
+  },
+);
