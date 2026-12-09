@@ -7,7 +7,7 @@ import type { IngestRow } from '$server/services/messages.service';
 const ledger = new PGlite();
 const db = drizzle(ledger);
 vi.mock('$server/db/pg-ledger-client', () => ({
-  withOrg: async (_org: string, op: (tx: typeof db) => Promise<unknown>) => db.transaction(op),
+  withOrg: async (_org: string, op: Parameters<typeof db.transaction>[0]) => db.transaction(op),
 }));
 vi.mock('@minion-stack/cache', () => ({
   invalidateTags: vi.fn(),

@@ -98,16 +98,19 @@ describe('POST /api/gateway/whatsapp/claim', () => {
         (res) => res.json(),
       );
     const [a, b] = await Promise.all([run('srv-dev-one', copy1), run('srv-dev-two', copy2)]);
-    const won = a.claimed ? (['srv-dev-one', copy1] as const) : (['srv-dev-two', copy2] as const);
+    const [winner, winnerSlot] = a.claimed ? ['srv-dev-one', copy1] : ['srv-dev-two', copy2];
     expect([a, b].filter((result) => result.claimed)).toEqual([
       { claimed: true, mode: 'dev-copy' },
     ]);
-    expect((await run(...won)).claimed).toBe(true);
-    expect(await run(...won, 'check-dev-copy')).toEqual({ claimed: true, mode: 'dev-copy' });
+    expect((await run(winner, winnerSlot)).claimed).toBe(true);
+    expect(await run(winner, winnerSlot, 'check-dev-copy')).toEqual({
+      claimed: true,
+      mode: 'dev-copy',
+    });
     expect(mocks.upsert).toHaveBeenCalledTimes(1);
     expect(mocks.upsert.mock.calls[0]?.[1]).toMatchObject({ severity: 'info', orgId: org });
     expect(await claim('srv-default', 'second-production')).toMatchObject({ claimed: false });
-    expect(await run(...won, 'release-dev-copy')).toEqual({ released: true });
+    expect(await run(winner, winnerSlot, 'release-dev-copy')).toEqual({ released: true });
     expect(
       (await db.query('select gateway_id, account_id from whatsapp_number_claims')).rows,
     ).toEqual([{ gateway_id: faces, account_id: 'primary-slot' }]);
