@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { OperatorAuthorityError } from '$server/auth/active-operator-principal';
 import { runWithEffectiveAuthority } from '$server/auth/effective-authority';
 import type { CoreCtx } from '$server/auth/core-ctx';
+import { createAmbientOrgTx } from '$server/db/ambient-org-tx';
+import type { CoreTx } from '$server/db/with-org-core';
 import { buildCapabilities } from './rbac.service';
 import { withPosOffersAccess } from './pos-offers-access.service';
 
@@ -69,6 +71,15 @@ beforeEach(() => {
 });
 
 describe('POS offers snapshot', () => {
+  it('rejects an unexpectedly open ambient transaction before trying to acquire one', async () => {
+    const ambient = createAmbientOrgTx(tx as unknown as CoreTx, tenantId, profileId);
+    await expect(ambient.run(() => withPosOffersAccess(ctx, locals, id, reader))).rejects.toThrow(
+      'POS offers cannot share an org transaction',
+    );
+    expect(transaction).not.toHaveBeenCalled();
+    expect(reader).not.toHaveBeenCalled();
+  });
+
   it('allows default-on modules and unchecked empty app state using one scoped read-only snapshot', async () => {
     await expect(withPosOffersAccess(ctx, locals, id, reader)).resolves.toEqual({
       allowed: true,

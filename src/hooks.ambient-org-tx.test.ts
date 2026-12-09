@@ -189,6 +189,25 @@ describe('ambientOrgTxHandle', () => {
     expect(mocks.transaction).toHaveBeenCalledOnce();
   });
 
+  it('excludes the exact POS offers route, not its neighbors', async () => {
+    const route = '/api/pos/contacts/[id]/next-offers';
+    const path = '/es/api/pos/contacts/synthetic-contact/next-offers';
+    for (const suffix of ['', '/adjacent']) {
+      const shouldShare = Boolean(suffix);
+      mocks.transaction.mockClear();
+      fakeTransaction();
+      const response = await runHook({
+        event: event(route + suffix, path + suffix),
+        resolve: async () => {
+          expect(Boolean(currentAmbientOrgTx())).toBe(shouldShare);
+          return new Response('ok');
+        },
+      });
+      expect(response.status).toBe(200);
+      expect(mocks.transaction).toHaveBeenCalledTimes(Number(shouldShare));
+    }
+  });
+
   it('shares it for the scheduling calendar page-data GET', async () => {
     fakeTransaction();
     await runHook({
