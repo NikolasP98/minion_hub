@@ -31,6 +31,7 @@ export const PLATFORM_ADMIN_ONLY: ReadonlySet<string> = new Set([
   'channels.plugins.list',
   'channels.telegram.validateToken',
   'channels.whatsapp.pair',
+  'whatsapp.devCopy.pair',
   // Gateway config (config.get is a read method)
   'config.patch',
   'config.schema',
