@@ -3,8 +3,18 @@ import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ limit: vi.fn(), upsert: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  limit: vi.fn(),
+  upsert: vi.fn(),
+  resolveDevGateway: vi.fn(),
+  serverCtx: vi.fn(),
+  requireCapability: vi.fn(),
+}));
 vi.mock('$server/auth/rate-limit', () => ({ checkRateLimit: mocks.limit }));
+vi.mock('$server/auth/effective-authority', () => ({ rejectSimulatedDelegation: vi.fn() }));
+vi.mock('$server/auth/core-ctx', () => ({ getServerCtx: mocks.serverCtx }));
+vi.mock('$server/services/rbac.service', () => ({ requireOrgCapability: mocks.requireCapability }));
+vi.mock('$lib/server/gateway-rpc', () => ({ resolveOrgGatewayRpc: mocks.resolveDevGateway }));
 // upsertNotification inserts with on conflict (dedupe_key) do nothing (inbox.service), so
 // the same dedupeKey on a repeat refusal means no second row.
 vi.mock('$server/services/inbox/inbox.service', () => ({ upsertNotification: mocks.upsert }));
@@ -18,6 +28,8 @@ vi.mock('$server/db/pg-client', () => ({
       (await pg.execute(statement)).rows,
   }),
 }));
+import { getCoreDb } from '$server/db/pg-client';
+import { POST as manualDevCopy } from '../../../servers/[id]/channels/whatsapp-dev-copies/+server';
 import { POST } from './+server';
 
 const org = '10000000-0000-4000-8000-000000000001';
@@ -99,6 +111,59 @@ describe('POST /api/gateway/whatsapp/claim', () => {
     expect(
       (await db.query('select gateway_id, account_id from whatsapp_number_claims')).rows,
     ).toEqual([{ gateway_id: faces, account_id: 'primary-slot' }]);
+  });
+
+  it('allows only a signed-in Dev manager to mint a one-time permit for one exact manual DM', async () => {
+    await claim('srv-faces', 'primary-slot');
+    const devLocals = { serverId: 'srv-dev-one', tenantCtx: { tenantId: devOrg } };
+    const result = await call({ action: 'claim-dev-copy', number, accountId: copy1 }, devLocals);
+    expect(await result.json()).toEqual({ claimed: true, mode: 'dev-copy' });
+    const text = { accountId: copy1, to: '12025550124', text: 'synthetic' };
+    const gatewayCall = vi.fn().mockResolvedValue({ ok: true });
+    mocks.resolveDevGateway.mockResolvedValue({ gatewayId: dev1, call: gatewayCall });
+    mocks.serverCtx.mockResolvedValue({
+      db: getCoreDb(),
+      gatewayId: dev1,
+      profileId: 'fictional-profile',
+      tenantId: devOrg,
+    });
+    const run = (locals: object, body: object = text) =>
+      manualDevCopy({
+        locals,
+        params: { id: dev1 },
+        request: new Request('http://localhost/dev-copy', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'send', ...body }),
+        }),
+      } as never);
+    const human = {
+      authSessionId: 'synthetic-session',
+      user: { supabaseId: 'fixture' },
+      buildChannel: 'dev',
+    };
+    await expect(run({ ...human, ...devLocals })).rejects.toMatchObject({ status: 401 });
+    await expect(run({ ...human, buildChannel: 'prd' })).rejects.toMatchObject({ status: 403 });
+    await expect(run(human, { ...text, to: '51900000738' })).rejects.toMatchObject({ status: 404 });
+    expect(gatewayCall).not.toHaveBeenCalled();
+
+    expect(await (await run(human)).json()).toEqual({ ok: true });
+    expect(mocks.requireCapability).toHaveBeenCalledWith(human, 'channels', 'manage');
+    expect(gatewayCall).toHaveBeenCalledTimes(1);
+    expect(gatewayCall).toHaveBeenCalledWith('whatsapp.devCopy.send', {
+      ...text,
+      permitId: expect.any(String),
+    });
+    const payload = gatewayCall.mock.calls[0][1];
+    const consume = (overrides: object = {}, locals = devLocals) =>
+      call({ ...payload, ...overrides, action: 'consume-dev-copy-send' }, locals).then((r) =>
+        r.json(),
+      );
+    expect(await consume({ text: 'other text' })).toEqual({ authorized: false });
+    expect(await consume({}, { ...devLocals, serverId: 'srv-dev-two' })).toEqual({
+      authorized: false,
+    });
+    expect(await consume()).toEqual({ authorized: true });
+    expect(await consume()).toEqual({ authorized: false });
   });
 
   it('refuses an ordinary or production gateway asking for a Dev-only allowance', async () => {
