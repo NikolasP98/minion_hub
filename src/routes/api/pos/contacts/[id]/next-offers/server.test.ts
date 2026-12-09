@@ -17,8 +17,11 @@ const id = '11111111-1111-4111-8111-111111111111';
 const tx = {} as CoreTx;
 const contact = { id, partyId: 'fixture-party' };
 const ctx = { db: {}, tenantId: 'fixture' };
-const call = (contactId = id) =>
-  GET({ locals: {}, params: { id: contactId } } as Parameters<typeof GET>[0]);
+const member: App.Locals = {
+  user: { id: 'fixture', role: 'user', email: 'fixture@invalid.test', displayName: null },
+};
+const call = (contactId = id, locals = member) =>
+  GET({ locals, params: { id: contactId } } as Parameters<typeof GET>[0]);
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -26,6 +29,12 @@ beforeEach(() => {
 });
 
 describe('GET /api/pos/contacts/[id]/next-offers', () => {
+  it('rejects anonymous requests at the handler before opening any context or snapshot', async () => {
+    await expect(call(id, {})).rejects.toMatchObject({ status: 401 });
+    expect(requireCoreCtx).not.toHaveBeenCalled();
+    expect(admit).not.toHaveBeenCalled();
+  });
+
   it.each([403, 404])(
     'returns %i without querying offers when the snapshot denies access',
     async (status) => {
@@ -59,7 +68,7 @@ describe('GET /api/pos/contacts/[id]/next-offers', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('private, no-store');
     await expect(res.json()).resolves.toEqual(result);
-    expect(admit).toHaveBeenCalledExactlyOnceWith(ctx, {}, id, readOffers);
+    expect(admit).toHaveBeenCalledExactlyOnceWith(ctx, member, id, readOffers);
     expect(readOffers).toHaveBeenCalledExactlyOnceWith(tx, contact);
   });
 
