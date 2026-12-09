@@ -261,7 +261,11 @@
       });
       if (!res.ok) throw new Error(String(res.status));
       if (!isCurrent(cache)) return;
-      const settled = settleOptimisticMessage(cache.threads.get(key) ?? optimistic, clientId, false);
+      const settled = settleOptimisticMessage(
+        cache.threads.get(key) ?? optimistic,
+        clientId,
+        false,
+      );
       cache.threads.set(key, settled);
       if (selected && threadKey(selected) === key) thread = settled;
       void refresh();
