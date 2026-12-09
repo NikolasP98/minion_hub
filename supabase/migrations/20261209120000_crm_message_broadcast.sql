@@ -69,10 +69,16 @@ revoke all on function public.hub_crm_message_topic_allowed()
   from public, anon, authenticated, service_role;
 grant execute on function public.hub_crm_message_topic_allowed() to authenticated;
 
-drop policy org_members_receive_hub_broadcasts on realtime.messages;
-create policy crm_readers_receive_hub_message_broadcasts on realtime.messages
-for select to authenticated
-using (extension = 'broadcast' and (select public.hub_crm_message_topic_allowed()));
+-- Some Hub test databases omit Realtime. When its table exists, always install
+-- the CRM policy, even if a baseline did not carry the legacy policy.
+do $$ begin
+  if to_regclass('realtime.messages') is not null then
+    drop policy if exists org_members_receive_hub_broadcasts on realtime.messages;
+    create policy crm_readers_receive_hub_message_broadcasts on realtime.messages
+    for select to authenticated
+    using (extension = 'broadcast' and (select public.hub_crm_message_topic_allowed()));
+  end if;
+end $$;
 
 create or replace function public.hub_broadcast_message_committed()
 returns trigger

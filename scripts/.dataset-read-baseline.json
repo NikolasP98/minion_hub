@@ -63,7 +63,6 @@
     "src/routes/api/marketplace/sync/tick/+server.ts": 1,
     "src/routes/api/memberships/+server.ts": 1,
     "src/routes/api/memberships/tick/+server.ts": 1,
-    "src/routes/api/messages/+server.ts": 1,
     "src/routes/api/messages/stats/+server.ts": 1,
     "src/routes/api/meta/sync/tick/+server.ts": 1,
     "src/routes/api/metrics/connection-events/+server.ts": 1,

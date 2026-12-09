@@ -42,24 +42,10 @@ const parityMember = '30000000-0000-4000-a000-000000000006';
 const topicFor = (orgId: string, profileId: string) => `org:${orgId}:crm-messages:v1:${profileId}`;
 const topic = topicFor(org, member);
 
-let db: PGlite;
-let sql: ReturnType<typeof drizzle>;
-beforeAll(async () => {
-  db = new PGlite();
-  sql = drizzle(db);
-  // A fixture for the Realtime database boundary, not a socket emulator.
-  // realtime.send queues the real trigger's output in the same transaction.
-  await db.exec(`
-    set time zone 'UTC';
-    create schema auth;
-    create schema realtime;
+const hubSchema = `
     create role anon;
     create role authenticated;
     create role service_role;
-    create function auth.uid() returns uuid language sql stable
-      as $$ select current_setting('fixture.member')::uuid $$;
-    create function realtime.topic() returns text language sql stable
-      as $$ select current_setting('fixture.topic') $$;
     create table public.organization_members (organization_id uuid, profile_id uuid, role text);
     create table public.organizations (
       id uuid primary key, status text default 'active', role_model text default 'legacy',
@@ -82,6 +68,28 @@ beforeAll(async () => {
       success boolean, error text, occurred_at timestamptz, created_at timestamptz default now(),
       metadata jsonb default '{}'::jsonb, unique (org_id, client_id)
     );
+`;
+
+const permissionMigration = '20261209120000_crm_message_broadcast.sql';
+const migration = (name: string) =>
+  readFileSync(new URL(`../../../supabase/migrations/${name}`, import.meta.url), 'utf8');
+
+let db: PGlite;
+let sql: ReturnType<typeof drizzle>;
+beforeAll(async () => {
+  db = new PGlite();
+  sql = drizzle(db);
+  await db.exec(hubSchema);
+  // A fixture for the Realtime database boundary, not a socket emulator.
+  // realtime.send queues the real trigger's output in the same transaction.
+  await db.exec(`
+    set time zone 'UTC';
+    create schema auth;
+    create schema realtime;
+    create function auth.uid() returns uuid language sql stable
+      as $$ select current_setting('fixture.member')::uuid $$;
+    create function realtime.topic() returns text language sql stable
+      as $$ select current_setting('fixture.topic') $$;
     create table realtime.messages (
       payload jsonb, event text, topic text, private boolean, extension text default 'broadcast'
     );
@@ -96,11 +104,9 @@ beforeAll(async () => {
   for (const name of [
     '20260725223000_messages_realtime_broadcast.sql',
     '20260913200000_security_hardening.sql',
-    '20261209120000_crm_message_broadcast.sql',
+    permissionMigration,
   ]) {
-    await db.exec(
-      readFileSync(new URL(`../../../supabase/migrations/${name}`, import.meta.url), 'utf8'),
-    );
+    await db.exec(migration(name));
   }
   await db.query('insert into public.organizations(id) values ($1), ($2)', [org, otherOrg]);
   await db.query('insert into public.profiles(id) values ($1), ($2), ($3), ($4)', [
@@ -200,6 +206,53 @@ const queued = async () =>
 const hint = (topic: string) => ({ payload: {}, event: 'message.committed', topic, private: true });
 
 describe('CRM message Broadcast and authorized reads', () => {
+  it.each(['no realtime schema', 'realtime schema without messages'])(
+    'applies the migration and accepts a committed insert with %s',
+    async (fixture) => {
+      const disposable = new PGlite();
+      try {
+        await disposable.exec(hubSchema);
+        if (fixture === 'realtime schema without messages') {
+          await disposable.exec('create schema realtime');
+        }
+        await disposable.exec(migration(permissionMigration));
+        await drizzle(disposable).transaction((tx) => ingest(tx, base));
+        expect((await disposable.query('select client_id from public.messages')).rows).toEqual([
+          { client_id: base.clientId },
+        ]);
+      } finally {
+        await disposable.close();
+      }
+    },
+  );
+
+  it('installs the CRM policy when Realtime exists without the legacy policy', async () => {
+    const disposable = new PGlite();
+    try {
+      await disposable.exec(hubSchema);
+      await disposable.exec(`
+        create schema realtime;
+        create table realtime.messages (extension text);
+        alter table realtime.messages enable row level security;
+      `);
+      await disposable.exec(migration(permissionMigration));
+      const { rows } = await disposable.query(`
+        select policyname, cmd, roles::text
+        from pg_policies
+        where schemaname = 'realtime' and tablename = 'messages'
+      `);
+      expect(rows).toEqual([
+        {
+          policyname: 'crm_readers_receive_hub_message_broadcasts',
+          cmd: 'SELECT',
+          roles: '{authenticated}',
+        },
+      ]);
+    } finally {
+      await disposable.close();
+    }
+  });
+
   it('rolls back the signal and emits one private, ID-free event for a committed insert and retry', async () => {
     await expect(
       sql.transaction(async (tx) => {
