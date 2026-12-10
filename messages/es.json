@@ -8216,5 +8216,22 @@
   "sched_correction_checkout_change": "Cambiar servicio",
   "sched_correction_checkout_on_charge": "La cita cambia cuando se cobra la venta.",
   "sched_correction_checkout_pending": "{appointment} queda pendiente de cobro.",
-  "sched_correction_checkout_price": "Elige un servicio con el mismo precio acordado. No se cambió la cita ni el cobro."
+  "sched_correction_checkout_price": "Elige un servicio con el mismo precio acordado. No se cambió la cita ni el cobro.",
+  "waChat_sendingFrom": "Enviando desde {label} · {masked}",
+  "waChat_receiveOnly": "Solo recepción (el asistente no responde en ella; igual puedes enviar)",
+  "waChat_notLinked": "No vinculada",
+  "waChat_stateSending": "Enviando",
+  "waChat_stateSent": "Enviado",
+  "waChat_stateFailed": "No enviado",
+  "waChat_stateUnconfirmed": "Sin confirmar",
+  "waChat_retry": "Reintentar",
+  "waChat_sendAgain": "Enviar de nuevo",
+  "waChat_sendAgainWarning": "Puede que ya haya llegado. Enviarlo de nuevo puede entregarlo dos veces.",
+  "waChat_sendAgainConfirm": "Enviar de todos modos",
+  "waChat_cancel": "Cancelar",
+  "waChat_composerLabel": "Mensaje",
+  "waChat_composerPlaceholder": "Escribe un mensaje",
+  "waChat_threadLabel": "Mensajes",
+  "waChat_emptyThread": "Aún no hay mensajes",
+  "waChat_attachment": "Adjunto"
 }
