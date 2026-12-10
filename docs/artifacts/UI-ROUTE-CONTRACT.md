@@ -117,3 +117,15 @@ This is a static contract, not a substitute for the authenticated browser
 matrix. URLs assembled entirely through runtime variables, indirect request
 wrappers, upstream gateway behavior, response schemas, authorization outcomes,
 and third-party links still require behavioral or browser verification.
+
+### CRM contact purchase offers (spec 163)
+
+`/crm/[contactId]` retains the `offers` card in `crm-contact-detail-v2`.
+It is visible only to a viewer admitted by the CRM and POS permissions,
+CRM contact scope, and module/app availability. Finance-authorized invoice
+details are unchanged.
+
+The button calls `GET /api/pos/contacts/[id]/next-offers` on demand. The old
+CRM API path has no handler. The POS GET authorizes and reads within its own
+org-scoped read-only repeatable-read transaction. It does not share the
+ambient transaction used by neighboring POS GET routes.

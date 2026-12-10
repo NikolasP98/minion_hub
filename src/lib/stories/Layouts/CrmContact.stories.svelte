@@ -15,21 +15,22 @@
     tags: ['autodocs'],
     beforeEach: collapsedRail,
     parameters: { layout: 'fullscreen', ...pageAt(`/crm/${contactId}`) },
+    args: { canShowOffers: true, useOffersSlot: false },
   });
 </script>
 
-{#snippet screen()}
+{#snippet screen(canShowOffers: boolean, useOffersSlot: boolean)}
   <AppShell>
     <ModuleLayout>
-      <PageBody data={contactData} />
+      <PageBody data={{ ...contactData, canShowOffers, useOffersSlot }} />
     </ModuleLayout>
   </AppShell>
 {/snippet}
 
 <Story name="Default">
-  {#snippet template()}{@render screen()}{/snippet}
+  {#snippet template(args)}{@render screen(args.canShowOffers, args.useOffersSlot)}{/snippet}
 </Story>
 
 <Story name="Default · Phone" globals={{ viewport: { value: 'phone', isRotated: false } }}>
-  {#snippet template()}{@render screen()}{/snippet}
+  {#snippet template(args)}{@render screen(args.canShowOffers, args.useOffersSlot)}{/snippet}
 </Story>

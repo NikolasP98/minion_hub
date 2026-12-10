@@ -11,12 +11,17 @@ import type { OrgKind } from '$lib/org-kind';
 import type { TableDef } from '$lib/tables/registry';
 import type { ModuleAvailability } from './availability';
 
+export type ModuleSlotId = 'crm.contact.grid';
+export type ModuleContributionId = 'offers';
+
 export interface ModuleDefinition {
   id: string;
   appPrefixes: readonly string[];
   toggleId?: string;
   kinds?: readonly OrgKind[];
   requires?: readonly string[];
+  slots?: readonly ModuleSlotId[];
+  contributions?: readonly { slot: ModuleSlotId; id: ModuleContributionId }[];
   tables: readonly TableDef[];
 }
 
@@ -40,7 +45,17 @@ export function defineModuleFacts<const T extends ModuleFacts>(d: T): T {
 export function manifestFrom<const M extends readonly ModuleFacts[]>(
   mods: M,
 ): { [K in M[number]['id']]: ModuleAvailability } {
-  return Object.fromEntries(mods.map(({ id, ...availability }) => [id, availability])) as {
+  return Object.fromEntries(
+    mods.map(({ id, appPrefixes, toggleId, kinds, requires }) => [
+      id,
+      {
+        appPrefixes,
+        ...(toggleId !== undefined && { toggleId }),
+        ...(kinds !== undefined && { kinds }),
+        ...(requires !== undefined && { requires }),
+      } satisfies ModuleAvailability,
+    ]),
+  ) as {
     [K in M[number]['id']]: ModuleAvailability;
   };
 }

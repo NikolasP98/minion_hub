@@ -1095,6 +1095,21 @@ export const NATIVE_POSTGRES_MANIFEST = {
       ],
     },
     {
+      file: 'src/hooks.pos-next-offers.sql.integration.test.ts',
+      minimumAssertions: 9,
+      requiredBehaviors: [
+        'POS next offers native hook chain completes on one RLS connection in a private read-only snapshot and keeps tickets ambient',
+        'POS next offers native hook chain rejects revoked crm view despite prewarmed legacy grants',
+        'POS next offers native hook chain rejects revoked pos view despite prewarmed legacy grants',
+        'POS next offers native hook chain uses fresh owner scope over a warmed unrestricted CRM grant and still admits owned contacts',
+        'POS next offers native hook chain rejects foreign contacts and revoked membership even when the outer POS check was admitted',
+        'POS next offers native hook chain limits the platform-admin bypass to the resolved, available org outside simulation',
+        'POS next offers native hook chain denies a platform admin simulating a CRM-only role before data is read',
+        'POS next offers native hook chain rechecks simulated grants after hook admission in the real snapshot',
+        'POS next offers native hook chain requires enabled modules and Clinic when app rows exist but allows a checked empty app list',
+      ],
+    },
+    {
       file: 'src/server/services/crm-next-offers.sql.integration.test.ts',
       minimumAssertions: 1,
       requiredBehaviors: [

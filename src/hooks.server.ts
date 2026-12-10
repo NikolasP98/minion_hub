@@ -840,6 +840,9 @@ const sqlTraceHandle: Handle = ({ event, resolve }) =>
  */
 function sharesOrgTransaction(routeId: string | null): boolean {
   if (!routeId) return false;
+  // This endpoint owns a read-only repeatable-read snapshot. It cannot acquire
+  // the RLS pool's single connection while this hook is holding it.
+  if (routeId === '/api/pos/contacts/[id]/next-offers') return false;
   return (
     routeId === '/(app)/pos' ||
     routeId.startsWith('/(app)/pos/') ||
