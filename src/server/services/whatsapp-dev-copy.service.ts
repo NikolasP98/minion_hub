@@ -38,9 +38,9 @@ function hashPayload(input: DevCopyText): string {
 
 /**
  * The one admission rule for a dev copy, checked at the claim and on every later use:
- * no gateway in another organisation holds the number's primary claim. With no holder
- * left, a confirmed copy stays isolated (spec 199 FR-002). A future "approved by the
- * holding organisation" condition belongs here, and only here.
+ * no gateway in another organisation holds the number's primary claim (same
+ * organisation only, owner decision 10 Dec 2026, spec 199 FR-002a). With no holder
+ * left, a confirmed copy stays isolated (FR-002).
  */
 function holderAdmits(number: SQL | string, devGateway: SQL) {
   return sql`not exists (
