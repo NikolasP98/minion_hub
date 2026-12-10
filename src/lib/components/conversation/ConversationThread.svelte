@@ -34,6 +34,8 @@
     onretry: (clientId: string) => void;
     onsendagain: (clientId: string) => void;
     emptyText?: string;
+    /** The composer text; bind it so the host can keep a half-typed reply across a reload. */
+    draft?: string;
   }
 </script>
 
@@ -58,9 +60,9 @@
     onretry,
     onsendagain,
     emptyText,
+    draft = $bindable(''),
   }: ConversationThreadProps = $props();
 
-  let draft = $state('');
   /** The unconfirmed bubble whose "send again" warning is open. */
   let confirming = $state<string | null>(null);
 
