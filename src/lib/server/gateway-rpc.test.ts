@@ -43,6 +43,7 @@ import {
   gatewayCallForOrg,
   pluginsUiList,
   resolveOrgGatewayRpc,
+  findOrgGatewayRpc,
 } from './gateway-rpc';
 import { runWithBuildChannel } from '$server/gateway-channel';
 
@@ -102,6 +103,14 @@ describe('resolveOrgGatewayRpc', () => {
     expect(gateway.gatewayId).toBe('gw-uuid');
     expect(gateway.serverId).toBe('legacy-server');
     expect(mockTarget).toHaveBeenCalledWith('org-A', 'dev');
+  });
+
+  it('throws when no gateway is assigned, while findOrgGatewayRpc answers null', async () => {
+    mockTarget.mockResolvedValue(null);
+    await expect(resolveOrgGatewayRpc('org-A', 'prd')).rejects.toThrow(
+      'No gateway is assigned to this organization for the prd channel.',
+    );
+    await expect(findOrgGatewayRpc('org-A', 'prd')).resolves.toBeNull();
   });
 });
 

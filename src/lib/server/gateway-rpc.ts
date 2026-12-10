@@ -340,11 +340,21 @@ export async function resolveOrgGatewayRpc(
   orgId: string,
   channel: GatewayChannel = currentBuildChannel(),
 ): Promise<OrgGatewayRpc> {
+  const gateway = await findOrgGatewayRpc(orgId, channel);
+  if (!gateway)
+    throw new Error(`No gateway is assigned to this organization for the ${channel} channel.`);
+  return gateway;
+}
+
+/** resolveOrgGatewayRpc, but `null` when no gateway is assigned for the channel. */
+export async function findOrgGatewayRpc(
+  orgId: string,
+  channel: GatewayChannel = currentBuildChannel(),
+): Promise<OrgGatewayRpc | null> {
   rejectSimulatedDelegation();
   const { resolveOrgChannelTarget } = await import('$server/services/gateway-lease.service');
   const target = await resolveOrgChannelTarget(orgId, channel);
-  if (!target)
-    throw new Error(`No gateway is assigned to this organization for the ${channel} channel.`);
+  if (!target) return null;
   return {
     gatewayId: target.gatewayId,
     serverId: target.serverId,
