@@ -8216,5 +8216,22 @@
   "sched_correction_checkout_change": "Change service",
   "sched_correction_checkout_on_charge": "The appointment changes when the sale is charged.",
   "sched_correction_checkout_pending": "{appointment} stays pending payment.",
-  "sched_correction_checkout_price": "Choose a service with the same agreed price. No appointment or charge has changed."
+  "sched_correction_checkout_price": "Choose a service with the same agreed price. No appointment or charge has changed.",
+  "waChat_sendingFrom": "Sending from {label} · {masked}",
+  "waChat_receiveOnly": "Receive-only (the assistant does not answer on it; you can still send)",
+  "waChat_notLinked": "Not linked",
+  "waChat_stateSending": "Sending",
+  "waChat_stateSent": "Sent",
+  "waChat_stateFailed": "Not sent",
+  "waChat_stateUnconfirmed": "Not confirmed",
+  "waChat_retry": "Retry",
+  "waChat_sendAgain": "Send again",
+  "waChat_sendAgainWarning": "It may already have arrived. Sending again can deliver it twice.",
+  "waChat_sendAgainConfirm": "Send again anyway",
+  "waChat_cancel": "Cancel",
+  "waChat_composerLabel": "Message",
+  "waChat_composerPlaceholder": "Write a message",
+  "waChat_threadLabel": "Messages",
+  "waChat_emptyThread": "No messages yet",
+  "waChat_attachment": "Attachment"
 }
