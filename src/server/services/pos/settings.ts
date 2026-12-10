@@ -1,7 +1,8 @@
 import { and, eq, sql, type SQL } from 'drizzle-orm';
 import type { EmissionDocType } from '$server/finance/emission';
 import type { CoreCtx } from '$server/auth/core-ctx';
-import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
+import { withOrgCore, withOrgCoreTransaction, type CoreTx } from '$server/db/with-org-core';
+import { getOrgTransactionDb } from '$server/db/pg-client';
 import { posSettings } from '$server/db/pg-pos-schema';
 import {
   REQUIREMENT_KINDS as REQ_KINDS,
@@ -309,14 +310,17 @@ export type PosSettingsPatch = Omit<Partial<PosSettings>, 'requirements' | 'meth
   requirements?: Partial<Reqs>;
 };
 
-/** A correction policy change must not also touch payment, fiscal or shift settings. */
 /** Page visibility only. The mutation independently locks and rechecks authority. */
 export async function canEditBookingServiceCorrectionWindow(ctx: CoreCtx): Promise<boolean> {
   const profile = ctx.profileId;
   if (!profile) return false;
-  const authority = await withOrgCore(ctx, (tx) =>
-    resolveFreshCapabilitiesReadOnlyInTransaction(tx, ctx.tenantId, profile),
-  );
+  // The read-only authority snapshot refuses (in SQL) anything but READ ONLY REPEATABLE READ.
+  const authority = await getOrgTransactionDb(ctx.db).transaction(async (tx) => {
+    await tx.execute(sql`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY`);
+    return withOrgCoreTransaction(ctx, tx, (t) =>
+      resolveFreshCapabilitiesReadOnlyInTransaction(t, ctx.tenantId, profile),
+    );
+  });
   return authority.membershipRole === 'owner' || authority.membershipRole === 'admin';
 }
 

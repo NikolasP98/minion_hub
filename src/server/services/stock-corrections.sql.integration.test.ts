@@ -17,6 +17,7 @@ import {
   previewBookingServiceCorrection,
 } from './booking-service-correction.service';
 import { applyExternalLock, grantUnlock } from './record-locks.service';
+import { canEditBookingServiceCorrectionWindow } from './pos/settings';
 import { parseHookBody } from './record-locks.logic';
 import {
   applyStockCorrection,
@@ -179,6 +180,17 @@ describe('stock corrections against PostgreSQL', () => {
     expect(
       await owner`select status from stk_corrections where org_id=${wd.org} and source_id=${booking} and kind='booking_service'`,
     ).toEqual([{ status: 'applied' }]);
+    // The /pos/settings load reads the same authority snapshot (READ ONLY REPEATABLE READ).
+    expect(
+      await canEditBookingServiceCorrectionWindow(ctxFor(wd.org, wd.boss)),
+      'owner may edit the correction window',
+    ).toBe(true);
+    expect(
+      await canEditBookingServiceCorrectionWindow(
+        ctxFor(wd.org, await addProfile(wd.org, 'member')),
+      ),
+      'member may not edit the correction window',
+    ).toBe(false);
   });
 
   it('absorbs both halves of a counted receipt quantity correction but still applies a rate correction', async () => {
