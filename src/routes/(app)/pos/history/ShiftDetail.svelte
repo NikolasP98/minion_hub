@@ -114,7 +114,7 @@
     idColumn={{ value: (t) => t.humanId ?? t.id.slice(0, 8) }}
     titleColumn={{
       key: 'customer',
-      href: (t) => `/pos/tickets/${t.id}${readOnlyReview ? '?review=service-correction' : ''}`,
+      href: (t) => `/pos/tickets/${t.id}` + (readOnlyReview ? '?review=service-correction' : ''),
     }}
     emptyMessage={m.pos_history_empty_tickets()}
     cells={{ date: dateCell, status: statusCell, methods: methodsCell, total: totalCell }}
