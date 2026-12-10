@@ -1105,14 +1105,6 @@
     "components-tags-tagsfield--twenty-selected-wraps·-phone": {
       "color-contrast": 6
     },
-    "layouts-crm-contact--default": {
-      "aria-tooltip-name": 1,
-      "select-name": 1
-    },
-    "layouts-crm-contact--default·-phone": {
-      "aria-tooltip-name": 1,
-      "select-name": 1
-    },
     "layouts-crm-customers--default": {
       "color-contrast": 7
     },

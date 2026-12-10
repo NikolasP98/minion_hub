@@ -972,7 +972,7 @@
         {#if score}
           <div class="score-hover">
             <ScoreBadge score={score.score} r={score.r_score} f={score.f_score} m={score.m_score} />
-            <div class="formula-pop" role="tooltip">
+            <div class="formula-pop" role="tooltip" aria-label={m.crm_engagement_score()}>
               <div class="formula"><MathFormula tex={texSymbolic} /></div>
               <div class="formula sub"><MathFormula tex={texValues} /></div>
             </div>
