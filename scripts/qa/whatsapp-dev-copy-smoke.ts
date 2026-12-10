@@ -32,7 +32,12 @@ const execGit = (...args: string[]) => execFileSync('git', args, { encoding: 'ut
 const evidence = {
   checkout: execGit('rev-parse', 'HEAD'),
   tree: execGit('rev-parse', 'HEAD^{tree}'),
-  parents: execGit('show', '-s', '--format=%P', 'HEAD').split(' '),
+  // Read the raw commit headers: pretty formats omit parents in a shallow checkout.
+  parents: [
+    ...execGit('cat-file', '-p', 'HEAD')
+      .split('\n\n', 1)[0]!
+      .matchAll(/^parent ([0-9a-f]+)$/gm),
+  ].map((match) => match[1]),
   viewport,
   transport: 'local synthetic gateway, normal GoTrue and real Hub routes',
   qualified: false,
@@ -266,18 +271,41 @@ async function login(
 const settings = base + '/en/settings?s=comms';
 const endpoint = base + '/api/servers/' + devId + '/channels/whatsapp-dev-copies';
 const devPanel = (page: Page) => page.getByRole('region', { name: 'WhatsApp dev copies' });
-async function keyboardFocus(page: Page, target: Locator, key = 'Tab') {
+async function keyboardFocus(page: Page, target: Locator) {
   await expect(target).toBeVisible();
   for (let i = 0; i < 100; i++) {
     if (await target.evaluate((element) => element === document.activeElement)) return;
-    await page.keyboard.press(key);
+    await page.keyboard.press('Tab');
   }
-  throw new Error('Control not reachable with ' + key);
+  throw new Error('Control not reachable with Tab');
 }
-async function activate(page: Page, target: Locator, key = 'Tab') {
-  await keyboardFocus(page, target, key);
+async function activate(page: Page, target: Locator) {
+  await keyboardFocus(page, target);
   await expect(target).toBeFocused();
   await page.keyboard.press('Enter');
+}
+async function activateMenuItem(page: Page, target: Locator) {
+  await expect(target).toBeVisible();
+  await expect(target).toBeEnabled();
+  // Dropdown follows the active-descendant menu pattern. DOM focus stays on
+  // the menu container while native ArrowDown highlights the next item.
+  const isActiveDescendant = () =>
+    target.evaluate((item) => {
+      const menu = item.closest('[role="menu"]');
+      return (
+        menu !== null &&
+        menu === document.activeElement &&
+        menu.getAttribute('aria-activedescendant') === item.id
+      );
+    });
+  for (let move = 0; move <= 12; move++) {
+    if (await isActiveDescendant()) {
+      await page.keyboard.press('Enter');
+      return;
+    }
+    if (move < 12) await page.keyboard.press('ArrowDown');
+  }
+  throw new Error('Menu item did not become the active descendant with ArrowDown');
 }
 async function selectBuild(page: Page, prior: 'PRD' | 'DEV') {
   await activate(
@@ -287,10 +315,9 @@ async function selectBuild(page: Page, prior: 'PRD' | 'DEV') {
       .filter({ visible: true })
       .first(),
   );
-  await activate(
+  await activateMenuItem(
     page,
     page.getByRole('menuitem', { name: new RegExp('Build channel.*' + prior) }),
-    'ArrowDown',
   );
   await page.keyboard.press('Escape');
   const before = prior.toLowerCase();
@@ -448,6 +475,7 @@ try {
   await expect(page.getByRole('heading', { name: 'WhatsApp', exact: true })).toBeVisible();
   await expect(devPanel(page)).toHaveCount(0);
   assert.equal((await owner.request.get(endpoint)).status(), 403);
+  await witness('prd-isolation', { visibleDevPanel: false, directList: 403 }, page);
   await selectBuild(page, 'PRD');
   const panel = devPanel(page);
   await expect(panel).toBeVisible();
