@@ -658,14 +658,33 @@ try {
 
   checkpoint = 'member, foreign organization and normal production pairing';
   const devSelection = { name: 'minion-build-channel', value: 'dev', url: base };
+  // The root layout is ssr: false, so goto resolves on the shell. The (app)
+  // layout load that links members to their org's gateways, and the client's
+  // rewrite of the build-channel cookie to the org default, both land later.
+  // Wait for both, then select Dev for the direct API reads (the menu switch
+  // is platform-admin only).
+  const settledInDev = async (context: BrowserContext) => {
+    const settled = await context.newPage();
+    await settled.goto(settings);
+    await expect(
+      settled
+        .getByRole('button', { name: 'Account menu', exact: true })
+        .filter({ visible: true })
+        .first(),
+    ).toBeVisible();
+    await expect
+      .poll(
+        async () => (await context.cookies(base)).find((c) => c.name === devSelection.name)?.value,
+      )
+      .toBe('prd');
+    await context.addCookies([devSelection]);
+    return settled;
+  };
   const normalOwner = await login(person.owner, password, auth.origin);
-  await normalOwner.addCookies([devSelection]);
-  await (await normalOwner.newPage()).goto(settings);
-  assert.equal(
-    (await normalOwner.request.get(endpoint)).status(),
-    200,
-    'Normal organization owner can read its Dev copy',
-  );
+  await settledInDev(normalOwner);
+  const ownerRead = await normalOwner.request.get(endpoint);
+  assert.equal(ownerRead.status(), 200, 'Normal organization owner can read its Dev copy');
+  assert.equal(((await ownerRead.json()) as { copies: unknown[] }).copies.length, 1);
   await normalOwner.close();
   for (const [key, org, denied] of [
     [person.member, ORG_BUSINESS, 403],
@@ -678,15 +697,7 @@ try {
       ).status(),
       200,
     );
-    await deniedContext.addCookies([devSelection]);
-    const deniedPage = await deniedContext.newPage();
-    await deniedPage.goto(settings);
-    await expect(
-      deniedPage
-        .getByRole('button', { name: 'Account menu', exact: true })
-        .filter({ visible: true })
-        .first(),
-    ).toBeVisible();
+    const deniedPage = await settledInDev(deniedContext);
     assert.equal((await deniedContext.request.get(endpoint)).status(), denied);
     assert.equal(
       (
