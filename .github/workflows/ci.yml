@@ -560,22 +560,25 @@ jobs:
 
       # Independent of db-bootstrap.ts's own internal tripwire (see its
       # baseline.json comparison): queries the ledger directly and diffs it
-      # against the migration files newer than the baseline on disk. Proves
-      # "0 pending" and "applied exactly the expected set" are the same thing.
-      - name: Assert the runner applied exactly the migrations newer than the baseline
+      # against the expected versions newer than the baseline. This cannot
+      # distinguish the files in the two explicitly admitted historical collisions.
+      - name: Assert the ledger contains exactly the expected newer versions
         run: |
           MAX_LEDGER_VERSION=$(node -e "console.log(require('./supabase/qa/baseline/baseline.json').maxLedgerVersion)")
           EXPECTED=$(basename -a supabase/migrations/*.sql | sed -E 's/_.*$//' | sort -u | awk -v m="$MAX_LEDGER_VERSION" '$0 > m')
           ACTUAL=$(psql -Atc "select version from public.hub_migrations where version > '$MAX_LEDGER_VERSION' order by version" "$SUPABASE_DB_URL")
           echo "baseline maxLedgerVersion: $MAX_LEDGER_VERSION"
-          echo "expected applied (migration files newer than the baseline):"
+          echo "expected ledger versions (newer than the baseline):"
           echo "$EXPECTED"
-          echo "actually applied (hub_migrations ledger, newer than the baseline):"
+          echo "actual ledger versions (newer than the baseline):"
           echo "$ACTUAL"
           if [ "$EXPECTED" != "$ACTUAL" ]; then
-            echo "MISMATCH — the runner did not apply exactly the migrations newer than the baseline"
+            echo "MISMATCH — the ledger does not contain exactly the expected versions"
             exit 1
           fi
+
+      - name: Qualify WhatsApp primary claims repair in disposable Postgres
+        run: bun scripts/qa/whatsapp-claims-migration-smoke.ts
 
       # `supabase status -o env` prints KEY="value" lines (API_URL, DB_URL,
       # ANON_KEY, SERVICE_ROLE_KEY, …). Mask the two secrets before anything
