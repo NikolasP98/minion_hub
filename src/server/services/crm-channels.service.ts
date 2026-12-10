@@ -177,13 +177,13 @@ const visibleTo = (row: ChannelRow | null, profileId: string | undefined) =>
 
 /**
  * The WhatsApp accounts this person may see and send from on the page's gateway
- * (spec 168 FR-03). Cached 30 s per (organisation, gateway, profile); a catalog
- * failure is never cached and falls back to the Hub's `channels` rows, none sendable.
+ * (spec 168 FR-03). Cached 30 s per (organisation, gateway, profile), with no bypass:
+ * a gateway hiccup inside the TTL still gets the last good set. A catalog failure on a
+ * miss is never cached and falls back to the Hub's `channels` rows, none sendable.
  */
 export async function usableWhatsAppAccounts(
   ctx: CoreCtx,
   gateway: OrgGatewayRpc,
-  { fresh = false }: { fresh?: boolean } = {},
 ): Promise<UsableWhatsAppAccounts> {
   const load = async (): Promise<UsableWhatsAppAccounts> => {
     const rows = await readWhatsAppChannelRows(ctx, gateway.gatewayId);
@@ -211,7 +211,6 @@ export async function usableWhatsAppAccounts(
     return { catalog: 'ok', accounts };
   };
   try {
-    if (fresh) return await load();
     return await cached(
       keys.hub('wa-accounts', {
         t: ctx.tenantId,

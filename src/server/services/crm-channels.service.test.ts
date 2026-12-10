@@ -57,7 +57,7 @@ describe('usableWhatsAppAccounts (spec 168 FR-03)', () => {
   it('SC-03a: a personal account is listed only for its owner', async () => {
     h.rows = [{ accountId: '51900000663', label: 'Niko', replies: 'none', ownerProfileId: OWNER }];
     const gw = gateway([{ accountId: '51900000663', linked: true }, { accountId: '51900000111' }]);
-    const mine = await usableWhatsAppAccounts(ctx(OWNER), gw, { fresh: true });
+    const mine = await usableWhatsAppAccounts(ctx(OWNER), gw);
     expect(mine.accounts.map((a) => a.accountId)).toEqual(['51900000663', '51900000111']);
     expect(mine.accounts[0]).toMatchObject({
       label: 'Niko',
@@ -66,7 +66,7 @@ describe('usableWhatsAppAccounts (spec 168 FR-03)', () => {
       receiveOnly: true,
       sendable: true,
     });
-    const theirs = await usableWhatsAppAccounts(ctx(OTHER), gw, { fresh: true });
+    const theirs = await usableWhatsAppAccounts(ctx(OTHER), gw);
     expect(theirs.accounts.map((a) => a.accountId)).toEqual(['51900000111']);
     expect(theirs.accounts[0]).toMatchObject({ personal: false, label: 'WhatsApp' });
   });
@@ -76,7 +76,7 @@ describe('usableWhatsAppAccounts (spec 168 FR-03)', () => {
       { accountId: 'dev-copy-x' },
       { accountId: '51900000222', name: 'Front desk' },
     ]);
-    const res = await usableWhatsAppAccounts(ctx(OWNER), gw, { fresh: true });
+    const res = await usableWhatsAppAccounts(ctx(OWNER), gw);
     expect(res.accounts.map((a) => a.accountId)).toEqual(['51900000222']);
     expect(res.accounts[0].label).toBe('Front desk');
   });
@@ -92,7 +92,7 @@ describe('usableWhatsAppAccounts (spec 168 FR-03)', () => {
       { accountId: 'default1' },
       { accountId: 'x1' },
     ]);
-    const res = await usableWhatsAppAccounts(ctx(OWNER), gw, { fresh: true });
+    const res = await usableWhatsAppAccounts(ctx(OWNER), gw);
     // …333 matched the other member's personal row by digits, so it is hidden.
     expect(res.accounts.map((a) => a.accountId)).toEqual(['default1', 'x1']);
     expect(res.accounts[0]).toMatchObject({ label: 'Exact', receiveOnly: true, masked: '' });
@@ -105,7 +105,7 @@ describe('usableWhatsAppAccounts (spec 168 FR-03)', () => {
       { accountId: '51900000444', linked: false },
       { accountId: '51900000555', enabled: false },
     ]);
-    const res = await usableWhatsAppAccounts(ctx(OWNER), gw, { fresh: true });
+    const res = await usableWhatsAppAccounts(ctx(OWNER), gw);
     expect(res.accounts.map((a) => [a.linked, a.sendable])).toEqual([
       [false, false],
       [null, false],
@@ -148,5 +148,27 @@ describe('usableWhatsAppAccounts (spec 168 FR-03)', () => {
     const gw = gateway([{ accountId: '51900000663' }]);
     expect((await usableWhatsAppAccounts(ctx(OWNER), gw)).accounts).toHaveLength(1);
     expect((await usableWhatsAppAccounts(ctx(OTHER), gw)).accounts).toHaveLength(0);
+  });
+
+  it('M1: live refreshes and a pending-send poll inside 30 s make one channels.status call', async () => {
+    h.rows = [{ accountId: '51900000888', label: 'Front', replies: 'bound', ownerProfileId: null }];
+    const gw = gateway([{ accountId: '51900000888', enabled: true, linked: true }]);
+    // 6 live refreshes (list + thread each) and 10 polls at 3 s while a bubble is pending.
+    for (let i = 0; i < 22; i++) await usableWhatsAppAccounts(ctx(OWNER), gw);
+    expect(gw.spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('M1: a gateway hiccup inside the TTL keeps the last good set, so the account stays usable', async () => {
+    const accounts = [{ accountId: '51900000888', enabled: true, linked: true }];
+    const call = vi.fn(async () => ({
+      channelAccounts: { whatsapp: accounts.map((a) => ({ ...a, orgIds: [ORG] })) },
+    }));
+    const gw = { gatewayId: 'gw-1', serverId: 'srv-1', call: call as never };
+    const first = await usableWhatsAppAccounts(ctx(OWNER), gw);
+    call.mockRejectedValue(new Error('gateway RPC timeout'));
+    const during = await usableWhatsAppAccounts(ctx(OWNER), gw);
+    expect(during).toEqual(first);
+    expect(during.accounts[0]).toMatchObject({ accountId: '51900000888', sendable: true });
+    expect(call).toHaveBeenCalledTimes(1);
   });
 });
