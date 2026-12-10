@@ -82,6 +82,7 @@
     "/channels/gmail @ compact-390:coarse": {
       "color-contrast": 2
     },
+    "/channels/whatsapp/diagnostics @ compact-390:coarse": "unmeasured",
     "/cloud @ compact-390:coarse": {
       "button-name": 1,
       "color-contrast": 2

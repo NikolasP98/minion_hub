@@ -2,8 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { runWithBuildChannel } from '$server/gateway-channel';
 
 const resolveWhatsAppPageTarget = vi.fn();
-vi.mock('$server/auth/core-ctx', () => ({
-  requireCoreCtx: async () => ({ db: {}, tenantId: 'org-1', profileId: 'prof-1' }),
+vi.mock('$server/auth/dataset-ctx', () => ({
+  requireDataset: async () => ({ db: {}, tenantId: 'org-1', profileId: 'prof-1' }),
 }));
 vi.mock('$server/services/whatsapp-page.service', () => ({ resolveWhatsAppPageTarget }));
 

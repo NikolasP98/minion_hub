@@ -94,15 +94,13 @@
   });
 </script>
 
-<Story
-  name="Conversation list"
-  args={{ data: data() as never }}
-  beforeEach={serve([front])}
-/>
+<Story name="Conversation list" args={{ data: data() as never }} beforeEach={serve([front])} />
 
 <Story
   name="Thread open"
-  args={{ data: data({ selection: { accountId: front.accountId, chatId: '+51911111001' } }) as never }}
+  args={{
+    data: data({ selection: { accountId: front.accountId, chatId: '+51911111001' } }) as never,
+  }}
   parameters={pageState({ accountId: front.accountId, chatId: '+51911111001' })}
   beforeEach={serve([front])}
 />
@@ -116,7 +114,4 @@
 
 <Story name="No gateway (Production)" args={{ data: data({ gateway: null }) as never }} />
 
-<Story
-  name="No gateway (Dev)"
-  args={{ data: data({ gateway: null, channel: 'dev' }) as never }}
-/>
+<Story name="No gateway (Dev)" args={{ data: data({ gateway: null, channel: 'dev' }) as never }} />
