@@ -580,6 +580,9 @@ jobs:
       - name: Qualify WhatsApp primary claims repair in disposable Postgres
         run: bun scripts/qa/whatsapp-claims-migration-smoke.ts
 
+      - name: Qualify the event kinds refill and its rollback in disposable Postgres
+        run: bun scripts/qa/sched-event-kinds-refill-smoke.ts
+
       # `supabase status -o env` prints KEY="value" lines (API_URL, DB_URL,
       # ANON_KEY, SERVICE_ROLE_KEY, …). Mask the two secrets before anything
       # else can print them, then export the four this job needs under the
