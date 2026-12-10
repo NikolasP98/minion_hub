@@ -2,7 +2,7 @@
   import { onDestroy, untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { page } from '$app/state';
-  import { replaceState } from '$app/navigation';
+  import { invalidateAll, replaceState } from '$app/navigation';
   import { ArrowLeft, MessageSquarePlus } from 'lucide-svelte';
   import { Input, Select } from '@minion-stack/ui';
   import { Button, EmptyState, Modal, PageHeader, Spinner, iconSizes } from '$lib/components/ui';
@@ -15,7 +15,8 @@
   import * as m from '$lib/paraglide/messages';
   import type { WhatsAppAccount } from '$server/services/crm-channels.service';
   import type { ScopedConversation } from '$server/services/messages.service';
-  import { SendController, threadIdForNumber } from './send-controller.svelte';
+  import { parseWhatsAppRecipient } from '$lib/whatsapp/recipient';
+  import { SendController } from './send-controller.svelte';
   import { mergePageThread, type ServerThreadRow } from './thread-merge';
   import type { PageData } from './$types';
 
@@ -63,8 +64,36 @@
   let refreshFailedAt = $state<number | null>(null);
   let lastGoodAt = $state<number | null>(null);
 
+  // m4: reads and sends carry the build channel this page rendered with; a 409 means
+  // another tab moved the browser-wide pick, so the page says so and reloads its data.
+  let gatewayChanged = $state(false);
+  class GatewayChanged extends Error {}
+  let reloading = false;
+  function onGatewayChanged() {
+    gatewayChanged = true;
+    if (reloading) return; // one reload per change, however many reads were in flight
+    reloading = true;
+    accounts = [];
+    accountsLoaded = false;
+    conversations = [];
+    listLoaded = false;
+    threads.clear();
+    selected = null;
+    void invalidateAll().finally(() => (reloading = false));
+  }
+  const FAILURE_NOTES: Record<string, () => string> = {
+    no_listener: m.waChat_failNotLinked,
+    account_not_usable: m.waChat_failNotLinked,
+    plugin_disabled: m.waChat_failPluginOff,
+    gateway_changed: m.waChat_gatewayChanged,
+    invalid_recipient: m.waChat_numberError,
+  };
+
   const sender = new SendController({
     fetch: (...args) => fetch(...args),
+    buildChannel: () => data.channel,
+    onGatewayChanged,
+    noteFor: (failure) => FAILURE_NOTES[failure]?.() ?? null,
     onSettled: () => void refreshAll(true),
     onPoll: () => {
       if (selected) void loadThread(selected, true);
@@ -87,6 +116,7 @@
   );
 
   const banner = $derived.by(() => {
+    if (gatewayChanged) return { tone: 'warning', text: m.waChat_gatewayChanged() };
     const account = selectedAccount ?? filterAccount;
     if (account?.linked === false) return { tone: 'warning', text: m.waChat_accountNotLinked() };
     if (refreshFailedAt !== null && lastGoodAt !== null)
@@ -122,7 +152,11 @@
   }
 
   async function getJson(url: string, fresh: boolean): Promise<Record<string, unknown>> {
-    const res = await fetch(url, fresh ? NO_CACHE : undefined);
+    const res = await fetch(`${url}&buildChannel=${data.channel}`, fresh ? NO_CACHE : undefined);
+    if (res.status === 409) {
+      onGatewayChanged();
+      throw new GatewayChanged();
+    }
     if (!res.ok) throw new Error(`GET ${res.status}`);
     return (await res.json()) as Record<string, unknown>;
   }
@@ -198,12 +232,14 @@
   }
 
   function openChat(c: Pick<Selection, 'accountId' | 'chatId'>) {
+    gatewayChanged = false;
     selected = { accountId: c.accountId, chatId: c.chatId };
     syncUrl();
     void loadThread(selected).catch(() => undefined);
   }
 
   function changeFilter(next: string) {
+    gatewayChanged = false;
     filter = next;
     selected = null;
     conversations = [];
@@ -238,21 +274,20 @@
 
   function submitNewChat(event: Event) {
     event.preventDefault();
-    const typed = newNumber.trim();
-    const digits = typed.replace(/\D/g, '');
-    if (!typed.startsWith('+') || !/^\d{8,15}$/.test(digits)) {
+    // M3: the same rule as the server; `+44 (0)7700…` or trailing words are refused.
+    const chatId = parseWhatsAppRecipient(newNumber);
+    if (!chatId) {
       newError = m.waChat_numberError();
       return;
     }
     if (!newFrom) return;
-    const chatId = threadIdForNumber(typed);
     newOpen = false;
     const existing = conversations.find((c) => c.accountId === newFrom && c.chatId === chatId);
     if (existing) {
       openChat(existing);
       return;
     }
-    selected = { accountId: newFrom, chatId, to: typed };
+    selected = { accountId: newFrom, chatId, to: chatId };
     syncUrl();
   }
 
@@ -263,7 +298,8 @@
       void loadAccounts()
         .then(() => Promise.all([loadList(), selected ? loadThread(selected) : undefined]))
         .then(() => (lastGoodAt = Date.now()))
-        .catch(() => {
+        .catch((e) => {
+          if (e instanceof GatewayChanged) return; // the reload refills the page
           accountsLoaded = true;
           listLoaded = true;
         });

@@ -22,6 +22,9 @@ vi.mock('$lib/access/can.svelte', async (load) => ({
   canAct: () => true,
   canViewPath: () => true,
 }));
+const nav = vi.hoisted(() => ({ invalidateAll: vi.fn(async () => {}) }));
+vi.mock('$app/navigation', () => ({ invalidateAll: nav.invalidateAll, replaceState: () => {} }));
+
 vi.mock('$lib/realtime/message-refresh', () => ({
   watchMessageChanges: (opts: typeof watch.opts) => {
     watch.opts = opts;
@@ -53,9 +56,13 @@ const chat = {
 
 let accounts: (typeof front)[];
 let listRows: (typeof chat)[];
+/** The build channel the server is on now; a page read with another one answers 409 (m4). */
+let serverChannel: 'dev' | 'prd';
 const api = vi.fn(async (input: string, _init?: RequestInit): Promise<Response> => {
   const q = new URL(input, 'https://fixture.invalid').searchParams;
   const view = q.get('view');
+  if (q.get('buildChannel') !== serverChannel)
+    return Response.json({ code: 'gateway_changed' }, { status: 409 });
   if (view === 'accounts') return Response.json({ gateway, catalog: 'ok', accounts });
   if (view === 'conversations')
     return Response.json({ gateway, catalog: 'ok', conversations: listRows });
@@ -94,6 +101,8 @@ async function settle() {
 beforeEach(() => {
   vi.useFakeTimers();
   api.mockClear();
+  nav.invalidateAll.mockClear();
+  serverChannel = 'prd';
   watch.opts = null;
   accounts = [front];
   listRows = [chat];
@@ -194,6 +203,45 @@ describe('WhatsApp page (spec 168 FR-01, FR-08, FR-09)', () => {
     expect(dialog.textContent).toContain(m.waChat_numberError());
     expect(api.mock.calls.length).toBe(before);
   });
+
+  it.each(['+44 (0)7700 900123', '+51 987 654 321 (casa 2)'])(
+    'New chat refuses %s with the international-form error and sends nothing (review M3)',
+    async (typed) => {
+      render(WhatsAppPage, { props: { data: data() as never } });
+      await settle();
+      await fireEvent.click(screen.getByRole('button', { name: m.waChat_newChat() }));
+      await settle();
+      const before = api.mock.calls.length;
+      const dialog = screen.getByRole('dialog');
+      await fireEvent.input(within(dialog).getByLabelText(m.waChat_numberLabel()), {
+        target: { value: typed },
+      });
+      await fireEvent.submit(dialog.querySelector('form')!);
+      await settle();
+      expect(dialog.textContent).toContain(m.waChat_numberError());
+      expect(api.mock.calls.length).toBe(before);
+    },
+  );
+
+  it.each([
+    ['prd', 'dev'],
+    ['dev', 'prd'],
+  ] as const)(
+    'rendered on %s, a read answered on %s says the gateway changed and reloads (review m4)',
+    async (rendered, now) => {
+      serverChannel = rendered;
+      render(WhatsAppPage, { props: { data: data({ channel: rendered }) as never } });
+      await settle();
+      expect(api.mock.calls.every(([url]) => url.includes(`buildChannel=${rendered}`))).toBe(true);
+      expect(nav.invalidateAll).not.toHaveBeenCalled();
+      serverChannel = now;
+      await watch.opts!.refresh().catch(() => undefined);
+      await settle();
+      expect(status()).toBe(m.waChat_gatewayChanged());
+      expect(nav.invalidateAll).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText('Cliente de prueba')).toBeNull();
+    },
+  );
 
   it('an answer for an older scope is discarded (T-L6)', async () => {
     accounts = [front, { ...front, accountId: '51900000111', masked: '…111', personal: false }];
