@@ -112,7 +112,8 @@ describe('app_modules changed broadcast against PostgreSQL', () => {
       })
       .catch(() => undefined);
     expect(await sent()).toEqual([]);
-    const [row] = await fixture.owner`select enabled from app_modules where org_id=${org} and module_id='pos'`;
+    const [row] =
+      await fixture.owner`select enabled from app_modules where org_id=${org} and module_id='pos'`;
     expect(row?.enabled).toBe(true);
   });
 
@@ -147,7 +148,8 @@ describe('app_modules changed broadcast against PostgreSQL', () => {
     } finally {
       await writer.end({ timeout: 5 });
     }
-    const [row] = await fixture.owner`select enabled from app_modules where org_id=${org} and module_id='pos'`;
+    const [row] =
+      await fixture.owner`select enabled from app_modules where org_id=${org} and module_id='pos'`;
     expect(row?.enabled).toBe(false);
     expect(await sent()).toEqual([]);
     expect(warnings.join('\n')).toContain('modules.changed publish failed');
@@ -167,7 +169,8 @@ describe('app_modules changed broadcast against PostgreSQL', () => {
     const failed = await put(true);
     expect(failed.status).toBe(200);
     expect(await failed.json()).toEqual({ ok: true });
-    const [row] = await fixture.owner`select enabled from app_modules where org_id=${org} and module_id='pos'`;
+    const [row] =
+      await fixture.owner`select enabled from app_modules where org_id=${org} and module_id='pos'`;
     expect(row?.enabled).toBe(true);
     expect(await sent()).toEqual([]);
 

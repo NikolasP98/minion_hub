@@ -11,10 +11,7 @@
   import { collapsedRail, pageAt, USER } from './_fixtures/shell';
   import { contactData, contactId } from './_fixtures/crm-contact';
   import { expect, mocked, waitFor } from 'storybook/test';
-  import {
-    subscribeMessageCommitted,
-    subscribeModulesChanged,
-  } from '$lib/realtime/org-events';
+  import { subscribeMessageCommitted, subscribeModulesChanged } from '$lib/realtime/org-events';
 
   // Spec 163 slice 2: the committed module hint, fired by the play function.
   let sendModulesChanged: (() => void) | undefined;
