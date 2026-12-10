@@ -915,6 +915,24 @@ jobs:
             test-results/a11y/report.json
           if-no-files-found: ignore
 
+      - name: Signed-in Communications Dev copy regression
+        timeout-minutes: 7
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/qa-playwright-browsers
+          E2E_BASE_URL: http://127.0.0.1:5199
+        run: |
+          bun scripts/qa/whatsapp-dev-copy-smoke.ts
+          cd test-results/whatsapp-dev-copy-browser
+          sha256sum -c SHA256SUMS
+
+      - name: Retain the Communications browser witness
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: whatsapp-dev-copy-browser
+          path: test-results/whatsapp-dev-copy-browser/
+          if-no-files-found: error
+
       - name: Stop the app
         if: always()
         run: kill "$(cat /tmp/hub-qa-dev.pid)" 2>/dev/null || true
