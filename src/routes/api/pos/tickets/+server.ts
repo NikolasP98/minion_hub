@@ -13,6 +13,7 @@ const lineSchema = z.object({
   kind: z.enum(['service', 'product']),
   finProductId: z.string().min(1).nullable().optional(),
   bookingId: z.string().min(1).nullable().optional(),
+  bookingServiceChange: z.strictObject({ fromProductId: z.uuid() }).optional(),
   description: z.string().min(1).max(500),
   qty: z.number().finite(),
   unitPrice: z.number().finite(),
