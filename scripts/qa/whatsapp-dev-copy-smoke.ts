@@ -524,7 +524,7 @@ try {
     ...claimBody(slot, 'claim-dev-copy'),
     number: '12025550189',
   });
-  assert.deepEqual(refused, { claimed: false, mode: 'dev-copy' });
+  assert.deepEqual(refused, { claimed: false }, 'An unheld number is refused without holder data');
   await copyCount(0);
   emit(first, 'channels.whatsapp.pairFailed', { message: 'Fixture refused this Dev attempt' });
   await expect(panel.getByText('Fixture refused this Dev attempt')).toBeVisible();
@@ -554,10 +554,11 @@ try {
     claimed: true,
     mode: 'dev-copy',
   });
-  assert.deepEqual(await postResult(alternateId, 'claim', claimBody(altSlot, 'claim-dev-copy')), {
-    claimed: false,
-    mode: 'dev-copy',
-  });
+  assert.deepEqual(
+    await postResult(alternateId, 'claim', claimBody(altSlot, 'claim-dev-copy')),
+    { claimed: false },
+    'A second Dev claimant is refused without holder data',
+  );
   await primaryIntact();
   await copyCount(1);
   const info = await notices();
