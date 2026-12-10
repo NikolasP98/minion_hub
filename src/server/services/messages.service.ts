@@ -9,7 +9,7 @@ import { enqueueConversationBrainChanges } from './brain-corpus-jobs.service';
 const messageTags = (orgId: string) => tags.tenantDomain(orgId, 'messages');
 
 /** Bust cached ledger reads after a write. Never lets a cache error fail ingest. */
-async function bustMessageCaches(orgId: string): Promise<void> {
+export async function bustMessageCaches(orgId: string): Promise<void> {
   try {
     await invalidateTags([...messageTags(orgId)]);
   } catch (cause) {

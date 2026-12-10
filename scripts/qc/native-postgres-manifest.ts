@@ -1309,6 +1309,20 @@ export const NATIVE_POSTGRES_MANIFEST = {
       ],
     },
     {
+      file: 'src/server/services/whatsapp-send-ledger.sql.integration.test.ts',
+      minimumAssertions: 8,
+      requiredBehaviors: [
+        'WhatsApp page send ledger against PostgreSQL a claim is invisible to the dock, the CRM timeline and the staff-wrote windows',
+        'WhatsApp page send ledger against PostgreSQL finalize sent shows the row, rebuilds the contact stats and feeds the brain corpus',
+        'WhatsApp page send ledger against PostgreSQL finalize unknown shows the row as not confirmed; refused stays invisible',
+        'WhatsApp page send ledger against PostgreSQL a refused finalize never overwrites a row that is no longer pending',
+        'WhatsApp page send ledger against PostgreSQL repeats answer from the stored row (contract 2 repeat table)',
+        'WhatsApp page send ledger against PostgreSQL a repeat that finds pending 60 s or older finalizes it as unknown',
+        'WhatsApp page send ledger against PostgreSQL a repeat with another account, chat or text, or over a foreign row, is a conflict (409)',
+        'WhatsApp page send ledger against PostgreSQL a refused row is re-claimed once, at its own time; a lost race answers unknown',
+      ],
+    },
+    {
       file: 'src/server/mcp/oauth.sql.integration.test.ts',
       minimumAssertions: 14,
       requiredBehaviors: [
