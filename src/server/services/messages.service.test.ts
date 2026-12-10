@@ -1,8 +1,51 @@
 import { describe, it, expect, vi } from 'vitest';
+import { drizzle } from 'drizzle-orm/postgres-js';
+import { PgDialect } from 'drizzle-orm/pg-core';
+import type { SQL } from 'drizzle-orm';
+
+// Spec 168 SC-02b: capture the dock's SQL and cache keys without a database.
+const capture = vi.hoisted(() => ({ queries: [] as string[], keys: [] as string[] }));
+vi.mock('$server/db/pg-ledger-client', () => {
+  const dialect = new PgDialect();
+  const builderDb = drizzle.mock();
+  const record = (text: string) => capture.queries.push(text.replace(/\s+/g, ' ').trim());
+  const wrap = (builder: Record<string, unknown>): unknown =>
+    new Proxy(builder, {
+      get(target, prop) {
+        if (prop === 'then') {
+          record((target as unknown as { toSQL(): { sql: string } }).toSQL().sql);
+          return (resolve: (v: unknown[]) => void) => resolve([]);
+        }
+        const value = target[prop as string];
+        return typeof value === 'function'
+          ? (...args: unknown[]) => wrap((value as (...a: unknown[]) => Record<string, unknown>).apply(target, args))
+          : value;
+      },
+    });
+  const tx = {
+    execute: async (query: SQL) => {
+      record(dialect.sqlToQuery(query).sql);
+      return [];
+    },
+    select: (...args: Parameters<typeof builderDb.select>) =>
+      wrap(builderDb.select(...args) as unknown as Record<string, unknown>),
+  };
+  return { withOrg: (_org: string, fn: (t: typeof tx) => unknown) => fn(tx) };
+});
+vi.mock('@minion-stack/cache', async (load) => ({
+  ...(await load<typeof import('@minion-stack/cache')>()),
+  cached: (key: string, _opts: unknown, loader: () => unknown) => {
+    capture.keys.push(key);
+    return loader();
+  },
+}));
+
 import {
   MESSAGE_CONFLICT_TARGET,
   acceptedIngestRows,
   insertMessagesInOwnedTransaction,
+  listRecentConversations,
+  listThreadMessages,
   toInsertValues,
   toTimestampMs,
   type IngestRow,
@@ -148,5 +191,39 @@ describe('toTimestampMs', () => {
     expect(toTimestampMs(null)).toBeNull();
     expect(toTimestampMs('not-a-date')).toBeNull();
     expect(toTimestampMs(new Date('invalid'))).toBeNull();
+  });
+});
+
+describe('dock reads are unchanged by spec 168 (SC-02b)', () => {
+  it('the conversation list SQL and cache key are byte-identical', async () => {
+    capture.queries.length = 0;
+    capture.keys.length = 0;
+    await listRecentConversations('org-1', 25, 0);
+    expect(capture.keys).toMatchInlineSnapshot(`
+      [
+        "hub:v1:omnichat-convos:t=org-1:n=25:o=0",
+      ]
+    `);
+    expect(capture.queries).toMatchInlineSnapshot(`
+      [
+        "with threads as ( select channel, chat_id, max(occurred_at) as last_at from messages where org_id = $1 and chat_id is not null group by channel, chat_id order by max(occurred_at) desc nulls last limit $2 offset $3 ) select t.channel, t.chat_id, t.last_at as occurred_at, l.account_id, l.is_group, l.direction, l.content, n.sender_name, n.sender_handle from threads t left join lateral ( -- Last message WITH text: media/attachment rows are stored with empty -- content (IG polling can't fetch them), useless as a snippet. select account_id, is_group, direction, content from messages m where m.org_id = $4 and m.channel = t.channel and m.chat_id = t.chat_id and m.content is not null and m.content <> '' order by m.occurred_at desc nulls last limit 1 ) l on true left join lateral ( select sender_name, sender_handle from messages m where m.org_id = $5 and m.channel = t.channel and m.chat_id = t.chat_id and m.direction = 'inbound' and m.sender_name is not null order by m.occurred_at desc nulls last limit 1 ) n on true order by t.last_at desc nulls last",
+      ]
+    `);
+  });
+
+  it('the thread SQL and cache key are byte-identical', async () => {
+    capture.queries.length = 0;
+    capture.keys.length = 0;
+    await listThreadMessages('org-1', 'whatsapp', '+51900000001', 60);
+    expect(capture.keys).toMatchInlineSnapshot(`
+      [
+        "hub:v1:omnichat-thread:t=org-1:c=whatsapp:id=+51900000001:n=60",
+      ]
+    `);
+    expect(capture.queries).toMatchInlineSnapshot(`
+      [
+        "select "id", "client_id", "org_id", "gateway_id", "direction", "channel", "account_id", "chat_id", "is_group", "sender_id", "sender_name", "sender_handle", "is_bot", "content", "message_id", "agent_id", "session_key", "success", "error", "occurred_at", "created_at", "metadata" from "messages" where ("messages"."org_id" = $1 and "messages"."channel" = $2 and "messages"."chat_id" = $3) order by "messages"."occurred_at" desc limit $4",
+      ]
+    `);
   });
 });

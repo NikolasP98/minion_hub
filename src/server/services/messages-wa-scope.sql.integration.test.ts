@@ -1,0 +1,203 @@
+import { randomUUID } from 'node:crypto';
+import postgres from 'postgres';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import {
+  openOperatorNativeChild,
+  type OperatorNativeChild,
+} from '$server/test-utils/operator-native-child';
+
+/**
+ * Spec 168 S1, FR-02: the WhatsApp page's scoped reads against the real `messages`
+ * schema, and the 250 ms list budget (SC-02c) on 120,000 rows about 2 KB wide with
+ * the existing indexes only. A failed budget blocks S1; it never adds an index here.
+ */
+let requestDb: postgres.Sql;
+let lastQuery: { text: string; params: unknown[] } | null = null;
+
+vi.mock('$server/db/pg-pool', async (load) => ({
+  ...(await load<typeof import('$server/db/pg-pool')>()),
+  getPgClient: () => requestDb,
+  getRlsPgClient: () => requestDb,
+}));
+
+import { listScopedWhatsAppConversations, listScopedWhatsAppThread } from './messages.service';
+
+const org = randomUUID();
+const gw1 = randomUUID();
+const srv1 = 'legacy-server-one';
+const gw2 = randomUUID();
+const srv2 = 'legacy-server-two';
+const account = '51900000663';
+
+const BULK = 120_000;
+const CHATS = 2_000;
+/** Newer than every bulk row, so any leak would sort to the top of the first page. */
+const ONLY_ON_GW2 = '+51911111111';
+const NULL_GATEWAY = '+51922222222';
+const BOTH_FORMS = '+51933333333';
+
+const scope1 = { gatewayId: gw1, serverId: srv1, accounts: [account] };
+const scope2 = { gatewayId: gw2, serverId: srv2, accounts: [account] };
+
+let fixture: OperatorNativeChild;
+
+describe('WhatsApp page scope against PostgreSQL', () => {
+  beforeAll(async () => {
+    fixture = await openOperatorNativeChild('wa');
+    const owner = fixture.owner;
+    // Bulk load only: the insert triggers (contact rollup, realtime) are not under test here.
+    await owner.unsafe('alter table messages disable trigger user');
+    // 50 md5 strings per row: about 1.6 KB of random hex that compression cannot shrink,
+    // so each heap tuple stays inline at about 2 KB, like production (1.6 GB / 749,000 rows).
+    await owner`
+      insert into messages (client_id, org_id, gateway_id, direction, channel, account_id, chat_id,
+        is_group, sender_id, sender_name, is_bot, content, occurred_at, metadata)
+      select 'bulk-' || i, ${org}, case when i % 2 = 0 then ${gw1} else ${srv1} end,
+        case when i % 3 = 0 then 'outbound' else 'inbound' end, 'whatsapp', ${account},
+        '+519' || lpad((i % ${CHATS})::text, 8, '0'), false, 'peer-' || (i % ${CHATS}),
+        'Fixture peer', false,
+        (select string_agg(md5(random()::text || i::text || g::text), '') from generate_series(1, 50) g),
+        now() - interval '1 day' - make_interval(secs => i), jsonb_build_object('n', i)
+      from generate_series(1, ${BULK}) i`;
+    await owner`
+      insert into messages (client_id, org_id, gateway_id, direction, channel, account_id, chat_id,
+        is_group, content, occurred_at)
+      select 'gw2-' || i, ${org}, case when i % 2 = 0 then ${gw2} else ${srv2} end, 'inbound',
+        'whatsapp', ${account}, '+519' || lpad((i % 100)::text, 8, '0'), false,
+        md5(i::text), now() - interval '2 days' - make_interval(secs => i)
+      from generate_series(1, 5000) i`;
+    await owner`
+      insert into messages (client_id, org_id, gateway_id, direction, channel, account_id, chat_id,
+        is_group, content, occurred_at, metadata)
+      values
+        ('only-gw2', ${org}, ${gw2}, 'inbound', 'whatsapp', ${account}, ${ONLY_ON_GW2}, false, 'gw2 only', now() - interval '1 minute', '{}'),
+        ('null-gw', ${org}, null, 'outbound', 'whatsapp', ${account}, ${NULL_GATEWAY}, false, 'mirror', now() - interval '2 minutes', '{}'),
+        ('null-account', ${org}, ${gw1}, 'inbound', 'whatsapp', null, '+51944444444', false, 'no account', now() - interval '3 minutes', '{}'),
+        ('claim-pending', ${org}, ${gw1}, 'outbound', 'whatsapp', ${account}, null, false, 'not sent yet', now() - interval '4 minutes', '{"sendState":"pending","chatId":"+51955555555"}'),
+        ('both-uuid', ${org}, ${gw1}, 'inbound', 'whatsapp', ${account}, ${BOTH_FORMS}, false, 'via ingest', now() - interval '6 minutes', '{}'),
+        ('both-server', ${org}, ${srv1}, 'outbound', 'whatsapp', ${account}, ${BOTH_FORMS}, false, 'via page', now() - interval '5 minutes', '{"sendState":"unknown"}')`;
+    await owner`
+      insert into messages (client_id, org_id, gateway_id, direction, channel, account_id, chat_id,
+        is_group, content, occurred_at)
+      select 'group-' || i, ${org}, ${gw1}, 'inbound', 'whatsapp', ${account},
+        'grp-' || (i % 10) || '@g.us', true, 'group text', now() - make_interval(secs => i)
+      from generate_series(1, 500) i`;
+    await owner.unsafe('alter table messages enable trigger user');
+    await owner.unsafe('vacuum analyze messages');
+    requestDb = postgres(fixture.url.href, {
+      max: 1,
+      prepare: false,
+      onnotice: () => undefined,
+      debug: (_connection, query, parameters) => {
+        if (/with threads as/.test(query)) lastQuery = { text: query, params: parameters };
+      },
+    });
+  }, 300_000);
+
+  afterAll(async () => {
+    await requestDb?.end({ timeout: 3 });
+    await fixture?.close();
+  });
+
+  it('the fixture rows are about 2 KB wide', async () => {
+    const [row] = await fixture.owner<{ avg: number }[]>`
+      select avg(pg_column_size(m.*))::int as avg from messages m
+      where m.org_id = ${org} and m.client_id like 'bulk-%'`;
+    console.info(`[spec 168 budget] average bulk row width: ${row.avg} bytes`);
+    expect(row.avg).toBeGreaterThanOrEqual(1700);
+    expect(row.avg).toBeLessThanOrEqual(2100);
+  });
+
+  it('one account under two gateways shows each gateway only in its own scope (SC-02a)', async () => {
+    const one = await listScopedWhatsAppConversations(org, scope1, 100, 0, { fresh: true });
+    const two = await listScopedWhatsAppConversations(org, scope2, 100, 0, { fresh: true });
+    expect(one.map((c) => c.chatId)).not.toContain(ONLY_ON_GW2);
+    expect(two[0].chatId).toBe(ONLY_ON_GW2);
+    expect(
+      await listScopedWhatsAppThread(org, scope1, account, ONLY_ON_GW2, 60, { fresh: true }),
+    ).toEqual([]);
+    const gw2Thread = await listScopedWhatsAppThread(org, scope2, account, ONLY_ON_GW2, 60, {
+      fresh: true,
+    });
+    expect(gw2Thread.map((m) => m.clientId)).toEqual(['only-gw2']);
+    // A chat present on both gateways carries only that gateway's rows in each thread.
+    const shared = '+51900000001';
+    const sharedOne = await listScopedWhatsAppThread(org, scope1, account, shared, 200, {
+      fresh: true,
+    });
+    const sharedTwo = await listScopedWhatsAppThread(org, scope2, account, shared, 200, {
+      fresh: true,
+    });
+    expect(sharedOne.every((m) => m.clientId.startsWith('bulk-'))).toBe(true);
+    expect(sharedTwo.length).toBeGreaterThan(0);
+    expect(sharedTwo.every((m) => m.clientId.startsWith('gw2-'))).toBe(true);
+  });
+
+  it('groups, null-gateway, null-account and unfinalized claim rows never reach the list or thread', async () => {
+    const page = await listScopedWhatsAppConversations(org, scope1, 100, 0, { fresh: true });
+    const chats = page.map((c) => c.chatId);
+    expect(chats.some((c) => c.endsWith('@g.us'))).toBe(false);
+    expect(chats).not.toContain(NULL_GATEWAY);
+    expect(chats).not.toContain('+51944444444');
+    expect(chats).not.toContain('+51955555555');
+    expect(page.every((c) => c.accountId === account)).toBe(true);
+    expect(
+      await listScopedWhatsAppThread(org, scope1, account, NULL_GATEWAY, 60, { fresh: true }),
+    ).toEqual([]);
+    expect(
+      await listScopedWhatsAppThread(org, scope1, account, '+51955555555', 60, { fresh: true }),
+    ).toEqual([]);
+    expect(
+      await listScopedWhatsAppConversations(org, { ...scope1, accounts: [] }, 25, 0, {
+        fresh: true,
+      }),
+    ).toEqual([]);
+  });
+
+  it('one thread is not split between the two stamped gateway forms', async () => {
+    const page = await listScopedWhatsAppConversations(org, scope1, 25, 0, { fresh: true });
+    expect(page[0]).toMatchObject({
+      chatId: BOTH_FORMS,
+      accountId: account,
+      direction: 'outbound',
+      content: 'via page',
+      sendState: 'unknown',
+    });
+    expect(page.filter((c) => c.chatId === BOTH_FORMS)).toHaveLength(1);
+    const thread = await listScopedWhatsAppThread(org, scope1, account, BOTH_FORMS, 60, {
+      fresh: true,
+    });
+    expect(thread.map((m) => [m.clientId, m.sendState])).toEqual([
+      ['both-server', 'unknown'],
+      ['both-uuid', null],
+    ]);
+  });
+
+  it('the scoped list stays within 250 ms on 120,000 rows (SC-02c)', async () => {
+    await listScopedWhatsAppConversations(org, scope1, 25, 0, { fresh: true });
+    const runs: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      const t0 = performance.now();
+      const page = await listScopedWhatsAppConversations(org, scope1, 25, 0, { fresh: true });
+      runs.push(performance.now() - t0);
+      expect(page).toHaveLength(25);
+    }
+    const median = [...runs].sort((a, b) => a - b)[2];
+    console.info(
+      `[spec 168 budget] scoped list runs ms: ${runs.map((r) => r.toFixed(1)).join(', ')}; median ${median.toFixed(1)}`,
+    );
+    expect(lastQuery).not.toBeNull();
+    const plan = await requestDb.begin(async (tx) => {
+      await tx.unsafe('set local role app_ledger');
+      await tx`select set_config('app.current_org_id', ${org}, true)`;
+      return tx.unsafe(
+        `explain (analyze, buffers) ${lastQuery!.text}`,
+        lastQuery!.params as postgres.ParameterOrJSON<never>[],
+      );
+    });
+    console.info(
+      `[spec 168 budget] plan:\n${plan.map((r) => (r as Record<string, string>)['QUERY PLAN']).join('\n')}`,
+    );
+    expect(median).toBeLessThanOrEqual(250);
+  });
+});
