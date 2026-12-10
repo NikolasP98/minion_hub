@@ -224,6 +224,10 @@ describe('WhatsApp page scope against PostgreSQL', () => {
     console.info(
       `[spec 168 budget] no parallel workers, runs ms: ${serial.map((r) => r.toFixed(1)).join(', ')}; median ${[...serial].sort((a, b) => a - b)[2].toFixed(1)}`,
     );
+    // TODO(handoff): red on the interleaved fixture (CI median 452 ms, serial 918.6 ms): the
+    // org_id bitmap heap scan reads ~120k pages. A covering index is proposed, not added,
+    // pending the coordinator's decision. Pointer: minion-meta
+    // proposals/2026-12-10-whatsapp-page-s1-open-ends.md §6.
     expect(median).toBeLessThanOrEqual(250);
   });
 });
