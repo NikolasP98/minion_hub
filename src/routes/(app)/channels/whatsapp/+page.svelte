@@ -58,6 +58,9 @@
   let threadSeq = 0;
   const keyOf = (s: Pick<Selection, 'accountId' | 'chatId'>) => `${s.accountId}|${s.chatId}`;
 
+  /** The composer text, kept here so a gateway-changed reload does not lose it. */
+  let draft = $state('');
+
   // ─── Live status (FR-08) ───
   let live = $state(false);
   let wasLive = $state(false);
@@ -78,7 +81,8 @@
     conversations = [];
     listLoaded = false;
     threads.clear();
-    selected = null;
+    // The selection and the draft stay: loadAccounts drops them only when the account
+    // is not on the new gateway (review r2).
     void invalidateAll().finally(() => (reloading = false));
   }
   const FAILURE_NOTES: Record<string, () => string> = {
@@ -169,7 +173,10 @@
     // A selection outside the set is dropped silently (plan, "URL").
     const usable = new Set(accounts.map((a) => a.accountId));
     if (filter && !usable.has(filter)) filter = '';
-    if (selected && !usable.has(selected.accountId)) selected = null;
+    if (selected && !usable.has(selected.accountId)) {
+      selected = null;
+      draft = ''; // never carry a reply over to another account's chat
+    }
   }
 
   function listUrl(limit: number, offset: number) {
@@ -242,6 +249,7 @@
     gatewayChanged = false;
     filter = next;
     selected = null;
+    draft = '';
     conversations = [];
     listLoaded = false;
     syncUrl();
@@ -294,6 +302,7 @@
   // ─── Lifecycle: data when there is a gateway; one watcher for the page ───
   $effect(() => {
     if (!gateway) return; // SC-01e: no gateway, no data query
+    void data.channel; // m4: a reload onto the other build channel refills the page
     untrack(() => {
       void loadAccounts()
         .then(() => Promise.all([loadList(), selected ? loadThread(selected) : undefined]))
@@ -443,6 +452,7 @@
                 size="sm"
                 onclick={() => {
                   selected = null;
+                  draft = '';
                   syncUrl();
                 }}
               >
@@ -462,7 +472,8 @@
                 : null}
               {canSend}
               sending={sender.sending}
-              emptyText={selected.to ? m.waChat_newChatEmpty() : undefined}
+              emptyText={selected.to ? m.waChat_newChatWith({ number: selected.to }) : undefined}
+              bind:draft
               {onsend}
               onretry={(id) => sender.retry(id)}
               onsendagain={(id) => sender.sendAgain(id)}

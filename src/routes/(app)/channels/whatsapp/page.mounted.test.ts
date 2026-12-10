@@ -243,6 +243,59 @@ describe('WhatsApp page (spec 168 FR-01, FR-08, FR-09)', () => {
     },
   );
 
+  it('a gateway change keeps a half-typed reply when the account and chat are still there (review r2)', async () => {
+    const selection = { accountId: front.accountId, chatId: chat.chatId };
+    const view = render(WhatsAppPage, { props: { data: data({ selection }) as never } });
+    await settle();
+    const composer = () => screen.getByLabelText(m.waChat_composerLabel()) as HTMLTextAreaElement;
+    await fireEvent.input(composer(), { target: { value: 'Hola, le escribo para' } });
+    serverChannel = 'dev';
+    await watch.opts!.refresh().catch(() => undefined);
+    await settle();
+    expect(nav.invalidateAll).toHaveBeenCalledTimes(1);
+    // The reload: the load now answers with the new build channel.
+    await view.rerender({ data: data({ channel: 'dev', selection }) as never });
+    await settle();
+    expect(api.mock.calls.at(-1)![0]).toContain('buildChannel=dev');
+    expect(composer().value).toBe('Hola, le escribo para');
+    expect(screen.getByTestId('wa-sending-from').textContent).toContain('…663');
+  });
+
+  it('a gateway change drops the selection and the draft when the account is gone (review r2)', async () => {
+    const selection = { accountId: front.accountId, chatId: chat.chatId };
+    const view = render(WhatsAppPage, { props: { data: data({ selection }) as never } });
+    await settle();
+    await fireEvent.input(screen.getByLabelText(m.waChat_composerLabel()), {
+      target: { value: 'Hola' },
+    });
+    serverChannel = 'dev';
+    accounts = [{ ...front, accountId: '51900000111', masked: '…111' }];
+    await watch.opts!.refresh().catch(() => undefined);
+    await settle();
+    await view.rerender({ data: data({ channel: 'dev', selection }) as never });
+    await settle();
+    expect(screen.queryByLabelText(m.waChat_composerLabel())).toBeNull();
+  });
+
+  it('New chat shows the number it will write to before anything is sent (review r2)', async () => {
+    render(WhatsAppPage, { props: { data: data() as never } });
+    await settle();
+    await fireEvent.click(screen.getByRole('button', { name: m.waChat_newChat() }));
+    await settle();
+    const before = api.mock.calls.length;
+    const dialog = screen.getByRole('dialog');
+    // A trunk zero without parentheses is not refused; the page shows what it became.
+    await fireEvent.input(within(dialog).getByLabelText(m.waChat_numberLabel()), {
+      target: { value: '+44 07700 900123' },
+    });
+    await fireEvent.submit(dialog.querySelector('form')!);
+    await settle();
+    expect(screen.getByText(m.waChat_newChatWith({ number: '+4407700900123' }))).toBeTruthy();
+    expect(
+      api.mock.calls.slice(before).every(([, init]) => !init?.method || init.method === 'GET'),
+    ).toBe(true);
+  });
+
   it('an answer for an older scope is discarded (T-L6)', async () => {
     accounts = [front, { ...front, accountId: '51900000111', masked: '…111', personal: false }];
     let release!: () => void;
