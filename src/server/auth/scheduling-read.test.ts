@@ -191,6 +191,7 @@ describe('scheduling read authority inventory', () => {
       [
         'bookings/+server.ts',
         'bookings/[id]/+server.ts',
+        'bookings/[id]/complete/+server.ts',
         'calendar/+server.ts',
         'event-kinds/+server.ts',
         'event-types/+server.ts',

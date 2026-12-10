@@ -29,7 +29,11 @@ import {
   removeProductFromVisit,
   setVisitProductQty,
 } from '$server/services/scheduling-bookings.service';
-import { listAccruals, realizeAccruals } from '$server/services/stock-accruals.service';
+import { listAccruals } from '$server/services/stock-accruals.service';
+import {
+  completeBookingByStatus,
+  ConsumptionConfirmationRequiredError,
+} from '$server/services/booking-completion.service';
 import { listConsumption } from '$server/services/stock.service';
 import { CustomPropertyError } from '$server/services/custom-properties.service';
 import { requireCustomPropertyAccess } from '$server/services/custom-properties-access';
@@ -291,17 +295,12 @@ export interface ApplyBookingStatusResult {
  * caller, which must raise it OUTSIDE its own try/catch (an HttpError is not an
  * Error, so a catch would re-raise it as a message-less 400).
  */
-/** Spec 033 S4: a `completed` write for a booking with stock to confirm must
- *  go through `/complete` (the consumption dialog), never a bare status. */
-export class ConsumptionConfirmationRequiredError extends Error {
-  constructor(readonly bookingIds: string[]) {
-    super('consumption must be confirmed before completing: use /complete');
-  }
-}
+export { ConsumptionConfirmationRequiredError };
 
 /** The ids, of those given, that cannot be completed by a bare status write: not
  *  already completed, and either mapped to stock (any qty — a 0 mapping still
- *  asks) or holding an open accrual. */
+ *  asks) or holding an open accrual. An early all-or-nothing answer for a visit;
+ *  `completeBookingByStatus` re-checks each row under the stock gates. */
 async function bookingsNeedingConfirmation(ctx: CoreCtx, ids: string[]): Promise<string[]> {
   const need: string[] = [];
   for (const id of ids) {
@@ -326,10 +325,6 @@ export async function applyBookingStatus(
   input: z.infer<typeof patchSchema>,
 ): Promise<ApplyBookingStatusResult> {
   const { scope, reason, properties: propertyInput, ...fields } = input;
-  if (fields.status === 'completed') {
-    const need = await bookingsNeedingConfirmation(ctx, [id]);
-    if (need.length) throw new ConsumptionConfirmationRequiredError(need);
-  }
   // HC-011: the lane writes ride INTO `patchBooking`'s own transaction, so a
   // refused value rolls the reschedule back with it. Already authorized by the
   // caller (`patchBookingResponse`) before this function opened anything.
@@ -351,6 +346,21 @@ export async function applyBookingStatus(
     cancelled = await cancelBooking(ctx, id, { ...opts, scope: scope ?? 'one' });
     booking = await getBooking(ctx, id);
   }
+  if (fields.status === 'completed') {
+    // Fenced: stock gate, row lock, the confirmation check and any draft resume
+    // in one transaction (see `completeBookingByStatus`).
+    const r = await completeBookingByStatus(ctx, {
+      bookingId: id,
+      patch: {
+        ...fields,
+        status: 'completed',
+        ...(properties.length ? { properties } : {}),
+        ...opts,
+      },
+      actor: opts.actor,
+    });
+    return { booking: r.booking, cancelled, stockWarning: r.stockWarning };
+  }
   const rest = fields.status === 'cancelled' ? { ...fields, status: undefined } : fields;
   if (Object.values(rest).some((v) => v !== undefined) || properties.length)
     // `properties` is spread in only when it carries writes, so every caller
@@ -362,34 +372,7 @@ export async function applyBookingStatus(
       ...opts,
     });
 
-  // Plain one-click complete: best-effort realize from the open accruals.
-  // Never blocks the status change — a short bin surfaces as stockWarning.
-  let stockWarning: StockWarning = null;
-  // TODO(handoff): Persist realization admission with the status change; this
-  // postcommit attempt is still vulnerable to process loss, see meta
-  // proposals/2026-09-12-hub-booking-stock-postcommit-recovery.md.
-  if (fields.status === 'completed') {
-    try {
-      const r = await realizeAccruals(ctx, {
-        source: 'booking',
-        sourceId: id,
-        finProductId: booking?.productId ?? null,
-        partyId: booking?.partyId ?? null,
-        note: booking ? `Booking: ${booking.title}` : null,
-        actor: {
-          id: ctx.profileId ?? null,
-          name: locals.user?.displayName ?? locals.user?.email ?? null,
-        },
-      });
-      stockWarning = r.stockWarning;
-    } catch (e) {
-      stockWarning = {
-        code: 'realize_failed',
-        message: e instanceof Error ? e.message : 'stock realize failed',
-      };
-    }
-  }
-  return { booking, cancelled, stockWarning };
+  return { booking, cancelled, stockWarning: null };
 }
 
 /**

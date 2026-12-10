@@ -843,7 +843,8 @@ function sharesOrgTransaction(routeId: string | null): boolean {
   return (
     routeId === '/(app)/pos' ||
     routeId.startsWith('/(app)/pos/') ||
-    routeId.startsWith('/api/pos/') ||
+    // The completion preview owns its REPEATABLE READ snapshot (booking-completion.service).
+    (routeId.startsWith('/api/pos/') && routeId !== '/api/pos/appointments/[id]/complete') ||
     // Reads only, the same services /pos/appointments already shares (11 → 3 transactions).
     routeId === '/(app)/scheduling/calendar'
   );

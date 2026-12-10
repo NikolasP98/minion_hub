@@ -25,7 +25,7 @@ const visitMembers = vi.fn();
 const patchBooking = vi.fn();
 const cancelBooking = vi.fn();
 const getBooking = vi.fn();
-const realizeAccruals = vi.fn();
+const completeBookingByStatus = vi.fn();
 const listAccruals = vi.fn();
 const listConsumption = vi.fn();
 /** HC-011C: the property stage's two authorization checks, mocked per test. */
@@ -40,6 +40,11 @@ class FakeCustomPropertyError extends Error {
   }
 }
 
+class FakeConsumptionConfirmationRequiredError extends Error {
+  constructor(readonly bookingIds: string[]) {
+    super('consumption must be confirmed before completing: use /complete');
+  }
+}
 class FakeBookingConflictError extends Error {
   conflicts: unknown[];
   constructor(message: string, conflicts: unknown[]) {
@@ -92,8 +97,11 @@ vi.mock('$server/services/scheduling-bookings.service', () => ({
 }));
 vi.mock('$server/services/rbac.service', () => ({ shouldMaskSensitive: vi.fn() }));
 vi.mock('$server/services/stock-accruals.service', () => ({
-  realizeAccruals: (...args: unknown[]) => realizeAccruals(...args),
   listAccruals: (...args: unknown[]) => listAccruals(...args),
+}));
+vi.mock('$server/services/booking-completion.service', () => ({
+  completeBookingByStatus: (...args: unknown[]) => completeBookingByStatus(...args),
+  ConsumptionConfirmationRequiredError: FakeConsumptionConfirmationRequiredError,
 }));
 vi.mock('$server/services/stock.service', () => ({
   listConsumption: (...args: unknown[]) => listConsumption(...args),
@@ -583,7 +591,9 @@ describe('groupBookingResponse {status}', () => {
 
   beforeEach(() => {
     patchBooking.mockImplementation((_c: unknown, id: string) => Promise.resolve(row(id)));
-    realizeAccruals.mockResolvedValue({ stockWarning: null });
+    completeBookingByStatus.mockImplementation((_c: unknown, i: { bookingId: string }) =>
+      Promise.resolve({ booking: row(i.bookingId), stockWarning: null }),
+    );
     cancelBooking.mockImplementation((_c: unknown, id: string) => Promise.resolve([id]));
     getBooking.mockImplementation((_c: unknown, id: string) => Promise.resolve(row(id)));
   });
@@ -593,12 +603,13 @@ describe('groupBookingResponse {status}', () => {
 
     const res = await groupBookingResponse(ctx, locals, req({ status: 'completed' }), 'b1');
 
-    expect(patchBooking).toHaveBeenCalledTimes(1);
-    expect(patchBooking).toHaveBeenCalledWith(ctx, 'b1', {
-      status: 'completed',
-      reason: null,
+    expect(completeBookingByStatus).toHaveBeenCalledTimes(1);
+    expect(completeBookingByStatus).toHaveBeenCalledWith(ctx, {
+      bookingId: 'b1',
+      patch: { status: 'completed', reason: null, actor: { id: 'p1', name: 'Ana' } },
       actor: { id: 'p1', name: 'Ana' },
     });
+    expect(patchBooking).not.toHaveBeenCalled();
     expect(await res.json()).toEqual({
       ok: true,
       groupId: null,
@@ -632,9 +643,8 @@ describe('groupBookingResponse {status}', () => {
 
     const res = await groupBookingResponse(ctx, locals, req({ status: 'completed' }), 'b1');
 
-    expect(patchBooking.mock.calls.map((c) => c[1])).toEqual(['b1', 'b2']);
-    // Each completed member realizes its OWN accruals — the whole point.
-    expect(realizeAccruals).toHaveBeenCalledTimes(2);
+    // Each member completes through the fenced command, with its OWN stock.
+    expect(completeBookingByStatus.mock.calls.map((c) => c[1].bookingId)).toEqual(['b1', 'b2']);
     expect(await res.json()).toEqual({
       ok: true,
       groupId: 'g1',
@@ -675,10 +685,10 @@ describe('groupBookingResponse {status}', () => {
   it('stops at the first failing member, 409s with its id, and reports what applied', async () => {
     visitMembers.mockResolvedValue({ groupId: 'g1', members: visit });
     const conflicts = [{ id: 'x', title: null, start: 's', end: 'e', resourceId: 'r' }];
-    patchBooking.mockImplementation((_c: unknown, id: string) =>
-      id === 'b2'
+    completeBookingByStatus.mockImplementation((_c: unknown, i: { bookingId: string }) =>
+      i.bookingId === 'b2'
         ? Promise.reject(new FakeBookingConflictError('clash', conflicts))
-        : Promise.resolve(row(id)),
+        : Promise.resolve({ booking: row(i.bookingId), stockWarning: null }),
     );
 
     const res = await groupBookingResponse(ctx, locals, req({ status: 'completed' }), 'b1');
@@ -696,9 +706,15 @@ describe('groupBookingResponse {status}', () => {
 
   it('surfaces the first member stockWarning and collects the rest into warnings', async () => {
     visitMembers.mockResolvedValue({ groupId: 'g1', members: visit });
-    realizeAccruals
-      .mockResolvedValueOnce({ stockWarning: { code: 'short', message: 'bin empty' } })
-      .mockResolvedValueOnce({ stockWarning: { code: 'short', message: 'other bin' } });
+    completeBookingByStatus
+      .mockResolvedValueOnce({
+        booking: row('b1'),
+        stockWarning: { code: 'short', message: 'bin empty' },
+      })
+      .mockResolvedValueOnce({
+        booking: row('b2'),
+        stockWarning: { code: 'short', message: 'other bin' },
+      });
 
     const res = await groupBookingResponse(ctx, locals, req({ status: 'completed' }), 'b1');
 
@@ -730,10 +746,12 @@ describe('groupBookingResponse {status}', () => {
     );
 
     expect(res.status).toBe(200);
-    expect(patchBooking).toHaveBeenCalledWith(
+    expect(completeBookingByStatus).toHaveBeenCalledWith(
       ctx,
-      'b1',
-      expect.objectContaining({ status: 'completed', reason: null }),
+      expect.objectContaining({
+        bookingId: 'b1',
+        patch: expect.objectContaining({ status: 'completed', reason: null }),
+      }),
     );
   });
 
@@ -760,12 +778,15 @@ describe('completed requires consumption confirmation', () => {
 
   beforeEach(() => {
     getBooking.mockImplementation((_c: unknown, id: string) => Promise.resolve(live(id)));
-    patchBooking.mockImplementation((_c: unknown, id: string) => Promise.resolve(live(id)));
-    realizeAccruals.mockResolvedValue({ stockWarning: null });
+    completeBookingByStatus.mockImplementation((_c: unknown, i: { bookingId: string }) =>
+      Promise.resolve({ booking: live(i.bookingId), stockWarning: null }),
+    );
   });
 
-  it('PATCH answers 409 for a product mapped at 0 and writes nothing', async () => {
-    listConsumption.mockResolvedValue([{ itemId: 'dysport', qtyPerUnit: 0 }]);
+  // The rule itself (mapping at any qty or an open accrual, re-checked under the
+  // stock gates) is proven on PostgreSQL in booking-completion.sql.integration.
+  it('PATCH answers 409 when the fenced command refuses, and writes nothing else', async () => {
+    completeBookingByStatus.mockRejectedValue(new FakeConsumptionConfirmationRequiredError(['b1']));
 
     const res = await patchBookingResponse(
       ctx,
@@ -779,56 +800,24 @@ describe('completed requires consumption confirmation', () => {
       error: 'consumption_confirmation_required',
       bookingIds: ['b1'],
     });
-    expect(listConsumption).toHaveBeenCalledWith(ctx, { finProductId: 'cb' });
     expect(patchBooking).not.toHaveBeenCalled();
-    expect(realizeAccruals).not.toHaveBeenCalled();
   });
 
-  it('PATCH answers 409 for an open accrual even without a mapping', async () => {
-    listAccruals.mockResolvedValue([{ id: 'a1' }]);
-
+  it('PATCH completes through the fenced command, never the plain patch', async () => {
     const res = await patchBookingResponse(
       ctx,
       locals,
-      req({ status: 'completed' }, 'PATCH'),
+      req({ status: 'completed', notes: 'done' }, 'PATCH'),
       'b1',
     );
 
-    expect(res.status).toBe(409);
-    expect(listAccruals).toHaveBeenCalledWith(ctx, {
-      source: 'booking',
-      sourceId: 'b1',
-      status: 'open',
+    expect(res.status).toBe(200);
+    expect(completeBookingByStatus).toHaveBeenCalledWith(ctx, {
+      bookingId: 'b1',
+      patch: expect.objectContaining({ status: 'completed', notes: 'done' }),
+      actor: { id: 'p1', name: 'Ana' },
     });
     expect(patchBooking).not.toHaveBeenCalled();
-  });
-
-  it('PATCH completes a booking with nothing to confirm', async () => {
-    getBooking.mockResolvedValue(live('b1', null));
-
-    const res = await patchBookingResponse(
-      ctx,
-      locals,
-      req({ status: 'completed' }, 'PATCH'),
-      'b1',
-    );
-
-    expect(res.status).toBe(200);
-    expect(patchBooking).toHaveBeenCalledTimes(1);
-  });
-
-  it('PATCH leaves an already-completed booking alone', async () => {
-    listConsumption.mockResolvedValue([{ itemId: 'dysport', qtyPerUnit: 30 }]);
-    getBooking.mockResolvedValue({ ...live('b1'), status: 'completed' });
-
-    const res = await patchBookingResponse(
-      ctx,
-      locals,
-      req({ status: 'completed' }, 'PATCH'),
-      'b1',
-    );
-
-    expect(res.status).toBe(200);
   });
 
   it('PATCH of another status never runs the check', async () => {
@@ -838,6 +827,7 @@ describe('completed requires consumption confirmation', () => {
 
     expect(res.status).toBe(200);
     expect(listConsumption).not.toHaveBeenCalled();
+    expect(completeBookingByStatus).not.toHaveBeenCalled();
   });
 
   it('visit walk refuses the whole visit up front when one member needs confirmation', async () => {
@@ -862,6 +852,6 @@ describe('completed requires consumption confirmation', () => {
       groupId: 'g1',
       applied: [],
     });
-    expect(patchBooking).not.toHaveBeenCalled();
+    expect(completeBookingByStatus).not.toHaveBeenCalled();
   });
 });

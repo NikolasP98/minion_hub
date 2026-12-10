@@ -660,6 +660,21 @@ export const NATIVE_POSTGRES_MANIFEST = {
   ],
   'qa-native': [
     {
+      file: 'src/server/services/booking-completion.sql.integration.test.ts',
+      minimumAssertions: 8,
+      exactAssertions: true,
+      requiredBehaviors: [
+        'booking completion freshness against PostgreSQL old dialog after a service correction: 409 completion_stale, no status, log, draft, release or ledger',
+        'booking completion freshness against PostgreSQL bare status PATCH behind a correction that adds stock refuses: consumption_confirmation_required, nothing issued',
+        'booking completion freshness against PostgreSQL in-flight old POST waiting behind the correction locks refuses after they commit',
+        'booking completion freshness against PostgreSQL legacy request without a revision refuses, including lines null and []',
+        'booking completion freshness against PostgreSQL fresh preview then confirm: one status log, one posted issue of the corrected item',
+        'booking completion freshness against PostgreSQL concurrent identical confirms: exactly one completes, the other refuses',
+        'booking completion freshness against PostgreSQL insufficient stock still completes with exactly one draft and a warning; a fresh preview retries that draft',
+        'booking completion freshness against PostgreSQL an unexpected SQL failure rolls back status, log and draft together',
+      ],
+    },
+    {
       file: 'src/server/services/org-apps.sql.integration.test.ts',
       minimumAssertions: 5,
       exactAssertions: true,

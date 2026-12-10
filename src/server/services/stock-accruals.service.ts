@@ -14,6 +14,7 @@
  */
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
+import { schedBookings } from '$server/db/pg-scheduling-schema';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import {
   stkAccruals,
@@ -389,6 +390,9 @@ export async function restoreAfterSaleVoid(
         )
         .returning({ id: stkAccruals.id });
     });
+    // TODO(handoff): this re-accrual still trusts `b.productId` read before the gates (a
+    // reservation only; the issue below re-reads under them). See minion-meta
+    // proposals/2026-12-10-pos245-completion-freshness-open-ends.md.
     if (!reopened.length)
       await accrueConsumption(ctx, {
         source: 'booking',
@@ -396,11 +400,22 @@ export async function restoreAfterSaleVoid(
         finProductId: b.productId,
       });
     if (b.status === 'completed')
-      await realizeAccruals(ctx, {
-        source: 'booking',
-        sourceId: b.id,
-        finProductId: b.productId,
-        actor,
+      await withOrgCore(ctx, async (tx) => {
+        const guard = await lockStockWrite(tx, ctx);
+        // `b` was read before these gates: issue only if the appointment is still
+        // completed with the same service, re-read under its row lock.
+        const [now] = await tx
+          .select({ status: schedBookings.status, productId: schedBookings.productId })
+          .from(schedBookings)
+          .where(and(eq(schedBookings.orgId, ctx.tenantId), eq(schedBookings.id, b.id)))
+          .for('update');
+        if (now?.status !== 'completed' || now.productId !== b.productId) return;
+        await realizeAccrualsInTx(tx, ctx, guard, {
+          source: 'booking',
+          sourceId: b.id,
+          finProductId: b.productId,
+          actor,
+        });
       });
   }
 }
@@ -417,6 +432,9 @@ export interface RealizeInput {
   partyId?: string | null;
   note?: string | null;
   actor: Actor;
+  /** Only retry an existing draft/stamp a submitted entry; never create an issue
+   *  or release (a bare status write confirmed no consumption). */
+  resumeOnly?: boolean;
 }
 
 /**
@@ -471,6 +489,7 @@ export async function realizeAccrualsInTx(
       return { entry: null, realized: 0, stockWarning: null, issuedAtSale };
     }
   }
+  if (!entry && input.resumeOnly) return { entry: null, realized: 0, stockWarning: null };
   // explicit [] = "confirmed nothing used": release, book nothing (null = realize as-is)
   if (!entry && Array.isArray(input.lines) && input.lines.length === 0) {
     await releaseAccrualsInTx(tx, ctx, input.source, input.sourceId);
@@ -641,43 +660,47 @@ export async function previewBookingStockCheckpoints(
   open: AccrualListRow[],
 ) {
   if (!stockCheckpointsEnabled(ctx.tenantId)) return null;
-  return withOrgCore(ctx, async (tx) => {
-    const orgId = ctx.tenantId;
-    const booking = await checkpointBookingFacts(tx, orgId, bookingId);
-    if (!booking) return null;
-    const warehouseId = open[0]?.warehouseId ?? (await defaultWarehouseInTx(tx, orgId));
-    if (!warehouseId) return null;
-    const defaults = booking.productId
-      ? await tx
-          .select({ id: stkConsumption.itemId })
-          .from(stkConsumption)
-          .where(
-            and(
-              eq(stkConsumption.orgId, orgId),
-              eq(stkConsumption.finProductId, booking.productId),
-            ),
-          )
-      : [];
-    const items = [...open.map((row) => row.itemId), ...defaults.map((row) => row.id)];
-    const covered = await checkpointsForBins(
-      tx,
-      orgId,
-      items.map((id) => binKey(id, warehouseId)),
-      booking.startTime,
-    );
-    const timeZone = covered.size ? await stockCheckpointTimeZone(tx, orgId) : null;
-    return Object.fromEntries(
-      [...covered.values()].map((row) => [
-        row.itemId,
-        {
-          countId: row.countId,
-          humanId: row.humanId,
-          countedAt: row.countedAt,
-          timeZone,
-        },
-      ]),
-    );
-  });
+  return withOrgCore(ctx, (tx) => bookingStockCheckpointsInTx(tx, ctx.tenantId, bookingId, open));
+}
+
+/** `previewBookingStockCheckpoints` inside a caller's transaction (the completion snapshot). */
+export async function bookingStockCheckpointsInTx(
+  tx: CoreTx,
+  orgId: string,
+  bookingId: string,
+  open: ReadonlyArray<{ itemId: string; warehouseId: string }>,
+) {
+  const booking = await checkpointBookingFacts(tx, orgId, bookingId);
+  if (!booking) return null;
+  const warehouseId = open[0]?.warehouseId ?? (await defaultWarehouseInTx(tx, orgId));
+  if (!warehouseId) return null;
+  const defaults = booking.productId
+    ? await tx
+        .select({ id: stkConsumption.itemId })
+        .from(stkConsumption)
+        .where(
+          and(eq(stkConsumption.orgId, orgId), eq(stkConsumption.finProductId, booking.productId)),
+        )
+    : [];
+  const items = [...open.map((row) => row.itemId), ...defaults.map((row) => row.id)];
+  const covered = await checkpointsForBins(
+    tx,
+    orgId,
+    items.map((id) => binKey(id, warehouseId)),
+    booking.startTime,
+  );
+  const timeZone = covered.size ? await stockCheckpointTimeZone(tx, orgId) : null;
+  return Object.fromEntries(
+    [...covered.values()].map((row) => [
+      row.itemId,
+      {
+        countId: row.countId,
+        humanId: row.humanId,
+        countedAt: row.countedAt,
+        timeZone,
+      },
+    ]),
+  );
 }
 
 /** bin.qty − Σ open-accrual qty for (item, warehouse). */

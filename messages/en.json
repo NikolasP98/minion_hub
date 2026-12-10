@@ -4579,6 +4579,7 @@
   "stock_checkpoint_adjustment_refusal": "This movement is the adjustment for count {count}. Create a new count to correct it.",
   "sched_complete_checkpoint_changed": "Stock was not posted. The count changed. Review the stock draft and try again.",
   "sched_complete_booking_date_required": "Stock was not posted. The linked appointment has no date. Review the stock draft before trying again.",
+  "sched_complete_stale": "This appointment changed since it was shown. Reload, check the materials and confirm again. Appointments already completed stay completed.",
   "sched_complete_title": "Complete appointment",
   "sched_dashboard_subtitle": "Bookings, team capacity and revenue at a glance",
   "sched_delete": "Delete",
