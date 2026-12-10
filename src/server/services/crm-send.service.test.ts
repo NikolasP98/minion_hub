@@ -312,6 +312,7 @@ describe('sendFromPage (spec 168 FR-05, FR-06, FR-09)', () => {
       reason: 'no_listener',
     });
     expect(JSON.stringify(warn.mock.calls)).not.toContain('51900000663');
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('51911111111');
     warn.mockRestore();
   });
 
@@ -321,7 +322,9 @@ describe('sendFromPage (spec 168 FR-05, FR-06, FR-09)', () => {
   });
 
   it('accepted by the gateway but the finalize failed answers recorded: false', async () => {
-    p.finalize.mockRejectedValue(new Error('db down'));
+    p.finalize.mockRejectedValue(
+      Object.assign(new Error('update messages … +51911111111 hola'), { code: '57P01' }),
+    );
     const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     expect((await sendFromPage(pageCtx, reply)).body).toEqual({
       outcome: 'accepted',
@@ -329,6 +332,8 @@ describe('sendFromPage (spec 168 FR-05, FR-06, FR-09)', () => {
       account: { label: 'Front desk', masked: '…663' },
       recorded: false,
     });
+    expect(JSON.stringify(err.mock.calls)).not.toContain('51911111111');
+    expect(err.mock.calls[0][1]).toMatchObject({ error: 'Error', code: '57P01' });
     err.mockRestore();
   });
 });

@@ -283,23 +283,28 @@ export async function sendFromPage(ctx: CoreCtx, input: PageSendInput): Promise<
     answer = { ok: false, error };
   }
   const result = classifySendResult(answer);
+  // Never log the gateway text or a DB error object raw: they can carry the number or the text.
+  const masked = maskAccountId(account.accountId);
+  const redact = (raw: string) =>
+    raw
+      .replaceAll(account.accountId, masked)
+      .replaceAll(chatId.replace(/^\+/, ''), maskAccountId(chatId));
   if (!answer.ok)
     console.warn('[whatsapp-page] send not accepted', {
-      account: maskAccountId(account.accountId),
+      account: masked,
       outcome: result.outcome,
-      error: String((answer.error as Error)?.message ?? answer.error).replaceAll(
-        account.accountId,
-        maskAccountId(account.accountId),
-      ),
+      error: redact(String((answer.error as Error)?.message ?? answer.error)),
     });
 
   try {
     await finalizePageSend(claim, result);
   } catch (cause) {
+    const code = (cause as { code?: unknown })?.code;
     console.error('[whatsapp-page] finalize failed', {
-      account: maskAccountId(account.accountId),
+      account: masked,
       outcome: result.outcome,
-      cause,
+      error: cause instanceof Error ? cause.name : 'unknown',
+      code: typeof code === 'string' ? code : null,
     });
     // The gateway took it; only the ledger update failed. A pending row is finalized later.
     if (result.outcome === 'accepted')
