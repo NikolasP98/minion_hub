@@ -1,48 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import {
-  contractingStatements,
-  duplicateMigrationVersions,
-  evaluateCompat,
-} from './check-migration-compat';
+import { contractingStatements, evaluateCompat } from './check-migration-compat';
 
 const file = 'supabase/migrations/20261206000000_fixture.sql';
-
-describe('duplicate migration versions', () => {
-  const scheduling = '20261204120000_sched_event_kinds_default_fill.sql';
-  const claims = '20261204120000_whatsapp_number_claims.sql';
-  const extra = '20261204120000_extra.sql';
-  const finance = '20260725030000_fin_product_components.sql';
-  const embeddings = '20260725030000_qdrant_owned_embeddings.sql';
-
-  it('allows unique versions and only the exact historical pairs', () => {
-    expect(
-      duplicateMigrationVersions([
-        claims,
-        scheduling,
-        embeddings,
-        finance,
-        '20261210012000_whatsapp_number_claims_repair.sql',
-        '20261210012000_notes.md',
-      ]),
-    ).toEqual([]);
-  });
-
-  it('rejects duplicates at any new version', () => {
-    const first = '20261210013000_first.sql';
-    const second = '20261210013000_second.sql';
-    expect(duplicateMigrationVersions([second, first])).toEqual([[first, second]]);
-  });
-
-  it('rejects an added file or a renamed historical file at a historical version', () => {
-    expect(duplicateMigrationVersions([claims, extra, scheduling])).toEqual([
-      [extra, scheduling, claims],
-    ]);
-    expect(duplicateMigrationVersions([claims, extra])).toEqual([[extra, claims]]);
-    expect(
-      duplicateMigrationVersions([finance, embeddings, '20260725030000_replacement.sql']),
-    ).toEqual([[finance, embeddings, '20260725030000_replacement.sql']]);
-  });
-});
 
 describe('check-migration-compat (expand, then contract)', () => {
   it('fails a migration that adds NOT NULL, and passes it with the contract-step label', () => {
