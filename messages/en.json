@@ -8188,6 +8188,7 @@
   "sched_correction_retired": "Retired appointment",
   "sched_correction_money_unchanged": "Payment unchanged",
   "sched_correction_line_link": "Links the sale line that was already charged.",
+  "sched_correction_line_link_substitute": "Links the sale line that was already charged and updates its internal service.",
   "sched_correction_line_move": "Moves the sale link to the replacement appointment.",
   "sched_correction_line_keep": "Keeps the existing sale link.",
   "sched_correction_line_substitute": "Updates the service on the internal sale line.",
