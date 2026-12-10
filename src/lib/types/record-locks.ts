@@ -36,7 +36,11 @@ export interface LockPolicy {
   webhook: boolean;
 }
 
-export type LockableRecord = { type: 'stock_receipt'; id: string; postedAt: Date };
+export type LockableRecord = {
+  type: 'stock_receipt' | 'sched_booking';
+  id: string;
+  postedAt: Date;
+};
 
 export interface RecordLockResult {
   /** Hits remain after an active unlock is applied. */

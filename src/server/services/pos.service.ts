@@ -180,7 +180,29 @@ import {
   paidWithUndeclaredSql,
   type PosSettings,
 } from './pos/settings';
-export * from './pos/settings';
+export {
+  DEFAULT_POS_SETTINGS,
+  REQUIREMENT_ERROR_CODE,
+  REQUIREMENT_KINDS,
+  REQUIREMENT_LEVELS,
+  emissionAllowedByMethods,
+  getPosCurrencyInTx,
+  getPosSettings,
+  getPosSettingsInTx,
+  missingRequirements,
+  normalizeMethods,
+  normalizeRequirements,
+  paidWithUndeclaredSql,
+  updatePosSettings,
+  type EmissionSettings,
+  type PaymentMethod,
+  type PosRequirements,
+  type PosSettings,
+  type PosSettingsPatch,
+  type PosSettingsRead,
+  type RequirementKind,
+  type RequirementLevel,
+} from './pos/settings';
 import { isUniqueViolation } from './pos/db-errors';
 import { planOperationId } from './pos/plan-operation';
 export { isUniqueViolation } from './pos/db-errors';

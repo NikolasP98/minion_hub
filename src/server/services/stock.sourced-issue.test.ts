@@ -37,11 +37,17 @@ import {
   findEntryByInvoice,
   cancelEntry,
   createIssueFromInvoice,
+  lockStockWrite,
   submitEntry,
   updateEntry,
   deleteEntry,
 } from './stock.service';
-import { realizeAccruals } from './stock-accruals.service';
+import {
+  planBookingReservationInTx,
+  realizeAccruals,
+  replaceOpenBookingReservationInTx,
+} from './stock-accruals.service';
+import { withOrgCore } from '$server/db/with-org-core';
 import { registerHistoricalStockCount } from './stock-count-backfill';
 import {
   invoiceCollisionSql,
@@ -67,6 +73,7 @@ const BOOKING = '60000000-0000-4000-8000-000000000001';
 const PRODUCT = '60000000-0000-4000-8000-000000000002';
 const ITEM_OPEN = '60000000-0000-4000-8000-000000000003';
 const PROFILE = '60000000-0000-4000-8000-000000000004';
+const TARGET = '60000000-0000-4000-8000-000000000005';
 const ctx: CoreCtx = { tenantId: ORG, db: db as unknown as CoreCtx['db'] };
 const actor = { id: null, name: null };
 const input = {
@@ -107,7 +114,8 @@ beforeAll(async () => {
     CREATE TABLE pos_ticket_lines (id uuid PRIMARY KEY, org_id text NOT NULL, booking_id uuid);
     CREATE TABLE stk_items (id uuid PRIMARY KEY, org_id text NOT NULL, units_per_stock_uom numeric, is_stock_item boolean default true,
       code text NOT NULL DEFAULT 'FIXTURE-ITEM', name text NOT NULL DEFAULT 'Fixture Item');
-    CREATE TABLE stk_warehouses (id uuid PRIMARY KEY, org_id text NOT NULL, archived_at timestamptz, name text not null default 'Almacén Principal');
+    CREATE TABLE stk_warehouses (id uuid PRIMARY KEY, org_id text NOT NULL, archived_at timestamptz,
+      created_at timestamptz not null default now(), name text not null default 'Almacén Principal');
     CREATE TABLE stk_entries (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id text NOT NULL,
       human_id text, type text NOT NULL, status text NOT NULL DEFAULT 'draft', party_id uuid,
       note text, posted_at timestamptz, created_by text, metadata jsonb NOT NULL DEFAULT '{}',
@@ -121,6 +129,11 @@ beforeAll(async () => {
     CREATE TABLE stk_bins (org_id text NOT NULL, item_id uuid NOT NULL, warehouse_id uuid NOT NULL,
       qty numeric NOT NULL, valuation_rate numeric NOT NULL, updated_at timestamptz NOT NULL DEFAULT now(),
       PRIMARY KEY (org_id,item_id,warehouse_id));
+    CREATE TABLE stk_consumption (org_id text NOT NULL, fin_product_id uuid NOT NULL,
+      item_id uuid NOT NULL, qty_per_unit numeric NOT NULL);
+    CREATE TABLE stk_item_components (org_id text NOT NULL, parent_item_id uuid NOT NULL,
+      child_item_id uuid NOT NULL, qty numeric NOT NULL, optional boolean not null default false,
+      default_included boolean not null default true, choice_group text);
     GRANT USAGE ON SCHEMA public TO app_ledger;
     GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_ledger;
     REVOKE UPDATE, DELETE ON stk_ledger FROM app_ledger;
@@ -157,7 +170,7 @@ beforeEach(async () => {
   boundaries.afterTransaction.mockReset();
   boundaries.role = 'owner';
   await client.exec(
-    'TRUNCATE stk_ledger, stk_bins, stk_entry_lines, stk_entries, fin_invoices, stk_items, stk_warehouses, fin_products, sched_bookings, pos_ticket_lines CASCADE',
+    'TRUNCATE stk_ledger, stk_bins, stk_entry_lines, stk_entries, fin_invoices, stk_items, stk_warehouses, fin_products, sched_bookings, pos_ticket_lines, stk_consumption, stk_item_components CASCADE',
   );
   await client.query('INSERT INTO fin_invoices VALUES ($1,$2,$3)', [
     INVOICE,
@@ -212,6 +225,115 @@ describe('appointment stock checkpoint posting on embedded PostgreSQL', () => {
     }
   }
   const realize = () => realizeAccruals(ctx, { source: 'booking', sourceId: BOOKING, actor });
+
+  it.each([true, false])(
+    'replaces the open set, including an empty target recipe (%s mapped)',
+    async (mapped) => {
+      await fixture();
+      await client.query('insert into stk_items (id,org_id) values ($1,$2)', [ITEM_OPEN, ORG]);
+      if (mapped)
+        await client.query('insert into stk_consumption values ($1,$2,$3,3)', [
+          ORG,
+          TARGET,
+          ITEM_OPEN,
+        ]);
+      const replace = () =>
+        withOrgCore(ctx, async (tx) => {
+          const guard = await lockStockWrite(tx, ctx);
+          const rows = await planBookingReservationInTx(tx, ctx, {
+            bookingId: BOOKING,
+            productId: TARGET,
+          });
+          await replaceOpenBookingReservationInTx(tx, ctx, guard, BOOKING, rows);
+        });
+      await replace();
+      await replace();
+      expect(
+        (await client.query('select fin_product_id, item_id, qty::text from stk_accruals')).rows,
+      ).toEqual(mapped ? [{ fin_product_id: TARGET, item_id: ITEM_OPEN, qty: '3' }] : []);
+      expect((await client.query('select 1 from stk_ledger')).rows).toEqual([]);
+    },
+  );
+
+  it('does not choose a configurable ingredient or overwrite settled accruals', async () => {
+    await fixture();
+    await client.query('insert into stk_items (id,org_id) values ($1,$2)', [ITEM_OPEN, ORG]);
+    await client.query('insert into stk_consumption values ($1,$2,$3,3)', [ORG, TARGET, ITEM_OPEN]);
+    await client.query('insert into stk_item_components values ($1,$2,$3,1,false,true,$4)', [
+      ORG,
+      ITEM_OPEN,
+      ITEM,
+      'variant',
+    ]);
+    const replace = () =>
+      withOrgCore(ctx, async (tx) => {
+        const guard = await lockStockWrite(tx, ctx);
+        const rows = await planBookingReservationInTx(tx, ctx, {
+          bookingId: BOOKING,
+          productId: TARGET,
+        });
+        await replaceOpenBookingReservationInTx(tx, ctx, guard, BOOKING, rows);
+      });
+    await expect(replace()).rejects.toMatchObject({ code: 'choice_required' });
+    await client.exec('delete from stk_item_components');
+    await realize();
+    await expect(replace()).rejects.toMatchObject({ code: 'manual_review' });
+    expect(
+      (await client.query('select fin_product_id, item_id, status from stk_accruals')).rows,
+    ).toEqual([{ fin_product_id: PRODUCT, item_id: ITEM, status: 'realized' }]);
+  });
+
+  it('releases exactly the realized accrual owned by a cancelled booking movement', async () => {
+    await fixture();
+    const posted = await realize();
+    if (!posted.entry) throw new Error('expected an issued booking movement');
+    const unrelated = randomUUID();
+    await client.query(
+      `insert into stk_accruals (org_id,source,source_id,fin_product_id,item_id,warehouse_id,
+        qty_consumption,qty,status,realized_entry_id) values ($1,'booking',$2,$3,$4,$5,2,2,'realized',$6)`,
+      [ORG, unrelated, PRODUCT, ITEM, WH, posted.entry.id],
+    );
+
+    await cancelEntry(ctx, posted.entry.id, actor);
+
+    const accrual = (id: string) =>
+      client.query(
+        'select status, realized_entry_id, released_at is not null as released from stk_accruals where source_id = $1',
+        [id],
+      );
+    expect((await accrual(BOOKING)).rows).toEqual([
+      { status: 'released', realized_entry_id: posted.entry.id, released: true },
+    ]);
+    expect((await accrual(unrelated)).rows).toEqual([
+      { status: 'realized', realized_entry_id: posted.entry.id, released: false },
+    ]);
+    expect((await counts()).qty).toBe('10');
+  });
+
+  it('rolls back the movement cancellation when the booking accrual cannot be released', async () => {
+    await fixture();
+    const posted = await realize();
+    if (!posted.entry) throw new Error('expected an issued booking movement');
+    const before = await counts();
+    await client.exec(`create function fixture_refuse_release() returns trigger language plpgsql as $$
+      begin raise exception 'fixture refuses release'; end; $$;
+      create trigger fixture_refuse_release before update on stk_accruals for each row
+      when (old.status = 'realized' and new.status = 'released') execute function fixture_refuse_release();`);
+    try {
+      await expect(cancelEntry(ctx, posted.entry.id, actor)).rejects.toThrow();
+      expect(await counts()).toEqual(before);
+      expect((await client.query('select status from stk_entries')).rows).toEqual([
+        { status: 'submitted' },
+      ]);
+      expect((await client.query('select status from stk_accruals')).rows).toEqual([
+        { status: 'realized' },
+      ]);
+    } finally {
+      await client.exec(
+        'drop trigger fixture_refuse_release on stk_accruals; drop function fixture_refuse_release()',
+      );
+    }
+  });
 
   it('at the exact cutoff issues only the uncounted item, releases the covered one, and retries once', async () => {
     vi.stubEnv('HUB_STOCK_CHECKPOINT_135_ORG_IDS', ORG);

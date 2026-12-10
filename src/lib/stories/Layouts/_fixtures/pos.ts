@@ -69,6 +69,7 @@ const method = (id: string, label: string, takesTendered = false) => ({
 });
 
 export const posSettings: Settings = {
+  serviceCorrectionWindowHours: 24,
   methods: [
     method('cash', 'Efectivo', true),
     method('card', 'Tarjeta'),

@@ -36,6 +36,7 @@
   type PageData = Granted<LoadedPageData['pos']>;
   let { data }: { data: PageData } = $props();
   const t = $derived(data.ticket);
+  const readOnlyReview = $derived(page.url.searchParams.get('review') === 'service-correction');
   const cur = $derived(t.currency || 'PEN');
   const back = createBackNav('/pos/sell', m.pos_ticket_back);
 
@@ -63,7 +64,8 @@
   const meta = (p: Payment) => (p.metadata ?? null) as PayMeta;
   const shiftOpen = $derived(data.shiftStatus === 'open');
   const canCorrect = $derived(
-    t.status !== 'void' &&
+    !readOnlyReview &&
+      t.status !== 'void' &&
       !t.invoiceProviderRef &&
       !data.periodLocked &&
       (shiftOpen ? canAct('pos', 'edit') : canAct('pos', 'manage')),
@@ -90,7 +92,8 @@
   // point; this is for the customer who needs the comprobante on the spot.
   const liveEmission = $derived(data.emissions.some((e) => e.status !== 'error'));
   const canEmitNow = $derived(
-    data.emissionMode === 'shadow' &&
+    !readOnlyReview &&
+      data.emissionMode === 'shadow' &&
       t.status !== 'void' &&
       !liveEmission &&
       !data.periodLocked &&
@@ -143,7 +146,9 @@
   // ── Product swap (meta spec 120, S4) ──
   // A product line can change to another product of the same price; money does
   // not move. Every refusal says what to do instead.
-  const canSwap = $derived(t.status !== 'void' && !data.periodLocked && canAct('pos', 'edit'));
+  const canSwap = $derived(
+    !readOnlyReview && t.status !== 'void' && !data.periodLocked && canAct('pos', 'edit'),
+  );
   let swapping = $state<Line | null>(null);
   let swapChoices = $state<SwapCandidate[] | null>(null);
   let swapTo = $state('');
@@ -214,7 +219,9 @@
   let sellables = $state<SwapCandidate[]>([]);
   // A package session or an instalment is stored as a treatment line; the till
   // cannot be pre-filled with either, so those sales are corrected by hand.
-  const canRering = $derived(data.lines.every((l) => !l.planId && !l.redemptionId));
+  const canRering = $derived(
+    !readOnlyReview && data.lines.every((l) => !l.planId && !l.redemptionId),
+  );
   const VOID_ERR: Record<string, () => string> = {
     no_open_shift: m.pos_appt_cancel_paid_no_shift,
     period_locked: m.pos_swap_err_period,

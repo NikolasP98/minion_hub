@@ -313,7 +313,7 @@ export function completeBookingByStatus(
     const guard = await lockStockWrite(tx, ctx);
     const before = await completionFactsInTx(tx, ctx, input.bookingId, true);
     if (!before) throw new Error('booking not found');
-    const booking = await patchBookingInTx(tx, ctx, before.booking.id, input.patch);
+    const booking = await patchBookingInTx(tx, ctx, before.booking.id, input.patch, guard);
     // Read after the patch: a service changed in the same body counts.
     const after = await completionFactsInTx(tx, ctx, booking.id, false);
     if (before.booking.status !== 'completed' && (after?.open.length || after?.defaults.length))

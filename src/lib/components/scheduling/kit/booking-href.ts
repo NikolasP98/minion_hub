@@ -15,3 +15,9 @@ export function bookingHref(id: string): string | undefined {
   if (canViewPath('/pos/appointments')) return `/pos/appointments${param}`;
   return undefined;
 }
+
+/** A retired appointment has no standalone actionable drawer. Open the surviving visit's history. */
+export function retiredServiceHref(survivingId: string, retiredId: string): string | undefined {
+  const visit = bookingHref(survivingId);
+  return visit ? `${visit}&retiredService=${encodeURIComponent(retiredId)}` : undefined;
+}
