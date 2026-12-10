@@ -8161,6 +8161,7 @@
   "waDevCopy_removeConfirm": "¿Eliminar únicamente este dispositivo de desarrollo?",
   "waDevCopy_cancel": "Cancelar",
   "waDevCopy_add": "Vincular una copia de desarrollo",
+  "waDevCopy_noDevGateway": "El canal de compilación volvió a PRD: esta organización no tiene gateway de desarrollo. Las copias de desarrollo de WhatsApp aparecen en una organización que lo tenga.",
   "sched_correction_error_invalid": "Revisa los datos de la corrección.",
   "sched_correction_error_not_found": "No se encontró la cita.",
   "sched_correction_error_forbidden": "No tienes permiso para corregir esta cita.",

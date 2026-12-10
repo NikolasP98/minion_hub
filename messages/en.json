@@ -8161,6 +8161,7 @@
   "waDevCopy_removeConfirm": "Remove only this Dev device?",
   "waDevCopy_cancel": "Cancel",
   "waDevCopy_add": "Link a dev copy",
+  "waDevCopy_noDevGateway": "Build switched back to PRD: this organisation has no dev gateway. WhatsApp dev copies appear in an organisation that has one.",
   "sched_correction_error_invalid": "Check the correction details.",
   "sched_correction_error_not_found": "Appointment not found.",
   "sched_correction_error_forbidden": "You don’t have access to correct this appointment.",
