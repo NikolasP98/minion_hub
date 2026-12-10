@@ -46,6 +46,18 @@ describe('module registry ↔ RBAC', () => {
     expect(byId('organization')).toEqual(['/home', '/overview']);
   });
 
+  it('gates the WhatsApp chat by crm:view and its diagnostics by channels:view (spec 168 FR-01)', () => {
+    expect(canAccessRoute('/channels/whatsapp', ctx(['crm:view']))).toBe(true);
+    expect(canAccessRoute('/channels/whatsapp', ctx(['channels:view']))).toBe(false);
+    expect(canAccessRoute('/channels/whatsapp/diagnostics', ctx(['channels:view']))).toBe(true);
+    expect(canAccessRoute('/channels/whatsapp/diagnostics', ctx(['crm:view']))).toBe(false);
+    expect(canAccessRoute('/channels/telegram', ctx(['channels:view']))).toBe(true);
+    expect(apiWriteCapability('/api/messages/send', 'POST')).toEqual({
+      module: 'crm',
+      action: 'edit',
+    });
+  });
+
   it('keeps sub-resource pages out of a parent-only grant', () => {
     const posOnly = ctx(['pos:view']);
     // pos.sell / pos.items / pos.settings are their own RBAC rows.
