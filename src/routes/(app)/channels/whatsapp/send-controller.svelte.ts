@@ -18,6 +18,8 @@ interface Target {
 
 interface Bubble extends LocalBubble {
   target: Target;
+  /** The refusal's code (or a gateway refusal's reason) when the send failed. */
+  failure: string | null;
   createdAt: number;
   inFlight: boolean;
 }
@@ -46,8 +48,21 @@ export function threadIdForNumber(typed: string): string {
   return `+${typed.replace(/\D/g, '')}`;
 }
 
+/** The code a failed answer carries: a gateway refusal's reason, or the route's code. */
+export function failureOf(body: unknown): string | null {
+  const b = body as { code?: unknown; reason?: unknown } | null;
+  if (b?.code === 'refused' && typeof b.reason === 'string') return b.reason;
+  return typeof b?.code === 'string' ? b.code : null;
+}
+
 export interface SendControllerDeps {
   fetch: typeof fetch;
+  /** The build channel the page rendered with; the server answers 409 when it moved (m4). */
+  buildChannel: () => 'dev' | 'prd';
+  /** A 409 gateway_changed: the page says so and reloads its data. */
+  onGatewayChanged: () => void;
+  /** The person's words for a failure code, shown under a failed bubble (m2). */
+  noteFor?: (failure: string) => string | null;
   /** After any send settles: refetch list and thread with `cache-control: no-cache`. */
   onSettled: () => void;
   /** While a young pending bubble is shown: refetch the open thread. */
@@ -71,9 +86,12 @@ export class SendController {
 
   /** The local bubbles for one thread, in the shape `mergePageThread` takes. */
   bubblesFor(accountId: string, chatId: string): LocalBubble[] {
-    return [...this.bubbles.values()].filter(
-      (b) => b.accountId === accountId && b.chatId === chatId,
-    );
+    return [...this.bubbles.values()]
+      .filter((b) => b.accountId === accountId && b.chatId === chatId)
+      .map((b) => ({
+        ...b,
+        note: b.state === 'failed' && b.failure ? (this.deps.noteFor?.(b.failure) ?? null) : null,
+      }));
   }
 
   get sending(): boolean {
@@ -92,6 +110,7 @@ export class SendController {
       occurredAt: new Date(this.now()).toISOString(),
       state: 'pending',
       target,
+      failure: null,
       createdAt: this.now(),
       inFlight: false,
     });
@@ -145,6 +164,7 @@ export class SendController {
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), SEND_TIMEOUT_MS);
     let next: Settled;
+    let failure: string | null = null;
     try {
       const res = await this.deps.fetch('/api/messages/send', {
         method: 'POST',
@@ -157,18 +177,21 @@ export class SendController {
             : { chatId: start.target.chatId }),
           text: start.content,
           clientId,
+          buildChannel: this.deps.buildChannel(),
         }),
         signal: abort.signal,
       });
       const body: unknown = await res.json().catch(() => null);
       next = settleFromResponse(res.status, body, wasUnconfirmed);
+      failure = next === 'failed' ? failureOf(body) : null;
+      if (failure === 'gateway_changed') this.deps.onGatewayChanged();
     } catch {
       next = 'unconfirmed'; // T-B5: no answer in 30 s, or the fetch rejected
     } finally {
       clearTimeout(timer);
     }
     const current = this.bubbles.get(clientId);
-    if (current) this.bubbles.set(clientId, { ...current, state: next, inFlight: false });
+    if (current) this.bubbles.set(clientId, { ...current, state: next, failure, inFlight: false });
     this.syncPolling();
     this.deps.onSettled();
   }

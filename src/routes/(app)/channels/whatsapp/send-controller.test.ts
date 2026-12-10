@@ -21,10 +21,18 @@ function setup(...answers: Array<Response | Error | 'hang'>) {
   });
   const onSettled = vi.fn();
   const onPoll = vi.fn();
-  const c = new SendController({ fetch: fetch as never, onSettled, onPoll });
+  const onGatewayChanged = vi.fn();
+  const c = new SendController({
+    fetch: fetch as never,
+    buildChannel: () => 'prd',
+    onGatewayChanged,
+    noteFor: (failure) => `note:${failure}`,
+    onSettled,
+    onPoll,
+  });
   const state = (id: string) => c.bubbles.get(id)?.state;
   const body = (n: number) => JSON.parse(String(fetch.mock.calls[n][1]?.body));
-  return { c, fetch, onSettled, onPoll, state, body };
+  return { c, fetch, onSettled, onPoll, onGatewayChanged, state, body };
 }
 
 const flush = () => vi.advanceTimersByTimeAsync(0);
@@ -39,7 +47,13 @@ describe('page send controller (spec 168 FR-07)', () => {
     expect(id).toMatch(UUID_V4);
     expect(state(id)).toBe('pending');
     await flush();
-    expect(body(0)).toEqual({ channel: 'whatsapp', ...reply, text: 'hola', clientId: id });
+    expect(body(0)).toEqual({
+      channel: 'whatsapp',
+      ...reply,
+      text: 'hola',
+      clientId: id,
+      buildChannel: 'prd',
+    });
     c.stop();
   });
 
@@ -49,6 +63,32 @@ describe('page send controller (spec 168 FR-07)', () => {
     await flush();
     expect(state(id)).toBe('sent');
     expect(onSettled).toHaveBeenCalledTimes(1);
+  });
+
+  it('m2: a no_listener refusal carries its note on the failed bubble', async () => {
+    const { c, onGatewayChanged } = setup(respond(422, { code: 'refused', reason: 'no_listener' }));
+    c.send(reply, 'hola');
+    await flush();
+    const [b] = c.bubblesFor(reply.accountId, reply.chatId);
+    expect(b).toMatchObject({ state: 'failed', note: 'note:no_listener' });
+    expect(onGatewayChanged).not.toHaveBeenCalled();
+  });
+
+  it('m4: a 409 gateway_changed fails the bubble and tells the page the gateway changed', async () => {
+    const { c, onGatewayChanged, onSettled } = setup(respond(409, { code: 'gateway_changed' }));
+    c.send(reply, 'hola');
+    await flush();
+    const [b] = c.bubblesFor(reply.accountId, reply.chatId);
+    expect(b).toMatchObject({ state: 'failed', note: 'note:gateway_changed' });
+    expect(onGatewayChanged).toHaveBeenCalledTimes(1);
+    expect(onSettled).toHaveBeenCalledTimes(1);
+  });
+
+  it('a sent bubble carries no note', async () => {
+    const { c } = setup(respond(200, { outcome: 'accepted' }));
+    c.send(reply, 'hola');
+    await flush();
+    expect(c.bubblesFor(reply.accountId, reply.chatId)[0].note).toBeNull();
   });
 
   it('T-B3: refused → failed', async () => {

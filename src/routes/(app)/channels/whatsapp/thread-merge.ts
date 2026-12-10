@@ -22,6 +22,8 @@ export interface LocalBubble {
   content: string;
   occurredAt: string;
   state: BubbleState;
+  /** Why a failed send was refused, in the person's words. */
+  note?: string | null;
 }
 
 /** The server's stored state as a bubble state (T-B9): `unknown` is shown as `unconfirmed`. */
@@ -63,6 +65,7 @@ export function mergePageThread(server: ServerThreadRow[], local: LocalBubble[])
       accountId: row.accountId,
       senderName: row.senderName,
       state: mine ? mergedState(mine.state, server) : server,
+      note: mine?.note ?? null,
       local: false,
     };
   });
@@ -75,6 +78,7 @@ export function mergePageThread(server: ServerThreadRow[], local: LocalBubble[])
       accountId: b.accountId,
       senderName: null,
       state: b.state,
+      note: b.note ?? null,
       local: true,
     });
   return merged.sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt));

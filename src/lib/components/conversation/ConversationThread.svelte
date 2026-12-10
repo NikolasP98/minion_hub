@@ -12,6 +12,8 @@
     senderName: string | null;
     /** `null` for inbound; a server `unknown` is shown as `unconfirmed`. */
     state: BubbleState | null;
+    /** Why a failed send was refused, shown under the bubble. */
+    note?: string | null;
     /** True while no server row has this client ID. */
     local: boolean;
   }
@@ -122,6 +124,9 @@
               <span class="bubble-state">{stateLabel[msg.state]()}</span>
             {/if}
           </span>
+          {#if msg.state === 'failed' && msg.note}
+            <span class="bubble-note t-caption">{msg.note}</span>
+          {/if}
           {#if msg.state === 'failed' || msg.state === 'unconfirmed'}
             <span class="bubble-actions">
               <Button
@@ -275,6 +280,9 @@
     display: inline-flex;
     gap: var(--space-2);
     color: var(--color-text-tertiary);
+  }
+  .bubble-note {
+    color: var(--color-danger-fg);
   }
   .bubble[data-state='failed'] .bubble-state {
     color: var(--color-danger-fg);
