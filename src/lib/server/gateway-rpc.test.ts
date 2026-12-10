@@ -25,7 +25,7 @@ const mockTarget =
     (
       orgId: string,
       channel: string,
-    ) => Promise<{ gatewayId: string; url: string; token: string } | null>
+    ) => Promise<{ gatewayId: string; serverId?: string; url: string; token: string } | null>
   >();
 vi.mock('$server/services/gateway-lease.service', () => ({
   resolveOrgChannelCredentials: (orgId: string, channel: string) => mockOrg(orgId, channel),
@@ -42,6 +42,7 @@ import {
   gatewayCall,
   gatewayCallForOrg,
   pluginsUiList,
+  resolveOrgGatewayRpc,
 } from './gateway-rpc';
 import { runWithBuildChannel } from '$server/gateway-channel';
 
@@ -86,6 +87,21 @@ describe('gatewayCallForOrg', () => {
       'database unavailable',
     );
     expect(mockSystem).not.toHaveBeenCalled();
+  });
+});
+
+describe('resolveOrgGatewayRpc', () => {
+  it('returns both stamped gateway forms of the lease holder (spec 168 FR-02)', async () => {
+    mockTarget.mockResolvedValue({
+      gatewayId: 'gw-uuid',
+      serverId: 'legacy-server',
+      url: 'wss://org-gw',
+      token: 'tok',
+    });
+    const gateway = await resolveOrgGatewayRpc('org-A', 'dev');
+    expect(gateway.gatewayId).toBe('gw-uuid');
+    expect(gateway.serverId).toBe('legacy-server');
+    expect(mockTarget).toHaveBeenCalledWith('org-A', 'dev');
   });
 });
 

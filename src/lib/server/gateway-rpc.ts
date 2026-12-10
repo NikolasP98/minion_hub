@@ -322,6 +322,8 @@ type OrgRpcOptions = { timeoutMs?: number };
 
 export type OrgGatewayRpc = {
   gatewayId: string;
+  /** `legacy_server_id ?? id`: what ingest stamps on `messages.gateway_id` (spec 168). */
+  serverId: string;
   call<T = unknown>(
     method: string,
     params?: Record<string, unknown>,
@@ -345,6 +347,7 @@ export async function resolveOrgGatewayRpc(
     throw new Error(`No gateway is assigned to this organization for the ${channel} channel.`);
   return {
     gatewayId: target.gatewayId,
+    serverId: target.serverId,
     call: <T = unknown>(method: string, params = {}, opts?: OrgRpcOptions) =>
       gatewayCallWithCreds<T>(method, params, toWsUrl(target.url), target.token, opts),
   };
