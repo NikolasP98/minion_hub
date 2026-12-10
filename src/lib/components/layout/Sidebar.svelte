@@ -25,6 +25,8 @@
   import { navMode } from '$lib/state/ui/nav-mode.svelte';
   import { pluginNavState } from '$lib/state/plugin-nav.svelte';
   import { gw } from '$lib/state/gateway/gateway-data.svelte';
+  import { hostsState } from '$lib/state/features/hosts.svelte';
+  import { gatewayVersionLabel } from './gateway-version-label';
   import { canViewPath } from '$lib/access/can.svelte';
   import { persistScroll } from '$lib/actions/persist-scroll';
   import * as m from '$lib/paraglide/messages';
@@ -34,9 +36,14 @@
   import { tryUseActions } from '$lib/services/actions/context';
   import { conn } from '$lib/state/gateway/connection.svelte';
   import { loadingIndicator } from '$lib/state/ui/loading-indicator.svelte';
-  // Full version of the connected server (e.g. 2026.6.14-dev), shown beside the
-  // brand. Relocated from the agents-sidebar footer.
-  const serverVersion = $derived(gw.hello?.server?.version ?? null);
+  // Version of the connected gateway beside the brand, `dev-` prefixed on the
+  // dev channel. Same channel source as ProfileMenu's Build channel row.
+  const serverVersion = $derived(
+    gatewayVersionLabel(
+      gw.hello?.server?.version,
+      hostsState.activeChannel ?? hostsState.channels[0]?.channel ?? null,
+    ),
+  );
   // THE global busy signal (owner 2026-10-10: one subtle indicator; owner
   // 2026-10-23: on the section icon or the header divider, per Appearance —
   // spec 038). Fed by the action runtime (navigation + registered foreground
