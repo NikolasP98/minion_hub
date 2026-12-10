@@ -1,0 +1,201 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SendController, SEND_TIMEOUT_MS, settleFromResponse } from './send-controller.svelte';
+import { mergePageThread, type ServerThreadRow } from './thread-merge';
+
+const reply = { accountId: '51900000663', chatId: '+51911111111' };
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function respond(status: number, body: unknown) {
+  return new Response(JSON.stringify(body), { status });
+}
+
+function setup(...answers: Array<Response | Error | 'hang'>) {
+  const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+    const next = answers.shift() ?? respond(200, { outcome: 'accepted' });
+    if (next === 'hang')
+      return new Promise<Response>((_resolve, reject) =>
+        init?.signal?.addEventListener('abort', () => reject(new Error('aborted'))),
+      );
+    if (next instanceof Error) throw next;
+    return next;
+  });
+  const onSettled = vi.fn();
+  const onPoll = vi.fn();
+  const c = new SendController({ fetch: fetch as never, onSettled, onPoll });
+  const state = (id: string) => c.bubbles.get(id)?.state;
+  const body = (n: number) => JSON.parse(String(fetch.mock.calls[n][1]?.body));
+  return { c, fetch, onSettled, onPoll, state, body };
+}
+
+const flush = () => vi.advanceTimersByTimeAsync(0);
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+
+describe('page send controller (spec 168 FR-07)', () => {
+  it('T-B1: submit makes a pending bubble with a UUID v4 client ID and posts the page body', async () => {
+    const { c, state, body } = setup('hang');
+    const id = c.send(reply, 'hola');
+    expect(id).toMatch(UUID_V4);
+    expect(state(id)).toBe('pending');
+    await flush();
+    expect(body(0)).toEqual({ channel: 'whatsapp', ...reply, text: 'hola', clientId: id });
+    c.stop();
+  });
+
+  it('T-B2: accepted → sent, and the list and thread are refetched', async () => {
+    const { c, state, onSettled } = setup(respond(200, { outcome: 'accepted' }));
+    const id = c.send(reply, 'hola');
+    await flush();
+    expect(state(id)).toBe('sent');
+    expect(onSettled).toHaveBeenCalledTimes(1);
+  });
+
+  it('T-B3: refused → failed', async () => {
+    const { c, state } = setup(respond(422, { code: 'refused', reason: 'no_listener' }));
+    const id = c.send(reply, 'hola');
+    await flush();
+    expect(state(id)).toBe('failed');
+  });
+
+  it('T-B4: unknown → unconfirmed', async () => {
+    const { c, state } = setup(respond(202, { outcome: 'unknown' }));
+    const id = c.send(reply, 'hola');
+    await flush();
+    expect(state(id)).toBe('unconfirmed');
+  });
+
+  it('T-B5: no answer within 30 s, or a rejected fetch → unconfirmed', async () => {
+    const { c, state } = setup('hang', new TypeError('Failed to fetch'));
+    const slow = c.send(reply, 'uno');
+    await vi.advanceTimersByTimeAsync(SEND_TIMEOUT_MS - 1);
+    expect(state(slow)).toBe('pending');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(state(slow)).toBe('unconfirmed');
+    const offline = c.send(reply, 'dos');
+    await flush();
+    expect(state(offline)).toBe('unconfirmed');
+  });
+
+  it('T-B6: retry of failed goes pending with the same ID', async () => {
+    const { c, state, body } = setup(respond(422, { code: 'refused' }), 'hang');
+    const id = c.send(reply, 'hola');
+    await flush();
+    c.retry(id);
+    expect(state(id)).toBe('pending');
+    await flush();
+    expect(body(1).clientId).toBe(id);
+    c.stop();
+  });
+
+  it('T-B7: retry of unconfirmed takes the stored outcome; an error leaves it unconfirmed', async () => {
+    const { c, state, body } = setup(
+      respond(202, { outcome: 'unknown' }),
+      respond(409, { code: 'client_id_conflict' }),
+      respond(200, { outcome: 'accepted' }),
+    );
+    const id = c.send(reply, 'hola');
+    await flush();
+    c.retry(id);
+    await flush();
+    expect(state(id)).toBe('unconfirmed');
+    c.retry(id);
+    await flush();
+    expect(state(id)).toBe('sent');
+    expect([body(1).clientId, body(2).clientId]).toEqual([id, id]);
+  });
+
+  it('T-B8: send again keeps the old bubble and adds a new pending one with a new ID', async () => {
+    const { c, state, body } = setup(respond(202, { outcome: 'unknown' }), 'hang');
+    const id = c.send(reply, 'hola');
+    await flush();
+    const again = c.sendAgain(id)!;
+    expect(again).not.toBe(id);
+    expect(state(id)).toBe('unconfirmed');
+    expect(state(again)).toBe('pending');
+    await flush();
+    expect(body(1)).toMatchObject({ text: 'hola', clientId: again, chatId: reply.chatId });
+    c.stop();
+  });
+
+  it('T-B9: a thread read that returns the row decides a pending or unconfirmed bubble', () => {
+    const row = (clientId: string, sendState: ServerThreadRow['sendState']): ServerThreadRow => ({
+      clientId,
+      direction: 'outbound',
+      content: 'hola',
+      occurredAt: Date.UTC(2026, 11, 10),
+      accountId: reply.accountId,
+      senderName: null,
+      sendState,
+    });
+    const local = (clientId: string, state: 'pending' | 'unconfirmed') => ({
+      clientId,
+      accountId: reply.accountId,
+      chatId: reply.chatId,
+      content: 'hola',
+      occurredAt: new Date(Date.UTC(2026, 11, 10)).toISOString(),
+      state,
+    });
+    const merged = mergePageThread(
+      [row('a', 'sent'), row('b', 'unknown'), row('c', 'sent')],
+      [local('a', 'pending'), local('b', 'pending'), local('c', 'unconfirmed')],
+    );
+    expect(merged.map((m) => [m.clientId, m.state, m.local])).toEqual([
+      ['a', 'sent', false],
+      ['b', 'unconfirmed', false],
+      ['c', 'sent', false],
+    ]);
+  });
+
+  it('T-B10: an error code, or a 4xx without one, on a first attempt → failed', async () => {
+    const { c, state } = setup(
+      respond(503, { code: 'gateway_unavailable' }),
+      respond(403, { error: 'Forbidden' }),
+    );
+    const a = c.send(reply, 'uno');
+    await flush();
+    const b = c.send(reply, 'dos');
+    await flush();
+    expect([state(a), state(b)]).toEqual(['failed', 'failed']);
+  });
+
+  it('T-B11: a 5xx without a code → unconfirmed', async () => {
+    const { c, state } = setup(new Response('Internal Error', { status: 500 }));
+    const id = c.send(reply, 'hola');
+    await flush();
+    expect(state(id)).toBe('unconfirmed');
+    expect(settleFromResponse(502, null, false)).toBe('unconfirmed');
+  });
+
+  it('polls the thread every 3 s while a pending bubble is under 60 s old', async () => {
+    const { c, onPoll } = setup('hang');
+    c.send(reply, 'hola');
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(onPoll).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(30_000); // the 30 s timeout settles it
+    const polls = onPoll.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(onPoll.mock.calls.length).toBe(polls);
+    c.stop();
+  });
+
+  it('a scope change during a send keeps the bubble in its own thread', async () => {
+    const { c, state } = setup('hang');
+    const id = c.send(reply, 'hola');
+    const other = { accountId: '51900000111', chatId: '+51922222222' };
+    expect(c.bubblesFor(other.accountId, other.chatId)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(SEND_TIMEOUT_MS);
+    expect(state(id)).toBe('unconfirmed');
+    expect(c.bubblesFor(reply.accountId, reply.chatId).map((b) => b.clientId)).toEqual([id]);
+  });
+
+  it('New chat posts `to` and files the bubble under +digits', async () => {
+    const { c, body } = setup('hang');
+    const id = c.send({ accountId: reply.accountId, to: '+51 911 111 111' }, 'hola');
+    expect(c.bubblesFor(reply.accountId, '+51911111111').map((b) => b.clientId)).toEqual([id]);
+    await flush();
+    expect(body(0)).toMatchObject({ to: '+51 911 111 111' });
+    expect(body(0).chatId).toBeUndefined();
+    c.stop();
+  });
+});
