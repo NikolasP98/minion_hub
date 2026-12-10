@@ -2,6 +2,7 @@ import type { RequestHandler } from '@sveltejs/kit';
 import { json } from '@sveltejs/kit';
 import { error } from '@sveltejs/kit';
 import { requireTenantCtx } from '$server/auth/authorize';
+import { requireOrgCapability } from '$server/services/rbac.service';
 import {
   listMessages,
   listRecentConversations,
@@ -9,9 +10,9 @@ import {
 } from '$server/services/messages.service';
 
 export const GET: RequestHandler = async ({ locals, request, url }) => {
-  // TODO(handoff): apply inbox read permission and projection together with
-  // the topic change in meta: proposals/2026-12-08-whatsapp-persistent-hub-inbox.md.
   const ctx = requireTenantCtx(locals);
+  await requireOrgCapability(locals, 'crm', 'view');
+  const response = { headers: { 'cache-control': 'private, no-store' } };
   const num = (k: string) =>
     url.searchParams.get(k) ? Number(url.searchParams.get(k)) : undefined;
   const view = url.searchParams.get('view');
@@ -31,7 +32,7 @@ export const GET: RequestHandler = async ({ locals, request, url }) => {
       num('offset') ?? 0,
       { fresh },
     );
-    return json({ conversations });
+    return json({ conversations }, response);
   }
 
   // Omnichat dock: one conversation's messages, cached.
@@ -42,7 +43,7 @@ export const GET: RequestHandler = async ({ locals, request, url }) => {
     const rows = await listThreadMessages(ctx.tenantId, channel, chatId, num('limit') ?? 60, {
       fresh,
     });
-    return json({ messages: rows });
+    return json({ messages: rows }, response);
   }
 
   const rows = await listMessages(ctx.tenantId, {
@@ -56,5 +57,5 @@ export const GET: RequestHandler = async ({ locals, request, url }) => {
     offset: num('offset'),
   });
 
-  return json({ messages: rows });
+  return json({ messages: rows }, response);
 };

@@ -564,19 +564,16 @@
     timeline.filter((r) => r.kind === 'message' && r.channel === channelTab),
   );
 
-  // Match the timeline view's channel + external ID join only to route refreshes.
-  // The authorized contact load still resolves the record and all rendered data.
+  // The signal has no record identity. The existing authorized load does all
+  // record selection and supplies the rendered timeline.
   $effect(() => {
     const orgId = page.data.activeOrgId;
     if (!orgId) return;
     const watcher = watchMessageChanges({
       orgId,
+      profileId: page.data.user?.supabaseId,
       fallbackMs: 12_000,
       refresh: () => invalidate('crm:contact'),
-      matches: ({ channel, chatId }) =>
-        data.identities.some(
-          (identity) => identity.channel === channel && identity.externalId === chatId,
-        ),
     });
     return watcher.stop;
   });

@@ -9,6 +9,8 @@ import {
   insertMessagesInOwnedTransaction,
   type IngestRow,
 } from '$server/services/messages.service';
+import { buildCapabilities, resolveMemberRoleKeys } from '$server/services/rbac.service';
+import { runWithRequestCapabilities } from '$server/auth/effective-authority';
 import { GET } from '../../routes/api/messages/+server';
 
 vi.mock('$server/db/pg-ledger-client', () => ({
@@ -35,26 +37,29 @@ const org = '30000000-0000-4000-a000-000000000001';
 const otherOrg = '30000000-0000-4000-a000-000000000002';
 const member = '30000000-0000-4000-a000-000000000003';
 const otherMember = '30000000-0000-4000-a000-000000000004';
-const topic = `org:${org}:events`;
+const noCrmMember = '30000000-0000-4000-a000-000000000005';
+const parityMember = '30000000-0000-4000-a000-000000000006';
+const topicFor = (orgId: string, profileId: string) => `org:${orgId}:crm-messages:v1:${profileId}`;
+const topic = topicFor(org, member);
 
-let db: PGlite;
-let sql: ReturnType<typeof drizzle>;
-beforeAll(async () => {
-  db = new PGlite();
-  sql = drizzle(db);
-  // A fixture for the Realtime database boundary, not a socket emulator.
-  // realtime.send queues the real trigger's output in the same transaction.
-  await db.exec(`
-    set time zone 'UTC';
-    create schema auth;
-    create schema realtime;
+const hubSchema = `
     create role anon;
     create role authenticated;
-    create function auth.uid() returns uuid language sql stable
-      as $$ select current_setting('fixture.member')::uuid $$;
-    create function realtime.topic() returns text language sql stable
-      as $$ select current_setting('fixture.topic') $$;
-    create table public.organization_members (organization_id uuid, profile_id uuid);
+    create role service_role;
+    create table public.organization_members (organization_id uuid, profile_id uuid, role text);
+    create table public.organizations (
+      id uuid primary key, status text default 'active', role_model text default 'legacy',
+      default_role_key text
+    );
+    create table public.profiles (
+      id uuid primary key, role text default 'user', deletion_pending boolean default false
+    );
+    create table public.member_roles (org_id uuid, profile_id uuid, role_key text);
+    create table public.org_roles (org_id text, key text);
+    create table public.permission_rules (
+      org_id uuid, role_key text, module text, can_view boolean,
+      unique (org_id, role_key, module)
+    );
     create table public.messages (
       id uuid primary key default gen_random_uuid(), client_id text not null, org_id text not null,
       gateway_id text, direction text not null, channel text not null, account_id text,
@@ -63,6 +68,29 @@ beforeAll(async () => {
       success boolean, error text, occurred_at timestamptz, created_at timestamptz default now(),
       metadata jsonb default '{}'::jsonb, unique (org_id, client_id)
     );
+`;
+
+const permissionMigration = '20261209120000_crm_message_broadcast.sql';
+const realtimeHardening = '20260913200000_security_hardening.sql';
+const migration = (name: string) =>
+  readFileSync(new URL(`../../../supabase/migrations/${name}`, import.meta.url), 'utf8');
+
+let db: PGlite;
+let sql: ReturnType<typeof drizzle>;
+beforeAll(async () => {
+  db = new PGlite();
+  sql = drizzle(db);
+  await db.exec(hubSchema);
+  // A fixture for the Realtime database boundary, not a socket emulator.
+  // realtime.send queues the real trigger's output in the same transaction.
+  await db.exec(`
+    set time zone 'UTC';
+    create schema auth;
+    create schema realtime;
+    create function auth.uid() returns uuid language sql stable
+      as $$ select current_setting('fixture.member')::uuid $$;
+    create function realtime.topic() returns text language sql stable
+      as $$ select current_setting('fixture.topic') $$;
     create table realtime.messages (
       payload jsonb, event text, topic text, private boolean, extension text default 'broadcast'
     );
@@ -76,18 +104,26 @@ beforeAll(async () => {
   `);
   for (const name of [
     '20260725223000_messages_realtime_broadcast.sql',
-    '20260913200000_security_hardening.sql',
+    realtimeHardening,
+    permissionMigration,
   ]) {
-    await db.exec(
-      readFileSync(new URL(`../../../supabase/migrations/${name}`, import.meta.url), 'utf8'),
-    );
+    await db.exec(migration(name));
   }
-  await db.query('insert into public.organization_members values ($1, $2), ($3, $4)', [
-    org,
+  await db.query('insert into public.organizations(id) values ($1), ($2)', [org, otherOrg]);
+  await db.query('insert into public.profiles(id) values ($1), ($2), ($3), ($4)', [
     member,
-    otherOrg,
     otherMember,
+    noCrmMember,
+    parityMember,
   ]);
+  await db.query(
+    "insert into public.organization_members values ($1, $2, 'member'), ($3, $4, 'member'), ($1, $5, 'member')",
+    [org, member, otherOrg, otherMember, noCrmMember],
+  );
+  await db.query(
+    "insert into public.member_roles values ($1, $2, 'staff'), ($1, $3, 'custom-no-crm')",
+    [org, member, noCrmMember],
+  );
   configureCache({
     namespace: 'message-broadcast-fixture',
     backend: createBackend({ backend: 'memory' }),
@@ -130,67 +166,271 @@ interface Broadcast {
   private: boolean;
 }
 
-async function receive(profile: string) {
+async function receive(profile: string, requestedTopic = topic) {
   return db.transaction(async (tx) => {
     await tx.exec('set local role authenticated');
     await tx.query(
       "select set_config('fixture.member', $1, true), set_config('fixture.topic', $2, true)",
-      [profile, topic],
+      [profile, requestedTopic],
     );
     return (
       await tx.query<Broadcast>(
         'select payload, event, topic, private from realtime.messages where topic = $1',
-        [topic],
+        [requestedTopic],
       )
     ).rows;
   });
 }
 
-function read(view: string, tenantId: string, fresh = false) {
+function read(view: string, tenantId: string, fresh = false, profile: string | null = member) {
   const url = new URL(`https://hub.fixture.invalid/api/messages?${view}`);
-  return GET({
-    url,
-    request: new Request(url, { headers: fresh ? { 'cache-control': 'no-cache' } : {} }),
-    locals: { tenantCtx: { tenantId } },
-  } as Parameters<typeof GET>[0]);
+  const locals = {
+    tenantCtx: { tenantId },
+    user: profile ? { role: 'user', supabaseId: profile } : undefined,
+  };
+  const handle = () =>
+    GET({
+      url,
+      request: new Request(url, { headers: fresh ? { 'cache-control': 'no-cache' } : {} }),
+      locals,
+    } as Parameters<typeof GET>[0]);
+  if (!profile) return handle();
+  const capabilities = buildCapabilities(
+    [profile === noCrmMember ? 'custom-no-crm' : 'viewer'],
+    [],
+  );
+  return runWithRequestCapabilities({ orgId: tenantId, profileId: profile, capabilities }, handle);
 }
 
-describe('existing message Broadcast and authorized reads', () => {
-  it('does not persist a rolled-back signal, emits once on insert and ignores a retry', async () => {
+const queued = async () =>
+  (await db.query<Broadcast>('select payload, event, topic, private from realtime.messages')).rows;
+const hint = (topic: string) => ({ payload: {}, event: 'message.committed', topic, private: true });
+
+describe('CRM message Broadcast and authorized reads', () => {
+  it.each(['no realtime schema', 'realtime schema without messages'])(
+    'applies the migration and accepts a committed insert with %s',
+    async (fixture) => {
+      const disposable = new PGlite();
+      try {
+        await disposable.exec(hubSchema);
+        // The QA baseline restores the legacy function as supabase_admin.
+        // The runner owns public.messages but does not own that function.
+        await disposable.exec(migration(realtimeHardening));
+        await disposable.exec(`
+          create role baseline_owner;
+          create role migration_writer;
+          grant usage, create on schema public to baseline_owner, migration_writer;
+          alter function public.hub_broadcast_message_committed() owner to baseline_owner;
+          create trigger messages_realtime_broadcast after insert on public.messages
+          for each row execute function public.hub_broadcast_message_committed();
+          alter table public.messages owner to migration_writer;
+        `);
+        if (fixture === 'realtime schema without messages') {
+          await disposable.exec(
+            'create schema realtime; grant usage on schema realtime to migration_writer',
+          );
+        }
+        await disposable.exec('set role migration_writer');
+        await disposable.exec(migration(permissionMigration));
+        const { rows } = await disposable.query(`
+          select proname
+          from pg_trigger join pg_proc on tgfoid = pg_proc.oid
+          where tgrelid = 'public.messages'::regclass and tgname = 'messages_realtime_broadcast'
+        `);
+        expect(rows).toEqual([{ proname: 'hub_broadcast_crm_message_committed' }]);
+        await drizzle(disposable).transaction((tx) => ingest(tx, base));
+        expect((await disposable.query('select client_id from public.messages')).rows).toEqual([
+          { client_id: base.clientId },
+        ]);
+      } finally {
+        await disposable.close();
+      }
+    },
+  );
+
+  it('installs the CRM policy when Realtime exists without the legacy policy', async () => {
+    const disposable = new PGlite();
+    try {
+      await disposable.exec(hubSchema);
+      await disposable.exec(`
+        create schema realtime;
+        create table realtime.messages (extension text);
+        alter table realtime.messages enable row level security;
+      `);
+      await disposable.exec(migration(permissionMigration));
+      const { rows } = await disposable.query(`
+        select policyname, cmd, roles::text
+        from pg_policies
+        where schemaname = 'realtime' and tablename = 'messages'
+      `);
+      expect(rows).toEqual([
+        {
+          policyname: 'crm_readers_receive_hub_message_broadcasts',
+          cmd: 'SELECT',
+          roles: '{authenticated}',
+        },
+      ]);
+    } finally {
+      await disposable.close();
+    }
+  });
+
+  it('rolls back the signal and emits one private, ID-free event for a committed insert and retry', async () => {
     await expect(
       sql.transaction(async (tx) => {
         await ingest(tx, base);
         throw new Error('abort synthetic insert');
       }),
     ).rejects.toThrow('abort synthetic insert');
-    expect(await receive(member)).toEqual([]);
+    expect(await queued()).toEqual([]);
     expect((await db.query('select id from public.messages')).rows).toEqual([]);
 
     await sql.transaction((tx) => ingest(tx, base));
     await sql.transaction((tx) => ingest(tx, { ...base, success: false }));
-    const ledger = await db.query<{ id: string }>(
-      'select id from public.messages where client_id = $1',
-      [base.clientId],
-    );
-    expect(ledger.rows).toHaveLength(1);
-    expect(await receive(member)).toEqual([
-      {
-        payload: {
-          version: 1,
-          id: ledger.rows[0].id,
-          clientId: base.clientId,
-          channel: base.channel,
-          accountId: base.accountId,
-          chatId: base.chatId,
-          direction: base.direction,
-          occurredAt: '2026-12-08T12:00:00+00:00',
-        },
-        event: 'message.committed',
-        topic,
-        private: true,
-      },
+    const ledger = await db.query('select id from public.messages where client_id = $1', [
+      base.clientId,
     ]);
+    expect(ledger.rows).toHaveLength(1);
+    expect(await queued()).toEqual([hint(topic)]);
+    expect(await receive(member)).toEqual([hint(topic)]);
     expect(await receive(otherMember)).toEqual([]);
+    expect(await receive(noCrmMember)).toEqual([]);
+    expect(await receive(noCrmMember, topicFor(org, noCrmMember))).toEqual([]);
+    expect(await receive(member, `org:${org}:events`)).toEqual([]);
+  });
+
+  it('returns 403 on every exact GET view without CRM permission and 401 without a session', async () => {
+    for (const view of [
+      '',
+      'view=conversations',
+      'view=thread&channel=whatsapp&chatId=chat-fixture',
+    ]) {
+      await expect(read(view, org, true, noCrmMember)).rejects.toMatchObject({ status: 403 });
+    }
+    await expect(read('view=conversations', org, false, null)).rejects.toMatchObject({
+      status: 401,
+    });
+  });
+
+  it('stops publishing to an already admitted topic after its CRM access is revoked', async () => {
+    const before = await queued();
+    expect(before).toContainEqual(hint(topic));
+    await db.query("insert into public.permission_rules values ($1, 'staff', 'crm', false)", [org]);
+    try {
+      await sql.transaction((tx) => ingest(tx, { ...base, clientId: 'after-revoke' }));
+      // Inspect the producer queue as its owner, not behind the updated receive policy.
+      expect(await queued()).toEqual(before);
+      expect(await receive(member)).toEqual([]);
+    } finally {
+      await db.query(
+        "delete from public.permission_rules where org_id = $1 and role_key = 'staff'",
+        [org],
+      );
+    }
+  });
+
+  it('agrees with the canonical role resolver for defaults, overrides and organization-local assignments', async () => {
+    const cases = [
+      ...['owner', 'admin', 'manager', 'staff', 'viewer'].map((role) => ({
+        model: 'legacy',
+        roles: [role],
+        rules: [],
+      })),
+      { model: 'legacy', roles: [], rules: [] },
+      { model: 'legacy', roles: ['staff'], rules: [['staff', false]] },
+      { model: 'legacy', roles: ['staff', 'viewer'], rules: [['staff', false]] },
+      { model: 'legacy', roles: ['custom-no-crm'], rules: [] },
+      {
+        model: 'organization',
+        roles: ['owner', 'custom-other-org'],
+        rules: [['custom-other-org', true]],
+      },
+      { model: 'organization', roles: ['custom-local'], rules: [['custom-local', true]] },
+    ] as const;
+    await db.query("insert into public.organization_members values ($1, $2, 'member')", [
+      org,
+      parityMember,
+    ]);
+    await db.query("insert into public.org_roles values ($1, 'custom-local')", [org]);
+    try {
+      for (const entry of cases) {
+        await db.query(
+          "update public.organizations set role_model = $2, default_role_key = 'custom-local' where id = $1",
+          [org, entry.model],
+        );
+        await db.query('delete from member_roles where org_id = $1 and profile_id = $2', [
+          org,
+          parityMember,
+        ]);
+        await db.query('delete from permission_rules where org_id = $1', [org]);
+        for (const role of entry.roles)
+          await db.query('insert into member_roles values ($1, $2, $3)', [org, parityMember, role]);
+        for (const [key, view] of entry.rules)
+          await db.query("insert into permission_rules values ($1, $2, 'crm', $3)", [
+            org,
+            key,
+            view,
+          ]);
+
+        const roles = resolveMemberRoleKeys(
+          entry.roles,
+          'member',
+          entry.model as 'legacy' | 'organization',
+          ['custom-local'],
+        );
+        const expected = buildCapabilities(
+          roles,
+          entry.rules.map(([role_key, can_view]) => ({
+            role_key,
+            module: 'crm',
+            can_view,
+            can_create: false,
+            can_edit: false,
+            can_delete: false,
+            can_export: false,
+            can_manage: false,
+            if_owner: false,
+            field_level: 0,
+          })),
+        ).can('crm', 'view');
+        const { rows } = await db.query(
+          'select profile_id from public.hub_crm_message_recipients($1, $2)',
+          [org, parityMember],
+        );
+        expect(rows.length > 0, JSON.stringify(entry)).toBe(expected);
+      }
+      await db.query("update public.profiles set role = 'admin' where id = $1", [parityMember]);
+      expect(
+        (
+          await db.query('select profile_id from public.hub_crm_message_recipients($1, $2)', [
+            org,
+            parityMember,
+          ])
+        ).rows,
+      ).toEqual([{ profile_id: parityMember }]);
+      await db.query(
+        'delete from organization_members where organization_id = $1 and profile_id = $2',
+        [org, parityMember],
+      );
+      expect(
+        (
+          await db.query('select profile_id from public.hub_crm_message_recipients($1, $2)', [
+            org,
+            parityMember,
+          ])
+        ).rows,
+      ).toEqual([]);
+    } finally {
+      await db.query('delete from member_roles where org_id = $1 and profile_id = $2', [
+        org,
+        parityMember,
+      ]);
+      await db.query('delete from permission_rules where org_id = $1', [org]);
+      await db.query(
+        "update public.organizations set role_model = 'legacy', default_role_key = null where id = $1",
+        [org],
+      );
+    }
   });
 
   it('reads committed rows before cache invalidation, while keeping the same organization scope', async () => {
@@ -222,5 +462,28 @@ describe('existing message Broadcast and authorized reads', () => {
     });
     expect(await (await read(list, otherOrg, true)).json()).toEqual({ conversations: [] });
     expect(await (await read(thread, otherOrg, true)).json()).toEqual({ messages: [] });
+  });
+
+  it('sends one hint per allowed recipient for a multi-row, multi-org insert', async () => {
+    const before = await queued();
+    await db.query(
+      `insert into public.messages (client_id, org_id, channel, direction) values
+        ('bulk-a', $1, 'whatsapp', 'inbound'), ('bulk-a-2', $1, 'whatsapp', 'inbound'),
+        ('bulk-b', $2, 'whatsapp', 'inbound')`,
+      [org, otherOrg],
+    );
+    expect((await queued()).slice(before.length)).toEqual(
+      expect.arrayContaining([hint(topic), hint(topicFor(otherOrg, otherMember))]),
+    );
+    expect(await queued()).toHaveLength(before.length + 2);
+  });
+
+  it('does not grant a direct audience-list function to authenticated users', async () => {
+    const { rows } = await db.query(
+      `select has_function_privilege(
+         'authenticated', 'public.hub_crm_message_recipients(uuid,uuid)', 'EXECUTE'
+       ) as allowed`,
+    );
+    expect(rows).toEqual([{ allowed: false }]);
   });
 });

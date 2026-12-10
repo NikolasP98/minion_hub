@@ -907,6 +907,24 @@ jobs:
         # counts each page recorded against tests/ui-audit/a11y-ledger.json (decrease-only).
         run: bun run a11y --only pages --ci
 
+      - name: Home chat dock and direct read require CRM view
+        id: home-crm-dock
+        timeout-minutes: 5
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/qa-playwright-browsers
+          E2E_BASE_URL: http://127.0.0.1:5199
+        run: bun scripts/qa/home-crm-dock-smoke.ts
+
+      - name: Retain synthetic Home chat dock evidence
+        if: always() && steps.home-crm-dock.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: home-crm-dock-permissions
+          path: |
+            test-results/ui-audit/home-crm-dock/receipt.json
+            test-results/ui-audit/home-crm-dock/*.png
+          if-no-files-found: error
+
       - name: Retain the conformance run artifacts, summary and failing screenshots
         if: always()
         uses: actions/upload-artifact@v4

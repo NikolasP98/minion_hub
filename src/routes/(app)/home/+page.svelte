@@ -114,6 +114,7 @@
   import { Button, iconSizes } from '$lib/components/ui';
   import { PageShell } from '$lib/components/ui/foundations';
   import { hasFeature } from '$lib/access/premium';
+  import { canAct } from '$lib/access/can.svelte';
 
   import { floatingLayer } from '$lib/components/ui/floating-layer.svelte';
   const { data }: { data: PageData } = $props();
@@ -141,6 +142,9 @@
   // an empty dock would leave no surface to right-click it back.
   const DOCK_SECTIONS_KEY = 'minion-home-dock-sections';
   const dockSections = $state({ notes: true, omni: true });
+  const canReadCrm = $derived(canAct('crm', 'view'));
+  const showNotesDock = $derived(dockSections.notes || !canReadCrm);
+  const showChatDock = $derived(dockSections.omni && canReadCrm);
   $effect(() => {
     if (typeof localStorage === 'undefined') return;
     try {
@@ -167,6 +171,7 @@
   // Dock context menu (right-click). Text-editing surfaces keep the native menu.
   let dockMenu = $state<{ x: number; y: number } | null>(null);
   function onDockContextMenu(e: MouseEvent) {
+    if (!canReadCrm) return;
     const t = e.target as HTMLElement | null;
     if (t?.closest('input, textarea, [contenteditable="true"]')) return;
     e.preventDefault();
@@ -1374,19 +1379,19 @@
   <div
     class="notes-dock"
     class:collapsed={!notesState.open}
-    class:has-omni={dockSections.notes && dockSections.omni}
+    class:has-omni={showNotesDock && showChatDock}
     oncontextmenu={onDockContextMenu}
   >
-    {#if dockSections.notes}
+    {#if showNotesDock}
       <NotesPanel />
     {/if}
-    {#if dockSections.omni}
+    {#if showChatDock}
       <OmnichatDock rail={!notesState.open} />
     {/if}
   </div>
 </PageShell>
 
-{#if dockMenu}
+{#if dockMenu && canReadCrm}
   <div
     use:floatingLayer
     class="dock-menu"
