@@ -7,13 +7,14 @@
  * changes a column type, or drops a constraint/index the same file does not
  * re-create — unless the PR has the `contract-step` label (and its body names
  * the release that stopped using what is removed). See AGENTS.md.
+ * Also fails duplicate migration versions across the checkout, regardless of labels.
  *
  * Usage:
  *   bun scripts/qa/check-migration-compat.ts --base HEAD^1
  *     — CI mode (same diff/label source as check-migration-seed-pairing.ts)
  *   bun scripts/qa/check-migration-compat.ts --files a.sql b.sql --labels contract-step
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { changedFilesFromGit, readPrEvent } from './check-migration-seed-pairing';
@@ -21,6 +22,41 @@ import { changedFilesFromGit, readPrEvent } from './check-migration-seed-pairing
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const MIGRATION_RE = /^supabase\/migrations\/.*\.sql$/;
 export const CONTRACT_STEP_LABEL = 'contract-step';
+
+// These exact pairs predate this gate. A third file or a replacement is not exempt.
+const HISTORICAL_VERSION_COLLISIONS = new Map<string, readonly string[]>([
+  [
+    '20260725030000',
+    ['20260725030000_fin_product_components.sql', '20260725030000_qdrant_owned_embeddings.sql'],
+  ],
+  [
+    '20261204120000',
+    [
+      '20261204120000_sched_event_kinds_default_fill.sql',
+      '20261204120000_whatsapp_number_claims.sql',
+    ],
+  ],
+]);
+
+export function duplicateMigrationVersions(filenames: readonly string[]): string[][] {
+  const byVersion = new Map<string, string[]>();
+  for (const file of filenames.filter((name) => name.endsWith('.sql')).sort()) {
+    // Match the version key used by scripts/db-migrate.ts.
+    const version = file.replace(/_.*/, '');
+    const group = byVersion.get(version) ?? [];
+    group.push(file);
+    byVersion.set(version, group);
+  }
+  return Array.from(byVersion.entries())
+    .filter(([version, files]) => {
+      if (files.length < 2) return false;
+      const historical = HISTORICAL_VERSION_COLLISIONS.get(version);
+      return (
+        historical?.length !== files.length || !historical.every((file) => files.includes(file))
+      );
+    })
+    .map(([, files]) => files);
+}
 
 const CONTRACTING: ReadonlyArray<[string, RegExp]> = [
   ['drop column', /\bdrop\s+column\b/],
@@ -72,6 +108,14 @@ export function evaluateCompat(input: {
 }
 
 function main(): void {
+  const duplicates = duplicateMigrationVersions(readdirSync(join(ROOT, 'supabase', 'migrations')));
+  if (duplicates.length > 0) {
+    console.error(
+      'check-migration-compat FAILED — duplicate migration versions (the ledger applies only one file per version):\n' +
+        duplicates.map((files) => `  - ${files.join(', ')}`).join('\n'),
+    );
+    process.exit(1);
+  }
   const argv = process.argv.slice(2);
   const at = (flag: string) => argv.indexOf(flag);
   let changed: string[];
