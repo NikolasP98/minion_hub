@@ -11,7 +11,9 @@ import {
  * `app_ledger` before dispatch and stays invisible to chat-keyed readers until finalized.
  */
 let requestDb: postgres.Sql;
-const enqueueConversationBrainChanges = vi.fn(async () => null);
+const { enqueueConversationBrainChanges } = vi.hoisted(() => ({
+  enqueueConversationBrainChanges: vi.fn(async () => null),
+}));
 
 vi.mock('$server/db/pg-pool', async (load) => ({
   ...(await load<typeof import('$server/db/pg-pool')>()),
