@@ -26,8 +26,8 @@ type BroadcastEnvelope = {
 };
 
 type OrgChannelEntry = {
-  client: SupabaseClient;
-  channel: RealtimeChannel;
+  connection?: { client: SupabaseClient; channel: RealtimeChannel };
+  retry?: ReturnType<typeof setTimeout>;
   handlers: Map<string, Set<EventHandler>>;
   statusHandlers: Set<StatusHandler>;
   status: OrgRealtimeStatus;
@@ -35,6 +35,8 @@ type OrgChannelEntry = {
 };
 
 const orgChannels = new Map<string, OrgChannelEntry>();
+const leaving = new Map<string, Promise<unknown>>();
+const JOIN_RETRY_MS = 5_000;
 
 export function orgRealtimeTopic(orgId: string): string {
   return `org:${orgId}:events`;
@@ -52,47 +54,72 @@ function setStatus(entry: OrgChannelEntry, status: OrgRealtimeStatus, error?: Er
   for (const handler of entry.statusHandlers) handler(status, error);
 }
 
-function createOrgChannel(orgId: string): OrgChannelEntry {
-  const client = supabaseBrowser() as SupabaseClient;
-  const channel = client.channel(orgRealtimeTopic(orgId), {
-    config: { private: true },
+function leaveOrgChannel(orgId: string, entry: OrgChannelEntry): void {
+  if (!entry.connection) return;
+  const { client, channel } = entry.connection;
+  entry.connection = undefined;
+  const pending = client.removeChannel(channel).catch(() => {});
+  leaving.set(orgId, pending);
+  void pending.then(() => {
+    if (leaving.get(orgId) === pending) leaving.delete(orgId);
   });
-  const entry: OrgChannelEntry = {
-    client,
-    channel,
-    handlers: new Map(),
-    statusHandlers: new Set(),
-    status: 'CONNECTING',
-    closed: false,
-  };
+}
 
-  channel.on('broadcast', { event: '*' }, (envelope) => dispatch(entry, envelope));
+function retryJoin(orgId: string, entry: OrgChannelEntry): void {
+  if (entry.closed || entry.retry !== undefined) return;
+  entry.retry = setTimeout(() => {
+    entry.retry = undefined;
+    void joinOrgChannel(orgId, entry);
+  }, JOIN_RETRY_MS);
+}
 
-  // Supabase-js keeps this token updated after auth refreshes. Calling setAuth
-  // before the first private-channel join also covers a session restored from
-  // the SSR cookie on initial hydration.
-  void client.realtime
-    .setAuth()
-    .then(() => {
-      if (entry.closed) return;
-      channel.subscribe((status, error) => {
-        if (entry.closed) return;
-        setStatus(entry, status as OrgRealtimeStatus, error);
-      });
-    })
-    .catch((error: unknown) => {
-      if (entry.closed) return;
-      setStatus(entry, 'CHANNEL_ERROR', error instanceof Error ? error : new Error(String(error)));
+async function joinOrgChannel(orgId: string, entry: OrgChannelEntry): Promise<void> {
+  try {
+    // The SDK reuses a channel with the same topic until its leave completes.
+    const previous = leaving.get(orgId);
+    if (previous) await previous;
+    if (entry.closed) return;
+    const client = supabaseBrowser() as SupabaseClient;
+    // Covers the SSR-restored session on first join. The SDK updates the token
+    // on subsequent auth changes.
+    await client.realtime.setAuth();
+    if (entry.closed) return;
+    // TODO(handoff): replace the membership-only message IDs with an inbox-scoped,
+    // ID-free signal. See meta: proposals/2026-12-08-whatsapp-persistent-hub-inbox.md (slice 2).
+    const channel = client.channel(orgRealtimeTopic(orgId), { config: { private: true } });
+    entry.connection = { client, channel };
+    channel.on('broadcast', { event: '*' }, (envelope) => {
+      if (entry.connection?.channel === channel) dispatch(entry, envelope);
     });
-
-  return entry;
+    channel.subscribe((status, error) => {
+      if (entry.connection?.channel !== channel) return;
+      // Supabase retries timeout/socket errors on the same channel. A terminal
+      // close removes it from the client and needs a new join.
+      if (status === 'CLOSED') {
+        entry.connection = undefined;
+        retryJoin(orgId, entry);
+      }
+      setStatus(entry, status, error);
+    });
+  } catch (error) {
+    if (entry.closed) return;
+    leaveOrgChannel(orgId, entry);
+    setStatus(entry, 'CHANNEL_ERROR', error instanceof Error ? error : new Error(String(error)));
+    retryJoin(orgId, entry);
+  }
 }
 
 function ensureOrgChannel(orgId: string): OrgChannelEntry {
   const existing = orgChannels.get(orgId);
   if (existing) return existing;
-  const entry = createOrgChannel(orgId);
+  const entry: OrgChannelEntry = {
+    handlers: new Map(),
+    statusHandlers: new Set(),
+    status: 'CONNECTING',
+    closed: false,
+  };
   orgChannels.set(orgId, entry);
+  void joinOrgChannel(orgId, entry);
   return entry;
 }
 
@@ -102,7 +129,8 @@ function releaseOrgChannel(orgId: string, entry: OrgChannelEntry): void {
   if (orgChannels.get(orgId) !== entry) return;
   entry.closed = true;
   orgChannels.delete(orgId);
-  void entry.client.removeChannel(entry.channel);
+  clearTimeout(entry.retry);
+  leaveOrgChannel(orgId, entry);
 }
 
 /**

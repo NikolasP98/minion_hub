@@ -72,11 +72,7 @@
   import { canAct, hasFeature } from '$lib/access/can.svelte';
   import { bookingHref } from '$lib/components/scheduling/kit/booking-href';
   import { floatingLayer } from '$lib/components/ui/floating-layer.svelte';
-  import {
-    subscribeMessageCommitted,
-    type MessageCommittedEvent,
-    type OrgRealtimeStatus,
-  } from '$lib/realtime/org-events';
+  import { watchMessageChanges } from '$lib/realtime/message-refresh';
 
   type PageData = Granted<LoadedPageData['crm']>;
   const stageOpt = createOptimistic<string>();
@@ -568,65 +564,21 @@
     timeline.filter((r) => r.kind === 'message' && r.channel === channelTab),
   );
 
-  const REALTIME_COALESCE_MS = 100;
-  const FALLBACK_REFRESH_MS = 5 * 60_000;
-  let scheduledContactRefresh: ReturnType<typeof setTimeout> | null = null;
-  let realtimeStatus = $state<OrgRealtimeStatus>('CLOSED');
-
-  function messageBelongsToContact(event: MessageCommittedEvent): boolean {
-    if (!event.chatId) return false;
-    return data.identities.some(
-      (identity) => identity.channel === event.channel && identity.externalId === event.chatId,
-    );
-  }
-
-  function scheduleContactRefresh() {
-    if (scheduledContactRefresh) return;
-    scheduledContactRefresh = setTimeout(() => {
-      scheduledContactRefresh = null;
-      void invalidate('crm:contact');
-    }, REALTIME_COALESCE_MS);
-  }
-
-  // Database-originated Broadcast is a change signal only. The canonical
-  // SvelteKit load still applies owner scope, field masking, and timeline
-  // pagination. Exact channel/chat identity filtering prevents every message in
-  // a busy org from refetching every open contact page.
+  // Match the timeline view's channel + external ID join only to route refreshes.
+  // The authorized contact load still resolves the record and all rendered data.
   $effect(() => {
     const orgId = page.data.activeOrgId;
     if (!orgId) return;
-    const unsubscribe = subscribeMessageCommitted(
+    const watcher = watchMessageChanges({
       orgId,
-      (event) => {
-        if (messageBelongsToContact(event)) scheduleContactRefresh();
-      },
-      (status) => {
-        realtimeStatus = status;
-        if (status === 'SUBSCRIBED') scheduleContactRefresh();
-      },
-    );
-    return () => {
-      unsubscribe();
-      realtimeStatus = 'CLOSED';
-      if (scheduledContactRefresh) clearTimeout(scheduledContactRefresh);
-      scheduledContactRefresh = null;
-    };
-  });
-
-  // Slow self-heal for Realtime outages/missed events. Visibility regain
-  // refreshes immediately; the old twelve-second foreground poll is removed.
-  $effect(() => {
-    const refreshVisible = () => {
-      if (!document.hidden) invalidate('crm:contact');
-    };
-    const onVisibilityChange = () => refreshVisible();
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    const fallbackMs = realtimeStatus === 'SUBSCRIBED' ? FALLBACK_REFRESH_MS : 12_000;
-    const iv = setInterval(refreshVisible, fallbackMs);
-    return () => {
-      clearInterval(iv);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-    };
+      fallbackMs: 12_000,
+      refresh: () => invalidate('crm:contact'),
+      matches: ({ channel, chatId }) =>
+        data.identities.some(
+          (identity) => identity.channel === channel && identity.externalId === chatId,
+        ),
+    });
+    return watcher.stop;
   });
 
   // ── Left-column layout (EditableGrid; one shared layout for the detail page) ─

@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { Activity } from 'lucide-svelte';
+import { page } from '$app/state';
 
 import AgentGroupHeader from '$lib/components/agents/AgentGroupHeader.svelte';
 import AgentDashboard from '$lib/components/agents/AgentDashboard.svelte';
@@ -47,6 +48,7 @@ vi.mock('$lib/state/features/agent-groups.svelte', async (orig) => ({
     { id: 'g1', name: 'Grouped', sortOrder: 0, memberAgentIds: ['a1'] },
   ],
 }));
+vi.mock('$lib/realtime/org-events', () => ({ subscribeMessageCommitted: () => () => {} }));
 
 type Mounted = {
   el: HTMLElement;
@@ -298,7 +300,9 @@ const sites: Site[] = [
             : okJson({ messages: [] }),
         ),
       );
-      notesState.open = true; // the dock only polls while the notes panel is open
+      (page.data as Record<string, unknown>).activeOrgId = 'org-keyboard-fixture';
+      vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+      notesState.open = true;
       const v = render(OmnichatDock);
       await vi.waitFor(() => {
         if (!q(v.container, '.row[role="button"]')) throw new Error('rows not loaded');
@@ -371,6 +375,7 @@ const inertCtx: object = new Proxy({}, { get: () => () => inertCtx, set: () => t
 HTMLCanvasElement.prototype.getContext = (() => inertCtx) as never;
 afterEach(() => {
   cleanup();
+  delete (page.data as Record<string, unknown>).activeOrgId;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   conn.connected = false;
