@@ -60,7 +60,8 @@ const devId = randomUUID();
 const localPrdId = randomUUID();
 const incumbentId = randomUUID();
 const alternateId = randomUUID();
-const gatewayIds = [devId, localPrdId, incumbentId, alternateId];
+const foreignPrdId = randomUUID();
+const gatewayIds = [devId, localPrdId, incumbentId, alternateId, foreignPrdId];
 const devClientId = 'whatsapp:' + slot + ':' + marker;
 const prdClientId = 'whatsapp:' + ordinary + ':' + marker;
 const noticeKey = ['wa-dev-copy', incumbentId, digits].join(':');
@@ -427,20 +428,22 @@ try {
   );
   await startTransport();
   await sql.begin(async (tx) => {
-    // A Dev copy needs the production holder in its own organisation, so all four
-    // share one. A lease is one per organisation and channel: only the selected pair holds it.
+    // A Dev copy needs the production holder in its own organisation, so the incumbent
+    // shares ORG_BUSINESS, unleased (a lease is one per organisation and channel).
+    // ORG_PERSONAL keeps a leased dev and prd pair for the foreign-organisation checks.
     for (const [id, org, channel, label, leased] of [
       [devId, ORG_BUSINESS, 'dev', 'QA Dev pairing', true],
       [localPrdId, ORG_BUSINESS, 'prd', 'QA ordinary pairing', true],
       [incumbentId, ORG_BUSINESS, 'prd', 'QA incumbent', false],
-      [alternateId, ORG_BUSINESS, 'dev', 'QA alternate', false],
+      [alternateId, ORG_PERSONAL, 'dev', 'QA alternate', true],
+      [foreignPrdId, ORG_PERSONAL, 'prd', 'QA foreign organization', true],
     ] as const) {
       const secret = tokens.get(id);
       assert(secret);
       const sealed = sealSecret(secret);
       await tx.unsafe(
         'insert into gateway (id, org_id, name, url, token_ciphertext, token_iv, auth_mode, channel) values ($1,$2,$3,$4,$5,$6,$7,$8)',
-        // url+org+channel is unique; the unleased pair is never dialled, so a path suffices.
+        // url+org+channel is unique; the unleased incumbent is never dialled, so a path suffices.
         [
           id,
           org,
@@ -563,15 +566,16 @@ try {
   );
   await expect(panel.getByText('Scan with WhatsApp', { exact: true })).toBeVisible();
   assert.equal(await pattern.getAttribute('d'), currentPattern);
+  assert.deepEqual(
+    await postResult(alternateId, 'claim', claimBody(altSlot, 'claim-dev-copy')),
+    { claimed: false },
+    "Another organisation's Dev gateway is refused without holder data",
+  );
+  await copyCount(0);
   assert.deepEqual(await postResult(devId, 'claim', claimBody(slot, 'claim-dev-copy')), {
     claimed: true,
     mode: 'dev-copy',
   });
-  assert.deepEqual(
-    await postResult(alternateId, 'claim', claimBody(altSlot, 'claim-dev-copy')),
-    { claimed: false },
-    'A second Dev claimant is refused without holder data',
-  );
   await primaryIntact();
   await copyCount(1);
   const info = await notices();
