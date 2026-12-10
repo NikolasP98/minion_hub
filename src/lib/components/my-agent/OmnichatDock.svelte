@@ -41,7 +41,7 @@
   import { browser } from '$app/environment';
   import { page } from '$app/state';
   import { invalidate } from '$app/navigation';
-  import { canAct } from '$lib/access/can.svelte';
+  import { canAct, canViewPath } from '$lib/access/can.svelte';
   import { Button, EmptyState, Spinner, iconSizes } from '$lib/components/ui';
   import { buttonKeys } from '$lib/a11y/button-keys';
   import * as m from '$lib/paraglide/messages';
@@ -72,6 +72,8 @@
   const { rail = false }: Props = $props();
 
   const canRead = $derived(canAct('crm', 'view'));
+  // Spec 168 FR-01: the dock is how members without channels:view reach the WhatsApp page.
+  const canOpenWhatsApp = $derived(canViewPath('/channels/whatsapp'));
   const orgId = $derived(canRead ? (page.data.activeOrgId ?? null) : null);
   const viewerId = $derived(page.data.user?.supabaseId ?? page.data.user?.id);
   const initialCache = untrack(() =>
@@ -374,6 +376,11 @@
           <MessagesSquare size={iconSizes.md} />
           <span>{m.omni_panelTitle()}</span>
         </div>
+        {#if canOpenWhatsApp}
+          <a class="open-wa t-caption" href="/channels/whatsapp" data-testid="omni-open-whatsapp">
+            {m.omni_openWhatsApp()}
+          </a>
+        {/if}
         {#if channels.length > 0}
           <div class="chan-filter">
             {#each channels as ch (ch)}
@@ -590,6 +597,16 @@
   }
 
   /* Header channel filter icons. */
+  .open-wa {
+    margin-inline-start: auto;
+    margin-inline-end: var(--space-2);
+    color: var(--color-accent);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .open-wa:hover {
+    text-decoration: underline;
+  }
   .chan-filter {
     display: flex;
     align-items: center;

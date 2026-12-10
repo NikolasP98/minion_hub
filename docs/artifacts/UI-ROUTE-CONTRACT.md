@@ -129,3 +129,16 @@ The button calls `GET /api/pos/contacts/[id]/next-offers` on demand. The old
 CRM API path has no handler. The POS GET authorizes and reads within its own
 org-scoped read-only repeatable-read transaction. It does not share the
 ambient transaction used by neighboring POS GET routes.
+
+### WhatsApp chat (spec 168 S1)
+
+`/channels/whatsapp` is a hub-native `master-detail` screen (family
+`business-operations`) gated by `crm:view`; sending goes through
+`POST /api/messages/send` (CRM edit). The static route shadows
+`/channels/[id]` for `whatsapp`. The plugin control center it used to be now
+lives at `/channels/whatsapp/diagnostics` (`channels:view`, the `ai`
+entitlement gate, and still admin-only under `ADMIN_ONLY_PAGES`). Only the
+exact `/channels/whatsapp` path is exempt from that table. `channelHref` takes
+a required `canChat` argument so the card and side menu send viewers who cannot
+open the chat to diagnostics (with `ai`) or comms settings (without). The Home
+dock header links to the chat when `canViewPath('/channels/whatsapp')`.

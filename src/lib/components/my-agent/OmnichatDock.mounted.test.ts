@@ -241,4 +241,12 @@ describe('home dock message freshness', () => {
     await advance(150);
     expect(screen.getByText('Recovered on tab visibility')).toBeTruthy();
   });
+
+  it('offers Open WhatsApp to a crm:view member without channels:view (spec 168 SC-01d)', async () => {
+    render(OmnichatDock);
+    await advance(150);
+    const link = screen.getByTestId('omni-open-whatsapp');
+    expect(link.getAttribute('href')).toBe('/channels/whatsapp');
+    expect(screen.getByText('Initial conversation')).toBeTruthy();
+  });
 });

@@ -588,6 +588,18 @@ export const ROUTE_DESIGN_MANIFEST: readonly RouteDesignMeta[] = [
     states: MUTATING_DETAIL_STATES,
   }),
   screen('/channels/gmail', 'Gmail channel', 'platform-reliability', 'form-settings'),
+  // Spec 168: the hub-native WhatsApp chat; the plugin control center moved under it.
+  screen('/channels/whatsapp', 'WhatsApp', 'business-operations', 'master-detail'),
+  screen(
+    '/channels/whatsapp/diagnostics',
+    'WhatsApp diagnostics',
+    'platform-reliability',
+    'record-detail',
+    {
+      fixtureId: 'plugin-channel-detail',
+      states: MUTATING_DETAIL_STATES,
+    },
+  ),
   screen('/config', 'Gateway configuration', 'platform-reliability', 'workspace-editor'),
   screen('/killswitches', 'Kill switches', 'platform-reliability', 'collection'),
   screen('/notifications', 'Notifications', 'platform-reliability', 'collection'),

@@ -9,6 +9,7 @@ import { page } from '$app/state';
 import { adminOnlyUrlHidden, canViewPath } from '$lib/access/can.svelte';
 import { utilityLinks } from '$lib/components/layout/utility-links';
 import { adminOnlyPageHidden } from './platform-admin-methods';
+import { channelHref } from '$lib/components/channels/channel-href';
 
 const nav = vi.hoisted(() => ({
   config: { sections: [] as unknown[], builtinSections: {} as Record<string, unknown[]> },
@@ -43,6 +44,7 @@ const ADMIN_PAGES = [
   '/prompt',
   '/plugins/some-plugin',
   '/channels/whatsapp-crm',
+  '/channels/whatsapp/diagnostics',
   '/sessions/agent%3Aa%3Amain/debug',
   '/agents/workshop/compare',
   '/agents/workshop/groupchat',
@@ -75,6 +77,8 @@ describe('admin-only pages (nav entry + URL)', () => {
       '/flow-editor/skills/s1',
       '/flow-editor/master/m1',
       '/channels/gmail',
+      '/channels/whatsapp',
+      '/channels/whatsapp/',
       '/sessions',
       '/plugins',
       '/workforce/reliability',
@@ -114,5 +118,21 @@ describe('admin-only pages (nav entry + URL)', () => {
     } finally {
       nav.config = { sections: [], builtinSections: {} };
     }
+  });
+
+  it('a crm:view member keeps the WhatsApp chat after the switch; diagnostics stays hidden (spec 168 SC-01f)', () => {
+    setup('false', { user: { role: 'user' }, permissions: { permissions: ['crm:view'] } });
+    expect(canViewPath('/channels/whatsapp')).toBe(true);
+    expect(canViewPath('/channels/whatsapp/diagnostics')).toBe(false);
+    const card = channelHref('whatsapp', true, canViewPath('/channels/whatsapp'));
+    expect(card).toBe('/channels/whatsapp');
+    expect(adminOnlyPageHidden(card)).toBe(false);
+  });
+
+  it('a member without crm:view gets diagnostics as the WhatsApp target, so no card after the switch', () => {
+    setup('false', { user: { role: 'user' }, permissions: { permissions: ['channels:view'] } });
+    const card = channelHref('whatsapp', true, canViewPath('/channels/whatsapp'));
+    expect(card).toBe('/channels/whatsapp/diagnostics');
+    expect(adminOnlyPageHidden(card)).toBe(true);
   });
 });

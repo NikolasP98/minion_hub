@@ -8259,5 +8259,6 @@
   "waChat_openChat": "Abrir chat",
   "waChat_chooseChat": "Elige un chat",
   "waChat_listLabel": "Chats",
-  "waChat_newChatEmpty": "Escribe el primer mensaje"
+  "waChat_newChatEmpty": "Escribe el primer mensaje",
+  "omni_openWhatsApp": "Abrir WhatsApp"
 }
