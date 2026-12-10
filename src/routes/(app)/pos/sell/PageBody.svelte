@@ -830,7 +830,8 @@
           onClick: () => void goto('/pos/history?review=service-correction'),
         },
       });
-    if (code === 'booking_service_not_allowed') return toastError(m.sched_correction_error_manual());
+    if (code === 'booking_service_not_allowed')
+      return toastError(m.sched_correction_error_manual());
     if (code === 'insufficient_stock') {
       const items =
         (failure as { items?: { itemName: string; requested: number; available: number }[] })

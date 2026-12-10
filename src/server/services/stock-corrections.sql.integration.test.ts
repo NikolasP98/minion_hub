@@ -219,22 +219,39 @@ describe('stock corrections against PostgreSQL', () => {
       (${wd.org},${target},${wd.L},1)`;
     await owner`insert into sched_bookings (id,org_id,uid,event_type_id,product_id,resource_id,party_id,status,start_time,end_time)
       values (${booking},${wd.org},'checkout-switch',${oldEvent},${original},${resource},${party},'accepted',now(),now()+interval '30 minutes')`;
-    await accrueConsumption(wd.ownerCtx, { source: 'booking', sourceId: booking, finProductId: original });
+    await accrueConsumption(wd.ownerCtx, {
+      source: 'booking',
+      sourceId: booking,
+      finProductId: original,
+    });
 
     const settings = await getPosSettings(wd.ownerCtx);
     expect(settings.emission.mode).toBe('off');
     const ticketId = randomUUID();
-    const sale = (product: string) => submitTicket(wd.ownerCtx, {
-      ticketId, partyId: party, actor: actorOf(wd.boss),
-      paymentPolicyRevision: settings.paymentPolicyRevision,
-      payments: [{ method: 'cash', amount: 850, tendered: 850 }],
-      lines: [{
-        kind: 'service', finProductId: product, bookingId: booking, description: 'Service',
-        qty: 1, unitPrice: 900, discount: 50, bookingServiceChange: { fromProductId: original },
-      }],
-    });
-    const identity = () => owner`select product_id, event_type_id from sched_bookings where org_id=${wd.org} and id=${booking}`;
-    const accrued = () => owner`select item_id, status, qty::text from stk_accruals where org_id=${wd.org} and source='booking' and source_id=${booking} and status='open'`;
+    const sale = (product: string) =>
+      submitTicket(wd.ownerCtx, {
+        ticketId,
+        partyId: party,
+        actor: actorOf(wd.boss),
+        paymentPolicyRevision: settings.paymentPolicyRevision,
+        payments: [{ method: 'cash', amount: 850, tendered: 850 }],
+        lines: [
+          {
+            kind: 'service',
+            finProductId: product,
+            bookingId: booking,
+            description: 'Service',
+            qty: 1,
+            unitPrice: 900,
+            discount: 50,
+            bookingServiceChange: { fromProductId: original },
+          },
+        ],
+      });
+    const identity = () =>
+      owner`select product_id, event_type_id from sched_bookings where org_id=${wd.org} and id=${booking}`;
+    const accrued = () =>
+      owner`select item_id, status, qty::text from stk_accruals where org_id=${wd.org} and source='booking' and source_id=${booking} and status='open'`;
     await expect(sale(target)).rejects.toMatchObject({ code: 'no_open_shift' });
     expect(await identity()).toEqual([{ product_id: original, event_type_id: oldEvent }]);
     expect(await accrued()).toEqual([{ item_id: wd.M, status: 'open', qty: '1' }]);
@@ -244,16 +261,32 @@ describe('stock corrections against PostgreSQL', () => {
     expect(await owner`select id from pos_tickets where org_id=${wd.org}`).toEqual([]);
 
     const first = await sale(target);
-    expect(first).toMatchObject({ ticket: { id: ticketId, stockEntryId: null }, stockWarning: null });
+    expect(first).toMatchObject({
+      ticket: { id: ticketId, stockEntryId: null },
+      stockWarning: null,
+    });
     expect(await sale(target)).toMatchObject({ ticket: { id: ticketId }, replayed: true });
     expect(await identity()).toEqual([{ product_id: target, event_type_id: targetEvent }]);
     expect(await accrued()).toEqual([{ item_id: wd.L, status: 'open', qty: '1' }]);
-    const lines = await owner`select fin_product_id, booking_id, unit_price::text, discount::text, total::text from pos_ticket_lines where org_id=${wd.org} and ticket_id=${ticketId}`;
-    expect(lines.map((line) => [line.fin_product_id, line.booking_id, Number(line.unit_price), Number(line.discount), Number(line.total)]))
-      .toEqual([[target, booking, 900, 50, 850]]);
-    const payments = await owner`select method, amount::text from pos_payments where org_id=${wd.org} and ticket_id=${ticketId}`;
-    expect(payments.map((payment) => [payment.method, Number(payment.amount)])).toEqual([['cash', 850]]);
-    expect(await owner`select id from stk_entries where org_id=${wd.org} and type='issue'`).toEqual([]);
+    const lines =
+      await owner`select fin_product_id, booking_id, unit_price::text, discount::text, total::text from pos_ticket_lines where org_id=${wd.org} and ticket_id=${ticketId}`;
+    expect(
+      lines.map((line) => [
+        line.fin_product_id,
+        line.booking_id,
+        Number(line.unit_price),
+        Number(line.discount),
+        Number(line.total),
+      ]),
+    ).toEqual([[target, booking, 900, 50, 850]]);
+    const payments =
+      await owner`select method, amount::text from pos_payments where org_id=${wd.org} and ticket_id=${ticketId}`;
+    expect(payments.map((payment) => [payment.method, Number(payment.amount)])).toEqual([
+      ['cash', 850],
+    ]);
+    expect(await owner`select id from stk_entries where org_id=${wd.org} and type='issue'`).toEqual(
+      [],
+    );
   });
 
   it('absorbs both halves of a counted receipt quantity correction but still applies a rate correction', async () => {
