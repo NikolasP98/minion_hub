@@ -7,15 +7,17 @@
  * changes a column type, or drops a constraint/index the same file does not
  * re-create — unless the PR has the `contract-step` label (and its body names
  * the release that stopped using what is removed). See AGENTS.md.
+ * Also fails duplicate migration versions across the checkout, regardless of labels.
  *
  * Usage:
  *   bun scripts/qa/check-migration-compat.ts --base HEAD^1
  *     — CI mode (same diff/label source as check-migration-seed-pairing.ts)
  *   bun scripts/qa/check-migration-compat.ts --files a.sql b.sql --labels contract-step
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { inspectMigrationVersions, warnLegacyVersions } from '../db-migration-versions';
 import { changedFilesFromGit, readPrEvent } from './check-migration-seed-pairing';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -72,6 +74,8 @@ export function evaluateCompat(input: {
 }
 
 function main(): void {
+  const versions = inspectMigrationVersions(readdirSync(join(ROOT, 'supabase', 'migrations')));
+  warnLegacyVersions(versions);
   const argv = process.argv.slice(2);
   const at = (flag: string) => argv.indexOf(flag);
   let changed: string[];
