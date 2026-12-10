@@ -55,9 +55,7 @@ describe('maskAccountId (FR-04)', () => {
 
 describe('usableWhatsAppAccounts (spec 168 FR-03)', () => {
   it('SC-03a: a personal account is listed only for its owner', async () => {
-    h.rows = [
-      { accountId: '51900000663', label: 'Niko', replies: 'none', ownerProfileId: OWNER },
-    ];
+    h.rows = [{ accountId: '51900000663', label: 'Niko', replies: 'none', ownerProfileId: OWNER }];
     const gw = gateway([{ accountId: '51900000663', linked: true }, { accountId: '51900000111' }]);
     const mine = await usableWhatsAppAccounts(ctx(OWNER), gw, { fresh: true });
     expect(mine.accounts.map((a) => a.accountId)).toEqual(['51900000663', '51900000111']);
@@ -74,7 +72,10 @@ describe('usableWhatsAppAccounts (spec 168 FR-03)', () => {
   });
 
   it('SC-03b: a dev-copy slot never appears, and other channels are dropped', async () => {
-    const gw = gateway([{ accountId: 'dev-copy-x' }, { accountId: '51900000222', name: 'Front desk' }]);
+    const gw = gateway([
+      { accountId: 'dev-copy-x' },
+      { accountId: '51900000222', name: 'Front desk' },
+    ]);
     const res = await usableWhatsAppAccounts(ctx(OWNER), gw, { fresh: true });
     expect(res.accounts.map((a) => a.accountId)).toEqual(['51900000222']);
     expect(res.accounts[0].label).toBe('Front desk');

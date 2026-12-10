@@ -18,7 +18,8 @@ vi.mock('$server/db/pg-ledger-client', () => {
         }
         const value = target[prop as string];
         return typeof value === 'function'
-          ? (...args: unknown[]) => wrap((value as (...a: unknown[]) => Record<string, unknown>).apply(target, args))
+          ? (...args: unknown[]) =>
+              wrap((value as (...a: unknown[]) => Record<string, unknown>).apply(target, args))
           : value;
       },
     });
