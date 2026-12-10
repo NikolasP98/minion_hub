@@ -375,6 +375,8 @@
     {#key deleteOwner()}
       <WhatsAppDevCopies {serverId} />
     {/key}
+  {:else if gatewayAdmin && hostsState.devPickDropped}
+    <p class="t-caption" data-testid="wa-dev-copy-no-dev-hint">{m.waDevCopy_noDevGateway()}</p>
   {/if}
   <!-- Header -->
   <div class="flex items-start justify-between gap-3">
