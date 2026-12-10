@@ -1,9 +1,14 @@
 import type { Decorator, Preview } from '@storybook/sveltekit';
+import { sb } from 'storybook/test';
 import { DecoratorHelpers } from '@storybook/addon-themes';
 import '../src/app.css';
 import './preview.css';
 import { applyTheme } from '../src/lib/themes/runtime';
 import { ACCENT_OPTIONS, PRESETS } from '../src/lib/themes/presets';
+
+// Spies only: every story runs the real realtime module unless it overrides a
+// function (the CRM contact module-hint story fires `modules.changed`).
+sb.mock(import('../src/lib/realtime/org-events.ts'), { spy: true });
 
 const { initializeThemeState, pluckThemeFromContext } = DecoratorHelpers;
 
