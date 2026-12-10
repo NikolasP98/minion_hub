@@ -3428,61 +3428,24 @@ async function updateBookingInTx(
   return row;
 }
 
+export type BookingPatch = UpdateBookingInput & {
+  start?: Date;
+  end?: Date;
+  status?: string;
+  /** Land a clashing move anyway — the calendar's "Move anyway". */
+  overrideConflicts?: boolean;
+  /** Custom-column writes committed with this patch (`recordId` = `id`). */
+  properties?: BookingPropertyWrite[];
+} & StatusChangeOpts;
+
 /** Apply a complete PATCH in one transaction; failure rolls back every field.
  * Stock accrual release happens only after that transaction commits. */
 export async function patchBooking(
   ctx: CoreCtx,
   id: string,
-  patch: UpdateBookingInput & {
-    start?: Date;
-    end?: Date;
-    status?: string;
-    /** Land a clashing move anyway — the calendar's "Move anyway". */
-    overrideConflicts?: boolean;
-    /** Custom-column writes committed with this patch (`recordId` = `id`). */
-    properties?: BookingPropertyWrite[];
-  } & StatusChangeOpts,
+  patch: BookingPatch,
 ): Promise<SchedBooking> {
-  if ((patch.start === undefined) !== (patch.end === undefined))
-    throw new Error('start and end must be provided together');
-  if (patch.status !== undefined && !SETTABLE.has(patch.status))
-    throw new Error(`invalid status: ${patch.status}`);
-  const row = await withOrgCore(ctx, async (tx) => {
-    // Lock before any component write so concurrent PATCHes cannot interleave.
-    const [existing] = await tx
-      .select({ id: schedBookings.id, status: schedBookings.status })
-      .from(schedBookings)
-      .where(and(eq(schedBookings.id, id), eq(schedBookings.orgId, ctx.tenantId)))
-      .limit(1)
-      .for('update');
-    if (!existing) throw new Error('booking not found');
-    if (patch.start && patch.end) {
-      await rescheduleBookingInTx(tx, ctx, id, {
-        start: patch.start,
-        end: patch.end,
-        resourceId: patch.resourceId,
-        overrideConflicts: patch.overrideConflicts,
-      });
-    }
-    const updated = await updateBookingInTx(tx, ctx, id, {
-      ...patch,
-      resourceId: patch.start ? undefined : patch.resourceId,
-    });
-    // After the conflict checks above, before commit: a refused value (version,
-    // archived option/property) rolls the reschedule back with it.
-    await writeBookingProperties(tx, ctx, patch.properties, [id]);
-    if (patch.status === undefined) return updated;
-    // The status owner, so the general editor gets the same final-status
-    // guard, log row, session hand-back and paid-line release (FR-010).
-    await setBookingStatusInTx(tx, ctx, id, patch.status, patch);
-    const [result] = await tx
-      .select()
-      .from(schedBookings)
-      .where(and(eq(schedBookings.id, id), eq(schedBookings.orgId, ctx.tenantId)))
-      .limit(1);
-    if (!result) throw new Error('booking not found');
-    return result;
-  });
+  const row = await withOrgCore(ctx, (tx) => patchBookingInTx(tx, ctx, id, patch));
   // TODO(handoff): Admit stock release durably with the booking commit; process
   // loss between commit and this best-effort call can strand accruals. See meta
   // proposals/2026-09-12-hub-booking-stock-postcommit-recovery.md.
@@ -3494,6 +3457,54 @@ export async function patchBooking(
     }
   }
   return row;
+}
+
+/** `patchBooking`'s writes inside the caller's transaction (no post-commit
+ *  release): the booking row lock, reschedule, fields, custom columns, status. */
+export async function patchBookingInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  id: string,
+  patch: BookingPatch,
+): Promise<SchedBooking> {
+  if ((patch.start === undefined) !== (patch.end === undefined))
+    throw new Error('start and end must be provided together');
+  if (patch.status !== undefined && !SETTABLE.has(patch.status))
+    throw new Error(`invalid status: ${patch.status}`);
+  // Lock before any component write so concurrent PATCHes cannot interleave.
+  const [existing] = await tx
+    .select({ id: schedBookings.id, status: schedBookings.status })
+    .from(schedBookings)
+    .where(and(eq(schedBookings.id, id), eq(schedBookings.orgId, ctx.tenantId)))
+    .limit(1)
+    .for('update');
+  if (!existing) throw new Error('booking not found');
+  if (patch.start && patch.end) {
+    await rescheduleBookingInTx(tx, ctx, id, {
+      start: patch.start,
+      end: patch.end,
+      resourceId: patch.resourceId,
+      overrideConflicts: patch.overrideConflicts,
+    });
+  }
+  const updated = await updateBookingInTx(tx, ctx, id, {
+    ...patch,
+    resourceId: patch.start ? undefined : patch.resourceId,
+  });
+  // After the conflict checks above, before commit: a refused value (version,
+  // archived option/property) rolls the reschedule back with it.
+  await writeBookingProperties(tx, ctx, patch.properties, [id]);
+  if (patch.status === undefined) return updated;
+  // The status owner, so the general editor gets the same final-status
+  // guard, log row, session hand-back and paid-line release (FR-010).
+  await setBookingStatusInTx(tx, ctx, id, patch.status, patch);
+  const [result] = await tx
+    .select()
+    .from(schedBookings)
+    .where(and(eq(schedBookings.id, id), eq(schedBookings.orgId, ctx.tenantId)))
+    .limit(1);
+  if (!result) throw new Error('booking not found');
+  return result;
 }
 
 /** Thrown by `deleteBooking` when the booking is still referenced elsewhere

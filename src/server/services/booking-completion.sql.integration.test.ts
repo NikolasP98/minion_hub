@@ -1,0 +1,399 @@
+import { randomUUID } from 'node:crypto';
+import { drizzle } from 'drizzle-orm/postgres-js';
+import type postgres from 'postgres';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+
+// Cache layers are network clients; the native fixture has none.
+vi.mock('@minion-stack/cache', () => ({
+  cached: (_key: unknown, _opts: unknown, fn: () => unknown) => fn(),
+  keys: { hub: () => 'k' },
+  tags: { tenantDomain: () => [] },
+  invalidateTags: async () => undefined,
+}));
+// Route boundary: authentication and capability resolution are the route's existing gates,
+// exercised by their own tests. Each call carries its own CoreCtx (= its own PG backend).
+vi.mock('$server/auth/authorize', () => ({ requireAuth: () => ({ id: 'u1' }) }));
+vi.mock('$server/auth/core-ctx', () => ({
+  getCoreCtx: async (locals: { ctx: unknown }) => locals.ctx,
+}));
+vi.mock('$server/auth/scheduling-read', () => ({
+  requireSchedulingRead: async (locals: { ctx: unknown }) => locals.ctx,
+}));
+vi.mock('$server/services/modules.service', () => ({ isModuleEnabled: async () => true }));
+vi.mock('$server/services/rbac.service', () => ({
+  hasOrgCapability: async () => true,
+  shouldMaskSensitive: async () => false,
+}));
+
+import type { CoreCtx } from '$server/auth/core-ctx';
+import { createEntry, submitEntry } from './stock.service';
+import { accrueConsumption } from './stock-accruals.service';
+import * as scheduling from '../../routes/api/scheduling/bookings/[id]/complete/+server';
+import * as pos from '../../routes/api/pos/appointments/[id]/complete/+server';
+import * as bookingRoute from '../../routes/api/scheduling/bookings/[id]/+server';
+import {
+  openCompletionNativeChild,
+  type CompletionNativeChild,
+} from './booking-completion.native-setup';
+
+/**
+ * Completion freshness: an appointment shown as service A, corrected to
+ * service B (booking + open reservation) before or while an old dialog posts A's rows. Real
+ * routes, real services, real PostgreSQL; a second backend plays the correction writer.
+ */
+type Route = { GET?: (e: never) => Promise<Response>; POST: (e: never) => Promise<Response> };
+
+let child: CompletionNativeChild;
+let owner: postgres.Sql;
+const clients: postgres.Sql[] = [];
+
+beforeAll(async () => {
+  child = await openCompletionNativeChild();
+  owner = child.owner;
+}, 240_000);
+
+// The owned cluster admits at most six connections: release each test's backends.
+afterEach(async () => {
+  await Promise.all(clients.splice(0).map((c) => c.end({ timeout: 5 }).catch(() => undefined)));
+});
+
+afterAll(async () => {
+  await child?.close();
+});
+
+function ctxFor(org: string, profile: string): CoreCtx {
+  const client = child.connect();
+  clients.push(client);
+  return { db: drizzle(client) as unknown as CoreCtx['db'], tenantId: org, profileId: profile };
+}
+
+const actor = (id: string) => ({ id, name: 'Fixture' });
+
+async function world(opts: { plain?: boolean } = {}) {
+  const org = randomUUID();
+  await owner`insert into public.organizations(id,name) values (${org}, ${'cmp-' + org.slice(0, 6)})`;
+  const boss = randomUUID();
+  await owner`insert into auth.users(id,email) values (${boss}, ${boss + '@cmp.test'})`;
+  await owner`insert into public.profiles(id,email) values (${boss}, ${boss + '@cmp.test'})`;
+  await owner`insert into public.organization_members(organization_id,profile_id,role) values (${org}, ${boss}, 'owner')`;
+  const one = async (q: Promise<{ id: string }[]>) => String((await q)[0]!.id);
+  const wh = await one(
+    owner`insert into public.stk_warehouses(org_id,name,is_default) values (${org},'W',true) returning id`,
+  );
+  const item = (code: string) =>
+    one(
+      owner`insert into public.stk_items(org_id,code,name) values (${org},${code},${code}) returning id`,
+    );
+  const [A, B] = [await item('A'), await item('B')];
+  const product = (code: string) =>
+    one(
+      owner`insert into public.fin_products(org_id,code,name,unit_price,kind) values (${org},${code},${code},1150,'product') returning id`,
+    );
+  const [PA, PB] = [await product('PA'), await product('PB')];
+  await owner`insert into public.stk_consumption(org_id,fin_product_id,item_id,qty_per_unit) values (${org},${PA},${A},1),(${org},${PB},${B},1)`;
+  const type = (slug: string) =>
+    one(
+      owner`insert into public.sched_event_types(org_id,slug,title,length) values (${org},${slug},${slug},15) returning id`,
+    );
+  const [TA, TB] = [await type('lips-a'), await type('lips-b')];
+  const resource = await one(
+    owner`insert into public.sched_resources(org_id,name) values (${org},'Room') returning id`,
+  );
+  const ctx = ctxFor(org, boss);
+  for (const it of [A, B]) {
+    const e = await createEntry(
+      ctx,
+      { type: 'receipt', lines: [{ itemId: it, qty: 5, rate: 10, toWarehouseId: wh }] },
+      actor(boss),
+    );
+    await submitEntry(ctx, e.id, actor(boss));
+  }
+  const booking = await one(
+    owner`insert into public.sched_bookings(org_id,uid,event_type_id,resource_id,start_time,end_time,status,title,product_id)
+      values (${org}, ${randomUUID()}, ${TA}, ${resource}, now() - interval '1 hour', now() - interval '45 minutes', 'accepted', 'Lips A', ${opts.plain ? null : PA})
+      returning id`,
+  );
+  // `plain`: a service with nothing to confirm (no product, no reservation).
+  if (!opts.plain)
+    await accrueConsumption(ctx, { source: 'booking', sourceId: booking, finProductId: PA });
+  return { org, boss, ctx, wh, A, B, PA, PB, TB, booking };
+}
+type World = Awaited<ReturnType<typeof world>>;
+
+/** The correction writer on its own backend: stock gate + booking row lock, then booking and
+ *  open reservation change together. `hold` keeps it uncommitted until released. */
+async function correctToB(w: World, hold?: Promise<void>, locked?: () => void) {
+  await owner.begin(async (tx) => {
+    await tx`select pg_advisory_xact_lock(hashtextextended('minion:stock-write:v1:' || ${w.org.toLowerCase()}::text, 0))`;
+    await tx`select id from public.sched_bookings where id = ${w.booking} for update`;
+    await tx`update public.sched_bookings set event_type_id = ${w.TB}, product_id = ${w.PB}, title = 'Lips B', updated_at = now() where id = ${w.booking}`;
+    await tx`delete from public.stk_accruals where source = 'booking' and source_id = ${w.booking} and status = 'open'`;
+    await tx`insert into public.stk_accruals(org_id,source,source_id,fin_product_id,item_id,warehouse_id,qty_consumption,qty,status)
+      values (${w.org},'booking',${w.booking},${w.PB},${w.B},${w.wh},1,1,'open')`;
+    locked?.();
+    await hold;
+  });
+}
+
+function event(w: World, method: 'GET' | 'POST' | 'PATCH', body?: unknown, ctx: CoreCtx = w.ctx) {
+  return {
+    locals: { user: { id: 'u1', displayName: 'Staff' }, ctx },
+    params: { id: w.booking },
+    request: new Request('http://hub.test/complete', {
+      method,
+      ...(body === undefined
+        ? {}
+        : { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }),
+    }),
+  } as never;
+}
+
+/** What the dialog shows: the route preview when it exists (null on a build without one). */
+async function preview(w: World, route: Route = scheduling as Route) {
+  if (!route.GET) return null;
+  const res = await route.GET(event(w, 'GET'));
+  expect(res.status).toBe(200);
+  return (await res.json()) as {
+    completionRevision: string;
+    productId: string;
+    accruals: { itemId: string; qtyConsumption: number }[];
+  };
+}
+
+const linesFrom = (p: Awaited<ReturnType<typeof preview>>, fallbackItem: string) =>
+  (p?.accruals.length ? p.accruals : [{ itemId: fallbackItem, qtyConsumption: 1 }]).map((a) => ({
+    itemId: a.itemId,
+    qty: a.qtyConsumption,
+    qtyConsumption: a.qtyConsumption,
+  }));
+
+async function facts(w: World) {
+  const [b] =
+    await owner`select status, product_id from public.sched_bookings where id = ${w.booking}`;
+  const [log] =
+    await owner`select count(*)::int as n from public.sched_booking_status_log where booking_id = ${w.booking} and to_status = 'completed'`;
+  const entries = await owner`select id, status from public.stk_entries
+    where org_id = ${w.org} and metadata->>'source' = 'booking' and metadata->>'sourceId' = ${w.booking}`;
+  const ledger = await owner`select l.item_id, l.qty_delta::float8 as qty from public.stk_ledger l
+    join public.stk_entries e on e.id = l.entry_id
+    where e.org_id = ${w.org} and e.metadata->>'sourceId' = ${w.booking}`;
+  const open = await owner`select item_id from public.stk_accruals
+    where source = 'booking' and source_id = ${w.booking} and status = 'open'`;
+  return {
+    status: String(b!.status),
+    productId: String(b!.product_id),
+    completedLogs: Number(log!.n),
+    entries: entries.map((e) => String(e.status)),
+    ledger: ledger.map((l) => [String(l.item_id), Number(l.qty)]),
+    openItems: open.map((a) => String(a.item_id)),
+  };
+}
+
+/** Deterministic barrier: wait until some backend is queued on an ungranted lock. */
+async function waitForLockWaiter(observer: postgres.Sql, deadlineMs = 15_000) {
+  const until = Date.now() + deadlineMs;
+  while (Date.now() < until) {
+    const [r] = await observer`select count(*)::int as n from pg_locks where not granted`;
+    if (Number(r!.n) > 0) return;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  throw new Error('no backend ever waited on the correction locks');
+}
+
+const untouched = (w: World) => ({
+  status: 'accepted',
+  productId: w.PB,
+  completedLogs: 0,
+  entries: [],
+  ledger: [],
+  openItems: [w.B],
+});
+
+describe('booking completion freshness against PostgreSQL', () => {
+  it('old dialog after a service correction: 409 completion_stale, no status, log, draft, release or ledger', async () => {
+    const w = await world();
+    const shown = await preview(w); // dialog opened on A
+    await correctToB(w); // correction commits A → B
+    for (const route of [scheduling, pos] as Route[]) {
+      const res = await route.POST(
+        event(w, 'POST', {
+          completionRevision: shown?.completionRevision,
+          lines: linesFrom(shown, w.A),
+        }),
+      );
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as { error: string }).error).toBe('completion_stale');
+    }
+    // A stale deliberate "nothing used" must not release the new reservation either.
+    const empty = await scheduling.POST(
+      event(w, 'POST', { completionRevision: shown?.completionRevision, lines: [] }),
+    );
+    expect(empty.status).toBe(409);
+    expect(await facts(w)).toEqual(untouched(w));
+  });
+
+  it('bare status PATCH behind a correction that adds stock refuses: consumption_confirmation_required, nothing issued', async () => {
+    const w = await world({ plain: true }); // nothing to confirm when the PATCH is sent
+    let release!: () => void;
+    const hold = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const correctionHoldsLocks = new Promise<void>((r) => (locked = r));
+    const correction = correctToB(w, hold, locked);
+    await correctionHoldsLocks;
+    const patched = bookingRoute.PATCH(event(w, 'PATCH', { status: 'completed' }));
+    const observer = child.connect();
+    clients.push(observer);
+    await waitForLockWaiter(observer);
+    release();
+    await correction; // the service is now B, with an open B reservation nobody confirmed
+    const res = await patched;
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: string }).error).toBe(
+      'consumption_confirmation_required',
+    );
+    expect(await facts(w)).toEqual(untouched(w));
+  });
+
+  it('in-flight old POST waiting behind the correction locks refuses after they commit', async () => {
+    const w = await world();
+    const shown = await preview(w);
+    let release!: () => void;
+    const hold = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const correctionHoldsLocks = new Promise<void>((r) => (locked = r));
+    const correction = correctToB(w, hold, locked);
+    await correctionHoldsLocks;
+    const posted = scheduling.POST(
+      event(w, 'POST', {
+        completionRevision: shown?.completionRevision,
+        lines: linesFrom(shown, w.A),
+      }),
+    );
+    const observer = child.connect();
+    clients.push(observer);
+    await waitForLockWaiter(observer); // the old POST is genuinely queued, not finished
+    release();
+    await correction;
+    const res = await posted;
+    expect(res.status).toBe(409);
+    expect(await facts(w)).toEqual(untouched(w));
+  });
+
+  it('legacy request without a revision refuses, including lines null and []', async () => {
+    const w = await world();
+    for (const body of [{}, { lines: null }, { lines: [] }, { lines: [{ itemId: w.A, qty: 1 }] }]) {
+      const res = await scheduling.POST(event(w, 'POST', body));
+      expect(res.status).toBe(409);
+    }
+    const f = await facts(w);
+    expect(f).toEqual({ ...untouched(w), productId: w.PA, openItems: [w.A] });
+  });
+
+  it('fresh preview then confirm: one status log, one posted issue of the corrected item', async () => {
+    const w = await world();
+    await correctToB(w);
+    const fresh = await preview(w, pos as Route);
+    expect(fresh?.productId).toBe(w.PB);
+    expect(fresh?.accruals.map((a) => a.itemId)).toEqual([w.B]);
+    const res = await scheduling.POST(
+      event(w, 'POST', {
+        completionRevision: fresh?.completionRevision,
+        lines: linesFrom(fresh, w.B),
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { stockWarning: unknown }).stockWarning).toBeNull();
+    expect(await facts(w)).toEqual({
+      status: 'completed',
+      productId: w.PB,
+      completedLogs: 1,
+      entries: ['submitted'],
+      ledger: [[w.B, -1]],
+      openItems: [],
+    });
+    // A late identical request is a stale refusal with zero writes.
+    const late = await scheduling.POST(
+      event(w, 'POST', {
+        completionRevision: fresh?.completionRevision,
+        lines: linesFrom(fresh, w.B),
+      }),
+    );
+    expect(late.status).toBe(409);
+    expect((await facts(w)).completedLogs).toBe(1);
+  });
+
+  it('concurrent identical confirms: exactly one completes, the other refuses', async () => {
+    const w = await world();
+    const p = await preview(w);
+    const body = { completionRevision: p?.completionRevision, lines: linesFrom(p, w.A) };
+    const second = ctxFor(w.org, w.boss); // an independent backend
+    const results = await Promise.all([
+      scheduling.POST(event(w, 'POST', body)),
+      scheduling.POST(event(w, 'POST', body, second)),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    const f = await facts(w);
+    expect(f.completedLogs).toBe(1);
+    expect(f.entries).toEqual(['submitted']);
+    expect(f.ledger).toEqual([[w.A, -1]]);
+  });
+
+  it('insufficient stock still completes with exactly one draft and a warning; a fresh preview retries that draft', async () => {
+    const w = await world();
+    const p = await preview(w);
+    const res = await scheduling.POST(
+      event(w, 'POST', {
+        completionRevision: p?.completionRevision,
+        lines: [{ itemId: w.A, qty: 8, qtyConsumption: 8 }], // only 5 in stock
+      }),
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { stockWarning: { code: string } | null };
+    expect(body.stockWarning?.code).toBeTruthy();
+    let f = await facts(w);
+    expect(f).toMatchObject({
+      status: 'completed',
+      completedLogs: 1,
+      entries: ['draft'],
+      ledger: [],
+    });
+    const restock = await createEntry(
+      w.ctx,
+      { type: 'receipt', lines: [{ itemId: w.A, qty: 10, rate: 10, toWarehouseId: w.wh }] },
+      actor(w.boss),
+    );
+    await submitEntry(w.ctx, restock.id, actor(w.boss));
+    // The old revision no longer matches (status + draft changed): refuse, then resume after preview.
+    const stale = await scheduling.POST(
+      event(w, 'POST', { completionRevision: p?.completionRevision }),
+    );
+    expect(stale.status).toBe(409);
+    const again = await preview(w);
+    const retry = await scheduling.POST(
+      event(w, 'POST', { completionRevision: again?.completionRevision }),
+    );
+    expect(retry.status).toBe(200);
+    f = await facts(w);
+    expect(f).toMatchObject({ status: 'completed', completedLogs: 1, entries: ['submitted'] });
+    expect(f.ledger).toEqual([[w.A, -8]]);
+  });
+
+  it('an unexpected SQL failure rolls back status, log and draft together', async () => {
+    const w = await world();
+    const p = await preview(w);
+    await owner.unsafe(`create or replace function public.cmp_injected_failure() returns trigger
+      language plpgsql as $$ begin raise exception 'injected failure'; end $$`);
+    await owner.unsafe(`create trigger cmp_injected_failure before insert on public.stk_entries
+      for each row when (new.org_id = '${w.org}') execute function public.cmp_injected_failure()`);
+    try {
+      await expect(
+        scheduling.POST(
+          event(w, 'POST', { completionRevision: p?.completionRevision, lines: linesFrom(p, w.A) }),
+        ),
+      ).rejects.toThrow();
+    } finally {
+      await owner.unsafe('drop trigger cmp_injected_failure on public.stk_entries');
+    }
+    expect(await facts(w)).toEqual({ ...untouched(w), productId: w.PA, openItems: [w.A] });
+  });
+});

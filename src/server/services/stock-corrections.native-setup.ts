@@ -92,7 +92,7 @@ const WANTED_MIGRATIONS =
   /_(pos_|fin_product|fin_products_kind|sched_booking_products|stk_|retire_sellable|event_types_follow|operator_authority|stock_corrections|stock_checkpoints|record_lock_policy|record_locks_per_key)/;
 
 /** Files strictly newer than the baseline ledger version, ascending (includes the F7 bridge and F3 migrations). */
-async function applyMigrationsAfterBaseline(owner: postgres.Sql): Promise<void> {
+export async function applyMigrationsAfterBaseline(owner: postgres.Sql): Promise<void> {
   const { maxLedgerVersion } = JSON.parse(
     readFileSync(join(ROOT, 'supabase/qa/baseline/baseline.json'), 'utf8'),
   ) as { maxLedgerVersion: string };

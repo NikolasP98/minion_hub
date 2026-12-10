@@ -9,18 +9,18 @@
    * actual becomes the stock entry, so expected-vs-reality variance is
    * analysable later.
    *
-   * Rows come from each MEMBER's OPEN accruals (`GET /api/stock/accruals`) —
-   * a visit is led by a no-consumption service (e.g. "Control") with the real
-   * treatment riding as a member, so completion must confirm every member's
-   * stock, not just the lead's (owner-reported 2026-10-14: the dialog said
-   * "no consumo predeterminado" while the member's accrual realized
-   * unconfirmed). When accrue never ran for a member — stock module switched
-   * on after the booking, or the product was unmapped then — it falls back to
-   * that member's service default consumption map
-   * (`GET /api/stock/consumption?finProductId=`). Neither read existing for
-   * ANY member (stock module off, no mapping) → empty state + a plain
-   * Complete. Confirm POSTs `…/[memberId]/complete` for every member in turn
-   * (`completionLinesFor` splits the merged row list back out per member).
+   * Rows come from each MEMBER's completion preview
+   * (`GET {apiBase}/[memberId]/complete`): its OPEN accruals plus its service's
+   * default consumption map — a visit is led by a no-consumption service (e.g.
+   * "Control") with the real treatment riding as a member, so completion must
+   * confirm every member's stock, not just the lead's (owner-reported
+   * 2026-10-14). The preview reads the server's own service and returns a
+   * `completionRevision` from the same snapshot; Confirm POSTs
+   * `…/[memberId]/complete` with that member's revision and rows
+   * (`completionLinesFor` splits the merged list back out per member). If the
+   * appointment changed since (a service correction, a new reservation), the
+   * server answers 409 `completion_stale` and writes nothing: the dialog asks
+   * for a reload and a new confirmation, never re-sending the old rows.
    *
    * Spec 133 (coordinator C1): a member whose supplies already left with the
    * sale that charges it (`issuedAtSale`) shows one line naming that sale in
@@ -48,8 +48,7 @@
   type Props = {
     /** Non-null opens the dialog and triggers the reads. */
     bookingId: string | null;
-    /** The booking's service (`booking.productId`) — the no-accrual fallback.
-     *  Ignored once `members` is passed. */
+    /** Unused for reads: the preview reads the server's own service. Kept for callers. */
     productId?: string | null;
     /** A visit's services to confirm/complete together — one section per
      *  member, one `/complete` POST per member. Omit for the single-booking
@@ -86,16 +85,27 @@
   /** The rows could not be read: confirming now would post an empty list. */
   let loadError = $state(false);
 
-  /** Both reads 404 when the stock module is off (403 without stock access) —
-   *  an absent map is not an error. Any other failure throws. */
-  async function readJson<T>(url: string, fallback: T): Promise<T> {
-    const res = await fetcher(url);
-    if (res.status === 404 || res.status === 403) return fallback;
-    if (!res.ok) throw new Error(String(res.status));
-    return (await res.json()) as T;
-  }
+  /** bookingId → the `completionRevision` its rows were read with (one per member). */
+  let revisions: Record<string, string> = {};
+  /** The server refused a stale revision: the rows must be reloaded and re-confirmed. */
+  let stale = $state(false);
 
-  type AccrualRow = Record<string, unknown>;
+  type PreviewRow = {
+    itemId: string;
+    itemName: string;
+    uom: string;
+    consumptionUom: string | null;
+    unitsPerStockUom: number | null;
+    subunitsPerStockUom: number | null;
+    diagramEnabled: boolean;
+  };
+  type Preview = {
+    completionRevision: string;
+    issuedAtSale: { humanId: string } | null;
+    accruals: (PreviewRow & { qtyConsumption: number })[];
+    defaults: (PreviewRow & { qtyPerUnit: number })[];
+    checkpoints?: unknown;
+  };
   const checkpointsSchema = z.record(
     z.string(),
     z.object({
@@ -105,60 +115,30 @@
       timeZone: z.string().min(1),
     }),
   );
-  const num = (v: unknown) => Number(v ?? 0);
-  const orNull = (v: unknown) => (v == null ? null : Number(v));
 
-  async function loadRows(
-    id: string,
-    product: string | null,
-  ): Promise<{ rows: Omit<ConsumptionRow, 'bookingId'>[]; soldWith: string | null }> {
-    const [accrualRead, defaultsRead] = await Promise.allSettled([
-      readJson<{
-        accruals: AccrualRow[];
-        issuedAtSale?: { humanId: string } | null;
-        checkpoints?: unknown;
-      }>(`/api/stock/accruals?source=booking&sourceId=${id}&status=open`, { accruals: [] }),
-      // TODO(handoff): the defaults read posts stk_consumption item ids
-      // straight through, but `resolveConsumptionLines` (stock.service.ts) does
-      // NOT explode a composite/recipe item into its stock leaves the way
-      // `accrueConsumption` does — a service mapped to a recipe item would issue
-      // the parent. Ledger fix belongs in
-      // proposals/2026-09-25-hub-pos-calendar-color-followups.md.
-      product
-        ? readJson<AccrualRow[]>(`/api/stock/consumption?finProductId=${product}`, [])
-        : Promise.resolve([] as AccrualRow[]),
-    ]);
-    if (accrualRead.status === 'rejected') throw accrualRead.reason;
-    const { accruals, issuedAtSale, checkpoints } = accrualRead.value;
-    if (issuedAtSale) return { rows: [], soldWith: issuedAtSale.humanId };
-    if (defaultsRead.status === 'rejected') throw defaultsRead.reason;
-    const defaults = defaultsRead.value;
-    const covered = checkpoints === undefined ? null : checkpointsSchema.parse(checkpoints);
+  /**
+   * One read: `GET …/[id]/complete` returns the rows AND the revision that
+   * binds them from one server snapshot, with the server's own service (not
+   * this dialog's possibly old `productId` prop). Rows and revision are only
+   * ever replaced together.
+   */
+  async function loadRows(id: string): Promise<{
+    rows: Omit<ConsumptionRow, 'bookingId'>[];
+    soldWith: string | null;
+    revision: string;
+  }> {
+    const res = await fetcher(`${apiBase}/${id}/complete`);
+    if (!res.ok) throw new Error(String(res.status));
+    const p = (await res.json()) as Preview;
+    if (p.issuedAtSale)
+      return { rows: [], soldWith: p.issuedAtSale.humanId, revision: p.completionRevision };
+    const covered = p.checkpoints === undefined ? null : checkpointsSchema.parse(p.checkpoints);
+    const row = (r: PreviewRow, qty: number) => ({ ...r, expected: qty, actual: qty });
     const merged = mergeConsumptionRows(
-      accruals.map((a) => ({
-        itemId: a.itemId as string,
-        itemName: a.itemName as string,
-        uom: a.itemUom as string,
-        consumptionUom: (a.consumptionUom as string | null) ?? null,
-        unitsPerStockUom: orNull(a.unitsPerStockUom),
-        subunitsPerStockUom: orNull(a.subunitsPerStockUom),
-        diagramEnabled: Boolean(a.diagramEnabled),
-        expected: num(a.qtyConsumption),
-        actual: num(a.qtyConsumption),
-      })),
-      defaults.map((d) => ({
-        itemId: d.itemId as string,
-        itemName: d.itemName as string,
-        uom: d.uom as string,
-        consumptionUom: (d.consumptionUom as string | null) ?? null,
-        unitsPerStockUom: orNull(d.unitsPerStockUom),
-        subunitsPerStockUom: orNull(d.subunitsPerStockUom),
-        diagramEnabled: Boolean(d.diagramEnabled),
-        expected: num(d.qtyPerUnit),
-        actual: num(d.qtyPerUnit),
-      })),
-    ).map((row) => ({ ...row, checkpoint: covered?.[row.itemId] }));
-    return { rows: merged, soldWith: null };
+      p.accruals.map((a) => row(a, a.qtyConsumption)),
+      p.defaults.map((d) => row(d, d.qtyPerUnit)),
+    ).map((r) => ({ ...r, checkpoint: covered?.[r.itemId] }));
+    return { rows: merged, soldWith: null, revision: p.completionRevision };
   }
 
   let gen = 0;
@@ -170,9 +150,11 @@
     void (async () => {
       try {
         const loaded = await Promise.all(
-          ms.map(async (mb) => ({ mb, ...(await loadRows(mb.bookingId, mb.productId)) })),
+          ms.map(async (mb) => ({ mb, ...(await loadRows(mb.bookingId)) })),
         );
         if (token !== gen) return;
+        revisions = Object.fromEntries(loaded.map((l) => [l.mb.bookingId, l.revision]));
+        stale = false;
         rows = loaded.flatMap((l) => l.rows.map((r) => ({ ...r, bookingId: l.mb.bookingId })));
         soldWith = Object.fromEntries(
           loaded.flatMap((l) => (l.soldWith ? [[l.mb.bookingId, l.soldWith]] : [])),
@@ -181,6 +163,7 @@
         if (token !== gen) return;
         rows = [];
         soldWith = {};
+        revisions = {};
         loadError = true;
       } finally {
         if (token === gen) loading = false;
@@ -193,8 +176,10 @@
       ++gen;
       rows = [];
       soldWith = {};
+      revisions = {};
       err = null;
       loadError = false;
+      stale = false;
       return;
     }
     // Snapshot: `members` is re-derived from props on every parent render, and
@@ -213,7 +198,7 @@
       : 0;
 
   async function confirm() {
-    if (members.length === 0 || loading || loadError) return;
+    if (members.length === 0 || loading || loadError || stale) return;
     busy = true;
     err = null;
     try {
@@ -229,10 +214,19 @@
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
+            completionRevision: revisions[mb.bookingId] ?? null,
             lines: completionLinesFor(rows, mb.bookingId),
             ...(expectedCheckpointItems.length ? { expectedCheckpointItems } : {}),
           }),
         });
+        if (res.status === 409) {
+          const body = (await res.json().catch(() => null)) as { error?: string } | null;
+          if (body?.error === 'completion_stale') {
+            // Never re-send under a newer revision: the person reloads and confirms again.
+            stale = true;
+            return;
+          }
+        }
         if (!res.ok) throw new Error(String(res.status));
         merged = mergeCompleteResults(merged, (await res.json()) as CompleteResult);
       }
@@ -336,11 +330,17 @@
         {/if}
       {/each}
     {/if}
+    {#if stale}
+      <div class="acts">
+        <p class="t-caption bad" role="alert">{m.sched_complete_stale()}</p>
+        <Button size="sm" variant="ghost" onclick={() => load(members)}>{m.common_retry()}</Button>
+      </div>
+    {/if}
     {#if err}<p class="t-caption bad">{err}</p>{/if}
   </div>
   {#snippet footer()}
     <div class="acts">
-      <Button disabled={busy || loading || loadError} loading={busy} onclick={confirm}>
+      <Button disabled={busy || loading || loadError || stale} loading={busy} onclick={confirm}>
         {rows.some((row) => !row.checkpoint) ? m.sched_complete_confirm() : m.sched_mark_complete()}
       </Button>
       <Button class="complete-cancel" variant="ghost" disabled={busy} onclick={onclose}
