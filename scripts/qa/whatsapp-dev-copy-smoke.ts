@@ -440,7 +440,17 @@ try {
       const sealed = sealSecret(secret);
       await tx.unsafe(
         'insert into gateway (id, org_id, name, url, token_ciphertext, token_iv, auth_mode, channel) values ($1,$2,$3,$4,$5,$6,$7,$8)',
-        [id, org, label, gatewayOrigin, sealed.ciphertext, sealed.iv, 'token', channel],
+        // url+org+channel is unique; the unleased pair is never dialled, so a path suffices.
+        [
+          id,
+          org,
+          label,
+          gatewayOrigin + (leased ? '' : '/' + id),
+          sealed.ciphertext,
+          sealed.iv,
+          'token',
+          channel,
+        ],
       );
       if (leased)
         await tx.unsafe(
