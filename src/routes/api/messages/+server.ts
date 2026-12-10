@@ -13,6 +13,7 @@ import {
 import { requireCoreCtx } from '$server/auth/core-ctx';
 import { usableWhatsAppAccounts } from '$server/services/crm-channels.service';
 import { resolveWhatsAppPageTarget } from '$server/services/whatsapp-page.service';
+import { currentBuildChannel } from '$server/gateway-channel';
 
 /** A positive integer query param capped at `max`; absent or invalid → `fallback`. */
 function cappedInt(url: URL, key: string, fallback: number, max: number): number {
@@ -35,6 +36,13 @@ async function whatsappPageRead(
     return json({ code: 'invalid_request' }, { ...init, status: 400 });
   if (view === 'accounts' && url.searchParams.get('channel') !== 'whatsapp')
     return json({ code: 'invalid_request' }, { ...init, status: 400 });
+  // The page names the build channel it rendered with; the cookie behind
+  // currentBuildChannel() is browser-wide, so another tab may have flipped it (review m4).
+  const buildChannel = url.searchParams.get('buildChannel');
+  if (buildChannel !== 'dev' && buildChannel !== 'prd')
+    return json({ code: 'invalid_request' }, { ...init, status: 400 });
+  if (buildChannel !== currentBuildChannel())
+    return json({ code: 'gateway_changed' }, { ...init, status: 409 });
   const ctx = await requireCoreCtx(locals);
   const target = await resolveWhatsAppPageTarget(ctx);
   if (target.status === 'plugin_disabled')
@@ -46,7 +54,9 @@ async function whatsappPageRead(
     return json({ messages: [] }, init);
   }
   const { gateway, rpc } = target;
-  const set = await usableWhatsAppAccounts(ctx, rpc, { fresh });
+  // Never `fresh`: the account set is cached 30 s, so live refreshes and send polls do not
+  // reach the gateway's channels.status (review M1).
+  const set = await usableWhatsAppAccounts(ctx, rpc);
   if (view === 'accounts')
     return json({ gateway, catalog: set.catalog, accounts: set.accounts }, init);
 

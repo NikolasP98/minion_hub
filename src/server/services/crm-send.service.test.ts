@@ -1,3 +1,4 @@
+import { runWithBuildChannel } from '$server/gateway-channel';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -141,7 +142,14 @@ describe('sendFromPage (spec 168 FR-05, FR-06, FR-09)', () => {
     linked: true,
     sendable: true,
   };
-  const reply = { accountId: mine.accountId, chatId: '+51911111111', text: ' hola ', clientId };
+  const buildChannel = 'prd' as const;
+  const reply = {
+    accountId: mine.accountId,
+    chatId: '+51911111111',
+    text: ' hola ',
+    clientId,
+    buildChannel,
+  };
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -196,7 +204,7 @@ describe('sendFromPage (spec 168 FR-05, FR-06, FR-09)', () => {
       outcome: 'accepted',
       messageId: 'wamid.1',
     });
-    expect(p.pluginOff).not.toHaveBeenCalled();
+    expect(p.pluginOff).toHaveBeenCalledWith(pageCtx, 'gw-uuid', 'whatsapp');
   });
 
   it('no gateway answers 503 gateway_unavailable and writes no row', async () => {
@@ -233,9 +241,23 @@ describe('sendFromPage (spec 168 FR-05, FR-06, FR-09)', () => {
   });
 
   it('New chat needs a leading + and 8 to 15 digits (SC-09a)', async () => {
-    for (const to of ['51911111111', '+5191', '+5191111111111111', '+'])
+    for (const to of [
+      '51911111111',
+      '+5191',
+      '+5191111111111111',
+      '+',
+      // Review M3: stripping these to digits would reach a different real number.
+      '+44 (0)7700 900123',
+      '+51 987 654 321 (casa 2)',
+    ])
       expect(
-        await sendFromPage(pageCtx, { accountId: mine.accountId, to, text: 'hi', clientId }),
+        await sendFromPage(pageCtx, {
+          accountId: mine.accountId,
+          to,
+          text: 'hi',
+          clientId,
+          buildChannel,
+        }),
       ).toEqual({ status: 422, body: { code: 'invalid_recipient' } });
     expect(p.find).not.toHaveBeenCalled();
     noRowWritten();
@@ -244,6 +266,7 @@ describe('sendFromPage (spec 168 FR-05, FR-06, FR-09)', () => {
       to: ' +51 911 111 111 ',
       text: 'hi',
       clientId,
+      buildChannel,
     });
     expect(p.call.mock.calls[0][1]).toMatchObject({ to: '+51911111111' });
     expect(p.thread).not.toHaveBeenCalled();
@@ -257,16 +280,48 @@ describe('sendFromPage (spec 168 FR-05, FR-06, FR-09)', () => {
         to: '+51911111111',
         text: 'hi',
         clientId,
+        buildChannel,
       }),
     ).toEqual({ status: 404, body: { code: 'plugin_disabled' } });
     expect(p.pluginOff).toHaveBeenCalledWith(pageCtx, 'gw-uuid', 'whatsapp');
     noRowWritten();
   });
 
+  it('a reply with the plugin off is refused too: off means off (review m1)', async () => {
+    p.pluginOff.mockResolvedValue(true);
+    expect(await sendFromPage(pageCtx, reply)).toEqual({
+      status: 404,
+      body: { code: 'plugin_disabled' },
+    });
+    noRowWritten();
+  });
+
+  it('answers 409 gateway_changed when the build channel moved since the page rendered (review m4)', async () => {
+    expect(await sendFromPage(pageCtx, { ...reply, buildChannel: 'dev' })).toEqual({
+      status: 409,
+      body: { code: 'gateway_changed' },
+    });
+    expect(
+      await runWithBuildChannel('dev', () =>
+        sendFromPage(pageCtx, { ...reply, buildChannel: 'prd' }),
+      ),
+    ).toEqual({ status: 409, body: { code: 'gateway_changed' } });
+    expect(p.find).not.toHaveBeenCalled();
+    noRowWritten();
+    expect(
+      (
+        await runWithBuildChannel('dev', () =>
+          sendFromPage(pageCtx, { ...reply, buildChannel: 'dev' }),
+        )
+      ).status,
+    ).toBe(200);
+    expect(p.find).toHaveBeenCalledWith('org-1');
+  });
+
   it('both or neither of chatId and to, or blank text, is a 400', async () => {
     for (const body of [
       { ...reply, to: '+51911111111' },
-      { accountId: mine.accountId, text: 'x', clientId },
+      { accountId: mine.accountId, text: 'x', clientId, buildChannel },
       { ...reply, text: '   ' },
     ])
       expect((await sendFromPage(pageCtx, body)).status).toBe(400);
@@ -321,7 +376,20 @@ describe('sendFromPage (spec 168 FR-05, FR-06, FR-09)', () => {
     expect((await sendFromPage(pageCtx, reply)).body).toEqual({ code: 'gateway_unavailable' });
   });
 
-  it('accepted by the gateway but the finalize failed answers recorded: false', async () => {
+  it('a finalize that fails once is retried in-process and answers recorded (review m3)', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    p.finalize.mockRejectedValueOnce(new Error('transient'));
+    expect((await sendFromPage(pageCtx, reply)).body).toEqual({
+      outcome: 'accepted',
+      clientId,
+      account: { label: 'Front desk', masked: '…663' },
+    });
+    expect(p.finalize).toHaveBeenCalledTimes(2);
+    expect(p.call).toHaveBeenCalledTimes(1);
+    err.mockRestore();
+  });
+
+  it('accepted by the gateway but the finalize failed twice answers recorded: false', async () => {
     p.finalize.mockRejectedValue(
       Object.assign(new Error('update messages … +51911111111 hola'), { code: '57P01' }),
     );
@@ -334,6 +402,7 @@ describe('sendFromPage (spec 168 FR-05, FR-06, FR-09)', () => {
     });
     expect(JSON.stringify(err.mock.calls)).not.toContain('51911111111');
     expect(err.mock.calls[0][1]).toMatchObject({ error: 'Error', code: '57P01' });
+    expect(p.finalize).toHaveBeenCalledTimes(2);
     err.mockRestore();
   });
 });

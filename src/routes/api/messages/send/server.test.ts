@@ -62,6 +62,7 @@ describe('POST /api/messages/send, the page path (spec 168 contract 2)', () => {
     chatId: '+51911111111',
     text: 'hola',
     clientId,
+    buildChannel: 'prd',
   };
 
   it('a body with accountId goes to sendFromPage and answers its status and body', async () => {
@@ -72,6 +73,7 @@ describe('POST /api/messages/send, the page path (spec 168 contract 2)', () => {
       [404, { code: 'plugin_disabled' }],
       [404, { code: 'unknown_conversation' }],
       [409, { code: 'client_id_conflict' }],
+      [409, { code: 'gateway_changed' }],
       [422, { code: 'invalid_recipient' }],
       [422, { code: 'refused', reason: 'no_listener' }],
       [503, { code: 'accounts_unavailable' }],
@@ -104,6 +106,8 @@ describe('POST /api/messages/send, the page path (spec 168 contract 2)', () => {
       { ...reply, text: '' },
       { ...reply, channel: 'telegram' },
       { channel: 'whatsapp', to: '+51911111111', text: 'hola', clientId }, // to without accountId
+      { ...reply, buildChannel: undefined }, // the page names the build channel it rendered with
+      { ...reply, buildChannel: 'staging' },
     ]) {
       const res = await post(body);
       expect(res.status).toBe(400);

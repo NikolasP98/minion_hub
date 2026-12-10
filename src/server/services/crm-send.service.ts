@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { withOrgCore } from '$server/db/with-org-core';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { findOrgGatewayRpc, resolveOrgGatewayRpc } from '$lib/server/gateway-rpc';
-import { normalizeChannelUserId } from '$server/identity/channel-claim.service';
+import { currentBuildChannel } from '$server/gateway-channel';
+import { parseWhatsAppRecipient } from '$lib/whatsapp/recipient';
 import { insertMessages, listScopedWhatsAppThread, type IngestRow } from './messages.service';
 import { maskAccountId, usableWhatsAppAccounts } from './crm-channels.service';
 import { isPluginDisabledForOrg } from './plugin-org.service';
@@ -188,6 +189,8 @@ export interface PageSendInput {
   to?: string;
   text: string;
   clientId: string;
+  /** The build channel the page rendered with; a different current one answers 409 (review m4). */
+  buildChannel: 'dev' | 'prd';
 }
 
 /** Status and JSON body for `POST /api/messages/send` on the page path. */
@@ -208,17 +211,20 @@ export async function sendFromPage(ctx: CoreCtx, input: PageSendInput): Promise<
   const text = input.text.trim();
   if (!text || Boolean(input.chatId) === Boolean(input.to)) return fail(400, 'invalid_request');
 
+  // The build channel is a browser-wide cookie: another tab can flip it after this page rendered.
+  if (input.buildChannel !== currentBuildChannel()) return fail(409, 'gateway_changed');
+
   let chatId = input.chatId?.trim() ?? '';
   if (input.to !== undefined) {
-    const digits = normalizeChannelUserId('whatsapp', input.to);
-    if (!input.to.trim().startsWith('+') || !/^\d{8,15}$/.test(digits))
-      return fail(422, 'invalid_recipient');
-    chatId = `+${digits}`;
+    const parsed = parseWhatsAppRecipient(input.to);
+    if (!parsed) return fail(422, 'invalid_recipient');
+    chatId = parsed;
   }
 
   const gateway = await findOrgGatewayRpc(ctx.tenantId);
   if (!gateway) return fail(503, 'gateway_unavailable');
-  if (input.to !== undefined && (await isPluginDisabledForOrg(ctx, gateway.gatewayId, 'whatsapp')))
+  // Off means off: replies are refused too (the dock and CRM paths are unchanged).
+  if (await isPluginDisabledForOrg(ctx, gateway.gatewayId, 'whatsapp'))
     return fail(404, 'plugin_disabled');
 
   const set = await usableWhatsAppAccounts(ctx, gateway);
@@ -296,20 +302,28 @@ export async function sendFromPage(ctx: CoreCtx, input: PageSendInput): Promise<
       error: redact(String((answer.error as Error)?.message ?? answer.error)),
     });
 
-  try {
-    await finalizePageSend(claim, result);
-  } catch (cause) {
-    const code = (cause as { code?: unknown })?.code;
-    console.error('[whatsapp-page] finalize failed', {
-      account: masked,
-      outcome: result.outcome,
-      error: cause instanceof Error ? cause.name : 'unknown',
-      code: typeof code === 'string' ? code : null,
-    });
-    // The gateway took it; only the ledger update failed. A pending row is finalized later.
-    if (result.outcome === 'accepted')
-      return { status: 200, body: { ...accepted, recorded: false } };
+  // One in-process retry: a row left pending after the gateway took the message hides a
+  // delivered message from the thread, the CRM stats and the reminder windows (review m3).
+  let recorded = false;
+  for (let attempt = 1; attempt <= 2 && !recorded; attempt++) {
+    try {
+      await finalizePageSend(claim, result);
+      recorded = true;
+    } catch (cause) {
+      const code = (cause as { code?: unknown })?.code;
+      console.error('[whatsapp-page] finalize failed', {
+        account: masked,
+        outcome: result.outcome,
+        attempt,
+        error: cause instanceof Error ? cause.name : 'unknown',
+        code: typeof code === 'string' ? code : null,
+      });
+    }
   }
+  // TODO(handoff): no sweeper finalizes a row still pending after both attempts (> 1 min).
+  // Pointer: minion-meta proposals/2026-12-10-whatsapp-page-s1-open-ends.md §4.
+  if (!recorded && result.outcome === 'accepted')
+    return { status: 200, body: { ...accepted, recorded: false } };
   if (result.outcome === 'accepted') return { status: 200, body: accepted };
   if (result.outcome === 'unknown') return unknown;
   if (result.reason === 'connect') return fail(503, 'gateway_unavailable');

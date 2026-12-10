@@ -43,7 +43,10 @@ const account = (accountId: string, extra: object = {}) => ({
   ...extra,
 });
 
-function invoke(query: string, headers: Record<string, string> = {}) {
+/** Page-path reads carry the build channel the page rendered with (review m4); default prd. */
+function invoke(query: string, headers: Record<string, string> = {}, buildChannel = 'prd') {
+  const page = /(^|&)(scope=whatsapp|view=accounts)(&|$)/.test(query);
+  if (page && !query.includes('buildChannel=')) query += `&buildChannel=${buildChannel}`;
   return GET!({
     locals: {},
     request: new Request('http://localhost/api/messages', { headers }),
@@ -68,7 +71,9 @@ beforeEach(() => {
 
 describe('GET /api/messages, WhatsApp page views (spec 168 contract 1)', () => {
   it('view=accounts answers the gateway of the build channel and the usable set', async () => {
-    const res = await runWithBuildChannel('dev', () => invoke('view=accounts&channel=whatsapp'));
+    const res = await runWithBuildChannel('dev', () =>
+      invoke('view=accounts&channel=whatsapp', {}, 'dev'),
+    );
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       gateway: { channel: 'dev', label: 'Dev gateway' },
@@ -156,9 +161,9 @@ describe('GET /api/messages, WhatsApp page views (spec 168 contract 1)', () => {
       0,
       { fresh: true },
     );
-    expect(usableWhatsAppAccounts).toHaveBeenLastCalledWith(expect.anything(), rpc, {
-      fresh: true,
-    });
+    // Review M1: the account set never bypasses its 30 s cache, even on a no-cache refresh.
+    expect(usableWhatsAppAccounts).toHaveBeenLastCalledWith(expect.anything(), rpc);
+    expect(usableWhatsAppAccounts.mock.lastCall).toHaveLength(2);
     await invoke('view=conversations&scope=whatsapp&accountId=51900000111&limit=10&offset=25');
     expect(listScopedWhatsAppConversations).toHaveBeenLastCalledWith(
       'org-1',
@@ -214,6 +219,20 @@ describe('GET /api/messages, WhatsApp page views (spec 168 contract 1)', () => {
       60,
       { fresh: false },
     );
+  });
+
+  it('answers 409 gateway_changed when the page rendered with another build channel (review m4)', async () => {
+    const onPrd = await invoke('view=conversations&scope=whatsapp', {}, 'dev');
+    expect(onPrd.status).toBe(409);
+    expect(await onPrd.json()).toEqual({ code: 'gateway_changed' });
+    const onDev = await runWithBuildChannel('dev', () =>
+      invoke('view=accounts&channel=whatsapp', {}, 'prd'),
+    );
+    expect(onDev.status).toBe(409);
+    expect(findOrgGatewayRpc).not.toHaveBeenCalled();
+    expect(usableWhatsAppAccounts).not.toHaveBeenCalled();
+    const missing = await invoke('view=conversations&scope=whatsapp&buildChannel=');
+    expect(missing.status).toBe(400);
   });
 
   it('a thread without accountId or chatId, or accounts for another channel, is a 400', async () => {
