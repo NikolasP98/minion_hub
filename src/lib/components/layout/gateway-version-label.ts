@@ -12,7 +12,8 @@ export function gatewayVersionLabel(
   channel: BuildChannel | null,
 ): string | null {
   const real = version && version !== 'dev' ? version : null;
-  if (channel === 'dev') return `dev-${real ?? '?'}`;
+  // The version is opaque (e.g. `2026.8.7-dev+63cb76b`); only the prefix is ours.
+  if (channel === 'dev') return real?.startsWith('dev') ? real : `dev-${real ?? '?'}`;
   if (real) return real;
   return channel === 'prd' ? 'PRD' : null;
 }

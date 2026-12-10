@@ -22,6 +22,15 @@ describe('gatewayVersionLabel', () => {
     expect(gatewayVersionLabel('', null)).toBeNull();
   });
 
+  it('keeps an opaque version string as is, prefixing only on dev', () => {
+    expect(gatewayVersionLabel('2026.8.7-dev+63cb76b', 'prd')).toBe('2026.8.7-dev+63cb76b');
+    expect(gatewayVersionLabel('2026.8.7-dev+63cb76b', 'dev')).toBe('dev-2026.8.7-dev+63cb76b');
+  });
+
+  it('does not double the dev- prefix', () => {
+    expect(gatewayVersionLabel('dev-2026.12.9', 'dev')).toBe('dev-2026.12.9');
+  });
+
   it('shows the version when no channel is resolved yet', () => {
     expect(gatewayVersionLabel('2026.12.9', null)).toBe('2026.12.9');
   });
