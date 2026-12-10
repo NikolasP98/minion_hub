@@ -40,7 +40,8 @@
       ticketId: string;
       humanId: string | null;
       currency: string;
-      action: 'link' | 'link_and_substitute' | 'move' | 'keep' | 'substitute' | 'move_and_substitute';
+      action:
+        'link' | 'link_and_substitute' | 'move' | 'keep' | 'substitute' | 'move_and_substitute';
       money: { total: string };
     } | null;
     stockLines?: {
