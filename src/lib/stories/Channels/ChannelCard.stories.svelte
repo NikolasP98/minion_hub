@@ -63,3 +63,11 @@
     </div>
   {/snippet}
 </Story>
+
+<Story name="Receive-only WhatsApp">
+  {#snippet template(args)}
+    <div class="mx-auto max-w-lg">
+      <ChannelCard {...args} channel={{ ...account, label: 'NIKO', replies: 'none' }} />
+    </div>
+  {/snippet}
+</Story>

@@ -25,6 +25,8 @@
   import { navMode } from '$lib/state/ui/nav-mode.svelte';
   import { pluginNavState } from '$lib/state/plugin-nav.svelte';
   import { gw } from '$lib/state/gateway/gateway-data.svelte';
+  import { hostsState } from '$lib/state/features/hosts.svelte';
+  import { gatewayVersionLabel } from './gateway-version-label';
   import { canViewPath } from '$lib/access/can.svelte';
   import { persistScroll } from '$lib/actions/persist-scroll';
   import * as m from '$lib/paraglide/messages';
@@ -34,9 +36,14 @@
   import { tryUseActions } from '$lib/services/actions/context';
   import { conn } from '$lib/state/gateway/connection.svelte';
   import { loadingIndicator } from '$lib/state/ui/loading-indicator.svelte';
-  // Full version of the connected server (e.g. 2026.6.14-dev), shown beside the
-  // brand. Relocated from the agents-sidebar footer.
-  const serverVersion = $derived(gw.hello?.server?.version ?? null);
+  // Version of the connected gateway beside the brand, green on the dev
+  // channel. Same channel source as ProfileMenu's Build channel row.
+  const serverVersion = $derived(
+    gatewayVersionLabel(
+      gw.hello?.server?.version,
+      hostsState.activeChannel ?? hostsState.channels[0]?.channel ?? null,
+    ),
+  );
   // THE global busy signal (owner 2026-10-10: one subtle indicator; owner
   // 2026-10-23: on the section icon or the header divider, per Appearance —
   // spec 038). Fed by the action runtime (navigation + registered foreground
@@ -579,12 +586,18 @@
             use:moduleNavigation.link
             href="/"
             class="brand-row"
-            aria-label={getBranding().fullName}
+            aria-label={serverVersion
+              ? `${getBranding().fullName} ${serverVersion.title}`
+              : getBranding().fullName}
           >
             <span class="brand-copy">
               <span class="brand-name t-body"><HubWordmark /></span>
               {#if serverVersion}
-                <span class="brand-version t-telemetry" title={serverVersion}>{serverVersion}</span>
+                <span
+                  class="brand-version t-telemetry"
+                  class:on-dev={serverVersion.dev}
+                  title={serverVersion.title}>{serverVersion.text}</span
+                >
               {/if}
             </span>
           </a>
@@ -747,6 +760,9 @@
     font-family: var(--font-family-mono);
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .brand-version.on-dev {
+    color: var(--color-success-fg);
   }
   /* Divider-bar placement: a 2px box (owner 2026-10-23) carries the house
      indeterminate sweep; under reduced motion the range becomes a still
