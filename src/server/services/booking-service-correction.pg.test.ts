@@ -92,6 +92,7 @@ import {
   getBookingServiceCorrectionHint,
   previewBookingServiceCorrection,
 } from './booking-service-correction.service';
+import { updateBooking } from './scheduling-bookings.service';
 
 // One embedded PostgreSQL fixture, built from current column contracts rather
 // than applying repository migrations. No application DB, network or deploy.
@@ -584,6 +585,90 @@ describe('booking service correction transaction', () => {
       w.line,
     ]);
     await expect(getBookingServiceCorrectionHint(ctx, booking!)).resolves.toBeNull();
+  });
+
+  /** A third service the open visit can switch to; the unlinked fixture line names `target`. */
+  async function thirdService(unitPrice: string) {
+    const ids = { product: randomUUID(), eventType: randomUUID() };
+    await client.query(
+      `insert into fin_products (id,org_id,code,name,unit_price) values ($1,$2,'THIRD','Third service',$3)`,
+      [ids.product, org, unitPrice],
+    );
+    await client.query(
+      `insert into sched_event_types (id,org_id,title,product_id) values ($1,$2,'Third title',$3)`,
+      [ids.eventType, org, ids.product],
+    );
+    return ids;
+  }
+
+  it('refuses a price-changing switch while the paid line is still unlinked', async () => {
+    const w = await world({ fromStatus: 'accepted', link: 'unlinked' });
+    const third = await thirdService('1500');
+    const before = await immutableMoney();
+    await expect(
+      previewBookingServiceCorrection(ctx, w.booking, {
+        mode: 'in_place',
+        toProductId: third.product,
+      }),
+    ).rejects.toMatchObject({ code: 'price_change_not_allowed', detail: { ticketId: w.sale } });
+    // The plain editor cannot switch it around the correction either.
+    await expect(
+      updateBooking(ctx, w.booking, { eventTypeId: third.eventType }),
+    ).rejects.toMatchObject({ code: 'use_service_correction' });
+    expect(await immutableMoney()).toEqual(before);
+    expect(await one('select product_id from sched_bookings where id=$1', [w.booking])).toEqual({
+      product_id: w.old,
+    });
+    expect(await one('select booking_id from pos_ticket_lines where id=$1', [w.line])).toEqual({
+      booking_id: null,
+    });
+  });
+
+  it('links an unlinked charge of another service on a same-price switch', async () => {
+    const w = await world({ fromStatus: 'accepted', link: 'unlinked' });
+    const third = await thirdService('900');
+    const selection = { mode: 'in_place', toProductId: third.product };
+    await expect(previewBookingServiceCorrection(ctx, w.booking, selection)).rejects.toMatchObject({
+      code: 'line_not_linkable',
+      detail: { cause: 'select_sold_service', lineId: w.line },
+    });
+    const before = await immutableMoney();
+    const { answer } = await apply(w.booking, { ...selection, ticketLineId: w.line });
+    expect(answer.receipt.saleLine).toMatchObject({
+      action: 'link_and_substitute',
+      lineId: w.line,
+    });
+    expect(await immutableMoney()).toEqual(before);
+    expect(
+      await one('select booking_id,fin_product_id from pos_ticket_lines where id=$1', [w.line]),
+    ).toEqual({ booking_id: w.booking, fin_product_id: third.product });
+  });
+
+  it('hints before completion when the unlinked charge names another service', async () => {
+    const w = await world({ fromStatus: 'accepted', link: 'unlinked' });
+    const read = async () =>
+      getBookingServiceCorrectionHint(
+        ctx,
+        (await db.select().from(schedBookings).where(eq(schedBookings.id, w.booking)))[0]!,
+      );
+    await expect(read()).resolves.toMatchObject({
+      bookingId: w.booking,
+      lineId: w.line,
+      productId: w.target,
+      ticketId: w.sale,
+    });
+    // The charge already names the booked service: nothing to flag.
+    await client.query('update pos_ticket_lines set fin_product_id=$1 where id=$2', [
+      w.old,
+      w.line,
+    ]);
+    await expect(read()).resolves.toBeNull();
+    await client.query("update sched_bookings set status='cancelled' where id=$1", [w.booking]);
+    await client.query('update pos_ticket_lines set fin_product_id=$1 where id=$2', [
+      w.target,
+      w.line,
+    ]);
+    await expect(read()).resolves.toBeNull();
   });
 
   it('fails closed on cross-org, outside-window and no-edit requests', async () => {

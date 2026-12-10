@@ -8188,6 +8188,7 @@
   "sched_correction_retired": "Cita retirada",
   "sched_correction_money_unchanged": "Cobro sin cambios",
   "sched_correction_line_link": "Se vincula la línea de venta ya cobrada.",
+  "sched_correction_line_link_substitute": "Se vincula la línea de venta ya cobrada y cambia su servicio interno.",
   "sched_correction_line_move": "El vínculo de venta pasa a la cita de reemplazo.",
   "sched_correction_line_keep": "Se conserva el vínculo de venta existente.",
   "sched_correction_line_substitute": "Cambia el servicio interno de la línea de venta.",
