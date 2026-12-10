@@ -177,9 +177,10 @@ const visibleTo = (row: ChannelRow | null, profileId: string | undefined) =>
 
 /**
  * The WhatsApp accounts this person may see and send from on the page's gateway
- * (spec 168 FR-03). Cached 30 s per (organisation, gateway, profile), with no bypass:
- * a gateway hiccup inside the TTL still gets the last good set. A catalog failure on a
- * miss is never cached and falls back to the Hub's `channels` rows, none sendable.
+ * (spec 168 FR-03). Cached 30 s per (organisation, gateway, profile), with no bypass, so
+ * inside the TTL the gateway is not asked at all. There is no stale-on-error path (no
+ * `swr`): after the TTL a catalog failure is never cached and falls back to the Hub's
+ * `channels` rows, none sendable, so a page send then answers 503.
  */
 export async function usableWhatsAppAccounts(
   ctx: CoreCtx,

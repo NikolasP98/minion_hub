@@ -158,7 +158,7 @@ describe('usableWhatsAppAccounts (spec 168 FR-03)', () => {
     expect(gw.spy).toHaveBeenCalledTimes(1);
   });
 
-  it('M1: a gateway hiccup inside the TTL keeps the last good set, so the account stays usable', async () => {
+  it('M1: inside the 30 s TTL a cache hit makes no gateway call, so a gateway that now fails is not asked', async () => {
     const accounts = [{ accountId: '51900000888', enabled: true, linked: true }];
     const call = vi.fn(async () => ({
       channelAccounts: { whatsapp: accounts.map((a) => ({ ...a, orgIds: [ORG] })) },
