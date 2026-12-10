@@ -8145,5 +8145,20 @@
   "date_input_clear": "Borrar la fecha seleccionada",
   "flowcfg_atTime": "A las (opcional)",
   "workforce_project_target_date": "Fecha objetivo",
-  "workforce_timesheet_date": "Fecha trabajada"
+  "workforce_timesheet_date": "Fecha trabajada",
+  "waDevCopy_title": "Copias de WhatsApp en desarrollo",
+  "waDevCopy_help": "Una copia de desarrollo conserva el vínculo de producción. Solo puede enviar mensajes de prueba manuales.",
+  "waDevCopy_sent": "WhatsApp aceptó el mensaje de prueba.",
+  "waDevCopy_removedLocally": "Se eliminó de desarrollo. Si el dispositivo aún aparece en WhatsApp, elimina ese dispositivo de desarrollo desde tu teléfono.",
+  "waDevCopy_removed": "Se eliminó la copia de desarrollo.",
+  "waDevCopy_sendUnknown": "El envío no se confirmó. Revisa WhatsApp antes de reenviar.",
+  "waDevCopy_removeUnknown": "La eliminación no se confirmó. Actualiza y revisa la copia.",
+  "waDevCopy_test": "Mensaje de prueba",
+  "waDevCopy_remove": "Eliminar copia de desarrollo",
+  "waDevCopy_to": "Destinatario de prueba (número internacional)",
+  "waDevCopy_text": "Texto del mensaje de prueba",
+  "waDevCopy_send": "Enviar desde desarrollo",
+  "waDevCopy_removeConfirm": "¿Eliminar únicamente este dispositivo de desarrollo?",
+  "waDevCopy_cancel": "Cancelar",
+  "waDevCopy_add": "Vincular una copia de desarrollo"
 }

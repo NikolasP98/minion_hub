@@ -8145,5 +8145,20 @@
   "date_input_clear": "Clear selected date",
   "flowcfg_atTime": "At time (optional)",
   "workforce_project_target_date": "Target date",
-  "workforce_timesheet_date": "Date worked"
+  "workforce_timesheet_date": "Date worked",
+  "waDevCopy_title": "WhatsApp dev copies",
+  "waDevCopy_help": "A dev copy leaves the production link in place. It can only send test messages by hand.",
+  "waDevCopy_sent": "WhatsApp accepted the test message.",
+  "waDevCopy_removedLocally": "Removed from Dev. If the device still appears in WhatsApp, remove that Dev device on your phone.",
+  "waDevCopy_removed": "Dev copy removed.",
+  "waDevCopy_sendUnknown": "Send not confirmed. Check WhatsApp before sending again.",
+  "waDevCopy_removeUnknown": "Removal not confirmed. Refresh and check the copy.",
+  "waDevCopy_test": "Test message",
+  "waDevCopy_remove": "Remove dev copy",
+  "waDevCopy_to": "Test recipient (international number)",
+  "waDevCopy_text": "Test message text",
+  "waDevCopy_send": "Send from Dev",
+  "waDevCopy_removeConfirm": "Remove only this Dev device?",
+  "waDevCopy_cancel": "Cancel",
+  "waDevCopy_add": "Link a dev copy"
 }

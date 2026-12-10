@@ -117,6 +117,28 @@ describe('POST /api/messages/ingest', () => {
       });
     });
 
+    it('submits one production message to the ledger and acknowledges the Dev echo without triggering automation', async () => {
+      const accountId = 'dev-copy-80000000-0000-4000-8000-000000000001';
+      const clientId = `whatsapp:${accountId}:provider-one`;
+      const production = inbound({ messageId: 'provider-one', accountId: 'primary-slot' });
+      const copy = inbound({ messageId: 'provider-one', accountId, clientId });
+      // Independent transport batches can authenticate as the same org. The
+      // copy is never passed to the write that emits message.committed.
+      insertMessagesDetailed.mockImplementation(async (_org, _server, rows) => ({
+        accepted: rows.length,
+        acceptedClientIds: rows.map((r: { clientId: string }) => r.clientId),
+        brainJobId: null,
+      }));
+      expect(await (await post([production])).json()).toMatchObject({ accepted: 1 });
+      expect(await (await post([copy])).json()).toMatchObject({
+        accepted: 1,
+        acceptedClientIds: [clientId],
+      });
+      expect(insertMessagesDetailed.mock.calls.flatMap((args) => args[2])).toEqual([production]);
+      await Promise.all(waitUntil.mock.calls.map(([work]) => work));
+      expect(handleInboundForReminders).toHaveBeenCalledTimes(1);
+    });
+
     it('hands an accepted one-to-one inbound WhatsApp sender to the reply scan once, via waitUntil', async () => {
       const response = await post([inbound()]);
       expect(response.status).toBe(200);

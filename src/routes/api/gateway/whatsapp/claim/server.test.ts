@@ -3,8 +3,18 @@ import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ limit: vi.fn(), upsert: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  limit: vi.fn(),
+  upsert: vi.fn(),
+  resolveDevGateway: vi.fn(),
+  serverCtx: vi.fn(),
+  requireCapability: vi.fn(),
+}));
 vi.mock('$server/auth/rate-limit', () => ({ checkRateLimit: mocks.limit }));
+vi.mock('$server/auth/effective-authority', () => ({ rejectSimulatedDelegation: vi.fn() }));
+vi.mock('$server/auth/core-ctx', () => ({ getServerCtx: mocks.serverCtx }));
+vi.mock('$server/services/rbac.service', () => ({ requireOrgCapability: mocks.requireCapability }));
+vi.mock('$lib/server/gateway-rpc', () => ({ resolveOrgGatewayRpc: mocks.resolveDevGateway }));
 // upsertNotification inserts with on conflict (dedupe_key) do nothing (inbox.service), so
 // the same dedupeKey on a repeat refusal means no second row.
 vi.mock('$server/services/inbox/inbox.service', () => ({ upsertNotification: mocks.upsert }));
@@ -18,12 +28,19 @@ vi.mock('$server/db/pg-client', () => ({
       (await pg.execute(statement)).rows,
   }),
 }));
+import { getCoreDb } from '$server/db/pg-client';
+import { POST as manualDevCopy } from '../../../servers/[id]/channels/whatsapp-dev-copies/+server';
 import { POST } from './+server';
 
 const org = '10000000-0000-4000-8000-000000000001';
 const faces = '30000000-0000-4000-8000-000000000001';
 const fallback = '30000000-0000-4000-8000-000000000002';
 const number = '+51 900 000 738';
+const devOrg = '10000000-0000-4000-8000-000000000008';
+const dev1 = '30000000-0000-4000-8000-000000000008';
+const dev2 = '30000000-0000-4000-8000-000000000009';
+const copy1 = 'dev-copy-80000000-0000-4000-8000-000000000001';
+const copy2 = 'dev-copy-80000000-0000-4000-8000-000000000002';
 
 const as = (serverId: string) => ({ serverId, tenantCtx: { tenantId: org } });
 async function call(body: unknown, locals: Record<string, unknown> = as('srv-faces')) {
@@ -39,7 +56,7 @@ const claim = async (serverId: string, accountId: string) =>
 beforeAll(async () => {
   await db.exec(`
     create role anon; create role authenticated;
-    create table public.gateway (id uuid primary key, legacy_server_id text, org_id uuid, name text not null);
+    create table public.gateway (id uuid primary key, legacy_server_id text, org_id uuid, name text not null, channel text not null default 'prd');
     create table public.channels (type text, gateway_id uuid, account_id text, tenant_id uuid);
   `);
   // The real migration, so the primary key under test is the one production gets.
@@ -52,17 +69,123 @@ beforeAll(async () => {
       'utf8',
     ),
   );
+  await db.exec(
+    readFileSync(
+      new URL(
+        '../../../../../../supabase/migrations/20261209080000_whatsapp_dev_copies.sql',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+  );
 });
 afterAll(() => db.close());
 beforeEach(async () => {
   vi.clearAllMocks();
   mocks.limit.mockReturnValue(true);
-  await db.exec(`truncate whatsapp_number_claims; delete from gateway; delete from channels;
+  await db.exec(`truncate whatsapp_dev_copy_sends, whatsapp_dev_copy_claims, whatsapp_number_claims; delete from gateway; delete from channels;
     insert into gateway values ('${faces}','srv-faces','${org}','faces'),
-                               ('${fallback}','srv-default','${org}','default');`);
+                               ('${fallback}','srv-default','${org}','default');
+    insert into gateway values ('${dev1}','srv-dev-one','${devOrg}','dev-one','dev'),
+                               ('${dev2}','srv-dev-two','${devOrg}','dev-two','dev');`);
 });
 
 describe('POST /api/gateway/whatsapp/claim', () => {
+  it('allows one cross-org Dev copy without moving primary, disclosing the holder or emitting critical notices', async () => {
+    await claim('srv-faces', 'primary-slot');
+    const run = (serverId: string, accountId: string, action = 'claim-dev-copy') =>
+      call({ action, number, accountId }, { serverId, tenantCtx: { tenantId: devOrg } }).then(
+        (res) => res.json(),
+      );
+    const [a, b] = await Promise.all([run('srv-dev-one', copy1), run('srv-dev-two', copy2)]);
+    const [winner, winnerSlot] = a.claimed ? ['srv-dev-one', copy1] : ['srv-dev-two', copy2];
+    expect([a, b].filter((result) => result.claimed)).toEqual([
+      { claimed: true, mode: 'dev-copy' },
+    ]);
+    expect((await run(winner, winnerSlot)).claimed).toBe(true);
+    expect(await run(winner, winnerSlot, 'check-dev-copy')).toEqual({
+      claimed: true,
+      mode: 'dev-copy',
+    });
+    expect(mocks.upsert).toHaveBeenCalledTimes(1);
+    expect(mocks.upsert.mock.calls[0]?.[1]).toMatchObject({ severity: 'info', orgId: org });
+    expect(await claim('srv-default', 'second-production')).toMatchObject({ claimed: false });
+    expect(await run(winner, winnerSlot, 'release-dev-copy')).toEqual({ released: true });
+    expect(
+      (await db.query('select gateway_id, account_id from whatsapp_number_claims')).rows,
+    ).toEqual([{ gateway_id: faces, account_id: 'primary-slot' }]);
+  });
+
+  it('allows only a signed-in Dev manager to mint a one-time permit for one exact manual DM', async () => {
+    await claim('srv-faces', 'primary-slot');
+    const devLocals = { serverId: 'srv-dev-one', tenantCtx: { tenantId: devOrg } };
+    const result = await call({ action: 'claim-dev-copy', number, accountId: copy1 }, devLocals);
+    expect(await result.json()).toEqual({ claimed: true, mode: 'dev-copy' });
+    const text = { accountId: copy1, to: '12025550124', text: 'synthetic' };
+    const gatewayCall = vi.fn().mockResolvedValue({ ok: true });
+    mocks.resolveDevGateway.mockResolvedValue({ gatewayId: dev1, call: gatewayCall });
+    mocks.serverCtx.mockResolvedValue({
+      db: getCoreDb(),
+      gatewayId: dev1,
+      profileId: 'fictional-profile',
+      tenantId: devOrg,
+    });
+    const run = (locals: object, body: object = text) =>
+      manualDevCopy({
+        locals,
+        params: { id: dev1 },
+        request: new Request('http://localhost/dev-copy', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'send', ...body }),
+        }),
+      } as never);
+    const human = {
+      authSessionId: 'synthetic-session',
+      user: { supabaseId: 'fixture' },
+      buildChannel: 'dev',
+    };
+    await expect(run({ ...human, ...devLocals })).rejects.toMatchObject({ status: 401 });
+    await expect(run({ ...human, buildChannel: 'prd' })).rejects.toMatchObject({ status: 403 });
+    await expect(run(human, { ...text, to: '51900000738' })).rejects.toMatchObject({ status: 404 });
+    expect(gatewayCall).not.toHaveBeenCalled();
+
+    expect(await (await run(human)).json()).toEqual({ ok: true });
+    expect(mocks.requireCapability).toHaveBeenCalledWith(human, 'channels', 'manage');
+    expect(gatewayCall).toHaveBeenCalledTimes(1);
+    expect(gatewayCall).toHaveBeenCalledWith('whatsapp.devCopy.send', {
+      ...text,
+      permitId: expect.any(String),
+    });
+    const payload = gatewayCall.mock.calls[0][1];
+    const consume = (overrides: object = {}, locals = devLocals) =>
+      call({ ...payload, ...overrides, action: 'consume-dev-copy-send' }, locals).then((r) =>
+        r.json(),
+      );
+    expect(await consume({ text: 'other text' })).toEqual({ authorized: false });
+    expect(await consume({}, { ...devLocals, serverId: 'srv-dev-two' })).toEqual({
+      authorized: false,
+    });
+    expect(await consume()).toEqual({ authorized: true });
+    expect(await consume()).toEqual({ authorized: false });
+  });
+
+  it('refuses an ordinary or production gateway asking for a Dev-only allowance', async () => {
+    await claim('srv-faces', 'primary-slot');
+    await expect(
+      call({ action: 'claim-dev-copy', number, accountId: copy1 }, as('srv-default')),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(
+      call(
+        { action: 'claim', number, accountId: copy1 },
+        {
+          serverId: 'srv-dev-one',
+          tenantCtx: { tenantId: devOrg },
+        },
+      ),
+    ).rejects.toMatchObject({ status: 400 });
+    expect((await db.query('select number from whatsapp_dev_copy_claims')).rows).toEqual([]);
+  });
+
   it('two gateways claiming one number at once: exactly one wins, the other learns the holder', async () => {
     const [a, b] = await Promise.all([
       claim('srv-faces', '51900000738'),
