@@ -10,9 +10,14 @@
  * credentials, so the Hub must filter the accounts by their explicit org tags
  * before returning them to an organization.
  */
+import { and, eq, sql } from 'drizzle-orm';
+import { channels } from '@minion-stack/db/pg';
+import { cached, keys } from '@minion-stack/cache';
 import { resolveOrgGatewayRpc, type OrgGatewayRpc } from '$lib/server/gateway-rpc';
 import type { CoreCtx } from '$server/auth/core-ctx';
+import { withOrgCore } from '$server/db/with-org-core';
 import type { GatewayChannel } from './gateway.pg.service';
+import { isDevCopySlot } from './whatsapp-dev-copy.service';
 import {
   getAccountScope,
   type AccountScope,
@@ -99,4 +104,140 @@ export async function getChannelCatalog(
 export async function getAccountScopeLive(ctx: CoreCtx): Promise<AccountScope> {
   const catalog = await getChannelCatalog(ctx);
   return getAccountScope(ctx, catalog);
+}
+
+/** `…` plus the last three digits; an ID with fewer than three digits has no mask (spec 168 FR-04). */
+export function maskAccountId(accountId: string): string {
+  const digits = accountId.replace(/\D/g, '');
+  return digits.length >= 3 ? `…${digits.slice(-3)}` : '';
+}
+
+/** One WhatsApp account the caller may see on the page (spec 168 FR-03, contract 1). */
+export interface WhatsAppAccount {
+  accountId: string;
+  label: string;
+  masked: string;
+  /** Only the caller's own personal accounts are ever listed. */
+  personal: boolean;
+  receiveOnly: boolean;
+  linked: boolean | null;
+  sendable: boolean;
+}
+
+export interface UsableWhatsAppAccounts {
+  catalog: 'ok' | 'unavailable';
+  accounts: WhatsAppAccount[];
+}
+
+interface ChannelRow {
+  accountId: string | null;
+  label: string | null;
+  replies: string | null;
+  ownerProfileId: string | null;
+}
+
+/** Marks a catalog failure so the cached loader rethrows it uncached. */
+class CatalogUnavailable extends Error {}
+
+const digitsOf = (id: string) => id.replace(/\D/g, '');
+
+/** Exact account ID first; digits only for catalog IDs of 8 to 15 digits (FR-03 step 2). */
+function matchRow(accountId: string, rows: ChannelRow[]): ChannelRow | null {
+  const exact = rows.find((r) => r.accountId === accountId);
+  if (exact) return exact;
+  const digits = digitsOf(accountId);
+  if (digits.length < 8 || digits.length > 15) return null;
+  return rows.find((r) => r.accountId != null && digitsOf(r.accountId) === digits) ?? null;
+}
+
+async function readWhatsAppChannelRows(ctx: CoreCtx, gatewayId: string): Promise<ChannelRow[]> {
+  return withOrgCore(ctx, (tx) =>
+    tx
+      .select({
+        accountId: channels.accountId,
+        label: channels.label,
+        replies: channels.replies,
+        // Raw column: not in the vendored @minion-stack/db types (see org-config-sync).
+        ownerProfileId: sql<string | null>`owner_profile_id::text`,
+      })
+      .from(channels)
+      .where(
+        and(
+          eq(channels.tenantId, ctx.tenantId),
+          eq(channels.gatewayId, gatewayId),
+          eq(channels.type, 'whatsapp'),
+        ),
+      ),
+  );
+}
+
+/** Personal rows are usable, and listed, only for their owner. */
+const visibleTo = (row: ChannelRow | null, profileId: string | undefined) =>
+  !row?.ownerProfileId || row.ownerProfileId === profileId;
+
+/**
+ * The WhatsApp accounts this person may see and send from on the page's gateway
+ * (spec 168 FR-03). Cached 30 s per (organisation, gateway, profile); a catalog
+ * failure is never cached and falls back to the Hub's `channels` rows, none sendable.
+ */
+export async function usableWhatsAppAccounts(
+  ctx: CoreCtx,
+  gateway: OrgGatewayRpc,
+  { fresh = false }: { fresh?: boolean } = {},
+): Promise<UsableWhatsAppAccounts> {
+  const load = async (): Promise<UsableWhatsAppAccounts> => {
+    const rows = await readWhatsAppChannelRows(ctx, gateway.gatewayId);
+    let catalog: OrgChannelCatalog;
+    try {
+      catalog = await readOrgChannelCatalog(ctx.tenantId, gateway.call);
+    } catch (cause) {
+      throw new CatalogUnavailable('catalog unavailable', { cause });
+    }
+    const accounts: WhatsAppAccount[] = [];
+    for (const a of catalog.accounts) {
+      if (a.channel !== 'whatsapp' || isDevCopySlot(a.accountId)) continue;
+      const row = matchRow(a.accountId, rows);
+      if (!visibleTo(row, ctx.profileId)) continue;
+      accounts.push({
+        accountId: a.accountId,
+        label: row?.label?.trim() || a.name || 'WhatsApp',
+        masked: maskAccountId(a.accountId),
+        personal: Boolean(row?.ownerProfileId),
+        receiveOnly: row?.replies === 'none',
+        linked: a.linked,
+        sendable: a.enabled && a.linked !== false,
+      });
+    }
+    return { catalog: 'ok', accounts };
+  };
+  try {
+    if (fresh) return await load();
+    return await cached(
+      keys.hub('wa-accounts', {
+        t: ctx.tenantId,
+        d: { g: gateway.gatewayId, p: ctx.profileId ?? '' },
+      }),
+      // TTL only: an ingest must not drop it, or every live refresh re-reads the gateway.
+      { ttl: '30s' },
+      load,
+    );
+  } catch (err) {
+    if (!(err instanceof CatalogUnavailable)) throw err;
+    const rows = await readWhatsAppChannelRows(ctx, gateway.gatewayId);
+    return {
+      catalog: 'unavailable',
+      accounts: rows
+        .filter((r): r is ChannelRow & { accountId: string } => Boolean(r.accountId))
+        .filter((r) => !isDevCopySlot(r.accountId) && visibleTo(r, ctx.profileId))
+        .map((r) => ({
+          accountId: r.accountId,
+          label: r.label?.trim() || 'WhatsApp',
+          masked: maskAccountId(r.accountId),
+          personal: Boolean(r.ownerProfileId),
+          receiveOnly: r.replies === 'none',
+          linked: null,
+          sendable: false,
+        })),
+    };
+  }
 }
