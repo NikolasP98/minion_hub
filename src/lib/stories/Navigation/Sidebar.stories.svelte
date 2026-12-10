@@ -132,13 +132,17 @@
   {/snippet}
 </Story>
 
-<Story name="Footer on PRD gateway" play={connectedTo('2026.12.9')}>
+<Story name="Footer on PRD gateway" play={connectedTo('2026.8.7+63cb76b')}>
   {#snippet template()}
     <div class="h-[640px] flex surface-1"><Sidebar /></div>
   {/snippet}
 </Story>
 
-<Story name="Footer on Dev gateway" parameters={onChannel('dev')} play={connectedTo('2026.12.9')}>
+<Story
+  name="Footer on Dev gateway"
+  parameters={onChannel('dev')}
+  play={connectedTo('2026.8.7+63cb76b')}
+>
   {#snippet template()}
     <div class="h-[640px] flex surface-1"><Sidebar /></div>
   {/snippet}

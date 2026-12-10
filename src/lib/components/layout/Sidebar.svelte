@@ -36,8 +36,8 @@
   import { tryUseActions } from '$lib/services/actions/context';
   import { conn } from '$lib/state/gateway/connection.svelte';
   import { loadingIndicator } from '$lib/state/ui/loading-indicator.svelte';
-  // Version of the connected gateway beside the brand, `dev-` prefixed on the
-  // dev channel. Same channel source as ProfileMenu's Build channel row.
+  // Version of the connected gateway beside the brand, green on the dev
+  // channel. Same channel source as ProfileMenu's Build channel row.
   const serverVersion = $derived(
     gatewayVersionLabel(
       gw.hello?.server?.version,
@@ -586,12 +586,18 @@
             use:moduleNavigation.link
             href="/"
             class="brand-row"
-            aria-label={getBranding().fullName}
+            aria-label={serverVersion
+              ? `${getBranding().fullName} ${serverVersion.title}`
+              : getBranding().fullName}
           >
             <span class="brand-copy">
               <span class="brand-name t-body"><HubWordmark /></span>
               {#if serverVersion}
-                <span class="brand-version t-telemetry" title={serverVersion}>{serverVersion}</span>
+                <span
+                  class="brand-version t-telemetry"
+                  class:on-dev={serverVersion.dev}
+                  title={serverVersion.title}>{serverVersion.text}</span
+                >
               {/if}
             </span>
           </a>
@@ -754,6 +760,9 @@
     font-family: var(--font-family-mono);
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .brand-version.on-dev {
+    color: var(--color-success-fg);
   }
   /* Divider-bar placement: a 2px box (owner 2026-10-23) carries the house
      indeterminate sweep; under reduced motion the range becomes a still
