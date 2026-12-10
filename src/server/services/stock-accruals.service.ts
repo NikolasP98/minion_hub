@@ -42,7 +42,6 @@ import {
 } from './stock-checkpoints';
 import { settleCheckpointBookingAccruals } from './stock-booking-settlement';
 import { memoRequest } from '$server/db/request-memo';
-import { schedBookings } from '$server/db/pg-scheduling-schema';
 import { isLiveBookingStatus } from '$lib/components/scheduling/booking-lifecycle';
 import { liveSaleMarkInTx, type SaleStockMark } from './pos/sale-appointments';
 import {
@@ -670,8 +669,6 @@ export interface RealizeInput {
   warehouseId?: string | null;
   /** Fallback when no accruals exist (e.g. accrue was lost) — booking.productId. */
   finProductId?: string | null;
-  /** Completion saw this service before committing its lifecycle change. */
-  expectedBookingService?: { eventTypeId: string; productId: string | null };
   partyId?: string | null;
   note?: string | null;
   actor: Actor;
@@ -706,32 +703,6 @@ export async function realizeAccrualsInTx(
   guard: StockWriteGuard,
   input: RealizeInput,
 ): Promise<RealizeResult> {
-  if (input.source === 'booking' && input.expectedBookingService) {
-    const [booking] = await tx
-      .select({
-        status: schedBookings.status,
-        eventTypeId: schedBookings.eventTypeId,
-        productId: schedBookings.productId,
-      })
-      .from(schedBookings)
-      .where(and(eq(schedBookings.orgId, ctx.tenantId), eq(schedBookings.id, input.sourceId)))
-      .for('update');
-    const expected = input.expectedBookingService;
-    if (
-      !booking ||
-      booking.status !== 'completed' ||
-      booking.eventTypeId !== expected.eventTypeId ||
-      booking.productId !== expected.productId
-    )
-      return {
-        entry: null,
-        realized: 0,
-        stockWarning: {
-          code: 'booking_service_changed',
-          message: 'La cita cambió. Vuelve a abrirla y verifica el servicio.',
-        },
-      };
-  }
   const openQuery = tx
     .select()
     .from(stkAccruals)

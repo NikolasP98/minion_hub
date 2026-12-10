@@ -47,7 +47,7 @@ describe('pos schema column sets match their migrations', () => {
         'requirements',
         // spec 148 "Caja automática" — 20261124180000_pos_settings_shift_mode.sql.
         'shift_mode',
-        // Spec 149, 20261207120000_stk_booking_service_corrections.sql.
+        // Spec 149, 20261211120000_stk_booking_service_corrections.sql.
         'service_correction_window_hours',
         'created_at',
         'updated_at',
