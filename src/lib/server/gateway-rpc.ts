@@ -197,7 +197,10 @@ async function gatewayCallWithCreds<T = unknown>(
     );
     timer.unref?.();
 
-    ws.on('error', (err) => fail(err instanceof Error ? err : new Error(String(err))));
+    ws.on('error', (err) => {
+      const cause = err instanceof Error ? err : new Error(String(err));
+      fail(requestId ? new Error(`${cause.message} (request sent)`, { cause }) : cause);
+    });
     ws.on('close', () =>
       fail(new Error(`gateway WS closed before response${requestId ? ' (request sent)' : ''}`)),
     );
