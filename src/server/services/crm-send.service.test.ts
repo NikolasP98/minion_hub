@@ -7,12 +7,36 @@ const h = vi.hoisted(() => ({
   thread: [] as unknown[],
 }));
 vi.mock('$server/db/with-org-core', () => ({ withOrgCore: async () => h.thread }));
+const p = vi.hoisted(() => ({
+  find: vi.fn(),
+  call: vi.fn(),
+  pluginOff: vi.fn(),
+  accounts: vi.fn(),
+  thread: vi.fn(),
+  claim: vi.fn(),
+  finalize: vi.fn(),
+}));
 vi.mock('$lib/server/gateway-rpc', () => ({
   resolveOrgGatewayRpc: h.resolveGateway,
+  findOrgGatewayRpc: p.find,
 }));
-vi.mock('./messages.service', () => ({ insertMessages: (...a: unknown[]) => h.insert(...a) }));
+vi.mock('./messages.service', () => ({
+  insertMessages: (...a: unknown[]) => h.insert(...a),
+  listScopedWhatsAppThread: p.thread,
+}));
+vi.mock('./plugin-org.service', () => ({ isPluginDisabledForOrg: p.pluginOff }));
+vi.mock('./crm-channels.service', () => ({
+  usableWhatsAppAccounts: p.accounts,
+  maskAccountId: (id: string) => `…${id.slice(-3)}`,
+}));
+vi.mock('./whatsapp-send-ledger', () => ({ claimPageSend: p.claim, finalizePageSend: p.finalize }));
 
-import { buildOutboundRow, sendContactMessage, sendConversationMessage } from './crm-send.service';
+import {
+  buildOutboundRow,
+  sendContactMessage,
+  sendConversationMessage,
+  sendFromPage,
+} from './crm-send.service';
 
 const ctx = { db: null as never, tenantId: 'org-1' };
 
@@ -102,5 +126,209 @@ describe('buildOutboundRow', () => {
     expect(row.content).toBe('  hola  '); // caller trims before passing
     expect(row.isBot).toBe(false);
     expect(row.metadata).toEqual({ source: 'crm-compose' });
+  });
+});
+
+describe('sendFromPage (spec 168 FR-05, FR-06, FR-09)', () => {
+  const pageCtx = { db: null as never, tenantId: 'org-1', profileId: 'prof-1' };
+  const clientId = '6f1c1f0e-2b8a-4c55-9a43-1d1f0c6c2a11';
+  const mine = {
+    accountId: '51900000663',
+    label: 'Front desk',
+    masked: '…663',
+    personal: true,
+    receiveOnly: true,
+    linked: true,
+    sendable: true,
+  };
+  const reply = { accountId: mine.accountId, chatId: '+51911111111', text: ' hola ', clientId };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    p.find.mockReset().mockResolvedValue({ gatewayId: 'gw-uuid', serverId: 'srv', call: p.call });
+    p.call.mockReset().mockResolvedValue({ messageId: 'wamid.1' });
+    p.pluginOff.mockReset().mockResolvedValue(false);
+    p.accounts.mockReset().mockResolvedValue({ catalog: 'ok', accounts: [mine] });
+    p.thread.mockReset().mockResolvedValue([{ clientId: 'earlier' }]);
+    p.claim.mockReset().mockResolvedValue({ kind: 'dispatch' });
+    p.finalize.mockReset().mockResolvedValue(undefined);
+  });
+
+  const noRowWritten = () => {
+    expect(p.claim).not.toHaveBeenCalled();
+    expect(p.call).not.toHaveBeenCalled();
+  };
+
+  it('a reply claims, dispatches with a 15 s timeout and the client ID, and finalizes sent', async () => {
+    expect(await sendFromPage(pageCtx, reply)).toEqual({
+      status: 200,
+      body: { outcome: 'accepted', clientId, account: { label: 'Front desk', masked: '…663' } },
+    });
+    expect(p.thread).toHaveBeenCalledWith(
+      'org-1',
+      { gatewayId: 'gw-uuid', serverId: 'srv', accounts: [mine.accountId] },
+      mine.accountId,
+      '+51911111111',
+      1,
+      { fresh: true },
+    );
+    expect(p.claim).toHaveBeenCalledWith({
+      orgId: 'org-1',
+      gatewayId: 'gw-uuid',
+      clientId,
+      accountId: mine.accountId,
+      chatId: '+51911111111',
+      text: 'hola',
+      profileId: 'prof-1',
+    });
+    expect(p.call).toHaveBeenCalledWith(
+      'channels.send',
+      {
+        channel: 'whatsapp',
+        to: '+51911111111',
+        text: 'hola',
+        accountId: mine.accountId,
+        idempotencyKey: clientId,
+      },
+      { timeoutMs: 15000 },
+    );
+    expect(p.finalize).toHaveBeenCalledWith(expect.objectContaining({ clientId }), {
+      outcome: 'accepted',
+      messageId: 'wamid.1',
+    });
+    expect(p.pluginOff).not.toHaveBeenCalled();
+  });
+
+  it('no gateway answers 503 gateway_unavailable and writes no row', async () => {
+    p.find.mockResolvedValue(null);
+    expect(await sendFromPage(pageCtx, reply)).toEqual({
+      status: 503,
+      body: { code: 'gateway_unavailable' },
+    });
+    noRowWritten();
+  });
+
+  it('an account this person may not use answers 403 with no fall-through (SC-05)', async () => {
+    const colleague = { ...reply, accountId: '51900000777' };
+    expect(await sendFromPage(pageCtx, colleague)).toEqual({
+      status: 403,
+      body: { code: 'account_not_usable' },
+    });
+    noRowWritten();
+  });
+
+  it('the catalog unavailable fails closed with 503 accounts_unavailable (SC-03c)', async () => {
+    p.accounts.mockResolvedValue({ catalog: 'unavailable', accounts: [mine] });
+    expect((await sendFromPage(pageCtx, reply)).body).toEqual({ code: 'accounts_unavailable' });
+    noRowWritten();
+  });
+
+  it('a reply to a chat with no row in scope answers 404 unknown_conversation', async () => {
+    p.thread.mockResolvedValue([]);
+    expect(await sendFromPage(pageCtx, reply)).toEqual({
+      status: 404,
+      body: { code: 'unknown_conversation' },
+    });
+    noRowWritten();
+  });
+
+  it('New chat needs a leading + and 8 to 15 digits (SC-09a)', async () => {
+    for (const to of ['51911111111', '+5191', '+5191111111111111', '+'])
+      expect(
+        await sendFromPage(pageCtx, { accountId: mine.accountId, to, text: 'hi', clientId }),
+      ).toEqual({ status: 422, body: { code: 'invalid_recipient' } });
+    expect(p.find).not.toHaveBeenCalled();
+    noRowWritten();
+    await sendFromPage(pageCtx, {
+      accountId: mine.accountId,
+      to: ' +51 911 111 111 ',
+      text: 'hi',
+      clientId,
+    });
+    expect(p.call.mock.calls[0][1]).toMatchObject({ to: '+51911111111' });
+    expect(p.thread).not.toHaveBeenCalled();
+  });
+
+  it('New chat with the plugin off answers 404 plugin_disabled (SC-09c)', async () => {
+    p.pluginOff.mockResolvedValue(true);
+    expect(
+      await sendFromPage(pageCtx, {
+        accountId: mine.accountId,
+        to: '+51911111111',
+        text: 'hi',
+        clientId,
+      }),
+    ).toEqual({ status: 404, body: { code: 'plugin_disabled' } });
+    expect(p.pluginOff).toHaveBeenCalledWith(pageCtx, 'gw-uuid', 'whatsapp');
+    noRowWritten();
+  });
+
+  it('both or neither of chatId and to, or blank text, is a 400', async () => {
+    for (const body of [
+      { ...reply, to: '+51911111111' },
+      { accountId: mine.accountId, text: 'x', clientId },
+      { ...reply, text: '   ' },
+    ])
+      expect((await sendFromPage(pageCtx, body)).status).toBe(400);
+    noRowWritten();
+  });
+
+  it('repeats answer from the claim without dispatching (SC-06a, SC-06e)', async () => {
+    p.claim.mockResolvedValue({ kind: 'repeat', outcome: 'accepted' });
+    expect((await sendFromPage(pageCtx, reply)).status).toBe(200);
+    p.claim.mockResolvedValue({ kind: 'repeat', outcome: 'unknown' });
+    expect(await sendFromPage(pageCtx, reply)).toEqual({
+      status: 202,
+      body: { outcome: 'unknown', clientId, account: { label: 'Front desk', masked: '…663' } },
+    });
+    p.claim.mockResolvedValue({ kind: 'conflict' });
+    expect(await sendFromPage(pageCtx, reply)).toEqual({
+      status: 409,
+      body: { code: 'client_id_conflict' },
+    });
+    expect(p.call).not.toHaveBeenCalled();
+    expect(p.finalize).not.toHaveBeenCalled();
+  });
+
+  it('a socket error after dispatch answers 202 unknown (SC-06b)', async () => {
+    p.call.mockRejectedValue(new Error('read ECONNRESET (request sent)'));
+    expect((await sendFromPage(pageCtx, reply)).status).toBe(202);
+    expect(p.finalize).toHaveBeenCalledWith(expect.anything(), { outcome: 'unknown' });
+  });
+
+  it('no listener answers 422 refused and finalizes refused (SC-06c), without gateway text', async () => {
+    p.call.mockRejectedValue(
+      new Error(
+        'gateway channels.send failed: {"code":"UNAVAILABLE","message":"Error: No active WhatsApp Web listener (account: 51900000663)."}',
+      ),
+    );
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    expect(await sendFromPage(pageCtx, reply)).toEqual({
+      status: 422,
+      body: { code: 'refused', reason: 'no_listener' },
+    });
+    expect(p.finalize).toHaveBeenCalledWith(expect.anything(), {
+      outcome: 'refused',
+      reason: 'no_listener',
+    });
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('51900000663');
+    warn.mockRestore();
+  });
+
+  it('a connect refusal answers 503 gateway_unavailable', async () => {
+    p.call.mockRejectedValue(new Error('gateway connect failed: {"code":"UNAUTHORIZED"}'));
+    expect((await sendFromPage(pageCtx, reply)).body).toEqual({ code: 'gateway_unavailable' });
+  });
+
+  it('accepted by the gateway but the finalize failed answers recorded: false', async () => {
+    p.finalize.mockRejectedValue(new Error('db down'));
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    expect((await sendFromPage(pageCtx, reply)).body).toEqual({
+      outcome: 'accepted',
+      clientId,
+      account: { label: 'Front desk', masked: '…663' },
+      recorded: false,
+    });
+    err.mockRestore();
   });
 });
