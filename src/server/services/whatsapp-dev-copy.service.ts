@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import type { getCoreDb } from '$server/db/pg-client';
 import { upsertNotification } from './inbox/inbox.service';
 
@@ -36,6 +36,19 @@ function hashPayload(input: DevCopyText): string {
     .digest('hex');
 }
 
+/**
+ * The one admission rule for a dev copy, checked at the claim and on every later use:
+ * no gateway in another organisation holds the number's primary claim. With no holder
+ * left, a confirmed copy stays isolated (spec 199 FR-002). A future "approved by the
+ * holding organisation" condition belongs here, and only here.
+ */
+function holderAdmits(number: SQL | string, devGateway: SQL) {
+  return sql`not exists (
+    select 1 from whatsapp_number_claims h join gateway hg on hg.id = h.gateway_id
+    where h.number = ${number} and hg.org_id is distinct from ${devGateway}.org_id
+  )`;
+}
+
 /** Grant beside an existing production claim. Never UPDATE the incumbent. */
 export async function claimDevCopy(db: Db, gatewayId: string, number: string, accountId: string) {
   // Read and lock the production claimant in the same statement that grants.
@@ -51,6 +64,7 @@ export async function claimDevCopy(db: Db, gatewayId: string, number: string, ac
       select ${number}, dev.id, ${accountId}
       from gateway dev cross join incumbent
       where dev.id = ${gatewayId}::uuid and dev.channel = 'dev'
+        and ${holderAdmits(number, sql`dev`)}
       on conflict do nothing returning number
     )
     select org_id, gateway_id as primary_gateway_id from incumbent cross join inserted
@@ -92,6 +106,7 @@ export async function checkDevCopy(db: Db, gatewayId: string, number: string, ac
     select 1 from whatsapp_dev_copy_claims c join gateway g on g.id = c.gateway_id
     where c.number = ${number} and c.gateway_id = ${gatewayId}::uuid
       and c.account_id = ${accountId} and g.channel = 'dev'
+      and ${holderAdmits(sql`c.number`, sql`g`)}
   `);
   return rows.length === 1;
 }
@@ -143,6 +158,7 @@ export async function issueDevCopySend(
     from whatsapp_dev_copy_claims c join gateway g on g.id = c.gateway_id
     where g.id = ${gatewayId}::uuid and g.org_id = ${orgId}::uuid and g.channel = 'dev'
       and c.account_id = ${input.accountId} and c.number <> ${input.to}
+      and ${holderAdmits(sql`c.number`, sql`g`)}
     returning id
   `);
   return rows.length === 1 ? id : null;
@@ -161,6 +177,7 @@ export async function consumeDevCopySend(
       and p.expires_at > clock_timestamp()
       and c.number = p.number and c.gateway_id = p.gateway_id and c.account_id = p.account_id
       and g.id = c.gateway_id and g.channel = 'dev'
+      and ${holderAdmits(sql`c.number`, sql`g`)}
     returning p.id
   `);
   return rows.length === 1;
