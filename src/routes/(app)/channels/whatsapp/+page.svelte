@@ -98,7 +98,10 @@
   });
 
   function accountOption(a: WhatsAppAccount): string {
-    const flags = [a.personal ? m.waChat_yours() : '', a.receiveOnly ? m.waChat_receiveOnlyShort() : '']
+    const flags = [
+      a.personal ? m.waChat_yours() : '',
+      a.receiveOnly ? m.waChat_receiveOnlyShort() : '',
+    ]
       .filter(Boolean)
       .join(', ');
     return `${a.label} ${a.masked}${flags ? ` (${flags})` : ''}`;
@@ -212,7 +215,8 @@
   function onsend(text: string) {
     if (!selected) return;
     const hasRows = (threads.get(keyOf(selected))?.length ?? 0) > 0;
-    if (selected.to && !hasRows) sender.send({ accountId: selected.accountId, to: selected.to }, text);
+    if (selected.to && !hasRows)
+      sender.send({ accountId: selected.accountId, to: selected.to }, text);
     else sender.send({ accountId: selected.accountId, chatId: selected.chatId }, text);
   }
 
@@ -227,7 +231,8 @@
     newNumber = '';
     newError = undefined;
     newFrom =
-      filter || (sendableAccounts.length === 1 ? sendableAccounts[0].accountId : (selected?.accountId ?? ''));
+      filter ||
+      (sendableAccounts.length === 1 ? sendableAccounts[0].accountId : (selected?.accountId ?? ''));
     newOpen = true;
   }
 
@@ -287,7 +292,12 @@
 </script>
 
 <PageShell archetype="master-detail" scroll="none" labelledBy="wa-chat-title">
-  <PageHeader titleId="wa-chat-title" title={m.waChat_title()} subtitle={m.waChat_subtitle()} sticky={false}>
+  <PageHeader
+    titleId="wa-chat-title"
+    title={m.waChat_title()}
+    subtitle={m.waChat_subtitle()}
+    sticky={false}
+  >
     {#snippet leading()}
       <ChannelBrandIcon channel="whatsapp" size={iconSizes.md} class="shrink-0" />
     {/snippet}
@@ -309,7 +319,9 @@
         >
           {#snippet action()}
             {#if canDiagnostics}
-              <Button variant="outline" size="sm" href={DIAGNOSTICS}>{m.waChat_openDiagnostics()}</Button>
+              <Button variant="outline" size="sm" href={DIAGNOSTICS}
+                >{m.waChat_openDiagnostics()}</Button
+              >
             {/if}
           {/snippet}
         </EmptyState>
@@ -325,7 +337,12 @@
               value={filter}
               onchange={(e: Event) => changeFilter((e.currentTarget as HTMLSelectElement).value)}
             />
-            <p class="wa-status t-caption" data-tone={banner.tone} data-testid="wa-status" role="status">
+            <p
+              class="wa-status t-caption"
+              data-tone={banner.tone}
+              data-testid="wa-status"
+              role="status"
+            >
               {banner.text}
             </p>
             {#if catalog === 'unavailable'}
@@ -354,7 +371,9 @@
               >
                 <span class="wa-row-top">
                   <span class="wa-row-name t-label">{displayName(c)}</span>
-                  <span class="wa-row-when t-caption">{c.occurredAt ? fmtTimeAgo(c.occurredAt) : ''}</span>
+                  <span class="wa-row-when t-caption"
+                    >{c.occurredAt ? fmtTimeAgo(c.occurredAt) : ''}</span
+                  >
                 </span>
                 <span class="wa-row-snippet t-caption">
                   {#if c.direction === 'outbound'}↩{/if}
@@ -368,7 +387,12 @@
               </a>
             {/each}
             {#if hasMore && conversations.length > 0}
-              <Button variant="ghost" size="sm" disabled={loadingMore} onclick={() => void loadMore()}>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={loadingMore}
+                onclick={() => void loadMore()}
+              >
                 {#if loadingMore}<Spinner />{:else}{m.omni_loadMore()}{/if}
               </Button>
             {/if}
@@ -378,7 +402,14 @@
         <div class="wa-detail" data-part="detail">
           {#if selected}
             <div class="wa-back">
-              <Button variant="ghost" size="sm" onclick={() => { selected = null; syncUrl(); }}>
+              <Button
+                variant="ghost"
+                size="sm"
+                onclick={() => {
+                  selected = null;
+                  syncUrl();
+                }}
+              >
                 <ArrowLeft size={iconSizes.md} aria-hidden="true" />
                 {m.common_back()}
               </Button>

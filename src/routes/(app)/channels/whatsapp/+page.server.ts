@@ -1,6 +1,6 @@
 import { error } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
-import { requireCoreCtx } from '$server/auth/core-ctx';
+import { requireDataset } from '$server/auth/dataset-ctx';
 import { currentBuildChannel } from '$server/gateway-channel';
 import { resolveWhatsAppPageTarget } from '$server/services/whatsapp-page.service';
 
@@ -10,7 +10,7 @@ import { resolveWhatsAppPageTarget } from '$server/services/whatsapp-page.servic
  * so live refreshes reuse one path. Route access (`crm:view`) is the registry's.
  */
 export const load: PageServerLoad = async ({ locals, url }) => {
-  const ctx = await requireCoreCtx(locals);
+  const ctx = await requireDataset(locals, 'crm');
   const target = await resolveWhatsAppPageTarget(ctx);
   if (target.status === 'plugin_disabled') error(404, 'Not found');
   return {

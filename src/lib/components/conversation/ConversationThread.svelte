@@ -247,9 +247,6 @@
   .bubble.outbound {
     background: color-mix(in srgb, var(--color-accent) 12%, var(--color-surface-1));
   }
-  .bubble[data-state='pending'] {
-    opacity: 0.7;
-  }
   .bubble[data-state='failed'] {
     border-color: var(--color-danger-border);
     background: var(--color-danger-surface);
