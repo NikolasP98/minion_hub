@@ -38,6 +38,7 @@ import {
   disconnectOrgRealtime,
   messageRealtimeTopic,
   subscribeMessageCommitted,
+  subscribeModulesChanged,
 } from './org-events';
 
 describe('org realtime channel', () => {
@@ -90,6 +91,26 @@ describe('org realtime channel', () => {
 
     expect(handler).toHaveBeenCalledTimes(1);
     expect(handler).toHaveBeenCalledWith();
+  });
+
+  it('dispatches modules.changed version 1 only, on the same join as messages', async () => {
+    const messages = vi.fn();
+    const modules = vi.fn();
+    subscribeMessageCommitted('org-1', 'profile-1', messages);
+    subscribeModulesChanged('org-1', 'profile-1', modules);
+    await Promise.resolve();
+    expect(mocks.client.channel).toHaveBeenCalledTimes(1);
+
+    const send = (payload: unknown) =>
+      mocks.getBroadcastHandler()?.({ event: 'modules.changed', payload });
+    send({ version: 2 });
+    send({});
+    send(null);
+    send('1');
+    expect(modules).not.toHaveBeenCalled();
+    send({ version: 1 });
+    expect(modules).toHaveBeenCalledTimes(1);
+    expect(messages).not.toHaveBeenCalled();
   });
 
   it('reports private-channel status without creating another channel', async () => {
