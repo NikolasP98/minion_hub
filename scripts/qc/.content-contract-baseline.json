@@ -254,7 +254,6 @@
     "src/routes/(app)/agents/builder/[id]/_components/BehaviorSection.svelte": 1,
     "src/routes/(app)/agents/workshop/+page.svelte": 2,
     "src/routes/(app)/changelog/+page.svelte": 1,
-    "src/routes/(app)/channels/gmail/+page.svelte": 1,
     "src/routes/(app)/cloud/+page.svelte": 1,
     "src/routes/(app)/crm/PageBody.svelte": 10,
     "src/routes/(app)/crm/[contactId]/PageBody.svelte": 2,

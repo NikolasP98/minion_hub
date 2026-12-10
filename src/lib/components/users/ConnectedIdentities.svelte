@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { googleIdentityOptions } from '$lib/utils/google-identity-options';
   import * as m from '$lib/paraglide/messages';
   import { onMount } from 'svelte';
   import { goto, invalidate } from '$lib/navigation';
@@ -51,19 +52,13 @@
     const next = encodeURIComponent('/account?linked=google');
     await supabase.auth.linkIdentity({
       provider: 'google',
-      options: {
-        redirectTo: `${window.location.origin}/auth/callback?next=${next}`,
-        queryParams: { access_type: 'offline', prompt: 'consent' },
-        scopes:
-          'email profile https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/calendar.events',
-      },
+      options: googleIdentityOptions(`${window.location.origin}/auth/callback?next=${next}`),
     });
   }
 
   onMount(async () => {
     if (page.url.searchParams.get('linked') !== 'google') return;
     try {
-      await fetch(`/api/users/${userId}/identities/sync-google`, { method: 'POST' });
       await goto('/account', { replaceState: true, noScroll: true });
       await invalidate('app:identities');
     } catch (e) {

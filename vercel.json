@@ -21,5 +21,10 @@
       "schedule": "0 * * * *"
     }
   ],
-  "ignoreCommand": "bash scripts/vercel-ignore-build.sh"
+  "ignoreCommand": "if [ \"${VERCEL_GIT_COMMIT_REF:-}\" = 'review/item115-hub-full-no-preview' ]; then echo 'item115: skip exact full Hub review ref'; exit 0; fi; bash scripts/vercel-ignore-build.sh",
+  "git": {
+    "deploymentEnabled": {
+      "review/item115-hub-full-no-preview": false
+    }
+  }
 }

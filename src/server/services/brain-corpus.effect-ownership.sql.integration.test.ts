@@ -679,15 +679,21 @@ describe('business corpus native effect ownership', { timeout: 30_000 }, () => {
     pending.resolve(embeddingResponse(vi.mocked(fetch).mock.calls[0]![1]));
     await running;
     const done = await job(first);
-    // Domains after sales have no synthetic tables: each is an ordinary,
-    // current-owned failure with bounded accounting and committed progress.
+    // The managed email domain is skipped while Gmail is off. Other domains
+    // after sales have no synthetic tables and record ordinary failures.
     expect(done.status).toBe('failed');
     expect(String(done.error)).toContain('failed domain');
-    const remaining = BUSINESS_KNOWLEDGE_DOMAINS.length - SALES_DOMAIN_INDEX - 1;
+    const remaining = BUSINESS_KNOWLEDGE_DOMAINS.slice(SALES_DOMAIN_INDEX + 1);
+    expect(remaining.some((domain) => domain.key === 'email')).toBe(true);
+    const expectedFailures = remaining.filter((domain) => domain.key !== 'email').length;
     expect(done.cursor).toMatchObject({
       domainIndex: BUSINESS_KNOWLEDGE_DOMAINS.length,
-      failedDomains: remaining,
+      failedDomains: expectedFailures,
     });
+    expect(
+      await owner`select 1 from knowledge_sources
+        where org_id=${ORG} and connector='hub-business' and external_key='email'`,
+    ).toEqual([]);
     expect(await documents()).toEqual([
       expect.objectContaining({
         external_id: expect.stringMatching(/^sales_orders:/),
