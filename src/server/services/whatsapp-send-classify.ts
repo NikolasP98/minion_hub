@@ -27,12 +27,7 @@ export function classifySendResult(result: SendCallResult): SendClassification {
   if (message.includes('(request sent)')) return { outcome: 'unknown' };
   // Rule 2: connect refusal, timeout/close/socket error before dispatch.
   if (!message.startsWith(OK_FALSE_PREFIX)) return { outcome: 'refused', reason: 'connect' };
-  let body: { code?: unknown; message?: unknown } | null = null;
-  try {
-    body = JSON.parse(message.slice(OK_FALSE_PREFIX.length)) as typeof body;
-  } catch {
-    body = null;
-  }
+  const body = parseErrorBody(message.slice(OK_FALSE_PREFIX.length));
   const code = typeof body?.code === 'string' ? body.code : null;
   const text = typeof body?.message === 'string' ? body.message : '';
   // Rule 3: refused before the handler or before dispatch.
@@ -43,4 +38,13 @@ export function classifySendResult(result: SendCallResult): SendClassification {
     return { outcome: 'refused', reason: 'no_listener' };
   // Rule 7: any other ok:false, or a body that does not parse.
   return { outcome: 'unknown' };
+}
+
+function parseErrorBody(raw: string): { code?: unknown; message?: unknown } | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
 }

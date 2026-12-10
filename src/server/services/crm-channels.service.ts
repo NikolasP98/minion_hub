@@ -204,7 +204,7 @@ export async function usableWhatsAppAccounts(
         masked: maskAccountId(a.accountId),
         personal: Boolean(row?.ownerProfileId),
         receiveOnly: row?.replies === 'none',
-        linked: a.linked,
+        linked: a.linked ?? null,
         sendable: a.enabled && a.linked !== false,
       });
     }
