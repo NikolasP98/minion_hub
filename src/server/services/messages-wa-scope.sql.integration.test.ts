@@ -9,7 +9,9 @@ import {
 /**
  * Spec 168 S1, FR-02: the WhatsApp page's scoped reads against the real `messages`
  * schema, and the 250 ms list budget (SC-02c) on 120,000 rows about 2 KB wide with
- * the existing indexes only. A failed budget blocks S1; it never adds an index here.
+ * the existing indexes only. The organisation's rows are every sixth heap row among
+ * 720,000, the rest belonging to five other organisations (review M2: production is
+ * about 749,000 interleaved rows). A failed budget blocks S1; it never adds an index here.
  */
 let requestDb: postgres.Sql;
 let lastQuery: { text: string; params: unknown[] } | null = null;
@@ -30,6 +32,9 @@ const srv2 = 'legacy-server-two';
 const account = '51900000663';
 
 const BULK = 120_000;
+/** Every sixth heap row is this organisation's; the other five belong to other organisations. */
+const INTERLEAVE = 6;
+const others = Array.from({ length: INTERLEAVE - 1 }, () => randomUUID());
 const CHATS = 2_000;
 /** Newer than every bulk row, so any leak would sort to the top of the first page. */
 const ONLY_ON_GW2 = '+51911111111';
@@ -52,13 +57,17 @@ describe('WhatsApp page scope against PostgreSQL', () => {
     await owner`
       insert into messages (client_id, org_id, gateway_id, direction, channel, account_id, chat_id,
         is_group, sender_id, sender_name, is_bot, content, occurred_at, metadata)
-      select 'bulk-' || i, ${org}, case when i % 2 = 0 then ${gw1} else ${srv1} end,
-        case when i % 3 = 0 then 'outbound' else 'inbound' end, 'whatsapp', ${account},
-        '+519' || lpad((i % ${CHATS})::text, 8, '0'), false, 'peer-' || (i % ${CHATS}),
+      select case when i % ${INTERLEAVE} = 0 then 'bulk-' || j else 'other-' || i end,
+        case i % ${INTERLEAVE} when 0 then ${org} when 1 then ${others[0]} when 2 then ${others[1]}
+          when 3 then ${others[2]} when 4 then ${others[3]} else ${others[4]} end,
+        case when j % 2 = 0 then ${gw1} else ${srv1} end,
+        case when j % 3 = 0 then 'outbound' else 'inbound' end, 'whatsapp',
+        case when i % ${INTERLEAVE} = 0 then ${account} else '5190000' || (i % ${INTERLEAVE}) end,
+        '+519' || lpad((j % ${CHATS})::text, 8, '0'), false, 'peer-' || (j % ${CHATS}),
         'Fixture peer', false,
         (select string_agg(md5(random()::text || i::text || g::text), '') from generate_series(1, 50) g),
-        now() - interval '1 day' - make_interval(secs => i), jsonb_build_object('n', i)
-      from generate_series(1, ${BULK}) i`;
+        now() - interval '1 day' - make_interval(secs => j), jsonb_build_object('n', i)
+      from generate_series(1, ${BULK * INTERLEAVE}) i, lateral (select (i + ${INTERLEAVE} - 1) / ${INTERLEAVE} as j) jj`;
     await owner`
       insert into messages (client_id, org_id, gateway_id, direction, channel, account_id, chat_id,
         is_group, content, occurred_at)
@@ -92,7 +101,7 @@ describe('WhatsApp page scope against PostgreSQL', () => {
         if (/with threads as/.test(query)) lastQuery = { text: query, params: parameters };
       },
     });
-  }, 300_000);
+  }, 1_200_000);
 
   afterAll(async () => {
     await requestDb?.end({ timeout: 3 });
@@ -197,6 +206,23 @@ describe('WhatsApp page scope against PostgreSQL', () => {
     });
     console.info(
       `[spec 168 budget] plan:\n${plan.map((r) => (r as Record<string, string>)['QUERY PLAN']).join('\n')}`,
+    );
+    const [{ total }] = await fixture.owner<{ total: number }[]>`
+      select count(*)::int as total from messages`;
+    console.info(`[spec 168 budget] heap rows: ${total} (organisation bulk ${BULK})`);
+    // Informational (review M2): the same list with parallel workers off, so the report can
+    // say how much of the margin comes from CI parallelism. One connection, so the session
+    // setting reaches the read's transaction.
+    await requestDb.unsafe('set max_parallel_workers_per_gather = 0');
+    const serial: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      const t0 = performance.now();
+      await listScopedWhatsAppConversations(org, scope1, 25, 0, { fresh: true });
+      serial.push(performance.now() - t0);
+    }
+    await requestDb.unsafe('reset max_parallel_workers_per_gather');
+    console.info(
+      `[spec 168 budget] no parallel workers, runs ms: ${serial.map((r) => r.toFixed(1)).join(', ')}; median ${[...serial].sort((a, b) => a - b)[2].toFixed(1)}`,
     );
     expect(median).toBeLessThanOrEqual(250);
   });
