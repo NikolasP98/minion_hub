@@ -218,6 +218,8 @@ export async function usableWhatsAppAccounts(
         d: { g: gateway.gatewayId, p: ctx.profileId ?? '' },
       }),
       // TTL only: an ingest must not drop it, or every live refresh re-reads the gateway.
+      // TODO(handoff): a link/unlink shows on the page up to 30 s late (no tag busts this entry).
+      // Pointer: minion-meta proposals/2026-12-10-whatsapp-page-s1-open-ends.md.
       { ttl: '30s' },
       load,
     );

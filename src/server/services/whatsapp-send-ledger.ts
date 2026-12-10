@@ -44,6 +44,9 @@ export async function claimPageSend(claim: PageSendClaim, now = Date.now()): Pro
       sentBy: claim.profileId,
       source: 'whatsapp-page',
     };
+    // TODO(handoff): the pending claim row (chat_id null) and finalized page rows are visible to readers
+    // that ignore chat_id (spec 168 "Unscoped readers", Not covered). Pointer: minion-meta
+    // proposals/2026-12-10-whatsapp-page-s1-open-ends.md.
     const inserted = (await tx.execute(sql`
       insert into messages (client_id, org_id, gateway_id, direction, channel, account_id,
         chat_id, is_group, sender_id, sender_name, is_bot, content, message_id, success, error,
