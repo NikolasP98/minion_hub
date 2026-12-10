@@ -27,25 +27,28 @@ export interface GatewayCapabilities {
 
 export type CompatVerdict = { ok: true } | { ok: false; reasons: string[] };
 
+/** Numeric dot segments of a version, ignoring any `-prerelease` and `+build` suffix. */
+const segments = (v: string): number[] =>
+  v.trim().split('+')[0].split('-')[0].split('.').map(Number);
+
+// The gateway reports `2026.8.7+f7d2c8f` (build metadata = short commit) or the
+// literal "dev" when it has no version; "dev" stays unknown.
 function validVersion(value: unknown): value is string {
   return (
     typeof value === 'string' &&
-    /^\d+(?:\.\d+)*(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$/.test(value.trim()) &&
-    value
-      .trim()
-      .split('-')[0]
-      .split('.')
-      .every((part) => Number.isSafeInteger(Number(part)))
+    /^\d+(?:\.\d+)*(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?(?:\+[0-9A-Za-z.]+)?$/.test(
+      value.trim(),
+    ) &&
+    segments(value).every((part) => Number.isSafeInteger(part))
   );
 }
 
 /**
  * Compare two CalVer-ish version strings ("2026.6.0", "2026.6.14-dev").
- * Strips any `-suffix`, compares dot segments numerically. Returns -1/0/1.
+ * Strips any `-suffix` and `+build`, compares dot segments numerically. Returns -1/0/1.
  */
 export function compareVersionStrings(a: string, b: string): number {
   if (!validVersion(a) || !validVersion(b)) throw new Error('invalid gateway version');
-  const segments = (v: string): number[] => v.trim().split('-')[0].split('.').map(Number);
   const pa = segments(a);
   const pb = segments(b);
   const len = Math.max(pa.length, pb.length);
