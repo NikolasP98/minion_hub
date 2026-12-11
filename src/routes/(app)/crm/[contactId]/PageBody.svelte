@@ -75,6 +75,7 @@
   import { bookingHref } from '$lib/components/scheduling/kit/booking-href';
   import { floatingLayer } from '$lib/components/ui/floating-layer.svelte';
   import { watchMessageChanges } from '$lib/realtime/message-refresh';
+  import { subscribeModulesChanged } from '$lib/realtime/org-events';
 
   type PageData = Granted<LoadedPageData['crm']>;
   const OffersRenderer = moduleSlotRenderers[crmFacts.slots[0]].offers;
@@ -567,18 +568,47 @@
     timeline.filter((r) => r.kind === 'message' && r.channel === channelTab),
   );
 
+  // Spec 163: a committed module switch hides POS-owned content at once.
+  // Only a load that started after the latest hint may show it again, so an
+  // older in-flight load cannot restore it. The hint is never authorization.
+  let offersFenced = $state(false);
+  let hintGeneration = 0;
+  async function refreshContact() {
+    const generation = hintGeneration;
+    await invalidate('crm:contact');
+    if (generation === hintGeneration) offersFenced = false;
+  }
+
   // The signal has no record identity. The existing authorized load does all
   // record selection and supplies the rendered timeline.
+  // Primitive keys: a new page load with the same org and profile must not
+  // re-run the subscription (that would lift the fence on a pre-hint load).
+  const realtimeOrgId = $derived(page.data.activeOrgId);
+  const realtimeProfileId = $derived(page.data.user?.supabaseId);
   $effect(() => {
-    const orgId = page.data.activeOrgId;
+    const orgId = realtimeOrgId;
     if (!orgId) return;
+    const profileId = realtimeProfileId;
+    hintGeneration++;
+    offersFenced = false;
     const watcher = watchMessageChanges({
       orgId,
-      profileId: page.data.user?.supabaseId,
+      profileId,
       fallbackMs: 12_000,
-      refresh: () => invalidate('crm:contact'),
+      refresh: refreshContact,
     });
-    return watcher.stop;
+    const stopModules = profileId
+      ? subscribeModulesChanged(orgId, profileId, () => {
+          hintGeneration++;
+          offersFenced = true;
+          // A failed refresh keeps the card hidden; focus or reconnect retries.
+          refreshContact().catch(() => {});
+        })
+      : undefined;
+    return () => {
+      watcher.stop();
+      stopModules?.();
+    };
   });
 
   // ── Left-column layout (EditableGrid; one shared layout for the detail page) ─
@@ -587,9 +617,10 @@
   // Personal orgs de-emphasize the sales funnel (WP2): no funnel card, and the
   // finance card is the cashflow bridge (fin_transactions) instead.
   const isPersonal = $derived(page.data.activeOrgKind === 'personal');
+  const showOffers = $derived(data.canShowOffers && !offersFenced);
   let contactTitle = $state<HTMLHeadingElement>();
   $effect.pre(() => {
-    if (data.canShowOffers || !contactTitle) return;
+    if (showOffers || !contactTitle) return;
     const focusedCell = document.activeElement?.closest('[data-grid-id="offers"]');
     if (focusedCell && contactTitle.closest('.crm-contact-surface')?.contains(focusedCell)) {
       contactTitle.focus();
@@ -609,7 +640,7 @@
       data.finance ? { id: 'financials', w: 2, h: 2 } : null,
       // Spec 043: similar wins come from the AI win index; no empty cell without `ai`.
       data.finance && hasFeature('ai') ? { id: 'wins', w: 2, h: 2 } : null,
-      data.canShowOffers ? { id: 'offers', w: 2, h: 2 } : null,
+      showOffers ? { id: 'offers', w: 2, h: 2 } : null,
       { id: 'bookings', w: 2, h: 2 },
       { id: 'attachments', w: 2, h: 2 },
     ].filter((x): x is { id: string; w: number; h: number } => x !== null),
@@ -941,7 +972,7 @@
         {#if score}
           <div class="score-hover">
             <ScoreBadge score={score.score} r={score.r_score} f={score.f_score} m={score.m_score} />
-            <div class="formula-pop" role="tooltip">
+            <div class="formula-pop" role="tooltip" aria-label={m.crm_engagement_score()}>
               <div class="formula"><MathFormula tex={texSymbolic} /></div>
               <div class="formula sub"><MathFormula tex={texValues} /></div>
             </div>
@@ -1137,7 +1168,7 @@
   {:else if idv === 'wins'}
     {#if data.finance && hasFeature('ai')}<CrmSimilarWins contactId={c.id} />{/if}
   {:else if idv === 'offers'}
-    {#if data.canShowOffers}
+    {#if showOffers}
       {#key `${c.orgId}:${c.id}`}
         {#if data.useOffersSlot}
           <OffersRenderer contactId={c.id} />

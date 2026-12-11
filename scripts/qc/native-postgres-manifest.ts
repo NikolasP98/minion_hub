@@ -1095,6 +1095,18 @@ export const NATIVE_POSTGRES_MANIFEST = {
       ],
     },
     {
+      file: 'src/server/services/app-modules-broadcast.sql.integration.test.ts',
+      minimumAssertions: 5,
+      exactAssertions: true,
+      requiredBehaviors: [
+        'app_modules changed broadcast against PostgreSQL sends {version:1} to each CRM-eligible profile of the written org on a committed insert',
+        'app_modules changed broadcast against PostgreSQL sends nothing when the writing transaction rolls back',
+        'app_modules changed broadcast against PostgreSQL skips an unchanged row and sends on an enablement update and on delete',
+        'app_modules changed broadcast against PostgreSQL keeps the module write and logs a warning when the publisher fails',
+        'app_modules changed broadcast against PostgreSQL PUT /api/modules still succeeds when only the publish fails, then publishes once it works',
+      ],
+    },
+    {
       file: 'src/hooks.pos-next-offers.sql.integration.test.ts',
       minimumAssertions: 9,
       requiredBehaviors: [

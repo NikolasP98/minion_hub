@@ -2,6 +2,7 @@ import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import { supabaseBrowser } from '$lib/supabase/client';
 
 export const MESSAGE_COMMITTED_EVENT = 'message.committed' as const;
+export const MODULES_CHANGED_EVENT = 'modules.changed' as const;
 
 export type OrgRealtimeStatus =
   'CONNECTING' | 'SUBSCRIBED' | 'TIMED_OUT' | 'CLOSED' | 'CHANNEL_ERROR';
@@ -171,6 +172,27 @@ export function subscribeMessageCommitted(
         Object.keys(payload).length === 0
       )
         handler();
+    },
+    onStatus,
+  );
+}
+
+/**
+ * A committed module switch in this org (spec 163). A hint, never
+ * authorization: hide module-owned content, then recheck through the
+ * authorized load. Shares the recipient topic and join with messages.
+ */
+export function subscribeModulesChanged(
+  orgId: string,
+  profileId: string,
+  handler: () => void,
+  onStatus?: StatusHandler,
+): () => void {
+  return subscribePrivateBroadcast(
+    messageRealtimeTopic(orgId, profileId),
+    MODULES_CHANGED_EVENT,
+    (payload) => {
+      if ((payload as { version?: unknown } | null)?.version === 1) handler();
     },
     onStatus,
   );

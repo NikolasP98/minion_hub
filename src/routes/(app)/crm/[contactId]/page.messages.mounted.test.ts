@@ -37,6 +37,7 @@ vi.mock('$lib/realtime/org-events', () => ({
     realtime.subscribed = (state) => status(state as OrgRealtimeStatus);
     return realtime.leave;
   },
+  subscribeModulesChanged: () => () => {},
 }));
 vi.mock('$lib/access/can.svelte', () => ({
   canAct: () => true,
