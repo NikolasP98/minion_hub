@@ -4,7 +4,7 @@
   import type { NodeProps } from '@xyflow/svelte';
   import type { PromptBoxData } from '$lib/state/features/flow-editor.svelte';
   import {
-    canEditFlow,
+    canEditFlowGraph,
     openNodeContextMenu,
     flowEditorState,
     setNodes,
@@ -57,7 +57,7 @@
   </div>
 
   <textarea
-    readonly={!canEditFlow()}
+    readonly={!canEditFlowGraph()}
     class="w-full text-xs bg-bg3 border border-border rounded-lg px-2 py-1.5 text-foreground resize-none focus:outline-none focus:border-focus-ring min-h-16"
     placeholder={m.flow_enterPromptText()}
     value={data.value}

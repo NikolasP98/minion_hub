@@ -4,12 +4,16 @@
   import { goto } from '$lib/navigation';
   import { canAct } from '$lib/access/can.svelte';
   import { page } from '$app/state';
-  import { onMount } from 'svelte';
+  import { untrack } from 'svelte';
   import { Plus, Workflow } from 'lucide-svelte';
   import * as m from '$lib/paraglide/messages';
   import FlowGroupSection from '$lib/components/flow-editor/FlowGroupSection.svelte';
   import MasterFlowsSection from '$lib/components/flow-editor/MasterFlowsSection.svelte';
-  import { sendRequest } from '$lib/services/gateway.svelte';
+  import {
+    captureGatewaySessionOwner,
+    type GatewaySessionOwner,
+  } from '$lib/services/gateway/session-owner.svelte';
+  import { FLOW_ACTOR_HEADER, FLOW_ORG_HEADER } from '$lib/flows/editor-scope';
   import { sortGroups, type FlowGroupMeta } from '$lib/flows/groups';
   import { SvelteMap } from 'svelte/reactivity';
   import { iconSizes, Badge, Button, PageHeader } from '$lib/components/ui';
@@ -45,27 +49,52 @@
   const canDelete = $derived(canAct('flows', 'delete'));
   let loadError = $state<string | null>(null);
 
-  onMount(async () => {
-    await loadAll();
-    await reconcile();
+  const activeOrgId = $derived((page.data as { activeOrgId?: string | null }).activeOrgId ?? null);
+  const activeActorId = $derived((page.data as { user?: { id?: string } }).user?.id ?? null);
+  let loadGeneration = 0;
+
+  $effect(() => {
+    // Subscribe before starting the async work without tracking its internal reads.
+    void activeOrgId;
+    void activeActorId;
+    flows = [];
+    groups = [];
+    createError = null;
+    untrack(() => {
+      void loadAll();
+    });
+    return () => {
+      loadGeneration += 1;
+    };
   });
 
-  // Refresh the flow list when the active org changes (org switcher). Flows are
-  // org-scoped, so a switch must re-fetch — invalidateAll() re-runs load fns but
-  // this page loads client-side, so it'd otherwise show the previous org's list.
-  // Seeded from the initial active org so the first effect run is a no-op (onMount
-  // owns the initial load); subsequent changes trigger a reload.
-  let activeOrgId = $state((page.data as { activeOrgId?: string | null }).activeOrgId ?? null);
   $effect(() => {
-    const org = (page.data as { activeOrgId?: string | null }).activeOrgId ?? null;
-    if (org !== activeOrgId) {
-      activeOrgId = org;
-      loadAll();
-      reconcile();
-    }
+    const orgId = activeOrgId;
+    const actorId = activeActorId;
+    const owner = captureGatewaySessionOwner();
+    const mayReadTemplates = canCreate || canEdit;
+    pluginTemplates = {};
+    if (
+      !mayReadTemplates ||
+      !orgId ||
+      !actorId ||
+      owner?.orgId !== orgId ||
+      owner.actorId !== actorId
+    )
+      return;
+    const controller = new AbortController();
+    untrack(() => {
+      void reconcile(owner, controller.signal);
+    });
+    return () => controller.abort();
   });
 
   async function loadAll() {
+    const orgId = activeOrgId;
+    const actorId = activeActorId;
+    const request = ++loadGeneration;
+    const current = () =>
+      request === loadGeneration && activeOrgId === orgId && activeActorId === actorId;
     loading = true;
     loadError = null;
     try {
@@ -73,19 +102,25 @@
         fetchJson<{ flows: FlowMeta[] }>('/api/flows'),
         fetchJson<{ groups: FlowGroupMeta[] }>('/api/flow-groups'),
       ]);
+      if (!current()) return;
       flows = flowResult.flows;
       groups = groupResult.groups;
     } catch (error) {
-      loadError = error instanceof Error ? error.message : m.common_error();
+      if (current()) loadError = error instanceof Error ? error.message : m.common_error();
     } finally {
-      loading = false;
+      if (current()) loading = false;
     }
   }
 
-  async function reconcile() {
-    if (!canAct('flows', 'create') && !canAct('flows', 'edit')) return;
+  async function reconcile(owner: GatewaySessionOwner, signal: AbortSignal) {
+    const current = () =>
+      !signal.aborted &&
+      owner.current() &&
+      activeOrgId === owner.orgId &&
+      activeActorId === owner.actorId;
+    if (!current()) return;
     try {
-      const res = (await sendRequest('flows.templates.list', {})) as {
+      const res = (await owner.request('flows.templates.list', {})) as {
         plugins?: FlowPluginGroup[];
         templates?: {
           pluginId: string;
@@ -95,6 +130,7 @@
           edges: unknown[];
         }[];
       } | null;
+      if (!res || !current() || (!canAct('flows', 'create') && !canAct('flows', 'edit'))) return;
       let plugins: FlowPluginGroup[] = res?.plugins ?? [];
       if (plugins.length === 0 && res?.templates?.length) {
         const byPlugin = new SvelteMap<string, Template[]>();
@@ -120,9 +156,15 @@
         groupsUpdated?: number;
       }>('/api/flows/reconcile', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          [FLOW_ORG_HEADER]: owner.orgId,
+          [FLOW_ACTOR_HEADER]: owner.actorId,
+        },
         body: JSON.stringify({ plugins }),
+        signal,
       });
+      if (!current()) return;
       if (
         out.groupsCreated ||
         out.flowsSeeded ||
