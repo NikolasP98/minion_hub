@@ -316,6 +316,19 @@ describe('home dock message freshness', () => {
     expect(screen.queryByText('Fixture customer')).toBeNull();
     expect(screen.getByText('Telegram customer')).toBeTruthy();
 
+    // Spec 201 review: a late WhatsApp insert reaches this viewer only as the per-viewer
+    // `message.committed` hint with an empty payload (no channel, account or chat). Even if a
+    // refetch still carried a WhatsApp row, the dock keeps it out; Telegram keeps updating.
+    const channel = wire.channels.get('org:org-a:crm-messages:v1:profile-a')!;
+    listPreview = 'Late WhatsApp after off';
+    const readsBefore = mixed.mock.calls.length;
+    channel.handlers.receive(commit());
+    await advance(150);
+    expect(mixed.mock.calls.length).toBeGreaterThan(readsBefore);
+    expect(commit().payload).toEqual({});
+    expect(screen.queryByText('Late WhatsApp after off')).toBeNull();
+    expect(screen.getByText('Telegram customer')).toBeTruthy();
+
     page.data = { ...page.data, whatsappEnabled: true, whatsappActive: true } as typeof page.data;
     await advance(150);
     expect(screen.getByTestId('omni-open-whatsapp')).toBeTruthy();

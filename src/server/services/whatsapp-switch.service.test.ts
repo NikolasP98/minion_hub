@@ -8,7 +8,7 @@ const calls = vi.hoisted(() => ({
   channel: vi.fn(),
 }));
 vi.mock('$server/auth/core-ctx', () => ({ getCoreCtx: calls.core }));
-vi.mock('$server/auth/authorize', () => ({ requireTenantCtx: () => ({ tenantId: 'org-1' }) }));
+vi.mock('$server/auth/authorize', () => ({ requireAuth: () => ({ id: 'user-1' }) }));
 vi.mock('./whatsapp-page.service', () => ({ resolveWhatsAppPageTarget: calls.target }));
 vi.mock('./plugin-org.service', () => ({ isPluginDisabledForOrg: calls.off }));
 vi.mock('./channel.service', () => ({ getChannel: calls.channel }));
