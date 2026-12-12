@@ -184,6 +184,9 @@ const ROUTE_PERMISSION_PREFIXES: ReadonlyArray<readonly [string, string]> = [
   ['/sessions', 'agents:view'],
   ['/flow-editor', 'flows:view'],
   ['/channels', 'channels:view'],
+  // Spec 168 FR-01: the chat is a CRM surface; its diagnostics stay with channels (longest prefix wins).
+  ['/channels/whatsapp', 'crm:view'],
+  ['/channels/whatsapp/diagnostics', 'channels:view'],
   ['/marketplace', 'marketplace:view'],
   ['/reliability', 'reliability:view'],
   ['/cloud', 'workspace:view'],

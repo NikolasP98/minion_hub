@@ -1298,6 +1298,31 @@ export const NATIVE_POSTGRES_MANIFEST = {
       ],
     },
     {
+      file: 'src/server/services/messages-wa-scope.sql.integration.test.ts',
+      minimumAssertions: 5,
+      requiredBehaviors: [
+        'WhatsApp page scope against PostgreSQL the fixture rows are about 2 KB wide',
+        'WhatsApp page scope against PostgreSQL one account under two gateways shows each gateway only in its own scope (SC-02a)',
+        'WhatsApp page scope against PostgreSQL groups, null-gateway, null-account and unfinalized claim rows never reach the list or thread',
+        'WhatsApp page scope against PostgreSQL one thread is not split between the two stamped gateway forms',
+        'WhatsApp page scope against PostgreSQL the scoped list stays within 250 ms on 120,000 rows (SC-02c)',
+      ],
+    },
+    {
+      file: 'src/server/services/whatsapp-send-ledger.sql.integration.test.ts',
+      minimumAssertions: 8,
+      requiredBehaviors: [
+        'WhatsApp page send ledger against PostgreSQL a claim is invisible to the dock, the CRM timeline and the staff-wrote windows',
+        'WhatsApp page send ledger against PostgreSQL finalize sent shows the row, rebuilds the contact stats and feeds the brain corpus',
+        'WhatsApp page send ledger against PostgreSQL finalize unknown shows the row as not confirmed; refused stays invisible',
+        'WhatsApp page send ledger against PostgreSQL a refused finalize never overwrites a row that is no longer pending',
+        'WhatsApp page send ledger against PostgreSQL repeats answer from the stored row (contract 2 repeat table)',
+        'WhatsApp page send ledger against PostgreSQL a repeat that finds pending 60 s or older finalizes it as unknown',
+        'WhatsApp page send ledger against PostgreSQL a repeat with another account, chat or text, or over a foreign row, is a conflict (409)',
+        'WhatsApp page send ledger against PostgreSQL a refused row is re-claimed once, at its own time; a lost race answers unknown',
+      ],
+    },
+    {
       file: 'src/server/mcp/oauth.sql.integration.test.ts',
       minimumAssertions: 14,
       requiredBehaviors: [
