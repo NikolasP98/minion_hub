@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SendController, SEND_TIMEOUT_MS, settleFromResponse } from './send-controller.svelte';
+import {
+  SendController,
+  SEND_TIMEOUT_MS,
+  settleFromResponse,
+  type SendOrigin,
+} from './send-controller.svelte';
 import { mergePageThread, type ServerThreadRow } from './thread-merge';
 
 const reply = { accountId: '51900000663', chatId: '+51911111111' };
@@ -23,9 +28,11 @@ function setup(...answers: Array<Response | Error | 'hang'>) {
   const onPoll = vi.fn();
   const onGatewayChanged = vi.fn();
   const onPluginOff = vi.fn();
+  let origin: SendOrigin | null = { buildChannel: 'prd', gatewayId: 'gw-prd' };
+  const setOrigin = (next: SendOrigin | null) => (origin = next);
   const c = new SendController({
     fetch: fetch as never,
-    buildChannel: () => 'prd',
+    origin: () => origin,
     onGatewayChanged,
     onPluginOff,
     noteFor: (failure) => `note:${failure}`,
@@ -34,7 +41,7 @@ function setup(...answers: Array<Response | Error | 'hang'>) {
   });
   const state = (id: string) => c.bubbles.get(id)?.state;
   const body = (n: number) => JSON.parse(String(fetch.mock.calls[n][1]?.body));
-  return { c, fetch, onSettled, onPoll, onGatewayChanged, onPluginOff, state, body };
+  return { c, fetch, onSettled, onPoll, onGatewayChanged, onPluginOff, state, body, setOrigin };
 }
 
 const flush = () => vi.advanceTimersByTimeAsync(0);
@@ -45,7 +52,7 @@ afterEach(() => vi.useRealTimers());
 describe('page send controller (spec 168 FR-07)', () => {
   it('T-B1: submit makes a pending bubble with a UUID v4 client ID and posts the page body', async () => {
     const { c, state, body } = setup('hang');
-    const id = c.send(reply, 'hola');
+    const id = c.send(reply, 'hola')!;
     expect(id).toMatch(UUID_V4);
     expect(state(id)).toBe('pending');
     await flush();
@@ -61,7 +68,7 @@ describe('page send controller (spec 168 FR-07)', () => {
 
   it('T-B2: accepted → sent, and the list and thread are refetched', async () => {
     const { c, state, onSettled } = setup(respond(200, { outcome: 'accepted' }));
-    const id = c.send(reply, 'hola');
+    const id = c.send(reply, 'hola')!;
     await flush();
     expect(state(id)).toBe('sent');
     expect(onSettled).toHaveBeenCalledTimes(1);
@@ -105,33 +112,33 @@ describe('page send controller (spec 168 FR-07)', () => {
 
   it('T-B3: refused → failed', async () => {
     const { c, state } = setup(respond(422, { code: 'refused', reason: 'no_listener' }));
-    const id = c.send(reply, 'hola');
+    const id = c.send(reply, 'hola')!;
     await flush();
     expect(state(id)).toBe('failed');
   });
 
   it('T-B4: unknown → unconfirmed', async () => {
     const { c, state } = setup(respond(202, { outcome: 'unknown' }));
-    const id = c.send(reply, 'hola');
+    const id = c.send(reply, 'hola')!;
     await flush();
     expect(state(id)).toBe('unconfirmed');
   });
 
   it('T-B5: no answer within 30 s, or a rejected fetch → unconfirmed', async () => {
     const { c, state } = setup('hang', new TypeError('Failed to fetch'));
-    const slow = c.send(reply, 'uno');
+    const slow = c.send(reply, 'uno')!;
     await vi.advanceTimersByTimeAsync(SEND_TIMEOUT_MS - 1);
     expect(state(slow)).toBe('pending');
     await vi.advanceTimersByTimeAsync(1);
     expect(state(slow)).toBe('unconfirmed');
-    const offline = c.send(reply, 'dos');
+    const offline = c.send(reply, 'dos')!;
     await flush();
     expect(state(offline)).toBe('unconfirmed');
   });
 
   it('T-B6: retry of failed goes pending with the same ID', async () => {
     const { c, state, body } = setup(respond(422, { code: 'refused' }), 'hang');
-    const id = c.send(reply, 'hola');
+    const id = c.send(reply, 'hola')!;
     await flush();
     c.retry(id);
     expect(state(id)).toBe('pending');
@@ -146,7 +153,7 @@ describe('page send controller (spec 168 FR-07)', () => {
       respond(409, { code: 'client_id_conflict' }),
       respond(200, { outcome: 'accepted' }),
     );
-    const id = c.send(reply, 'hola');
+    const id = c.send(reply, 'hola')!;
     await flush();
     c.retry(id);
     await flush();
@@ -159,7 +166,7 @@ describe('page send controller (spec 168 FR-07)', () => {
 
   it('T-B8: send again keeps the old bubble and adds a new pending one with a new ID', async () => {
     const { c, state, body } = setup(respond(202, { outcome: 'unknown' }), 'hang');
-    const id = c.send(reply, 'hola');
+    const id = c.send(reply, 'hola')!;
     await flush();
     const again = c.sendAgain(id)!;
     expect(again).not.toBe(id);
@@ -204,16 +211,16 @@ describe('page send controller (spec 168 FR-07)', () => {
       respond(503, { code: 'gateway_unavailable' }),
       respond(403, { error: 'Forbidden' }),
     );
-    const a = c.send(reply, 'uno');
+    const a = c.send(reply, 'uno')!;
     await flush();
-    const b = c.send(reply, 'dos');
+    const b = c.send(reply, 'dos')!;
     await flush();
     expect([state(a), state(b)]).toEqual(['failed', 'failed']);
   });
 
   it('T-B11: a 5xx without a code → unconfirmed', async () => {
     const { c, state } = setup(new Response('Internal Error', { status: 500 }));
-    const id = c.send(reply, 'hola');
+    const id = c.send(reply, 'hola')!;
     await flush();
     expect(state(id)).toBe('unconfirmed');
     expect(settleFromResponse(502, null, false)).toBe('unconfirmed');
@@ -233,7 +240,7 @@ describe('page send controller (spec 168 FR-07)', () => {
 
   it('a scope change during a send keeps the bubble in its own thread', async () => {
     const { c, state } = setup('hang');
-    const id = c.send(reply, 'hola');
+    const id = c.send(reply, 'hola')!;
     const other = { accountId: '51900000111', chatId: '+51922222222' };
     expect(c.bubblesFor(other.accountId, other.chatId)).toEqual([]);
     await vi.advanceTimersByTimeAsync(SEND_TIMEOUT_MS);
@@ -243,11 +250,78 @@ describe('page send controller (spec 168 FR-07)', () => {
 
   it('New chat posts `to` and files the bubble under +digits', async () => {
     const { c, body } = setup('hang');
-    const id = c.send({ accountId: reply.accountId, to: '+51 911 111 111' }, 'hola');
+    const id = c.send({ accountId: reply.accountId, to: '+51 911 111 111' }, 'hola')!;
     expect(c.bubblesFor(reply.accountId, '+51911111111').map((b) => b.clientId)).toEqual([id]);
     await flush();
     expect(body(0)).toMatchObject({ to: '+51 911 111 111' });
     expect(body(0).chatId).toBeUndefined();
+    c.stop();
+  });
+
+  it('item 118: a bubble shows, retries and re-sends only on its own build channel and gateway', async () => {
+    const { c, fetch, setOrigin, body } = setup(
+      respond(422, { code: 'refused', reason: 'no_listener' }),
+      respond(202, { outcome: 'unknown' }),
+    );
+    const failed = c.send(reply, 'uno')!;
+    await flush();
+    const unconfirmed = c.send(reply, 'dos')!;
+    await flush();
+    expect(c.bubblesFor(reply.accountId, reply.chatId)).toHaveLength(2);
+    for (const elsewhere of [
+      { buildChannel: 'dev', gatewayId: 'gw-dev' },
+      { buildChannel: 'prd', gatewayId: 'gw-other' },
+    ] as const) {
+      setOrigin(elsewhere);
+      expect(c.bubblesFor(reply.accountId, reply.chatId)).toEqual([]);
+      c.retry(failed);
+      c.retry(unconfirmed);
+      expect(c.sendAgain(unconfirmed)).toBeNull();
+      await flush();
+      expect(fetch).toHaveBeenCalledTimes(2);
+    }
+    setOrigin(null); // no gateway: nothing is sent at all
+    expect(c.send(reply, 'tres')).toBeNull();
+    setOrigin({ buildChannel: 'prd', gatewayId: 'gw-prd' });
+    expect(c.bubblesFor(reply.accountId, reply.chatId)).toHaveLength(2);
+    c.retry(failed);
+    await flush();
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(body(2)).toMatchObject({ clientId: failed, buildChannel: 'prd' });
+  });
+
+  it('item 118: an unconfirmed retry still acts on plugin_disabled and gateway_changed', async () => {
+    const { c, state, onPluginOff, onGatewayChanged } = setup(
+      respond(202, { outcome: 'unknown' }),
+      respond(404, { code: 'plugin_disabled' }),
+      respond(409, { code: 'gateway_changed' }),
+    );
+    const id = c.send(reply, 'hola')!;
+    await flush();
+    expect(state(id)).toBe('unconfirmed');
+    c.retry(id);
+    await flush();
+    expect(state(id)).toBe('unconfirmed'); // T-B7: the bubble still only learns the stored outcome
+    expect(onPluginOff).toHaveBeenCalledTimes(1);
+    c.retry(id);
+    await flush();
+    expect(state(id)).toBe('unconfirmed');
+    expect(onGatewayChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it('item 118: after close an answer still in flight neither re-arms polling nor refreshes', async () => {
+    const { c, state, onSettled, onPoll } = setup('hang');
+    const id = c.send(reply, 'hola')!;
+    await flush();
+    c.close();
+    await vi.advanceTimersByTimeAsync(SEND_TIMEOUT_MS + 10_000);
+    expect(state(id)).toBe('unconfirmed');
+    expect(onSettled).not.toHaveBeenCalled();
+    expect(onPoll).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(c.send(reply, 'otra')).toBeNull();
+    c.reopen(); // the Off reload kept the page: the switch was back on
+    expect(c.send(reply, 'otra')).not.toBeNull();
     c.stop();
   });
 });

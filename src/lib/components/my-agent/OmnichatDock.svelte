@@ -42,7 +42,6 @@
   import { page } from '$app/state';
   import { invalidate } from '$app/navigation';
   import { canAct, canViewPath } from '$lib/access/can.svelte';
-  import { pluginNavState } from '$lib/state/plugin-nav.svelte';
   import { Button, EmptyState, Spinner, iconSizes } from '$lib/components/ui';
   import { buttonKeys } from '$lib/a11y/button-keys';
   import * as m from '$lib/paraglide/messages';
@@ -74,11 +73,10 @@
 
   const canRead = $derived(canAct('crm', 'view'));
   // Spec 168 FR-01: the dock is how members without channels:view reach the WhatsApp page.
-  // Shown only once the organisation's plugin switch is known and not off (owner rule).
+  // Shown only when the layout's authoritative read says WhatsApp is on for this
+  // organisation's build-channel gateway; unknown (null), off or no gateway hide it.
   const canOpenWhatsApp = $derived(
-    canViewPath('/channels/whatsapp') &&
-      pluginNavState.loaded &&
-      pluginNavState.enabledByPluginId.whatsapp !== false,
+    canViewPath('/channels/whatsapp') && page.data.whatsappActive === true,
   );
   const orgId = $derived(canRead ? (page.data.activeOrgId ?? null) : null);
   const viewerId = $derived(page.data.user?.supabaseId ?? page.data.user?.id);

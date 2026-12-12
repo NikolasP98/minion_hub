@@ -27,6 +27,7 @@ import { inactiveSimulation } from '$lib/role-simulation';
 import { loadRoleSimulationState } from '$server/services/role-simulation.service';
 import { resolveBranding } from '$lib/branding';
 import { ALL_FEATURE_KEYS } from '$server/entitlements/evaluate';
+import { whatsAppPageActive } from '$server/services/whatsapp-page.service';
 
 const SLOW_LOAD_WARNING_MS = 3_000;
 
@@ -132,6 +133,7 @@ export const load: LayoutServerLoad = async ({
       tableConfig: {} as TableConfig,
       navConfig: EMPTY_NAV_CONFIG,
       entitlements: { plan: 'base', features: [] as string[] },
+      whatsappActive: false,
     };
   }
 
@@ -171,6 +173,12 @@ export const load: LayoutServerLoad = async ({
     roleSimulation.invalid ? 'invalid' : '',
   ].join(':');
 
+  // Spec 168 (item 118 review): the Home dock links to the WhatsApp page only when the
+  // persisted switch for this organisation's build-channel gateway is known to be on.
+  // Started here so it runs alongside the bundle below; a failed read (null) hides it.
+  const whatsappActive = shellCtx(locals)
+    .then((ctx) => (ctx ? whatsAppPageActive(ctx) : false))
+    .catch(() => null);
   const [permissions, organizations, coreBundle] = await Promise.all([
     traceLayoutLoad('permissions', loadPermissionsForUser(locals, user.id)),
     traceLayoutLoad('organizations', loadOrganizationsForUser(locals, user.id)),
@@ -356,5 +364,6 @@ export const load: LayoutServerLoad = async ({
     ),
     // Spec 043: resolved by the module guard; the full catalog when it did not run for this request.
     entitlements: locals.entitlements ?? { plan: 'base', features: [...ALL_FEATURE_KEYS] },
+    whatsappActive: await whatsappActive,
   };
 };

@@ -76,7 +76,7 @@ describe('GET /api/messages, WhatsApp page views (spec 168 contract 1)', () => {
     );
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
-      gateway: { channel: 'dev', label: 'Dev gateway' },
+      gateway: { id: 'gw-uuid', channel: 'dev', label: 'Dev gateway' },
       catalog: 'ok',
       accounts: [
         account('51900000663', { personal: true, receiveOnly: true }),
@@ -150,7 +150,7 @@ describe('GET /api/messages, WhatsApp page views (spec 168 contract 1)', () => {
     listScopedWhatsAppConversations.mockResolvedValue([row]);
     const all = await invoke('view=conversations&scope=whatsapp', { 'cache-control': 'no-cache' });
     expect(await all.json()).toEqual({
-      gateway: { channel: 'prd', label: 'Production gateway' },
+      gateway: { id: 'gw-uuid', channel: 'prd', label: 'Production gateway' },
       catalog: 'ok',
       conversations: [row],
     });

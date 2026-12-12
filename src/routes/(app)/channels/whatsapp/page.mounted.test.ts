@@ -60,8 +60,18 @@ let listRows: (typeof chat)[];
 let serverChannel: 'dev' | 'prd';
 /** The organisation switched WhatsApp off: every page read answers 404 plugin_disabled. */
 let pluginOff = false;
+/** The page's own send route answers this (item 118 tests). */
+let sendAnswer: () => Response | Promise<Response> = () =>
+  Response.json({ outcome: 'unknown' }, { status: 202 });
+/** While set, conversation-list reads wait for it (item 118 overlap test). */
+let holdList: Promise<void> | null = null;
 const api = vi.fn(async (input: string, _init?: RequestInit): Promise<Response> => {
+  if (input === '/api/messages/send') return sendAnswer();
   const q = new URL(input, 'https://fixture.invalid').searchParams;
+  if (holdList && q.get('view') === 'conversations') {
+    await holdList;
+    return Response.json({ gateway, catalog: 'ok', conversations: listRows });
+  }
   const view = q.get('view');
   if (q.get('buildChannel') !== serverChannel)
     return Response.json({ code: 'gateway_changed' }, { status: 409 });
@@ -86,7 +96,8 @@ const api = vi.fn(async (input: string, _init?: RequestInit): Promise<Response> 
   throw new Error(`Unexpected request: ${input}`);
 });
 
-const gateway = { channel: 'prd', label: 'Production gateway' };
+const gateway = { id: 'gw-prd', channel: 'prd', label: 'Production gateway' };
+const devGateway = { id: 'gw-dev', channel: 'dev', label: 'Dev gateway' };
 const data = (over: object = {}) => ({
   channel: 'prd',
   gateway,
@@ -103,10 +114,12 @@ async function settle() {
 
 beforeEach(() => {
   vi.useFakeTimers();
-  api.mockClear();
+  api.mockReset(); // also drops a test's own mockImplementation
   nav.invalidateAll.mockClear();
   serverChannel = 'prd';
   pluginOff = false;
+  sendAnswer = () => Response.json({ outcome: 'unknown' }, { status: 202 });
+  holdList = null;
   watch.opts = null;
   accounts = [front];
   listRows = [chat];
@@ -258,7 +271,9 @@ describe('WhatsApp page (spec 168 FR-01, FR-08, FR-09)', () => {
     await settle();
     expect(nav.invalidateAll).toHaveBeenCalledTimes(1);
     // The reload: the load now answers with the new build channel.
-    await view.rerender({ data: data({ channel: 'dev', selection }) as never });
+    await view.rerender({
+      data: data({ channel: 'dev', gateway: devGateway, selection }) as never,
+    });
     await settle();
     expect(api.mock.calls.at(-1)![0]).toContain('buildChannel=dev');
     expect(composer().value).toBe('Hola, le escribo para');
@@ -291,7 +306,9 @@ describe('WhatsApp page (spec 168 FR-01, FR-08, FR-09)', () => {
     accounts = [{ ...front, accountId: '51900000111', masked: '…111' }];
     await watch.opts!.refresh().catch(() => undefined);
     await settle();
-    await view.rerender({ data: data({ channel: 'dev', selection }) as never });
+    await view.rerender({
+      data: data({ channel: 'dev', gateway: devGateway, selection }) as never,
+    });
     await settle();
     expect(screen.queryByLabelText(m.waChat_composerLabel())).toBeNull();
   });
@@ -341,5 +358,55 @@ describe('WhatsApp page (spec 168 FR-01, FR-08, FR-09)', () => {
     await settle();
     expect(screen.queryByText('Stale row')).toBeNull();
     expect(screen.getByText(m.waChat_noChats())).toBeTruthy();
+  });
+
+  it('item 118: after a reload onto DEV the PRD bubble is not shown or re-sent; the unsent draft stays', async () => {
+    const selection = { accountId: front.accountId, chatId: chat.chatId };
+    const view = render(WhatsAppPage, { props: { data: data({ selection }) as never } });
+    await settle();
+    const composer = () => screen.getByLabelText(m.waChat_composerLabel()) as HTMLTextAreaElement;
+    await fireEvent.input(composer(), { target: { value: 'Enviado en producción' } });
+    await fireEvent.submit(screen.getByLabelText(m.waChat_composerLabel()).closest('form')!);
+    await settle();
+    expect(screen.getByText('Enviado en producción')).toBeTruthy(); // not confirmed (202)
+    expect(screen.getByRole('button', { name: m.waChat_sendAgain() })).toBeTruthy();
+    await fireEvent.input(composer(), { target: { value: 'Borrador sin enviar' } });
+    serverChannel = 'dev';
+    await watch.opts!.refresh().catch(() => undefined);
+    await settle();
+    await view.rerender({
+      data: data({ channel: 'dev', gateway: devGateway, selection }) as never,
+    });
+    await settle();
+    expect(screen.queryByText('Enviado en producción')).toBeNull();
+    expect(screen.queryByRole('button', { name: m.waChat_sendAgain() })).toBeNull();
+    expect(composer().value).toBe('Borrador sin enviar');
+    const posts = api.mock.calls.filter(([url]) => url === '/api/messages/send');
+    expect(posts).toHaveLength(1);
+    expect(JSON.parse(String(posts[0][1]?.body))).toMatchObject({ buildChannel: 'prd' });
+  });
+
+  it('item 118: Off arriving while a list answer is in flight leaves no chats and no timer behind', async () => {
+    const selection = { accountId: front.accountId, chatId: chat.chatId };
+    render(WhatsAppPage, { props: { data: data({ selection }) as never } });
+    await settle();
+    let release!: () => void;
+    holdList = new Promise<void>((resolve) => (release = resolve));
+    void watch.opts!.refresh().catch(() => undefined); // the list read now waits
+    await settle();
+    sendAnswer = () => Response.json({ code: 'plugin_disabled' }, { status: 404 });
+    await fireEvent.input(screen.getByLabelText(m.waChat_composerLabel()), {
+      target: { value: 'hola' },
+    });
+    await fireEvent.submit(screen.getByLabelText(m.waChat_composerLabel()).closest('form')!);
+    await settle();
+    expect(nav.invalidateAll).toHaveBeenCalledTimes(1);
+    release(); // the older successful answer arrives after Off
+    await settle();
+    expect(screen.queryByText('Cliente de prueba')).toBeNull();
+    expect(screen.queryByLabelText(m.waChat_composerLabel())).toBeNull();
+    const reads = api.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(10_000); // no pending poll re-armed after Off
+    expect(api.mock.calls.length).toBe(reads);
   });
 });

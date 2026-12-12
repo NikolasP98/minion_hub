@@ -42,6 +42,9 @@ vi.mock('$server/services/tenant.service', () => ({
 vi.mock('$server/auth/core-ctx', () => ({
   getCoreCtx: vi.fn(async () => ({ db: {} as never, tenantId: 'tenant-x' })),
 }));
+vi.mock('$server/services/whatsapp-page.service', () => ({
+  whatsAppPageActive: async () => true,
+}));
 vi.mock('$server/services/brain-agents.service', () => ({
   listBrainAgentIds: vi.fn(async () => []),
 }));
@@ -182,6 +185,7 @@ describe('(app)/+layout.server load', () => {
       navConfig: { version: 1, sections: [], builtinSections: {}, builtin: {} },
       // The guard did not run for this request: full catalog, as before plans existed (spec 043).
       entitlements: { plan: 'base', features: ['ai', 'ai.chat', 'ai.proactive', 'marketplace'] },
+      whatsappActive: true,
     });
     // depends() should register all nine keys
     expect(ev.depends).toHaveBeenCalledWith(

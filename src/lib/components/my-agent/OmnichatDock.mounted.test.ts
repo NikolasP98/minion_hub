@@ -4,7 +4,7 @@ import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { page } from '../../../../tests/fixtures/pending-submission/page.svelte';
 import OmnichatDock from './OmnichatDock.svelte';
-import { pluginNavState, setPluginEnabled } from '$lib/state/plugin-nav.svelte';
+import { pluginNavState } from '$lib/state/plugin-nav.svelte';
 
 const wire = vi.hoisted(() => {
   type Frame = { event: string; payload: unknown };
@@ -243,35 +243,41 @@ describe('home dock message freshness', () => {
     expect(screen.getByText('Recovered on tab visibility')).toBeTruthy();
   });
 
+  const activation = (value: boolean | null | undefined) => {
+    (page.data as Record<string, unknown>).whatsappActive = value;
+  };
+
   it('offers Open WhatsApp to a crm:view member without channels:view (spec 168 SC-01d)', async () => {
-    pluginNavState.loaded = true;
-    pluginNavState.enabledByPluginId = { whatsapp: true };
+    activation(true);
     render(OmnichatDock);
     await advance(150);
     const link = screen.getByTestId('omni-open-whatsapp');
     expect(link.getAttribute('href')).toBe('/channels/whatsapp');
     expect(screen.getByText('Initial conversation')).toBeTruthy();
-    pluginNavState.loaded = false;
-    pluginNavState.enabledByPluginId = {};
+    activation(undefined);
   });
 
-  it('hides Open WhatsApp while the switch is unknown and when WhatsApp is off for the organisation (spec 168 owner rule)', async () => {
-    pluginNavState.loaded = false;
-    pluginNavState.enabledByPluginId = {};
+  it('shows Open WhatsApp only on a known-on activation; unknown, off, no gateway and a stale or empty plugin nav hide it (item 118)', async () => {
+    // A plugin nav that is loaded but empty (ui-list failed) or stale says nothing here.
+    pluginNavState.loaded = true;
+    pluginNavState.enabledByPluginId = { whatsapp: true };
+    activation(undefined); // layout value not known
     render(OmnichatDock);
     await advance(150);
     expect(screen.queryByTestId('omni-open-whatsapp')).toBeNull();
-    pluginNavState.loaded = true;
-    pluginNavState.enabledByPluginId = { whatsapp: true };
+    activation(null); // the authoritative read failed
+    await tick();
+    expect(screen.queryByTestId('omni-open-whatsapp')).toBeNull();
+    activation(true);
     await tick();
     expect(screen.getByTestId('omni-open-whatsapp')).toBeTruthy();
-    // An admin turning it off in this tab (settings/plugins) removes the link at once.
-    setPluginEnabled('whatsapp', false);
+    activation(false); // off, or no gateway for this build channel, after a layout reload
     await tick();
     expect(screen.queryByTestId('omni-open-whatsapp')).toBeNull();
     // The dock's own conversations are other channels' too; they stay (legacy, mapped separately).
     expect(screen.getByText('Initial conversation')).toBeTruthy();
     pluginNavState.loaded = false;
     pluginNavState.enabledByPluginId = {};
+    activation(undefined);
   });
 });

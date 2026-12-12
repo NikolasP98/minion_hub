@@ -76,6 +76,8 @@
     gatewayChanged = true;
     if (reloading) return; // one reload per change, however many reads were in flight
     reloading = true;
+    listSeq++; // the old channel's answers still in flight never refill the page
+    threadSeq++;
     accounts = [];
     accountsLoaded = false;
     conversations = [];
@@ -89,7 +91,9 @@
   // no chats or composer. A read or send answering plugin_disabled empties the page and
   // reloads it; the load then answers 404.
   function onPluginOff() {
-    sender.stop();
+    sender.close(); // no timer re-arms and no settle refresh after Off
+    listSeq++; // answers already in flight are stale: they never refill the page
+    threadSeq++;
     accounts = [];
     conversations = [];
     threads.clear();
@@ -97,7 +101,10 @@
     draft = '';
     if (reloading) return;
     reloading = true;
-    void invalidateAll().finally(() => (reloading = false));
+    void invalidateAll().finally(() => {
+      reloading = false;
+      if (!destroyed) sender.reopen(); // the reload kept the page: the switch is on again
+    });
   }
   const FAILURE_NOTES: Record<string, () => string> = {
     no_listener: m.waChat_failNotLinked,
@@ -109,7 +116,8 @@
 
   const sender = new SendController({
     fetch: (...args) => fetch(...args),
-    buildChannel: () => data.channel,
+    origin: () =>
+      data.gateway ? { buildChannel: data.channel, gatewayId: data.gateway.id } : null,
     onGatewayChanged,
     onPluginOff,
     noteFor: (failure) => FAILURE_NOTES[failure]?.() ?? null,
@@ -118,7 +126,13 @@
       if (selected) void loadThread(selected, true);
     },
   });
-  onDestroy(() => sender.stop());
+  let destroyed = false;
+  onDestroy(() => {
+    destroyed = true;
+    sender.close();
+    listSeq++;
+    threadSeq++;
+  });
 
   const selectedAccount = $derived(
     selected ? (accounts.find((a) => a.accountId === selected!.accountId) ?? null) : null,
