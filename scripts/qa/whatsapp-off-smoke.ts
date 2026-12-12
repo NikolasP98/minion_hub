@@ -227,7 +227,10 @@ async function login(key: string, password: string, authOrigin: string): Promise
       : route.abort('blockedbyclient'),
   );
   await context.routeWebSocket(
-    (url) => ![gatewayOrigin, base.replace(/^http/, 'ws')].includes(url.origin),
+    (url) =>
+      ![gatewayOrigin, base.replace(/^http/, 'ws'), authOrigin.replace(/^http/, 'ws')].includes(
+        url.origin,
+      ),
     (route) => route.close({ code: 1008, reason: 'QA loopback only' }),
   );
   // The Home dock opens collapsed in a fresh profile; set the person's own saved
@@ -418,6 +421,12 @@ try {
   await record('whatsapp-page', 'before', { chatListed: true, composerOpen: true }, waTab);
 
   const homeTab = await admin.newPage();
+  // Observe (never alter) what the Home tab receives over Supabase Realtime.
+  const realtimeFrames: string[] = [];
+  homeTab.on('websocket', (socket) => {
+    if (!socket.url().includes('/realtime/')) return;
+    socket.on('framereceived', (frame) => realtimeFrames.push(String(frame.payload)));
+  });
   await homeTab.goto(base + '/en/home');
   await expect(dockOf(homeTab).getByText(waText)).toBeVisible();
   await expect(dockOf(homeTab).getByText(tgText)).toBeVisible();
@@ -504,6 +513,55 @@ try {
     'home-omnichat',
     'off-open-tab',
     { whatsapp: 0, telegram: true, openWhatsApp: 0 },
+    homeTab,
+  );
+
+  // Late events while Off: one WhatsApp and one Telegram message arrive through the real
+  // ingest route. The Off browser must get no WhatsApp data, live or after a reload.
+  checkpoint = 'off: late events';
+  const lateWa = `QA late WhatsApp ${marker}`;
+  const lateTg = `QA late Telegram ${marker}`;
+  const framesBefore = realtimeFrames.length;
+  await ingest(gwBusiness, [
+    row('wa-late', 'whatsapp', waAccount, waChat, lateWa),
+    row('tg-late', 'telegram', 'qa-bot', tgChat, lateTg),
+  ]);
+  const liveTelegram = await dockOf(homeTab)
+    .getByText(lateTg)
+    .waitFor({ timeout: 15_000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  await expect(dockOf(homeTab).getByText(lateWa)).toHaveCount(0);
+  await homeTab.reload();
+  await expect(dockOf(homeTab).getByText(lateTg)).toBeVisible();
+  await expect(dockOf(homeTab).getByText(lateWa)).toHaveCount(0);
+  await expect(dockOf(homeTab).getByText(waText)).toHaveCount(0);
+  const waMarks = [waChat.replace('+', ''), waAccount, waText, lateWa, 'whatsapp'];
+  const leaked = realtimeFrames.filter((f) => waMarks.some((mark) => f.includes(mark)));
+  assert.equal(leaked.length, 0, 'no Realtime frame carries WhatsApp data');
+  const committed = new Set<string>();
+  for (const frame of realtimeFrames.slice(framesBefore)) {
+    try {
+      const inner = (JSON.parse(frame) as { payload?: { event?: string; payload?: unknown } })
+        .payload;
+      if (inner?.event === 'message.committed') committed.add(JSON.stringify(inner.payload));
+    } catch {
+      // Non-JSON frames (heartbeats on some transports) carry no message data.
+    }
+  }
+  await record(
+    'late-events',
+    'off',
+    {
+      realtimeFramesSeen: realtimeFrames.length,
+      messageCommittedPayloads: [...committed],
+      whatsappDataInFrames: 0,
+      telegramShownLive: liveTelegram,
+      telegramAfterReload: true,
+      whatsappLateShown: 0,
+    },
     homeTab,
   );
 
@@ -608,7 +666,7 @@ try {
   await returnTo(waTab);
   const openTabRecovered = await waTab
     .getByRole('link')
-    .filter({ hasText: waText })
+    .filter({ hasText: lateWa })
     .waitFor({ timeout: 15_000 })
     .then(
       () => true,
@@ -621,19 +679,27 @@ try {
     waTab,
   );
   await waTab.goto(base + '/en/channels/whatsapp');
-  await waTab.getByRole('link').filter({ hasText: waText }).click();
+  // The chat row now previews the message that arrived while Off; both messages are kept.
+  await waTab.getByRole('link').filter({ hasText: lateWa }).click();
   await expect(waTab.getByTestId('wa-bubble').filter({ hasText: waText })).toBeVisible();
+  await expect(waTab.getByTestId('wa-bubble').filter({ hasText: lateWa })).toBeVisible();
   await expect(waTab.getByRole('textbox', { name: 'Message' })).toBeVisible();
-  await record('whatsapp-page', 'on', { history: true, composer: true }, waTab);
+  await record(
+    'whatsapp-page',
+    'on',
+    { history: true, messageReceivedWhileOff: true, composer: true },
+    waTab,
+  );
 
   await returnTo(homeTab);
-  await expect(dockOf(homeTab).getByText(waText)).toBeVisible();
+  await expect(dockOf(homeTab).getByText(lateWa)).toBeVisible();
   await expect(homeTab.getByTestId('omni-open-whatsapp')).toBeVisible();
   await record('home-omnichat', 'on', { whatsapp: true, openWhatsApp: true }, homeTab);
 
   await returnTo(crmTab);
   await crmTab.getByRole('button', { name: 'whatsapp', exact: true }).click();
   await expect(crmTab.getByText(waText)).toBeVisible();
+  await expect(crmTab.getByText(lateWa)).toBeVisible();
   await record('crm-contact', 'on', { whatsappTab: true, whatsappMessage: true }, crmTab);
 
   await returnTo(commsTab);
