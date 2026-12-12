@@ -29,16 +29,21 @@ vi.mock('$server/db/pg-client', () => ({
   }),
 }));
 import { getCoreDb } from '$server/db/pg-client';
-import { POST as manualDevCopy } from '../../../servers/[id]/channels/whatsapp-dev-copies/+server';
+import {
+  GET as manualDevCopyList,
+  POST as manualDevCopy,
+} from '../../../servers/[id]/channels/whatsapp-dev-copies/+server';
 import { POST } from './+server';
 
 const org = '10000000-0000-4000-8000-000000000001';
 const faces = '30000000-0000-4000-8000-000000000001';
 const fallback = '30000000-0000-4000-8000-000000000002';
 const number = '+51 900 000 738';
+// A Dev gateway of another organisation, beside dev1/dev2 of the number's own org.
 const devOrg = '10000000-0000-4000-8000-000000000008';
 const dev1 = '30000000-0000-4000-8000-000000000008';
 const dev2 = '30000000-0000-4000-8000-000000000009';
+const devOther = '30000000-0000-4000-8000-000000000010';
 const copy1 = 'dev-copy-80000000-0000-4000-8000-000000000001';
 const copy2 = 'dev-copy-80000000-0000-4000-8000-000000000002';
 
@@ -86,16 +91,17 @@ beforeEach(async () => {
   await db.exec(`truncate whatsapp_dev_copy_sends, whatsapp_dev_copy_claims, whatsapp_number_claims; delete from gateway; delete from channels;
     insert into gateway values ('${faces}','srv-faces','${org}','faces'),
                                ('${fallback}','srv-default','${org}','default');
-    insert into gateway values ('${dev1}','srv-dev-one','${devOrg}','dev-one','dev'),
-                               ('${dev2}','srv-dev-two','${devOrg}','dev-two','dev');`);
+    insert into gateway values ('${dev1}','srv-dev-one','${org}','dev-one','dev'),
+                               ('${dev2}','srv-dev-two','${org}','dev-two','dev'),
+                               ('${devOther}','srv-dev-other','${devOrg}','dev-other','dev');`);
 });
 
 describe('POST /api/gateway/whatsapp/claim', () => {
-  it('allows one cross-org Dev copy without moving primary, disclosing the holder or emitting critical notices', async () => {
+  it('allows one same-org Dev copy without moving primary, disclosing the holder or emitting critical notices', async () => {
     await claim('srv-faces', 'primary-slot');
     const run = (serverId: string, accountId: string, action = 'claim-dev-copy') =>
-      call({ action, number, accountId }, { serverId, tenantCtx: { tenantId: devOrg } }).then(
-        (res) => res.json(),
+      call({ action, number, accountId }, { serverId, tenantCtx: { tenantId: org } }).then((res) =>
+        res.json(),
       );
     const [a, b] = await Promise.all([run('srv-dev-one', copy1), run('srv-dev-two', copy2)]);
     const [winner, winnerSlot] = a.claimed ? ['srv-dev-one', copy1] : ['srv-dev-two', copy2];
@@ -118,7 +124,7 @@ describe('POST /api/gateway/whatsapp/claim', () => {
 
   it('allows only a signed-in Dev manager to mint a one-time permit for one exact manual DM', async () => {
     await claim('srv-faces', 'primary-slot');
-    const devLocals = { serverId: 'srv-dev-one', tenantCtx: { tenantId: devOrg } };
+    const devLocals = { serverId: 'srv-dev-one', tenantCtx: { tenantId: org } };
     const result = await call({ action: 'claim-dev-copy', number, accountId: copy1 }, devLocals);
     expect(await result.json()).toEqual({ claimed: true, mode: 'dev-copy' });
     const text = { accountId: copy1, to: '12025550124', text: 'synthetic' };
@@ -128,7 +134,7 @@ describe('POST /api/gateway/whatsapp/claim', () => {
       db: getCoreDb(),
       gatewayId: dev1,
       profileId: 'fictional-profile',
-      tenantId: devOrg,
+      tenantId: org,
     });
     const run = (locals: object, body: object = text) =>
       manualDevCopy({
@@ -169,6 +175,95 @@ describe('POST /api/gateway/whatsapp/claim', () => {
     expect(await consume()).toEqual({ authorized: false });
   });
 
+  describe('a Dev copy needs the production holder in its own organisation', () => {
+    const dev = (serverId: string, tenantId: string, body: object) =>
+      call(body, { serverId, tenantCtx: { tenantId } }).then((res) => res.json());
+
+    it("refuses another organisation's Dev gateway, grants the same org's, and a retry stays idempotent", async () => {
+      await claim('srv-faces', 'primary-slot');
+      const copy3 = 'dev-copy-80000000-0000-4000-8000-000000000003';
+      const foreign = { action: 'claim-dev-copy', number, accountId: copy3 };
+      expect(await dev('srv-dev-other', devOrg, foreign)).toEqual({ claimed: false });
+      expect(await dev('srv-dev-other', devOrg, foreign)).toEqual({ claimed: false });
+      expect((await db.query('select 1 from whatsapp_dev_copy_claims')).rows).toEqual([]);
+      expect(mocks.upsert).not.toHaveBeenCalled();
+
+      const own = { action: 'claim-dev-copy', number, accountId: copy1 };
+      expect(await dev('srv-dev-one', org, own)).toEqual({ claimed: true, mode: 'dev-copy' });
+      expect(await dev('srv-dev-one', org, own)).toEqual({ claimed: true, mode: 'dev-copy' });
+      expect(await dev('srv-dev-other', devOrg, foreign)).toEqual({ claimed: false });
+      expect(
+        (await db.query('select gateway_id, account_id from whatsapp_dev_copy_claims')).rows,
+      ).toEqual([{ gateway_id: dev1, account_id: copy1 }]);
+    });
+
+    it('an admitted copy stops working once another organisation holds the number, but can still be removed', async () => {
+      const otherPrd = '30000000-0000-4000-8000-000000000011';
+      await db.exec(
+        `insert into gateway values ('${otherPrd}','srv-other-prd','${devOrg}','acme');`,
+      );
+      await claim('srv-faces', 'primary-slot');
+      const own = { number, accountId: copy1 };
+      await dev('srv-dev-one', org, { ...own, action: 'claim-dev-copy' });
+      const text = { accountId: copy1, to: '12025550124', text: 'synthetic' };
+      const gatewayCall = vi.fn().mockResolvedValue({ ok: true });
+      mocks.resolveDevGateway.mockResolvedValue({ gatewayId: dev1, call: gatewayCall });
+      mocks.serverCtx.mockResolvedValue({
+        db: getCoreDb(),
+        gatewayId: dev1,
+        profileId: 'fictional-profile',
+        tenantId: org,
+      });
+      const human = {
+        authSessionId: 'synthetic-session',
+        user: { supabaseId: 'fixture' },
+        buildChannel: 'dev',
+      };
+      const send = () =>
+        manualDevCopy({
+          locals: human,
+          params: { id: dev1 },
+          request: new Request('http://localhost/dev-copy', {
+            method: 'POST',
+            body: JSON.stringify({ action: 'send', ...text }),
+          }),
+        } as never);
+      const list = () => manualDevCopyList({ locals: human, params: { id: dev1 } } as never);
+      await send();
+      const permit = gatewayCall.mock.calls[0][1];
+
+      // The production claim moves to another organisation after admission.
+      await call({ action: 'release', number, accountId: 'primary-slot' });
+      expect(
+        await dev('srv-other-prd', devOrg, { action: 'claim', number, accountId: 'acme-wa' }),
+      ).toEqual({ claimed: true });
+
+      // Soft, so each of the three uses reports on its own.
+      expect.soft(await dev('srv-dev-one', org, { ...own, action: 'check-dev-copy' })).toEqual({
+        claimed: false,
+      });
+      expect
+        .soft(await dev('srv-dev-one', org, { ...permit, action: 'consume-dev-copy-send' }))
+        .toEqual({ authorized: false });
+      await expect.soft(send()).rejects.toMatchObject({ status: 404 });
+      expect(gatewayCall).toHaveBeenCalledTimes(1);
+      // Still listed and releasable, so the operator can remove the linked device.
+      expect(await (await list()).json()).toEqual({
+        copies: [{ accountId: copy1, lastDigits: '738' }],
+      });
+
+      // With no holder left, a confirmed copy stays isolated (spec 199 FR-002).
+      await dev('srv-other-prd', devOrg, { action: 'release', number, accountId: 'acme-wa' });
+      expect(await dev('srv-dev-one', org, { ...own, action: 'check-dev-copy' })).toEqual({
+        claimed: true,
+        mode: 'dev-copy',
+      });
+      expect(await dev('srv-dev-one', org, { ...own, action: 'release-dev-copy' })).toEqual({
+        released: true,
+      });
+    });
+  });
+
   it('refuses an ordinary or production gateway asking for a Dev-only allowance', async () => {
     await claim('srv-faces', 'primary-slot');
     await expect(
@@ -179,7 +274,7 @@ describe('POST /api/gateway/whatsapp/claim', () => {
         { action: 'claim', number, accountId: copy1 },
         {
           serverId: 'srv-dev-one',
-          tenantCtx: { tenantId: devOrg },
+          tenantCtx: { tenantId: org },
         },
       ),
     ).rejects.toMatchObject({ status: 400 });
