@@ -25,7 +25,7 @@ const mockTarget =
     (
       orgId: string,
       channel: string,
-    ) => Promise<{ gatewayId: string; url: string; token: string } | null>
+    ) => Promise<{ gatewayId: string; serverId?: string; url: string; token: string } | null>
   >();
 vi.mock('$server/services/gateway-lease.service', () => ({
   resolveOrgChannelCredentials: (orgId: string, channel: string) => mockOrg(orgId, channel),
@@ -37,11 +37,37 @@ vi.mock('$server/services/gateway.pg.service', () => ({
   getSystemGatewayCredentials: (preferredUrl?: string) => mockSystem(preferredUrl),
 }));
 
+const { sockets, FakeSocket } = vi.hoisted(() => {
+  const sockets: InstanceType<typeof FakeSocket>[] = [];
+  class FakeSocket {
+    sent: Array<{ id: string; method: string }> = [];
+    private handlers = new Map<string, Array<(arg?: unknown) => void>>();
+    constructor() {
+      sockets.push(this);
+    }
+    on(event: string, fn: (arg?: unknown) => void) {
+      this.handlers.set(event, [...(this.handlers.get(event) ?? []), fn]);
+      return this;
+    }
+    emit(event: string, arg?: unknown) {
+      for (const fn of this.handlers.get(event) ?? []) fn(arg);
+    }
+    send(raw: string) {
+      this.sent.push(JSON.parse(raw));
+    }
+    close() {}
+  }
+  return { sockets, FakeSocket };
+});
+vi.mock('ws', () => ({ WebSocket: FakeSocket }));
+
 import {
   resolveCredentialsForUser,
   gatewayCall,
   gatewayCallForOrg,
   pluginsUiList,
+  resolveOrgGatewayRpc,
+  findOrgGatewayRpc,
 } from './gateway-rpc';
 import { runWithBuildChannel } from '$server/gateway-channel';
 
@@ -86,6 +112,58 @@ describe('gatewayCallForOrg', () => {
       'database unavailable',
     );
     expect(mockSystem).not.toHaveBeenCalled();
+  });
+});
+
+describe('resolveOrgGatewayRpc', () => {
+  it('returns both stamped gateway forms of the lease holder (spec 168 FR-02)', async () => {
+    mockTarget.mockResolvedValue({
+      gatewayId: 'gw-uuid',
+      serverId: 'legacy-server',
+      url: 'wss://org-gw',
+      token: 'tok',
+    });
+    const gateway = await resolveOrgGatewayRpc('org-A', 'dev');
+    expect(gateway.gatewayId).toBe('gw-uuid');
+    expect(gateway.serverId).toBe('legacy-server');
+    expect(mockTarget).toHaveBeenCalledWith('org-A', 'dev');
+  });
+
+  it('throws when no gateway is assigned, while findOrgGatewayRpc answers null', async () => {
+    mockTarget.mockResolvedValue(null);
+    await expect(resolveOrgGatewayRpc('org-A', 'prd')).rejects.toThrow(
+      'No gateway is assigned to this organization for the prd channel.',
+    );
+    await expect(findOrgGatewayRpc('org-A', 'prd')).resolves.toBeNull();
+  });
+});
+
+describe('socket error marker (spec 168 T107)', () => {
+  const target = { gatewayId: 'gw', serverId: 'srv', url: 'wss://org-gw', token: 'tok' };
+  const frame = (f: object) => sockets.at(-1)!.emit('message', Buffer.from(JSON.stringify(f)));
+
+  it('a socket error after the request was dispatched carries (request sent)', async () => {
+    mockTarget.mockResolvedValue(target);
+    const gateway = await resolveOrgGatewayRpc('org-A', 'prd');
+    const call = gateway.call('channels.send', {});
+    await vi.waitFor(() => expect(sockets).toHaveLength(1));
+    frame({ type: 'event', event: 'connect.challenge' });
+    frame({ type: 'res', id: sockets[0].sent[0].id, ok: true });
+    expect(sockets[0].sent[1].method).toBe('channels.send');
+    sockets[0].emit('error', new Error('read ECONNRESET'));
+    await expect(call).rejects.toThrow('read ECONNRESET (request sent)');
+  });
+
+  it('a socket error before dispatch keeps the plain message', async () => {
+    sockets.length = 0;
+    mockTarget.mockResolvedValue(target);
+    const gateway = await resolveOrgGatewayRpc('org-A', 'prd');
+    const call = gateway.call('channels.send', {});
+    await vi.waitFor(() => expect(sockets).toHaveLength(1));
+    sockets[0].emit('error', new Error('connect ECONNREFUSED'));
+    const err = await call.catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toBe('connect ECONNREFUSED');
   });
 });
 
