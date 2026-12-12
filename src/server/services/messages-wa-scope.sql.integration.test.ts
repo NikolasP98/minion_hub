@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
@@ -11,8 +12,16 @@ import {
  * schema, and the 250 ms list budget (SC-02c) on 120,000 rows about 2 KB wide with
  * the existing indexes only. The organisation's rows are every sixth heap row among
  * 720,000, the rest belonging to five other organisations (review M2: production is
- * about 749,000 interleaved rows). A failed budget blocks S1; it never adds an index here.
+ * about 749,000 interleaved rows). Two more accounts of the organisation sit in a second
+ * interleaved block, so the list is also measured with `account_id = any(...)` over three
+ * accounts. The index the budget needs comes from the real migration file, applied before
+ * the load (as in production, where rows arrive with the index in place).
  */
+const INDEX_MIGRATION = new URL(
+  '../../../supabase/migrations/20261212130000_messages_org_wa_account_chat_idx.sql',
+  import.meta.url,
+);
+const INDEX_NAME = 'messages_org_wa_account_chat_idx';
 let requestDb: postgres.Sql;
 let lastQuery: { text: string; params: unknown[] } | null = null;
 
@@ -30,8 +39,12 @@ const srv1 = 'legacy-server-one';
 const gw2 = randomUUID();
 const srv2 = 'legacy-server-two';
 const account = '51900000663';
+const accountB = '51900000664';
+const accountC = '51900000665';
 
 const BULK = 120_000;
+/** Rows per extra account (B and C), interleaved like the bulk block. */
+const EXTRA = 10_000;
 /** Every sixth heap row is this organisation's; the other five belong to other organisations. */
 const INTERLEAVE = 6;
 const others = Array.from({ length: INTERLEAVE - 1 }, () => randomUUID());
@@ -43,6 +56,7 @@ const BOTH_FORMS = '+51933333333';
 
 const scope1 = { gatewayId: gw1, serverId: srv1, accounts: [account] };
 const scope2 = { gatewayId: gw2, serverId: srv2, accounts: [account] };
+const scopeThree = { gatewayId: gw1, serverId: srv1, accounts: [account, accountB, accountC] };
 
 let fixture: OperatorNativeChild;
 
@@ -50,6 +64,9 @@ describe('WhatsApp page scope against PostgreSQL', () => {
   beforeAll(async () => {
     fixture = await openOperatorNativeChild('wa');
     const owner = fixture.owner;
+    // The migration exactly as the deploy runs it: one transaction (its `set local` needs one).
+    const migration = readFileSync(INDEX_MIGRATION, 'utf8');
+    await owner.begin((tx) => tx.unsafe(migration));
     // Bulk load only: the insert triggers (contact rollup, realtime) are not under test here.
     await owner.unsafe('alter table messages disable trigger user');
     // 50 md5 strings per row: about 1.6 KB of random hex that compression cannot shrink,
@@ -68,6 +85,22 @@ describe('WhatsApp page scope against PostgreSQL', () => {
         (select string_agg(md5(random()::text || i::text || g::text), '') from generate_series(1, 50) g),
         now() - interval '1 day' - make_interval(secs => j), jsonb_build_object('n', i)
       from generate_series(1, ${BULK * INTERLEAVE}) i, lateral (select (i + ${INTERLEAVE} - 1) / ${INTERLEAVE} as j) jj`;
+    // Accounts B and C: the organisation's every sixth heap row again, alternating B and C.
+    await owner`
+      insert into messages (client_id, org_id, gateway_id, direction, channel, account_id, chat_id,
+        is_group, sender_id, sender_name, is_bot, content, occurred_at, metadata)
+      select case when i % ${INTERLEAVE} = 0 then 'multi-' || j else 'other2-' || i end,
+        case i % ${INTERLEAVE} when 0 then ${org} when 1 then ${others[0]} when 2 then ${others[1]}
+          when 3 then ${others[2]} when 4 then ${others[3]} else ${others[4]} end,
+        case when j % 2 = 0 then ${gw1} else ${srv1} end,
+        case when j % 3 = 0 then 'outbound' else 'inbound' end, 'whatsapp',
+        case when i % ${INTERLEAVE} <> 0 then '5190000' || (i % ${INTERLEAVE})
+          when j % 2 = 0 then ${accountB} else ${accountC} end,
+        '+518' || lpad((j % ${CHATS})::text, 8, '0'), false, 'peer-' || (j % ${CHATS}),
+        'Fixture peer', false,
+        (select string_agg(md5(random()::text || i::text || g::text), '') from generate_series(1, 50) g),
+        now() - interval '1 day' - make_interval(secs => j), jsonb_build_object('n', i)
+      from generate_series(1, ${2 * EXTRA * INTERLEAVE}) i, lateral (select (i + ${INTERLEAVE} - 1) / ${INTERLEAVE} as j) jj`;
     await owner`
       insert into messages (client_id, org_id, gateway_id, direction, channel, account_id, chat_id,
         is_group, content, occurred_at)
@@ -182,18 +215,20 @@ describe('WhatsApp page scope against PostgreSQL', () => {
     ]);
   });
 
-  it('the scoped list stays within 250 ms on 120,000 rows (SC-02c)', async () => {
-    await listScopedWhatsAppConversations(org, scope1, 25, 0, { fresh: true });
+  /** Five timed runs after one warm-up, median of five; then the plan and a serial pass. */
+  async function measure(scope: typeof scope1, label: string) {
+    lastQuery = null;
+    await listScopedWhatsAppConversations(org, scope, 25, 0, { fresh: true });
     const runs: number[] = [];
     for (let i = 0; i < 5; i++) {
       const t0 = performance.now();
-      const page = await listScopedWhatsAppConversations(org, scope1, 25, 0, { fresh: true });
+      const page = await listScopedWhatsAppConversations(org, scope, 25, 0, { fresh: true });
       runs.push(performance.now() - t0);
       expect(page).toHaveLength(25);
     }
     const median = [...runs].sort((a, b) => a - b)[2];
     console.info(
-      `[spec 168 budget] scoped list runs ms: ${runs.map((r) => r.toFixed(1)).join(', ')}; median ${median.toFixed(1)}`,
+      `[spec 168 budget] ${label} runs ms: ${runs.map((r) => r.toFixed(1)).join(', ')}; median ${median.toFixed(1)}`,
     );
     expect(lastQuery).not.toBeNull();
     const plan = await requestDb.begin(async (tx) => {
@@ -204,12 +239,8 @@ describe('WhatsApp page scope against PostgreSQL', () => {
         lastQuery!.params as postgres.ParameterOrJSON<never>[],
       );
     });
-    console.info(
-      `[spec 168 budget] plan:\n${plan.map((r) => (r as Record<string, string>)['QUERY PLAN']).join('\n')}`,
-    );
-    const [{ total }] = await fixture.owner<{ total: number }[]>`
-      select count(*)::int as total from messages`;
-    console.info(`[spec 168 budget] heap rows: ${total} (organisation bulk ${BULK})`);
+    const planText = plan.map((r) => (r as Record<string, string>)['QUERY PLAN']).join('\n');
+    console.info(`[spec 168 budget] ${label} plan:\n${planText}`);
     // Informational (review M2): the same list with parallel workers off, so the report can
     // say how much of the margin comes from CI parallelism. One connection, so the session
     // setting reaches the read's transaction.
@@ -217,17 +248,31 @@ describe('WhatsApp page scope against PostgreSQL', () => {
     const serial: number[] = [];
     for (let i = 0; i < 5; i++) {
       const t0 = performance.now();
-      await listScopedWhatsAppConversations(org, scope1, 25, 0, { fresh: true });
+      await listScopedWhatsAppConversations(org, scope, 25, 0, { fresh: true });
       serial.push(performance.now() - t0);
     }
     await requestDb.unsafe('reset max_parallel_workers_per_gather');
     console.info(
-      `[spec 168 budget] no parallel workers, runs ms: ${serial.map((r) => r.toFixed(1)).join(', ')}; median ${[...serial].sort((a, b) => a - b)[2].toFixed(1)}`,
+      `[spec 168 budget] ${label} no parallel workers, runs ms: ${serial.map((r) => r.toFixed(1)).join(', ')}; median ${[...serial].sort((a, b) => a - b)[2].toFixed(1)}`,
     );
-    // TODO(handoff): red on the interleaved fixture (CI median 452 ms, serial 918.6 ms): the
-    // org_id bitmap heap scan reads ~120k pages. A covering index is proposed, not added,
-    // pending the coordinator's decision. Pointer: minion-meta
-    // proposals/2026-12-10-whatsapp-page-s1-open-ends.md §6.
+    return { median, planText };
+  }
+
+  it('the scoped list stays within 250 ms on 120,000 rows (SC-02c)', async () => {
+    const { median, planText } = await measure(scope1, 'one account,');
+    const [{ total }] = await fixture.owner<{ total: number }[]>`
+      select count(*)::int as total from messages`;
+    console.info(`[spec 168 budget] heap rows: ${total} (organisation bulk ${BULK})`);
+    expect(planText).toMatch(new RegExp(`Index (Only )?Scan using ${INDEX_NAME} on messages`));
+    expect(median).toBeLessThanOrEqual(250);
+  });
+
+  it('the scoped list over three accounts (account_id = any) stays within 250 ms (SC-02c)', async () => {
+    const page = await listScopedWhatsAppConversations(org, scopeThree, 100, 0, { fresh: true });
+    expect(new Set(page.map((c) => c.accountId))).toEqual(new Set([account, accountB, accountC]));
+    const { median, planText } = await measure(scopeThree, 'three accounts,');
+    expect(planText).toMatch(/account_id = ANY/);
+    expect(planText).toMatch(new RegExp(`Index (Only )?Scan using ${INDEX_NAME} on messages`));
     expect(median).toBeLessThanOrEqual(250);
   });
 });

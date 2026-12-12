@@ -1299,13 +1299,14 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/messages-wa-scope.sql.integration.test.ts',
-      minimumAssertions: 5,
+      minimumAssertions: 6,
       requiredBehaviors: [
         'WhatsApp page scope against PostgreSQL the fixture rows are about 2 KB wide',
         'WhatsApp page scope against PostgreSQL one account under two gateways shows each gateway only in its own scope (SC-02a)',
         'WhatsApp page scope against PostgreSQL groups, null-gateway, null-account and unfinalized claim rows never reach the list or thread',
         'WhatsApp page scope against PostgreSQL one thread is not split between the two stamped gateway forms',
         'WhatsApp page scope against PostgreSQL the scoped list stays within 250 ms on 120,000 rows (SC-02c)',
+        'WhatsApp page scope against PostgreSQL the scoped list over three accounts (account_id = any) stays within 250 ms (SC-02c)',
       ],
     },
     {
