@@ -230,6 +230,9 @@ async function login(key: string, password: string, authOrigin: string): Promise
     (url) => ![gatewayOrigin, base.replace(/^http/, 'ws')].includes(url.origin),
     (route) => route.close({ code: 1008, reason: 'QA loopback only' }),
   );
+  // The Home dock opens collapsed in a fresh profile; set the person's own saved
+  // "panel open" preference so its conversation rows render.
+  await context.addInitScript(() => localStorage.setItem('minion-agent-notes-open', '1'));
   const email = personaEmail(key);
   const auth = await context.request.post(base + '/api/auth/password-login', {
     data: { identifier: email, password },
