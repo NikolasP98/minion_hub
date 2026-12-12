@@ -58,7 +58,7 @@ export const DELETE: RequestHandler = async ({ locals, params, url }) => {
   await requireChannelShown(ctx, params.channelId!);
 
   try {
-    await unassignChannel(ctx, assignmentId);
+    await unassignChannel(ctx, params.channelId!, assignmentId);
     return json({ ok: true });
   } catch (e) {
     console.error(`[DELETE channel assignment ${assignmentId}]`, e);

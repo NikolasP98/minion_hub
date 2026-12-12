@@ -17,6 +17,7 @@ const calls = vi.hoisted(() => ({
   update: vi.fn(),
   remove: vi.fn(),
   assignments: vi.fn(),
+  unassign: vi.fn(),
 }));
 vi.mock('$server/auth/core-ctx', () => ({ getServerCtx: async () => ctx }));
 vi.mock('$server/services/rbac.service', () => ({ requireOrgCapability: vi.fn() }));
@@ -39,7 +40,7 @@ vi.mock('$server/services/channel.service', () => ({
   isValidChannelStatus: () => true,
   listChannelAssignments: calls.assignments,
   assignChannel: vi.fn(),
-  unassignChannel: vi.fn(),
+  unassignChannel: calls.unassign,
   isValidTargetType: () => true,
 }));
 
@@ -90,9 +91,11 @@ describe('gateway channel routes with WhatsApp switched off', () => {
     expect(calls.update).not.toHaveBeenCalled();
     expect(calls.remove).not.toHaveBeenCalled();
     expect(calls.create).not.toHaveBeenCalled();
-    // Telegram on the same gateway is untouched.
+    // Telegram on the same gateway is untouched, and its delete is scoped to its own channel.
     expect((await one.GET!(event(tg.id))).status).toBe(200);
     expect((await assignments.GET!(event(tg.id))).status).toBe(200);
+    expect((await assignments.DELETE!(event(tg.id))).status).toBe(200);
+    expect(calls.unassign).toHaveBeenCalledExactlyOnceWith(ctx, tg.id, 'a1');
   });
 
   it('with the switch on, WhatsApp accounts list and read as before', async () => {

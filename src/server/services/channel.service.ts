@@ -326,12 +326,17 @@ export async function assignChannel(
   return id;
 }
 
-export async function unassignChannel(ctx: ServerCtx, assignmentId: string) {
+/** Removes one assignment of `channelId` (the route's channel), never another channel's. */
+export async function unassignChannel(ctx: ServerCtx, channelId: string, assignmentId: string) {
   await withOrgCore(ctx, (tx) =>
     tx
       .delete(channelAssignments)
       .where(
-        and(eq(channelAssignments.id, assignmentId), eq(channelAssignments.tenantId, ctx.tenantId)),
+        and(
+          eq(channelAssignments.id, assignmentId),
+          eq(channelAssignments.channelId, channelId),
+          eq(channelAssignments.tenantId, ctx.tenantId),
+        ),
       ),
   );
 }
