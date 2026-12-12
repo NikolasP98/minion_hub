@@ -1,0 +1,698 @@
+#!/usr/bin/env bun
+/**
+ * Spec 168 owner rule, browser proof: switching WhatsApp off for an organisation hides it
+ * across the Hub, other channels and other organisations keep working, and switching it on
+ * brings history and pairing back. Real password login, RBAC, toggle route, persisted
+ * switch and Hub routes; the only fixture is a loopback gateway and synthetic rows.
+ * Run only inside the disposable Hub QA job.
+ */
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
+import { sealSecret } from '@minion-stack/db/crypto';
+import {
+  chromium,
+  expect as browserExpect,
+  type Browser,
+  type BrowserContext,
+  type Page,
+} from '@playwright/test';
+import postgres from 'postgres';
+import { WebSocketServer } from 'ws';
+import { validateQaDatabaseUrl } from './qa-database-guard';
+import { parseEnvFile } from './snapshot-env';
+import { assertLoopback } from './seed/db';
+import { personaEmail } from './seed/ids';
+import { ORG_BUSINESS, ORG_PERSONAL, SIMULATION_OWNER_TWO_ORGS } from './seed/tenancy';
+
+const out = 'test-results/whatsapp-off-browser';
+const base = 'http://127.0.0.1:5199';
+const viewport = { width: 1440, height: 900 };
+const expect = browserExpect.configure({ timeout: 30_000 });
+const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+
+// Synthetic data only: reserved fictional NANP numbers and marker text.
+const marker = randomUUID().slice(0, 8);
+const waText = `QA WhatsApp note ${marker}`;
+const tgText = `QA Telegram note ${marker}`;
+const otherOrgText = `QA second organisation note ${marker}`;
+const waAccount = '12025550191';
+const otherAccount = '12025550194';
+const waChat = '+12025550192';
+const otherChat = '+12025550193';
+const tgChat = `qa-tg-${marker}`;
+const gwBusiness = randomUUID();
+const gwOther = randomUUID();
+const gatewayIds = [gwBusiness, gwOther];
+const contactId = randomUUID();
+const clientPrefix = `qa-wa-off:${marker}:`;
+const tokens = new Map(gatewayIds.map((id) => [id, randomBytes(32).toString('base64url')]));
+const secrets: string[] = [...tokens.values()];
+const person = {
+  owner: 'tenancy.user.owner',
+  staff: 'tenancy.user.staff',
+  otherOrgOwner: SIMULATION_OWNER_TWO_ORGS,
+};
+
+const evidence = {
+  checkout: git('rev-parse', 'HEAD'),
+  tree: git('rev-parse', 'HEAD^{tree}'),
+  transport:
+    'loopback synthetic gateway, normal GoTrue and real Hub routes; no Hub responses intercepted',
+  qualified: false,
+  surfaces: [] as Array<{ surface: string; phase: string; evidence: Record<string, unknown> }>,
+};
+let browser: Browser | undefined;
+let sql: ReturnType<typeof postgres> | undefined;
+let fixturesWritten = false;
+let checkpoint = 'QA prerequisites';
+
+// ---- loopback gateway: the plugin list, the per-org switch, the account catalog, pairing.
+const orgDisabled = new Set<string>();
+const counts = { orgSet: [] as Array<{ orgId: string; enabled: boolean }>, pair: 0 };
+const errors: Error[] = [];
+const server = createServer((_req, res) => {
+  res.statusCode = 404;
+  res.end();
+});
+const wss = new WebSocketServer({ server });
+let gatewayOrigin = '';
+
+function pluginEntries(orgId: string | undefined) {
+  const entry = (pluginId: string, title: string, slot: string) => ({
+    pluginId,
+    slot,
+    title,
+    description: `${title} (QA loopback gateway)`,
+    entrypoint: `/plugins/${pluginId}/ui/index.html`,
+    icon: pluginId,
+    category: 'channel',
+    status: 'loaded',
+    enabled: true,
+    configEnabled: true,
+    orgEnabled: pluginId === 'whatsapp' ? !(orgId && orgDisabled.has(orgId)) : true,
+  });
+  return ['settings.plugins', 'plugins.controlCenter'].flatMap((slot) => [
+    entry('whatsapp', 'WhatsApp', slot),
+    entry('telegram', 'Telegram', slot),
+  ]);
+}
+
+function startTransport() {
+  wss.on('connection', (socket) => {
+    let authenticated: string | undefined;
+    socket.send(
+      JSON.stringify({
+        type: 'event',
+        event: 'connect.challenge',
+        payload: { nonce: randomUUID(), ts: Date.now() },
+      }),
+    );
+    socket.on('message', (raw) => {
+      try {
+        const req = JSON.parse(raw.toString()) as {
+          type: string;
+          id: string;
+          method: string;
+          params: Record<string, unknown>;
+        };
+        assert.equal(req.type, 'req');
+        const reply = (payload: unknown) =>
+          socket.send(JSON.stringify({ type: 'res', id: req.id, ok: true, payload }));
+        if (req.method === 'connect') {
+          const supplied = (req.params.auth as { token?: string } | undefined)?.token;
+          authenticated = [...tokens].find(([, value]) => value === supplied)?.[0];
+          if (!authenticated) {
+            socket.send(
+              JSON.stringify({
+                type: 'res',
+                id: req.id,
+                ok: false,
+                error: { code: 'INVALID_REQUEST', message: 'QA gateway identity required' },
+              }),
+            );
+            return;
+          }
+          reply({
+            type: 'hello-ok',
+            protocol: 3,
+            server: { version: 'qa-whatsapp-off', connId: randomUUID() },
+            features: { methods: [], events: [] },
+            snapshot: {
+              presence: [],
+              health: {},
+              stateVersion: { presence: 0, health: 0 },
+              uptimeMs: 0,
+            },
+            policy: { maxPayload: 100000, maxBufferedBytes: 100000, tickIntervalMs: 30000 },
+          });
+          return;
+        }
+        assert(authenticated, 'RPC reached unauthenticated fixture transport');
+        if (req.method === 'plugins.ui.list') {
+          reply({ entries: pluginEntries(req.params.orgId as string | undefined) });
+        } else if (req.method === 'plugins.org.set') {
+          const { pluginId, orgId, enabled } = req.params as {
+            pluginId: string;
+            orgId: string;
+            enabled: boolean;
+          };
+          assert.equal(
+            authenticated,
+            gwBusiness,
+            'the toggle reaches the org build-channel gateway',
+          );
+          assert.equal(pluginId, 'whatsapp');
+          counts.orgSet.push({ orgId, enabled });
+          if (enabled) orgDisabled.delete(orgId);
+          else orgDisabled.add(orgId);
+          reply({ ok: true, restartRequired: false });
+        } else if (req.method === 'channels.status') {
+          const business = authenticated === gwBusiness;
+          reply({
+            channels: {},
+            channelOrder: ['whatsapp'],
+            channelAccounts: {
+              whatsapp: [
+                {
+                  accountId: business ? waAccount : otherAccount,
+                  orgIds: [business ? ORG_BUSINESS : ORG_PERSONAL],
+                  name: 'QA front desk',
+                  enabled: true,
+                  linked: true,
+                },
+              ],
+            },
+          });
+        } else if (req.method === 'channels.whatsapp.pair') {
+          assert.equal(authenticated, gwBusiness);
+          counts.pair++;
+          reply({ ok: false, message: 'QA pairing reached the gateway' });
+        } else if (req.method === 'config.get') {
+          reply({ config: {}, raw: '{}', hash: marker, valid: true });
+        } else {
+          reply({});
+        }
+      } catch (err) {
+        errors.push(err instanceof Error ? err : new Error('fixture RPC failed'));
+        socket.close(1011, 'QA fixture failed');
+      }
+    });
+  });
+  return new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      gatewayOrigin = 'ws://127.0.0.1:' + (server.address() as AddressInfo).port;
+      resolve();
+    });
+  });
+}
+
+async function login(key: string, password: string, authOrigin: string): Promise<BrowserContext> {
+  assert(browser);
+  const context = await browser.newContext({
+    viewport,
+    locale: 'en-US',
+    reducedMotion: 'reduce',
+    serviceWorkers: 'block',
+  });
+  // Only the Hub and its GoTrue; nothing is mocked or rewritten.
+  await context.route('**/*', (route) =>
+    [base, authOrigin].includes(new URL(route.request().url()).origin)
+      ? route.continue()
+      : route.abort('blockedbyclient'),
+  );
+  await context.routeWebSocket(
+    (url) => ![gatewayOrigin, base.replace(/^http/, 'ws')].includes(url.origin),
+    (route) => route.close({ code: 1008, reason: 'QA loopback only' }),
+  );
+  const email = personaEmail(key);
+  const auth = await context.request.post(base + '/api/auth/password-login', {
+    data: { identifier: email, password },
+  });
+  assert.equal(auth.status(), 200, 'Canonical GoTrue sign-in for ' + key);
+  const me = await context.request.get(base + '/api/me');
+  assert.equal(me.status(), 200);
+  assert.equal((await me.json()).email, email);
+  return context;
+}
+
+async function record(surface: string, phase: string, data: Record<string, unknown>, page?: Page) {
+  evidence.surfaces.push({ surface, phase, evidence: data });
+  if (page)
+    await page.screenshot({
+      path: join(out, `${phase}-${surface}.png`),
+      animations: 'disabled',
+    });
+}
+
+/** The user returns to an already-open tab: the real focus path the switch watcher listens to. */
+async function returnTo(page: Page) {
+  await page.bringToFront();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+}
+
+const dockOf = (page: Page) =>
+  page.getByRole('complementary', { name: 'Recent conversations across channels' });
+const threadRead = (chatId: string, channel = 'whatsapp') =>
+  `${base}/api/messages?view=thread&channel=${channel}&chatId=${encodeURIComponent(chatId)}`;
+
+async function switchRow() {
+  assert(sql);
+  return [
+    ...(await sql.unsafe<{ disabled: boolean }[]>(
+      'select disabled from plugin_org_disabled where org_id = $1 and gateway_id = $2 and plugin_id = $3',
+      [ORG_BUSINESS, gwBusiness, 'whatsapp'],
+    )),
+  ];
+}
+
+await mkdir(out, { recursive: true });
+try {
+  assert.equal(process.env.GITHUB_ACTIONS, 'true', 'Run only in the hosted disposable QA job');
+  assert.equal(process.env.E2E_BASE_URL, base);
+  const auth = new URL(assertLoopback(process.env.PUBLIC_SUPABASE_URL, 'QA GoTrue'));
+  assert.equal(auth.origin, 'http://127.0.0.1:54421');
+  const db = validateQaDatabaseUrl(process.env.SUPABASE_DB_URL);
+  assert.equal(db.hostname, '127.0.0.1');
+  const qa = parseEnvFile(await readFile('.env.qa.local', 'utf8'));
+  const password = qa.QA_SEED_PASSWORD;
+  assert(password, 'Canonical QA personas were not seeded');
+  secrets.push(password);
+  for (const key of ['ENCRYPTION_KEY', 'SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_DB_URL']) {
+    const value = process.env[key];
+    if (value) secrets.push(value);
+  }
+  sql = postgres(db.href, { max: 1, onnotice: () => {} });
+  const [guard] = await sql.unsafe<{ marker: string }[]>(
+    'select shobj_description(oid, $1) as marker from pg_database where datname = current_database()',
+    ['pg_database'],
+  );
+  assert.equal(guard?.marker, 'minion-hub-qa:v1');
+  await startTransport();
+
+  // ---- disposable QA-only synthetic rows (removed in finally).
+  await sql.begin(async (tx) => {
+    for (const [id, org, label] of [
+      [gwBusiness, ORG_BUSINESS, 'QA WhatsApp off (business)'],
+      [gwOther, ORG_PERSONAL, 'QA WhatsApp off (second organisation)'],
+    ] as const) {
+      const sealed = sealSecret(tokens.get(id)!);
+      await tx.unsafe(
+        'insert into gateway (id, org_id, name, url, token_ciphertext, token_iv, auth_mode, channel) values ($1,$2,$3,$4,$5,$6,$7,$8)',
+        [id, org, label, gatewayOrigin, sealed.ciphertext, sealed.iv, 'token', 'prd'],
+      );
+      await tx.unsafe(
+        "insert into gateway_lease (org_id,channel,gateway_id,expires_at,last_healthy_at) values ($1,'prd',$2,now()+interval '30 minutes',now())",
+        [org, id],
+      );
+    }
+    for (const [key, id] of [
+      [person.owner, gwBusiness],
+      [person.otherOrgOwner, gwOther],
+    ] as const) {
+      const [profile] = await tx.unsafe<{ id: string }[]>(
+        'select id from profiles where email = $1',
+        [personaEmail(key)],
+      );
+      assert(profile, 'Canonical persona profile required: ' + key);
+      await tx.unsafe(
+        'insert into user_gateway (profile_id,gateway_id,is_default) values ($1,$2,false) on conflict do nothing',
+        [profile.id, id],
+      );
+    }
+    for (const [id, type, label] of [
+      [`qa-wa-off-wa-${marker}`, 'whatsapp', 'QA front desk'],
+      [`qa-wa-off-tg-${marker}`, 'telegram', 'QA bot'],
+    ] as const)
+      await tx.unsafe(
+        "insert into channels (id, tenant_id, gateway_id, type, label, status) values ($1,$2,$3,$4,$5,'active')",
+        [id, ORG_BUSINESS, gwBusiness, type, label],
+      );
+    await tx.unsafe(
+      "insert into crm_contacts (id, org_id, display_name, source) values ($1,$2,$3,'manual')",
+      [contactId, ORG_BUSINESS, `QA contact ${marker}`],
+    );
+    for (const [channel, external] of [
+      ['whatsapp', waChat],
+      ['telegram', tgChat],
+    ])
+      await tx.unsafe(
+        'insert into crm_contact_identities (org_id, contact_id, channel, external_id) values ($1,$2,$3,$4)',
+        [ORG_BUSINESS, contactId, channel, external],
+      );
+  });
+  fixturesWritten = true;
+  // Messages arrive the way a gateway delivers them: the real ingest route, which stamps the
+  // organisation from the gateway identity and invalidates the Hub's message caches.
+  const ingest = async (gateway: string, rows: Array<Record<string, unknown>>) => {
+    const response = await fetch(base + '/api/messages/ingest', {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(10_000),
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer ' + tokens.get(gateway),
+        'x-minion-server-id': gateway,
+      },
+      body: JSON.stringify({ rows }),
+    });
+    assert.equal(response.status, 200, 'ingest through the loopback gateway identity');
+    const { acceptedClientIds } = (await response.json()) as { acceptedClientIds: string[] };
+    assert.deepEqual([...acceptedClientIds].sort(), rows.map((r) => String(r.clientId)).sort());
+  };
+  const row = (
+    suffix: string,
+    channel: string,
+    account: string,
+    chat: string,
+    content: string,
+  ) => ({
+    clientId: clientPrefix + suffix,
+    accountId: account,
+    direction: 'inbound',
+    channel,
+    chatId: chat,
+    isGroup: false,
+    senderId: chat,
+    senderName: `QA ${suffix} ${marker}`,
+    senderHandle: null,
+    isBot: false,
+    content,
+    messageId: clientPrefix + suffix,
+    agentId: null,
+    sessionKey: null,
+    success: true,
+    error: null,
+    occurredAt: Date.now() - 60_000,
+    metadata: {},
+  });
+  await ingest(gwBusiness, [
+    row('wa', 'whatsapp', waAccount, waChat, waText),
+    row('tg', 'telegram', 'qa-bot', tgChat, tgText),
+  ]);
+  await ingest(gwOther, [row('other', 'whatsapp', otherAccount, otherChat, otherOrgText)]);
+  browser = await chromium.launch({ headless: true });
+
+  // ---- BEFORE: WhatsApp on, plus Telegram, in the business organisation.
+  checkpoint = 'before: WhatsApp on';
+  const admin = await login(person.owner, password, auth.origin);
+  assert.deepEqual(await (await admin.request.get(base + '/api/plugins/whatsapp-switch')).json(), {
+    enabled: true,
+  });
+
+  const waTab = await admin.newPage();
+  await waTab.goto(base + '/en/channels/whatsapp');
+  await waTab.getByRole('link').filter({ hasText: waText }).click();
+  const composer = waTab.getByRole('textbox', { name: 'Message' });
+  await expect(composer).toBeVisible();
+  await composer.fill('QA draft, never sent');
+  await expect(waTab.getByTestId('wa-bubble').filter({ hasText: waText })).toBeVisible();
+  await record('whatsapp-page', 'before', { chatListed: true, composerOpen: true }, waTab);
+
+  const homeTab = await admin.newPage();
+  await homeTab.goto(base + '/en/home');
+  await expect(dockOf(homeTab).getByText(waText)).toBeVisible();
+  await expect(dockOf(homeTab).getByText(tgText)).toBeVisible();
+  await expect(homeTab.getByTestId('omni-open-whatsapp')).toBeVisible();
+  await record(
+    'home-omnichat',
+    'before',
+    { whatsapp: true, telegram: true, openWhatsApp: true },
+    homeTab,
+  );
+
+  const crmTab = await admin.newPage();
+  await crmTab.goto(`${base}/en/crm/${contactId}`);
+  await crmTab.getByRole('button', { name: 'whatsapp', exact: true }).click();
+  await expect(crmTab.getByText(waText)).toBeVisible();
+  await record('crm-contact', 'before', { whatsappTab: true, whatsappMessage: true }, crmTab);
+
+  const commsTab = await admin.newPage();
+  await commsTab.goto(base + '/en/settings?s=comms');
+  await expect(commsTab.getByRole('heading', { name: 'WhatsApp', exact: true })).toBeVisible();
+  await expect(commsTab.getByText('QA front desk')).toBeVisible();
+  await record(
+    'settings-communications',
+    'before',
+    { whatsappGroup: true, account: true },
+    commsTab,
+  );
+
+  const beforeApi = {
+    thread: (await admin.request.get(threadRead(waChat))).status(),
+    serverChannels: (
+      (await (await admin.request.get(`${base}/api/servers/${gwBusiness}/channels`)).json()) as {
+        channels: Array<{ type: string }>;
+      }
+    ).channels.filter((c) => c.type === 'whatsapp').length,
+  };
+  assert.equal(beforeApi.thread, 200);
+  assert.equal(beforeApi.serverChannels, 1);
+  await record('direct-reads', 'before', beforeApi);
+
+  // RBAC: a staff member cannot flip the switch, and nothing reaches the gateway.
+  checkpoint = 'RBAC';
+  const staff = await login(person.staff, password, auth.origin);
+  const denied = await staff.request.post(base + '/api/plugins/whatsapp/toggle', {
+    data: { enabled: false },
+  });
+  assert.equal(denied.status(), 403);
+  assert.equal(counts.orgSet.length, 0);
+  assert.deepEqual(await switchRow(), []);
+  await record('toggle-rbac', 'before', { staffToggle: 403, gatewayCalls: 0, persisted: 'none' });
+  await staff.close();
+
+  // ---- OFF through the admin control in Settings → Plugins.
+  checkpoint = 'off: admin control';
+  const pluginsTab = await admin.newPage();
+  await pluginsTab.goto(base + '/en/settings/plugins?plugin=whatsapp');
+  const control = pluginsTab.getByRole('switch', { name: 'Disable WhatsApp' });
+  await control.click();
+  await expect(pluginsTab.getByRole('switch', { name: 'Enable WhatsApp' })).toHaveAttribute(
+    'aria-checked',
+    'false',
+  );
+  await expect.poll(switchRow).toEqual([{ disabled: true }]);
+  assert.deepEqual(counts.orgSet, [{ orgId: ORG_BUSINESS, enabled: false }]);
+  await record(
+    'settings-plugins-toggle',
+    'off',
+    { persisted: 'disabled', gatewayOrgSet: 'enabled=false', reload: 'none (same tab)' },
+    pluginsTab,
+  );
+
+  checkpoint = 'off: already-open tabs';
+  await returnTo(waTab);
+  await expect(waTab.getByText('Error 404')).toBeVisible();
+  await expect(waTab.getByRole('textbox', { name: 'Message' })).toHaveCount(0);
+  await expect(waTab.getByText(waText)).toHaveCount(0);
+  await record('whatsapp-page', 'off-open-tab', { error: 404, composer: 0, chat: 0 }, waTab);
+
+  await returnTo(homeTab);
+  await expect(dockOf(homeTab).getByText(waText)).toHaveCount(0);
+  await expect(dockOf(homeTab).getByText(tgText)).toBeVisible();
+  await expect(homeTab.getByTestId('omni-open-whatsapp')).toHaveCount(0);
+  await record(
+    'home-omnichat',
+    'off-open-tab',
+    { whatsapp: 0, telegram: true, openWhatsApp: 0 },
+    homeTab,
+  );
+
+  await returnTo(crmTab);
+  await expect(crmTab.getByRole('button', { name: 'whatsapp', exact: true })).toHaveCount(0);
+  await expect(crmTab.getByText(waText)).toHaveCount(0);
+  await expect(crmTab.getByText(tgText)).toBeVisible();
+  await record(
+    'crm-contact',
+    'off-open-tab',
+    { whatsappTab: 0, whatsappMessage: 0, telegram: true },
+    crmTab,
+  );
+
+  await returnTo(commsTab);
+  await expect(commsTab.getByRole('heading', { name: 'WhatsApp', exact: true })).toHaveCount(0);
+  await expect(commsTab.getByText('QA front desk')).toHaveCount(0);
+  await expect(commsTab.getByText('QA bot')).toBeVisible();
+  await record(
+    'settings-communications',
+    'off-open-tab',
+    { whatsappGroup: 0, telegram: true },
+    commsTab,
+  );
+
+  checkpoint = 'off: direct URLs and reads';
+  const direct = await admin.newPage();
+  for (const [surface, path] of [
+    ['whatsapp-page', '/en/channels/whatsapp'],
+    ['whatsapp-diagnostics', '/en/channels/whatsapp/diagnostics'],
+  ] as const) {
+    await direct.goto(base + path);
+    await expect(direct.getByText('Error 404')).toBeVisible();
+    await record(surface, 'off-direct-url', { error: 404 }, direct);
+  }
+  const offApi = {
+    thread: (await admin.request.get(threadRead(waChat))).status(),
+    telegramThread: (await admin.request.get(threadRead(tgChat, 'telegram'))).status(),
+    dockList: (
+      (await (await admin.request.get(base + '/api/messages?view=conversations')).json()) as {
+        conversations: Array<{ channel: string }>;
+      }
+    ).conversations.map((c) => c.channel),
+    serverChannels: (
+      (await (await admin.request.get(`${base}/api/servers/${gwBusiness}/channels`)).json()) as {
+        channels: Array<{ type: string }>;
+      }
+    ).channels.map((c) => c.type),
+    send: (
+      await admin.request.post(base + '/api/messages/send', {
+        data: { channel: 'whatsapp', chatId: waChat, text: 'QA never sent' },
+      })
+    ).status(),
+    switch: await (await admin.request.get(base + '/api/plugins/whatsapp-switch')).json(),
+  };
+  assert.equal(offApi.thread, 404);
+  assert.equal(offApi.telegramThread, 200);
+  assert(!offApi.dockList.includes('whatsapp') && offApi.dockList.includes('telegram'));
+  assert(!offApi.serverChannels.includes('whatsapp') && offApi.serverChannels.includes('telegram'));
+  assert.equal(offApi.send, 404);
+  assert.deepEqual(offApi.switch, { enabled: false });
+  await record('direct-reads', 'off', offApi);
+
+  checkpoint = 'off: second organisation';
+  const other = await login(person.otherOrgOwner, password, auth.origin);
+  assert.equal(
+    (
+      await other.request.post(base + '/api/active-org', { data: { orgId: ORG_PERSONAL } })
+    ).status(),
+    200,
+  );
+  const otherApi = {
+    switch: await (await other.request.get(base + '/api/plugins/whatsapp-switch')).json(),
+    thread: (await other.request.get(threadRead(otherChat))).status(),
+  };
+  assert.deepEqual(otherApi.switch, { enabled: true });
+  assert.equal(otherApi.thread, 200);
+  const otherPage = await other.newPage();
+  await otherPage.goto(base + '/en/channels/whatsapp');
+  await expect(otherPage.getByText(otherOrgText)).toBeVisible();
+  await record('second-organisation', 'off', otherApi, otherPage);
+  await other.close();
+
+  // ---- ON through the same control: history and pairing come back.
+  checkpoint = 'on: admin control';
+  await pluginsTab.bringToFront();
+  await pluginsTab.getByRole('switch', { name: 'Enable WhatsApp' }).click();
+  await expect(pluginsTab.getByRole('switch', { name: 'Disable WhatsApp' })).toHaveAttribute(
+    'aria-checked',
+    'true',
+  );
+  await expect.poll(async () => (await switchRow()).filter((row) => row.disabled).length).toBe(0);
+  assert.deepEqual(counts.orgSet.at(-1), { orgId: ORG_BUSINESS, enabled: true });
+  await record(
+    'settings-plugins-toggle',
+    'on',
+    { persisted: 'enabled', gatewayOrgSet: 'enabled=true' },
+    pluginsTab,
+  );
+
+  checkpoint = 'on: open tabs, history and pairing';
+  await returnTo(waTab);
+  const openTabRecovered = await waTab
+    .getByRole('link')
+    .filter({ hasText: waText })
+    .waitFor({ timeout: 15_000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  await record(
+    'whatsapp-page',
+    'on-open-tab',
+    { recoveredWithoutNavigation: openTabRecovered },
+    waTab,
+  );
+  await waTab.goto(base + '/en/channels/whatsapp');
+  await waTab.getByRole('link').filter({ hasText: waText }).click();
+  await expect(waTab.getByTestId('wa-bubble').filter({ hasText: waText })).toBeVisible();
+  await expect(waTab.getByRole('textbox', { name: 'Message' })).toBeVisible();
+  await record('whatsapp-page', 'on', { history: true, composer: true }, waTab);
+
+  await returnTo(homeTab);
+  await expect(dockOf(homeTab).getByText(waText)).toBeVisible();
+  await expect(homeTab.getByTestId('omni-open-whatsapp')).toBeVisible();
+  await record('home-omnichat', 'on', { whatsapp: true, openWhatsApp: true }, homeTab);
+
+  await returnTo(crmTab);
+  await crmTab.getByRole('button', { name: 'whatsapp', exact: true }).click();
+  await expect(crmTab.getByText(waText)).toBeVisible();
+  await record('crm-contact', 'on', { whatsappTab: true, whatsappMessage: true }, crmTab);
+
+  await returnTo(commsTab);
+  const group = commsTab
+    .locator('section')
+    .filter({ has: commsTab.getByRole('heading', { name: 'WhatsApp', exact: true }) })
+    .filter({ has: commsTab.getByRole('button', { name: 'Add account', exact: true }) })
+    .last();
+  await group.getByRole('button', { name: 'Add account', exact: true }).click();
+  const dialog = commsTab.getByRole('dialog', { name: 'Add account' });
+  await dialog.getByRole('button', { name: 'Start QR Pairing' }).click();
+  await expect(dialog.getByText('QA pairing reached the gateway')).toBeVisible();
+  assert.equal(counts.pair, 1);
+  await record(
+    'settings-communications',
+    'on',
+    { whatsappGroup: true, pairingReachedGateway: 1 },
+    commsTab,
+  );
+  await commsTab.keyboard.press('Escape');
+
+  assert.equal((await admin.request.get(threadRead(waChat))).status(), 200);
+  assert.equal(errors.length, 0, errors[0]?.message);
+  evidence.qualified = true;
+} catch (error) {
+  let details = error instanceof Error ? error.message : 'Unknown QA failure';
+  for (const value of secrets) if (value) details = details.split(value).join('[redacted]');
+  await record('failed', checkpoint.replace(/\W+/g, '-'), { reason: details.slice(0, 2200) });
+  throw new Error(checkpoint + ': ' + details.slice(0, 2200));
+} finally {
+  try {
+    await browser?.close();
+    for (const socket of wss.clients) socket.terminate();
+    wss.close();
+    server.close();
+    if (sql && fixturesWritten) {
+      await sql.unsafe('delete from messages where client_id like $1', [clientPrefix + '%']);
+      await sql.unsafe('delete from crm_contact_identities where contact_id = $1', [contactId]);
+      await sql.unsafe('delete from crm_contacts where id = $1', [contactId]);
+      await sql.unsafe('delete from channels where gateway_id = any($1::uuid[])', [gatewayIds]);
+      await sql.unsafe('delete from gateway where id = any($1::uuid[])', [gatewayIds]);
+    }
+  } catch {
+    evidence.qualified = false;
+    await record('cleanup-failed', 'cleanup', { scope: 'owned disposable rows and transport' });
+    process.exitCode = 1;
+  } finally {
+    await sql?.end({ timeout: 5 });
+    await writeFile(join(out, 'result.json'), JSON.stringify(evidence, null, 2) + '\n');
+    const files = (await readdir(out))
+      .filter((file) => file.endsWith('.png') || file === 'result.json')
+      .sort();
+    const sums = await Promise.all(
+      files.map(
+        async (file) =>
+          createHash('sha256')
+            .update(await readFile(join(out, file)))
+            .digest('hex') +
+          '  ' +
+          file,
+      ),
+    );
+    await writeFile(join(out, 'SHA256SUMS'), sums.join('\n') + '\n');
+  }
+}
