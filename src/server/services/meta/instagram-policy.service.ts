@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { getOrgTransactionDb } from '$server/db/pg-client';
 import { applyOrgTxScope, withOrgCore, type CoreTx } from '$server/db/with-org-core';
+import { pgErrorCode } from './meta-sync-jobs.service';
 
 export type InstagramPolicy =
   | { mode: 'legacy' }
@@ -67,7 +68,17 @@ export async function readInstagramPolicy(
     return await withOrgCore(ctx, async (tx) =>
       decide(ctx.tenantId, await loadPolicy(tx, ctx.tenantId, false), runtime),
     );
-  } catch {
+  } catch (error) {
+    // A database without the additive table cannot contain an enrolled row.
+    // A configured cohort still fails closed if a migration was missed.
+    const configured = (process.env.HUB_INSTAGRAM_QA_COHORT ?? '').split(',');
+    if (
+      pgErrorCode(error) === '42P01' &&
+      !configured.includes(ctx.tenantId) &&
+      !runtime?.cohort.has(ctx.tenantId)
+    ) {
+      return { mode: 'legacy' };
+    }
     return { mode: 'unqualified' };
   }
 }

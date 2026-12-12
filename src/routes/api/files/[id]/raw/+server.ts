@@ -32,13 +32,15 @@ export const GET: RequestHandler = async ({ locals, params, platform, request })
   if (instagram) {
     const headers = new Headers({ 'cache-control': 'private, no-store' });
     const { policy, runtime, bindingCurrent } = instagram;
-    if (policy.mode !== 'qualified' || !policy.enabled) return new Response(null, { status: 404, headers });
+    if (policy.mode !== 'qualified' || !policy.enabled)
+      return new Response(null, { status: 404, headers });
     await requireOrgCapability(locals, 'ads', 'view');
     try {
       const file = await getAuthorizedFileUrl(ctx, params.id!, access, 60);
       if (!file?.url) return new Response(null, { status: 404, headers });
       const range = request.headers.get('range');
-      if (range && !/^bytes=(?:\d+-\d*|-\d+)$/.test(range)) return new Response(null, { status: 416, headers });
+      if (range && !/^bytes=(?:\d+-\d*|-\d+)$/.test(range))
+        return new Response(null, { status: 416, headers });
       const upstream = await fetch(file.url, {
         headers: range ? { range } : undefined,
         redirect: 'error',

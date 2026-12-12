@@ -1539,12 +1539,25 @@ export async function getContactPrefill(
   });
 }
 
-export async function getContactTimeline(ctx: CoreCtx, id: string, limit = 100) {
+export async function getContactTimeline(
+  ctx: CoreCtx,
+  id: string,
+  limit = 100,
+  excludeChannels: readonly string[] = [],
+) {
   return withOrgCore(ctx, async (tx) => {
     const rows = await tx.execute(sql`
       select kind, direction, channel, body, agent_id, data, occurred_at, source_id, client_id
       from crm_contact_timeline
       where contact_id = ${id}
+      ${
+        excludeChannels.length
+          ? sql`and (kind <> 'message' or channel is null or channel not in (${sql.join(
+              excludeChannels.map((channel) => sql`${channel}`),
+              sql`, `,
+            )}))`
+          : sql``
+      }
       order by occurred_at desc
       limit ${Math.min(limit, 500)}
     `);

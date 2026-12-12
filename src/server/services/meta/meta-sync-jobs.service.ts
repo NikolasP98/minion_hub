@@ -1,5 +1,5 @@
 import { and, desc, eq, ne, or, sql } from 'drizzle-orm';
-import { withOrgCore } from '$server/db/with-org-core';
+import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { getCoreDb } from '$server/db/pg-client';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { metaSyncJobs, type MetaSyncJob } from '$server/db/pg-meta-schema';
@@ -271,50 +271,56 @@ export async function settleJob(
   lease: MetaJobLease,
   settlement: MetaJobSettlement,
 ): Promise<boolean> {
-  return withOrgCore(ctx, async (tx) => {
-    const [current] = await tx
-      .select({ counts: metaSyncJobs.counts })
-      .from(metaSyncJobs)
-      .where(
-        and(
-          eq(metaSyncJobs.id, lease.jobId),
-          eq(metaSyncJobs.orgId, lease.orgId),
-          eq(metaSyncJobs.status, 'running'),
-          eq(metaSyncJobs.leaseOwner, lease.ownerId),
-          eq(metaSyncJobs.leaseGeneration, lease.generation),
-          sql`${metaSyncJobs.leaseExpiresAt} > clock_timestamp()`,
-        ),
-      )
-      .for('update');
-    if (!current) return false;
+  return withOrgCore(ctx, (tx) => settleMetaJobInTransaction(tx, lease, settlement));
+}
 
-    const counts = settlement.countsDelta
-      ? mergeCounts((current.counts as Counts) ?? {}, settlement.countsDelta)
-      : undefined;
-    const [updated] = await tx
-      .update(metaSyncJobs)
-      .set({
-        status: settlement.status,
-        ...(settlement.pageCursor !== undefined ? { pageCursor: settlement.pageCursor } : {}),
-        ...(counts ? { counts } : {}),
-        error: settlement.error ?? null,
-        finishedAt: settlement.status === 'queued' ? null : sql`clock_timestamp()`,
-        leaseOwner: null,
-        leaseExpiresAt: null,
-      })
-      .where(
-        and(
-          eq(metaSyncJobs.id, lease.jobId),
-          eq(metaSyncJobs.orgId, lease.orgId),
-          eq(metaSyncJobs.status, 'running'),
-          eq(metaSyncJobs.leaseOwner, lease.ownerId),
-          eq(metaSyncJobs.leaseGeneration, lease.generation),
-          sql`${metaSyncJobs.leaseExpiresAt} > clock_timestamp()`,
-        ),
-      )
-      .returning({ id: metaSyncJobs.id });
-    return updated !== undefined;
-  });
+export async function settleMetaJobInTransaction(
+  tx: CoreTx,
+  lease: MetaJobLease,
+  settlement: MetaJobSettlement,
+): Promise<boolean> {
+  const [current] = await tx
+    .select({ counts: metaSyncJobs.counts })
+    .from(metaSyncJobs)
+    .where(
+      and(
+        eq(metaSyncJobs.id, lease.jobId),
+        eq(metaSyncJobs.orgId, lease.orgId),
+        eq(metaSyncJobs.status, 'running'),
+        eq(metaSyncJobs.leaseOwner, lease.ownerId),
+        eq(metaSyncJobs.leaseGeneration, lease.generation),
+        sql`${metaSyncJobs.leaseExpiresAt} > clock_timestamp()`,
+      ),
+    )
+    .for('update');
+  if (!current) return false;
+
+  const counts = settlement.countsDelta
+    ? mergeCounts((current.counts as Counts) ?? {}, settlement.countsDelta)
+    : undefined;
+  const [updated] = await tx
+    .update(metaSyncJobs)
+    .set({
+      status: settlement.status,
+      ...(settlement.pageCursor !== undefined ? { pageCursor: settlement.pageCursor } : {}),
+      ...(counts ? { counts } : {}),
+      error: settlement.error ?? null,
+      finishedAt: settlement.status === 'queued' ? null : sql`clock_timestamp()`,
+      leaseOwner: null,
+      leaseExpiresAt: null,
+    })
+    .where(
+      and(
+        eq(metaSyncJobs.id, lease.jobId),
+        eq(metaSyncJobs.orgId, lease.orgId),
+        eq(metaSyncJobs.status, 'running'),
+        eq(metaSyncJobs.leaseOwner, lease.ownerId),
+        eq(metaSyncJobs.leaseGeneration, lease.generation),
+        sql`${metaSyncJobs.leaseExpiresAt} > clock_timestamp()`,
+      ),
+    )
+    .returning({ id: metaSyncJobs.id });
+  return updated !== undefined;
 }
 
 /** Cancellation invalidates the current generation before any late completion. */

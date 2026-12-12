@@ -117,23 +117,27 @@ export interface SocialDashboardContext {
 /** Connection state + ad-data extent in one cached RLS transaction. */
 type InstagramProjection = { includeInstagram: boolean };
 
-export function socialDashboardContext(ctx: CoreCtx, projection?: InstagramProjection): Promise<SocialDashboardContext> {
-  const query = () => withOrgCore(ctx, async (tx) => {
-        const [connectionRows, extent] = await Promise.all([
-          tx.execute(sql`
+export function socialDashboardContext(
+  ctx: CoreCtx,
+  projection?: InstagramProjection,
+): Promise<SocialDashboardContext> {
+  const query = () =>
+    withOrgCore(ctx, async (tx) => {
+      const [connectionRows, extent] = await Promise.all([
+        tx.execute(sql`
             select exists (
               select 1 from meta_connections
               where org_id = ${ctx.tenantId} and status <> 'revoked'
               ${projection?.includeInstagram === false ? sql`and kind <> 'ig_login'` : sql``}
             ) as has_connection
           `) as unknown as Promise<Array<{ has_connection: boolean }>>,
-          adDataExtentTx(tx, ctx.tenantId),
-        ]);
-        return {
-          hasConnection: Boolean(connectionRows[0]?.has_connection),
-          extent,
-        };
-      });
+        adDataExtentTx(tx, ctx.tenantId),
+      ]);
+      return {
+        hasConnection: Boolean(connectionRows[0]?.has_connection),
+        extent,
+      };
+    });
   if (projection) return query();
   return cached(
     keys.hub('socials-context', { t: ctx.tenantId }),
@@ -486,16 +490,21 @@ export interface SocialDashboardData {
 /** The dashboard's four aggregates share one transaction and one cache entry.
  * This removes three RLS transaction setup/lease cycles on a cold load, while
  * repeat navigation is served from Valkey until a Meta write invalidates it. */
-export function socialDashboardData(ctx: CoreCtx, range: DateRange, projection?: InstagramProjection): Promise<SocialDashboardData> {
-  const query = () => withOrgCore(ctx, async (tx) => {
-    const [kpis, series, campaigns, posts] = await Promise.all([
-      adKpisTx(tx, ctx.tenantId, range),
-      adSpendSeriesTx(tx, ctx.tenantId, range),
-      campaignBreakdownTx(tx, ctx.tenantId, range, 'campaign'),
-      postPerformanceTx(tx, ctx.tenantId, { limit: 5, orderBy: 'score', ...projection }),
-    ]);
-    return { kpis, series, campaigns: campaigns.slice(0, 10), posts };
-  });
+export function socialDashboardData(
+  ctx: CoreCtx,
+  range: DateRange,
+  projection?: InstagramProjection,
+): Promise<SocialDashboardData> {
+  const query = () =>
+    withOrgCore(ctx, async (tx) => {
+      const [kpis, series, campaigns, posts] = await Promise.all([
+        adKpisTx(tx, ctx.tenantId, range),
+        adSpendSeriesTx(tx, ctx.tenantId, range),
+        campaignBreakdownTx(tx, ctx.tenantId, range, 'campaign'),
+        postPerformanceTx(tx, ctx.tenantId, { limit: 5, orderBy: 'score', ...projection }),
+      ]);
+      return { kpis, series, campaigns: campaigns.slice(0, 10), posts };
+    });
   if (projection) return query();
   return cached(
     keys.hub('socials-dashboard', {
@@ -551,7 +560,11 @@ export interface PostDetail {
  * Null when the post doesn't exist (or belongs to another org) — the route
  * turns that into a 404, never a 403 (no existence leak).
  */
-export function getPostDetail(ctx: CoreCtx, postId: string, projection?: InstagramProjection): Promise<PostDetail | null> {
+export function getPostDetail(
+  ctx: CoreCtx,
+  postId: string,
+  projection?: InstagramProjection,
+): Promise<PostDetail | null> {
   return withOrgCore(ctx, async (tx) => {
     const rows = (await tx.execute(sql`
       select mi.post_id,
@@ -696,8 +709,12 @@ export function listConnections(ctx: CoreCtx, includeInstagram = true): Promise<
         createdAt: metaConnections.createdAt,
       })
       .from(metaConnections)
-      .where(and(eq(metaConnections.orgId, ctx.tenantId),
-        includeInstagram ? undefined : ne(metaConnections.kind, 'ig_login')))
+      .where(
+        and(
+          eq(metaConnections.orgId, ctx.tenantId),
+          includeInstagram ? undefined : ne(metaConnections.kind, 'ig_login'),
+        ),
+      )
       .orderBy(desc(metaConnections.createdAt));
     return rows.map((r) => ({
       id: r.id,
@@ -737,8 +754,12 @@ export function listAssetsWithStatus(ctx: CoreCtx, includeInstagram = true): Pro
         enabled: metaAssets.enabled,
       })
       .from(metaAssets)
-      .where(and(eq(metaAssets.orgId, ctx.tenantId),
-        includeInstagram ? undefined : ne(metaAssets.kind, 'ig')))
+      .where(
+        and(
+          eq(metaAssets.orgId, ctx.tenantId),
+          includeInstagram ? undefined : ne(metaAssets.kind, 'ig'),
+        ),
+      )
       .orderBy(metaAssets.kind, metaAssets.name);
     return rows;
   });
@@ -756,7 +777,10 @@ export interface SyncJobRow {
 }
 
 /** Recent sync job history (all kinds), newest first, for the settings history table. */
-export function syncJobHistory(ctx: CoreCtx, opts: { limit?: number; includeInstagram?: boolean } = {}): Promise<SyncJobRow[]> {
+export function syncJobHistory(
+  ctx: CoreCtx,
+  opts: { limit?: number; includeInstagram?: boolean } = {},
+): Promise<SyncJobRow[]> {
   const limit = Math.min(opts.limit ?? 20, 100);
   return withOrgCore(ctx, async (tx) => {
     const rows = await tx
@@ -771,8 +795,12 @@ export function syncJobHistory(ctx: CoreCtx, opts: { limit?: number; includeInst
         createdAt: metaSyncJobs.createdAt,
       })
       .from(metaSyncJobs)
-      .where(and(eq(metaSyncJobs.orgId, ctx.tenantId),
-        opts.includeInstagram === false ? eq(metaSyncJobs.kind, 'ads') : undefined))
+      .where(
+        and(
+          eq(metaSyncJobs.orgId, ctx.tenantId),
+          opts.includeInstagram === false ? eq(metaSyncJobs.kind, 'ads') : undefined,
+        ),
+      )
       .orderBy(desc(metaSyncJobs.createdAt))
       .limit(limit);
     return rows.map((r) => ({

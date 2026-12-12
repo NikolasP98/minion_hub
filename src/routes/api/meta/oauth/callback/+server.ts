@@ -3,7 +3,10 @@ import { redirect } from '@sveltejs/kit';
 import { getCoreCtx } from '$server/auth/core-ctx';
 import { requireOrgCapability } from '$server/services/rbac.service';
 import { verifyOAuthState } from '$server/services/meta/oauth-state';
-import { createConnectionFromOAuth, enqueueInitialSyncJobs } from '$server/services/meta/meta-connections.service';
+import {
+  createConnectionFromOAuth,
+  enqueueInitialSyncJobs,
+} from '$server/services/meta/meta-connections.service';
 import { hubBaseUrl } from '$server/config/urls';
 import { instagramRequestPolicy } from '$server/services/meta/instagram-request';
 
@@ -54,9 +57,10 @@ export const GET: RequestHandler = async ({ locals, url, cookies, platform }) =>
       redirectUri,
       connectedBy: locals.user?.supabaseId ?? locals.user?.id ?? '',
     };
-    const result = policy.mode === 'legacy'
-      ? await createConnectionFromOAuth(ctx, input)
-      : await createConnectionFromOAuth(ctx, input, { includeInstagram: false });
+    const result =
+      policy.mode === 'legacy'
+        ? await createConnectionFromOAuth(ctx, input)
+        : await createConnectionFromOAuth(ctx, input, { includeInstagram: false });
 
     if (!result.ok) {
       console.error('[meta-oauth-callback] token exchange failed:', result.error);

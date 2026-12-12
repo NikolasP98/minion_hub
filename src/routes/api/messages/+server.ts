@@ -3,6 +3,8 @@ import { json } from '@sveltejs/kit';
 import { error } from '@sveltejs/kit';
 import { requireTenantCtx } from '$server/auth/authorize';
 import { requireOrgCapability } from '$server/services/rbac.service';
+import { requireCoreCtx } from '$server/auth/core-ctx';
+import { readInstagramProjection } from '$server/services/meta/instagram-request';
 import {
   listMessages,
   listRecentConversations,
@@ -91,13 +93,21 @@ async function whatsappPageRead(
   return json({ messages }, init);
 }
 
-export const GET: RequestHandler = async ({ locals, request, url }) => {
+export const GET: RequestHandler = async ({ locals, request, url, platform }) => {
   const ctx = requireTenantCtx(locals);
   await requireOrgCapability(locals, 'crm', 'view');
   const response = { headers: { 'cache-control': 'private, no-store' } };
   const num = (k: string) =>
     url.searchParams.get(k) ? Number(url.searchParams.get(k)) : undefined;
   const view = url.searchParams.get('view');
+  const channelFilter = url.searchParams.get('channel');
+  const projection =
+    !channelFilter || channelFilter === 'instagram' || view === 'conversations'
+      ? await readInstagramProjection(await requireCoreCtx(locals), platform, () => {})
+      : undefined;
+  const hidden = projection?.includeInstagram === false ? ['instagram'] : [];
+  if (channelFilter && hidden.includes(channelFilter))
+    return json({ code: 'plugin_disabled' }, { ...response, status: 404 });
   // A commit notification can arrive before the tag invalidation. Honor an
   // explicit revalidation request without changing the tenant or read access.
   const fresh =
@@ -115,7 +125,7 @@ export const GET: RequestHandler = async ({ locals, request, url }) => {
       ctx.tenantId,
       num('limit') ?? 25,
       num('offset') ?? 0,
-      { fresh },
+      { fresh, excludeChannels: hidden },
     );
     return json({ conversations }, response);
   }
@@ -140,6 +150,7 @@ export const GET: RequestHandler = async ({ locals, request, url }) => {
     until: num('until'),
     limit: num('limit'),
     offset: num('offset'),
+    excludeChannels: hidden,
   });
 
   return json({ messages: rows }, response);

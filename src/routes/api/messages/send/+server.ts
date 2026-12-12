@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { getCoreCtx } from '$server/auth/core-ctx';
 import { parseBody } from '$server/api/validate';
 import { sendConversationMessage, sendFromPage } from '$server/services/crm-send.service';
+import { readInstagramPolicy } from '$server/services/meta/instagram-policy.service';
 
 const postSchema = z.object({
   channel: z.string().min(1).max(200),
@@ -47,6 +48,12 @@ export const POST: RequestHandler = async ({ locals, request }) => {
     return json(body, { status });
   }
   const body = await parseBody(request, postSchema);
+  if (
+    body.channel.trim().toLowerCase() === 'instagram' &&
+    (await readInstagramPolicy(ctx, null)).mode !== 'legacy'
+  ) {
+    return json({ code: 'unavailable' }, { status: 404 });
+  }
   try {
     return json(
       await sendConversationMessage(ctx, {

@@ -325,7 +325,11 @@ export async function getMessageIngestStats(
 }
 
 /** Apply late routing backfills, keyed by client_id. */
-export async function applyRoutingPatches(orgId: string, patches: RoutingPatch[]): Promise<void> {
+export async function applyRoutingPatches(
+  orgId: string,
+  patches: RoutingPatch[],
+  gatewayWithoutInstagram?: string,
+): Promise<void> {
   if (patches.length === 0) return;
   await withOrg(orgId, (tx) => {
     // Single set-based update from an inline VALUES table, keyed on client_id.
@@ -342,11 +346,13 @@ export async function applyRoutingPatches(orgId: string, patches: RoutingPatch[]
       update messages m set agent_id = v.agent_id, session_key = v.session_key
       from (values ${rows}) as v(client_id, agent_id, session_key)
       where m.client_id = v.client_id
+        ${gatewayWithoutInstagram ? sql`and m.gateway_id = ${gatewayWithoutInstagram} and m.channel <> 'instagram'` : sql``}
     `);
   });
 }
 
 export interface ListFilters {
+  excludeChannels?: string[];
   channel?: string;
   chatId?: string;
   accountId?: string;
@@ -394,15 +400,19 @@ export async function listRecentConversations(
   orgId: string,
   limit = 25,
   offset = 0,
-  { fresh = false } = {},
+  { fresh = false, excludeChannels = [] as string[] } = {},
 ): Promise<RecentConversation[]> {
   // TODO(handoff): add the sending account to conversation and thread keys
   // together. See meta: proposals/2026-12-08-whatsapp-persistent-hub-inbox.md (slice 7).
-  if (fresh) return loadRecentConversations(orgId, limit, offset);
+  const channels = [...new Set(excludeChannels)].sort();
+  if (fresh) return loadRecentConversations(orgId, limit, offset, channels);
   return cached(
-    keys.hub('omnichat-convos', { t: orgId, d: { n: limit, o: offset } }),
+    keys.hub('omnichat-convos', {
+      t: orgId,
+      d: { n: limit, o: offset, ...(channels.length ? { x: channels.join(',') } : {}) },
+    }),
     { ttl: '2m', swr: '30s', tags: [...messageTags(orgId)] },
-    () => loadRecentConversations(orgId, limit, offset),
+    () => loadRecentConversations(orgId, limit, offset, channels),
   );
 }
 
@@ -418,6 +428,7 @@ async function loadRecentConversations(
   orgId: string,
   limit: number,
   offset: number,
+  excludeChannels: string[],
 ): Promise<RecentConversation[]> {
   return withOrg(orgId, async (tx) => {
     const rows = (await tx.execute(sql`
@@ -425,6 +436,14 @@ async function loadRecentConversations(
         select channel, chat_id, max(occurred_at) as last_at
         from messages
         where org_id = ${orgId} and chat_id is not null
+        ${
+          excludeChannels.length
+            ? sql`and channel not in (${sql.join(
+                excludeChannels.map((channel) => sql`${channel}`),
+                sql`, `,
+              )})`
+            : sql``
+        }
         group by channel, chat_id
         order by max(occurred_at) desc nulls last
         limit ${Math.min(limit, 100)} offset ${Math.max(offset, 0)}
@@ -469,6 +488,14 @@ export async function listMessages(orgId: string, filters: ListFilters) {
   return withOrg(orgId, async (tx) => {
     const conds: SQL[] = [eq(messages.orgId, orgId)];
     if (filters.channel) conds.push(eq(messages.channel, filters.channel));
+    if (filters.excludeChannels?.length) {
+      conds.push(
+        sql`${messages.channel} not in (${sql.join(
+          filters.excludeChannels.map((channel) => sql`${channel}`),
+          sql`, `,
+        )})`,
+      );
+    }
     if (filters.chatId) conds.push(eq(messages.chatId, filters.chatId));
     if (filters.accountId) conds.push(eq(messages.accountId, filters.accountId));
     if (filters.agentId) conds.push(eq(messages.agentId, filters.agentId));

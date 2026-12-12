@@ -4,7 +4,10 @@ import { sql } from 'drizzle-orm';
 import { env } from '$env/dynamic/private';
 import { getCoreDb } from '$server/db/pg-client';
 import type { CoreCtx } from '$server/auth/core-ctx';
-import { attributionFromReferral, upsertLeadAttribution } from '$server/services/meta/attribution.service';
+import {
+  attributionFromReferral,
+  upsertLeadAttribution,
+} from '$server/services/meta/attribution.service';
 import type { AttributionRelayBody } from '$server/services/meta/attribution.types';
 
 /**

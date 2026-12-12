@@ -550,37 +550,58 @@ export async function toggleAsset(
     const rows = await tx
       .update(metaAssets)
       .set({ enabled })
-      .where(and(eq(metaAssets.id, assetId), eq(metaAssets.orgId, ctx.tenantId),
-        instagram ? undefined : ne(metaAssets.kind, 'ig')))
+      .where(
+        and(
+          eq(metaAssets.id, assetId),
+          eq(metaAssets.orgId, ctx.tenantId),
+          instagram ? undefined : ne(metaAssets.kind, 'ig'),
+        ),
+      )
       .returning({ id: metaAssets.id });
     return rows.length > 0;
   };
-  const found = runtime === undefined ? await withOrgCore(ctx, (tx) => update(tx, true))
-    : await withLockedInstagramPolicy(ctx, runtime, (tx, policy) =>
-      update(tx, policy.mode === 'legacy' || (policy.mode === 'qualified' && policy.enabled)));
+  const found =
+    runtime === undefined
+      ? await withOrgCore(ctx, (tx) => update(tx, true))
+      : await withLockedInstagramPolicy(ctx, runtime, (tx, policy) =>
+          update(tx, policy.mode === 'legacy' || (policy.mode === 'qualified' && policy.enabled)),
+        );
   if (found) await bustSocialsCache(ctx.tenantId);
   return found;
 }
 
 /** Disconnect: mark the connection revoked, keep the row + its assets/facts. */
-export async function disconnect(ctx: CoreCtx, connectionId: string, runtime?: InstagramRuntime | null): Promise<boolean> {
+export async function disconnect(
+  ctx: CoreCtx,
+  connectionId: string,
+  runtime?: InstagramRuntime | null,
+): Promise<boolean> {
   const update = async (tx: CoreTx, instagram: boolean) => {
     const rows = await tx
       .update(metaConnections)
       .set({ status: 'revoked', updatedAt: new Date() })
-      .where(and(eq(metaConnections.id, connectionId), eq(metaConnections.orgId, ctx.tenantId),
-        instagram ? undefined : sql`
+      .where(
+        and(
+          eq(metaConnections.id, connectionId),
+          eq(metaConnections.orgId, ctx.tenantId),
+          instagram
+            ? undefined
+            : sql`
           ${metaConnections.kind} <> 'ig_login' and not exists (
             select 1 from public.meta_assets a
             where a.org_id = ${ctx.tenantId} and a.connection_id = ${connectionId} and a.kind = 'ig'
           )`,
-      ))
+        ),
+      )
       .returning({ id: metaConnections.id });
     return rows.length > 0;
   };
-  const found = runtime === undefined ? await withOrgCore(ctx, (tx) => update(tx, true))
-    : await withLockedInstagramPolicy(ctx, runtime, (tx, policy) =>
-      update(tx, policy.mode === 'legacy' || (policy.mode === 'qualified' && policy.enabled)));
+  const found =
+    runtime === undefined
+      ? await withOrgCore(ctx, (tx) => update(tx, true))
+      : await withLockedInstagramPolicy(ctx, runtime, (tx, policy) =>
+          update(tx, policy.mode === 'legacy' || (policy.mode === 'qualified' && policy.enabled)),
+        );
   if (found) await bustSocialsCache(ctx.tenantId);
   return found;
 }

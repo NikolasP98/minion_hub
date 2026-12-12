@@ -69,7 +69,9 @@ export const load: PageServerLoad = async ({ locals, url, platform, depends, set
     };
   }
 
-  const dashboard = await timing.measure('social_data', () => socialDashboardData(ctx, range, projection));
+  const dashboard = await timing.measure('social_data', () =>
+    socialDashboardData(ctx, range, projection),
+  );
   setHeaders({ 'Server-Timing': timing.headerValue() });
 
   return {

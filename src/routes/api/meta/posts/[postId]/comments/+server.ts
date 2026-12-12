@@ -28,13 +28,19 @@ export const GET: RequestHandler = async ({ locals, params, platform }) => {
 
   const postId = decodeURIComponent(params.postId ?? '');
   const { runtime, policy } = await instagramRequestPolicy(ctx, platform);
-  const headers = { 'cache-control': policy.mode === 'legacy' ? 'private, max-age=300' : 'private, no-store' };
+  const headers = {
+    'cache-control': policy.mode === 'legacy' ? 'private, max-age=300' : 'private, no-store',
+  };
   const instagramAllowed = policy.mode === 'qualified' && policy.enabled;
-  const qualified = policy.mode === 'legacy' ? null : await resolveQualifiedPostToken(ctx, postId, 'comments', instagramAllowed);
-  if (policy.mode !== 'legacy' && !qualified) return json({ available: false, comments: [] }, { status: 404, headers });
+  const qualified =
+    policy.mode === 'legacy'
+      ? null
+      : await resolveQualifiedPostToken(ctx, postId, 'comments', instagramAllowed);
+  if (policy.mode !== 'legacy' && !qualified)
+    return json({ available: false, comments: [] }, { status: 404, headers });
 
   try {
-    const resolved = qualified ?? await resolvePostToken(ctx, postId);
+    const resolved = qualified ?? (await resolvePostToken(ctx, postId));
     if (!resolved) return json({ available: false, comments: [] }, { headers });
 
     let comments: Comment[];
@@ -48,23 +54,38 @@ export const GET: RequestHandler = async ({ locals, params, platform }) => {
         ? await igMediaComments(postId, resolved.token, { fetchImpl })
         : await igMediaComments(postId, resolved.token);
       if (!res.ok || !res.data) {
-        console.log('[meta/posts/comments] ig smoke test: denied/failed', { postId, error: res.error });
+        console.log('[meta/posts/comments] ig smoke test: denied/failed', {
+          postId,
+          error: res.error,
+        });
         return json({ available: false, comments: [] }, { headers });
       }
       comments = mapIgComments(res.data);
-      console.log('[meta/posts/comments] ig smoke test: served', { postId, count: comments.length });
+      console.log('[meta/posts/comments] ig smoke test: served', {
+        postId,
+        count: comments.length,
+      });
     } else {
       const res = await fbPostComments(postId, resolved.token, { appSecret: env.META_APP_SECRET });
       if (!res.ok || !res.data) {
-        console.log('[meta/posts/comments] fb smoke test: denied (expected — pages_read_user_content)', { postId, error: res.error });
+        console.log(
+          '[meta/posts/comments] fb smoke test: denied (expected — pages_read_user_content)',
+          { postId, error: res.error },
+        );
         return json({ available: false, comments: [] }, { headers });
       }
       comments = mapFbComments(res.data);
-      console.log('[meta/posts/comments] fb smoke test: served', { postId, count: comments.length });
+      console.log('[meta/posts/comments] fb smoke test: served', {
+        postId,
+        count: comments.length,
+      });
     }
     return json({ available: true, comments }, { headers });
   } catch (err) {
-    console.log('[meta/posts/comments] enrichment failed, degrading to unavailable', { postId, err });
+    console.log('[meta/posts/comments] enrichment failed, degrading to unavailable', {
+      postId,
+      err,
+    });
     return json({ available: false, comments: [] }, { headers });
   }
 };

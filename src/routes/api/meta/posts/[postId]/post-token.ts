@@ -9,7 +9,10 @@ import type { CoreTx } from '$server/db/with-org-core';
 // +server.ts because it's not a route handler and this repo's prod build
 // rejects non-handler exports from route files.
 
-function decryptOrNull(ciphertext: string | null | undefined, iv: string | null | undefined): string | null {
+function decryptOrNull(
+  ciphertext: string | null | undefined,
+  iv: string | null | undefined,
+): string | null {
   if (!ciphertext || !iv) return null;
   try {
     return decrypt(ciphertext, iv);
@@ -36,7 +39,12 @@ type OwnedPost = PostTokenRow & {
   granted_scopes: unknown;
 };
 
-async function ownedPost(tx: CoreTx, orgId: string, postId: string, lock = false): Promise<OwnedPost | undefined> {
+async function ownedPost(
+  tx: CoreTx,
+  orgId: string,
+  postId: string,
+  lock = false,
+): Promise<OwnedPost | undefined> {
   const [row] = await tx.execute<OwnedPost>(sql`
     select p.platform, a.id as asset_id, a.kind as asset_kind, a.parent_page_id,
            a.page_token_ciphertext, a.page_token_iv, c.kind as connection_kind,
@@ -55,7 +63,12 @@ async function ownedPost(tx: CoreTx, orgId: string, postId: string, lock = false
   return row;
 }
 
-export async function resolveQualifiedPostToken(ctx: CoreCtx, postId: string, operation: 'media' | 'comments', includeInstagram: boolean) {
+export async function resolveQualifiedPostToken(
+  ctx: CoreCtx,
+  postId: string,
+  operation: 'media' | 'comments',
+  includeInstagram: boolean,
+) {
   const row = await withOrgCore(ctx, (tx) => ownedPost(tx, ctx.tenantId, postId));
   if (!row) return null;
   if (row.platform === 'fb' && row.asset_kind === 'page' && row.connection_kind === 'flb') {
@@ -63,14 +76,24 @@ export async function resolveQualifiedPostToken(ctx: CoreCtx, postId: string, op
     return token ? { platform: 'fb' as const, token } : null;
   }
   if (
-    !includeInstagram || row.platform !== 'ig' || row.asset_kind !== 'ig' ||
-    row.connection_kind !== 'ig_login' || row.parent_page_id || !Array.isArray(row.granted_scopes)
-  ) return null;
+    !includeInstagram ||
+    row.platform !== 'ig' ||
+    row.asset_kind !== 'ig' ||
+    row.connection_kind !== 'ig_login' ||
+    row.parent_page_id ||
+    !Array.isArray(row.granted_scopes)
+  )
+    return null;
 
   const basic = 'instagram_business_basic';
   const needed = operation === 'comments' ? 'instagram_business_manage_comments' : basic;
   // A basic-only legacy record may have come from OAuth's fallback scope.
-  if (row.granted_scopes.length < 2 || !row.granted_scopes.includes(basic) || !row.granted_scopes.includes(needed)) return null;
+  if (
+    row.granted_scopes.length < 2 ||
+    !row.granted_scopes.includes(basic) ||
+    !row.granted_scopes.includes(needed)
+  )
+    return null;
   const token = decryptOrNull(row.conn_token_ciphertext, row.conn_token_iv);
   if (!token) return null;
   return {
@@ -78,8 +101,12 @@ export async function resolveQualifiedPostToken(ctx: CoreCtx, postId: string, op
     token,
     async current(tx: CoreTx) {
       const latest = await ownedPost(tx, ctx.tenantId, postId, true);
-      return latest?.platform === 'ig' && latest.asset_id === row.asset_id &&
-        latest.connection_id === row.connection_id && latest.updated_at === row.updated_at;
+      return (
+        latest?.platform === 'ig' &&
+        latest.asset_id === row.asset_id &&
+        latest.connection_id === row.connection_id &&
+        latest.updated_at === row.updated_at
+      );
     },
   };
 }
@@ -90,7 +117,10 @@ export async function resolveQualifiedPostToken(ctx: CoreCtx, postId: string, op
  * own page token for 'fb', the owning connection's token for 'ig' (the
  * IG-Login token family — see graph-read.ts's `versioned: false` IG host).
  */
-export async function resolvePostToken(ctx: CoreCtx, postId: string): Promise<{ platform: 'fb' | 'ig'; token: string } | null> {
+export async function resolvePostToken(
+  ctx: CoreCtx,
+  postId: string,
+): Promise<{ platform: 'fb' | 'ig'; token: string } | null> {
   return withOrgCore(ctx, async (tx) => {
     const rows = (await tx.execute(sql`
       select mi.platform,

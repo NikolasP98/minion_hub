@@ -3,7 +3,10 @@ import { redirect } from '@sveltejs/kit';
 import { getCoreCtx } from '$server/auth/core-ctx';
 import { requireOrgCapability } from '$server/services/rbac.service';
 import { verifyOAuthState } from '$server/services/meta/oauth-state';
-import { createIgConnectionFromOAuth, enqueueInitialSyncJobs } from '$server/services/meta/meta-connections.service';
+import {
+  createIgConnectionFromOAuth,
+  enqueueInitialSyncJobs,
+} from '$server/services/meta/meta-connections.service';
 import { hubBaseUrl } from '$server/config/urls';
 import { instagramRequestPolicy } from '$server/services/meta/instagram-request';
 
@@ -48,7 +51,8 @@ export const GET: RequestHandler = async ({ locals, url, cookies, platform }) =>
   await requireOrgCapability(locals, 'ads', 'manage');
   const { policy } = await instagramRequestPolicy(ctx, platform);
   // TODO(handoff): Fence callback exchange and commit to the same signed org, viewer and revision. See the Spec 202 implementation handoff proposal.
-  if (policy.mode !== 'legacy') throw redirect(303, '/socials/settings?connected=0&reason=unavailable');
+  if (policy.mode !== 'legacy')
+    throw redirect(303, '/socials/settings?connected=0&reason=unavailable');
 
   try {
     const redirectUri = `${hubBaseUrl()}/api/meta/ig/callback`;

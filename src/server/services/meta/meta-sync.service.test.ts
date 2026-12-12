@@ -3,6 +3,10 @@ import { createMockDb } from '$server/test-utils/mock-db';
 import { metaAdPosts, type MetaAsset, type MetaSyncJob } from '$server/db/pg-meta-schema';
 import type { GraphResult, PagePost, MetricInsight } from './graph-read';
 
+vi.mock('./instagram-policy.service', () => ({
+  readInstagramPolicy: async () => ({ mode: 'legacy' }),
+}));
+
 // ---------------------------------------------------------------------------
 // Mocks for the runJob() integration tests further down. Hoisted by vitest,
 // so they apply to the whole file — the pure-function tests above/below don't

@@ -12,7 +12,14 @@ import {
 import { listCampaignLeads } from '$server/services/meta/attribution.service';
 import { readInstagramProjection } from '$server/services/meta/instagram-request';
 
-export const load: PageServerLoad = async ({ locals, params, url, platform, depends, setHeaders }) => {
+export const load: PageServerLoad = async ({
+  locals,
+  params,
+  url,
+  platform,
+  depends,
+  setHeaders,
+}) => {
   uuidParamOr404(params.campaignId);
   const ctx = await datasetCtx(locals, 'ads');
   if (isDenied(ctx)) return { ads: ctx }; // rendered by DataSource (spec 039)
@@ -40,7 +47,9 @@ export const load: PageServerLoad = async ({ locals, params, url, platform, depe
   // lead of the campaign regardless of the metrics window above.
   // Leads are CRM contacts: own handle; denied => none (spec 039).
   const crm = await datasetCtx(locals, 'crm');
-  const leads = isDenied(crm) ? [] : await listCampaignLeads(crm, params.campaignId, undefined, projection?.includeInstagram);
+  const leads = isDenied(crm)
+    ? []
+    : await listCampaignLeads(crm, params.campaignId, undefined, projection?.includeInstagram);
 
   return { ads: { campaign, leads, range, currency: extent.currency } };
 };

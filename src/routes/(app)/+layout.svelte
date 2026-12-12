@@ -16,6 +16,7 @@
   import * as a11yMessages from '$lib/paraglide/messages';
   import { onMount, onDestroy, tick, untrack } from 'svelte';
   import { beforeNavigate, afterNavigate, replaceState } from '$lib/navigation';
+  import { watchInstagramSwitch } from '$lib/state/instagram-switch.svelte';
   import { provideViewMemory } from '$lib/shell/view-context';
   import { viewKey } from '$lib/shell/view-memory';
   import { preferenceOwner } from '$lib/state/ui/scoped-preference.svelte';
@@ -210,10 +211,14 @@
     if (!simulation.active) void hydratePluginNav();
     // Assistant UI tools (navigate / pages / guide / choice) live for the app shell's lifetime.
     const disposeTools = simulation.active ? () => {} : registerGlobalTools();
+    const stopInstagramWatch = simulation.active ? () => {} : watchInstagramSwitch();
     const markIdle = () => (idleReady = true);
     if ('requestIdleCallback' in window) requestIdleCallback(markIdle, { timeout: 1500 });
     else setTimeout(markIdle, 300);
-    return disposeTools;
+    return () => {
+      stopInstagramWatch();
+      disposeTools();
+    };
   });
 
   // Daily feed knock — once per org-local day (see maybeRequestDailyKnock).

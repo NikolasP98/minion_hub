@@ -14,6 +14,8 @@ export const load: PageServerLoad = async ({ locals, platform, depends, setHeade
   const hasConnection = connections.some((c) => c.status !== 'revoked');
   // Platform/type filtering lives in the DataTable's column-header filter menus
   // (client-side, over these 200 most-recent posts) — not a server-side param.
-  const posts = hasConnection ? await postPerformance(ctx, { limit: 200, orderBy: 'recent', ...projection }) : [];
+  const posts = hasConnection
+    ? await postPerformance(ctx, { limit: 200, orderBy: 'recent', ...projection })
+    : [];
   return { ads: { hasConnection, posts } };
 };

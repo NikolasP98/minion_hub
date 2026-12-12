@@ -15,6 +15,7 @@ import {
   type MetaSyncOutcome,
 } from '$server/services/meta/meta-sync.service';
 import { SYNC_STALE_ALERT_MS, tickStatus } from '$server/services/meta/meta-sync-cursor';
+import { instagramWorkerRuntime } from '$server/services/meta/instagram-request';
 
 const SYNC_KINDS = ['posts', 'ads', 'messages', 'messages_tail'] as const;
 const STALE_ENQUEUE_MS = 6 * 60 * 60_000; // spec §6: re-enqueue a kind once its last success is >6h old
@@ -49,9 +50,10 @@ const BACKLOG_CLAIM_LIMIT = 3;
  * 2. claim + advance a bounded number of due jobs (queued, or running past the
  *    staleness window) across all orgs, one bounded slice each.
  */
-const handle: RequestHandler = async ({ request }) => {
+const handle: RequestHandler = async ({ request, platform }) => {
   const secret = env.CRON_SECRET;
   if (!secret || request.headers.get('authorization') !== `Bearer ${secret}`) throw error(401);
+  const runtime = instagramWorkerRuntime(platform);
 
   const since = defaultSinceDate();
   const orgIds = await listConnectedOrgIds();
@@ -94,7 +96,7 @@ const handle: RequestHandler = async ({ request }) => {
   for (const { jobId, orgId, kind } of due) {
     const ctx = { db: getCoreDb(), tenantId: orgId };
     try {
-      const outcome = await runJob(ctx, jobId);
+      const outcome = runtime ? await runJob(ctx, jobId, runtime) : await runJob(ctx, jobId);
       results.push({
         jobId,
         orgId,

@@ -13,7 +13,11 @@ import type { LeadAttribution, MetaReferral } from './attribution.types';
 export function resolveCampaignFromAdId(
   ctx: CoreCtx,
   adId: string,
-): Promise<{ campaignId: string | null; campaignName: string | null; adsetId: string | null } | null> {
+): Promise<{
+  campaignId: string | null;
+  campaignName: string | null;
+  adsetId: string | null;
+} | null> {
   return withOrgCore(ctx, async (tx) => {
     const [row] = (await tx.execute(sql`
       select campaign_id, campaign_name, adset_id
@@ -21,7 +25,11 @@ export function resolveCampaignFromAdId(
       where org_id = ${ctx.tenantId} and ad_id = ${adId}
       order by date desc
       limit 1
-    `)) as unknown as Array<{ campaign_id: string | null; campaign_name: string | null; adset_id: string | null }>;
+    `)) as unknown as Array<{
+      campaign_id: string | null;
+      campaign_name: string | null;
+      adset_id: string | null;
+    }>;
     if (!row) return null;
     return { campaignId: row.campaign_id, campaignName: row.campaign_name, adsetId: row.adset_id };
   });
@@ -101,7 +109,11 @@ const rowValues = (orgId: string, a: LeadAttribution) => sql`(
  * a transaction per row (a network round-trip each), which is ~100× slower. Same
  * webhook-wins conflict rule.
  */
-export function upsertLeadAttributionBatch(ctx: CoreCtx, rows: LeadAttribution[], chunkSize = 500): Promise<void> {
+export function upsertLeadAttributionBatch(
+  ctx: CoreCtx,
+  rows: LeadAttribution[],
+  chunkSize = 500,
+): Promise<void> {
   return withOrgCore(ctx, async (tx) => {
     for (let i = 0; i < rows.length; i += chunkSize) {
       const chunk = rows.slice(i, i + chunkSize);
@@ -190,7 +202,12 @@ export interface CampaignLead {
  * crm_contact_identities row yet) still appear with contactId null so the count
  * matches the attribution table, not just the harvested subset.
  */
-export function listCampaignLeads(ctx: CoreCtx, campaignId: string, limit = 500, includeInstagram = true): Promise<CampaignLead[]> {
+export function listCampaignLeads(
+  ctx: CoreCtx,
+  campaignId: string,
+  limit = 500,
+  includeInstagram = true,
+): Promise<CampaignLead[]> {
   return withOrgCore(ctx, async (tx) => {
     const rows = (await tx.execute(sql`
       select la.channel, la.sender_id, la.first_contact_at, la.ad_id, la.ad_title,
@@ -210,7 +227,8 @@ export function listCampaignLeads(ctx: CoreCtx, campaignId: string, limit = 500,
       displayName: r.display_name != null ? String(r.display_name) : null,
       channel: String(r.channel),
       senderId: String(r.sender_id),
-      firstContactAt: r.first_contact_at != null ? new Date(String(r.first_contact_at)).toISOString() : null,
+      firstContactAt:
+        r.first_contact_at != null ? new Date(String(r.first_contact_at)).toISOString() : null,
       adId: r.ad_id != null ? String(r.ad_id) : null,
       adTitle: r.ad_title != null ? String(r.ad_title) : null,
       confidence: String(r.confidence),

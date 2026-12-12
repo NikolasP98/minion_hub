@@ -44,6 +44,35 @@ export async function instagramRequestPolicy(ctx: CoreCtx, platform: App.Platfor
   return { runtime, policy: await readInstagramPolicy(ctx, runtime) };
 }
 
+export async function instagramShellState(ctx: CoreCtx | null, platform: App.Platform | undefined) {
+  if (!ctx) return null;
+  const { policy } = await instagramRequestPolicy(ctx, platform);
+  if (policy.mode === 'legacy') return null;
+  return policy.mode === 'qualified'
+    ? { enabled: policy.enabled, revision: String(policy.revision) }
+    : { enabled: false, revision: 'unavailable' };
+}
+
+export function instagramWorkerRuntime(
+  platform: App.Platform | undefined,
+): InstagramRuntime | null {
+  const runtime = instagramWriterRuntime(platform);
+  return runtime && { ...runtime, role: 'worker' };
+}
+
+export function loopbackMetaFetch(): typeof fetch {
+  return (input, init) => {
+    const target = new URL(input instanceof Request ? input.url : input.toString());
+    const fixture = new URL(env.HUB_INSTAGRAM_QA_PROVIDER_ORIGIN ?? '');
+    if (fixture.protocol !== 'http:' || fixture.host !== '127.0.0.1:5297') {
+      throw new Error('Meta provider fixture unavailable');
+    }
+    fixture.pathname = target.pathname;
+    fixture.search = target.search;
+    return fetch(fixture, { ...init, redirect: 'error' });
+  };
+}
+
 export async function readInstagramProjection(
   ctx: CoreCtx,
   platform: App.Platform | undefined,

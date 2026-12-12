@@ -20,11 +20,19 @@ import { listGuardians } from '$server/services/crm-guardians.service';
 import { describeFirstTouch } from '$server/services/doors.service';
 import { loadCustomPropertyBundle } from '$server/services/custom-property-bundle.service';
 import { withPosOffersAccess } from '$server/services/pos-offers-access.service';
+import { readInstagramProjection } from '$server/services/meta/instagram-request';
 
-export const load: PageServerLoad = async ({ locals, params, depends, parent }) => {
+export const load: PageServerLoad = async ({
+  locals,
+  params,
+  depends,
+  parent,
+  platform,
+  setHeaders,
+}) => {
   const ctx = await datasetCtx(locals, 'crm');
   if (isDenied(ctx)) return { crm: ctx }; // rendered by DataSource (spec 039)
-  depends('crm:contact');
+  depends('crm:contact', 'app:plugins');
   const id = uuidParamOr404(params.contactId);
   // Foreign datasets through their OWN handles (spec 039); a denied one degrades its section.
   const fin = await datasetCtx(locals, 'finance');
@@ -55,21 +63,28 @@ export const load: PageServerLoad = async ({ locals, params, depends, parent }) 
   ]);
   const record = await getContact(ctx, id, ownerId, maskPii);
   if (!record) throw error(404, 'Contact not found');
+  const projection = await readInstagramProjection(ctx, platform, setHeaders);
+  const hiddenChannels = projection?.includeInstagram === false ? ['instagram'] : [];
+  const affectedByInstagram =
+    hiddenChannels.length > 0 &&
+    record.identities.some((identity) => identity.channel === 'instagram');
 
   const [timeline, contactTags, allTags, ranked] = await Promise.all([
-    getContactTimeline(ctx, id, 200),
+    getContactTimeline(ctx, id, 200, hiddenChannels),
     getContactTags(ctx, id),
     listTags(ctx, 'crm'),
     // Same principal scope as `getContact` above — an unscoped/masked `score`
     // row here would leak `_relationship` back to a masked caller even though
     // `getContact` correctly hid it (F1a).
-    rankContacts(ctx, {
-      contactId: id,
-      limit: 1,
-      ownerId,
-      maskSensitive: maskPii,
-      withoutFinance: isDenied(fin),
-    }),
+    affectedByInstagram
+      ? Promise.resolve([])
+      : rankContacts(ctx, {
+          contactId: id,
+          limit: 1,
+          ownerId,
+          maskSensitive: maskPii,
+          withoutFinance: isDenied(fin),
+        }),
   ]);
 
   // Auto-tags are derived live from the scored row (never stored as contact_tags).
@@ -120,13 +135,22 @@ export const load: PageServerLoad = async ({ locals, params, depends, parent }) 
   ]);
 
   const origin = await describeFirstTouch(ctx, record.contact.firstTouch).catch(() => null);
+  const contact = { ...record.contact, customFields: { ...record.contact.customFields } };
+  if (affectedByInstagram) {
+    delete contact.customFields._journey;
+    const funnel = contact.customFields._funnel as { auto?: boolean } | undefined;
+    if (funnel?.auto !== false) delete contact.customFields._funnel;
+    delete contact.customFields._relationship;
+  }
 
   return {
     crm: {
       origin,
-      contact: record.contact,
-      identities: record.identities,
-      stats: record.stats,
+      contact,
+      identities: record.identities.filter(
+        (identity) => !hiddenChannels.includes(identity.channel),
+      ),
+      stats: affectedByInstagram ? null : record.stats,
       // Party-spine identity (doc_number / dob / derived age) — the authority for
       // DNI + date of birth on this page, replacing custom_fields.dni / .edad.
       party: record.party,
@@ -138,7 +162,9 @@ export const load: PageServerLoad = async ({ locals, params, depends, parent }) 
       finance,
       cashflow,
       connections,
-      journey,
+      journey: affectedByInstagram
+        ? journey.filter((entry) => entry.type !== 'ai' && entry.type !== 'contact')
+        : journey,
       bookings,
       guardians,
       customProperties,

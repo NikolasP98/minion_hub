@@ -53,7 +53,8 @@ export const GET: RequestHandler = async ({ locals, cookies, platform }) => {
     // comments/DMs need Standard Access + Live mode, NOT App Review / Advanced
     // Access (that's only for accounts you don't own). Verified live 2026-07-16:
     // comments returned real content the moment the app went Live.
-    scope: 'instagram_business_basic,instagram_business_manage_comments,instagram_business_manage_messages',
+    scope:
+      'instagram_business_basic,instagram_business_manage_comments,instagram_business_manage_messages',
     state,
   });
   throw redirect(302, `https://www.instagram.com/oauth/authorize?${params.toString()}`);

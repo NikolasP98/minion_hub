@@ -3,7 +3,11 @@ import { json, error } from '@sveltejs/kit';
 import { env } from '$env/dynamic/private';
 import { getCoreCtx } from '$server/auth/core-ctx';
 import { requireOrgCapability } from '$server/services/rbac.service';
-import { igMediaDetail, fbPostAttachments, fbPostFullPicture } from '$server/services/meta/graph-read';
+import {
+  igMediaDetail,
+  fbPostAttachments,
+  fbPostFullPicture,
+} from '$server/services/meta/graph-read';
 import { mapIgMediaDetail, mapFbAttachments, type MediaItem } from './media-mapping';
 import { resolvePostToken, resolveQualifiedPostToken } from './post-token';
 import { instagramRequestPolicy } from '$server/services/meta/instagram-request';
@@ -29,11 +33,18 @@ async function resolveFbMedia(postId: string, token: string): Promise<MediaItem[
       }
     }
   } catch (err) {
-    console.log('[meta/posts/media] fb smoke test: attachments threw, falling back', { postId, err });
+    console.log('[meta/posts/media] fb smoke test: attachments threw, falling back', {
+      postId,
+      err,
+    });
   }
   const fallback = await fbPostFullPicture(postId, token, graphOpts);
-  console.log('[meta/posts/media] fb smoke test: full_picture fallback served', { postId, ok: fallback.ok });
-  if (fallback.ok && fallback.data?.full_picture) return [{ type: 'image', url: fallback.data.full_picture }];
+  console.log('[meta/posts/media] fb smoke test: full_picture fallback served', {
+    postId,
+    ok: fallback.ok,
+  });
+  if (fallback.ok && fallback.data?.full_picture)
+    return [{ type: 'image', url: fallback.data.full_picture }];
   return [];
 }
 
@@ -54,14 +65,19 @@ export const GET: RequestHandler = async ({ locals, params, platform }) => {
     const headers = { 'cache-control': 'private, no-store' };
     const resolved = await resolveQualifiedPostToken(ctx, postId, 'media', false);
     // TODO(handoff): Serve qualified Instagram media over the protected same-origin writer, see Spec 202 delivery follow-up.
-    if (!resolved || resolved.platform !== 'fb') return json({ items: [] }, { status: 404, headers });
+    if (!resolved || resolved.platform !== 'fb')
+      return json({ items: [] }, { status: 404, headers });
     const items = await resolveFbMedia(postId, resolved.token);
     return json({ items }, { headers });
   }
   try {
     const resolved = await resolvePostToken(ctx, postId);
-    if (!resolved) return json({ items: [] }, { headers: { 'cache-control': 'private, max-age=1800' } });
-    const items = resolved.platform === 'ig' ? await resolveIgMedia(postId, resolved.token) : await resolveFbMedia(postId, resolved.token);
+    if (!resolved)
+      return json({ items: [] }, { headers: { 'cache-control': 'private, max-age=1800' } });
+    const items =
+      resolved.platform === 'ig'
+        ? await resolveIgMedia(postId, resolved.token)
+        : await resolveFbMedia(postId, resolved.token);
     return json({ items }, { headers: { 'cache-control': 'private, max-age=1800' } });
   } catch (err) {
     console.log('[meta/posts/media] enrichment failed, degrading to empty', { postId, err });
