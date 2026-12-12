@@ -236,7 +236,7 @@ describe('WhatsApp page send ledger against PostgreSQL', () => {
     const otherGateway = randomUUID();
     const sent = claimFor({ text: 'sent on one gateway' });
     await claimPageSend(sent);
-    await finalizePageSend(sent, { outcome: 'accepted' });
+    await finalizePageSend(sent, { outcome: 'accepted', messageId: null });
     expect(await claimPageSend({ ...sent, gatewayId: otherGateway })).toEqual({
       kind: 'conflict',
     });
