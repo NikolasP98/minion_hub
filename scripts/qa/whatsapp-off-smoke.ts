@@ -447,7 +447,7 @@ try {
   const commsTab = await admin.newPage();
   await commsTab.goto(base + '/en/settings?s=comms');
   await expect(commsTab.getByRole('heading', { name: 'WhatsApp', exact: true })).toBeVisible();
-  await expect(commsTab.getByText('QA front desk')).toBeVisible();
+  await expect(commsTab.getByRole('button', { name: /QA front desk/ })).toBeVisible();
   await record(
     'settings-communications',
     'before',
@@ -579,7 +579,7 @@ try {
   await returnTo(commsTab);
   await expect(commsTab.getByRole('heading', { name: 'WhatsApp', exact: true })).toHaveCount(0);
   await expect(commsTab.getByText('QA front desk')).toHaveCount(0);
-  await expect(commsTab.getByText('QA bot')).toBeVisible();
+  await expect(commsTab.getByRole('button', { name: /QA bot/ })).toBeVisible();
   await record(
     'settings-communications',
     'off-open-tab',
