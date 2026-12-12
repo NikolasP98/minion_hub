@@ -106,6 +106,7 @@
       stockEnabled: true,
       whatsappActive: true,
       moduleStates: {},
+      instagramState: null,
       entitlements: { plan: 'premium', features: ['ai', 'ai.chat', 'ai.proactive', 'marketplace'] },
       user: {
         id: actorId(owner),
