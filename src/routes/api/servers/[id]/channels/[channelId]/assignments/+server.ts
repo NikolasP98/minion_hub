@@ -7,11 +7,13 @@ import {
   isValidTargetType,
 } from '$server/services/channel.service';
 import { getServerCtx } from '$server/auth/core-ctx';
+import { requireChannelShown } from '$server/services/whatsapp-switch.service';
 import { requireOrgCapability } from '$server/services/rbac.service';
 
 export const GET: RequestHandler = async ({ locals, params }) => {
   const ctx = await getServerCtx(locals, params.id!);
   if (!ctx) throw error(401);
+  await requireChannelShown(ctx, params.channelId!); // spec 168 owner rule
   try {
     const assignments = await listChannelAssignments(ctx, params.channelId!);
     return json({ assignments });
@@ -28,6 +30,7 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
   const ctx = await getServerCtx(locals, params.id!);
   if (!ctx) throw error(401);
   await requireOrgCapability(locals, 'channels', 'edit');
+  await requireChannelShown(ctx, params.channelId!);
   try {
     const body = await request.json();
     if (!body.targetType || !body.targetId) throw error(400, 'targetType and targetId required');
@@ -52,6 +55,7 @@ export const DELETE: RequestHandler = async ({ locals, params, url }) => {
   await requireOrgCapability(locals, 'channels', 'edit');
   const assignmentId = url.searchParams.get('assignmentId');
   if (!assignmentId) throw error(400, 'assignmentId query param required');
+  await requireChannelShown(ctx, params.channelId!);
 
   try {
     await unassignChannel(ctx, assignmentId);

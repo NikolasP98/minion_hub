@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { whatsappOn } from '$lib/state/whatsapp-switch.svelte';
   import { conn } from '$lib/state/gateway/connection.svelte';
   import * as m from '$lib/paraglide/messages';
   import { configState, setField, isDirty, save, discard } from '$lib/state/config/config.svelte';
@@ -26,6 +27,8 @@
     const map = new SvelteMap<string, { entry: BindingEntry; globalIdx: number }[]>();
     for (let i = 0; i < bindings.length; i++) {
       const b = bindings[i];
+      // Spec 168 owner rule: WhatsApp bindings stay in the config but are not shown while off.
+      if (b.match.channel === 'whatsapp' && !whatsappOn()) continue;
       const list = map.get(b.agentId) ?? [];
       list.push({ entry: b, globalIdx: i });
       map.set(b.agentId, list);
@@ -33,9 +36,13 @@
     return map;
   });
 
+  const shownChannels = $derived(CHANNELS.filter((c) => c !== 'whatsapp' || whatsappOn()));
   // Add form state
   let addAgentId = $state('');
-  let addChannel = $state<Channel>('whatsapp');
+  let addChannel = $state<Channel>(whatsappOn() ? 'whatsapp' : 'telegram');
+  $effect(() => {
+    if (!shownChannels.includes(addChannel)) addChannel = shownChannels[0];
+  });
   let addKind = $state<'dm' | 'group'>('dm');
   let addPeerId = $state('');
   let addError = $state<string | null>(null);
@@ -179,7 +186,7 @@
             bind:value={addPeerId}
           />
           <Select ariaLabel={m.usersui_channel()} bind:value={addChannel} size="sm">
-            {#each CHANNELS as c (c)}
+            {#each shownChannels as c (c)}
               <option value={c}>{c}</option>
             {/each}
           </Select>

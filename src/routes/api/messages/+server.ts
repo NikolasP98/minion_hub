@@ -14,6 +14,7 @@ import { requireCoreCtx } from '$server/auth/core-ctx';
 import { usableWhatsAppAccounts } from '$server/services/crm-channels.service';
 import { resolveWhatsAppPageTarget } from '$server/services/whatsapp-page.service';
 import { currentBuildChannel } from '$server/gateway-channel';
+import { hiddenChannelsFor } from '$server/services/whatsapp-switch.service';
 
 /** A positive integer query param capped at `max`; absent or invalid → `fallback`. */
 function cappedInt(url: URL, key: string, fallback: number, max: number): number {
@@ -109,13 +110,17 @@ export const GET: RequestHandler = async ({ locals, request, url }) => {
   if (url.searchParams.get('scope') === 'whatsapp' || view === 'accounts')
     return whatsappPageRead(locals, url, view, fresh, response);
 
+  // Owner rule (spec 168): a channel switched off for the organisation (WhatsApp) leaves
+  // the mixed reads; its own thread answers 404 like the WhatsApp page.
+  const hidden = await hiddenChannelsFor(locals);
+
   // Omnichat dock: latest thread per (channel, chat_id) across all channels.
   if (view === 'conversations') {
     const conversations = await listRecentConversations(
       ctx.tenantId,
       num('limit') ?? 25,
       num('offset') ?? 0,
-      { fresh },
+      { fresh, excludeChannels: hidden },
     );
     return json({ conversations }, response);
   }
@@ -125,14 +130,20 @@ export const GET: RequestHandler = async ({ locals, request, url }) => {
     const channel = url.searchParams.get('channel');
     const chatId = url.searchParams.get('chatId');
     if (!channel || !chatId) throw error(400, 'channel and chatId are required');
+    if (hidden.includes(channel))
+      return json({ code: 'plugin_disabled' }, { ...response, status: 404 });
     const rows = await listThreadMessages(ctx.tenantId, channel, chatId, num('limit') ?? 60, {
       fresh,
     });
     return json({ messages: rows }, response);
   }
 
+  const channel = url.searchParams.get('channel') ?? undefined;
+  if (channel && hidden.includes(channel))
+    return json({ code: 'plugin_disabled' }, { ...response, status: 404 });
   const rows = await listMessages(ctx.tenantId, {
-    channel: url.searchParams.get('channel') ?? undefined,
+    channel,
+    excludeChannels: hidden,
     chatId: url.searchParams.get('chatId') ?? undefined,
     accountId: url.searchParams.get('accountId') ?? undefined,
     agentId: url.searchParams.get('agentId') ?? undefined,

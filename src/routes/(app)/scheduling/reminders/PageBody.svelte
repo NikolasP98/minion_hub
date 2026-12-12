@@ -169,8 +169,13 @@
   const recent = $derived(data.activity?.recent ?? []);
   const catalog = $derived(data.channels ?? []);
 
+  // Saved senders on a switched-off channel (WhatsApp) stay in `channels` (saved as they are)
+  // but take no part in what the page shows.
+  const shownChannels = $derived(
+    channels.filter((c) => !(data.hiddenChannels ?? []).includes(c.channel)),
+  );
   // `channelsChecked === null` means the viewer has no channels access.
-  const chosenWhatsApp = $derived(channels.filter((c) => c.channel === 'whatsapp'));
+  const chosenWhatsApp = $derived(shownChannels.filter((c) => c.channel === 'whatsapp'));
   const unlinkedNames = $derived(
     chosenWhatsApp
       .map((c) => catalog.find((a) => a.channel === c.channel && a.accountId === c.accountId))
@@ -180,7 +185,7 @@
   const gatewayUnchecked = $derived(chosenWhatsApp.length > 0 && data.channelsChecked === false);
   const savedSenderMissing = $derived(
     data.channelsChecked === true &&
-      channels.some(
+      shownChannels.some(
         (c) =>
           c.accountId &&
           !catalog.some((a) => a.channel === c.channel && a.accountId === c.accountId),
@@ -308,7 +313,7 @@
           ariaLabel={m.sched_rem_enabled()}
         />
       </div>
-      {#if enabled.value && !channels.some((c) => c.accountId)}
+      {#if enabled.value && !shownChannels.some((c) => c.accountId)}
         <p class="t-caption mt-2" style="color:var(--color-destructive)">
           {m.sched_rem_needs_account()}
         </p>

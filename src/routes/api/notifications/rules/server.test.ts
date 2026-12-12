@@ -7,7 +7,9 @@ const calls = vi.hoisted(() => ({
   update: vi.fn(),
   remove: vi.fn(),
   health: vi.fn(),
+  hidden: vi.fn(),
 }));
+vi.mock('$server/services/whatsapp-switch.service', () => ({ hiddenChannelsFor: calls.hidden }));
 vi.mock('$server/services/fresh-org-authority', () => ({
   resolveFreshOrgMemberWithCapability: calls.fresh,
 }));
@@ -56,6 +58,7 @@ beforeEach(() => {
   calls.create.mockResolvedValue({ id: 'rule' });
   calls.update.mockResolvedValue({ id: 'rule' });
   calls.health.mockResolvedValue({ checkedAt: '2026-10-03T12:00:00.000Z' });
+  calls.hidden.mockResolvedValue([]);
 });
 describe('actual notification rule routes share fresh organization authority', () => {
   it.each([
@@ -96,5 +99,45 @@ describe('actual notification rule routes share fresh organization authority', (
       orgId: org,
       status: 'unavailable',
     });
+  });
+
+  it('with WhatsApp switched off hides its rules and refuses to create, edit or delete one (spec 168 owner rule)', async () => {
+    calls.hidden.mockResolvedValue(['whatsapp']);
+    calls.list.mockResolvedValue([
+      { id: 'rule', channel: 'whatsapp' },
+      { id: 'mail', channel: 'email' },
+    ]);
+    const listed = await (await GET(event())).json();
+    expect(listed).toEqual([{ id: 'mail', channel: 'email' }]);
+    const page = await load(event());
+    if (!page) throw new Error('Expected notification settings page data');
+    expect(page.rules).toEqual([{ id: 'mail', channel: 'email' }]);
+    expect(page.hiddenChannels).toEqual(['whatsapp']);
+
+    const waBody = (method: string, body: object) =>
+      ({
+        ...(event(method) as object),
+        request: new Request('http://localhost/api/notifications/rules', {
+          method,
+          body: JSON.stringify(body),
+          headers: { 'content-type': 'application/json' },
+        }),
+      }) as never;
+    const rule = {
+      name: 'Rule',
+      triggerTable: 'support_issues',
+      triggerEvent: 'insert',
+      template: 'Notice',
+    };
+    await expect(POST(waBody('POST', { ...rule, channel: 'whatsapp' }))).rejects.toMatchObject({
+      status: 404,
+    });
+    await expect(PATCH(waBody('PATCH', { enabled: false }))).rejects.toMatchObject({ status: 404 });
+    await expect(DELETE(event('DELETE'))).rejects.toMatchObject({ status: 404 });
+    expect(calls.create).not.toHaveBeenCalled();
+    expect(calls.update).not.toHaveBeenCalled();
+    expect(calls.remove).not.toHaveBeenCalled();
+    // Email rules stay editable.
+    expect((await POST(event())).status).toBe(201);
   });
 });

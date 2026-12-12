@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { whatsappOn } from '$lib/state/whatsapp-switch.svelte';
   import { getBranding } from '$lib/branding.svelte';
   import { observePreparation } from '$lib/assistant/decision-events';
   import {
@@ -294,6 +295,7 @@
     const map = new Map<string, ChannelGroup>();
     for (const obs of observations) {
       const key = obs.channel || 'other';
+      if (key === 'whatsapp' && !whatsappOn()) continue; // spec 168 owner rule: switched off
       if (!map.has(key)) map.set(key, { channel: key, label: channelLabel(key), items: [] });
       map.get(key)!.items.push(obs);
     }

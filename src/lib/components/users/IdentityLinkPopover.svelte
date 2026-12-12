@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { whatsappOn } from '$lib/state/whatsapp-switch.svelte';
   import * as m from '$lib/paraglide/messages';
   import { toastError } from '$lib/state/ui/toast.svelte';
   import { Button, Select } from '$lib/components/ui';
@@ -105,7 +106,9 @@
   <label class="grid grid-cols-[80px_1fr] gap-2 items-center text-xs">
     <span class="text-muted">{m.usersui_channel()}</span>
     <Select ariaLabel={m.usersui_channel()} bind:value={channel} size="sm">
-      {#each CHANNELS as c (c)}<option value={c}>{c}</option>{/each}
+      {#each CHANNELS.filter((c) => c !== 'whatsapp' || whatsappOn()) as c (c)}<option value={c}
+          >{c}</option
+        >{/each}
     </Select>
   </label>
   <label class="grid grid-cols-[80px_1fr] gap-2 items-center text-xs">

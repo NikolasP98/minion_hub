@@ -1,6 +1,7 @@
 <script lang="ts">
   // Pulse settings: enable, briefing time, locale, delivery channel, watch toggles.
   // auto_approve graduation switches are scaffold-only in slice 1 — see below.
+  import { whatsappOn } from '$lib/state/whatsapp-switch.svelte';
   import type { PageData } from './$types';
   import { invalidate } from '$app/navigation';
   import { PageHeader, Button, Select, Toggle, TimeInput } from '$lib/components/ui';
@@ -13,11 +14,15 @@
     { value: 'en', label: 'English' },
     { value: 'es', label: 'Español' },
   ];
-  const CHANNELS = [
-    { value: 'whatsapp', label: 'WhatsApp' },
-    { value: 'telegram', label: 'Telegram' },
-    { value: 'email', label: 'Email' },
-  ];
+  // Spec 168 owner rule: no WhatsApp choice or watch toggle while it is switched off; a saved
+  // WhatsApp value is sent back unchanged so turning it off never rewrites the settings.
+  const CHANNELS = $derived(
+    [
+      { value: 'whatsapp', label: 'WhatsApp' },
+      { value: 'telegram', label: 'Telegram' },
+      { value: 'email', label: 'Email' },
+    ].filter((c) => c.value !== 'whatsapp' || whatsappOn()),
+  );
 
   // svelte-ignore state_referenced_locally -- seeding editable form state once from the load prop
   let enabled = $state(data.settings.enabled);
@@ -99,7 +104,9 @@
     <h3>{m.pulse_watchHeading()}</h3>
     <div class="watch-row">
       <Toggle bind:checked={watchEmail} label={m.pulse_watchEmail()} />
-      <Toggle bind:checked={watchWhatsapp} label={m.pulse_watchWhatsapp()} />
+      {#if whatsappOn()}
+        <Toggle bind:checked={watchWhatsapp} label={m.pulse_watchWhatsapp()} />
+      {/if}
       <Toggle bind:checked={watchCalendar} label={m.pulse_watchCalendar()} />
     </div>
 

@@ -1,4 +1,5 @@
 import type { LayoutServerLoad } from './$types';
+import { whatsAppEnabledFor } from '$server/services/whatsapp-switch.service';
 import { redirect, isHttpError } from '@sveltejs/kit';
 import { requireAuth } from '$server/auth/authorize';
 import { loadPermissionsForUser } from '$server/services/permissions.service';
@@ -122,6 +123,7 @@ export const load: LayoutServerLoad = async ({
       schedulingEnabled: false,
       stockEnabled: false,
       moduleStates: {},
+      whatsappEnabled: false,
       ...appAvailability,
       workspaces: [],
       organizations: [],
@@ -180,7 +182,7 @@ export const load: LayoutServerLoad = async ({
   const whatsappActive = shellCtx(locals)
     .then((ctx) => (ctx ? whatsAppPageActive(ctx) : false))
     .catch(() => null);
-  const [permissions, organizations, coreBundle] = await Promise.all([
+  const [permissions, organizations, coreBundle, whatsappEnabled] = await Promise.all([
     traceLayoutLoad('permissions', loadPermissionsForUser(locals, user.id)),
     traceLayoutLoad('organizations', loadOrganizationsForUser(locals, user.id)),
     withCriticalCoreDb(() =>
@@ -239,6 +241,12 @@ export const load: LayoutServerLoad = async ({
           2_000,
         ),
       ),
+    ),
+    // Spec 168 owner rule: the organisation's WhatsApp switch, read once for every surface.
+    // Fail-soft to on (the switch's absent-row default); the routes and reads gate on their own.
+    traceLayoutLoad(
+      'whatsapp-switch',
+      whatsAppEnabledFor(locals).catch(() => true),
     ),
   ]);
   const [workspaces, personalAgent, hosts, preferences, brainAgentIds, tableConfig, navConfigFull] =
@@ -348,6 +356,7 @@ export const load: LayoutServerLoad = async ({
     schedulingEnabled: locals.moduleStates?.scheduling ?? true,
     stockEnabled: locals.moduleStates?.stock ?? true,
     moduleStates: locals.moduleStates ?? {},
+    whatsappEnabled,
     ...appAvailability,
     workspaces,
     organizations: organizations.organizations,

@@ -280,4 +280,47 @@ describe('home dock message freshness', () => {
     pluginNavState.enabledByPluginId = {};
     activation(undefined);
   });
+
+  it('with WhatsApp switched off hides Open WhatsApp, its chats and an open WhatsApp composer, and brings them back on re-enable (spec 168 owner rule)', async () => {
+    const mixed = vi.fn(async (input: string, init?: RequestInit): Promise<Response> => {
+      const view = new URL(input, 'https://fixture.invalid').searchParams.get('view');
+      if (view === 'conversations') {
+        return Response.json({
+          conversations: [
+            conversation(listPreview),
+            {
+              ...conversation('Telegram synthetic preview'),
+              channel: 'telegram',
+              chatId: 'tg-thread',
+              senderName: 'Telegram customer',
+            },
+          ],
+        });
+      }
+      return readMessages(input, init);
+    });
+    vi.stubGlobal('fetch', mixed);
+    activation(true);
+    render(OmnichatDock);
+    await advance(150);
+    expect(screen.getByTestId('omni-open-whatsapp')).toBeTruthy();
+    await fireEvent.click(screen.getByText('Fixture customer'));
+    await advance(0);
+    expect(screen.getByText('Initial bubble')).toBeTruthy();
+
+    // The layout reload after the admin's toggle (or a focus recheck) carries the switch.
+    page.data = { ...page.data, whatsappEnabled: false, whatsappActive: false } as typeof page.data;
+    await advance(150);
+    expect(screen.queryByTestId('omni-open-whatsapp')).toBeNull();
+    expect(screen.queryByText('Initial bubble')).toBeNull();
+    expect(screen.queryByText('Fixture customer')).toBeNull();
+    expect(screen.getByText('Telegram customer')).toBeTruthy();
+
+    page.data = { ...page.data, whatsappEnabled: true, whatsappActive: true } as typeof page.data;
+    await advance(150);
+    expect(screen.getByTestId('omni-open-whatsapp')).toBeTruthy();
+    expect(screen.getByText('Fixture customer')).toBeTruthy();
+    delete (page.data as { whatsappEnabled?: boolean }).whatsappEnabled;
+    activation(undefined);
+  });
 });

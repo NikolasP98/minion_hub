@@ -2,6 +2,7 @@ import type { RequestHandler } from '@sveltejs/kit';
 import { json, error } from '@sveltejs/kit';
 import { listChannels, createChannel, isValidChannelType } from '$server/services/channel.service';
 import { getServerCtx } from '$server/auth/core-ctx';
+import { whatsAppOffOnGateway } from '$server/services/whatsapp-switch.service';
 import { publishChannel } from '$server/services/channel-publish.service';
 import { requireOrgCapability } from '$server/services/rbac.service';
 
@@ -10,7 +11,9 @@ export const GET: RequestHandler = async ({ locals, params }) => {
   if (!ctx) throw error(401);
   try {
     const items = await listChannels(ctx);
-    return json({ channels: items });
+    // Spec 168 owner rule: WhatsApp switched off on this gateway lists no WhatsApp accounts.
+    const off = await whatsAppOffOnGateway(ctx);
+    return json({ channels: off ? items.filter((c) => c.type !== 'whatsapp') : items });
   } catch (e) {
     console.error(`[GET /api/servers/${params.id}/channels]`, e);
     return json(
@@ -29,6 +32,8 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
     const body = await request.json();
     if (!body.type || !body.label) throw error(400, 'type and label required');
     if (!isValidChannelType(body.type)) throw error(400, `Invalid channel type: ${body.type}`);
+    if (body.type === 'whatsapp' && (await whatsAppOffOnGateway(ctx)))
+      throw error(404, 'Not found');
 
     // Access rules (Phase 4: DB-authoritative — the wizard collects these instead of
     // writing dmPolicy/allowFrom into gateway.json). Validated the same way the PUT

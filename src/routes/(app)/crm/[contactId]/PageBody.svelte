@@ -559,11 +559,17 @@
   const notes = $derived(
     timeline.filter((r) => r.kind === 'note' && (r.body ?? '').trim().length > 0),
   ); // newest-first
+  // Identities on a channel the organisation switched off (WhatsApp) get no row, tab or composer.
+  const shownIdentities = $derived(
+    data.identities.filter((i) => !(data.hiddenChannels ?? []).includes(i.channel)),
+  );
   // One tab per LINKED IDENTITY (channels never combine); no "All".
-  let channelTab = $state('');
-  $effect(() => {
-    if (!channelTab && data.identities.length) channelTab = data.identities[0].channel;
-  });
+  let pickedTab = $state('');
+  const channelTab = $derived(
+    shownIdentities.some((i) => i.channel === pickedTab)
+      ? pickedTab
+      : (shownIdentities[0]?.channel ?? ''),
+  );
   const channelMsgs = $derived(
     timeline.filter((r) => r.kind === 'message' && r.channel === channelTab),
   );
@@ -1082,7 +1088,7 @@
     <section class="card">
       <header class="card-h"><span>{m.crm_identities()}</span></header>
       <ul class="ids">
-        {#each data.identities as id (id.id)}
+        {#each shownIdentities as id (id.id)}
           <li>
             <span class="chan"
               ><ChannelBrandIcon channel={id.channel} size={iconSizes.sm} />{id.channel}</span
@@ -1390,18 +1396,20 @@
         <header class="card-h">
           <span>{m.crm_messages_title()}</span>
           <span class="t-caption"
-            >{stats ? m.crm_journey_messages({ count: stats.message_count as number }) : ''}</span
+            >{stats && !(data.hiddenChannels ?? []).length
+              ? m.crm_journey_messages({ count: stats.message_count as number })
+              : ''}</span
           >
         </header>
-        {#if data.identities.length > 0}
+        {#if shownIdentities.length > 0}
           <div class="jtabs">
-            {#each data.identities as id (id.id)}
+            {#each shownIdentities as id (id.id)}
               <Button
                 variant="ghost"
                 size="sm"
                 class={`jtab ${channelTab === id.channel ? 'on' : ''}`}
                 aria-pressed={channelTab === id.channel}
-                onclick={() => (channelTab = id.channel)}
+                onclick={() => (pickedTab = id.channel)}
                 title={id.channel}
                 aria-label={id.channel}
               >
@@ -1413,7 +1421,7 @@
             rows={channelMsgs as never}
             contactId={c.id}
             channel={channelTab}
-            canSend={data.identities.some((i) => i.channel === channelTab)}
+            canSend={shownIdentities.some((i) => i.channel === channelTab)}
           />
         {:else}
           <p class="t-caption">{m.crm_no_channels()}</p>

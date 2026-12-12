@@ -42,6 +42,7 @@
   import { page } from '$app/state';
   import { invalidate } from '$app/navigation';
   import { canAct, canViewPath } from '$lib/access/can.svelte';
+  import { whatsappOn } from '$lib/state/whatsapp-switch.svelte';
   import { Button, EmptyState, Spinner, iconSizes } from '$lib/components/ui';
   import { buttonKeys } from '$lib/a11y/button-keys';
   import * as m from '$lib/paraglide/messages';
@@ -118,11 +119,14 @@
   // 1 channel: inert gray indicator. 2 channels: single-select (gray pair =
   // "all", clicking the active one returns to all). 3+: classic multi-toggle,
   // empty selection = all.
-  const channels = $derived([...new Set(convos.map((c) => c.channel))].sort());
+  // Owner rule (spec 168): WhatsApp switched off for the organisation leaves the dock at once;
+  // the next read drops it server-side too.
+  const shown = $derived(whatsappOn() ? convos : convos.filter((c) => c.channel !== 'whatsapp'));
+  const channels = $derived([...new Set(shown.map((c) => c.channel))].sort());
   let chanSel = $state<string[]>([]);
   const effectiveSel = $derived(chanSel.filter((s) => channels.includes(s)));
   const visible = $derived(
-    effectiveSel.length === 0 ? convos : convos.filter((c) => effectiveSel.includes(c.channel)),
+    effectiveSel.length === 0 ? shown : shown.filter((c) => effectiveSel.includes(c.channel)),
   );
   function clickChannel(ch: string) {
     if (channels.length < 2) return;
@@ -261,6 +265,22 @@
     messageRefresh?.setFallbackMs(THREAD_POLL_MS);
     void refreshThread(c);
   }
+
+  // The switch flipped (this tab's toggle or a focus recheck): an open WhatsApp thread and its
+  // draft close, and the list reloads either way so a re-enabled WhatsApp comes back.
+  let lastWhatsAppOn: boolean | undefined;
+  $effect(() => {
+    const on = whatsappOn();
+    untrack(() => {
+      if (lastWhatsAppOn === undefined || lastWhatsAppOn === on) {
+        lastWhatsAppOn = on;
+        return;
+      }
+      lastWhatsAppOn = on;
+      if (!on && selected?.channel === 'whatsapp') backToList();
+      else void refresh();
+    });
+  });
 
   function backToList() {
     selected = null;
@@ -468,7 +488,7 @@
       </div>
     {:else}
       <div class="rows" role="list">
-        {#if loaded && convos.length === 0}
+        {#if loaded && shown.length === 0}
           <EmptyState title={m.omni_empty()} icon={MessagesSquare} compact />
         {/if}
         {#each visible as c (`${c.channel}:${c.chatId}`)}

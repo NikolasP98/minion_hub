@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { whatsappOn } from '$lib/state/whatsapp-switch.svelte';
   import * as m from '$lib/paraglide/messages';
   import { onMount } from 'svelte';
   import IdentityLinkPopover from './IdentityLinkPopover.svelte';
@@ -17,6 +18,10 @@
   const uid = $props.id();
 
   let identities = $state<Identity[]>([]);
+  // Spec 168 owner rule: WhatsApp identities are kept but not shown while it is switched off.
+  const shownIdentities = $derived(
+    identities.filter((i) => i.channel !== 'whatsapp' || whatsappOn()),
+  );
   let loading = $state(false);
   let linkOpen = $state(false);
 
@@ -71,11 +76,11 @@
       <Spinner size="xs" />
       {m.common_loading()}
     </div>
-  {:else if identities.length === 0}
+  {:else if shownIdentities.length === 0}
     <div class="text-muted text-xs">{m.usersui_noLinkedIdentities()}</div>
   {:else}
     <div class="space-y-1">
-      {#each identities as id (id.id)}
+      {#each shownIdentities as id (id.id)}
         <div class="flex items-center gap-2 text-xs">
           <span>{ICON[id.channel] ?? '🔗'}</span>
           <span class="text-muted w-20">{id.channel}</span>

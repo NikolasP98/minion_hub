@@ -227,4 +227,14 @@ describe('dock reads are unchanged by spec 168 (SC-02b)', () => {
       ]
     `);
   });
+
+  it('with WhatsApp switched off the list leaves it out under its own cache key (spec 168 owner rule)', async () => {
+    capture.queries.length = 0;
+    capture.keys.length = 0;
+    await listRecentConversations('org-1', 25, 0, { excludeChannels: ['whatsapp'] });
+    expect(capture.keys).toEqual(['hub:v1:omnichat-convos:t=org-1:n=25:o=0:x=whatsapp']);
+    expect(capture.queries[0]).toContain(
+      'where org_id = $1 and chat_id is not null and channel not in ($2) group by channel, chat_id',
+    );
+  });
 });

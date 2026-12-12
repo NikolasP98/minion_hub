@@ -10,6 +10,7 @@ const findOrgGatewayRpc = vi.fn();
 const isPluginDisabledForOrg = vi.fn();
 const usableWhatsAppAccounts = vi.fn();
 const requireOrgCapability = vi.fn();
+const hiddenChannelsFor = vi.fn();
 
 vi.mock('$server/auth/authorize', () => ({
   requireTenantCtx: () => ({ tenantId: 'org-1' }),
@@ -28,6 +29,7 @@ vi.mock('$server/services/messages.service', () => ({
 vi.mock('$lib/server/gateway-rpc', () => ({ findOrgGatewayRpc }));
 vi.mock('$server/services/plugin-org.service', () => ({ isPluginDisabledForOrg }));
 vi.mock('$server/services/crm-channels.service', () => ({ usableWhatsAppAccounts }));
+vi.mock('$server/services/whatsapp-switch.service', () => ({ hiddenChannelsFor }));
 
 const { GET } = await import('./+server');
 
@@ -57,6 +59,7 @@ function invoke(query: string, headers: Record<string, string> = {}, buildChanne
 beforeEach(() => {
   vi.clearAllMocks();
   findOrgGatewayRpc.mockResolvedValue(rpc);
+  hiddenChannelsFor.mockResolvedValue([]);
   isPluginDisabledForOrg.mockResolvedValue(false);
   usableWhatsAppAccounts.mockResolvedValue({
     catalog: 'ok',
@@ -248,7 +251,10 @@ describe('GET /api/messages, existing views unchanged', () => {
     listThreadMessages.mockResolvedValue([]);
     listMessages.mockResolvedValue([]);
     await invoke('view=conversations&limit=30&offset=5');
-    expect(listRecentConversations).toHaveBeenCalledWith('org-1', 30, 5, { fresh: false });
+    expect(listRecentConversations).toHaveBeenCalledWith('org-1', 30, 5, {
+      fresh: false,
+      excludeChannels: [],
+    });
     await invoke('view=thread&channel=whatsapp&chatId=%2B51911111111');
     expect(listThreadMessages).toHaveBeenCalledWith('org-1', 'whatsapp', '+51911111111', 60, {
       fresh: false,
@@ -256,6 +262,7 @@ describe('GET /api/messages, existing views unchanged', () => {
     await invoke('channel=whatsapp&accountId=51900000663&limit=10');
     expect(listMessages).toHaveBeenCalledWith('org-1', {
       channel: 'whatsapp',
+      excludeChannels: [],
       chatId: undefined,
       accountId: '51900000663',
       agentId: undefined,
@@ -266,5 +273,31 @@ describe('GET /api/messages, existing views unchanged', () => {
     });
     expect(findOrgGatewayRpc).not.toHaveBeenCalled();
     expect(usableWhatsAppAccounts).not.toHaveBeenCalled();
+  });
+
+  it('with WhatsApp switched off the dock list drops it, and its thread and list answer 404 plugin_disabled (owner rule)', async () => {
+    hiddenChannelsFor.mockResolvedValue(['whatsapp']);
+    listRecentConversations.mockResolvedValue([]);
+    listThreadMessages.mockResolvedValue([]);
+    listMessages.mockResolvedValue([]);
+    await invoke('view=conversations&limit=30');
+    expect(listRecentConversations).toHaveBeenCalledWith('org-1', 30, 0, {
+      fresh: false,
+      excludeChannels: ['whatsapp'],
+    });
+    const thread = await invoke('view=thread&channel=whatsapp&chatId=%2B51911111111');
+    expect(thread.status).toBe(404);
+    expect(await thread.json()).toEqual({ code: 'plugin_disabled' });
+    const list = await invoke('channel=whatsapp&limit=10');
+    expect(list.status).toBe(404);
+    expect(listThreadMessages).not.toHaveBeenCalled();
+    expect(listMessages).not.toHaveBeenCalled();
+    // Another channel still reads, with WhatsApp left out of the unfiltered list.
+    expect((await invoke('view=thread&channel=telegram&chatId=42')).status).toBe(200);
+    await invoke('limit=10');
+    expect(listMessages).toHaveBeenCalledWith(
+      'org-1',
+      expect.objectContaining({ channel: undefined, excludeChannels: ['whatsapp'] }),
+    );
   });
 });

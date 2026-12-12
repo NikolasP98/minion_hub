@@ -14,6 +14,7 @@
   import { configState, loadConfig } from '$lib/state/config/config.svelte';
   import ChannelCard from './ChannelCard.svelte';
   import ChannelGroup from './ChannelGroup.svelte';
+  import { whatsappOn } from '$lib/state/whatsapp-switch.svelte';
   import ChannelSetupWizard from './ChannelSetupWizard.svelte';
   import WhatsAppDevCopies from './WhatsAppDevCopies.svelte';
   import HistorySyncControl from './HistorySyncControl.svelte';
@@ -371,7 +372,10 @@
 </script>
 
 <div class="space-y-4">
-  {#if gatewayAdmin && hostsState.activeChannel === 'dev' && serverId}
+  {#if !whatsappOn()}
+    <!-- Spec 168 owner rule: WhatsApp switched off for the organisation shows no pairing,
+         dev copies or history sync here; Settings → Plugins keeps the switch. -->
+  {:else if gatewayAdmin && hostsState.activeChannel === 'dev' && serverId}
     {#key deleteOwner()}
       <WhatsAppDevCopies {serverId} />
     {/key}
@@ -428,7 +432,7 @@
     </Dialog>
 
     <!-- One section per type, always rendered -->
-    {#each ['telegram', 'whatsapp', 'discord'] as t (t)}
+    {#each whatsappOn() ? ['telegram', 'whatsapp', 'discord'] : ['telegram', 'discord'] as t (t)}
       {@const type = t as ChannelType}
       {@const channelsOfType = grouped.get(type) ?? []}
       {@const configChannels = configState.original?.channels as

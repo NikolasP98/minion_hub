@@ -20,6 +20,7 @@ import { listGuardians } from '$server/services/crm-guardians.service';
 import { describeFirstTouch } from '$server/services/doors.service';
 import { loadCustomPropertyBundle } from '$server/services/custom-property-bundle.service';
 import { withPosOffersAccess } from '$server/services/pos-offers-access.service';
+import { hiddenChannelsFor } from '$server/services/whatsapp-switch.service';
 
 export const load: PageServerLoad = async ({ locals, params, depends, parent }) => {
   const ctx = await datasetCtx(locals, 'crm');
@@ -56,7 +57,7 @@ export const load: PageServerLoad = async ({ locals, params, depends, parent }) 
   const record = await getContact(ctx, id, ownerId, maskPii);
   if (!record) throw error(404, 'Contact not found');
 
-  const [timeline, contactTags, allTags, ranked] = await Promise.all([
+  const [timelineAll, contactTags, allTags, ranked, hiddenChannels] = await Promise.all([
     getContactTimeline(ctx, id, 200),
     getContactTags(ctx, id),
     listTags(ctx, 'crm'),
@@ -70,7 +71,15 @@ export const load: PageServerLoad = async ({ locals, params, depends, parent }) 
       maskSensitive: maskPii,
       withoutFinance: isDenied(fin),
     }),
+    hiddenChannelsFor(locals),
   ]);
+  // Owner rule (spec 168): a channel switched off for the organisation (WhatsApp) shows no
+  // messages, tab, identity row or composer here; the contact's phone field is CRM data and stays.
+  const timeline = hiddenChannels.length
+    ? timelineAll.filter(
+        (row) => !(row.kind === 'message' && hiddenChannels.includes(String(row.channel))),
+      )
+    : timelineAll;
 
   // Auto-tags are derived live from the scored row (never stored as contact_tags).
   const score = ranked[0] ?? null;
@@ -126,6 +135,7 @@ export const load: PageServerLoad = async ({ locals, params, depends, parent }) 
       origin,
       contact: record.contact,
       identities: record.identities,
+      hiddenChannels,
       stats: record.stats,
       // Party-spine identity (doc_number / dob / derived age) — the authority for
       // DNI + date of birth on this page, replacing custom_fields.dni / .edad.

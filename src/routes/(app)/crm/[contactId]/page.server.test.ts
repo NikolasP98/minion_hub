@@ -15,6 +15,11 @@ const mocks = vi.hoisted(() => ({
   execute: vi.fn(),
   transaction: vi.fn(),
   readOffers: vi.fn(),
+  timeline: vi.fn(async (): Promise<unknown[]> => []),
+  hiddenChannels: vi.fn(async (): Promise<string[]> => []),
+}));
+vi.mock('$server/services/whatsapp-switch.service', () => ({
+  hiddenChannelsFor: () => mocks.hiddenChannels(),
 }));
 
 vi.mock('$server/auth/dataset-ctx', () => ({
@@ -36,7 +41,7 @@ vi.mock('$server/services/pos-next-offers.service', () => ({
 }));
 vi.mock('$server/services/crm-contacts.service', () => ({
   getContact: (...args: unknown[]) => mocks.getContact(...args),
-  getContactTimeline: vi.fn(async () => []),
+  getContactTimeline: () => mocks.timeline(),
   getContactTags: vi.fn(async () => []),
   listTags: vi.fn(async () => []),
   rankContacts: vi.fn(async () => []),
@@ -123,6 +128,18 @@ describe('crm contact detail loader — bookings fan-out (S10)', () => {
     const data = ((await load(event())) as { crm: Record<string, unknown> }).crm;
 
     expect(data.bookings).toEqual([]);
+  });
+
+  it('with WhatsApp switched off drops its messages from the timeline and says which channel is hidden (spec 168 owner rule)', async () => {
+    mocks.timeline.mockResolvedValueOnce([
+      { kind: 'message', channel: 'whatsapp', id: 'm-wa' },
+      { kind: 'message', channel: 'telegram', id: 'm-tg' },
+      { kind: 'note', id: 'n-1' },
+    ]);
+    mocks.hiddenChannels.mockResolvedValueOnce(['whatsapp']);
+    const data = ((await load(event())) as { crm: Record<string, unknown> }).crm;
+    expect((data.timeline as Array<{ id: string }>).map((r) => r.id)).toEqual(['m-tg', 'n-1']);
+    expect(data.hiddenChannels).toEqual(['whatsapp']);
   });
 });
 

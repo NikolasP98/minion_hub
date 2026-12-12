@@ -1,6 +1,7 @@
 import type { LayoutServerLoad } from './$types';
 import { pluginsUiList } from '$lib/server/gateway-rpc';
 import { isChannelPlugin } from '$lib/components/layout/sections';
+import { whatsAppEnabledFor } from '$server/services/whatsapp-switch.service';
 
 export type ChannelEntry = {
   pluginId: string;
@@ -20,6 +21,9 @@ export const load: LayoutServerLoad = async ({ locals }) => {
   // "no gateway plugins" instead, and tell the page THAT it failed — not WHY.
   // The RPC's message can carry the gateway URL, internal hostnames, or auth
   // detail, so the cause stays in the server log; the client gets a boolean.
+  // Spec 168 owner rule: the persisted switch hides the WhatsApp card and nav entry even if
+  // the gateway's own list has not caught up.
+  const whatsappEnabled = await whatsAppEnabledFor(locals).catch(() => true);
   let all: Awaited<ReturnType<typeof pluginsUiList>> = [];
   let gatewayUnavailable = false;
   try {
@@ -30,7 +34,11 @@ export const load: LayoutServerLoad = async ({ locals }) => {
   }
   const channels: ChannelEntry[] = all
     .filter(
-      (e) => e.slot === 'plugins.controlCenter' && e.orgEnabled !== false && isChannelPlugin(e),
+      (e) =>
+        e.slot === 'plugins.controlCenter' &&
+        e.orgEnabled !== false &&
+        isChannelPlugin(e) &&
+        (e.pluginId !== 'whatsapp' || whatsappEnabled),
     )
     .map((e) => ({
       pluginId: e.pluginId,
