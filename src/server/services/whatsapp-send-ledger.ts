@@ -28,6 +28,7 @@ export type ClaimOutcome =
 export const STALE_PENDING_MS = 60_000;
 
 interface StoredRow {
+  gateway_id: string | null;
   account_id: string | null;
   content: string | null;
   send_state: string | null;
@@ -60,12 +61,15 @@ export async function claimPageSend(claim: PageSendClaim, now = Date.now()): Pro
     if (inserted.length > 0) return { kind: 'dispatch' };
 
     const [stored] = (await tx.execute(sql`
-      select account_id, content, metadata->>'sendState' as send_state,
+      select gateway_id, account_id, content, metadata->>'sendState' as send_state,
         metadata->>'chatId' as chat_id_meta, metadata->>'claimedAt' as claimed_at
       from messages where org_id = ${claim.orgId} and client_id = ${claim.clientId}
     `)) as unknown as StoredRow[];
+    // A send intent belongs to the gateway it was claimed on: the same client ID from
+    // another gateway (another build channel's tab) is a new intent, never a repeat.
     if (
       !stored?.send_state ||
+      stored.gateway_id !== claim.gatewayId ||
       stored.account_id !== claim.accountId ||
       stored.chat_id_meta !== claim.chatId ||
       stored.content !== claim.text
@@ -93,7 +97,8 @@ export async function claimPageSend(claim: PageSendClaim, now = Date.now()): Pro
               'claimedAt', ${new Date(now).toISOString()}::text),
             success = null, error = null, occurred_at = ${new Date(now).toISOString()}::timestamptz
         where org_id = ${claim.orgId} and client_id = ${claim.clientId}
-          and account_id = ${claim.accountId} and metadata->>'sendState' = 'refused'
+          and gateway_id = ${claim.gatewayId} and account_id = ${claim.accountId}
+          and metadata->>'sendState' = 'refused'
         returning id
       `)) as unknown as Array<{ id: string }>;
       // No row back: another request re-claimed it first.

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { applyHubMigration } from '../../../scripts/db-migrate-core';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
@@ -141,21 +142,54 @@ describe('WhatsApp page scope against PostgreSQL', () => {
     await fixture?.close();
   });
 
-  it('a same-name index with another definition fails the migration instead of passing IF NOT EXISTS', async () => {
-    const migration = readFileSync(INDEX_MIGRATION, 'utf8');
-    await expect(
-      fixture.owner.begin(async (tx) => {
-        await tx.unsafe('drop index public.messages_org_wa_account_chat_idx');
-        await tx.unsafe(
-          'create index messages_org_wa_account_chat_idx on public.messages (org_id)',
-        );
-        await tx.unsafe(migration);
-      }),
-    ).rejects.toThrow(/not the expected ready and valid index/);
-    const [{ ok }] = await fixture.owner<{ ok: boolean }[]>`
-      select i.indisvalid as ok from pg_index i
-       where i.indexrelid = to_regclass('public.messages_org_wa_account_chat_idx')`;
-    expect(ok).toBe(true);
+  it('a same-name index with another definition, on another relation or under another schema is judged by the public catalog entry only', async () => {
+    // The real runner: one transaction per file, ledger insert only after the body succeeds.
+    const owner = fixture.owner;
+    const body = readFileSync(INDEX_MIGRATION, 'utf8');
+    const name = 'messages_org_wa_account_chat_idx';
+    await owner.unsafe(`create schema wa_idx_ledger;
+      create table wa_idx_ledger.hub_migrations (version text primary key)`);
+    const run = (version: string) =>
+      applyHubMigration(owner, { version, body, ledgerSchema: 'wa_idx_ledger' });
+    const recorded = async () =>
+      (await owner<{ version: string }[]>`select version from wa_idx_ledger.hub_migrations`).map(
+        (r) => r.version,
+      );
+    const refused = /not the expected ready and valid index/;
+    // Keep the real index (renamed, still on public.messages) so nothing rebuilds 845k rows.
+    await owner.unsafe(`alter index public.${name} rename to wa_idx_keep`);
+    try {
+      await owner.unsafe(`create index ${name} on public.messages (org_id) where false`);
+      await expect(run('wrong-definition')).rejects.toThrow(refused);
+      await owner.unsafe(`drop index public.${name}`);
+
+      await owner.unsafe(`create table public.wa_idx_other (org_id text);
+        create index ${name} on public.wa_idx_other (org_id)`);
+      await expect(run('other-relation')).rejects.toThrow(refused);
+      await owner.unsafe('drop table public.wa_idx_other');
+
+      await owner.unsafe(`create table public.${name} (x int)`);
+      await expect(run('same-name-table')).rejects.toThrow(refused);
+      await owner.unsafe(`drop table public.${name}`);
+
+      // An exact copy under another schema never stands in for the public one.
+      await owner.unsafe(`create schema wa_idx_shadow;
+        create table wa_idx_shadow.messages (org_id text, channel text, account_id text,
+          chat_id text, gateway_id text, occurred_at timestamptz, is_group boolean);
+        create index ${name} on wa_idx_shadow.messages (org_id, channel, account_id, chat_id)
+          include (gateway_id, occurred_at) where chat_id is not null and is_group is not true;
+        create index ${name} on public.messages (org_id) where false`);
+      await expect(run('other-schema')).rejects.toThrow(refused);
+      await owner.unsafe(`drop index public.${name}; drop schema wa_idx_shadow cascade`);
+      expect(await recorded()).toEqual([]);
+    } finally {
+      await owner.unsafe(`drop index if exists public.${name}`);
+      await owner.unsafe(`alter index public.wa_idx_keep rename to ${name}`);
+    }
+    // The exact prebuilt index (as the production concurrent pre-build leaves it) passes.
+    await expect(run('exact-prebuilt')).resolves.toBe(true);
+    expect(await recorded()).toEqual(['exact-prebuilt']);
+    await owner.unsafe('drop schema wa_idx_ledger cascade');
   });
 
   it('the fixture rows are about 2 KB wide', async () => {

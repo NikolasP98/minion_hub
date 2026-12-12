@@ -232,6 +232,26 @@ describe('WhatsApp page send ledger against PostgreSQL', () => {
     });
   });
 
+  it('a repeat or refused re-claim from another gateway is a conflict and dispatches nothing', async () => {
+    const otherGateway = randomUUID();
+    const sent = claimFor({ text: 'sent on one gateway' });
+    await claimPageSend(sent);
+    await finalizePageSend(sent, { outcome: 'accepted' });
+    expect(await claimPageSend({ ...sent, gatewayId: otherGateway })).toEqual({
+      kind: 'conflict',
+    });
+    const refused = claimFor({ text: 'refused on one gateway' });
+    await claimPageSend(refused, Date.now() - 120_000);
+    await finalizePageSend(refused, { outcome: 'refused', reason: 'no_listener' });
+    expect(await claimPageSend({ ...refused, gatewayId: otherGateway })).toEqual({
+      kind: 'conflict',
+    });
+    expect(await stored(refused.clientId)).toMatchObject({
+      chat_id: null,
+      metadata: { sendState: 'refused' },
+    });
+  });
+
   it('a refused row is re-claimed once, at its own time; a lost race answers unknown', async () => {
     const claim = claimFor({ text: 'retry me' });
     await claimPageSend(claim, Date.now() - 120_000);

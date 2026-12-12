@@ -16,7 +16,11 @@
 --   create index concurrently if not exists messages_org_wa_account_chat_idx
 --     on public.messages (org_id, channel, account_id, chat_id)
 --     include (gateway_id, occurred_at) where chat_id is not null and is_group is not true;
--- then keep the catalog receipt (query in the PR body). Pointer: minion-meta
+-- then keep the catalog receipt (query in the PR body): public schema, on
+-- public.messages, exact definition, indisready/indisvalid/indislive all true.
+-- Recovery stays with the operator: an invalid same-name index verified to be this
+-- one is dropped concurrently and rebuilt concurrently; any other object or
+-- definition is investigated before anything is dropped. Pointer: minion-meta
 -- proposals/2026-12-10-whatsapp-page-s1-open-ends.md §6.
 --
 -- Expand-only: one new index, nothing dropped, renamed or tightened.
@@ -40,7 +44,8 @@ begin
          i.indisready and i.indisvalid and i.indislive
     into def, usable
     from pg_index i
-   where i.indexrelid = to_regclass('public.messages_org_wa_account_chat_idx');
+   where i.indexrelid = to_regclass('public.messages_org_wa_account_chat_idx')
+     and i.indrelid = 'public.messages'::regclass;
   if def is distinct from 'CREATE INDEX messages_org_wa_account_chat_idx ON messages USING btree '
        || '(org_id, channel, account_id, chat_id) INCLUDE (gateway_id, occurred_at) '
        || 'WHERE ((chat_id IS NOT NULL) AND (is_group IS NOT TRUE))'
