@@ -1344,6 +1344,7 @@ export type MetaSyncOutcome = 'advanced' | 'succeeded' | 'retrying' | 'skipped' 
 
 /** Claim `jobId` and report what the generation-owned slice actually committed. */
 export async function runJob(ctx: CoreCtx, jobId: string): Promise<MetaSyncOutcome> {
+  // TODO(handoff): Partition the cohort's mixed jobs by stable target and fence submission, commits and settlement; see the Spec 202 implementation handoff proposal.
   const ownerId = randomUUID();
   const job = await claimJob(ctx, jobId, ownerId);
   if (!job) return 'skipped';

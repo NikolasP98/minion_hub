@@ -3,6 +3,7 @@
   import { appLocale } from '$lib/utils/format';
   import { onMount } from 'svelte';
   import { invalidate } from '$app/navigation';
+  import { enhance } from '$app/forms';
   import { page } from '$app/state';
   import type { PageData as LoadedPageData } from './$types';
   import type { Granted } from '$lib/permissions';
@@ -20,6 +21,7 @@
   type Job = (typeof data.jobs)[number];
 
   const canManage = $derived(canAct('ads', 'manage'));
+  let savingInstagram = $state(false);
 
   onMount(() => {
     const qp = page.url.searchParams;
@@ -238,78 +240,109 @@
       </section>
 
       <!-- ── Instagram connection card ───────────────────────────────── -->
-      <section class="card">
-        <header class="card-h">
-          <Plug size={iconSizes.sm} />
-          <span>{m.ads_connection_card_instagram()}</span>
-        </header>
+      {#if data.includeInstagram || data.instagramIntent}<section class="card">
+          <header class="card-h">
+            <Plug size={iconSizes.sm} />
+            <span>{m.ads_connection_card_instagram()}</span>
+          </header>
 
-        {#if igConn}
-          <div class="conn-row">
-            <div class="meta-row">
-              <span class="t-caption">{m.ads_connection_status()}</span>
-              <span class="status-pill" data-status={igConn.status}
-                >{statusLabel(igConn.status)}</span
-              >
-            </div>
-            <div class="meta-row">
-              <span class="t-caption">{m.ads_ig_account()}</span>
-              <span class="mono-val">{igAsset?.name ?? igAsset?.externalId ?? '—'}</span>
-            </div>
-            <div class="meta-row">
-              <span class="t-caption">{m.ads_connection_connected_date()}</span>
-              <span class="mono-val">{fmtDate(igConn.createdAt)}</span>
-            </div>
+          {#if data.instagramIntent}
+            <form
+              method="post"
+              action="?/instagram"
+              use:enhance={() => {
+                savingInstagram = true;
+                return async ({ update, result }) => {
+                  try {
+                    await update();
+                    if (result.type === 'failure') {
+                      toastError(
+                        result.status === 409
+                          ? m.ads_ig_preference_stale()
+                          : m.ads_ig_preference_unavailable(),
+                      );
+                      await invalidate('ads:settings');
+                    }
+                  } finally {
+                    savingInstagram = false;
+                  }
+                };
+              }}
+            >
+              <input type="hidden" name="intent" value={data.instagramIntent} />
+              <input type="hidden" name="enabled" value={String(!data.includeInstagram)} />
+              <Button type="submit" variant="outline" size="sm" disabled={savingInstagram}>
+                {data.includeInstagram ? m.ads_ig_preference_off() : m.ads_ig_preference_on()}
+              </Button>
+            </form>
+          {/if}
 
-            {#if igConn.status !== 'active'}
-              <div class="reconnect-banner">
-                <AlertTriangle size={iconSizes.sm} />
-                <span>{m.ads_reconnect_needed()}</span>
+          {#if data.includeInstagram && igConn}
+            <div class="conn-row">
+              <div class="meta-row">
+                <span class="t-caption">{m.ads_connection_status()}</span>
+                <span class="status-pill" data-status={igConn.status}
+                  >{statusLabel(igConn.status)}</span
+                >
+              </div>
+              <div class="meta-row">
+                <span class="t-caption">{m.ads_ig_account()}</span>
+                <span class="mono-val">{igAsset?.name ?? igAsset?.externalId ?? '—'}</span>
+              </div>
+              <div class="meta-row">
+                <span class="t-caption">{m.ads_connection_connected_date()}</span>
+                <span class="mono-val">{fmtDate(igConn.createdAt)}</span>
+              </div>
+
+              {#if igConn.status !== 'active'}
+                <div class="reconnect-banner">
+                  <AlertTriangle size={iconSizes.sm} />
+                  <span>{m.ads_reconnect_needed()}</span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    href="/api/meta/ig/start"
+                    disabled={!canManage}
+                    title={canManage ? undefined : m.no_permission()}
+                  >
+                    {m.ads_reconnect_button()}
+                  </Button>
+                </div>
+              {/if}
+
+              <div class="actions mt-2">
                 <Button
-                  variant="outline"
+                  variant="danger"
+                  size="sm"
+                  onclick={() => disconnectConnection(igConn.id)}
+                  disabled={!canManage || disconnectingId === igConn.id}
+                  title={canManage ? undefined : m.no_permission()}
+                >
+                  {m.ads_disconnect_button()}
+                </Button>
+              </div>
+            </div>
+          {:else if data.includeInstagram}
+            <EmptyState
+              compact
+              icon={Plug}
+              title={m.ads_connect_instagram()}
+              description={m.ads_connect_instagram_desc()}
+            >
+              {#snippet action()}
+                <Button
+                  variant="primary"
                   size="sm"
                   href="/api/meta/ig/start"
                   disabled={!canManage}
                   title={canManage ? undefined : m.no_permission()}
                 >
-                  {m.ads_reconnect_button()}
+                  {m.ads_connect_instagram()}
                 </Button>
-              </div>
-            {/if}
-
-            <div class="actions mt-2">
-              <Button
-                variant="danger"
-                size="sm"
-                onclick={() => disconnectConnection(igConn.id)}
-                disabled={!canManage || disconnectingId === igConn.id}
-                title={canManage ? undefined : m.no_permission()}
-              >
-                {m.ads_disconnect_button()}
-              </Button>
-            </div>
-          </div>
-        {:else}
-          <EmptyState
-            compact
-            icon={Plug}
-            title={m.ads_connect_instagram()}
-            description={m.ads_connect_instagram_desc()}
-          >
-            {#snippet action()}
-              <Button
-                variant="primary"
-                size="sm"
-                href="/api/meta/ig/start"
-                disabled={!canManage}
-                title={canManage ? undefined : m.no_permission()}
-              >
-                {m.ads_connect_instagram()}
-              </Button>
-            {/snippet}
-          </EmptyState>
-        {/if}
-      </section>
+              {/snippet}
+            </EmptyState>
+          {/if}
+        </section>{/if}
 
       <!-- ── Assets card ────────────────────────────────────────────────── -->
       <section class="card">

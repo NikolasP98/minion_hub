@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mapIgComments, mapFbComments } from './comment-mapping';
 
+const instagramPolicy = vi.hoisted(() => vi.fn());
+vi.mock('$server/services/meta/instagram-request', () => ({ instagramRequestPolicy: instagramPolicy }));
+
 vi.mock('$server/auth/core-ctx', () => ({
   getCoreCtx: () => Promise.resolve({ db: {}, tenantId: 'org-1' }),
 }));
@@ -35,6 +38,7 @@ async function call(postId: string) {
 beforeEach(() => {
   vi.clearAllMocks();
   mockRow = null;
+  instagramPolicy.mockResolvedValue({ runtime: null, policy: { mode: 'legacy' } });
 });
 
 describe('mapIgComments', () => {
@@ -83,6 +87,14 @@ describe('mapFbComments', () => {
 });
 
 describe('GET /api/meta/posts/[postId]/comments', () => {
+  it('withholds Instagram comments before calling the provider while Off', async () => {
+    instagramPolicy.mockResolvedValue({ policy: { mode: 'qualified', enabled: false, revision: 1 } });
+    mockRow = { platform: 'ig' };
+    const res = await call('ig-post-1');
+    expect(res.status).toBe(404);
+    expect(res.headers.get('cache-control')).toBe('private, no-store');
+    expect(igMediaCommentsMock).not.toHaveBeenCalled();
+  });
   it('returns unavailable when the post has no resolvable token', async () => {
     mockRow = null;
     const res = await call('post-1');

@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import { withOrgCore } from '$server/db/with-org-core';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { decrypt } from '$server/auth/crypto';
+import type { CoreTx } from '$server/db/with-org-core';
 
 // Shared by the sibling /media and /comments endpoints (spec
 // 2026-07-05-socials-rename-detail-pages.md §5.3/§5.4) — kept out of any
@@ -24,6 +25,64 @@ type PostTokenRow = {
   conn_token_ciphertext: string | null;
   conn_token_iv: string | null;
 };
+
+type OwnedPost = PostTokenRow & {
+  asset_id: string;
+  connection_id: string;
+  updated_at: string;
+  asset_kind: string;
+  connection_kind: string;
+  parent_page_id: string | null;
+  granted_scopes: unknown;
+};
+
+async function ownedPost(tx: CoreTx, orgId: string, postId: string, lock = false): Promise<OwnedPost | undefined> {
+  const [row] = await tx.execute<OwnedPost>(sql`
+    select p.platform, a.id as asset_id, a.kind as asset_kind, a.parent_page_id,
+           a.page_token_ciphertext, a.page_token_iv, c.kind as connection_kind,
+           c.id as connection_id, c.updated_at::text as updated_at,
+           c.granted_scopes, c.token_ciphertext as conn_token_ciphertext,
+           c.token_iv as conn_token_iv
+      from public.meta_post_insights p
+      join public.meta_assets a on a.org_id = p.org_id and a.id = p.asset_id
+      join public.meta_connections c on c.org_id = a.org_id and c.id = a.connection_id
+     where p.org_id = ${orgId} and p.post_id = ${postId} and a.enabled
+       and c.status in ('active', 'expiring')
+       and (c.token_expires_at is null or c.token_expires_at > clock_timestamp())
+     limit 1
+     ${lock ? sql`for share of a, c` : sql``}
+  `);
+  return row;
+}
+
+export async function resolveQualifiedPostToken(ctx: CoreCtx, postId: string, operation: 'media' | 'comments', includeInstagram: boolean) {
+  const row = await withOrgCore(ctx, (tx) => ownedPost(tx, ctx.tenantId, postId));
+  if (!row) return null;
+  if (row.platform === 'fb' && row.asset_kind === 'page' && row.connection_kind === 'flb') {
+    const token = decryptOrNull(row.page_token_ciphertext, row.page_token_iv);
+    return token ? { platform: 'fb' as const, token } : null;
+  }
+  if (
+    !includeInstagram || row.platform !== 'ig' || row.asset_kind !== 'ig' ||
+    row.connection_kind !== 'ig_login' || row.parent_page_id || !Array.isArray(row.granted_scopes)
+  ) return null;
+
+  const basic = 'instagram_business_basic';
+  const needed = operation === 'comments' ? 'instagram_business_manage_comments' : basic;
+  // A basic-only legacy record may have come from OAuth's fallback scope.
+  if (row.granted_scopes.length < 2 || !row.granted_scopes.includes(basic) || !row.granted_scopes.includes(needed)) return null;
+  const token = decryptOrNull(row.conn_token_ciphertext, row.conn_token_iv);
+  if (!token) return null;
+  return {
+    platform: 'ig' as const,
+    token,
+    async current(tx: CoreTx) {
+      const latest = await ownedPost(tx, ctx.tenantId, postId, true);
+      return latest?.platform === 'ig' && latest.asset_id === row.asset_id &&
+        latest.connection_id === row.connection_id && latest.updated_at === row.updated_at;
+    },
+  };
+}
 
 /**
  * Resolve the post's platform + a usable Graph token, reusing the same

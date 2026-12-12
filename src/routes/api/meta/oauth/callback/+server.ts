@@ -5,6 +5,7 @@ import { requireOrgCapability } from '$server/services/rbac.service';
 import { verifyOAuthState } from '$server/services/meta/oauth-state';
 import { createConnectionFromOAuth, enqueueInitialSyncJobs } from '$server/services/meta/meta-connections.service';
 import { hubBaseUrl } from '$server/config/urls';
+import { instagramRequestPolicy } from '$server/services/meta/instagram-request';
 
 const STATE_COOKIE = 'meta_oauth_state';
 
@@ -15,7 +16,7 @@ const STATE_COOKIE = 'meta_oauth_state';
  * Never logs the exchanged token; redirect targets carry only a `reason`
  * code, never Graph error text or any token material.
  */
-export const GET: RequestHandler = async ({ locals, url, cookies }) => {
+export const GET: RequestHandler = async ({ locals, url, cookies, platform }) => {
   const clearStateCookie = () => cookies.delete(STATE_COOKIE, { path: '/' });
 
   if (url.searchParams.get('error')) {
@@ -41,14 +42,21 @@ export const GET: RequestHandler = async ({ locals, url, cookies }) => {
     throw redirect(303, '/socials/settings?connected=0&reason=org_mismatch');
   }
   await requireOrgCapability(locals, 'ads', 'manage');
+  const { policy } = await instagramRequestPolicy(ctx, platform);
+  if (policy.mode !== 'legacy' && ctx.profileId !== verified.payload.userId) {
+    throw redirect(303, '/socials/settings?connected=0&reason=viewer_mismatch');
+  }
 
   try {
     const redirectUri = `${hubBaseUrl()}/api/meta/oauth/callback`;
-    const result = await createConnectionFromOAuth(ctx, {
+    const input = {
       code,
       redirectUri,
       connectedBy: locals.user?.supabaseId ?? locals.user?.id ?? '',
-    });
+    };
+    const result = policy.mode === 'legacy'
+      ? await createConnectionFromOAuth(ctx, input)
+      : await createConnectionFromOAuth(ctx, input, { includeInstagram: false });
 
     if (!result.ok) {
       console.error('[meta-oauth-callback] token exchange failed:', result.error);

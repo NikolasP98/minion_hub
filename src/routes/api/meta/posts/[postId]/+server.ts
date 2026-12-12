@@ -5,7 +5,8 @@ import { getCoreCtx } from '$server/auth/core-ctx';
 import { requireOrgCapability } from '$server/services/rbac.service';
 import { igMediaDetail, fbPostAttachments, fbPostFullPicture } from '$server/services/meta/graph-read';
 import { mapIgMediaDetail, mapFbAttachments, type MediaItem } from './media-mapping';
-import { resolvePostToken } from './post-token';
+import { resolvePostToken, resolveQualifiedPostToken } from './post-token';
+import { instagramRequestPolicy } from '$server/services/meta/instagram-request';
 
 /**
  * GET /api/meta/posts/[postId] — on-demand rich media for the post detail
@@ -42,12 +43,21 @@ async function resolveIgMedia(postId: string, token: string): Promise<MediaItem[
   return mapIgMediaDetail(res.data);
 }
 
-export const GET: RequestHandler = async ({ locals, params }) => {
+export const GET: RequestHandler = async ({ locals, params, platform }) => {
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401, 'Authentication required');
   await requireOrgCapability(locals, 'ads', 'view');
 
   const postId = decodeURIComponent(params.postId ?? '');
+  const { policy } = await instagramRequestPolicy(ctx, platform);
+  if (policy.mode !== 'legacy') {
+    const headers = { 'cache-control': 'private, no-store' };
+    const resolved = await resolveQualifiedPostToken(ctx, postId, 'media', false);
+    // TODO(handoff): Serve qualified Instagram media over the protected same-origin writer, see Spec 202 delivery follow-up.
+    if (!resolved || resolved.platform !== 'fb') return json({ items: [] }, { status: 404, headers });
+    const items = await resolveFbMedia(postId, resolved.token);
+    return json({ items }, { headers });
+  }
   try {
     const resolved = await resolvePostToken(ctx, postId);
     if (!resolved) return json({ items: [] }, { headers: { 'cache-control': 'private, max-age=1800' } });

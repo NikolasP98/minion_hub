@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mapIgMediaDetail, mapFbAttachments } from './media-mapping';
 
+const instagramPolicy = vi.hoisted(() => vi.fn());
+vi.mock('$server/services/meta/instagram-request', () => ({ instagramRequestPolicy: instagramPolicy }));
+
 vi.mock('$server/auth/core-ctx', () => ({
   getCoreCtx: () => Promise.resolve({ db: {}, tenantId: 'org-1' }),
 }));
@@ -37,6 +40,7 @@ async function call(postId: string) {
 beforeEach(() => {
   vi.clearAllMocks();
   mockRow = null;
+  instagramPolicy.mockResolvedValue({ runtime: null, policy: { mode: 'legacy' } });
 });
 
 describe('mapIgMediaDetail', () => {
@@ -112,6 +116,14 @@ describe('mapFbAttachments', () => {
 });
 
 describe('GET /api/meta/posts/[postId]', () => {
+  it('withholds Instagram media before calling the provider while Off', async () => {
+    instagramPolicy.mockResolvedValue({ policy: { mode: 'qualified', enabled: false, revision: 1 } });
+    mockRow = { platform: 'ig' };
+    const res = await call('ig-post-1');
+    expect(res.status).toBe(404);
+    expect(res.headers.get('cache-control')).toBe('private, no-store');
+    expect(igMediaDetailMock).not.toHaveBeenCalled();
+  });
   it('returns empty items when the post has no resolvable token (missing/unsynced)', async () => {
     mockRow = null;
     const res = await call('post-1');

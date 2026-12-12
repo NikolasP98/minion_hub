@@ -190,7 +190,7 @@ export interface CampaignLead {
  * crm_contact_identities row yet) still appear with contactId null so the count
  * matches the attribution table, not just the harvested subset.
  */
-export function listCampaignLeads(ctx: CoreCtx, campaignId: string, limit = 500): Promise<CampaignLead[]> {
+export function listCampaignLeads(ctx: CoreCtx, campaignId: string, limit = 500, includeInstagram = true): Promise<CampaignLead[]> {
   return withOrgCore(ctx, async (tx) => {
     const rows = (await tx.execute(sql`
       select la.channel, la.sender_id, la.first_contact_at, la.ad_id, la.ad_title,
@@ -201,6 +201,7 @@ export function listCampaignLeads(ctx: CoreCtx, campaignId: string, limit = 500)
         on ci.org_id = la.org_id and ci.channel = la.channel and ci.external_id = la.sender_id
       left join crm_contacts c on c.id = ci.contact_id
       where la.org_id = ${ctx.tenantId} and la.campaign_id = ${campaignId} and la.origin = 'ad'
+        ${includeInstagram ? sql`` : sql`and la.channel <> 'instagram'`}
       order by la.first_contact_at desc nulls last
       limit ${limit}
     `)) as unknown as Array<Record<string, unknown>>;

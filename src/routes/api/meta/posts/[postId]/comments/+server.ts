@@ -5,7 +5,12 @@ import { getCoreCtx } from '$server/auth/core-ctx';
 import { requireOrgCapability } from '$server/services/rbac.service';
 import { igMediaComments, fbPostComments } from '$server/services/meta/graph-read';
 import { mapIgComments, mapFbComments, type Comment } from './comment-mapping';
-import { resolvePostToken } from '../post-token';
+import { resolvePostToken, resolveQualifiedPostToken } from '../post-token';
+import {
+  guardInstagramResponse,
+  instagramRequestPolicy,
+  qualifiedInstagramFetch,
+} from '$server/services/meta/instagram-request';
 
 /**
  * GET /api/meta/posts/[postId]/comments — comments panel for the post detail
@@ -16,20 +21,32 @@ import { resolvePostToken } from '../post-token';
  * degrades to `{ available: false, comments: [] }` (200), never a user-facing
  * error.
  */
-export const GET: RequestHandler = async ({ locals, params }) => {
+export const GET: RequestHandler = async ({ locals, params, platform }) => {
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401, 'Authentication required');
   await requireOrgCapability(locals, 'ads', 'view');
 
   const postId = decodeURIComponent(params.postId ?? '');
-  const headers = { 'cache-control': 'private, max-age=300' };
+  const { runtime, policy } = await instagramRequestPolicy(ctx, platform);
+  const headers = { 'cache-control': policy.mode === 'legacy' ? 'private, max-age=300' : 'private, no-store' };
+  const instagramAllowed = policy.mode === 'qualified' && policy.enabled;
+  const qualified = policy.mode === 'legacy' ? null : await resolveQualifiedPostToken(ctx, postId, 'comments', instagramAllowed);
+  if (policy.mode !== 'legacy' && !qualified) return json({ available: false, comments: [] }, { status: 404, headers });
+
   try {
-    const resolved = await resolvePostToken(ctx, postId);
+    const resolved = qualified ?? await resolvePostToken(ctx, postId);
     if (!resolved) return json({ available: false, comments: [] }, { headers });
 
     let comments: Comment[];
     if (resolved.platform === 'ig') {
-      const res = await igMediaComments(postId, resolved.token);
+      let fetchImpl: typeof fetch | undefined;
+      if (qualified?.platform === 'ig' && instagramAllowed && runtime) {
+        fetchImpl = qualifiedInstagramFetch(ctx, runtime, policy.revision, qualified.current);
+        guardInstagramResponse(ctx, platform, runtime, policy.revision, qualified.current);
+      }
+      const res = fetchImpl
+        ? await igMediaComments(postId, resolved.token, { fetchImpl })
+        : await igMediaComments(postId, resolved.token);
       if (!res.ok || !res.data) {
         console.log('[meta/posts/comments] ig smoke test: denied/failed', { postId, error: res.error });
         return json({ available: false, comments: [] }, { headers });

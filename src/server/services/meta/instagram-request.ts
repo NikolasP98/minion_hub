@@ -1,0 +1,98 @@
+import { version } from '$app/environment';
+import { env } from '$env/dynamic/private';
+import type { CoreCtx } from '$server/auth/core-ctx';
+import { isLoopbackRequestUrl } from '$server/dev-backend';
+import { writeInstagramResponse } from './instagram-node-writer';
+import {
+  handoffInstagram,
+  readInstagramPolicy,
+  type InstagramRuntime,
+} from './instagram-policy.service';
+import type { CoreTx } from '$server/db/with-org-core';
+import { submitInstagramRequest } from './instagram-provider-transport';
+
+export function instagramWriterRuntime(
+  platform: App.Platform | undefined,
+): InstagramRuntime | null {
+  // TODO(handoff): Keep enrollment closed until the worker, shared surfaces and Gateway exclusion receipts qualify; see the Spec 202 implementation handoff proposal.
+  const cohort = new Set((env.HUB_INSTAGRAM_QA_COHORT ?? '').split(',').filter(Boolean));
+  const hubArtifact = env.HUB_INSTAGRAM_QA_HUB_ARTIFACT;
+  const workerArtifact = env.HUB_INSTAGRAM_QA_WORKER_ARTIFACT;
+  if (!platform?.instagramWriter || !hubArtifact || !workerArtifact) {
+    return null;
+  }
+  if (!/^[0-9a-f]{40}$/.test(hubArtifact) || !/^[0-9a-f]{40}$/.test(workerArtifact)) return null;
+  try {
+    const auth = new URL(env.PUBLIC_SUPABASE_URL ?? process.env.PUBLIC_SUPABASE_URL ?? '');
+    const db = new URL(env.SUPABASE_DB_URL ?? '');
+    if (
+      !isLoopbackRequestUrl(auth) ||
+      !isLoopbackRequestUrl(db) ||
+      auth.port === '54421' ||
+      db.port === '54422'
+    ) {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+  return { cohort, hubArtifact, workerArtifact, localArtifact: version, role: 'hub' };
+}
+
+export async function instagramRequestPolicy(ctx: CoreCtx, platform: App.Platform | undefined) {
+  const runtime = instagramWriterRuntime(platform);
+  return { runtime, policy: await readInstagramPolicy(ctx, runtime) };
+}
+
+export async function readInstagramProjection(
+  ctx: CoreCtx,
+  platform: App.Platform | undefined,
+  setHeaders: (headers: Record<string, string>) => void,
+) {
+  const { runtime, policy } = await instagramRequestPolicy(ctx, platform);
+  if (policy.mode === 'legacy') return undefined;
+  setHeaders({ 'cache-control': 'private, no-store' });
+  const includeInstagram = policy.mode === 'qualified' && policy.enabled;
+  if (policy.mode === 'qualified' && policy.enabled) {
+    guardInstagramResponse(ctx, platform, runtime, policy.revision);
+  }
+  return { includeInstagram };
+}
+
+export function guardInstagramResponse(
+  ctx: CoreCtx,
+  platform: App.Platform | undefined,
+  runtime: InstagramRuntime | null,
+  revision: number,
+  bindingCurrent: (tx: CoreTx) => Promise<boolean> = async () => true,
+): void {
+  const writer = platform?.instagramWriter;
+  if (!writer) throw new Error('Instagram writer unavailable');
+  writer.write = (response) =>
+    writeInstagramResponse(response, writer.output, (accept) =>
+      handoffInstagram(ctx, runtime, { orgId: ctx.tenantId, revision }, bindingCurrent, accept),
+    );
+}
+
+export function qualifiedInstagramFetch(
+  ctx: CoreCtx,
+  runtime: InstagramRuntime,
+  revision: number,
+  bindingCurrent: (tx: CoreTx) => Promise<boolean>,
+): typeof fetch {
+  return (input, init) => {
+    // Qualified requests in this slice stay inside the disposable provider fixture.
+    const target = new URL(input instanceof Request ? input.url : input.toString());
+    const fixture = new URL(env.HUB_INSTAGRAM_QA_PROVIDER_ORIGIN ?? '');
+    if (fixture.protocol !== 'http:' || fixture.hostname !== '127.0.0.1') {
+      throw new Error('Instagram provider fixture unavailable');
+    }
+    fixture.pathname = target.pathname;
+    fixture.search = target.search;
+    const headers = new Headers(init?.headers);
+    headers.set('x-minion-fixture-upstream', target.hostname);
+    return submitInstagramRequest(fixture, { ...init, headers }, (accept) =>
+      handoffInstagram(ctx, runtime, { orgId: ctx.tenantId, revision }, bindingCurrent, accept),
+    );
+  };
+}

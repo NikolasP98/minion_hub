@@ -4,12 +4,16 @@ import { getCoreCtx } from '$server/auth/core-ctx';
 import { getAttachmentDownloadUrl, deleteAttachment } from '$server/services/attachments.service';
 import { getAttachmentAccess } from '../_guard';
 import { handleAttachmentError } from '../_errors';
+import { readInstagramMedia } from '$server/services/meta/instagram-media';
 
 /** GET /api/attachments/[fileId] — presigned download url. */
-export const GET: RequestHandler = async ({ locals, params }) => {
+export const GET: RequestHandler = async ({ locals, params, platform }) => {
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401);
   const access = await getAttachmentAccess(locals, ctx);
+  if (await readInstagramMedia(ctx, platform, params.fileId!)) {
+    return new Response(null, { status: 404, headers: { 'cache-control': 'private, no-store' } });
+  }
   try {
     const result = await getAttachmentDownloadUrl(ctx, params.fileId!, access);
     return json(result);

@@ -37,11 +37,19 @@ const handle: RequestHandler = async ({ request }) => {
   // plain getCoreDb() connects as a bypass role (like listConnectedOrgIds) — we
   // don't yet know the org, so we look it up across orgs by the unique asset id.
   const db = getCoreDb();
-  const [asset] = (await db.execute(sql`
-    select org_id from meta_assets
-    where kind = 'ig' and external_id = ${recipientId}
+  const cohort = (env.HUB_INSTAGRAM_QA_COHORT ?? '').split(',').filter(Boolean);
+  const [asset] = await db.execute<{ org_id: string }>(sql`
+    with recipients as (
+      select org_id from meta_assets where kind = 'ig' and external_id = ${recipientId}
+    )
+    select org_id from recipients
+    where not exists (
+      select 1 from recipients r
+      left join public.hub_instagram_preferences cohort on cohort.org_id = r.org_id
+      where cohort.org_id is not null or r.org_id = any(${sql.param(cohort)}::text[])
+    )
     limit 1
-  `)) as unknown as Array<{ org_id: string }>;
+  `);
   if (!asset?.org_id) {
     // Unknown recipient (asset not connected / not an IG asset). ACK so the
     // gateway doesn't retry a payload we can never attribute.
