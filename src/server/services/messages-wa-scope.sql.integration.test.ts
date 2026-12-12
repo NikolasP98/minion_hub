@@ -141,6 +141,23 @@ describe('WhatsApp page scope against PostgreSQL', () => {
     await fixture?.close();
   });
 
+  it('a same-name index with another definition fails the migration instead of passing IF NOT EXISTS', async () => {
+    const migration = readFileSync(INDEX_MIGRATION, 'utf8');
+    await expect(
+      fixture.owner.begin(async (tx) => {
+        await tx.unsafe('drop index public.messages_org_wa_account_chat_idx');
+        await tx.unsafe(
+          'create index messages_org_wa_account_chat_idx on public.messages (org_id)',
+        );
+        await tx.unsafe(migration);
+      }),
+    ).rejects.toThrow(/not the expected ready and valid index/);
+    const [{ ok }] = await fixture.owner<{ ok: boolean }[]>`
+      select i.indisvalid as ok from pg_index i
+       where i.indexrelid = to_regclass('public.messages_org_wa_account_chat_idx')`;
+    expect(ok).toBe(true);
+  });
+
   it('the fixture rows are about 2 KB wide', async () => {
     const [row] = await fixture.owner<{ avg: number }[]>`
       select avg(pg_column_size(m.*))::int as avg from messages m

@@ -16,7 +16,7 @@
 --   create index concurrently if not exists messages_org_wa_account_chat_idx
 --     on public.messages (org_id, channel, account_id, chat_id)
 --     include (gateway_id, occurred_at) where chat_id is not null and is_group is not true;
--- then check pg_index.indisvalid. Pointer: minion-meta
+-- then keep the catalog receipt (query in the PR body). Pointer: minion-meta
 -- proposals/2026-12-10-whatsapp-page-s1-open-ends.md §6.
 --
 -- Expand-only: one new index, nothing dropped, renamed or tightened.
@@ -27,5 +27,27 @@ create index if not exists messages_org_wa_account_chat_idx
   on public.messages (org_id, channel, account_id, chat_id)
   include (gateway_id, occurred_at)
   where chat_id is not null and is_group is not true;
+
+-- IF NOT EXISTS succeeds on any same-name index, including an invalid one left
+-- by a failed concurrent build or one with another definition. Fail the
+-- migration (and the release) unless the index is ready, valid and exact.
+do $$
+declare
+  def text;
+  usable boolean;
+begin
+  select regexp_replace(pg_get_indexdef(i.indexrelid), ' ON (public\.)?messages ', ' ON messages '),
+         i.indisready and i.indisvalid and i.indislive
+    into def, usable
+    from pg_index i
+   where i.indexrelid = to_regclass('public.messages_org_wa_account_chat_idx');
+  if def is distinct from 'CREATE INDEX messages_org_wa_account_chat_idx ON messages USING btree '
+       || '(org_id, channel, account_id, chat_id) INCLUDE (gateway_id, occurred_at) '
+       || 'WHERE ((chat_id IS NOT NULL) AND (is_group IS NOT TRUE))'
+     or not coalesce(usable, false) then
+    raise exception 'messages_org_wa_account_chat_idx is not the expected ready and valid index: % (usable=%)',
+      coalesce(def, 'missing'), usable;
+  end if;
+end $$;
 
 set local statement_timeout = default;
