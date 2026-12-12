@@ -4,6 +4,7 @@ import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { page } from '../../../../tests/fixtures/pending-submission/page.svelte';
 import OmnichatDock from './OmnichatDock.svelte';
+import { pluginNavState, setPluginEnabled } from '$lib/state/plugin-nav.svelte';
 
 const wire = vi.hoisted(() => {
   type Frame = { event: string; payload: unknown };
@@ -243,10 +244,34 @@ describe('home dock message freshness', () => {
   });
 
   it('offers Open WhatsApp to a crm:view member without channels:view (spec 168 SC-01d)', async () => {
+    pluginNavState.loaded = true;
+    pluginNavState.enabledByPluginId = { whatsapp: true };
     render(OmnichatDock);
     await advance(150);
     const link = screen.getByTestId('omni-open-whatsapp');
     expect(link.getAttribute('href')).toBe('/channels/whatsapp');
     expect(screen.getByText('Initial conversation')).toBeTruthy();
+    pluginNavState.loaded = false;
+    pluginNavState.enabledByPluginId = {};
+  });
+
+  it('hides Open WhatsApp while the switch is unknown and when WhatsApp is off for the organisation (spec 168 owner rule)', async () => {
+    pluginNavState.loaded = false;
+    pluginNavState.enabledByPluginId = {};
+    render(OmnichatDock);
+    await advance(150);
+    expect(screen.queryByTestId('omni-open-whatsapp')).toBeNull();
+    pluginNavState.loaded = true;
+    pluginNavState.enabledByPluginId = { whatsapp: true };
+    await tick();
+    expect(screen.getByTestId('omni-open-whatsapp')).toBeTruthy();
+    // An admin turning it off in this tab (settings/plugins) removes the link at once.
+    setPluginEnabled('whatsapp', false);
+    await tick();
+    expect(screen.queryByTestId('omni-open-whatsapp')).toBeNull();
+    // The dock's own conversations are other channels' too; they stay (legacy, mapped separately).
+    expect(screen.getByText('Initial conversation')).toBeTruthy();
+    pluginNavState.loaded = false;
+    pluginNavState.enabledByPluginId = {};
   });
 });

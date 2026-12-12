@@ -61,6 +61,8 @@ export interface SendControllerDeps {
   buildChannel: () => 'dev' | 'prd';
   /** A 409 gateway_changed: the page says so and reloads its data. */
   onGatewayChanged: () => void;
+  /** A 404 plugin_disabled: the organisation switched WhatsApp off, so the page closes. */
+  onPluginOff?: () => void;
   /** The person's words for a failure code, shown under a failed bubble (m2). */
   noteFor?: (failure: string) => string | null;
   /** After any send settles: refetch list and thread with `cache-control: no-cache`. */
@@ -185,6 +187,7 @@ export class SendController {
       next = settleFromResponse(res.status, body, wasUnconfirmed);
       failure = next === 'failed' ? failureOf(body) : null;
       if (failure === 'gateway_changed') this.deps.onGatewayChanged();
+      if (failure === 'plugin_disabled') this.deps.onPluginOff?.();
     } catch {
       next = 'unconfirmed'; // T-B5: no answer in 30 s, or the fetch rejected
     } finally {

@@ -22,17 +22,19 @@ function setup(...answers: Array<Response | Error | 'hang'>) {
   const onSettled = vi.fn();
   const onPoll = vi.fn();
   const onGatewayChanged = vi.fn();
+  const onPluginOff = vi.fn();
   const c = new SendController({
     fetch: fetch as never,
     buildChannel: () => 'prd',
     onGatewayChanged,
+    onPluginOff,
     noteFor: (failure) => `note:${failure}`,
     onSettled,
     onPoll,
   });
   const state = (id: string) => c.bubbles.get(id)?.state;
   const body = (n: number) => JSON.parse(String(fetch.mock.calls[n][1]?.body));
-  return { c, fetch, onSettled, onPoll, onGatewayChanged, state, body };
+  return { c, fetch, onSettled, onPoll, onGatewayChanged, onPluginOff, state, body };
 }
 
 const flush = () => vi.advanceTimersByTimeAsync(0);
@@ -82,6 +84,16 @@ describe('page send controller (spec 168 FR-07)', () => {
     expect(b).toMatchObject({ state: 'failed', note: 'note:gateway_changed' });
     expect(onGatewayChanged).toHaveBeenCalledTimes(1);
     expect(onSettled).toHaveBeenCalledTimes(1);
+  });
+
+  it('a 404 plugin_disabled fails the bubble and tells the page WhatsApp is off (owner rule)', async () => {
+    const { c, onPluginOff, onGatewayChanged } = setup(respond(404, { code: 'plugin_disabled' }));
+    c.send(reply, 'hola');
+    await flush();
+    const [b] = c.bubblesFor(reply.accountId, reply.chatId);
+    expect(b).toMatchObject({ state: 'failed', note: 'note:plugin_disabled' });
+    expect(onPluginOff).toHaveBeenCalledTimes(1);
+    expect(onGatewayChanged).not.toHaveBeenCalled();
   });
 
   it('a sent bubble carries no note', async () => {

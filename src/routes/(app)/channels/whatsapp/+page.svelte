@@ -70,7 +70,7 @@
   // m4: reads and sends carry the build channel this page rendered with; a 409 means
   // another tab moved the browser-wide pick, so the page says so and reloads its data.
   let gatewayChanged = $state(false);
-  class GatewayChanged extends Error {}
+  class Reloading extends Error {}
   let reloading = false;
   function onGatewayChanged() {
     gatewayChanged = true;
@@ -85,6 +85,20 @@
     // is not on the new gateway (review r2).
     void invalidateAll().finally(() => (reloading = false));
   }
+  // Owner rule (spec 168): with WhatsApp switched off for the organisation the page shows
+  // no chats or composer. A read or send answering plugin_disabled empties the page and
+  // reloads it; the load then answers 404.
+  function onPluginOff() {
+    sender.stop();
+    accounts = [];
+    conversations = [];
+    threads.clear();
+    selected = null;
+    draft = '';
+    if (reloading) return;
+    reloading = true;
+    void invalidateAll().finally(() => (reloading = false));
+  }
   const FAILURE_NOTES: Record<string, () => string> = {
     no_listener: m.waChat_failNotLinked,
     account_not_usable: m.waChat_failNotLinked,
@@ -97,6 +111,7 @@
     fetch: (...args) => fetch(...args),
     buildChannel: () => data.channel,
     onGatewayChanged,
+    onPluginOff,
     noteFor: (failure) => FAILURE_NOTES[failure]?.() ?? null,
     onSettled: () => void refreshAll(true),
     onPoll: () => {
@@ -159,7 +174,14 @@
     const res = await fetch(`${url}&buildChannel=${data.channel}`, fresh ? NO_CACHE : undefined);
     if (res.status === 409) {
       onGatewayChanged();
-      throw new GatewayChanged();
+      throw new Reloading();
+    }
+    if (res.status === 404) {
+      const body = (await res.json().catch(() => null)) as { code?: unknown } | null;
+      if (body?.code === 'plugin_disabled') {
+        onPluginOff();
+        throw new Reloading();
+      }
     }
     if (!res.ok) throw new Error(`GET ${res.status}`);
     return (await res.json()) as Record<string, unknown>;
@@ -308,7 +330,7 @@
         .then(() => Promise.all([loadList(), selected ? loadThread(selected) : undefined]))
         .then(() => (lastGoodAt = Date.now()))
         .catch((e) => {
-          if (e instanceof GatewayChanged) return; // the reload refills the page
+          if (e instanceof Reloading) return; // the reload refills the page
           accountsLoaded = true;
           listLoaded = true;
         });

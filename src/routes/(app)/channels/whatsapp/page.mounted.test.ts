@@ -58,11 +58,14 @@ let accounts: (typeof front)[];
 let listRows: (typeof chat)[];
 /** The build channel the server is on now; a page read with another one answers 409 (m4). */
 let serverChannel: 'dev' | 'prd';
+/** The organisation switched WhatsApp off: every page read answers 404 plugin_disabled. */
+let pluginOff = false;
 const api = vi.fn(async (input: string, _init?: RequestInit): Promise<Response> => {
   const q = new URL(input, 'https://fixture.invalid').searchParams;
   const view = q.get('view');
   if (q.get('buildChannel') !== serverChannel)
     return Response.json({ code: 'gateway_changed' }, { status: 409 });
+  if (pluginOff) return Response.json({ code: 'plugin_disabled' }, { status: 404 });
   if (view === 'accounts') return Response.json({ gateway, catalog: 'ok', accounts });
   if (view === 'conversations')
     return Response.json({ gateway, catalog: 'ok', conversations: listRows });
@@ -103,6 +106,7 @@ beforeEach(() => {
   api.mockClear();
   nav.invalidateAll.mockClear();
   serverChannel = 'prd';
+  pluginOff = false;
   watch.opts = null;
   accounts = [front];
   listRows = [chat];
@@ -259,6 +263,21 @@ describe('WhatsApp page (spec 168 FR-01, FR-08, FR-09)', () => {
     expect(api.mock.calls.at(-1)![0]).toContain('buildChannel=dev');
     expect(composer().value).toBe('Hola, le escribo para');
     expect(screen.getByTestId('wa-sending-from').textContent).toContain('…663');
+  });
+
+  it('WhatsApp switched off while the page is open empties chats and composer and reloads into the 404 (owner rule)', async () => {
+    const selection = { accountId: front.accountId, chatId: chat.chatId };
+    render(WhatsAppPage, { props: { data: data({ selection }) as never } });
+    await settle();
+    const composer = () => screen.queryByLabelText(m.waChat_composerLabel());
+    await fireEvent.input(composer()!, { target: { value: 'half typed' } });
+    expect(screen.getAllByText(chat.content).length).toBeGreaterThan(0);
+    pluginOff = true;
+    await watch.opts!.refresh().catch(() => undefined);
+    await settle();
+    expect(nav.invalidateAll).toHaveBeenCalledTimes(1);
+    expect(composer()).toBeNull();
+    expect(screen.queryByText(chat.content)).toBeNull();
   });
 
   it('a gateway change drops the selection and the draft when the account is gone (review r2)', async () => {
