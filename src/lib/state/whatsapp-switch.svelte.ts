@@ -17,6 +17,9 @@ export function whatsappOn(): boolean {
  * focused it asks `/api/plugins/whatsapp-switch` and, only if the answer differs from what
  * it rendered with, reloads its data (layout and page loads) without a browser reload.
  * The tab where the admin clicks the toggle invalidates `app:plugins` directly.
+ * TODO(handoff): no push — a tab that never loses focus keeps the old switch until its next
+ * focus, or until its own reads answer 404 / leave WhatsApp out (dock 60 s, page 15 s).
+ * Meta: proposals/2026-12-10-whatsapp-page-s1-open-ends.md §8.
  */
 export function watchWhatsAppSwitch(): () => void {
   let inFlight = false;

@@ -9,6 +9,9 @@ import { importGatewayChannels } from '$server/services/channel-sync.service';
  * see scripts/reconcile-channels.ts; future channels are DB-native and applied to
  * the gateway from the UI over the browser's gateway WS.)
  */
+// TODO(handoff): not gated by the WhatsApp switch (spec 168 owner rule): with WhatsApp off it
+// still imports the gateway's WhatsApp accounts into `channels` (hidden on every read, no
+// delete). Meta: proposals/2026-12-10-whatsapp-page-s1-open-ends.md §8.
 export const POST: RequestHandler = async ({ locals, params }) => {
   const ctx = await getServerCtx(locals, params.id!);
   if (!ctx) throw error(401);
