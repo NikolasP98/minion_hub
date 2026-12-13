@@ -93,6 +93,7 @@ export const load: LayoutServerLoad = async ({
     'app:preferences',
     'app:table-config',
     'app:nav-config',
+    'app:plugins',
   );
 
   const user = requireAuth(locals);

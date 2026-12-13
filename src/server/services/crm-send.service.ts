@@ -191,6 +191,8 @@ export interface PageSendInput {
   clientId: string;
   /** The build channel the page rendered with; a different current one answers 409 (review m4). */
   buildChannel: 'dev' | 'prd';
+  /** The gateway the page rendered with; a lease move on the same channel answers 409 too. */
+  gatewayId: string;
 }
 
 /** Status and JSON body for `POST /api/messages/send` on the page path. */
@@ -223,6 +225,8 @@ export async function sendFromPage(ctx: CoreCtx, input: PageSendInput): Promise<
 
   const gateway = await findOrgGatewayRpc(ctx.tenantId);
   if (!gateway) return fail(503, 'gateway_unavailable');
+  // Before any claim or RPC: an intent made against another gateway is never sent here.
+  if (gateway.gatewayId !== input.gatewayId) return fail(409, 'gateway_changed');
   // Off means off: replies are refused too (the dock and CRM paths are unchanged).
   if (await isPluginDisabledForOrg(ctx, gateway.gatewayId, 'whatsapp'))
     return fail(404, 'plugin_disabled');

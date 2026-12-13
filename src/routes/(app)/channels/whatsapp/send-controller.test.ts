@@ -14,7 +14,7 @@ function respond(status: number, body: unknown) {
   return new Response(JSON.stringify(body), { status });
 }
 
-function setup(...answers: Array<Response | Error | 'hang'>) {
+function setup(...answers: Array<Response | Error | 'hang' | Promise<Response>>) {
   const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
     const next = answers.shift() ?? respond(200, { outcome: 'accepted' });
     if (next === 'hang')
@@ -22,6 +22,7 @@ function setup(...answers: Array<Response | Error | 'hang'>) {
         init?.signal?.addEventListener('abort', () => reject(new Error('aborted'))),
       );
     if (next instanceof Error) throw next;
+    if (next instanceof Promise) return next;
     return next;
   });
   const onSettled = vi.fn();
@@ -62,6 +63,7 @@ describe('page send controller (spec 168 FR-07)', () => {
       text: 'hola',
       clientId: id,
       buildChannel: 'prd',
+      gatewayId: 'gw-prd',
     });
     c.stop();
   });
@@ -287,7 +289,7 @@ describe('page send controller (spec 168 FR-07)', () => {
     c.retry(failed);
     await flush();
     expect(fetch).toHaveBeenCalledTimes(3);
-    expect(body(2)).toMatchObject({ clientId: failed, buildChannel: 'prd' });
+    expect(body(2)).toMatchObject({ clientId: failed, buildChannel: 'prd', gatewayId: 'gw-prd' });
   });
 
   it('item 118: an unconfirmed retry still acts on plugin_disabled and gateway_changed', async () => {
@@ -322,6 +324,52 @@ describe('page send controller (spec 168 FR-07)', () => {
     expect(c.send(reply, 'otra')).toBeNull();
     c.reopen(); // the Off reload kept the page: the switch was back on
     expect(c.send(reply, 'otra')).not.toBeNull();
+    c.stop();
+  });
+
+  it('item 118 r2: a control answer landing after close, or after a reopen, never reaches the page', async () => {
+    let answerOff!: (r: Response) => void;
+    let answerMoved!: (r: Response) => void;
+    const { c, state, onPluginOff, onGatewayChanged, onSettled, onPoll } = setup(
+      new Promise<Response>((resolve) => (answerOff = resolve)),
+      new Promise<Response>((resolve) => (answerMoved = resolve)),
+    );
+    const first = c.send(reply, 'uno')!;
+    const second = c.send(reply, 'dos')!;
+    await flush();
+    c.close();
+    answerOff(respond(404, { code: 'plugin_disabled' }));
+    await flush();
+    c.reopen(); // a post from before the close stays stale after the page reopens
+    answerMoved(respond(409, { code: 'gateway_changed' }));
+    await flush();
+    expect(onPluginOff).not.toHaveBeenCalled();
+    expect(onGatewayChanged).not.toHaveBeenCalled();
+    expect(onSettled).not.toHaveBeenCalled();
+    expect(onPoll).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0); // no poll re-armed by a stale answer
+    // The bubbles still record what the server said.
+    expect(state(first)).toBe('failed');
+    expect(state(second)).toBe('failed');
+  });
+
+  it('item 118 r2: every post names its origin gateway, Send again and an unseen retry included', async () => {
+    const { c, body } = setup(
+      respond(202, { outcome: 'unknown' }),
+      respond(202, { outcome: 'unknown' }),
+      'hang',
+    );
+    const first = c.send(reply, 'hola')!;
+    await flush();
+    c.retry(first); // T-B7 retry of an ID the server may never have seen
+    await flush();
+    const again = c.sendAgain(first)!; // a fresh ID
+    await flush();
+    expect([body(0), body(1), body(2)].map((b) => [b.clientId, b.gatewayId])).toEqual([
+      [first, 'gw-prd'],
+      [first, 'gw-prd'],
+      [again, 'gw-prd'],
+    ]);
     c.stop();
   });
 });

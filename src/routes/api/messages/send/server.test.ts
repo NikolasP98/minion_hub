@@ -63,6 +63,7 @@ describe('POST /api/messages/send, the page path (spec 168 contract 2)', () => {
     text: 'hola',
     clientId,
     buildChannel: 'prd',
+    gatewayId: 'gw-uuid',
   };
 
   it('a body with accountId goes to sendFromPage and answers its status and body', async () => {
@@ -108,6 +109,8 @@ describe('POST /api/messages/send, the page path (spec 168 contract 2)', () => {
       { channel: 'whatsapp', to: '+51911111111', text: 'hola', clientId }, // to without accountId
       { ...reply, buildChannel: undefined }, // the page names the build channel it rendered with
       { ...reply, buildChannel: 'staging' },
+      { ...reply, gatewayId: undefined }, // and the gateway it rendered with (item 118 r2)
+      { ...reply, gatewayId: '' },
     ]) {
       const res = await post(body);
       expect(res.status).toBe(400);

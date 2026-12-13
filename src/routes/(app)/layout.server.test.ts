@@ -199,6 +199,7 @@ describe('(app)/+layout.server load', () => {
       'app:preferences',
       'app:table-config',
       'app:nav-config',
+      'app:plugins',
     );
   });
 

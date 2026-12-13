@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Button, Toggle, PageHeader, iconSizes } from '$lib/components/ui';
   import * as m from '$lib/paraglide/messages';
-  import { invalidateAll } from '$app/navigation';
+  import { invalidate, invalidateAll } from '$app/navigation';
   import { createOptimistic } from '$lib/utils/optimistic';
   import { page } from '$app/state';
   import {
@@ -146,6 +146,9 @@
       // Reflect the per-org change in the shared nav store so the side-menu
       // dims/undims this plugin reactively — no reload, no gateway restart.
       setPluginEnabled(entry.pluginId, next);
+      // Spec 168 owner rule: every WhatsApp surface reads the layout's switch; reload only
+      // that bundle so this page and its iframe stay.
+      if (entry.pluginId === 'whatsapp') void invalidate('app:plugins');
       if (body.restartRequired) restartRequired = true;
       return true;
     });

@@ -45,6 +45,7 @@
   let hasMore = $state(false);
   let loadingMore = $state(false);
   let listSeq = 0;
+  let accountsSeq = 0;
 
   // ─── Thread ───
   type Selection = { accountId: string; chatId: string; to?: string };
@@ -56,6 +57,14 @@
   );
   const threads = new SvelteMap<string, ServerThreadRow[]>();
   let threadSeq = 0;
+  /** Off: the organisation switched WhatsApp off; reads wait for the reload. */
+  let off = false;
+  /** Every answer already in flight becomes stale. */
+  function retire() {
+    listSeq++;
+    threadSeq++;
+    accountsSeq++;
+  }
   const keyOf = (s: Pick<Selection, 'accountId' | 'chatId'>) => `${s.accountId}|${s.chatId}`;
 
   /** The composer text, kept here so a gateway-changed reload does not lose it. */
@@ -76,8 +85,7 @@
     gatewayChanged = true;
     if (reloading) return; // one reload per change, however many reads were in flight
     reloading = true;
-    listSeq++; // the old channel's answers still in flight never refill the page
-    threadSeq++;
+    retire(); // the old channel's answers still in flight never refill the page
     accounts = [];
     accountsLoaded = false;
     conversations = [];
@@ -92,8 +100,8 @@
   // reloads it; the load then answers 404.
   function onPluginOff() {
     sender.close(); // no timer re-arms and no settle refresh after Off
-    listSeq++; // answers already in flight are stale: they never refill the page
-    threadSeq++;
+    off = true; // no new reads until the reload keeps the page
+    retire(); // answers already in flight are stale: they never refill the page
     accounts = [];
     conversations = [];
     threads.clear();
@@ -103,7 +111,9 @@
     reloading = true;
     void invalidateAll().finally(() => {
       reloading = false;
-      if (!destroyed) sender.reopen(); // the reload kept the page: the switch is on again
+      if (destroyed) return;
+      off = false; // the reload kept the page: the switch is on again
+      sender.reopen();
     });
   }
   const FAILURE_NOTES: Record<string, () => string> = {
@@ -130,8 +140,7 @@
   onDestroy(() => {
     destroyed = true;
     sender.close();
-    listSeq++;
-    threadSeq++;
+    retire();
   });
 
   const selectedAccount = $derived(
@@ -184,25 +193,45 @@
     replaceState(url, page.state);
   }
 
-  async function getJson(url: string, fresh: boolean): Promise<Record<string, unknown>> {
+  /**
+   * One read. `current` is the caller's generation: a superseded, Off or torn-down read
+   * answers null and never acts, not even on a control status (item 118 review).
+   */
+  async function getJson(
+    url: string,
+    fresh: boolean,
+    current: () => boolean,
+  ): Promise<Record<string, unknown> | null> {
+    const live = () => !destroyed && !off && current();
+    if (!live()) return null;
     const res = await fetch(`${url}&buildChannel=${data.channel}`, fresh ? NO_CACHE : undefined);
+    if (!live()) return null;
     if (res.status === 409) {
       onGatewayChanged();
       throw new Reloading();
     }
     if (res.status === 404) {
       const body = (await res.json().catch(() => null)) as { code?: unknown } | null;
+      if (!live()) return null;
       if (body?.code === 'plugin_disabled') {
         onPluginOff();
         throw new Reloading();
       }
     }
     if (!res.ok) throw new Error(`GET ${res.status}`);
-    return (await res.json()) as Record<string, unknown>;
+    const body = (await res.json()) as Record<string, unknown>;
+    return live() ? body : null;
   }
 
-  async function loadAccounts(fresh = false) {
-    const body = await getJson('/api/messages?view=accounts&channel=whatsapp', fresh);
+  /** True when this answer was committed; false when a newer generation retired it. */
+  async function loadAccounts(fresh = false): Promise<boolean> {
+    const seq = ++accountsSeq;
+    const body = await getJson(
+      '/api/messages?view=accounts&channel=whatsapp',
+      fresh,
+      () => seq === accountsSeq,
+    );
+    if (!body) return false;
     accounts = (body.accounts as WhatsAppAccount[]) ?? [];
     catalog = body.catalog === 'unavailable' ? 'unavailable' : 'ok';
     accountsLoaded = true;
@@ -213,6 +242,7 @@
       selected = null;
       draft = ''; // never carry a reply over to another account's chat
     }
+    return true;
   }
 
   function listUrl(limit: number, offset: number) {
@@ -230,8 +260,8 @@
   async function loadList(fresh = false) {
     const seq = ++listSeq;
     const limit = Math.min(100, Math.max(PAGE, conversations.length));
-    const body = await getJson(listUrl(limit, 0), fresh);
-    if (seq !== listSeq) return; // T-L6: an older scope's answer
+    const body = await getJson(listUrl(limit, 0), fresh, () => seq === listSeq);
+    if (!body) return; // T-L6: an older scope's answer
     const rows = (body.conversations as ScopedConversation[]) ?? [];
     conversations = rows;
     hasMore = rows.length === limit;
@@ -243,8 +273,8 @@
     loadingMore = true;
     const seq = listSeq;
     try {
-      const body = await getJson(listUrl(PAGE, conversations.length), false);
-      if (seq !== listSeq) return;
+      const body = await getJson(listUrl(PAGE, conversations.length), false, () => seq === listSeq);
+      if (!body) return;
       const rows = (body.conversations as ScopedConversation[]) ?? [];
       const seen = new Set(conversations.map((c) => keyOf(c)));
       conversations = [...conversations, ...rows.filter((r) => !seen.has(keyOf(r)))];
@@ -263,8 +293,8 @@
       accountId: sel.accountId,
       chatId: sel.chatId,
     });
-    const body = await getJson(`/api/messages?${q}`, fresh);
-    if (seq !== threadSeq) return;
+    const body = await getJson(`/api/messages?${q}`, fresh, () => seq === threadSeq);
+    if (!body) return;
     threads.set(keyOf(sel), (body.messages as ServerThreadRow[]) ?? []);
   }
 
@@ -341,8 +371,11 @@
     void data.channel; // m4: a reload onto the other build channel refills the page
     untrack(() => {
       void loadAccounts()
-        .then(() => Promise.all([loadList(), selected ? loadThread(selected) : undefined]))
-        .then(() => (lastGoodAt = Date.now()))
+        .then(async (committed) => {
+          if (!committed) return; // retired: Off, teardown or a newer load owns the page
+          await Promise.all([loadList(), selected ? loadThread(selected) : undefined]);
+          lastGoodAt = Date.now();
+        })
         .catch((e) => {
           if (e instanceof Reloading) return; // the reload refills the page
           accountsLoaded = true;

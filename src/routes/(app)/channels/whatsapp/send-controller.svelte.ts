@@ -110,6 +110,8 @@ export class SendController {
   private poll: ReturnType<typeof setInterval> | undefined;
   /** Closed: Off or teardown. No polling, no settle refresh, no new posts. */
   private closed = false;
+  /** Bumped on close: an answer to a post from before it never acts on the page. */
+  private epoch = 0;
   private readonly now: () => number;
 
   constructor(private readonly deps: SendControllerDeps) {
@@ -180,6 +182,7 @@ export class SendController {
   /** Off or teardown: stop the timer and keep any answer still in flight from re-arming it. */
   close(): void {
     this.closed = true;
+    this.epoch++;
     this.stop();
   }
 
@@ -208,6 +211,8 @@ export class SendController {
     const start = this.bubbles.get(clientId);
     if (!start) return;
     const wasUnconfirmed = start.state === 'unconfirmed';
+    const epoch = this.epoch;
+    const live = () => !this.closed && epoch === this.epoch;
     this.bubbles.set(clientId, { ...start, inFlight: true });
     this.syncPolling();
     const abort = new AbortController();
@@ -227,6 +232,7 @@ export class SendController {
           text: start.content,
           clientId,
           buildChannel: start.origin.buildChannel,
+          gatewayId: start.origin.gatewayId,
         }),
         signal: abort.signal,
       });
@@ -234,8 +240,8 @@ export class SendController {
       next = settleFromResponse(res.status, body, wasUnconfirmed);
       failure = next === 'failed' ? failureOf(body) : null;
       const control = controlOf(res.status, body);
-      if (control === 'gateway_changed') this.deps.onGatewayChanged();
-      if (control === 'plugin_disabled') this.deps.onPluginOff?.();
+      if (live() && control === 'gateway_changed') this.deps.onGatewayChanged();
+      if (live() && control === 'plugin_disabled') this.deps.onPluginOff?.();
     } catch {
       next = 'unconfirmed'; // T-B5: no answer in 30 s, or the fetch rejected
     } finally {
@@ -243,7 +249,7 @@ export class SendController {
     }
     const current = this.bubbles.get(clientId);
     if (current) this.bubbles.set(clientId, { ...current, state: next, failure, inFlight: false });
-    if (this.closed) return;
+    if (!live()) return;
     this.syncPolling();
     this.deps.onSettled();
   }

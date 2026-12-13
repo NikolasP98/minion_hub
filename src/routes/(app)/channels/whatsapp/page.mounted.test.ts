@@ -65,9 +65,15 @@ let sendAnswer: () => Response | Promise<Response> = () =>
   Response.json({ outcome: 'unknown' }, { status: 202 });
 /** While set, conversation-list reads wait for it (item 118 overlap test). */
 let holdList: Promise<void> | null = null;
+/** While set, account-set reads wait for it (item 118 r2 lifecycle tests). */
+let holdAccounts: Promise<void> | null = null;
 const api = vi.fn(async (input: string, _init?: RequestInit): Promise<Response> => {
   if (input === '/api/messages/send') return sendAnswer();
   const q = new URL(input, 'https://fixture.invalid').searchParams;
+  if (holdAccounts && q.get('view') === 'accounts') {
+    await holdAccounts;
+    return Response.json({ gateway, catalog: 'ok', accounts });
+  }
   if (holdList && q.get('view') === 'conversations') {
     await holdList;
     return Response.json({ gateway, catalog: 'ok', conversations: listRows });
@@ -120,6 +126,7 @@ beforeEach(() => {
   pluginOff = false;
   sendAnswer = () => Response.json({ outcome: 'unknown' }, { status: 202 });
   holdList = null;
+  holdAccounts = null;
   watch.opts = null;
   accounts = [front];
   listRows = [chat];
@@ -383,7 +390,10 @@ describe('WhatsApp page (spec 168 FR-01, FR-08, FR-09)', () => {
     expect(composer().value).toBe('Borrador sin enviar');
     const posts = api.mock.calls.filter(([url]) => url === '/api/messages/send');
     expect(posts).toHaveLength(1);
-    expect(JSON.parse(String(posts[0][1]?.body))).toMatchObject({ buildChannel: 'prd' });
+    expect(JSON.parse(String(posts[0][1]?.body))).toMatchObject({
+      buildChannel: 'prd',
+      gatewayId: 'gw-prd',
+    });
   });
 
   it('item 118: Off arriving while a list answer is in flight leaves no chats and no timer behind', async () => {
@@ -408,5 +418,63 @@ describe('WhatsApp page (spec 168 FR-01, FR-08, FR-09)', () => {
     const reads = api.mock.calls.length;
     await vi.advanceTimersByTimeAsync(10_000); // no pending poll re-armed after Off
     expect(api.mock.calls.length).toBe(reads);
+  });
+
+  it('item 118 r2: an account-set answer landing after teardown commits nothing and starts no reads', async () => {
+    let release!: () => void;
+    holdAccounts = new Promise<void>((resolve) => (release = resolve));
+    const selection = { accountId: front.accountId, chatId: chat.chatId };
+    const view = render(WhatsAppPage, { props: { data: data({ selection }) as never } });
+    await settle();
+    expect(api).toHaveBeenCalledTimes(1); // the account set only
+    view.unmount();
+    release();
+    await settle();
+    expect(api).toHaveBeenCalledTimes(1); // no list or thread read after teardown
+  });
+
+  it('item 118 r2: an account-set answer landing after Off commits nothing and starts no reads', async () => {
+    let release!: () => void;
+    holdAccounts = new Promise<void>((resolve) => (release = resolve));
+    const selection = { accountId: front.accountId, chatId: chat.chatId };
+    render(WhatsAppPage, { props: { data: data({ selection }) as never } });
+    await settle();
+    pluginOff = true;
+    await watch.opts!.refresh().catch(() => undefined);
+    await settle();
+    expect(nav.invalidateAll).toHaveBeenCalledTimes(1);
+    const reads = api.mock.calls.length;
+    pluginOff = false; // the older account answer is a success
+    release();
+    await settle();
+    expect(api.mock.calls.length).toBe(reads);
+    expect(screen.queryByText(chat.senderName)).toBeNull();
+    expect(screen.queryByLabelText(m.waChat_composerLabel())).toBeNull();
+  });
+
+  it('item 118 r2: a superseded read that answers a control status does not act on the page', async () => {
+    const other = { ...front, accountId: '51900000111', masked: '…111', personal: false };
+    accounts = [front, other];
+    let release!: () => void;
+    const slow = new Promise<void>((resolve) => (release = resolve));
+    api.mockImplementation(async (input: string) => {
+      const q = new URL(input, 'https://fixture.invalid').searchParams;
+      if (q.get('view') === 'accounts') return Response.json({ gateway, catalog: 'ok', accounts });
+      if (q.get('view') === 'conversations' && !q.get('accountId')) {
+        await slow; // the all-accounts read, answered only after the filter moved
+        return Response.json({ code: 'gateway_changed' }, { status: 409 });
+      }
+      return Response.json({ gateway, catalog: 'ok', conversations: [] });
+    });
+    render(WhatsAppPage, { props: { data: data() as never } });
+    await settle();
+    const filter = screen.getByLabelText(m.waChat_accountFilter()) as HTMLSelectElement;
+    await fireEvent.change(filter, { target: { value: other.accountId } });
+    await settle();
+    release();
+    await settle();
+    expect(nav.invalidateAll).not.toHaveBeenCalled();
+    expect(screen.queryByText(m.waChat_gatewayChanged())).toBeNull();
+    expect(screen.getByText(m.waChat_noChats())).toBeTruthy();
   });
 });
