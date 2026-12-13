@@ -298,11 +298,22 @@ async function returnTo(page: Page) {
 const dockOf = (page: Page) =>
   page.getByRole('complementary', { name: 'Recent conversations across channels' });
 
+const contextChip = (page: Page, channel: 'whatsapp' | 'telegram') =>
+  page
+    .locator('.chat-input')
+    .getByText(`QA ${channel === 'whatsapp' ? 'wa' : 'tg'} ${marker} · ${channel}`, {
+      exact: true,
+    });
+
 type HeldRouteWindow = Window & {
   qaHeldRoute?: { text: string; release: () => void };
 };
 
-async function prepareAssistantTurn(context: BrowserContext, channel: string, preview: string) {
+async function prepareAssistantTurn(
+  context: BrowserContext,
+  channel: 'whatsapp' | 'telegram',
+  preview: string,
+) {
   const tab = await context.newPage();
   await tab.addInitScript(() => {
     const fetch = window.fetch.bind(window);
@@ -329,9 +340,7 @@ async function prepareAssistantTurn(context: BrowserContext, channel: string, pr
   await row.dispatchEvent('dragstart', { dataTransfer: transfer });
   await input.dispatchEvent('drop', { dataTransfer: transfer });
   await transfer.dispose();
-  await expect(
-    tab.locator('.chip').filter({ hasText: new RegExp(` · ${channel}$`) }),
-  ).toBeVisible();
+  await expect(contextChip(tab, channel)).toBeVisible();
   await input.fill(`QA held assistant ${channel} ${marker}`);
   // A freshly opened tab can render the dock before its gateway socket is ready.
   await expect
@@ -437,13 +446,13 @@ try {
         "insert into crm_contacts (id, org_id, display_name, source, owner_id) values ($1,$2,$3,'manual',$4)",
         [id, ORG_BUSINESS, name, staffProfile.id],
       );
-    await tx.unsafe('update crm_contacts set custom_fields = $1::jsonb where id = $2', [
-      JSON.stringify({
+    await tx`
+      update crm_contacts set custom_fields = ${tx.json({
         telefono: independentPhone,
         _journey: [{ type: 'ai', label: storedJourney }],
-      }),
-      contactId,
-    ]);
+      })}
+      where id = ${contactId}
+    `;
     for (const [id, channel, external] of [
       [contactId, 'whatsapp', waChat],
       [contactId, 'telegram', tgChat],
@@ -571,12 +580,8 @@ try {
   };
   const oldWhatsAppDrag = await dragToAssistant(waText);
   const oldTelegramDrag = await dragToAssistant(tgText);
-  await expect(
-    homeTab.locator('.chip').filter({ hasText: `QA wa ${marker} · whatsapp` }),
-  ).toBeVisible();
-  await expect(
-    homeTab.locator('.chip').filter({ hasText: `QA tg ${marker} · telegram` }),
-  ).toBeVisible();
+  await expect(contextChip(homeTab, 'whatsapp')).toBeVisible();
+  await expect(contextChip(homeTab, 'telegram')).toBeVisible();
   await record(
     'assistant-staged-context',
     'before',
@@ -774,6 +779,7 @@ try {
   checkpoint = 'before: held assistant preparation';
   const heldWhatsApp = await prepareAssistantTurn(admin, 'whatsapp', waText);
   const heldTelegram = await prepareAssistantTurn(admin, 'telegram', tgText);
+  await record('assistant-held-preparation', 'before', { whatsappHeld: true, telegramHeld: true });
   checkpoint = 'off: admin control';
   await control.click();
   await expect(pluginsTab.getByRole('switch', { name: 'Enable WhatsApp' })).toHaveAttribute(
@@ -792,7 +798,7 @@ try {
 
   checkpoint = 'off: held assistant preparation';
   await returnTo(heldWhatsApp);
-  await expect(heldWhatsApp.locator('.chip').filter({ hasText: / · whatsapp$/ })).toHaveCount(0);
+  await expect(contextChip(heldWhatsApp, 'whatsapp')).toHaveCount(0);
   await heldWhatsApp.evaluate(() => (window as HeldRouteWindow).qaHeldRoute?.release());
   await expect(
     heldWhatsApp.getByRole('button', { name: 'Stop generating', exact: true }),
@@ -845,12 +851,10 @@ try {
     homeTab,
   );
 
-  await expect(homeTab.locator('.chip').filter({ hasText: / · whatsapp$/ })).toHaveCount(0);
-  await expect(
-    homeTab.locator('.chip').filter({ hasText: `QA tg ${marker} · telegram` }),
-  ).toBeVisible();
+  await expect(contextChip(homeTab, 'whatsapp')).toHaveCount(0);
+  await expect(contextChip(homeTab, 'telegram')).toBeVisible();
   await input.dispatchEvent('drop', { dataTransfer: oldWhatsAppDrag });
-  await expect(homeTab.locator('.chip').filter({ hasText: / · whatsapp$/ })).toHaveCount(0);
+  await expect(contextChip(homeTab, 'whatsapp')).toHaveCount(0);
   await oldWhatsAppDrag.dispose();
   await oldTelegramDrag.dispose();
   await record(
@@ -1150,10 +1154,8 @@ try {
   const recovered = await readHygiene(true);
   assert.equal(recovered?.messages, 4);
   await record('crm-hygiene', 'on', { identitiesRestored: true, contactMessages: 4 }, hygieneTab);
-  await expect(homeTab.locator('.chip').filter({ hasText: / · whatsapp$/ })).toHaveCount(0);
-  await expect(
-    homeTab.locator('.chip').filter({ hasText: `QA tg ${marker} · telegram` }),
-  ).toBeVisible();
+  await expect(contextChip(homeTab, 'whatsapp')).toHaveCount(0);
+  await expect(contextChip(homeTab, 'telegram')).toBeVisible();
 
   await returnTo(waTab);
   await expect(waTab.getByRole('link').filter({ hasText: lateWa })).toBeVisible();
