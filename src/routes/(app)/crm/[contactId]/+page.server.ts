@@ -108,7 +108,7 @@ export const load: PageServerLoad = async ({
     isPersonal || isDenied(fin) ? Promise.resolve(null) : contactFinanceSummary(fin, id),
     isPersonal && !isDenied(fin) ? contactCashflow(fin, id) : Promise.resolve(null),
     contactConnections(ctx, id, activeOrgKind, viewableFeatures),
-    contactJourney(ctx, id, !isDenied(fin)),
+    contactJourney(ctx, id, !isDenied(fin), affectedByInstagram),
     // Fail-soft: scheduling can be disabled/absent for this org — the contact
     // page must not 500 over an optional section (mirrors the stock-accrual
     // try/catch in load-bookings-view.ts).
@@ -162,9 +162,7 @@ export const load: PageServerLoad = async ({
       finance,
       cashflow,
       connections,
-      journey: affectedByInstagram
-        ? journey.filter((entry) => entry.type !== 'ai' && entry.type !== 'contact')
-        : journey,
+      journey,
       bookings,
       guardians,
       customProperties,

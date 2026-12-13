@@ -7,7 +7,11 @@ import { crmContacts } from '$server/db/pg-crm-schema';
 import { eq, and } from 'drizzle-orm';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { bothEnabled } from './modules.service';
-import { setContactCustomField, type JsonValue } from './crm-contacts.service';
+import {
+  contactActivityWithoutInstagram,
+  setContactCustomField,
+  type JsonValue,
+} from './crm-contacts.service';
 import { getOpenRouterModel } from '$server/llm';
 import { DEFAULT_AI_MODEL } from '$server/default-ai-model';
 import { depositMatchSql, depositSortKeySql, notDepositMatchSql } from './crm-deposit-rule';
@@ -45,6 +49,7 @@ async function deterministicMilestones(
   ctx: CoreCtx,
   contactId: string,
   allowFinance = true,
+  excludeInstagram = false,
 ): Promise<Milestone[]> {
   const finance = allowFinance && (await bothEnabled(ctx, 'crm', 'finances'));
   // ONE settings read per call, and only when the finance branch below will
@@ -139,26 +144,29 @@ async function deterministicMilestones(
       });
 
     // First contact (acquisition) from the ledger stats.
-    const [stat] = (await tx.execute(sql`
-      select first_contact_at from crm_contact_stats where contact_id = ${contactId}
-    `)) as unknown as Array<{ first_contact_at: string | null }>;
+    const [stat] = (await tx.execute(
+      excludeInstagram
+        ? sql`select first_contact_at from (${contactActivityWithoutInstagram(ctx.tenantId, contactId)}) activity`
+        : sql`select first_contact_at from crm_contact_stats where contact_id = ${contactId}`,
+    )) as unknown as Array<{ first_contact_at: string | null }>;
 
-    // Ad attribution: enrich the first-contact milestone with the ad/organic
-    // origin, matched via the contact's instagram identity (Tier 3 / backfill).
-    const [attr] = (await tx.execute(sql`
-      select la.origin, la.campaign_name, la.first_contact_at
-      from crm_contact_identities ci
-      join meta_lead_attribution la
-        on la.org_id = ci.org_id and la.channel = ci.channel and la.sender_id = ci.external_id
-      where ci.contact_id = ${contactId} and ci.channel = 'instagram'
-        and ci.org_id = current_setting('app.current_org_id', true)
-      order by la.first_contact_at asc nulls last
-      limit 1
-    `)) as unknown as Array<{
-      origin: string | null;
-      campaign_name: string | null;
-      first_contact_at: string | null;
-    }>;
+    // A visible Instagram identity can supply an attribution label and fallback timestamp.
+    const [attr] = excludeInstagram
+      ? []
+      : ((await tx.execute(sql`
+          select la.origin, la.campaign_name, la.first_contact_at
+          from crm_contact_identities ci
+          join meta_lead_attribution la
+            on la.org_id = ci.org_id and la.channel = ci.channel and la.sender_id = ci.external_id
+          where ci.contact_id = ${contactId} and ci.channel = 'instagram'
+            and ci.org_id = current_setting('app.current_org_id', true)
+          order by la.first_contact_at asc nulls last
+          limit 1
+        `)) as unknown as Array<{
+          origin: string | null;
+          campaign_name: string | null;
+          first_contact_at: string | null;
+        }>);
 
     const firstContactAt = stat?.first_contact_at ?? attr?.first_contact_at ?? null;
     if (firstContactAt) {
@@ -191,8 +199,9 @@ export async function contactJourney(
   ctx: CoreCtx,
   contactId: string,
   allowFinance = true,
+  excludeInstagram = false,
 ): Promise<Milestone[]> {
-  const base = await deterministicMilestones(ctx, contactId, allowFinance);
+  const base = await deterministicMilestones(ctx, contactId, allowFinance, excludeInstagram);
   const stored = await withOrgCore(ctx, async (tx) => {
     const [c] = await tx
       .select({ cf: crmContacts.customFields })
@@ -202,8 +211,12 @@ export async function contactJourney(
     const j = (c?.cf as Record<string, unknown> | undefined)?._journey;
     return Array.isArray(j) ? (j as Milestone[]) : [];
   });
+  // Stored inference and contact milestones lack channel provenance.
+  const visibleStored = excludeInstagram
+    ? stored.filter((m) => m?.type !== 'ai' && m?.type !== 'contact')
+    : stored;
   const seen = new Set(base.map((m) => m.id));
-  const merged = [...base, ...stored.filter((m) => m && m.id && !seen.has(m.id))];
+  const merged = [...base, ...visibleStored.filter((m) => m && m.id && !seen.has(m.id))];
   merged.sort((a, b) => (b.at ? Date.parse(b.at) : 0) - (a.at ? Date.parse(a.at) : 0));
   return merged;
 }

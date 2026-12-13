@@ -1425,7 +1425,7 @@ export async function listContactChannels(ctx: CoreCtx): Promise<string[]> {
 
 // ── Single contact + journey ──────────────────────────────────────────────────
 
-function contactActivityWithoutInstagram(orgId: string, contactId?: string) {
+export function contactActivityWithoutInstagram(orgId: string, contactId?: string) {
   return sql`
     select ci.contact_id,
            max(coalesce(m.occurred_at, m.created_at)) as last_contact_at,
