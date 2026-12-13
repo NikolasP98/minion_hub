@@ -167,6 +167,7 @@
         scope.instagramRevision === nextInstagramRevision
       )
         return;
+      const sameOrg = scope.orgId === nextOrgId;
       scope = cacheFor(nextOrgId, nextViewerId, nextInstagramRevision);
       convos = scope.convos;
       loaded = scope.loaded;
@@ -177,7 +178,8 @@
       thread = [];
       threadLoading = false;
       draft = '';
-      void refresh();
+      // The watcher already performs the immediate read on an org change.
+      if (sameOrg && admitted && !rail && notesState.open) void refresh();
     });
   });
 

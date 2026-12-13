@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { createServer, type RequestListener } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { drizzle } from 'drizzle-orm/postgres-js';
@@ -5,12 +6,8 @@ import { sql } from 'drizzle-orm';
 import * as schema from '@minion-stack/db/pg';
 import postgres from 'postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import {
-  INSTAGRAM_ALPHA,
-  INSTAGRAM_BETA,
-  seedInstagramPreferences,
-} from '../../../../scripts/qa/seed/instagram-preferences';
 import { validateQaDatabaseUrl } from '../../../../scripts/qa/qa-database-guard';
+import { resolveInstagramRelayOrganization } from './attribution.service';
 import { writeInstagramResponse } from './instagram-node-writer';
 import { submitInstagramRequest } from './instagram-provider-transport';
 import {
@@ -20,10 +17,14 @@ import {
   type InstagramRuntime,
 } from './instagram-policy.service';
 
-const url = process.env.HUB_INSTAGRAM_TEST_DB_URL;
+const url =
+  process.env.HUB_INSTAGRAM_TEST_DB_URL ??
+  (process.env.REQUIRE_QA_NATIVE_POSTGRES === '1' ? process.env.HUB_TEST_DB_URL : undefined);
+const alphaId = randomUUID();
+const betaId = randomUUID();
 const artifacts = { hub: 'writer-integration-test', worker: 'sender-integration-test' };
 const runtime: InstagramRuntime = {
-  cohort: new Set([INSTAGRAM_ALPHA, INSTAGRAM_BETA]),
+  cohort: new Set([alphaId, betaId]),
   hubArtifact: artifacts.hub,
   workerArtifact: artifacts.worker,
   localArtifact: artifacts.hub,
@@ -53,21 +54,28 @@ async function serve(handler: RequestListener) {
 
 describe.skipIf(!url)('Instagram revision and accepting transports', () => {
   const client = url ? postgres(validateQaDatabaseUrl(url, { allowPort: true }).toString()) : null;
-  const ctx = { db: drizzle(client!, { schema }), tenantId: INSTAGRAM_ALPHA };
-  const beta = { ...ctx, tenantId: INSTAGRAM_BETA };
-  const admission = { orgId: INSTAGRAM_ALPHA, revision: 0 };
+  const ctx = { db: drizzle(client!, { schema }), tenantId: alphaId };
+  const beta = { ...ctx, tenantId: betaId };
+  const admission = { orgId: alphaId, revision: 0 };
   const current = (accept: () => boolean) =>
     handoffInstagram(ctx, runtime, admission, async () => true, accept);
 
   beforeAll(async () => {
-    await seedInstagramPreferences(client!, artifacts, new Date(Date.now() + 3_600_000));
+    await client!`insert into public.hub_instagram_preferences
+      (org_id, receipt_id, hub_artifact, worker_artifact, qualified_until) values
+      (${alphaId}, 'writer-integration-alpha', ${artifacts.hub}, ${artifacts.worker}, now() + interval '1 hour'),
+      (${betaId}, 'writer-integration-beta', ${artifacts.hub}, ${artifacts.worker}, now() + interval '1 hour')`;
   });
   beforeEach(async () => {
     await client!`update public.hub_instagram_preferences set enabled = true, revision = 0
-      where org_id in (${INSTAGRAM_ALPHA}, ${INSTAGRAM_BETA})`;
+      where org_id in (${alphaId}, ${betaId})`;
   });
   afterAll(async () => {
-    await client?.end();
+    try {
+      await client!`delete from public.hub_instagram_preferences where org_id in (${alphaId}, ${betaId})`;
+    } finally {
+      await client?.end();
+    }
   });
 
   it('requires the qualified receipt and keeps the two tenant revisions independent', async () => {
@@ -94,11 +102,47 @@ describe.skipIf(!url)('Instagram revision and accepting transports', () => {
     });
     await ctx.db.transaction(async (tx) => {
       await tx.execute(sql`select set_config('role', 'app_ledger', true),
-        set_config('app.current_org_id', ${INSTAGRAM_ALPHA}, true)`);
+        set_config('app.current_org_id', ${alphaId}, true)`);
       const [result] = await tx.execute<{ count: number }>(sql`
         select count(*)::int as count from public.hub_instagram_preferences
-          where org_id = ${INSTAGRAM_BETA}`);
+          where org_id = ${betaId}`);
       expect(result?.count).toBe(0);
+    });
+  }, 15_000);
+
+  it('refuses an ambiguous relay when any matching recipient is in the cohort', async () => {
+    const legacy = randomUUID();
+    const configuredOnly = randomUUID();
+    const legacyConnection = randomUUID();
+    const alphaConnection = randomUUID();
+    const configuredConnection = randomUUID();
+    const duplicate = randomUUID();
+    const legacyRecipient = randomUUID();
+    const configuredRecipient = randomUUID();
+    await ctx.db.transaction(async (tx) => {
+      await tx.execute(sql`
+        insert into meta_connections (id, org_id, kind) values
+          (${legacyConnection}, ${legacy}, 'ig_login'),
+          (${alphaConnection}, ${alphaId}, 'ig_login'),
+          (${configuredConnection}, ${configuredOnly}, 'ig_login');
+      `);
+      await tx.execute(sql`
+        insert into meta_assets (org_id, connection_id, kind, external_id) values
+          (${legacy}, ${legacyConnection}, 'ig', ${duplicate}),
+          (${alphaId}, ${alphaConnection}, 'ig', ${duplicate}),
+          (${legacy}, ${legacyConnection}, 'ig', ${legacyRecipient}),
+          (${configuredOnly}, ${configuredConnection}, 'ig', ${configuredRecipient});
+      `);
+      expect(await resolveInstagramRelayOrganization(tx, duplicate, [])).toBeNull();
+      expect(
+        await resolveInstagramRelayOrganization(tx, configuredRecipient, [configuredOnly]),
+      ).toBeNull();
+      expect(await resolveInstagramRelayOrganization(tx, legacyRecipient, [alphaId, betaId])).toBe(
+        legacy,
+      );
+      await tx.execute(sql`
+        delete from meta_connections where id in (${legacyConnection}, ${alphaConnection}, ${configuredConnection});
+      `);
     });
   });
 
@@ -137,6 +181,7 @@ describe.skipIf(!url)('Instagram revision and accepting transports', () => {
 
   it('closes an already started HTTP stream before accepting its next segment', async () => {
     const aborted = barrier();
+    const firstSegmentCommitted = barrier();
     let source!: ReadableStreamDefaultController<Uint8Array>;
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -148,12 +193,17 @@ describe.skipIf(!url)('Instagram revision and accepting transports', () => {
       },
     });
     const app = await serve((_request, output) => {
-      void writeInstagramResponse(new Response(stream), output, current);
+      void writeInstagramResponse(new Response(stream), output, async (accept) => {
+        const accepted = await current(accept);
+        if (accepted && output.headersSent) firstSegmentCommitted.release();
+        return accepted;
+      });
     });
     try {
       const response = await fetch(app.origin);
       const reader = response.body!.getReader();
       expect(new TextDecoder().decode((await reader.read()).value)).toBe('prior-accepted-segment');
+      await firstSegmentCommitted.reached;
       expect(await updateInstagramPreference(ctx, runtime, 0, false)).toMatchObject({
         status: 'changed',
       });
@@ -201,6 +251,7 @@ describe.skipIf(!url)('Instagram revision and accepting transports', () => {
 
   it('allows a provider request handed off before Off but refuses its successor', async () => {
     const received = barrier();
+    const handoffCommitted = barrier();
     const complete = barrier();
     let calls = 0;
     const provider = await serve((_request, output) => {
@@ -209,8 +260,19 @@ describe.skipIf(!url)('Instagram revision and accepting transports', () => {
       void complete.reached.then(() => output.end('old-result'));
     });
     try {
-      const pending = submitInstagramRequest(provider.origin, {}, current);
-      await received.reached;
+      const pending = submitInstagramRequest(provider.origin, {}, async (accept) => {
+        try {
+          return await current(accept);
+        } finally {
+          handoffCommitted.release();
+        }
+      });
+      await Promise.race([
+        Promise.all([received.reached, handoffCommitted.reached]),
+        pending.then(() => {
+          throw new Error('The provider completed before the test released it');
+        }),
+      ]);
       expect(await updateInstagramPreference(ctx, runtime, 0, false)).toMatchObject({
         status: 'changed',
       });

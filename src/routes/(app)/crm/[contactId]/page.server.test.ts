@@ -31,6 +31,9 @@ vi.mock('$server/db/pg-client', () => ({
   getOrgTransactionDb: () => ({ transaction: mocks.transaction }),
 }));
 vi.mock('$server/db/with-org-core', () => ({ applyOrgTxScope: vi.fn() }));
+vi.mock('$server/services/meta/instagram-request', () => ({
+  readInstagramProjection: vi.fn(async () => undefined),
+}));
 vi.mock('$server/services/pos-next-offers.service', () => ({
   readPosNextOffers: mocks.readOffers,
 }));
@@ -80,6 +83,7 @@ function event(locals: App.Locals = {}) {
     locals,
     params: { contactId: CONTACT_ID },
     depends: vi.fn(),
+    setHeaders: vi.fn(),
     parent: vi.fn(async () => ({ activeOrgKind: 'business' })),
   } as never;
 }

@@ -9,6 +9,33 @@ import type { CoreCtx } from '$server/auth/core-ctx';
 import { withOrgCore } from '$server/db/with-org-core';
 import type { LeadAttribution, MetaReferral } from './attribution.types';
 
+/** Check every recipient match before assigning the relay to a tenant. */
+export async function resolveInstagramRelayOrganization(
+  db: Pick<CoreCtx['db'], 'execute'>,
+  recipientId: string,
+  cohort: readonly string[],
+): Promise<string | null> {
+  const configuredTenant = cohort.length
+    ? sql`or recipient.org_id in (${sql.join(
+        cohort.map((orgId) => sql`${orgId}`),
+        sql`, `,
+      )})`
+    : sql``;
+  const [asset] = await db.execute<{ org_id: string }>(sql`
+    with recipients as (
+      select org_id from meta_assets where kind = 'ig' and external_id = ${recipientId}
+    )
+    select org_id from recipients
+    where not exists (
+      select 1 from recipients recipient
+      left join public.hub_instagram_preferences preference on preference.org_id = recipient.org_id
+      where preference.org_id is not null ${configuredTenant}
+    )
+    limit 1
+  `);
+  return asset?.org_id ?? null;
+}
+
 /** Resolve campaign/adset from an exact ad_id via the insights we already pull. */
 export function resolveCampaignFromAdId(
   ctx: CoreCtx,
