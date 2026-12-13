@@ -2,7 +2,7 @@ import { cached, keys, tags } from '@minion-stack/cache';
 import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { CoreCtx } from '$server/auth/core-ctx';
-import type { CoreTx } from '$server/db/with-org-core';
+import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { scopeData } from './base';
 import { currentSentiment, type SentimentGranularity } from './crm-insights.service';
 import { wordFrequencyRollup } from './crm-word-frequency-rollup.service';
@@ -37,6 +37,11 @@ export async function crmInsightsOwnerContacts(
     ${lock ? sql`for share` : sql.empty()}
   `);
   return rows.map(({ id }) => id);
+}
+
+/** Capture the owner-contact set before preparing an authorized CRM dataset response. */
+export function readCrmInsightsOwnerContacts(ctx: CoreCtx, ownerId: string) {
+  return withOrgCore(ctx, (tx) => crmInsightsOwnerContacts(tx, ctx, ownerId));
 }
 
 /**

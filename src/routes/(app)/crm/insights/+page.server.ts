@@ -6,10 +6,10 @@ import {
   readInstagramProjection,
   readInstagramResponseViewer,
 } from '$server/services/meta/instagram-request';
-import { withOrgCore } from '$server/db/with-org-core';
 import {
   crmInsightsDashboard,
   crmInsightsOwnerContacts,
+  readCrmInsightsOwnerContacts,
   type CrmInsightsRange,
 } from '$server/services/crm-insights-dashboard.service';
 
@@ -33,7 +33,7 @@ export const load: PageServerLoad = async ({ locals, url, platform, setHeaders, 
     return JSON.stringify(ownerContactIds) === JSON.stringify(current);
   });
   if (ownerId && instagram && instagram.revision !== 'unavailable')
-    ownerContactIds = await withOrgCore(ctx, (tx) => crmInsightsOwnerContacts(tx, ctx, ownerId));
+    ownerContactIds = await readCrmInsightsOwnerContacts(ctx, ownerId);
 
   const requestedRange = url.searchParams.get('range') ?? '90d';
   const range: CrmInsightsRange =
