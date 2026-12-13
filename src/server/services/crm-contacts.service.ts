@@ -1001,20 +1001,7 @@ async function runRankQuery(
       : sql`fin as (select null::uuid as contact_id, null::timestamptz as first_purchase_at, null::timestamptz as last_purchase_at, null::float8 as revenue, null::int as invoices, false as fin_purchased, false as fin_reserved_only, false as fin_loyal where false)`;
 
     const activity = excludeInstagram
-      ? sql`
-        select ci.contact_id,
-               max(coalesce(m.occurred_at, m.created_at)) as last_contact_at, min(coalesce(m.occurred_at, m.created_at)) as first_contact_at,
-               max(coalesce(m.occurred_at, m.created_at)) filter (where m.direction = 'inbound') as last_inbound_at,
-               max(coalesce(m.occurred_at, m.created_at)) filter (where m.direction = 'outbound') as last_outbound_at,
-               count(*)::bigint as total_msgs,
-               count(*) filter (where m.direction = 'inbound') as inbound_msgs,
-               count(distinct m.channel)::int as channels_used
-        from crm_contact_identities ci
-        join messages m on m.org_id = ci.org_id and m.channel = ci.channel and m.chat_id = ci.external_id
-          and m.is_bot is not true
-        where ci.org_id = ${ctx.tenantId} ${allowedIdentity}
-          ${f.contactId ? sql`and ci.contact_id = ${f.contactId}` : sql``}
-        group by ci.contact_id`
+      ? contactActivityWithoutInstagram(ctx.tenantId, f.contactId)
       : sql`select s.contact_id,
                s.last_contact_at,
                s.first_contact_at,
@@ -1214,10 +1201,10 @@ async function runRankQuery(
     // it for every caller, masked or not. Field-level (Phase 4): redact PII +
     // `_relationship` in custom_fields (phone/email/dni) for a masked
     // principal — the Customers list renders these as Phone/ID columns.
-    out = out.map((r) => ({
-      ...r,
-      custom_fields: sanitizeContactFields(r.custom_fields, f.maskSensitive ?? false),
-    }));
+    out = out.map((r) => {
+      const fields = sanitizeContactFields(r.custom_fields, f.maskSensitive ?? false);
+      return { ...r, custom_fields: excludeInstagram ? omitManualInstagramFields(fields) : fields };
+    });
     if (f.maskSensitive)
       out = out.map((r) => ({
         ...r,
@@ -1438,11 +1425,30 @@ export async function listContactChannels(ctx: CoreCtx): Promise<string[]> {
 
 // ── Single contact + journey ──────────────────────────────────────────────────
 
+function contactActivityWithoutInstagram(orgId: string, contactId?: string) {
+  return sql`
+    select ci.contact_id,
+           max(coalesce(m.occurred_at, m.created_at)) as last_contact_at,
+           min(coalesce(m.occurred_at, m.created_at)) as first_contact_at,
+           max(coalesce(m.occurred_at, m.created_at)) filter (where m.direction = 'inbound') as last_inbound_at,
+           max(coalesce(m.occurred_at, m.created_at)) filter (where m.direction = 'outbound') as last_outbound_at,
+           count(*)::bigint as total_msgs,
+           count(*) filter (where m.direction = 'inbound') as inbound_msgs,
+           count(distinct m.channel)::int as channels_used
+    from crm_contact_identities ci
+    join messages m on m.org_id = ci.org_id and m.channel = ci.channel and m.chat_id = ci.external_id
+      and m.is_bot is not true
+    where ci.org_id = ${orgId} and lower(ci.channel) <> 'instagram'
+      ${contactId ? sql`and ci.contact_id = ${contactId}` : sql``}
+    group by ci.contact_id`;
+}
+
 export async function getContact(
   ctx: CoreCtx,
   id: string,
   ownerId?: string,
   maskSensitive = false,
+  excludeInstagram = false,
 ) {
   return withOrgCore(ctx, async (tx) => {
     const [contact] = await tx
@@ -1467,28 +1473,42 @@ export async function getContact(
     // Field-level (Phase 4): mask the PII below the crm field level — both the
     // channel identities (external_id = phone/email/handle) AND the custom_fields
     // (the detail page renders telefono/dni/email from there, same as the list).
+    const allowedIdentities = excludeInstagram
+      ? identitiesRaw.filter((identity) => identity.channel.toLowerCase() !== 'instagram')
+      : identitiesRaw;
     const identities = maskSensitive
-      ? identitiesRaw.map((i) => ({
+      ? allowedIdentities.map((i) => ({
           ...i,
           externalId: maskPii(i.externalId),
           handle: i.handle ? maskPii(i.handle) : i.handle,
           masked: true,
         }))
-      : identitiesRaw;
+      : allowedIdentities;
     // sanitizeContactFields always strips `_relationshipClaim` (internal
     // lease lock, no principal should ever see it) and additionally strips
     // `_relationship` + masks PII when the caller is field-level masked.
-    const maskedContact = {
-      ...contact,
-      customFields: sanitizeContactFields(
-        contact.customFields as Record<string, unknown>,
-        maskSensitive,
-      ),
-    };
-    const [stats] = (await tx.execute(sql`
-      select message_count, inbound_count, channels_used, first_contact_at, last_contact_at
-      from crm_contact_stats where contact_id = ${id}
-    `)) as unknown as Array<Record<string, unknown>>;
+    const contactFields = sanitizeContactFields(
+      (contact.customFields ?? {}) as Record<string, unknown>,
+      maskSensitive,
+    );
+    const customFields = excludeInstagram
+      ? omitManualInstagramFields(contactFields)
+      : contactFields;
+    const hasInstagram = allowedIdentities.length !== identitiesRaw.length;
+    if (hasInstagram) {
+      delete customFields._journey;
+      delete customFields._relationship;
+      const funnel = customFields._funnel as { auto?: boolean } | undefined;
+      if (funnel?.auto !== false) delete customFields._funnel;
+    }
+    const [stats] = (await tx.execute(
+      hasInstagram
+        ? sql`select total_msgs as message_count, inbound_msgs as inbound_count,
+                   channels_used::bigint as channels_used, first_contact_at, last_contact_at
+            from (${contactActivityWithoutInstagram(ctx.tenantId, id)}) activity`
+        : sql`select message_count, inbound_count, channels_used, first_contact_at, last_contact_at
+            from crm_contact_stats where contact_id = ${id}`,
+    )) as unknown as Array<Record<string, unknown>>;
     // Identity comes from the PARTY SPINE, not custom_fields — same authority the
     // roster uses. dob is the stored fact; age is derived here so it can never go
     // stale the way the imported custom_fields.edad did.
@@ -1506,7 +1526,10 @@ export async function getContact(
       sex: string | null;
     }>;
     return {
-      contact: maskedContact,
+      contact: {
+        ...contact,
+        customFields,
+      },
       identities,
       stats: stats ?? null,
       piiMasked: maskSensitive,
@@ -1584,7 +1607,7 @@ export async function getContactTimeline(
       where contact_id = ${id}
       ${
         excludeChannels.length
-          ? sql`and (kind <> 'message' or channel is null or channel not in (${sql.join(
+          ? sql`and (channel is null or lower(channel) not in (${sql.join(
               excludeChannels.map((channel) => sql`${channel}`),
               sql`, `,
             )}))`

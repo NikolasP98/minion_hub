@@ -292,9 +292,11 @@ export interface ConversationThemes {
  */
 export async function conversationThemes(
   ctx: CoreCtx,
-  opts: { channel?: string; since?: string; ownerId?: string },
+  opts: { channel?: string; since?: string; ownerId?: string; excludeInstagram?: boolean },
 ): Promise<ConversationThemes> {
-  const whereChannel = opts.channel ? sql`and channel = ${opts.channel}` : sql``;
+  const whereChannel = sql`
+    ${opts.channel ? sql`and a.channel = ${opts.channel}` : sql``}
+    ${opts.excludeInstagram ? sql`and lower(a.channel) <> 'instagram'` : sql``}`;
   const whereSince = opts.since ? sql`and last_at >= ${opts.since}::timestamptz` : sql``;
   const ownerJoin = opts.ownerId
     ? sql`join crm_contacts c on c.id = a.contact_id

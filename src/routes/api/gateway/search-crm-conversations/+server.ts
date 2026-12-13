@@ -7,6 +7,7 @@ import { similarConversations } from '$server/services/crm-conversation-vectors.
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { requireOrgFeature } from '$server/services/entitlements.service';
 import { SENSITIVE_FIELD_LEVEL } from '$lib/permissions';
+import { readInstagramProjection } from '$server/services/meta/instagram-request';
 
 /**
  * POST /api/gateway/search-crm-conversations?agentId=personal-<uuid>[&orgId=<org>]
@@ -17,7 +18,7 @@ import { SENSITIVE_FIELD_LEVEL } from '$lib/permissions';
  * Answers TARGETED conversation questions ("what did people say about
  * pricing?"); see crm-conversation-themes for census/aggregate questions.
  */
-export const POST: RequestHandler = async ({ locals, url, request }) => {
+export const POST: RequestHandler = async ({ locals, url, request, platform }) => {
   const { principalId, orgId, capabilities } = await resolveAssistantPrincipal(locals, url);
   await requireOrgFeature(orgId, 'ai', 'gateway.search-crm-conversations');
   if (!capabilities.can('crm', 'view')) {
@@ -44,11 +45,18 @@ export const POST: RequestHandler = async ({ locals, url, request }) => {
   const query = typeof body.query === 'string' ? body.query : '';
   const k = Math.min(25, Math.max(1, typeof body.k === 'number' ? Math.floor(body.k) : 8));
   if (!query.trim()) throw error(400, 'query is required');
+  const headers = new Headers();
+  const projection = await readInstagramProjection(ctx, platform, () => {
+    headers.set('cache-control', 'private, no-store');
+  });
 
   try {
     const vec = await embedText(query);
-    const hits = await similarConversations(ctx, vec, k);
-    return json({ orgId, hits });
+    const hits =
+      projection?.includeInstagram === false
+        ? await similarConversations(ctx, vec, k, true)
+        : await similarConversations(ctx, vec, k);
+    return json({ orgId, hits }, { headers });
   } catch (e) {
     if (isHttpError(e)) return json({ error: e.body.message }, { status: e.status });
     const message = e instanceof Error ? e.message : 'search failed';
