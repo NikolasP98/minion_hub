@@ -452,6 +452,92 @@ describe('WhatsApp page (spec 168 FR-01, FR-08, FR-09)', () => {
     expect(screen.queryByLabelText(m.waChat_composerLabel())).toBeNull();
   });
 
+  it('ignores the previous gateway’s delayed send refusal when the gateway changes within PRD', async () => {
+    const selection = { accountId: front.accountId, chatId: chat.chatId };
+    let finishSend!: (response: Response) => void;
+    sendAnswer = () => new Promise((resolve) => (finishSend = resolve));
+    const view = render(WhatsAppPage, { props: { data: data({ selection }) as never } });
+    await settle();
+    const composer = () => screen.getByLabelText(m.waChat_composerLabel()) as HTMLTextAreaElement;
+    await fireEvent.input(composer(), { target: { value: 'Old gateway message' } });
+    await fireEvent.submit(composer().closest('form')!);
+    await settle();
+
+    const nextGateway = { ...gateway, id: 'gw-prd-replacement' };
+    await view.rerender({ data: data({ gateway: nextGateway, selection }) as never });
+    await settle();
+    await fireEvent.input(composer(), { target: { value: 'New gateway draft' } });
+    finishSend(Response.json({ code: 'plugin_disabled' }, { status: 404 }));
+    await settle();
+    expect(nav.invalidateAll).not.toHaveBeenCalled();
+    expect(composer().value).toBe('New gateway draft');
+    expect(screen.queryByText('Old gateway message')).toBeNull();
+  });
+
+  it('ignores an old thread Off response while the replacement gateway’s accounts are loading', async () => {
+    const selection = { accountId: front.accountId, chatId: chat.chatId };
+    const view = render(WhatsAppPage, { props: { data: data({ selection }) as never } });
+    await settle();
+    let finishThread!: (response: Response) => void;
+    api.mockImplementationOnce(async () =>
+      Response.json({ gateway, catalog: 'ok', conversations: listRows }),
+    );
+    api.mockImplementationOnce(() => new Promise((resolve) => (finishThread = resolve)));
+    void watch.opts!.refresh().catch(() => undefined);
+    await settle();
+
+    let finishAccounts!: () => void;
+    holdAccounts = new Promise((resolve) => (finishAccounts = resolve));
+    serverChannel = 'dev';
+    await view.rerender({
+      data: data({ channel: 'dev', gateway: devGateway, selection }) as never,
+    });
+    await settle();
+    finishThread(Response.json({ code: 'plugin_disabled' }, { status: 404 }));
+    await settle();
+    finishAccounts();
+    await settle();
+    expect(nav.invalidateAll).not.toHaveBeenCalled();
+    expect(screen.getByLabelText(m.waChat_composerLabel())).toBeTruthy();
+  });
+
+  it('a delayed Off joins the gateway reload without stranding the next view', async () => {
+    const selection = { accountId: front.accountId, chatId: chat.chatId };
+    let finishReload!: () => void;
+    nav.invalidateAll.mockImplementationOnce(
+      () => new Promise((resolve) => (finishReload = resolve)),
+    );
+    let finishSend!: (response: Response) => void;
+    sendAnswer = () => new Promise((resolve) => (finishSend = resolve));
+    const view = render(WhatsAppPage, { props: { data: data({ selection }) as never } });
+    await settle();
+    const composer = () => screen.getByLabelText(m.waChat_composerLabel()) as HTMLTextAreaElement;
+    await fireEvent.input(composer(), { target: { value: 'Pending old send' } });
+    await fireEvent.submit(composer().closest('form')!);
+    await settle();
+
+    serverChannel = 'dev';
+    await watch.opts!.refresh().catch(() => undefined);
+    expect(nav.invalidateAll).toHaveBeenCalledTimes(1);
+    finishSend(Response.json({ code: 'plugin_disabled' }, { status: 404 }));
+    await view.rerender({
+      data: data({ channel: 'dev', gateway: devGateway, selection }) as never,
+    });
+    finishReload();
+    await settle();
+    expect(nav.invalidateAll).toHaveBeenCalledTimes(1);
+    await fireEvent.input(composer(), { target: { value: 'Send on DEV' } });
+    sendAnswer = () => Response.json({ outcome: 'accepted' });
+    await fireEvent.submit(composer().closest('form')!);
+    await settle();
+    const posts = api.mock.calls.filter(([url]) => url === '/api/messages/send');
+    expect(posts).toHaveLength(2);
+    expect(JSON.parse(String(posts[1][1]?.body))).toMatchObject({
+      buildChannel: 'dev',
+      gatewayId: 'gw-dev',
+    });
+  });
+
   it('item 118 r2: a superseded read that answers a control status does not act on the page', async () => {
     const other = { ...front, accountId: '51900000111', masked: '…111', personal: false };
     accounts = [front, other];

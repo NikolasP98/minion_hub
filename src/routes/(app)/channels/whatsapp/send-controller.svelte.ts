@@ -20,10 +20,14 @@ interface Target {
 export interface SendOrigin {
   buildChannel: 'dev' | 'prd';
   gatewayId: string;
+  viewerKey?: string;
 }
 
 const sameOrigin = (a: SendOrigin, b: SendOrigin | null) =>
-  b !== null && a.buildChannel === b.buildChannel && a.gatewayId === b.gatewayId;
+  b !== null &&
+  a.buildChannel === b.buildChannel &&
+  a.gatewayId === b.gatewayId &&
+  a.viewerKey === b.viewerKey;
 
 interface Bubble extends LocalBubble {
   target: Target;
@@ -32,6 +36,7 @@ interface Bubble extends LocalBubble {
   /** The refusal's code (or a gateway refusal's reason) when the send failed. */
   failure: string | null;
   createdAt: number;
+  epoch: number;
   inFlight: boolean;
 }
 
@@ -130,7 +135,10 @@ export class SendController {
   }
 
   get sending(): boolean {
-    return [...this.bubbles.values()].some((b) => b.inFlight);
+    const here = this.deps.origin();
+    return [...this.bubbles.values()].some(
+      (b) => b.inFlight && b.epoch === this.epoch && sameOrigin(b.origin, here),
+    );
   }
 
   /** T-B1: submit creates a pending bubble with a new client ID and posts it. */
@@ -150,6 +158,7 @@ export class SendController {
       origin,
       failure: null,
       createdAt: this.now(),
+      epoch: this.epoch,
       inFlight: false,
     });
     void this.post(clientId);
@@ -193,8 +202,13 @@ export class SendController {
 
   private youngPending(): boolean {
     const now = this.now();
+    const here = this.deps.origin();
     return [...this.bubbles.values()].some(
-      (b) => b.state === 'pending' && now - b.createdAt < PENDING_POLL_WINDOW_MS,
+      (b) =>
+        b.state === 'pending' &&
+        b.epoch === this.epoch &&
+        now - b.createdAt < PENDING_POLL_WINDOW_MS &&
+        sameOrigin(b.origin, here),
     );
   }
 
@@ -212,8 +226,9 @@ export class SendController {
     if (!start) return;
     const wasUnconfirmed = start.state === 'unconfirmed';
     const epoch = this.epoch;
-    const live = () => !this.closed && epoch === this.epoch;
-    this.bubbles.set(clientId, { ...start, inFlight: true });
+    const live = () =>
+      !this.closed && epoch === this.epoch && sameOrigin(start.origin, this.deps.origin());
+    this.bubbles.set(clientId, { ...start, epoch, inFlight: true });
     this.syncPolling();
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), SEND_TIMEOUT_MS);

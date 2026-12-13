@@ -31,6 +31,8 @@
   const canDiagnostics = $derived(canViewPath(DIAGNOSTICS));
   const orgId = $derived((page.data.activeOrgId as string | undefined) ?? null);
   const profileId = $derived(page.data.user?.supabaseId as string | undefined);
+  const viewerKey = $derived(JSON.stringify([orgId, profileId]));
+  const scopeKey = $derived(JSON.stringify([viewerKey, data.channel, gateway?.id]));
 
   // ─── Account set (FR-03) ───
   let accounts = $state<WhatsAppAccount[]>([]);
@@ -57,14 +59,25 @@
   );
   const threads = new SvelteMap<string, ServerThreadRow[]>();
   let threadSeq = 0;
-  /** Off: the organisation switched WhatsApp off; reads wait for the reload. */
-  let off = false;
-  /** Every answer already in flight becomes stale. */
-  function retire() {
-    listSeq++;
-    threadSeq++;
-    accountsSeq++;
+  let generation = 0;
+  let destroyed = false;
+  let reloading = $state(false);
+  // A surviving page needs fresh load data before it reads again. This also prevents
+  // repeating the same recovery if invalidation fails or this load still represents Off.
+  let invalidatedData = $state.raw<PageData | null>(null);
+  const suspended = $derived(reloading || data === invalidatedData);
+
+  function scopeGuard() {
+    const key = scopeKey;
+    const started = generation;
+    return () => !destroyed && !suspended && key === scopeKey && started === generation;
   }
+
+  function retire() {
+    generation++;
+    sender.close();
+  }
+
   const keyOf = (s: Pick<Selection, 'accountId' | 'chatId'>) => `${s.accountId}|${s.chatId}`;
 
   /** The composer text, kept here so a gateway-changed reload does not lose it. */
@@ -76,45 +89,41 @@
   let refreshFailedAt = $state<number | null>(null);
   let lastGoodAt = $state<number | null>(null);
 
-  // m4: reads and sends carry the build channel this page rendered with; a 409 means
-  // another tab moved the browser-wide pick, so the page says so and reloads its data.
   let gatewayChanged = $state(false);
-  class Reloading extends Error {}
-  let reloading = false;
-  function onGatewayChanged() {
-    gatewayChanged = true;
-    if (reloading) return; // one reload per change, however many reads were in flight
-    reloading = true;
-    retire(); // the old channel's answers still in flight never refill the page
+
+  function clearView() {
     accounts = [];
+    catalog = 'ok';
     accountsLoaded = false;
     conversations = [];
     listLoaded = false;
+    hasMore = false;
+    loadingMore = false;
     threads.clear();
-    // The selection and the draft stay: loadAccounts drops them only when the account
-    // is not on the new gateway (review r2).
-    void invalidateAll().finally(() => (reloading = false));
+    newOpen = false;
+    live = false;
+    wasLive = false;
+    lastGoodAt = null;
+    refreshFailedAt = null;
   }
-  // Owner rule (spec 168): with WhatsApp switched off for the organisation the page shows
-  // no chats or composer. A read or send answering plugin_disabled empties the page and
-  // reloads it; the load then answers 404.
-  function onPluginOff() {
-    sender.close(); // no timer re-arms and no settle refresh after Off
-    off = true; // no new reads until the reload keeps the page
-    retire(); // answers already in flight are stale: they never refill the page
-    accounts = [];
-    conversations = [];
-    threads.clear();
-    selected = null;
-    draft = '';
-    if (reloading) return;
+
+  /** One load owns recovery. Both control replies retire every request from this view. */
+  function recover(reason: 'gateway_changed' | 'plugin_disabled') {
+    if (destroyed || suspended) return;
+    if (reason === 'gateway_changed') gatewayChanged = true;
+    else {
+      selected = null;
+      draft = '';
+    }
+    invalidatedData = data;
     reloading = true;
-    void invalidateAll().finally(() => {
-      reloading = false;
-      if (destroyed) return;
-      off = false; // the reload kept the page: the switch is on again
-      sender.reopen();
-    });
+    retire();
+    clearView();
+    // An Off load answers 404 and unmounts the page. If a new load keeps it mounted,
+    // the lifecycle below reopens it after invalidation settles.
+    void invalidateAll()
+      .catch(() => undefined)
+      .finally(() => (reloading = false));
   }
   const FAILURE_NOTES: Record<string, () => string> = {
     no_listener: m.waChat_failNotLinked,
@@ -127,19 +136,19 @@
   const sender = new SendController({
     fetch: (...args) => fetch(...args),
     origin: () =>
-      data.gateway ? { buildChannel: data.channel, gatewayId: data.gateway.id } : null,
-    onGatewayChanged,
-    onPluginOff,
+      gateway && !suspended
+        ? { buildChannel: data.channel, gatewayId: gateway.id, viewerKey }
+        : null,
+    onGatewayChanged: () => recover('gateway_changed'),
+    onPluginOff: () => recover('plugin_disabled'),
     noteFor: (failure) => FAILURE_NOTES[failure]?.() ?? null,
-    onSettled: () => void refreshAll(true),
+    onSettled: () => void refreshAll(true).catch(() => undefined),
     onPoll: () => {
-      if (selected) void loadThread(selected, true);
+      if (selected) void loadThread(selected, true).catch(() => undefined);
     },
   });
-  let destroyed = false;
   onDestroy(() => {
     destroyed = true;
-    sender.close();
     retire();
   });
 
@@ -202,36 +211,33 @@
     fresh: boolean,
     current: () => boolean,
   ): Promise<Record<string, unknown> | null> {
-    const live = () => !destroyed && !off && current();
-    if (!live()) return null;
+    if (!current()) return null;
     const res = await fetch(`${url}&buildChannel=${data.channel}`, fresh ? NO_CACHE : undefined);
-    if (!live()) return null;
+    if (!current()) return null;
     if (res.status === 409) {
-      onGatewayChanged();
-      throw new Reloading();
+      recover('gateway_changed');
+      return null;
     }
     if (res.status === 404) {
       const body = (await res.json().catch(() => null)) as { code?: unknown } | null;
-      if (!live()) return null;
+      if (!current()) return null;
       if (body?.code === 'plugin_disabled') {
-        onPluginOff();
-        throw new Reloading();
+        recover('plugin_disabled');
+        return null;
       }
     }
     if (!res.ok) throw new Error(`GET ${res.status}`);
     const body = (await res.json()) as Record<string, unknown>;
-    return live() ? body : null;
+    return current() ? body : null;
   }
 
   /** True when this answer was committed; false when a newer generation retired it. */
   async function loadAccounts(fresh = false): Promise<boolean> {
     const seq = ++accountsSeq;
-    const body = await getJson(
-      '/api/messages?view=accounts&channel=whatsapp',
-      fresh,
-      () => seq === accountsSeq,
-    );
-    if (!body) return false;
+    const inScope = scopeGuard();
+    const current = () => inScope() && seq === accountsSeq;
+    const body = await getJson('/api/messages?view=accounts&channel=whatsapp', fresh, current);
+    if (!body || !current()) return false;
     accounts = (body.accounts as WhatsAppAccount[]) ?? [];
     catalog = body.catalog === 'unavailable' ? 'unavailable' : 'ok';
     accountsLoaded = true;
@@ -259,9 +265,11 @@
   /** Reload the list from the top, keeping as many rows as are shown (max 100). */
   async function loadList(fresh = false) {
     const seq = ++listSeq;
+    const inScope = scopeGuard();
+    const current = () => inScope() && seq === listSeq;
     const limit = Math.min(100, Math.max(PAGE, conversations.length));
-    const body = await getJson(listUrl(limit, 0), fresh, () => seq === listSeq);
-    if (!body) return; // T-L6: an older scope's answer
+    const body = await getJson(listUrl(limit, 0), fresh, current);
+    if (!body || !current()) return; // T-L6: an older scope's answer
     const rows = (body.conversations as ScopedConversation[]) ?? [];
     conversations = rows;
     hasMore = rows.length === limit;
@@ -269,37 +277,49 @@
   }
 
   async function loadMore() {
-    if (loadingMore) return;
+    if (loadingMore || suspended) return;
     loadingMore = true;
     const seq = listSeq;
+    const inScope = scopeGuard();
+    const current = () => inScope() && seq === listSeq;
     try {
-      const body = await getJson(listUrl(PAGE, conversations.length), false, () => seq === listSeq);
-      if (!body) return;
+      const body = await getJson(listUrl(PAGE, conversations.length), false, current);
+      if (!body || !current()) return;
       const rows = (body.conversations as ScopedConversation[]) ?? [];
       const seen = new Set(conversations.map((c) => keyOf(c)));
       conversations = [...conversations, ...rows.filter((r) => !seen.has(keyOf(r)))];
       hasMore = rows.length === PAGE;
     } finally {
-      loadingMore = false;
+      if (inScope()) loadingMore = false;
     }
   }
 
   async function loadThread(sel: Selection, fresh = false) {
     if (sel.to && !threads.has(keyOf(sel)) && !fresh) return;
     const seq = ++threadSeq;
+    const inScope = scopeGuard();
+    const current = () => inScope() && seq === threadSeq;
     const q = new URLSearchParams({
       view: 'thread',
       scope: 'whatsapp',
       accountId: sel.accountId,
       chatId: sel.chatId,
     });
-    const body = await getJson(`/api/messages?${q}`, fresh, () => seq === threadSeq);
-    if (!body) return;
+    const body = await getJson(`/api/messages?${q}`, fresh, current);
+    if (!body || !current()) return;
     threads.set(keyOf(sel), (body.messages as ServerThreadRow[]) ?? []);
   }
 
   async function refreshAll(fresh: boolean) {
-    await Promise.all([loadList(fresh), selected ? loadThread(selected, fresh) : undefined]);
+    const inScope = scopeGuard();
+    if (!inScope()) return;
+    try {
+      await Promise.all([loadList(fresh), selected ? loadThread(selected, fresh) : undefined]);
+    } catch (e) {
+      if (inScope()) throw e;
+      return;
+    }
+    if (!inScope()) return;
     refreshFailedAt = null;
     lastGoodAt = Date.now();
   }
@@ -314,6 +334,7 @@
   function changeFilter(next: string) {
     gatewayChanged = false;
     filter = next;
+    threadSeq++;
     selected = null;
     draft = '';
     conversations = [];
@@ -365,19 +386,41 @@
     syncUrl();
   }
 
-  // ─── Lifecycle: data when there is a gateway; one watcher for the page ───
-  $effect(() => {
-    if (!gateway) return; // SC-01e: no gateway, no data query
-    void data.channel; // m4: a reload onto the other build channel refills the page
+  // Retire before rendering or starting reads for another viewer, build channel or gateway.
+  let mountedScope: string | undefined;
+  let mountedViewer: string | undefined;
+  $effect.pre(() => {
+    const nextScope = scopeKey;
+    const nextViewer = viewerKey;
     untrack(() => {
+      if (mountedScope !== undefined && mountedScope !== nextScope) {
+        retire();
+        clearView();
+        if (mountedViewer !== nextViewer) {
+          selected = null;
+          filter = '';
+          draft = '';
+        }
+      }
+      mountedScope = nextScope;
+      mountedViewer = nextViewer;
+    });
+  });
+
+  $effect(() => {
+    if (!gateway || suspended) return;
+    void scopeKey;
+    untrack(() => {
+      sender.reopen();
+      const inScope = scopeGuard();
       void loadAccounts()
         .then(async (committed) => {
-          if (!committed) return; // retired: Off, teardown or a newer load owns the page
+          if (!committed || !inScope()) return;
           await Promise.all([loadList(), selected ? loadThread(selected) : undefined]);
-          lastGoodAt = Date.now();
+          if (inScope()) lastGoodAt = Date.now();
         })
-        .catch((e) => {
-          if (e instanceof Reloading) return; // the reload refills the page
+        .catch(() => {
+          if (!inScope()) return;
           accountsLoaded = true;
           listLoaded = true;
         });
@@ -385,17 +428,24 @@
   });
 
   $effect(() => {
-    if (!gateway || !orgId) return;
+    if (!gateway || !orgId || suspended) return;
+    void scopeKey;
+    const inScope = untrack(scopeGuard);
     const watcher = watchMessageChanges({
       orgId,
       profileId,
       fallbackMs: 15_000,
-      refresh: () => refreshAll(true),
+      refresh: async () => {
+        if (inScope()) await refreshAll(true);
+      },
       onStatus: (isLive) => {
+        if (!inScope()) return;
         live = isLive;
         if (isLive) wasLive = true;
       },
-      onRefreshError: () => (refreshFailedAt = Date.now()),
+      onRefreshError: () => {
+        if (inScope()) refreshFailedAt = Date.now();
+      },
     });
     return () => watcher.stop();
   });
