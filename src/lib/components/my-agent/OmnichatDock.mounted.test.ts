@@ -189,11 +189,11 @@ describe('home dock message freshness', () => {
     await advance(150);
     expect(release).toBeTypeOf('function');
     await fireEvent.click(screen.getByText('Fixture customer'));
-    const textarea = view.container.querySelector('textarea')!;
-    await fireEvent.input(textarea, { target: { value: 'Unsaved WhatsApp draft' } });
+    const replyInput = screen.getByRole('textbox');
+    await fireEvent.input(replyInput, { target: { value: 'Unsaved WhatsApp draft' } });
     page.data.instagramState = { enabled: false, revision: '1' };
     await advance(150);
-    expect(view.container.querySelector('textarea')?.value).toBe('Unsaved WhatsApp draft');
+    expect(view.container.querySelector<HTMLInputElement>('.reply-input')?.value).toBe('Unsaved WhatsApp draft');
     page.data.instagramState = { enabled: true, revision: '2' };
     release?.(
       Response.json({
@@ -207,7 +207,7 @@ describe('home dock message freshness', () => {
       }),
     );
     await advance(150);
-    expect(view.container.querySelector('textarea')?.value).toBe('Unsaved WhatsApp draft');
+    expect(view.container.querySelector<HTMLInputElement>('.reply-input')?.value).toBe('Unsaved WhatsApp draft');
     expect(screen.queryByText('Late Instagram preview')).toBeNull();
     expect(screen.queryByText('Late IG')).toBeNull();
   });
