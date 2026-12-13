@@ -13,6 +13,7 @@
 // reactive because the backing store is `$state`.
 
 import { sendRequest } from '$lib/services/gateway.svelte';
+import { channelShown } from '$lib/state/whatsapp-switch.svelte';
 import { conn } from '$lib/state/gateway';
 import { gatewayMethodAllowed } from '$lib/services/gateway/platform-admin-methods';
 
@@ -52,7 +53,7 @@ const store = $state({
 
 // ── Plugins ──────────────────────────────────────────────────────────────────
 export function channelPlugins(): ChannelPlugin[] {
-  return store.plugins;
+  return store.plugins.filter(({ id }) => channelShown(id));
 }
 
 export async function ensureChannelPlugins(): Promise<void> {
@@ -115,11 +116,11 @@ export async function ensureChannelStatus(): Promise<void> {
 }
 
 export function accountsFor(channel: string): ChannelAccount[] {
-  return store.accountsByChannel[channel] ?? [];
+  return channelShown(channel) ? (store.accountsByChannel[channel] ?? []) : [];
 }
 
 export function defaultAccountFor(channel: string): string | undefined {
-  return store.defaultByChannel[channel];
+  return channelShown(channel) ? store.defaultByChannel[channel] : undefined;
 }
 
 // ── Registered identities (user ↔ channel links) ─────────────────────────────
@@ -151,5 +152,5 @@ export async function ensureRegisteredIdentities(): Promise<void> {
 }
 
 export function identitiesFor(channel: string): RegisteredIdentity[] {
-  return store.identities.filter((i) => i.channel === channel);
+  return channelShown(channel) ? store.identities.filter((i) => i.channel === channel) : [];
 }

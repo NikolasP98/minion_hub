@@ -9,6 +9,10 @@ import {
   listContactChannels,
   type RankFilters,
 } from '$server/services/crm-contacts.service';
+import {
+  hideRankedContactChannels,
+  visibleRosterChannelFilter,
+} from '$server/services/crm-channel-visibility';
 import { matchingAutoTagIds } from '$server/services/crm-scoring';
 import { ServerTiming } from '$lib/server/server-timing';
 import { loadCustomPropertyBundle } from '$server/services/custom-property-bundle.service';
@@ -104,35 +108,40 @@ export const load: PageServerLoad = async ({ locals, depends, parent, url, setHe
   // Server-mode page (spec 2026-08-13 §S5): ONE page of rows, never the
   // roster — the old full-roster path shipped a 12MB devalue payload per
   // visit. Every later interaction is a scoped GET /api/crm/contacts.
-  const parentP = parent();
+  const parentData = await parent();
+  const hidden = parentData.whatsappEnabled === false ? ['whatsapp'] : [];
   const [ownerId, maskSensitive] = await timing.measure('crm_authz', () =>
     Promise.all([ownerFilter(locals, 'crm'), shouldMaskSensitive(locals, 'crm')]),
   );
   // Finance decoration is FINANCE data: without finance view the rank query never joins it (spec 039).
   const finDenied = isDenied(await datasetCtx(locals, 'finance'));
+  const requested = filtersFromUrl(url.searchParams);
   const filters: RankFilters = {
-    ...filtersFromUrl(url.searchParams),
+    ...requested,
+    channel: visibleRosterChannelFilter(requested.channel, hidden),
     ownerId,
     maskSensitive,
     withoutFinance: finDenied,
   };
 
-  const [pageRes, tags, metaKeys, channels, parentData] = await Promise.all([
+  const [pageRes, tags, metaKeys, channels] = await Promise.all([
     timing.measure('crm_rank', () => rankContactsPageCached(ctx, filters)),
     timing.measure('crm_tags', () => listTags(ctx, 'crm')),
     // Meta columns come from the org-wide distinct-key set, not from scanning
     // shipped rows (the page only has 100 of them now).
     timing.measure('crm_meta', () => getMetaKeys(ctx)),
     timing.measure('crm_channels', () => listContactChannels(ctx)),
-    timing.measure('crm_parent', () => parentP),
   ]);
 
   // Decorate ONLY the returned page — mirrors GET /api/crm/contacts so SSR and
   // client-fetched pages are shape-identical.
   const autoTags = tags.filter((t) => t.kind === 'auto' && t.rule != null);
-  const withAutoTags = autoTags.length
-    ? pageRes.rows.map((c) => ({ ...c, auto_tag_ids: matchingAutoTagIds(c, autoTags) }))
-    : pageRes.rows;
+  const withAutoTags = pageRes.rows.map((row) =>
+    hideRankedContactChannels(
+      autoTags.length ? { ...row, auto_tag_ids: matchingAutoTagIds(row, autoTags) } : row,
+      hidden,
+    ),
+  );
   // Personal orgs de-emphasize the sales funnel (WP2). Finance decoration is
   // already page-bounded in the rank query; hide it here without a second scan.
   const financeEnabled = parentData.activeOrgKind !== 'personal' && pageRes.financeEnabled;
@@ -154,7 +163,7 @@ export const load: PageServerLoad = async ({ locals, depends, parent, url, setHe
       total: pageRes.total ?? pageRes.rows.length,
       tags,
       metaKeys,
-      channels,
+      channels: channels.filter((channel) => !hidden.includes(channel)),
       orgId: ctx.tenantId,
       financeEnabled,
       pageSize: PAGE_SIZE,

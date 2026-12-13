@@ -27,6 +27,18 @@ export function effectiveChannels(
   return [];
 }
 
+export function hideReminderChannels(
+  config: SchedReminderConfig,
+  hidden: readonly string[],
+): SchedReminderConfig {
+  if (!hidden.length) return config;
+  return {
+    ...config,
+    channels: effectiveChannels(config).filter(({ channel }) => !hidden.includes(channel)),
+    ...(hidden.includes(config.channel) && { channel: '', accountId: null }),
+  };
+}
+
 /** Read the org's reminder config, or a default-off shape when absent. */
 export async function getReminderConfig(ctx: CoreCtx): Promise<SchedReminderConfig> {
   const rows = await withOrgCore(ctx, (tx) =>

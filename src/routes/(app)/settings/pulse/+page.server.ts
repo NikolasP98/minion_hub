@@ -4,7 +4,8 @@ import { requireAuth } from '$server/auth/authorize';
 import { requireDataset } from '$server/auth/dataset-ctx';
 import { requireOrgCapability } from '$server/services/rbac.service';
 import { getTenant } from '$server/services/tenant.service';
-import { getSettings } from '$server/services/pulse.service';
+import { whatsAppEnabledForCtx } from '$server/services/whatsapp-switch.service';
+import { getSettings, hideWhatsAppPulseSettings } from '$server/services/pulse.service';
 
 export const load: PageServerLoad = async ({ locals, depends }) => {
   requireAuth(locals);
@@ -17,5 +18,6 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
   const tenant = await getTenant({ tenantId: ctx.tenantId } as Parameters<typeof getTenant>[0]);
   if (tenant?.kind === 'business') throw error(404, 'Not found');
   depends('settings:pulse');
-  return { settings: await getSettings(ctx) };
+  const [settings, on] = await Promise.all([getSettings(ctx), whatsAppEnabledForCtx(ctx)]);
+  return { settings: on ? settings : hideWhatsAppPulseSettings(settings) };
 };

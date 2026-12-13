@@ -29,6 +29,9 @@
   const PAGE = 25;
   const LIST_POLL_MS = 60_000;
   const THREAD_POLL_MS = 15_000;
+  // An open thread is rechecked even while Realtime is live, so a channel switched off
+  // reaches a continuously visible display that never loses focus.
+  const THREAD_LIVE_RECHECK_MS = 60_000;
   // A DB commit can reach Broadcast before the server busts its message cache.
   const FRESH_READ: RequestInit = {
     cache: 'no-store',
@@ -81,6 +84,16 @@
   );
   const orgId = $derived(canRead ? (page.data.activeOrgId ?? null) : null);
   const viewerId = $derived(page.data.user?.supabaseId ?? page.data.user?.id);
+  const switchGatewayId = $derived(page.data.whatsappSwitchGatewayId ?? null);
+  let visibilityGeneration = 0;
+
+  function visibilityGuard() {
+    const generation = visibilityGeneration;
+    const gateway = switchGatewayId;
+    const on = whatsappOn();
+    return () =>
+      generation === visibilityGeneration && gateway === switchGatewayId && on === whatsappOn();
+  }
   const initialCache = untrack(() =>
     browser ? cacheFor(orgId, viewerId) : createDockCache(orgId, viewerId),
   );
@@ -121,7 +134,11 @@
   // empty selection = all.
   // Owner rule (spec 168): WhatsApp switched off for the organisation leaves the dock at once;
   // the next read drops it server-side too.
-  const shown = $derived(whatsappOn() ? convos : convos.filter((c) => c.channel !== 'whatsapp'));
+  // Channels this dock's own reads or replies found switched off (404 plugin_disabled),
+  // before the layout's switch value catches up.
+  let offChannels = $state<string[]>([]);
+  const hiddenChannels = $derived(whatsappOn() ? offChannels : [...offChannels, 'whatsapp']);
+  const shown = $derived(convos.filter((c) => !hiddenChannels.includes(c.channel)));
   const channels = $derived([...new Set(shown.map((c) => c.channel))].sort());
   let chanSel = $state<string[]>([]);
   const effectiveSel = $derived(chanSel.filter((s) => channels.includes(s)));
@@ -157,6 +174,7 @@
       hasMore = scope.hasMore;
       loadingMore = false;
       chanSel = [];
+      offChannels = [];
       selected = null;
       thread = [];
       threadLoading = false;
@@ -167,19 +185,21 @@
   async function refresh() {
     const cache = scope;
     if (!cache.orgId || !isCurrent(cache)) return;
+    const visible = visibilityGuard();
     const requestId = cache.requests.begin('conversations');
     try {
       const res = await fetch(`/api/messages?view=conversations&limit=${PAGE}`, FRESH_READ);
       if (res.status === 403) denyRead(cache);
       if (!res.ok) return;
       const page = ((await res.json()).conversations ?? []) as RecentConversation[];
-      if (!isCurrent(cache) || !cache.requests.isLatest('conversations', requestId)) return;
+      if (!isCurrent(cache) || !visible() || !cache.requests.isLatest('conversations', requestId))
+        return;
       // Replace the first page, keep any load-more tail (deduped — a thread that
       // moved up into page 1 is dropped from the tail).
       const tail = convos
         .slice(PAGE)
         .filter((c) => !page.some((p) => threadKey(p) === threadKey(c)));
-      convos = [...page, ...tail];
+      convos = [...page, ...tail].filter((row) => !hiddenChannels.includes(row.channel));
       loaded = true;
       if (tail.length === 0) hasMore = page.length === PAGE;
       cache.convos = convos;
@@ -196,15 +216,21 @@
     const cache = scope;
     if (!cache.orgId || !isCurrent(cache) || loadingMore) return;
     loadingMore = true;
+    const visible = visibilityGuard();
     try {
+      // The server paginates over the list without switched-off channels; a retained
+      // WhatsApp tail must not push the offset past unseen rows of other channels.
       const res = await fetch(
-        `/api/messages?view=conversations&limit=${PAGE}&offset=${convos.length}`,
+        `/api/messages?view=conversations&limit=${PAGE}&offset=${shown.length}`,
       );
       if (res.status === 403) denyRead(cache);
       if (!res.ok) return;
       const page = ((await res.json()).conversations ?? []) as RecentConversation[];
-      if (!isCurrent(cache)) return;
-      const fresh = page.filter((p) => !convos.some((c) => threadKey(c) === threadKey(p)));
+      if (!isCurrent(cache) || !visible()) return;
+      const fresh = page.filter(
+        (p) =>
+          !hiddenChannels.includes(p.channel) && !convos.some((c) => threadKey(c) === threadKey(p)),
+      );
       convos = [...convos, ...fresh];
       hasMore = page.length === PAGE;
       cache.convos = convos;
@@ -220,6 +246,7 @@
     const cache = scope;
     if (!cache.orgId || !isCurrent(cache)) return;
     const key = threadKey(c);
+    const visible = visibilityGuard();
     const requestId = cache.requests.begin(key);
     try {
       const q = new URLSearchParams({
@@ -230,10 +257,15 @@
       });
       const res = await fetch(`/api/messages?${q}`, FRESH_READ);
       if (res.status === 403) denyRead(cache);
+      if (await pluginOff(res)) {
+        if (visible() && cache.requests.isLatest(key, requestId)) channelOff(cache, c.channel);
+        return;
+      }
       if (!res.ok) return;
       const rows = ((await res.json()).messages ?? []) as OmnichatThreadMessage[];
       const asc = rows.slice().reverse();
       if (!isCurrent(cache) || !cache.requests.isLatest(key, requestId)) return;
+      if (!visible() || hiddenChannels.includes(c.channel)) return;
 
       // Merge against this conversation's cache, never whichever thread happens
       // to be visible after navigation while the request was in flight.
@@ -262,23 +294,53 @@
     selected = c;
     thread = scope.threads.get(threadKey(c)) ?? [];
     threadLoading = thread.length === 0;
-    messageRefresh?.setFallbackMs(THREAD_POLL_MS);
+    messageRefresh?.setFallbackMs(THREAD_POLL_MS, THREAD_LIVE_RECHECK_MS);
     void refreshThread(c);
+  }
+
+  async function pluginOff(res: Response) {
+    if (res.status !== 404) return false;
+    const body = (await res.json().catch(() => null)) as { code?: unknown } | null;
+    return body?.code === 'plugin_disabled';
+  }
+
+  // A thread read or reply answered 404 plugin_disabled: the channel is switched off for the
+  // organisation. Its open thread, composer, draft and cached bubbles go now, without waiting
+  // for a focus recheck; the layout reload then carries the switch to the rest of the Hub.
+  function purgeChannel(channel: string) {
+    convos = convos.filter((row) => row.channel !== channel);
+    scope.convos = convos;
+    for (const key of scope.threads.keys())
+      if (key.startsWith(`${channel}:`)) scope.threads.delete(key);
+    if (selected?.channel === channel) {
+      thread = [];
+      threadLoading = false;
+      backToList();
+    }
+  }
+
+  function channelOff(cache: typeof initialCache, channel: string) {
+    if (!isCurrent(cache) || offChannels.includes(channel)) return;
+    visibilityGeneration++;
+    offChannels = [...offChannels, channel];
+    purgeChannel(channel);
+    void invalidate('app:plugins');
   }
 
   // The switch flipped (this tab's toggle or a focus recheck): an open WhatsApp thread and its
   // draft close, and the list reloads either way so a re-enabled WhatsApp comes back.
-  let lastWhatsAppOn: boolean | undefined;
+  let previousSwitch: string | undefined;
   $effect(() => {
     const on = whatsappOn();
+    const key = JSON.stringify([switchGatewayId, on]);
     untrack(() => {
-      if (lastWhatsAppOn === undefined || lastWhatsAppOn === on) {
-        lastWhatsAppOn = on;
-        return;
-      }
-      lastWhatsAppOn = on;
-      if (!on && selected?.channel === 'whatsapp') backToList();
-      else void refresh();
+      if (previousSwitch === key) return;
+      const initialized = previousSwitch !== undefined;
+      previousSwitch = key;
+      visibilityGeneration++;
+      offChannels = [];
+      if (!on) purgeChannel('whatsapp');
+      if (initialized) void refresh();
     });
   });
 
@@ -295,6 +357,7 @@
     const text = draft.trim();
     if (!cache.orgId || !isCurrent(cache) || !c || !text) return;
     const key = threadKey(c);
+    const visible = visibilityGuard();
     const clientId = `omni-send:${c.chatId}:${Date.now()}-${sendSeq++}`;
     const bubble: OmnichatThreadMessage = {
       clientId,
@@ -314,8 +377,12 @@
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ channel: c.channel, chatId: c.chatId, text, clientId }),
       });
+      if (await pluginOff(res)) {
+        if (visible()) channelOff(cache, c.channel);
+        return;
+      }
       if (!res.ok) throw new Error(String(res.status));
-      if (!isCurrent(cache)) return;
+      if (!isCurrent(cache) || hiddenChannels.includes(c.channel)) return;
       const settled = settleOptimisticMessage(
         cache.threads.get(key) ?? optimistic,
         clientId,
@@ -325,7 +392,7 @@
       if (selected && threadKey(selected) === key) thread = settled;
       void refresh();
     } catch {
-      if (!isCurrent(cache)) return;
+      if (!isCurrent(cache) || hiddenChannels.includes(c.channel)) return;
       const settled = settleOptimisticMessage(cache.threads.get(key) ?? optimistic, clientId, true);
       cache.threads.set(key, settled);
       if (selected && threadKey(selected) === key) thread = settled;
@@ -339,6 +406,7 @@
       orgId: activeOrg,
       profileId: page.data.user?.supabaseId,
       fallbackMs: untrack(() => (selected ? THREAD_POLL_MS : LIST_POLL_MS)),
+      liveMs: untrack(() => (selected ? THREAD_LIVE_RECHECK_MS : undefined)),
       refresh: () => (selected ? refreshThread(selected) : refresh()),
     });
     messageRefresh = watcher;

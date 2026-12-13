@@ -3,6 +3,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const mockGetCoreCtx = vi.fn();
 vi.mock('$server/auth/core-ctx', () => ({ getCoreCtx: () => mockGetCoreCtx() }));
 
+const mockHidden = vi.fn(async (): Promise<string[]> => []);
+vi.mock('$server/services/whatsapp-switch.service', () => ({
+  hiddenChannelsFor: () => mockHidden(),
+}));
+
 const mockOwnerFilter = vi.fn(async () => undefined);
 const mockShouldMask = vi.fn(async () => false);
 vi.mock('$server/services/rbac.service', () => ({
@@ -78,6 +83,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockGetCoreCtx.mockResolvedValue({ tenantId: 't1' });
   mockOwnerFilter.mockResolvedValue(undefined);
+  mockHidden.mockResolvedValue([]);
   mockShouldMask.mockResolvedValue(false);
   mockListTags.mockResolvedValue([]);
   mockLoadCustomPropertyBundle.mockResolvedValue({
@@ -300,4 +306,26 @@ describe('GET /api/crm/contacts?fresh=1', () => {
       expect('fresh' in body).toBe(false);
     },
   );
+});
+
+it('removes Off WhatsApp from roster rows and from a mixed requested channel filter', async () => {
+  mockHidden.mockResolvedValue(['whatsapp']);
+  const person = {
+    ...row('c1'),
+    channels: ['whatsapp', 'telegram'],
+    identities: [
+      ...row('c1').identities,
+      { channel: 'telegram', externalId: 'friend', handle: null },
+    ],
+  };
+  mockRankContactsPage.mockResolvedValue({ rows: [person], total: 1, hasMore: false });
+  const response = await callGET('?channel=whatsapp,telegram');
+  expect(mockRankContactsPage).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ channel: 'telegram' }),
+  );
+  expect((await response.json()).contacts[0]).toMatchObject({
+    channels: ['telegram'],
+    identities: [{ channel: 'telegram', externalId: 'friend' }],
+  });
 });

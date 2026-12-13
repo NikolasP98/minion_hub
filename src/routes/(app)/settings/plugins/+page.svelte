@@ -19,6 +19,7 @@
   import PluginIframe from '$lib/plugins/PluginIframe.svelte';
   import type { Theme } from '$lib/plugins/bridge-protocol';
   import { setPluginEnabled } from '$lib/state/plugin-nav.svelte';
+  import { whatsappOn } from '$lib/state/whatsapp-switch.svelte';
   import { PLUGIN_RPC, gatewayMethodAllowed } from '$lib/services/gateway/platform-admin-methods';
   import type { PageData } from './$types';
 
@@ -111,6 +112,8 @@
     configEnabled?: boolean;
     orgEnabled?: boolean;
   }): boolean {
+    if (entry.pluginId === 'whatsapp' && typeof page.data.whatsappEnabled === 'boolean')
+      return whatsappOn();
     if (entry.pluginId in enabledOverrides) return enabledOverrides[entry.pluginId];
     // Per-org state is the source of truth (the toggle is org-scoped). Fall back
     // to the global soft master, then load-level enabled, for older gateways.
@@ -132,6 +135,8 @@
         toggleError = m.pluginsPage_toggleForbidden();
         return false;
       }
+      // The WhatsApp switch is persisted before gateway sync, which can fail afterward.
+      if (entry.pluginId === 'whatsapp') await invalidate('app:plugins');
       const body = (await res.json()) as {
         ok?: boolean;
         restartRequired?: boolean;
@@ -142,13 +147,10 @@
         toggleError = body.error ?? body.errors?.join('; ') ?? `HTTP ${res.status}`;
         return false;
       }
-      enabledOverrides = { ...enabledOverrides, [entry.pluginId]: next };
-      // Reflect the per-org change in the shared nav store so the side-menu
-      // dims/undims this plugin reactively — no reload, no gateway restart.
-      setPluginEnabled(entry.pluginId, next);
-      // Spec 168 owner rule: every WhatsApp surface reads the layout's switch; reload only
-      // that bundle so this page and its iframe stay.
-      if (entry.pluginId === 'whatsapp') void invalidate('app:plugins');
+      if (entry.pluginId !== 'whatsapp') {
+        enabledOverrides = { ...enabledOverrides, [entry.pluginId]: next };
+        setPluginEnabled(entry.pluginId, next);
+      }
       if (body.restartRequired) restartRequired = true;
       return true;
     });
@@ -398,32 +400,33 @@
             {#if current}
               {@const on = enabledOpt.get(current.pluginId, effectiveEnabled(current))}
               {@const busy = enabledOpt.isPending(current.pluginId)}
+              {@const showSettings = current.pluginId !== 'whatsapp' || (on && whatsappOn())}
               <div class="flex items-center justify-end gap-3 border-b border-border px-4 py-2">
-                {#if saveSaving}
+                {#if showSettings && saveSaving}
                   <span class="flex items-center gap-1.5 text-xs">
                     <Loader2 size={iconSizes.xs} class="animate-spin text-muted-foreground" />
                     <span class="text-muted-foreground">{m.pluginsPage_saving()}</span>
                   </span>
-                {:else if saveError}
+                {:else if showSettings && saveError}
                   <span class="flex items-center gap-1.5 text-xs">
                     <AlertTriangle size={iconSizes.xs} class="text-destructive" />
                     <span class="text-destructive">{saveError}</span>
                   </span>
-                {:else if saveOk}
+                {:else if showSettings && saveOk}
                   <span class="flex items-center gap-1.5 text-xs">
                     <Check size={iconSizes.xs} class="text-success" />
                     <span class="text-foreground"
                       >{saveRestart ? m.pluginsPage_savedRestart() : m.pluginsPage_saved()}</span
                     >
                   </span>
-                {:else if saveDirty}
+                {:else if showSettings && saveDirty}
                   <span class="flex items-center gap-1.5 text-xs">
                     <span class="inline-block h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true"
                     ></span>
                     <span class="text-muted-foreground">{m.pluginsPage_unsavedChanges()}</span>
                   </span>
                 {/if}
-                {#if saveDirty || saveSaving}
+                {#if showSettings && (saveDirty || saveSaving)}
                   <Button
                     variant="primary"
                     size="sm"
@@ -461,7 +464,7 @@
               {/if}
               <div class="flex min-h-0 flex-1 flex-col">
                 <!-- Spec 045: a plugin's settings frame saves over plugin RPCs (gateway admin). -->
-                {#if gatewayMethodAllowed(PLUGIN_RPC)}
+                {#if showSettings && gatewayMethodAllowed(PLUGIN_RPC)}
                   {#key current.pluginId + ':' + current.entrypoint}
                     <PluginIframe
                       pluginId={current.pluginId}

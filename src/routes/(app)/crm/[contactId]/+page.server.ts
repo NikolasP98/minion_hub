@@ -10,6 +10,10 @@ import {
   rankContacts,
   listTags,
 } from '$server/services/crm-contacts.service';
+import {
+  hideContactChannels,
+  hideRankedContactChannels,
+} from '$server/services/crm-channel-visibility';
 import { evaluateTagRule } from '$server/services/crm-scoring';
 import { contactFinanceSummary, contactCashflow } from '$server/services/crm-finance.service';
 import { contactConnections } from '$server/services/connections.service';
@@ -54,11 +58,24 @@ export const load: PageServerLoad = async ({ locals, params, depends, parent }) 
     shouldMaskSensitive(locals, 'crm'),
     shouldMaskSensitive(locals, 'scheduling'),
   ]);
-  const record = await getContact(ctx, id, ownerId, maskPii);
-  if (!record) throw error(404, 'Contact not found');
+  const [rawRecord, hiddenChannels] = await Promise.all([
+    getContact(ctx, id, ownerId, maskPii),
+    hiddenChannelsFor(locals),
+  ]);
+  if (!rawRecord) throw error(404, 'Contact not found');
+  // Owner rule (spec 168): a channel switched off for the organisation (WhatsApp) shows no
+  // messages, tab, identity row or composer here, through the same projection as
+  // GET /api/crm/contacts/[id]. The contact's phone field is CRM data and stays.
+  const record = hideContactChannels(rawRecord, hiddenChannels);
+  const hiddenWa = hiddenChannels.includes('whatsapp')
+    ? rawRecord.identities.find((i) => i.channel === 'whatsapp')
+    : undefined;
+  const phoneIdentity = hiddenWa
+    ? { externalId: hiddenWa.externalId, handle: hiddenWa.handle }
+    : null;
 
-  const [timelineAll, contactTags, allTags, ranked, hiddenChannels] = await Promise.all([
-    getContactTimeline(ctx, id, 200),
+  const [timeline, contactTags, allTags, ranked] = await Promise.all([
+    getContactTimeline(ctx, id, 200, hiddenChannels),
     getContactTags(ctx, id),
     listTags(ctx, 'crm'),
     // Same principal scope as `getContact` above — an unscoped/masked `score`
@@ -71,18 +88,10 @@ export const load: PageServerLoad = async ({ locals, params, depends, parent }) 
       maskSensitive: maskPii,
       withoutFinance: isDenied(fin),
     }),
-    hiddenChannelsFor(locals),
   ]);
-  // Owner rule (spec 168): a channel switched off for the organisation (WhatsApp) shows no
-  // messages, tab, identity row or composer here; the contact's phone field is CRM data and stays.
-  const timeline = hiddenChannels.length
-    ? timelineAll.filter(
-        (row) => !(row.kind === 'message' && hiddenChannels.includes(String(row.channel))),
-      )
-    : timelineAll;
 
   // Auto-tags are derived live from the scored row (never stored as contact_tags).
-  const score = ranked[0] ?? null;
+  const score = ranked[0] ? hideRankedContactChannels(ranked[0], hiddenChannels) : null;
   const autoTags = score
     ? allTags.filter(
         (t) => t.kind === 'auto' && t.rule != null && evaluateTagRule(t.rule, score as never),
@@ -136,6 +145,8 @@ export const load: PageServerLoad = async ({ locals, params, depends, parent }) 
       contact: record.contact,
       identities: record.identities,
       hiddenChannels,
+      /** The hidden WhatsApp identity's number, only to fill the phone field. */
+      phoneIdentity,
       stats: record.stats,
       // Party-spine identity (doc_number / dob / derived age) — the authority for
       // DNI + date of birth on this page, replacing custom_fields.dni / .edad.

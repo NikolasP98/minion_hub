@@ -11,8 +11,12 @@ const nav = vi.hoisted(() => ({
   invalidateAll: vi.fn(async () => {}),
 }));
 vi.mock('$app/navigation', () => nav);
-// The iframe bridge is out of scope here: a Svelte 5 component is a function.
-vi.mock('$lib/plugins/PluginIframe.svelte', () => ({ default: () => {} }));
+const frame = vi.hoisted(() => vi.fn(() => {}));
+vi.mock('$lib/plugins/PluginIframe.svelte', () => ({ default: frame }));
+vi.mock('$lib/services/gateway/platform-admin-methods', () => ({
+  PLUGIN_RPC: 'plugins.rpc',
+  gatewayMethodAllowed: () => true,
+}));
 const navStore = vi.hoisted(() => ({ setPluginEnabled: vi.fn() }));
 vi.mock('$lib/state/plugin-nav.svelte', async (load) => ({
   ...(await load<typeof import('$lib/state/plugin-nav.svelte')>()),
@@ -46,7 +50,9 @@ let answer: () => Response;
 const api = vi.fn(async (_url: string, _init?: RequestInit) => answer());
 
 beforeEach(() => {
-  nav.invalidate.mockClear();
+  nav.invalidate.mockReset().mockResolvedValue(undefined);
+  frame.mockClear();
+  page.data = { ...page.data, whatsappEnabled: true } as typeof page.data;
   nav.invalidateAll.mockClear();
   navStore.setPluginEnabled.mockClear();
   api.mockClear();
@@ -67,13 +73,31 @@ describe('Settings → Plugins toggle (spec 168 owner rule, item 118 review)', (
     await fireEvent.click(screen.getByLabelText(`${m.pluginsPage_disable()} WhatsApp`));
     await settle();
     expect(api).toHaveBeenCalledWith('/api/plugins/whatsapp/toggle', expect.anything());
-    expect(navStore.setPluginEnabled).toHaveBeenCalledWith('whatsapp', false);
+    expect(navStore.setPluginEnabled).not.toHaveBeenCalled();
     expect(nav.invalidate).toHaveBeenCalledWith('app:plugins');
     expect(nav.invalidateAll).not.toHaveBeenCalled();
   });
 
+  it('a persisted Off beats a stale On manifest, including after gateway sync fails', async () => {
+    const viewData = data([entry('whatsapp', 'WhatsApp')]);
+    render(PluginsPage, { props: { data: viewData as never } });
+    await settle();
+    expect(frame).toHaveBeenCalledTimes(1);
+
+    answer = () => Response.json({ error: 'gateway sync failed' }, { status: 502 });
+    nav.invalidate.mockImplementationOnce(async () => {
+      page.data = { ...page.data, whatsappEnabled: false } as typeof page.data;
+    });
+    await fireEvent.click(screen.getByLabelText(`${m.pluginsPage_disable()} WhatsApp`));
+    await settle();
+    expect(nav.invalidate).toHaveBeenCalledWith('app:plugins');
+    expect(screen.getByLabelText(`${m.pluginsPage_enable()} WhatsApp`)).toBeTruthy();
+    expect(screen.queryByText(m.pluginsPage_saveButton())).toBeNull();
+    expect(frame).toHaveBeenCalledTimes(1);
+  });
+
   it('a refused toggle, or another plugin, leaves the layout bundle alone', async () => {
-    answer = () => Response.json({ error: 'nope' }, { status: 500 });
+    answer = () => Response.json({ error: 'nope' }, { status: 403 });
     const view = render(PluginsPage, {
       props: { data: data([entry('whatsapp', 'WhatsApp')]) as never },
     });

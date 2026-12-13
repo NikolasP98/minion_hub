@@ -61,4 +61,15 @@ describe('the organisation WhatsApp switch (spec 168 owner rule)', () => {
     expect(await res.json()).toEqual({ enabled: false });
     expect(res.headers.get('cache-control')).toBe('private, no-store');
   });
+
+  it('GET answers a CRM viewer without Settings only the acting org snapshot', async () => {
+    calls.target.mockResolvedValue({ status: 'plugin_disabled', gateway: { id: 'gw-1' } });
+    const member = { user: { id: 'u-crm', role: 'user', supabaseId: 'p-crm' } };
+    const res = await GET!({ locals: member } as never);
+    expect(res.status).toBe(200);
+    // Nothing about the gateway or other plugins leaves the route.
+    expect(await res.json()).toEqual({ enabled: false });
+    expect(calls.core).toHaveBeenCalledWith(member);
+    expect(calls.target).toHaveBeenCalledWith(ctx);
+  });
 });

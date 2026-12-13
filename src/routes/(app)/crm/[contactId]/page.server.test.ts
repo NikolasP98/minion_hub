@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   execute: vi.fn(),
   transaction: vi.fn(),
   readOffers: vi.fn(),
-  timeline: vi.fn(async (): Promise<unknown[]> => []),
+  timeline: vi.fn(async (..._args: unknown[]): Promise<unknown[]> => []),
   hiddenChannels: vi.fn(async (): Promise<string[]> => []),
 }));
 vi.mock('$server/services/whatsapp-switch.service', () => ({
@@ -41,7 +41,7 @@ vi.mock('$server/services/pos-next-offers.service', () => ({
 }));
 vi.mock('$server/services/crm-contacts.service', () => ({
   getContact: (...args: unknown[]) => mocks.getContact(...args),
-  getContactTimeline: () => mocks.timeline(),
+  getContactTimeline: (...args: unknown[]) => mocks.timeline(...args),
   getContactTags: vi.fn(async () => []),
   listTags: vi.fn(async () => []),
   rankContacts: vi.fn(async () => []),
@@ -130,16 +130,36 @@ describe('crm contact detail loader — bookings fan-out (S10)', () => {
     expect(data.bookings).toEqual([]);
   });
 
-  it('with WhatsApp switched off drops its messages from the timeline and says which channel is hidden (spec 168 owner rule)', async () => {
-    mocks.timeline.mockResolvedValueOnce([
-      { kind: 'message', channel: 'whatsapp', id: 'm-wa' },
-      { kind: 'message', channel: 'telegram', id: 'm-tg' },
-      { kind: 'note', id: 'n-1' },
-    ]);
+  it('with WhatsApp switched off asks the timeline SQL to leave it out and drops its identity, keeping the phone (spec 168 owner rule)', async () => {
+    mocks.getContact.mockResolvedValueOnce({
+      contact: { id: CONTACT_ID, displayName: 'Ana', customFields: {}, source: 'manual' },
+      identities: [
+        { id: 'i-wa', channel: 'whatsapp', externalId: '51900000001', handle: null },
+        { id: 'i-tg', channel: 'telegram', externalId: 'tg-1', handle: null },
+      ],
+      stats: {},
+      party: null,
+    });
+    mocks.timeline.mockResolvedValueOnce([{ kind: 'message', channel: 'telegram', id: 'm-tg' }]);
     mocks.hiddenChannels.mockResolvedValueOnce(['whatsapp']);
     const data = ((await load(event())) as { crm: Record<string, unknown> }).crm;
-    expect((data.timeline as Array<{ id: string }>).map((r) => r.id)).toEqual(['m-tg', 'n-1']);
+    expect(mocks.timeline).toHaveBeenLastCalledWith(CTX, CONTACT_ID, 200, ['whatsapp']);
+    expect((data.identities as Array<{ id: string }>).map((i) => i.id)).toEqual(['i-tg']);
+    expect(data.phoneIdentity).toEqual({ externalId: '51900000001', handle: null });
     expect(data.hiddenChannels).toEqual(['whatsapp']);
+  });
+
+  it('with WhatsApp on keeps every identity and excludes nothing', async () => {
+    mocks.getContact.mockResolvedValueOnce({
+      contact: { id: CONTACT_ID, displayName: 'Ana', customFields: {}, source: 'manual' },
+      identities: [{ id: 'i-wa', channel: 'whatsapp', externalId: '51900000001', handle: null }],
+      stats: {},
+      party: null,
+    });
+    const data = ((await load(event())) as { crm: Record<string, unknown> }).crm;
+    expect(mocks.timeline).toHaveBeenLastCalledWith(CTX, CONTACT_ID, 200, []);
+    expect((data.identities as Array<{ id: string }>).map((i) => i.id)).toEqual(['i-wa']);
+    expect(data.phoneIdentity).toBeNull();
   });
 });
 

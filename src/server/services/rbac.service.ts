@@ -977,7 +977,10 @@ export function apiReadCapability(pathname: string): {
     pathname.startsWith('/api/scheduling/public/') ||
     pathname === '/api/nav/resolve' ||
     pathname === '/api/modules' ||
-    pathname === '/api/plugins/ui-list'
+    pathname === '/api/plugins/ui-list' ||
+    // Spec 168: every member's open tab must learn WhatsApp went Off; the route answers only
+    // `{ enabled }` for the acting org. Toggle and the rest of /api/plugins keep Settings.
+    pathname === '/api/plugins/whatsapp-switch'
   )
     return null;
   // Known-key correction status: the service itself admits pos:view OR stock:view (a POS-only

@@ -161,7 +161,8 @@
     if (f.kind === 'dni') return data.party?.docNumber ?? cfValue(f.keys);
     if (f.kind === 'dob') return data.party?.dob ?? '';
     if (f.kind === 'phone') {
-      const wa = data.identities.find((i) => i.channel === 'whatsapp');
+      const wa =
+        data.identities.find((i) => i.channel === 'whatsapp') ?? data.phoneIdentity ?? undefined;
       if (wa) return identityValue(wa.externalId, wa.handle);
       const ph = data.identities.find((i) => i.channel === 'phone');
       if (ph) return ph.externalId;
@@ -572,6 +573,12 @@
   );
   const channelMsgs = $derived(
     timeline.filter((r) => r.kind === 'message' && r.channel === channelTab),
+  );
+  // The composer (draft, optimistic bubbles, retry) belongs to one contact + channel + identity:
+  // a change of any (a tab click, or WhatsApp switched off) mounts a fresh one, so WhatsApp
+  // text can never be shown or sent on Telegram.
+  const chatKey = $derived(
+    `${data.contact.id}:${channelTab}:${shownIdentities.find((i) => i.channel === channelTab)?.id ?? ''}`,
   );
 
   // Spec 163: a committed module switch hides POS-owned content at once.
@@ -1417,12 +1424,14 @@
               </Button>
             {/each}
           </div>
-          <ContactChat
-            rows={channelMsgs as never}
-            contactId={c.id}
-            channel={channelTab}
-            canSend={shownIdentities.some((i) => i.channel === channelTab)}
-          />
+          {#key chatKey}
+            <ContactChat
+              rows={channelMsgs as never}
+              contactId={c.id}
+              channel={channelTab}
+              canSend={shownIdentities.some((i) => i.channel === channelTab)}
+            />
+          {/key}
         {:else}
           <p class="t-caption">{m.crm_no_channels()}</p>
         {/if}

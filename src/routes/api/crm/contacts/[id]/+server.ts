@@ -13,6 +13,8 @@ import {
   softDeleteContact,
   hardDeleteContact,
 } from '$server/services/crm-contacts.service';
+import { hideContactChannels } from '$server/services/crm-channel-visibility';
+import { hiddenChannelsFor } from '$server/services/whatsapp-switch.service';
 import { StaleWriteError } from '$server/services/errors';
 import { isGuardianEligibilityFailure } from '$server/services/crm-guardians.service';
 
@@ -21,19 +23,22 @@ export const GET: RequestHandler = async ({ locals, params, url }) => {
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401);
   const id = params.id!;
-  const [ownerId, maskPii] = await Promise.all([
+  const [ownerId, maskPii, hiddenChannels] = await Promise.all([
     ownerFilter(locals, 'crm'),
     shouldMaskSensitive(locals, 'crm'),
+    hiddenChannelsFor(locals),
   ]);
   const record = await getContact(ctx, id, ownerId, maskPii);
   if (!record) throw error(404, 'Contact not found');
+  // Same channel projection as the detail page (spec 168): an Off channel's rows and identities stay out.
   const timeline = await getContactTimeline(
     ctx,
     id,
     Number(url.searchParams.get('timelineLimit') ?? 100),
+    hiddenChannels,
   );
   const tags = await getContactTags(ctx, id);
-  return json({ ...record, timeline, tags });
+  return json({ ...hideContactChannels(record, hiddenChannels), timeline, tags });
 };
 
 const patchSchema = z.object({

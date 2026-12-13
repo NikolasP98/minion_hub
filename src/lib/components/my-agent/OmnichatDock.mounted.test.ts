@@ -106,6 +106,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  delete (page.data as { whatsappEnabled?: boolean }).whatsappEnabled;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -335,5 +336,149 @@ describe('home dock message freshness', () => {
     expect(screen.getByText('Fixture customer')).toBeTruthy();
     delete (page.data as { whatsappEnabled?: boolean }).whatsappEnabled;
     activation(undefined);
+  });
+});
+
+describe('home dock with WhatsApp switched off on a continuously visible display (review 142 finding 6)', () => {
+  const telegram = {
+    ...conversation('Telegram synthetic preview'),
+    channel: 'telegram',
+    chatId: 'tg-thread',
+    senderName: 'Telegram customer',
+  };
+  const disabled = () => Response.json({ code: 'plugin_disabled' }, { status: 404 });
+  let serverOff: boolean;
+  // The server's view: with the switch off, the list drops WhatsApp and its thread and
+  // reply answer 404 plugin_disabled. The layout's switch value is never refreshed here.
+  const server = vi.fn(async (input: string, _init?: RequestInit): Promise<Response> => {
+    const url = new URL(input, 'https://fixture.invalid');
+    const off = serverOff;
+    if (url.pathname === '/api/messages/send') return off ? disabled() : Response.json({});
+    const view = url.searchParams.get('view');
+    if (view === 'conversations') {
+      const rows = [conversation('WhatsApp preview'), telegram];
+      return Response.json({
+        conversations: off ? rows.filter((r) => r.channel !== 'whatsapp') : rows,
+      });
+    }
+    const channel = url.searchParams.get('channel');
+    if (off && channel === 'whatsapp') return disabled();
+    return Response.json({
+      messages: [
+        { clientId: `${channel}-bubble`, direction: 'inbound', content: `${channel} bubble` },
+      ],
+    });
+  });
+  const threadReads = (channel: string) =>
+    server.mock.calls.filter(
+      ([url]) => url.includes('view=thread') && url.includes(`channel=${channel}`),
+    ).length;
+  const composer = (view: ReturnType<typeof render>) =>
+    view.container.querySelector<HTMLInputElement>('.reply-input');
+
+  async function openLive(orgId: string, name: string) {
+    page.data.activeOrgId = orgId;
+    const view = render(OmnichatDock);
+    await advance(0);
+    wire.channels.get(`org:${orgId}:crm-messages:v1:profile-a`)!.handlers.status('SUBSCRIBED');
+    await advance(150);
+    await fireEvent.click(screen.getByText(name));
+    await advance(0);
+    return view;
+  }
+
+  beforeEach(() => {
+    serverOff = false;
+    vi.stubGlobal('fetch', server);
+  });
+
+  it('a thread read answering plugin_disabled closes and purges the open WhatsApp thread, composer and draft with no focus event', async () => {
+    const view = await openLive('org-off-read', 'Fixture customer');
+    expect(screen.getByText('whatsapp bubble')).toBeTruthy();
+    await fireEvent.input(composer(view)!, { target: { value: 'Unsent WhatsApp reply' } });
+
+    serverOff = true; // another admin switched WhatsApp off; this tab never loses focus
+    await advance(60_150);
+    expect(screen.queryByText('whatsapp bubble')).toBeNull();
+    expect(composer(view)).toBeNull();
+    expect(screen.queryByText('Fixture customer')).toBeNull();
+    expect(screen.getByText('Telegram customer')).toBeTruthy();
+
+    // The dock no longer targets the WhatsApp thread, on a timer or on a commit hint.
+    const reads = threadReads('whatsapp');
+    await advance(120_000);
+    wire.channels.get('org:org-off-read:crm-messages:v1:profile-a')!.handlers.receive(commit());
+    await advance(150);
+    expect(threadReads('whatsapp')).toBe(reads);
+
+    // The draft did not survive into another thread.
+    await fireEvent.click(screen.getByText('Telegram customer'));
+    await advance(0);
+    expect(composer(view)!.value).toBe('');
+  });
+
+  it('a reply answering plugin_disabled purges the thread, its pending bubble and the composer', async () => {
+    const view = await openLive('org-off-reply', 'Fixture customer');
+    await fireEvent.input(composer(view)!, { target: { value: 'Reply after off' } });
+    serverOff = true;
+    await fireEvent.keyDown(composer(view)!, { key: 'Enter' });
+    await advance(0);
+    expect(screen.queryByText('Reply after off')).toBeNull();
+    expect(screen.queryByText('whatsapp bubble')).toBeNull();
+    expect(composer(view)).toBeNull();
+    const reads = threadReads('whatsapp');
+    await advance(120_000);
+    expect(threadReads('whatsapp')).toBe(reads);
+    expect(screen.getByText('Telegram customer')).toBeTruthy();
+  });
+
+  it('an open Telegram thread, its draft and its live recheck survive WhatsApp switching off', async () => {
+    const view = await openLive('org-off-telegram', 'Telegram customer');
+    await fireEvent.input(composer(view)!, { target: { value: 'Telegram draft' } });
+    serverOff = true;
+    page.data = { ...page.data, whatsappEnabled: false } as typeof page.data;
+    const reads = threadReads('telegram');
+    await advance(60_150);
+    expect(threadReads('telegram')).toBeGreaterThan(reads);
+    expect(screen.getByText('telegram bubble')).toBeTruthy();
+    expect(composer(view)!.value).toBe('Telegram draft');
+  });
+
+  it('load-more after Off asks for the offset the server paginated over and shows every Telegram row once', async () => {
+    // 60 rows, every third one WhatsApp; the server pages over the list without WhatsApp when off.
+    const all = Array.from({ length: 60 }, (_, i) => ({
+      ...conversation(`preview ${i}`),
+      channel: i % 3 === 0 ? 'whatsapp' : 'telegram',
+      chatId: `chat-${i}`,
+      senderName: `Row ${i}`,
+    }));
+    const pager = vi.fn(async (input: string): Promise<Response> => {
+      const url = new URL(input, 'https://fixture.invalid');
+      const list = serverOff ? all.filter((r) => r.channel !== 'whatsapp') : all;
+      const offset = Number(url.searchParams.get('offset') ?? 0);
+      return Response.json({ conversations: list.slice(offset, offset + 25) });
+    });
+    vi.stubGlobal('fetch', pager);
+    page.data.activeOrgId = 'org-off-load-more';
+    const view = render(OmnichatDock);
+    await advance(150);
+    const loadMore = () =>
+      fireEvent.click(view.container.querySelector<HTMLButtonElement>('.load-more')!);
+    await loadMore(); // rows 0–49 loaded, WhatsApp included
+    await advance(0);
+
+    serverOff = true;
+    page.data = { ...page.data, whatsappEnabled: false } as typeof page.data;
+    await advance(150); // the switch refresh replaces page 1, a mixed tail stays
+    await loadMore();
+    await advance(0);
+    const offsets = pager.mock.calls
+      .map(([url]) => new URL(url, 'https://x.invalid'))
+      .map((u) => u.searchParams.get('offset'));
+    expect(offsets.at(-1)).toBe('33'); // Telegram rows among 0–49; old code asked for 37
+    for (const row of all) {
+      const shown = screen.queryAllByText(row.senderName).length;
+      expect(shown, row.senderName).toBe(row.channel === 'telegram' ? 1 : 0);
+    }
   });
 });

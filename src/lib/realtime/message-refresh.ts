@@ -10,6 +10,7 @@ export function watchMessageChanges({
   orgId,
   profileId,
   fallbackMs,
+  liveMs,
   refresh,
   onStatus,
   onRefreshError,
@@ -17,6 +18,8 @@ export function watchMessageChanges({
   orgId: string;
   profileId?: string;
   fallbackMs: number;
+  /** Recheck cadence while Realtime is live; omitted = no polling while live. */
+  liveMs?: number;
   refresh: () => Promise<unknown>;
   /** Called whenever the subscription goes live or stops being live (spec 168 FR-08). */
   onStatus?: (live: boolean) => void;
@@ -53,20 +56,26 @@ export function watchMessageChanges({
     }
   }
 
-  function setFallbackMs(ms: number) {
-    fallbackMs = ms;
+  function arm() {
     clearInterval(poll);
-    poll = stopped || live ? undefined : setInterval(schedule, fallbackMs);
+    const ms = live ? liveMs : fallbackMs;
+    poll = stopped || ms === undefined ? undefined : setInterval(schedule, ms);
+  }
+
+  function setFallbackMs(ms: number, nextLiveMs?: number) {
+    fallbackMs = ms;
+    liveMs = nextLiveMs;
+    arm();
   }
 
   document.addEventListener('visibilitychange', schedule);
-  setFallbackMs(fallbackMs);
+  arm();
   const unsubscribe = profileId
     ? subscribeMessageCommitted(orgId, profileId, schedule, (status) => {
         const subscribed = status === 'SUBSCRIBED';
         if (subscribed !== live) {
           live = subscribed;
-          setFallbackMs(fallbackMs);
+          arm();
           onStatus?.(live);
         }
         if (subscribed) schedule();

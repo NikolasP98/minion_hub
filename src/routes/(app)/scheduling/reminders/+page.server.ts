@@ -1,6 +1,6 @@
 import type { PageServerLoad } from './$types';
 import { datasetCtx, isDenied } from '$server/auth/dataset-ctx';
-import { getReminderConfig } from '$server/services/reminder-config.service';
+import { getReminderConfig, hideReminderChannels } from '$server/services/reminder-config.service';
 import { getReminderActivity } from '$server/services/reminders.service';
 import { getChannelCatalog } from '$server/services/crm-channels.service';
 import { hiddenChannelsFor } from '$server/services/whatsapp-switch.service';
@@ -22,7 +22,7 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
   const channelsChecked = isDenied(chan) ? null : catalog !== null;
   return {
     scheduling: {
-      config,
+      config: config && hideReminderChannels(config, hiddenChannels),
       activity,
       // Spec 168 owner rule: no WhatsApp sender choices while it is switched off. A saved
       // WhatsApp sender stays in the config; the page only hides it.

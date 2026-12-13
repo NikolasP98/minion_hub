@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sessionShown } from '$lib/state/whatsapp-switch.svelte';
   import { onMount } from 'svelte';
   import SessionsList from '$lib/components/sessions/SessionsList.svelte';
   import SessionViewer from '$lib/components/sessions/SessionViewer.svelte';
@@ -69,7 +70,13 @@
         });
       }
     }
-    return [...map.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+    return [...map.values()]
+      .filter((session) => sessionShown(session.sessionKey))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  });
+
+  $effect.pre(() => {
+    if (selectedKey && !sessionShown(selectedKey)) selectedKey = null;
   });
 
   const selectedSession = $derived(allSessions.find((s) => s.sessionKey === selectedKey) ?? null);
@@ -152,7 +159,7 @@
         </div>
         <SessionViewer
           serverId={hostsState.activeHostId}
-          sessionKey={selectedKey}
+          sessionKey={selectedSession?.sessionKey ?? null}
           session={selectedSession}
         />
       </div>

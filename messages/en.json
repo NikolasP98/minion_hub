@@ -1091,6 +1091,7 @@
   "channelWizard_whatsappHint": "Open WhatsApp on your phone → Settings → Linked Devices → Link a Device.",
   "channel_accounts": "Channel Accounts",
   "channel_accountsSubtitle": "Register Discord, WhatsApp, and Telegram accounts for this server.",
+  "channel_accountsSubtitleNoWhatsApp": "Register Discord and Telegram accounts for this server.",
   "channel_addAccount": "Add account",
   "channel_addChannel": "Add Channel",
   "channel_addFirstChannel": "Add your first channel",

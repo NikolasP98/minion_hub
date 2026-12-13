@@ -1539,12 +1539,30 @@ export async function getContactPrefill(
   });
 }
 
-export async function getContactTimeline(ctx: CoreCtx, id: string, limit = 100) {
+/**
+ * A contact's journey, newest first. `excludeChannels` (spec 168: ['whatsapp'] when the
+ * organisation switched it off) drops those channels' messages in SQL, before the limit,
+ * so hidden rows never crowd other channels out of the page.
+ */
+export async function getContactTimeline(
+  ctx: CoreCtx,
+  id: string,
+  limit = 100,
+  excludeChannels: readonly string[] = [],
+) {
   return withOrgCore(ctx, async (tx) => {
     const rows = await tx.execute(sql`
       select kind, direction, channel, body, agent_id, data, occurred_at, source_id, client_id
       from crm_contact_timeline
       where contact_id = ${id}
+      ${
+        excludeChannels.length
+          ? sql`and (kind is distinct from 'message' or channel is null or channel not in (${sql.join(
+              excludeChannels.map((c) => sql`${c}`),
+              sql`, `,
+            )}))`
+          : sql``
+      }
       order by occurred_at desc
       limit ${Math.min(limit, 500)}
     `);

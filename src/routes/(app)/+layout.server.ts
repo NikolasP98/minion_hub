@@ -1,5 +1,4 @@
 import type { LayoutServerLoad } from './$types';
-import { whatsAppEnabledFor } from '$server/services/whatsapp-switch.service';
 import { redirect, isHttpError } from '@sveltejs/kit';
 import { requireAuth } from '$server/auth/authorize';
 import { loadPermissionsForUser } from '$server/services/permissions.service';
@@ -28,7 +27,7 @@ import { inactiveSimulation } from '$lib/role-simulation';
 import { loadRoleSimulationState } from '$server/services/role-simulation.service';
 import { resolveBranding } from '$lib/branding';
 import { ALL_FEATURE_KEYS } from '$server/entitlements/evaluate';
-import { whatsAppPageActive } from '$server/services/whatsapp-page.service';
+import { resolveWhatsAppPageTarget } from '$server/services/whatsapp-page.service';
 
 const SLOW_LOAD_WARNING_MS = 3_000;
 
@@ -176,13 +175,7 @@ export const load: LayoutServerLoad = async ({
     roleSimulation.invalid ? 'invalid' : '',
   ].join(':');
 
-  // Spec 168 (item 118 review): the Home dock links to the WhatsApp page only when the
-  // persisted switch for this organisation's build-channel gateway is known to be on.
-  // Started here so it runs alongside the bundle below; a failed read (null) hides it.
-  const whatsappActive = shellCtx(locals)
-    .then((ctx) => (ctx ? whatsAppPageActive(ctx) : false))
-    .catch(() => null);
-  const [permissions, organizations, coreBundle, whatsappEnabled] = await Promise.all([
+  const [permissions, organizations, coreBundle, whatsappTarget] = await Promise.all([
     traceLayoutLoad('permissions', loadPermissionsForUser(locals, user.id)),
     traceLayoutLoad('organizations', loadOrganizationsForUser(locals, user.id)),
     withCriticalCoreDb(() =>
@@ -242,13 +235,20 @@ export const load: LayoutServerLoad = async ({
         ),
       ),
     ),
-    // Spec 168 owner rule: the organisation's WhatsApp switch, read once for every surface.
-    // Fail-soft to on (the switch's absent-row default); the routes and reads gate on their own.
+    // Spec 168 owner rule: ONE read of the persisted switch for (organisation, build-channel
+    // gateway) decides every surface below (item 142 review). No organisation reads like no gateway.
     traceLayoutLoad(
       'whatsapp-switch',
-      whatsAppEnabledFor(locals).catch(() => true),
+      shellCtx(locals)
+        .then((ctx) => (ctx ? resolveWhatsAppPageTarget(ctx) : null))
+        .catch(() => null),
     ),
   ]);
+  // Off hides WhatsApp everywhere. Absent row, no gateway or a failed read keep mixed surfaces as
+  // they were (the switch's on default; the routes gate on their own), but only a known-on
+  // switch links the dedicated page (item 118 review): the link fails closed.
+  const whatsappEnabled = whatsappTarget?.status !== 'plugin_disabled';
+  const whatsappActive = whatsappTarget?.status === 'ok';
   const [workspaces, personalAgent, hosts, preferences, brainAgentIds, tableConfig, navConfigFull] =
     coreBundle;
 
@@ -374,6 +374,7 @@ export const load: LayoutServerLoad = async ({
     ),
     // Spec 043: resolved by the module guard; the full catalog when it did not run for this request.
     entitlements: locals.entitlements ?? { plan: 'base', features: [...ALL_FEATURE_KEYS] },
-    whatsappActive: await whatsappActive,
+    whatsappActive,
+    whatsappSwitchGatewayId: whatsappTarget?.gateway?.id ?? null,
   };
 };

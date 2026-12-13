@@ -1,12 +1,18 @@
 <script lang="ts">
   import { getBranding } from '$lib/branding.svelte';
   import { page } from '$app/state';
+  import { onMount } from 'svelte';
+  import { isWhatsAppPage404, watchWhatsAppSwitch } from '$lib/state/whatsapp-switch.svelte';
   import { logout } from '$lib/state/features/user.svelte';
   import { iconSizes, Button } from '$lib/components/ui';
   import { PublicTaskShell } from '$lib/components/ui/foundations';
   import { CircleAlert, SearchX, ShieldAlert } from 'lucide-svelte';
 
   const status = $derived(page.status);
+
+  // The root 404 replaces the signed-in layout. Keep watching only when that layout
+  // closed a dedicated WhatsApp route, so the same tab can recover on re-enable.
+  onMount(() => (isWhatsAppPage404() ? watchWhatsAppSwitch() : undefined));
   const isNoOrg = $derived(
     status === 403 && /organization membership/i.test(page.error?.message ?? ''),
   );

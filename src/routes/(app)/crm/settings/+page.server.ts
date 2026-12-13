@@ -28,19 +28,15 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
   // Spec 168 owner rule: accounts on a switched-off channel (WhatsApp) are not listed here.
   const hiddenChannels = await hiddenChannelsFor(locals);
   const scope = (
-    isDenied(chan) ? Promise.reject(new Error('channels denied')) : getAccountScopeLive(chan)
-  )
-    .then((s) => ({
-      ...s,
-      added: s.added.filter((a) => !hiddenChannels.includes(a.channel)),
-      available: s.available.filter((a) => !hiddenChannels.includes(a.channel)),
-    }))
-    .catch(
-      () =>
-        ({ added: [], available: [], legacy: true }) as Awaited<
-          ReturnType<typeof getAccountScopeLive>
-        >,
-    );
+    isDenied(chan)
+      ? Promise.reject(new Error('channels denied'))
+      : getAccountScopeLive(chan, hiddenChannels)
+  ).catch(
+    () =>
+      ({ added: [], available: [], legacy: true }) as Awaited<
+        ReturnType<typeof getAccountScopeLive>
+      >,
+  );
   // Record-level (if-owner) + field-level (PII/`_relationship`) scope for BOTH
   // hygiene scans — dup groups and blank contacts expose dni/phone/identities
   // and `_relationship`, so a masked or owner-scoped caller must get a scoped

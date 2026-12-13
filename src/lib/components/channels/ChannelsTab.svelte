@@ -42,7 +42,8 @@
   // The org's OWN accounts still come through the DB-backed `enriched` path.
   const orgOwnsExtra = (c: Channel): boolean => channelOrgVisible(c.orgIds, activeOrgId);
 
-  const deleteOwner = () => JSON.stringify([page.data.user?.id, page.data.activeOrgId, serverId]);
+  const ownerKey = $derived(JSON.stringify([page.data.user?.id, page.data.activeOrgId, serverId]));
+  const deleteOwner = () => ownerKey;
 
   // Pull the gateway's accounts for this org into the DB registry (idempotent upsert).
   async function handleImport() {
@@ -364,6 +365,15 @@
     expandedChannelId = expandedChannelId === id ? null : id;
   }
 
+  // Spec 168: Off closes an open WhatsApp wizard before render; its QR, pairing control and
+  // timers unmount with it. Telegram and Discord wizards stay open.
+  $effect.pre(() => {
+    if (wizardType === 'whatsapp' && !whatsappOn()) wizardType = null;
+  });
+  const subtitle = $derived(
+    whatsappOn() ? m.channel_accountsSubtitle() : m.channel_accountsSubtitleNoWhatsApp(),
+  );
+
   function closeWizard() {
     wizardType = null;
     const owner = deleteOwner();
@@ -389,7 +399,7 @@
         {m.channel_accounts()}
       </h2>
       <p class="text-xs text-muted-foreground mt-0.5">
-        {m.channel_accountsSubtitle()}
+        {subtitle}
       </p>
     </div>
     {#if serverId}
@@ -400,7 +410,7 @@
         onclick={handleImport}
         loading={importing}
         class="shrink-0"
-        title={m.channel_accountsSubtitle()}
+        title={subtitle}
       >
         {#if !importing}
           <Download size={iconSizes.xs} />

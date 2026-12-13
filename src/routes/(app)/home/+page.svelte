@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { whatsappOn } from '$lib/state/whatsapp-switch.svelte';
+  import { channelShown } from '$lib/state/whatsapp-switch.svelte';
   import { getBranding } from '$lib/branding.svelte';
   import { observePreparation } from '$lib/assistant/decision-events';
   import {
@@ -266,7 +266,9 @@
 
   // True when there's nothing at all to show — drives the empty-state copy.
   const feedEmpty = $derived(
-    observations.length === 0 && calendarItems.length === 0 && emailItems.length === 0,
+    observations.every((item) => !channelShown(item.channel ?? '')) &&
+      calendarItems.length === 0 &&
+      emailItems.length === 0,
   );
 
   // Channel → human label for grouped sections. Unknown channels surface under "Other".
@@ -295,7 +297,7 @@
     const map = new Map<string, ChannelGroup>();
     for (const obs of observations) {
       const key = obs.channel || 'other';
-      if (key === 'whatsapp' && !whatsappOn()) continue; // spec 168 owner rule: switched off
+      if (!channelShown(key)) continue;
       if (!map.has(key)) map.set(key, { channel: key, label: channelLabel(key), items: [] });
       map.get(key)!.items.push(obs);
     }
@@ -419,7 +421,9 @@
       if (!snap.at || Date.now() - snap.at > FEED_CACHE_MAX_AGE_MS) return;
       // Only seed while we still have nothing — never clobber fresh data.
       if (lastFetchedAt === null) {
-        observations = snap.observations ?? [];
+        observations = (snap.observations ?? []).filter((item) => channelShown(item.channel ?? ''));
+        if (observations.length !== (snap.observations ?? []).length)
+          localStorage.setItem(FEED_CACHE_KEY, JSON.stringify({ ...snap, observations }));
         calendarItems = snap.calendarItems ?? [];
         emailItems = snap.emailItems ?? [];
       }
@@ -428,12 +432,29 @@
     }
   });
 
+  $effect(() => {
+    const visible = observations.filter((item) => channelShown(item.channel ?? ''));
+    if (visible.length === observations.length) return;
+    observations = visible;
+    try {
+      localStorage.setItem(
+        FEED_CACHE_KEY,
+        JSON.stringify({ observations: visible, calendarItems, emailItems, at: lastFetchedAt }),
+      );
+    } catch {
+      /* instant-paint cache is best-effort */
+    }
+  });
+
   async function loadFeed() {
     loading = true;
     errorMsg = null;
     try {
+      // TODO(handoff): the gateway feed still sends raw WhatsApp observations. Off keeps
+      // them out of Hub state and storage. Gateway-side filtering belongs to spec 201;
+      // see minion-meta proposals/2026-12-10-whatsapp-page-s1-open-ends.md §8.
       const res = await getFeedToday();
-      observations = res.observations;
+      observations = res.observations.filter((item) => channelShown(item.channel ?? ''));
       calendarItems = res.calendarItems;
       emailItems = res.emailItems;
       lastFetchedAt = Date.now();
@@ -441,7 +462,7 @@
         localStorage.setItem(
           FEED_CACHE_KEY,
           JSON.stringify({
-            observations: res.observations,
+            observations,
             calendarItems: res.calendarItems,
             emailItems: res.emailItems,
             at: lastFetchedAt,
@@ -463,6 +484,13 @@
     () => void loadFeed(),
   );
   $effect(() => feedFetch.sync());
+
+  let hadWhatsApp = true;
+  $effect(() => {
+    const available = channelShown('whatsapp');
+    if (available && !hadWhatsApp && conn.connected) void loadFeed();
+    hadWhatsApp = available;
+  });
 
   // Hydrate the notes/todos panel from localStorage (idempotent).
   $effect(() => {

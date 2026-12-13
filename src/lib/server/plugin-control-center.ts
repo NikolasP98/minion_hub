@@ -1,16 +1,14 @@
 import { error } from '@sveltejs/kit';
 import { pluginsUiList, getGatewayHttpUrl } from '$lib/server/gateway-rpc';
+import { requireWhatsAppEnabled } from '$server/services/whatsapp-switch.service';
 
 /**
  * Resolve a plugin control-center entry by pluginId, applying the per-org gate.
  * Shared by the generic `/plugins/[id]` route and the channels `/channels/[id]`
  * route so the 404 / org-disabled rules stay in one place.
  */
-export async function loadPluginControlCenter(
-  id: string,
-  locals: App.Locals,
-  origin: string,
-) {
+export async function loadPluginControlCenter(id: string, locals: App.Locals, origin: string) {
+  if (id === 'whatsapp') await requireWhatsAppEnabled(locals);
   const orgId = locals?.orgId ?? locals?.tenantCtx?.tenantId;
   const [all, gatewayBaseUrl] = await Promise.all([
     pluginsUiList(locals?.user?.supabaseId, orgId),

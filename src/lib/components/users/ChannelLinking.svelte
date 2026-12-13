@@ -77,6 +77,10 @@
   const gatewayAdmin = $derived(gatewayMethodAllowed('config.patch'));
   const pluginsAllowed = $derived(gatewayMethodAllowed('channels.plugins.list'));
   let wizardType = $state<'whatsapp' | null>(null);
+  $effect.pre(() => {
+    if (wizardType === 'whatsapp' && !whatsappOn()) wizardType = null;
+  });
+
   function closeWizard() {
     wizardType = null;
   }
@@ -358,12 +362,7 @@
 
   <!-- Full-sync provisioning wizard (same wizard used by /settings CHANNEL
        ACCOUNTS "Add account" — provisions a channels row + live session). -->
-  <Dialog
-    open={wizardType !== null && whatsappOn()}
-    title={m.usersui_setupSync()}
-    size="md"
-    onclose={closeWizard}
-  >
+  <Dialog open={wizardType !== null} title={m.usersui_setupSync()} size="md" onclose={closeWizard}>
     {#if wizardType}
       <ChannelSetupWizard
         {serverId}

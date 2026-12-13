@@ -1091,6 +1091,7 @@
   "channelWizard_whatsappHint": "Abre WhatsApp en tu teléfono → Configuración → Dispositivos vinculados → Vincular un dispositivo.",
   "channel_accounts": "Cuentas de canal",
   "channel_accountsSubtitle": "Registra cuentas de Discord, WhatsApp y Telegram para este servidor.",
+  "channel_accountsSubtitleNoWhatsApp": "Registra cuentas de Discord y Telegram para este servidor.",
   "channel_addAccount": "Añadir cuenta",
   "channel_addChannel": "Agregar canal",
   "channel_addFirstChannel": "Agrega tu primer canal",

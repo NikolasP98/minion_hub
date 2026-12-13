@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { channelShown } from '$lib/state/whatsapp-switch.svelte';
   import { iconSizes, Button } from '$lib/components/ui';
   import { Handle, Position } from '@xyflow/svelte';
   import type { NodeProps } from '@xyflow/svelte';
@@ -13,8 +14,10 @@
 
   let { data, id }: NodeProps & { data: ChannelNodeData } = $props();
 
-  const destCount = $derived(Array.isArray(data.destinations) ? data.destinations.length : 0);
-  const channelLabel = $derived(data.channel ? data.channel : 'no channel');
+  const visibleChannel = $derived(data.channel && channelShown(data.channel) ? data.channel : '');
+  const destCount = $derived(
+    visibleChannel && Array.isArray(data.destinations) ? data.destinations.length : 0,
+  );
 </script>
 
 <Handle
@@ -62,14 +65,14 @@
     <span
       class="text-[length:var(--font-size-telemetry)] font-medium px-1.5 py-0.5 rounded bg-[color-mix(in_srgb,var(--color-cyan)_15%,transparent)] text-[var(--color-cyan)] capitalize"
     >
-      {channelLabel}
+      {visibleChannel || m.flowcfg_selectChannel()}
     </span>
     <span class="text-[length:var(--font-size-telemetry)] text-muted">
       {destCount}
       {m.flownode_destination({ count: destCount })}
     </span>
   </div>
-  {#if destCount === 0 || !data.channel}
+  {#if destCount === 0 || !visibleChannel}
     <p class="text-[length:var(--font-size-telemetry)] text-[var(--color-warning-fg)]/80 mt-1">
       {m.flownode_doubleClickPickChannelDestinations()}
     </p>
