@@ -43,7 +43,6 @@ function asset(id: string, connectionId: string, kind: string): MetaAsset {
     parentPageId: null,
     meta: {},
     createdAt: now,
-    updatedAt: now,
   };
 }
 const assets = [

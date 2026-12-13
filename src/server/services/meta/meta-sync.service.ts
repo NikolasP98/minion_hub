@@ -1629,7 +1629,7 @@ async function runScopedMetaJob(
       complete ||
       (!retryPending &&
         (target.kind === 'ads'
-          ? hasAdsCursorProgress(window.pageCursor, result.cursor)
+          ? result.cursor !== null && hasAdsCursorProgress(window.pageCursor, result.cursor)
           : result.cursor !== window.pageCursor));
     const queued = hasMore || !complete;
     const persistTarget = async (tx: CoreTx) => {
