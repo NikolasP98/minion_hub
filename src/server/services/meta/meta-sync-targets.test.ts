@@ -127,6 +127,41 @@ describe('scoped Meta work admission', () => {
     ).toEqual(['ig']);
   });
 
+  it('reopens a due Facebook checkpoint in the same mixed job while Instagram is off', () => {
+    const earlier = new Date('2026-12-10T16:00:00Z');
+    const checkpoints = selectMetaSyncTargets(on, assets, connections, [], earlier)
+      .filter((target) => target.kind === 'posts')
+      .map((target) =>
+        checkpoint(target, { attemptedAt: earlier, advancedAt: earlier, completedAt: earlier }),
+      );
+    const eligible = selectMetaSyncTargets(off, assets, connections, checkpoints, now);
+
+    expect(pendingMetaTargets(eligible, job, now).map((target) => target.asset.id)).toEqual([
+      'page',
+    ]);
+  });
+
+  it('reopens a completed tail in a later sweep while preserving the current sweep', () => {
+    const tail = selectMetaSyncTargets(off, assets, connections, [], now).find(
+      (target) => target.kind === 'messages_tail',
+    )!;
+    const tailJob = { ...job, kind: tail.kind };
+    const completed = new Date('2026-12-12T16:00:01Z');
+    const later = new Date('2026-12-12T16:01:00Z');
+    const eligible = selectMetaSyncTargets(
+      off,
+      assets,
+      connections,
+      [checkpoint(tail, { attemptedAt: completed, advancedAt: completed, completedAt: completed })],
+      later,
+    );
+
+    expect(pendingMetaTargets(eligible, tailJob, now)).toEqual([]);
+    expect(pendingMetaTargets(eligible, tailJob, later).map((target) => target.asset.id)).toEqual([
+      'page',
+    ]);
+  });
+
   it('selects an unvisited sibling ahead of retrying an earlier target', () => {
     const ig = selectMetaSyncTargets(on, assets, connections, [], now)[0];
     const progress = checkpoint(ig, { retryPending: true, completedAt: null });

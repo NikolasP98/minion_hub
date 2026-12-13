@@ -120,15 +120,18 @@ const handle: RequestHandler = async ({ request, platform }) => {
     outcome: MetaSyncOutcome;
     error?: string;
   }> = [];
-  for (const { jobId, orgId, kind } of due) {
+  for (const { jobId, orgId, kind, sweepStartedAt } of due) {
     const ctx = { db: getCoreDb(), tenantId: orgId };
     try {
-      let outcome = runtime ? await runJob(ctx, jobId, runtime) : await runJob(ctx, jobId);
-      // Preserve a cheap freshness sweep across a small set of accounts. Each
-      // iteration has its own claim and chooses the next unvisited target.
-      if (scopedOrgs.has(orgId) && kind === 'messages_tail') {
+      const scopedTail = scopedOrgs.has(orgId) && kind === 'messages_tail';
+      const run = () =>
+        scopedTail ? runJob(ctx, jobId, runtime, sweepStartedAt) : runJob(ctx, jobId, runtime);
+      let outcome = await run();
+      // Every claim in this tail sweep uses the same database cutoff, so a
+      // completed sibling can become due next tick without reopening here.
+      if (scopedTail) {
         for (let slice = 1; slice < 4 && outcome === 'advanced'; slice++) {
-          outcome = await runJob(ctx, jobId, runtime);
+          outcome = await run();
         }
       }
       results.push({

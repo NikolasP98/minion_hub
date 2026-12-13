@@ -1582,6 +1582,7 @@ async function runScopedMetaJob(
   ctx: CoreCtx,
   jobId: string,
   runtime: InstagramRuntime | null,
+  sweepStartedAt?: Date,
 ): Promise<MetaSyncOutcome> {
   const admitted = await withLockedInstagramPolicy(ctx, runtime, async (tx, policy) => {
     if (policy.mode === 'legacy') return null;
@@ -1589,7 +1590,7 @@ async function runScopedMetaJob(
     if (!candidate) return null;
     const now = new Date();
     const targets = await readMetaSyncTargetsInTransaction(tx, ctx.tenantId, policy, now);
-    const [target, ...remaining] = pendingMetaTargets(targets, candidate, now);
+    const [target, ...remaining] = pendingMetaTargets(targets, candidate, sweepStartedAt ?? now);
     // Off-only work never increments the lease generation, even when the Off
     // commit happened after the cron lane list was assembled.
     if (!target) return { paused: true } as const;
@@ -1708,9 +1709,10 @@ export async function runJob(
   ctx: CoreCtx,
   jobId: string,
   runtime: InstagramRuntime | null = null,
+  sweepStartedAt?: Date,
 ): Promise<MetaSyncOutcome> {
   const policy = await readInstagramPolicy(ctx, runtime);
-  if (policy.mode !== 'legacy') return runScopedMetaJob(ctx, jobId, runtime);
+  if (policy.mode !== 'legacy') return runScopedMetaJob(ctx, jobId, runtime, sweepStartedAt);
   const ownerId = randomUUID();
   let job = await claimJob(ctx, jobId, ownerId);
   if (!job) return 'skipped';

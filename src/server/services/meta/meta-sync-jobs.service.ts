@@ -157,7 +157,7 @@ export async function findDueJobs(
   backlogLimit = 3,
   pausedOrgIds: string[] = [],
   pausedKinds: ReadonlyArray<{ orgId: string; kind: string }> = [],
-): Promise<Array<{ jobId: string; orgId: string; kind: string }>> {
+) {
   const db = getCoreDb();
   const due = or(
     eq(metaSyncJobs.status, 'queued'),
@@ -168,7 +168,12 @@ export async function findDueJobs(
   );
   const lane = (tail: boolean, limit: number) =>
     db
-      .select({ jobId: metaSyncJobs.id, orgId: metaSyncJobs.orgId, kind: metaSyncJobs.kind })
+      .select({
+        jobId: metaSyncJobs.id,
+        orgId: metaSyncJobs.orgId,
+        kind: metaSyncJobs.kind,
+        sweepStartedAt: sql`statement_timestamp()`.mapWith(metaSyncJobs.createdAt),
+      })
       .from(metaSyncJobs)
       .where(
         and(

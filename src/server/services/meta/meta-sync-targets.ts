@@ -117,15 +117,16 @@ export function targetDue(target: MetaSyncTarget, now: Date): boolean {
   );
 }
 
-export function pendingMetaTargets(targets: MetaSyncTarget[], job: MetaSyncJob, now: Date) {
+export function pendingMetaTargets(targets: MetaSyncTarget[], job: MetaSyncJob, dueAt: Date) {
   return targets
     .filter((target) => {
       if (target.kind !== job.kind) return false;
       const p = target.progress;
-      const matches =
-        p?.bindingVersion === target.bindingVersion && p.policyRevision === target.revision;
-      if (p?.jobId === job.id && matches) return Boolean(p.cursor || p.retryPending);
-      return job.pageCursor === META_MANUAL_TARGET_RUN || targetDue(target, now);
+      const visited =
+        p?.jobId === job.id &&
+        p.bindingVersion === target.bindingVersion &&
+        p.policyRevision === target.revision;
+      return (!visited && job.pageCursor === META_MANUAL_TARGET_RUN) || targetDue(target, dueAt);
     })
     .sort((a, b) => {
       const attempted = (target: MetaSyncTarget) =>
