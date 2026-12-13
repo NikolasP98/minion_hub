@@ -13,6 +13,7 @@ export const contactId = ranked.contact_id;
 
 export const contactData: Data = {
   hiddenChannels: [],
+  phoneIdentity: null,
   origin: { source: 'Instagram ad', where: 'Spring skin care', at: iso(1, 4) },
   contact: {
     id: ranked.contact_id,

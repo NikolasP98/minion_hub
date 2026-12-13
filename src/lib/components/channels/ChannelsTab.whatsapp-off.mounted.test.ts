@@ -11,6 +11,7 @@ import * as m from '$lib/paraglide/messages';
 import ChannelsTab from './ChannelsTab.svelte';
 
 const pair = vi.hoisted(() => vi.fn());
+const initialPageData = page.data;
 
 vi.mock('$lib/state/channels', () => ({
   channelState: { channels: [], loading: false, error: null, selectedChannelId: null },
@@ -44,7 +45,8 @@ beforeEach(() => {
   );
   sessionStorage.clear();
   page.data = {
-    user: { id: 'u1', role: 'user' },
+    ...initialPageData,
+    user: { ...initialPageData.user, id: 'u1', role: 'user' },
     activeOrgId: 'org-1',
     hosts: { channels: [{ channel: 'prd', serverId: 'srv-prd' }], defaultChannel: 'prd' },
     whatsappEnabled: true,
@@ -56,7 +58,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
-  page.data = {};
+  page.data = initialPageData;
 });
 
 it('Off closes an open WhatsApp wizard: QR and pairing control gone, no further pairing call', async () => {

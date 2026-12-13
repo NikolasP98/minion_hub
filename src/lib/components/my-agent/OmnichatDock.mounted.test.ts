@@ -373,7 +373,7 @@ describe('home dock with WhatsApp switched off on a continuously visible display
     server.mock.calls.filter(
       ([url]) => url.includes('view=thread') && url.includes(`channel=${channel}`),
     ).length;
-  const composer = (view: ReturnType<typeof render>) =>
+  const composer = (view: { container: HTMLElement }) =>
     view.container.querySelector<HTMLInputElement>('.reply-input');
 
   async function openLive(orgId: string, name: string) {
