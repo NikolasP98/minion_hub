@@ -12,7 +12,6 @@ import {
   listScopedWhatsAppThread,
   listThreadMessages,
 } from '$server/services/messages.service';
-import { requireCoreCtx } from '$server/auth/core-ctx';
 import { usableWhatsAppAccounts } from '$server/services/crm-channels.service';
 import { resolveWhatsAppPageTarget } from '$server/services/whatsapp-page.service';
 import { currentBuildChannel } from '$server/gateway-channel';
@@ -100,14 +99,6 @@ export const GET: RequestHandler = async ({ locals, request, url, platform }) =>
   const num = (k: string) =>
     url.searchParams.get(k) ? Number(url.searchParams.get(k)) : undefined;
   const view = url.searchParams.get('view');
-  const channelFilter = url.searchParams.get('channel');
-  const projection =
-    !channelFilter || channelFilter === 'instagram' || view === 'conversations'
-      ? await readInstagramProjection(await requireCoreCtx(locals), platform, () => {})
-      : undefined;
-  const hidden = projection?.includeInstagram === false ? ['instagram'] : [];
-  if (channelFilter && hidden.includes(channelFilter))
-    return json({ code: 'plugin_disabled' }, { ...response, status: 404 });
   // A commit notification can arrive before the tag invalidation. Honor an
   // explicit revalidation request without changing the tenant or read access.
   const fresh =
@@ -118,6 +109,15 @@ export const GET: RequestHandler = async ({ locals, request, url, platform }) =>
 
   if (url.searchParams.get('scope') === 'whatsapp' || view === 'accounts')
     return whatsappPageRead(locals, url, view, fresh, response);
+
+  const channelFilter = url.searchParams.get('channel');
+  const projection =
+    !channelFilter || channelFilter === 'instagram' || view === 'conversations'
+      ? await readInstagramProjection(await requireCoreCtx(locals), platform, () => {})
+      : undefined;
+  const hidden = projection?.includeInstagram === false ? ['instagram'] : [];
+  if (channelFilter && hidden.includes(channelFilter))
+    return json({ code: 'plugin_disabled' }, { ...response, status: 404 });
 
   // Omnichat dock: latest thread per (channel, chat_id) across all channels.
   if (view === 'conversations') {
