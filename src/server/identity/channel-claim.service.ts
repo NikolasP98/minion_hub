@@ -174,13 +174,14 @@ export async function requestOtpClaim(input: {
 
 export type VerifyResult =
   | { ok: true; channel: string; channelUserId: string; displayName: string | null }
-  | { ok: false; reason: 'unknown' | 'expired' | 'mismatch' | 'attempts' | 'consumed' };
+  | { ok: false; reason: 'unknown' | 'expired' | 'mismatch' | 'attempts' | 'consumed' | 'channel_disabled' };
 
 /** Verify an OTP and burn the claim on success. */
 export async function verifyOtpClaim(input: {
   supabaseId: string;
   requestId: string;
   code: string;
+  hiddenChannels?: readonly string[];
 }): Promise<VerifyResult> {
   const admin = supabaseAdmin();
   const profileId = await resolveProfileId(admin, input.supabaseId);
@@ -194,6 +195,7 @@ export async function verifyOtpClaim(input: {
     .maybeSingle();
   const row = data as ClaimRow | null;
   if (!row || row.method !== 'otp' || !row.code_hash) return { ok: false, reason: 'unknown' };
+  if (input.hiddenChannels?.includes(row.channel)) return { ok: false, reason: 'channel_disabled' };
   if (row.consumed_at) return { ok: false, reason: 'consumed' };
   if (Date.parse(row.expires_at) < Date.now()) return { ok: false, reason: 'expired' };
   if (row.attempts >= row.max_attempts) return { ok: false, reason: 'attempts' };
