@@ -341,6 +341,7 @@ async function prepareAssistantTurn(context: BrowserContext, channel: string, pr
       return tab.evaluate(() => (window as HeldRouteWindow).qaHeldRoute?.text);
     })
     .toContain(preview);
+  await expect(tab.getByRole('button', { name: 'Stop generating', exact: true })).toBeVisible();
   return tab;
 }
 const threadRead = (chatId: string, channel = 'whatsapp') =>
@@ -793,7 +794,9 @@ try {
   await returnTo(heldWhatsApp);
   await expect(heldWhatsApp.locator('.chip').filter({ hasText: / · whatsapp$/ })).toHaveCount(0);
   await heldWhatsApp.evaluate(() => (window as HeldRouteWindow).qaHeldRoute?.release());
-  await expect(heldWhatsApp.getByRole('button', { name: /^Stop$/i })).toHaveCount(0);
+  await expect(
+    heldWhatsApp.getByRole('button', { name: 'Stop generating', exact: true }),
+  ).toHaveCount(0);
   assert.deepEqual(counts.chat, []);
 
   await returnTo(heldTelegram);
