@@ -10,15 +10,20 @@ import {
 } from '$server/services/meta/meta-sync-jobs.service';
 import {
   defaultSinceDate,
+  enqueueEligibleMetaSync,
   listConnectedOrgIds,
-  instagramOnlyWorkPaused,
+  metaSyncEligibility,
   runJob,
   type MetaSyncOutcome,
 } from '$server/services/meta/meta-sync.service';
 import { SYNC_STALE_ALERT_MS, tickStatus } from '$server/services/meta/meta-sync-cursor';
 import { instagramWorkerRuntime } from '$server/services/meta/instagram-request';
+import {
+  META_SYNC_KINDS,
+  targetDue,
+  type MetaSyncTarget,
+} from '$server/services/meta/meta-sync-targets';
 
-const SYNC_KINDS = ['posts', 'ads', 'messages', 'messages_tail'] as const;
 const STALE_ENQUEUE_MS = 6 * 60 * 60_000; // spec §6: re-enqueue a kind once its last success is >6h old
 /**
  * The tail lane is topped up on EVERY tick, so message freshness equals the
@@ -59,24 +64,30 @@ const handle: RequestHandler = async ({ request, platform }) => {
   const since = defaultSinceDate();
   const orgIds = await listConnectedOrgIds();
   const pausedOrgIds: string[] = [];
+  const pausedKinds: Array<{ orgId: string; kind: string }> = [];
+  const scopedOrgs = new Set<string>();
   let enqueued = 0;
   const staleBefore: Array<{ orgId: string; kind: string }> = [];
   for (const orgId of orgIds) {
     const ctx = { db: getCoreDb(), tenantId: orgId };
-    if (runtime?.cohort.has(orgId)) {
+    const targets = await metaSyncEligibility(ctx, runtime);
+    if (targets) {
+      scopedOrgs.add(orgId);
+      if (!targets.length) pausedOrgIds.push(orgId);
+    }
+    for (const kind of META_SYNC_KINDS) {
       try {
-        if (await instagramOnlyWorkPaused(ctx, runtime)) {
-          pausedOrgIds.push(orgId);
+        if (targets) {
+          const eligible = targets.filter((target) => target.kind === kind);
+          if (!eligible.length) pausedKinds.push({ orgId, kind });
+          const now = new Date();
+          if (
+            eligible.some((target) => targetDue(target, now)) &&
+            (await enqueueEligibleMetaSync(ctx, runtime, kind, since, 'scheduled'))
+          )
+            enqueued++;
           continue;
         }
-      } catch (error) {
-        console.error('[meta-sync] pause lookup failed', orgId, error);
-        // Do not suppress health on an unavailable connection read. The claimed
-        // job still handles its own authority check and error settlement.
-      }
-    }
-    for (const kind of SYNC_KINDS) {
-      try {
         const latest = await getLatestSucceededJob(ctx, kind);
         const ageMs = latest?.finishedAt
           ? Date.now() - new Date(latest.finishedAt).getTime()
@@ -99,6 +110,7 @@ const handle: RequestHandler = async ({ request, platform }) => {
     Math.min(TAIL_CLAIM_MAX, Math.max(TAIL_CLAIM_MIN, orgIds.length)),
     BACKLOG_CLAIM_LIMIT,
     pausedOrgIds,
+    pausedKinds,
   );
   const results: Array<{
     jobId: string;
@@ -111,7 +123,14 @@ const handle: RequestHandler = async ({ request, platform }) => {
   for (const { jobId, orgId, kind } of due) {
     const ctx = { db: getCoreDb(), tenantId: orgId };
     try {
-      const outcome = runtime ? await runJob(ctx, jobId, runtime) : await runJob(ctx, jobId);
+      let outcome = runtime ? await runJob(ctx, jobId, runtime) : await runJob(ctx, jobId);
+      // Preserve a cheap freshness sweep across a small set of accounts. Each
+      // iteration has its own claim and chooses the next unvisited target.
+      if (scopedOrgs.has(orgId) && kind === 'messages_tail') {
+        for (let slice = 1; slice < 4 && outcome === 'advanced'; slice++) {
+          outcome = await runJob(ctx, jobId, runtime);
+        }
+      }
       results.push({
         jobId,
         orgId,
@@ -147,6 +166,12 @@ const handle: RequestHandler = async ({ request, platform }) => {
       stale.push(`${orgId}:${kind}`);
     }
   }
+  for (const orgId of scopedOrgs) {
+    const targets = await metaSyncEligibility({ db: getCoreDb(), tenantId: orgId }, runtime);
+    for (const target of targets ?? []) {
+      if (targetStillStale(target, Date.now())) stale.push(`${orgId}:${target.kind}:${target.key}`);
+    }
+  }
   return json(
     {
       enqueued,
@@ -159,6 +184,11 @@ const handle: RequestHandler = async ({ request, platform }) => {
     { status: tickStatus(results, stale) },
   );
 };
+
+function targetStillStale(target: MetaSyncTarget, now: number) {
+  const lastActivity = target.progress?.advancedAt ?? target.progress?.completedAt;
+  return Boolean(lastActivity && now - lastActivity.getTime() > SYNC_STALE_ALERT_MS);
+}
 
 export const GET = handle;
 export const POST = handle;

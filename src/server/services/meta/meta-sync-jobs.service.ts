@@ -1,4 +1,4 @@
-import { and, desc, eq, ne, notInArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, ne, not, notInArray, or, sql } from 'drizzle-orm';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { getCoreDb } from '$server/db/pg-client';
 import type { CoreCtx } from '$server/auth/core-ctx';
@@ -156,6 +156,7 @@ export async function findDueJobs(
   tailLimit = 3,
   backlogLimit = 3,
   pausedOrgIds: string[] = [],
+  pausedKinds: ReadonlyArray<{ orgId: string; kind: string }> = [],
 ): Promise<Array<{ jobId: string; orgId: string; kind: string }>> {
   const db = getCoreDb();
   const due = or(
@@ -173,6 +174,15 @@ export async function findDueJobs(
         and(
           due,
           pausedOrgIds.length ? notInArray(metaSyncJobs.orgId, pausedOrgIds) : undefined,
+          pausedKinds.length
+            ? not(
+                or(
+                  ...pausedKinds.map(({ orgId, kind }) =>
+                    and(eq(metaSyncJobs.orgId, orgId), eq(metaSyncJobs.kind, kind))!,
+                  ),
+                )!,
+              )
+            : undefined,
           tail ? eq(metaSyncJobs.kind, 'messages_tail') : ne(metaSyncJobs.kind, 'messages_tail'),
         ),
       )
@@ -216,33 +226,40 @@ export async function claimJob(
   jobId: string,
   ownerId: string,
 ): Promise<MetaSyncJob | null> {
-  return withOrgCore(ctx, async (tx) => {
-    const [row] = await tx
-      .update(metaSyncJobs)
-      .set({
-        status: 'running',
-        leaseOwner: ownerId,
-        leaseGeneration: sql`${metaSyncJobs.leaseGeneration} + 1`,
-        leaseExpiresAt: sql`clock_timestamp() + make_interval(secs => ${META_SYNC_LEASE_SECONDS})`,
-        startedAt: sql`coalesce(${metaSyncJobs.startedAt}, clock_timestamp())`,
-        finishedAt: null,
-      })
-      .where(
-        and(
-          eq(metaSyncJobs.id, jobId),
-          eq(metaSyncJobs.orgId, ctx.tenantId),
-          or(
-            eq(metaSyncJobs.status, 'queued'),
-            and(
-              eq(metaSyncJobs.status, 'running'),
-              sql`${metaSyncJobs.leaseExpiresAt} <= clock_timestamp()`,
-            ),
+  return withOrgCore(ctx, (tx) => claimMetaJobInTransaction(tx, ctx.tenantId, jobId, ownerId));
+}
+
+export async function claimMetaJobInTransaction(
+  tx: CoreTx,
+  orgId: string,
+  jobId: string,
+  ownerId: string,
+): Promise<MetaSyncJob | null> {
+  const [row] = await tx
+    .update(metaSyncJobs)
+    .set({
+      status: 'running',
+      leaseOwner: ownerId,
+      leaseGeneration: sql`${metaSyncJobs.leaseGeneration} + 1`,
+      leaseExpiresAt: sql`clock_timestamp() + make_interval(secs => ${META_SYNC_LEASE_SECONDS})`,
+      startedAt: sql`coalesce(${metaSyncJobs.startedAt}, clock_timestamp())`,
+      finishedAt: null,
+    })
+    .where(
+      and(
+        eq(metaSyncJobs.id, jobId),
+        eq(metaSyncJobs.orgId, orgId),
+        or(
+          eq(metaSyncJobs.status, 'queued'),
+          and(
+            eq(metaSyncJobs.status, 'running'),
+            sql`${metaSyncJobs.leaseExpiresAt} <= clock_timestamp()`,
           ),
         ),
-      )
-      .returning();
-    return row ?? null;
-  });
+      ),
+    )
+    .returning();
+  return row ?? null;
 }
 
 type Counts = Record<string, number | string[]>;

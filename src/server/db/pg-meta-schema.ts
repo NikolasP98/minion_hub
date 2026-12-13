@@ -171,6 +171,26 @@ export const metaSyncJobs = pgTable(
   }),
 );
 
+export const metaSyncTargetProgress = pgTable(
+  'meta_sync_target_progress',
+  {
+    orgId: text('org_id').notNull(),
+    kind: text('kind').notNull(),
+    targetKey: text('target_key').notNull(),
+    jobId: uuid('job_id').notNull(),
+    windowSince: date('window_since').notNull(),
+    bindingVersion: text('binding_version').notNull(),
+    cursor: text('cursor'),
+    policyRevision: integer('policy_revision'),
+    retryPending: boolean('retry_pending').notNull().default(false),
+    attemptedAt: timestamp('attempted_at', { withTimezone: true }).notNull(),
+    advancedAt: timestamp('advanced_at', { withTimezone: true }),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    completedRevision: integer('completed_revision'),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.orgId, t.kind, t.targetKey] }) }),
+);
+
 /** Durable identity and cleanup receipt for one attempted Meta thumbnail mirror. */
 export const metaMediaMirrorEffects = pgTable(
   'meta_media_mirror_effects',

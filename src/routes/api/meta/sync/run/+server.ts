@@ -2,8 +2,13 @@ import type { RequestHandler } from '@sveltejs/kit';
 import { json } from '@sveltejs/kit';
 import { requireCoreCtx } from '$server/auth/core-ctx';
 import { requireOrgCapability } from '$server/services/rbac.service';
-import { enqueueJob, getJobById } from '$server/services/meta/meta-sync-jobs.service';
-import { resolveSyncSince, runJob, type SyncKind } from '$server/services/meta/meta-sync.service';
+import { getJobById } from '$server/services/meta/meta-sync-jobs.service';
+import {
+  enqueueEligibleMetaSync,
+  resolveSyncSince,
+  runJob,
+  type SyncKind,
+} from '$server/services/meta/meta-sync.service';
 import { instagramWorkerRuntime } from '$server/services/meta/instagram-request';
 
 const SYNC_KINDS: SyncKind[] = ['posts', 'ads', 'messages'];
@@ -34,7 +39,17 @@ export const POST: RequestHandler = async ({ locals, url, request, platform }) =
 
   const results = [];
   for (const kind of SYNC_KINDS) {
-    const job = await enqueueJob(ctx, kind, { since: resolveSyncSince(kind, full) });
+    const job = await enqueueEligibleMetaSync(
+      ctx,
+      runtime,
+      kind,
+      resolveSyncSince(kind, full),
+      'manual',
+    );
+    if (!job) {
+      results.push({ kind, jobId: null, status: 'paused', error: null, counts: {} });
+      continue;
+    }
     try {
       if (runtime) await runJob(ctx, job.id, runtime);
       else await runJob(ctx, job.id);

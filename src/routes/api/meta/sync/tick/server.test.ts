@@ -17,6 +17,7 @@ vi.mock('$server/services/meta/meta-sync-jobs.service', () => ({
 vi.mock('$server/services/meta/meta-sync.service', () => ({
   defaultSinceDate: () => '2026-09-06',
   listConnectedOrgIds: h.listConnectedOrgIds,
+  metaSyncEligibility: async () => null,
   runJob: h.runJob,
 }));
 
