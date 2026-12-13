@@ -20,7 +20,7 @@ export const POST: RequestHandler = async ({ locals, params, platform }) => {
   await requireFeature(locals, 'ai');
   const ctx = await requireDataset(locals, 'crm');
   await requireOrgCapability(locals, 'crm', 'edit');
-  const id = uuidParamOr404(params.id);
+  const id = uuidParamOr404(params.id ?? '');
   const [ownerId, finance, { policy, runtime }] = await Promise.all([
     ownerFilter(locals, 'crm'),
     datasetCtx(locals, 'finance'),

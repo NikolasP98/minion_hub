@@ -162,4 +162,10 @@ describe('contact Journey analysis admission', () => {
     expect(stubs.readJourneyTarget).not.toHaveBeenCalled();
     expect(stubs.analyzeJourney).not.toHaveBeenCalled();
   });
+
+  it('rejects a missing contact id before target lookup', async () => {
+    await expect(POST({ ...event, params: {} })).rejects.toMatchObject({ status: 404 });
+    expect(stubs.readJourneyTarget).not.toHaveBeenCalled();
+    expect(stubs.analyzeJourney).not.toHaveBeenCalled();
+  });
 });
