@@ -7,14 +7,15 @@
   import * as m from '$lib/paraglide/messages';
   import { adminOnlyPageHidden } from '$lib/services/gateway/platform-admin-methods';
   import { hasFeature } from '$lib/access/premium';
+  import { canViewPath } from '$lib/access/can.svelte';
   import { channelHref } from '$lib/components/channels/channel-href';
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
   // Plugin channel pages are admin-only after the pass switch (spec 045 T038): no card into a blank page.
-  const channels = $derived(
-    data.channels.filter((e) => !adminOnlyPageHidden(channelHref(e.pluginId, hasFeature('ai')))),
-  );
+  const href = (pluginId: string) =>
+    channelHref(pluginId, hasFeature('ai'), canViewPath('/channels/whatsapp'));
+  const channels = $derived(data.channels.filter((e) => !adminOnlyPageHidden(href(e.pluginId))));
   // Set when the gateway couldn't be reached — the page still renders (hub-native
   // cards like Gmail stay usable) but must not imply "no channels are enabled".
   // Boolean by design: the underlying RPC error can name internal hosts, so it
@@ -73,7 +74,7 @@
       <div class="channel-grid">
         {#each channels as e (e.pluginId)}
           {@const st = status(e.status)}
-          <a href={channelHref(e.pluginId, hasFeature('ai'))} class="channel-card group">
+          <a href={href(e.pluginId)} class="channel-card group">
             <div class="icon-wrap">
               <NavIcon icon={resolvePluginIcon(e.icon)} size={22} class="text-link" />
             </div>

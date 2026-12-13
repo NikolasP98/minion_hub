@@ -72,6 +72,14 @@
     "reverifiedAt": null
   },
   {
+    "page": "/channels/whatsapp/diagnostics",
+    "rule": "archetype",
+    "class": null,
+    "reason": "PluginControlCenter composes its own header, not PageShell/PageHeader (moved from /channels/[id], spec 168)",
+    "drift": null,
+    "reverifiedAt": null
+  },
+  {
     "page": "/channels/gmail",
     "rule": "archetype",
     "class": null,

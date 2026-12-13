@@ -143,12 +143,14 @@ describe('sendFromPage (spec 168 FR-05, FR-06, FR-09)', () => {
     sendable: true,
   };
   const buildChannel = 'prd' as const;
+  const gatewayId = 'gw-uuid';
   const reply = {
     accountId: mine.accountId,
     chatId: '+51911111111',
     text: ' hola ',
     clientId,
     buildChannel,
+    gatewayId,
   };
 
   beforeEach(() => {
@@ -257,6 +259,7 @@ describe('sendFromPage (spec 168 FR-05, FR-06, FR-09)', () => {
           text: 'hi',
           clientId,
           buildChannel,
+          gatewayId,
         }),
       ).toEqual({ status: 422, body: { code: 'invalid_recipient' } });
     expect(p.find).not.toHaveBeenCalled();
@@ -267,6 +270,7 @@ describe('sendFromPage (spec 168 FR-05, FR-06, FR-09)', () => {
       text: 'hi',
       clientId,
       buildChannel,
+      gatewayId,
     });
     expect(p.call.mock.calls[0][1]).toMatchObject({ to: '+51911111111' });
     expect(p.thread).not.toHaveBeenCalled();
@@ -281,6 +285,7 @@ describe('sendFromPage (spec 168 FR-05, FR-06, FR-09)', () => {
         text: 'hi',
         clientId,
         buildChannel,
+        gatewayId,
       }),
     ).toEqual({ status: 404, body: { code: 'plugin_disabled' } });
     expect(p.pluginOff).toHaveBeenCalledWith(pageCtx, 'gw-uuid', 'whatsapp');
@@ -318,10 +323,37 @@ describe('sendFromPage (spec 168 FR-05, FR-06, FR-09)', () => {
     expect(p.find).toHaveBeenCalledWith('org-1');
   });
 
+  it('answers 409 gateway_changed before any claim or RPC when the lease moved on the same channel (item 118 r2)', async () => {
+    // The page rendered on gw-uuid; the server now resolves gw-next on the same PRD channel.
+    p.find.mockResolvedValue({ gatewayId: 'gw-next', serverId: 'srv', call: p.call });
+    // A reply, a fresh Send again ID and a New chat: none is ever claimed or sent on gw-next.
+    for (const input of [
+      reply,
+      { ...reply, clientId: '0b5d2c55-9a1f-4c3e-8d2a-6f0e1b2c3d4e' },
+      {
+        accountId: mine.accountId,
+        to: '+51911111111',
+        text: 'hi',
+        clientId,
+        buildChannel,
+        gatewayId,
+      },
+    ])
+      expect(await sendFromPage(pageCtx, input)).toEqual({
+        status: 409,
+        body: { code: 'gateway_changed' },
+      });
+    expect(p.pluginOff).not.toHaveBeenCalled();
+    expect(p.accounts).not.toHaveBeenCalled();
+    noRowWritten();
+    expect((await sendFromPage(pageCtx, { ...reply, gatewayId: 'gw-next' })).status).toBe(200);
+    expect(p.claim).toHaveBeenCalledWith(expect.objectContaining({ gatewayId: 'gw-next' }));
+  });
+
   it('both or neither of chatId and to, or blank text, is a 400', async () => {
     for (const body of [
       { ...reply, to: '+51911111111' },
-      { accountId: mine.accountId, text: 'x', clientId, buildChannel },
+      { accountId: mine.accountId, text: 'x', clientId, buildChannel, gatewayId },
       { ...reply, text: '   ' },
     ])
       expect((await sendFromPage(pageCtx, body)).status).toBe(400);

@@ -11,11 +11,17 @@ export function watchMessageChanges({
   profileId,
   fallbackMs,
   refresh,
+  onStatus,
+  onRefreshError,
 }: {
   orgId: string;
   profileId?: string;
   fallbackMs: number;
   refresh: () => Promise<unknown>;
+  /** Called whenever the subscription goes live or stops being live (spec 168 FR-08). */
+  onStatus?: (live: boolean) => void;
+  /** Called when a refresh throws; the surface keeps its last good snapshot. */
+  onRefreshError?: (err: unknown) => void;
 }) {
   let stopped = false;
   let live = false;
@@ -38,8 +44,9 @@ export function watchMessageChanges({
     running = true;
     try {
       await refresh();
-    } catch {
+    } catch (err) {
       // Keep the last good snapshot. The next signal or catch-up retries.
+      onRefreshError?.(err);
     } finally {
       running = false;
       if (queued) schedule();
@@ -60,6 +67,7 @@ export function watchMessageChanges({
         if (subscribed !== live) {
           live = subscribed;
           setFallbackMs(fallbackMs);
+          onStatus?.(live);
         }
         if (subscribed) schedule();
       })

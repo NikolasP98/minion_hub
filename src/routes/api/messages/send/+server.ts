@@ -24,6 +24,7 @@ const pageSchema = z
     text: z.string().min(1).max(20_000),
     clientId: z.string().regex(UUID_V4),
     buildChannel: z.enum(['dev', 'prd']),
+    gatewayId: z.string().min(1).max(200),
   })
   .strict()
   .refine((b) => (b.chatId === undefined) !== (b.to === undefined));
