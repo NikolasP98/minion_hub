@@ -845,13 +845,25 @@ try {
     await expect(direct.getByText('Error 404')).toBeVisible();
     await record(surface, 'off-direct-url', { error: 404 }, direct);
   }
-  await direct.goto(base + '/en/sessions/agent:qa:telegram:direct:qa/debug');
+  const telegramSession = 'agent:qa:telegram:direct:qa';
+  const telegramDebug = await direct.goto(base + `/en/sessions/${telegramSession}/debug`);
+  assert.equal(telegramDebug?.status(), 200);
   await expect(direct.getByRole('heading', { name: 'Stepped build debug' })).toBeVisible();
+  await expect(direct.getByText(telegramSession, { exact: true })).toBeVisible();
+  await expect(direct.getByRole('switch', { name: 'Stepped build' })).toHaveAttribute(
+    'aria-checked',
+    'false',
+  );
   assert.equal(
     (await admin.request.get(base + '/en/plugins/telegram', { maxRedirects: 0 })).status(),
     200,
   );
-  await record('sibling-routes', 'off', { telegramDebug: 200, telegramControlCenter: 200 }, direct);
+  await record(
+    'sibling-routes',
+    'off',
+    { telegramDebug: 200, telegramSteppedBuild: 'unchecked', telegramControlCenter: 200 },
+    direct,
+  );
   const offApi = {
     thread: (await admin.request.get(threadRead(waChat))).status(),
     telegramThread: (await admin.request.get(threadRead(tgChat, 'telegram'))).status(),

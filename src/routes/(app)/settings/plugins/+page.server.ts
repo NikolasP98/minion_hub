@@ -8,7 +8,7 @@ import {
 import { requireOrgCapability } from '$server/services/rbac.service';
 import type { PluginUiManifestOccupant } from '$lib/plugins/plugin-types';
 
-import { getCoreCtx } from '$server/auth/core-ctx';
+import { requireDataset } from '$server/auth/dataset-ctx';
 import { currentBuildChannel } from '$server/gateway-channel';
 import { readLiveOrgGateway } from '$server/services/gateway-lease.service';
 import { isPluginDisabledForOrg } from '$server/services/plugin-org.service';
@@ -29,8 +29,8 @@ export const load: PageServerLoad = async ({ url, locals, parent, depends }) => 
   let gatewayBaseUrl = '';
   let errorMessage: string | undefined;
   let errorKind: PluginManifestErrorKind | undefined;
-  const ctx = await getCoreCtx(locals);
-  const orgId = ctx?.tenantId;
+  const ctx = await requireDataset(locals, 'settings');
+  const orgId = ctx.tenantId;
   const channel = currentBuildChannel();
   let whatsappTarget: {
     orgId: string;
@@ -40,8 +40,8 @@ export const load: PageServerLoad = async ({ url, locals, parent, depends }) => 
   } | null = null;
   let whatsappEnabled = true;
   try {
-    const held = orgId ? await readLiveOrgGateway(orgId, channel) : null;
-    if (held && ctx && orgId) {
+    const held = await readLiveOrgGateway(orgId, channel);
+    if (held) {
       whatsappEnabled = !(await isPluginDisabledForOrg(ctx, held.gatewayId, 'whatsapp'));
       whatsappTarget = { orgId, channel, gatewayId: held.gatewayId, acquiredAt: held.acquiredAt };
       gatewayBaseUrl = toHttpUrl(held.url).replace(/\/+$/, '');

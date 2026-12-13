@@ -5,13 +5,14 @@ const mock = vi.hoisted(() => ({
   list: vi.fn(),
   off: vi.fn(),
   held: vi.fn(),
+  requireDataset: vi.fn(),
 }));
 vi.mock('$lib/server/gateway-rpc', () => ({
   pluginsUiListAt: mock.list,
   toHttpUrl: (url: string) => url.replace(/^ws/, 'http'),
 }));
 vi.mock('$server/services/rbac.service', () => ({ requireOrgCapability: async () => {} }));
-vi.mock('$server/auth/core-ctx', () => ({ getCoreCtx: async () => ({ tenantId: 'org-a' }) }));
+vi.mock('$server/auth/dataset-ctx', () => ({ requireDataset: mock.requireDataset }));
 vi.mock('$server/services/gateway-lease.service', () => ({ readLiveOrgGateway: mock.held }));
 vi.mock('$server/services/plugin-org.service', () => ({ isPluginDisabledForOrg: mock.off }));
 
@@ -34,6 +35,7 @@ beforeEach(() => {
   mock.held.mockResolvedValue(held);
   mock.list.mockResolvedValue([]);
   mock.off.mockResolvedValue(false);
+  mock.requireDataset.mockResolvedValue({ tenantId: 'org-a' });
 });
 
 describe('/settings/plugins +page.server', () => {
@@ -51,6 +53,7 @@ describe('/settings/plugins +page.server', () => {
         },
       }),
     );
+    expect(mock.requireDataset).toHaveBeenCalledWith({ orgId: 'org-a' }, 'settings');
     expect(mock.list).toHaveBeenCalledWith(held, 'org-a');
     expect(mock.off).toHaveBeenCalledWith({ tenantId: 'org-a' }, 'gateway-a', 'whatsapp');
   });

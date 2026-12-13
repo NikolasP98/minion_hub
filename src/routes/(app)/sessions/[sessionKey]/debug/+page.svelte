@@ -16,7 +16,6 @@
     type DebugStepName,
     type DebugStepEvent,
     debugState,
-    getSessionDebug,
     setSessionSteppedBuildEnabled,
   } from '$lib/state/debug';
   import { conn } from '$lib/state/gateway/connection.svelte';
@@ -27,10 +26,7 @@
 
   const shown = $derived(sessionShown(sessionKey));
 
-  // Reactive read of the session's debug state via runed store
-  const session = $derived(
-    shown && sessionKey ? (debugState.sessions[sessionKey] ?? getSessionDebug(sessionKey)) : null,
-  );
+  const session = $derived(shown && sessionKey ? debugState.sessions[sessionKey] : undefined);
 
   let selectedStep = $state<DebugStepName | null>(null);
   let busy = $state(false);
