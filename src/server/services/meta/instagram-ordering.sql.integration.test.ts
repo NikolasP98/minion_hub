@@ -78,6 +78,28 @@ describe.skipIf(!url)('Instagram revision and accepting transports', () => {
     }
   });
 
+  it('checks current binding for an Off projection without admitting provider effects', async () => {
+    const saved = await updateInstagramPreference(ctx, runtime, 0, false);
+    expect(saved).toEqual({ status: 'changed', revision: 1 });
+    let accepted = 0;
+    const accept = () => (++accepted, true);
+    expect(
+      await handoffInstagram(
+        ctx,
+        runtime,
+        { orgId: alphaId, revision: 1 },
+        async () => true,
+        accept,
+      ),
+    ).toBe(false);
+    const off = { orgId: alphaId, revision: 1, enabled: false };
+    expect(await handoffInstagram(ctx, runtime, off, async () => false, accept)).toBe(false);
+    expect(await handoffInstagram(ctx, runtime, off, async () => true, accept)).toBe(true);
+    await updateInstagramPreference(ctx, runtime, 1, true);
+    expect(await handoffInstagram(ctx, runtime, off, async () => true, accept)).toBe(false);
+    expect(accepted).toBe(1);
+  });
+
   it('requires the qualified receipt and keeps the two tenant revisions independent', async () => {
     expect(await readInstagramPolicy(ctx, null)).toEqual({ mode: 'unqualified' });
     expect(await readInstagramPolicy(ctx, { ...runtime, localArtifact: 'old' })).toEqual({

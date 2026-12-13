@@ -1,5 +1,8 @@
 import { cached, keys, tags } from '@minion-stack/cache';
+import { createHash } from 'node:crypto';
+import { sql } from 'drizzle-orm';
 import type { CoreCtx } from '$server/auth/core-ctx';
+import type { CoreTx } from '$server/db/with-org-core';
 import { scopeData } from './base';
 import { currentSentiment, type SentimentGranularity } from './crm-insights.service';
 import { wordFrequencyRollup } from './crm-word-frequency-rollup.service';
@@ -17,7 +20,23 @@ export interface CrmInsightsDashboardOptions {
   toIso: string;
   /** Record-level (if-owner) scope — see the gating note below. */
   ownerId?: string;
+  ownerContactIds?: string[];
   instagram?: Awaited<ReturnType<typeof readInstagramProjection>>;
+}
+
+export async function crmInsightsOwnerContacts(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  ownerId: string,
+  lock = false,
+) {
+  const rows = await tx.execute<{ id: string }>(sql`
+    select id from crm_contacts
+    where org_id = ${ctx.tenantId} and owner_id = ${ownerId}::uuid and deleted_at is null
+    order by id
+    ${lock ? sql`for share` : sql.empty()}
+  `);
+  return rows.map(({ id }) => id);
 }
 
 /**
@@ -47,7 +66,9 @@ export interface CrmInsightsDashboardOptions {
  * TODO(handoff): Qualify CRM win-index and win-analysis lineage in the item 143 handoff.
  */
 export function crmInsightsDashboard(ctx: CoreCtx, opts: CrmInsightsDashboardOptions) {
-  const { ownerId, instagram } = opts;
+  const { ownerId, ownerContactIds, instagram } = opts;
+  const ownership =
+    ownerContactIds && createHash('sha256').update(ownerContactIds.join(',')).digest('hex');
   const excludeInstagram = instagram?.includeInstagram === false;
   const withholdWin = ownerId || excludeInstagram;
   return cached(
@@ -57,6 +78,7 @@ export function crmInsightsDashboard(ctx: CoreCtx, opts: CrmInsightsDashboardOpt
         range: opts.range,
         sentimentGranularity: opts.sentimentGranularity,
         ownerId,
+        ownership,
         viewer: instagram ? ctx.profileId : undefined,
         instagram:
           instagram && `${instagram.includeInstagram ? 'on' : 'off'}:${instagram.revision}`,
@@ -92,11 +114,14 @@ export function crmInsightsDashboard(ctx: CoreCtx, opts: CrmInsightsDashboardOpt
           conversationThemes(ctx, {
             since: opts.range === 'all' ? undefined : opts.fromIso,
             ownerId,
+            ownerContactIds,
             excludeInstagram,
           }),
-          excludeInstagram
-            ? pendingAnalysisCount(ctx, ownerId, true)
-            : pendingAnalysisCount(ctx, ownerId),
+          ownerContactIds
+            ? pendingAnalysisCount(ctx, ownerId, excludeInstagram, ownerContactIds)
+            : excludeInstagram
+              ? pendingAnalysisCount(ctx, ownerId, true)
+              : pendingAnalysisCount(ctx, ownerId),
         ]);
       return { words, sentiment, current, winIndex, winAnalysis, themes, pendingAnalysis };
     },

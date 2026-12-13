@@ -2,9 +2,14 @@ import type { PageServerLoad } from './$types';
 import { datasetCtx, isDenied } from '$server/auth/dataset-ctx';
 import { ownerFilter } from '$server/services/rbac.service';
 import { toSentimentGranularity } from '$server/services/crm-insights.service';
-import { readInstagramProjection } from '$server/services/meta/instagram-request';
+import {
+  readInstagramProjection,
+  readInstagramResponseViewer,
+} from '$server/services/meta/instagram-request';
+import { withOrgCore } from '$server/db/with-org-core';
 import {
   crmInsightsDashboard,
+  crmInsightsOwnerContacts,
   type CrmInsightsRange,
 } from '$server/services/crm-insights-dashboard.service';
 
@@ -15,7 +20,20 @@ export const load: PageServerLoad = async ({ locals, url, platform, setHeaders, 
   const ctx = await datasetCtx(locals, 'crm');
   if (isDenied(ctx)) return { crm: ctx }; // rendered by DataSource (spec 039)
   depends('app:plugins');
-  const instagram = await readInstagramProjection(ctx, platform, setHeaders);
+  const ownerId = await ownerFilter(locals, 'crm');
+  const wasAdmin = locals.user?.role === 'admin';
+  let ownerContactIds: string[] | undefined;
+  const instagram = await readInstagramProjection(ctx, platform, setHeaders, async (tx) => {
+    const caps = await readInstagramResponseViewer(tx, ctx, wasAdmin);
+    if (caps && !caps.can('crm', 'view')) return false;
+    const currentOwnerId = caps?.ownerScoped('crm') ? ctx.profileId : undefined;
+    if (ownerId !== currentOwnerId) return false;
+    if (!ownerId) return true;
+    const current = await crmInsightsOwnerContacts(tx, ctx, ownerId, true);
+    return JSON.stringify(ownerContactIds) === JSON.stringify(current);
+  });
+  if (ownerId && instagram && instagram.revision !== 'unavailable')
+    ownerContactIds = await withOrgCore(ctx, (tx) => crmInsightsOwnerContacts(tx, ctx, ownerId));
 
   const requestedRange = url.searchParams.get('range') ?? '90d';
   const range: CrmInsightsRange =
@@ -36,13 +54,13 @@ export const load: PageServerLoad = async ({ locals, url, platform, setHeaders, 
   // Same record-level scope as the sibling /crm dashboard and /crm/customers
   // loaders. crmInsightsDashboard itself decides which sub-results can be
   // scoped for real vs. gated to a no-data shape — see its doc comment.
-  const ownerId = await ownerFilter(locals, 'crm');
   const dashboard = await crmInsightsDashboard(ctx, {
     range,
     sentimentGranularity: sentGranularity,
     fromIso,
     toIso,
     ownerId,
+    ownerContactIds,
     instagram,
   });
 

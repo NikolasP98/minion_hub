@@ -661,8 +661,9 @@ export const NATIVE_POSTGRES_MANIFEST = {
   'qa-native': [
     {
       file: 'src/server/services/meta/instagram-ordering.sql.integration.test.ts',
-      minimumAssertions: 6,
+      minimumAssertions: 7,
       requiredBehaviors: [
+        'Instagram revision and accepting transports checks current binding for an Off projection without admitting provider effects',
         'Instagram revision and accepting transports requires the qualified receipt and keeps the two tenant revisions independent',
         'Instagram revision and accepting transports refuses an ambiguous relay when any matching recipient is in the cohort',
         'Instagram revision and accepting transports suppresses a prepared HTTP response if Off wins before transport acceptance',

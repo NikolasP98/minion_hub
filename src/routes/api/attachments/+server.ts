@@ -9,7 +9,7 @@ import {
 import { getAttachmentAccess } from './_guard';
 import { handleAttachmentError } from './_errors';
 import { ATTACHMENT_OBJECT_TYPES } from '$server/db/pg-attachments-schema';
-import { readInstagramFileList } from '$server/services/meta/instagram-media';
+import { prepareInstagramFileList } from '$server/services/meta/instagram-media';
 
 const querySchema = z.object({
   objectType: z.enum(ATTACHMENT_OBJECT_TYPES),
@@ -30,7 +30,7 @@ export const GET: RequestHandler = async ({ locals, url, platform, setHeaders })
   if (!parsed.success) throw error(400, 'objectType and objectId are required');
 
   const access = await getAttachmentAccess(locals, ctx);
-  const includeInstagram = await readInstagramFileList(ctx, locals, platform, setHeaders);
+  const scope = await prepareInstagramFileList(ctx, locals, platform, setHeaders);
   try {
     if (url.searchParams.get('trashed') === '1') {
       const attachments = await listTrashedAttachmentsFor(
@@ -38,8 +38,9 @@ export const GET: RequestHandler = async ({ locals, url, platform, setHeaders })
         parsed.data.objectType,
         parsed.data.objectId,
         access,
-        includeInstagram,
+        scope.includeInstagram,
       );
+      await scope.bind({ kind: 'trash', ref: parsed.data, files: attachments });
       return json({ attachments });
     }
     const attachments = await listAttachmentsFor(
@@ -47,8 +48,9 @@ export const GET: RequestHandler = async ({ locals, url, platform, setHeaders })
       parsed.data.objectType,
       parsed.data.objectId,
       access,
-      includeInstagram,
+      scope.includeInstagram,
     );
+    await scope.bind({ kind: 'active', ref: parsed.data, files: attachments });
     return json({ attachments });
   } catch (e) {
     return handleAttachmentError(e);

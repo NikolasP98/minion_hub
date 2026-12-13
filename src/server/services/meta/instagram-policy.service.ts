@@ -122,7 +122,8 @@ export async function updateInstagramPreference(
   });
 }
 
-export type InstagramAdmission = Readonly<{ orgId: string; revision: number }>;
+/** Effects require On. An Off projection may also guard its remaining data. */
+export type InstagramAdmission = Readonly<{ orgId: string; revision: number; enabled?: boolean }>;
 
 /** Call at an accepting transport. Readiness and preparation belong before the lock. */
 export async function handoffInstagram(
@@ -139,7 +140,7 @@ export async function handoffInstagram(
     await withLockedInstagramPolicy(ctx, runtime, async (tx, policy) => {
       if (
         policy.mode !== 'qualified' ||
-        !policy.enabled ||
+        policy.enabled !== (admission.enabled ?? true) ||
         policy.revision !== admission.revision
       ) {
         return;

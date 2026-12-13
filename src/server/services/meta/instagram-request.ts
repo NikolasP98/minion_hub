@@ -1,6 +1,11 @@
 import { version } from '$app/environment';
 import { env } from '$env/dynamic/private';
+import { sql } from 'drizzle-orm';
 import type { CoreCtx } from '$server/auth/core-ctx';
+import {
+  currentEffectiveAuthority,
+  runWithEffectiveAuthority,
+} from '$server/auth/effective-authority';
 import { isLoopbackRequestUrl } from '$server/dev-backend';
 import { writeInstagramResponse } from './instagram-node-writer';
 import {
@@ -10,6 +15,7 @@ import {
 } from './instagram-policy.service';
 import type { CoreTx } from '$server/db/with-org-core';
 import { submitInstagramRequest } from './instagram-provider-transport';
+import { resolveFreshOperatorCapabilitiesForWriteInTransaction } from '../rbac.service';
 
 export function instagramWriterRuntime(
   platform: App.Platform | undefined,
@@ -77,18 +83,45 @@ export async function readInstagramProjection(
   ctx: CoreCtx,
   platform: App.Platform | undefined,
   setHeaders: (headers: Record<string, string>) => void,
+  bindingCurrent?: (tx: CoreTx) => Promise<boolean>,
 ) {
   const { runtime, policy } = await instagramRequestPolicy(ctx, platform);
   if (policy.mode === 'legacy') return undefined;
   setHeaders({ 'cache-control': 'private, no-store' });
-  if (policy.mode === 'qualified' && policy.enabled) {
-    guardInstagramResponse(ctx, platform, runtime, policy.revision);
-    return { includeInstagram: true as const, revision: policy.revision };
+  if (policy.mode === 'qualified') {
+    if (policy.enabled || bindingCurrent)
+      guardInstagramResponse(
+        ctx,
+        platform,
+        runtime,
+        policy.revision,
+        bindingCurrent,
+        policy.enabled,
+      );
+    return policy.enabled
+      ? { includeInstagram: true as const, revision: policy.revision }
+      : { includeInstagram: false as const, revision: policy.revision };
   }
-  return {
-    includeInstagram: false as const,
-    revision: policy.mode === 'qualified' ? policy.revision : ('unavailable' as const),
-  };
+  return { includeInstagram: false as const, revision: 'unavailable' as const };
+}
+
+/** Read and lock the authenticated member's current grants in the handoff transaction. */
+export async function readInstagramResponseViewer(tx: CoreTx, ctx: CoreCtx, wasAdmin: boolean) {
+  const { tenantId, profileId } = ctx;
+  if (!profileId) throw new Error('Instagram response has no authenticated viewer');
+  const { capabilities } = await resolveFreshOperatorCapabilitiesForWriteInTransaction(
+    tx,
+    tenantId,
+    profileId,
+  );
+  if (wasAdmin && !currentEffectiveAuthority(tenantId, profileId)) {
+    // The authority bridge already holds this profile row.
+    const [profile] = await tx.execute<{ role: string }>(
+      sql`select role from profiles where id = ${profileId}::uuid`,
+    );
+    if (profile?.role === 'admin') return null;
+  }
+  return capabilities;
 }
 
 export function guardInstagramResponse(
@@ -97,12 +130,22 @@ export function guardInstagramResponse(
   runtime: InstagramRuntime | null,
   revision: number,
   bindingCurrent: (tx: CoreTx) => Promise<boolean> = async () => true,
+  enabled = true,
 ): void {
   const writer = platform?.instagramWriter;
   if (!writer) throw new Error('Instagram writer unavailable');
+  const authority = ctx.profileId && currentEffectiveAuthority(ctx.tenantId, ctx.profileId);
   writer.write = (response) =>
     writeInstagramResponse(response, writer.output, (accept) =>
-      handoffInstagram(ctx, runtime, { orgId: ctx.tenantId, revision }, bindingCurrent, accept),
+      runWithEffectiveAuthority(authority || undefined, () =>
+        handoffInstagram(
+          ctx,
+          runtime,
+          { orgId: ctx.tenantId, revision, enabled },
+          bindingCurrent,
+          accept,
+        ),
+      ),
     );
 }
 
