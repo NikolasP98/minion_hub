@@ -1,6 +1,7 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import { error } from '@sveltejs/kit';
 import { getCoreCtx } from '$server/auth/core-ctx';
+import { datasetCtx, isDenied } from '$server/auth/dataset-ctx';
 import {
   ownerFilter,
   requireOrgCapability,
@@ -13,6 +14,12 @@ import {
   type RankFilters,
   type RankedContact,
 } from '$server/services/crm-contacts.service';
+import {
+  hideRankedContactChannels,
+  visibleRosterChannelFilter,
+  visibleRosterMetaKeys,
+} from '$server/services/crm-channel-visibility';
+import { hiddenChannelsFor } from '$server/services/whatsapp-switch.service';
 import { toCsv } from '$lib/export/table-export';
 
 const FIXED_COLUMNS = new Set([
@@ -23,15 +30,13 @@ const FIXED_COLUMNS = new Set([
   'verified',
   'sex',
   'origin',
-  'revenue',
-  'invoices',
-  'lastPurchase',
   'channels',
   'msgs',
   'inbound',
   'outbound',
   'recent',
 ]);
+const FINANCE_COLUMNS = ['revenue', 'invoices', 'lastPurchase'];
 
 const HEADERS: Record<string, string> = {
   name: 'Contact',
@@ -108,12 +113,19 @@ export const GET: RequestHandler = async ({ locals, url }) => {
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401);
   const q = url.searchParams;
-  const [ownerId, maskSensitive, metaKeys] = await Promise.all([
+  const [ownerId, maskSensitive, hidden, finance] = await Promise.all([
     ownerFilter(locals, 'crm'),
     shouldMaskSensitive(locals, 'crm'),
-    getMetaKeys(ctx),
+    hiddenChannelsFor(locals),
+    datasetCtx(locals, 'finance'),
   ]);
-  const allowed = new Set([...FIXED_COLUMNS, ...metaKeys.map((key) => `meta:${key}`)]);
+  const withoutFinance = isDenied(finance);
+  const metaKeys = visibleRosterMetaKeys(await getMetaKeys(ctx), hidden);
+  const allowed = new Set([
+    ...FIXED_COLUMNS,
+    ...(withoutFinance ? [] : FINANCE_COLUMNS),
+    ...metaKeys.map((key) => `meta:${key}`),
+  ]);
   const requested = (q.get('columns') ?? 'name,score,stage,channels,recent')
     .split(',')
     .filter((key) => allowed.has(key));
@@ -121,7 +133,8 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 
   const filters: RankFilters = {
     stage: q.get('stage') ?? undefined,
-    channel: q.get('channel') ?? undefined,
+    channel: visibleRosterChannelFilter(q.get('channel') ?? undefined, hidden),
+    hideWhatsAppActivity: hidden.includes('whatsapp') || undefined,
     tagId: q.get('tagId') ?? undefined,
     search: q.get('search') ?? undefined,
     minScore: num(q, 'minScore'),
@@ -139,6 +152,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
     sortDir: q.get('sortDir') === 'asc' ? 'asc' : q.get('sortDir') === 'desc' ? 'desc' : undefined,
     ownerId,
     maskSensitive,
+    withoutFinance: withoutFinance || undefined,
     limit: ROSTER_CAP,
     maxLimit: ROSTER_CAP,
     offset: 0,
@@ -160,11 +174,12 @@ export const GET: RequestHandler = async ({ locals, url }) => {
         return;
       }
       const row = page.rows[cursor++];
-      if (row)
+      if (row) {
+        const visible = hideRankedContactChannels(row, hidden);
         controller.enqueue(
-          encoder.encode(toCsv([requested.map((key) => valueOf(row, key))]) + '\r\n'),
+          encoder.encode(toCsv([requested.map((key) => valueOf(visible, key))]) + '\r\n'),
         );
-      else controller.close();
+      } else controller.close();
     },
   });
   const stamp = new Date().toISOString().slice(0, 10);

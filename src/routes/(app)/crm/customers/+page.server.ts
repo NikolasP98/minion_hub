@@ -12,6 +12,7 @@ import {
 import {
   hideRankedContactChannels,
   visibleRosterChannelFilter,
+  visibleRosterMetaKeys,
 } from '$server/services/crm-channel-visibility';
 import { matchingAutoTagIds } from '$server/services/crm-scoring';
 import { ServerTiming } from '$lib/server/server-timing';
@@ -163,7 +164,7 @@ export const load: PageServerLoad = async ({ locals, depends, parent, url, setHe
       customProperties,
       total: pageRes.total ?? pageRes.rows.length,
       tags,
-      metaKeys,
+      metaKeys: visibleRosterMetaKeys(metaKeys, hidden),
       channels: channels.filter((channel) => !hidden.includes(channel)),
       orgId: ctx.tenantId,
       financeEnabled,

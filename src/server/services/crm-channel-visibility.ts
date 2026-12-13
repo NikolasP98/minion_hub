@@ -42,6 +42,11 @@ export function visibleRosterChannelFilter(
   );
 }
 
+/** Stored Journey inference has no channel provenance. */
+export function visibleRosterMetaKeys(keys: string[], hidden: readonly string[]): string[] {
+  return hidden.includes('whatsapp') ? keys.filter((key) => key !== '_journey') : keys;
+}
+
 /** Activity from the same non-bot ledger inputs as the full-channel CRM rollup. */
 export function crmActivityWithoutWhatsApp(orgId: string, contactId?: string) {
   return sql`select ci.contact_id,

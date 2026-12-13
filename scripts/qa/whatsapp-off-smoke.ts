@@ -44,6 +44,7 @@ const waAccount = '12025550191';
 const otherAccount = '12025550194';
 const waChat = '+12025550192';
 const otherChat = '+12025550193';
+const duplicateWa = '+12025550196';
 const tgChat = `qa-tg-${marker}`;
 const gwBusiness = randomUUID();
 const gwOther = randomUUID();
@@ -57,6 +58,8 @@ const fixtureContacts = [contactId, duplicateId, blankId];
 const blankWa = '+12025550195';
 const blankTg = 'qa-blank-tg-' + marker;
 const storedJourney = `QA unproven Journey ${marker}`;
+const ordinaryJourney = `QA recorded milestone ${marker}`;
+const deniedExportRow = `QA other owner ${marker}`;
 const independentPhone = '12025550190';
 const clientPrefix = `qa-wa-off:${marker}:`;
 const tokens = new Map(gatewayIds.map((id) => [id, randomBytes(32).toString('base64url')]));
@@ -64,6 +67,7 @@ const secrets: string[] = [...tokens.values()];
 const person = {
   owner: 'tenancy.user.owner',
   staff: 'tenancy.user.staff',
+  scopedExporter: 'tenancy.user.access-manager',
   otherOrgOwner: SIMULATION_OWNER_TWO_ORGS,
 };
 
@@ -437,6 +441,17 @@ try {
       [personaEmail(person.staff)],
     );
     assert(staffProfile, 'CRM member fixture profile');
+    const [exportProfile] = await tx<{ id: string }[]>`
+      select id from profiles where email = ${personaEmail(person.scopedExporter)}
+    `;
+    assert(exportProfile, 'Scoped CSV fixture profile');
+    const [exportRule] = await tx`
+      update permission_rules set can_export = true
+      where org_id = ${ORG_BUSINESS} and role_key = 'custom-qa-access' and module = 'crm'
+        and can_view and if_owner and field_level = 0 and can_export is false
+      returning role_key
+    `;
+    assert(exportRule, 'Seeded CRM owner and field restrictions must exist');
     for (const [id, name] of [
       [contactId, `QA contact ${marker}`],
       [duplicateId, `QA contact ${marker}`],
@@ -444,18 +459,24 @@ try {
     ])
       await tx.unsafe(
         "insert into crm_contacts (id, org_id, display_name, source, owner_id) values ($1,$2,$3,'manual',$4)",
-        [id, ORG_BUSINESS, name, staffProfile.id],
+        [id, ORG_BUSINESS, name, id === contactId ? exportProfile.id : staffProfile.id],
       );
     await tx`
       update crm_contacts set custom_fields = ${tx.json({
         telefono: independentPhone,
         _journey: [{ type: 'ai', label: storedJourney }],
+        journey_note: ordinaryJourney,
       })}
       where id = ${contactId}
+    `;
+    await tx`
+      update crm_contacts set custom_fields = ${tx.json({ journey_note: deniedExportRow })}
+      where id = ${duplicateId}
     `;
     for (const [id, channel, external] of [
       [contactId, 'whatsapp', waChat],
       [contactId, 'telegram', tgChat],
+      [duplicateId, 'whatsapp', duplicateWa],
       [blankId, 'whatsapp', blankWa],
       [blankId, 'telegram', blankTg],
     ])
@@ -489,6 +510,7 @@ try {
     account: string,
     chat: string,
     content: string,
+    occurredAt = Date.now() - 60_000,
   ) => ({
     clientId: clientPrefix + suffix,
     accountId: account,
@@ -506,12 +528,14 @@ try {
     sessionKey: null,
     success: true,
     error: null,
-    occurredAt: Date.now() - 60_000,
+    occurredAt,
     metadata: {},
   });
+  const firstWhatsAppAt = Math.floor(Date.now() / 1000) * 1000 - 60_000;
+  const firstTelegramAt = firstWhatsAppAt - 30_000;
   await ingest(gwBusiness, [
-    row('wa', 'whatsapp', waAccount, waChat, waText),
-    row('tg', 'telegram', 'qa-bot', tgChat, tgText),
+    row('wa', 'whatsapp', waAccount, waChat, waText, firstWhatsAppAt),
+    row('tg', 'telegram', 'qa-bot', tgChat, tgText, firstTelegramAt),
     row('wa-only', 'whatsapp', waAccount, blankWa, `QA WhatsApp-only activity ${marker}`),
   ]);
   await ingest(gwOther, [row('other', 'whatsapp', otherAccount, otherChat, otherOrgText)]);
@@ -523,6 +547,80 @@ try {
   assert.deepEqual(await (await admin.request.get(base + '/api/plugins/whatsapp-switch')).json(), {
     enabled: true,
   });
+  const exportTab = await admin.newPage();
+  const exportUrl = `${base}/api/crm/contacts/export.csv?search=${marker}`;
+  const exportColumns =
+    'name,channels,msgs,inbound,outbound,recent,meta:telefono,meta:journey_note';
+  const checkExport = async (
+    phase: 'before' | 'off' | 'on',
+    lastContact: number,
+    count: number,
+  ) => {
+    const enabled = phase !== 'off';
+    const response = await admin.request.get(
+      `${exportUrl}&channel=whatsapp,telegram&sort=frequency&columns=${exportColumns},meta:_journey`,
+    );
+    assert.equal(response.status(), 200);
+    const [header, ...rows] = (await response.text()).trim().split('\r\n');
+    const mixed = rows.find((line) => line.includes(ordinaryJourney));
+    assert(mixed, 'Matching mixed-channel contact is exported');
+    assert.equal(
+      rows.some((line) => line.includes(deniedExportRow)),
+      enabled,
+    );
+    assert.equal(header.endsWith(',_journey'), enabled);
+    assert.equal(mixed.includes(storedJourney), enabled);
+    const channels = enabled ? '"telegram, whatsapp"' : 'telegram';
+    const prefix = `QA contact ${marker},${channels},${count},${count},0,`;
+    assert(mixed.startsWith(prefix), 'Visible channel and count projection');
+    assert.equal(Date.parse(mixed.slice(prefix.length).split(',')[0]), lastContact);
+    assert(mixed.includes(`,${independentPhone},${ordinaryJourney}`));
+
+    const defaults = await admin.request.get(`${exportUrl}&channel=telegram`);
+    assert.equal(defaults.status(), 200);
+    const [defaultHeader, defaultRow] = (await defaults.text()).trim().split('\r\n');
+    assert.equal(defaultHeader, 'Contact,Score,Stage,Channels,Last contact');
+    assert(defaultRow.includes(`,${channels},`));
+    assert.equal(Date.parse(defaultRow.slice(defaultRow.lastIndexOf(',') + 1)), lastContact);
+
+    await exportTab.goto(`${base}/en/crm/customers?q=${marker}&f.channel=telegram`);
+    await expect(exportTab.getByText(`QA contact ${marker}`, { exact: true })).toBeVisible();
+    await exportTab.getByRole('button', { name: 'Export', exact: true }).click();
+    const dialog = exportTab.getByRole('dialog', { name: 'Export customers' });
+    const journey = dialog.getByRole('button', { name: 'Journey', exact: true });
+    await expect(journey).toHaveCount(enabled ? 1 : 0);
+    const selectColumn = async (name: string) => {
+      const option = dialog.getByRole('button', { name, exact: true });
+      if (!(await option.locator('.cbx.on').count())) await option.click();
+    };
+    await selectColumn('Channels');
+    await selectColumn('Phone');
+    if (enabled) await selectColumn('Journey');
+    const pending = exportTab.waitForEvent('download');
+    await dialog.getByRole('button', { name: 'Export 1 rows', exact: true }).click();
+    const download = await pending;
+    assert.match(download.suggestedFilename(), /^customers-.*\.csv$/);
+    const csv = await readFile(await download.path(), 'utf8');
+    assert(csv.includes(independentPhone));
+    assert(csv.includes(`,${channels},`) || csv.trimEnd().endsWith(`,${channels}`));
+    assert.equal(csv.includes(storedJourney), enabled);
+    assert(!csv.includes(deniedExportRow));
+    await record('customers-export', phase, {
+      actionDownload: true,
+      channels: enabled ? ['telegram', 'whatsapp'] : ['telegram'],
+      total: count,
+      inbound: count,
+      outbound: 0,
+      projectedRecent: true,
+      whatsappOnlyMatch: enabled,
+      storedJourney: enabled,
+      journeySelectable: enabled,
+      independentPhone: true,
+    });
+  };
+  checkpoint = 'before: Customers export';
+  await checkExport('before', firstWhatsAppAt, 2);
+  checkpoint = 'before: WhatsApp on';
   const dashboardTab = await admin.newPage();
   const activeCount = async () => {
     await dashboardTab.goto(base + '/en/crm?range=7d');
@@ -691,6 +789,7 @@ try {
   // RBAC: a staff member cannot flip the switch, and nothing reaches the gateway.
   checkpoint = 'RBAC';
   const staff = await login(person.staff, password, auth.origin);
+  assert.equal((await staff.request.get(exportUrl)).status(), 403);
   const denied = await staff.request.post(base + '/api/plugins/whatsapp/toggle', {
     data: { enabled: false },
   });
@@ -893,9 +992,11 @@ try {
   const lateWa = `QA late WhatsApp ${marker}`;
   const lateTg = `QA late Telegram ${marker}`;
   const framesBefore = realtimeFrames.length;
+  const lateWhatsAppAt = Math.floor(Date.now() / 1000) * 1000 - 20_000;
+  const lateTelegramAt = lateWhatsAppAt - 20_000;
   await ingest(gwBusiness, [
-    row('wa-late', 'whatsapp', waAccount, waChat, lateWa),
-    row('tg-late', 'telegram', 'qa-bot', tgChat, lateTg),
+    row('wa-late', 'whatsapp', waAccount, waChat, lateWa, lateWhatsAppAt),
+    row('tg-late', 'telegram', 'qa-bot', tgChat, lateTg, lateTelegramAt),
   ]);
   const liveTelegram = await dockOf(homeTab)
     .getByText(lateTg)
@@ -1089,6 +1190,25 @@ try {
 
   await record('direct-reads', 'off', offApi);
 
+  checkpoint = 'off: Customers export';
+  await checkExport('off', lateTelegramAt, 2);
+  assert.equal((await admin.request.get(`${exportUrl}&columns=meta:_journey`)).status(), 400);
+  const scoped = await login(person.scopedExporter, password, auth.origin);
+  const scopedResponse = await scoped.request.get(
+    `${exportUrl}&columns=${exportColumns},meta:_journey`,
+  );
+  assert.equal(scopedResponse.status(), 200);
+  const scopedCsv = await scopedResponse.text();
+  assert(scopedCsv.includes(ordinaryJourney) && scopedCsv.includes('•••••••0190'));
+  assert(!scopedCsv.includes(deniedExportRow) && !scopedCsv.includes(independentPhone));
+  assert(!scopedCsv.includes('_journey') && !scopedCsv.includes(storedJourney));
+  await record('customers-export-rbac', 'off', {
+    staffDenied: true,
+    ownerScope: true,
+    maskedPhone: true,
+  });
+  await scoped.close();
+
   checkpoint = 'off: second organisation';
   const other = await login(person.otherOrgOwner, password, auth.origin);
   assert.equal(
@@ -1203,6 +1323,9 @@ try {
   await commsTab.keyboard.press('Escape');
 
   assert.equal((await admin.request.get(threadRead(waChat))).status(), 200);
+  checkpoint = 'on: Customers export';
+  await checkExport('on', lateWhatsAppAt, 4);
+  await exportTab.close();
   assert.equal(errors.length, 0, errors[0]?.message);
   evidence.qualified = true;
 } catch (error) {
@@ -1217,6 +1340,10 @@ try {
     wss.close();
     server.close();
     if (sql && fixturesWritten) {
+      await sql`
+        update permission_rules set can_export = false
+        where org_id = ${ORG_BUSINESS} and role_key = 'custom-qa-access' and module = 'crm'
+      `;
       await sql.unsafe('delete from messages where client_id like $1', [clientPrefix + '%']);
       await sql.unsafe('delete from crm_contact_identities where contact_id = any($1::uuid[])', [
         fixtureContacts,
