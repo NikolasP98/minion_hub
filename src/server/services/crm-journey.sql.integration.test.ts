@@ -28,7 +28,10 @@ vi.mock('./modules.service', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   bothEnabled: async () => true,
 }));
-vi.mock('$env/dynamic/private', () => ({ env: {} }));
+const { generateObject } = vi.hoisted(() => ({ generateObject: vi.fn() }));
+vi.mock('ai', () => ({ generateObject }));
+vi.mock('$server/llm', () => ({ getOpenRouterModel: vi.fn() }));
+vi.mock('$env/dynamic/private', () => ({ env: { OPENROUTER_API_KEY: 'fixture-only' } }));
 
 let client: PGlite;
 let orm: ReturnType<typeof drizzle>;
@@ -45,7 +48,7 @@ vi.mock('$server/db/with-org-core', () => ({
     }),
 }));
 
-import { contactJourney } from './crm-journey.service';
+import { analyzeJourney, contactJourney } from './crm-journey.service';
 
 const ORG = 'org-1';
 
@@ -85,7 +88,8 @@ async function setup() {
     );
     create table messages (
       org_id text not null, channel text not null, chat_id text not null, direction text not null,
-      occurred_at timestamptz, created_at timestamptz not null default now(), is_bot boolean
+      occurred_at timestamptz, created_at timestamptz not null default now(), is_bot boolean,
+      content text
     );
     create table meta_lead_attribution (
       org_id text not null, channel text not null, sender_id text not null,
@@ -202,10 +206,40 @@ describe('deterministicMilestones deposit classification against PGlite', () => 
     expect(off.map(({ id }) => id)).toEqual(['first-contact', 'stored-booking']);
 
     await client.query(
+      `update messages set content = 'Permitted Telegram message' where channel = 'telegram'
+       and org_id = $1 and is_bot is not true`,
+      [ORG],
+    );
+    await client.query(
+      "update messages set content = 'Hidden Instagram message' where channel = 'instagram'",
+    );
+    generateObject.mockResolvedValue({ object: [{ label: 'Fixture permitted inference' }] });
+    const persist = vi.fn();
+    const preview = await analyzeJourney(ctx, contactId, {
+      allowFinance: false,
+      excludeInstagram: true,
+      persist,
+    });
+    expect(preview.map(({ label }) => label)).toEqual([
+      'First contact',
+      'Fixture permitted inference',
+    ]);
+    const prompt = generateObject.mock.calls.at(-1)?.[0].prompt;
+    expect(prompt).toContain('[2026-12-10] First contact');
+    expect(prompt).toContain('Permitted Telegram message');
+    expect(prompt).not.toMatch(/Hidden Instagram message|Fixture campaign|2026-12-0[78]/);
+    expect(persist).not.toHaveBeenCalled();
+
+    await client.query(
       "delete from messages where org_id = $1 and channel = 'telegram' and is_bot is not true",
       [ORG],
     );
     expect((await read(true)).map(({ id }) => id)).toEqual(['stored-booking']);
+    generateObject.mockClear();
+    expect(
+      await analyzeJourney(ctx, contactId, { allowFinance: false, excludeInstagram: true }),
+    ).toEqual([]);
+    expect(generateObject).not.toHaveBeenCalled();
     expect(await read(false)).toEqual(on);
 
     await client.query('delete from crm_contact_stats where contact_id = $1', [contactId]);

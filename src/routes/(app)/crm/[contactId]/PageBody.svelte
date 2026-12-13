@@ -535,14 +535,25 @@
     at: string | null;
     detail?: string | null;
   };
-  const journey = $derived((data.journey ?? []) as Milestone[]); // already newest-first
+  let journeyPreview = $state<{ base: typeof data.journey; milestones: Milestone[] }>();
+  const journey = $derived(
+    (journeyPreview && journeyPreview.base === data.journey
+      ? journeyPreview.milestones
+      : (data.journey ?? [])) as Milestone[],
+  );
   let analyzingJourney = $state(false);
   async function analyzeJourney() {
     if (analyzingJourney) return;
+    const base = data.journey;
+    const scope = preferenceOwner();
     analyzingJourney = true;
     try {
       const res = await fetch(`/api/crm/contacts/${c.id}/journey/analyze`, { method: 'POST' });
-      if (res.ok) await invalidate('crm:contact');
+      if (!res.ok || base !== data.journey || scope !== preferenceOwner()) return;
+      const result: { preview?: boolean; milestones: Milestone[] } = await res.json();
+      if (base !== data.journey || scope !== preferenceOwner()) return;
+      if (result.preview) journeyPreview = { base, milestones: result.milestones };
+      else await invalidate('crm:contact');
     } finally {
       analyzingJourney = false;
     }

@@ -154,6 +154,7 @@ export function qualifiedInstagramFetch(
   runtime: InstagramRuntime,
   revision: number,
   bindingCurrent: (tx: CoreTx) => Promise<boolean>,
+  enabled = true,
 ): typeof fetch {
   return (input, init) => {
     // Qualified requests in this slice stay inside the disposable provider fixture.
@@ -167,7 +168,13 @@ export function qualifiedInstagramFetch(
     const headers = new Headers(init?.headers);
     headers.set('x-minion-fixture-upstream', target.hostname);
     return submitInstagramRequest(fixture, { ...init, headers }, (accept) =>
-      handoffInstagram(ctx, runtime, { orgId: ctx.tenantId, revision }, bindingCurrent, accept),
+      handoffInstagram(
+        ctx,
+        runtime,
+        { orgId: ctx.tenantId, revision, enabled },
+        bindingCurrent,
+        accept,
+      ),
     );
   };
 }

@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm';
 import { generateObject } from 'ai';
 import { z } from 'zod';
 import { env } from '$env/dynamic/private';
-import { withOrgCore } from '$server/db/with-org-core';
+import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { crmContacts } from '$server/db/pg-crm-schema';
 import { eq, and } from 'drizzle-orm';
 import type { CoreCtx } from '$server/auth/core-ctx';
@@ -221,24 +221,51 @@ export async function contactJourney(
   return merged;
 }
 
+/** Pin the contact's tenant and owner while admitting a Journey effect. */
+export async function readJourneyTarget(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  contactId: string,
+  lockForWrite = false,
+) {
+  const [target] = await tx.execute<{ owner_id: string | null }>(sql`
+    select owner_id from crm_contacts
+    where id = ${contactId} and org_id = ${ctx.tenantId} and deleted_at is null
+    ${lockForWrite ? sql`for no key update` : sql`for share`}
+  `);
+  return target;
+}
+
+interface JourneyAnalysisOptions {
+  allowFinance?: boolean;
+  excludeInstagram?: boolean;
+  fetch?: typeof fetch;
+  persist?: (write: (tx: CoreTx) => Promise<unknown>) => Promise<unknown>;
+}
+
 /**
  * AI pass: read recent message context + the deterministic events and ask the
  * model for ADDITIONAL inferred milestones the structured data can't express
  * (e.g. "Asked about Botox pricing", "Visited the clinic"). Stored as type 'ai'
  * on custom_fields._journey. Best-effort; returns the merged journey.
  */
-export async function analyzeJourney(ctx: CoreCtx, contactId: string): Promise<Milestone[]> {
+export async function analyzeJourney(
+  ctx: CoreCtx,
+  contactId: string,
+  { allowFinance, excludeInstagram, fetch, persist }: JourneyAnalysisOptions = {},
+): Promise<Milestone[]> {
   const apiKey = env.OPENROUTER_API_KEY;
-  const base = await deterministicMilestones(ctx, contactId);
+  const base = await deterministicMilestones(ctx, contactId, allowFinance, excludeInstagram);
   if (!apiKey) return base;
 
   const msgs = (await withOrgCore(ctx, (tx) =>
     tx.execute(sql`
-      select coalesce(m.occurred_at, m.created_at) at, m.direction, left(m.content, 300) content
+      select coalesce(m.occurred_at, m.created_at)::text at, m.direction, left(m.content, 300) content
       from messages m
       join crm_contact_identities ci on ci.org_id = m.org_id and ci.channel = m.channel and ci.external_id = m.chat_id
       where ci.contact_id = ${contactId} and m.org_id = current_setting('app.current_org_id', true)
         and m.is_bot is not true and m.content is not null and length(trim(m.content)) > 0
+        ${excludeInstagram ? sql`and lower(ci.channel) <> 'instagram'` : sql``}
       order by coalesce(m.occurred_at, m.created_at) desc
       limit 40
     `),
@@ -246,7 +273,10 @@ export async function analyzeJourney(ctx: CoreCtx, contactId: string): Promise<M
   if (msgs.length === 0) return base;
 
   const eventsCtx = base
-    .map((m) => `- [${m.at?.slice(0, 10) ?? '?'}] ${m.label}${m.detail ? ` (${m.detail})` : ''}`)
+    .map((m) => {
+      const day = m.at ? new Date(m.at).toISOString().slice(0, 10) : '?';
+      return `- [${day}] ${m.label}${m.detail ? ` (${m.detail})` : ''}`;
+    })
     .join('\n');
   const convo = msgs
     .slice()
@@ -270,7 +300,7 @@ Return ONLY a JSON array: [{"label":"Asked about Botox","at":"2026-05-01","detai
   let aiMilestones: Milestone[] = [];
   try {
     const { object } = await generateObject({
-      model: getOpenRouterModel(JOURNEY_MODEL),
+      model: getOpenRouterModel(JOURNEY_MODEL, fetch && { mode: 'journey-v1', fetch }),
       output: 'array',
       schema: milestoneItemSchema,
       prompt,
@@ -303,16 +333,18 @@ Return ONLY a JSON array: [{"label":"Asked about Botox","at":"2026-05-01","detai
   // stale value — the lost update the spec exists to remove. `Milestone` is an
   // interface with an optional `detail`, so project it to a plain JSON value
   // the setter's `assertJsonValue` boundary check accepts.
-  const journeyValue: JsonValue = aiMilestones.map((m) => ({
-    id: m.id,
-    type: m.type,
-    label: m.label,
-    at: m.at,
-    detail: m.detail ?? null,
-  }));
-  await withOrgCore(ctx, (tx) =>
-    setContactCustomField(tx, ctx.tenantId, contactId, '_journey', journeyValue),
-  );
+  if (!excludeInstagram) {
+    const journeyValue: JsonValue = aiMilestones.map((m) => ({
+      id: m.id,
+      type: m.type,
+      label: m.label,
+      at: m.at,
+      detail: m.detail ?? null,
+    }));
+    const write = (tx: CoreTx) =>
+      setContactCustomField(tx, ctx.tenantId, contactId, '_journey', journeyValue);
+    await (persist ? persist(write) : withOrgCore(ctx, write));
+  }
 
   const merged = [...base, ...aiMilestones];
   merged.sort((a, b) => (b.at ? Date.parse(b.at) : 0) - (a.at ? Date.parse(a.at) : 0));
