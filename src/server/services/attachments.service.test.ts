@@ -18,11 +18,12 @@ import {
   unlinkAttachment,
   deleteAttachment,
   listAttachmentsFor,
+  listTrashedAttachmentsFor,
   countAttachmentsByObjects,
   sweepAbandonedUploads,
   AttachmentError,
 } from './attachments.service';
-import { ATTACHMENT_LIMITS } from './file.service';
+import { ATTACHMENT_LIMITS, listFiles } from './file.service';
 // Fast embedded service seam tests; these do not qualify production ACL/RLS.
 // Native authority/lifecycle suites load the independently reviewed catalog.
 vi.mock('$server/db/with-org-core', () => ({
@@ -173,6 +174,58 @@ describe('finalize and link', () => {
     const result = await listAttachmentsFor(ctx, 'crm_contact', CONTACT, access());
     expect(result).toHaveLength(1);
     expect(result[0].links).toEqual([ref]);
+  });
+
+  it('uses tenant-scoped mirror provenance in active, trash and generic file lists', async () => {
+    await client.exec(
+      'create table meta_post_media (org_id text, platform text, file_id text, post_id text)',
+    );
+    for (const id of ['instagram-file', 'independent-file']) {
+      await seed(id);
+      await linkAttachment(ctx, { fileId: id, ...ref }, access());
+    }
+    await client.query(
+      `insert into meta_post_media values
+      ($1, 'ig', 'instagram-file', 'ig-post'), ('other-org', 'ig', 'independent-file', 'foreign-post')`,
+      [ORG],
+    );
+    const ids = (rows: { file: { id: string } }[]) => rows.map(({ file }) => file.id);
+    expect(ids(await listAttachmentsFor(ctx, 'crm_contact', CONTACT, access(), false))).toEqual([
+      'independent-file',
+    ]);
+    expect((await listFiles(ctx, undefined, false)).map((file) => file.id)).toEqual([
+      'independent-file',
+    ]);
+    for (const id of ['instagram-file', 'independent-file']) {
+      await unlinkAttachment(ctx, { fileId: id, ...ref }, access());
+    }
+    expect(
+      ids(await listTrashedAttachmentsFor(ctx, 'crm_contact', CONTACT, access(), false)),
+    ).toEqual(['independent-file']);
+    expect(
+      ids(await listTrashedAttachmentsFor(ctx, 'crm_contact', CONTACT, access(), true)),
+    ).toEqual(expect.arrayContaining(['instagram-file', 'independent-file']));
+  });
+
+  it('excludes mirrors before the generic file limit', async () => {
+    await client.exec(
+      'create table meta_post_media (org_id text, platform text, file_id text, post_id text)',
+    );
+    await seed('independent-file', { old: true });
+    await client.query(
+      `insert into files
+      select 'mirror-' || i,$1,$2,'mirror-' || i,'mirror.png','image/png',1,'meta',now()
+      from generate_series(1, 205) i`,
+      [ORG, USER],
+    );
+    await client.query(
+      `insert into meta_post_media
+      select $1, 'ig', 'mirror-' || i, 'post-' || i from generate_series(1, 205) i`,
+      [ORG],
+    );
+    expect((await listFiles(ctx, undefined, false)).map((file) => file.id)).toEqual([
+      'independent-file',
+    ]);
   });
 });
 describe('countAttachmentsByObjects', () => {

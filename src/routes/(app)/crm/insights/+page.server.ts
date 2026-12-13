@@ -1,7 +1,8 @@
 import type { PageServerLoad } from './$types';
-import { datasetCtx, isDenied, viewableModules } from '$server/auth/dataset-ctx';
+import { datasetCtx, isDenied } from '$server/auth/dataset-ctx';
 import { ownerFilter } from '$server/services/rbac.service';
 import { toSentimentGranularity } from '$server/services/crm-insights.service';
+import { readInstagramProjection } from '$server/services/meta/instagram-request';
 import {
   crmInsightsDashboard,
   type CrmInsightsRange,
@@ -10,9 +11,11 @@ import {
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RANGE_DAYS: Record<string, number> = { '30d': 30, '90d': 90, '365d': 365 };
 
-export const load: PageServerLoad = async ({ locals, url }) => {
+export const load: PageServerLoad = async ({ locals, url, platform, setHeaders, depends }) => {
   const ctx = await datasetCtx(locals, 'crm');
   if (isDenied(ctx)) return { crm: ctx }; // rendered by DataSource (spec 039)
+  depends('app:plugins');
+  const instagram = await readInstagramProjection(ctx, platform, setHeaders);
 
   const requestedRange = url.searchParams.get('range') ?? '90d';
   const range: CrmInsightsRange =
@@ -40,6 +43,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
     fromIso,
     toIso,
     ownerId,
+    instagram,
   });
 
   return {

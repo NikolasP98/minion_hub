@@ -350,7 +350,11 @@ export async function conversationThemes(
  *  paid `analyzeConversationsTick` pass has run. `ownerId` scopes to
  *  `contact_id`-linked conversations owned by that profile (same posture as
  *  `conversationThemes`). */
-export function pendingAnalysisCount(ctx: CoreCtx, ownerId?: string): Promise<number> {
+export function pendingAnalysisCount(
+  ctx: CoreCtx,
+  ownerId?: string,
+  excludeInstagram = false,
+): Promise<number> {
   const ownerJoin = ownerId
     ? sql`join crm_contacts c on c.id = i.contact_id
         and c.org_id = current_setting('app.current_org_id', true) and c.owner_id = ${ownerId}`
@@ -361,6 +365,7 @@ export function pendingAnalysisCount(ctx: CoreCtx, ownerId?: string): Promise<nu
       from crm_conversation_index i
       ${ownerJoin}
       where i.org_id = current_setting('app.current_org_id', true) and i.analyzed_at is null
+        ${excludeInstagram ? sql`and lower(i.channel) <> 'instagram'` : sql``}
     `)) as unknown as Array<{ n: number }>;
     return Number(row?.n ?? 0);
   });

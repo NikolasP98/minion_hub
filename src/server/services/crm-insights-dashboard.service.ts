@@ -6,6 +6,7 @@ import { wordFrequencyRollup } from './crm-word-frequency-rollup.service';
 import { sentimentByDayRollup } from './crm-sentiment-rollup.service';
 import { getWinAnalysis, winIndexStatus } from './crm-similarity.service';
 import { conversationThemes, pendingAnalysisCount } from './crm-conversation-analysis.service';
+import type { readInstagramProjection } from './meta/instagram-request';
 
 export type CrmInsightsRange = '30d' | '90d' | '365d' | 'all';
 
@@ -16,6 +17,7 @@ export interface CrmInsightsDashboardOptions {
   toIso: string;
   /** Record-level (if-owner) scope — see the gating note below. */
   ownerId?: string;
+  instagram?: Awaited<ReturnType<typeof readInstagramProjection>>;
 }
 
 /**
@@ -40,13 +42,25 @@ export interface CrmInsightsDashboardOptions {
  * TODO(handoff): scope word-frequency/sentiment/win-index rollups by owner
  * (needs an owner_id dimension on crm_word_frequency_daily,
  * crm_sentiment_chat_daily, crm_win_embeddings + a per-owner win analysis).
+ * Spec 202 projects source rows for words, sentiment, themes and pending
+ * analysis. Historical win summaries and vectors lack source lineage.
+ * TODO(handoff): Qualify CRM win-index and win-analysis lineage in the item 143 handoff.
  */
 export function crmInsightsDashboard(ctx: CoreCtx, opts: CrmInsightsDashboardOptions) {
-  const { ownerId } = opts;
+  const { ownerId, instagram } = opts;
+  const excludeInstagram = instagram?.includeInstagram === false;
+  const withholdWin = ownerId || excludeInstagram;
   return cached(
     keys.hub('crm-insights-dashboard', {
       t: ctx.tenantId,
-      d: scopeData({ range: opts.range, sentimentGranularity: opts.sentimentGranularity, ownerId }),
+      d: scopeData({
+        range: opts.range,
+        sentimentGranularity: opts.sentimentGranularity,
+        ownerId,
+        viewer: instagram ? ctx.profileId : undefined,
+        instagram:
+          instagram && `${instagram.includeInstagram ? 'on' : 'off'}:${instagram.revision}`,
+      }),
     }),
     {
       ttl: '5m',
@@ -58,18 +72,31 @@ export function crmInsightsDashboard(ctx: CoreCtx, opts: CrmInsightsDashboardOpt
         await Promise.all([
           ownerId
             ? Promise.resolve([])
-            : wordFrequencyRollup(ctx, { fromIso: opts.fromIso, toIso: opts.toIso, limit: 60 }),
+            : wordFrequencyRollup(ctx, {
+                fromIso: opts.fromIso,
+                toIso: opts.toIso,
+                limit: 60,
+                excludeInstagram,
+              }),
           ownerId
             ? Promise.resolve([])
-            : sentimentByDayRollup(ctx, { granularity: opts.sentimentGranularity }),
-          ownerId ? Promise.resolve(null) : currentSentiment(ctx),
-          ownerId ? Promise.resolve({ count: 0, builtAt: null, thin: false }) : winIndexStatus(ctx),
-          ownerId ? Promise.resolve(null) : getWinAnalysis(ctx),
+            : sentimentByDayRollup(ctx, {
+                granularity: opts.sentimentGranularity,
+                excludeInstagram,
+              }),
+          ownerId ? Promise.resolve(null) : currentSentiment(ctx, excludeInstagram),
+          withholdWin
+            ? Promise.resolve({ count: 0, builtAt: null, thin: false })
+            : winIndexStatus(ctx),
+          withholdWin ? Promise.resolve(null) : getWinAnalysis(ctx),
           conversationThemes(ctx, {
             since: opts.range === 'all' ? undefined : opts.fromIso,
             ownerId,
+            excludeInstagram,
           }),
-          pendingAnalysisCount(ctx, ownerId),
+          excludeInstagram
+            ? pendingAnalysisCount(ctx, ownerId, true)
+            : pendingAnalysisCount(ctx, ownerId),
         ]);
       return { words, sentiment, current, winIndex, winAnalysis, themes, pendingAnalysis };
     },

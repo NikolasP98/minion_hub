@@ -113,6 +113,54 @@ describe('crmInsightsDashboard', () => {
     expect(mocks.cached.mock.calls[0][0]).not.toBe(mocks.cached.mock.calls[1][0]);
   });
 
+  it('keeps a warm On snapshot out of Off and newer viewer/revision reads', async () => {
+    const ctx = { tenantId: 'org-a', profileId: 'viewer-a' } as never;
+    const common = {
+      range: 'all' as const,
+      sentimentGranularity: 'day' as const,
+      fromIso: '1970-01-01T00:00:00.000Z',
+      toIso: '2026-08-01T12:00:00.000Z',
+    };
+    mocks.conversationThemes.mockImplementation(async (_ctx, opts) => ({
+      topPainPoints: [
+        { point: 'independent' },
+        ...(opts.excludeInstagram ? [] : [{ point: 'instagram' }]),
+      ],
+    }));
+    mocks.getWinAnalysis.mockResolvedValue({ source: 'unpartitioned' });
+    await crmInsightsDashboard(ctx, {
+      ...common,
+      instagram: { includeInstagram: true, revision: 1 },
+    });
+    const off = await crmInsightsDashboard(ctx, {
+      ...common,
+      instagram: { includeInstagram: false, revision: 2 },
+    });
+    await crmInsightsDashboard(ctx, {
+      ...common,
+      instagram: { includeInstagram: true, revision: 3 },
+    });
+    await crmInsightsDashboard({ tenantId: 'org-a', profileId: 'viewer-b' } as never, {
+      ...common,
+      instagram: { includeInstagram: false, revision: 2 },
+    });
+
+    expect(off.themes.topPainPoints).toEqual([{ point: 'independent' }]);
+    expect(off.winAnalysis).toBeNull();
+    expect(new Set(mocks.cached.mock.calls.map(([key]) => key)).size).toBe(4);
+    expect(mocks.wordFrequencyRollup).toHaveBeenCalledWith(
+      ctx,
+      expect.objectContaining({ excludeInstagram: true }),
+    );
+    expect(mocks.sentimentByDayRollup).toHaveBeenCalledWith(
+      ctx,
+      expect.objectContaining({ excludeInstagram: true }),
+    );
+    expect(mocks.currentSentiment).toHaveBeenCalledWith(ctx, true);
+    expect(mocks.pendingAnalysisCount).toHaveBeenCalledWith(ctx, undefined, true);
+    expect(mocks.getWinAnalysis).toHaveBeenCalledTimes(2);
+  });
+
   it('gates the org-wide rollups for an owner-scoped caller instead of computing/caching them', async () => {
     const ctx = { tenantId: 'org-a' } as never;
     const dashboard = await crmInsightsDashboard(ctx, {
