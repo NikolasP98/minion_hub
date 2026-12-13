@@ -2,7 +2,7 @@ import { error } from '@sveltejs/kit';
 import { env } from '$env/dynamic/private';
 import type { PageServerLoad } from './$types';
 import { datasetCtx, isDenied, viewableModules } from '$server/auth/dataset-ctx';
-import { ownerFilter, shouldMaskSensitive } from '$server/services/rbac.service';
+import { hasOrgCapability, ownerFilter, shouldMaskSensitive } from '$server/services/rbac.service';
 import {
   getContact,
   getContactTimeline,
@@ -36,6 +36,7 @@ export const load: PageServerLoad = async ({
   const id = uuidParamOr404(params.contactId);
   // Foreign datasets through their OWN handles (spec 039); a denied one degrades its section.
   const fin = await datasetCtx(locals, 'finance');
+  const canViewFinance = !isDenied(fin);
   const sched = await datasetCtx(locals, 'scheduling');
   const viewable = await viewableModules(locals, [
     'scheduling',
@@ -56,10 +57,11 @@ export const load: PageServerLoad = async ({
   // Record-level (if-owner) scope: a scoped caller can only open contacts they
   // own — a non-owned id 404s rather than leaking existence. Field-level scope
   // masks the contact's PII (phone/email) below the crm sensitive field level.
-  const [ownerId, maskPii, maskBookingPii] = await Promise.all([
+  const [ownerId, maskPii, maskBookingPii, canEditCrm] = await Promise.all([
     ownerFilter(locals, 'crm'),
     shouldMaskSensitive(locals, 'crm'),
     shouldMaskSensitive(locals, 'scheduling'),
+    hasOrgCapability(locals, 'crm', 'edit'),
   ]);
   const record = await getContact(ctx, id, ownerId, maskPii);
   if (!record) throw error(404, 'Contact not found');
@@ -108,7 +110,7 @@ export const load: PageServerLoad = async ({
     isPersonal || isDenied(fin) ? Promise.resolve(null) : contactFinanceSummary(fin, id),
     isPersonal && !isDenied(fin) ? contactCashflow(fin, id) : Promise.resolve(null),
     contactConnections(ctx, id, activeOrgKind, viewableFeatures),
-    contactJourney(ctx, id, !isDenied(fin), affectedByInstagram),
+    contactJourney(ctx, id, canViewFinance, affectedByInstagram),
     // Fail-soft: scheduling can be disabled/absent for this org — the contact
     // page must not 500 over an optional section (mirrors the stock-accrual
     // try/catch in load-bookings-view.ts).
@@ -164,6 +166,11 @@ export const load: PageServerLoad = async ({
       connections,
       journey,
       instagramRevision: projection?.revision ?? null,
+      journeyAccess: {
+        canAnalyze: canEditCrm && (locals.entitlements?.features.includes('ai') ?? true),
+        canViewFinance,
+        ownerScope: ownerId ?? null,
+      },
       bookings,
       guardians,
       customProperties,

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { fetchJson } from '$lib/api/fetch-json';
   import { preferenceOwner } from '$lib/state/ui/scoped-preference.svelte';
   import { createOptimistic } from '$lib/utils/optimistic';
@@ -535,27 +536,54 @@
     at: string | null;
     detail?: string | null;
   };
+  const canAnalyzeJourney = $derived(data.journeyAccess.canAnalyze && hasFeature('ai'));
   const journeyScope = $derived(
-    JSON.stringify([preferenceOwner(), c.id, c.ownerId, data.instagramRevision]),
+    JSON.stringify([
+      preferenceOwner(),
+      c.id,
+      c.ownerId,
+      data.instagramRevision,
+      canAnalyzeJourney,
+      data.journeyAccess.canViewFinance,
+      data.journeyAccess.ownerScope,
+      data.canEditSensitiveFields,
+    ]),
   );
   let journeyPreview = $state.raw<{ scope: string; milestones: Milestone[] }>();
   const journey = $derived(
     (journeyPreview?.scope === journeyScope ? journeyPreview.milestones : data.journey) ?? [],
   );
-  let analyzingJourney = $state(false);
+  let journeyRequest = $state.raw<AbortController>();
+  const analyzingJourney = $derived(journeyRequest !== undefined);
+  $effect.pre(() => {
+    // A refresh at the same scope keeps the preview. An observed scope change clears it permanently.
+    void journeyScope;
+    journeyPreview = undefined;
+    return () => {
+      untrack(() => journeyRequest?.abort());
+      journeyRequest = undefined;
+    };
+  });
+
   async function analyzeJourney() {
-    if (analyzingJourney) return;
+    if (analyzingJourney || !canAnalyzeJourney) return;
     const scope = journeyScope;
-    analyzingJourney = true;
+    const request = new AbortController();
+    journeyRequest = request;
     try {
-      const res = await fetch(`/api/crm/contacts/${c.id}/journey/analyze`, { method: 'POST' });
-      if (!res.ok || scope !== journeyScope) return;
+      const res = await fetch(`/api/crm/contacts/${c.id}/journey/analyze`, {
+        method: 'POST',
+        signal: request.signal,
+      });
+      if (!res.ok || request.signal.aborted || scope !== journeyScope) return;
       const result: { preview?: boolean; milestones: Milestone[] } = await res.json();
-      if (scope !== journeyScope) return;
+      if (request.signal.aborted || scope !== journeyScope) return;
       if (result.preview) journeyPreview = { scope, milestones: result.milestones };
       else await invalidate('crm:contact');
+    } catch (error) {
+      if (!request.signal.aborted) throw error;
     } finally {
-      analyzingJourney = false;
+      if (journeyRequest === request) journeyRequest = undefined;
     }
   }
   // ── Notes + channel messages (from the contact timeline) ──────────────────
@@ -1321,7 +1349,7 @@
       <section class="card">
         <header class="card-h">
           <span>{m.crm_journey_map()}</span>
-          {#if hasFeature('ai')}
+          {#if canAnalyzeJourney}
             <Button
               variant="ghost"
               size="sm"
