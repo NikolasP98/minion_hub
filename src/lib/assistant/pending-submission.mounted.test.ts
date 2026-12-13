@@ -161,6 +161,61 @@ it('purges staged WhatsApp context, refuses an old drop, and submits the Telegra
   }
 });
 
+it.each(['whatsapp', 'telegram'])(
+  'rechecks a held %s preparation when WhatsApp switches Off',
+  async (channel) => {
+    const original = page.data;
+    try {
+      const view = render(Home, {
+        data: { userName: 'Fixture', greeting: 'Hello', openedIds: [] } as ComponentProps<
+          typeof Home
+        >['data'],
+      });
+      const input = view.getByRole('textbox', { name: /Chat with your agent/i });
+      const dataTransfer = new DataTransfer();
+      dataTransfer.setData(
+        DRAG_MIME,
+        JSON.stringify({ kind: 'chat', channel, label: channel, text: `held ${channel} evidence` }),
+      );
+      await fireEvent.drop(input.closest('.chat-input')!, { dataTransfer });
+      await fireEvent.input(input, { target: { value: 'keep this draft' } });
+      await fireEvent.keyDown(input, { key: 'Enter' });
+      await waitFor(() => expect(requestRouteDecision).toHaveBeenCalledOnce());
+      const options = vi.mocked(requestRouteDecision).mock.calls[0]?.[3];
+      expect(options?.signal?.aborted).toBe(false);
+
+      page.data = { ...original, whatsappEnabled: false } as typeof page.data;
+      await tick();
+      expect(options?.signal?.aborted).toBe(channel === 'whatsapp');
+      if (channel === 'whatsapp') {
+        // Re-enabling does not restore authority to the captured preparation.
+        page.data = original;
+        await tick();
+      }
+      release(null);
+      await waitFor(() => {
+        const sends = vi
+          .mocked(sendRequest)
+          .mock.calls.filter(([method]) => method === 'chat.send');
+        if (channel === 'telegram') {
+          expect(sends).toHaveLength(1);
+          expect(sends[0]?.[1]).toMatchObject({
+            message: expect.stringContaining('held telegram evidence'),
+          });
+        } else {
+          expect(view.queryByRole('button', { name: /Stop|Detener/i })).toBeNull();
+          expect(sends).toHaveLength(0);
+          expect((input as HTMLTextAreaElement).value).toBe('keep this draft');
+        }
+      });
+    } finally {
+      flushSync(() => {
+        page.data = original;
+      });
+    }
+  },
+);
+
 it('hydrates cached Home observations once and scrubs WhatsApp when the switch turns Off', async () => {
   const key = 'minion:my-agent:feed-snapshot';
   const storage = new Map<string, string>();

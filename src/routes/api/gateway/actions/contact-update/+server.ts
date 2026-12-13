@@ -7,6 +7,11 @@ import { parseBody } from '$server/api/validate';
 import { requireAssistantCapability } from '../../_shared/action-auth';
 import { updateContact, setFunnelStage, addNote } from '$server/services/crm-contacts.service';
 import { StaleWriteError } from '$server/services/errors';
+import { resolveGatewayId } from '$server/services/gateway.pg.service';
+import {
+  whatsAppEnabledForCtx,
+  whatsAppOffOnGateway,
+} from '$server/services/whatsapp-switch.service';
 
 const bodySchema = z
   .object({
@@ -55,13 +60,17 @@ export const POST: RequestHandler = async ({ locals, url, request }) => {
   // Phone and email are masked for this principal: refuse rather than write a mask.
   if (!canWriteSensitiveFields && (b.phone !== undefined || b.email !== undefined))
     throw error(403, 'sensitive_fields_restricted');
-  const sanitize = <T extends { customFields?: unknown } | null>(row: T): T =>
+  const sanitize = <T extends { customFields?: unknown } | null>(
+    row: T,
+    hideStoredJourney: boolean,
+  ): T =>
     row
       ? {
           ...row,
           customFields: sanitizeContactFields(
             row.customFields as Record<string, unknown> | null,
             !canWriteSensitiveFields,
+            hideStoredJourney,
           ),
         }
       : row;
@@ -81,7 +90,12 @@ export const POST: RequestHandler = async ({ locals, url, request }) => {
   }
 
   let updatedContact: unknown = null;
+  let hideStoredJourney = false;
   if (b.name !== undefined || b.phone !== undefined || b.email !== undefined) {
+    const gatewayId = locals.serverId ? await resolveGatewayId(locals.serverId) : null;
+    hideStoredJourney = gatewayId
+      ? await whatsAppOffOnGateway({ ...ctx, gatewayId })
+      : !(await whatsAppEnabledForCtx(ctx));
     // `email: null` is a real edit (clear the field), so key on `!== undefined`
     // — the same distinction the zod schema draws for name/phone.
     const customFieldsPatch = b.email !== undefined ? { email: b.email } : undefined;
@@ -96,7 +110,10 @@ export const POST: RequestHandler = async ({ locals, url, request }) => {
     } catch (e) {
       if (e instanceof StaleWriteError)
         return json(
-          { error: 'stale', current: sanitize(e.current as { customFields?: unknown }) },
+          {
+            error: 'stale',
+            current: sanitize(e.current as { customFields?: unknown }, hideStoredJourney),
+          },
           { status: 409 },
         );
       throw e;
@@ -116,5 +133,8 @@ export const POST: RequestHandler = async ({ locals, url, request }) => {
     await addNote(ctx, b.contactId, b.notes, ctx.profileId ?? null);
   }
 
-  return json({ contact: sanitize(updatedContact as { customFields?: unknown } | null), funnel });
+  return json({
+    contact: sanitize(updatedContact as { customFields?: unknown } | null, hideStoredJourney),
+    funnel,
+  });
 };

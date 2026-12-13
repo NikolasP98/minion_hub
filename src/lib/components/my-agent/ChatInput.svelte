@@ -21,7 +21,11 @@
 
   import { floatingLayer } from '$lib/components/ui/floating-layer.svelte';
   interface Props {
-    onsubmit?: (text: string, mode: 'ask' | 'capture') => void | boolean | Promise<void | boolean>;
+    onsubmit?: (
+      text: string,
+      mode: 'ask' | 'capture',
+      contextChannels: readonly string[],
+    ) => void | boolean | Promise<void | boolean>;
     ownerKey?: string | null;
     showContextChannel?: (channel: string) => boolean;
     placeholder?: string;
@@ -75,13 +79,13 @@
   // parsed back into chips for display (see parseUserContext in chat-rpc).
   // Labels must stay bracket-free — the gateway flattens newlines when it
   // records the turn, so `]` is the only reliable label terminator.
-  function composed(text: string): string {
+  function composed(text: string, submittedChips: readonly DragContext[]): string {
     // Committed reference chips fold back to their literal tokens at the front,
     // so the agent still sees `/skill` / `@mention` in the message.
     const refTokens = refs.map((r) => `${r.char}${r.value}`).join(' ');
     const body = refTokens ? (text ? `${refTokens} ${text}` : refTokens) : text;
-    if (visibleChips.length === 0) return body;
-    const ctx = visibleChips
+    if (submittedChips.length === 0) return body;
+    const ctx = submittedChips
       .map((c) => {
         const label = c.label.replace(/\[/g, '(').replace(/\]/g, ')');
         return `[Context ${c.kind}: ${label}]\n${c.text}\n[/Context]`;
@@ -112,13 +116,17 @@
   async function send(effectiveMode: 'ask' | 'capture') {
     if (submitting) return;
     const text = value.trim();
+    const submittedChips = visibleChips;
     // Allow sending with only dragged context or reference chips (no typed text).
-    if (!text && visibleChips.length === 0 && refs.length === 0) return;
+    if (!text && submittedChips.length === 0 && refs.length === 0) return;
     const captured = revision;
     const owner = ownerKey;
     submitting = true;
     try {
-      const result = await onsubmit?.(composed(text), effectiveMode);
+      const channels = submittedChips.flatMap((chip) =>
+        chip.kind === 'chat' ? [chip.channel] : [],
+      );
+      const result = await onsubmit?.(composed(text, submittedChips), effectiveMode, channels);
       if (result === false || owner !== ownerKey || captured !== revision) return;
       value = '';
       chips = [];

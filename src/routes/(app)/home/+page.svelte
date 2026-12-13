@@ -734,7 +734,11 @@
   }
 
   let routing = $state(false);
+  let preparingWhatsAppContext = $state(false);
   const pendingSubmissions = createPendingSubmissions();
+  $effect(() => {
+    if (preparingWhatsAppContext && !channelShown('whatsapp')) pendingSubmissions.invalidate();
+  });
   let composerRevision = 0;
   $effect(() => {
     void draft;
@@ -805,15 +809,18 @@
     mode: 'ask' | 'capture',
     routed = true,
     relation: { origin?: TurnOrigin; parent?: AcceptedBinding; results?: string } = {},
+    hasWhatsAppContext = false,
   ): Promise<boolean> {
     if (mode === 'capture') {
       console.info('[my-agent] capture', text);
       return false;
     }
-    if (!agentId || !conn.connected || routing) return false;
+    if (!agentId || !conn.connected || routing || (hasWhatsAppContext && !channelShown('whatsapp')))
+      return false;
     updateSubmissionScope();
     const pending = pendingSubmissions.begin(composerRevision, getPageContextRevision());
     const observation = observePreparation(pending, relation.origin ?? 'user', relation.parent);
+    preparingWhatsAppContext = hasWhatsAppContext;
     routing = true;
     try {
       let loaded: ReadonlySet<ManifestId> | undefined;
@@ -829,6 +836,10 @@
       }
       observation.prepare();
       const context = (relation.results ?? '') + buildAssistantContext(loaded);
+      if (hasWhatsAppContext && !channelShown('whatsapp')) {
+        pendingSubmissions.invalidate();
+        return false;
+      }
       const submitted = pendingSubmissions.commit(pending, getPageContextRevision(), () =>
         sendAssistantTurn(pending.agentId, text, context, pending.sessionKey, {
           runId: pending.submissionId,
@@ -856,6 +867,7 @@
             : 'transport_rejected',
       );
       if (pendingSubmissions.current === pending) {
+        preparingWhatsAppContext = false;
         routing = false;
         pendingSubmissions.finish(pending);
       }
@@ -1393,7 +1405,8 @@
             <ChatInput
               bind:value={draft}
               {agentId}
-              onsubmit={handleSubmit}
+              onsubmit={(text, mode, channels) =>
+                handleSubmit(text, mode, true, {}, channels.includes('whatsapp'))}
               ownerKey={preferenceOwner()}
               showContextChannel={channelShown}
               running={routing ||

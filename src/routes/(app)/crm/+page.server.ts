@@ -98,14 +98,13 @@ export const load: PageServerLoad = async ({ locals, url, depends, parent }) => 
             from: Number.isFinite(fromTs) ? new Date(fromTs) : new Date('1970-01-01T00:00:00Z'),
             to: Number.isFinite(toTs) ? new Date(toTs) : new Date(),
           };
-    const stats = await getCrmDashboardStats(crmCtx, {
+    return getCrmDashboardStats(crmCtx, {
       ownerId: owner ?? undefined,
       ...bounded,
       includeRevenue: !isPersonal && !isDenied(fin),
       withoutFinance: isDenied(fin),
+      hideWhatsAppActivity: whatsappEnabled === false,
     });
-    if (whatsappEnabled !== false) return stats;
-    return { ...stats, channels: stats.channels.filter(({ channel }) => channel !== 'whatsapp') };
   }
 
   return {

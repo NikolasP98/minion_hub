@@ -21,7 +21,7 @@
  */
 import { eq, sql } from 'drizzle-orm';
 import { channels } from '@minion-stack/db/pg';
-import { getCoreDb } from '$server/db/pg-client';
+import { getCoreDb, getOrgTransactionDb } from '$server/db/pg-client';
 import { withOrgCore, withOrgCoreTransaction, type CoreTx } from '$server/db/with-org-core';
 import { pluginOrgDisabled } from '$server/db/pg-plugin-org-schema';
 import { gatewayCall } from '$lib/server/gateway-rpc';
@@ -428,7 +428,7 @@ export async function setWhatsAppDisabledForLease(
   lease: { gatewayId: string; acquiredAt: string; channel: 'dev' | 'prd' },
   disabled: boolean,
 ): Promise<boolean> {
-  return ctx.db.transaction(async (tx) => {
+  return getOrgTransactionDb(ctx.db).transaction(async (tx) => {
     const [held] = await tx.execute(sql`
       select l.gateway_id
       from gateway_lease l

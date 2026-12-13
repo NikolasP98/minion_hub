@@ -554,6 +554,7 @@ interface CrmDashboardStatsOptions {
   from?: Date;
   to?: Date;
   includeRevenue?: boolean;
+  hideWhatsAppActivity?: boolean;
 }
 
 /**
@@ -579,6 +580,7 @@ export async function getCrmDashboardStats(
       d: scopeData({
         ...range,
         revenue: opts.includeRevenue === false ? 0 : 1,
+        whatsapp: opts.hideWhatsAppActivity ? 0 : 1,
         rule: depositRuleFingerprint(finance.depositRule),
       }),
     }),
@@ -632,6 +634,12 @@ export async function getCrmDashboardStats(
           ),
           sql`, `,
         );
+        const activitySource = opts.hideWhatsAppActivity
+          ? sql`(${crmActivityWithoutWhatsApp(ctx.tenantId)}) s`
+          : sql`crm_contact_activity_stats s where s.org_id = ${ctx.tenantId}`;
+        const visibleChannel = opts.hideWhatsAppActivity
+          ? sql`and ci.channel <> 'whatsapp'`
+          : sql``;
 
         const [row] = (await tx.execute(sql`
           with agg as (
@@ -643,8 +651,7 @@ export async function getCrmDashboardStats(
                    s.message_count as total_msgs,
                    s.inbound_count as inbound_msgs,
                    s.channels_used
-            from crm_contact_activity_stats s
-            where s.org_id = ${ctx.tenantId}
+            from ${activitySource}
           ),
           lead_attr as (
             select distinct on (ci.contact_id)
@@ -652,7 +659,7 @@ export async function getCrmDashboardStats(
             from crm_contact_identities ci
             join meta_lead_attribution la
               on la.org_id = ci.org_id and la.channel = ci.channel and la.sender_id = ci.external_id
-            where ci.org_id = ${ctx.tenantId}
+            where ci.org_id = ${ctx.tenantId} ${visibleChannel}
             order by ci.contact_id, la.first_contact_at asc nulls last
           ),
           ${finance.withFinance ? sql`${CONTACT_PARTY},` : sql``}
@@ -731,6 +738,7 @@ export async function getCrmDashboardStats(
                        select distinct s.contact_id, ci.channel
                        from scoped s
                        join crm_contact_identities ci on ci.contact_id = s.contact_id
+                         and ci.org_id = ${ctx.tenantId} ${visibleChannel}
                      ) identity_channels
                      group by identity_channels.channel
                    ) grouped
@@ -1188,7 +1196,11 @@ async function runRankQuery(
     // principal — the Customers list renders these as Phone/ID columns.
     out = out.map((r) => ({
       ...r,
-      custom_fields: sanitizeContactFields(r.custom_fields, f.maskSensitive ?? false),
+      custom_fields: sanitizeContactFields(
+        r.custom_fields,
+        f.maskSensitive ?? false,
+        f.hideWhatsAppActivity,
+      ),
     }));
     if (f.maskSensitive)
       out = out.map((r) => ({
@@ -1456,6 +1468,7 @@ export async function getContact(
       customFields: sanitizeContactFields(
         contact.customFields as Record<string, unknown>,
         maskSensitive,
+        hideWhatsApp,
       ),
     };
     const [stats] = (await tx.execute(

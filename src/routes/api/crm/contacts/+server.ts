@@ -157,7 +157,10 @@ export const POST: RequestHandler = async ({ locals, request }) => {
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401);
   const body = await parseBody(request, postSchema);
-  const maskSensitive = await shouldMaskSensitive(locals, 'crm');
+  const [maskSensitive, hiddenChannels] = await Promise.all([
+    shouldMaskSensitive(locals, 'crm'),
+    hiddenChannelsFor(locals),
+  ]);
   const contact = await createContact(
     ctx,
     {
@@ -173,6 +176,7 @@ export const POST: RequestHandler = async ({ locals, request }) => {
         customFields: sanitizeContactFields(
           contact.customFields as Record<string, unknown>,
           maskSensitive,
+          hiddenChannels.includes('whatsapp'),
         ),
       },
     },

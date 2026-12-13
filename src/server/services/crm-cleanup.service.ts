@@ -326,6 +326,7 @@ export async function findDuplicates(
     customFields: sanitizeContactFields(
       r.custom_fields && typeof r.custom_fields === 'object' ? r.custom_fields : {},
       maskSensitive,
+      hideWhatsApp,
     ),
   });
 

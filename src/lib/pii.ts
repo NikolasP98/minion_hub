@@ -84,15 +84,19 @@ export function maskContactFields<T extends Record<string, unknown> | null | und
  * operational state, never user-facing) is stripped for EVERY principal,
  * masked or not. `_relationship` additionally never reaches a masked
  * principal, and PII values get redacted — both via `maskContactFields`.
+ * Stored Journey inference has no channel provenance and is omitted when requested.
  */
 export function sanitizeContactFields<T extends Record<string, unknown> | null | undefined>(
   fields: T,
   maskSensitive: boolean,
+  hideStoredJourney = false,
 ): T {
   if (!fields || typeof fields !== 'object') return fields;
-  if (maskSensitive) return maskContactFields(fields);
-  if (!('_relationshipClaim' in fields)) return fields;
-  const out = { ...fields } as Record<string, unknown>;
+  const visible = maskSensitive ? maskContactFields(fields) : fields;
+  if (!('_relationshipClaim' in visible) && !(hideStoredJourney && '_journey' in visible))
+    return visible;
+  const out = { ...visible } as Record<string, unknown>;
   delete out['_relationshipClaim'];
+  if (hideStoredJourney) delete out['_journey'];
   return out as T;
 }

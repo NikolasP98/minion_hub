@@ -57,10 +57,12 @@ const patchSchema = z.object({
 export const PATCH: RequestHandler = async ({ locals, params, request }) => {
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401);
-  const [ownerId, maskSensitive] = await Promise.all([
+  const [ownerId, maskSensitive, hiddenChannels] = await Promise.all([
     ownerFilter(locals, 'crm'),
     shouldMaskSensitive(locals, 'crm'),
+    hiddenChannelsFor(locals),
   ]);
+  const hideStoredJourney = hiddenChannels.includes('whatsapp');
   // Record-level scope: an owner-scoped role may only mutate contacts it owns
   // (same 404-not-403 posture as GET, so existence is not leaked).
   if (ownerId && !(await getContact(ctx, params.id!, ownerId, true))) {
@@ -94,6 +96,7 @@ export const PATCH: RequestHandler = async ({ locals, params, request }) => {
         customFields: sanitizeContactFields(
           contact.customFields as Record<string, unknown>,
           maskSensitive,
+          hideStoredJourney,
         ),
       },
     });
@@ -107,7 +110,11 @@ export const PATCH: RequestHandler = async ({ locals, params, request }) => {
           error: 'stale',
           current: {
             ...current,
-            customFields: sanitizeContactFields(current.customFields, maskSensitive),
+            customFields: sanitizeContactFields(
+              current.customFields,
+              maskSensitive,
+              hideStoredJourney,
+            ),
           },
         },
         { status: 409 },

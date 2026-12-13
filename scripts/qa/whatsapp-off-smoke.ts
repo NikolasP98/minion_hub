@@ -56,6 +56,8 @@ const blankId = randomUUID();
 const fixtureContacts = [contactId, duplicateId, blankId];
 const blankWa = '+12025550195';
 const blankTg = 'qa-blank-tg-' + marker;
+const storedJourney = `QA unproven Journey ${marker}`;
+const independentPhone = '12025550190';
 const clientPrefix = `qa-wa-off:${marker}:`;
 const tokens = new Map(gatewayIds.map((id) => [id, randomBytes(32).toString('base64url')]));
 const secrets: string[] = [...tokens.values()];
@@ -69,7 +71,7 @@ const evidence = {
   checkout: git('rev-parse', 'HEAD'),
   tree: git('rev-parse', 'HEAD^{tree}'),
   transport:
-    'loopback synthetic gateway, normal GoTrue and real Hub routes; no Hub responses intercepted',
+    'loopback synthetic gateway, normal GoTrue and real Hub routes; only assistant classification is a held synthetic response',
   qualified: false,
   surfaces: [] as Array<{ surface: string; phase: string; evidence: Record<string, unknown> }>,
 };
@@ -79,7 +81,11 @@ let fixturesWritten = false;
 let checkpoint = 'QA prerequisites';
 
 // ---- loopback gateway: the plugin list, the per-org switch, the account catalog, pairing.
-const counts = { orgSet: [] as Array<{ orgId: string; enabled: boolean }>, pair: 0 };
+const counts = {
+  orgSet: [] as Array<{ orgId: string; enabled: boolean }>,
+  chat: [] as string[],
+  pair: 0,
+};
 const errors: Error[] = [];
 const server = createServer((request, response) => {
   if (request.url?.startsWith('/plugins/whatsapp/ui/index.html')) {
@@ -188,6 +194,14 @@ function startTransport() {
           assert.equal(pluginId, 'whatsapp');
           counts.orgSet.push({ orgId, enabled });
           reply({ ok: true, restartRequired: false });
+        } else if (req.method === 'chat.send') {
+          assert.equal(authenticated, gwBusiness);
+          assert.equal(req.params.deliver, false);
+          assert.equal(typeof req.params.message, 'string');
+          counts.chat.push(String(req.params.message));
+          reply({ runId: req.params.idempotencyKey });
+        } else if (req.method === 'chat.history') {
+          reply({ messages: [] });
         } else if (req.method === 'channels.status') {
           const business = authenticated === gwBusiness;
           reply({
@@ -283,6 +297,52 @@ async function returnTo(page: Page) {
 
 const dockOf = (page: Page) =>
   page.getByRole('complementary', { name: 'Recent conversations across channels' });
+
+type HeldRouteWindow = Window & {
+  qaHeldRoute?: { text: string; release: () => void };
+};
+
+async function prepareAssistantTurn(context: BrowserContext, channel: string, preview: string) {
+  const tab = await context.newPage();
+  await tab.addInitScript(() => {
+    const fetch = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const requestUrl = new URL(input instanceof Request ? input.url : input, location.href);
+      if (requestUrl.origin !== location.origin || requestUrl.pathname !== '/api/assistant/route')
+        return fetch(input, init);
+      const request = new Request(input instanceof Request ? input : requestUrl, init);
+      const { text } = (await request.json()) as { text: string };
+      return new Promise((resolve) => {
+        // Deliberately deliver even after abort, as a late classifier response might.
+        (window as HeldRouteWindow).qaHeldRoute = {
+          text,
+          release: () => resolve(Response.json({ decision: null, attempt: null })),
+        };
+      });
+    };
+  });
+  await tab.goto(base + '/en/home');
+  const input = tab.getByRole('textbox', { name: 'Chat with your agent' });
+  const row = dockOf(tab).locator('[draggable="true"]').filter({ hasText: preview });
+  await expect(row).toBeVisible();
+  const transfer = await tab.evaluateHandle(() => new DataTransfer());
+  await row.dispatchEvent('dragstart', { dataTransfer: transfer });
+  await input.dispatchEvent('drop', { dataTransfer: transfer });
+  await transfer.dispose();
+  await expect(
+    tab.locator('.chip').filter({ hasText: new RegExp(` · ${channel}$`) }),
+  ).toBeVisible();
+  await input.fill(`QA held assistant ${channel} ${marker}`);
+  // A freshly opened tab can render the dock before its gateway socket is ready.
+  await expect
+    .poll(async () => {
+      if (!(await tab.evaluate(() => Boolean((window as HeldRouteWindow).qaHeldRoute))))
+        await input.press('Enter');
+      return tab.evaluate(() => (window as HeldRouteWindow).qaHeldRoute?.text);
+    })
+    .toContain(preview);
+  return tab;
+}
 const threadRead = (chatId: string, channel = 'whatsapp') =>
   `${base}/api/messages?view=thread&channel=${channel}&chatId=${encodeURIComponent(chatId)}`;
 
@@ -376,6 +436,13 @@ try {
         "insert into crm_contacts (id, org_id, display_name, source, owner_id) values ($1,$2,$3,'manual',$4)",
         [id, ORG_BUSINESS, name, staffProfile.id],
       );
+    await tx.unsafe('update crm_contacts set custom_fields = $1::jsonb where id = $2', [
+      JSON.stringify({
+        telefono: independentPhone,
+        _journey: [{ type: 'ai', label: storedJourney }],
+      }),
+      contactId,
+    ]);
     for (const [id, channel, external] of [
       [contactId, 'whatsapp', waChat],
       [contactId, 'telegram', tgChat],
@@ -435,6 +502,7 @@ try {
   await ingest(gwBusiness, [
     row('wa', 'whatsapp', waAccount, waChat, waText),
     row('tg', 'telegram', 'qa-bot', tgChat, tgText),
+    row('wa-only', 'whatsapp', waAccount, blankWa, `QA WhatsApp-only activity ${marker}`),
   ]);
   await ingest(gwOther, [row('other', 'whatsapp', otherAccount, otherChat, otherOrgText)]);
   browser = await chromium.launch({ headless: true });
@@ -445,6 +513,25 @@ try {
   assert.deepEqual(await (await admin.request.get(base + '/api/plugins/whatsapp-switch')).json(), {
     enabled: true,
   });
+  const dashboardTab = await admin.newPage();
+  const activeCount = async () => {
+    await dashboardTab.goto(base + '/en/crm?range=7d');
+    const active = dashboardTab
+      .locator('a.kpi')
+      .filter({ hasText: 'Active (7d)' })
+      .locator('.kpi-val');
+    await expect(active).toHaveText(/^[\d,.]+$/);
+    return Number((await active.innerText()).replace(/\D/g, ''));
+  };
+  const dashboardOn = await activeCount();
+  const journeyDetail = async (enabled: boolean) => {
+    const response = await admin.request.get(base + `/api/crm/contacts/${contactId}`);
+    assert.equal(response.status(), 200);
+    const body = (await response.json()) as { contact: { customFields: Record<string, unknown> } };
+    assert.equal(body.contact.customFields.telefono, independentPhone);
+    assert.equal(JSON.stringify(body).includes(storedJourney), enabled);
+  };
+  await journeyDetail(true);
 
   const waTab = await admin.newPage();
   await waTab.goto(base + '/en/channels/whatsapp');
@@ -521,7 +608,12 @@ try {
     assert.equal(response.status(), 200);
     const { groups } = (await response.json()) as {
       groups: Array<{
-        contacts: Array<{ id: string; messages: number; identities: Array<{ channel: string }> }>;
+        contacts: Array<{
+          id: string;
+          messages: number;
+          identities: Array<{ channel: string }>;
+          customFields: Record<string, unknown>;
+        }>;
       }>;
     };
     const group = groups.find(({ contacts }) => contacts.some(({ id }) => id === contactId));
@@ -546,6 +638,8 @@ try {
       grouped?.identities.map(({ channel }) => channel).sort(),
       enabled ? ['telegram', 'whatsapp'] : ['telegram'],
     );
+    assert.equal(grouped?.customFields.telefono, independentPhone);
+    assert.equal(JSON.stringify(grouped?.customFields ?? {}).includes(storedJourney), enabled);
     return grouped;
   };
   await hygieneTab.goto(base + '/en/crm/settings?tab=hygiene');
@@ -676,6 +770,10 @@ try {
   });
 
   const control = pluginsTab.getByRole('switch', { name: 'Disable WhatsApp' });
+  checkpoint = 'before: held assistant preparation';
+  const heldWhatsApp = await prepareAssistantTurn(admin, 'whatsapp', waText);
+  const heldTelegram = await prepareAssistantTurn(admin, 'telegram', tgText);
+  checkpoint = 'off: admin control';
   await control.click();
   await expect(pluginsTab.getByRole('switch', { name: 'Enable WhatsApp' })).toHaveAttribute(
     'aria-checked',
@@ -689,6 +787,40 @@ try {
     'off',
     { persisted: 'disabled', gatewayOrgSet: 'enabled=false', settingsIframe: 0, sameTab: true },
     pluginsTab,
+  );
+
+  checkpoint = 'off: held assistant preparation';
+  await returnTo(heldWhatsApp);
+  await expect(heldWhatsApp.locator('.chip').filter({ hasText: / · whatsapp$/ })).toHaveCount(0);
+  await heldWhatsApp.evaluate(() => (window as HeldRouteWindow).qaHeldRoute?.release());
+  await expect(heldWhatsApp.getByRole('button', { name: /^Stop$/i })).toHaveCount(0);
+  assert.deepEqual(counts.chat, []);
+
+  await returnTo(heldTelegram);
+  await expect(dockOf(heldTelegram).getByText(waText)).toHaveCount(0);
+  await heldTelegram.evaluate(() => (window as HeldRouteWindow).qaHeldRoute?.release());
+  await expect.poll(() => counts.chat.length).toBe(1);
+  assert(counts.chat[0]?.includes(tgText) && !counts.chat[0]?.includes(waText));
+  await record(
+    'assistant-held-preparation',
+    'off',
+    { whatsappSends: 0, telegramSends: 1 },
+    heldTelegram,
+  );
+  await heldWhatsApp.close();
+  await heldTelegram.close();
+
+  const dashboardOff = await activeCount();
+  assert(
+    dashboardOff < dashboardOn,
+    'WhatsApp-only activity is removed from the warm dashboard cohort',
+  );
+  await journeyDetail(false);
+  await record(
+    'crm-dashboard',
+    'off',
+    { activeBefore: dashboardOn, activeWhileOff: dashboardOff },
+    dashboardTab,
   );
 
   checkpoint = 'off: already-open tabs';
@@ -910,6 +1042,7 @@ try {
       channels_used: number;
       channels: string[];
       identities: Array<{ channel: string }>;
+      custom_fields: Record<string, unknown>;
     }>;
   };
   const rosterContact = rosterPayload.contacts.find((row) => row.contact_id === contactId);
@@ -920,6 +1053,8 @@ try {
     [2, 2, 1],
   );
   assert(rosterContact.identities.every(({ channel }) => channel !== 'whatsapp'));
+  assert.equal(rosterContact.custom_fields.telefono, independentPhone);
+  assert(!('_journey' in rosterContact.custom_fields));
 
   const scope = await admin.request.get(`${base}/api/crm/accounts`);
   assert.equal(scope.status(), 200);
@@ -941,6 +1076,8 @@ try {
     whatsappAccounts: 0,
     whatsappRosterBadges: 0,
     create: 404,
+    storedJourneyExposed: false,
+    independentPhonePreserved: true,
   });
 
   await record('direct-reads', 'off', offApi);
@@ -998,6 +1135,14 @@ try {
   );
 
   checkpoint = 'on: open tabs, history and pairing';
+  await journeyDetail(true);
+  assert.equal(await activeCount(), dashboardOn);
+  await record(
+    'crm-dashboard',
+    'on',
+    { activeAfter: dashboardOn, storedJourneyRestored: true },
+    dashboardTab,
+  );
   await returnTo(hygieneTab);
   const recovered = await readHygiene(true);
   assert.equal(recovered?.messages, 4);

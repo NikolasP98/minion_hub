@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import type { Capabilities } from '$server/services/rbac.service';
+import { resolveGatewayId } from '$server/services/gateway.pg.service';
+import { whatsAppOffOnGateway } from '$server/services/whatsapp-switch.service';
 
 /**
  * POST /api/gateway/actions/contact-update — the agent-facing CRM write.
@@ -35,6 +37,14 @@ vi.mock('@minion-stack/cache', () => ({
 /** The db `requireAssistantCapability` puts on the ctx — swapped per test. */
 let coreDb: unknown = null;
 vi.mock('$server/db/pg-client', () => ({ getCoreDb: () => coreDb }));
+vi.mock('$server/services/gateway.pg.service', async (load) => ({
+  ...(await load<typeof import('$server/services/gateway.pg.service')>()),
+  resolveGatewayId: vi.fn(),
+}));
+vi.mock('$server/services/whatsapp-switch.service', () => ({
+  whatsAppEnabledForCtx: async () => true,
+  whatsAppOffOnGateway: vi.fn(),
+}));
 
 /**
  * Production runs on postgres-js, whose `tx.execute()` resolves to the row
@@ -96,9 +106,9 @@ function makeCaps(allowed: Record<string, boolean> = {}, fieldLevel = 1): Capabi
   };
 }
 
-function makeEvent(body: unknown) {
+function makeEvent(body: unknown, serverId?: string) {
   return {
-    locals: {},
+    locals: { serverId },
     url: new URL('http://localhost/api/gateway/actions/contact-update?agentId=personal-u1'),
     request: { json: async () => body },
   } as never;
@@ -281,6 +291,29 @@ describe('POST /api/gateway/actions/contact-update — RBAC and preview (unchang
 });
 
 describe('POST /api/gateway/actions/contact-update — the email write is atomic (S2)', () => {
+  it('omits the stored Journey on the resolved gateway while keeping contact fields', async () => {
+    const { client } = await createDb();
+    try {
+      const fields = { telefono: '12025550190', _journey: [{ label: 'private' }] };
+      const contactId = await seed(client, fields);
+      mockResolveAssistantPrincipal.mockResolvedValue(allowed);
+      vi.mocked(resolveGatewayId).mockResolvedValueOnce('gateway-a');
+      vi.mocked(whatsAppOffOnGateway).mockResolvedValueOnce(true);
+
+      const result = await contactUpdatePOST(
+        makeEvent({ confirm: true, contactId, name: 'New name' }, 'legacy-a'),
+      );
+      expect(resolveGatewayId).toHaveBeenCalledWith('legacy-a');
+      expect(whatsAppOffOnGateway).toHaveBeenCalledWith(
+        expect.objectContaining({ tenantId: ORG, gatewayId: 'gateway-a' }),
+      );
+      expect((await result.json()).contact.customFields).toEqual({ telefono: fields.telefono });
+      expect(await readFields(client, contactId)).toEqual(fields);
+    } finally {
+      await client.close();
+    }
+  }, 30_000);
+
   it('touches crm_contacts exactly once, with an UPDATE — it never reads the row first', async () => {
     const { client, sink } = await createDb();
     try {
