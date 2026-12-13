@@ -39,12 +39,18 @@ beforeEach(() => {
 describe('/settings/plugins +page.server', () => {
   it('binds the manifest, iframe origin and switch to one lease', async () => {
     const data = await read();
-    expect(data).toMatchObject({
-      gatewayBaseUrl: 'http://org-gateway',
-      whatsappEnabled: true,
-      whatsappTarget: { orgId: 'org-a', channel: 'prd', gatewayId: 'gateway-a', acquiredAt: '123' },
-    });
-    expect(data.whatsappTarget).not.toHaveProperty('token');
+    expect(data).toEqual(
+      expect.objectContaining({
+        gatewayBaseUrl: 'http://org-gateway',
+        whatsappEnabled: true,
+        whatsappTarget: {
+          orgId: 'org-a',
+          channel: 'prd',
+          gatewayId: 'gateway-a',
+          acquiredAt: '123',
+        },
+      }),
+    );
     expect(mock.list).toHaveBeenCalledWith(held, 'org-a');
     expect(mock.off).toHaveBeenCalledWith({ tenantId: 'org-a' }, 'gateway-a', 'whatsapp');
   });

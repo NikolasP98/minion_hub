@@ -766,10 +766,13 @@ try {
       () => false,
     );
   await expect(dockOf(homeTab).getByText(lateWa)).toHaveCount(0);
-  await homeTab.reload();
-  await expect(dockOf(homeTab).getByText(lateTg)).toBeVisible();
-  await expect(dockOf(homeTab).getByText(lateWa)).toHaveCount(0);
-  await expect(dockOf(homeTab).getByText(waText)).toHaveCount(0);
+  // Keep the original composer mounted so On can prove the purged chip stays gone.
+  const reloadTab = await admin.newPage();
+  await reloadTab.goto(base + '/en/home');
+  await reloadTab.reload();
+  await expect(dockOf(reloadTab).getByText(lateTg)).toBeVisible();
+  await expect(dockOf(reloadTab).getByText(lateWa)).toHaveCount(0);
+  await expect(dockOf(reloadTab).getByText(waText)).toHaveCount(0);
   const waMarks = [waChat.replace('+', ''), waAccount, waText, lateWa, 'whatsapp'];
   const leaked = realtimeFrames.filter((f) => waMarks.some((mark) => f.includes(mark)));
   assert.equal(leaked.length, 0, 'no Realtime frame carries WhatsApp data');
@@ -794,8 +797,9 @@ try {
       telegramAfterReload: true,
       whatsappLateShown: 0,
     },
-    homeTab,
+    reloadTab,
   );
+  await reloadTab.close();
 
   await returnTo(crmTab);
   await expect(crmTab.getByRole('button', { name: 'whatsapp', exact: true })).toHaveCount(0);
@@ -954,14 +958,21 @@ try {
 
   // ---- ON through the retained control: history and pairing come back.
   checkpoint = 'on: admin control';
+  omitWhatsAppManifest = true;
   await retainedTab.bringToFront();
+  const enableReply = retainedTab.waitForResponse(
+    (res) => new URL(res.url()).pathname === toggleUrl,
+  );
   await retainedTab.getByRole('switch', { name: 'Enable WhatsApp' }).click();
+  assert.equal((await enableReply).status(), 200);
+  await expect.poll(async () => (await switchRow()).filter((row) => row.disabled).length).toBe(0);
+  assert.deepEqual(counts.orgSet.at(-1), { orgId: ORG_BUSINESS, enabled: true });
+  omitWhatsAppManifest = false;
+  await retainedTab.reload();
   await expect(retainedTab.getByRole('switch', { name: 'Disable WhatsApp' })).toHaveAttribute(
     'aria-checked',
     'true',
   );
-  await expect.poll(async () => (await switchRow()).filter((row) => row.disabled).length).toBe(0);
-  assert.deepEqual(counts.orgSet.at(-1), { orgId: ORG_BUSINESS, enabled: true });
   await expect(
     retainedTab.frameLocator('iframe[title="Plugin: whatsapp"]').getByRole('heading', {
       name: 'QA WhatsApp settings',
