@@ -535,7 +535,7 @@
     at: string | null;
     detail?: string | null;
   };
-  let journeyPreview = $state<{ base: typeof data.journey; milestones: Milestone[] }>();
+  let journeyPreview = $state.raw<{ base: typeof data.journey; milestones: Milestone[] }>();
   const journey = $derived(
     (journeyPreview && journeyPreview.base === data.journey
       ? journeyPreview.milestones
