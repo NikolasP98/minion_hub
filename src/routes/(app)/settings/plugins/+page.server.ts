@@ -1,5 +1,5 @@
 import type { PageServerLoad } from './$types';
-import { pluginsUiList, getGatewayHttpUrl } from '$lib/server/gateway-rpc';
+import { pluginsUiList, getGatewayHttpUrlForUser } from '$lib/server/gateway-rpc';
 import { requireOrgCapability } from '$server/services/rbac.service';
 import type { PluginUiManifestOccupant } from '$lib/plugins/plugin-types';
 
@@ -22,7 +22,10 @@ export const load: PageServerLoad = async ({ url, locals }) => {
   // token with no org claim, so pass the org explicitly.
   const orgId = locals.orgId ?? locals.tenantCtx?.tenantId ?? undefined;
   try {
-    const [all, baseUrl] = await Promise.all([pluginsUiList(undefined, orgId), getGatewayHttpUrl()]);
+    const [all, baseUrl] = await Promise.all([
+      pluginsUiList(undefined, orgId),
+      getGatewayHttpUrlForUser(undefined, orgId),
+    ]);
     entries = all.filter((entry) => entry.slot === 'settings.plugins');
     gatewayBaseUrl = baseUrl;
   } catch (err) {

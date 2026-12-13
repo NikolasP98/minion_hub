@@ -102,7 +102,7 @@
     Pencil,
     RotateCcw,
   } from 'lucide-svelte';
-  import { tick, onDestroy } from 'svelte';
+  import { tick, onDestroy, untrack } from 'svelte';
   import { page } from '$app/state';
   import { preferenceOwner } from '$lib/state/ui/scoped-preference.svelte';
   import { createPendingSubmissions } from '$lib/assistant/pending-submission';
@@ -407,43 +407,53 @@
   // result silently replaces them.
   const FEED_CACHE_KEY = 'minion:my-agent:feed-snapshot';
   const FEED_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+  const visibleObservations = (rows: ObservationRow[]) =>
+    rows.filter((item) => channelShown(item.channel ?? ''));
+
   $effect(() => {
     if (typeof localStorage === 'undefined' || lastFetchedAt !== null) return;
-    try {
-      const raw = localStorage.getItem(FEED_CACHE_KEY);
-      if (!raw) return;
-      const snap = JSON.parse(raw) as {
-        observations?: ObservationRow[];
-        calendarItems?: CalendarItem[];
-        emailItems?: EmailItem[];
-        at?: number;
-      };
-      if (!snap.at || Date.now() - snap.at > FEED_CACHE_MAX_AGE_MS) return;
-      // Only seed while we still have nothing — never clobber fresh data.
-      if (lastFetchedAt === null) {
-        observations = (snap.observations ?? []).filter((item) => channelShown(item.channel ?? ''));
-        if (observations.length !== (snap.observations ?? []).length)
-          localStorage.setItem(FEED_CACHE_KEY, JSON.stringify({ ...snap, observations }));
+    untrack(() => {
+      try {
+        const raw = localStorage.getItem(FEED_CACHE_KEY);
+        if (!raw) return;
+        const snap = JSON.parse(raw) as {
+          observations?: ObservationRow[];
+          calendarItems?: CalendarItem[];
+          emailItems?: EmailItem[];
+          at?: number;
+        };
+        if (!snap.at || Date.now() - snap.at > FEED_CACHE_MAX_AGE_MS) return;
+        const visible = visibleObservations(snap.observations ?? []);
+        observations = visible;
         calendarItems = snap.calendarItems ?? [];
         emailItems = snap.emailItems ?? [];
+        if (visible.length !== (snap.observations ?? []).length)
+          localStorage.setItem(FEED_CACHE_KEY, JSON.stringify({ ...snap, observations: visible }));
+      } catch {
+        /* corrupt or unavailable cache — the live fetch repopulates it */
       }
-    } catch {
-      /* corrupt cache — ignore, the live fetch repopulates it */
-    }
+    });
   });
 
   $effect(() => {
-    const visible = observations.filter((item) => channelShown(item.channel ?? ''));
-    if (visible.length === observations.length) return;
-    observations = visible;
-    try {
-      localStorage.setItem(
-        FEED_CACHE_KEY,
-        JSON.stringify({ observations: visible, calendarItems, emailItems, at: lastFetchedAt }),
-      );
-    } catch {
-      /* instant-paint cache is best-effort */
-    }
+    if (channelShown('whatsapp')) return;
+    // The switch triggers the scrub. Replacing the observations must not rerun hydration.
+    untrack(() => {
+      const visible = visibleObservations(observations);
+      if (visible.length === observations.length) return;
+      observations = visible;
+      try {
+        const raw = localStorage.getItem(FEED_CACHE_KEY);
+        if (!raw) return;
+        const snap = JSON.parse(raw) as { observations?: ObservationRow[] };
+        localStorage.setItem(
+          FEED_CACHE_KEY,
+          JSON.stringify({ ...snap, observations: visibleObservations(snap.observations ?? []) }),
+        );
+      } catch {
+        /* instant-paint cache is best-effort */
+      }
+    });
   });
 
   async function loadFeed() {
@@ -454,7 +464,7 @@
       // them out of Hub state and storage. Gateway-side filtering belongs to spec 201;
       // see minion-meta proposals/2026-12-10-whatsapp-page-s1-open-ends.md §8.
       const res = await getFeedToday();
-      observations = res.observations.filter((item) => channelShown(item.channel ?? ''));
+      observations = visibleObservations(res.observations);
       calendarItems = res.calendarItems;
       emailItems = res.emailItems;
       lastFetchedAt = Date.now();
@@ -488,8 +498,12 @@
   let hadWhatsApp = true;
   $effect(() => {
     const available = channelShown('whatsapp');
-    if (available && !hadWhatsApp && conn.connected) void loadFeed();
+    const reenabled = available && !hadWhatsApp;
     hadWhatsApp = available;
+    if (reenabled)
+      untrack(() => {
+        if (conn.connected) void loadFeed();
+      });
   });
 
   // Hydrate the notes/todos panel from localStorage (idempotent).

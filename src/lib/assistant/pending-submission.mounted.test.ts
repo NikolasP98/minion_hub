@@ -105,6 +105,64 @@ async function mount(surface: 'Home' | 'Floating') {
   await waitFor(() => expect(requestRouteDecision).toHaveBeenCalled());
   return { view, input };
 }
+it('hydrates cached Home observations once and scrubs WhatsApp when the switch turns Off', async () => {
+  const key = 'minion:my-agent:feed-snapshot';
+  const storage = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (name: string) => storage.get(name) ?? null,
+    setItem: (name: string, value: string) => storage.set(name, value),
+    removeItem: (name: string) => storage.delete(name),
+  });
+  const original = page.data;
+  const at = Date.now();
+  localStorage.setItem(
+    key,
+    JSON.stringify({
+      at,
+      observations: [
+        {
+          id: 1,
+          direction: 'inbound',
+          channel: 'whatsapp',
+          contentPreview: 'Cached WhatsApp observation',
+          observedAt: at,
+        },
+        {
+          id: 2,
+          direction: 'inbound',
+          channel: 'telegram',
+          contentPreview: 'Cached Telegram observation',
+          observedAt: at,
+        },
+      ],
+    }),
+  );
+  flushSync(() => {
+    page.data = { ...original, whatsappEnabled: true } as typeof page.data;
+    conn.connected = false;
+  });
+  try {
+    const view = render(Home, {
+      data: { userName: 'Fixture', greeting: 'Hello', openedIds: [] } as ComponentProps<
+        typeof Home
+      >['data'],
+    });
+    expect(await view.findByText('Cached WhatsApp observation')).toBeTruthy();
+    expect(view.queryByText('Cached Telegram observation')).toBeTruthy();
+    page.data = { ...page.data, whatsappEnabled: false } as typeof page.data;
+    await tick();
+    expect(view.queryByText('Cached WhatsApp observation')).toBeNull();
+    expect(view.queryByText('Cached Telegram observation')).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem(key) ?? '')).toMatchObject({
+      at,
+      observations: [{ channel: 'telegram' }],
+    });
+  } finally {
+    cleanup();
+    page.data = original;
+  }
+});
+
 describe.each(['Home', 'Floating'] as const)('%s actual submission surface', (surface) => {
   it('Stop during deferred routing sends zero and preserves the draft', async () => {
     const { view, input } = await mount(surface);

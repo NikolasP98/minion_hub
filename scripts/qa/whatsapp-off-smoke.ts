@@ -94,7 +94,7 @@ function pluginEntries() {
     slot,
     title,
     description: `${title} (QA loopback gateway)`,
-    entrypoint: `/plugins/${pluginId}/ui/index.html`,
+    entrypoint: 'index.html',
     icon: pluginId,
     category: 'channel',
     status: 'loaded',
@@ -524,11 +524,14 @@ try {
   const pluginsTab = await admin.newPage();
   await pluginsTab.goto(base + '/en/settings/plugins?plugin=whatsapp');
   const frame = pluginsTab.locator('iframe[title="Plugin: whatsapp"]');
+  const frameUrl = `${gatewayOrigin.replace(/^ws/, 'http')}/plugins/whatsapp/ui/index.html`;
+  await expect(frame).toHaveAttribute('src', `${frameUrl}#hostOrigin=${encodeURIComponent(base)}`);
   await expect(
     pluginsTab.frameLocator('iframe[title="Plugin: whatsapp"]').getByRole('heading', {
       name: 'QA WhatsApp settings',
     }),
   ).toBeVisible();
+  await record('settings-plugins-iframe', 'before', { loadedFromOrgGateway: true }, pluginsTab);
   const control = pluginsTab.getByRole('switch', { name: 'Disable WhatsApp' });
   await control.click();
   await expect(pluginsTab.getByRole('switch', { name: 'Enable WhatsApp' })).toHaveAttribute(
@@ -755,6 +758,11 @@ try {
   );
   await expect.poll(async () => (await switchRow()).filter((row) => row.disabled).length).toBe(0);
   assert.deepEqual(counts.orgSet.at(-1), { orgId: ORG_BUSINESS, enabled: true });
+  await expect(
+    pluginsTab.frameLocator('iframe[title="Plugin: whatsapp"]').getByRole('heading', {
+      name: 'QA WhatsApp settings',
+    }),
+  ).toBeVisible();
   await record(
     'settings-plugins-toggle',
     'on',
