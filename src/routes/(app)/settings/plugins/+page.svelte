@@ -191,6 +191,16 @@
   let saveRestart = $state(false);
   let triggerSaveFn: (() => void) | null = $state(null);
 
+  $effect(() => {
+    if (current?.pluginId !== 'whatsapp' || whatsappOn()) return;
+    saveDirty = false;
+    saveSaving = false;
+    saveError = null;
+    saveOk = false;
+    saveRestart = false;
+    triggerSaveFn = null;
+  });
+
   let copied = $state(false);
   async function copySnippet() {
     try {
