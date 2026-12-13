@@ -58,10 +58,10 @@ export const load: PageServerLoad = async ({ locals, params, depends, parent }) 
     shouldMaskSensitive(locals, 'crm'),
     shouldMaskSensitive(locals, 'scheduling'),
   ]);
-  const [rawRecord, hiddenChannels] = await Promise.all([
-    getContact(ctx, id, ownerId, maskPii),
-    hiddenChannelsFor(locals),
-  ]);
+  const hiddenChannels = await hiddenChannelsFor(locals);
+  const rawRecord = hiddenChannels.includes('whatsapp')
+    ? await getContact(ctx, id, ownerId, maskPii, true)
+    : await getContact(ctx, id, ownerId, maskPii);
   if (!rawRecord) throw error(404, 'Contact not found');
   // Owner rule (spec 168): a channel switched off for the organisation (WhatsApp) shows no
   // messages, tab, identity row or composer here, through the same projection as
@@ -83,6 +83,7 @@ export const load: PageServerLoad = async ({ locals, params, depends, parent }) 
     // `getContact` correctly hid it (F1a).
     rankContacts(ctx, {
       contactId: id,
+      hideWhatsAppActivity: hiddenChannels.includes('whatsapp') || undefined,
       limit: 1,
       ownerId,
       maskSensitive: maskPii,
@@ -111,7 +112,7 @@ export const load: PageServerLoad = async ({ locals, params, depends, parent }) 
     isPersonal || isDenied(fin) ? Promise.resolve(null) : contactFinanceSummary(fin, id),
     isPersonal && !isDenied(fin) ? contactCashflow(fin, id) : Promise.resolve(null),
     contactConnections(ctx, id, activeOrgKind, viewableFeatures),
-    contactJourney(ctx, id, !isDenied(fin)),
+    contactJourney(ctx, id, !isDenied(fin), hiddenChannels),
     // Fail-soft: scheduling can be disabled/absent for this org — the contact
     // page must not 500 over an optional section (mirrors the stock-accrual
     // try/catch in load-bookings-view.ts).

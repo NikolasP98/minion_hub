@@ -28,7 +28,9 @@ export const GET: RequestHandler = async ({ locals, params, url }) => {
     shouldMaskSensitive(locals, 'crm'),
     hiddenChannelsFor(locals),
   ]);
-  const record = await getContact(ctx, id, ownerId, maskPii);
+  const record = hiddenChannels.includes('whatsapp')
+    ? await getContact(ctx, id, ownerId, maskPii, true)
+    : await getContact(ctx, id, ownerId, maskPii);
   if (!record) throw error(404, 'Contact not found');
   // Same channel projection as the detail page (spec 168): an Off channel's rows and identities stay out.
   const timeline = await getContactTimeline(

@@ -35,6 +35,8 @@ const entry = (pluginId: string, title: string) => ({
 });
 const data = (entries: ReturnType<typeof entry>[]) => ({
   entries,
+  whatsappTarget: { orgId: 'org-a', channel: 'prd', gatewayId: 'gateway-a', acquiredAt: '123' },
+  whatsappEnabled: true,
   gatewayBaseUrl: 'http://gateway.invalid',
   hubOrigin: 'http://localhost',
 });
@@ -72,7 +74,12 @@ describe('Settings → Plugins toggle (spec 168 owner rule, item 118 review)', (
     await settle();
     await fireEvent.click(screen.getByLabelText(`${m.pluginsPage_disable()} WhatsApp`));
     await settle();
-    expect(api).toHaveBeenCalledWith('/api/plugins/whatsapp/toggle', expect.anything());
+    expect(api).toHaveBeenCalledWith(
+      '/api/plugins/whatsapp/toggle',
+      expect.objectContaining({
+        body: JSON.stringify({ enabled: false, target: data([]).whatsappTarget }),
+      }),
+    );
     expect(navStore.setPluginEnabled).not.toHaveBeenCalled();
     expect(nav.invalidate).toHaveBeenCalledWith('app:plugins');
     expect(nav.invalidateAll).not.toHaveBeenCalled();
@@ -80,13 +87,13 @@ describe('Settings → Plugins toggle (spec 168 owner rule, item 118 review)', (
 
   it('a persisted Off beats a stale On manifest, including after gateway sync fails', async () => {
     const viewData = data([entry('whatsapp', 'WhatsApp')]);
-    render(PluginsPage, { props: { data: viewData as never } });
+    const view = render(PluginsPage, { props: { data: viewData as never } });
     await settle();
     expect(frame).toHaveBeenCalledTimes(1);
 
     answer = () => Response.json({ error: 'gateway sync failed' }, { status: 502 });
     nav.invalidate.mockImplementationOnce(async () => {
-      page.data = { ...page.data, whatsappEnabled: false } as typeof page.data;
+      await view.rerender({ data: { ...viewData, whatsappEnabled: false } as never });
     });
     await fireEvent.click(screen.getByLabelText(`${m.pluginsPage_disable()} WhatsApp`));
     await settle();

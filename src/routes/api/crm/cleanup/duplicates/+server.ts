@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { getCoreCtx } from '$server/auth/core-ctx';
 import { parseBody } from '$server/api/validate';
 import { ownerFilter, shouldMaskSensitive } from '$server/services/rbac.service';
+import { hiddenChannelsFor } from '$server/services/whatsapp-switch.service';
 import { findDuplicates, mergeContacts } from '$server/services/crm-cleanup.service';
 
 /** GET /api/crm/cleanup/duplicates — likely-duplicate groups (by DNI / name). */
@@ -11,12 +12,19 @@ export const GET: RequestHandler = async ({ locals }) => {
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401);
   // Same record-level + field-level scope as the /crm/settings page load.
-  const [ownerId, maskSensitive] = await Promise.all([
+  const [ownerId, maskSensitive, hidden] = await Promise.all([
     ownerFilter(locals, 'crm'),
     shouldMaskSensitive(locals, 'crm'),
+    hiddenChannelsFor(locals),
   ]);
   return json(
-    { groups: await findDuplicates(ctx, { ownerId, maskSensitive }) },
+    {
+      groups: await findDuplicates(ctx, {
+        ownerId,
+        maskSensitive,
+        hideWhatsApp: hidden.includes('whatsapp'),
+      }),
+    },
     { headers: { 'Cache-Control': 'private, no-store' } },
   );
 };

@@ -1,3 +1,4 @@
+import { crmActivityWithoutWhatsApp } from './crm-channel-visibility';
 import { sql } from 'drizzle-orm';
 import { generateObject } from 'ai';
 import { z } from 'zod';
@@ -45,6 +46,7 @@ async function deterministicMilestones(
   ctx: CoreCtx,
   contactId: string,
   allowFinance = true,
+  hiddenChannels: readonly string[] = [],
 ): Promise<Milestone[]> {
   const finance = allowFinance && (await bothEnabled(ctx, 'crm', 'finances'));
   // ONE settings read per call, and only when the finance branch below will
@@ -139,9 +141,11 @@ async function deterministicMilestones(
       });
 
     // First contact (acquisition) from the ledger stats.
-    const [stat] = (await tx.execute(sql`
-      select first_contact_at from crm_contact_stats where contact_id = ${contactId}
-    `)) as unknown as Array<{ first_contact_at: string | null }>;
+    const [stat] = (await tx.execute(
+      hiddenChannels.includes('whatsapp')
+        ? sql`select first_contact_at from (${crmActivityWithoutWhatsApp(ctx.tenantId, contactId)}) visible`
+        : sql`select first_contact_at from crm_contact_stats where contact_id = ${contactId}`,
+    )) as unknown as Array<{ first_contact_at: string | null }>;
 
     // Ad attribution: enrich the first-contact milestone with the ad/organic
     // origin, matched via the contact's instagram identity (Tier 3 / backfill).
@@ -191,8 +195,11 @@ export async function contactJourney(
   ctx: CoreCtx,
   contactId: string,
   allowFinance = true,
+  hiddenChannels: readonly string[] = [],
 ): Promise<Milestone[]> {
-  const base = await deterministicMilestones(ctx, contactId, allowFinance);
+  const base = await deterministicMilestones(ctx, contactId, allowFinance, hiddenChannels);
+  // Existing inferred milestones carry no source channel. Keep them stored while Off.
+  if (hiddenChannels.includes('whatsapp')) return base;
   const stored = await withOrgCore(ctx, async (tx) => {
     const [c] = await tx
       .select({ cf: crmContacts.customFields })
@@ -214,9 +221,13 @@ export async function contactJourney(
  * (e.g. "Asked about Botox pricing", "Visited the clinic"). Stored as type 'ai'
  * on custom_fields._journey. Best-effort; returns the merged journey.
  */
-export async function analyzeJourney(ctx: CoreCtx, contactId: string): Promise<Milestone[]> {
+export async function analyzeJourney(
+  ctx: CoreCtx,
+  contactId: string,
+  hiddenChannels: readonly string[] = [],
+): Promise<Milestone[]> {
   const apiKey = env.OPENROUTER_API_KEY;
-  const base = await deterministicMilestones(ctx, contactId);
+  const base = await deterministicMilestones(ctx, contactId, true, hiddenChannels);
   if (!apiKey) return base;
 
   const msgs = (await withOrgCore(ctx, (tx) =>
@@ -226,6 +237,7 @@ export async function analyzeJourney(ctx: CoreCtx, contactId: string): Promise<M
       join crm_contact_identities ci on ci.org_id = m.org_id and ci.channel = m.channel and ci.external_id = m.chat_id
       where ci.contact_id = ${contactId} and m.org_id = current_setting('app.current_org_id', true)
         and m.is_bot is not true and m.content is not null and length(trim(m.content)) > 0
+        ${hiddenChannels.includes('whatsapp') ? sql`and m.channel <> 'whatsapp'` : sql``}
       order by coalesce(m.occurred_at, m.created_at) desc
       limit 40
     `),
@@ -290,6 +302,11 @@ Return ONLY a JSON array: [{"label":"Asked about Botox","at":"2026-05-01","detai
   // stale value — the lost update the spec exists to remove. `Milestone` is an
   // interface with an optional `detail`, so project it to a plain JSON value
   // the setter's `assertJsonValue` boundary check accepts.
+  if (hiddenChannels.includes('whatsapp')) {
+    return [...base, ...aiMilestones].sort(
+      (a, b) => (b.at ? Date.parse(b.at) : 0) - (a.at ? Date.parse(a.at) : 0),
+    );
+  }
   const journeyValue: JsonValue = aiMilestones.map((m) => ({
     id: m.id,
     type: m.type,

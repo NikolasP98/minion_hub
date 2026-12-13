@@ -10,6 +10,7 @@ import { conn } from '$lib/state/gateway/connection.svelte';
 import { ensureAgentChat } from '$lib/state/chat/chat.svelte';
 import { requestRouteDecision, type RouteDecision } from './turn-router';
 import { decisionEvents } from './decision-events';
+import { DRAG_MIME } from '$lib/utils/drag-context';
 import { getClient, sendRequest } from '$lib/services/gateway-rpc';
 vi.mock('@sentry/sveltekit', () => ({ captureException: vi.fn(), captureMessage: vi.fn() }));
 vi.mock('$app/state', async () => import('../../../tests/fixtures/pending-submission/page.svelte'));
@@ -105,6 +106,61 @@ async function mount(surface: 'Home' | 'Floating') {
   await waitFor(() => expect(requestRouteDecision).toHaveBeenCalled());
   return { view, input };
 }
+it('purges staged WhatsApp context, refuses an old drop, and submits the Telegram sibling', async () => {
+  const original = page.data;
+  flushSync(() => {
+    page.data = { ...original, whatsappEnabled: true } as typeof page.data;
+  });
+  try {
+    const view = render(Home, {
+      data: { userName: 'Fixture', greeting: 'Hello', openedIds: [] } as ComponentProps<
+        typeof Home
+      >['data'],
+    });
+    const input = view.getByRole('textbox', { name: /Chat with your agent/i });
+    const composer = input.closest('.chat-input')!;
+    const drop = async (channel: string) => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.setData(
+        DRAG_MIME,
+        JSON.stringify({
+          kind: 'chat',
+          channel,
+          label: `Fixture ${channel}`,
+          text: `synthetic payload ${channel}`,
+        }),
+      );
+      await fireEvent.drop(composer, { dataTransfer });
+    };
+    await drop('whatsapp');
+    await drop('telegram');
+    expect(view.getByText('Fixture whatsapp')).toBeTruthy();
+    expect(view.getByText('Fixture telegram')).toBeTruthy();
+    flushSync(() => {
+      page.data = { ...original, whatsappEnabled: false } as typeof page.data;
+    });
+    await drop('whatsapp');
+    expect(view.queryByText('Fixture whatsapp')).toBeNull();
+    expect(view.getByText('Fixture telegram')).toBeTruthy();
+    await fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(requestRouteDecision).toHaveBeenCalled());
+    release(null);
+    await waitFor(() => {
+      const sent = vi.mocked(sendRequest).mock.calls.find(([method]) => method === 'chat.send');
+      expect(sent?.[1]).toMatchObject({
+        message: expect.stringContaining('synthetic payload telegram'),
+      });
+      expect(sent?.[1]).not.toMatchObject({
+        message: expect.stringContaining('synthetic payload whatsapp'),
+      });
+    });
+  } finally {
+    flushSync(() => {
+      page.data = original;
+    });
+  }
+});
+
 it('hydrates cached Home observations once and scrubs WhatsApp when the switch turns Off', async () => {
   const key = 'minion:my-agent:feed-snapshot';
   const storage = new Map<string, string>();

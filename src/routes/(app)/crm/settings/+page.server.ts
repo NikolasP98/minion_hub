@@ -16,6 +16,7 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
   depends('crm:tags');
   depends('crm:accounts');
   depends('crm:cleanup');
+  depends('app:plugins');
   // `tags` drives the DEFAULT tab — await it so the page is interactive at once.
   // `scope` needs a live gateway RPC (channels.status) and only feeds the
   // non-default "Channels" tab, so we STREAM it (return the promise unawaited):
@@ -47,10 +48,11 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
   ]);
   // `cleanup` feeds the non-default "Hygiene" tab and runs two cached scans;
   // STREAM it too (unawaited promise) so it never blocks the default Tags tab.
+  const visibility = { ownerId, maskSensitive, hideWhatsApp: hiddenChannels.includes('whatsapp') };
   const cleanup = Promise.all([
     scanStandardizationCached(ctx),
-    findDuplicatesCached(ctx, { ownerId, maskSensitive }),
-    findBlanksCached(ctx, { ownerId, maskSensitive }),
+    findDuplicatesCached(ctx, visibility),
+    findBlanksCached(ctx, visibility),
   ])
     .then(([fixes, groups, blanks]) => ({ fixes, groups, blanks }))
     .catch(

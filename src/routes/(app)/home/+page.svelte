@@ -1395,6 +1395,7 @@
               {agentId}
               onsubmit={handleSubmit}
               ownerKey={preferenceOwner()}
+              showContextChannel={channelShown}
               running={routing ||
                 sending ||
                 stream !== null ||

@@ -536,14 +536,24 @@
     at: string | null;
     detail?: string | null;
   };
-  const journey = $derived((data.journey ?? []) as Milestone[]); // already newest-first
+  let journeyPreview = $state<{ base: typeof data.journey; milestones: Milestone[] }>();
+  const journey = $derived(
+    (journeyPreview && journeyPreview.base === data.journey
+      ? journeyPreview.milestones
+      : (data.journey ?? [])) as Milestone[],
+  );
   let analyzingJourney = $state(false);
   async function analyzeJourney() {
     if (analyzingJourney) return;
+    const base = data.journey;
     analyzingJourney = true;
     try {
       const res = await fetch(`/api/crm/contacts/${c.id}/journey/analyze`, { method: 'POST' });
-      if (res.ok) await invalidate('crm:contact');
+      if (!res.ok || base !== data.journey) return;
+      const result = (await res.json()) as { preview?: boolean; milestones: Milestone[] };
+      if (base !== data.journey) return;
+      if (result.preview) journeyPreview = { base, milestones: result.milestones };
+      else await invalidate('crm:contact');
     } finally {
       analyzingJourney = false;
     }
@@ -1403,9 +1413,11 @@
         <header class="card-h">
           <span>{m.crm_messages_title()}</span>
           <span class="t-caption"
-            >{stats && !(data.hiddenChannels ?? []).length
-              ? m.crm_journey_messages({ count: stats.message_count as number })
-              : ''}</span
+            >{(data.hiddenChannels ?? []).length
+              ? m.crm_journey_messages({ count: score?.total_msgs ?? 0 })
+              : stats
+                ? m.crm_journey_messages({ count: stats.message_count as number })
+                : ''}</span
           >
         </header>
         {#if shownIdentities.length > 0}

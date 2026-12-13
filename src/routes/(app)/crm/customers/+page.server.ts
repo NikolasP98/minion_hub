@@ -118,6 +118,7 @@ export const load: PageServerLoad = async ({ locals, depends, parent, url, setHe
   const requested = filtersFromUrl(url.searchParams);
   const filters: RankFilters = {
     ...requested,
+    hideWhatsAppActivity: hidden.includes('whatsapp') || undefined,
     channel: visibleRosterChannelFilter(requested.channel, hidden),
     ownerId,
     maskSensitive,

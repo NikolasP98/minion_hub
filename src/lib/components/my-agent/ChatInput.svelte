@@ -10,7 +10,7 @@
     type DragContext,
   } from '$lib/utils/drag-context';
   import { isComposingEnter, submitOnModEnter } from '$lib/hotkeys';
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { nativeFieldSizing } from '$lib/utils/field-sizing';
   import { detectTrigger, matches, type Suggestion } from '$lib/chat/chat-suggest';
   import { visibleAgents } from '$lib/state/gateway/gateway-data.svelte';
@@ -23,6 +23,7 @@
   interface Props {
     onsubmit?: (text: string, mode: 'ask' | 'capture') => void | boolean | Promise<void | boolean>;
     ownerKey?: string | null;
+    showContextChannel?: (channel: string) => boolean;
     placeholder?: string;
     /** Bindable draft text — lets the parent inject a quote (Reply action). */
     value?: string;
@@ -38,6 +39,7 @@
   let {
     onsubmit,
     ownerKey = null,
+    showContextChannel = () => true,
     placeholder = m.chat_askYourAgent(),
     value = $bindable(''),
     agentId = null,
@@ -52,12 +54,20 @@
   // folded into the prompt on send so the agent gets the full reference.
   let chips = $state<DragContext[]>([]);
   let dragOver = $state(false);
+  const contextAllowed = (chip: DragContext) =>
+    chip.kind !== 'chat' || showContextChannel(chip.channel);
+  const visibleChips = $derived(chips.filter(contextAllowed));
+
+  $effect(() => {
+    const visible = visibleChips;
+    if (visible.length !== untrack(() => chips.length)) chips = visible;
+  });
 
   // Mode is `capture` if the user holds modifier or prefixes with #.
   const mode = $derived<'ask' | 'capture'>(value.trimStart().startsWith('#') ? 'capture' : 'ask');
 
   function removeChip(i: number) {
-    chips = chips.filter((_, idx) => idx !== i);
+    chips = visibleChips.filter((_, idx) => idx !== i);
   }
 
   // Build the outgoing message: dragged context blocks first, then the typed
@@ -70,8 +80,8 @@
     // so the agent still sees `/skill` / `@mention` in the message.
     const refTokens = refs.map((r) => `${r.char}${r.value}`).join(' ');
     const body = refTokens ? (text ? `${refTokens} ${text}` : refTokens) : text;
-    if (chips.length === 0) return body;
-    const ctx = chips
+    if (visibleChips.length === 0) return body;
+    const ctx = visibleChips
       .map((c) => {
         const label = c.label.replace(/\[/g, '(').replace(/\]/g, ')');
         return `[Context ${c.kind}: ${label}]\n${c.text}\n[/Context]`;
@@ -103,7 +113,7 @@
     if (submitting) return;
     const text = value.trim();
     // Allow sending with only dragged context or reference chips (no typed text).
-    if (!text && chips.length === 0 && refs.length === 0) return;
+    if (!text && visibleChips.length === 0 && refs.length === 0) return;
     const captured = revision;
     const owner = ownerKey;
     submitting = true;
@@ -334,7 +344,8 @@
     if (!ctx) return;
     e.preventDefault();
     dragOver = false;
-    chips = [...chips, ctx];
+    if (!contextAllowed(ctx)) return;
+    chips = [...visibleChips, ctx];
     textarea?.focus();
   }
 
@@ -384,9 +395,9 @@
         {/each}
       </div>
     {/if}
-    {#if chips.length > 0}
+    {#if visibleChips.length > 0}
       <div class="chips">
-        {#each chips as chip, i (i)}
+        {#each visibleChips as chip, i (i)}
           <span class="chip" title={chip.text}>
             <span class="chip-ic" aria-hidden="true">{dragContextIcon(chip.kind)}</span>
             <span class="chip-label" id="{uid}-chip-{i}">{chip.label}</span>
@@ -436,7 +447,7 @@
           syncCaret();
           maybeCommitTypedRef();
         }}
-        placeholder={chips.length > 0 ? m.chat_addNoteOrSend() : placeholder}
+        placeholder={visibleChips.length > 0 ? m.chat_addNoteOrSend() : placeholder}
         rows="1"
         aria-label={m.chat_chatWithYourAgent()}></textarea>
       {#if running && onstop}

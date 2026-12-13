@@ -1,3 +1,4 @@
+import { hiddenChannelsFor } from '$server/services/whatsapp-switch.service';
 import type { RequestHandler } from '@sveltejs/kit';
 import { json, error } from '@sveltejs/kit';
 import { getCoreCtx } from '$server/auth/core-ctx';
@@ -10,6 +11,7 @@ export const POST: RequestHandler = async ({ locals, params }) => {
   await requireFeature(locals, 'ai');
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401);
-  const milestones = await analyzeJourney(ctx, params.id!);
-  return json({ milestones });
+  const hidden = await hiddenChannelsFor(locals);
+  const milestones = await analyzeJourney(ctx, params.id!, hidden);
+  return json({ milestones, ...(hidden.includes('whatsapp') ? { preview: true } : {}) });
 };

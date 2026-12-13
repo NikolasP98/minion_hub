@@ -45,6 +45,7 @@ import {
 } from '$lib/components/crm/crm-funnel';
 import { isReservedMetaKey } from '$lib/components/crm/crm-meta';
 import { StaleWriteError, staleGuard } from './errors';
+import { crmActivityWithoutWhatsApp } from './crm-channel-visibility';
 import { tokenizedIlike } from './search-terms';
 import {
   simulatedMutationOwner,
@@ -209,6 +210,8 @@ export async function syncContactsFromLedger(ctx: CoreCtx): Promise<SyncResult> 
 // ── Ranking (spec §6): on-read RFM over the ledger ───────────────────────────
 
 export interface RankFilters {
+  /** Derive activity from visible ledger rows while WhatsApp is switched off. */
+  hideWhatsAppActivity?: true;
   /** Spec 039: caller's role can't view finance — skip the finance bridge (no revenue/funnel purchases). */
   withoutFinance?: boolean;
   /** Lifecycle stage(s) — a single value or a comma-joined list (the DataTable
@@ -950,7 +953,6 @@ async function runRankQuery(
     const activityWhere = f.contactId
       ? sql`where s.org_id = ${ctx.tenantId} and s.contact_id = ${f.contactId}`
       : sql`where s.org_id = ${ctx.tenantId}`;
-
     // Finance bridge: a contact's purchase history (via the PARTY SPINE — same
     // CONTACT_PARTY map as crm-finance.service) gives a TRUE first/last
     // interaction that predates the message ledger — a 2024 buyer who messaged
@@ -983,6 +985,9 @@ async function runRankQuery(
         )`
       : sql`fin as (select null::uuid as contact_id, null::timestamptz as first_purchase_at, null::timestamptz as last_purchase_at, null::float8 as revenue, null::int as invoices, false as fin_purchased, false as fin_reserved_only, false as fin_loyal where false)`;
 
+    const activitySource = f.hideWhatsAppActivity
+      ? sql`(${crmActivityWithoutWhatsApp(ctx.tenantId, f.contactId)}) s`
+      : sql`crm_contact_activity_stats s ${activityWhere}`;
     const rows = await tx.execute(sql`
       with agg as (
         select s.contact_id,
@@ -993,8 +998,7 @@ async function runRankQuery(
                s.message_count as total_msgs,
                s.inbound_count as inbound_msgs,
                s.channels_used
-        from crm_contact_activity_stats s
-        ${activityWhere}
+        from ${activitySource}
       ),
       lead_attr as (
         select distinct on (ci.contact_id)
@@ -1411,6 +1415,7 @@ export async function getContact(
   id: string,
   ownerId?: string,
   maskSensitive = false,
+  hideWhatsApp = false,
 ) {
   return withOrgCore(ctx, async (tx) => {
     const [contact] = await tx
@@ -1453,10 +1458,13 @@ export async function getContact(
         maskSensitive,
       ),
     };
-    const [stats] = (await tx.execute(sql`
-      select message_count, inbound_count, channels_used, first_contact_at, last_contact_at
-      from crm_contact_stats where contact_id = ${id}
-    `)) as unknown as Array<Record<string, unknown>>;
+    const [stats] = (await tx.execute(
+      hideWhatsApp
+        ? sql`select message_count, inbound_count, channels_used, first_contact_at, last_contact_at
+        from (${crmActivityWithoutWhatsApp(ctx.tenantId, id)}) visible`
+        : sql`select message_count, inbound_count, channels_used, first_contact_at, last_contact_at
+        from crm_contact_stats where contact_id = ${id}`,
+    )) as unknown as Array<Record<string, unknown>>;
     // Identity comes from the PARTY SPINE, not custom_fields — same authority the
     // roster uses. dob is the stored fact; age is derived here so it can never go
     // stale the way the imported custom_fields.edad did.

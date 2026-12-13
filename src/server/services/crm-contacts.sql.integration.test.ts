@@ -304,6 +304,28 @@ describe.runIf(Boolean(databaseUrl))('rankContactsPage against PostgreSQL', () =
   const roster = () => rankContactsPage(ctx, { limit: 100 });
   const idsOf = (rows: { contact_id: string }[]) => new Set(rows.map((r) => r.contact_id));
 
+  it('recomputes mixed ranks from non-bot sibling messages while WhatsApp is Off', async () => {
+    await client!.unsafe(
+      "insert into crm_contact_identities (contact_id, org_id, channel, external_id) values ($1,$2,'telegram','qa-visible')",
+      [ids.bea, org],
+    );
+    await client!.unsafe(
+      `insert into messages (org_id, channel, chat_id, occurred_at, created_at, direction, is_bot)
+       values ($1,'telegram','qa-visible',now(),now(),'inbound',false),
+              ($1,'telegram','qa-visible',now(),now(),'inbound',true)`,
+      [org],
+    );
+    try {
+      const on = await rankContactsPage(ctx, { contactId: ids.bea });
+      const off = await rankContactsPage(ctx, { contactId: ids.bea, hideWhatsAppActivity: true });
+      expect(on.rows[0]).toMatchObject({ total_msgs: 2, inbound_msgs: 2, channels_used: 2 });
+      expect(off.rows[0]).toMatchObject({ total_msgs: 1, inbound_msgs: 1, channels_used: 1 });
+    } finally {
+      await client!.unsafe("delete from messages where chat_id = 'qa-visible'");
+      await client!.unsafe("delete from crm_contact_identities where external_id = 'qa-visible'");
+    }
+  });
+
   it('awaitingReply selects exactly the rows the client predicate kept', async () => {
     const all = await roster();
     const expected = all.rows.filter((r) => r.awaiting_reply);

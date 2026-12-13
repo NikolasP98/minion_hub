@@ -585,14 +585,16 @@
         </section>
       {/await}
     {:else}
-      {#await data.cleanup}
-        <div class="flex flex-col gap-6 max-w-5xl">
-          <section class="card-skel"></section>
-          <section class="card-skel"></section>
-        </div>
-      {:then cleanup}
-        <CrmHygiene fixes={cleanup.fixes} groups={cleanup.groups} blanks={cleanup.blanks} />
-      {/await}
+      {#key page.data.whatsappEnabled}
+        {#await data.cleanup}
+          <div class="flex flex-col gap-6 max-w-5xl">
+            <section class="card-skel"></section>
+            <section class="card-skel"></section>
+          </div>
+        {:then cleanup}
+          <CrmHygiene fixes={cleanup.fixes} groups={cleanup.groups} blanks={cleanup.blanks} />
+        {/await}
+      {/key}
     {/if}
   </PageBody>
 </PageShell>

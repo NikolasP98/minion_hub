@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sessionShown } from '$lib/state/whatsapp-switch.svelte';
   import { getBranding } from '$lib/branding.svelte';
   import { iconSizes, Button, Toggle } from '$lib/components/ui';
   import { AsyncBoundary, PageBody, PageShell } from '$lib/components/ui/foundations';
@@ -22,11 +23,13 @@
   import { PageHeader } from '$lib/components/ui';
   import { Bug } from 'lucide-svelte';
 
-  const sessionKey = $derived(decodeURIComponent(page.params.sessionKey ?? ''));
+  const sessionKey = $derived(page.params.sessionKey ?? '');
+
+  const shown = $derived(sessionShown(sessionKey));
 
   // Reactive read of the session's debug state via runed store
   const session = $derived(
-    sessionKey ? (debugState.sessions[sessionKey] ?? getSessionDebug(sessionKey)) : null,
+    shown && sessionKey ? (debugState.sessions[sessionKey] ?? getSessionDebug(sessionKey)) : null,
   );
 
   let selectedStep = $state<DebugStepName | null>(null);
@@ -46,7 +49,7 @@
   });
 
   async function handleToggle(enabled: boolean) {
-    if (!sessionKey || busy) return;
+    if (!shown || !sessionKey || busy) return;
     busy = true;
     error = null;
     try {
@@ -60,7 +63,7 @@
   }
 
   async function handleContinue(step: DebugStepName) {
-    if (!sessionKey) return;
+    if (!shown || !sessionKey) return;
     error = null;
     try {
       await debugStepContinue(sessionKey, step);
@@ -70,7 +73,7 @@
   }
 
   async function handleSkipAll() {
-    if (!sessionKey) return;
+    if (!shown || !sessionKey) return;
     error = null;
     try {
       await debugSkipAll(sessionKey);
@@ -85,83 +88,87 @@
 </script>
 
 <svelte:head>
-  <title>Debug · {sessionKey} · {getBranding().fullName}</title>
+  <title
+    >{shown ? `Debug · ${sessionKey} · ${getBranding().fullName}` : getBranding().fullName}</title
+  >
 </svelte:head>
 
-<PageShell archetype="workspace" scroll="page" labelledBy="session-debug-title">
-  <PageHeader
-    documentTitle={false}
-    titleId="session-debug-title"
-    title={m.debug_steppedBuildTitle()}
-    subtitle={sessionKey || undefined}
-  >
-    {#snippet leading()}
-      <Bug size={iconSizes.md} class="text-link shrink-0" />
-    {/snippet}
-    {#snippet actions()}
-      <div class="status">
-        {m.debug_gateway()}:
-        <span class:on={conn.connected}>
-          {conn.connected
-            ? m.debug_statusConnected()
-            : conn.connecting
-              ? m.debug_statusConnecting()
-              : m.debug_statusDisconnected()}
-        </span>
-      </div>
-    {/snippet}
-  </PageHeader>
-  <PageBody width="content">
-    <AsyncBoundary
-      state={!sessionKey
-        ? { kind: 'error', description: m.debug_noSessionKeyInUrl() }
-        : { kind: 'ready' }}
+{#if shown}
+  <PageShell archetype="workspace" scroll="page" labelledBy="session-debug-title">
+    <PageHeader
+      documentTitle={false}
+      titleId="session-debug-title"
+      title={m.debug_steppedBuildTitle()}
+      subtitle={sessionKey || undefined}
     >
-      <div class="page">
-        <section class="controls">
-          <Toggle
-            checked={session?.steppedBuildEnabled ?? false}
-            ariaLabel={m.debug_steppedBuild()}
-            disabled={busy || !conn.connected}
-            onchange={handleToggle}
-            size="md"
-          />
-          <span
-            >{m.debug_steppedBuild()}
-            {session?.steppedBuildEnabled ? m.debug_statusOn() : m.debug_statusOff()}</span
-          >
-          <Button
-            variant="outline"
-            size="sm"
-            onclick={handleSkipAll}
-            disabled={!session?.pausedStep}
-          >
-            ⏭ {m.debug_skipAllGates()}
-          </Button>
-          {#if session && session.timeoutCount > 0}
-            <span class="timeout-badge"
-              >⚠ {m.debug_autoResumes({ count: session.timeoutCount })}</span
-            >
-          {/if}
-        </section>
-
-        {#if error}
-          <p class="error">{error}</p>
-        {/if}
-
-        <div class="grid">
-          <StepView
-            events={session?.events ?? []}
-            pausedStep={session?.pausedStep ?? null}
-            onContinue={handleContinue}
-            onSelect={handleSelect}
-          />
-          <StepStateView event={selectedEvent} />
+      {#snippet leading()}
+        <Bug size={iconSizes.md} class="text-link shrink-0" />
+      {/snippet}
+      {#snippet actions()}
+        <div class="status">
+          {m.debug_gateway()}:
+          <span class:on={conn.connected}>
+            {conn.connected
+              ? m.debug_statusConnected()
+              : conn.connecting
+                ? m.debug_statusConnecting()
+                : m.debug_statusDisconnected()}
+          </span>
         </div>
-      </div>
-    </AsyncBoundary>
-  </PageBody>
-</PageShell>
+      {/snippet}
+    </PageHeader>
+    <PageBody width="content">
+      <AsyncBoundary
+        state={!sessionKey
+          ? { kind: 'error', description: m.debug_noSessionKeyInUrl() }
+          : { kind: 'ready' }}
+      >
+        <div class="page">
+          <section class="controls">
+            <Toggle
+              checked={session?.steppedBuildEnabled ?? false}
+              ariaLabel={m.debug_steppedBuild()}
+              disabled={busy || !conn.connected}
+              onchange={handleToggle}
+              size="md"
+            />
+            <span
+              >{m.debug_steppedBuild()}
+              {session?.steppedBuildEnabled ? m.debug_statusOn() : m.debug_statusOff()}</span
+            >
+            <Button
+              variant="outline"
+              size="sm"
+              onclick={handleSkipAll}
+              disabled={!session?.pausedStep}
+            >
+              ⏭ {m.debug_skipAllGates()}
+            </Button>
+            {#if session && session.timeoutCount > 0}
+              <span class="timeout-badge"
+                >⚠ {m.debug_autoResumes({ count: session.timeoutCount })}</span
+              >
+            {/if}
+          </section>
+
+          {#if error}
+            <p class="error">{error}</p>
+          {/if}
+
+          <div class="grid">
+            <StepView
+              events={session?.events ?? []}
+              pausedStep={session?.pausedStep ?? null}
+              onContinue={handleContinue}
+              onSelect={handleSelect}
+            />
+            <StepStateView event={selectedEvent} />
+          </div>
+        </div>
+      </AsyncBoundary>
+    </PageBody>
+  </PageShell>
+{/if}
 
 <style>
   .page {

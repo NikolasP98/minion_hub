@@ -57,6 +57,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
   );
   const filters: RankFilters = {
     stage: q.get('stage') ?? undefined,
+    hideWhatsAppActivity: hidden.includes('whatsapp') || undefined,
     channel: visibleRosterChannelFilter(q.get('channel') ?? undefined, hidden),
     tagId: q.get('tagId') ?? undefined,
     search: q.get('search') ?? undefined,

@@ -191,6 +191,25 @@ describe.runIf(Boolean(databaseUrl))('Hygiene counts from crm_contact_activity_s
     expect(new Set(blanks.map((b) => b.messages))).toEqual(new Set([2, 0]));
   });
 
+  it('projects identities and counts while Off without changing the underlying contacts', async () => {
+    const off = await findBlanks(ctx, { hideWhatsApp: true });
+    expect(off.find((row) => row.id === id(4))).toMatchObject({
+      messages: 1,
+      identities: [{ channel: 'instagram' }],
+    });
+    expect(off.find((row) => row.id === id(3))).toMatchObject({ messages: 0, identities: [] });
+    const groups = await findDuplicates(ctx, { hideWhatsApp: true });
+    expect(groups[0].contacts.find((row) => row.id === id(1))).toMatchObject({
+      messages: 0,
+      identities: [],
+    });
+    const on = await findBlanks(ctx);
+    expect(on.find((row) => row.id === id(3))).toMatchObject({
+      messages: 2,
+      identities: [{ channel: 'whatsapp' }],
+    });
+  });
+
   it('findBlanks orders by message count, then contact id', async () => {
     const blanks = await findBlanks(ctx);
     expect(blanks.map((b) => b.id)).toEqual([id(3), id(4), id(8), id(5)]);

@@ -433,6 +433,7 @@
     const when = c.occurredAt ? new Date(c.occurredAt).toISOString() : '?';
     setDragContext(e, {
       kind: 'chat',
+      channel: c.channel,
       label: `${name} · ${c.channel}`,
       text: [
         `Conversation on ${c.channel} with ${name}${c.isGroup ? ' (group)' : ''}`,

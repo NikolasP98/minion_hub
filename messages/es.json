@@ -3754,6 +3754,7 @@
   "pluginsPage_saving": "Guardando…",
   "pluginsPage_subtitle": "Los complementos que incluyen una interfaz de usuario aparecen aquí. Su configuración es propiedad del complemento mismo.",
   "pluginsPage_title": "Complementos",
+  "pluginsPage_switchTargetChanged": "Cambió la organización o el servidor. Revisa la configuración actualizada antes de volver a intentarlo.",
   "pluginsPage_toggleFailed": "Error al cambiar",
   "pluginsPage_toggleForbidden": "Tu rol no puede activar ni desactivar plugins. Pídeselo a un propietario o administrador.",
   "pluginsPage_unreachable": "Puerta de acceso inaccesible",

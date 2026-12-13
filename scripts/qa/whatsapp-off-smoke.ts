@@ -47,8 +47,15 @@ const otherChat = '+12025550193';
 const tgChat = `qa-tg-${marker}`;
 const gwBusiness = randomUUID();
 const gwOther = randomUUID();
-const gatewayIds = [gwBusiness, gwOther];
+const gwDev = randomUUID();
+const gwReplacement = randomUUID();
+const gatewayIds = [gwBusiness, gwOther, gwDev, gwReplacement];
 const contactId = randomUUID();
+const duplicateId = randomUUID();
+const blankId = randomUUID();
+const fixtureContacts = [contactId, duplicateId, blankId];
+const blankWa = '+12025550195';
+const blankTg = 'qa-blank-tg-' + marker;
 const clientPrefix = `qa-wa-off:${marker}:`;
 const tokens = new Map(gatewayIds.map((id) => [id, randomBytes(32).toString('base64url')]));
 const secrets: string[] = [...tokens.values()];
@@ -87,6 +94,7 @@ const server = createServer((request, response) => {
 });
 const wss = new WebSocketServer({ server });
 let gatewayOrigin = '';
+let omitWhatsAppManifest = false;
 
 function pluginEntries() {
   const entry = (pluginId: string, title: string, slot: string) => ({
@@ -161,7 +169,11 @@ function startTransport() {
         }
         assert(authenticated, 'RPC reached unauthenticated fixture transport');
         if (req.method === 'plugins.ui.list') {
-          reply({ entries: pluginEntries() });
+          reply({
+            entries: pluginEntries().filter(
+              (entry) => !omitWhatsAppManifest || entry.pluginId !== 'whatsapp',
+            ),
+          });
         } else if (req.method === 'plugins.org.set') {
           const { pluginId, orgId, enabled } = req.params as {
             pluginId: string;
@@ -278,8 +290,8 @@ async function switchRow() {
   assert(sql);
   return [
     ...(await sql.unsafe<{ disabled: boolean }[]>(
-      'select disabled from plugin_org_disabled where org_id = $1 and gateway_id = $2 and plugin_id = $3',
-      [ORG_BUSINESS, gwBusiness, 'whatsapp'],
+      'select disabled from plugin_org_disabled where org_id = $1 and gateway_id = any($2::uuid[]) and plugin_id = $3',
+      [ORG_BUSINESS, [gwBusiness, gwDev, gwReplacement], 'whatsapp'],
     )),
   ];
 }
@@ -310,19 +322,22 @@ try {
 
   // ---- disposable QA-only synthetic rows (removed in finally).
   await sql.begin(async (tx) => {
-    for (const [id, org, label] of [
-      [gwBusiness, ORG_BUSINESS, 'QA WhatsApp off (business)'],
-      [gwOther, ORG_PERSONAL, 'QA WhatsApp off (second organisation)'],
+    for (const [id, org, label, channel, suffix] of [
+      [gwBusiness, ORG_BUSINESS, 'QA WhatsApp off (business)', 'prd', ''],
+      [gwOther, ORG_PERSONAL, 'QA WhatsApp off (second organisation)', 'prd', ''],
+      [gwDev, ORG_BUSINESS, 'QA WhatsApp off (dev)', 'dev', '/dev'],
+      [gwReplacement, ORG_BUSINESS, 'QA WhatsApp off (replacement)', 'prd', '/replacement'],
     ] as const) {
       const sealed = sealSecret(tokens.get(id)!);
       await tx.unsafe(
         'insert into gateway (id, org_id, name, url, token_ciphertext, token_iv, auth_mode, channel) values ($1,$2,$3,$4,$5,$6,$7,$8)',
-        [id, org, label, gatewayOrigin, sealed.ciphertext, sealed.iv, 'token', 'prd'],
+        [id, org, label, gatewayOrigin + suffix, sealed.ciphertext, sealed.iv, 'token', channel],
       );
-      await tx.unsafe(
-        "insert into gateway_lease (org_id,channel,gateway_id,expires_at,last_healthy_at) values ($1,'prd',$2,now()+interval '30 minutes',now())",
-        [org, id],
-      );
+      if (id !== gwReplacement)
+        await tx.unsafe(
+          "insert into gateway_lease (org_id,channel,gateway_id,expires_at,last_healthy_at) values ($1,$2,$3,now()+interval '30 minutes',now())",
+          [org, channel, id],
+        );
     }
     for (const [key, id] of [
       [person.owner, gwBusiness],
@@ -352,17 +367,24 @@ try {
       [personaEmail(person.staff)],
     );
     assert(staffProfile, 'CRM member fixture profile');
-    await tx.unsafe(
-      "insert into crm_contacts (id, org_id, display_name, source, owner_id) values ($1,$2,$3,'manual',$4)",
-      [contactId, ORG_BUSINESS, `QA contact ${marker}`, staffProfile.id],
-    );
-    for (const [channel, external] of [
-      ['whatsapp', waChat],
-      ['telegram', tgChat],
+    for (const [id, name] of [
+      [contactId, `QA contact ${marker}`],
+      [duplicateId, `QA contact ${marker}`],
+      [blankId, '.'],
+    ])
+      await tx.unsafe(
+        "insert into crm_contacts (id, org_id, display_name, source, owner_id) values ($1,$2,$3,'manual',$4)",
+        [id, ORG_BUSINESS, name, staffProfile.id],
+      );
+    for (const [id, channel, external] of [
+      [contactId, 'whatsapp', waChat],
+      [contactId, 'telegram', tgChat],
+      [blankId, 'whatsapp', blankWa],
+      [blankId, 'telegram', blankTg],
     ])
       await tx.unsafe(
         'insert into crm_contact_identities (org_id, contact_id, channel, external_id) values ($1,$2,$3,$4)',
-        [ORG_BUSINESS, contactId, channel, external],
+        [ORG_BUSINESS, id, channel, external],
       );
   });
   fixturesWritten = true;
@@ -451,6 +473,29 @@ try {
     homeTab,
   );
 
+  const input = homeTab.getByRole('textbox', { name: 'Chat with your agent' });
+  const dragToAssistant = async (text: string) => {
+    const transfer = await homeTab.evaluateHandle(() => new DataTransfer());
+    const row = dockOf(homeTab).locator('[draggable="true"]').filter({ hasText: text });
+    await row.dispatchEvent('dragstart', { dataTransfer: transfer });
+    await input.dispatchEvent('drop', { dataTransfer: transfer });
+    return transfer;
+  };
+  const oldWhatsAppDrag = await dragToAssistant(waText);
+  const oldTelegramDrag = await dragToAssistant(tgText);
+  await expect(
+    homeTab.locator('.chip').filter({ hasText: `QA wa ${marker} · whatsapp` }),
+  ).toBeVisible();
+  await expect(
+    homeTab.locator('.chip').filter({ hasText: `QA tg ${marker} · telegram` }),
+  ).toBeVisible();
+  await record(
+    'assistant-staged-context',
+    'before',
+    { whatsappChip: true, telegramChip: true },
+    homeTab,
+  );
+
   await dockOf(homeTab).getByText(waText).click();
   const dockDraft = dockOf(homeTab).getByRole('textbox', { name: 'Reply' });
   await dockDraft.fill('QA dock WhatsApp draft');
@@ -468,6 +513,47 @@ try {
     { whatsappTab: true, whatsappMessage: true, draft: true },
     crmTab,
   );
+
+  const hygieneTab = await admin.newPage();
+  const duplicatesUrl = base + '/api/crm/cleanup/duplicates';
+  const duplicateGroup = async () => {
+    const response = await admin.request.get(duplicatesUrl);
+    assert.equal(response.status(), 200);
+    const { groups } = (await response.json()) as {
+      groups: Array<{
+        contacts: Array<{ id: string; messages: number; identities: Array<{ channel: string }> }>;
+      }>;
+    };
+    const group = groups.find(({ contacts }) => contacts.some(({ id }) => id === contactId));
+    assert(
+      group?.contacts.some(({ id }) => id === duplicateId),
+      'matching contact group persists',
+    );
+    return group;
+  };
+  const readHygiene = async (enabled: boolean) => {
+    await hygieneTab.getByRole('button', { name: /^Possible duplicates/, expanded: false }).click();
+    await hygieneTab.getByRole('button', { name: /^Needs a name/, expanded: false }).click();
+    await expect(hygieneTab.getByText(`telegram: ${tgChat}`, { exact: true })).toBeVisible();
+    await expect(hygieneTab.getByText(`telegram: ${blankTg}`, { exact: true })).toBeVisible();
+    for (const id of [waChat, blankWa])
+      await expect(hygieneTab.getByText(`whatsapp: ${id}`, { exact: true })).toHaveCount(
+        enabled ? 1 : 0,
+      );
+    const group = await duplicateGroup();
+    const grouped = group.contacts.find(({ id }) => id === contactId);
+    assert.deepEqual(
+      grouped?.identities.map(({ channel }) => channel).sort(),
+      enabled ? ['telegram', 'whatsapp'] : ['telegram'],
+    );
+    return grouped;
+  };
+  await hygieneTab.goto(base + '/en/crm/settings?tab=hygiene');
+  assert.equal((await readHygiene(true))?.messages, 2);
+  const hygieneGroup = hygieneTab.locator('.group').filter({ hasText: `QA contact ${marker}` });
+  await hygieneGroup.getByRole('button', { name: 'Merge', exact: true }).click();
+  await expect(hygieneTab.getByRole('dialog')).toBeVisible();
+  await record('crm-hygiene', 'before', { duplicateAndBlank: true, mergeOpen: true }, hygieneTab);
 
   const commsTab = await admin.newPage();
   await commsTab.goto(base + '/en/settings?s=comms');
@@ -532,6 +618,63 @@ try {
     }),
   ).toBeVisible();
   await record('settings-plugins-iframe', 'before', { loadedFromOrgGateway: true }, pluginsTab);
+  const toggleUrl = '/api/plugins/whatsapp/toggle';
+  const rejectStaleClick = async (tab: Page) => {
+    const response = tab.waitForResponse((res) => new URL(res.url()).pathname === toggleUrl);
+    // Click without bringing the stale tab into focus, which intentionally revalidates it.
+    await tab
+      .getByRole('switch', { name: 'Disable WhatsApp' })
+      .evaluate((button: HTMLElement) => button.click());
+    const rejected = await response;
+    assert.equal(rejected.status(), 409);
+    assert.equal((await rejected.json()).code, 'switch_scope_changed');
+    assert.deepEqual(await switchRow(), []);
+    assert.deepEqual(counts.orgSet, []);
+    return rejected.request().postDataJSON() as { enabled: boolean; target: { orgId: string } };
+  };
+  const staleChannelTab = await admin.newPage();
+  await staleChannelTab.goto(base + '/en/settings/plugins?plugin=whatsapp');
+  await expect(
+    staleChannelTab.frameLocator('iframe[title="Plugin: whatsapp"]').getByRole('heading'),
+  ).toBeVisible();
+  await admin.addCookies([{ name: 'minion-build-channel', value: 'dev', url: base }]);
+  const renderedBusinessIntent = await rejectStaleClick(staleChannelTab);
+  await record(
+    'settings-stale-channel',
+    'before',
+    { status: 409, writes: 0, gatewayCalls: 0 },
+    staleChannelTab,
+  );
+  await staleChannelTab.close();
+  await admin.addCookies([{ name: 'minion-build-channel', value: 'prd', url: base }]);
+  const staleLeaseTab = await admin.newPage();
+  await staleLeaseTab.goto(base + '/en/settings/plugins?plugin=whatsapp');
+  await expect(
+    staleLeaseTab.frameLocator('iframe[title="Plugin: whatsapp"]').getByRole('heading'),
+  ).toBeVisible();
+  const moveLease = (gateway: string) =>
+    sql!.unsafe(
+      "update gateway_lease set gateway_id = $1, acquired_at = clock_timestamp() where org_id = $2 and channel = 'prd'",
+      [gateway, ORG_BUSINESS],
+    );
+  await moveLease(gwReplacement);
+  await rejectStaleClick(staleLeaseTab);
+  await record(
+    'settings-stale-lease',
+    'before',
+    { status: 409, writes: 0, gatewayCalls: 0 },
+    staleLeaseTab,
+  );
+  await staleLeaseTab.close();
+  await moveLease(gwBusiness);
+  await pluginsTab.reload();
+  await record('settings-stale-toggle', 'before', {
+    channel: 409,
+    lease: 409,
+    writes: 0,
+    gatewayCalls: 0,
+  });
+
   const control = pluginsTab.getByRole('switch', { name: 'Disable WhatsApp' });
   await control.click();
   await expect(pluginsTab.getByRole('switch', { name: 'Enable WhatsApp' })).toHaveAttribute(
@@ -566,6 +709,44 @@ try {
     { whatsapp: 0, telegram: true, openWhatsApp: 0, reply: 0 },
     homeTab,
   );
+
+  await expect(homeTab.locator('.chip').filter({ hasText: / · whatsapp$/ })).toHaveCount(0);
+  await expect(
+    homeTab.locator('.chip').filter({ hasText: `QA tg ${marker} · telegram` }),
+  ).toBeVisible();
+  await input.dispatchEvent('drop', { dataTransfer: oldWhatsAppDrag });
+  await expect(homeTab.locator('.chip').filter({ hasText: / · whatsapp$/ })).toHaveCount(0);
+  await oldWhatsAppDrag.dispose();
+  await oldTelegramDrag.dispose();
+  await record(
+    'assistant-staged-context',
+    'off',
+    { whatsappPurged: true, staleDropRefused: true, telegramPreserved: true },
+    homeTab,
+  );
+
+  await returnTo(hygieneTab);
+  await expect(hygieneTab.getByRole('dialog')).toHaveCount(0);
+  assert.equal((await readHygiene(false))?.messages, 1);
+  await record(
+    'crm-hygiene',
+    'off',
+    { whatsappIdentities: 0, telegramIdentities: 2, mergeClosed: true, contactMessages: 1 },
+    hygieneTab,
+  );
+
+  omitWhatsAppManifest = true;
+  const retainedTab = await admin.newPage();
+  await retainedTab.goto(base + '/en/settings/plugins?plugin=whatsapp');
+  await expect(retainedTab.getByRole('switch', { name: 'Enable WhatsApp' })).toBeVisible();
+  await expect(retainedTab.locator('iframe[title="Plugin: whatsapp"]')).toHaveCount(0);
+  await record(
+    'settings-retained-enable',
+    'off',
+    { omittedManifest: true, enable: true, iframe: 0 },
+    retainedTab,
+  );
+  omitWhatsAppManifest = false;
 
   // Late events while Off: one WhatsApp and one Telegram message arrive through the real
   // ingest route. The Off browser must get no WhatsApp data, live or after a reload.
@@ -654,11 +835,19 @@ try {
     ['whatsapp-page', '/en/channels/whatsapp'],
     ['whatsapp-diagnostics', '/en/channels/whatsapp/diagnostics'],
     ['generic-whatsapp-control-center', '/en/plugins/whatsapp'],
+    ['whatsapp-session-debug', '/en/sessions/agent:qa:whatsapp:direct:qa/debug'],
   ] as const) {
     await direct.goto(base + path);
     await expect(direct.getByText('Error 404')).toBeVisible();
     await record(surface, 'off-direct-url', { error: 404 }, direct);
   }
+  await direct.goto(base + '/en/sessions/agent:qa:telegram:direct:qa/debug');
+  await expect(direct.getByRole('heading', { name: 'Stepped build debug' })).toBeVisible();
+  assert.equal(
+    (await admin.request.get(base + '/en/plugins/telegram', { maxRedirects: 0 })).status(),
+    200,
+  );
+  await record('sibling-routes', 'off', { telegramDebug: 200, telegramControlCenter: 200 }, direct);
   const offApi = {
     thread: (await admin.request.get(threadRead(waChat))).status(),
     telegramThread: (await admin.request.get(threadRead(tgChat, 'telegram'))).status(),
@@ -690,11 +879,19 @@ try {
   const contactPayload = await contact.text();
   assert(!contactPayload.includes(waText) && contactPayload.includes(tgText));
   assert(!contactPayload.includes(waChat));
+  const stats = JSON.parse(contactPayload).stats;
+  assert.deepEqual(
+    [Number(stats.message_count), Number(stats.inbound_count), Number(stats.channels_used)],
+    [2, 2, 1],
+  );
   const roster = await admin.request.get(`${base}/api/crm/contacts?search=${marker}`);
   assert.equal(roster.status(), 200);
   const rosterPayload = (await roster.json()) as {
     contacts: Array<{
       contact_id: string;
+      total_msgs: number;
+      inbound_msgs: number;
+      channels_used: number;
       channels: string[];
       identities: Array<{ channel: string }>;
     }>;
@@ -702,6 +899,10 @@ try {
   const rosterContact = rosterPayload.contacts.find((row) => row.contact_id === contactId);
   assert(rosterContact, 'synthetic contact stays on the roster');
   assert.deepEqual(rosterContact.channels, ['telegram']);
+  assert.deepEqual(
+    [rosterContact.total_msgs, rosterContact.inbound_msgs, rosterContact.channels_used],
+    [2, 2, 1],
+  );
   assert(rosterContact.identities.every(({ channel }) => channel !== 'whatsapp'));
 
   const scope = await admin.request.get(`${base}/api/crm/accounts`);
@@ -736,6 +937,9 @@ try {
     ).status(),
     200,
   );
+  const otherToggle = await other.request.post(base + toggleUrl, { data: renderedBusinessIntent });
+  assert.equal(otherToggle.status(), 409);
+  await record('settings-stale-tenant', 'off', { tenant: 409 });
   const otherApi = {
     switch: await (await other.request.get(base + '/api/plugins/whatsapp-switch')).json(),
     thread: (await other.request.get(threadRead(otherChat))).status(),
@@ -748,29 +952,38 @@ try {
   await record('second-organisation', 'off', otherApi, otherPage);
   await other.close();
 
-  // ---- ON through the same control: history and pairing come back.
+  // ---- ON through the retained control: history and pairing come back.
   checkpoint = 'on: admin control';
-  await pluginsTab.bringToFront();
-  await pluginsTab.getByRole('switch', { name: 'Enable WhatsApp' }).click();
-  await expect(pluginsTab.getByRole('switch', { name: 'Disable WhatsApp' })).toHaveAttribute(
+  await retainedTab.bringToFront();
+  await retainedTab.getByRole('switch', { name: 'Enable WhatsApp' }).click();
+  await expect(retainedTab.getByRole('switch', { name: 'Disable WhatsApp' })).toHaveAttribute(
     'aria-checked',
     'true',
   );
   await expect.poll(async () => (await switchRow()).filter((row) => row.disabled).length).toBe(0);
   assert.deepEqual(counts.orgSet.at(-1), { orgId: ORG_BUSINESS, enabled: true });
   await expect(
-    pluginsTab.frameLocator('iframe[title="Plugin: whatsapp"]').getByRole('heading', {
+    retainedTab.frameLocator('iframe[title="Plugin: whatsapp"]').getByRole('heading', {
       name: 'QA WhatsApp settings',
     }),
   ).toBeVisible();
   await record(
     'settings-plugins-toggle',
     'on',
-    { persisted: 'enabled', gatewayOrgSet: 'enabled=true' },
-    pluginsTab,
+    { persisted: 'enabled', gatewayOrgSet: 'enabled=true', fromRetainedRow: true },
+    retainedTab,
   );
 
   checkpoint = 'on: open tabs, history and pairing';
+  await returnTo(hygieneTab);
+  const recovered = await readHygiene(true);
+  assert.equal(recovered?.messages, 4);
+  await record('crm-hygiene', 'on', { identitiesRestored: true, contactMessages: 4 }, hygieneTab);
+  await expect(homeTab.locator('.chip').filter({ hasText: / · whatsapp$/ })).toHaveCount(0);
+  await expect(
+    homeTab.locator('.chip').filter({ hasText: `QA tg ${marker} · telegram` }),
+  ).toBeVisible();
+
   await returnTo(waTab);
   await expect(waTab.getByRole('link').filter({ hasText: lateWa })).toBeVisible();
   await record('whatsapp-page', 'on-open-tab', { recoveredWithoutNavigation: true }, waTab);
@@ -832,8 +1045,10 @@ try {
     server.close();
     if (sql && fixturesWritten) {
       await sql.unsafe('delete from messages where client_id like $1', [clientPrefix + '%']);
-      await sql.unsafe('delete from crm_contact_identities where contact_id = $1', [contactId]);
-      await sql.unsafe('delete from crm_contacts where id = $1', [contactId]);
+      await sql.unsafe('delete from crm_contact_identities where contact_id = any($1::uuid[])', [
+        fixtureContacts,
+      ]);
+      await sql.unsafe('delete from crm_contacts where id = any($1::uuid[])', [fixtureContacts]);
       await sql.unsafe('delete from channels where gateway_id = any($1::uuid[])', [gatewayIds]);
       await sql.unsafe('delete from gateway where id = any($1::uuid[])', [gatewayIds]);
     }

@@ -19,7 +19,6 @@
   import PluginIframe from '$lib/plugins/PluginIframe.svelte';
   import type { Theme } from '$lib/plugins/bridge-protocol';
   import { setPluginEnabled } from '$lib/state/plugin-nav.svelte';
-  import { whatsappOn } from '$lib/state/whatsapp-switch.svelte';
   import { PLUGIN_RPC, gatewayMethodAllowed } from '$lib/services/gateway/platform-admin-methods';
   import type { PageData } from './$types';
 
@@ -61,8 +60,10 @@
     }
   }
 
-  let selected = $state(0);
-  const current = $derived(data.entries[selected]);
+  let selected = $state<string | undefined>();
+  const current = $derived(
+    data.entries.find((entry) => entry.pluginId === selected) ?? data.entries[0],
+  );
 
   // Auto-select the entry matching `?plugin=<id>` so deep-links from elsewhere
   // (e.g. the Comms tab's "Plugin settings" CTA) land directly on the right
@@ -71,8 +72,7 @@
   $effect(() => {
     const target = page.url.searchParams.get('plugin');
     if (!target) return;
-    const idx = data.entries.findIndex((e) => e.pluginId === target);
-    if (idx >= 0 && idx !== selected) selected = idx;
+    if (data.entries.some((entry) => entry.pluginId === target)) selected = target;
   });
 
   let refreshing = $state(false);
@@ -112,8 +112,7 @@
     configEnabled?: boolean;
     orgEnabled?: boolean;
   }): boolean {
-    if (entry.pluginId === 'whatsapp' && typeof page.data.whatsappEnabled === 'boolean')
-      return whatsappOn();
+    if (entry.pluginId === 'whatsapp') return data.whatsappEnabled;
     if (entry.pluginId in enabledOverrides) return enabledOverrides[entry.pluginId];
     // Per-org state is the source of truth (the toggle is org-scoped). Fall back
     // to the global soft master, then load-level enabled, for older gateways.
@@ -123,16 +122,23 @@
   }
 
   async function toggleEnabled(entry: { pluginId: string; enabled?: boolean }) {
+    const target = entry.pluginId === 'whatsapp' ? data.whatsappTarget : undefined;
+    if (entry.pluginId === 'whatsapp' && !target) return;
     const next = !effectiveEnabled(entry);
     toggleError = null;
     const ok = await enabledOpt.run(entry.pluginId, next, async () => {
       const res = await fetch(`/api/plugins/${encodeURIComponent(entry.pluginId)}/toggle`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ enabled: next }),
+        body: JSON.stringify({ enabled: next, target }),
       });
       if (res.status === 403) {
         toggleError = m.pluginsPage_toggleForbidden();
+        return false;
+      }
+      if (res.status === 409 && target) {
+        toggleError = m.pluginsPage_switchTargetChanged();
+        await invalidateAll();
         return false;
       }
       // The WhatsApp switch is persisted before gateway sync, which can fail afterward.
@@ -192,7 +198,7 @@
   let triggerSaveFn: (() => void) | null = $state(null);
 
   $effect(() => {
-    if (current?.pluginId !== 'whatsapp' || whatsappOn()) return;
+    if (current?.pluginId !== 'whatsapp' || (data.whatsappEnabled && current.entrypoint)) return;
     saveDirty = false;
     saveSaving = false;
     saveError = null;
@@ -327,8 +333,8 @@
             aria-label={m.pluginsPage_navLabel()}
           >
             <ul class="flex flex-row overflow-x-auto md:flex-col md:overflow-x-visible">
-              {#each data.entries as entry, i (entry.pluginId + ':' + entry.entrypoint)}
-                {@const active = selected === i}
+              {#each data.entries as entry (entry.pluginId + ':' + entry.entrypoint)}
+                {@const active = current === entry}
                 <li>
                   <!-- Selection = accent-TINTED surface + accent text (house pattern,
                        same as the sidebar nav) — never a full accent fill: on-accent
@@ -336,7 +342,7 @@
                   <Button
                     variant="ghost"
                     type="button"
-                    onclick={() => (selected = i)}
+                    onclick={() => (selected = entry.pluginId)}
                     aria-current={active ? 'page' : undefined}
                     class="group relative !h-auto !w-full !justify-start !rounded-none !px-4 !py-3 text-left {active
                       ? '!bg-accent/10'
@@ -410,7 +416,9 @@
             {#if current}
               {@const on = enabledOpt.get(current.pluginId, effectiveEnabled(current))}
               {@const busy = enabledOpt.isPending(current.pluginId)}
-              {@const showSettings = current.pluginId !== 'whatsapp' || (on && whatsappOn())}
+              {@const showSettings =
+                current.pluginId !== 'whatsapp' ||
+                (on && data.whatsappEnabled && !!current.entrypoint)}
               <div class="flex items-center justify-end gap-3 border-b border-border px-4 py-2">
                 {#if showSettings && saveSaving}
                   <span class="flex items-center gap-1.5 text-xs">
@@ -475,7 +483,7 @@
               <div class="flex min-h-0 flex-1 flex-col">
                 <!-- Spec 045: a plugin's settings frame saves over plugin RPCs (gateway admin). -->
                 {#if showSettings && gatewayMethodAllowed(PLUGIN_RPC)}
-                  {#key current.pluginId + ':' + current.entrypoint}
+                  {#key current.pluginId + ':' + current.entrypoint + (current.pluginId === 'whatsapp' ? ':' + data.whatsappTarget?.acquiredAt : '')}
                     <PluginIframe
                       pluginId={current.pluginId}
                       entrypoint={current.entrypoint}

@@ -44,6 +44,7 @@ export function scanStandardizationCached(ctx: CoreCtx): Promise<NameFix[]> {
 
 /** Record-level (if-owner) + field-level (PII) RBAC scope for the hygiene scans. */
 export interface CleanupScanScope {
+  hideWhatsApp?: boolean;
   ownerId?: string;
   maskSensitive?: boolean;
 }
@@ -52,8 +53,11 @@ export interface CleanupScanScope {
  *  caller must never read/poison the org-wide cached payload (full dni/phone/
  *  identities, and `_relationship`). The org-level invalidation tag still busts
  *  all variants. */
-function scopedTenantKey(tenantId: string, { ownerId, maskSensitive }: CleanupScanScope): string {
-  return `${tenantId}${ownerId ? `:${ownerId}` : ''}${maskSensitive ? ':m' : ''}`;
+function scopedTenantKey(
+  tenantId: string,
+  { ownerId, maskSensitive, hideWhatsApp }: CleanupScanScope,
+): string {
+  return `${tenantId}${ownerId ? `:${ownerId}` : ''}${maskSensitive ? ':m' : ''}${hideWhatsApp ? ':without-wa' : ''}`;
 }
 
 export function findDuplicatesCached(
@@ -260,10 +264,17 @@ export async function findDuplicates(
   ctx: CoreCtx,
   scope: CleanupScanScope = {},
 ): Promise<DupGroup[]> {
-  const { ownerId, maskSensitive = false } = scope;
+  const { ownerId, maskSensitive = false, hideWhatsApp } = scope;
   // Record-level (if-owner) scope, same as rankContacts/getContact — a scoped
   // caller must only see duplicate groups among contacts they own.
   const ownerClause = ownerId ? sql`and c.owner_id = ${ownerId}` : sql``;
+  const visibleCount = hideWhatsApp
+    ? sql`(select count(*)
+        from crm_contact_identities ci
+        join messages m on m.org_id = ci.org_id and m.channel = ci.channel and m.chat_id = ci.external_id
+        where ci.org_id = c.org_id and ci.contact_id = c.id and ci.channel <> 'whatsapp'
+          and m.is_bot is not true)`
+    : sql`coalesce(s.message_count, 0)`;
   const rows = (await withOrgCore(ctx, (tx) =>
     tx.execute(sql`
       -- crm_contact_activity_stats.message_count is the same non-bot ledger count,
@@ -272,7 +283,7 @@ export async function findDuplicates(
              nullif(c.custom_fields->>'dni','') as dni,
              nullif(c.custom_fields->>'telefono','') as phone,
              coalesce(c.custom_fields, '{}'::jsonb) as custom_fields,
-             coalesce(s.message_count, 0) as messages,
+             ${visibleCount} as messages,
              coalesce(ids.list, '[]'::json) as identities
       from crm_contacts c
       left join crm_contact_activity_stats s on s.contact_id = c.id and s.org_id = c.org_id
@@ -280,6 +291,7 @@ export async function findDuplicates(
         select json_agg(json_build_object('channel', i.channel, 'value', coalesce(nullif(i.handle,''), i.external_id), 'externalId', i.external_id, 'handle', i.handle)) as list
         from crm_contact_identities i
         where i.org_id = c.org_id and i.contact_id = c.id
+          ${hideWhatsApp ? sql`and i.channel <> 'whatsapp'` : sql``}
       ) ids on true
       where c.org_id = ${ctx.tenantId} and c.deleted_at is null ${ownerClause}
     `),
@@ -375,8 +387,15 @@ export async function findBlanks(
   ctx: CoreCtx,
   scope: CleanupScanScope = {},
 ): Promise<BlankContact[]> {
-  const { ownerId, maskSensitive = false } = scope;
+  const { ownerId, maskSensitive = false, hideWhatsApp } = scope;
   const ownerClause = ownerId ? sql`and c.owner_id = ${ownerId}` : sql``;
+  const visibleCount = hideWhatsApp
+    ? sql`(select count(*)
+        from crm_contact_identities ci
+        join messages m on m.org_id = ci.org_id and m.channel = ci.channel and m.chat_id = ci.external_id
+        where ci.org_id = c.org_id and ci.contact_id = c.id and ci.channel <> 'whatsapp'
+          and m.is_bot is not true)`
+    : sql`coalesce(s.message_count, 0)`;
   const rows = (await withOrgCore(ctx, (tx) =>
     tx.execute(sql`
       -- crm_contact_activity_stats.message_count is the same non-bot ledger count,
@@ -384,7 +403,7 @@ export async function findBlanks(
       select c.id, c.display_name,
              nullif(c.custom_fields->>'dni','') as dni,
              nullif(c.custom_fields->>'telefono','') as phone,
-             coalesce(s.message_count, 0) as messages,
+             ${visibleCount} as messages,
              coalesce(ids.list, '[]'::json) as identities
       from crm_contacts c
       left join crm_contact_activity_stats s on s.contact_id = c.id and s.org_id = c.org_id
@@ -392,10 +411,11 @@ export async function findBlanks(
         select json_agg(json_build_object('channel', i.channel, 'value', coalesce(nullif(i.handle,''), i.external_id), 'externalId', i.external_id, 'handle', i.handle)) as list
         from crm_contact_identities i
         where i.org_id = c.org_id and i.contact_id = c.id
+          ${hideWhatsApp ? sql`and i.channel <> 'whatsapp'` : sql``}
       ) ids on true
       where c.org_id = ${ctx.tenantId} and c.deleted_at is null ${ownerClause}
         and char_length(regexp_replace(coalesce(c.display_name, ''), '[^[:alnum:]]+', '', 'g')) <= 1
-      order by coalesce(s.message_count, 0) desc, c.id
+      order by ${visibleCount} desc, c.id
     `),
   )) as unknown as Array<{
     id: string;

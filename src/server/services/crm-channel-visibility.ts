@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import type { RankedContact } from './crm-contacts.service';
 
 /**
@@ -39,4 +40,22 @@ export function visibleRosterChannelFilter(
       .filter((value) => !hidden.includes(value.trim()))
       .join(',') || undefined
   );
+}
+
+/** Activity from the same non-bot ledger inputs as the full-channel CRM rollup. */
+export function crmActivityWithoutWhatsApp(orgId: string, contactId?: string) {
+  return sql`select ci.contact_id,
+      max(coalesce(m.occurred_at, m.created_at)) as last_contact_at,
+      min(coalesce(m.occurred_at, m.created_at)) as first_contact_at,
+      max(coalesce(m.occurred_at, m.created_at)) filter (where m.direction = 'inbound') as last_inbound_at,
+      max(coalesce(m.occurred_at, m.created_at)) filter (where m.direction = 'outbound') as last_outbound_at,
+      count(*) as message_count,
+      count(*) filter (where m.direction = 'inbound') as inbound_count,
+      count(distinct m.channel)::int as channels_used
+    from crm_contact_identities ci
+    join messages m on m.org_id = ci.org_id and m.channel = ci.channel and m.chat_id = ci.external_id
+      and m.is_bot is not true
+    where ci.org_id = ${orgId} and ci.channel <> 'whatsapp'
+      ${contactId ? sql`and ci.contact_id = ${contactId}` : sql``}
+    group by ci.contact_id`;
 }
