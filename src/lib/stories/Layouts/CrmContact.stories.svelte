@@ -79,7 +79,7 @@
 
     async function start() {
       respond = undefined;
-      const button = canvas.getByRole('button', { name: 'Analyze', exact: true });
+      const button = canvas.getByRole('button', { name: /^Analyze$/ });
       await expect(button).toBeEnabled();
       button.scrollIntoView({ block: 'center' });
       await userEvent.click(button);
@@ -138,7 +138,7 @@
         canAnalyze: false,
       });
       expect(canvas.queryByText(label)).toBeNull();
-      expect(canvas.queryByRole('button', { name: 'Analyze', exact: true })).toBeNull();
+      expect(canvas.queryByRole('button', { name: /^Analyze$/ })).toBeNull();
     } finally {
       globalThis.fetch = originalFetch;
     }
