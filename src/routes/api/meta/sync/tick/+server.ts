@@ -11,6 +11,7 @@ import {
 import {
   defaultSinceDate,
   listConnectedOrgIds,
+  instagramOnlyWorkPaused,
   runJob,
   type MetaSyncOutcome,
 } from '$server/services/meta/meta-sync.service';
@@ -57,10 +58,23 @@ const handle: RequestHandler = async ({ request, platform }) => {
 
   const since = defaultSinceDate();
   const orgIds = await listConnectedOrgIds();
+  const pausedOrgIds: string[] = [];
   let enqueued = 0;
   const staleBefore: Array<{ orgId: string; kind: string }> = [];
   for (const orgId of orgIds) {
     const ctx = { db: getCoreDb(), tenantId: orgId };
+    if (runtime?.cohort.has(orgId)) {
+      try {
+        if (await instagramOnlyWorkPaused(ctx, runtime)) {
+          pausedOrgIds.push(orgId);
+          continue;
+        }
+      } catch (error) {
+        console.error('[meta-sync] pause lookup failed', orgId, error);
+        // Do not suppress health on an unavailable connection read. The claimed
+        // job still handles its own authority check and error settlement.
+      }
+    }
     for (const kind of SYNC_KINDS) {
       try {
         const latest = await getLatestSucceededJob(ctx, kind);
@@ -84,6 +98,7 @@ const handle: RequestHandler = async ({ request, platform }) => {
   const due = await findDueJobs(
     Math.min(TAIL_CLAIM_MAX, Math.max(TAIL_CLAIM_MIN, orgIds.length)),
     BACKLOG_CLAIM_LIMIT,
+    pausedOrgIds,
   );
   const results: Array<{
     jobId: string;
@@ -118,8 +133,12 @@ const handle: RequestHandler = async ({ request, platform }) => {
   }
   // Health uses the post-slice read for the same org/kind. Another invocation can
   // clear that warning without changing this invocation's skipped outcome.
+  const pausedAfterClaim = new Set(
+    results.filter(({ outcome }) => outcome === 'paused').map(({ orgId }) => orgId),
+  );
   const stale: string[] = [];
   for (const { orgId, kind } of staleBefore) {
+    if (pausedAfterClaim.has(orgId)) continue;
     try {
       const latest = await getLatestSucceededJob({ db: getCoreDb(), tenantId: orgId }, kind);
       const at = latest?.finishedAt ? new Date(latest.finishedAt).getTime() : 0;
@@ -129,7 +148,14 @@ const handle: RequestHandler = async ({ request, platform }) => {
     }
   }
   return json(
-    { enqueued, claimed: results.length, pruned, results, stale },
+    {
+      enqueued,
+      claimed: results.length,
+      pruned,
+      results,
+      stale,
+      ...(pausedOrgIds.length ? { pausedOrgIds } : {}),
+    },
     { status: tickStatus(results, stale) },
   );
 };

@@ -13,6 +13,7 @@ import {
   type RankFilters,
   type RankedContact,
 } from '$server/services/crm-contacts.service';
+import { readInstagramProjection } from '$server/services/meta/instagram-request';
 import { toCsv } from '$lib/export/table-export';
 
 const FIXED_COLUMNS = new Set([
@@ -103,10 +104,11 @@ function valueOf(row: RankedContact, key: string): string | number {
 }
 
 /** Complete filtered CSV export for the supported CRM roster bound. */
-export const GET: RequestHandler = async ({ locals, url }) => {
+export const GET: RequestHandler = async ({ locals, url, platform }) => {
   await requireOrgCapability(locals, 'crm', 'export');
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401);
+  const projection = await readInstagramProjection(ctx, platform, () => {});
   const q = url.searchParams;
   const [ownerId, maskSensitive, metaKeys] = await Promise.all([
     ownerFilter(locals, 'crm'),
@@ -139,6 +141,11 @@ export const GET: RequestHandler = async ({ locals, url }) => {
     sortDir: q.get('sortDir') === 'asc' ? 'asc' : q.get('sortDir') === 'desc' ? 'desc' : undefined,
     ownerId,
     maskSensitive,
+    instagramProjection: projection
+      ? projection.includeInstagram
+        ? `on:${projection.revision}`
+        : `off:${projection.revision}`
+      : undefined,
     limit: ROSTER_CAP,
     maxLimit: ROSTER_CAP,
     offset: 0,

@@ -1,9 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const getMessageIngestStats = vi.fn();
+const readProjection = vi.fn();
 
 vi.mock('$server/auth/authorize', () => ({
   requireTenantCtx: () => ({ tenantId: 'org-1' }),
+}));
+vi.mock('$server/auth/core-ctx', () => ({ requireCoreCtx: async () => ({ tenantId: 'org-1' }) }));
+vi.mock('$server/services/meta/instagram-request', () => ({
+  readInstagramProjection: readProjection,
 }));
 vi.mock('$server/services/messages.service', () => ({ getMessageIngestStats }));
 
@@ -22,6 +27,13 @@ beforeEach(() => {
 });
 
 describe('GET /api/messages/stats', () => {
+  it('rejects a direct Instagram count before reading it while Off', async () => {
+    readProjection.mockResolvedValueOnce({ includeInstagram: false, revision: 2 });
+    const response = await invoke('channel=Instagram&accountId=ig-account');
+    expect(response.status).toBe(404);
+    expect(getMessageIngestStats).not.toHaveBeenCalled();
+  });
+
   it('scopes DB stats to the authenticated org, account, and sync session', async () => {
     const response = (await invoke(
       'channel=whatsapp&accountId=%2B51900000000&since=1721000000000',

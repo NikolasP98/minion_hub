@@ -15,9 +15,11 @@ export async function writeInstagramResponse(
   let checking = false;
   let closed = false;
   let sentHeaders = false;
+  let watchdog: ReturnType<typeof setTimeout>;
 
   function cancelSource() {
     closed = true;
+    clearTimeout(watchdog);
     void reader?.cancel().catch(() => {});
   }
 
@@ -38,11 +40,14 @@ export async function writeInstagramResponse(
       if (closed || performance.now() - lastChecked >= authorityDeadlineMs) return false;
       if (!accept()) return false;
       lastChecked = performance.now();
+      clearTimeout(watchdog);
+      watchdog = setTimeout(unavailable, authorityDeadlineMs);
       return true;
     });
     return accepted;
   }
 
+  watchdog = setTimeout(unavailable, authorityDeadlineMs);
   output.once('close', cancelSource);
   const deadline = setInterval(() => {
     if (performance.now() - lastChecked >= authorityDeadlineMs) {
@@ -116,6 +121,7 @@ export async function writeInstagramResponse(
     unavailable();
   } finally {
     clearInterval(deadline);
+    clearTimeout(watchdog);
     output.off('close', cancelSource);
   }
 }

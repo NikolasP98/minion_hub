@@ -1,4 +1,4 @@
-import { and, desc, eq, ne, or, sql } from 'drizzle-orm';
+import { and, desc, eq, ne, notInArray, or, sql } from 'drizzle-orm';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { getCoreDb } from '$server/db/pg-client';
 import type { CoreCtx } from '$server/auth/core-ctx';
@@ -155,6 +155,7 @@ export async function enqueueJob(
 export async function findDueJobs(
   tailLimit = 3,
   backlogLimit = 3,
+  pausedOrgIds: string[] = [],
 ): Promise<Array<{ jobId: string; orgId: string; kind: string }>> {
   const db = getCoreDb();
   const due = or(
@@ -171,6 +172,7 @@ export async function findDueJobs(
       .where(
         and(
           due,
+          pausedOrgIds.length ? notInArray(metaSyncJobs.orgId, pausedOrgIds) : undefined,
           tail ? eq(metaSyncJobs.kind, 'messages_tail') : ne(metaSyncJobs.kind, 'messages_tail'),
         ),
       )

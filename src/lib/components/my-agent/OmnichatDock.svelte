@@ -168,18 +168,26 @@
       )
         return;
       const sameOrg = scope.orgId === nextOrgId;
+      const samePrincipal = sameOrg && scope.viewerId === nextViewerId;
+      const retained = samePrincipal && selected?.channel !== 'instagram' ? selected : null;
       scope = cacheFor(nextOrgId, nextViewerId, nextInstagramRevision);
       convos = scope.convos;
       loaded = scope.loaded;
       hasMore = scope.hasMore;
       loadingMore = false;
-      chanSel = [];
-      selected = null;
-      thread = [];
+      chanSel = samePrincipal ? chanSel.filter((channel) => channel !== 'instagram') : [];
+      selected = retained;
+      if (retained) scope.threads.set(threadKey(retained), thread);
+      else {
+        thread = [];
+        draft = '';
+      }
       threadLoading = false;
-      draft = '';
       // The watcher already performs the immediate read on an org change.
-      if (sameOrg && admitted && !rail && notesState.open) void refresh();
+      if (sameOrg && admitted && !rail && notesState.open) {
+        if (retained) void refreshThread(retained);
+        void refresh();
+      }
     });
   });
 

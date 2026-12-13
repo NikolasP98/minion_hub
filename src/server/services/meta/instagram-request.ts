@@ -81,11 +81,14 @@ export async function readInstagramProjection(
   const { runtime, policy } = await instagramRequestPolicy(ctx, platform);
   if (policy.mode === 'legacy') return undefined;
   setHeaders({ 'cache-control': 'private, no-store' });
-  const includeInstagram = policy.mode === 'qualified' && policy.enabled;
   if (policy.mode === 'qualified' && policy.enabled) {
     guardInstagramResponse(ctx, platform, runtime, policy.revision);
+    return { includeInstagram: true as const, revision: policy.revision };
   }
-  return { includeInstagram };
+  return {
+    includeInstagram: false as const,
+    revision: policy.mode === 'qualified' ? policy.revision : ('unavailable' as const),
+  };
 }
 
 export function guardInstagramResponse(

@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   ownerFilter: vi.fn(),
   shouldMaskSensitive: vi.fn(),
   getMetaKeys: vi.fn(),
+  readProjection: vi.fn(),
   rankContactsPageCached: vi.fn(),
 }));
 
@@ -21,6 +22,9 @@ vi.mock('$server/services/crm-contacts.service', () => ({
   rankContactsPageCached: mocks.rankContactsPageCached,
 }));
 
+vi.mock('$server/services/meta/instagram-request', () => ({
+  readInstagramProjection: mocks.readProjection,
+}));
 import { GET } from './+server';
 
 beforeEach(() => {
@@ -61,6 +65,15 @@ const call = (search = '') =>
   } as never);
 
 describe('GET /api/crm/contacts/export.csv', () => {
+  it('passes the serving policy revision into the ranked CSV query, ignoring client scope', async () => {
+    mocks.readProjection.mockResolvedValueOnce({ includeInstagram: false, revision: 7 });
+    await call('?channel=instagram,whatsapp&instagramProjection=on:3');
+    expect(mocks.rankContactsPageCached).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ channel: 'instagram,whatsapp', instagramProjection: 'off:7' }),
+    );
+  });
+
   it('enforces CRM export capability and exports every filtered row, not the visible page', async () => {
     const response = await call('?columns=name,score,meta:dni&stage=Active');
     const text = await response.text();

@@ -1430,7 +1430,15 @@ export async function listConnectedOrgIds(): Promise<string[]> {
 // Dispatcher
 // ---------------------------------------------------------------------------
 
-export type MetaSyncOutcome = 'advanced' | 'succeeded' | 'retrying' | 'skipped' | 'failed';
+export type MetaSyncOutcome =
+  'advanced' | 'succeeded' | 'retrying' | 'skipped' | 'failed' | 'paused';
+
+export async function instagramOnlyWorkPaused(ctx: CoreCtx, runtime: InstagramRuntime) {
+  const policy = await readInstagramPolicy(ctx, runtime);
+  if (policy.mode === 'legacy' || (policy.mode === 'qualified' && policy.enabled)) return false;
+  const connections = await getUsableConnections(ctx);
+  return connections.length > 0 && connections.every(({ kind }) => kind === 'ig_login');
+}
 
 /** Claim `jobId` and report what the generation-owned slice actually committed. */
 export async function runJob(
@@ -1452,10 +1460,14 @@ export async function runJob(
     return settled ? 'failed' : 'skipped';
   };
   try {
-    const candidates = (await getUsableConnections(ctx)).filter(
+    const connections = await getUsableConnections(ctx);
+    const candidates = connections.filter(
       (connection) => !scoped || connection.kind !== 'ig_login' || instagramEnabled,
     );
-    if (candidates.length === 0) return await failJob('no meta connection');
+    if (candidates.length === 0) {
+      if (connections.length === 0) return await failJob('no meta connection');
+      return (await settleJob(ctx, lease, { status: 'queued' })) ? 'paused' : 'skipped';
+    }
 
     // Each connection ages independently. Every status/token write compares
     // the exact snapshot read here, so another job kind or a user disconnect wins.
