@@ -72,17 +72,23 @@ let fixturesWritten = false;
 let checkpoint = 'QA prerequisites';
 
 // ---- loopback gateway: the plugin list, the per-org switch, the account catalog, pairing.
-const orgDisabled = new Set<string>();
 const counts = { orgSet: [] as Array<{ orgId: string; enabled: boolean }>, pair: 0 };
 const errors: Error[] = [];
-const server = createServer((_req, res) => {
-  res.statusCode = 404;
-  res.end();
+const server = createServer((request, response) => {
+  if (request.url?.startsWith('/plugins/whatsapp/ui/index.html')) {
+    response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    response.end(
+      '<!doctype html><html lang="en"><title>QA WhatsApp settings</title><body><h1>QA WhatsApp settings</h1></body></html>',
+    );
+    return;
+  }
+  response.statusCode = 404;
+  response.end();
 });
 const wss = new WebSocketServer({ server });
 let gatewayOrigin = '';
 
-function pluginEntries(orgId: string | undefined) {
+function pluginEntries() {
   const entry = (pluginId: string, title: string, slot: string) => ({
     pluginId,
     slot,
@@ -94,7 +100,8 @@ function pluginEntries(orgId: string | undefined) {
     status: 'loaded',
     enabled: true,
     configEnabled: true,
-    orgEnabled: pluginId === 'whatsapp' ? !(orgId && orgDisabled.has(orgId)) : true,
+    // Exercise persisted Hub authority even if the gateway manifest still says On.
+    orgEnabled: true,
   });
   return ['settings.plugins', 'plugins.controlCenter'].flatMap((slot) => [
     entry('whatsapp', 'WhatsApp', slot),
@@ -154,7 +161,7 @@ function startTransport() {
         }
         assert(authenticated, 'RPC reached unauthenticated fixture transport');
         if (req.method === 'plugins.ui.list') {
-          reply({ entries: pluginEntries(req.params.orgId as string | undefined) });
+          reply({ entries: pluginEntries() });
         } else if (req.method === 'plugins.org.set') {
           const { pluginId, orgId, enabled } = req.params as {
             pluginId: string;
@@ -168,8 +175,6 @@ function startTransport() {
           );
           assert.equal(pluginId, 'whatsapp');
           counts.orgSet.push({ orgId, enabled });
-          if (enabled) orgDisabled.delete(orgId);
-          else orgDisabled.add(orgId);
           reply({ ok: true, restartRequired: false });
         } else if (req.method === 'channels.status') {
           const business = authenticated === gwBusiness;
@@ -220,9 +225,11 @@ async function login(key: string, password: string, authOrigin: string): Promise
     reducedMotion: 'reduce',
     serviceWorkers: 'block',
   });
-  // Only the Hub and its GoTrue; nothing is mocked or rewritten.
+  // Limit the signed-in browser to the disposable Hub, GoTrue and its loopback gateway.
   await context.route('**/*', (route) =>
-    [base, authOrigin].includes(new URL(route.request().url()).origin)
+    [base, authOrigin, gatewayOrigin.replace(/^ws/, 'http')].includes(
+      new URL(route.request().url()).origin,
+    )
       ? route.continue()
       : route.abort('blockedbyclient'),
   );
@@ -319,6 +326,7 @@ try {
     }
     for (const [key, id] of [
       [person.owner, gwBusiness],
+      [person.staff, gwBusiness],
       [person.otherOrgOwner, gwOther],
     ] as const) {
       const [profile] = await tx.unsafe<{ id: string }[]>(
@@ -339,9 +347,14 @@ try {
         "insert into channels (id, tenant_id, gateway_id, type, label, status) values ($1,$2,$3,$4,$5,'active')",
         [id, ORG_BUSINESS, gwBusiness, type, label],
       );
+    const [staffProfile] = await tx.unsafe<{ id: string }[]>(
+      'select id from profiles where email = $1',
+      [personaEmail(person.staff)],
+    );
+    assert(staffProfile, 'CRM member fixture profile');
     await tx.unsafe(
-      "insert into crm_contacts (id, org_id, display_name, source) values ($1,$2,$3,'manual')",
-      [contactId, ORG_BUSINESS, `QA contact ${marker}`],
+      "insert into crm_contacts (id, org_id, display_name, source, owner_id) values ($1,$2,$3,'manual',$4)",
+      [contactId, ORG_BUSINESS, `QA contact ${marker}`, staffProfile.id],
     );
     for (const [channel, external] of [
       ['whatsapp', waChat],
@@ -438,11 +451,23 @@ try {
     homeTab,
   );
 
+  await dockOf(homeTab).getByText(waText).click();
+  const dockDraft = dockOf(homeTab).getByRole('textbox', { name: 'Reply' });
+  await dockDraft.fill('QA dock WhatsApp draft');
+  await record('home-omnichat-thread', 'before', { draft: true }, homeTab);
+
   const crmTab = await admin.newPage();
   await crmTab.goto(`${base}/en/crm/${contactId}`);
   await crmTab.getByRole('button', { name: 'whatsapp', exact: true }).click();
   await expect(crmTab.getByText(waText)).toBeVisible();
-  await record('crm-contact', 'before', { whatsappTab: true, whatsappMessage: true }, crmTab);
+  const crmDraft = crmTab.getByPlaceholder('Type a message…');
+  await crmDraft.fill('QA CRM WhatsApp draft');
+  await record(
+    'crm-contact',
+    'before',
+    { whatsappTab: true, whatsappMessage: true, draft: true },
+    crmTab,
+  );
 
   const commsTab = await admin.newPage();
   await commsTab.goto(base + '/en/settings?s=comms');
@@ -454,6 +479,16 @@ try {
     { whatsappGroup: true, account: true },
     commsTab,
   );
+
+  const whatsappGroup = commsTab
+    .locator('section')
+    .filter({ has: commsTab.getByRole('heading', { name: 'WhatsApp', exact: true }) })
+    .filter({ has: commsTab.getByRole('button', { name: 'Add account', exact: true }) })
+    .last();
+  await whatsappGroup.getByRole('button', { name: 'Add account', exact: true }).click();
+  const openPairing = commsTab.getByRole('dialog', { name: 'Add account' });
+  await expect(openPairing.getByRole('button', { name: 'Start QR Pairing' })).toBeVisible();
+  await record('settings-communications-wizard', 'before', { pairingControl: true }, commsTab);
 
   const beforeApi = {
     thread: (await admin.request.get(threadRead(waChat))).status(),
@@ -477,12 +512,23 @@ try {
   assert.equal(counts.orgSet.length, 0);
   assert.deepEqual(await switchRow(), []);
   await record('toggle-rbac', 'before', { staffToggle: 403, gatewayCalls: 0, persisted: 'none' });
-  await staff.close();
+  const staffTab = await staff.newPage();
+  await staffTab.goto(`${base}/en/crm/${contactId}`);
+  await staffTab.getByRole('button', { name: 'whatsapp', exact: true }).click();
+  await expect(staffTab.getByText(waText)).toBeVisible();
+  assert.equal((await staff.request.get(`${base}/api/plugins/whatsapp-switch`)).status(), 200);
+  await record('crm-member', 'before', { switchHttp: 200, whatsappMessage: true }, staffTab);
 
   // ---- OFF through the admin control in Settings → Plugins.
   checkpoint = 'off: admin control';
   const pluginsTab = await admin.newPage();
   await pluginsTab.goto(base + '/en/settings/plugins?plugin=whatsapp');
+  const frame = pluginsTab.locator('iframe[title="Plugin: whatsapp"]');
+  await expect(
+    pluginsTab.frameLocator('iframe[title="Plugin: whatsapp"]').getByRole('heading', {
+      name: 'QA WhatsApp settings',
+    }),
+  ).toBeVisible();
   const control = pluginsTab.getByRole('switch', { name: 'Disable WhatsApp' });
   await control.click();
   await expect(pluginsTab.getByRole('switch', { name: 'Enable WhatsApp' })).toHaveAttribute(
@@ -490,11 +536,12 @@ try {
     'false',
   );
   await expect.poll(switchRow).toEqual([{ disabled: true }]);
+  await expect(frame).toHaveCount(0);
   assert.deepEqual(counts.orgSet, [{ orgId: ORG_BUSINESS, enabled: false }]);
   await record(
     'settings-plugins-toggle',
     'off',
-    { persisted: 'disabled', gatewayOrgSet: 'enabled=false', reload: 'none (same tab)' },
+    { persisted: 'disabled', gatewayOrgSet: 'enabled=false', settingsIframe: 0, sameTab: true },
     pluginsTab,
   );
 
@@ -509,10 +556,11 @@ try {
   await expect(dockOf(homeTab).getByText(waText)).toHaveCount(0);
   await expect(dockOf(homeTab).getByText(tgText)).toBeVisible();
   await expect(homeTab.getByTestId('omni-open-whatsapp')).toHaveCount(0);
+  await expect(dockDraft).toHaveCount(0);
   await record(
     'home-omnichat',
     'off-open-tab',
-    { whatsapp: 0, telegram: true, openWhatsApp: 0 },
+    { whatsapp: 0, telegram: true, openWhatsApp: 0, reply: 0 },
     homeTab,
   );
 
@@ -569,21 +617,31 @@ try {
   await expect(crmTab.getByRole('button', { name: 'whatsapp', exact: true })).toHaveCount(0);
   await expect(crmTab.getByText(waText)).toHaveCount(0);
   await expect(crmTab.getByText(tgText)).toBeVisible();
+  if (await crmDraft.count()) await expect(crmDraft).toHaveValue('');
   await record(
     'crm-contact',
     'off-open-tab',
-    { whatsappTab: 0, whatsappMessage: 0, telegram: true },
+    { whatsappTab: 0, whatsappMessage: 0, telegram: true, oldDraft: false },
     crmTab,
   );
 
+  await returnTo(staffTab);
+  await expect(staffTab.getByRole('button', { name: 'whatsapp', exact: true })).toHaveCount(0);
+  await expect(staffTab.getByText(waText)).toHaveCount(0);
+  await expect(staffTab.getByText(tgText)).toBeVisible();
+  await record('crm-member', 'off-open-tab', { whatsapp: 0, telegram: true }, staffTab);
+  await staff.close();
+
   await returnTo(commsTab);
   await expect(commsTab.getByRole('heading', { name: 'WhatsApp', exact: true })).toHaveCount(0);
+  await expect(openPairing).toHaveCount(0);
+  assert.equal(counts.pair, 0);
   await expect(commsTab.getByText('QA front desk')).toHaveCount(0);
   await expect(commsTab.getByRole('button', { name: /QA bot/ })).toBeVisible();
   await record(
     'settings-communications',
     'off-open-tab',
-    { whatsappGroup: 0, telegram: true },
+    { whatsappGroup: 0, telegram: true, pairingDialog: 0, pairingCalls: 0 },
     commsTab,
   );
 
@@ -592,6 +650,7 @@ try {
   for (const [surface, path] of [
     ['whatsapp-page', '/en/channels/whatsapp'],
     ['whatsapp-diagnostics', '/en/channels/whatsapp/diagnostics'],
+    ['generic-whatsapp-control-center', '/en/plugins/whatsapp'],
   ] as const) {
     await direct.goto(base + path);
     await expect(direct.getByText('Error 404')).toBeVisible();
@@ -623,6 +682,47 @@ try {
   assert(!offApi.serverChannels.includes('whatsapp') && offApi.serverChannels.includes('telegram'));
   assert.equal(offApi.send, 404);
   assert.deepEqual(offApi.switch, { enabled: false });
+  const contact = await admin.request.get(`${base}/api/crm/contacts/${contactId}`);
+  assert.equal(contact.status(), 200);
+  const contactPayload = await contact.text();
+  assert(!contactPayload.includes(waText) && contactPayload.includes(tgText));
+  assert(!contactPayload.includes(waChat));
+  const roster = await admin.request.get(`${base}/api/crm/contacts?search=${marker}`);
+  assert.equal(roster.status(), 200);
+  const rosterPayload = (await roster.json()) as {
+    contacts: Array<{
+      contact_id: string;
+      channels: string[];
+      identities: Array<{ channel: string }>;
+    }>;
+  };
+  const rosterContact = rosterPayload.contacts.find((row) => row.contact_id === contactId);
+  assert(rosterContact, 'synthetic contact stays on the roster');
+  assert.deepEqual(rosterContact.channels, ['telegram']);
+  assert(rosterContact.identities.every(({ channel }) => channel !== 'whatsapp'));
+
+  const scope = await admin.request.get(`${base}/api/crm/accounts`);
+  assert.equal(scope.status(), 200);
+  const scopePayload = (await scope.json()) as {
+    scope: { added: Array<{ channel: string }>; available: Array<{ channel: string }> };
+  };
+  assert(
+    [...scopePayload.scope.added, ...scopePayload.scope.available].every(
+      ({ channel }) => channel !== 'whatsapp',
+    ),
+  );
+  const blockedScopeWrite = await admin.request.post(`${base}/api/crm/accounts`, {
+    data: { channel: 'whatsapp', accountId: waAccount },
+  });
+  assert.equal(blockedScopeWrite.status(), 404);
+  await record('crm-api', 'off', {
+    contact: 200,
+    whatsappTimeline: 0,
+    whatsappAccounts: 0,
+    whatsappRosterBadges: 0,
+    create: 404,
+  });
+
   await record('direct-reads', 'off', offApi);
 
   checkpoint = 'off: second organisation';
@@ -664,21 +764,8 @@ try {
 
   checkpoint = 'on: open tabs, history and pairing';
   await returnTo(waTab);
-  const openTabRecovered = await waTab
-    .getByRole('link')
-    .filter({ hasText: lateWa })
-    .waitFor({ timeout: 15_000 })
-    .then(
-      () => true,
-      () => false,
-    );
-  await record(
-    'whatsapp-page',
-    'on-open-tab',
-    { recoveredWithoutNavigation: openTabRecovered },
-    waTab,
-  );
-  await waTab.goto(base + '/en/channels/whatsapp');
+  await expect(waTab.getByRole('link').filter({ hasText: lateWa })).toBeVisible();
+  await record('whatsapp-page', 'on-open-tab', { recoveredWithoutNavigation: true }, waTab);
   // The chat row now previews the message that arrived while Off; both messages are kept.
   await waTab.getByRole('link').filter({ hasText: lateWa }).click();
   await expect(waTab.getByTestId('wa-bubble').filter({ hasText: waText })).toBeVisible();
