@@ -15,6 +15,11 @@ vi.mock('./channel.service', () => ({ getChannel: calls.channel }));
 
 const svc = await import('./whatsapp-switch.service');
 const { GET } = await import('../../routes/api/plugins/whatsapp-switch/+server');
+const readSwitch = (locals: App.Locals) =>
+  GET({
+    locals,
+    url: new URL('http://localhost/api/plugins/whatsapp-switch'),
+  } as Parameters<typeof GET>[0]);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -57,7 +62,7 @@ describe('the organisation WhatsApp switch (spec 168 owner rule)', () => {
 
   it('GET /api/plugins/whatsapp-switch answers the switch, never cached', async () => {
     calls.target.mockResolvedValue({ status: 'plugin_disabled', gateway: {} });
-    const res = await GET!({ locals: {} } as never);
+    const res = await readSwitch({} as App.Locals);
     expect(await res.json()).toEqual({ enabled: false });
     expect(res.headers.get('cache-control')).toBe('private, no-store');
   });
@@ -65,7 +70,7 @@ describe('the organisation WhatsApp switch (spec 168 owner rule)', () => {
   it('GET answers a CRM viewer without Settings only the acting org snapshot', async () => {
     calls.target.mockResolvedValue({ status: 'plugin_disabled', gateway: { id: 'gw-1' } });
     const member = { user: { id: 'u-crm', role: 'user', supabaseId: 'p-crm' } };
-    const res = await GET!({ locals: member } as never);
+    const res = await readSwitch(member as App.Locals);
     expect(res.status).toBe(200);
     // Nothing about the gateway or other plugins leaves the route.
     expect(await res.json()).toEqual({ enabled: false });
