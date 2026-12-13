@@ -193,8 +193,12 @@ describe('home dock message freshness', () => {
     await fireEvent.input(replyInput, { target: { value: 'Unsaved WhatsApp draft' } });
     page.data.instagramState = { enabled: false, revision: '1' };
     await advance(150);
-    expect(view.container.querySelector<HTMLInputElement>('.reply-input')?.value).toBe('Unsaved WhatsApp draft');
+    expect(view.container.querySelector<HTMLInputElement>('.reply-input')?.value).toBe(
+      'Unsaved WhatsApp draft',
+    );
     page.data.instagramState = { enabled: true, revision: '2' };
+    await advance(150);
+    expect(screen.getByText('Initial bubble')).toBeTruthy();
     release?.(
       Response.json({
         conversations: [
@@ -207,7 +211,9 @@ describe('home dock message freshness', () => {
       }),
     );
     await advance(150);
-    expect(view.container.querySelector<HTMLInputElement>('.reply-input')?.value).toBe('Unsaved WhatsApp draft');
+    expect(view.container.querySelector<HTMLInputElement>('.reply-input')?.value).toBe(
+      'Unsaved WhatsApp draft',
+    );
     expect(screen.queryByText('Late Instagram preview')).toBeNull();
     expect(screen.queryByText('Late IG')).toBeNull();
   });

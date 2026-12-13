@@ -1516,6 +1516,7 @@ export async function runJob(
     );
     scope.connections = new Map(usable.map((connection) => [connection.id, connection]));
     const mixed = scoped && job.kind !== 'ads';
+    // TODO(handoff): Persist checkpoints by eligible target so a sibling's success cannot delay restore; see the Spec 202 implementation handoff proposal.
     const bindingKey = mixed
       ? createHash('sha256')
           .update(
