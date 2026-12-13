@@ -10,6 +10,7 @@ import {
   guardInstagramResponse,
   instagramRequestPolicy,
   qualifiedInstagramFetch,
+  readInstagramResponseViewer,
 } from '$server/services/meta/instagram-request';
 
 /**
@@ -48,7 +49,11 @@ export const GET: RequestHandler = async ({ locals, params, platform }) => {
       let fetchImpl: typeof fetch | undefined;
       if (qualified?.platform === 'ig' && instagramAllowed && runtime) {
         fetchImpl = qualifiedInstagramFetch(ctx, runtime, policy.revision, qualified.current);
-        guardInstagramResponse(ctx, platform, runtime, policy.revision, qualified.current);
+        const wasAdmin = locals.user?.role === 'admin';
+        guardInstagramResponse(ctx, platform, runtime, policy.revision, async (tx) => {
+          const viewer = await readInstagramResponseViewer(tx, ctx, wasAdmin);
+          return (!viewer || viewer.can('ads', 'view')) && (await qualified.current(tx));
+        });
       }
       const res = fetchImpl
         ? await igMediaComments(postId, resolved.token, { fetchImpl })

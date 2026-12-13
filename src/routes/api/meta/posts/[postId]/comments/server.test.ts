@@ -1,9 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mapIgComments, mapFbComments } from './comment-mapping';
 
-const instagramPolicy = vi.hoisted(() => vi.fn());
+const { instagramPolicy, guardResponse, readViewer, qualifiedFetch } = vi.hoisted(() => ({
+  instagramPolicy: vi.fn(),
+  guardResponse:
+    vi.fn<typeof import('$server/services/meta/instagram-request').guardInstagramResponse>(),
+  readViewer: vi.fn(),
+  qualifiedFetch: vi.fn(),
+}));
 vi.mock('$server/services/meta/instagram-request', () => ({
   instagramRequestPolicy: instagramPolicy,
+  guardInstagramResponse: guardResponse,
+  readInstagramResponseViewer: readViewer,
+  qualifiedInstagramFetch: qualifiedFetch,
 }));
 
 vi.mock('$server/auth/core-ctx', () => ({
@@ -142,6 +151,46 @@ describe('GET /api/meta/posts/[postId]/comments', () => {
     expect(res.headers.get('cache-control')).toBe('private, no-store');
     expect(igMediaCommentsMock).not.toHaveBeenCalled();
   });
+
+  it('checks the current viewer and selected target before handing off prepared comments', async () => {
+    instagramPolicy.mockResolvedValue({
+      runtime: {},
+      policy: { mode: 'qualified', enabled: true, revision: 0 },
+    });
+    const selected = {
+      platform: 'ig',
+      asset_id: 'selected-ig',
+      asset_kind: 'ig',
+      connection_id: 'selected-connection',
+      connection_kind: 'ig_login',
+      conn_token_ciphertext: 'ig-cipher',
+      conn_token_iv: 'iv',
+      updated_at: 'original',
+      granted_scopes: ['instagram_business_basic', 'instagram_business_manage_comments'],
+    };
+    mockRow = selected;
+    qualifiedFetch.mockReturnValue(vi.fn());
+    igMediaCommentsMock.mockResolvedValue({ ok: true, data: [{ id: 'comment-1', text: 'hi' }] });
+
+    const prepared = await call('ig-post-1');
+    expect(prepared.status).toBe(200);
+    expect((await prepared.json()).comments).toHaveLength(1);
+    const canDeliver = guardResponse.mock.calls[0]?.[4];
+    if (!canDeliver) throw new Error('Expected a guarded response');
+    const tx = {
+      execute: () => Promise.resolve(mockRow ? [mockRow] : []),
+    } as unknown as Parameters<typeof canDeliver>[0];
+    const can = vi.fn().mockReturnValue(false);
+    readViewer.mockResolvedValue({ can });
+    expect(await canDeliver(tx)).toBe(false);
+    expect(can).toHaveBeenCalledWith('ads', 'view');
+
+    can.mockReturnValue(true);
+    expect(await canDeliver(tx)).toBe(true);
+    mockRow = null;
+    expect(await canDeliver(tx)).toBe(false);
+  });
+
   it('returns unavailable when the post has no resolvable token', async () => {
     mockRow = null;
     const res = await call('post-1');
