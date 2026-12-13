@@ -535,24 +535,24 @@
     at: string | null;
     detail?: string | null;
   };
-  let journeyPreview = $state.raw<{ base: typeof data.journey; milestones: Milestone[] }>();
+  const journeyScope = $derived(
+    JSON.stringify([preferenceOwner(), c.id, c.ownerId, data.instagramRevision]),
+  );
+  let journeyPreview = $state.raw<{ scope: string; milestones: Milestone[] }>();
   const journey = $derived(
-    (journeyPreview && journeyPreview.base === data.journey
-      ? journeyPreview.milestones
-      : (data.journey ?? [])) as Milestone[],
+    (journeyPreview?.scope === journeyScope ? journeyPreview.milestones : data.journey) ?? [],
   );
   let analyzingJourney = $state(false);
   async function analyzeJourney() {
     if (analyzingJourney) return;
-    const base = data.journey;
-    const scope = preferenceOwner();
+    const scope = journeyScope;
     analyzingJourney = true;
     try {
       const res = await fetch(`/api/crm/contacts/${c.id}/journey/analyze`, { method: 'POST' });
-      if (!res.ok || base !== data.journey || scope !== preferenceOwner()) return;
+      if (!res.ok || scope !== journeyScope) return;
       const result: { preview?: boolean; milestones: Milestone[] } = await res.json();
-      if (base !== data.journey || scope !== preferenceOwner()) return;
-      if (result.preview) journeyPreview = { base, milestones: result.milestones };
+      if (scope !== journeyScope) return;
+      if (result.preview) journeyPreview = { scope, milestones: result.milestones };
       else await invalidate('crm:contact');
     } finally {
       analyzingJourney = false;

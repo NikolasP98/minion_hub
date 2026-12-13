@@ -163,6 +163,7 @@ export const load: PageServerLoad = async ({
       cashflow,
       connections,
       journey,
+      instagramRevision: projection?.revision ?? null,
       bookings,
       guardians,
       customProperties,
