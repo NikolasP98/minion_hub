@@ -546,6 +546,28 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'business corpus native effect ownership a stale business page cannot publish or advance over a record that changed after preparation',
       ],
     },
+    {
+      file: 'src/server/ops/spec204-shadow/shadow.sql.integration.test.ts',
+      minimumAssertions: 15,
+      exactAssertions: true,
+      requiredBehaviors: [
+        'spec204 shadow compare against PostgreSQL seeds approved exports from two stores whose legacy keys are both 1 and reports complete',
+        'spec204 shadow compare against PostgreSQL keeps candidate rows apart from canonical rows that share the same channel keys',
+        'spec204 shadow compare against PostgreSQL replays an identical approved export as a no-op retry',
+        'spec204 shadow compare against PostgreSQL rolls back a partial write and reports missing and stale until the retry completes',
+        'spec204 shadow compare against PostgreSQL replays an edit and a tombstone at the approved revisions',
+        'spec204 shadow compare against PostgreSQL refuses an older or conflicting snapshot after a newer one',
+        'spec204 shadow compare against PostgreSQL reports divergent when candidate state differs at the same revision',
+        'spec204 shadow compare against PostgreSQL reports stale when the approved evidence window has passed',
+        'spec204 shadow compare against PostgreSQL refuses a canonical destination selector and registry entries that point at canonical storage',
+        'spec204 shadow compare against PostgreSQL grants the run role no canonical access and canonical roles no candidate access',
+        'spec204 shadow compare against PostgreSQL leaves canonical rows and resolved API results unchanged when the candidate fails during Hub traffic',
+        'spec204 shadow compare against PostgreSQL stops a run: an in-flight write rolls back, the role loses writes and advancement ends',
+        'spec204 shadow compare against PostgreSQL discards candidate data and keeps the redacted receipt',
+        'spec204 shadow compare against PostgreSQL expires a run: refuses access, deletes candidate data and ends eligibility',
+        'spec204 shadow compare against PostgreSQL makes zero canonical config, claim, notification, job or dispatch writes and no network calls',
+      ],
+    },
   ],
   attachments: [
     {

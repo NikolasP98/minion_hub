@@ -14,7 +14,7 @@
         "package": "ai",
         "version": "^7",
         "file": "package.json",
-        "fileHash": "481e2190c0547e8cfc39b4300f76994db0bebe104b3521ffd5c1a573627a42eb",
+        "fileHash": "47cea98ebf8be0111ad54f6168d566e253a41000aa0da71191a88ffdeaf0e6bb",
         "commit": "523ca2e934e93d0fc0d6f7d052c94694b86553b6",
         "lockFile": "bun.lock",
         "lockHash": "d30f88525f6976e23e3608b85ef54f70b000ddf655c9d0e90ca78d8b44691c00"
