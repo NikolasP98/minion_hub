@@ -29,8 +29,12 @@ export const CANDIDATE_MARKER = 'spec204-shadow-candidate:v1';
  * verification; until then this build can only write the synthetic fixture destination.
  */
 // TODO(handoff): add production destination IDs only together with signed-manifest verification
-// (owner signature over fields, record set, owner map, endpoints, key owners, retention, expiry). minion-meta proposals/2026-12-14-spec204-shadow-compare-open-items.md
-export const CANDIDATE_DESTINATIONS: readonly string[] = ['spec204-candidate-fixture'];
+// (owner signature over fields, record set, owner map, endpoints, key owners, retention, expiry), each
+// pinned here to the hosts of a cluster separate from canonical storage. minion-meta proposals/2026-12-14-spec204-shadow-compare-open-items.md
+export const CANDIDATE_DESTINATIONS: Readonly<Record<string, { hosts: readonly string[] }>> = {
+  // The fixture destination is loopback only, so it can never name a remote cluster.
+  'spec204-candidate-fixture': { hosts: ['127.0.0.1', '::1'] },
+};
 /** Canonical stores refused by name before the registry is consulted. */
 export const CANONICAL_DESTINATIONS: readonly string[] = [
   'hub-canonical',
@@ -38,13 +42,19 @@ export const CANONICAL_DESTINATIONS: readonly string[] = [
   'gateway-default',
   'gateway-faces',
 ];
-/** Environment names that hold canonical connection strings; a registry may not use them. */
+/**
+ * Environment names that hold canonical connection strings in this repo. A registry may not
+ * name them, and a candidate may not share a host:port with any of them that is set.
+ */
 const CANONICAL_URL_ENVS = [
   'SUPABASE_DB_URL',
   'DATABASE_URL',
   'TURSO_DB_URL',
   'HUB_TEST_DB_URL',
   'MINION_QC_DATABASE_URL',
+  'STOCK_PREFLIGHT_DB_URL',
+  'STOCK_CHECKPOINT_OPERATOR_DB_URL',
+  'FACES_AUDIT_DATABASE_URL',
 ];
 
 export type RefusalCode =
@@ -96,6 +106,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const CANDIDATE_DB = /^spec204_shadow_[a-z0-9_]{1,48}$/;
 const WRITER_ROLE = /^spec204_shadow_[a-z0-9_]{1,40}$/;
 const ENV_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
+/** Registry URL variables must carry this prefix: a positive rule, not a denylist. */
+const SHADOW_ENV_NAME = /^SPEC204_SHADOW_[A-Z0-9_]{1,48}$/;
+const RECORD_ALIAS = /^record-[0-9a-f]{16}$/;
 export const MAX_INPUT_BYTES = 4 * 1024 * 1024;
 
 export function parseJson(text: string, code: RefusalCode): unknown {
@@ -150,6 +163,8 @@ export interface Manifest {
   orgs: string[];
   exports: ApprovedExport[];
   approvedBy: string;
+  /** Record aliases of excluded or quarantined records the owner signed off; may be empty. */
+  exclusionSignOffs: string[];
   evidenceMaxAgeSeconds: number;
   expiresAt: string;
 }
@@ -168,6 +183,7 @@ const MANIFEST_KEYS = [
   'orgs',
   'exports',
   'approvedBy',
+  'exclusionSignOffs',
   'evidenceMaxAgeSeconds',
   'expiresAt',
 ];
@@ -222,6 +238,7 @@ export function parseManifest(text: string): Manifest {
       exportsValid &&
       typeof raw.approvedBy === 'string' &&
       NAME.test(raw.approvedBy) &&
+      uniqueStrings(raw.exclusionSignOffs, RECORD_ALIAS, 0) &&
       positiveInt(raw.evidenceMaxAgeSeconds, 30 * 86_400) &&
       isoMs(raw.expiresAt),
     'manifest-invalid',
@@ -239,36 +256,86 @@ export function parseManifest(text: string): Manifest {
 
 // ── Destination registry and guard ──────────────────────────────────────────────
 
+/**
+ * Every connection field, explicit. The driver gets these as options rather than a URL, so
+ * it opens exactly what the guard validated and never falls through to PG* variables.
+ */
+export interface ConnectionTarget {
+  host: string;
+  port: number;
+  database: string;
+  user: string;
+  password: string;
+}
 export interface ResolvedDestination {
   id: string;
-  writerUrl: string;
-  adminUrl: string;
+  writer: ConnectionTarget;
+  admin: ConnectionTarget;
   writerRole: string;
   database: string;
   receiptRoot: string;
 }
 
-const REGISTRY_ENTRY_KEYS = ['writerUrlEnv', 'adminUrlEnv', 'writerRole', 'receiptRoot'];
+const REGISTRY_ENTRY_KEYS = [
+  'writerUrlEnv',
+  'adminUrlEnv',
+  'host',
+  'port',
+  'writerRole',
+  'receiptRoot',
+];
 
-function candidateUrl(raw: string | undefined, role: string | null): { url: string; db: string } {
-  ensure(raw, 'destination-invalid');
+const bareHost = (hostname: string) => hostname.replace(/^\[(.*)\]$/, '$1');
+
+/** host:port of a postgres URL, with the driver's default port; null when it is not one. */
+function hostPort(raw: string | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const url = new URL(raw);
+    if (!['postgres:', 'postgresql:'].includes(url.protocol)) return null;
+    return `${bareHost(url.hostname)}:${url.port || '5432'}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * One URL, bound to the registry's exact host and port. Refuses anything the driver would
+ * read differently from this guard: percent-encoding outside the password, a host list, a
+ * missing port or user (PGPORT/PGUSER fallthrough), query options and fragments.
+ */
+function candidateTarget(
+  raw: string | undefined,
+  bind: { host: string; port: number },
+  role: string | null,
+): ConnectionTarget {
+  ensure(raw && !raw.includes(','), 'destination-invalid');
   let url: URL;
   try {
     url = new URL(raw);
   } catch {
     throw new ShadowRefusal('destination-invalid');
   }
-  const db = decodeURIComponent(url.pathname.slice(1));
+  const database = url.pathname.slice(1);
+  let password: string;
+  try {
+    password = decodeURIComponent(url.password);
+  } catch {
+    throw new ShadowRefusal('destination-invalid');
+  }
   ensure(
     ['postgres:', 'postgresql:'].includes(url.protocol) &&
-      url.hostname &&
+      !`${url.username}${url.hostname}${url.pathname}`.includes('%') &&
+      bareHost(url.hostname) === bind.host &&
+      url.port === String(bind.port) &&
+      url.username &&
       !url.search &&
       !url.hash &&
-      CANDIDATE_DB.test(db) &&
+      CANDIDATE_DB.test(database) &&
       (role === null || url.username === role),
     'destination-invalid',
   );
-  return { url: raw, db };
+  return { host: bind.host, port: bind.port, database, user: url.username, password };
 }
 
 /**
@@ -283,7 +350,8 @@ export function resolveDestination(
 ): ResolvedDestination {
   ensure(typeof selector === 'string' && selector.length > 0, 'missing-destination');
   ensure(!CANONICAL_DESTINATIONS.includes(selector), 'canonical-destination');
-  ensure(CANDIDATE_DESTINATIONS.includes(selector), 'unknown-destination');
+  ensure(Object.hasOwn(CANDIDATE_DESTINATIONS, selector), 'unknown-destination');
+  const pinned = CANDIDATE_DESTINATIONS[selector];
   const registry = parseJson(registryText, 'registry-invalid');
   ensure(
     record(registry) &&
@@ -305,6 +373,8 @@ export function resolveDestination(
       typeof entry.adminUrlEnv === 'string' &&
       ENV_NAME.test(entry.adminUrlEnv) &&
       entry.writerUrlEnv !== entry.adminUrlEnv &&
+      typeof entry.host === 'string' &&
+      positiveInt(entry.port, 65_535) &&
       typeof entry.writerRole === 'string' &&
       WRITER_ROLE.test(entry.writerRole) &&
       typeof entry.receiptRoot === 'string' &&
@@ -316,15 +386,26 @@ export function resolveDestination(
       !CANONICAL_URL_ENVS.includes(entry.adminUrlEnv),
     'canonical-destination',
   );
-  const writer = candidateUrl(env[entry.writerUrlEnv], entry.writerRole);
-  const admin = candidateUrl(env[entry.adminUrlEnv], null);
-  ensure(admin.db === writer.db, 'destination-invalid');
+  ensure(
+    SHADOW_ENV_NAME.test(entry.writerUrlEnv) && SHADOW_ENV_NAME.test(entry.adminUrlEnv),
+    'registry-invalid',
+  );
+  const bind = { host: entry.host as string, port: entry.port as number };
+  ensure(pinned.hosts.includes(bind.host), 'destination-invalid');
+  // A candidate must live on another cluster than every canonical store this process can see.
+  ensure(
+    !CANONICAL_URL_ENVS.some((name) => hostPort(env[name]) === `${bind.host}:${bind.port}`),
+    'canonical-destination',
+  );
+  const writer = candidateTarget(env[entry.writerUrlEnv], bind, entry.writerRole);
+  const admin = candidateTarget(env[entry.adminUrlEnv], bind, null);
+  ensure(admin.database === writer.database, 'destination-invalid');
   return {
     id: selector,
-    writerUrl: writer.url,
-    adminUrl: admin.url,
+    writer,
+    admin,
     writerRole: entry.writerRole,
-    database: writer.db,
+    database: writer.database,
     receiptRoot: entry.receiptRoot,
   };
 }
@@ -438,6 +519,16 @@ export interface NormalizedRecord {
   value: ChannelValue;
 }
 export type ExclusionReason = 'out-of-scope' | 'ownership-unresolved' | 'ownership-ambiguous';
+/** Bounded reasons a receipt is not complete; never a value. */
+export type ReceiptReason =
+  | 'error'
+  | 'candidate-unavailable'
+  | 'source-missing'
+  | 'source-superseded'
+  | 'quarantined'
+  | 'empty-scope'
+  | 'org-uncovered'
+  | 'findings';
 export interface ExcludedRecord {
   family: Family;
   sourceStore: string;
@@ -549,14 +640,18 @@ export interface Receipt {
   approvedBy: string;
   generatedAt: string;
   expiresAt: string;
+  evidenceMaxAgeSeconds: number;
   status: 'complete' | 'incomplete';
+  reasons: ReceiptReason[];
   error: RefusalCode | null;
   sources: {
     store: string;
     sequence: number | null;
+    /** The newest sequence the manifest approved for this store. */
+    approvedSequence: number;
     revision: string | null;
     exportedAt: string | null;
-    evidence: 'current' | 'expired' | 'missing';
+    evidence: 'current' | 'expired' | 'superseded' | 'missing';
   }[];
   candidate: { available: boolean; revision: string | null; cursors: CandidateCursor[] };
   writes: WriteSummary[];
@@ -570,6 +665,8 @@ export interface Receipt {
     divergent: number;
     quarantined: number;
     excluded: number;
+    /** Approved orgs that own no complete record: they are not covered. */
+    uncoveredOrgs: number;
     eligible: boolean;
   }[];
   records: ReceiptRecord[];
@@ -578,7 +675,9 @@ export interface Receipt {
     store: string;
     record: string;
     type: string;
+    disposition: 'excluded' | 'quarantined';
     reason: ExclusionReason;
+    /** The approver only when the manifest lists this record alias; never automatic. */
     signOff: string | null;
   }[];
 }
@@ -590,7 +689,10 @@ export function aliasFor(key: Buffer, kind: 'org' | 'record', value: string): st
 export interface CompareInput {
   manifest: Manifest;
   destination: string;
-  /** The latest approved export per source store; stores without one are reported missing. */
+  /**
+   * The export compared per source store; stores without one are reported missing, and one
+   * older than the newest approved snapshot of its store is superseded.
+   */
   exports: SourceExport[];
   /** null when the candidate could not be read: every expected record is then missing. */
   candidate: CandidateState | null;
@@ -613,10 +715,15 @@ export function buildReceipt(input: CompareInput): Receipt {
 
   for (const store of manifest.sources) {
     const source = input.exports.find((item) => item.sourceStore === store);
+    const approvedSequence = Math.max(
+      0,
+      ...manifest.exports.filter((item) => item.sourceStore === store).map((item) => item.sequence),
+    );
     if (!source) {
       sources.push({
         store,
         sequence: null,
+        approvedSequence,
         revision: null,
         exportedAt: null,
         evidence: 'missing',
@@ -627,21 +734,24 @@ export function buildReceipt(input: CompareInput): Receipt {
     sources.push({
       store,
       sequence: source.sequence,
+      approvedSequence,
       revision: source.revision,
       exportedAt: source.exportedAt,
-      evidence: expired ? 'expired' : 'current',
+      evidence: source.sequence < approvedSequence ? 'superseded' : expired ? 'expired' : 'current',
     });
     const normalized = normalizeExport(source, manifest.orgs);
     for (const item of normalized.excluded) {
-      if (item.reason !== 'out-of-scope') quarantined += 1;
+      const isQuarantine = item.reason !== 'out-of-scope';
+      if (isQuarantine) quarantined += 1;
+      const alias = recordAlias(store, item.sourceKey);
       excluded.push({
         family: item.family,
         store,
-        record: recordAlias(store, item.sourceKey),
+        record: alias,
         type: typeOf(item.sourceKey),
+        disposition: isQuarantine ? 'quarantined' : 'excluded',
         reason: item.reason,
-        // Scope exclusions are covered by the approved manifest; quarantine needs the owner.
-        signOff: item.reason === 'out-of-scope' ? manifest.approvedBy : null,
+        signOff: manifest.exclusionSignOffs.includes(alias) ? manifest.approvedBy : null,
       });
     }
     const rows = new Map(
@@ -694,7 +804,14 @@ export function buildReceipt(input: CompareInput): Receipt {
 
   const count = (disposition: Disposition) =>
     records.filter((item) => item.disposition === disposition).length;
-  const missingSource = sources.some((item) => item.evidence === 'missing');
+  const coveredOrgs = new Set(
+    records
+      .filter((item) => item.disposition === 'complete' && !item.tombstone && item.org)
+      .map((item) => item.org),
+  );
+  const uncoveredOrgs = manifest.orgs.filter(
+    (orgId) => !coveredOrgs.has(aliasFor(aliasKey, 'org', orgId)),
+  ).length;
   const family = {
     family: 'channels' as const,
     expected,
@@ -705,14 +822,20 @@ export function buildReceipt(input: CompareInput): Receipt {
     divergent: count('divergent'),
     quarantined,
     excluded: excluded.length - quarantined,
+    uncoveredOrgs,
     eligible: false,
   };
-  family.eligible =
-    input.error === null &&
-    candidate !== null &&
-    !missingSource &&
-    quarantined === 0 &&
-    family.missing + family.stale + family.divergent === 0;
+  // Eligible means full agreed coverage of the approved scope; an empty comparison is not.
+  const reasons: ReceiptReason[] = [];
+  if (input.error !== null) reasons.push('error');
+  if (candidate === null) reasons.push('candidate-unavailable');
+  if (sources.some((item) => item.evidence === 'missing')) reasons.push('source-missing');
+  if (sources.some((item) => item.evidence === 'superseded')) reasons.push('source-superseded');
+  if (quarantined > 0) reasons.push('quarantined');
+  if (expected === 0) reasons.push('empty-scope');
+  else if (uncoveredOrgs > 0) reasons.push('org-uncovered');
+  if (family.missing + family.stale + family.divergent > 0) reasons.push('findings');
+  family.eligible = reasons.length === 0;
   const cursors = [...(candidate?.cursors ?? [])].sort((a, b) =>
     a.sourceStore.localeCompare(b.sourceStore),
   );
@@ -722,13 +845,17 @@ export function buildReceipt(input: CompareInput): Receipt {
     cohort: manifest.cohort,
     runId: manifest.runId,
     destination: input.destination,
+    // TODO(handoff): hubRevision is the manifest's approved revision; the job does not yet prove its own
+    // build matches it. That needs the signed run environment. minion-meta proposals/2026-12-14-spec204-shadow-compare-open-items.md
     hubRevision: manifest.hubRevision,
     gatewayRevision: manifest.gatewayRevision,
     bindingRevision: manifest.bindingRevision,
     approvedBy: manifest.approvedBy,
     generatedAt: new Date(now).toISOString(),
     expiresAt: manifest.expiresAt,
+    evidenceMaxAgeSeconds: manifest.evidenceMaxAgeSeconds,
     status: family.eligible ? 'complete' : 'incomplete',
+    reasons,
     error: input.error,
     sources,
     candidate: {
@@ -754,8 +881,16 @@ export function advancementStatus(
   const reasons: string[] = [];
   if (!receipt) reasons.push('no-receipt');
   else {
-    if (receipt.status !== 'complete') reasons.push('incomplete');
+    if (receipt.status !== 'complete') reasons.push('incomplete', ...receipt.reasons);
     if (now >= Date.parse(receipt.expiresAt)) reasons.push('expired');
+    // Evidence ages after the receipt was written; it stops counting once it leaves the window.
+    const maxAge = receipt.evidenceMaxAgeSeconds * 1000;
+    if (
+      receipt.sources.some(
+        (item) => item.exportedAt === null || Date.parse(item.exportedAt) + maxAge < now,
+      )
+    )
+      reasons.push('evidence-expired');
   }
   for (const marker of markers) reasons.push(`marker-${marker}`);
   return { eligible: reasons.length === 0, reasons: [...new Set(reasons)] };

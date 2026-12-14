@@ -565,7 +565,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'spec204 shadow compare against PostgreSQL stops a run: an in-flight write rolls back, the role loses writes and advancement ends',
         'spec204 shadow compare against PostgreSQL discards candidate data and keeps the redacted receipt',
         'spec204 shadow compare against PostgreSQL expires a run: refuses access, deletes candidate data and ends eligibility',
-        'spec204 shadow compare against PostgreSQL makes zero canonical config, claim, notification, job or dispatch writes and no network calls',
+        'spec204 shadow compare against PostgreSQL makes zero canonical config, claim, notification, job or dispatch writes, no fetch calls and dials only the loopback test server',
       ],
     },
   ],

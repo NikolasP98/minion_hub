@@ -7,6 +7,8 @@ import { JOB, sha256 } from './contract';
 export const ORG_A = '5ad0c0de-0000-4000-8000-00000000a001';
 export const ORG_B = '5ad0c0de-0000-4000-8000-00000000b002';
 export const ORG_OUT = '5ad0c0de-0000-4000-8000-00000000c003';
+/** An approved test org that owns no account in any export. */
+export const ORG_NONE = '5ad0c0de-0000-4000-8000-00000000d004';
 export const STORE_A = 'store-a000000000000001';
 export const STORE_B = 'store-b000000000000002';
 export const GATEWAY_REVISION = '929722ec91e9a797a4a98579cbee56726dd059f5';
@@ -77,6 +79,7 @@ export function manifestText(exports: string[], overrides: Record<string, unknow
       return { sourceStore: parsed.sourceStore, sequence: parsed.sequence, sha256: sha256(text) };
     }),
     approvedBy: 'owner',
+    exclusionSignOffs: [],
     evidenceMaxAgeSeconds: 86_400,
     expiresAt: EXPIRES_AT,
     ...overrides,
@@ -90,6 +93,8 @@ export function registryText(receiptRoot: string, entry: Record<string, unknown>
       'spec204-candidate-fixture': {
         writerUrlEnv: 'SPEC204_SHADOW_WRITER_URL',
         adminUrlEnv: 'SPEC204_SHADOW_ADMIN_URL',
+        host: '127.0.0.1',
+        port: 1,
         writerRole: 'spec204_shadow_writer',
         receiptRoot,
         ...entry,

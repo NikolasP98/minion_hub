@@ -12,6 +12,7 @@ import {
   ShadowRefusal,
   type CandidateState,
   type ChannelValue,
+  type ConnectionTarget,
   type NormalizedRecord,
   type Receipt,
   type ResolvedDestination,
@@ -20,10 +21,16 @@ import {
   type WriteSummary,
 } from './contract';
 
-export type Connect = (url: string) => postgres.Sql;
+export type Connect = (target: ConnectionTarget) => postgres.Sql;
 
-export const connectCandidate: Connect = (url) =>
-  postgres(url, {
+/** Explicit options only: no URL for the driver to re-parse and no PG* fallthrough. */
+export const connectCandidate: Connect = (target) =>
+  postgres({
+    host: target.host,
+    port: target.port,
+    database: target.database,
+    username: target.user,
+    password: target.password,
     max: 1,
     prepare: false,
     connect_timeout: 5,
@@ -36,11 +43,11 @@ const SCHEMA = 'spec204_shadow';
 
 async function withCandidate<T>(
   connect: Connect,
-  url: string,
-  database: string,
+  target: ConnectionTarget,
   work: (sql: postgres.Sql) => Promise<T>,
 ): Promise<T> {
-  const sql = connect(url);
+  const { database } = target;
+  const sql = connect(target);
   try {
     const [identity] = await sql<{ db: string; marker: string | null }[]>`
       select current_database() as db, shobj_description(oid, 'pg_database') as marker
@@ -64,6 +71,8 @@ const bounded =
 /**
  * Operator provisioning on an already-marked candidate database: the candidate tables,
  * least-privilege grants for the run role and a role validity that ends at expiry.
+ * TODO(handoff): VALID UNTIL only refuses new logins; open sessions and candidate rows stay until an
+ * operator runs `expire`. A scheduled operator step should run it. minion-meta proposals/2026-12-14-spec204-shadow-compare-open-items.md
  */
 export async function provisionCandidate(
   destination: ResolvedDestination,
@@ -71,7 +80,7 @@ export async function provisionCandidate(
   connect: Connect = connectCandidate,
 ): Promise<void> {
   const { database, writerRole } = destination;
-  await withCandidate(connect, destination.adminUrl, database, (sql) =>
+  await withCandidate(connect, destination.admin, (sql) =>
     sql
       .begin(async (tx) => {
         await tx.unsafe(`
@@ -94,6 +103,14 @@ export async function provisionCandidate(
             primary key (family, source_store, source_key),
             check (tombstone = (value is null))
           );
+          -- The stop gate: stop sets 'stopped'; every write bumps 'gate' as its last statement,
+          -- so a stop either waits for that commit or makes the write roll back.
+          create table if not exists ${SCHEMA}.run_control (
+            id boolean primary key default true check (id),
+            stopped boolean not null default false,
+            gate bigint not null default 0
+          );
+          insert into ${SCHEMA}.run_control (id) values (true) on conflict do nothing;
           revoke all on database ${database} from public;
           revoke all on schema ${SCHEMA} from public;
           revoke all on all tables in schema ${SCHEMA} from public;
@@ -101,6 +118,8 @@ export async function provisionCandidate(
           grant usage on schema ${SCHEMA} to ${writerRole};
           grant select, insert, update on ${SCHEMA}.source_cursor, ${SCHEMA}.candidate_record
             to ${writerRole};
+          grant select on ${SCHEMA}.run_control to ${writerRole};
+          grant update (gate) on ${SCHEMA}.run_control to ${writerRole};
           alter role ${writerRole} valid until '${expiresAt}';
         `);
       })
@@ -111,8 +130,9 @@ export async function provisionCandidate(
 /**
  * Replay one approved snapshot of one source store in a single transaction: upsert its
  * records, tombstone the rest of that store, then advance the store cursor. A replayed
- * identical snapshot is a no-op; an older or conflicting one is refused. `stopped` is read
- * just before commit so an operator stop rolls back an in-flight write.
+ * identical snapshot is a no-op; an older or conflicting one is refused. The last statement
+ * locks the stop gate row: a stop recorded before it rolls the write back, and a stop issued
+ * after it waits for this commit, so no write commits once a stop has taken effect.
  */
 export async function writeSnapshot(
   destination: ResolvedDestination,
@@ -122,7 +142,7 @@ export async function writeSnapshot(
   connect: Connect = connectCandidate,
 ): Promise<WriteSummary> {
   const { sourceStore, sequence, revision } = source;
-  return withCandidate(connect, destination.writerUrl, destination.database, (sql) =>
+  return withCandidate(connect, destination.writer, (sql) =>
     sql
       .begin(async (tx) => {
         const [cursor] = await tx<{ sequence: number; revision: string }[]>`
@@ -166,6 +186,9 @@ export async function writeSnapshot(
           on conflict (source_store) do update set
             sequence = excluded.sequence, revision = excluded.revision, written_at = now()`;
         if (stopped()) throw new ShadowRefusal('run-stopped');
+        const [gate] = await tx<{ stopped: boolean }[]>`
+          update spec204_shadow.run_control set gate = gate + 1 returning stopped`;
+        if (!gate || gate.stopped) throw new ShadowRefusal('run-stopped');
         return {
           sourceStore,
           sequence,
@@ -182,7 +205,7 @@ export async function readCandidate(
   destination: ResolvedDestination,
   connect: Connect = connectCandidate,
 ): Promise<CandidateState> {
-  return withCandidate(connect, destination.writerUrl, destination.database, async (sql) => {
+  return withCandidate(connect, destination.writer, async (sql) => {
     const rows = await sql<
       {
         family: 'channels';
@@ -222,6 +245,8 @@ export async function readCandidate(
 /**
  * Stop: revoke the run role's writes and logins and end its sessions. With `discard`,
  * also drop every candidate row. Neither touches the retained receipt.
+ * TODO(handoff): discard drops the candidate schema, not the operator-created database; dropping it needs
+ * a connection to another database, which the guard does not admit. minion-meta proposals/2026-12-14-spec204-shadow-compare-open-items.md
  */
 export async function revokeCandidate(
   destination: ResolvedDestination,
@@ -229,11 +254,21 @@ export async function revokeCandidate(
   connect: Connect = connectCandidate,
 ): Promise<void> {
   const { database, writerRole } = destination;
-  await withCandidate(connect, destination.adminUrl, database, async (sql) => {
-    // Logins end first, then any running statement is cancelled so an in-flight write rolls
-    // back (it then finds the stop record) and the grant changes below do not wait behind it.
-    // Cancel rather than terminate: the session must stay usable to roll back cleanly.
+  await withCandidate(connect, destination.admin, async (sql) => {
+    // Logins end first. The stop gate is set next: from its commit on, no write can commit
+    // (a write already holding the gate finishes first). Then any running statement is
+    // cancelled so an in-flight write rolls back now instead of at its gate. Cancel rather
+    // than terminate: the session must stay usable to roll back cleanly.
     await sql.unsafe(`alter role ${writerRole} nologin`).catch(bounded('candidate-unavailable'));
+    await sql
+      .unsafe(
+        `do $$ begin
+          if to_regclass('${SCHEMA}.run_control') is not null then
+            update ${SCHEMA}.run_control set stopped = true;
+          end if;
+        end $$`,
+      )
+      .catch(bounded('candidate-unavailable'));
     await sql`
       select pg_cancel_backend(pid) from pg_stat_activity
       where usename = ${writerRole} and datname = ${database} and pid <> pg_backend_pid()`.catch(

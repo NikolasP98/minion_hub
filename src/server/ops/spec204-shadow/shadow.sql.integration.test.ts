@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { drizzle } from 'drizzle-orm/postgres-js';
@@ -66,6 +67,8 @@ describe('spec204 shadow compare against PostgreSQL', () => {
   let controller: Awaited<ReturnType<typeof openDisposablePostgres>>;
   const candidates: Candidate[] = [];
   const fetchSpy = vi.spyOn(globalThis, 'fetch');
+  // Every Node socket dial in this file: the job may reach only the loopback test server.
+  const socketSpy = vi.spyOn(net.Socket.prototype, 'connect');
   let baselineApi: unknown;
   let baselineSnapshot: Record<string, string>;
   let main: Candidate;
@@ -83,6 +86,9 @@ describe('spec204 shadow compare against PostgreSQL', () => {
   delete tombConfig.channels.accountOrgs.telegram.alpha;
   const tomb = exportText(STORE_A, 3, tombConfig);
   const approved = [...seed, edit, tomb];
+  // Each run approves exactly the snapshots it replays, so the newest approved snapshot of each
+  // store is the one compared; commands without exports read the full approval list.
+  const manifestFor = (exports: string[]) => manifestText(exports.length ? exports : approved);
 
   const apiResult = async () => {
     const response = await GET({ locals: { tenantCtx: {}, serverId: 'srv-shadow' } } as never);
@@ -126,7 +132,11 @@ describe('spec204 shadow compare against PostgreSQL', () => {
       SPEC204_SHADOW_ADMIN_URL: admin.href,
       SPEC204_SHADOW_ALIAS_KEY: ALIAS_KEY,
     };
-    const registry = registryText(receiptRoot, { writerRole });
+    const registry = registryText(receiptRoot, {
+      writerRole,
+      host: base.hostname.replace(/^\[(.*)\]$/, '$1'),
+      port: Number(base.port),
+    });
     const candidate: Candidate = {
       database,
       writerRole,
@@ -138,7 +148,7 @@ describe('spec204 shadow compare against PostgreSQL', () => {
       job: (command, exports, options = {}) =>
         runJob({
           command,
-          manifestText: options.manifest ?? manifestText(approved),
+          manifestText: options.manifest ?? manifestFor(exports),
           registryText: registry,
           exportTexts: exports,
           env,
@@ -196,14 +206,26 @@ describe('spec204 shadow compare against PostgreSQL', () => {
   });
 
   afterAll(async () => {
-    for (const candidate of candidates) {
-      await candidate.admin.end({ timeout: 5 }).catch(() => undefined);
-      await controller.owner.unsafe(`drop database if exists ${candidate.database} with (force)`);
-      await controller.owner.unsafe(`drop role if exists ${candidate.writerRole}`);
+    // Every step is independent: one failed drop must not skip the rest or the closes.
+    const quietly = (step: () => unknown) =>
+      Promise.resolve()
+        .then(step)
+        .catch(() => undefined);
+    try {
+      for (const candidate of candidates) {
+        await quietly(() => candidate.admin.end({ timeout: 5 }));
+        await quietly(() =>
+          controller.owner.unsafe(`drop database if exists ${candidate.database} with (force)`),
+        );
+        await quietly(() => controller.owner.unsafe(`drop role if exists ${candidate.writerRole}`));
+        rmSync(candidate.receiptRoot, { recursive: true, force: true });
+      }
+    } finally {
+      await quietly(() => controller?.close());
+      await quietly(() => canonical?.close());
+      fetchSpy.mockRestore();
+      socketSpy.mockRestore();
     }
-    await controller?.close();
-    await canonical?.close();
-    fetchSpy.mockRestore();
   });
 
   it('seeds approved exports from two stores whose legacy keys are both 1 and reports complete', async () => {
@@ -337,16 +359,23 @@ describe('spec204 shadow compare against PostgreSQL', () => {
     const env = {
       SPEC204_SHADOW_WRITER_URL: canonicalUrl.href,
       SPEC204_SHADOW_ADMIN_URL: canonicalUrl.href,
-      SUPABASE_DB_URL: canonicalUrl.href,
       SPEC204_SHADOW_ALIAS_KEY: ALIAS_KEY,
     };
-    const attempt = (manifest: string, entry: Record<string, unknown> = {}) =>
+    const bind = {
+      host: canonicalUrl.hostname.replace(/^\[(.*)\]$/, '$1'),
+      port: Number(canonicalUrl.port),
+    };
+    const attempt = (
+      manifest: string,
+      entry: Record<string, unknown> = {},
+      extraEnv: Record<string, string> = { SUPABASE_DB_URL: canonicalUrl.href },
+    ) =>
       runJob({
         command: 'run',
         manifestText: manifest,
-        registryText: registryText(main.receiptRoot, entry),
+        registryText: registryText(main.receiptRoot, { ...bind, ...entry }),
         exportTexts: seed,
-        env,
+        env: { ...env, ...extraEnv },
         now: () => NOW,
         connect,
       });
@@ -359,7 +388,10 @@ describe('spec204 shadow compare against PostgreSQL', () => {
     expect((await attempt(manifestText(approved), { writerUrlEnv: 'SUPABASE_DB_URL' })).code).toBe(
       'canonical-destination',
     );
-    expect((await attempt(manifestText(approved))).code).toBe('destination-invalid');
+    // A candidate on the same host:port as a canonical connection is not a separate cluster.
+    expect((await attempt(manifestText(approved))).code).toBe('canonical-destination');
+    // Without that variable set, the canonical database name is still refused by the guard.
+    expect((await attempt(manifestText(approved), {}, {})).code).toBe('destination-invalid');
     expect(connect).not.toHaveBeenCalled();
     expect(await snapshot()).toEqual(baselineSnapshot);
   });
@@ -374,12 +406,14 @@ describe('spec204 shadow compare against PostgreSQL', () => {
              has_table_privilege(${main.writerRole}, 'spec204_shadow.candidate_record', 'DELETE') as can_delete,
              has_table_privilege(${main.writerRole}, 'spec204_shadow.candidate_record', 'TRUNCATE') as can_truncate,
              has_schema_privilege(${main.writerRole}, 'spec204_shadow', 'CREATE') as can_create,
+             has_column_privilege(${main.writerRole}, 'spec204_shadow.run_control', 'stopped', 'UPDATE') as can_clear_stop,
              (select rolvaliduntil from pg_roles where rolname = ${main.writerRole}) as valid_until`;
     expect({ ...privileges, valid_until: (privileges.valid_until as Date).toISOString() }).toEqual({
       canonical_connect: false,
       can_delete: false,
       can_truncate: false,
       can_create: false,
+      can_clear_stop: false,
       valid_until: EXPIRES_AT,
     });
     for (const role of [
@@ -434,18 +468,29 @@ describe('spec204 shadow compare against PostgreSQL', () => {
     await run.job('provision', []);
     expect((await run.job('run', seed)).code).toBe('complete');
     const before = await rows(run);
+    // The stop gate, not the marker file, decides the commit: a stop recorded in the candidate
+    // after the job's own marker check still rolls the write back.
+    await run.admin`update spec204_shadow.run_control set stopped = true`;
+    expect((await run.job('run', [edit, seed[1]])).code).toBe('run-stopped');
+    expect(await rows(run)).toEqual(before);
+    expect(existsSync(join(run.directory, 'stop.json'))).toBe(false);
+    await run.admin`update spec204_shadow.run_control set stopped = false`;
+
     await run.admin.unsafe(`
       create function spec204_shadow.fixture_slow() returns trigger language plpgsql as $$
       begin perform pg_sleep(10); return new; end $$;
       create trigger fixture_slow before insert on spec204_shadow.candidate_record for each row
         when (new.source_key = 'telegram/beta') execute function spec204_shadow.fixture_slow();`);
     const inFlight = run.job('run', [edit, seed[1]]);
-    for (let i = 0; i < 100; i++) {
+    let sleeping = 0;
+    for (let i = 0; i < 100 && sleeping === 0; i++) {
       const [busy] = await run.admin`select count(*)::int as n from pg_stat_activity
         where usename = ${run.writerRole} and wait_event = 'PgSleep'`;
-      if (busy.n > 0) break;
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      sleeping = busy.n;
+      if (sleeping === 0) await new Promise((resolve) => setTimeout(resolve, 50));
     }
+    // Without a write in flight this case would prove nothing.
+    expect(sleeping).toBeGreaterThan(0);
     expect((await run.job('stop', [])).code).toBe('stopped');
     expect((await inFlight).code).toBe('run-stopped');
     expect(await rows(run)).toEqual(before);
@@ -490,7 +535,7 @@ describe('spec204 shadow compare against PostgreSQL', () => {
     expect(await writerCanLogin(run)).toBe(false);
   });
 
-  it('makes zero canonical config, claim, notification, job or dispatch writes and no network calls', async () => {
+  it('makes zero canonical config, claim, notification, job or dispatch writes, no fetch calls and dials only the loopback test server', async () => {
     const after = await snapshot();
     expect(after).toEqual(baselineSnapshot);
     for (const table of [
@@ -506,5 +551,18 @@ describe('spec204 shadow compare against PostgreSQL', () => {
       expect(Object.keys(after)).toContain(table);
     expect(await apiResult()).toEqual(baselineApi);
     expect(fetchSpy).not.toHaveBeenCalled();
+    const server = new URL(process.env.MINION_QC_DATABASE_URL!);
+    const dialled = new Set(
+      socketSpy.mock.calls.map((args) => {
+        const [first, second] = args as unknown[];
+        const target =
+          first && typeof first === 'object'
+            ? (first as { host?: string; port?: number; path?: string })
+            : { port: first as number, host: second as string };
+        return target.path ?? `${target.host}:${target.port}`;
+      }),
+    );
+    expect(dialled.size).toBeGreaterThan(0);
+    expect([...dialled]).toEqual([`${server.hostname.replace(/^\[(.*)\]$/, '$1')}:${server.port}`]);
   });
 });

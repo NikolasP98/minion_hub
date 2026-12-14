@@ -71,9 +71,12 @@ function usage(): number {
 
 // TODO(handoff): the spec also limits the job's network to the candidate and receipt stores; that is
 // host/network policy for the run environment, not enforced here. minion-meta proposals/2026-12-14-spec204-shadow-compare-open-items.md
-// A driver fault outside a query promise must still end with a bounded code, not a trace.
-process.on('uncaughtException', () => {
+// A driver fault outside a query promise, thrown or rejected, must still end with a bounded code,
+// not a trace that can carry host:port.
+const internalError = () => {
   process.stderr.write('spec204-shadow-compare internal-error\n');
   process.exit(2);
-});
+};
+process.on('uncaughtException', internalError);
+process.on('unhandledRejection', internalError);
 process.exitCode = await main(process.argv.slice(2));

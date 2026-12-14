@@ -1,7 +1,7 @@
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import {
   advancementStatus,
   buildReceipt,
@@ -16,6 +16,7 @@ import {
   type SourceExport,
 } from './contract';
 import { runJob, type Command } from './job';
+import { connectCandidate } from './storage';
 import {
   ALIAS_KEY,
   exportText,
@@ -24,6 +25,7 @@ import {
   NOW,
   ORG_A,
   ORG_B,
+  ORG_NONE,
   ORG_OUT,
   registryText,
   SECRET_MARKER,
@@ -97,6 +99,8 @@ const receiptFor = (
   });
 
 describe('spec204 shadow contract', () => {
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+
   it('normalizes approved exports with the Hub channel mapping, scoped by source store', () => {
     const { exports, manifest } = seed();
     const a = normalizeExport(exports[0], manifest.orgs);
@@ -359,7 +363,7 @@ describe('spec204 shadow contract', () => {
     ).toBe(true);
   });
 
-  it('ends advancement eligibility on incomplete receipts, expiry, stop and discard', () => {
+  it('ends advancement eligibility on incomplete receipts, expiry, aged evidence, stop and discard', () => {
     const { manifest, exports } = seed();
     const receipt = receiptFor(manifest, exports, faithfulCandidate(exports, manifest.orgs));
     expect(advancementStatus(receipt, [], NOW)).toEqual({ eligible: true, reasons: [] });
@@ -367,11 +371,139 @@ describe('spec204 shadow contract', () => {
     expect(advancementStatus(receipt, ['discard'], NOW).eligible).toBe(false);
     expect(advancementStatus(receipt, [], Date.parse(receipt.expiresAt)).reasons).toEqual([
       'expired',
+      'evidence-expired',
     ]);
+    // A complete receipt stops counting once its evidence leaves the window, before expiry.
+    expect(advancementStatus(receipt, [], NOW + 2 * 86_400_000).reasons).toEqual([
+      'evidence-expired',
+    ]);
+    expect(advancementStatus(receipt, [], NOW + 3_600_000).eligible).toBe(true);
     expect(advancementStatus(null, [], NOW).reasons).toEqual(['no-receipt']);
   });
 
-  it('imports only Node built-ins, postgres and the pure channel projection', () => {
+  it('M1: never counts an empty or partly covered scope as complete, and never signs off by itself', () => {
+    const { texts, exports } = seed();
+    const wrongOrgs = parseManifest(
+      manifestText(texts, { orgs: ['00000000-0000-4000-8000-000000000000'] }),
+    );
+    const empty = receiptFor(wrongOrgs, exports, faithfulCandidate(exports, wrongOrgs.orgs));
+    expect(empty.status).toBe('incomplete');
+    expect(empty.families[0]).toMatchObject({ expected: 0, excluded: 5, eligible: false });
+    expect(empty.reasons).toContain('empty-scope');
+    expect(empty.excluded.every((item) => item.signOff === null)).toBe(true);
+    expect(advancementStatus(empty, [], NOW).eligible).toBe(false);
+
+    // An approved org that owns no compared record leaves the scope uncovered.
+    const extraOrg = parseManifest(manifestText(texts, { orgs: [ORG_A, ORG_B, ORG_NONE] }));
+    const partial = receiptFor(extraOrg, exports, faithfulCandidate(exports, extraOrg.orgs));
+    expect(partial.status).toBe('incomplete');
+    expect(partial.families[0]).toMatchObject({ complete: 4, uncoveredOrgs: 1, eligible: false });
+    expect(partial.reasons).toEqual(['org-uncovered']);
+
+    // A scope exclusion carries a sign-off only when the manifest lists its alias.
+    const { manifest } = seed();
+    const plain = receiptFor(manifest, exports, faithfulCandidate(exports, manifest.orgs));
+    expect(plain.excluded).toMatchObject([{ disposition: 'excluded', signOff: null }]);
+    const alias = plain.excluded[0].record;
+    const signed = parseManifest(manifestText(texts, { exclusionSignOffs: [alias] }));
+    expect(
+      receiptFor(signed, exports, faithfulCandidate(exports, signed.orgs)).excluded,
+    ).toMatchObject([{ record: alias, signOff: 'owner' }]);
+  });
+
+  it('M2: counts a receipt only with the newest approved snapshot of every store', () => {
+    const { a, b } = seedConfigs();
+    const a1 = exportText(STORE_A, 1, a);
+    const a2 = exportText(STORE_A, 2, a, '2026-12-14T10:30:00.000Z');
+    const b1 = exportText(STORE_B, 1, b);
+    const manifest = parseManifest(manifestText([a1, a2, b1]));
+    const older = [parseExport(a1, manifest), parseExport(b1, manifest)];
+    const receipt = receiptFor(manifest, older, faithfulCandidate(older, manifest.orgs));
+    expect(receipt.status).toBe('incomplete');
+    expect(receipt.families[0].eligible).toBe(false);
+    expect(receipt.sources.map((item) => item.evidence)).toEqual(['superseded', 'current']);
+    expect(receipt.reasons).toEqual(['source-superseded']);
+    expect(advancementStatus(receipt, [], NOW).eligible).toBe(false);
+    const newest = [parseExport(a2, manifest), parseExport(b1, manifest)];
+    expect(receiptFor(manifest, newest, faithfulCandidate(newest, manifest.orgs)).status).toBe(
+      'complete',
+    );
+  });
+
+  it('M3: binds the destination to one host and port and the exact database the driver opens', () => {
+    const W = 'SPEC204_SHADOW_WRITER_URL';
+    const A = 'SPEC204_SHADOW_ADMIN_URL';
+    const attempt = (envOverrides: Record<string, string>, entry: Record<string, unknown> = {}) =>
+      code(() =>
+        resolveDestination('spec204-candidate-fixture', registryText(root, entry), {
+          ...env,
+          ...envOverrides,
+        }),
+      );
+    for (const url of [
+      // percent-encoded name: the driver would open `spec204%5Fshadow%5Funit`
+      'postgres://spec204_shadow_writer:x@127.0.0.1:1/spec204%5Fshadow%5Funit',
+      // multi-host: the driver would try the second host too
+      'postgres://spec204_shadow_writer:x@127.0.0.1,db.invalid:1/spec204_shadow_unit',
+      // no port: the driver would fall through to PGPORT
+      'postgres://spec204_shadow_writer:x@127.0.0.1/spec204_shadow_unit',
+      // another host or port than the registry entry binds
+      'postgres://spec204_shadow_writer:x@127.0.0.2:1/spec204_shadow_unit',
+      'postgres://spec204_shadow_writer:x@127.0.0.1:2/spec204_shadow_unit',
+    ])
+      expect([url, attempt({ [W]: url })]).toEqual([url, 'destination-invalid']);
+    // An admin URL without a user would fall through to PGUSER or the OS user.
+    expect(attempt({ [A]: 'postgres://127.0.0.1:1/spec204_shadow_unit' })).toBe(
+      'destination-invalid',
+    );
+    // The registry may only bind a host the code allowlist pins for this ID.
+    const remote = 'postgres://spec204_shadow_writer:x@db.invalid:1/spec204_shadow_unit';
+    expect(attempt({ [W]: remote, [A]: remote }, { host: 'db.invalid' })).toBe(
+      'destination-invalid',
+    );
+    // Any canonical connection on the same host:port means the candidate is not separate.
+    for (const name of ['SUPABASE_DB_URL', 'STOCK_PREFLIGHT_DB_URL', 'FACES_AUDIT_DATABASE_URL'])
+      expect([name, attempt({ [name]: 'postgres://app@127.0.0.1:1/postgres' })]).toEqual([
+        name,
+        'canonical-destination',
+      ]);
+    // URL variables must be SPEC204_SHADOW_* names.
+    expect(attempt({ OTHER_URL: env[W] }, { writerUrlEnv: 'OTHER_URL' })).toBe('registry-invalid');
+
+    // The driver receives explicit options, so PG* variables cannot redirect it.
+    const keys = ['PGHOST', 'PGPORT', 'PGUSER', 'PGDATABASE'] as const;
+    const saved = keys.map((key) => process.env[key]);
+    Object.assign(process.env, {
+      PGHOST: 'db.invalid',
+      PGPORT: '6543',
+      PGUSER: 'postgres',
+      PGDATABASE: 'postgres',
+    });
+    try {
+      const destination = resolveDestination('spec204-candidate-fixture', registryText(root), env);
+      for (const [target, user] of [
+        [destination.writer, 'spec204_shadow_writer'],
+        [destination.admin, 'owner'],
+      ] as const) {
+        const sql = connectCandidate(target);
+        const { host, port, database, user: driverUser } = sql.options;
+        expect({ host, port, database, user: driverUser }).toEqual({
+          host: ['127.0.0.1'],
+          port: [1],
+          database: 'spec204_shadow_unit',
+          user,
+        });
+        void sql.end();
+      }
+    } finally {
+      keys.forEach((key, index) => {
+        if (saved[index] === undefined) delete process.env[key];
+        else process.env[key] = saved[index];
+      });
+    }
+  });
+
+  it('imports only node:crypto, node:fs, node:path, postgres and the pure channel projection', () => {
     const here = dirname(new URL(import.meta.url).pathname);
     const entries = ['cli.ts', 'job.ts', 'storage.ts', 'contract.ts'].map((file) =>
       join(here, file),
@@ -379,18 +511,23 @@ describe('spec204 shadow contract', () => {
     const seen = new Set<string>();
     const external = new Set<string>();
     const queue = [...entries];
+    // Every static form: `import … from`, `export … from` and side-effect `import '…'`,
+    // with either quote. Dynamic import and require are refused outright below.
+    const specifiers = /(?:^|[\s;])(?:import|export)\s+(?:[^'";]*?\sfrom\s*)?(['"])([^'"]+)\1/g;
     while (queue.length) {
       const file = queue.pop()!;
       if (seen.has(file)) continue;
       seen.add(file);
       const source = readFileSync(file, 'utf8');
-      for (const [, specifier] of source.matchAll(/(?:import|export)[^'"]*?from\s+'([^']+)'/g)) {
+      for (const [, , specifier] of source.matchAll(specifiers)) {
         if (specifier.startsWith('.')) queue.push(resolve(dirname(file), `${specifier}.ts`));
-        else external.add(specifier.startsWith('node:') ? 'node:*' : specifier);
+        else external.add(specifier);
       }
-      expect(source).not.toMatch(/\bimport\(/);
+      expect(source).not.toMatch(/\bimport\s*\(/);
+      expect(source).not.toMatch(/\brequire\s*\(/);
     }
-    expect([...external].sort()).toEqual(['node:*', 'postgres']);
+    // An exact set: no node:net, node:http, node:child_process or any other module.
+    expect([...external].sort()).toEqual(['node:crypto', 'node:fs', 'node:path', 'postgres']);
     const files = [...seen].map((file) => file.slice(file.indexOf('src/'))).sort();
     expect(files).toEqual([
       'src/server/ops/spec204-shadow/cli.ts',
@@ -410,10 +547,11 @@ describe('spec204 shadow contract', () => {
       'reconcileOrgConfig',
       'publishChannel',
       'signalChannelChange',
-      'fetch(',
       'getCoreDb',
       'withOrgCore',
     ])
       expect(closure).not.toContain(forbidden);
+    // Network and process reach other than the postgres driver, in any spelling.
+    expect(closure).not.toMatch(/\bfetch\b|WebSocket|\bBun\.|XMLHttpRequest|EventSource/);
   });
 });
