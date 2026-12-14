@@ -255,3 +255,17 @@ describe('business corpus job cursor', () => {
     );
   });
 });
+
+it('advances a paused Gmail corpus cursor without database, embeddings, or failure work', async () => {
+  let domainIndex = 0;
+  while (businessDomainAt(domainIndex) !== 'email' && businessDomainAt(domainIndex)) domainIndex++;
+  expect(businessDomainAt(domainIndex)).toBe('email');
+  const result = await advance({ tenantId: 'fixture', cursor: JSON.stringify({ domainIndex }) });
+  expect(result).toMatchObject({
+    done: false,
+    cursor: { domainIndex: domainIndex + 1, domainCursor: null },
+  });
+  expect(getCoreDb).not.toHaveBeenCalled();
+  expect(backfillBusinessKnowledgeDomain).not.toHaveBeenCalled();
+  expect(recordBusinessKnowledgeDomainError).not.toHaveBeenCalled();
+});

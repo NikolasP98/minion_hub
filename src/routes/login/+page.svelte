@@ -5,6 +5,7 @@
 </script>
 
 <script lang="ts">
+  import { googleIdentityOptions } from '$lib/utils/google-identity-options';
   import { getBranding } from '$lib/branding.svelte';
   import { goto } from '$lib/navigation';
   import { page } from '$app/state';
@@ -147,12 +148,7 @@
       const supabase = supabaseBrowser();
       const { error: oauthError } = await supabase.auth.signInWithOAuth({
         provider: 'google',
-        options: {
-          redirectTo: `${window.location.origin}/auth/callback`,
-          queryParams: { access_type: 'offline', prompt: 'consent' },
-          scopes:
-            'email profile https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/calendar.events',
-        },
+        options: googleIdentityOptions(`${window.location.origin}/auth/callback`),
       });
       if (oauthError) error = oauthError.message;
     } catch {
