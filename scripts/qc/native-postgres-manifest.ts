@@ -562,7 +562,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'spec204 shadow compare against PostgreSQL refuses a canonical destination selector and registry entries that point at canonical storage',
         'spec204 shadow compare against PostgreSQL grants the run role no canonical access and canonical roles no candidate access',
         'spec204 shadow compare against PostgreSQL leaves canonical rows and resolved API results unchanged when the candidate fails during Hub traffic',
-        'spec204 shadow compare against PostgreSQL stops a run: an in-flight write rolls back, the role loses writes and advancement ends',
+        'spec204 shadow compare against PostgreSQL stops a run: an in-flight write rolls back or commits before stop returns, the role loses writes and advancement ends',
         'spec204 shadow compare against PostgreSQL discards candidate data and keeps the redacted receipt',
         'spec204 shadow compare against PostgreSQL expires a run: refuses access, deletes candidate data and ends eligibility',
         'spec204 shadow compare against PostgreSQL makes zero canonical config, claim, notification, job or dispatch writes, no fetch calls and dials only the loopback test server',

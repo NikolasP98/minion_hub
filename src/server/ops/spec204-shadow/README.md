@@ -28,13 +28,13 @@ stdout prints one JSON result line. stderr prints counts and codes only. Exit `0
 
 ## Inputs
 
-- **Manifest**: run identity (`cohort`, `runId`), the destination ID, exact Hub and Gateway revisions, the logical binding revision, approved source stores and orgs, and the sha256 of every approved export. It also holds the evidence window, `expiresAt` and `exclusionSignOffs`: the record aliases (from an earlier receipt) of excluded or quarantined records the owner signed off. See `fixture.ts` for the shape.
+- **Manifest**: run identity (`cohort`, `runId`), the destination ID, exact Hub and Gateway revisions, the logical binding revision, approved source stores and orgs, and the sha256 of every approved export. It also holds the evidence window, `expiresAt` and `exclusionSignOffs`: the record aliases (from an earlier receipt) of excluded or quarantined records the owner signed off. Aliases are computed with `SPEC204_SHADOW_ALIAS_KEY`, so sign-offs stop matching after that key rotates. See `fixture.ts` for the shape.
 - **Destinations**: the operator-installed registry. It maps a destination ID to `SPEC204_SHADOW_*` environment variable _names_ for the run-role and admin URLs, the exact `host` and `port` both URLs must use, the run role and an absolute receipt root. The job accepts only IDs in the fixed allowlist in `contract.ts`, and only the hosts that allowlist pins for each ID. Before it opens any connection it refuses:
   - a missing, unknown or canonical destination, or a canonical connection variable;
   - a URL with another host or port, a host list, no port, no user, percent-encoding outside the password, or a database outside `spec204_shadow_*`;
-  - a `host:port` equal to that of any canonical connection variable set in the environment (`SUPABASE_DB_URL`, `DATABASE_URL`, `STOCK_PREFLIGHT_DB_URL`, …): the candidate must be a separate cluster.
+  - a `host:port` equal to that of any canonical connection variable set in the environment (`SUPABASE_DB_URL`, `DATABASE_URL`, `STOCK_PREFLIGHT_DB_URL`, …). This is a backstop only. It compares host strings literally and does not resolve DNS, so an IP against a name, a pooler against its direct host or a CNAME does not match. It cannot prove the clusters are separate. The control is the host list `contract.ts` pins for each destination ID.
 
-  The driver gets host, port, database, user and password as explicit options, so `PG*` variables cannot redirect it. After connecting, the job also checks the database marker `spec204-shadow-candidate:v1`.
+  The driver gets host, port, database, user and password as explicit options, so `PG*` variables cannot redirect it to another server or database. An empty password still falls back to `PGPASSWORD`. Commas are refused anywhere in a URL, so percent-encode a `,` in a password. After connecting, the job also checks the database marker `spec204-shadow-candidate:v1`.
 
 - **Exports**: `spec204-source-export` v1 files, one per source store snapshot. An export is admitted only if its exact bytes match an approved sha256. Its sha256 is the source revision. Candidate keys are `(source store, type/account)`, so equal legacy keys in two stores never collide.
 - **`SPEC204_SHADOW_ALIAS_KEY`**: 32–64 bytes of hex used to compute the receipt's org and record aliases. Never store it with the receipt.
@@ -50,9 +50,9 @@ The receipt is written to `<receiptRoot>/spec204/shadow/<cohort>/<run-id>/receip
 
 Accounts with missing or shared ownership are quarantined and block eligibility. Accounts owned by an org outside the manifest are listed as excluded. Each excluded or quarantined entry carries its disposition and a `signOff`, which is the approver only when the manifest lists that record alias; it is never filled in automatically.
 
-The receipt is `complete` only for full agreed coverage of the approved scope. `reasons` lists what blocks it, as bounded codes: `error`, `candidate-unavailable`, `source-missing`, `source-superseded` (the export compared for a store is older than the newest snapshot the manifest approved for it), `quarantined`, `empty-scope` (nothing in scope was compared), `org-uncovered` (an approved org owns no complete record) and `findings`.
+The receipt is `complete` only for full agreed coverage of the approved scope. `reasons` lists what blocks it, as bounded codes: `error`, `candidate-unavailable`, `source-missing`, `source-superseded` (the export compared for a store is older than the newest snapshot the manifest approved for it), `quarantined`, `empty-scope` (nothing in scope was compared), `org-uncovered` (an approved org owns no complete record; an org whose accounts were all tombstoned counts as uncovered) and `findings`.
 
-`status` treats a receipt as eligible only when it is `complete`, unexpired, its evidence is still inside `evidenceMaxAgeSeconds`, and the run has no stop, discard or expiry record.
+`status` treats a receipt as eligible only when it is `complete`, unexpired, its evidence is still inside `evidenceMaxAgeSeconds`, the run has no stop, discard or expiry record, and the candidate's own stop gate reads open. `status` reads that gate (`run_control.stopped`) through the operator connection, and `compare` reads it before comparing. A lost or moved marker file therefore cannot make a stopped run count again. A gate that is stopped, absent (after discard or expiry) or unreadable adds `gate-stopped`, `gate-absent` or `gate-unreadable` and fails closed.
 
 ## Expiry
 

@@ -26,6 +26,7 @@ import {
   readCandidate,
   readMarkers,
   readReceipt,
+  readStopGate,
   revokeCandidate,
   runDirectory,
   writeMarker,
@@ -90,7 +91,9 @@ export async function runJob(input: JobInput): Promise<JobResult> {
     });
 
     if (command === 'status') {
-      const status = advancementStatus(readReceipt(directory), markers, now());
+      // Any failure to read the gate fails closed.
+      const gate = await readStopGate(destination, connect).catch(() => 'unreadable' as const);
+      const status = advancementStatus(readReceipt(directory), markers, now(), gate);
       return done(
         status.eligible ? 'eligible' : 'not-eligible',
         status.reasons,
@@ -149,6 +152,8 @@ export async function runJob(input: JobInput): Promise<JobResult> {
       candidate = await readCandidate(destination, connect);
     } catch (caught) {
       if (!(caught instanceof ShadowRefusal)) throw caught;
+      // The candidate's own gate says stopped: keep the last receipt, write no new one.
+      if (caught.code === 'run-stopped') return refused(command, 'run-stopped');
       error ??= caught.code;
     }
     const latest = new Map<string, SourceExport>();

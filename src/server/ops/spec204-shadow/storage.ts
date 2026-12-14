@@ -18,12 +18,17 @@ import {
   type ResolvedDestination,
   type RunMarker,
   type SourceExport,
+  type StopGate,
   type WriteSummary,
 } from './contract';
 
 export type Connect = (target: ConnectionTarget) => postgres.Sql;
 
-/** Explicit options only: no URL for the driver to re-parse and no PG* fallthrough. */
+/**
+ * Explicit host, port, database and user, so no PG* variable can redirect the connection.
+ * An empty password still falls back to PGPASSWORD, and PGTARGETSESSIONATTRS still applies;
+ * neither can change which server or database is opened.
+ */
 export const connectCandidate: Connect = (target) =>
   postgres({
     host: target.host,
@@ -206,6 +211,10 @@ export async function readCandidate(
   connect: Connect = connectCandidate,
 ): Promise<CandidateState> {
   return withCandidate(connect, destination.writer, async (sql) => {
+    // A stopped candidate is never compared, even if the local stop record was lost.
+    const [gate] = await sql<{ stopped: boolean }[]>`
+      select stopped from spec204_shadow.run_control`.catch(bounded('candidate-unavailable'));
+    if (!gate || gate.stopped) throw new ShadowRefusal('run-stopped');
     const rows = await sql<
       {
         family: 'channels';
@@ -239,6 +248,26 @@ export async function readCandidate(
         revision: row.revision,
       })),
     };
+  });
+}
+
+/**
+ * The candidate's stop gate as the operator connection sees it. A missing gate row reads as
+ * stopped; a dropped schema (discard or expiry) reads as absent.
+ */
+export async function readStopGate(
+  destination: ResolvedDestination,
+  connect: Connect = connectCandidate,
+): Promise<Exclude<StopGate, 'unreadable'>> {
+  return withCandidate(connect, destination.admin, async (sql) => {
+    const [table] = await sql<{ present: boolean }[]>`
+      select to_regclass('spec204_shadow.run_control') is not null as present`.catch(
+      bounded('candidate-unavailable'),
+    );
+    if (!table?.present) return 'absent';
+    const [gate] = await sql<{ stopped: boolean }[]>`
+      select stopped from spec204_shadow.run_control`.catch(bounded('candidate-unavailable'));
+    return gate && !gate.stopped ? 'open' : 'stopped';
   });
 }
 

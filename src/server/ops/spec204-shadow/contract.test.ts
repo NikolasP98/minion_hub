@@ -16,7 +16,7 @@ import {
   type SourceExport,
 } from './contract';
 import { runJob, type Command } from './job';
-import { connectCandidate } from './storage';
+import { connectCandidate, runDirectory, writeReceipt } from './storage';
 import {
   ALIAS_KEY,
   exportText,
@@ -381,6 +381,30 @@ describe('spec204 shadow contract', () => {
     expect(advancementStatus(null, [], NOW).reasons).toEqual(['no-receipt']);
   });
 
+  it('r2-m1: status fails closed when the candidate stop gate cannot be read', async () => {
+    const { texts, manifest, exports } = seed();
+    const runManifest = manifestText(texts, { runId: 'run-status' });
+    const directory = runDirectory(root, 'synthetic', 'run-status');
+    writeReceipt(
+      directory,
+      receiptFor(manifest, exports, faithfulCandidate(exports, manifest.orgs)),
+    );
+    const connect = vi.fn(() => {
+      throw new Error('candidate down');
+    });
+    const result = await runJob({
+      command: 'status',
+      manifestText: runManifest,
+      registryText: registryText(root),
+      exportTexts: [],
+      env,
+      now: () => NOW,
+      connect,
+    });
+    expect([result.code, result.reasons]).toEqual(['not-eligible', ['gate-unreadable']]);
+    expect(connect).toHaveBeenCalledTimes(1);
+  });
+
   it('M1: never counts an empty or partly covered scope as complete, and never signs off by itself', () => {
     const { texts, exports } = seed();
     const wrongOrgs = parseManifest(
@@ -467,6 +491,12 @@ describe('spec204 shadow contract', () => {
         name,
         'canonical-destination',
       ]);
+    // r2-m2: that host:port check is a literal backstop and resolves no names; a canonical URL
+    // spelled `localhost` does not match a 127.0.0.1 candidate. The control is the pinned host
+    // list, which refuses any host it does not name, including `localhost` itself.
+    expect(attempt({ DATABASE_URL: 'postgres://app@localhost:1/postgres' })).toBe('accepted');
+    const named = 'postgres://spec204_shadow_writer:x@localhost:1/spec204_shadow_unit';
+    expect(attempt({ [W]: named, [A]: named }, { host: 'localhost' })).toBe('destination-invalid');
     // URL variables must be SPEC204_SHADOW_* names.
     expect(attempt({ OTHER_URL: env[W] }, { writerUrlEnv: 'OTHER_URL' })).toBe('registry-invalid');
 
