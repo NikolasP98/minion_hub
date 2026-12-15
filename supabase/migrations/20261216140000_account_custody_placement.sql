@@ -7,6 +7,8 @@
 --
 -- Drain (item 11): the holder moves its row from `held` to `draining` before it stops
 -- admission; `account_custody_release` already accepts a draining row.
+--
+-- Undo: supabase/scripts/2026-12-16-account-custody-placement-rollback.sql.
 
 create table if not exists public.account_custody_target_release (
   environment text primary key check (environment in ('dev', 'prd')),
@@ -112,6 +114,9 @@ begin
 
   perform pg_advisory_xact_lock(
     hashtextextended('account_custody:place:' || p_org::text || ':' || p_environment, 0));
+  -- TODO(handoff): both counts are per org (one org per gateway token today), so a replica
+  -- serving many orgs can look least loaded to each (review 862-m3). Count across orgs once
+  -- the pool binding lands; ledger: meta proposals/2026-12-15-spec204-slice3-custody-open-items.md item 1.
   select count(*) into v_mine from public.account_custody c
    where c.org_id = p_org and c.environment = p_environment and c.mode = 'managed'
      and c.state in ('held', 'draining')
@@ -177,9 +182,44 @@ begin
 end
 $$;
 
+-- Spec item 4: once the update controller records a target release, only a replica on that
+-- release may acquire. The target row is read FOR SHARE in the acquire's own transaction, so a
+-- concurrent set_target_release waits for this acquire or is seen by it (review 862-m2).
+-- Outcomes: account_custody_acquire's, plus not_target_release.
+create or replace function public.account_custody_acquire_on_target(
+  p_org uuid,
+  p_plugin text,
+  p_account text,
+  p_environment text,
+  p_claim text,
+  p_gateway uuid,
+  p_holder jsonb,
+  p_expected_generation bigint,
+  p_ttl_seconds integer
+) returns table (outcome text, generation bigint)
+language plpgsql
+set search_path = public, pg_temp
+as $$
+declare
+  v_target text;
+begin
+  select t.release_id into v_target from public.account_custody_target_release t
+   where t.environment = p_environment for share;
+  if v_target is not null and v_target is distinct from p_holder ->> 'release' then
+    return query select 'not_target_release'::text, null::bigint;
+    return;
+  end if;
+  return query select a.outcome, a.generation from public.account_custody_acquire(
+    p_org, p_plugin, p_account, p_environment, p_claim, p_gateway, p_holder,
+    p_expected_generation, p_ttl_seconds) a;
+end
+$$;
+
 revoke all on function public.account_custody_set_target_release(text, text)
   from public, anon, authenticated;
 revoke all on function public.account_custody_place(uuid, text, jsonb, boolean, boolean)
   from public, anon, authenticated;
 revoke all on function public.account_custody_drain(uuid, text, text, text, jsonb, bigint)
+  from public, anon, authenticated;
+revoke all on function public.account_custody_acquire_on_target(uuid, text, text, text, text, uuid, jsonb, bigint, integer)
   from public, anon, authenticated;

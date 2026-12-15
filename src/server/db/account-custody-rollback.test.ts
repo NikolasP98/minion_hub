@@ -10,6 +10,10 @@ const STEPS: Array<[migration: string, rollback: string]> = [
     '20261216130000_whatsapp_credential_replica.sql',
     '2026-12-16-whatsapp-credential-replica-rollback.sql',
   ],
+  [
+    '20261216140000_account_custody_placement.sql',
+    '2026-12-16-account-custody-placement-rollback.sql',
+  ],
 ];
 
 const file = (dir: string, name: string) =>

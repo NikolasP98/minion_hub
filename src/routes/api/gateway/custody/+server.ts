@@ -143,15 +143,10 @@ export const POST: RequestHandler = async ({ locals, request }) => {
       return json({ outcome: 'not_owned', generation: null, ttlSeconds: TTL_SECONDS });
     }
     // Spec item 4: once the update controller records a target release, only a replica on
-    // that release may acquire. Holders on an older release keep renewing until they drain.
-    const target = await db.execute<{ release_id: string }>(sql`
-      select release_id from account_custody_target_release where environment = ${environment}
-    `);
-    if (target.length === 1 && target[0].release_id !== holder.release) {
-      return json({ outcome: 'not_target_release', generation: null, ttlSeconds: TTL_SECONDS });
-    }
+    // that release may acquire (checked inside the acquire transaction). Holders on an
+    // older release keep renewing until they drain.
     const rows = await db.execute<{ outcome: string; generation: string | number | null }>(sql`
-      select outcome, generation from account_custody_acquire(
+      select outcome, generation from account_custody_acquire_on_target(
         ${orgId}::uuid, ${plugin}, ${accountId}, ${environment}, ${claim}, ${gatewayId}::uuid,
         ${holderJson}::text::jsonb, ${expected}::bigint, ${TTL_SECONDS}::int)
     `);
