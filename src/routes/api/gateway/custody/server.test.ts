@@ -25,6 +25,8 @@ const pool = '30000000-0000-4000-8000-000000000204';
 const legacy = '30000000-0000-4000-8000-000000000205';
 const devGw = '30000000-0000-4000-8000-000000000206';
 const number = '51900000204';
+const otherOrg = '10000000-0000-4000-8000-000000000205';
+const otherGw = '30000000-0000-4000-8000-000000000207';
 const taskA = {
   node: 'node-a',
   task: 'task-a',
@@ -43,13 +45,13 @@ const taskB = {
 const migration = (file: string) =>
   readFileSync(new URL(`../../../../../supabase/migrations/${file}`, import.meta.url), 'utf8');
 
-async function custody(body: Record<string, unknown>, serverId = 'srv-pool') {
+async function custody(body: Record<string, unknown>, serverId = 'srv-pool', tenantId = org) {
   const request = new Request('http://localhost/api/gateway/custody', {
     method: 'POST',
     body: JSON.stringify(body),
   });
   const res = (await POST({
-    locals: { serverId, tenantCtx: { tenantId: org } },
+    locals: { serverId, tenantCtx: { tenantId } },
     request,
   } as never)) as Response;
   return res.json();
@@ -115,6 +117,8 @@ beforeEach(async () => {
   vi.clearAllMocks();
   mocks.limit.mockReturnValue(true);
   await db.exec(`truncate account_custody, whatsapp_number_claims; delete from gateway;
+    delete from channels; insert into channels values ('whatsapp', '${pool}', '${number}', '${org}');
+    insert into gateway values ('${otherGw}','srv-other','${otherOrg}','other','prd');
     insert into gateway values ('${pool}','srv-pool','${org}','pool','prd'),
                                ('${legacy}','srv-legacy','${org}','legacy','prd'),
                                ('${devGw}','srv-dev','${org}','dev','dev');`);
@@ -220,6 +224,31 @@ describe('POST /api/gateway/custody (spec 204 S3-T1)', () => {
     expect(await claim('srv-legacy', number, 'release')).toEqual({ released: true });
     // Acquire never converts an observe row.
     expect(await acquire(taskA, 1)).toMatchObject({ outcome: 'observe' });
+  });
+
+  it("another org cannot take custody of a number it does not own, and its rows never gate the owner's claim", async () => {
+    const foreign = (expectedGeneration = 0) =>
+      custody(
+        {
+          action: 'acquire',
+          plugin: 'whatsapp',
+          accountId: number,
+          providerClaim: number,
+          expectedGeneration,
+          holder: taskB,
+        },
+        'srv-other',
+        otherOrg,
+      );
+    expect(await foreign()).toMatchObject({ outcome: 'not_owned', generation: null });
+    // A number nobody owns yet (first pairing) is not custody material either.
+    await db.exec(`delete from channels`);
+    expect(await acquire(taskA)).toMatchObject({ outcome: 'not_owned' });
+    await db.exec(`insert into channels values ('whatsapp', '${pool}', '${number}', '${org}');
+      insert into account_custody (org_id, plugin, account_id, environment, provider_claim, mode,
+        state, generation) values ('${otherOrg}', 'whatsapp', 'x', 'prd', '${number}', 'managed',
+        'released', 1)`);
+    expect(await claim('srv-legacy')).toEqual({ claimed: true });
   });
 
   it('rejects incomplete holders and bad bodies; a session caller is refused', async () => {

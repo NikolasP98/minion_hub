@@ -188,6 +188,12 @@ export const POST: RequestHandler = async ({ locals, request }) => {
     from account_custody a
     where a.plugin = 'whatsapp' and a.environment = 'prd' and a.mode = 'managed'
       and a.provider_claim = ${number}
+      -- Only a custody row of the org that owns the number gates it.
+      and exists (
+        select 1 from channels ch
+         where ch.type = 'whatsapp' and ch.tenant_id = a.org_id
+           and regexp_replace(ch.account_id, '[^0-9]', '', 'g') = ${number}
+      )
     limit 1
   `);
   if (custody.length === 1) {

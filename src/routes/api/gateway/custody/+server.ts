@@ -13,7 +13,7 @@ import { checkRateLimit } from '$server/auth/rate-limit';
  * channel. Auth = the gateway server token + x-minion-server-id, as for /whatsapp/claim.
  *
  *   { action: 'acquire', plugin, accountId, providerClaim, expectedGeneration, holder }
- *     → { outcome: 'acquired' | 'held' | 'observe' | 'stale_generation' | 'claim_conflict' | 'invalid', generation }
+ *     → { outcome: 'acquired' | 'held' | 'observe' | 'stale_generation' | 'claim_conflict' | 'not_owned' | 'invalid', generation }
  *   { action: 'renew', plugin, accountId, generation, holder } → { outcome: 'renewed' | 'refused' }
  *   { action: 'release', plugin, accountId, generation, holder, final? } → { outcome: 'released' | 'refused' }
  *
@@ -92,6 +92,27 @@ export const POST: RequestHandler = async ({ locals, request }) => {
     const expected = generationOf(body?.expectedGeneration);
     if (!/^[0-9]{3,20}$/.test(claim) || expected === null) {
       throw error(400, 'providerClaim and expectedGeneration are required');
+    }
+    // Custody exists only for an account the caller's org already owns in the Hub: a
+    // WhatsApp number on one of its channel rows, or its Telegram channel row. Without this
+    // an authenticated gateway could create a custody row for another org's number and so
+    // block that org's claims.
+    const owned = await db.execute<{ owned: boolean }>(
+      plugin === 'whatsapp'
+        ? sql`select exists (
+            select 1 from channels where type = 'whatsapp' and tenant_id = ${orgId}::uuid
+              and regexp_replace(account_id, '[^0-9]', '', 'g') = ${claim}
+          ) and not exists (
+            select 1 from channels where type = 'whatsapp' and tenant_id <> ${orgId}::uuid
+              and regexp_replace(account_id, '[^0-9]', '', 'g') = ${claim}
+          ) as owned`
+        : sql`select exists (
+            select 1 from channels where type = 'telegram' and tenant_id = ${orgId}::uuid
+              and account_id = ${accountId}
+          ) as owned`,
+    );
+    if (owned[0]?.owned !== true) {
+      return json({ outcome: 'not_owned', generation: null, ttlSeconds: TTL_SECONDS });
     }
     const rows = await db.execute<{ outcome: string; generation: string | number | null }>(sql`
       select outcome, generation from account_custody_acquire(
