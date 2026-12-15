@@ -13,6 +13,8 @@
 --
 -- Nothing writes these tables until a Gateway enables the per-slot upload flag, which
 -- defaults to off.
+--
+-- Undo: supabase/scripts/2026-12-16-whatsapp-credential-replica-rollback.sql.
 
 create table if not exists public.whatsapp_credential_replica (
   org_id      uuid not null,
@@ -22,8 +24,10 @@ create table if not exists public.whatsapp_credential_replica (
   kind        text not null check (kind in ('snapshot', 'delta')),
   key_version integer not null check (key_version >= 1),
   nonce       bytea not null check (octet_length(nonce) = 12),
-  ciphertext  bytea not null check (octet_length(ciphertext) between 17 and 8388608),
-  -- sha256(nonce || ciphertext): a retried entry must be byte-identical.
+  -- 3 MiB: one entry plus its JSON must fit Vercel's 4.5 MB request limit (review 861-m3).
+  ciphertext  bytea not null check (octet_length(ciphertext) between 17 and 3145728),
+  -- sha256(nonce || ciphertext): a retried entry must be byte-identical, with the same kind
+  -- and key version.
   digest      text not null check (digest ~ '^[0-9a-f]{64}$'),
   created_at  timestamptz not null default now(),
   primary key (org_id, slot, generation, seq),
@@ -129,7 +133,7 @@ declare
   v_nonce bytea;
   v_cipher bytea;
   v_digest text;
-  v_existing text;
+  v_existing public.whatsapp_credential_replica;
   v_outcome text := 'ok';
 begin
   if jsonb_typeof(p_entries) <> 'array' or jsonb_array_length(p_entries) > 500 then
@@ -163,9 +167,12 @@ begin
     v_cipher := decode(e ->> 'ciphertext', 'base64');
     v_digest := encode(sha256(v_nonce || v_cipher), 'hex');
     if v_seq <= w.acked_seq then
-      select r.digest into v_existing from public.whatsapp_credential_replica r
+      select * into v_existing from public.whatsapp_credential_replica r
        where r.org_id = p_org and r.slot = p_slot and r.generation = p_generation and r.seq = v_seq;
-      if v_existing is distinct from v_digest then
+      -- A retry must match in full: kind and key version too (review 861-m4).
+      if v_existing.digest is distinct from v_digest
+         or v_existing.kind is distinct from e ->> 'kind'
+         or v_existing.key_version is distinct from (e ->> 'keyVersion')::integer then
         v_outcome := 'conflict';
         exit;
       end if;
@@ -245,9 +252,10 @@ begin
     return;
   end if;
   select * into w from public.whatsapp_credential_watermark x
-   where x.org_id = p_org and x.slot = p_slot and x.generation < p_generation
-     and x.account_id = p_account and x.environment = p_environment
-   order by x.generation desc limit 1;
+   -- Only the previous holder's generation (acquire advances by exactly one). An older one
+   -- would restore state that generation p_generation - 1 changed (review 861-m1).
+   where x.org_id = p_org and x.slot = p_slot and x.generation = p_generation - 1
+     and x.account_id = p_account and x.environment = p_environment;
   if not found then
     return query select 'none'::text, null::bigint, null::bigint, null::bigint;
     return;

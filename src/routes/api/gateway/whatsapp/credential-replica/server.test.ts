@@ -80,6 +80,7 @@ const append = (holder: object, generation: number, entries: object[]) =>
   replica({ action: 'append', holder, generation, entries });
 
 beforeAll(async () => {
+  process.env.ACCOUNT_CUSTODY_ROUTES = '1';
   await db.exec(`
     create role anon; create role authenticated;
     create table public.gateway (id uuid primary key, legacy_server_id text, org_id uuid, name text not null, channel text not null default 'prd');
@@ -90,7 +91,10 @@ beforeAll(async () => {
   await db.exec(migration('20261216120000_account_custody.sql'));
   await db.exec(migration('20261216130000_whatsapp_credential_replica.sql'));
 });
-afterAll(() => db.close());
+afterAll(() => {
+  delete process.env.ACCOUNT_CUSTODY_ROUTES;
+  return db.close();
+});
 beforeEach(async () => {
   vi.clearAllMocks();
   mocks.limit.mockReturnValue(true);
@@ -116,6 +120,11 @@ describe('POST /api/gateway/whatsapp/credential-replica (spec 204 S3-T2)', () =>
     expect(await append(taskA, 1, [entry(5), entry(4)])).toEqual({ outcome: 'ok', ackedSeq: 5 });
     // Different bytes at an acknowledged position never overwrite it.
     expect(await append(taskA, 1, [entry(3, 99)])).toEqual({ outcome: 'conflict', ackedSeq: 5 });
+    // Same bytes under another key version or kind is a conflict too (review 861-m4).
+    expect(await append(taskA, 1, [{ ...entry(3), keyVersion: 2 }])).toEqual({
+      outcome: 'conflict',
+      ackedSeq: 5,
+    });
     const rows = await db.query<{ n: number }>(
       'select count(*)::int as n from whatsapp_credential_replica',
     );
@@ -218,6 +227,29 @@ describe('POST /api/gateway/whatsapp/credential-replica (spec 204 S3-T2)', () =>
     expect(restored.keys).toEqual([{ keyVersion: 1, wrappedKey: wrapped }]);
   });
 
+  it('restores only from the previous generation, never an older one (review 861-m1)', async () => {
+    const release = (holder: object, generation: number) =>
+      custody({
+        action: 'release',
+        holder,
+        generation,
+        final: { credential: 3, operation: 0, ledger: 0 },
+      });
+    expect(await append(taskA, 1, [entry(1), entry(2), entry(3)])).toMatchObject({ ackedSeq: 3 });
+    expect(await release(taskA, 1)).toMatchObject({ outcome: 'released' });
+    // Generation 2 uploads nothing and releases with the same final number.
+    expect(
+      await custody({ action: 'acquire', holder: taskB, expectedGeneration: 1 }),
+    ).toMatchObject({ generation: 2 });
+    expect(await release(taskB, 2)).toMatchObject({ outcome: 'released' });
+    expect(
+      await custody({ action: 'acquire', holder: taskA, expectedGeneration: 2 }),
+    ).toMatchObject({ generation: 3 });
+    expect(await replica({ action: 'restore', holder: taskA, generation: 3 })).toEqual({
+      outcome: 'none',
+    });
+  });
+
   it('restore with no earlier generation answers none', async () => {
     expect(await replica({ action: 'restore', holder: taskA, generation: 1 })).toEqual({
       outcome: 'none',
@@ -248,8 +280,48 @@ describe('POST /api/gateway/whatsapp/credential-replica (spec 204 S3-T2)', () =>
     await expect(replica({ action: 'drop', holder: taskA, generation: 1 })).rejects.toMatchObject({
       status: 400,
     });
+    // Review 861-m2: base64 Postgres cannot decode, or of the wrong size, never reaches SQL,
+    // and a constraint error becomes a 400 that logs nothing.
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (const bad of [
+      { nonce: 'A' },
+      { nonce: 'AAAA' },
+      { ciphertext: 'A' },
+      { ciphertext: 'AAAA' },
+    ]) {
+      await expect(
+        replica({
+          action: 'append',
+          holder: taskA,
+          generation: 1,
+          entries: [{ ...entry(1), ...bad }],
+        }),
+      ).rejects.toMatchObject({ status: 400 });
+    }
+    await expect(
+      replica({ action: 'put-key', holder: taskA, generation: 1, keyVersion: 1, wrappedKey: 'A' }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      replica({
+        action: 'append',
+        holder: taskA,
+        generation: 1,
+        entries: [{ ...entry(1), kind: 'delta' }],
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(logged).not.toHaveBeenCalled();
+    logged.mockRestore();
     const request = new Request('http://localhost/x', { method: 'POST', body: '{}' });
     await expect(POST({ locals: {}, request } as never)).rejects.toMatchObject({ status: 401 });
+  });
+
+  it('kill switch off: the route answers 404 (review X-m1)', async () => {
+    process.env.ACCOUNT_CUSTODY_ROUTES = '';
+    try {
+      await expect(append(taskA, 1, [entry(1)])).rejects.toMatchObject({ status: 404 });
+    } finally {
+      process.env.ACCOUNT_CUSTODY_ROUTES = '1';
+    }
   });
 
   it('keeps the tables away from anon and authenticated', async () => {
