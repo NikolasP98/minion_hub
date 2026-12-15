@@ -90,6 +90,7 @@ beforeAll(async () => {
   await db.exec(migration('20261209080000_whatsapp_dev_copies.sql'));
   await db.exec(migration('20261216120000_account_custody.sql'));
   await db.exec(migration('20261216130000_whatsapp_credential_replica.sql'));
+  await db.exec(migration('20261216140000_account_custody_placement.sql'));
 });
 afterAll(() => {
   delete process.env.ACCOUNT_CUSTODY_ROUTES;

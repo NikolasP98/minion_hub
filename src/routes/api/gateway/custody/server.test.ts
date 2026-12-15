@@ -117,6 +117,7 @@ beforeAll(async () => {
   await db.exec(migration('20261204120000_whatsapp_number_claims.sql'));
   await db.exec(migration('20261209080000_whatsapp_dev_copies.sql'));
   await db.exec(migration('20261216120000_account_custody.sql'));
+  await db.exec(migration('20261216140000_account_custody_placement.sql'));
 });
 afterAll(() => {
   delete process.env.ACCOUNT_CUSTODY_ROUTES;
@@ -125,7 +126,8 @@ afterAll(() => {
 beforeEach(async () => {
   vi.clearAllMocks();
   mocks.limit.mockReturnValue(true);
-  await db.exec(`truncate account_custody, whatsapp_number_claims; delete from gateway;
+  await db.exec(`truncate account_custody, whatsapp_number_claims, account_custody_target_release,
+      account_custody_replicas; delete from gateway;
     delete from channels; insert into channels values ('whatsapp', '${pool}', '${number}', '${org}');
     insert into gateway values ('${otherGw}','srv-other','${otherOrg}','other','prd');
     insert into gateway values ('${pool}','srv-pool','${org}','pool','prd'),
@@ -322,5 +324,145 @@ describe('POST /api/gateway/custody (spec 204 S3-T1)', () => {
     } finally {
       process.env.ACCOUNT_CUSTODY_ROUTES = '1';
     }
+  });
+});
+
+describe('placement and drain (spec 204 step 3.3, S3-T3 Hub part)', () => {
+  // Synthetic numbers; each is an account of the test org on the pool gateway.
+  const numbers = ['51900000214', '51900000224', '51900000234', '51900000244'];
+  const at = (task: string, release: string) => ({
+    node: `node-${task}`,
+    task,
+    container: `ctr-${task}`,
+    nonce: `boot-${task}`,
+    release,
+  });
+  const take = (holder: object, n: string, expectedGeneration = 0) =>
+    custody({
+      action: 'acquire',
+      plugin: 'whatsapp',
+      accountId: n,
+      providerClaim: n,
+      expectedGeneration,
+      holder,
+    });
+  const place = (holder: object, ready = true, draining = false) =>
+    custody({ action: 'place', holder, ready, draining });
+  const drain = (holder: object, n: string, generation: number) =>
+    custody({ action: 'drain', plugin: 'whatsapp', accountId: n, generation, holder });
+  const releaseAt = (holder: object, n: string, generation: number) =>
+    custody({
+      action: 'release',
+      plugin: 'whatsapp',
+      accountId: n,
+      generation,
+      holder,
+      final: { credential: 5, operation: 0, ledger: 0 },
+    });
+  const setTarget = (release: string) =>
+    db.query('select account_custody_set_target_release($1, $2)', ['prd', release]);
+
+  beforeEach(async () => {
+    for (const n of numbers) {
+      await db.query(`insert into channels values ('whatsapp', $1, $2, $3)`, [pool, n, org]);
+    }
+  });
+
+  it('offers nothing until a target release is recorded, and never to another release', async () => {
+    const a = at('a', 'r1');
+    expect(await take(a, numbers[0])).toMatchObject({ outcome: 'acquired', generation: 1 });
+    await drain(a, numbers[0], 1);
+    expect(await releaseAt(a, numbers[0], 1)).toEqual({ outcome: 'released' });
+    const c = at('c', 'r2');
+    expect(await place(c)).toEqual({ offers: [] });
+    await setTarget('r2');
+    expect(await place(a)).toEqual({ offers: [] });
+    expect(await place(c, false)).toEqual({ offers: [] });
+    expect(await place(c, true, true)).toEqual({ offers: [] });
+    expect(await place(at('d', 'r2'))).toEqual({
+      offers: [
+        { plugin: 'whatsapp', accountId: numbers[0], providerClaim: numbers[0], generation: 1 },
+      ],
+    });
+    // Acquire on an older release is refused once a target exists.
+    expect(await take(a, numbers[1])).toMatchObject({ outcome: 'not_target_release' });
+    expect(await take(c, numbers[1])).toMatchObject({ outcome: 'acquired' });
+  });
+
+  it('drain moves held to draining for the holder only; a draining replica is never offered work again this boot', async () => {
+    const a = at('a', 'r1');
+    expect(await take(a, numbers[0])).toMatchObject({ generation: 1 });
+    expect(await drain(at('b', 'r1'), numbers[0], 1)).toEqual({ outcome: 'refused' });
+    expect(await drain(a, numbers[0], 2)).toEqual({ outcome: 'refused' });
+    expect(await drain(a, numbers[0], 1)).toEqual({ outcome: 'draining' });
+    expect(await drain(a, numbers[0], 1)).toEqual({ outcome: 'draining' });
+    // Renewal keeps a draining row alive until release.
+    expect(
+      await custody({
+        action: 'renew',
+        plugin: 'whatsapp',
+        accountId: numbers[0],
+        generation: 1,
+        holder: a,
+      }),
+    ).toMatchObject({ outcome: 'renewed' });
+    expect(await releaseAt(a, numbers[0], 1)).toEqual({ outcome: 'released' });
+    await setTarget('r1');
+    expect(await place(a, true, true)).toEqual({ offers: [] });
+    // The same boot asking again as "not draining" is still treated as draining.
+    expect(await place(a)).toEqual({ offers: [] });
+    expect((await place(at('b', 'r1'))).offers).toHaveLength(1);
+  });
+
+  it('a roll moves each account exactly once, fewest-first, and never onto an old replica', async () => {
+    const oldA = at('a', 'r1');
+    const oldB = at('b', 'r1');
+    for (const n of numbers.slice(0, 3)) {
+      expect(await take(oldA, n)).toMatchObject({ outcome: 'acquired', generation: 1 });
+    }
+    expect(await take(oldB, numbers[3])).toMatchObject({ outcome: 'acquired', generation: 1 });
+    await setTarget('r2');
+    const newC = at('c', 'r2');
+    const newD = at('d', 'r2');
+    // Both new replicas are up before the old ones drain.
+    expect(await place(newC)).toEqual({ offers: [] });
+    expect(await place(newD)).toEqual({ offers: [] });
+    for (const n of numbers.slice(0, 3)) {
+      await drain(oldA, n, 1);
+      expect(await releaseAt(oldA, n, 1)).toEqual({ outcome: 'released' });
+    }
+    await drain(oldB, numbers[3], 1);
+    expect(await releaseAt(oldB, numbers[3], 1)).toEqual({ outcome: 'released' });
+
+    const moves: string[] = [];
+    for (let round = 0; round < 6; round++) {
+      for (const replica of [oldB, newC, newD]) {
+        for (const offer of (await place(replica)).offers) {
+          const got = await take(replica, offer.accountId, offer.generation);
+          if (got.outcome === 'acquired') moves.push(`${offer.accountId}->${replica.task}`);
+        }
+      }
+    }
+    expect(moves).toHaveLength(4);
+    expect(new Set(moves.map((m) => m.split('->')[0])).size).toBe(4);
+    expect(moves.some((m) => m.endsWith('->b'))).toBe(false);
+    const counts = await db.query<{ task: string; n: number }>(
+      `select holder_task_id as task, count(*)::int as n from account_custody
+        where state = 'held' group by 1 order by 1`,
+    );
+    expect(counts.rows).toEqual([
+      { task: 'c', n: 2 },
+      { task: 'd', n: 2 },
+    ]);
+    // No rebalancing within a release: nothing more is offered.
+    expect(await place(newC)).toEqual({ offers: [] });
+  });
+
+  it('never offers an expired held row', async () => {
+    const a = at('a', 'r1');
+    expect(await take(a, numbers[0])).toMatchObject({ generation: 1 });
+    await db.exec(`update account_custody set expires_at = now() - interval '1 hour'`);
+    await setTarget('r1');
+    expect(await place(at('b', 'r1'))).toEqual({ offers: [] });
   });
 });

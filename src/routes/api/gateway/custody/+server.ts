@@ -17,6 +17,9 @@ import { accountCustodyRoutesEnabled } from '$server/services/account-custody-sw
  *     → { outcome: 'acquired' | 'held' | 'observe' | 'stale_generation' | 'claim_conflict' | 'not_owned' | 'invalid', generation }
  *   { action: 'renew', plugin, accountId, generation, holder } → { outcome: 'renewed' | 'refused' }
  *   { action: 'release', plugin, accountId, generation, holder, final? } → { outcome: 'released' | 'refused' }
+ *   { action: 'drain', plugin, accountId, generation, holder } → { outcome: 'draining' | 'refused' }
+ *   { action: 'place', holder, ready, draining } → { offers: [{ plugin, accountId, providerClaim, generation }] }
+ *     (step 3.3; offers nothing until the update controller records a target release)
  *
  * `holder` = { node, task, container, nonce, release?, address? }: Swarm node, task and
  * container IDs plus the task's per-boot nonce.
@@ -63,12 +66,14 @@ export const POST: RequestHandler = async ({ locals, request }) => {
   const plugin = typeof body?.plugin === 'string' ? body.plugin : '';
   const accountId = typeof body?.accountId === 'string' ? body.accountId.trim() : '';
   const holder = parseHolder(body?.holder);
+  const isPlace = action === 'place';
   if (
-    (action !== 'acquire' && action !== 'renew' && action !== 'release') ||
-    !PLUGINS.has(plugin) ||
-    !accountId ||
-    accountId.length > 200 ||
-    !holder
+    !holder ||
+    (!isPlace &&
+      ((action !== 'acquire' && action !== 'renew' && action !== 'release' && action !== 'drain') ||
+        !PLUGINS.has(plugin) ||
+        !accountId ||
+        accountId.length > 200))
   ) {
     throw error(400, 'action, plugin, accountId and holder are required');
   }
@@ -88,6 +93,27 @@ export const POST: RequestHandler = async ({ locals, request }) => {
   const gatewayId = gateways[0].id;
   const environment = gateways[0].channel === 'dev' ? 'dev' : 'prd';
   const holderJson = JSON.stringify(holder);
+
+  if (isPlace) {
+    const offers = await db.execute<{
+      plugin: string;
+      account_id: string;
+      provider_claim: string;
+      generation: string | number;
+    }>(sql`
+      select plugin, account_id, provider_claim, generation from account_custody_place(
+        ${orgId}::uuid, ${environment}, ${holderJson}::text::jsonb,
+        ${body?.ready === true}::boolean, ${body?.draining !== false}::boolean)
+    `);
+    return json({
+      offers: offers.map((o) => ({
+        plugin: o.plugin,
+        accountId: o.account_id,
+        providerClaim: o.provider_claim,
+        generation: Number(o.generation),
+      })),
+    });
+  }
 
   if (action === 'acquire') {
     const claim = typeof body?.providerClaim === 'string' ? body.providerClaim : '';
@@ -116,6 +142,14 @@ export const POST: RequestHandler = async ({ locals, request }) => {
     if (owned[0]?.owned !== true) {
       return json({ outcome: 'not_owned', generation: null, ttlSeconds: TTL_SECONDS });
     }
+    // Spec item 4: once the update controller records a target release, only a replica on
+    // that release may acquire. Holders on an older release keep renewing until they drain.
+    const target = await db.execute<{ release_id: string }>(sql`
+      select release_id from account_custody_target_release where environment = ${environment}
+    `);
+    if (target.length === 1 && target[0].release_id !== holder.release) {
+      return json({ outcome: 'not_target_release', generation: null, ttlSeconds: TTL_SECONDS });
+    }
     const rows = await db.execute<{ outcome: string; generation: string | number | null }>(sql`
       select outcome, generation from account_custody_acquire(
         ${orgId}::uuid, ${plugin}, ${accountId}, ${environment}, ${claim}, ${gatewayId}::uuid,
@@ -138,6 +172,14 @@ export const POST: RequestHandler = async ({ locals, request }) => {
         ${generation}::bigint, ${TTL_SECONDS}::int)
     `);
     return json({ outcome: rows[0]?.outcome ?? 'refused', ttlSeconds: TTL_SECONDS });
+  }
+  if (action === 'drain') {
+    const rows = await db.execute<{ outcome: string }>(sql`
+      select outcome from account_custody_drain(
+        ${orgId}::uuid, ${plugin}, ${accountId}, ${environment}, ${holderJson}::text::jsonb,
+        ${generation}::bigint)
+    `);
+    return json({ outcome: rows[0]?.outcome ?? 'refused' });
   }
   const rows = await db.execute<{ outcome: string }>(sql`
     select outcome from account_custody_release(
