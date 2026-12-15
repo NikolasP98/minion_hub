@@ -69,11 +69,25 @@ revoke all on public.whatsapp_credential_replica from public, anon, authenticate
 revoke all on public.whatsapp_credential_watermark from public, anon, authenticated;
 revoke all on public.whatsapp_credential_keys from public, anon, authenticated;
 
--- The caller must be the current custody holder at exactly this generation, and not fenced.
+-- The slot is derived from (org, account), as the gateway's credentialSlot() does, so a holder
+-- of one account can never write, key or read another account's slot.
+create or replace function public.whatsapp_credential_slot(p_org uuid, p_account text)
+returns text
+language sql
+immutable
+set search_path = public, pg_temp
+as $$
+  select encode(sha256(convert_to('minion-cred-slot:v1', 'UTF8') || '\x00'::bytea
+    || convert_to(p_org::text, 'UTF8') || '\x00'::bytea || convert_to(p_account, 'UTF8')), 'hex')
+$$;
+
+-- The caller must be the current custody holder at exactly this generation, not fenced, and
+-- naming the slot of that account.
 create or replace function public.whatsapp_credential_holder_ok(
   p_org uuid,
   p_account text,
   p_environment text,
+  p_slot text,
   p_holder jsonb,
   p_generation bigint
 ) returns boolean
@@ -81,7 +95,7 @@ language sql
 stable
 set search_path = public, pg_temp
 as $$
-  select exists (
+  select p_slot = public.whatsapp_credential_slot(p_org, p_account) and exists (
     select 1 from public.account_custody c
      where c.org_id = p_org and c.plugin = 'whatsapp' and c.account_id = p_account
        and c.environment = p_environment and c.mode = 'managed'
@@ -127,7 +141,7 @@ begin
    where c.org_id = p_org and c.plugin = 'whatsapp' and c.account_id = p_account
      and c.environment = p_environment
    for share;
-  if not public.whatsapp_credential_holder_ok(p_org, p_account, p_environment, p_holder, p_generation) then
+  if not public.whatsapp_credential_holder_ok(p_org, p_account, p_environment, p_slot, p_holder, p_generation) then
     return query select 'fenced'::text, null::bigint;
     return;
   end if;
@@ -193,7 +207,7 @@ as $$
 declare
   v_existing bytea;
 begin
-  if not public.whatsapp_credential_holder_ok(p_org, p_account, p_environment, p_holder, p_generation) then
+  if not public.whatsapp_credential_holder_ok(p_org, p_account, p_environment, p_slot, p_holder, p_generation) then
     return query select 'fenced'::text;
     return;
   end if;
@@ -226,7 +240,7 @@ declare
   w public.whatsapp_credential_watermark;
   v_final bigint;
 begin
-  if not public.whatsapp_credential_holder_ok(p_org, p_account, p_environment, p_holder, p_generation) then
+  if not public.whatsapp_credential_holder_ok(p_org, p_account, p_environment, p_slot, p_holder, p_generation) then
     return query select 'fenced'::text, null::bigint, null::bigint, null::bigint;
     return;
   end if;
@@ -245,7 +259,8 @@ begin
 end
 $$;
 
-revoke all on function public.whatsapp_credential_holder_ok(uuid, text, text, jsonb, bigint)
+revoke all on function public.whatsapp_credential_slot(uuid, text) from public, anon, authenticated;
+revoke all on function public.whatsapp_credential_holder_ok(uuid, text, text, text, jsonb, bigint)
   from public, anon, authenticated;
 revoke all on function public.whatsapp_credential_append(uuid, text, text, text, jsonb, bigint, jsonb)
   from public, anon, authenticated;

@@ -25,7 +25,10 @@ const otherOrg = '10000000-0000-4000-8000-000000000205';
 const pool = '30000000-0000-4000-8000-000000000204';
 const otherGw = '30000000-0000-4000-8000-000000000207';
 const number = '51900000204';
-const slot = createHash('sha256').update(`${org}\0${number}`).digest('hex');
+// Same derivation as the gateway's credentialSlot().
+const slotOf = (account: string) =>
+  createHash('sha256').update(`minion-cred-slot:v1\0${org}\0${account}`).digest('hex');
+const slot = slotOf(number);
 const taskA = { node: 'node-a', task: 'task-a', container: 'ctr-a', nonce: 'boot-a' };
 const taskB = { node: 'node-b', task: 'task-b', container: 'ctr-b', nonce: 'boot-b' };
 
@@ -122,6 +125,26 @@ describe('POST /api/gateway/whatsapp/credential-replica (spec 204 S3-T2)', () =>
   it('fences a stale generation, another holder and a released row', async () => {
     expect(await append(taskB, 1, [entry(1)])).toMatchObject({ outcome: 'fenced' });
     expect(await append(taskA, 2, [entry(1)])).toMatchObject({ outcome: 'fenced' });
+    // The holder of this account naming another account's slot is fenced too.
+    expect(
+      await replica({
+        action: 'append',
+        holder: taskA,
+        generation: 1,
+        slot: slotOf('other-account'),
+        entries: [entry(1)],
+      }),
+    ).toMatchObject({ outcome: 'fenced' });
+    expect(
+      await replica({
+        action: 'put-key',
+        holder: taskA,
+        generation: 1,
+        slot: slotOf('other-account'),
+        keyVersion: 1,
+        wrappedKey: b64(1, 60),
+      }),
+    ).toEqual({ outcome: 'fenced' });
     expect(await append(taskA, 1, [entry(1)])).toMatchObject({ outcome: 'ok' });
     expect(
       await custody({
