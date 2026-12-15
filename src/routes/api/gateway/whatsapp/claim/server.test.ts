@@ -78,12 +78,21 @@ beforeAll(async () => {
       'utf8',
     ),
   );
+  await db.exec(
+    readFileSync(
+      new URL(
+        '../../../../../../supabase/migrations/20261216120000_account_custody.sql',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+  );
 });
 afterAll(() => db.close());
 beforeEach(async () => {
   vi.clearAllMocks();
   mocks.limit.mockReturnValue(true);
-  await db.exec(`truncate whatsapp_dev_copy_sends, whatsapp_dev_copy_claims, whatsapp_number_claims; delete from gateway; delete from channels;
+  await db.exec(`truncate whatsapp_dev_copy_sends, whatsapp_dev_copy_claims, whatsapp_number_claims, account_custody; delete from gateway; delete from channels;
     insert into gateway values ('${faces}','srv-faces','${org}','faces'),
                                ('${fallback}','srv-default','${org}','default');
     insert into gateway values ('${dev1}','srv-dev-one','${devOrg}','dev-one','dev'),

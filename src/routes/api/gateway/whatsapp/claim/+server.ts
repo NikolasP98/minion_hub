@@ -5,6 +5,7 @@ import { getCoreDb } from '$server/db/pg-client';
 import { checkRateLimit } from '$server/auth/rate-limit';
 import { normalizeChannelUserId } from '$server/identity/channel-claim.service';
 import { upsertNotification } from '$server/services/inbox/inbox.service';
+import { accountCustodyRoutesEnabled } from '$server/services/account-custody-switch';
 import {
   checkDevCopy,
   claimDevCopy,
@@ -99,6 +100,8 @@ export const POST: RequestHandler = async ({ locals, request }) => {
     permitId?: unknown;
     to?: unknown;
     text?: unknown;
+    holder?: unknown;
+    generation?: unknown;
   } | null;
   const action = body?.action;
   const devAction =
@@ -174,6 +177,53 @@ export const POST: RequestHandler = async ({ locals, request }) => {
     return json({
       authorized: await consumeDevCopySend(db, gatewayId, permitId, { accountId, to, text }),
     });
+  }
+
+  // Spec 204 step 3.1: a custody-managed number (a `managed` PRD custody row) moves only in
+  // a custody transaction. The holder's own refresh is not a change and is accepted: it must
+  // name the holder tuple and current generation, because every task of one gateway shares
+  // the gateway row (review 860-M1). Any other claim, rename or release is refused.
+  // `observe` rows never make a number managed.
+  const custodyHolder = body?.holder;
+  const holderJson =
+    custodyHolder && typeof custodyHolder === 'object' && !Array.isArray(custodyHolder)
+      ? JSON.stringify(custodyHolder)
+      : null;
+  const holderGeneration =
+    typeof body?.generation === 'number' && Number.isSafeInteger(body.generation)
+      ? body.generation
+      : null;
+  // Kill switch off ⇒ custody rows are ignored and the legacy claim path applies.
+  const custody = !accountCustodyRoutesEnabled()
+    ? []
+    : await db.execute<{ claimed: boolean }>(sql`
+    select (
+      ${holderJson}::text is not null and ${holderGeneration}::bigint is not null
+      and a.generation = ${holderGeneration}::bigint and a.state in ('held', 'draining')
+      and a.isolation_proof_ref is null
+      and account_custody_holder_valid(${holderJson}::text::jsonb)
+      and account_custody_is_holder(a, ${holderJson}::text::jsonb)
+      and exists (
+        select 1 from whatsapp_number_claims c
+         where c.number = ${number} and c.gateway_id = ${gatewayId}::uuid
+           and c.account_id = ${accountId}
+      )
+    ) as claimed
+    from account_custody a
+    where a.plugin = 'whatsapp' and a.environment = 'prd' and a.mode = 'managed'
+      and a.provider_claim = ${number}
+      -- Only a custody row of the org that owns the number gates it.
+      and exists (
+        select 1 from channels ch
+         where ch.type = 'whatsapp' and ch.tenant_id = a.org_id
+           and regexp_replace(ch.account_id, '[^0-9]', '', 'g') = ${number}
+      )
+    limit 1
+  `);
+  if (custody.length === 1) {
+    if (action === 'release') return json({ released: false });
+    if (custody[0].claimed) return json({ claimed: true });
+    return json({ claimed: false, holder: { gateway: 'account custody', accountId: '' } });
   }
 
   if (action === 'release') {

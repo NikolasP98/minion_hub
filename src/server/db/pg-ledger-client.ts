@@ -25,9 +25,18 @@ function getLedgerDb(): LedgerDb {
  * This is the ONLY supported way to touch the messages table. Never use
  * getCoreDb() for the ledger (it runs as a bypass role).
  */
-export function withOrg<T>(orgId: string, fn: (tx: LedgerTx) => Promise<T>): Promise<T> {
+export function withOrg<T>(
+  orgId: string,
+  fn: (tx: LedgerTx) => Promise<T>,
+  /**
+   * Runs first, in the same transaction but before the role switch, so it can read and lock
+   * non-ledger rows the write depends on (spec 204 custody fence). Never write here.
+   */
+  beforeRole?: (tx: LedgerTx) => Promise<void>,
+): Promise<T> {
   if (!orgId) throw new Error('withOrg requires a non-empty orgId');
   return getLedgerDb().transaction(async (tx) => {
+    if (beforeRole) await beforeRole(tx);
     await tx.execute(sql`set local role app_ledger`);
     await tx.execute(sql`select set_config('app.current_org_id', ${orgId}, true)`);
     return fn(tx);

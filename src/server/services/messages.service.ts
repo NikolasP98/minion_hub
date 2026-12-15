@@ -1,7 +1,8 @@
 import { and, eq, gte, lte, desc, sql, type SQL } from 'drizzle-orm';
 import { messages } from '@minion-stack/db/pg';
 import { cached, invalidateTags, keys, tags } from '@minion-stack/cache';
-import { withOrg } from '$server/db/pg-ledger-client';
+import { withOrg, type LedgerTx } from '$server/db/pg-ledger-client';
+import type { LedgerAdmit } from './custody-ledger-fence';
 import type { CoreTx } from '$server/db/with-org-core';
 import { enqueueConversationBrainChanges } from './brain-corpus-jobs.service';
 
@@ -36,12 +37,16 @@ export interface IngestRow {
   error: string | null;
   occurredAt: number | null;
   metadata: Record<string, unknown>;
+  /** Spec 204 step 3.5: custody generation of the holder that produced the row. */
+  custodyGeneration?: number | null;
 }
 
 export interface RoutingPatch {
   clientId: string;
   agentId: string | null;
   sessionKey: string;
+  /** Spec 204 step 3.5: custody generation of the holder that produced the patch. */
+  custodyGeneration?: number | null;
 }
 
 export interface MessageIngestResult {
@@ -236,14 +241,30 @@ export async function completeOwnedMessageInsert(
 export async function insertMessagesDetailed(
   orgId: string,
   gatewayId: string | null,
-  rows: IngestRow[],
+  submitted: IngestRow[],
+  admit?: LedgerAdmit<IngestRow>,
 ): Promise<MessageIngestResult> {
-  if (rows.length === 0) return { accepted: 0, acceptedClientIds: [], brainJobId: null };
-  const values = rows.map((r) => toInsertValues(r, orgId, gatewayId));
+  if (submitted.length === 0) return { accepted: 0, acceptedClientIds: [], brainJobId: null };
+  // `admit` (the custody fence) decides inside each write transaction what may be stored.
+  let rows = submitted;
+  let values = rows.map((r) => toInsertValues(r, orgId, gatewayId));
+  const beforeRole = admit
+    ? async (tx: LedgerTx) => {
+        rows = await admit(tx, submitted);
+        values = rows.map((r) => toInsertValues(r, orgId, gatewayId));
+      }
+    : undefined;
   try {
-    await withOrg(orgId, async (tx) => {
-      await tx.insert(messages).values(values).onConflictDoUpdate(ON_CONFLICT);
-    });
+    await withOrg(
+      orgId,
+      async (tx) => {
+        if (values.length > 0) {
+          await tx.insert(messages).values(values).onConflictDoUpdate(ON_CONFLICT);
+        }
+      },
+      beforeRole,
+    );
+    if (values.length === 0) return { accepted: 0, acceptedClientIds: [], brainJobId: null };
     const result = {
       accepted: values.length,
       acceptedClientIds: values.map((value) => value.clientId),
@@ -253,22 +274,26 @@ export async function insertMessagesDetailed(
     return { ...result, brainJobId };
   } catch (bulkErr) {
     const acceptedClientIds: string[] = [];
-    await withOrg(orgId, async (tx) => {
-      for (const v of values) {
-        try {
-          // Nested tx = SAVEPOINT: a failed row rolls back to the savepoint and
-          // leaves the outer transaction usable for the rest of the batch.
-          await tx.transaction(async (sp) => {
-            await sp.insert(messages).values(v).onConflictDoUpdate(ON_CONFLICT);
-          });
-          acceptedClientIds.push(v.clientId);
-        } catch (rowErr) {
-          console.warn(
-            `[ingest] rejecting unpersistable message client_id=${v.clientId}: ${String(rowErr)}`,
-          );
+    await withOrg(
+      orgId,
+      async (tx) => {
+        for (const v of values) {
+          try {
+            // Nested tx = SAVEPOINT: a failed row rolls back to the savepoint and
+            // leaves the outer transaction usable for the rest of the batch.
+            await tx.transaction(async (sp) => {
+              await sp.insert(messages).values(v).onConflictDoUpdate(ON_CONFLICT);
+            });
+            acceptedClientIds.push(v.clientId);
+          } catch (rowErr) {
+            console.warn(
+              `[ingest] rejecting unpersistable message client_id=${v.clientId}: ${String(rowErr)}`,
+            );
+          }
         }
-      }
-    });
+      },
+      beforeRole,
+    );
     console.warn(
       `[ingest] bulk insert failed (${String(bulkErr)}); per-row fallback accepted ${acceptedClientIds.length}/${values.length}`,
     );
@@ -325,25 +350,40 @@ export async function getMessageIngestStats(
 }
 
 /** Apply late routing backfills, keyed by client_id. */
-export async function applyRoutingPatches(orgId: string, patches: RoutingPatch[]): Promise<void> {
-  if (patches.length === 0) return;
-  await withOrg(orgId, (tx) => {
-    // Single set-based update from an inline VALUES table, keyed on client_id.
-    // First row is cast so Postgres infers the column types (agent_id is nullable).
-    const rows = sql.join(
-      patches.map((p, i) =>
-        i === 0
-          ? sql`(${p.clientId}::text, ${p.agentId}::text, ${p.sessionKey}::text)`
-          : sql`(${p.clientId}, ${p.agentId}, ${p.sessionKey})`,
-      ),
-      sql`, `,
-    );
-    return tx.execute(sql`
+export async function applyRoutingPatches(
+  orgId: string,
+  submitted: RoutingPatch[],
+  admit?: LedgerAdmit<RoutingPatch>,
+): Promise<void> {
+  if (submitted.length === 0) return;
+  let patches = submitted;
+  const beforeRole = admit
+    ? async (tx: LedgerTx) => {
+        patches = await admit(tx, submitted);
+      }
+    : undefined;
+  await withOrg(
+    orgId,
+    async (tx) => {
+      if (patches.length === 0) return;
+      // Single set-based update from an inline VALUES table, keyed on client_id.
+      // First row is cast so Postgres infers the column types (agent_id is nullable).
+      const rows = sql.join(
+        patches.map((p, i) =>
+          i === 0
+            ? sql`(${p.clientId}::text, ${p.agentId}::text, ${p.sessionKey}::text)`
+            : sql`(${p.clientId}, ${p.agentId}, ${p.sessionKey})`,
+        ),
+        sql`, `,
+      );
+      return tx.execute(sql`
       update messages m set agent_id = v.agent_id, session_key = v.session_key
       from (values ${rows}) as v(client_id, agent_id, session_key)
       where m.client_id = v.client_id
     `);
-  });
+    },
+    beforeRole,
+  );
 }
 
 export interface ListFilters {

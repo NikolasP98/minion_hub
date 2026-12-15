@@ -127,6 +127,15 @@ export const NATIVE_POSTGRES_MANIFEST = {
   ],
   jobs: [
     {
+      file: 'src/server/services/account-custody.sql.integration.test.ts',
+      minimumAssertions: 3,
+      requiredBehaviors: [
+        'native account custody compare-and-set races two first acquires for one account on separate backends and exactly one wins generation 1',
+        'native account custody compare-and-set races two account keys sharing one provider claim and exactly one holds the number',
+        'native account custody compare-and-set races two acquires of a released row and exactly one advances the generation by one',
+      ],
+    },
+    {
       file: 'src/server/services/mention-directory.sql.integration.test.ts',
       minimumAssertions: 7,
       requiredBehaviors: [
