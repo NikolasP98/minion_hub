@@ -184,5 +184,11 @@
     "reason": "todo",
     "note": "org-scoped table without forced RLS + current_org_id policy: convert and remove from this list",
     "ledger": "proposals/2026-10-28-hub-tenant-isolation-hardening-before-org-3.md"
+  },
+  {
+    "table": "account_custody",
+    "reason": "platform",
+    "note": "spec 204 account custody: forced RLS, no policy, no grants to anon or authenticated; written and read only by the gateway custody route and its SQL functions under the gateway server token, which also checks that no other org owns the number",
+    "ledger": "proposals/2026-12-15-spec204-slice3-custody-open-items.md"
   }
 ]

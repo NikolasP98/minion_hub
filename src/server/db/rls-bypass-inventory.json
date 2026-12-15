@@ -718,5 +718,10 @@
     "file": "src/server/services/pos-auto-close.service.ts",
     "calls": ["getCoreDb"],
     "class": "cross-org-by-design"
+  },
+  {
+    "file": "src/routes/api/gateway/custody/+server.ts",
+    "calls": ["getCoreDb"],
+    "class": "cross-org-by-design"
   }
 ]
