@@ -15,8 +15,11 @@ vi.mock('@vercel/functions', () => ({ waitUntil }));
 const CTX = { db: {}, tenantId: 'org-1' };
 vi.mock('$server/auth/core-ctx', () => ({ getCoreCtx: async () => CTX }));
 vi.mock('$server/services/reminder-reply-trigger.service', () => ({ handleInboundForReminders }));
-const fenceCustodyGeneration = vi.fn();
-vi.mock('$server/services/custody-ledger-fence', () => ({ fenceCustodyGeneration }));
+const custodyLedgerFence = vi.fn();
+vi.mock('$server/services/custody-ledger-fence', () => ({ custodyLedgerFence }));
+const admitRows = vi.fn();
+const admitPatches = vi.fn();
+const noFence = { refusedRowIds: () => [], refusedPatchIds: () => [] };
 
 const { POST } = await import('./+server');
 
@@ -31,12 +34,7 @@ beforeEach(() => {
   advanceBrainCorpusJobNow.mockResolvedValue(undefined);
   handleInboundForReminders.mockResolvedValue(undefined);
   delete process.env.VERCEL;
-  fenceCustodyGeneration.mockImplementation(
-    async (_org: string, _server: string, rows: unknown[]) => ({
-      rows,
-      refusedClientIds: [],
-    }),
-  );
+  custodyLedgerFence.mockReturnValue(noFence);
 });
 
 describe('POST /api/messages/ingest', () => {
@@ -63,8 +61,8 @@ describe('POST /api/messages/ingest', () => {
       patched: 1,
       patchedClientIds: ['patch-1'],
     });
-    expect(insertMessagesDetailed).toHaveBeenCalledWith('org-1', 'gateway-1', rows);
-    expect(applyRoutingPatches).toHaveBeenCalledWith('org-1', patches);
+    expect(insertMessagesDetailed).toHaveBeenCalledWith('org-1', 'gateway-1', rows, undefined);
+    expect(applyRoutingPatches).toHaveBeenCalledWith('org-1', patches, undefined);
     expect(advanceBrainCorpusJobNow).not.toHaveBeenCalled();
   });
 
@@ -190,7 +188,12 @@ describe('POST /api/messages/ingest', () => {
 
   it('refuses a stale custody generation: not stored, not acknowledged, no downstream job (S3-T5)', async () => {
     process.env.VERCEL = '1';
-    fenceCustodyGeneration.mockResolvedValue({ rows: [], refusedClientIds: ['stale-1'] });
+    custodyLedgerFence.mockReturnValue({
+      admitRows,
+      admitPatches,
+      refusedRowIds: () => ['stale-1'],
+      refusedPatchIds: () => ['stale-patch'],
+    });
     insertMessagesDetailed.mockResolvedValue({
       accepted: 0,
       acceptedClientIds: [],
@@ -209,15 +212,27 @@ describe('POST /api/messages/ingest', () => {
       locals: { tenantCtx: { tenantId: 'org-1' }, serverId: 'gateway-1' },
       request: new Request('http://localhost/api/messages/ingest', {
         method: 'POST',
-        body: JSON.stringify({ rows }),
+        body: JSON.stringify({
+          rows,
+          patches: [{ clientId: 'stale-patch', agentId: null, sessionKey: 's' }],
+        }),
       }),
     } as never)) as Response;
     expect(await response.json()).toMatchObject({
       accepted: 0,
       acceptedClientIds: [],
       refusedClientIds: ['stale-1'],
+      patched: 0,
+      patchedClientIds: [],
+      refusedPatchClientIds: ['stale-patch'],
     });
-    expect(insertMessagesDetailed).toHaveBeenCalledWith('org-1', 'gateway-1', []);
+    // The fence runs inside each write transaction (review 863-m1/m2).
+    expect(insertMessagesDetailed).toHaveBeenCalledWith('org-1', 'gateway-1', rows, admitRows);
+    expect(applyRoutingPatches).toHaveBeenCalledWith(
+      'org-1',
+      [{ clientId: 'stale-patch', agentId: null, sessionKey: 's' }],
+      admitPatches,
+    );
     expect(advanceBrainCorpusJobNow).not.toHaveBeenCalled();
     expect(handleInboundForReminders).not.toHaveBeenCalled();
   });
