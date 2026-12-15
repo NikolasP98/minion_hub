@@ -59,6 +59,7 @@ const release = (holder: object, generation: number) =>
   ]);
 
 beforeAll(async () => {
+  process.env.ACCOUNT_CUSTODY_ROUTES = '1';
   await db.exec(`
     create role anon; create role authenticated;
     create table public.gateway (id uuid primary key, legacy_server_id text, org_id uuid, name text not null, channel text not null default 'prd');
@@ -70,7 +71,10 @@ beforeAll(async () => {
   await db.exec(`insert into gateway values ('${pool}','srv-pool','${org}','pool','prd'),
     ('${otherGw}','srv-other','${otherOrg}','other','prd')`);
 });
-afterAll(() => db.close());
+afterAll(() => {
+  delete process.env.ACCOUNT_CUSTODY_ROUTES;
+  return db.close();
+});
 beforeEach(async () => {
   mocks.limit.mockReturnValue(true);
   await db.exec('truncate account_custody, whatsapp_number_claims, account_operations');
@@ -222,5 +226,55 @@ describe('POST /api/gateway/operations (spec 204 S3-T6, Hub part)', () => {
     ).rejects.toMatchObject({ status: 400 });
     const request = new Request('http://localhost/x', { method: 'POST', body: '{}' });
     await expect(POST({ locals: {}, request } as never)).rejects.toMatchObject({ status: 401 });
+  });
+
+  it('a concurrent first record of one op_id returns exists, not a 500 (review 864-m1)', async () => {
+    // The trigger plays the other request: its insert lands between this call's existence
+    // check and its own insert, as when a retry races a dropped response.
+    await db.exec(`
+      create function test_race() returns trigger language plpgsql as $$
+      begin
+        if pg_trigger_depth() = 1 then
+          insert into account_operations (org_id, plugin, account_id, op_id, environment,
+            generation, principal, state)
+          values (new.org_id, new.plugin, new.account_id, new.op_id, new.environment,
+            new.generation, new.principal, 'dispatched');
+        end if;
+        return new;
+      end $$;
+      create trigger test_race before insert on account_operations
+        for each row execute function test_race();
+    `);
+    try {
+      expect(await rec(holderA, 1, 'op-00000009', 'queued')).toMatchObject({
+        outcome: 'exists',
+        state: 'dispatched',
+      });
+    } finally {
+      await db.exec('drop trigger test_race on account_operations; drop function test_race();');
+    }
+  });
+
+  it('stores only message id and error code as the result (review 864-m3)', async () => {
+    await expect(
+      rec(holderA, 1, 'op-00000010', 'queued', { messageId: 'm-1', text: 'hello' }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(rec(holderA, 1, 'op-00000010', 'queued', { messageId: 42 })).rejects.toMatchObject(
+      { status: 400 },
+    );
+    expect(
+      await rec(holderA, 1, 'op-00000010', 'queued', { messageId: 'm-1', errorCode: 'E1' }),
+    ).toMatchObject({ outcome: 'recorded', result: { messageId: 'm-1', errorCode: 'E1' } });
+  });
+
+  it('kill switch off: the route answers 404 (review X-m1)', async () => {
+    process.env.ACCOUNT_CUSTODY_ROUTES = '';
+    try {
+      await expect(rec(holderA, 1, 'op-00000011', 'queued')).rejects.toMatchObject({
+        status: 404,
+      });
+    } finally {
+      process.env.ACCOUNT_CUSTODY_ROUTES = '1';
+    }
   });
 });

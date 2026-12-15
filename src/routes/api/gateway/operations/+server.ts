@@ -3,6 +3,7 @@ import { json, error } from '@sveltejs/kit';
 import { sql } from 'drizzle-orm';
 import { getCoreDb } from '$server/db/pg-client';
 import { checkRateLimit } from '$server/auth/rate-limit';
+import { accountCustodyRoutesEnabled } from '$server/services/account-custody-switch';
 
 /**
  * Gateway → hub: shared operation record (meta specs/204-gateway-replica-parity slice 3
@@ -40,10 +41,33 @@ function principalOf(value: unknown): string | null {
   return JSON.stringify({ kind: p.kind, id: p.id });
 }
 
+/**
+ * The provider outcome reference: message id and error code only, never message text, since
+ * `lookup` serves it to every replica of the org (review 864-m3). Undefined = invalid.
+ */
+function resultOf(value: unknown): string | null | undefined {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [key, v] of Object.entries(value)) {
+    if (
+      (key !== 'messageId' && key !== 'errorCode') ||
+      typeof v !== 'string' ||
+      !v ||
+      v.length > 200
+    ) {
+      return undefined;
+    }
+    out[key] = v;
+  }
+  return JSON.stringify(out);
+}
+
 const positive = (value: unknown) =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 ? value : null;
 
 export const POST: RequestHandler = async ({ locals, request }) => {
+  if (!accountCustodyRoutesEnabled()) throw error(404, 'Not found');
   const serverId = locals.serverId;
   const orgId = locals.tenantCtx?.tenantId;
   if (!serverId || !orgId) throw error(401, 'Unauthorized');
@@ -107,11 +131,8 @@ export const POST: RequestHandler = async ({ locals, request }) => {
   const opId = typeof body?.opId === 'string' ? body.opId : '';
   const principal = principalOf(body?.principal);
   const state = typeof body?.state === 'string' ? body.state : '';
-  const result =
-    body?.result && typeof body.result === 'object' && !Array.isArray(body.result)
-      ? JSON.stringify(body.result)
-      : null;
-  if (!OP_ID.test(opId) || !principal || !STATES.has(state) || (result?.length ?? 0) > 2048) {
+  const result = resultOf(body?.result);
+  if (!OP_ID.test(opId) || !principal || !STATES.has(state) || result === undefined) {
     throw error(400, 'opId, principal and state are required');
   }
   const rows = await db.execute<{

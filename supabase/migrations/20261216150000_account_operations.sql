@@ -6,6 +6,8 @@
 -- a forwarded dispatch), dispatched (committed before the provider call: the provider may have
 -- it), settled, uncertain (never sent automatically, FR-04). Every write requires the current
 -- custody holder at its generation. Nothing writes this table until a gateway turns custody on.
+--
+-- Undo: supabase/scripts/2026-12-16-account-operations-rollback.sql.
 
 create table if not exists public.account_operations (
   org_id        uuid not null,
@@ -22,6 +24,9 @@ create table if not exists public.account_operations (
   ),
   state         text not null check (state in ('queued', 'reserved', 'dispatched', 'settled', 'uncertain')),
   -- Admission order within the account, used by the successor to send queued rows in order.
+  -- TODO(handoff): this is the Hub's upload clock, not the holder's admission order; carry
+  -- the holder's journal sequence and order by it (review 864-m2). Ledger: meta
+  -- proposals/2026-12-15-spec204-slice3-custody-open-items.md.
   admitted_at   timestamptz not null default now(),
   -- Provider outcome reference only (message id, error code); never message text.
   outcome       jsonb check (outcome is null or pg_column_size(outcome) <= 2048),
@@ -98,12 +103,21 @@ begin
         org_id, plugin, account_id, op_id, environment, generation, principal, state, outcome
       ) values (
         p_org, p_plugin, p_account, p_op_id, p_environment, p_generation, p_principal, p_state, p_outcome
-      );
+      ) on conflict do nothing;
     exception when check_violation then
       return query select 'invalid'::text, null::text, null::bigint, null::jsonb;
       return;
     end;
-    return query select 'recorded'::text, p_state, p_generation, p_outcome;
+    if found then
+      return query select 'recorded'::text, p_state, p_generation, p_outcome;
+      return;
+    end if;
+    -- FOR UPDATE cannot lock a row that does not exist yet: a concurrent first record of this
+    -- op_id (a retry racing a dropped response) won. Answer from its row (review 864-m1).
+    select * into r from public.account_operations o
+     where o.org_id = p_org and o.plugin = p_plugin and o.account_id = p_account
+       and o.environment = p_environment and o.op_id = p_op_id;
+    return query select 'exists'::text, r.state, r.generation, r.outcome;
     return;
   end if;
 
