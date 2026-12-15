@@ -4,6 +4,7 @@ import { sql } from 'drizzle-orm';
 import { getCoreDb } from '$server/db/pg-client';
 import { checkRateLimit } from '$server/auth/rate-limit';
 import { accountCustodyRoutesEnabled } from '$server/services/account-custody-switch';
+import { guarded } from '$server/services/guarded-query';
 
 /**
  * Gateway → hub: account custody (meta specs/204-gateway-replica-parity, slice 3 step 3.1).
@@ -17,6 +18,7 @@ import { accountCustodyRoutesEnabled } from '$server/services/account-custody-sw
  *     → { outcome: 'acquired' | 'held' | 'observe' | 'stale_generation' | 'claim_conflict' | 'not_owned' | 'invalid', generation }
  *   { action: 'renew', plugin, accountId, generation, holder } → { outcome: 'renewed' | 'refused' }
  *   { action: 'release', plugin, accountId, generation, holder, final? } → { outcome: 'released' | 'refused' }
+ *     (WhatsApp: `final.credential` is required, review R2-m4)
  *   { action: 'drain', plugin, accountId, generation, holder } → { outcome: 'draining' | 'refused' }
  *   { action: 'place', holder, ready, draining } → { offers: [{ plugin, accountId, providerClaim, generation }] }
  *     (step 3.3; offers nothing until the update controller records a target release)
@@ -55,7 +57,11 @@ function parseFinal(value: unknown): Record<string, number> {
   return final;
 }
 
-export const POST: RequestHandler = async ({ locals, request }) => {
+// Review R2-m1: every query of this route carries the holder tuple; a driver error must not
+// reach handleError with it.
+export const POST: RequestHandler = (event) => guarded('custody', () => handle(event));
+
+async function handle({ locals, request }: Parameters<RequestHandler>[0]): Promise<Response> {
   if (!accountCustodyRoutesEnabled()) throw error(404, 'Not found');
   const serverId = locals.serverId;
   const orgId = locals.tenantCtx?.tenantId;
@@ -176,10 +182,16 @@ export const POST: RequestHandler = async ({ locals, request }) => {
     `);
     return json({ outcome: rows[0]?.outcome ?? 'refused' });
   }
+  const final = parseFinal(body?.final);
+  // Review R2-m4: a WhatsApp successor restores up to the released holder's final credential
+  // sequence, so a release must state it. Refused here, before any write (no migration).
+  if (plugin === 'whatsapp' && final.credential === undefined) {
+    throw error(400, 'final.credential is required to release a WhatsApp account');
+  }
   const rows = await db.execute<{ outcome: string }>(sql`
     select outcome from account_custody_release(
       ${orgId}::uuid, ${plugin}, ${accountId}, ${environment}, ${holderJson}::text::jsonb,
-      ${generation}::bigint, ${JSON.stringify(parseFinal(body?.final))}::text::jsonb)
+      ${generation}::bigint, ${JSON.stringify(final)}::text::jsonb)
   `);
   return json({ outcome: rows[0]?.outcome ?? 'refused' });
-};
+}

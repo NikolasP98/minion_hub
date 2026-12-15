@@ -4,6 +4,7 @@ import { sql } from 'drizzle-orm';
 import { getCoreDb } from '$server/db/pg-client';
 import { checkRateLimit } from '$server/auth/rate-limit';
 import { accountCustodyRoutesEnabled } from '$server/services/account-custody-switch';
+import { guarded } from '$server/services/guarded-query';
 
 /**
  * Gateway → hub: shared operation record (meta specs/204-gateway-replica-parity slice 3
@@ -66,7 +67,11 @@ function resultOf(value: unknown): string | null | undefined {
 const positive = (value: unknown) =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 ? value : null;
 
-export const POST: RequestHandler = async ({ locals, request }) => {
+// Review R2-m1: every query of this route carries the holder tuple; a driver error must not
+// reach handleError with it.
+export const POST: RequestHandler = (event) => guarded('operations', () => handle(event));
+
+async function handle({ locals, request }: Parameters<RequestHandler>[0]): Promise<Response> {
   if (!accountCustodyRoutesEnabled()) throw error(404, 'Not found');
   const serverId = locals.serverId;
   const orgId = locals.tenantCtx?.tenantId;
@@ -153,4 +158,4 @@ export const POST: RequestHandler = async ({ locals, request }) => {
     generation: row?.generation == null ? null : Number(row.generation),
     result: row?.result ?? null,
   });
-};
+}

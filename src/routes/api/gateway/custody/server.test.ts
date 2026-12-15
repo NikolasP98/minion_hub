@@ -3,7 +3,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ limit: vi.fn(), upsert: vi.fn() }));
+const mocks = vi.hoisted(() => ({ limit: vi.fn(), upsert: vi.fn(), failOn: '' }));
 vi.mock('$server/auth/rate-limit', () => ({ checkRateLimit: mocks.limit }));
 vi.mock('$server/services/inbox/inbox.service', () => ({ upsertNotification: mocks.upsert }));
 
@@ -12,8 +12,16 @@ const pg = drizzle(db);
 // PGlite returns { rows }; production postgres-js returns the row array.
 vi.mock('$server/db/pg-client', () => ({
   getCoreDb: () => ({
-    execute: async (statement: Parameters<typeof pg.execute>[0]) =>
-      (await pg.execute(statement)).rows,
+    execute: async (statement: Parameters<typeof pg.execute>[0]) => {
+      // Review R2-m1: a driver error carries the query parameters, as DrizzleQueryError does.
+      const text = JSON.stringify(statement, (_k, v) => (typeof v === 'bigint' ? String(v) : v));
+      if (mocks.failOn && text.includes(mocks.failOn)) {
+        throw Object.assign(new Error(`Failed query, params: ${text}`), {
+          cause: { code: '53300' },
+        });
+      }
+      return (await pg.execute(statement)).rows;
+    },
   }),
 }));
 import { POST } from './+server';
@@ -180,6 +188,46 @@ describe('POST /api/gateway/custody (spec 204 S3-T1)', () => {
     expect(await renew(taskA, 1)).toMatchObject({ outcome: 'refused' });
     expect(await renew(taskB, 2)).toMatchObject({ outcome: 'renewed' });
     expect(await release(taskA, 1)).toMatchObject({ outcome: 'refused' });
+  });
+
+  it('review R2-m1: a driver error never carries or logs the holder nonce (custody and claim routes)', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.failOn = taskA.nonce;
+    try {
+      for (const run of [
+        () => acquire(taskA),
+        () => claim('srv-pool', number, 'claim', { holder: taskA, generation: 1 }),
+      ]) {
+        const thrown = await run().then(
+          () => null,
+          (e: unknown) => e,
+        );
+        expect(thrown).toMatchObject({ status: 503 });
+        expect(`${String(thrown)} ${JSON.stringify(thrown)}`).not.toContain(taskA.nonce);
+      }
+    } finally {
+      mocks.failOn = '';
+      logged.mockRestore();
+    }
+    expect(JSON.stringify(logged.mock.calls)).not.toContain(taskA.nonce);
+  });
+
+  it('review R2-m4: a WhatsApp release without a final credential sequence is refused', async () => {
+    await acquire(taskA);
+    for (const final of [undefined, {}, { operation: 3, ledger: 11 }]) {
+      await expect(
+        custody({
+          action: 'release',
+          plugin: 'whatsapp',
+          accountId: number,
+          generation: 1,
+          holder: taskA,
+          ...(final ? { final } : {}),
+        }),
+      ).rejects.toMatchObject({ status: 400 });
+    }
+    expect(await row()).toMatchObject({ state: 'held' });
+    expect(await release(taskA, 1)).toMatchObject({ outcome: 'released' });
   });
 
   it('renewal after expiry: the same instance and generation is accepted, any other instance refused', async () => {

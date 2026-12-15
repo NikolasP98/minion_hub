@@ -3,15 +3,23 @@ import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ limit: vi.fn() }));
+const mocks = vi.hoisted(() => ({ limit: vi.fn(), failOn: '' }));
 vi.mock('$server/auth/rate-limit', () => ({ checkRateLimit: mocks.limit }));
 
 const db = new PGlite();
 const pg = drizzle(db);
 vi.mock('$server/db/pg-client', () => ({
   getCoreDb: () => ({
-    execute: async (statement: Parameters<typeof pg.execute>[0]) =>
-      (await pg.execute(statement)).rows,
+    execute: async (statement: Parameters<typeof pg.execute>[0]) => {
+      // Review R2-m1: a driver error carries the query parameters, as DrizzleQueryError does.
+      const text = JSON.stringify(statement, (_k, v) => (typeof v === 'bigint' ? String(v) : v));
+      if (mocks.failOn && text.includes(mocks.failOn)) {
+        throw Object.assign(new Error(`Failed query, params: ${text}`), {
+          cause: { code: '53300' },
+        });
+      }
+      return (await pg.execute(statement)).rows;
+    },
   }),
 }));
 import { POST } from './+server';
@@ -82,6 +90,28 @@ beforeEach(async () => {
 });
 
 describe('POST /api/gateway/operations (spec 204 S3-T6, Hub part)', () => {
+  it('review R2-m1: a driver error never carries or logs the holder nonce', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.failOn = 'boot-a';
+    try {
+      const thrown = await rec(
+        { node: 'node-a', task: 'task-a', container: 'ctr-a', nonce: 'boot-a' },
+        1,
+        'op-r2m1-0001',
+        'reserved',
+      ).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(thrown).toMatchObject({ status: 503 });
+      expect(`${String(thrown)} ${JSON.stringify(thrown)}`).not.toContain('boot-a');
+    } finally {
+      mocks.failOn = '';
+      logged.mockRestore();
+    }
+    expect(JSON.stringify(logged.mock.calls)).not.toContain('boot-a');
+  });
+
   it('a retried operation ID returns the stored outcome and is never a new send', async () => {
     expect(await rec(holderA, 1, 'op-00000001', 'dispatched')).toMatchObject({
       outcome: 'recorded',
