@@ -15,6 +15,8 @@ vi.mock('@vercel/functions', () => ({ waitUntil }));
 const CTX = { db: {}, tenantId: 'org-1' };
 vi.mock('$server/auth/core-ctx', () => ({ getCoreCtx: async () => CTX }));
 vi.mock('$server/services/reminder-reply-trigger.service', () => ({ handleInboundForReminders }));
+const fenceCustodyGeneration = vi.fn();
+vi.mock('$server/services/custody-ledger-fence', () => ({ fenceCustodyGeneration }));
 
 const { POST } = await import('./+server');
 
@@ -29,6 +31,12 @@ beforeEach(() => {
   advanceBrainCorpusJobNow.mockResolvedValue(undefined);
   handleInboundForReminders.mockResolvedValue(undefined);
   delete process.env.VERCEL;
+  fenceCustodyGeneration.mockImplementation(
+    async (_org: string, _server: string, rows: unknown[]) => ({
+      rows,
+      refusedClientIds: [],
+    }),
+  );
 });
 
 describe('POST /api/messages/ingest', () => {
@@ -178,5 +186,39 @@ describe('POST /api/messages/ingest', () => {
       await post([inbound()]);
       expect(handleInboundForReminders).not.toHaveBeenCalled();
     });
+  });
+
+  it('refuses a stale custody generation: not stored, not acknowledged, no downstream job (S3-T5)', async () => {
+    process.env.VERCEL = '1';
+    fenceCustodyGeneration.mockResolvedValue({ rows: [], refusedClientIds: ['stale-1'] });
+    insertMessagesDetailed.mockResolvedValue({
+      accepted: 0,
+      acceptedClientIds: [],
+      brainJobId: null,
+    });
+    const rows = [
+      {
+        clientId: 'stale-1',
+        channel: 'whatsapp',
+        direction: 'inbound',
+        senderId: 's',
+        custodyGeneration: 1,
+      },
+    ];
+    const response = (await POST!({
+      locals: { tenantCtx: { tenantId: 'org-1' }, serverId: 'gateway-1' },
+      request: new Request('http://localhost/api/messages/ingest', {
+        method: 'POST',
+        body: JSON.stringify({ rows }),
+      }),
+    } as never)) as Response;
+    expect(await response.json()).toMatchObject({
+      accepted: 0,
+      acceptedClientIds: [],
+      refusedClientIds: ['stale-1'],
+    });
+    expect(insertMessagesDetailed).toHaveBeenCalledWith('org-1', 'gateway-1', []);
+    expect(advanceBrainCorpusJobNow).not.toHaveBeenCalled();
+    expect(handleInboundForReminders).not.toHaveBeenCalled();
   });
 });

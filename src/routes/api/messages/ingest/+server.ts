@@ -12,6 +12,7 @@ import { getCoreCtx } from '$server/auth/core-ctx';
 import { handleInboundForReminders } from '$server/services/reminder-reply-trigger.service';
 import { advanceBrainCorpusJobNow } from '$server/services/brain-corpus-jobs.service';
 import { isDevCopyClientId, isDevCopySlot } from '$server/services/whatsapp-dev-copy.service';
+import { fenceCustodyGeneration } from '$server/services/custody-ledger-fence';
 
 export const POST: RequestHandler = async ({ locals, request }) => {
   // Gateway token only: a browser session has tenantCtx but no serverId.
@@ -28,7 +29,13 @@ export const POST: RequestHandler = async ({ locals, request }) => {
   const isDevRow = (r: IngestRow) =>
     r.channel === 'whatsapp' && (isDevCopySlot(r.accountId) || isDevCopyClientId(r.clientId));
   const droppedRows = submittedRows.filter(isDevRow);
-  const rows = submittedRows.filter((r) => !isDevRow(r));
+  // Spec 204 step 3.5: a stale custody generation is refused before anything is stored.
+  const fenced = await fenceCustodyGeneration(
+    orgId,
+    serverId,
+    submittedRows.filter((r) => !isDevRow(r)),
+  );
+  const rows = fenced.rows;
   const droppedPatches = submittedPatches.filter((p) => isDevCopyClientId(p?.clientId));
   const patches = submittedPatches.filter((p) => !isDevCopyClientId(p?.clientId));
 
@@ -87,6 +94,7 @@ export const POST: RequestHandler = async ({ locals, request }) => {
     ok: true,
     accepted: ingest.accepted + droppedRows.length,
     acceptedClientIds: [...ingest.acceptedClientIds, ...droppedRows.map((row) => row.clientId)],
+    ...(fenced.refusedClientIds.length > 0 && { refusedClientIds: fenced.refusedClientIds }),
     patched: submittedPatches.length,
     patchedClientIds: [...patches, ...droppedPatches].map((patch) => patch.clientId),
   });

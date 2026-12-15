@@ -36,6 +36,8 @@ export interface IngestRow {
   error: string | null;
   occurredAt: number | null;
   metadata: Record<string, unknown>;
+  /** Spec 204 step 3.5: custody generation of the holder that produced the row. */
+  custodyGeneration?: number | null;
 }
 
 export interface RoutingPatch {
