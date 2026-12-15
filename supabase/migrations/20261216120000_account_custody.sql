@@ -11,6 +11,8 @@
 -- Nothing writes this table until a Gateway runs with MINION_ACCOUNT_CUSTODY=1, so the
 -- migration changes no current behavior: the claim route only refuses numbers that have
 -- a `managed` custody row, and no such row exists until then.
+--
+-- Undo: supabase/scripts/2026-12-16-account-custody-rollback.sql.
 
 create table if not exists public.account_custody (
   org_id              uuid not null,
@@ -128,10 +130,12 @@ begin
     perform pg_advisory_xact_lock(hashtextextended('account_custody:wa:' || p_claim, 0));
     select c.gateway_id, c.account_id into claim_row
       from public.whatsapp_number_claims c where c.number = p_claim for update;
-    -- The claim may move when it is absent, already this caller's, or owned by custody
-    -- (a managed PRD row for the number whose holder the claim names).
+    -- The claim may move only when it is absent or owned by custody (a managed PRD row for
+    -- the number whose holder the claim names). A claim on the caller's own gateway row is
+    -- not enough: every task of one gateway shares that row, so an unflagged incumbent task
+    -- would keep its live socket while this task opened a second one (review 860-M1). The
+    -- incumbent hands over explicitly by releasing its claim first.
     if found
-       and not (claim_row.gateway_id = p_gateway and claim_row.account_id = p_account)
        and not exists (
          select 1 from public.account_custody c
           where c.plugin = 'whatsapp' and c.environment = 'prd' and c.mode = 'managed'

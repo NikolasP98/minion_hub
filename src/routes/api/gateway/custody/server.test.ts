@@ -80,10 +80,15 @@ const release = (holder: object, generation: number) =>
     holder,
     final: { credential: 7, operation: 3, ledger: 11 },
   });
-async function claim(serverId: string, accountId = number, action = 'claim') {
+async function claim(
+  serverId: string,
+  accountId = number,
+  action = 'claim',
+  extra: Record<string, unknown> = {},
+) {
   const request = new Request('http://localhost/api/gateway/whatsapp/claim', {
     method: 'POST',
-    body: JSON.stringify({ action, number, accountId }),
+    body: JSON.stringify({ action, number, accountId, ...extra }),
   });
   return (
     (await claimRoute({
@@ -103,6 +108,7 @@ const claimRow = async () =>
   (await db.query('select gateway_id, account_id from whatsapp_number_claims')).rows;
 
 beforeAll(async () => {
+  process.env.ACCOUNT_CUSTODY_ROUTES = '1';
   await db.exec(`
     create role anon; create role authenticated;
     create table public.gateway (id uuid primary key, legacy_server_id text, org_id uuid, name text not null, channel text not null default 'prd');
@@ -112,7 +118,10 @@ beforeAll(async () => {
   await db.exec(migration('20261209080000_whatsapp_dev_copies.sql'));
   await db.exec(migration('20261216120000_account_custody.sql'));
 });
-afterAll(() => db.close());
+afterAll(() => {
+  delete process.env.ACCOUNT_CUSTODY_ROUTES;
+  return db.close();
+});
 beforeEach(async () => {
   vi.clearAllMocks();
   mocks.limit.mockReturnValue(true);
@@ -219,9 +228,34 @@ describe('POST /api/gateway/custody (spec 204 S3-T1)', () => {
     await acquire(taskA);
     expect(await claim('srv-legacy')).toMatchObject({ claimed: false });
     expect(await claim('srv-pool', 'other-key')).toMatchObject({ claimed: false });
-    expect(await claim('srv-pool')).toEqual({ claimed: true });
+    // The holder's own refresh names its holder tuple and generation.
+    expect(await claim('srv-pool', number, 'claim', { holder: taskA, generation: 1 })).toEqual({
+      claimed: true,
+    });
+    // Another task of the same gateway row, or a stale generation, is not the holder.
+    expect(await claim('srv-pool')).toMatchObject({ claimed: false });
+    expect(
+      await claim('srv-pool', number, 'claim', { holder: taskB, generation: 1 }),
+    ).toMatchObject({ claimed: false });
+    expect(
+      await claim('srv-pool', number, 'claim', { holder: taskA, generation: 2 }),
+    ).toMatchObject({ claimed: false });
     expect(await claim('srv-pool', number, 'release')).toEqual({ released: false });
     expect(await claimRow()).toEqual([{ gateway_id: pool, account_id: number }]);
+  });
+
+  it('never takes over an incumbent claim held on the same gateway row (review 860-M1)', async () => {
+    // An unflagged task of the pool gateway holds the number through the legacy claim loop.
+    expect(await claim('srv-pool')).toEqual({ claimed: true });
+    // A flagged task of the same gateway row must not acquire while that claim exists.
+    expect(await acquire(taskA)).toMatchObject({ outcome: 'claim_conflict', generation: null });
+    expect(await row()).toBeUndefined();
+    expect(await claim('srv-pool')).toEqual({ claimed: true });
+    // Explicit handover: the incumbent releases, then custody acquires and the plain
+    // gateway refresh no longer counts as the holder.
+    expect(await claim('srv-pool', number, 'release')).toEqual({ released: true });
+    expect(await acquire(taskA)).toMatchObject({ outcome: 'acquired', generation: 1 });
+    expect(await claim('srv-pool')).toMatchObject({ claimed: false });
   });
 
   it('claim route: an observe row does not make a number custody-managed', async () => {
@@ -274,5 +308,19 @@ describe('POST /api/gateway/custody (spec 204 S3-T1)', () => {
     await expect(
       POST({ locals: { tenantCtx: { tenantId: org } }, request } as never),
     ).rejects.toMatchObject({ status: 401 });
+  });
+
+  it('kill switch off: the route answers 404 and the claim route ignores custody rows (review X-m1)', async () => {
+    expect(await claim('srv-pool')).toEqual({ claimed: true });
+    await claim('srv-pool', number, 'release');
+    expect(await acquire(taskA)).toMatchObject({ outcome: 'acquired', generation: 1 });
+    expect(await claim('srv-pool')).toMatchObject({ claimed: false });
+    process.env.ACCOUNT_CUSTODY_ROUTES = '0';
+    try {
+      await expect(renew(taskA, 1)).rejects.toMatchObject({ status: 404 });
+      expect(await claim('srv-pool')).toEqual({ claimed: true });
+    } finally {
+      process.env.ACCOUNT_CUSTODY_ROUTES = '1';
+    }
   });
 });

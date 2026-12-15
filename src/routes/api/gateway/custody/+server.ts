@@ -3,6 +3,7 @@ import { json, error } from '@sveltejs/kit';
 import { sql } from 'drizzle-orm';
 import { getCoreDb } from '$server/db/pg-client';
 import { checkRateLimit } from '$server/auth/rate-limit';
+import { accountCustodyRoutesEnabled } from '$server/services/account-custody-switch';
 
 /**
  * Gateway → hub: account custody (meta specs/204-gateway-replica-parity, slice 3 step 3.1).
@@ -52,6 +53,7 @@ function parseFinal(value: unknown): Record<string, number> {
 }
 
 export const POST: RequestHandler = async ({ locals, request }) => {
+  if (!accountCustodyRoutesEnabled()) throw error(404, 'Not found');
   const serverId = locals.serverId;
   const orgId = locals.tenantCtx?.tenantId;
   if (!serverId || !orgId) throw error(401, 'Unauthorized');
