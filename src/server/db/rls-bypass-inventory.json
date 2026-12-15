@@ -728,5 +728,10 @@
     "file": "src/routes/api/gateway/whatsapp/credential-replica/+server.ts",
     "calls": ["getCoreDb"],
     "class": "org-scoped"
+  },
+  {
+    "file": "src/server/services/custody-ledger-fence.ts",
+    "calls": ["getCoreDb"],
+    "class": "org-scoped"
   }
 ]
