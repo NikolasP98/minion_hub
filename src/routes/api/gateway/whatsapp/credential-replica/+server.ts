@@ -4,6 +4,7 @@ import { sql } from 'drizzle-orm';
 import { getCoreDb } from '$server/db/pg-client';
 import { checkRateLimit } from '$server/auth/rate-limit';
 import { accountCustodyRoutesEnabled } from '$server/services/account-custody-switch';
+import { guarded } from '$server/services/guarded-query';
 
 /**
  * Gateway → hub: encrypted WhatsApp credential replica (meta specs/204-gateway-replica-parity
@@ -37,24 +38,6 @@ const isB64 = (value: unknown, min: number, max: number): value is string =>
   value.length <= max &&
   value.length % 4 === 0 &&
   B64.test(value);
-
-/**
- * Runs a query without letting the driver error escape: drizzle's error carries the SQL
- * parameters (holder nonce, ciphertext, wrapped keys), and handleError would log them
- * (review 861-m2). Data and constraint errors are the caller's fault (400); anything else
- * logs only its SQLSTATE.
- */
-async function guarded<T>(query: Promise<T>): Promise<T> {
-  try {
-    return await query;
-  } catch (cause) {
-    const c = cause as { code?: unknown; cause?: { code?: unknown } };
-    const code = String(c?.cause?.code ?? c?.code ?? '');
-    if (/^2[23]/.test(code)) throw error(400, 'rejected');
-    console.error('[credential-replica] query failed', code || 'unknown');
-    throw error(503, 'Unavailable');
-  }
-}
 
 function holderOf(value: unknown): string | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -128,6 +111,7 @@ export const POST: RequestHandler = async ({ locals, request }) => {
     const entries = entriesOf(body?.entries);
     if (!entries) throw error(400, 'entries are invalid');
     const rows = await guarded(
+      'credential-replica',
       db.execute<{ outcome: string; acked_seq: string | number | null }>(sql`
         select outcome, acked_seq from whatsapp_credential_append(
           ${orgId}::uuid, ${accountId}, ${environment}, ${slot}, ${holder}::text::jsonb,
@@ -148,6 +132,7 @@ export const POST: RequestHandler = async ({ locals, request }) => {
       throw error(400, 'keyVersion and wrappedKey are required');
     }
     const rows = await guarded(
+      'credential-replica',
       db.execute<{ outcome: string }>(sql`
         select outcome from whatsapp_credential_put_key(
           ${orgId}::uuid, ${accountId}, ${environment}, ${slot}, ${holder}::text::jsonb,
@@ -158,6 +143,7 @@ export const POST: RequestHandler = async ({ locals, request }) => {
   }
 
   const sources = await guarded(
+    'credential-replica',
     db.execute<{
       outcome: string;
       source_generation: string | number | null;

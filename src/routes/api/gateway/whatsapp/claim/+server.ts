@@ -15,6 +15,7 @@ import {
   isDevCopySlot,
   releaseDevCopy,
 } from '$server/services/whatsapp-dev-copy.service';
+import { guarded } from '$server/services/guarded-query';
 
 type CoreDb = ReturnType<typeof getCoreDb>;
 const OTHER_ORG = { claimed: false, holder: { gateway: 'another organization', accountId: '' } };
@@ -196,7 +197,10 @@ export const POST: RequestHandler = async ({ locals, request }) => {
   // Kill switch off ⇒ custody rows are ignored and the legacy claim path applies.
   const custody = !accountCustodyRoutesEnabled()
     ? []
-    : await db.execute<{ claimed: boolean }>(sql`
+    : // Review R2-m1: this query carries the holder tuple; keep a driver error out of the log.
+      await guarded(
+        'whatsapp-claim custody',
+        db.execute<{ claimed: boolean }>(sql`
     select (
       ${holderJson}::text is not null and ${holderGeneration}::bigint is not null
       and a.generation = ${holderGeneration}::bigint and a.state in ('held', 'draining')
@@ -219,7 +223,8 @@ export const POST: RequestHandler = async ({ locals, request }) => {
            and regexp_replace(ch.account_id, '[^0-9]', '', 'g') = ${number}
       )
     limit 1
-  `);
+  `),
+      );
   if (custody.length === 1) {
     if (action === 'release') return json({ released: false });
     if (custody[0].claimed) return json({ claimed: true });
