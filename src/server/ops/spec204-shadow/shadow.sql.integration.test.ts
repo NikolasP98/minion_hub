@@ -463,7 +463,7 @@ describe('spec204 shadow compare against PostgreSQL', () => {
     expect(await snapshot()).toEqual(baselineSnapshot);
   });
 
-  it('stops a run: an in-flight write rolls back, the role loses writes and advancement ends', async () => {
+  it('stops a run: an in-flight write rolls back or commits before stop returns, the role loses writes and advancement ends', async () => {
     const run = await newCandidate();
     await run.job('provision', []);
     expect((await run.job('run', seed)).code).toBe('complete');
@@ -497,12 +497,24 @@ describe('spec204 shadow compare against PostgreSQL', () => {
     expect(existsSync(join(run.directory, 'stop.json'))).toBe(true);
     expect(receiptOf(run).status).toBe('complete'); // the retained receipt, now ineligible
     const status = await run.job('status', []);
-    expect([status.code, status.reasons]).toEqual(['not-eligible', ['marker-stop']]);
+    expect([status.code, status.reasons]).toEqual([
+      'not-eligible',
+      ['marker-stop', 'gate-stopped'],
+    ]);
     expect((await run.job('run', seed)).code).toBe('run-stopped');
     expect(await writerCanLogin(run)).toBe(false);
     const [grant] =
       await run.admin`select has_table_privilege(${run.writerRole}, 'spec204_shadow.candidate_record', 'INSERT') as insert`;
     expect(grant.insert).toBe(false);
+
+    // The database gate, not the local marker files, decides compare and status: with the
+    // marker lost and the run role able to log in again, the stopped run still cannot count.
+    rmSync(join(run.directory, 'stop.json'));
+    await run.admin.unsafe(`alter role ${run.writerRole} login`);
+    const lostStatus = await run.job('status', []);
+    expect([lostStatus.code, lostStatus.reasons]).toEqual(['not-eligible', ['gate-stopped']]);
+    expect((await run.job('compare', seed)).code).toBe('run-stopped');
+    expect((await run.job('status', [])).reasons).toEqual(['gate-stopped']);
   });
 
   it('discards candidate data and keeps the redacted receipt', async () => {
@@ -514,7 +526,7 @@ describe('spec204 shadow compare against PostgreSQL', () => {
     expect(schema.oid).toBeNull();
     expect(existsSync(join(run.directory, 'discard.json'))).toBe(true);
     expect(receiptOf(run).status).toBe('complete');
-    expect((await run.job('status', [])).reasons).toEqual(['marker-discard']);
+    expect((await run.job('status', [])).reasons).toEqual(['marker-discard', 'gate-absent']);
     expect((await run.job('compare', seed)).code).toBe('run-discarded');
     expect(await writerCanLogin(run)).toBe(false);
   });
@@ -530,7 +542,7 @@ describe('spec204 shadow compare against PostgreSQL', () => {
     const [schema] = await run.admin`select to_regnamespace('spec204_shadow') as oid`;
     expect(schema.oid).toBeNull();
     expect(existsSync(join(run.directory, 'expired.json'))).toBe(true);
-    expect((await run.job('status', [])).reasons).toEqual(['marker-expired']);
+    expect((await run.job('status', [])).reasons).toEqual(['marker-expired', 'gate-absent']);
     expect((await run.job('run', seed)).code).toBe('run-expired');
     expect(await writerCanLogin(run)).toBe(false);
   });

@@ -392,7 +392,9 @@ export function resolveDestination(
   );
   const bind = { host: entry.host as string, port: entry.port as number };
   ensure(pinned.hosts.includes(bind.host), 'destination-invalid');
-  // A candidate must live on another cluster than every canonical store this process can see.
+  // Backstop only: this compares URL host strings literally, so an IP against a DNS name, a
+  // pooler against its direct host or a CNAME does not match, and it cannot prove the clusters
+  // are separate. The control is the code-pinned host list above (CANDIDATE_DESTINATIONS).
   ensure(
     !CANONICAL_URL_ENVS.some((name) => hostPort(env[name]) === `${bind.host}:${bind.port}`),
     'canonical-destination',
@@ -871,12 +873,18 @@ export function buildReceipt(input: CompareInput): Receipt {
 }
 
 export type RunMarker = 'stop' | 'discard' | 'expired';
+/**
+ * The candidate's own stop gate (`run_control`), read at `status` time. It is the authority
+ * for a stop: the local marker files are an operator record that can be lost or moved.
+ */
+export type StopGate = 'open' | 'stopped' | 'absent' | 'unreadable';
 
 /** Whether a receipt may count toward the next gate. Stop, discard and expiry end it. */
 export function advancementStatus(
   receipt: Receipt | null,
   markers: readonly RunMarker[],
   now: number,
+  gate: StopGate = 'open',
 ): { eligible: boolean; reasons: string[] } {
   const reasons: string[] = [];
   if (!receipt) reasons.push('no-receipt');
@@ -893,6 +901,7 @@ export function advancementStatus(
       reasons.push('evidence-expired');
   }
   for (const marker of markers) reasons.push(`marker-${marker}`);
+  if (gate !== 'open') reasons.push(`gate-${gate}`);
   return { eligible: reasons.length === 0, reasons: [...new Set(reasons)] };
 }
 
