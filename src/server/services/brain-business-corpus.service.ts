@@ -1,3 +1,4 @@
+import { googleWorkspaceAvailability, requireGoogleWorkspace } from './google-workspace-policy';
 import { randomUUID } from 'node:crypto';
 import { and, eq, sql, type SQL } from 'drizzle-orm';
 import type { CoreCtx } from '$server/auth/core-ctx';
@@ -1691,6 +1692,11 @@ function deletionDomainQuery(domain: BusinessKnowledgeDomainDefinition): SQL {
   );
 }
 
+/** Keep durable cursor indices stable; skip the dedicated source at admission. */
+export function isBusinessDomainAvailable(domain: BusinessKnowledgeDomainKey) {
+  return domain !== 'email' || googleWorkspaceAvailability().gmail;
+}
+
 export function getBusinessKnowledgeDomain(
   key: BusinessKnowledgeDomainKey,
 ): BusinessKnowledgeDomainDefinition {
@@ -1742,16 +1748,18 @@ export async function ensureBusinessKnowledgeSources(
     await tx
       .insert(knowledgeSources)
       .values(
-        BUSINESS_KNOWLEDGE_DOMAINS.map((domain) => ({
-          orgId: ctx.tenantId,
-          connector: BUSINESS_CONNECTOR,
-          externalKey: domain.key,
-          name: domain.name,
-          config: businessKnowledgeSourceConfig(domain),
-          status: 'discovered',
-          syncMode: 'incremental',
-          cadence: 'on-demand+daily-reconcile',
-        })),
+        BUSINESS_KNOWLEDGE_DOMAINS.filter((domain) => isBusinessDomainAvailable(domain.key)).map(
+          (domain) => ({
+            orgId: ctx.tenantId,
+            connector: BUSINESS_CONNECTOR,
+            externalKey: domain.key,
+            name: domain.name,
+            config: businessKnowledgeSourceConfig(domain),
+            status: 'discovered',
+            syncMode: 'incremental',
+            cadence: 'on-demand+daily-reconcile',
+          }),
+        ),
       )
       .onConflictDoUpdate({
         target: [knowledgeSources.orgId, knowledgeSources.connector, knowledgeSources.externalKey],
@@ -1783,6 +1791,7 @@ export async function ensureBusinessKnowledgeSource(
   domainKey: BusinessKnowledgeDomainKey,
   job?: CorpusJobScope,
 ): Promise<KnowledgeSource> {
+  if (domainKey === 'email') requireGoogleWorkspace('gmail');
   const domain = getBusinessKnowledgeDomain(domainKey);
   await ensureBusinessKnowledgeSources(ctx, job);
   return corpusScope(ctx, job, async (tx) => {
@@ -2245,6 +2254,7 @@ export async function backfillBusinessKnowledgeDomain(
   opts?: { cursor?: string | null; limit?: number },
   job?: CorpusJobContext<BusinessPageProgress>,
 ): Promise<BusinessBackfillResult> {
+  if (domainKey === 'email') requireGoogleWorkspace('gmail');
   const domain = getBusinessKnowledgeDomain(domainKey);
   const source = await ensureBusinessKnowledgeSource(ctx, domainKey, job);
   const decoded = decodeBusinessKnowledgeCursor(opts?.cursor);
@@ -2363,7 +2373,9 @@ export async function reconcileAllBusinessKnowledge(
     onPage?: (result: BusinessBackfillResult) => void;
   },
 ): Promise<BusinessBackfillResult[]> {
-  const domains = opts?.domains ?? BUSINESS_KNOWLEDGE_DOMAINS.map((domain) => domain.key);
+  const domains = (opts?.domains ?? BUSINESS_KNOWLEDGE_DOMAINS.map((domain) => domain.key)).filter(
+    isBusinessDomainAvailable,
+  );
   await validateBusinessKnowledgeSchema(ctx, domains);
   const results: BusinessBackfillResult[] = [];
   for (const domain of domains) {

@@ -1,3 +1,4 @@
+import { requireGoogleWorkspace } from '$server/services/google-workspace-policy';
 import type { RequestHandler } from '@sveltejs/kit';
 import { json, error } from '@sveltejs/kit';
 import { requireCoreCtx } from '$server/auth/core-ctx';
@@ -6,6 +7,7 @@ import { getRetentionDays, setRetentionDays } from '$server/services/email-ledge
 
 /** GET /api/email-ledger/settings → { retentionDays } */
 export const GET: RequestHandler = async ({ locals }) => {
+  requireGoogleWorkspace('gmail');
   const ctx = await requireCoreCtx(locals);
   return json({ retentionDays: await getRetentionDays(ctx) });
 };
@@ -15,6 +17,7 @@ export const GET: RequestHandler = async ({ locals }) => {
  * Editing the retention horizon is a channels-config action.
  */
 export const PUT: RequestHandler = async ({ locals, request }) => {
+  requireGoogleWorkspace('gmail');
   await requireOrgCapability(locals, 'channels', 'edit');
   const ctx = await requireCoreCtx(locals);
   const body = (await request.json().catch(() => ({}))) as { retentionDays?: unknown };
