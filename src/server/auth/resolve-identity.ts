@@ -370,6 +370,7 @@ export async function resolveIdentity(event: RequestEvent): Promise<IdentityReso
     // Account custody (spec 204 step 3.1): the handler requires locals.serverId.
     path === '/api/gateway/custody' ||
     path === '/api/gateway/whatsapp/credential-replica' ||
+    path === '/api/gateway/operations' ||
     // gateway→hub channel-config endpoints (gateway.json→DB migration): hydration
     // (/resolved) + all-orgs backfill (/backfill). Each handler requires
     // locals.serverId and resolves the gateway's channels. Prefix so new internal

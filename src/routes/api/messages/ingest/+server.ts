@@ -12,6 +12,7 @@ import { getCoreCtx } from '$server/auth/core-ctx';
 import { handleInboundForReminders } from '$server/services/reminder-reply-trigger.service';
 import { advanceBrainCorpusJobNow } from '$server/services/brain-corpus-jobs.service';
 import { isDevCopyClientId, isDevCopySlot } from '$server/services/whatsapp-dev-copy.service';
+import { custodyLedgerFence } from '$server/services/custody-ledger-fence';
 
 export const POST: RequestHandler = async ({ locals, request }) => {
   // Gateway token only: a browser session has tenantCtx but no serverId.
@@ -32,8 +33,13 @@ export const POST: RequestHandler = async ({ locals, request }) => {
   const droppedPatches = submittedPatches.filter((p) => isDevCopyClientId(p?.clientId));
   const patches = submittedPatches.filter((p) => !isDevCopyClientId(p?.clientId));
 
-  const ingest = await insertMessagesDetailed(orgId, serverId, rows);
-  await applyRoutingPatches(orgId, patches);
+  // Spec 204 step 3.5: a stale custody generation is refused inside the write transaction,
+  // so it is never stored or patched and triggers nothing downstream.
+  const fence = custodyLedgerFence(orgId, serverId, rows, patches);
+  const ingest = await insertMessagesDetailed(orgId, serverId, rows, fence.admitRows);
+  await applyRoutingPatches(orgId, patches, fence.admitPatches);
+  const refusedClientIds = fence.refusedRowIds();
+  const refusedPatches = new Set(fence.refusedPatchIds());
 
   // adapter-vercel's `platform.context` is Edge-only. This app deploys Node 22
   // functions, so use Vercel's official Node request-context API. Outside
@@ -87,7 +93,11 @@ export const POST: RequestHandler = async ({ locals, request }) => {
     ok: true,
     accepted: ingest.accepted + droppedRows.length,
     acceptedClientIds: [...ingest.acceptedClientIds, ...droppedRows.map((row) => row.clientId)],
-    patched: submittedPatches.length,
-    patchedClientIds: [...patches, ...droppedPatches].map((patch) => patch.clientId),
+    ...(refusedClientIds.length > 0 && { refusedClientIds }),
+    patched: submittedPatches.length - refusedPatches.size,
+    patchedClientIds: [...patches, ...droppedPatches]
+      .map((patch) => patch.clientId)
+      .filter((id) => !refusedPatches.has(id)),
+    ...(refusedPatches.size > 0 && { refusedPatchClientIds: [...refusedPatches] }),
   });
 };
