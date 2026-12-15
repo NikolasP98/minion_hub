@@ -209,9 +209,12 @@ interface WriteScope {
 }
 
 async function admitWrite(tx: postgres.TransactionSql, family: CutoverFamily, scope: WriteScope) {
+  // Placement = the org's lease names this binding. Expiry is the health-failover timer, not
+  // authority: an expired lease keeps naming its gateway until re-acquired elsewhere, which
+  // rewrites gateway_id. `for share` makes that re-acquisition wait for this write.
   const [placed] = await tx`
     select 1 from public.gateway_lease
-    where org_id = ${scope.orgId} and gateway_id = ${scope.gatewayId} limit 1`;
+    where org_id = ${scope.orgId} and gateway_id = ${scope.gatewayId} limit 1 for share`;
   if (!placed) throw new BindingRefusal('not-placed');
   const [cutover] = await tx<{ mode: CutoverMode; revision: string }[]>`
     select mode, revision from public.gateway_family_cutover
