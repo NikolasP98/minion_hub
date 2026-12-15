@@ -158,6 +158,14 @@ describe('POST /api/gateway/custody (spec 204 S3-T1)', () => {
     expect(await release(taskA, 1)).toMatchObject({ outcome: 'released' });
     expect(await acquire(taskB, 0)).toMatchObject({ outcome: 'stale_generation', generation: 1 });
     expect(await acquire(taskB, 1)).toMatchObject({ outcome: 'acquired', generation: 2 });
+    // The successor still sees the previous holder's final sequences for its restore rule.
+    expect(
+      (
+        await db.query(
+          `select final_credential_seq::int as c, final_operation_seq::int as o, final_ledger_seq::int as l from account_custody`,
+        )
+      ).rows,
+    ).toEqual([{ c: 7, o: 3, l: 11 }]);
     expect(await renew(taskA, 1)).toMatchObject({ outcome: 'refused' });
     expect(await renew(taskB, 2)).toMatchObject({ outcome: 'renewed' });
     expect(await release(taskA, 1)).toMatchObject({ outcome: 'refused' });

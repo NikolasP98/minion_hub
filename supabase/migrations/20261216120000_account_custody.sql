@@ -209,9 +209,8 @@ begin
     holder_release_id = p_holder ->> 'release',
     holder_address = p_holder ->> 'address',
     expires_at = now() + make_interval(secs => p_ttl_seconds),
-    final_credential_seq = null,
-    final_operation_seq = null,
-    final_ledger_seq = null,
+    -- final_*_seq keep the previous holder's release positions: the successor's restore
+    -- rule compares the replica watermark with them. The next release overwrites them.
     isolation_proof_ref = null,
     updated_at = now()
   where c.org_id = p_org and c.plugin = p_plugin and c.account_id = p_account
