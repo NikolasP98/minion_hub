@@ -20,7 +20,7 @@
  * Nothing here is wired to a production writer: no route writes agents or jobs.
  * TODO(handoff): no Hub route calls writeOrgAgent/writeOrgCronJob, no workload identity is
  * issued, and the Gateway does not consume v2 yet (org-keyed mirror, parked selectors, older
- * revisions ignored). minion-meta proposals/2026-12-14-spec204-shadow-compare-open-items.md
+ * revisions ignored). minion-meta proposals/2026-12-14-spec204-step-2-2-open-items.md
  */
 import { createHash } from 'node:crypto';
 import type postgres from 'postgres';
