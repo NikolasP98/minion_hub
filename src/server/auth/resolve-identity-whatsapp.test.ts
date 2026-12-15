@@ -64,6 +64,7 @@ describe.each([
   '/api/gateway/whatsapp/claim',
   '/api/gateway/whatsapp/logout-alert',
   '/api/gateway/custody',
+  '/api/gateway/whatsapp/credential-replica',
 ])('gateway token on %s', (path) => {
   it('is admitted as the gateway (serverId + its org), not as a browser session', async () => {
     expect(await resolveIdentity(eventFor(path) as never)).toEqual({

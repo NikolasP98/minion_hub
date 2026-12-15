@@ -190,5 +190,23 @@
     "reason": "platform",
     "note": "spec 204 account custody: forced RLS, no policy, no grants to anon or authenticated; written and read only by the gateway custody route and its SQL functions under the gateway server token, which also checks that no other org owns the number",
     "ledger": "proposals/2026-12-15-spec204-slice3-custody-open-items.md"
+  },
+  {
+    "table": "whatsapp_credential_replica",
+    "reason": "platform",
+    "note": "spec 204 encrypted credential replica: ciphertext and wrapped keys only; forced RLS, no policy, no grants to anon or authenticated; reached only through the credential-replica route, which requires the current custody holder of the org's account",
+    "ledger": "proposals/2026-12-15-spec204-slice3-custody-open-items.md"
+  },
+  {
+    "table": "whatsapp_credential_watermark",
+    "reason": "platform",
+    "note": "spec 204 encrypted credential replica: ciphertext and wrapped keys only; forced RLS, no policy, no grants to anon or authenticated; reached only through the credential-replica route, which requires the current custody holder of the org's account",
+    "ledger": "proposals/2026-12-15-spec204-slice3-custody-open-items.md"
+  },
+  {
+    "table": "whatsapp_credential_keys",
+    "reason": "platform",
+    "note": "spec 204 encrypted credential replica: ciphertext and wrapped keys only; forced RLS, no policy, no grants to anon or authenticated; reached only through the credential-replica route, which requires the current custody holder of the org's account",
+    "ledger": "proposals/2026-12-15-spec204-slice3-custody-open-items.md"
   }
 ]

@@ -723,5 +723,10 @@
     "file": "src/routes/api/gateway/custody/+server.ts",
     "calls": ["getCoreDb"],
     "class": "cross-org-by-design"
+  },
+  {
+    "file": "src/routes/api/gateway/whatsapp/credential-replica/+server.ts",
+    "calls": ["getCoreDb"],
+    "class": "org-scoped"
   }
 ]

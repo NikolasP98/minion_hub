@@ -6,6 +6,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // Apply all, roll back in reverse order, check the schema matches the start, re-apply.
 const STEPS: Array<[migration: string, rollback: string]> = [
   ['20261216120000_account_custody.sql', '2026-12-16-account-custody-rollback.sql'],
+  [
+    '20261216130000_whatsapp_credential_replica.sql',
+    '2026-12-16-whatsapp-credential-replica-rollback.sql',
+  ],
 ];
 
 const file = (dir: string, name: string) =>
