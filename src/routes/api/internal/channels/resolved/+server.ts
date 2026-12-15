@@ -6,6 +6,10 @@ import { getCoreDb } from '$server/db/pg-client';
 import { resolveGatewayId } from '$server/services/gateway.pg.service';
 import { toResolvedChannels } from '$server/services/channel-publish.service';
 import { isEnforced, orgAllowsForConfig } from '$server/services/entitlements.service';
+import {
+  readBindingSnapshot,
+  resolveWorkloadIdentity,
+} from '$server/services/logical-binding.service';
 
 /**
  * Internal gateway→hub hydration (ticket P1-T1). The gateway PULLS its resolved
@@ -21,11 +25,24 @@ import { isEnforced, orgAllowsForConfig } from '$server/services/entitlements.se
  * Cross-org by design: the gateway runs every org's accounts, so it gets them all
  * (getCoreDb RLS-bypass, gateway-filtered — mirrors reconcileOrgConfig). Projection
  * is the allowlisted set only — never credentials.
+ *
+ * Spec 204 step 2.2: a replica's workload bearer (never an existing gateway token) gets
+ * the org-keyed v2 snapshot of its logical binding instead. The legacy path never reads
+ * the workload table, so existing gateways are unaffected.
  */
 
-export const GET: RequestHandler = async ({ locals }) => {
+export const GET: RequestHandler = async ({ locals, request }) => {
   const serverId = (locals as Record<string, unknown>).serverId as string | undefined;
-  if (!locals.tenantCtx || !serverId) throw error(401, 'Unauthorized');
+  if (!serverId) {
+    const workload = await resolveWorkloadIdentity(request.headers.get('authorization'));
+    if (!workload) throw error(401, 'Unauthorized');
+    return json(
+      await readBindingSnapshot(workload.gatewayId, (org) =>
+        orgAllowsForConfig(org, 'ai', 'channels.resolved'),
+      ),
+    );
+  }
+  if (!locals.tenantCtx) throw error(401, 'Unauthorized');
   const gatewayId = await resolveGatewayId(serverId);
   if (!gatewayId) throw error(401, 'Unknown gateway');
 

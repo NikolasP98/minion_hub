@@ -28,7 +28,7 @@ export interface OperatorNativeChild {
 }
 
 export async function openOperatorNativeChild(
-  prefix: 'audit' | 'offers' | 'modules' | 'wa' | 'shadow',
+  prefix: 'audit' | 'offers' | 'modules' | 'wa' | 'shadow' | 'binding',
 ): Promise<OperatorNativeChild> {
   const controller = await openDisposablePostgres();
   const name = `minion_qc_faces_${prefix}_${randomBytes(16).toString('hex')}`;
