@@ -3,6 +3,18 @@ import { createMockDb } from '$server/test-utils/mock-db';
 import { metaAdPosts, type MetaAsset, type MetaSyncJob } from '$server/db/pg-meta-schema';
 import type { GraphResult, PagePost, MetricInsight } from './graph-read';
 
+const readPolicy = vi.hoisted(() =>
+  vi.fn(async () => ({ mode: 'legacy' }) as { mode: string; enabled?: boolean; revision?: number }),
+);
+vi.mock('./instagram-policy.service', () => ({
+  readInstagramPolicy: readPolicy,
+  withLockedInstagramPolicy: async (
+    ctx: { db: { transaction: (fn: (tx: unknown) => unknown) => Promise<unknown> } },
+    _runtime: unknown,
+    fn: (tx: unknown, policy: unknown) => unknown,
+  ) => ctx.db.transaction(async (tx) => fn(tx, await readPolicy())),
+}));
+
 // ---------------------------------------------------------------------------
 // Mocks for the runJob() integration tests further down. Hoisted by vitest,
 // so they apply to the whole file — the pure-function tests above/below don't
@@ -24,6 +36,7 @@ const finishJob = vi.fn<(...a: unknown[]) => Promise<void>>(async () => {});
 const ownsSettlement = vi.fn(() => true);
 vi.mock('./meta-sync-jobs.service', () => ({
   claimJob: async () => ((await claimJob()) ? getJobById() : null),
+  claimMetaJobInTransaction: (...args: Parameters<typeof claimJob>) => claimJob(...args),
   getJobById: () => getJobById(),
   leaseFor: (job: MetaSyncJob) => ({
     jobId: job.id,
@@ -934,6 +947,38 @@ describe('runJob — connection credential races', () => {
 });
 
 describe('runJob — connection-by-kind selection (spec 2026-07-05-instagram-login-integration §7)', () => {
+  it('parks an Instagram-only job with no effects or health success while Off', async () => {
+    vi.clearAllMocks();
+    const { db, resolveSequence } = createMockDb();
+    const ctx = { db: db as never, tenantId: 'org-1' };
+    resolveSequence([
+      [{ id: 'paused-ig', orgId: ctx.tenantId, kind: 'posts', status: 'queued' }],
+      [{ id: 'ig-asset', connectionId: 'ig', kind: 'ig', enabled: true }],
+      [{ id: 'ig', kind: 'ig_login', status: 'active' }],
+      [],
+    ]);
+    readPolicy.mockResolvedValue({ mode: 'qualified', enabled: false, revision: 3 });
+    try {
+      claimJob.mockResolvedValue(true);
+      getJobById.mockResolvedValue({
+        id: 'paused-ig',
+        orgId: ctx.tenantId,
+        kind: 'posts',
+        status: 'running',
+      });
+      listConnections.mockResolvedValue([{ kind: 'ig_login', status: 'active' }]);
+      expect(await runJob(ctx, 'paused-ig')).toBe('paused');
+      expect(claimJob).not.toHaveBeenCalled();
+      expect(requeue).not.toHaveBeenCalled();
+      expect(finishJob).not.toHaveBeenCalled();
+      expect(recordProgress).not.toHaveBeenCalled();
+      expect(listAssets).not.toHaveBeenCalled();
+      expect(refreshIgToken).not.toHaveBeenCalled();
+    } finally {
+      readPolicy.mockResolvedValue({ mode: 'legacy' });
+    }
+  });
+
   const flbConnection = {
     id: 'conn-1',
     orgId: 'org-1',

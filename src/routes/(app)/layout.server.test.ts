@@ -45,6 +45,9 @@ vi.mock('$server/auth/core-ctx', () => ({
 vi.mock('$server/services/whatsapp-page.service', () => ({
   whatsAppPageActive: async () => true,
 }));
+vi.mock('$server/services/meta/instagram-request', () => ({
+  instagramShellState: vi.fn(async () => null),
+}));
 vi.mock('$server/services/brain-agents.service', () => ({
   listBrainAgentIds: vi.fn(async () => []),
 }));
@@ -163,6 +166,8 @@ describe('(app)/+layout.server load', () => {
       schedulingEnabled: true,
       stockEnabled: true,
       moduleStates: {},
+      instagramState: null,
+      orgApps: undefined,
       workspaces: [{ companyId: 'c1', role: 'admin', name: 'Acme' }],
       personalAgent: {
         agent: { id: 'pa-1', userId: 'u-1', agentId: 'personal-u-1', provisioningStatus: 'active' },

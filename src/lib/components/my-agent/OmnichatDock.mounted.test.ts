@@ -96,6 +96,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   wire.channels.clear();
   page.data.activeOrgId = 'org-a';
+  page.data.instagramState = null;
   Object.assign(page.data.user, { supabaseId: 'profile-a' });
   page.data.permissions.permissions = ['crm:view'];
   listPreview = 'Initial conversation';
@@ -170,6 +171,51 @@ describe('home dock message freshness', () => {
     );
     await advance(15_000);
     expect(readsOf('thread')).toHaveLength(2);
+  });
+
+  it('keeps a WhatsApp draft through Off and On, and discards an earlier mixed reply', async () => {
+    page.data.instagramState = { enabled: true, revision: '0' };
+    const view = render(OmnichatDock);
+    await advance(150);
+    const channel = wire.channels.get('org:org-a:crm-messages:v1:profile-a')!;
+    let release: ((response: Response) => void) | undefined;
+    readMessages.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
+    channel.handlers.receive(commit());
+    await advance(150);
+    expect(release).toBeTypeOf('function');
+    await fireEvent.click(screen.getByText('Fixture customer'));
+    const replyInput = screen.getByRole('textbox');
+    await fireEvent.input(replyInput, { target: { value: 'Unsaved WhatsApp draft' } });
+    page.data.instagramState = { enabled: false, revision: '1' };
+    await advance(150);
+    expect(view.container.querySelector<HTMLInputElement>('.reply-input')?.value).toBe(
+      'Unsaved WhatsApp draft',
+    );
+    page.data.instagramState = { enabled: true, revision: '2' };
+    await advance(150);
+    expect(screen.getByText('Initial bubble')).toBeTruthy();
+    release?.(
+      Response.json({
+        conversations: [
+          {
+            ...conversation('Late Instagram preview'),
+            channel: 'instagram',
+            senderName: 'Late IG',
+          },
+        ],
+      }),
+    );
+    await advance(150);
+    expect(view.container.querySelector<HTMLInputElement>('.reply-input')?.value).toBe(
+      'Unsaved WhatsApp draft',
+    );
+    expect(screen.queryByText('Late Instagram preview')).toBeNull();
+    expect(screen.queryByText('Late IG')).toBeNull();
   });
 
   it('drops an old org in-flight read, catches up the new org and ignores late old-topic frames', async () => {

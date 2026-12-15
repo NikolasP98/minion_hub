@@ -292,13 +292,22 @@ export interface ConversationThemes {
  */
 export async function conversationThemes(
   ctx: CoreCtx,
-  opts: { channel?: string; since?: string; ownerId?: string },
+  opts: {
+    channel?: string;
+    since?: string;
+    ownerId?: string;
+    excludeInstagram?: boolean;
+    ownerContactIds?: string[];
+  },
 ): Promise<ConversationThemes> {
-  const whereChannel = opts.channel ? sql`and channel = ${opts.channel}` : sql``;
+  const whereChannel = sql`
+    ${opts.channel ? sql`and a.channel = ${opts.channel}` : sql``}
+    ${opts.excludeInstagram ? sql`and lower(a.channel) <> 'instagram'` : sql``}`;
   const whereSince = opts.since ? sql`and last_at >= ${opts.since}::timestamptz` : sql``;
   const ownerJoin = opts.ownerId
     ? sql`join crm_contacts c on c.id = a.contact_id
-        and c.org_id = current_setting('app.current_org_id', true) and c.owner_id = ${opts.ownerId}`
+        and c.org_id = current_setting('app.current_org_id', true) and c.owner_id = ${opts.ownerId}
+        ${ownedInsightsContactFilter(opts.ownerContactIds)}`
     : sql``;
 
   return withOrgCore(ctx, async (tx) => {
@@ -343,15 +352,28 @@ export async function conversationThemes(
   });
 }
 
+/** An admitted owner can group only the source contacts captured for this response. */
+function ownedInsightsContactFilter(contactIds: string[] | undefined) {
+  return contactIds
+    ? sql`and c.id in (select jsonb_array_elements_text(${JSON.stringify(contactIds)}::jsonb)::uuid)`
+    : sql.empty();
+}
+
 /** Conversations indexed (`crm_conversation_index`) but not yet analyzed — the
  *  "N conversations pending" count for the Insights empty-state before the
  *  paid `analyzeConversationsTick` pass has run. `ownerId` scopes to
  *  `contact_id`-linked conversations owned by that profile (same posture as
  *  `conversationThemes`). */
-export function pendingAnalysisCount(ctx: CoreCtx, ownerId?: string): Promise<number> {
+export function pendingAnalysisCount(
+  ctx: CoreCtx,
+  ownerId?: string,
+  excludeInstagram = false,
+  ownerContactIds?: string[],
+): Promise<number> {
   const ownerJoin = ownerId
     ? sql`join crm_contacts c on c.id = i.contact_id
-        and c.org_id = current_setting('app.current_org_id', true) and c.owner_id = ${ownerId}`
+        and c.org_id = current_setting('app.current_org_id', true) and c.owner_id = ${ownerId}
+        ${ownedInsightsContactFilter(ownerContactIds)}`
     : sql``;
   return withOrgCore(ctx, async (tx) => {
     const [row] = (await tx.execute(sql`
@@ -359,6 +381,7 @@ export function pendingAnalysisCount(ctx: CoreCtx, ownerId?: string): Promise<nu
       from crm_conversation_index i
       ${ownerJoin}
       where i.org_id = current_setting('app.current_org_id', true) and i.analyzed_at is null
+        ${excludeInstagram ? sql`and lower(i.channel) <> 'instagram'` : sql``}
     `)) as unknown as Array<{ n: number }>;
     return Number(row?.n ?? 0);
   });

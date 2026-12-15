@@ -80,6 +80,11 @@ function currentLeaseWhere(lease: MetaJobLease) {
   );
 }
 
+export async function liveMetaJob(tx: CoreTx, lease: MetaJobLease, mode: 'share' | 'update') {
+  const [job] = await tx.select().from(metaSyncJobs).where(currentLeaseWhere(lease)).for(mode);
+  return job ?? null;
+}
+
 function wait(ms: number): Promise<void> {
   return new Promise((resolve) => {
     const timer = setTimeout(resolve, ms);

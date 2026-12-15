@@ -72,6 +72,7 @@ export async function claimPendingMedia(
   ctx: CoreCtx,
   orgId: string,
   limit: number,
+  includeInstagram = true,
 ): Promise<MetaPostMedia[]> {
   return withOrgCore(ctx, (tx) =>
     tx
@@ -80,6 +81,7 @@ export async function claimPendingMedia(
       .where(
         and(
           eq(metaPostMedia.orgId, orgId),
+          includeInstagram ? undefined : eq(metaPostMedia.platform, 'fb'),
           sql`(${metaPostMedia.status} = 'pending' or (${metaPostMedia.status} = 'failed' and ${metaPostMedia.attempts} < ${MAX_MIRROR_ATTEMPTS}))`,
         ),
       )

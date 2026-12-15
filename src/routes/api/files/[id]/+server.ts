@@ -4,12 +4,16 @@ import { getAuthorizedFileUrl, deleteAuthorizedFile } from '$server/services/fil
 import { resolveAttachmentAccess } from '$server/services/attachment-access';
 import { handleAttachmentError } from '../../attachments/_errors';
 import { getCoreCtx } from '$server/auth/core-ctx';
+import { readInstagramMedia } from '$server/services/meta/instagram-media';
 
-export const GET: RequestHandler = async ({ locals, params }) => {
+export const GET: RequestHandler = async ({ locals, params, platform }) => {
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401);
 
   const access = await resolveAttachmentAccess(locals, ctx);
+  if (await readInstagramMedia(ctx, platform, params.id!)) {
+    return new Response(null, { status: 404, headers: { 'cache-control': 'private, no-store' } });
+  }
   try {
     const file = await getAuthorizedFileUrl(ctx, params.id!, access);
     return json({ file });

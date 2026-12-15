@@ -26,6 +26,7 @@ import { requestIdentity, distinctIdFor } from '$lib/server/observability-contex
 import { inactiveSimulation } from '$lib/role-simulation';
 import { loadRoleSimulationState } from '$server/services/role-simulation.service';
 import { resolveBranding } from '$lib/branding';
+import { instagramShellState } from '$server/services/meta/instagram-request';
 import { ALL_FEATURE_KEYS } from '$server/entitlements/evaluate';
 import { whatsAppPageActive } from '$server/services/whatsapp-page.service';
 
@@ -72,6 +73,7 @@ export const load: LayoutServerLoad = async ({
   untrack,
   route,
   request,
+  platform,
 }) => {
   // Navigation independence (perf spec 2026-08-22 §S3): this load reads no
   // `url` at all, so it does NOT re-run on every navigation. The route-policy
@@ -122,6 +124,7 @@ export const load: LayoutServerLoad = async ({
       schedulingEnabled: false,
       stockEnabled: false,
       moduleStates: {},
+      instagramState: null,
       ...appAvailability,
       workspaces: [],
       organizations: [],
@@ -348,6 +351,7 @@ export const load: LayoutServerLoad = async ({
     schedulingEnabled: locals.moduleStates?.scheduling ?? true,
     stockEnabled: locals.moduleStates?.stock ?? true,
     moduleStates: locals.moduleStates ?? {},
+    instagramState: await instagramShellState(await shellCtx(locals), platform),
     ...appAvailability,
     workspaces,
     organizations: organizations.organizations,

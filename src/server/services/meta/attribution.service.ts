@@ -9,11 +9,42 @@ import type { CoreCtx } from '$server/auth/core-ctx';
 import { withOrgCore } from '$server/db/with-org-core';
 import type { LeadAttribution, MetaReferral } from './attribution.types';
 
+/** Check every recipient match before assigning the relay to a tenant. */
+export async function resolveInstagramRelayOrganization(
+  db: Pick<CoreCtx['db'], 'execute'>,
+  recipientId: string,
+  cohort: readonly string[],
+): Promise<string | null> {
+  const configuredTenant = cohort.length
+    ? sql`or recipient.org_id in (${sql.join(
+        cohort.map((orgId) => sql`${orgId}`),
+        sql`, `,
+      )})`
+    : sql``;
+  const [asset] = await db.execute<{ org_id: string }>(sql`
+    with recipients as (
+      select org_id from meta_assets where kind = 'ig' and external_id = ${recipientId}
+    )
+    select org_id from recipients
+    where not exists (
+      select 1 from recipients recipient
+      left join public.hub_instagram_preferences preference on preference.org_id = recipient.org_id
+      where preference.org_id is not null ${configuredTenant}
+    )
+    limit 1
+  `);
+  return asset?.org_id ?? null;
+}
+
 /** Resolve campaign/adset from an exact ad_id via the insights we already pull. */
 export function resolveCampaignFromAdId(
   ctx: CoreCtx,
   adId: string,
-): Promise<{ campaignId: string | null; campaignName: string | null; adsetId: string | null } | null> {
+): Promise<{
+  campaignId: string | null;
+  campaignName: string | null;
+  adsetId: string | null;
+} | null> {
   return withOrgCore(ctx, async (tx) => {
     const [row] = (await tx.execute(sql`
       select campaign_id, campaign_name, adset_id
@@ -21,7 +52,11 @@ export function resolveCampaignFromAdId(
       where org_id = ${ctx.tenantId} and ad_id = ${adId}
       order by date desc
       limit 1
-    `)) as unknown as Array<{ campaign_id: string | null; campaign_name: string | null; adset_id: string | null }>;
+    `)) as unknown as Array<{
+      campaign_id: string | null;
+      campaign_name: string | null;
+      adset_id: string | null;
+    }>;
     if (!row) return null;
     return { campaignId: row.campaign_id, campaignName: row.campaign_name, adsetId: row.adset_id };
   });
@@ -101,7 +136,11 @@ const rowValues = (orgId: string, a: LeadAttribution) => sql`(
  * a transaction per row (a network round-trip each), which is ~100× slower. Same
  * webhook-wins conflict rule.
  */
-export function upsertLeadAttributionBatch(ctx: CoreCtx, rows: LeadAttribution[], chunkSize = 500): Promise<void> {
+export function upsertLeadAttributionBatch(
+  ctx: CoreCtx,
+  rows: LeadAttribution[],
+  chunkSize = 500,
+): Promise<void> {
   return withOrgCore(ctx, async (tx) => {
     for (let i = 0; i < rows.length; i += chunkSize) {
       const chunk = rows.slice(i, i + chunkSize);
@@ -190,7 +229,12 @@ export interface CampaignLead {
  * crm_contact_identities row yet) still appear with contactId null so the count
  * matches the attribution table, not just the harvested subset.
  */
-export function listCampaignLeads(ctx: CoreCtx, campaignId: string, limit = 500): Promise<CampaignLead[]> {
+export function listCampaignLeads(
+  ctx: CoreCtx,
+  campaignId: string,
+  limit = 500,
+  includeInstagram = true,
+): Promise<CampaignLead[]> {
   return withOrgCore(ctx, async (tx) => {
     const rows = (await tx.execute(sql`
       select la.channel, la.sender_id, la.first_contact_at, la.ad_id, la.ad_title,
@@ -201,6 +245,7 @@ export function listCampaignLeads(ctx: CoreCtx, campaignId: string, limit = 500)
         on ci.org_id = la.org_id and ci.channel = la.channel and ci.external_id = la.sender_id
       left join crm_contacts c on c.id = ci.contact_id
       where la.org_id = ${ctx.tenantId} and la.campaign_id = ${campaignId} and la.origin = 'ad'
+        ${includeInstagram ? sql`` : sql`and la.channel <> 'instagram'`}
       order by la.first_contact_at desc nulls last
       limit ${limit}
     `)) as unknown as Array<Record<string, unknown>>;
@@ -209,7 +254,8 @@ export function listCampaignLeads(ctx: CoreCtx, campaignId: string, limit = 500)
       displayName: r.display_name != null ? String(r.display_name) : null,
       channel: String(r.channel),
       senderId: String(r.sender_id),
-      firstContactAt: r.first_contact_at != null ? new Date(String(r.first_contact_at)).toISOString() : null,
+      firstContactAt:
+        r.first_contact_at != null ? new Date(String(r.first_contact_at)).toISOString() : null,
       adId: r.ad_id != null ? String(r.ad_id) : null,
       adTitle: r.ad_title != null ? String(r.ad_title) : null,
       confidence: String(r.confidence),

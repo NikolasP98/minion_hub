@@ -10,6 +10,12 @@ declare global {
   }
 
   namespace App {
+    interface Platform {
+      instagramWriter?: {
+        output: import('node:http').ServerResponse;
+        write?: (response: Response) => Promise<void>;
+      };
+    }
     /** Shallow-routing state (`pushState`). `peek` = a record open in a modal/tray. */
     interface PageState {
       peek?: PeekState;

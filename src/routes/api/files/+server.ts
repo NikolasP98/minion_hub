@@ -13,14 +13,17 @@ import { uploadProxiedAttachment } from '$server/services/attachments.service';
 import { handleAttachmentError } from '../attachments/_errors';
 import { resolveAttachmentAccess } from '$server/services/attachment-access';
 import { getCoreCtx } from '$server/auth/core-ctx';
+import { prepareInstagramFileList } from '$server/services/meta/instagram-media';
 
-export const GET: RequestHandler = async ({ locals, url }) => {
+export const GET: RequestHandler = async ({ locals, url, platform, setHeaders }) => {
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401);
 
   const category = url.searchParams.get('category') ?? undefined;
   const access = await resolveAttachmentAccess(locals, ctx);
-  const files = await listAuthorizedFiles(ctx, category, access);
+  const scope = await prepareInstagramFileList(ctx, locals, platform, setHeaders);
+  const files = await listAuthorizedFiles(ctx, category, access, scope.includeInstagram);
+  await scope.bind({ kind: 'files', files });
   return json({ files });
 };
 

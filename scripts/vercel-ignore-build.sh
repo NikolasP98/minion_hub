@@ -6,6 +6,10 @@
 # change the deployed app: CI, docs, tests, the local QA stack, planning files.
 set -u
 if [ "${VERCEL_ENV:-}" = "production" ]; then exit 1; fi
+if [ "${VERCEL_GIT_COMMIT_REF:-}" = "spec/202-instagram-off" ]; then
+  echo "vercel-ignore-build: Spec 202 qualification uses the isolated QA stack"
+  exit 0
+fi
 # Compare against the previous deployment of this branch when Vercel tells us
 # which commit that was (a push can carry several commits); otherwise the
 # parent commit. If the base is not in the shallow clone, build to be safe.

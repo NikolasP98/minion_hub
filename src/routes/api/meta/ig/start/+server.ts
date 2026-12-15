@@ -6,6 +6,7 @@ import { requireOrgCapability } from '$server/services/rbac.service';
 import { requireMetaIgEnv } from '$server/services/meta/meta-connections.service';
 import { signOAuthState, OAUTH_STATE_TTL_MS } from '$server/services/meta/oauth-state';
 import { hubBaseUrl } from '$server/config/urls';
+import { instagramRequestPolicy } from '$server/services/meta/instagram-request';
 
 const STATE_COOKIE = 'meta_ig_oauth_state';
 
@@ -17,10 +18,13 @@ const STATE_COOKIE = 'meta_ig_oauth_state';
  * `graph.facebook.com`), and a distinct state cookie name so a concurrent
  * FLB-connect + IG-connect (two tabs) can't clobber each other's state.
  */
-export const GET: RequestHandler = async ({ locals, cookies }) => {
+export const GET: RequestHandler = async ({ locals, cookies, platform }) => {
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401, 'Authentication required');
   await requireOrgCapability(locals, 'ads', 'manage');
+  const { policy } = await instagramRequestPolicy(ctx, platform);
+  // TODO(handoff): Admit the explicit Instagram OAuth intent and qualified sender before exposing connect in the cohort; see the Spec 202 implementation handoff proposal.
+  if (policy.mode !== 'legacy') throw error(404, 'Not found');
 
   const { igAppId } = requireMetaIgEnv();
   const userId = locals.user?.supabaseId ?? locals.user?.id ?? '';
@@ -49,7 +53,8 @@ export const GET: RequestHandler = async ({ locals, cookies }) => {
     // comments/DMs need Standard Access + Live mode, NOT App Review / Advanced
     // Access (that's only for accounts you don't own). Verified live 2026-07-16:
     // comments returned real content the moment the app went Live.
-    scope: 'instagram_business_basic,instagram_business_manage_comments,instagram_business_manage_messages',
+    scope:
+      'instagram_business_basic,instagram_business_manage_comments,instagram_business_manage_messages',
     state,
   });
   throw redirect(302, `https://www.instagram.com/oauth/authorize?${params.toString()}`);

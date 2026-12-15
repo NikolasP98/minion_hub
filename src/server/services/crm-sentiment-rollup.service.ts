@@ -6,16 +6,32 @@ import { toSentimentGranularity, type SentimentGranularity } from './crm-insight
 
 export function sentimentByDayRollup(
   ctx: CoreCtx,
-  opts?: { granularity?: SentimentGranularity },
+  opts?: { granularity?: SentimentGranularity; excludeInstagram?: boolean },
 ): Promise<{ day: string; avg: number; n: number }[]> {
   const granularity = toSentimentGranularity(opts?.granularity ?? 'day');
+  const chatDays = opts?.excludeInstagram
+    ? sql`
+        select (coalesce(m.occurred_at, m.created_at) at time zone 'UTC')::date as day,
+               avg(s.score)::float8 as score,
+               count(*)::int as message_count
+        from crm_message_sentiment s
+        join messages m on m.id = s.message_id and m.org_id = s.org_id
+        where s.org_id = current_setting('app.current_org_id', true)
+          and lower(m.channel) <> 'instagram'
+          and m.direction = 'inbound' and m.is_bot is not true
+        group by m.chat_id, 1
+      `
+    : sql`
+        select day, score, message_count
+        from crm_sentiment_chat_daily
+        where org_id = current_setting('app.current_org_id', true)
+      `;
   return withOrgCore(ctx, async (tx) => {
     const rows = (await tx.execute(sql`
       select to_char(date_trunc('${sql.raw(granularity)}', day::timestamp), 'YYYY-MM-DD') as day,
              avg(score)::float8 as avg,
              sum(message_count)::int as n
-      from crm_sentiment_chat_daily
-      where org_id = current_setting('app.current_org_id', true)
+      from (${chatDays}) chat_days
       group by 1
       order by 1
     `)) as unknown as Array<{ day: string; avg: number; n: number }>;

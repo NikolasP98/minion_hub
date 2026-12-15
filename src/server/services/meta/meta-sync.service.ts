@@ -29,6 +29,8 @@ import {
   metaPostInsights,
   metaAdInsights,
   metaPostMedia,
+  metaSyncJobs,
+  metaSyncTargetProgress,
   type MetaConnection,
   type MetaAsset,
   type MetaSyncJob,
@@ -56,13 +58,22 @@ import {
   type Conversation,
 } from './graph-read';
 import {
+  bustMessageCaches,
   completeOwnedMessageInsert,
   insertMessagesInOwnedTransaction,
   type IngestRow,
 } from '../messages.service';
-import { claimJob, leaseFor, settleJob } from './meta-sync-jobs.service';
+import {
+  claimJob,
+  claimMetaJobInTransaction,
+  enqueueJob,
+  leaseFor,
+  settleJob,
+  settleMetaJobInTransaction,
+} from './meta-sync-jobs.service';
 import {
   isMetaOwnershipLost,
+  liveMetaJob,
   startMetaJobExecution,
   type MetaJobExecution,
 } from './meta-sync-execution';
@@ -81,6 +92,30 @@ import {
 import { upsertAdPostsInTransaction, type AdPostInsertRow } from './meta-ad-posts.service';
 import { mirrorMediaCandidate, reconcileMediaCleanup } from './meta-media-mirror.service';
 import { bustSocialsCache } from './meta-insights.service';
+import {
+  readInstagramPolicy,
+  withLockedInstagramPolicy,
+  type InstagramPolicy,
+  type InstagramRuntime,
+} from './instagram-policy.service';
+import { loopbackMetaFetch } from './instagram-request';
+import { InstagramLanePaused, instagramSyncLane } from './instagram-sync-lane';
+import {
+  META_MANUAL_TARGET_RUN,
+  pendingMetaTargets,
+  readMetaSyncTargets,
+  readMetaSyncTargetsInTransaction,
+  readScopedMetaJob,
+  targetDue,
+  type MetaSyncTarget,
+} from './meta-sync-targets';
+
+type InstagramJobScope = {
+  policy: InstagramPolicy;
+  runtime: InstagramRuntime | null;
+  connections?: ReadonlyMap<string, MetaConnection>;
+};
+const legacyScope: InstagramJobScope = { policy: { mode: 'legacy' }, runtime: null };
 
 /**
  * Shared Graph opts carrying the App Secret so every authenticated read sends
@@ -515,6 +550,7 @@ async function mirrorPendingMedia(
   ctx: CoreCtx,
   execution: MetaJobExecution,
   counts: Record<string, number>,
+  includeInstagram = true,
 ): Promise<void> {
   if (!isStorageConfigured()) {
     // No blob storage configured (e.g. local dev without STORAGE_*/B2_* env) —
@@ -525,7 +561,9 @@ async function mirrorPendingMedia(
 
   let pending: Awaited<ReturnType<typeof claimPendingMedia>>;
   try {
-    pending = await claimPendingMedia(ctx, ctx.tenantId, MEDIA_MIRROR_CAP);
+    pending = includeInstagram
+      ? await claimPendingMedia(ctx, ctx.tenantId, MEDIA_MIRROR_CAP)
+      : await claimPendingMedia(ctx, ctx.tenantId, MEDIA_MIRROR_CAP, false);
   } catch {
     return; // claim itself failed (DB hiccup) — never fail the posts job over this
   }
@@ -626,8 +664,11 @@ async function latestAdInsightDate(ctx: CoreCtx, adAccountId: string): Promise<s
 type SliceResult = {
   cursor: string | null;
   counts: Record<string, number | string[]>;
+  /** Scoped Instagram facts and target progress share the policy/lease commit. */
+  writeFacts?: (tx: CoreTx) => Promise<void>;
   /** A provider error parked this window for retry, not forward progress. */
   retrying?: true;
+  failed?: true;
   tokenExpired?: boolean;
   /** Which connection's token actually expired — only `syncPosts` can span more than one (see runJob). */
   expiredConnectionId?: string;
@@ -730,7 +771,10 @@ async function syncPosts(
   assets: MetaAsset[],
   adStoryToken: string,
   tokensByConnection: Map<string, string | null>,
+  scope = legacyScope,
 ): Promise<SliceResult> {
+  const scoped = scope.policy.mode !== 'legacy';
+  const fixtureFetch = scoped ? loopbackMetaFetch() : undefined;
   const pageAssets = assets.filter((a) => a.kind === 'page');
   const adAccountAssets = assets.filter((a) => a.kind === 'ad_account');
   const targets = assets
@@ -755,13 +799,19 @@ async function syncPosts(
   // lands for every post regardless.
   let insightsDenied = false;
 
-  const { storyIds, failed: adStoryFetchFailed } = adStoryToken
-    ? await collectPromotedStoryIds(ctx, execution, adStoryToken, adAccountAssets)
-    : { storyIds: new Set<string>(), failed: 0 };
+  const { storyIds, failed: adStoryFetchFailed } =
+    adStoryToken && !scoped
+      ? await collectPromotedStoryIds(ctx, execution, adStoryToken, adAccountAssets)
+      : { storyIds: new Set<string>(), failed: 0 };
   counts.adStoryFetchFailed = adStoryFetchFailed;
 
   for (let i = resume.i; i < targets.length; i++) {
     const { asset, platform } = targets[i];
+    const lane =
+      scoped && platform === 'ig'
+        ? instagramSyncLane(ctx, execution, scope, asset, 'instagram_business_basic')
+        : null;
+    if (scoped && platform === 'ig' && !lane) continue;
     // IG-Login asset: no parent page at all — its token lives on the owning
     // connection. An FLB-discovered `ig` asset (via a Page's
     // instagram_business_account) always has parentPageId set.
@@ -787,9 +837,11 @@ async function syncPosts(
     const fetchOpts = isIgLogin
       ? { baseUrl: 'https://graph.instagram.com', versioned: false, signal: execution.signal }
       : graphAuthOpts(execution.signal);
+    const fetchImpl = lane?.fetchImpl ?? fixtureFetch;
     const pageOpts = {
       ...(isIgLogin ? { signal: execution.signal } : graphAuthOpts(execution.signal)),
       accessToken: token,
+      ...(fetchImpl ? { fetchImpl } : {}),
     };
 
     // IG-Login (graph.instagram.com) reads the token owner's media at
@@ -803,12 +855,26 @@ async function syncPosts(
       i === resume.i && resume.next
         ? await fetchNextPage<PagePost | IgMedia>(resume.next, pageOpts)
         : platform === 'fb'
-          ? await listPagePosts(asset.externalId, token, { since }, fetchOpts)
-          : await listIgMedia(igMediaId, token, igParams, fetchOpts);
+          ? await listPagePosts(
+              asset.externalId,
+              token,
+              { since },
+              { ...fetchOpts, ...(fetchImpl ? { fetchImpl } : {}) },
+            )
+          : await listIgMedia(igMediaId, token, igParams, {
+              ...fetchOpts,
+              ...(fetchImpl ? { fetchImpl } : {}),
+            });
 
     for (;;) {
       if (!page.ok) {
-        if (page.error === 'token_expired') {
+        if (scoped && page.error !== 'token_expired')
+          return {
+            cursor: page.status === 400 || page.status === 404 ? null : job.pageCursor,
+            counts,
+            retrying: true,
+          };
+        if (page.error === 'token_expired' && !lane) {
           return {
             cursor: null,
             counts,
@@ -816,6 +882,7 @@ async function syncPosts(
             expiredConnectionId: asset.connectionId,
           };
         }
+        if (lane) return { cursor: job.pageCursor, counts, retrying: true };
         break; // permission/other error on this asset — tolerate, move to next target
       }
       for (const post of page.data ?? []) {
@@ -832,7 +899,13 @@ async function syncPosts(
         };
         // Always land the engagement-count fallback — regardless of whether
         // /insights is allowed — so the Posts tab always has rows to show.
-        rowsToUpsert.push(...fallbackEngagementRows(post, postMeta));
+        const engagement = fallbackEngagementRows(post, postMeta);
+        if (lane) {
+          rowsToUpsert.push(...engagement);
+          counts.postsProcessed++;
+          continue;
+        }
+        rowsToUpsert.push(...engagement);
 
         // Record (not mirror — that's the capped pass below) this post's
         // preview url. Cheap, no network: just an upsert of the CDN url +
@@ -862,7 +935,10 @@ async function syncPosts(
         } else {
           const insights =
             platform === 'fb'
-              ? await postInsights(post.id, token, graphAuthOpts(execution.signal))
+              ? await postInsights(post.id, token, {
+                  ...graphAuthOpts(execution.signal),
+                  ...(fetchImpl ? { fetchImpl } : {}),
+                })
               : await igMediaInsights(
                   post.id,
                   token,
@@ -890,12 +966,23 @@ async function syncPosts(
         }
         counts.postsProcessed++;
       }
-      if (counts.postsProcessed >= MAX_POSTS_PER_SLICE) {
+      if (scoped || counts.postsProcessed >= MAX_POSTS_PER_SLICE) {
+        const cursor = cursorAfterPage({
+          i,
+          targetCount: targets.length,
+          nextPage: page.nextCursor,
+        });
+        if (lane)
+          return {
+            cursor,
+            counts,
+            writeFacts: (tx) => upsertPostInsightsInTransaction(tx, rowsToUpsert),
+          };
         await upsertPostInsights(execution, rowsToUpsert);
         await markPromotedPosts(execution, storyIds);
-        await safeMirrorPendingMedia(ctx, execution, counts);
+        await safeMirrorPendingMedia(ctx, execution, counts, !scoped);
         return {
-          cursor: cursorAfterPage({ i, targetCount: targets.length, nextPage: page.nextCursor }),
+          cursor,
           counts,
         };
       }
@@ -905,7 +992,7 @@ async function syncPosts(
   }
   await upsertPostInsights(execution, rowsToUpsert);
   await markPromotedPosts(execution, storyIds);
-  await safeMirrorPendingMedia(ctx, execution, counts);
+  await safeMirrorPendingMedia(ctx, execution, counts, !scoped);
   return { cursor: null, counts };
 }
 
@@ -917,9 +1004,10 @@ async function safeMirrorPendingMedia(
   ctx: CoreCtx,
   execution: MetaJobExecution,
   counts: Record<string, number>,
+  includeInstagram = true,
 ): Promise<void> {
   try {
-    await mirrorPendingMedia(ctx, execution, counts);
+    await mirrorPendingMedia(ctx, execution, counts, includeInstagram);
   } catch (error) {
     if (isMetaOwnershipLost(error) || execution.signal.aborted) throw error;
     /* never fail the posts job over the thumbnail mirror pass */
@@ -932,6 +1020,7 @@ async function syncAds(
   userToken: string,
   assets: MetaAsset[],
   job: MetaSyncJob,
+  scopedTokens?: Map<string, string | null>,
 ): Promise<SliceResult> {
   const targets = assets
     .filter((a) => a.kind === 'ad_account')
@@ -946,6 +1035,11 @@ async function syncAds(
 
   for (let i = resume.i; i < targets.length; i++) {
     const asset = targets[i];
+    const accountToken = scopedTokens ? scopedTokens.get(asset.connectionId) : userToken;
+    if (!accountToken) {
+      counts.accountsSkipped++;
+      continue;
+    }
     // A job.since set explicitly (full-history "Sync now") wins over the
     // normal 2-day restatement window computed from the last synced date.
     const since = job.since ?? computeAdsSince(await latestAdInsightDate(ctx, asset.externalId));
@@ -953,7 +1047,10 @@ async function syncAds(
     // Ad insights over a multi-year time_range are computed server-side by
     // Meta and can take well past the default 15s (a 36-month full-history
     // pull hit the client abort) — give these calls a longer leash.
-    const adTimeout = { timeoutMs: 55_000 };
+    const adTimeout = {
+      timeoutMs: 55_000,
+      ...(scopedTokens ? { fetchImpl: loopbackMetaFetch() } : {}),
+    };
     // Meta rejects large daily×ad-level ranges outright ("Please reduce the
     // amount of data you're asking for", code 1) — chunk into ≤90-day windows.
     // The normal incremental path (≤90d since) is a single window, unchanged.
@@ -968,9 +1065,9 @@ async function syncAds(
           ? await fetchNextPage<AdInsightRow>(resume.next, {
               ...graphAuthOpts(execution.signal),
               ...adTimeout,
-              accessToken: userToken,
+              accessToken: accountToken,
             })
-          : await adInsights(asset.externalId, userToken, windows[w], {
+          : await adInsights(asset.externalId, accountToken, windows[w], {
               ...graphAuthOpts(execution.signal),
               ...adTimeout,
             });
@@ -1000,6 +1097,12 @@ async function syncAds(
               `${asset.externalId} ${windows[w].since}: ${page.error ?? `status ${page.status}`}`,
             );
           }
+          if (scopedTokens)
+            return {
+              cursor: serializeResume({ i, cs: windows[w].since }),
+              counts,
+              failed: true,
+            };
           break; // give up on THIS window only — remaining windows still run
         }
         for (const row of page.data ?? []) {
@@ -1013,7 +1116,7 @@ async function syncAds(
             counts.adRowsUpserted++;
           }
         }
-        if (counts.adRowsUpserted >= MAX_AD_ROWS_PER_SLICE) {
+        if (scopedTokens || counts.adRowsUpserted >= MAX_AD_ROWS_PER_SLICE) {
           await upsertAdInsights(execution, rowsToUpsert);
           return {
             cursor: cursorAfterPage({
@@ -1030,7 +1133,7 @@ async function syncAds(
         page = await fetchNextPage<AdInsightRow>(page.nextCursor, {
           ...graphAuthOpts(execution.signal),
           ...adTimeout,
-          accessToken: userToken,
+          accessToken: accountToken,
         });
       }
     }
@@ -1045,7 +1148,10 @@ async function syncMessages(
   assets: MetaAsset[],
   job: MetaSyncJob,
   tokensByConnection: Map<string, string | null>,
+  scope = legacyScope,
 ): Promise<SliceResult> {
+  const scoped = scope.policy.mode !== 'legacy';
+  const fixtureFetch = scoped ? loopbackMetaFetch() : undefined;
   const tailOnly = job.kind === 'messages_tail';
   // FB-Login pages carry BOTH Messenger and page-linked-IG conversations; an
   // IG-Login `ig` asset (parentPageId null) carries the account's own IG DMs
@@ -1056,7 +1162,7 @@ async function syncMessages(
       .filter((a) => a.kind === 'page')
       .flatMap((a) => [
         { asset: a, platform: 'messenger' as const, igLogin: false },
-        { asset: a, platform: 'instagram' as const, igLogin: false },
+        ...(scoped ? [] : [{ asset: a, platform: 'instagram' as const, igLogin: false }]),
       ]),
     ...assets
       .filter((a) => a.kind === 'ig' && !a.parentPageId)
@@ -1075,6 +1181,13 @@ async function syncMessages(
 
   for (let i = resume.i; i < targets.length; i++) {
     const { asset, platform, igLogin } = targets[i];
+    const lane =
+      scoped && igLogin
+        ? instagramSyncLane(ctx, execution, scope, asset, 'instagram_business_manage_messages')
+        : null;
+    if (scoped && igLogin && !lane) continue;
+    const fetchImpl = lane?.fetchImpl ?? fixtureFetch;
+    const providerOptions = fetchImpl ? { fetchImpl } : {};
     const channel = platform === 'messenger' ? 'messenger' : 'instagram';
 
     let accountId = asset.externalId;
@@ -1088,9 +1201,9 @@ async function syncMessages(
       }
       let self = igSelf.get(asset.connectionId);
       if (!self) {
-        const who = await getIgLoginUser(token, { signal: execution.signal });
+        const who = await getIgLoginUser(token, { signal: execution.signal, ...providerOptions });
         if (!who.ok || !who.data) {
-          if (who.error === 'token_expired')
+          if (who.error === 'token_expired' && !lane)
             return {
               cursor: null,
               counts,
@@ -1098,6 +1211,7 @@ async function syncMessages(
               expiredConnectionId: asset.connectionId,
             };
           counts.instagramSkipped++;
+          if (scoped) return { cursor: job.pageCursor, counts, retrying: true };
           continue;
         }
         self = who.data;
@@ -1112,23 +1226,24 @@ async function syncMessages(
     const nextOpts = {
       ...(igLogin ? { signal: execution.signal } : graphAuthOpts(execution.signal)),
       accessToken: token,
+      ...providerOptions,
     };
 
     let page =
       i === resume.i && resume.next
         ? await fetchNextPage<Conversation>(resume.next, nextOpts)
         : igLogin
-          ? await listIgLoginConversations(token, { signal: execution.signal })
+          ? await listIgLoginConversations(token, { signal: execution.signal, ...providerOptions })
           : await listConversations(
               asset.externalId,
               token,
               { platform },
-              graphAuthOpts(execution.signal),
+              { ...graphAuthOpts(execution.signal), ...providerOptions },
             );
 
     for (;;) {
       if (!page.ok) {
-        if (page.error === 'token_expired') {
+        if (page.error === 'token_expired' && !lane) {
           return {
             cursor: null,
             counts,
@@ -1140,6 +1255,12 @@ async function syncMessages(
         // reconnected) — tolerate, Messenger still lands. Any per-target error
         // tolerates the same way.
         if (platform === 'instagram') counts.instagramSkipped++;
+        if (scoped)
+          return {
+            cursor: page.status === 400 || page.status === 404 ? null : job.pageCursor,
+            counts,
+            retrying: true,
+          };
         break;
       }
       const ingestRows: IngestRow[] = [];
@@ -1164,6 +1285,23 @@ async function syncMessages(
         counts.conversationsProcessed++;
       }
       if (ingestRows.length > 0) {
+        if (lane)
+          return {
+            cursor: tailOnly
+              ? null
+              : cursorAfterPage({ i, targetCount: targets.length, nextPage: page.nextCursor }),
+            counts,
+            writeFacts: async (tx) => {
+              // The scoped IG source is not admitted to the derived-data outbox.
+              const inserted = await insertMessagesInOwnedTransaction(
+                tx,
+                ctx.tenantId,
+                null,
+                ingestRows,
+              );
+              counts.messagesInserted += inserted.accepted;
+            },
+          };
         const inserted = await execution.withOwnership((tx) =>
           insertMessagesInOwnedTransaction(tx, ctx.tenantId, null, ingestRows),
         );
@@ -1174,7 +1312,7 @@ async function syncMessages(
       // account and finishes. Historical pagination continues independently
       // in the durable `messages` job.
       if (tailOnly) break;
-      if (counts.conversationsProcessed >= MAX_CONVERSATIONS_PER_SLICE) {
+      if (scoped || counts.conversationsProcessed >= MAX_CONVERSATIONS_PER_SLICE) {
         return {
           cursor: cursorAfterPage({ i, targetCount: targets.length, nextPage: page.nextCursor }),
           counts,
@@ -1340,12 +1478,243 @@ export async function listConnectedOrgIds(): Promise<string[]> {
 // Dispatcher
 // ---------------------------------------------------------------------------
 
-export type MetaSyncOutcome = 'advanced' | 'succeeded' | 'retrying' | 'skipped' | 'failed';
+export type MetaSyncOutcome =
+  'advanced' | 'succeeded' | 'retrying' | 'skipped' | 'failed' | 'paused';
+
+export async function metaSyncEligibility(ctx: CoreCtx, runtime: InstagramRuntime | null) {
+  const policy = await readInstagramPolicy(ctx, runtime);
+  if (policy.mode === 'legacy') return null;
+  return readMetaSyncTargets(ctx, policy);
+}
+
+/** Manual and cron admission both recheck eligible work under the Off lock. */
+export async function enqueueEligibleMetaSync(
+  ctx: CoreCtx,
+  runtime: InstagramRuntime | null,
+  kind: SyncKind,
+  since: string,
+  request: 'manual' | 'scheduled',
+): Promise<MetaSyncJob | null> {
+  const policy = await readInstagramPolicy(ctx, runtime);
+  if (policy.mode === 'legacy') return enqueueJob(ctx, kind, { since });
+  return withLockedInstagramPolicy(ctx, runtime, async (tx, current) => {
+    if (current.mode === 'legacy') return null;
+    const now = new Date();
+    const targets = await readMetaSyncTargetsInTransaction(tx, ctx.tenantId, current, now);
+    if (
+      !targets.some(
+        (target) => target.kind === kind && (request === 'manual' || targetDue(target, now)),
+      )
+    )
+      return null;
+    const [created] = await tx
+      .insert(metaSyncJobs)
+      .values({
+        orgId: ctx.tenantId,
+        kind,
+        since,
+        status: 'queued',
+        pageCursor: request === 'manual' ? META_MANUAL_TARGET_RUN : null,
+      })
+      .onConflictDoNothing()
+      .returning();
+    if (created) return created;
+    const [active] = await tx
+      .select()
+      .from(metaSyncJobs)
+      .where(
+        and(
+          eq(metaSyncJobs.orgId, ctx.tenantId),
+          eq(metaSyncJobs.kind, kind),
+          sql`${metaSyncJobs.status} in ('queued', 'running')`,
+        ),
+      );
+    return active ?? null;
+  });
+}
+
+function scopedTargetWindow(job: MetaSyncJob, target: MetaSyncTarget) {
+  const previous = target.progress;
+  const requestedSince = job.since ?? defaultSinceDate();
+  // A portable cursor has an exact binding, policy revision and original date
+  // window. A changed revision safely replays that window with idempotent writes.
+  if (
+    previous &&
+    (previous.cursor || previous.retryPending) &&
+    !(job.pageCursor === META_MANUAL_TARGET_RUN && requestedSince < previous.windowSince)
+  ) {
+    const sameBinding =
+      previous.bindingVersion === target.bindingVersion &&
+      previous.policyRevision === target.revision;
+    return { since: previous.windowSince, pageCursor: sameBinding ? previous.cursor : null };
+  }
+  if (previous?.completedAt && job.pageCursor !== META_MANUAL_TARGET_RUN) {
+    const overlapSince = defaultSinceDate(2, previous.completedAt);
+    return {
+      since: overlapSince > requestedSince ? overlapSince : requestedSince,
+      pageCursor: null,
+    };
+  }
+  return { since: requestedSince, pageCursor: null };
+}
+
+async function runScopedTarget(
+  ctx: CoreCtx,
+  execution: MetaJobExecution,
+  job: MetaSyncJob,
+  scope: InstagramJobScope,
+  target: MetaSyncTarget,
+): Promise<SliceResult> {
+  const { asset, connection } = target;
+  if (classifyExpiry(connection.tokenExpiresAt) === 'expired' || connection.status === 'expired')
+    return { cursor: job.pageCursor, counts: {}, tokenExpired: true };
+  const token = decryptOrNull(connection.tokenCiphertext, connection.tokenIv);
+  const pageCredential = asset.kind === 'page';
+  if (pageCredential ? !decryptOrNull(asset.pageTokenCiphertext, asset.pageTokenIv) : !token)
+    return { cursor: job.pageCursor, counts: {}, tokenExpired: true };
+  const tokens = new Map([[connection.id, token]]);
+  if (target.kind === 'posts') return syncPosts(ctx, execution, job, [asset], '', tokens, scope);
+  if (target.kind === 'ads') return syncAds(ctx, execution, '', [asset], job, tokens);
+  return syncMessages(ctx, execution, [asset], job, tokens, scope);
+}
+
+async function runScopedMetaJob(
+  ctx: CoreCtx,
+  jobId: string,
+  runtime: InstagramRuntime | null,
+  sweepStartedAt?: Date,
+): Promise<MetaSyncOutcome> {
+  const admitted = await withLockedInstagramPolicy(ctx, runtime, async (tx, policy) => {
+    if (policy.mode === 'legacy') return null;
+    const candidate = await readScopedMetaJob(tx, ctx.tenantId, jobId);
+    if (!candidate) return null;
+    const now = new Date();
+    const targets = await readMetaSyncTargetsInTransaction(tx, ctx.tenantId, policy, now);
+    const [target, ...remaining] = pendingMetaTargets(targets, candidate, sweepStartedAt ?? now);
+    // Off-only work never increments the lease generation, even when the Off
+    // commit happened after the cron lane list was assembled.
+    if (!target) return { paused: true } as const;
+    const job = await claimMetaJobInTransaction(tx, ctx.tenantId, jobId, randomUUID());
+    if (!job) return null;
+    return { paused: false, policy, target, hasMore: remaining.length > 0, job } as const;
+  });
+  if (!admitted) return 'skipped';
+  if (admitted.paused) return 'paused';
+  const { job, policy, target, hasMore } = admitted;
+  const lease = leaseFor(job);
+  const execution = startMetaJobExecution(ctx, job, lease);
+  const scope = {
+    policy,
+    runtime,
+    connections: new Map([[target.connection.id, target.connection]]),
+  };
+  const window = scopedTargetWindow(job, target);
+  const ownedTarget =
+    target.revision === null
+      ? null
+      : instagramSyncLane(
+          ctx,
+          execution,
+          scope,
+          target.asset,
+          target.kind === 'posts'
+            ? 'instagram_business_basic'
+            : 'instagram_business_manage_messages',
+        );
+  try {
+    if (target.revision !== null && !ownedTarget) throw new InstagramLanePaused();
+    const result = await runScopedTarget(ctx, execution, { ...job, ...window }, scope, target);
+    const retryPending = Boolean(result.retrying || result.tokenExpired || result.failed);
+    const complete = !result.cursor && !retryPending;
+    const advanced =
+      complete ||
+      (!retryPending &&
+        (target.kind === 'ads'
+          ? result.cursor !== null && hasAdsCursorProgress(window.pageCursor, result.cursor)
+          : result.cursor !== window.pageCursor));
+    const queued = hasMore || !complete;
+    const persistTarget = async (tx: CoreTx) => {
+      if (!ownedTarget) {
+        if (execution.signal.aborted || !(await liveMetaJob(tx, lease, 'update')))
+          throw new InstagramLanePaused();
+        const current = await readMetaSyncTargetsInTransaction(tx, ctx.tenantId, policy);
+        if (
+          !current.some(
+            (item) => item.key === target.key && item.bindingVersion === target.bindingVersion,
+          )
+        )
+          throw new InstagramLanePaused();
+      }
+      const previous = target.progress;
+      await result.writeFacts?.(tx);
+      const progress = {
+        jobId,
+        windowSince: window.since,
+        bindingVersion: target.bindingVersion,
+        cursor: result.cursor,
+        policyRevision: target.revision,
+        retryPending,
+        attemptedAt: sql`clock_timestamp()`,
+        advancedAt: advanced ? sql`clock_timestamp()` : (previous?.advancedAt ?? null),
+        completedAt: complete ? sql`clock_timestamp()` : (previous?.completedAt ?? null),
+        completedRevision: complete ? target.revision : (previous?.completedRevision ?? null),
+      };
+      await tx
+        .insert(metaSyncTargetProgress)
+        .values({
+          orgId: ctx.tenantId,
+          kind: target.kind,
+          targetKey: target.key,
+          ...progress,
+        })
+        .onConflictDoUpdate({
+          target: [
+            metaSyncTargetProgress.orgId,
+            metaSyncTargetProgress.kind,
+            metaSyncTargetProgress.targetKey,
+          ],
+          set: progress,
+        });
+      const updated = await settleMetaJobInTransaction(tx, lease, {
+        status: queued ? 'queued' : 'succeeded',
+        countsDelta: result.counts,
+      });
+      if (!updated) throw new InstagramLanePaused();
+    };
+    if (ownedTarget) await ownedTarget.withOwnership(persistTarget);
+    else await withOrgCore(ctx, persistTarget);
+    if (ownedTarget && result.counts.messagesInserted) await bustMessageCaches(ctx.tenantId);
+    await bustSocialsCache(ctx.tenantId);
+    if (result.tokenExpired || result.failed) return 'failed';
+    if (!queued) return 'succeeded';
+    return advanced ? 'advanced' : 'retrying';
+  } catch (error) {
+    if (isMetaOwnershipLost(error) || execution.signal.aborted) return 'skipped';
+    if (error instanceof InstagramLanePaused) {
+      return (await settleJob(ctx, lease, { status: 'queued' })) ? 'paused' : 'skipped';
+    }
+    return (await settleJob(ctx, lease, {
+      status: 'failed',
+      error: sanitizeError(error) || 'sync failed',
+    }))
+      ? 'failed'
+      : 'skipped';
+  } finally {
+    await execution.stop();
+  }
+}
 
 /** Claim `jobId` and report what the generation-owned slice actually committed. */
-export async function runJob(ctx: CoreCtx, jobId: string): Promise<MetaSyncOutcome> {
+export async function runJob(
+  ctx: CoreCtx,
+  jobId: string,
+  runtime: InstagramRuntime | null = null,
+  sweepStartedAt?: Date,
+): Promise<MetaSyncOutcome> {
+  const policy = await readInstagramPolicy(ctx, runtime);
+  if (policy.mode !== 'legacy') return runScopedMetaJob(ctx, jobId, runtime, sweepStartedAt);
   const ownerId = randomUUID();
-  const job = await claimJob(ctx, jobId, ownerId);
+  let job = await claimJob(ctx, jobId, ownerId);
   if (!job) return 'skipped';
   const lease = leaseFor(job);
   const execution = startMetaJobExecution(ctx, job, lease);
@@ -1355,7 +1724,7 @@ export async function runJob(ctx: CoreCtx, jobId: string): Promise<MetaSyncOutco
   };
   try {
     const candidates = await getUsableConnections(ctx);
-    if (candidates.length === 0) return await failJob('no meta connection');
+    if (!candidates.length) return await failJob('no meta connection');
 
     // Each connection ages independently. Every status/token write compares
     // the exact snapshot read here, so another job kind or a user disconnect wins.

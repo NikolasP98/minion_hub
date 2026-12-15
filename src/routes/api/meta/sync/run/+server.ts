@@ -2,8 +2,14 @@ import type { RequestHandler } from '@sveltejs/kit';
 import { json } from '@sveltejs/kit';
 import { requireCoreCtx } from '$server/auth/core-ctx';
 import { requireOrgCapability } from '$server/services/rbac.service';
-import { enqueueJob, getJobById } from '$server/services/meta/meta-sync-jobs.service';
-import { resolveSyncSince, runJob, type SyncKind } from '$server/services/meta/meta-sync.service';
+import { getJobById } from '$server/services/meta/meta-sync-jobs.service';
+import {
+  enqueueEligibleMetaSync,
+  resolveSyncSince,
+  runJob,
+  type SyncKind,
+} from '$server/services/meta/meta-sync.service';
+import { instagramWorkerRuntime } from '$server/services/meta/instagram-request';
 
 const SYNC_KINDS: SyncKind[] = ['posts', 'ads', 'messages'];
 
@@ -25,16 +31,28 @@ async function isFullRequest(url: URL, request: Request): Promise<boolean> {
  * user sees immediate progress; the tick resumes anything a slice didn't finish.
  * `full=1` requests the entire available history instead of the normal 90-day window.
  */
-export const POST: RequestHandler = async ({ locals, url, request }) => {
+export const POST: RequestHandler = async ({ locals, url, request, platform }) => {
   await requireOrgCapability(locals, 'ads', 'manage');
   const ctx = await requireCoreCtx(locals);
   const full = await isFullRequest(url, request);
+  const runtime = instagramWorkerRuntime(platform);
 
   const results = [];
   for (const kind of SYNC_KINDS) {
-    const job = await enqueueJob(ctx, kind, { since: resolveSyncSince(kind, full) });
+    const job = await enqueueEligibleMetaSync(
+      ctx,
+      runtime,
+      kind,
+      resolveSyncSince(kind, full),
+      'manual',
+    );
+    if (!job) {
+      results.push({ kind, jobId: null, status: 'paused', error: null, counts: {} });
+      continue;
+    }
     try {
-      await runJob(ctx, job.id);
+      if (runtime) await runJob(ctx, job.id, runtime);
+      else await runJob(ctx, job.id);
     } catch (e) {
       console.error('[meta-sync] run failed', kind, e);
     }

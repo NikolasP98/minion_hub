@@ -14,6 +14,7 @@ import { withOrgCore } from '$server/db/with-org-core';
 import { getStorage } from '$server/storage/blob';
 import { scopeData } from './base';
 import type { CoreCtx } from '$server/auth/core-ctx';
+import { instagramMediaBinding, withoutInstagramMirror } from './meta/instagram-media';
 
 // Limits + MIME allowlist + the pure validator live in a client-safe module
 // (`$lib/attachments/limits`) so `AttachmentButton`'s pre-check can import the
@@ -122,7 +123,23 @@ export async function deleteFile(ctx: CoreCtx, id: string) {
   await invalidateTags([...tags.tenantDomain(ctx.tenantId, 'files'), ...tags.entity('file', id)]);
 }
 
-export async function listFiles(ctx: CoreCtx, category?: string) {
+export async function listFiles(ctx: CoreCtx, category?: string, includeInstagram?: boolean) {
+  const load = () =>
+    withOrgCore(ctx, (tx) =>
+      tx
+        .select()
+        .from(files)
+        .where(
+          and(
+            eq(files.tenantId, ctx.tenantId),
+            category ? eq(files.category, category) : undefined,
+            includeInstagram === false ? withoutInstagramMirror(ctx.tenantId, files.id) : undefined,
+          ),
+        )
+        .orderBy(desc(files.createdAt))
+        .limit(200),
+    );
+  if (includeInstagram !== undefined) return load();
   return cached(
     keys.hub('files', { t: ctx.tenantId, d: scopeData({ category }) }),
     {
@@ -130,21 +147,7 @@ export async function listFiles(ctx: CoreCtx, category?: string) {
       swr: '30s',
       tags: tags.tenantDomain(ctx.tenantId, 'files'),
     },
-    async () =>
-      withOrgCore(ctx, (tx) => {
-        let query = tx
-          .select()
-          .from(files)
-          .where(eq(files.tenantId, ctx.tenantId))
-          .orderBy(desc(files.createdAt))
-          .$dynamic();
-
-        if (category) {
-          query = query.where(and(eq(files.tenantId, ctx.tenantId), eq(files.category, category)));
-        }
-
-        return query.limit(200);
-      }),
+    load,
   );
 }
 
@@ -172,12 +175,18 @@ export async function listAuthorizedFiles(
   ctx: CoreCtx,
   category: string | undefined,
   access: AttachmentAccess,
+  includeInstagram?: boolean,
 ) {
-  const candidates = await listFiles(ctx, category);
+  const candidates = await listFiles(ctx, category, includeInstagram);
   const result: typeof candidates = [];
   for (const candidate of candidates) {
     try {
       const file = await withLockedAttachmentFile(ctx, candidate.id, [], async (tx, locked) => {
+        if (
+          includeInstagram === false &&
+          (await instagramMediaBinding(tx, ctx.tenantId, candidate.id)).length
+        )
+          return null;
         if (isManagedAttachment(locked) && !(await canReadAttachmentFile(tx, ctx, access, locked)))
           return null;
         return locked.file;

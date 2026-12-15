@@ -6,8 +6,8 @@
  * Never log a token; only ids/paths/counts.
  */
 import { createHmac } from 'node:crypto';
-import { and, desc, eq } from 'drizzle-orm';
-import { withOrgCore } from '$server/db/with-org-core';
+import { and, desc, eq, ne, sql } from 'drizzle-orm';
+import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { env } from '$env/dynamic/private';
 import {
@@ -20,6 +20,7 @@ import {
 import { encrypt } from '$server/auth/crypto';
 import { ensureAccountInScope } from '../crm-contacts.service';
 import { bustSocialsCache } from './meta-insights.service';
+import { withLockedInstagramPolicy, type InstagramRuntime } from './instagram-policy.service';
 import {
   exchangeCodeForToken,
   extendUserToken,
@@ -153,7 +154,7 @@ export type OAuthExchangeResult =
 export async function createConnectionFromOAuth(
   ctx: CoreCtx,
   input: { code: string; redirectUri: string; connectedBy: string },
-  opts: { fetchImpl?: FetchImpl } = {},
+  opts: { fetchImpl?: FetchImpl; includeInstagram?: boolean } = {},
 ): Promise<OAuthExchangeResult> {
   const { appId, appSecret } = requireMetaEnv();
   const fetchImpl = opts.fetchImpl ?? fetch;
@@ -225,7 +226,10 @@ export async function createConnectionFromOAuth(
     return row.id;
   });
 
-  const enumeration = await enumerateAndUpsertAssets(ctx, connectionId, accessToken, { fetchImpl });
+  const enumeration = await enumerateAndUpsertAssets(ctx, connectionId, accessToken, {
+    fetchImpl,
+    includeInstagram: opts.includeInstagram,
+  });
   await bustSocialsCache(ctx.tenantId);
   return {
     ok: true,
@@ -252,7 +256,7 @@ export async function enumerateAndUpsertAssets(
   ctx: CoreCtx,
   connectionId: string,
   userToken: string,
-  opts: { fetchImpl?: FetchImpl } = {},
+  opts: { fetchImpl?: FetchImpl; includeInstagram?: boolean } = {},
 ): Promise<EnumerationResult> {
   const { appId, appSecret } = requireMetaEnv();
   const fetchImpl = opts.fetchImpl ?? fetch;
@@ -312,7 +316,7 @@ export async function enumerateAndUpsertAssets(
 
       // Tolerated: this login config grants no instagram_* scope, so this
       // field is normally absent (spec §5 LIVE FACTS) — only upsert when present.
-      if (page.instagram_business_account?.id) {
+      if (opts.includeInstagram !== false && page.instagram_business_account?.id) {
         igFound++;
         await tx
           .insert(metaAssets)
@@ -362,7 +366,7 @@ export async function enumerateAndUpsertAssets(
   // call opens its own withOrgCore transaction).
   for (const page of pages) {
     await ensureAccountInScope(ctx, 'messenger', page.id, page.name ?? null);
-    if (page.instagram_business_account?.id) {
+    if (opts.includeInstagram !== false && page.instagram_business_account?.id) {
       await ensureAccountInScope(
         ctx,
         'instagram',
@@ -540,29 +544,64 @@ export async function toggleAsset(
   ctx: CoreCtx,
   assetId: string,
   enabled: boolean,
+  runtime?: InstagramRuntime | null,
 ): Promise<boolean> {
-  const found = await withOrgCore(ctx, async (tx) => {
+  const update = async (tx: CoreTx, instagram: boolean) => {
     const rows = await tx
       .update(metaAssets)
       .set({ enabled })
-      .where(and(eq(metaAssets.id, assetId), eq(metaAssets.orgId, ctx.tenantId)))
+      .where(
+        and(
+          eq(metaAssets.id, assetId),
+          eq(metaAssets.orgId, ctx.tenantId),
+          instagram ? undefined : ne(metaAssets.kind, 'ig'),
+        ),
+      )
       .returning({ id: metaAssets.id });
     return rows.length > 0;
-  });
+  };
+  const found =
+    runtime === undefined
+      ? await withOrgCore(ctx, (tx) => update(tx, true))
+      : await withLockedInstagramPolicy(ctx, runtime, (tx, policy) =>
+          update(tx, policy.mode === 'legacy' || (policy.mode === 'qualified' && policy.enabled)),
+        );
   if (found) await bustSocialsCache(ctx.tenantId);
   return found;
 }
 
 /** Disconnect: mark the connection revoked, keep the row + its assets/facts. */
-export async function disconnect(ctx: CoreCtx, connectionId: string): Promise<boolean> {
-  const found = await withOrgCore(ctx, async (tx) => {
+export async function disconnect(
+  ctx: CoreCtx,
+  connectionId: string,
+  runtime?: InstagramRuntime | null,
+): Promise<boolean> {
+  const update = async (tx: CoreTx, instagram: boolean) => {
     const rows = await tx
       .update(metaConnections)
       .set({ status: 'revoked', updatedAt: new Date() })
-      .where(and(eq(metaConnections.id, connectionId), eq(metaConnections.orgId, ctx.tenantId)))
+      .where(
+        and(
+          eq(metaConnections.id, connectionId),
+          eq(metaConnections.orgId, ctx.tenantId),
+          instagram
+            ? undefined
+            : sql`
+          ${metaConnections.kind} <> 'ig_login' and not exists (
+            select 1 from public.meta_assets a
+            where a.org_id = ${ctx.tenantId} and a.connection_id = ${connectionId} and a.kind = 'ig'
+          )`,
+        ),
+      )
       .returning({ id: metaConnections.id });
     return rows.length > 0;
-  });
+  };
+  const found =
+    runtime === undefined
+      ? await withOrgCore(ctx, (tx) => update(tx, true))
+      : await withLockedInstagramPolicy(ctx, runtime, (tx, policy) =>
+          update(tx, policy.mode === 'legacy' || (policy.mode === 'qualified' && policy.enabled)),
+        );
   if (found) await bustSocialsCache(ctx.tenantId);
   return found;
 }
