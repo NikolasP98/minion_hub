@@ -7,7 +7,7 @@
     PluginActionNodeData,
   } from '$lib/state/features/flow-editor.svelte';
   import {
-    canEditFlow,
+    canEditFlowGraph,
     flowEditorState,
     setNodes,
     openNodeContextMenu,
@@ -81,8 +81,8 @@
       <Button
         variant="ghost"
         class="shrink-0 text-muted/60 hover:text-foreground transition-colors"
-        title={canEditFlow() ? m.common_configure() : m.flow_inspectNode()}
-        aria-label={canEditFlow() ? m.flownode_configureNode() : m.flow_inspectNode()}
+        title={canEditFlowGraph() ? m.common_configure() : m.flow_inspectNode()}
+        aria-label={canEditFlowGraph() ? m.flownode_configureNode() : m.flow_inspectNode()}
         onclick={(e) => {
           e.stopPropagation();
           openNodeConfig(id);
@@ -102,7 +102,7 @@
     <label class="flex items-center gap-1.5 cursor-pointer">
       <input
         type="checkbox"
-        disabled={!canEditFlow()}
+        disabled={!canEditFlowGraph()}
         class="w-3 h-3 accent-violet-400"
         checked={(data as PluginTriggerNodeData).deliverResponse}
         onclick={(e) => e.stopPropagation()}

@@ -399,6 +399,7 @@ export const flowEditorState = $state({
     );
   },
   graphWriteHeld: false,
+  previewGraph: null as { nodes: FlowNode[]; edges: FlowEdge[] } | null,
   flowActive: false,
   /** Owning plugin id when this flow was imported from a plugin; null otherwise. */
   flowPluginId: null as string | null,
@@ -496,6 +497,7 @@ export function nodeHasConfig(node: FlowNode | undefined): boolean {
 }
 
 export function openNodeConfig(nodeId: string) {
+  if (flowEditorState.previewGraph) return;
   flowEditorState.configNodeId = nodeId;
 }
 
@@ -527,11 +529,16 @@ export function triggerChannelFilter(data: TriggerNodeData): {
   };
 }
 
+// The proposal canvas is display-only. Graph mutators always target the editor's own graph.
+export function canEditFlowGraph(): boolean {
+  return canEditFlow() && flowEditorState.previewGraph === null;
+}
+
 /** Merge a partial patch into a node's `data` and persist. Used by built-in
  *  nodes (e.g. the channel node) that store structured data directly on `data`
  *  rather than under `data.config`. */
 export function updateNodeData(nodeId: string, patch: Record<string, unknown>) {
-  if (!canEditFlow()) return;
+  if (!canEditFlowGraph()) return;
   flowEditorState.nodes = flowEditorState.nodes.map((n) =>
     n.id === nodeId
       ? ({ ...n, data: { ...(n.data as Record<string, unknown>), ...patch } } as FlowNode)
@@ -542,7 +549,7 @@ export function updateNodeData(nodeId: string, patch: Record<string, unknown>) {
 
 /** Set one config value on a node and persist. */
 export function updateNodeConfig(nodeId: string, key: string, value: unknown) {
-  if (!canEditFlow()) return;
+  if (!canEditFlowGraph()) return;
   flowEditorState.nodes = flowEditorState.nodes.map((n) => {
     if (n.id !== nodeId) return n;
     const data = n.data as Record<string, unknown> & { config?: Record<string, unknown> };
@@ -563,10 +570,6 @@ let knownDraft: string | null = null;
 let serverVersion: number | undefined;
 type ProposalPreview = {
   version: number;
-  canvasVersion: number | undefined;
-  saveVersion: number | undefined;
-  renderedRevision: number;
-  priorDrafts: Set<string>;
   applying: { latestDraft: string | null } | null;
 };
 let proposalPreview: ProposalPreview | null = null;
@@ -619,6 +622,7 @@ type EditorDraft = {
   serverVersion?: number;
   revision?: number;
   writer?: string;
+  /** Legacy mixed preview drafts stay downloadable but must never auto-resume. */
   previewRevision?: number;
 };
 
@@ -678,7 +682,6 @@ function serializeEditorDraft(version: number | undefined) {
     serverVersion: version,
     revision,
     writer,
-    previewRevision: proposalPreview?.renderedRevision,
   } satisfies EditorDraft);
 }
 
@@ -718,7 +721,7 @@ export function downloadFlowDrafts() {
 export async function loadFlow(id: string, signal?: AbortSignal) {
   const opening = { ...identity(), flowId: id, view: ++view };
   autoSaveDebouncer.cancel();
-  proposalPreview = null;
+  clearFlowProposalPreview();
   heldApplyDraft = null;
   flowEditorState.flowId = null;
   flowEditorState.flowName = '';
@@ -764,7 +767,12 @@ export async function loadFlow(id: string, signal?: AbortSignal) {
   knownDraft = editable ? getDraftRaw(key) : null;
   const draft = parseDraft(knownDraft);
   flowEditorState.draftConflict = editable && recoveredDrafts(key).length > 0;
-  if (draft && serverVersion !== undefined && draft.serverVersion === serverVersion) {
+  if (
+    draft &&
+    draft.previewRevision === undefined &&
+    serverVersion !== undefined &&
+    draft.serverVersion === serverVersion
+  ) {
     flowEditorState.flowName = draft.name ?? flow.name;
     flowEditorState.nodes = draft.nodes;
     flowEditorState.edges = draft.edges;
@@ -785,7 +793,6 @@ type SaveSnapshot = {
   writer: string;
   revision: number;
   version: number | undefined;
-  preview: ProposalPreview | null;
   submittedDraft: string | null;
 };
 
@@ -817,20 +824,6 @@ function acknowledgeFlowSave(snapshot: SaveSnapshot, value: unknown, clearsDraft
   const { scope, key } = snapshot;
   const visible = isFlowScopeVisible(scope) && canEditFlow();
   if (visible && serverVersion === snapshot.version) serverVersion = updatedAt;
-  const preview = snapshot.preview;
-  if (
-    visible &&
-    clearsDraft &&
-    preview &&
-    proposalPreview === preview &&
-    preview.canvasVersion === preview.version &&
-    preview.saveVersion === snapshot.version
-  ) {
-    // Only this rendered canvas (and subsequent edits to it) descends from the
-    // graph just saved. Apply still uses preview.version, the model's source.
-    preview.saveVersion = updatedAt;
-  }
-
   // A late acknowledgement may repair only the original draft's metadata.
   // It never applies its graph to a new view, even for the same flow ID.
   const raw = getDraftRaw(key);
@@ -838,11 +831,7 @@ function acknowledgeFlowSave(snapshot: SaveSnapshot, value: unknown, clearsDraft
   if (visible && clearsDraft && revision === snapshot.revision) flowEditorState.isDirty = false;
   if (current && current.serverVersion === snapshot.version) {
     const exact = raw === snapshot.submittedDraft;
-    const samePreview = current.previewRevision === preview?.renderedRevision;
-    const eligible = clearsDraft
-      ? samePreview || (exact && !preview) // Resumed drafts can carry a previous view's marker.
-      : current.previewRevision === undefined; // Activation does not acknowledge a rendered graph.
-    if (!eligible) return;
+    if (current.previewRevision !== undefined) return;
     try {
       if (clearsDraft && raw === snapshot.submittedDraft) {
         localStorage.removeItem(key);
@@ -866,7 +855,6 @@ function snapshotFor(scope: FlowScope): SaveSnapshot {
     writer,
     revision,
     version: serverVersion,
-    preview: proposalPreview,
     submittedDraft: knownDraft,
   };
 }
@@ -879,35 +867,22 @@ export function captureFlowWriteAcknowledgement(scope: FlowScope) {
   return (value: unknown) => acknowledgeFlowSave(snapshot, value, false);
 }
 
-function graphSaveVersion() {
-  return proposalPreview ? proposalPreview.saveVersion : serverVersion;
-}
-
-/** Keep the original canvas base through every revision of this preview. */
+/** Keep the proposal apart from the editable graph and its draft lifecycle. */
 export function previewFlowProposal(version: number, nodes: FlowNode[], edges: FlowEdge[]) {
-  if (!canEditFlow() || heldApplyDraft) return;
-  const priorDrafts = proposalPreview?.priorDrafts ?? new Set<string>();
-  if (flowEditorState.isDirty && revision !== proposalPreview?.renderedRevision) {
-    priorDrafts.add(serializeEditorDraft(graphSaveVersion()));
-  }
-  const canvasVersion = proposalPreview ? proposalPreview.canvasVersion : serverVersion;
-  proposalPreview = {
-    version,
-    canvasVersion,
-    // Removed items from the original canvas remain in the rendered overlay.
-    // Do not write that overlay under just one input's newer revision.
-    saveVersion: canvasVersion === undefined ? undefined : Math.min(canvasVersion, version),
-    renderedRevision: revision + 1,
-    priorDrafts,
-    applying: null,
-  };
-  flowEditorState.nodes = nodes;
-  flowEditorState.edges = edges;
-  markDirty();
+  if (!canEditFlow() || heldApplyDraft || proposalPreview?.applying) return false;
+  proposalPreview = { version, applying: null };
+  flowEditorState.previewGraph = { nodes: $state.snapshot(nodes), edges: $state.snapshot(edges) };
+  closeNodeConfig();
+  flowEditorState.contextMenu.open = false;
+  flowEditorState.selectedNodeIds = [];
+  setRelationshipMode(false);
+  return true;
 }
 
 export function clearFlowProposalPreview() {
   proposalPreview = null;
+  flowEditorState.previewGraph = null;
+  flowEditorState.previewDiff = null;
 }
 
 /** Pause this preview's timer during explicit Apply and bind recovery to this
@@ -917,6 +892,8 @@ export function beginFlowProposalApply(scope: FlowScope, proposal: FlowProposal)
   if (
     !preview ||
     preview.applying ||
+    flowEditorState.isSaving ||
+    flowEditorState.isDirty ||
     preview.version !== proposal.baseUpdatedAt ||
     !scope.actorId ||
     !scope.orgId ||
@@ -925,13 +902,8 @@ export function beginFlowProposalApply(scope: FlowScope, proposal: FlowProposal)
   )
     return null;
   const dispatched = snapshotFor(scope);
-  const version = graphSaveVersion();
-  const pending = {
-    latestDraft:
-      flowEditorState.isDirty && dispatched.revision !== preview.renderedRevision
-        ? serializeEditorDraft(version)
-        : null,
-  };
+  const version = dispatched.version;
+  const pending: NonNullable<ProposalPreview['applying']> = { latestDraft: null };
   preview.applying = pending;
   autoSaveDebouncer.cancel();
   const submitted = JSON.stringify({
@@ -948,12 +920,12 @@ export function beginFlowProposalApply(scope: FlowScope, proposal: FlowProposal)
     const raw = getDraftRaw(key);
     const stored = parseDraft(raw);
     const owned = stored?.writer === dispatched.writer ? raw : null;
-    const drafts = new Set(preview.priorDrafts);
-    if (owned && stored?.revision !== preview.renderedRevision) drafts.add(owned);
+    const drafts = new Set<string>();
+    if (owned) drafts.add(owned);
     if (pending.latestDraft) drafts.add(pending.latestDraft);
     if (!committed) drafts.add(submitted);
     try {
-      // Persist before discarding the merged canvas (which can include removed nodes).
+      // Preserve the user's own edits before adopting a replacement graph.
       keepRecoveryDrafts(key, drafts);
       if (owned) localStorage.removeItem(key);
       if (visible) {
@@ -995,7 +967,6 @@ export function commitFlowProposal(
   }
   serverVersion = committed;
   clearFlowProposalPreview();
-  flowEditorState.previewDiff = null;
   if (
     !adoptGraph ||
     !result ||
@@ -1020,7 +991,7 @@ export async function saveFlow() {
     heldApplyDraft
   )
     return;
-  const version = graphSaveVersion();
+  const version = serverVersion;
   if (version === undefined) {
     flowEditorState.draftConflict = true;
     return;
@@ -1087,7 +1058,7 @@ export function markDirty() {
     heldApplyDraft.draft = next;
     return;
   }
-  const version = graphSaveVersion();
+  const version = serverVersion;
   const next = serializeEditorDraft(version);
   const pending = proposalPreview?.applying;
   if (pending) pending.latestDraft = next;
@@ -1106,13 +1077,13 @@ export function markDirty() {
 }
 
 export function setNodes(nodes: FlowNode[]) {
-  if (!canEditFlow()) return;
+  if (!canEditFlowGraph()) return;
   flowEditorState.nodes = nodes;
   markDirty();
 }
 
 export function setEdges(edges: FlowEdge[]) {
-  if (!canEditFlow()) return;
+  if (!canEditFlowGraph()) return;
   flowEditorState.edges = edges;
   markDirty();
 }
@@ -1218,14 +1189,14 @@ export function toggleHistory() {
 /** Open the node context menu at the cursor, suppressing the browser default.
  *  Shared by every node component so right-click is consistent across the editor. */
 export function openNodeContextMenu(e: MouseEvent, nodeId: string) {
-  if (!canEditFlow()) return;
+  if (!canEditFlowGraph()) return;
   e.preventDefault();
   e.stopPropagation();
   flowEditorState.contextMenu = { open: true, x: e.clientX, y: e.clientY, nodeId };
 }
 
 export function deleteNode(nodeId: string) {
-  if (!canEditFlow()) return;
+  if (!canEditFlowGraph()) return;
   flowEditorState.nodes = flowEditorState.nodes.filter((n) => n.id !== nodeId);
   flowEditorState.edges = flowEditorState.edges.filter(
     (e) => e.source !== nodeId && e.target !== nodeId,
@@ -1234,7 +1205,7 @@ export function deleteNode(nodeId: string) {
 }
 
 export function duplicateNode(nodeId: string) {
-  if (!canEditFlow()) return;
+  if (!canEditFlowGraph()) return;
   const node = flowEditorState.nodes.find((n) => n.id === nodeId);
   if (!node) return;
   const newNode: FlowNode = {

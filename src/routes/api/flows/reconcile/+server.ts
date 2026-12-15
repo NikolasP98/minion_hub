@@ -20,6 +20,7 @@ import {
   type UngroupedFlow,
 } from '$lib/flows/reconcile-plan';
 import { flowSourceFrom } from '$lib/flows/plugin-source';
+import { FLOW_ACTOR_HEADER, FLOW_ORG_HEADER } from '$lib/flows/editor-scope';
 
 const PREF_SECTION = 'pluginFlowInstalls';
 
@@ -29,8 +30,12 @@ export const POST: RequestHandler = async ({ locals, request }) => {
   // in Supabase Postgres (fctx.db = getCoreDb). user_preferences is keyed by
   // profile_id (Supabase auth uuid = user.supabaseId), not the legacy user id.
   const fctx = await getFlowsCtx(locals);
-  const tctx = await getTenantCtx(locals);
-  if (!fctx || !tctx) throw error(401);
+  if (!fctx) throw error(401);
+  const expectedOrg = request.headers.get(FLOW_ORG_HEADER);
+  if (expectedOrg && expectedOrg !== fctx.tenantId) throw error(409, 'Flow organization changed');
+  const expectedActor = request.headers.get(FLOW_ACTOR_HEADER);
+  if (expectedActor && expectedActor !== user.id) throw error(409, 'Flow editor changed');
+  if (!(await getTenantCtx(locals))) throw error(401);
   const profileId = user.supabaseId;
 
   const { plugins: incoming } = (await request.json()) as { plugins?: ReconcilePlugin[] };

@@ -2637,7 +2637,7 @@
   "flow_copilot_confirm": "Apply changes",
   "flow_copilot_invalid": "Heads up: the proposal has validation warnings.",
   "flow_copilot_placeholder": "Describe the change you want…",
-  "flow_copilot_proposed": "Proposed changes — review on the canvas.",
+  "flow_copilot_proposed": "Preview only. Review on the canvas, then apply to save these changes.",
   "flow_copilot_reject": "Discard",
   "flow_copilot_thinking": "Thinking…",
   "flow_copilot_title": "Flow copilot",

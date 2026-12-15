@@ -28,8 +28,6 @@
     openNodeConfig,
     nodeHasConfig,
     triggerChannelFilter,
-    setNodes,
-    setEdges,
   } from '$lib/state/features/flow-editor.svelte';
   import { ApiError } from '$lib/api/fetch-json';
   import {
@@ -39,7 +37,6 @@
   } from '$lib/flows/editor-scope';
   import { diffFlow } from '$lib/flows/flow-diff';
   import { coordinateFlowActivation } from '$lib/flows/flow-activation';
-  import type { WorkingFlow } from '$lib/flows/flow-ops';
   import { jsonMutation, mutationErrorMessage } from '$lib/api/json-mutation';
   import { isAdmin } from '$lib/state/features/user.svelte';
   import type { TriggerNodeData, ScheduleNodeData } from '$lib/state/features/flow-editor.svelte';
@@ -171,7 +168,6 @@
     if (!id) return;
     const abort = new AbortController();
     untrack(() => {
-      backup = null;
       operationError = null;
       paletteOpen = false;
       copilotOpen = false;
@@ -196,8 +192,6 @@
         (!!flowEditorState.flowOwnerId && flowEditorState.flowOwnerId === currentUserId)),
   );
 
-  let backup: WorkingFlow | null = null;
-
   function copilotHeaders(scope: EditorScope) {
     return { ...flowScopeHeaders(scope), [FLOW_ACTOR_HEADER]: scope.actorId ?? '' };
   }
@@ -210,23 +204,19 @@
     if (!isCopilotVisible(scope) || flowEditorState.graphWriteHeld) return false;
     if (!proposal) {
       clearFlowProposalPreview();
-      if (backup) {
-        setNodes(backup.nodes);
-        setEdges(backup.edges);
-        backup = null;
-      }
-      flowEditorState.previewDiff = null;
       return true;
     }
     const proposed = proposal.flow;
-    if (!backup) backup = { nodes: [...flowEditorState.nodes], edges: [...flowEditorState.edges] };
-    flowEditorState.previewDiff = diffFlow(backup, proposed);
-    // Merge backup ∪ proposed so removed items still render (as red-ringed ghosts).
-    const nById = new Map(backup.nodes.map((n) => [n.id, n]));
+    const working = { nodes: flowEditorState.nodes, edges: flowEditorState.edges };
+    // Keep removed items in the view as ghosts, without adding them to any draft.
+    const nById = new Map(working.nodes.map((n) => [n.id, n]));
     for (const n of proposed.nodes) nById.set(n.id, n);
-    const eById = new Map(backup.edges.map((e) => [e.id, e]));
+    const eById = new Map(working.edges.map((e) => [e.id, e]));
     for (const e of proposed.edges) eById.set(e.id, e);
-    previewFlowProposal(proposal.baseUpdatedAt, [...nById.values()], [...eById.values()]);
+    if (!previewFlowProposal(proposal.baseUpdatedAt, [...nById.values()], [...eById.values()])) {
+      return false;
+    }
+    flowEditorState.previewDiff = diffFlow(working, proposed);
     return true;
   }
 
@@ -271,8 +261,7 @@
     const finalized = finish(true);
     if (!isCopilotVisible(scope)) return false;
     const adopted = commitFlowProposal(scope, proposal, result, finalized);
-    if (adopted || !finalized) backup = null;
-    else retryLoad += 1;
+    if (!adopted && finalized) retryLoad += 1;
     return true;
   }
 
@@ -395,7 +384,7 @@
               </Button>
             </div>
           {/if}
-          <FlowSidebar {canEdit} />
+          <FlowSidebar canEdit={canEdit && !flowEditorState.previewGraph} />
         </div>
 
         <div class="canvas-stack">
@@ -414,7 +403,11 @@
               </Button>
             </div>
             {#if copilot}
-              <FlowCopilotPanel {...copilot} paused={flowEditorState.graphWriteHeld} />
+              <FlowCopilotPanel
+                {...copilot}
+                paused={flowEditorState.graphWriteHeld}
+                applyDisabled={flowEditorState.isSaving || flowEditorState.isDirty}
+              />
             {/if}
           </div>
         {/if}

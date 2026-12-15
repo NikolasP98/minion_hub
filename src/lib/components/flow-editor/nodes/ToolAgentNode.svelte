@@ -4,7 +4,7 @@
   import type { NodeProps } from '@xyflow/svelte';
   import type { ToolAgentNodeData, ToolRef } from '$lib/state/features/flow-editor.svelte';
   import {
-    canEditFlow,
+    canEditFlowGraph,
     flowEditorState,
     setNodes,
     openNodeContextMenu,
@@ -113,7 +113,7 @@
   </div>
 
   <Select
-    disabled={!canEditFlow()}
+    disabled={!canEditFlowGraph()}
     ariaLabel={m.common_model()}
     size="sm"
     class="text-[length:var(--font-size-telemetry)] bg-bg3 border border-border rounded px-1 py-0.5 text-foreground"
@@ -128,7 +128,7 @@
   </Select>
 
   <textarea
-    readonly={!canEditFlow()}
+    readonly={!canEditFlowGraph()}
     class="w-full text-[length:var(--font-size-telemetry)] bg-bg3 border border-border rounded px-1 py-0.5 text-foreground resize-y min-h-12 mb-2"
     placeholder={m.flowcfg_systemPrompt()}
     value={data.systemPrompt ?? ''}
@@ -144,7 +144,7 @@
     {#each BUILTIN_TOOLS as tool (tool.id)}
       <label class="flex items-center gap-1.5 cursor-pointer">
         <input
-          disabled={!canEditFlow()}
+          disabled={!canEditFlowGraph()}
           type="checkbox"
           class="w-3 h-3 accent-violet-400"
           checked={hasBuiltin(tool.id)}
@@ -170,7 +170,7 @@
             title={tool.method}>{tool.method}</span
           >
           <Button
-            disabled={!canEditFlow()}
+            disabled={!canEditFlowGraph()}
             variant="ghost"
             class="text-muted/60 hover:text-[var(--color-danger-fg)]"
             onclick={(e) => {
@@ -189,7 +189,7 @@
 
   <div class="flex items-center gap-1">
     <input
-      disabled={!canEditFlow()}
+      disabled={!canEditFlowGraph()}
       class="flex-1 text-[length:var(--font-size-telemetry)] bg-bg3 border border-border rounded px-1 py-0.5 text-foreground"
       placeholder={m.flowcfg_pluginMethod()}
       value={methodInput}
@@ -203,7 +203,7 @@
       }}
     />
     <Button
-      disabled={!canEditFlow()}
+      disabled={!canEditFlowGraph()}
       variant="ghost"
       class="flex items-center gap-1 text-[length:var(--font-size-telemetry)] text-[var(--color-purple)] hover:text-[var(--color-purple)] shrink-0"
       onclick={(e) => {

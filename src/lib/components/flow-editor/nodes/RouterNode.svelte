@@ -9,7 +9,7 @@
     FlowNodePreset,
   } from '$lib/state/features/flow-editor.svelte';
   import {
-    canEditFlow,
+    canEditFlowGraph,
     flowEditorState,
     setNodes,
     openNodeContextMenu,
@@ -84,7 +84,7 @@
     <span class="text-xs font-semibold text-foreground truncate">{data.label || 'Router'}</span>
   </div>
 
-  <fieldset class="contents" disabled={!canEditFlow()}>
+  <fieldset class="contents" disabled={!canEditFlowGraph()}>
     <BranchEditorField
       {value}
       onChange={handleChange}
