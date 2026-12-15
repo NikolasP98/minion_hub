@@ -81,7 +81,7 @@ export const POST: RequestHandler = async ({ locals, request }) => {
     }>(sql`
       select state, generation, outcome from account_operations
        where org_id = ${orgId}::uuid and plugin = ${plugin} and account_id = ${accountId}
-         and op_id = ${opId}
+         and environment = ${environment} and op_id = ${opId}
     `);
     const row = rows[0];
     return json(

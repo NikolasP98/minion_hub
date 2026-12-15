@@ -178,6 +178,35 @@ describe('POST /api/gateway/operations (spec 204 S3-T6, Hub part)', () => {
     });
   });
 
+  it('a DEV holder never reads or touches the PRD record of the same operation', async () => {
+    const devGw = '30000000-0000-4000-8000-000000000206';
+    await db.exec(
+      `insert into gateway values ('${devGw}','srv-dev','${org}','dev','dev') on conflict do nothing`,
+    );
+    await rec(holderA, 1, 'op-00000006', 'dispatched');
+    await custodySql(`account_custody_acquire($1,'whatsapp',$2,'dev',$2,$3,$4::jsonb,0,30)`, [
+      org,
+      number,
+      devGw,
+      JSON.stringify(holderB),
+    ]);
+    const dev = (body: Record<string, unknown>) => ops(body, 'srv-dev');
+    expect(await dev({ action: 'lookup', opId: 'op-00000006' })).toEqual({ state: null });
+    expect(
+      await dev({
+        action: 'record',
+        holder: holderB,
+        generation: 1,
+        opId: 'op-00000006',
+        principal: agent,
+        state: 'queued',
+      }),
+    ).toMatchObject({ outcome: 'recorded', state: 'queued' });
+    expect(await ops({ action: 'lookup', opId: 'op-00000006' })).toMatchObject({
+      state: 'dispatched',
+    });
+  });
+
   it('rejects bad bodies and starts nothing as settled or uncertain', async () => {
     expect(await rec(holderA, 1, 'op-00000004', 'settled')).toMatchObject({ outcome: 'invalid' });
     await expect(rec(holderA, 1, 'short', 'queued')).rejects.toMatchObject({ status: 400 });

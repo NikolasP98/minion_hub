@@ -26,7 +26,8 @@ create table if not exists public.account_operations (
   -- Provider outcome reference only (message id, error code); never message text.
   outcome       jsonb check (outcome is null or pg_column_size(outcome) <= 2048),
   updated_at    timestamptz not null default now(),
-  primary key (org_id, plugin, account_id, op_id)
+  -- DEV copies (Spec 199) and PRD never share a record.
+  primary key (org_id, plugin, account_id, environment, op_id)
 );
 create index if not exists account_operations_queued
   on public.account_operations (org_id, plugin, account_id, environment, admitted_at)
@@ -84,7 +85,8 @@ begin
   end if;
 
   select * into r from public.account_operations o
-   where o.org_id = p_org and o.plugin = p_plugin and o.account_id = p_account and o.op_id = p_op_id
+   where o.org_id = p_org and o.plugin = p_plugin and o.account_id = p_account
+     and o.environment = p_environment and o.op_id = p_op_id
    for update;
   if not found then
     if p_state not in ('queued', 'reserved', 'dispatched') then
@@ -122,7 +124,8 @@ begin
   update public.account_operations o
      set state = p_state, outcome = coalesce(p_outcome, o.outcome), updated_at = now(),
          generation = case when p_state = 'reserved' then p_generation else o.generation end
-   where o.org_id = p_org and o.plugin = p_plugin and o.account_id = p_account and o.op_id = p_op_id;
+   where o.org_id = p_org and o.plugin = p_plugin and o.account_id = p_account
+     and o.environment = p_environment and o.op_id = p_op_id;
   return query select 'recorded'::text, p_state, case when p_state = 'reserved' then p_generation else r.generation end, coalesce(p_outcome, r.outcome);
 end
 $$;
