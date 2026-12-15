@@ -284,6 +284,16 @@ describe('spec204 logical binding against PostgreSQL', () => {
   });
 
   it('gives browser roles no access to the new tables or the revision function', async () => {
+    // The org-keyed tables carry the house org policy; it grants nothing without a table grant.
+    const policies = await fixture.owner<{ tablename: string }[]>`
+      select tablename from pg_policies where schemaname = 'public'
+        and tablename in ('gateway_org_revision', 'org_agent_runtime', 'org_cron_jobs')
+        and qual ilike '%current_org_id%' and with_check ilike '%current_org_id%' order by 1`;
+    expect(policies.map((p) => p.tablename)).toEqual([
+      'gateway_org_revision',
+      'org_agent_runtime',
+      'org_cron_jobs',
+    ]);
     for (const table of [
       'gateway_workload_identity',
       'gateway_org_revision',

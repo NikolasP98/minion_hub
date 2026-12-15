@@ -9,7 +9,7 @@
 -- The triggers bump gateway_org_revision in the same transaction as each change to
 -- an org's channels, channel bindings, plugin activation, agent runtime or cron jobs,
 -- deletes included, so a revision can only follow a committed change.
--- All tables: RLS enabled and forced, no policy and no grant. Only the bypass role reads or writes
+-- All tables: RLS enabled and forced, no grant; the org-keyed ones carry the house org policy. Only the bypass role reads or writes
 -- them; the trigger function is SECURITY DEFINER so ordinary channel writers keep
 -- working without a grant.
 set local statement_timeout = '5s';
@@ -75,6 +75,19 @@ begin
     execute format('alter table public.%I enable row level security', t);
     execute format('alter table public.%I force row level security', t);
     execute format('revoke all on public.%I from public, anon, authenticated', t);
+  end loop;
+end $$;
+
+-- The house org policy on the org-keyed tables (rls-coverage gate). It grants nothing by
+-- itself: no tenant or browser role has a table grant here.
+do $$
+declare t text;
+begin
+  foreach t in array array['gateway_org_revision', 'org_agent_runtime', 'org_cron_jobs'] loop
+    execute format('drop policy if exists %I on public.%I', t || '_org_guc', t);
+    execute format('create policy %I on public.%I using ((org_id)::text = current_setting(%L, true)) '
+      'with check ((org_id)::text = current_setting(%L, true))', t || '_org_guc', t,
+      'app.current_org_id', 'app.current_org_id');
   end loop;
 end $$;
 
