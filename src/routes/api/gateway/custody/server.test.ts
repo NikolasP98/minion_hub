@@ -1,0 +1,241 @@
+import { readFileSync } from 'node:fs';
+import { PGlite } from '@electric-sql/pglite';
+import { drizzle } from 'drizzle-orm/pglite';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({ limit: vi.fn(), upsert: vi.fn() }));
+vi.mock('$server/auth/rate-limit', () => ({ checkRateLimit: mocks.limit }));
+vi.mock('$server/services/inbox/inbox.service', () => ({ upsertNotification: mocks.upsert }));
+
+const db = new PGlite();
+const pg = drizzle(db);
+// PGlite returns { rows }; production postgres-js returns the row array.
+vi.mock('$server/db/pg-client', () => ({
+  getCoreDb: () => ({
+    execute: async (statement: Parameters<typeof pg.execute>[0]) =>
+      (await pg.execute(statement)).rows,
+  }),
+}));
+import { POST } from './+server';
+import { POST as claimRoute } from '../whatsapp/claim/+server';
+
+// Synthetic fixture: test org, test gateways and a reserved-looking test number.
+const org = '10000000-0000-4000-8000-000000000204';
+const pool = '30000000-0000-4000-8000-000000000204';
+const legacy = '30000000-0000-4000-8000-000000000205';
+const devGw = '30000000-0000-4000-8000-000000000206';
+const number = '51900000204';
+const taskA = {
+  node: 'node-a',
+  task: 'task-a',
+  container: 'ctr-a',
+  nonce: 'boot-a',
+  release: 'r1',
+};
+const taskB = {
+  node: 'node-b',
+  task: 'task-b',
+  container: 'ctr-b',
+  nonce: 'boot-b',
+  release: 'r1',
+};
+
+const migration = (file: string) =>
+  readFileSync(new URL(`../../../../../supabase/migrations/${file}`, import.meta.url), 'utf8');
+
+async function custody(body: Record<string, unknown>, serverId = 'srv-pool') {
+  const request = new Request('http://localhost/api/gateway/custody', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+  const res = (await POST({
+    locals: { serverId, tenantCtx: { tenantId: org } },
+    request,
+  } as never)) as Response;
+  return res.json();
+}
+const acquire = (holder: object, expectedGeneration = 0, extra: object = {}, serverId?: string) =>
+  custody(
+    {
+      action: 'acquire',
+      plugin: 'whatsapp',
+      accountId: number,
+      providerClaim: number,
+      expectedGeneration,
+      holder,
+      ...extra,
+    },
+    serverId,
+  );
+const renew = (holder: object, generation: number) =>
+  custody({ action: 'renew', plugin: 'whatsapp', accountId: number, generation, holder });
+const release = (holder: object, generation: number) =>
+  custody({
+    action: 'release',
+    plugin: 'whatsapp',
+    accountId: number,
+    generation,
+    holder,
+    final: { credential: 7, operation: 3, ledger: 11 },
+  });
+async function claim(serverId: string, accountId = number, action = 'claim') {
+  const request = new Request('http://localhost/api/gateway/whatsapp/claim', {
+    method: 'POST',
+    body: JSON.stringify({ action, number, accountId }),
+  });
+  return (
+    (await claimRoute({
+      locals: { serverId, tenantCtx: { tenantId: org } },
+      request,
+    } as never)) as Response
+  ).json();
+}
+const row = async () =>
+  (
+    await db.query<Record<string, unknown>>(
+      `select state, generation::int as generation, holder_node_id, holder_task_id,
+              holder_container_id, mode from account_custody where environment = 'prd'`,
+    )
+  ).rows[0];
+const claimRow = async () =>
+  (await db.query('select gateway_id, account_id from whatsapp_number_claims')).rows;
+
+beforeAll(async () => {
+  await db.exec(`
+    create role anon; create role authenticated;
+    create table public.gateway (id uuid primary key, legacy_server_id text, org_id uuid, name text not null, channel text not null default 'prd');
+    create table public.channels (type text, gateway_id uuid, account_id text, tenant_id uuid);
+  `);
+  await db.exec(migration('20261204120000_whatsapp_number_claims.sql'));
+  await db.exec(migration('20261209080000_whatsapp_dev_copies.sql'));
+  await db.exec(migration('20261216120000_account_custody.sql'));
+});
+afterAll(() => db.close());
+beforeEach(async () => {
+  vi.clearAllMocks();
+  mocks.limit.mockReturnValue(true);
+  await db.exec(`truncate account_custody, whatsapp_number_claims; delete from gateway;
+    insert into gateway values ('${pool}','srv-pool','${org}','pool','prd'),
+                               ('${legacy}','srv-legacy','${org}','legacy','prd'),
+                               ('${devGw}','srv-dev','${org}','dev','dev');`);
+});
+
+describe('POST /api/gateway/custody (spec 204 S3-T1)', () => {
+  it('first acquire wins generation 1 and stores node, task and container IDs; a second task is refused', async () => {
+    expect(await acquire(taskA)).toMatchObject({ outcome: 'acquired', generation: 1 });
+    // Same slot number on another task instance: a different holder identity, refused.
+    expect(await acquire(taskB)).toMatchObject({ outcome: 'held', generation: 1 });
+    expect(await row()).toEqual({
+      state: 'held',
+      generation: 1,
+      holder_node_id: 'node-a',
+      holder_task_id: 'task-a',
+      holder_container_id: 'ctr-a',
+      mode: 'managed',
+    });
+    // The same task after a reboot has a new nonce: also a different holder.
+    expect(await acquire({ ...taskA, nonce: 'boot-a2' })).toMatchObject({ outcome: 'held' });
+    expect(await claimRow()).toEqual([{ gateway_id: pool, account_id: number }]);
+  });
+
+  it('two account keys sharing one claim in one environment: exactly one wins', async () => {
+    expect(await acquire(taskA)).toMatchObject({ outcome: 'acquired' });
+    expect(await acquire(taskB, 0, { accountId: 'second-key' })).toMatchObject({
+      outcome: 'claim_conflict',
+      generation: null,
+    });
+  });
+
+  it('release then acquire advances generation by exactly one; stale renew, release and acquire are refused', async () => {
+    await acquire(taskA);
+    expect(await renew(taskA, 2)).toMatchObject({ outcome: 'refused' });
+    expect(await release(taskA, 2)).toMatchObject({ outcome: 'refused' });
+    expect(await release(taskB, 1)).toMatchObject({ outcome: 'refused' });
+    expect(await release(taskA, 1)).toMatchObject({ outcome: 'released' });
+    expect(await acquire(taskB, 0)).toMatchObject({ outcome: 'stale_generation', generation: 1 });
+    expect(await acquire(taskB, 1)).toMatchObject({ outcome: 'acquired', generation: 2 });
+    expect(await renew(taskA, 1)).toMatchObject({ outcome: 'refused' });
+    expect(await renew(taskB, 2)).toMatchObject({ outcome: 'renewed' });
+    expect(await release(taskA, 1)).toMatchObject({ outcome: 'refused' });
+  });
+
+  it('renewal after expiry: the same instance and generation is accepted, any other instance refused', async () => {
+    await acquire(taskA);
+    await db.exec(`update account_custody set expires_at = now() - interval '5 minutes'`);
+    expect(await renew(taskB, 1)).toMatchObject({ outcome: 'refused' });
+    expect(await renew({ ...taskA, container: 'ctr-other' }, 1)).toMatchObject({
+      outcome: 'refused',
+    });
+    // Expiry alone never lets another task acquire.
+    expect(await acquire(taskB, 1)).toMatchObject({ outcome: 'held' });
+    expect(await renew(taskA, 1)).toMatchObject({ outcome: 'renewed' });
+    // With an isolation proof recorded, even the old instance cannot renew.
+    await db.exec(`update account_custody set isolation_proof_ref = 'proof-1'`);
+    expect(await renew(taskA, 1)).toMatchObject({ outcome: 'refused' });
+  });
+
+  it('an expired held row is never offered for placement; a released row is', async () => {
+    await acquire(taskA);
+    await db.exec(`update account_custody set expires_at = now() - interval '1 hour'`);
+    const offered = async () =>
+      (await db.query(`select account_id from account_custody_available('prd')`)).rows;
+    expect(await offered()).toEqual([]);
+    await release(taskA, 1);
+    expect(await offered()).toEqual([{ account_id: number }]);
+  });
+
+  it('a DEV row and a PRD row for one number coexist; the DEV row never moves the primary claim', async () => {
+    expect(await acquire(taskA)).toMatchObject({ outcome: 'acquired' });
+    const copy = 'dev-copy-80000000-0000-4000-8000-000000000204';
+    expect(await acquire(taskB, 0, { accountId: copy }, 'srv-dev')).toMatchObject({
+      outcome: 'acquired',
+      generation: 1,
+    });
+    expect(
+      (await db.query('select environment from account_custody order by environment')).rows,
+    ).toEqual([{ environment: 'dev' }, { environment: 'prd' }]);
+    expect(await claimRow()).toEqual([{ gateway_id: pool, account_id: number }]);
+  });
+
+  it('refuses to take a number whose claim an incumbent outside custody holds', async () => {
+    expect(await claim('srv-legacy')).toEqual({ claimed: true });
+    expect(await acquire(taskA)).toMatchObject({ outcome: 'claim_conflict' });
+    expect(await claimRow()).toEqual([{ gateway_id: legacy, account_id: number }]);
+  });
+
+  it('claim route: refuses a move outside custody, accepts the holder refresh, refuses release', async () => {
+    await acquire(taskA);
+    expect(await claim('srv-legacy')).toMatchObject({ claimed: false });
+    expect(await claim('srv-pool', 'other-key')).toMatchObject({ claimed: false });
+    expect(await claim('srv-pool')).toEqual({ claimed: true });
+    expect(await claim('srv-pool', number, 'release')).toEqual({ released: false });
+    expect(await claimRow()).toEqual([{ gateway_id: pool, account_id: number }]);
+  });
+
+  it('claim route: an observe row does not make a number custody-managed', async () => {
+    await db.exec(`insert into account_custody (org_id, plugin, account_id, environment,
+      provider_claim, mode, state, generation) values
+      ('${org}', 'whatsapp', '${number}', 'prd', '${number}', 'observe', 'released', 1)`);
+    expect(await claim('srv-legacy')).toEqual({ claimed: true });
+    expect(await claim('srv-legacy', number, 'release')).toEqual({ released: true });
+    // Acquire never converts an observe row.
+    expect(await acquire(taskA, 1)).toMatchObject({ outcome: 'observe' });
+  });
+
+  it('rejects incomplete holders and bad bodies; a session caller is refused', async () => {
+    await expect(acquire({ node: 'n', task: 't', container: 'c' })).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(acquire(taskA, 0, { plugin: 'discord' })).rejects.toMatchObject({ status: 400 });
+    await expect(acquire(taskA, 0, { providerClaim: 'abc' })).rejects.toMatchObject({
+      status: 400,
+    });
+    const request = new Request('http://localhost/api/gateway/custody', {
+      method: 'POST',
+      body: '{}',
+    });
+    await expect(
+      POST({ locals: { tenantCtx: { tenantId: org } }, request } as never),
+    ).rejects.toMatchObject({ status: 401 });
+  });
+});

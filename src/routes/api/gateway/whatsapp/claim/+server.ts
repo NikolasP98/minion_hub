@@ -176,6 +176,26 @@ export const POST: RequestHandler = async ({ locals, request }) => {
     });
   }
 
+  // Spec 204 step 3.1: a custody-managed number (a `managed` PRD custody row) moves only in
+  // a custody transaction. The holder's own refresh is not a change and is accepted; any
+  // other claim, rename or release is refused. `observe` rows never make a number managed.
+  const custody = await db.execute<{ claimed: boolean }>(sql`
+    select exists (
+      select 1 from whatsapp_number_claims c
+       where c.number = ${number} and c.gateway_id = ${gatewayId}::uuid
+         and c.account_id = ${accountId}
+    ) as claimed
+    from account_custody a
+    where a.plugin = 'whatsapp' and a.environment = 'prd' and a.mode = 'managed'
+      and a.provider_claim = ${number}
+    limit 1
+  `);
+  if (custody.length === 1) {
+    if (action === 'release') return json({ released: false });
+    if (custody[0].claimed) return json({ claimed: true });
+    return json({ claimed: false, holder: { gateway: 'account custody', accountId: '' } });
+  }
+
   if (action === 'release') {
     const released = await db.execute(sql`
       delete from whatsapp_number_claims
