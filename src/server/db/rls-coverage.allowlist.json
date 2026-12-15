@@ -208,5 +208,17 @@
     "reason": "platform",
     "note": "spec 204 encrypted credential replica: ciphertext and wrapped keys only; forced RLS, no policy, no grants to anon or authenticated; reached only through the credential-replica route, which requires the current custody holder of the org's account",
     "ledger": "proposals/2026-12-15-spec204-slice3-custody-open-items.md"
+  },
+  {
+    "table": "account_custody_replicas",
+    "reason": "platform",
+    "note": "spec 204 custody placement: replicas seen by placement; forced RLS, no policy, no grants to anon or authenticated; every read and write is scoped to the calling gateway's org inside account_custody_place",
+    "ledger": "proposals/2026-12-15-spec204-slice3-custody-open-items.md"
+  },
+  {
+    "table": "account_operations",
+    "reason": "platform",
+    "note": "spec 204 shared operation record: op ids, states and provider outcome references only, never message text; forced RLS, no policy, no grants to anon or authenticated; written only by the current custody holder through the operations route",
+    "ledger": "proposals/2026-12-15-spec204-slice3-custody-open-items.md"
   }
 ]
