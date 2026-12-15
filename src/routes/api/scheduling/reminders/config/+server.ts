@@ -6,7 +6,13 @@ import { getCoreCtx } from '$server/auth/core-ctx';
 import { requireOrgCapability } from '$server/services/rbac.service';
 import { parseBody } from '$server/api/validate';
 import { isModuleEnabled } from '$server/services/modules.service';
-import { getReminderConfig, saveReminderConfig } from '$server/services/reminder-config.service';
+import { whatsAppEnabledForCtx } from '$server/services/whatsapp-switch.service';
+import {
+  effectiveChannels,
+  getReminderConfig,
+  hideReminderChannels,
+  saveReminderConfig,
+} from '$server/services/reminder-config.service';
 import type { ReminderStage, ReminderChannel } from '$server/db/pg-reminders-schema';
 import { normalizeTestPhones, TEST_PHONES_MAX } from '$server/services/reminder-egress';
 
@@ -28,7 +34,8 @@ const putSchema = z.object({
 
 export const GET: RequestHandler = async ({ locals }) => {
   const ctx = await requireSchedulingRead(locals);
-  return json({ config: await getReminderConfig(ctx) });
+  const [config, on] = await Promise.all([getReminderConfig(ctx), whatsAppEnabledForCtx(ctx)]);
+  return json({ config: on ? config : hideReminderChannels(config, ['whatsapp']) });
 };
 
 export const PUT: RequestHandler = async ({ locals, request }) => {
@@ -50,7 +57,7 @@ export const PUT: RequestHandler = async ({ locals, request }) => {
           }) as ReminderStage,
       )
     : undefined;
-  const channels = Array.isArray(b.channels)
+  const requestedChannels = Array.isArray(b.channels)
     ? (b.channels as Array<Record<string, unknown>>)
         .filter((c) => c && c.channel)
         .map(
@@ -61,6 +68,24 @@ export const PUT: RequestHandler = async ({ locals, request }) => {
             }) as ReminderChannel,
         )
     : undefined;
+  let channels = requestedChannels;
+  if (
+    (requestedChannels || b.channel !== undefined || b.accountId !== undefined) &&
+    !(await whatsAppEnabledForCtx(ctx))
+  ) {
+    const current = await getReminderConfig(ctx);
+    if (
+      requestedChannels?.some(({ channel }) => channel === 'whatsapp') ||
+      b.channel === 'whatsapp' ||
+      (current.channel === 'whatsapp' && (b.channel !== undefined || b.accountId !== undefined))
+    )
+      error(404, 'Channel not found');
+    if (requestedChannels)
+      channels = [
+        ...requestedChannels,
+        ...effectiveChannels(current).filter(({ channel }) => channel === 'whatsapp'),
+      ];
+  }
   let testPhones: string[] | null | undefined;
   try {
     testPhones = b.testPhones === undefined ? undefined : normalizeTestPhones(b.testPhones);

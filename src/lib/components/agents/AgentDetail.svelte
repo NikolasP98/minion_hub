@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sessionShown } from '$lib/state/whatsapp-switch.svelte';
   import { Button } from '$lib/components/ui';
   import DetailHeader from '$lib/components/layout/DetailHeader.svelte';
   import SessionDropdown from '../sessions/SessionDropdown.svelte';
@@ -28,10 +29,15 @@
   const promptAllowed = $derived(gatewayMethodAllowed('prompt.sections.list'));
 
   const mainSessionKey = $derived(`agent:${agentId}:main`);
-  const isMainSession = $derived(ui.selectedSessionKey === mainSessionKey);
+  const selectedSessionKey = $derived(
+    ui.selectedSessionKey && !sessionShown(ui.selectedSessionKey)
+      ? mainSessionKey
+      : ui.selectedSessionKey,
+  );
+  const isMainSession = $derived(selectedSessionKey === mainSessionKey);
 
   const selectedSessionRow: SessionRow | null = $derived.by(() => {
-    const key = ui.selectedSessionKey;
+    const key = selectedSessionKey;
     if (!key) return null;
     const s = gw.sessions.find((sess) => sess.sessionKey === key);
     if (!s) return null;
@@ -158,12 +164,8 @@
       {#if ui.activeAgentTab === 'dashboard'}
         <AgentDashboard {agentId} {agent} />
       {:else if ui.activeAgentTab === 'monitor'}
-        <SessionKanban sessionKey={ui.selectedSessionKey} serverId={ui.selectedServerId} />
-        <SessionMonitor
-          {agentId}
-          sessionKey={ui.selectedSessionKey}
-          serverId={ui.selectedServerId}
-        />
+        <SessionKanban sessionKey={selectedSessionKey} serverId={ui.selectedServerId} />
+        <SessionMonitor {agentId} sessionKey={selectedSessionKey} serverId={ui.selectedServerId} />
       {:else if ui.activeAgentTab === 'files' && filesAllowed}
         <AgentFiles {agentId} />
       {:else if ui.activeAgentTab === 'prompt' && promptAllowed}
@@ -175,10 +177,10 @@
       {:else if ui.activeAgentTab === 'orchestration'}
         <PiAgentTab {agentId} />
       {:else}
-        {#if !isMainSession && ui.selectedSessionKey}
+        {#if !isMainSession && selectedSessionKey}
           <SessionViewer
             serverId={ui.selectedServerId}
-            sessionKey={ui.selectedSessionKey}
+            sessionKey={selectedSessionKey}
             session={selectedSessionRow}
           />
         {/if}

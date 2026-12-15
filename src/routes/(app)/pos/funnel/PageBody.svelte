@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { whatsappOn } from '$lib/state/whatsapp-switch.svelte';
   import type { PageData as LoadedPageData } from './$types';
   import type { Granted } from '$lib/permissions';
   import { Funnel, Mail, Phone } from 'lucide-svelte';
@@ -50,6 +51,9 @@
       whatsapp: m.pos_funnel_reach_whatsapp(),
       instagram: m.pos_funnel_reach_instagram(),
     })[k];
+  // Spec 168 owner rule: WhatsApp reach is not shown while it is switched off.
+  const shownKinds = $derived(REACH_KINDS.filter((k) => k !== 'whatsapp' || whatsappOn()));
+  const shownReach = (r: CustomerRow) => reachability(r).filter((k) => shownKinds.includes(k));
   const tierLabel = (t: 1 | 2 | 3) =>
     ({ 1: m.pos_funnel_tier_top(), 2: m.pos_funnel_tier_mid(), 3: m.pos_funnel_tier_bottom() })[t];
 
@@ -97,12 +101,12 @@
       label: m.pos_funnel_col_reach(),
       custom: true,
       sortable: false,
-      accessor: (r) => reachability(r).map(reachLabel).join(', '),
+      accessor: (r) => shownReach(r).map(reachLabel).join(', '),
       // One multi-value property: "is Instagram", "is not WhatsApp", "is empty" = not reachable.
       filter: {
         icon: true,
-        options: () => REACH_KINDS.map((k) => ({ value: k, label: reachLabel(k) })),
-        match: (r) => reachability(r),
+        options: () => shownKinds.map((k) => ({ value: k, label: reachLabel(k) })),
+        match: (r) => shownReach(r),
       },
     },
   ]);
@@ -227,7 +231,7 @@
 {/snippet}
 {#snippet reachCell(r: CustomerRow)}
   <span class="channels">
-    {#each reachability(r) as k (k)}
+    {#each shownReach(r) as k (k)}
       <span title={reachLabel(k)} aria-label={reachLabel(k)}>{@render channelIcon(k)}</span>
     {:else}—{/each}
   </span>
@@ -329,8 +333,9 @@
           })}
           · {m.pos_funnel_reach_phone()}
           {int(totals.phone)} · {m.pos_funnel_reach_email()}
-          {int(totals.email)} · {m.pos_funnel_reach_whatsapp()}
-          {int(totals.whatsapp)} · {m.pos_funnel_reach_instagram()}
+          {int(totals.email)} ·
+          {#if whatsappOn()}{m.pos_funnel_reach_whatsapp()} {int(totals.whatsapp)} ·{/if}
+          {m.pos_funnel_reach_instagram()}
           {int(totals.instagram)}
         </p>
         <DataTable

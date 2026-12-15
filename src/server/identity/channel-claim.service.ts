@@ -169,18 +169,28 @@ export async function requestOtpClaim(input: {
     .select('id')
     .single();
   if (error || !inserted) throw new Error(`claim insert failed: ${error?.message ?? 'unknown'}`);
-  return { ok: true, requestId: inserted.id as string, code, channelUserId, cooldownMs: RESEND_COOLDOWN_MS };
+  return {
+    ok: true,
+    requestId: inserted.id as string,
+    code,
+    channelUserId,
+    cooldownMs: RESEND_COOLDOWN_MS,
+  };
 }
 
 export type VerifyResult =
   | { ok: true; channel: string; channelUserId: string; displayName: string | null }
-  | { ok: false; reason: 'unknown' | 'expired' | 'mismatch' | 'attempts' | 'consumed' };
+  | {
+      ok: false;
+      reason: 'unknown' | 'expired' | 'mismatch' | 'attempts' | 'consumed' | 'channel_disabled';
+    };
 
 /** Verify an OTP and burn the claim on success. */
 export async function verifyOtpClaim(input: {
   supabaseId: string;
   requestId: string;
   code: string;
+  hiddenChannels?: readonly string[];
 }): Promise<VerifyResult> {
   const admin = supabaseAdmin();
   const profileId = await resolveProfileId(admin, input.supabaseId);
@@ -194,6 +204,7 @@ export async function verifyOtpClaim(input: {
     .maybeSingle();
   const row = data as ClaimRow | null;
   if (!row || row.method !== 'otp' || !row.code_hash) return { ok: false, reason: 'unknown' };
+  if (input.hiddenChannels?.includes(row.channel)) return { ok: false, reason: 'channel_disabled' };
   if (row.consumed_at) return { ok: false, reason: 'consumed' };
   if (Date.parse(row.expires_at) < Date.now()) return { ok: false, reason: 'expired' };
   if (row.attempts >= row.max_attempts) return { ok: false, reason: 'attempts' };
@@ -202,7 +213,10 @@ export async function verifyOtpClaim(input: {
     const attempts = row.attempts + 1;
     await admin
       .from(TABLE)
-      .update({ attempts, ...(attempts >= row.max_attempts ? { consumed_at: new Date().toISOString() } : {}) })
+      .update({
+        attempts,
+        ...(attempts >= row.max_attempts ? { consumed_at: new Date().toISOString() } : {}),
+      })
       .eq('id', row.id);
     return { ok: false, reason: attempts >= row.max_attempts ? 'attempts' : 'mismatch' };
   }
@@ -220,11 +234,14 @@ export async function verifyOtpClaim(input: {
 export async function startTelegramDeepLink(input: {
   supabaseId: string;
   displayName?: string | null;
-}): Promise<{ ok: true; requestId: string; token: string } | { ok: false; reason: 'profile' | 'rate' }> {
+}): Promise<
+  { ok: true; requestId: string; token: string } | { ok: false; reason: 'profile' | 'rate' }
+> {
   const admin = supabaseAdmin();
   const profileId = await resolveProfileId(admin, input.supabaseId);
   if (!profileId) return { ok: false, reason: 'profile' };
-  if ((await recentSendCount(admin, profileId)) >= HOURLY_SEND_CAP) return { ok: false, reason: 'rate' };
+  if ((await recentSendCount(admin, profileId)) >= HOURLY_SEND_CAP)
+    return { ok: false, reason: 'rate' };
 
   const token = randomBytes(18).toString('base64url');
   const now = Date.now();
@@ -278,7 +295,13 @@ export async function getClaim(input: {
     };
   }
   if (Date.parse(row.expires_at) < Date.now()) return { state: 'expired', row };
-  return { state: 'pending', method: row.method, channel: row.channel, token: row.start_token, row };
+  return {
+    state: 'pending',
+    method: row.method,
+    channel: row.channel,
+    token: row.start_token,
+    row,
+  };
 }
 
 /** Bind a resolved Telegram id to a deep-link claim and burn it. */
@@ -286,18 +309,21 @@ export async function resolveTelegramDeepLink(input: {
   requestId: string;
   telegramUserId: string;
   telegramName?: string | null;
-}): Promise<{ ok: true; userId: string; channelUserId: string; displayName: string | null } | { ok: false }> {
+}): Promise<
+  { ok: true; userId: string; channelUserId: string; displayName: string | null } | { ok: false }
+> {
   const admin = supabaseAdmin();
-  const { data } = await admin
-    .from(TABLE)
-    .select('*')
-    .eq('id', input.requestId)
-    .maybeSingle();
+  const { data } = await admin.from(TABLE).select('*').eq('id', input.requestId).maybeSingle();
   const row = data as ClaimRow | null;
   if (!row || row.method !== 'deeplink') return { ok: false };
   if (row.consumed_at) {
     return row.channel_user_id
-      ? { ok: true, userId: row.user_id, channelUserId: row.channel_user_id, displayName: row.display_name }
+      ? {
+          ok: true,
+          userId: row.user_id,
+          channelUserId: row.channel_user_id,
+          displayName: row.display_name,
+        }
       : { ok: false };
   }
   if (Date.parse(row.expires_at) < Date.now()) return { ok: false };
@@ -306,7 +332,11 @@ export async function resolveTelegramDeepLink(input: {
   const displayName = input.telegramName ?? row.display_name;
   await admin
     .from(TABLE)
-    .update({ channel_user_id: channelUserId, display_name: displayName, consumed_at: new Date().toISOString() })
+    .update({
+      channel_user_id: channelUserId,
+      display_name: displayName,
+      consumed_at: new Date().toISOString(),
+    })
     .eq('id', row.id);
   return { ok: true, userId: row.user_id, channelUserId, displayName };
 }

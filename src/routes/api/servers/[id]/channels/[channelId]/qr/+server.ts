@@ -2,6 +2,7 @@ import type { RequestHandler } from '@sveltejs/kit';
 import { json, error } from '@sveltejs/kit';
 import { getChannel, updateChannel } from '$server/services/channel.service';
 import { getServerCtx } from '$server/auth/core-ctx';
+import { whatsAppOffOnGateway } from '$server/services/whatsapp-switch.service';
 
 export const POST: RequestHandler = async ({ locals, params }) => {
   const ctx = await getServerCtx(locals, params.id!);
@@ -12,6 +13,7 @@ export const POST: RequestHandler = async ({ locals, params }) => {
     if (!channel) throw error(404, 'Channel not found');
     if (channel.type !== 'whatsapp')
       throw error(400, 'QR pairing is only available for WhatsApp channels');
+    if (await whatsAppOffOnGateway(ctx)) throw error(404, 'Channel not found');
 
     await updateChannel(ctx, params.channelId!, { status: 'pairing' });
 

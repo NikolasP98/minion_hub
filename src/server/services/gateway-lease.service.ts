@@ -321,6 +321,20 @@ export async function resolveOrgChannelTarget(
   return held && { ...held.candidate, channel };
 }
 
+/** Current live assignment only. A stale toggle must never acquire or renew a lease. */
+export async function readLiveOrgGateway(orgId: string, channel: GatewayChannel) {
+  const [lease] = await getCoreDb().execute<{ gatewayId: string; acquiredAt: string }>(sql`
+    select gateway_id::text as "gatewayId", extract(epoch from acquired_at)::text as "acquiredAt"
+    from gateway_lease
+    where org_id = ${orgId}::uuid and channel = ${channel} and expires_at > now()
+  `);
+  if (!lease) return null;
+  const candidate = (await listChannelCandidates(orgId, channel)).find(
+    (row) => row.gatewayId === lease.gatewayId,
+  );
+  return candidate ? { ...candidate, acquiredAt: lease.acquiredAt } : null;
+}
+
 /**
  * The write path: probe, and flip the lease if the holder is dead.
  *

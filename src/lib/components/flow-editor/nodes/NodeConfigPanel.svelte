@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { channelShown } from '$lib/state/whatsapp-switch.svelte';
   import { iconSizes, Button, NumberInput, Select } from '$lib/components/ui';
   import {
     flowEditorState,
@@ -228,7 +229,7 @@
                     {#each channels as c (c.id)}
                       <option value={c.id}>{c.label}</option>
                     {/each}
-                    {#if disp(field) && !channels.some((c) => c.id === disp(field))}
+                    {#if disp(field) && channelShown(disp(field)) && !channels.some((c) => c.id === disp(field))}
                       <option value={disp(field)}>{disp(field)}</option>
                     {/if}
                   </Select>

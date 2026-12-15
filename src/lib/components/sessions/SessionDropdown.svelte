@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sessionShown } from '$lib/state/whatsapp-switch.svelte';
   import { Button } from '$lib/components/ui';
   import { gw } from '$lib/state/gateway/gateway-data.svelte';
   import { ui } from '$lib/state/ui/ui.svelte';
@@ -82,6 +83,11 @@
     api.setValue([mainSessionKey]);
   }
 
+  $effect.pre(() => {
+    if (ui.selectedSessionKey && !sessionShown(ui.selectedSessionKey))
+      ui.selectedSessionKey = mainSessionKey;
+  });
+
   function handleChevronPointerDown(e: PointerEvent) {
     if (e.pointerType === 'touch') return;
     if (e.button !== 0) return;
@@ -102,7 +108,7 @@
   const agentSessions = $derived(
     gw.sessions.filter((s: Session) => {
       const sk = s.sessionKey ?? '';
-      return sk.includes(`agent:${agentId}:`);
+      return sk.includes(`agent:${agentId}:`) && sessionShown(sk);
     }),
   );
 

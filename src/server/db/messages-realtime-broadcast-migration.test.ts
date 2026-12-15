@@ -29,6 +29,8 @@ vi.mock('$server/db/pg-ledger-client', () => ({
       }),
     ),
 }));
+// The WhatsApp switch (spec 168) is its own read; these cases keep it on.
+vi.mock('$server/services/whatsapp-switch.service', () => ({ hiddenChannelsFor: async () => [] }));
 vi.mock('$server/services/brain-corpus-jobs.service', () => ({
   enqueueConversationBrainChanges: vi.fn(),
 }));
@@ -476,6 +478,28 @@ describe('CRM message Broadcast and authorized reads', () => {
       expect.arrayContaining([hint(topic), hint(topicFor(otherOrg, otherMember))]),
     );
     expect(await queued()).toHaveLength(before.length + 2);
+  });
+
+  it('a late WhatsApp insert and a Telegram insert reach the viewer as the same ID-free hint (spec 201 review)', async () => {
+    // An organisation with WhatsApp switched off still receives this hint; it names no
+    // channel, account or chat, and every refetch it triggers is filtered on the server.
+    const before = await queued();
+    await db.query(
+      `insert into public.messages (client_id, org_id, channel, direction, account_id, chat_id) values
+        ('late-wa', $1, 'whatsapp', 'inbound', '12025550191', '+12025550192')`,
+      [org],
+    );
+    await db.query(
+      `insert into public.messages (client_id, org_id, channel, direction, account_id, chat_id) values
+        ('late-tg', $1, 'telegram', 'inbound', 'qa-bot', 'qa-tg-chat')`,
+      [org],
+    );
+    const sent = (await queued()).slice(before.length);
+    expect(sent).toEqual([hint(topic), hint(topic)]);
+    expect(JSON.stringify(sent)).not.toMatch(
+      /whatsapp|telegram|12025550191|12025550192|qa-tg-chat/,
+    );
+    expect(await receive(member, `org:${org}:events`)).toEqual([]);
   });
 
   it('does not grant a direct audience-list function to authenticated users', async () => {

@@ -1,3 +1,4 @@
+import { hiddenChannelsFor } from '$server/services/whatsapp-switch.service';
 import type { RequestHandler } from '@sveltejs/kit';
 import { json, error } from '@sveltejs/kit';
 import { generateObject, NoObjectGeneratedError } from 'ai';
@@ -67,7 +68,7 @@ export const POST: RequestHandler = async ({ locals, params }) => {
   if (!apiKey) throw error(503, 'No AI API key configured');
 
   // Pull recent inbound message bodies from the journey view.
-  const rows = await getContactTimeline(ctx, id, 120);
+  const rows = await getContactTimeline(ctx, id, 120, await hiddenChannelsFor(locals));
   const inbound = rows
     .filter(
       (r) => r.direction === 'inbound' && typeof r.body === 'string' && (r.body as string).trim(),

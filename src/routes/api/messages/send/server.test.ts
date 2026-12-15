@@ -3,11 +3,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const sendConversationMessage = vi.fn();
 const sendFromPage = vi.fn();
 const claimPageSend = vi.fn();
+const hiddenChannelsFor = vi.fn();
 const ctx = { db: {}, tenantId: 'org-1', profileId: 'prof-1' };
 
 vi.mock('$server/auth/core-ctx', () => ({ getCoreCtx: async () => ctx }));
 vi.mock('$server/services/crm-send.service', () => ({ sendConversationMessage, sendFromPage }));
 vi.mock('$server/services/whatsapp-send-ledger', () => ({ claimPageSend }));
+vi.mock('$server/services/whatsapp-switch.service', () => ({ hiddenChannelsFor }));
 
 const { POST } = await import('./+server');
 
@@ -21,7 +23,10 @@ const post = (body: unknown) =>
     }),
   } as never) as Promise<Response>;
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  hiddenChannelsFor.mockResolvedValue([]);
+});
 
 describe('POST /api/messages/send, the dock path (SC-06d)', () => {
   it('a dock-shaped body calls sendConversationMessage with today’s arguments and writes no claim', async () => {
@@ -52,6 +57,16 @@ describe('POST /api/messages/send, the dock path (SC-06d)', () => {
     });
     await expect(post({ channel: 'whatsapp', text: 'x' })).rejects.toMatchObject({ status: 400 });
     expect(sendFromPage).not.toHaveBeenCalled();
+  });
+
+  it('with WhatsApp switched off a dock reply answers 404 plugin_disabled and sends nothing (owner rule)', async () => {
+    hiddenChannelsFor.mockResolvedValue(['whatsapp']);
+    const res = await post({ channel: ' whatsapp ', chatId: '+51911111111', text: 'hola' });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ code: 'plugin_disabled' });
+    expect(sendConversationMessage).not.toHaveBeenCalled();
+    sendConversationMessage.mockResolvedValue({ ok: true });
+    expect((await post({ channel: 'telegram', chatId: '42', text: 'hola' })).status).toBe(200);
   });
 });
 

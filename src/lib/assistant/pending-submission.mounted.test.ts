@@ -10,6 +10,7 @@ import { conn } from '$lib/state/gateway/connection.svelte';
 import { ensureAgentChat } from '$lib/state/chat/chat.svelte';
 import { requestRouteDecision, type RouteDecision } from './turn-router';
 import { decisionEvents } from './decision-events';
+import { DRAG_MIME } from '$lib/utils/drag-context';
 import { getClient, sendRequest } from '$lib/services/gateway-rpc';
 vi.mock('@sentry/sveltekit', () => ({ captureException: vi.fn(), captureMessage: vi.fn() }));
 vi.mock('$app/state', async () => import('../../../tests/fixtures/pending-submission/page.svelte'));
@@ -105,6 +106,174 @@ async function mount(surface: 'Home' | 'Floating') {
   await waitFor(() => expect(requestRouteDecision).toHaveBeenCalled());
   return { view, input };
 }
+it('purges staged WhatsApp context, refuses an old drop, and submits the Telegram sibling', async () => {
+  const original = page.data;
+  flushSync(() => {
+    page.data = { ...original, whatsappEnabled: true } as typeof page.data;
+  });
+  try {
+    const view = render(Home, {
+      data: { userName: 'Fixture', greeting: 'Hello', openedIds: [] } as ComponentProps<
+        typeof Home
+      >['data'],
+    });
+    const input = view.getByRole('textbox', { name: /Chat with your agent/i });
+    const composer = input.closest('.chat-input')!;
+    const drop = async (channel: string) => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.setData(
+        DRAG_MIME,
+        JSON.stringify({
+          kind: 'chat',
+          channel,
+          label: `Fixture ${channel}`,
+          text: `synthetic payload ${channel}`,
+        }),
+      );
+      await fireEvent.drop(composer, { dataTransfer });
+    };
+    await drop('whatsapp');
+    await drop('telegram');
+    expect(view.getByText('Fixture whatsapp')).toBeTruthy();
+    expect(view.getByText('Fixture telegram')).toBeTruthy();
+    flushSync(() => {
+      page.data = { ...original, whatsappEnabled: false } as typeof page.data;
+    });
+    await drop('whatsapp');
+    expect(view.queryByText('Fixture whatsapp')).toBeNull();
+    expect(view.getByText('Fixture telegram')).toBeTruthy();
+    await fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(requestRouteDecision).toHaveBeenCalled());
+    release(null);
+    await waitFor(() => {
+      const sent = vi.mocked(sendRequest).mock.calls.find(([method]) => method === 'chat.send');
+      expect(sent?.[1]).toMatchObject({
+        message: expect.stringContaining('synthetic payload telegram'),
+      });
+      expect(sent?.[1]).not.toMatchObject({
+        message: expect.stringContaining('synthetic payload whatsapp'),
+      });
+    });
+  } finally {
+    flushSync(() => {
+      page.data = original;
+    });
+  }
+});
+
+it.each(['whatsapp', 'telegram'])(
+  'rechecks a held %s preparation when WhatsApp switches Off',
+  async (channel) => {
+    const original = page.data;
+    try {
+      const view = render(Home, {
+        data: { userName: 'Fixture', greeting: 'Hello', openedIds: [] } as ComponentProps<
+          typeof Home
+        >['data'],
+      });
+      const input = view.getByRole('textbox', { name: /Chat with your agent/i });
+      const dataTransfer = new DataTransfer();
+      dataTransfer.setData(
+        DRAG_MIME,
+        JSON.stringify({ kind: 'chat', channel, label: channel, text: `held ${channel} evidence` }),
+      );
+      await fireEvent.drop(input.closest('.chat-input')!, { dataTransfer });
+      await fireEvent.input(input, { target: { value: 'keep this draft' } });
+      await fireEvent.keyDown(input, { key: 'Enter' });
+      await waitFor(() => expect(requestRouteDecision).toHaveBeenCalledOnce());
+      const options = vi.mocked(requestRouteDecision).mock.calls[0]?.[3];
+      expect(options?.signal?.aborted).toBe(false);
+
+      page.data = { ...original, whatsappEnabled: false } as typeof page.data;
+      await tick();
+      expect(options?.signal?.aborted).toBe(channel === 'whatsapp');
+      if (channel === 'whatsapp') {
+        // Re-enabling does not restore authority to the captured preparation.
+        page.data = original;
+        await tick();
+      }
+      release(null);
+      await waitFor(() => {
+        const sends = vi
+          .mocked(sendRequest)
+          .mock.calls.filter(([method]) => method === 'chat.send');
+        if (channel === 'telegram') {
+          expect(sends).toHaveLength(1);
+          expect(sends[0]?.[1]).toMatchObject({
+            message: expect.stringContaining('held telegram evidence'),
+          });
+        } else {
+          expect(view.queryByRole('button', { name: /Stop|Detener/i })).toBeNull();
+          expect(sends).toHaveLength(0);
+          expect((input as HTMLTextAreaElement).value).toBe('keep this draft');
+        }
+      });
+    } finally {
+      flushSync(() => {
+        page.data = original;
+      });
+    }
+  },
+);
+
+it('hydrates cached Home observations once and scrubs WhatsApp when the switch turns Off', async () => {
+  const key = 'minion:my-agent:feed-snapshot';
+  const storage = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (name: string) => storage.get(name) ?? null,
+    setItem: (name: string, value: string) => storage.set(name, value),
+    removeItem: (name: string) => storage.delete(name),
+  });
+  const original = page.data;
+  const at = Date.now();
+  localStorage.setItem(
+    key,
+    JSON.stringify({
+      at,
+      observations: [
+        {
+          id: 1,
+          direction: 'inbound',
+          channel: 'whatsapp',
+          contentPreview: 'Cached WhatsApp observation',
+          observedAt: at,
+        },
+        {
+          id: 2,
+          direction: 'inbound',
+          channel: 'telegram',
+          contentPreview: 'Cached Telegram observation',
+          observedAt: at,
+        },
+      ],
+    }),
+  );
+  flushSync(() => {
+    page.data = { ...original, whatsappEnabled: true } as typeof page.data;
+    conn.connected = false;
+  });
+  try {
+    const view = render(Home, {
+      data: { userName: 'Fixture', greeting: 'Hello', openedIds: [] } as ComponentProps<
+        typeof Home
+      >['data'],
+    });
+    expect(await view.findByText('Cached WhatsApp observation')).toBeTruthy();
+    expect(view.queryByText('Cached Telegram observation')).toBeTruthy();
+    page.data = { ...page.data, whatsappEnabled: false } as typeof page.data;
+    await tick();
+    expect(view.queryByText('Cached WhatsApp observation')).toBeNull();
+    expect(view.queryByText('Cached Telegram observation')).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem(key) ?? '')).toMatchObject({
+      at,
+      observations: [{ channel: 'telegram' }],
+    });
+  } finally {
+    cleanup();
+    page.data = original;
+  }
+});
+
 describe.each(['Home', 'Floating'] as const)('%s actual submission surface', (surface) => {
   it('Stop during deferred routing sends zero and preserves the draft', async () => {
     const { view, input } = await mount(surface);

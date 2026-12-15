@@ -7,6 +7,7 @@ import {
   isValidChannelStatus,
 } from '$server/services/channel.service';
 import { getServerCtx } from '$server/auth/core-ctx';
+import { whatsAppOffOnGateway } from '$server/services/whatsapp-switch.service';
 import { ensureGatewayWhatsappAccountSafe } from '$server/services/org-config-sync.service';
 import { publishChannel, signalChannelChange } from '$server/services/channel-publish.service';
 import { requireOrgCapability } from '$server/services/rbac.service';
@@ -17,6 +18,8 @@ export const GET: RequestHandler = async ({ locals, params }) => {
   try {
     const channel = await getChannel(ctx, params.channelId!);
     if (!channel) throw error(404, 'Channel not found');
+    if (channel.type === 'whatsapp' && (await whatsAppOffOnGateway(ctx)))
+      throw error(404, 'Channel not found');
     return json({ channel });
   } catch (e) {
     if (e && typeof e === 'object' && 'status' in e) throw e;
@@ -35,6 +38,8 @@ export const PUT: RequestHandler = async ({ locals, params, request }) => {
   try {
     const existing = await getChannel(ctx, params.channelId!);
     if (!existing) throw error(404, 'Channel not found');
+    if (existing.type === 'whatsapp' && (await whatsAppOffOnGateway(ctx)))
+      throw error(404, 'Channel not found');
 
     const body = await request.json();
 
@@ -118,6 +123,9 @@ export const DELETE: RequestHandler = async ({ locals, params }) => {
     // Capture type+accountId before the row is gone, so we can fire the change signal
     // afterward (publishChannel can't — it reads the now-deleted row).
     const existing = await getChannel(ctx, params.channelId!);
+    // Off keeps the account as it is: no WhatsApp change while switched off (owner rule).
+    if (existing?.type === 'whatsapp' && (await whatsAppOffOnGateway(ctx)))
+      return json({ ok: false, error: 'Not found' }, { status: 404 });
     await deleteChannel(ctx, params.channelId!);
     // Signal the gateway to re-hydrate its mirror immediately (drop the deleted account
     // + restart that channel type under CHANNEL_RUNTIME_APPLY) instead of waiting for

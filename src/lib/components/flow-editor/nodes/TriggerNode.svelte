@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { channelShown } from '$lib/state/whatsapp-switch.svelte';
   import { iconSizes, Button } from '$lib/components/ui';
   import { Handle, Position } from '@xyflow/svelte';
   import type { NodeProps } from '@xyflow/svelte';
@@ -20,7 +21,9 @@
   };
 
   const sources = $derived(triggerSources(data));
-  const selectedChannels = $derived([...new Set(sources.map((s) => s.channel).filter(Boolean))]);
+  const selectedChannels = $derived([
+    ...new Set(sources.map((s) => s.channel).filter((channel) => channel && channelShown(channel))),
+  ]);
   const eventLabel = $derived(EVENT_LABELS[data.event] ?? data.event);
   const channelScoped = true;
 </script>

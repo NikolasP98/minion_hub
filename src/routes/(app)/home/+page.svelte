@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { channelShown } from '$lib/state/whatsapp-switch.svelte';
   import { getBranding } from '$lib/branding.svelte';
   import { observePreparation } from '$lib/assistant/decision-events';
   import {
@@ -101,7 +102,7 @@
     Pencil,
     RotateCcw,
   } from 'lucide-svelte';
-  import { tick, onDestroy } from 'svelte';
+  import { tick, onDestroy, untrack } from 'svelte';
   import { page } from '$app/state';
   import { preferenceOwner } from '$lib/state/ui/scoped-preference.svelte';
   import { createPendingSubmissions } from '$lib/assistant/pending-submission';
@@ -265,7 +266,9 @@
 
   // True when there's nothing at all to show — drives the empty-state copy.
   const feedEmpty = $derived(
-    observations.length === 0 && calendarItems.length === 0 && emailItems.length === 0,
+    observations.every((item) => !channelShown(item.channel ?? '')) &&
+      calendarItems.length === 0 &&
+      emailItems.length === 0,
   );
 
   // Channel → human label for grouped sections. Unknown channels surface under "Other".
@@ -294,6 +297,7 @@
     const map = new Map<string, ChannelGroup>();
     for (const obs of observations) {
       const key = obs.channel || 'other';
+      if (!channelShown(key)) continue;
       if (!map.has(key)) map.set(key, { channel: key, label: channelLabel(key), items: [] });
       map.get(key)!.items.push(obs);
     }
@@ -403,35 +407,64 @@
   // result silently replaces them.
   const FEED_CACHE_KEY = 'minion:my-agent:feed-snapshot';
   const FEED_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+  const visibleObservations = (rows: ObservationRow[]) =>
+    rows.filter((item) => channelShown(item.channel ?? ''));
+
   $effect(() => {
     if (typeof localStorage === 'undefined' || lastFetchedAt !== null) return;
-    try {
-      const raw = localStorage.getItem(FEED_CACHE_KEY);
-      if (!raw) return;
-      const snap = JSON.parse(raw) as {
-        observations?: ObservationRow[];
-        calendarItems?: CalendarItem[];
-        emailItems?: EmailItem[];
-        at?: number;
-      };
-      if (!snap.at || Date.now() - snap.at > FEED_CACHE_MAX_AGE_MS) return;
-      // Only seed while we still have nothing — never clobber fresh data.
-      if (lastFetchedAt === null) {
-        observations = snap.observations ?? [];
+    untrack(() => {
+      try {
+        const raw = localStorage.getItem(FEED_CACHE_KEY);
+        if (!raw) return;
+        const snap = JSON.parse(raw) as {
+          observations?: ObservationRow[];
+          calendarItems?: CalendarItem[];
+          emailItems?: EmailItem[];
+          at?: number;
+        };
+        if (!snap.at || Date.now() - snap.at > FEED_CACHE_MAX_AGE_MS) return;
+        const visible = visibleObservations(snap.observations ?? []);
+        observations = visible;
         calendarItems = snap.calendarItems ?? [];
         emailItems = snap.emailItems ?? [];
+        if (visible.length !== (snap.observations ?? []).length)
+          localStorage.setItem(FEED_CACHE_KEY, JSON.stringify({ ...snap, observations: visible }));
+      } catch {
+        /* corrupt or unavailable cache — the live fetch repopulates it */
       }
-    } catch {
-      /* corrupt cache — ignore, the live fetch repopulates it */
-    }
+    });
+  });
+
+  $effect(() => {
+    if (channelShown('whatsapp')) return;
+    // The switch triggers the scrub. Replacing the observations must not rerun hydration.
+    untrack(() => {
+      const visible = visibleObservations(observations);
+      if (visible.length === observations.length) return;
+      observations = visible;
+      try {
+        const raw = localStorage.getItem(FEED_CACHE_KEY);
+        if (!raw) return;
+        const snap = JSON.parse(raw) as { observations?: ObservationRow[] };
+        localStorage.setItem(
+          FEED_CACHE_KEY,
+          JSON.stringify({ ...snap, observations: visibleObservations(snap.observations ?? []) }),
+        );
+      } catch {
+        /* instant-paint cache is best-effort */
+      }
+    });
   });
 
   async function loadFeed() {
     loading = true;
     errorMsg = null;
     try {
+      // TODO(handoff): the gateway feed still sends raw WhatsApp observations. Off keeps
+      // them out of Hub state and storage. Gateway-side filtering belongs to spec 201;
+      // see minion-meta proposals/2026-12-10-whatsapp-page-s1-open-ends.md §8.
       const res = await getFeedToday();
-      observations = res.observations;
+      observations = visibleObservations(res.observations);
       calendarItems = res.calendarItems;
       emailItems = res.emailItems;
       lastFetchedAt = Date.now();
@@ -439,7 +472,7 @@
         localStorage.setItem(
           FEED_CACHE_KEY,
           JSON.stringify({
-            observations: res.observations,
+            observations,
             calendarItems: res.calendarItems,
             emailItems: res.emailItems,
             at: lastFetchedAt,
@@ -461,6 +494,17 @@
     () => void loadFeed(),
   );
   $effect(() => feedFetch.sync());
+
+  let hadWhatsApp = true;
+  $effect(() => {
+    const available = channelShown('whatsapp');
+    const reenabled = available && !hadWhatsApp;
+    hadWhatsApp = available;
+    if (reenabled)
+      untrack(() => {
+        if (conn.connected) void loadFeed();
+      });
+  });
 
   // Hydrate the notes/todos panel from localStorage (idempotent).
   $effect(() => {
@@ -690,7 +734,11 @@
   }
 
   let routing = $state(false);
+  let preparingWhatsAppContext = $state(false);
   const pendingSubmissions = createPendingSubmissions();
+  $effect(() => {
+    if (preparingWhatsAppContext && !channelShown('whatsapp')) pendingSubmissions.invalidate();
+  });
   let composerRevision = 0;
   $effect(() => {
     void draft;
@@ -761,15 +809,18 @@
     mode: 'ask' | 'capture',
     routed = true,
     relation: { origin?: TurnOrigin; parent?: AcceptedBinding; results?: string } = {},
+    hasWhatsAppContext = false,
   ): Promise<boolean> {
     if (mode === 'capture') {
       console.info('[my-agent] capture', text);
       return false;
     }
-    if (!agentId || !conn.connected || routing) return false;
+    if (!agentId || !conn.connected || routing || (hasWhatsAppContext && !channelShown('whatsapp')))
+      return false;
     updateSubmissionScope();
     const pending = pendingSubmissions.begin(composerRevision, getPageContextRevision());
     const observation = observePreparation(pending, relation.origin ?? 'user', relation.parent);
+    preparingWhatsAppContext = hasWhatsAppContext;
     routing = true;
     try {
       let loaded: ReadonlySet<ManifestId> | undefined;
@@ -785,6 +836,10 @@
       }
       observation.prepare();
       const context = (relation.results ?? '') + buildAssistantContext(loaded);
+      if (hasWhatsAppContext && !channelShown('whatsapp')) {
+        pendingSubmissions.invalidate();
+        return false;
+      }
       const submitted = pendingSubmissions.commit(pending, getPageContextRevision(), () =>
         sendAssistantTurn(pending.agentId, text, context, pending.sessionKey, {
           runId: pending.submissionId,
@@ -812,6 +867,7 @@
             : 'transport_rejected',
       );
       if (pendingSubmissions.current === pending) {
+        preparingWhatsAppContext = false;
         routing = false;
         pendingSubmissions.finish(pending);
       }
@@ -1349,8 +1405,10 @@
             <ChatInput
               bind:value={draft}
               {agentId}
-              onsubmit={handleSubmit}
+              onsubmit={(text, mode, channels) =>
+                handleSubmit(text, mode, true, {}, channels.includes('whatsapp'))}
               ownerKey={preferenceOwner()}
+              showContextChannel={channelShown}
               running={routing ||
                 sending ||
                 stream !== null ||

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { getCoreCtx } from '$server/auth/core-ctx';
 import { parseBody } from '$server/api/validate';
 import { sendConversationMessage, sendFromPage } from '$server/services/crm-send.service';
+import { hiddenChannelsFor } from '$server/services/whatsapp-switch.service';
 
 const postSchema = z.object({
   channel: z.string().min(1).max(200),
@@ -47,6 +48,9 @@ export const POST: RequestHandler = async ({ locals, request }) => {
     return json(body, { status });
   }
   const body = await parseBody(request, postSchema);
+  // Owner rule (spec 168): no dock reply on a channel the organisation switched off.
+  if ((await hiddenChannelsFor(locals)).includes(body.channel.trim()))
+    return json({ code: 'plugin_disabled' }, { status: 404 });
   try {
     return json(
       await sendConversationMessage(ctx, {

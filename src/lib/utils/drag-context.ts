@@ -15,13 +15,15 @@ export const DRAG_MIME = 'application/x-minion-context';
 
 export type DragContextKind = 'event' | 'email' | 'note' | 'todo' | 'chat';
 
-export interface DragContext {
-  kind: DragContextKind;
+type DragContextContent = {
   /** Short label for the chip (truncated in the UI). */
   label: string;
   /** Full context block folded into the prompt when the message is sent. */
   text: string;
-}
+};
+
+export type DragContext = DragContextContent &
+  ({ kind: 'chat'; channel: string } | { kind: Exclude<DragContextKind, 'chat'> });
 
 const KIND_ICON: Record<DragContextKind, string> = {
   event: '📅',
@@ -138,7 +140,9 @@ export function readDragContext(e: DragEvent): DragContext | null {
   try {
     const parsed = JSON.parse(raw) as DragContext;
     if (parsed && typeof parsed.text === 'string' && typeof parsed.label === 'string') {
-      return parsed;
+      if (parsed.kind === 'chat')
+        return typeof parsed.channel === 'string' && parsed.channel ? parsed : null;
+      if (Object.hasOwn(KIND_ICON, parsed.kind)) return parsed;
     }
   } catch {
     /* not our payload */

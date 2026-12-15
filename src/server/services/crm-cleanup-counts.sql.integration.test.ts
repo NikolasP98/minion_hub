@@ -136,7 +136,7 @@ describe.runIf(Boolean(databaseUrl))('Hygiene counts from crm_contact_activity_s
     `);
     await client!.unsafe(
       `insert into crm_contacts (id, org_id, display_name, custom_fields, deleted_at) values
-         ($1, $9, 'Ana Perez', '{"dni":"12345678"}', null),
+         ($1, $9, 'Ana Perez', '{"dni":"12345678","telefono":"12025550190","_journey":[{"label":"private"}]}', null),
          ($2, $9, 'Ana Pérez', '{"dni":"12345678"}', null),
          ($3, $9, '.', '{}', null),
          ($4, $9, 'x', '{}', null),
@@ -189,6 +189,32 @@ describe.runIf(Boolean(databaseUrl))('Hygiene counts from crm_contact_activity_s
     expect(blanks.map((b) => [b.id, b.messages]).sort()).toEqual(expected.sort());
     // The fixture is not trivial: counts differ and include zero.
     expect(new Set(blanks.map((b) => b.messages))).toEqual(new Set([2, 0]));
+  });
+
+  it('projects identities and counts while Off without changing the underlying contacts', async () => {
+    const off = await findBlanks(ctx, { hideWhatsApp: true });
+    expect(off.find((row) => row.id === id(4))).toMatchObject({
+      messages: 1,
+      identities: [{ channel: 'instagram' }],
+    });
+    expect(off.find((row) => row.id === id(3))).toMatchObject({ messages: 0, identities: [] });
+    const groups = await findDuplicates(ctx, { hideWhatsApp: true });
+    const projected = groups[0].contacts.find((row) => row.id === id(1));
+    expect(projected).toMatchObject({
+      messages: 0,
+      identities: [],
+      customFields: { telefono: '12025550190' },
+    });
+    expect(projected?.customFields).not.toHaveProperty('_journey');
+    const restored = await findDuplicates(ctx);
+    expect(restored[0].contacts.find((row) => row.id === id(1))?.customFields).toHaveProperty(
+      '_journey',
+    );
+    const on = await findBlanks(ctx);
+    expect(on.find((row) => row.id === id(3))).toMatchObject({
+      messages: 2,
+      identities: [{ channel: 'whatsapp' }],
+    });
   });
 
   it('findBlanks orders by message count, then contact id', async () => {

@@ -21,8 +21,8 @@
  */
 import { eq, sql } from 'drizzle-orm';
 import { channels } from '@minion-stack/db/pg';
-import { getCoreDb } from '$server/db/pg-client';
-import { withOrgCore } from '$server/db/with-org-core';
+import { getCoreDb, getOrgTransactionDb } from '$server/db/pg-client';
+import { withOrgCore, withOrgCoreTransaction, type CoreTx } from '$server/db/with-org-core';
 import { pluginOrgDisabled } from '$server/db/pg-plugin-org-schema';
 import { gatewayCall } from '$lib/server/gateway-rpc';
 import { env } from '$env/dynamic/private';
@@ -227,8 +227,10 @@ export async function reconcileOrgConfig(gatewayId: string): Promise<{
   let lastErr: unknown;
   for (let attempt = 0; attempt < RECONCILE_MAX_ATTEMPTS; attempt += 1) {
     const snap =
-      (await gatewayCall<{ config?: GatewayMaps; hash?: string } & GatewayMaps>('config.get', {})) ??
-      {};
+      (await gatewayCall<{ config?: GatewayMaps; hash?: string } & GatewayMaps>(
+        'config.get',
+        {},
+      )) ?? {};
     const cur = unwrapConfigSnapshot<GatewayMaps>(snap);
     const curOrgDisabled = (cur.plugins?.orgDisabled ?? {}) as Record<string, unknown>;
     const curAccountOrgs = (cur.channels?.accountOrgs ?? {}) as Record<
@@ -247,10 +249,7 @@ export async function reconcileOrgConfig(gatewayId: string): Promise<{
     // from nothing; the real "org removed its last account" case leaves the
     // gateway already empty, so this only blocks the dangerous anomaly.
     if (isDangerousEmptyWipe(accountOrgs, orgDisabled, curAccountOrgs, curOrgDisabled)) {
-      console.warn(
-        '[org-config] refusing to wipe populated gateway from empty DB view',
-        gatewayId,
-      );
+      console.warn('[org-config] refusing to wipe populated gateway from empty DB view', gatewayId);
       return { accountOrgs, accountOwners, orgDisabled };
     }
 
@@ -394,6 +393,23 @@ type GatewayMaps = {
   };
 };
 
+function writePluginSwitch(
+  tx: CoreTx,
+  orgId: string,
+  gatewayId: string,
+  pluginId: string,
+  disabled: boolean,
+) {
+  const updatedAt = new Date();
+  return tx
+    .insert(pluginOrgDisabled)
+    .values({ orgId, gatewayId, pluginId, disabled, updatedAt })
+    .onConflictDoUpdate({
+      target: [pluginOrgDisabled.orgId, pluginOrgDisabled.gatewayId, pluginOrgDisabled.pluginId],
+      set: { disabled, updatedAt },
+    });
+}
+
 /** Per-org write of a single plugin's disable state. RLS-enforced (own org only). */
 export async function setPluginDisabledForOrg(
   ctx: { db: ReturnType<typeof getCoreDb>; tenantId: string },
@@ -402,12 +418,30 @@ export async function setPluginDisabledForOrg(
   disabled: boolean,
 ): Promise<void> {
   await withOrgCore(ctx, (tx) =>
-    tx
-      .insert(pluginOrgDisabled)
-      .values({ orgId: ctx.tenantId, gatewayId, pluginId, disabled, updatedAt: new Date() })
-      .onConflictDoUpdate({
-        target: [pluginOrgDisabled.orgId, pluginOrgDisabled.gatewayId, pluginOrgDisabled.pluginId],
-        set: { disabled, updatedAt: new Date() },
-      }),
+    writePluginSwitch(tx, ctx.tenantId, gatewayId, pluginId, disabled),
   );
+}
+
+/** Lock the selected lease through persistence, then let the caller sync the same gateway. */
+export async function setWhatsAppDisabledForLease(
+  ctx: { db: ReturnType<typeof getCoreDb>; tenantId: string; profileId?: string | null },
+  lease: { gatewayId: string; acquiredAt: string; channel: 'dev' | 'prd' },
+  disabled: boolean,
+): Promise<boolean> {
+  return getOrgTransactionDb(ctx.db).transaction(async (tx) => {
+    const [held] = await tx.execute(sql`
+      select l.gateway_id
+      from gateway_lease l
+      join gateway g on g.id = l.gateway_id and g.org_id = l.org_id and g.channel = l.channel
+      where l.org_id = ${ctx.tenantId}::uuid and l.channel = ${lease.channel}
+        and l.gateway_id = ${lease.gatewayId}::uuid and extract(epoch from l.acquired_at)::text = ${lease.acquiredAt}
+        and l.expires_at > clock_timestamp()
+      for share of l, g
+    `);
+    if (!held) return false;
+    await withOrgCoreTransaction(ctx, tx, async (orgTx) => {
+      await writePluginSwitch(orgTx, ctx.tenantId, lease.gatewayId, 'whatsapp', disabled);
+    });
+    return true;
+  });
 }

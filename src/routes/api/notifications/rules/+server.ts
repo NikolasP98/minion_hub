@@ -1,4 +1,5 @@
 import type { RequestHandler } from '@sveltejs/kit';
+import { hiddenChannelsFor } from '$server/services/whatsapp-switch.service';
 import { json, error } from '@sveltejs/kit';
 import { z } from 'zod';
 import { requireNotificationRuleManager } from '$server/services/notifications/authority';
@@ -23,12 +24,14 @@ const ruleSchema = z.object({
 
 export const GET: RequestHandler = async ({ locals }) => {
   const ctx = await requireNotificationRuleManager(locals);
-  return json(await listRules(ctx));
+  const hidden = await hiddenChannelsFor(locals);
+  return json((await listRules(ctx)).filter((r) => !hidden.includes(r.channel)));
 };
 
 export const POST: RequestHandler = async ({ locals, request }) => {
   const ctx = await requireNotificationRuleManager(locals);
   const b = await parseBody(request, ruleSchema);
+  if ((await hiddenChannelsFor(locals)).includes(b.channel)) throw error(404, 'Not found');
   try {
     const rule = await createRule(ctx, b);
     return json(rule, { status: 201 });

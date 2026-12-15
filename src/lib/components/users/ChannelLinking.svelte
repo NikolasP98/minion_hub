@@ -6,6 +6,7 @@
   import { conn } from '$lib/state/gateway/connection.svelte';
   import { hostsState } from '$lib/state/features/hosts.svelte';
   import { toastError, toastSuccess } from '$lib/state/ui/toast.svelte';
+  import { whatsappOn } from '$lib/state/whatsapp-switch.svelte';
   import WhatsAppQrPairing from '$lib/components/channels/WhatsAppQrPairing.svelte';
   import WhatsAppClaimCard from '$lib/components/users/WhatsAppClaimCard.svelte';
   import TelegramClaimCard from '$lib/components/users/TelegramClaimCard.svelte';
@@ -76,6 +77,10 @@
   const gatewayAdmin = $derived(gatewayMethodAllowed('config.patch'));
   const pluginsAllowed = $derived(gatewayMethodAllowed('channels.plugins.list'));
   let wizardType = $state<'whatsapp' | null>(null);
+  $effect.pre(() => {
+    if (wizardType === 'whatsapp' && !whatsappOn()) wizardType = null;
+  });
+
   function closeWizard() {
     wizardType = null;
   }
@@ -221,27 +226,30 @@
     {m.usersui_channelLinkingHelp()}
   </p>
   <div class="channel-rows divide-y divide-border/60">
-    <div>
-      <WhatsAppClaimCard
-        {userId}
-        identity={whatsappIdentity}
-        accountState={whatsappAccountState}
-        {canSync}
-        onSetupSync={gatewayAdmin ? () => (wizardType = 'whatsapp') : undefined}
-        onUnclaim={unclaim}
-      />
-      {#if isSyncActive(whatsappSync, whatsappDelivery)}
-        <div class="px-3 pb-2">
-          <ChannelSyncStatus
-            sync={whatsappSync}
-            delivery={whatsappDelivery}
-            {serverId}
-            accountId={whatsappIdentity?.externalId}
-            compact
-          />
-        </div>
-      {/if}
-    </div>
+    <!-- Spec 168 owner rule: no WhatsApp claim, pairing or sync while it is switched off. -->
+    {#if whatsappOn()}
+      <div>
+        <WhatsAppClaimCard
+          {userId}
+          identity={whatsappIdentity}
+          accountState={whatsappAccountState}
+          {canSync}
+          onSetupSync={gatewayAdmin ? () => (wizardType = 'whatsapp') : undefined}
+          onUnclaim={unclaim}
+        />
+        {#if isSyncActive(whatsappSync, whatsappDelivery)}
+          <div class="px-3 pb-2">
+            <ChannelSyncStatus
+              sync={whatsappSync}
+              delivery={whatsappDelivery}
+              {serverId}
+              accountId={whatsappIdentity?.externalId}
+              compact
+            />
+          </div>
+        {/if}
+      </div>
+    {/if}
     <div>
       <TelegramClaimCard {userId} identity={telegramIdentity} onUnclaim={unclaim} />
     </div>

@@ -412,8 +412,26 @@ export async function pluginsUiList(
     | { entries?: PluginUiManifestOccupant[]; occupants?: PluginUiManifestOccupant[] }
     | PluginUiManifestOccupant[]
   >('plugins.ui.list', orgId ? { orgId } : {}, profileId, { orgId });
-  const raw = Array.isArray(res) ? res : (res?.entries ?? res?.occupants ?? []);
-  return raw.filter((e) => !HIDDEN_PLUGIN_IDS.has(e.pluginId));
+  return visiblePluginManifest(res);
+}
+
+type PluginManifest =
+  | PluginUiManifestOccupant[]
+  | {
+      entries?: PluginUiManifestOccupant[];
+      occupants?: PluginUiManifestOccupant[];
+    };
+function visiblePluginManifest(res: PluginManifest) {
+  const entries = Array.isArray(res) ? res : (res?.entries ?? res?.occupants ?? []);
+  return entries.filter((e) => !HIDDEN_PLUGIN_IDS.has(e.pluginId));
+}
+
+export async function pluginsUiListAt(target: { url: string; token: string }, orgId: string) {
+  return visiblePluginManifest(
+    await gatewayCallToInstance<PluginManifest>(target.url, target.token, 'plugins.ui.list', {
+      orgId,
+    }),
+  );
 }
 
 export type QualifiedGatewayInput = {

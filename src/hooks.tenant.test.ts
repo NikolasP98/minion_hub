@@ -384,6 +384,24 @@ describe('identity output through the actual hook and server POST', () => {
     expect(mocks.hasCap).toHaveBeenCalledWith(expect.anything(), 'crm', 'create');
     expect(mocks.hasCap).toHaveBeenCalledWith(expect.anything(), 'pos', 'create');
   });
+
+  it('lets a CRM viewer without Settings read the WhatsApp switch, never toggle it (spec 168)', async () => {
+    const actual = await vi.importActual<typeof import('$server/services/rbac.service')>(
+      '$server/services/rbac.service',
+    );
+    mocks.writeCap.mockImplementation(actual.apiWriteCapability);
+    mocks.identity.mockResolvedValue({ locals: { user, tenantCtx: ctx }, bypassGate: false });
+    mocks.hasCap.mockImplementation(
+      async (_l: unknown, module: string, action: string) => module === 'crm' && action === 'view',
+    );
+    const resolve = vi.fn(async () => Response.json({ enabled: false }));
+    const run = (path: string, method: string) => runHook({ event: event(path, method), resolve });
+    expect((await run('/api/plugins/whatsapp-switch', 'GET')).status).toBe(200);
+    expect(resolve).toHaveBeenCalledTimes(1);
+    expect((await run('/api/plugins/whatsapp/toggle', 'POST')).status).toBe(403);
+    expect((await run('/api/plugins/probe', 'GET')).status).toBe(403);
+    expect(resolve).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('marketplace cron through the real application hook', () => {

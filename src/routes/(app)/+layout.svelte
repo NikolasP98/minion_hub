@@ -31,6 +31,7 @@
   import { ensurePermissions } from '$lib/state/features/permissions.svelte';
   import { maybeRequestDailyKnock } from '$lib/state/features/notifications.svelte';
   import { hydratePluginNav } from '$lib/state/plugin-nav.svelte';
+  import { watchWhatsAppSwitch } from '$lib/state/whatsapp-switch.svelte';
   import { QueryClientProvider } from '@tanstack/svelte-query';
   import { queryClient } from '$lib/query/client';
   import { AppViewport } from '$lib/components/ui/foundations';
@@ -210,10 +211,14 @@
     if (!simulation.active) void hydratePluginNav();
     // Assistant UI tools (navigate / pages / guide / choice) live for the app shell's lifetime.
     const disposeTools = simulation.active ? () => {} : registerGlobalTools();
+    const stopSwitchWatch = simulation.active ? () => {} : watchWhatsAppSwitch();
     const markIdle = () => (idleReady = true);
     if ('requestIdleCallback' in window) requestIdleCallback(markIdle, { timeout: 1500 });
     else setTimeout(markIdle, 300);
-    return disposeTools;
+    return () => {
+      disposeTools();
+      stopSwitchWatch();
+    };
   });
 
   // Daily feed knock — once per org-local day (see maybeRequestDailyKnock).

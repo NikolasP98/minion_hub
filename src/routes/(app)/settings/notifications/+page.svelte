@@ -62,7 +62,10 @@
   });
 
   const EVENTS = ['insert', 'update', 'date_offset'];
-  const CHANNELS = ['whatsapp', 'telegram', 'email'];
+  // Spec 168 owner rule: no WhatsApp choice while it is switched off.
+  const CHANNELS = $derived(
+    ['whatsapp', 'telegram', 'email'].filter((c) => !(data.hiddenChannels ?? []).includes(c)),
+  );
   const TABLE_LABEL: Record<string, string> = {
     support_issues: m.notif_table_supportIssues(),
     sales_orders: m.notif_table_salesOrders(),
@@ -79,7 +82,7 @@
   let dateField = $state('');
   const uid = $props.id();
   let dateOffsetMins = $state<number | null>(0);
-  let channel = $state('whatsapp');
+  let channel = $state(untrack(() => CHANNELS[0]));
   let accountId = $state('');
   let conditionText = $state('[]');
   let recipientsText = $state('[{ "type": "static", "value": "" }]');
@@ -102,7 +105,7 @@
     triggerEvent = 'insert';
     dateField = '';
     dateOffsetMins = 0;
-    channel = 'whatsapp';
+    channel = CHANNELS[0];
     accountId = '';
     conditionText = '[]';
     recipientsText = '[{ "type": "static", "value": "" }]';

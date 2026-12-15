@@ -3,7 +3,7 @@ import { load } from './+page.server';
 
 vi.mock('$lib/server/gateway-rpc', () => ({
   pluginsUiList: vi.fn(async () => []),
-  getGatewayHttpUrl: vi.fn(async () => 'http://gw'),
+  getGatewayHttpUrlForUser: vi.fn(async () => 'http://gw'),
 }));
 
 describe('/plugins/[id] load', () => {
@@ -15,7 +15,7 @@ describe('/plugins/[id] load', () => {
   });
 
   it('returns matching entry', async () => {
-    const { pluginsUiList } = await import('$lib/server/gateway-rpc');
+    const { pluginsUiList, getGatewayHttpUrlForUser } = await import('$lib/server/gateway-rpc');
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (pluginsUiList as any).mockResolvedValueOnce([
       {
@@ -35,10 +35,16 @@ describe('/plugins/[id] load', () => {
     ]);
     const result = await load(
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      { params: { id: 'x' }, url: new URL('http://h/plugins/x') } as any,
+      {
+        params: { id: 'x' },
+        url: new URL('http://h/plugins/x'),
+        locals: { orgId: 'org-a', user: { supabaseId: 'profile-a' } },
+      } as Parameters<typeof load>[0],
     );
     if (!result) throw new Error('expected load to return page data');
     expect(result.entry.entrypoint).toBe('c.html');
+    expect(pluginsUiList).toHaveBeenLastCalledWith('profile-a', 'org-a');
+    expect(getGatewayHttpUrlForUser).toHaveBeenLastCalledWith('profile-a', 'org-a');
   });
 
   it('throws 404 when the plugin is disabled for the org (non-navigable by direct URL)', async () => {

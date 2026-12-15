@@ -161,7 +161,8 @@
     if (f.kind === 'dni') return data.party?.docNumber ?? cfValue(f.keys);
     if (f.kind === 'dob') return data.party?.dob ?? '';
     if (f.kind === 'phone') {
-      const wa = data.identities.find((i) => i.channel === 'whatsapp');
+      const wa =
+        data.identities.find((i) => i.channel === 'whatsapp') ?? data.phoneIdentity ?? undefined;
       if (wa) return identityValue(wa.externalId, wa.handle);
       const ph = data.identities.find((i) => i.channel === 'phone');
       if (ph) return ph.externalId;
@@ -535,14 +536,24 @@
     at: string | null;
     detail?: string | null;
   };
-  const journey = $derived((data.journey ?? []) as Milestone[]); // already newest-first
+  let journeyPreview = $state<{ base: typeof data.journey; milestones: Milestone[] }>();
+  const journey = $derived(
+    (journeyPreview && journeyPreview.base === data.journey
+      ? journeyPreview.milestones
+      : (data.journey ?? [])) as Milestone[],
+  );
   let analyzingJourney = $state(false);
   async function analyzeJourney() {
     if (analyzingJourney) return;
+    const base = data.journey;
     analyzingJourney = true;
     try {
       const res = await fetch(`/api/crm/contacts/${c.id}/journey/analyze`, { method: 'POST' });
-      if (res.ok) await invalidate('crm:contact');
+      if (!res.ok || base !== data.journey) return;
+      const result = (await res.json()) as { preview?: boolean; milestones: Milestone[] };
+      if (base !== data.journey) return;
+      if (result.preview) journeyPreview = { base, milestones: result.milestones };
+      else await invalidate('crm:contact');
     } finally {
       analyzingJourney = false;
     }
@@ -559,13 +570,25 @@
   const notes = $derived(
     timeline.filter((r) => r.kind === 'note' && (r.body ?? '').trim().length > 0),
   ); // newest-first
+  // Identities on a channel the organisation switched off (WhatsApp) get no row, tab or composer.
+  const shownIdentities = $derived(
+    data.identities.filter((i) => !(data.hiddenChannels ?? []).includes(i.channel)),
+  );
   // One tab per LINKED IDENTITY (channels never combine); no "All".
-  let channelTab = $state('');
-  $effect(() => {
-    if (!channelTab && data.identities.length) channelTab = data.identities[0].channel;
-  });
+  let pickedTab = $state('');
+  const channelTab = $derived(
+    shownIdentities.some((i) => i.channel === pickedTab)
+      ? pickedTab
+      : (shownIdentities[0]?.channel ?? ''),
+  );
   const channelMsgs = $derived(
     timeline.filter((r) => r.kind === 'message' && r.channel === channelTab),
+  );
+  // The composer (draft, optimistic bubbles, retry) belongs to one contact + channel + identity:
+  // a change of any (a tab click, or WhatsApp switched off) mounts a fresh one, so WhatsApp
+  // text can never be shown or sent on Telegram.
+  const chatKey = $derived(
+    `${data.contact.id}:${channelTab}:${shownIdentities.find((i) => i.channel === channelTab)?.id ?? ''}`,
   );
 
   // Spec 163: a committed module switch hides POS-owned content at once.
@@ -1082,7 +1105,7 @@
     <section class="card">
       <header class="card-h"><span>{m.crm_identities()}</span></header>
       <ul class="ids">
-        {#each data.identities as id (id.id)}
+        {#each shownIdentities as id (id.id)}
           <li>
             <span class="chan"
               ><ChannelBrandIcon channel={id.channel} size={iconSizes.sm} />{id.channel}</span
@@ -1390,18 +1413,22 @@
         <header class="card-h">
           <span>{m.crm_messages_title()}</span>
           <span class="t-caption"
-            >{stats ? m.crm_journey_messages({ count: stats.message_count as number }) : ''}</span
+            >{(data.hiddenChannels ?? []).length
+              ? m.crm_journey_messages({ count: score?.total_msgs ?? 0 })
+              : stats
+                ? m.crm_journey_messages({ count: stats.message_count as number })
+                : ''}</span
           >
         </header>
-        {#if data.identities.length > 0}
+        {#if shownIdentities.length > 0}
           <div class="jtabs">
-            {#each data.identities as id (id.id)}
+            {#each shownIdentities as id (id.id)}
               <Button
                 variant="ghost"
                 size="sm"
                 class={`jtab ${channelTab === id.channel ? 'on' : ''}`}
                 aria-pressed={channelTab === id.channel}
-                onclick={() => (channelTab = id.channel)}
+                onclick={() => (pickedTab = id.channel)}
                 title={id.channel}
                 aria-label={id.channel}
               >
@@ -1409,12 +1436,14 @@
               </Button>
             {/each}
           </div>
-          <ContactChat
-            rows={channelMsgs as never}
-            contactId={c.id}
-            channel={channelTab}
-            canSend={data.identities.some((i) => i.channel === channelTab)}
-          />
+          {#key chatKey}
+            <ContactChat
+              rows={channelMsgs as never}
+              contactId={c.id}
+              channel={channelTab}
+              canSend={shownIdentities.some((i) => i.channel === channelTab)}
+            />
+          {/key}
         {:else}
           <p class="t-caption">{m.crm_no_channels()}</p>
         {/if}

@@ -12,6 +12,8 @@ const iso = (m: number, d: number, h = 15) => new Date(Date.UTC(2026, m, d, h, 0
 export const contactId = ranked.contact_id;
 
 export const contactData: Data = {
+  hiddenChannels: [],
+  phoneIdentity: null,
   origin: { source: 'Instagram ad', where: 'Spring skin care', at: iso(1, 4) },
   contact: {
     id: ranked.contact_id,

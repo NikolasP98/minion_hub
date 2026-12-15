@@ -1,7 +1,17 @@
 import type { PageServerLoad } from './$types';
-import { pluginsUiList, getGatewayHttpUrl } from '$lib/server/gateway-rpc';
+import {
+  pluginsUiList,
+  getGatewayHttpUrlForUser,
+  pluginsUiListAt,
+  toHttpUrl,
+} from '$lib/server/gateway-rpc';
 import { requireOrgCapability } from '$server/services/rbac.service';
 import type { PluginUiManifestOccupant } from '$lib/plugins/plugin-types';
+
+import { requireDataset } from '$server/auth/dataset-ctx';
+import { currentBuildChannel } from '$server/gateway-channel';
+import { readLiveOrgGateway } from '$server/services/gateway-lease.service';
+import { isPluginDisabledForOrg } from '$server/services/plugin-org.service';
 
 export type PluginManifestErrorKind = 'originNotAllowed' | 'unreachable' | 'other';
 
@@ -11,28 +21,68 @@ function classifyError(message: string): PluginManifestErrorKind {
   return 'other';
 }
 
-export const load: PageServerLoad = async ({ url, locals }) => {
+export const load: PageServerLoad = async ({ url, locals, parent, depends }) => {
   await requireOrgCapability(locals, 'settings', 'manage');
+  depends('app:plugins');
+  await parent(); // The layout resolves the page's channel assignment before this read.
   let entries: PluginUiManifestOccupant[] = [];
   let gatewayBaseUrl = '';
   let errorMessage: string | undefined;
   let errorKind: PluginManifestErrorKind | undefined;
-  // Per-org enable/disable: the gateway computes each entry's `orgEnabled`
-  // against the acting user's org. The hub→gateway connection uses an admin
-  // token with no org claim, so pass the org explicitly.
-  const orgId = locals.orgId ?? locals.tenantCtx?.tenantId ?? undefined;
+  const ctx = await requireDataset(locals, 'settings');
+  const orgId = ctx.tenantId;
+  const channel = currentBuildChannel();
+  let whatsappTarget: {
+    orgId: string;
+    channel: typeof channel;
+    gatewayId: string;
+    acquiredAt: string;
+  } | null = null;
+  let whatsappEnabled = true;
   try {
-    const [all, baseUrl] = await Promise.all([pluginsUiList(undefined, orgId), getGatewayHttpUrl()]);
-    entries = all.filter((entry) => entry.slot === 'settings.plugins');
-    gatewayBaseUrl = baseUrl;
+    const held = await readLiveOrgGateway(orgId, channel);
+    if (held) {
+      whatsappEnabled = !(await isPluginDisabledForOrg(ctx, held.gatewayId, 'whatsapp'));
+      whatsappTarget = { orgId, channel, gatewayId: held.gatewayId, acquiredAt: held.acquiredAt };
+      gatewayBaseUrl = toHttpUrl(held.url).replace(/\/+$/, '');
+      entries = (await pluginsUiListAt(held, orgId)).filter(
+        (entry) => entry.slot === 'settings.plugins',
+      );
+    } else {
+      const [all, baseUrl] = await Promise.all([
+        pluginsUiList(undefined, orgId),
+        getGatewayHttpUrlForUser(undefined, orgId),
+      ]);
+      entries = all.filter(
+        (entry) => entry.slot === 'settings.plugins' && entry.pluginId !== 'whatsapp',
+      );
+      gatewayBaseUrl = baseUrl;
+    }
   } catch (err) {
     errorMessage = err instanceof Error ? err.message : String(err);
     errorKind = classifyError(errorMessage);
     console.warn('[settings/plugins] failed to load plugin UI manifest:', errorMessage);
   }
 
+  if (
+    whatsappTarget &&
+    !whatsappEnabled &&
+    !entries.some((entry) => entry.pluginId === 'whatsapp')
+  ) {
+    entries.push({
+      pluginId: 'whatsapp',
+      title: 'WhatsApp',
+      icon: 'whatsapp',
+      slot: 'settings.plugins',
+      description: '',
+      entrypoint: '',
+    });
+  }
+
   return {
     entries,
+    whatsappTarget,
+    whatsappEnabled,
     gatewayBaseUrl,
     error: errorMessage,
     errorKind,

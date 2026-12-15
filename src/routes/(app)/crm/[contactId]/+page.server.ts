@@ -10,6 +10,10 @@ import {
   rankContacts,
   listTags,
 } from '$server/services/crm-contacts.service';
+import {
+  hideContactChannels,
+  hideRankedContactChannels,
+} from '$server/services/crm-channel-visibility';
 import { evaluateTagRule } from '$server/services/crm-scoring';
 import { contactFinanceSummary, contactCashflow } from '$server/services/crm-finance.service';
 import { contactConnections } from '$server/services/connections.service';
@@ -20,6 +24,7 @@ import { listGuardians } from '$server/services/crm-guardians.service';
 import { describeFirstTouch } from '$server/services/doors.service';
 import { loadCustomPropertyBundle } from '$server/services/custom-property-bundle.service';
 import { withPosOffersAccess } from '$server/services/pos-offers-access.service';
+import { hiddenChannelsFor } from '$server/services/whatsapp-switch.service';
 
 export const load: PageServerLoad = async ({ locals, params, depends, parent }) => {
   const ctx = await datasetCtx(locals, 'crm');
@@ -53,11 +58,24 @@ export const load: PageServerLoad = async ({ locals, params, depends, parent }) 
     shouldMaskSensitive(locals, 'crm'),
     shouldMaskSensitive(locals, 'scheduling'),
   ]);
-  const record = await getContact(ctx, id, ownerId, maskPii);
-  if (!record) throw error(404, 'Contact not found');
+  const hiddenChannels = await hiddenChannelsFor(locals);
+  const rawRecord = hiddenChannels.includes('whatsapp')
+    ? await getContact(ctx, id, ownerId, maskPii, true)
+    : await getContact(ctx, id, ownerId, maskPii);
+  if (!rawRecord) throw error(404, 'Contact not found');
+  // Owner rule (spec 168): a channel switched off for the organisation (WhatsApp) shows no
+  // messages, tab, identity row or composer here, through the same projection as
+  // GET /api/crm/contacts/[id]. The contact's phone field is CRM data and stays.
+  const record = hideContactChannels(rawRecord, hiddenChannels);
+  const hiddenWa = hiddenChannels.includes('whatsapp')
+    ? rawRecord.identities.find((i) => i.channel === 'whatsapp')
+    : undefined;
+  const phoneIdentity = hiddenWa
+    ? { externalId: hiddenWa.externalId, handle: hiddenWa.handle }
+    : null;
 
   const [timeline, contactTags, allTags, ranked] = await Promise.all([
-    getContactTimeline(ctx, id, 200),
+    getContactTimeline(ctx, id, 200, hiddenChannels),
     getContactTags(ctx, id),
     listTags(ctx, 'crm'),
     // Same principal scope as `getContact` above — an unscoped/masked `score`
@@ -65,6 +83,7 @@ export const load: PageServerLoad = async ({ locals, params, depends, parent }) 
     // `getContact` correctly hid it (F1a).
     rankContacts(ctx, {
       contactId: id,
+      hideWhatsAppActivity: hiddenChannels.includes('whatsapp') || undefined,
       limit: 1,
       ownerId,
       maskSensitive: maskPii,
@@ -73,7 +92,7 @@ export const load: PageServerLoad = async ({ locals, params, depends, parent }) 
   ]);
 
   // Auto-tags are derived live from the scored row (never stored as contact_tags).
-  const score = ranked[0] ?? null;
+  const score = ranked[0] ? hideRankedContactChannels(ranked[0], hiddenChannels) : null;
   const autoTags = score
     ? allTags.filter(
         (t) => t.kind === 'auto' && t.rule != null && evaluateTagRule(t.rule, score as never),
@@ -93,7 +112,7 @@ export const load: PageServerLoad = async ({ locals, params, depends, parent }) 
     isPersonal || isDenied(fin) ? Promise.resolve(null) : contactFinanceSummary(fin, id),
     isPersonal && !isDenied(fin) ? contactCashflow(fin, id) : Promise.resolve(null),
     contactConnections(ctx, id, activeOrgKind, viewableFeatures),
-    contactJourney(ctx, id, !isDenied(fin)),
+    contactJourney(ctx, id, !isDenied(fin), hiddenChannels),
     // Fail-soft: scheduling can be disabled/absent for this org — the contact
     // page must not 500 over an optional section (mirrors the stock-accrual
     // try/catch in load-bookings-view.ts).
@@ -126,6 +145,9 @@ export const load: PageServerLoad = async ({ locals, params, depends, parent }) 
       origin,
       contact: record.contact,
       identities: record.identities,
+      hiddenChannels,
+      /** The hidden WhatsApp identity's number, only to fill the phone field. */
+      phoneIdentity,
       stats: record.stats,
       // Party-spine identity (doc_number / dob / derived age) — the authority for
       // DNI + date of birth on this page, replacing custom_fields.dni / .edad.

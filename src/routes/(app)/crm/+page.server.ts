@@ -66,7 +66,7 @@ export const load: PageServerLoad = async ({ locals, url, depends, parent }) => 
   depends('crm:contacts');
   // Personal orgs de-emphasize the sales funnel (WP2) — skip computing the
   // funnel/revenue payloads the dashboard won't render for them.
-  const { activeOrgKind } = await parent();
+  const { activeOrgKind, whatsappEnabled } = await parent();
   const isPersonal = activeOrgKind === 'personal';
 
   // Record-level RBAC stays synchronous. The aggregate returns no contact PII,
@@ -103,6 +103,7 @@ export const load: PageServerLoad = async ({ locals, url, depends, parent }) => 
       ...bounded,
       includeRevenue: !isPersonal && !isDenied(fin),
       withoutFinance: isDenied(fin),
+      hideWhatsAppActivity: whatsappEnabled === false,
     });
   }
 

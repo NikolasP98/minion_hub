@@ -137,6 +137,14 @@ export async function getSettings(ctx: CoreCtx): Promise<PulseSettingsRow> {
   );
 }
 
+export function hideWhatsAppPulseSettings(settings: PulseSettingsRow) {
+  return {
+    ...settings,
+    channels: settings.channels.filter((channel) => channel !== 'whatsapp'),
+    watch: { ...settings.watch, whatsapp: false },
+  };
+}
+
 export async function saveSettings(ctx: CoreCtx, patch: Partial<typeof DEFAULT_SETTINGS>) {
   return withOrgCore(ctx, (tx) =>
     tx

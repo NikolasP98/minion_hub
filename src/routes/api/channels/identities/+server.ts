@@ -2,6 +2,7 @@ import type { RequestHandler } from '@sveltejs/kit';
 import { json, error } from '@sveltejs/kit';
 import { listChannelIdentitiesForPicker } from '$server/services/channel-identity.service';
 import { getTenantCtx } from '$server/auth/tenant-ctx';
+import { hiddenChannelsFor } from '$server/services/whatsapp-switch.service';
 
 /**
  * GET /api/channels/identities
@@ -18,7 +19,11 @@ export const GET: RequestHandler = async ({ locals }) => {
   if (!ctx) throw error(401, 'Authentication required');
 
   try {
-    const rows = await listChannelIdentitiesForPicker(ctx);
+    // Spec 168 owner rule: no WhatsApp destinations while it is switched off.
+    const hidden = await hiddenChannelsFor(locals);
+    const rows = (await listChannelIdentitiesForPicker(ctx)).filter(
+      (r) => !hidden.includes(r.channel),
+    );
     // Label preference: channel display name → hub user's name → raw channel id.
     const identities = rows.map((r) => ({
       id: r.id,

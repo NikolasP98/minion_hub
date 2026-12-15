@@ -957,6 +957,29 @@ jobs:
           path: test-results/whatsapp-dev-copy-browser/
           if-no-files-found: error
 
+      # Spec 168 owner rule: WhatsApp switched off for one organisation hides it across the
+      # Hub (open tabs and direct URLs), Telegram and a second organisation keep working,
+      # and switching it on brings history and pairing back. Loopback gateway + synthetic
+      # rows only; real login, RBAC, toggle route and Hub responses.
+      - name: WhatsApp off switch hides it across the Hub
+        id: whatsapp-off
+        timeout-minutes: 8
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/qa-playwright-browsers
+          E2E_BASE_URL: http://127.0.0.1:5199
+        run: |
+          bun scripts/qa/whatsapp-off-smoke.ts
+          cd test-results/whatsapp-off-browser
+          sha256sum -c SHA256SUMS
+
+      - name: Retain the WhatsApp off-switch browser evidence
+        if: always() && steps.whatsapp-off.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: whatsapp-off-browser
+          path: test-results/whatsapp-off-browser/
+          if-no-files-found: error
+
       - name: Stop the app
         if: always()
         run: kill "$(cat /tmp/hub-qa-dev.pid)" 2>/dev/null || true

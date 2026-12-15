@@ -2,6 +2,7 @@ import type { PageServerLoad } from './$types';
 import { datasetCtx, isDenied, viewableModules } from '$server/auth/dataset-ctx';
 import { listTags } from '$server/services/crm-contacts.service';
 import { getAccountScopeLive } from '$server/services/crm-channels.service';
+import { hiddenChannelsFor } from '$server/services/whatsapp-switch.service';
 import { ownerFilter, shouldMaskSensitive } from '$server/services/rbac.service';
 import {
   scanStandardizationCached,
@@ -15,6 +16,7 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
   depends('crm:tags');
   depends('crm:accounts');
   depends('crm:cleanup');
+  depends('app:plugins');
   // `tags` drives the DEFAULT tab — await it so the page is interactive at once.
   // `scope` needs a live gateway RPC (channels.status) and only feeds the
   // non-default "Channels" tab, so we STREAM it (return the promise unawaited):
@@ -24,8 +26,12 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
   const tags = await listTags(ctx, 'crm');
   // Channel accounts are CHANNELS data: own handle; denied => the legacy empty scope (spec 039).
   const chan = await datasetCtx(locals, 'channels');
+  // Spec 168 owner rule: accounts on a switched-off channel (WhatsApp) are not listed here.
+  const hiddenChannels = await hiddenChannelsFor(locals);
   const scope = (
-    isDenied(chan) ? Promise.reject(new Error('channels denied')) : getAccountScopeLive(chan)
+    isDenied(chan)
+      ? Promise.reject(new Error('channels denied'))
+      : getAccountScopeLive(chan, hiddenChannels)
   ).catch(
     () =>
       ({ added: [], available: [], legacy: true }) as Awaited<
@@ -42,10 +48,11 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
   ]);
   // `cleanup` feeds the non-default "Hygiene" tab and runs two cached scans;
   // STREAM it too (unawaited promise) so it never blocks the default Tags tab.
+  const visibility = { ownerId, maskSensitive, hideWhatsApp: hiddenChannels.includes('whatsapp') };
   const cleanup = Promise.all([
     scanStandardizationCached(ctx),
-    findDuplicatesCached(ctx, { ownerId, maskSensitive }),
-    findBlanksCached(ctx, { ownerId, maskSensitive }),
+    findDuplicatesCached(ctx, visibility),
+    findBlanksCached(ctx, visibility),
   ])
     .then(([fixes, groups, blanks]) => ({ fixes, groups, blanks }))
     .catch(

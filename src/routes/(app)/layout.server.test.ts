@@ -43,7 +43,7 @@ vi.mock('$server/auth/core-ctx', () => ({
   getCoreCtx: vi.fn(async () => ({ db: {} as never, tenantId: 'tenant-x' })),
 }));
 vi.mock('$server/services/whatsapp-page.service', () => ({
-  whatsAppPageActive: async () => true,
+  resolveWhatsAppPageTarget: vi.fn(async () => ({ status: 'ok' })),
 }));
 vi.mock('$server/services/brain-agents.service', () => ({
   listBrainAgentIds: vi.fn(async () => []),
@@ -163,6 +163,7 @@ describe('(app)/+layout.server load', () => {
       schedulingEnabled: true,
       stockEnabled: true,
       moduleStates: {},
+      whatsappEnabled: true,
       workspaces: [{ companyId: 'c1', role: 'admin', name: 'Acme' }],
       personalAgent: {
         agent: { id: 'pa-1', userId: 'u-1', agentId: 'personal-u-1', provisioningStatus: 'active' },
@@ -186,6 +187,8 @@ describe('(app)/+layout.server load', () => {
       // The guard did not run for this request: full catalog, as before plans existed (spec 043).
       entitlements: { plan: 'base', features: ['ai', 'ai.chat', 'ai.proactive', 'marketplace'] },
       whatsappActive: true,
+      whatsappSwitchGatewayId: null,
+      orgApps: undefined,
     });
     // depends() should register all nine keys
     expect(ev.depends).toHaveBeenCalledWith(
@@ -328,6 +331,35 @@ describe('(app)/+layout.server load', () => {
       });
       expect(out.navConfig).toEqual(empty);
     });
+  });
+
+  it.each([
+    ['ok', true, true],
+    ['plugin_disabled', false, false],
+    // No build-channel gateway: mixed surfaces keep their prior behavior, no page link.
+    ['no_gateway', true, false],
+  ] as const)(
+    'derives both WhatsApp flags from one switch read (%s)',
+    async (status, whatsappEnabled, whatsappActive) => {
+      const { resolveWhatsAppPageTarget } = await import('$server/services/whatsapp-page.service');
+      vi.mocked(resolveWhatsAppPageTarget).mockResolvedValueOnce({ status } as never);
+      const ev = makeEvent({
+        user: { id: 'u-1', role: 'admin', onboardedAt: '2026-01-01T00:00:00Z' },
+      }) as unknown as Parameters<typeof load>[0];
+      expect(await load(ev)).toMatchObject({ whatsappEnabled, whatsappActive });
+      expect(resolveWhatsAppPageTarget).toHaveBeenCalledTimes(1);
+      expect(resolveWhatsAppPageTarget).toHaveBeenCalledWith({ db: {}, tenantId: 'tenant-x' });
+    },
+  );
+
+  it('a failed switch read never links the WhatsApp page and keeps mixed surfaces as before', async () => {
+    const { resolveWhatsAppPageTarget } = await import('$server/services/whatsapp-page.service');
+    vi.mocked(resolveWhatsAppPageTarget).mockRejectedValueOnce(new Error('db down'));
+    const ev = makeEvent({
+      user: { id: 'u-1', role: 'admin', onboardedAt: '2026-01-01T00:00:00Z' },
+    }) as unknown as Parameters<typeof load>[0];
+    expect(await load(ev)).toMatchObject({ whatsappEnabled: true, whatsappActive: false });
+    expect(resolveWhatsAppPageTarget).toHaveBeenCalledTimes(1);
   });
 
   it('throws when locals.user is not set (requireAuth gate)', async () => {

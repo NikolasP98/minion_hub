@@ -1,16 +1,23 @@
 import type { RequestHandler } from '@sveltejs/kit';
-import { json } from '@sveltejs/kit';
+import { error, json } from '@sveltejs/kit';
 import {
   listChatMessagesBySessionKey,
   bulkInsertChatMessages,
 } from '$server/services/chat.service';
 import type { ChatMessageInput } from '$server/services/chat.service';
 import { requireCoreCtx } from '$server/auth/core-ctx';
+import { resolveGatewayId } from '$server/services/gateway.pg.service';
+import { whatsAppOffOnGateway } from '$server/services/whatsapp-switch.service';
+import { deriveOrigin } from '$lib/utils/event-origin';
 
 export const GET: RequestHandler = async ({ locals, params }) => {
   const ctx = await requireCoreCtx(locals);
 
   const sessionKey = decodeURIComponent(params.sessionKey!);
+  if (deriveOrigin(sessionKey).channel === 'whatsapp') {
+    const gatewayId = await resolveGatewayId(params.id!);
+    if (gatewayId && (await whatsAppOffOnGateway({ ...ctx, gatewayId }))) error(404, 'Not found');
+  }
   const messages = await listChatMessagesBySessionKey(ctx, params.id!, sessionKey);
   return json({ messages });
 };

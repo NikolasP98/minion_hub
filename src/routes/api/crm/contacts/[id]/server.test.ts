@@ -4,8 +4,12 @@ const mocks = vi.hoisted(() => ({
   getCoreCtx: vi.fn(),
   shouldMask: vi.fn(),
   updateContact: vi.fn(),
+  hiddenChannels: vi.fn(),
 }));
 vi.mock('$server/auth/core-ctx', () => ({ getCoreCtx: mocks.getCoreCtx }));
+vi.mock('$server/services/whatsapp-switch.service', () => ({
+  hiddenChannelsFor: mocks.hiddenChannels,
+}));
 vi.mock('$server/services/rbac.service', () => ({
   ownerFilter: async () => undefined,
   shouldMaskSensitive: mocks.shouldMask,
@@ -39,6 +43,7 @@ const row = { id: 'c1', customFields: { instagram_handle: 'synthetic_123', distr
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.getCoreCtx.mockResolvedValue({ tenantId: 'org-1' });
+  mocks.hiddenChannels.mockResolvedValue([]);
 });
 
 describe('PATCH /api/crm/contacts/[id] masked-field authority', () => {
@@ -68,4 +73,26 @@ describe('PATCH /api/crm/contacts/[id] masked-field authority', () => {
     expect(res.status).toBe(409);
     expect((await res.json()).current.customFields.instagram_handle).toBe('••••••••_123');
   });
+  it.each([200, 409])(
+    'omits stored Journey from a %s Off response and keeps contact phone',
+    async (status) => {
+      const saved = {
+        id: 'c1',
+        customFields: { telefono: '12025550190', _journey: [{ label: 'private' }] },
+      };
+      mocks.shouldMask.mockResolvedValue(false);
+      mocks.hiddenChannels.mockResolvedValue(['whatsapp']);
+      if (status === 409)
+        mocks.updateContact.mockRejectedValueOnce(new StaleWriteError(saved as never));
+      else mocks.updateContact.mockResolvedValueOnce(saved);
+
+      const res = await patch({ displayName: 'Name' });
+      expect(res.status).toBe(status);
+      const result = await res.json();
+      expect((status === 409 ? result.current : result.contact).customFields).toEqual({
+        telefono: '12025550190',
+      });
+      expect(saved.customFields._journey).toHaveLength(1);
+    },
+  );
 });

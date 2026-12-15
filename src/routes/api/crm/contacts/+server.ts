@@ -12,6 +12,11 @@ import {
   ROSTER_CAP,
   type RankFilters,
 } from '$server/services/crm-contacts.service';
+import {
+  hideRankedContactChannels,
+  visibleRosterChannelFilter,
+} from '$server/services/crm-channel-visibility';
+import { hiddenChannelsFor } from '$server/services/whatsapp-switch.service';
 import { sanitizeContactFields } from '$lib/pii';
 import { matchingAutoTagIds } from '$server/services/crm-scoring';
 import { ServerTiming } from '$lib/server/server-timing';
@@ -43,12 +48,17 @@ export const GET: RequestHandler = async ({ locals, url }) => {
     return Number.isFinite(value) ? value : undefined;
   };
   const bool = (k: string) => (q.get(k) === 'true' || q.get(k) === '1' ? true : undefined);
-  const [ownerId, maskSensitive] = await timing.measure('crm_authz', () =>
-    Promise.all([ownerFilter(locals, 'crm'), shouldMaskSensitive(locals, 'crm')]),
+  const [ownerId, maskSensitive, hidden] = await timing.measure('crm_authz', () =>
+    Promise.all([
+      ownerFilter(locals, 'crm'),
+      shouldMaskSensitive(locals, 'crm'),
+      hiddenChannelsFor(locals),
+    ]),
   );
   const filters: RankFilters = {
     stage: q.get('stage') ?? undefined,
-    channel: q.get('channel') ?? undefined,
+    hideWhatsAppActivity: hidden.includes('whatsapp') || undefined,
+    channel: visibleRosterChannelFilter(q.get('channel') ?? undefined, hidden),
     tagId: q.get('tagId') ?? undefined,
     search: q.get('search') ?? undefined,
     minScore: num('minScore'),
@@ -107,9 +117,12 @@ export const GET: RequestHandler = async ({ locals, url }) => {
   // Finance is already emitted by the ranking query for these rows, avoiding a
   // second full-organization contactFinanceMap scan on every page request.
   const autoTags = tags.filter((t) => t.kind === 'auto' && t.rule != null);
-  const withAutoTags = autoTags.length
-    ? rows.map((c) => ({ ...c, auto_tag_ids: matchingAutoTagIds(c, autoTags) }))
-    : rows;
+  const withAutoTags = rows.map((row) =>
+    hideRankedContactChannels(
+      autoTags.length ? { ...row, auto_tag_ids: matchingAutoTagIds(row, autoTags) } : row,
+      hidden,
+    ),
+  );
   const customProperties = await loadCustomPropertyBundle(
     locals,
     ctx,
@@ -144,7 +157,10 @@ export const POST: RequestHandler = async ({ locals, request }) => {
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401);
   const body = await parseBody(request, postSchema);
-  const maskSensitive = await shouldMaskSensitive(locals, 'crm');
+  const [maskSensitive, hiddenChannels] = await Promise.all([
+    shouldMaskSensitive(locals, 'crm'),
+    hiddenChannelsFor(locals),
+  ]);
   const contact = await createContact(
     ctx,
     {
@@ -160,6 +176,7 @@ export const POST: RequestHandler = async ({ locals, request }) => {
         customFields: sanitizeContactFields(
           contact.customFields as Record<string, unknown>,
           maskSensitive,
+          hiddenChannels.includes('whatsapp'),
         ),
       },
     },

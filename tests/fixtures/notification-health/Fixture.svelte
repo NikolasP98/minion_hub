@@ -105,6 +105,8 @@
       schedulingEnabled: true,
       stockEnabled: true,
       whatsappActive: true,
+      whatsappEnabled: true,
+      hiddenChannels: [],
       moduleStates: {},
       entitlements: { plan: 'premium', features: ['ai', 'ai.chat', 'ai.proactive', 'marketplace'] },
       user: {

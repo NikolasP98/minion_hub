@@ -1,6 +1,7 @@
 <script lang="ts">
   // Pulse settings: enable, briefing time, locale, delivery channel, watch toggles.
   // auto_approve graduation switches are scaffold-only in slice 1 — see below.
+  import { channelShown, whatsappOn } from '$lib/state/whatsapp-switch.svelte';
   import type { PageData } from './$types';
   import { invalidate } from '$app/navigation';
   import { PageHeader, Button, Select, Toggle, TimeInput } from '$lib/components/ui';
@@ -13,11 +14,14 @@
     { value: 'en', label: 'English' },
     { value: 'es', label: 'Español' },
   ];
-  const CHANNELS = [
-    { value: 'whatsapp', label: 'WhatsApp' },
-    { value: 'telegram', label: 'Telegram' },
-    { value: 'email', label: 'Email' },
-  ];
+  // Off hides the delivery and watch controls. The settings API preserves the saved values.
+  const CHANNELS = $derived(
+    [
+      { value: 'whatsapp', label: 'WhatsApp' },
+      { value: 'telegram', label: 'Telegram' },
+      { value: 'email', label: 'Email' },
+    ].filter((c) => channelShown(c.value)),
+  );
 
   // svelte-ignore state_referenced_locally -- seeding editable form state once from the load prop
   let enabled = $state(data.settings.enabled);
@@ -26,7 +30,8 @@
   // svelte-ignore state_referenced_locally
   let locale = $state(data.settings.locale);
   // svelte-ignore state_referenced_locally
-  let channel = $state(data.settings.channels[0] ?? 'whatsapp');
+  let channel = $state(data.settings.channels[0] ?? '');
+  const visibleChannel = $derived(channelShown(channel) ? channel : '');
   // svelte-ignore state_referenced_locally
   let watchEmail = $state(data.settings.watch.email);
   // svelte-ignore state_referenced_locally
@@ -50,8 +55,12 @@
             enabled,
             briefingTime,
             locale,
-            channels: [channel],
-            watch: { email: watchEmail, whatsapp: watchWhatsapp, calendar: watchCalendar },
+            ...(visibleChannel && { channels: [visibleChannel] }),
+            watch: {
+              email: watchEmail,
+              calendar: watchCalendar,
+              ...(whatsappOn() && { whatsapp: watchWhatsapp }),
+            },
           }),
         },
         onSuccess: async () => {
@@ -92,14 +101,22 @@
       </label>
       <label class="field">
         <span class="field-label">{m.pulse_channel()}</span>
-        <Select ariaLabel={m.pulse_channel()} size="sm" bind:value={channel} options={CHANNELS} />
+        <Select
+          ariaLabel={m.pulse_channel()}
+          size="sm"
+          value={visibleChannel}
+          onchange={(value) => (channel = String(value))}
+          options={CHANNELS}
+        />
       </label>
     </div>
 
     <h3>{m.pulse_watchHeading()}</h3>
     <div class="watch-row">
       <Toggle bind:checked={watchEmail} label={m.pulse_watchEmail()} />
-      <Toggle bind:checked={watchWhatsapp} label={m.pulse_watchWhatsapp()} />
+      {#if whatsappOn()}
+        <Toggle bind:checked={watchWhatsapp} label={m.pulse_watchWhatsapp()} />
+      {/if}
       <Toggle bind:checked={watchCalendar} label={m.pulse_watchCalendar()} />
     </div>
 

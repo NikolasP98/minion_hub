@@ -45,6 +45,7 @@ import {
 } from '$lib/components/crm/crm-funnel';
 import { isReservedMetaKey } from '$lib/components/crm/crm-meta';
 import { StaleWriteError, staleGuard } from './errors';
+import { crmActivityWithoutWhatsApp } from './crm-channel-visibility';
 import { tokenizedIlike } from './search-terms';
 import {
   simulatedMutationOwner,
@@ -209,6 +210,8 @@ export async function syncContactsFromLedger(ctx: CoreCtx): Promise<SyncResult> 
 // ── Ranking (spec §6): on-read RFM over the ledger ───────────────────────────
 
 export interface RankFilters {
+  /** Derive activity from visible ledger rows while WhatsApp is switched off. */
+  hideWhatsAppActivity?: true;
   /** Spec 039: caller's role can't view finance — skip the finance bridge (no revenue/funnel purchases). */
   withoutFinance?: boolean;
   /** Lifecycle stage(s) — a single value or a comma-joined list (the DataTable
@@ -551,6 +554,7 @@ interface CrmDashboardStatsOptions {
   from?: Date;
   to?: Date;
   includeRevenue?: boolean;
+  hideWhatsAppActivity?: boolean;
 }
 
 /**
@@ -576,6 +580,7 @@ export async function getCrmDashboardStats(
       d: scopeData({
         ...range,
         revenue: opts.includeRevenue === false ? 0 : 1,
+        whatsapp: opts.hideWhatsAppActivity ? 0 : 1,
         rule: depositRuleFingerprint(finance.depositRule),
       }),
     }),
@@ -629,6 +634,12 @@ export async function getCrmDashboardStats(
           ),
           sql`, `,
         );
+        const activitySource = opts.hideWhatsAppActivity
+          ? sql`(${crmActivityWithoutWhatsApp(ctx.tenantId)}) s`
+          : sql`crm_contact_activity_stats s where s.org_id = ${ctx.tenantId}`;
+        const visibleChannel = opts.hideWhatsAppActivity
+          ? sql`and ci.channel <> 'whatsapp'`
+          : sql``;
 
         const [row] = (await tx.execute(sql`
           with agg as (
@@ -640,8 +651,7 @@ export async function getCrmDashboardStats(
                    s.message_count as total_msgs,
                    s.inbound_count as inbound_msgs,
                    s.channels_used
-            from crm_contact_activity_stats s
-            where s.org_id = ${ctx.tenantId}
+            from ${activitySource}
           ),
           lead_attr as (
             select distinct on (ci.contact_id)
@@ -649,7 +659,7 @@ export async function getCrmDashboardStats(
             from crm_contact_identities ci
             join meta_lead_attribution la
               on la.org_id = ci.org_id and la.channel = ci.channel and la.sender_id = ci.external_id
-            where ci.org_id = ${ctx.tenantId}
+            where ci.org_id = ${ctx.tenantId} ${visibleChannel}
             order by ci.contact_id, la.first_contact_at asc nulls last
           ),
           ${finance.withFinance ? sql`${CONTACT_PARTY},` : sql``}
@@ -728,6 +738,7 @@ export async function getCrmDashboardStats(
                        select distinct s.contact_id, ci.channel
                        from scoped s
                        join crm_contact_identities ci on ci.contact_id = s.contact_id
+                         and ci.org_id = ${ctx.tenantId} ${visibleChannel}
                      ) identity_channels
                      group by identity_channels.channel
                    ) grouped
@@ -950,7 +961,6 @@ async function runRankQuery(
     const activityWhere = f.contactId
       ? sql`where s.org_id = ${ctx.tenantId} and s.contact_id = ${f.contactId}`
       : sql`where s.org_id = ${ctx.tenantId}`;
-
     // Finance bridge: a contact's purchase history (via the PARTY SPINE — same
     // CONTACT_PARTY map as crm-finance.service) gives a TRUE first/last
     // interaction that predates the message ledger — a 2024 buyer who messaged
@@ -983,6 +993,9 @@ async function runRankQuery(
         )`
       : sql`fin as (select null::uuid as contact_id, null::timestamptz as first_purchase_at, null::timestamptz as last_purchase_at, null::float8 as revenue, null::int as invoices, false as fin_purchased, false as fin_reserved_only, false as fin_loyal where false)`;
 
+    const activitySource = f.hideWhatsAppActivity
+      ? sql`(${crmActivityWithoutWhatsApp(ctx.tenantId, f.contactId)}) s`
+      : sql`crm_contact_activity_stats s ${activityWhere}`;
     const rows = await tx.execute(sql`
       with agg as (
         select s.contact_id,
@@ -993,8 +1006,7 @@ async function runRankQuery(
                s.message_count as total_msgs,
                s.inbound_count as inbound_msgs,
                s.channels_used
-        from crm_contact_activity_stats s
-        ${activityWhere}
+        from ${activitySource}
       ),
       lead_attr as (
         select distinct on (ci.contact_id)
@@ -1184,7 +1196,11 @@ async function runRankQuery(
     // principal — the Customers list renders these as Phone/ID columns.
     out = out.map((r) => ({
       ...r,
-      custom_fields: sanitizeContactFields(r.custom_fields, f.maskSensitive ?? false),
+      custom_fields: sanitizeContactFields(
+        r.custom_fields,
+        f.maskSensitive ?? false,
+        f.hideWhatsAppActivity,
+      ),
     }));
     if (f.maskSensitive)
       out = out.map((r) => ({
@@ -1411,6 +1427,7 @@ export async function getContact(
   id: string,
   ownerId?: string,
   maskSensitive = false,
+  hideWhatsApp = false,
 ) {
   return withOrgCore(ctx, async (tx) => {
     const [contact] = await tx
@@ -1451,12 +1468,16 @@ export async function getContact(
       customFields: sanitizeContactFields(
         contact.customFields as Record<string, unknown>,
         maskSensitive,
+        hideWhatsApp,
       ),
     };
-    const [stats] = (await tx.execute(sql`
-      select message_count, inbound_count, channels_used, first_contact_at, last_contact_at
-      from crm_contact_stats where contact_id = ${id}
-    `)) as unknown as Array<Record<string, unknown>>;
+    const [stats] = (await tx.execute(
+      hideWhatsApp
+        ? sql`select message_count, inbound_count, channels_used, first_contact_at, last_contact_at
+        from (${crmActivityWithoutWhatsApp(ctx.tenantId, id)}) visible`
+        : sql`select message_count, inbound_count, channels_used, first_contact_at, last_contact_at
+        from crm_contact_stats where contact_id = ${id}`,
+    )) as unknown as Array<Record<string, unknown>>;
     // Identity comes from the PARTY SPINE, not custom_fields — same authority the
     // roster uses. dob is the stored fact; age is derived here so it can never go
     // stale the way the imported custom_fields.edad did.
@@ -1539,12 +1560,30 @@ export async function getContactPrefill(
   });
 }
 
-export async function getContactTimeline(ctx: CoreCtx, id: string, limit = 100) {
+/**
+ * A contact's journey, newest first. `excludeChannels` (spec 168: ['whatsapp'] when the
+ * organisation switched it off) drops those channels' messages in SQL, before the limit,
+ * so hidden rows never crowd other channels out of the page.
+ */
+export async function getContactTimeline(
+  ctx: CoreCtx,
+  id: string,
+  limit = 100,
+  excludeChannels: readonly string[] = [],
+) {
   return withOrgCore(ctx, async (tx) => {
     const rows = await tx.execute(sql`
       select kind, direction, channel, body, agent_id, data, occurred_at, source_id, client_id
       from crm_contact_timeline
       where contact_id = ${id}
+      ${
+        excludeChannels.length
+          ? sql`and (kind is distinct from 'message' or channel is null or channel not in (${sql.join(
+              excludeChannels.map((c) => sql`${c}`),
+              sql`, `,
+            )}))`
+          : sql``
+      }
       order by occurred_at desc
       limit ${Math.min(limit, 500)}
     `);

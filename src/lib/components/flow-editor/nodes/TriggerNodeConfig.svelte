@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { channelShown } from '$lib/state/whatsapp-switch.svelte';
   import { iconSizes, Button, Select } from '$lib/components/ui';
   import {
     flowEditorState,
@@ -104,7 +105,7 @@
     </Button>
   </div>
 
-  {#if sources.length === 0}
+  {#if sources.every((source) => !channelShown(source.channel))}
     <p class="text-[length:var(--font-size-telemetry)] text-muted leading-snug">
       {m.flowcfg_noSourcesDesc()}
     </p>
@@ -112,65 +113,67 @@
 
   <div class="flex flex-col gap-2">
     {#each sources as s, i (i)}
-      {@const accounts = accountsFor(s.channel)}
-      <div class="border border-border rounded-lg p-2 flex flex-col gap-1.5 bg-bg3/40">
-        <div class="flex items-center gap-1.5">
-          <!-- Channel -->
-          <Select
-            ariaLabel={m.common_channel()}
-            size="sm"
-            class="text-xs bg-bg3 border border-border rounded px-2 py-1 text-foreground capitalize"
-            fieldClass="min-w-0 flex-1"
-            value={s.channel}
-            onchange={(next) => patchSource(i, { channel: String(next), accountId: undefined })}
-          >
-            <option value="" disabled>{m.flowcfg_selectChannel()}</option>
-            {#each channels as c (c.id)}
-              <option value={c.id}>{c.label}</option>
-            {/each}
-            {#if s.channel && !channels.some((c) => c.id === s.channel)}
-              <option value={s.channel}>{s.channel}</option>
-            {/if}
-          </Select>
-          <Button
-            variant="ghost"
-            class="shrink-0 text-muted/60 hover:text-[var(--color-danger-fg)] transition-colors"
-            onclick={() => removeSource(i)}
-            title={m.flowcfg_removeSource()}
-            aria-label={m.flowcfg_removeSource()}
-          >
-            <Trash2 size={iconSizes.xs} />
-          </Button>
-        </div>
-
-        <!-- Account (linked) -->
-        {#if s.channel}
-          <Select
-            ariaLabel={m.common_account()}
-            size="sm"
-            class="text-[length:var(--font-size-caption)] bg-bg3 border border-border rounded px-2 py-1 text-foreground"
-            fieldClass="w-full"
-            value={s.accountId ?? ''}
-            onchange={(next) => patchSource(i, { accountId: String(next) || undefined })}
-          >
-            <option value="">{m.flowcfg_anyLinkedAccount()}</option>
-            {#each accounts as a (a.accountId)}
-              <option value={a.accountId}
-                >{a.label}{a.phone && a.phone !== a.label ? ` · ${a.phone}` : ''}{a.connected
-                  ? ''
-                  : ' — offline'}</option
-              >
-            {/each}
-          </Select>
-          {#if accounts.length === 0}
-            <p
-              class="text-[length:var(--font-size-telemetry)] text-[var(--color-warning-fg)]/80 leading-snug"
+      {#if channelShown(s.channel)}
+        {@const accounts = accountsFor(s.channel)}
+        <div class="border border-border rounded-lg p-2 flex flex-col gap-1.5 bg-bg3/40">
+          <div class="flex items-center gap-1.5">
+            <!-- Channel -->
+            <Select
+              ariaLabel={m.common_channel()}
+              size="sm"
+              class="text-xs bg-bg3 border border-border rounded px-2 py-1 text-foreground capitalize"
+              fieldClass="min-w-0 flex-1"
+              value={s.channel}
+              onchange={(next) => patchSource(i, { channel: String(next), accountId: undefined })}
             >
-              No linked account found for {s.channel} — link one in Settings, or leave as “any”.
-            </p>
+              <option value="" disabled>{m.flowcfg_selectChannel()}</option>
+              {#each channels as c (c.id)}
+                <option value={c.id}>{c.label}</option>
+              {/each}
+              {#if s.channel && !channels.some((c) => c.id === s.channel)}
+                <option value={s.channel}>{s.channel}</option>
+              {/if}
+            </Select>
+            <Button
+              variant="ghost"
+              class="shrink-0 text-muted/60 hover:text-[var(--color-danger-fg)] transition-colors"
+              onclick={() => removeSource(i)}
+              title={m.flowcfg_removeSource()}
+              aria-label={m.flowcfg_removeSource()}
+            >
+              <Trash2 size={iconSizes.xs} />
+            </Button>
+          </div>
+
+          <!-- Account (linked) -->
+          {#if s.channel}
+            <Select
+              ariaLabel={m.common_account()}
+              size="sm"
+              class="text-[length:var(--font-size-caption)] bg-bg3 border border-border rounded px-2 py-1 text-foreground"
+              fieldClass="w-full"
+              value={s.accountId ?? ''}
+              onchange={(next) => patchSource(i, { accountId: String(next) || undefined })}
+            >
+              <option value="">{m.flowcfg_anyLinkedAccount()}</option>
+              {#each accounts as a (a.accountId)}
+                <option value={a.accountId}
+                  >{a.label}{a.phone && a.phone !== a.label ? ` · ${a.phone}` : ''}{a.connected
+                    ? ''
+                    : ' — offline'}</option
+                >
+              {/each}
+            </Select>
+            {#if accounts.length === 0}
+              <p
+                class="text-[length:var(--font-size-telemetry)] text-[var(--color-warning-fg)]/80 leading-snug"
+              >
+                No linked account found for {s.channel} — link one in Settings, or leave as “any”.
+              </p>
+            {/if}
           {/if}
-        {/if}
-      </div>
+        </div>
+      {/if}
     {/each}
   </div>
 

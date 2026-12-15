@@ -2,6 +2,7 @@ import type { RequestHandler } from '@sveltejs/kit';
 import { json, error } from '@sveltejs/kit';
 import { randomUUID } from 'node:crypto';
 import { requestOtpClaim } from '$server/identity/channel-claim.service';
+import { hiddenChannelsFor } from '$server/services/whatsapp-switch.service';
 import { gatewayCall } from '$lib/server/gateway-rpc';
 
 /**
@@ -15,9 +16,14 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
   if (!params.id) throw error(400);
   if (locals.user.id !== params.id) throw error(403, 'you can only claim your own identity');
 
-  const b = (await request.json()) as { channel?: string; channelUserId?: string; displayName?: string };
+  const b = (await request.json()) as {
+    channel?: string;
+    channelUserId?: string;
+    displayName?: string;
+  };
   if (!b.channel || !b.channelUserId) throw error(400, 'channel + channelUserId required');
   if (b.channel === 'telegram') throw error(400, 'telegram claims use the deep-link flow');
+  if ((await hiddenChannelsFor(locals)).includes(b.channel)) throw error(404, 'Not found');
 
   const supabaseId = locals.user.supabaseId ?? locals.user.id;
   const res = await requestOtpClaim({

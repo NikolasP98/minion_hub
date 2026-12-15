@@ -60,8 +60,10 @@
     }
   }
 
-  let selected = $state(0);
-  const current = $derived(data.entries[selected]);
+  let selected = $state<string | undefined>();
+  const current = $derived(
+    data.entries.find((entry) => entry.pluginId === selected) ?? data.entries[0],
+  );
 
   // Auto-select the entry matching `?plugin=<id>` so deep-links from elsewhere
   // (e.g. the Comms tab's "Plugin settings" CTA) land directly on the right
@@ -70,8 +72,7 @@
   $effect(() => {
     const target = page.url.searchParams.get('plugin');
     if (!target) return;
-    const idx = data.entries.findIndex((e) => e.pluginId === target);
-    if (idx >= 0 && idx !== selected) selected = idx;
+    if (data.entries.some((entry) => entry.pluginId === target)) selected = target;
   });
 
   let refreshing = $state(false);
@@ -111,6 +112,7 @@
     configEnabled?: boolean;
     orgEnabled?: boolean;
   }): boolean {
+    if (entry.pluginId === 'whatsapp') return data.whatsappEnabled;
     if (entry.pluginId in enabledOverrides) return enabledOverrides[entry.pluginId];
     // Per-org state is the source of truth (the toggle is org-scoped). Fall back
     // to the global soft master, then load-level enabled, for older gateways.
@@ -120,18 +122,27 @@
   }
 
   async function toggleEnabled(entry: { pluginId: string; enabled?: boolean }) {
+    const target = entry.pluginId === 'whatsapp' ? data.whatsappTarget : undefined;
+    if (entry.pluginId === 'whatsapp' && !target) return;
     const next = !effectiveEnabled(entry);
     toggleError = null;
     const ok = await enabledOpt.run(entry.pluginId, next, async () => {
       const res = await fetch(`/api/plugins/${encodeURIComponent(entry.pluginId)}/toggle`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ enabled: next }),
+        body: JSON.stringify({ enabled: next, target }),
       });
       if (res.status === 403) {
         toggleError = m.pluginsPage_toggleForbidden();
         return false;
       }
+      if (res.status === 409 && target) {
+        toggleError = m.pluginsPage_switchTargetChanged();
+        await invalidateAll();
+        return false;
+      }
+      // The WhatsApp switch is persisted before gateway sync, which can fail afterward.
+      if (entry.pluginId === 'whatsapp') await invalidate('app:plugins');
       const body = (await res.json()) as {
         ok?: boolean;
         restartRequired?: boolean;
@@ -142,13 +153,10 @@
         toggleError = body.error ?? body.errors?.join('; ') ?? `HTTP ${res.status}`;
         return false;
       }
-      enabledOverrides = { ...enabledOverrides, [entry.pluginId]: next };
-      // Reflect the per-org change in the shared nav store so the side-menu
-      // dims/undims this plugin reactively — no reload, no gateway restart.
-      setPluginEnabled(entry.pluginId, next);
-      // Spec 168 owner rule: every WhatsApp surface reads the layout's switch; reload only
-      // that bundle so this page and its iframe stay.
-      if (entry.pluginId === 'whatsapp') void invalidate('app:plugins');
+      if (entry.pluginId !== 'whatsapp') {
+        enabledOverrides = { ...enabledOverrides, [entry.pluginId]: next };
+        setPluginEnabled(entry.pluginId, next);
+      }
       if (body.restartRequired) restartRequired = true;
       return true;
     });
@@ -188,6 +196,16 @@
   let saveOk = $state(false);
   let saveRestart = $state(false);
   let triggerSaveFn: (() => void) | null = $state(null);
+
+  $effect(() => {
+    if (current?.pluginId !== 'whatsapp' || (data.whatsappEnabled && current.entrypoint)) return;
+    saveDirty = false;
+    saveSaving = false;
+    saveError = null;
+    saveOk = false;
+    saveRestart = false;
+    triggerSaveFn = null;
+  });
 
   let copied = $state(false);
   async function copySnippet() {
@@ -315,8 +333,8 @@
             aria-label={m.pluginsPage_navLabel()}
           >
             <ul class="flex flex-row overflow-x-auto md:flex-col md:overflow-x-visible">
-              {#each data.entries as entry, i (entry.pluginId + ':' + entry.entrypoint)}
-                {@const active = selected === i}
+              {#each data.entries as entry (entry.pluginId + ':' + entry.entrypoint)}
+                {@const active = current === entry}
                 <li>
                   <!-- Selection = accent-TINTED surface + accent text (house pattern,
                        same as the sidebar nav) — never a full accent fill: on-accent
@@ -324,7 +342,7 @@
                   <Button
                     variant="ghost"
                     type="button"
-                    onclick={() => (selected = i)}
+                    onclick={() => (selected = entry.pluginId)}
                     aria-current={active ? 'page' : undefined}
                     class="group relative !h-auto !w-full !justify-start !rounded-none !px-4 !py-3 text-left {active
                       ? '!bg-accent/10'
@@ -398,32 +416,35 @@
             {#if current}
               {@const on = enabledOpt.get(current.pluginId, effectiveEnabled(current))}
               {@const busy = enabledOpt.isPending(current.pluginId)}
+              {@const showSettings =
+                current.pluginId !== 'whatsapp' ||
+                (on && data.whatsappEnabled && !!current.entrypoint)}
               <div class="flex items-center justify-end gap-3 border-b border-border px-4 py-2">
-                {#if saveSaving}
+                {#if showSettings && saveSaving}
                   <span class="flex items-center gap-1.5 text-xs">
                     <Loader2 size={iconSizes.xs} class="animate-spin text-muted-foreground" />
                     <span class="text-muted-foreground">{m.pluginsPage_saving()}</span>
                   </span>
-                {:else if saveError}
+                {:else if showSettings && saveError}
                   <span class="flex items-center gap-1.5 text-xs">
                     <AlertTriangle size={iconSizes.xs} class="text-destructive" />
                     <span class="text-destructive">{saveError}</span>
                   </span>
-                {:else if saveOk}
+                {:else if showSettings && saveOk}
                   <span class="flex items-center gap-1.5 text-xs">
                     <Check size={iconSizes.xs} class="text-success" />
                     <span class="text-foreground"
                       >{saveRestart ? m.pluginsPage_savedRestart() : m.pluginsPage_saved()}</span
                     >
                   </span>
-                {:else if saveDirty}
+                {:else if showSettings && saveDirty}
                   <span class="flex items-center gap-1.5 text-xs">
                     <span class="inline-block h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true"
                     ></span>
                     <span class="text-muted-foreground">{m.pluginsPage_unsavedChanges()}</span>
                   </span>
                 {/if}
-                {#if saveDirty || saveSaving}
+                {#if showSettings && (saveDirty || saveSaving)}
                   <Button
                     variant="primary"
                     size="sm"
@@ -461,8 +482,8 @@
               {/if}
               <div class="flex min-h-0 flex-1 flex-col">
                 <!-- Spec 045: a plugin's settings frame saves over plugin RPCs (gateway admin). -->
-                {#if gatewayMethodAllowed(PLUGIN_RPC)}
-                  {#key current.pluginId + ':' + current.entrypoint}
+                {#if showSettings && gatewayMethodAllowed(PLUGIN_RPC)}
+                  {#key current.pluginId + ':' + current.entrypoint + (current.pluginId === 'whatsapp' ? ':' + data.whatsappTarget?.acquiredAt : '')}
                     <PluginIframe
                       pluginId={current.pluginId}
                       entrypoint={current.entrypoint}

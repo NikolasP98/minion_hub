@@ -101,9 +101,18 @@ export async function getChannelCatalog(
  * canonical names + never-messaged accounts. Use this from loaders/routes; the
  * pure {@link getAccountScope} stays gateway-free (and unit-testable).
  */
-export async function getAccountScopeLive(ctx: CoreCtx): Promise<AccountScope> {
+export async function getAccountScopeLive(
+  ctx: CoreCtx,
+  hiddenChannels: readonly string[] = [],
+): Promise<AccountScope> {
   const catalog = await getChannelCatalog(ctx);
-  return getAccountScope(ctx, catalog);
+  const scope = await getAccountScope(ctx, catalog);
+  if (!hiddenChannels.length) return scope;
+  return {
+    ...scope,
+    added: scope.added.filter((account) => !hiddenChannels.includes(account.channel)),
+    available: scope.available.filter((account) => !hiddenChannels.includes(account.channel)),
+  };
 }
 
 /** `…` plus the last three digits; an ID with fewer than three digits has no mask (spec 168 FR-04). */

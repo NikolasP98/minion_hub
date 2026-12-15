@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { resolveOrgGatewayRpc } from '$lib/server/gateway-rpc';
 import { parseBody } from '$server/api/validate';
 import { getServerCtx } from '$server/auth/core-ctx';
+import { whatsAppOffOnGateway } from '$server/services/whatsapp-switch.service';
 import { rejectSimulatedDelegation } from '$server/auth/effective-authority';
 import { checkRateLimit } from '$server/auth/rate-limit';
 import { requireOrgCapability } from '$server/services/rbac.service';
@@ -34,6 +35,7 @@ async function requireDevManager(locals: App.Locals, serverId: string) {
   await requireOrgCapability(locals, 'channels', 'manage');
   const ctx = await getServerCtx(locals, serverId);
   if (!ctx) throw error(404);
+  if (await whatsAppOffOnGateway(ctx)) throw error(404); // spec 168 owner rule
   return ctx;
 }
 

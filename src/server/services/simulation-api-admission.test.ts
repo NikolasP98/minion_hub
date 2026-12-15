@@ -74,4 +74,37 @@ describe('simulation and contextual API capability seams', () => {
       action: 'create',
     });
   });
+  it('admits the WhatsApp switch snapshot to a CRM viewer without Settings; the toggle stays settings:manage', () => {
+    const caps = buildCapabilities(
+      ['custom-crm'],
+      [
+        {
+          role_key: 'custom-crm',
+          module: 'crm',
+          can_view: true,
+          can_create: false,
+          can_edit: false,
+          can_delete: false,
+          can_export: false,
+          can_manage: false,
+        },
+      ],
+    );
+    expect(caps.can('settings', 'view')).toBe(false);
+    expect(apiReadCapability('/api/plugins/whatsapp-switch')).toBeNull();
+    // Only the exact snapshot path: neighbours and every write keep the Settings gate.
+    for (const admission of [
+      apiReadCapability('/api/plugins/whatsapp-switch/other'),
+      apiReadCapability('/api/plugins/probe'),
+      apiWriteCapability('/api/plugins/whatsapp/toggle', 'POST'),
+      apiWriteCapability('/api/plugins/whatsapp-switch', 'POST'),
+    ]) {
+      expect(admission?.module).toBe('settings');
+      expect(caps.can(admission!.module, admission!.action)).toBe(false);
+    }
+    expect(apiWriteCapability('/api/plugins/whatsapp/toggle', 'POST')).toEqual({
+      module: 'settings',
+      action: 'manage',
+    });
+  });
 });

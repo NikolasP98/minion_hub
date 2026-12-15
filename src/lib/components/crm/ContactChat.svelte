@@ -28,7 +28,13 @@
   // that flips pending → sent in place. The server's echo of that same message
   // (matched by client_id) is hidden while its optimistic bubble exists, so the
   // bubble never de-renders or duplicates — it just changes status.
-  type Pending = { clientId: string; text: string; status: 'pending' | 'sent' | 'failed' };
+  // `channel` is captured at creation: a send or retry always goes where the bubble was typed.
+  type Pending = {
+    clientId: string;
+    channel: string;
+    text: string;
+    status: 'pending' | 'sent' | 'failed';
+  };
   let pending = $state<Pending[]>([]);
   const pendingIds = $derived(new Set(pending.map((p) => p.clientId)));
   const visibleRows = $derived(rows.filter((r) => !(r.client_id && pendingIds.has(r.client_id))));
@@ -100,7 +106,7 @@
       const res = await fetch(`/api/crm/contacts/${contactId}/message`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ channel, text: p.text, clientId: p.clientId }),
+        body: JSON.stringify({ channel: p.channel, text: p.text, clientId: p.clientId }),
       });
       setStatus(p.clientId, res.ok ? 'sent' : 'failed');
       // Refresh other UI (counts/journey) in the background; the server's echo of
@@ -115,6 +121,7 @@
     if (!text) return;
     const p: Pending = {
       clientId: `crm-send:${contactId}:${Date.now()}-${++seq}`,
+      channel,
       text,
       status: 'pending',
     };
