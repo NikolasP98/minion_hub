@@ -311,8 +311,8 @@ $$;
 
 -- Accounts a ready replica may be offered (spec item 4): `released` managed rows only. An
 -- expired `held` row is never offered; it needs forced recovery with an isolation proof.
--- TODO(handoff): placement (fewest accounts on the target release, never an older release)
--- is step 3.3; see meta proposals/2026-12-15-spec204-slice3-custody-open-items.md.
+-- Placement itself (fewest accounts on the target release, never an older release) is
+-- account_custody_place in migration 20261216140000 (step 3.3).
 create or replace function public.account_custody_available(p_environment text)
 returns table (org_id uuid, plugin text, account_id text, generation bigint)
 language sql
