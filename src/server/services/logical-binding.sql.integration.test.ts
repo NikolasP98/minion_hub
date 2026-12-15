@@ -18,6 +18,10 @@ const MIGRATION = new URL(
   '../../../supabase/migrations/20261215120000_spec204_logical_binding.sql',
   import.meta.url,
 );
+const ROLLBACK = new URL(
+  '../../../supabase/scripts/2026-12-15-spec204-logical-binding-rollback.sql',
+  import.meta.url,
+);
 let service: postgres.Sql;
 let coreDb: unknown;
 const GATEWAY = randomUUID();
@@ -87,9 +91,11 @@ describe('spec204 logical binding against PostgreSQL', () => {
       (${ORG_A}, 'Synthetic A'), (${ORG_B}, 'Synthetic B'), (${ORG_UNPLACED}, 'Synthetic C')`;
     await owner`insert into gateway (id, name, url, org_id)
       values (${GATEWAY}, 'logical', 'ws://127.0.0.1:1', ${ORG_A})`;
-    await owner`insert into gateway_lease (org_id, channel, gateway_id, expires_at) values
-      (${ORG_A}, 'prd', ${GATEWAY}, now() + interval '5 minutes'),
-      (${ORG_B}, 'prd', ${GATEWAY}, now() + interval '5 minutes')`;
+    await owner`insert into org_binding_placement (org_id, gateway_id, placed_by) values
+      (${ORG_A}, ${GATEWAY}, 'synthetic-operator'), (${ORG_B}, ${GATEWAY}, 'synthetic-operator')`;
+    // A live health lease alone does not place an org: placement is its own record.
+    await owner`insert into gateway_lease (org_id, channel, gateway_id, expires_at)
+      values (${ORG_UNPLACED}, 'prd', ${GATEWAY}, now() + interval '5 minutes')`;
     // Both orgs claim the same Telegram account; each also has one account of its own.
     await owner`insert into channels (id, tenant_id, gateway_id, type, label, account_id) values
       ('ch-a-shared', ${ORG_A}, ${GATEWAY}, 'telegram', 'A shared', 'shared-1'),
@@ -130,15 +136,38 @@ describe('spec204 logical binding against PostgreSQL', () => {
         ]);
     expect(keys(ORG_A)).toEqual([['whatsapp:a-own', ORG_A]]);
     expect(keys(ORG_B)).toEqual([['discord:b-own', ORG_B]]);
-    // AS-IS: the legacy response serves the shared account twice; the Gateway keeps the last one.
+    // AS-IS, unchanged from master: the legacy response serves the shared account twice and
+    // the Gateway keeps the last one. The whole body is pinned, not only its keys.
     const legacy = await hydrate(null, { tenantCtx: {}, serverId: 'legacy-server' });
     expect(legacy.status).toBe(200);
-    expect(
-      legacy.body.channels
-        .filter((c: { accountId: string }) => c.accountId === 'shared-1')
-        .map((c: { orgId: string }) => c.orgId)
-        .sort(),
-    ).toEqual([ORG_A, ORG_B].sort());
+    expect(Object.keys(legacy.body)).toEqual(['channels']);
+    const projection = {
+      enabled: true,
+      allowFrom: [],
+      groupAllowFrom: [],
+      requireMention: true,
+      replies: 'none',
+      settings: {},
+      authRef: null,
+    };
+    const item = (type: string, accountId: string, orgId: string) => ({
+      accountId,
+      type,
+      orgId,
+      ownerProfileId: null,
+      projection,
+      aiEnabled: true,
+    });
+    const order = (a: { type: string; accountId: string; orgId: string }, b: typeof a) =>
+      `${a.type}:${a.accountId}:${a.orgId}`.localeCompare(`${b.type}:${b.accountId}:${b.orgId}`);
+    expect([...legacy.body.channels].sort(order)).toEqual(
+      [
+        item('telegram', 'shared-1', ORG_A),
+        item('whatsapp', 'a-own', ORG_A),
+        item('telegram', 'shared-1', ORG_B),
+        item('discord', 'b-own', ORG_B),
+      ].sort(order),
+    );
   });
 
   it('collides agent and job selectors across A and B without crossing orgs', async () => {
@@ -167,6 +196,78 @@ describe('spec204 logical binding against PostgreSQL', () => {
       { jobId: 'daily', agentId: 'main', schedule: '0 9 * * *', enabled: false },
     ]);
     expect(body.parked).toHaveLength(1);
+  });
+
+  it('a channel import and a concurrent single-channel edit both commit without a deadlock', async () => {
+    await fixture.owner`insert into channels (id, tenant_id, gateway_id, type, label, account_id)
+      values ('ch-a-x', ${ORG_A}, ${GATEWAY}, 'telegram', 'A x', 'a-x'),
+        ('ch-a-y', ${ORG_A}, ${GATEWAY}, 'telegram', 'A y', 'a-y')`;
+    const before = await revisions();
+    const importer = postgres(fixture.url.href, { max: 1, prepare: false, onnotice: () => {} });
+    const editor = postgres(fixture.url.href, { max: 1, prepare: false, onnotice: () => {} });
+    try {
+      // The import shape of writeChannelRows: X, then (later) Y, in one transaction.
+      const imported = importer
+        .begin(async (tx) => {
+          await tx`update channels set require_mention = false where id = 'ch-a-x'`;
+          await tx`select pg_sleep(1)`;
+          await tx`update channels set require_mention = false where id = 'ch-a-y'`;
+        })
+        .then(
+          () => 'committed',
+          (caught: { code?: string }) => caught.code ?? String(caught),
+        );
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      // A single-channel edit of Y (channel.service / pairing approval), autocommit.
+      const edited = editor`update channels set enabled = false where id = 'ch-a-y'`.then(
+        () => 'committed',
+        (caught: { code?: string }) => caught.code ?? String(caught),
+      );
+      expect(await Promise.all([imported, edited])).toEqual(['committed', 'committed']);
+    } finally {
+      await importer.end({ timeout: 5 });
+      await editor.end({ timeout: 5 });
+    }
+    expect((await revisions())[ORG_A]).toBe(before[ORG_A] + 3);
+    await fixture.owner`delete from channels where id in ('ch-a-x', 'ch-a-y')`;
+  });
+
+  it('an update that changes nothing the Gateway receives does not bump the revision', async () => {
+    const before = await revisions();
+    await fixture.owner`update channels set last_seen_at = now(), reconnect_count = reconnect_count + 1,
+      status = 'active', updated_at = now() where tenant_id = ${ORG_A}`;
+    await fixture.owner`update org_agent_runtime set updated_at = now() where org_id = ${ORG_B}`;
+    // An idempotent upsert of the same agent policy commits and moves nothing.
+    expect(await writeOrgAgent(scope(ORG_A, agentsRevision), 'main', { model: 'a' })).toBe(
+      before[ORG_A],
+    );
+    expect(await revisions()).toEqual(before);
+  });
+
+  it('a non-bypass app writer under the org setting still writes channels and bumps the revision', async () => {
+    const before = await revisions();
+    const [role] = await fixture.owner<{ rolbypassrls: boolean; rolsuper: boolean }[]>`
+      select rolbypassrls, rolsuper from pg_roles where rolname = 'app_ledger'`;
+    expect(role).toEqual({ rolbypassrls: false, rolsuper: false });
+    await fixture.owner.begin(async (tx) => {
+      await tx`set local role app_ledger`;
+      await tx`select set_config('app.current_org_id', ${ORG_B}, true)`;
+      const updated = await tx`update channels set require_mention = false where id = 'ch-b-own'
+        returning id`;
+      expect(updated).toHaveLength(1);
+    });
+    expect((await revisions())[ORG_B]).toBe(before[ORG_B] + 1);
+    // The same role still cannot read the revision table itself.
+    const denied = await fixture.owner
+      .begin(async (tx) => {
+        await tx`set local role app_ledger`;
+        await tx`select 1 from gateway_org_revision`;
+      })
+      .then(
+        () => 'read',
+        (caught: { code?: string }) => caught.code,
+      );
+    expect(denied).toBe('42501');
   });
 
   it('bumps only the changed org revision for every scoped write, deletes included', async () => {
@@ -287,15 +388,18 @@ describe('spec204 logical binding against PostgreSQL', () => {
     // The org-keyed tables carry the house org policy; it grants nothing without a table grant.
     const policies = await fixture.owner<{ tablename: string }[]>`
       select tablename from pg_policies where schemaname = 'public'
-        and tablename in ('gateway_org_revision', 'org_agent_runtime', 'org_cron_jobs')
+        and tablename in ('org_binding_placement', 'gateway_org_revision', 'org_agent_runtime',
+          'org_cron_jobs')
         and qual ilike '%current_org_id%' and with_check ilike '%current_org_id%' order by 1`;
     expect(policies.map((p) => p.tablename)).toEqual([
       'gateway_org_revision',
       'org_agent_runtime',
+      'org_binding_placement',
       'org_cron_jobs',
     ]);
     for (const table of [
       'gateway_workload_identity',
+      'org_binding_placement',
       'gateway_org_revision',
       'gateway_family_cutover',
       'org_agent_runtime',
@@ -321,5 +425,29 @@ describe('spec204 logical binding against PostgreSQL', () => {
           'public.spec204_bump_org_revision(uuid, uuid)', 'execute') as execute`;
       expect(row.execute).toBe(false);
     }
+  });
+
+  it('rolls back with the undo script, keeps channel writes working and re-applies cleanly', async () => {
+    const present = async () =>
+      fixture.owner<{ tables: number; triggers: number; functions: number }[]>`
+        select
+          (select count(*)::int from pg_class where relnamespace = 'public'::regnamespace and relname in
+            ('gateway_workload_identity', 'org_binding_placement', 'gateway_org_revision',
+             'gateway_family_cutover', 'org_agent_runtime', 'org_cron_jobs')) as tables,
+          (select count(*)::int from pg_trigger where tgname like 'spec204_org_revision%') as triggers,
+          (select count(*)::int from pg_proc where proname like 'spec204_%') as functions`;
+    expect(await present()).toEqual([{ tables: 6, triggers: 10, functions: 2 }]);
+    await fixture.owner.begin((tx) => tx.unsafe(readFileSync(ROLLBACK, 'utf8')));
+    expect(await present()).toEqual([{ tables: 0, triggers: 0, functions: 0 }]);
+    // Channel, binding and plugin writes work with the triggers gone.
+    await fixture.owner`update channels set enabled = true where id = 'ch-b-own'`;
+    await fixture.owner`insert into plugin_org_disabled (org_id, gateway_id, plugin_id)
+      values (${ORG_A}, ${GATEWAY}, 'after-rollback')`;
+    await fixture.owner`delete from channel_bindings where tenant_id = ${ORG_A}`;
+    // Re-apply exactly as the deploy runs it; the triggers bump again.
+    await fixture.owner.begin((tx) => tx.unsafe(readFileSync(MIGRATION, 'utf8')));
+    expect(await present()).toEqual([{ tables: 6, triggers: 10, functions: 2 }]);
+    await fixture.owner`update channels set enabled = false where id = 'ch-b-own'`;
+    expect(await revisions()).toEqual({ [ORG_B]: 1 });
   });
 });

@@ -2,16 +2,29 @@
 -- interchangeable replicas. minion-meta specs/204-gateway-replica-parity/spec.md,
 -- "Logical Hub binding and pairing" and "Data homes, writers and FACES stop/restore".
 --
--- Expand-only. Five new tables and four row triggers on existing tables. No
+-- Expand-only. Six new tables and ten deferred constraint triggers on five tables. No
 -- existing row, column or constraint changes. Nothing reads the new tables until a
 -- workload identity exists, and none is created here; existing gateway tokens and
 -- the legacy hydration response are unchanged.
--- The triggers bump gateway_org_revision in the same transaction as each change to
--- an org's channels, channel bindings, plugin activation, agent runtime or cron jobs,
--- deletes included, so a revision can only follow a committed change.
--- All tables: RLS enabled and forced, no grant; the org-keyed ones carry the house org policy. Only the bypass role reads or writes
--- them; the trigger function is SECURITY DEFINER so ordinary channel writers keep
--- working without a grant.
+-- Undo: supabase/scripts/2026-12-15-spec204-logical-binding-rollback.sql. Dropping
+-- only the triggers (its first block) is the safe partial rollback: nothing reads the
+-- tables until a workload identity is issued.
+--
+-- The triggers bump gateway_org_revision once per changed row of an org's channels,
+-- channel bindings, plugin activation, agent runtime or cron jobs, deletes included.
+-- They are DEFERRABLE INITIALLY DEFERRED: the bump runs at commit, after every row
+-- lock the transaction needs is held, still inside the same transaction, so a
+-- revision can only follow a committed change. A plain AFTER ROW trigger took the
+-- revision row lock mid-transaction and deadlocked (40P01) a channel import against a
+-- concurrent single-channel edit. Updates that change no projected column do not bump.
+-- Caveat: one transaction that changes rows of several orgs takes their revision rows
+-- at commit; two such transactions touching the same orgs in opposite order can still
+-- deadlock. Today's cross-org backfill commits per statement, so nothing does this.
+--
+-- All tables: RLS enabled and forced, no grant; the org-keyed ones carry the house
+-- org policy. The trigger function is SECURITY DEFINER so ordinary channel writers
+-- (app_ledger under the org GUC included) keep working without a grant.
+set local lock_timeout = '2s';
 set local statement_timeout = '5s';
 
 -- A replica's bearer, hashed. Many rows may name one gateway.id: that row is the
@@ -24,6 +37,16 @@ create table if not exists public.gateway_workload_identity (
   created_at   timestamptz not null default now(),
   revoked_at   timestamptz,
   unique (gateway_id, label)
+);
+
+-- Which logical binding an org's agents and jobs live on. Written by an operator or
+-- the cutover, never inferred from the health lease.
+create table if not exists public.org_binding_placement (
+  org_id     uuid not null references public.organizations(id) on delete cascade,
+  gateway_id uuid not null references public.gateway(id) on delete cascade,
+  placed_at  timestamptz not null default now(),
+  placed_by  text not null check (char_length(placed_by) between 1 and 200),
+  primary key (org_id, gateway_id)
 );
 
 -- One committed revision per logical binding and org.
@@ -70,8 +93,8 @@ create table if not exists public.org_cron_jobs (
 do $$
 declare t text;
 begin
-  foreach t in array array['gateway_workload_identity', 'gateway_org_revision',
-    'gateway_family_cutover', 'org_agent_runtime', 'org_cron_jobs'] loop
+  foreach t in array array['gateway_workload_identity', 'org_binding_placement',
+    'gateway_org_revision', 'gateway_family_cutover', 'org_agent_runtime', 'org_cron_jobs'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('alter table public.%I force row level security', t);
     execute format('revoke all on public.%I from public, anon, authenticated', t);
@@ -83,7 +106,8 @@ end $$;
 do $$
 declare t text;
 begin
-  foreach t in array array['gateway_org_revision', 'org_agent_runtime', 'org_cron_jobs'] loop
+  foreach t in array array['org_binding_placement', 'gateway_org_revision',
+    'org_agent_runtime', 'org_cron_jobs'] loop
     execute format('drop policy if exists %I on public.%I', t || '_org_guc', t);
     execute format('create policy %I on public.%I using ((org_id)::text = current_setting(%L, true)) '
       'with check ((org_id)::text = current_setting(%L, true))', t || '_org_guc', t,
@@ -135,13 +159,30 @@ begin
 end $$;
 revoke all on function public.spec204_org_revision_trigger() from public, anon, authenticated;
 
+-- Per table: inserts and deletes always bump; an update bumps only when a column the
+-- Gateway receives (or the row's scope) changes, so heartbeats and no-op upserts do not.
 do $$
-declare t text;
+declare
+  spec text[];
+  watched constant text[][] := array[
+    ['channels', 'tenant_id, gateway_id, type, account_id, enabled, replies, allow_from, '
+      'group_allow_from, require_mention, settings, auth_ref, owner_profile_id'],
+    ['channel_bindings', 'tenant_id, channel_id, match_kind, match_peer, agent_id'],
+    ['plugin_org_disabled', 'org_id, gateway_id, plugin_id, disabled'],
+    ['org_agent_runtime', 'org_id, gateway_id, agent_id, policy'],
+    ['org_cron_jobs', 'org_id, gateway_id, job_id, agent_id, schedule, enabled']];
+  old_cols text; new_cols text;
 begin
-  foreach t in array array['channels', 'channel_bindings', 'plugin_org_disabled',
-    'org_agent_runtime', 'org_cron_jobs'] loop
-    execute format('drop trigger if exists spec204_org_revision on public.%I', t);
-    execute format('create trigger spec204_org_revision after insert or update or delete on public.%I '
-      'for each row execute function public.spec204_org_revision_trigger()', t);
+  foreach spec slice 1 in array watched loop
+    old_cols := regexp_replace(spec[2], '([a-z_]+)', 'old.\1', 'g');
+    new_cols := regexp_replace(spec[2], '([a-z_]+)', 'new.\1', 'g');
+    execute format('drop trigger if exists spec204_org_revision on public.%I', spec[1]);
+    execute format('drop trigger if exists spec204_org_revision_upd on public.%I', spec[1]);
+    execute format('create constraint trigger spec204_org_revision after insert or delete '
+      'on public.%I deferrable initially deferred for each row '
+      'execute function public.spec204_org_revision_trigger()', spec[1]);
+    execute format('create constraint trigger spec204_org_revision_upd after update '
+      'on public.%I deferrable initially deferred for each row when ((%s) is distinct from (%s)) '
+      'execute function public.spec204_org_revision_trigger()', spec[1], old_cols, new_cols);
   end loop;
 end $$;

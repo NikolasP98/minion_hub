@@ -14,7 +14,7 @@
  *   selector only (the Gateway mirror would otherwise keep the last one).
  * - Writers for agents and cron commit only when the family's cutover record is
  *   `canonical` at the revision the caller read, and only for an org placed on
- *   the binding (a `gateway_lease` row). The cutover row is read `for share`,
+ *   the binding (an `org_binding_placement` row). The cutover row is read `for share`,
  *   so a mode switch waits for in-flight writes and later writes see the switch.
  *
  * Nothing here is wired to a production writer: no route writes agents or jobs.
@@ -209,12 +209,11 @@ interface WriteScope {
 }
 
 async function admitWrite(tx: postgres.TransactionSql, family: CutoverFamily, scope: WriteScope) {
-  // Placement = the org's lease names this binding. Expiry is the health-failover timer, not
-  // authority: an expired lease keeps naming its gateway until re-acquired elsewhere, which
-  // rewrites gateway_id. `for share` makes that re-acquisition wait for this write.
+  // Placement is its own operator-written record, never the health lease. `for share`
+  // makes a concurrent un-placement wait for this write.
   const [placed] = await tx`
-    select 1 from public.gateway_lease
-    where org_id = ${scope.orgId} and gateway_id = ${scope.gatewayId} limit 1 for share`;
+    select 1 from public.org_binding_placement
+    where org_id = ${scope.orgId} and gateway_id = ${scope.gatewayId} for share`;
   if (!placed) throw new BindingRefusal('not-placed');
   const [cutover] = await tx<{ mode: CutoverMode; revision: string }[]>`
     select mode, revision from public.gateway_family_cutover
@@ -226,6 +225,9 @@ async function admitWrite(tx: postgres.TransactionSql, family: CutoverFamily, sc
 }
 
 async function orgRevision(tx: postgres.TransactionSql, scope: WriteScope): Promise<number> {
+  // The revision triggers are deferred to commit; fire this transaction's pending bump now
+  // (its only data row is already written and locked) so the caller gets its own revision.
+  await tx`set constraints all immediate`;
   const [row] = await tx<{ revision: string }[]>`
     select revision from public.gateway_org_revision
     where gateway_id = ${scope.gatewayId} and org_id = ${scope.orgId}`;
