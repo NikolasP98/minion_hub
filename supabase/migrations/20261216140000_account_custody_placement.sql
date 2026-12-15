@@ -15,7 +15,11 @@ create table if not exists public.account_custody_target_release (
 );
 
 -- Replicas that asked for placement recently. Only placement reads it, to find the eligible
--- replica holding the fewest accounts.
+-- replica holding the fewest accounts. Every read and write is scoped to the caller's org, so
+-- one org's gateway can neither register replicas that starve another org's placement nor
+-- touch another org's replica rows. TODO(handoff): the holder identity is self-reported until
+-- each task boot has its own Spec 200 machine credential; see meta
+-- proposals/2026-12-15-spec204-slice3-custody-open-items.md.
 create table if not exists public.account_custody_replicas (
   environment         text not null check (environment in ('dev', 'prd')),
   holder_task_id      text not null,
@@ -26,7 +30,7 @@ create table if not exists public.account_custody_replicas (
   release_id          text,
   draining            boolean not null default false,
   last_seen           timestamptz not null default now(),
-  primary key (environment, holder_task_id, holder_boot_nonce)
+  primary key (org_id, environment, holder_task_id, holder_boot_nonce)
 );
 
 alter table public.account_custody_target_release enable row level security;
@@ -75,6 +79,8 @@ begin
   if not public.account_custody_holder_valid(p_holder) or p_environment not in ('dev', 'prd') then
     return;
   end if;
+  delete from public.account_custody_replicas x
+   where x.org_id = p_org and x.last_seen < now() - interval '1 hour';
   insert into public.account_custody_replicas as x (
     environment, holder_task_id, holder_boot_nonce, holder_node_id, holder_container_id,
     org_id, release_id, draining, last_seen
@@ -82,7 +88,7 @@ begin
     p_environment, p_holder ->> 'task', p_holder ->> 'nonce', p_holder ->> 'node',
     p_holder ->> 'container', p_org, v_release, coalesce(p_draining, true), now()
   )
-  on conflict (environment, holder_task_id, holder_boot_nonce) do update
+  on conflict (org_id, environment, holder_task_id, holder_boot_nonce) do update
     set draining = x.draining or excluded.draining, release_id = excluded.release_id,
         last_seen = now();
 
@@ -92,7 +98,8 @@ begin
   -- A replica that once reported draining stays draining for this boot.
   if exists (
     select 1 from public.account_custody_replicas x
-     where x.environment = p_environment and x.holder_task_id = p_holder ->> 'task'
+     where x.org_id = p_org and x.environment = p_environment
+       and x.holder_task_id = p_holder ->> 'task'
        and x.holder_boot_nonce = p_holder ->> 'nonce' and x.draining
   ) then
     return;
@@ -103,20 +110,22 @@ begin
     return;
   end if;
 
-  perform pg_advisory_xact_lock(hashtextextended('account_custody:place:' || p_environment, 0));
+  perform pg_advisory_xact_lock(
+    hashtextextended('account_custody:place:' || p_org::text || ':' || p_environment, 0));
   select count(*) into v_mine from public.account_custody c
-   where c.environment = p_environment and c.mode = 'managed'
+   where c.org_id = p_org and c.environment = p_environment and c.mode = 'managed'
      and c.state in ('held', 'draining')
      and c.holder_task_id = p_holder ->> 'task' and c.holder_boot_nonce = p_holder ->> 'nonce';
   select min(n) into v_min_other from (
     select (
       select count(*) from public.account_custody c
-       where c.environment = p_environment and c.mode = 'managed'
+       where c.org_id = p_org and c.environment = p_environment and c.mode = 'managed'
          and c.state in ('held', 'draining')
          and c.holder_task_id = x.holder_task_id and c.holder_boot_nonce = x.holder_boot_nonce
     ) as n
       from public.account_custody_replicas x
-     where x.environment = p_environment and not x.draining and x.release_id = v_target
+     where x.org_id = p_org and x.environment = p_environment and not x.draining
+       and x.release_id = v_target
        and x.last_seen > now() - interval '30 seconds'
        and not (x.holder_task_id = p_holder ->> 'task'
                 and x.holder_boot_nonce = p_holder ->> 'nonce')

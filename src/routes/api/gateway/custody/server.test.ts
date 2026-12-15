@@ -458,6 +458,22 @@ describe('placement and drain (spec 204 step 3.3, S3-T3 Hub part)', () => {
     expect(await place(newC)).toEqual({ offers: [] });
   });
 
+  it("another org cannot skew placement or mark this org's replica draining", async () => {
+    const a = at('a', 'r1');
+    expect(await take(a, numbers[0])).toMatchObject({ generation: 1 });
+    await drain(a, numbers[0], 1);
+    await releaseAt(a, numbers[0], 1);
+    const c = at('c', 'r1');
+    expect(await take(c, numbers[1])).toMatchObject({ generation: 1 });
+    await setTarget('r1');
+    // The other org registers an idle replica and reuses this org's task identity as draining.
+    const foreign = (holder: object, draining: boolean) =>
+      custody({ action: 'place', holder, ready: true, draining }, 'srv-other', otherOrg);
+    await foreign(at('x', 'r1'), false);
+    await foreign(c, true);
+    expect((await place(c)).offers).toHaveLength(1);
+  });
+
   it('never offers an expired held row', async () => {
     const a = at('a', 'r1');
     expect(await take(a, numbers[0])).toMatchObject({ generation: 1 });
