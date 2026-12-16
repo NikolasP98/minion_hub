@@ -733,5 +733,15 @@
     "file": "src/routes/api/gateway/operations/+server.ts",
     "calls": ["getCoreDb"],
     "class": "org-scoped"
+  },
+  {
+    "file": "src/server/services/messages.service.ts",
+    "calls": ["getCoreDb"],
+    "class": "cross-org-by-design"
+  },
+  {
+    "file": "src/server/services/org-data-version.ts",
+    "calls": ["getCoreDb"],
+    "class": "org-scoped"
   }
 ]
