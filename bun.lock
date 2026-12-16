@@ -98,7 +98,7 @@
         "lucide-svelte": "^1",
         "msedge-tts": "^2.0.6",
         "pixi.js": "^8.19.0",
-        "postgres": "^3.4.9",
+        "postgres": "3.4.9",
         "posthog-js": "^1.399.0",
         "posthog-node": "^5.40.0",
         "resend": "^6.17.2",
@@ -159,6 +159,9 @@
         "vitest": "4.1.11",
       },
     },
+  },
+  "patchedDependencies": {
+    "postgres@3.4.9": "patches/postgres@3.4.9.patch",
   },
   "overrides": {
     "@tiptap/extension-collaboration": "3.30.5",

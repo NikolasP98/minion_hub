@@ -95,7 +95,7 @@
     "lucide-svelte": "^1",
     "msedge-tts": "^2.0.6",
     "pixi.js": "^8.19.0",
-    "postgres": "^3.4.9",
+    "postgres": "3.4.9",
     "posthog-js": "^1.399.0",
     "posthog-node": "^5.40.0",
     "resend": "^6.17.2",
@@ -239,5 +239,8 @@
     "test:storybook": "STORYBOOK_TESTS=1 vitest run --project storybook"
   },
   "type": "module",
-  "prettier": "@minion-stack/lint-config/prettier.config.cjs"
+  "prettier": "@minion-stack/lint-config/prettier.config.cjs",
+  "patchedDependencies": {
+    "postgres@3.4.9": "patches/postgres@3.4.9.patch"
+  }
 }
