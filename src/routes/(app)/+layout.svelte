@@ -31,7 +31,8 @@
   import { ensurePermissions } from '$lib/state/features/permissions.svelte';
   import { maybeRequestDailyKnock } from '$lib/state/features/notifications.svelte';
   import { hydratePluginNav } from '$lib/state/plugin-nav.svelte';
-  import { QueryClientProvider } from '@tanstack/svelte-query';
+  import { QueryClient, QueryClientProvider } from '@tanstack/svelte-query';
+  import { browser } from '$app/environment';
   import { queryClient } from '$lib/query/client';
   import { AppViewport } from '$lib/components/ui/foundations';
   import { density } from '$lib/state/ui/density.svelte';
@@ -146,7 +147,9 @@
   // route loads. See meta proposal 2026-10-19-hub-module-state-keep-alive and
   // docs/verification/2026-10-20-app-backlog/README.md.
   afterNavigate(async (navigation) => {
-    const replaced = replaceWithCanonicalAddress();
+    // Hydrating a server-rendered page fires 'enter' before the router starts, when
+    // replaceState throws; onMount's timeout canonicalizes the first address instead.
+    const replaced = navigation.type !== 'enter' && replaceWithCanonicalAddress();
     settingsLayer.observe();
     if (replaced) return;
     const epoch = ++navigationEpoch;
@@ -242,7 +245,8 @@
   }
 </script>
 
-<QueryClientProvider client={queryClient}>
+<!-- The module singleton is one tab's cache; on the server every render gets its own (no cross-org entries). -->
+<QueryClientProvider client={browser ? queryClient : new QueryClient()}>
   <!-- First focusable element on every signed-in page (spec 151). Visible only on focus. -->
   <a class="skip-link" href="#main-content" onclick={skipToContent}>
     {a11yMessages.a11y_skip_to_content()}

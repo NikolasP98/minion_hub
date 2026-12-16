@@ -1020,13 +1020,15 @@
 
   // ── Unified "today's activity" popover (owner ask: one dropdown, not two) ──
   // Tickets + shift open/close events for the org's calendar day, newest first.
+  // Streamed by the load (server-rendered till): resolved when the popover renders it.
+  type ActivityData = Awaited<PageData['activity']>;
   type TodayActivity =
-    | { kind: 'ticket'; at: Date; ticket: PageData['todayTickets'][number] }
-    | { kind: 'shift-opened'; at: Date; shift: PageData['todayShifts'][number] }
-    | { kind: 'shift-closed'; at: Date; shift: PageData['todayShifts'][number] };
+    | { kind: 'ticket'; at: Date; ticket: ActivityData['todayTickets'][number] }
+    | { kind: 'shift-opened'; at: Date; shift: ActivityData['todayShifts'][number] }
+    | { kind: 'shift-closed'; at: Date; shift: ActivityData['todayShifts'][number] };
 
-  const todayActivity = $derived<TodayActivity[]>(
-    [
+  function todayActivity(data: ActivityData): TodayActivity[] {
+    return [
       ...data.todayTickets.map((ticket): TodayActivity => ({
         kind: 'ticket',
         at: new Date(ticket.submittedAt),
@@ -1044,8 +1046,8 @@
           at: new Date(shift.closedAt as string | Date),
           shift,
         })),
-    ].sort((a, b) => b.at.getTime() - a.at.getTime()),
-  );
+    ].sort((a, b) => b.at.getTime() - a.at.getTime());
+  }
 </script>
 
 <svelte:head><title>{m.pos_nav_sell()} — {m.nav_pos()}</title></svelte:head>
@@ -1226,11 +1228,15 @@
                       {/snippet}
                       <div class="hpanel">
                         <h2 class="section-h">{m.pos_sell_activity_title()}</h2>
-                        {#if todayActivity.length === 0}
+                        {#await data.activity}
+                          <EmptyState title={m.common_loading()} compact />
+                        {:then loaded}
+                        {@const activity = todayActivity(loaded)}
+                        {#if activity.length === 0}
                           <EmptyState title={m.pos_sell_activity_empty()} compact />
                         {:else}
                           <div class="activity-list">
-                            {#each todayActivity as a (`${a.kind}:${a.kind === 'ticket' ? a.ticket.id : a.shift.id}`)}
+                            {#each activity as a (`${a.kind}:${a.kind === 'ticket' ? a.ticket.id : a.shift.id}`)}
                               <div class="activity-row">
                                 <span class="atime">{fmtTime(a.at)}</span>
                                 {#if a.kind === 'ticket'}
@@ -1298,6 +1304,9 @@
                             {/each}
                           </div>
                         {/if}
+                        {:catch}
+                          <EmptyState title={m.picker_load_failed()} compact />
+                        {/await}
                         <a class="activity-more" href="/pos/history"
                           >{m.pos_sell_activity_view_all()}</a
                         >

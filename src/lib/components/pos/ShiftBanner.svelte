@@ -4,6 +4,7 @@
   import DataSource from '$lib/components/ui/DataSource.svelte';
 
   import { page } from '$app/state';
+  import { browser } from '$app/environment';
   import {
     AlertTriangle,
     ChevronDown,
@@ -91,8 +92,11 @@
   const isStale = $derived(
     openShift && !auto ? now - new Date(openShift.shift.openedAt).getTime() > STALE_MS : false,
   );
+  // Wall-clock times need the viewer's timezone, which a server render does not know: the
+  // server-rendered document shows "…" until the browser takes over.
+  const clientTime = (value: string | Date) => (browser ? formatTime(value) : '…');
   const openedAtLabel = $derived(
-    openShift ? new Date(openShift.shift.openedAt).toLocaleString(appLocale()) : '',
+    !openShift ? '' : browser ? new Date(openShift.shift.openedAt).toLocaleString(appLocale()) : '…',
   );
 
   // ── Income menu (owner ask 2026-10-10) ────────────────────────────────────
@@ -197,7 +201,7 @@
             <span class="others-row">
               <span class="others-name">{other.openedByName ?? '—'}</span>
               <span class="others-since"
-                >{m.pos_shift_other_since({ time: formatTime(other.openedAt) })}</span
+                >{m.pos_shift_other_since({ time: clientTime(other.openedAt) })}</span
               >
             </span>
           {/each}

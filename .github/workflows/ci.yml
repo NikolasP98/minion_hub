@@ -856,6 +856,14 @@ jobs:
       - name: Smoke test — DEV backend mode + /api/dev user switcher
         run: bun scripts/qa/smoke-dev-switcher.ts
 
+      # Hub load-speed F5: /pos/sell and /pos/appointments are server-rendered. Two
+      # owners of different organisations (and languages) request them concurrently;
+      # each document must carry only its own organisation's data, name and branding.
+      - name: Smoke test — server-rendered POS pages stay per organisation
+        env:
+          E2E_BASE_URL: http://127.0.0.1:5199
+        run: bun scripts/qa/ssr-two-org-smoke.ts
+
       - name: Smoke test — typed custom-column lifecycle and permissions
         env:
           E2E_BASE_URL: http://127.0.0.1:5199

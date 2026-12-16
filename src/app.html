@@ -10,6 +10,18 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Minion" />
+    <script>
+      // The saved theme before first paint: server-rendered routes would otherwise paint the
+      // default theme until hydration runs applyTheme (src/lib/themes/runtime.ts). Accent follows then.
+      try {
+        var t = JSON.parse(localStorage.getItem('minion-hub-theme') || 'null');
+        if (t && typeof t.presetId === 'string') {
+          document.documentElement.setAttribute('data-minion-theme', t.presetId);
+          if (/^(voxelized|obsidian|crt)$/.test(t.presetId))
+            document.documentElement.setAttribute('data-theme', t.presetId);
+        }
+      } catch (e) {}
+    </script>
     %sveltekit.head%
   </head>
   <body data-sveltekit-preload-data="hover">

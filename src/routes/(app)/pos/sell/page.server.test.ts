@@ -74,5 +74,13 @@ describe('/pos/sell +page.server load', () => {
       resources: [{ id: 'r1', name: 'Chair' }],
       eventTypes: [{ id: 'e1', title: 'Botox', productId: 'p1', active: true }],
     });
+    await expect(pos.activity).resolves.toEqual({ todayTickets: [], todayShifts: [] });
+  });
+
+  it("streams today's activity: a ticket read that never settles does not hold the till", async () => {
+    h.pos.listTickets.mockReturnValueOnce(new Promise<never[]>(() => {}));
+    const { pos } = (await call()) as { pos: Record<string, unknown> };
+    expect(pos.sellables).toEqual([]);
+    expect(pos.activity).toBeInstanceOf(Promise);
   });
 });
