@@ -97,6 +97,11 @@ export function getPgClient(): PgClient {
 
   const client = postgres(url, {
     ...tracingOptions(),
+    // prepare:false + fetch_types:false = one round trip per parameterized
+    // query via patches/postgres@3.4.9.patch (spec 205 F4a: no describe-first).
+    // TODO(handoff): qualified through pgbouncer 1.26 transaction mode, not yet
+    // through Supavisor itself (local CLI pooler failed its health check);
+    // watch DEV for stranded pipelines before PRD (hub PR body, spec 205 F4).
     prepare: false,
     // debloat-b §3: skips the `select b.oid, b.typarray from pg_catalog.pg_type…`
     // array-type discovery query postgres.js otherwise runs on every new
