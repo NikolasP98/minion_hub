@@ -19,6 +19,9 @@
  *   load reads `route.id`, so every navigation re-sends it; a copy stores it as `skip`, which makes
  *   the router keep the live root data (identical for every `(app)` screen).
  * - A request for the page already on screen (`invalidate`, refresh) always goes to the network.
+ *   "On screen" is the URL of the last completed navigation (`navigated`), which is what the
+ *   router's `invalidate` requests use; the address bar is not, because the hub rewrites it
+ *   (spec 037 canonical aliases, shallow `replaceState`).
  *   If that refresh fails (offline, 5xx), the copy stays on screen and `onStale` reports it.
  * - Writes also empty the caches of the user's other tabs (`onWrite` → BroadcastChannel), and a
  *   tab that learns a new owner tells the others (`onOwner`), which then drop theirs.
@@ -140,7 +143,8 @@ export class ScreenCache {
   #entries = new Map<string, Entry>();
   #served: { key: string; copy: ServedCopy; body: string } | null = null;
   #refresh: { key: string; body: string } | null = null;
-  #popstateTarget: string | null = null;
+  /** Page key of the last completed navigation. */
+  #current: string;
   #boot: Boot | null;
   readonly #now: () => number;
   readonly #limit: number;
@@ -153,6 +157,7 @@ export class ScreenCache {
     this.#boot = options.boot ?? null;
     this.#now = options.now ?? Date.now;
     this.#limit = options.limit ?? 24;
+    this.#current = pageKey(location());
   }
 
   get owner(): string | null {
@@ -167,9 +172,9 @@ export class ScreenCache {
     this.#refresh = null;
   }
 
-  /** Back/forward: the address already shows the target, so allow a copy for it. */
-  allowPopstate(target: URL | null): void {
-    this.#popstateTarget = target ? pageKey(target) : null;
+  /** A navigation completed: this page is now on screen. */
+  navigated(page: URL): void {
+    this.#current = pageKey(page);
   }
 
   /** The copy served for this page, once; the caller refreshes it. */
@@ -204,7 +209,7 @@ export class ScreenCache {
       return boot.response.then((response) => this.#learn(response, epoch, key));
     }
 
-    const onScreen = page === pageKey(this.location()) && page !== this.#popstateTarget;
+    const onScreen = page === this.#current;
     const refresh = this.#refresh;
     if (refresh && onScreen && refresh.key === page) {
       this.#refresh = null;

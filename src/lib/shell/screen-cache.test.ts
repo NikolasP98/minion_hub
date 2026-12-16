@@ -60,7 +60,11 @@ function harness(page = '/es/home') {
     read,
     onStale,
     onWrite,
-    go: (path: string) => (location = new URL(path, ORIGIN)),
+    // The router finished a navigation to `path` (the address bar may show another URL).
+    go: (path: string) => {
+      location = new URL('/es/staff/alias~1', ORIGIN);
+      cache.navigated(new URL(path, ORIGIN));
+    },
     signIn: (cookie: string) => (session = cookie),
     set: (patch: { owner?: string; value?: string; now?: number; fail?: boolean }) => {
       owner = patch.owner ?? owner;
@@ -149,15 +153,17 @@ describe('screen cache', () => {
     expect(await h.read()).toBe('a1');
   });
 
-  it('serves back/forward from a copy but never an invalidation of the page on screen', async () => {
+  it('never answers an invalidation of the page on screen from a copy, whatever the address bar shows', async () => {
     const h = harness();
     await h.read();
     h.go('/es/pos/appointments');
     await h.read();
-    expect(h.base).toHaveBeenCalledTimes(2);
-    h.cache.allowPopstate(new URL('/es/pos/appointments', ORIGIN));
     await h.read();
-    expect(h.base).toHaveBeenCalledTimes(2);
+    expect(h.base).toHaveBeenCalledTimes(3);
+    // Leaving and coming back (link or back button) gets the copy again.
+    h.go('/es/home');
+    await h.read();
+    expect(h.base).toHaveBeenCalledTimes(3);
   });
 
   it('keeps a copy on screen, reported stale, when its refresh fails', async () => {

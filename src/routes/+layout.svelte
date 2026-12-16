@@ -30,10 +30,7 @@
   import DesktopTitlebar from '$lib/components/layout/DesktopTitlebar.svelte';
   import GlobalActivity from '$lib/components/layout/GlobalActivity.svelte';
   import { navigationAction } from '$lib/services/actions/navigation';
-  import {
-    refreshServedScreen,
-    screenCacheBeforeNavigate,
-  } from '$lib/shell/screen-cache.svelte';
+  import { refreshServedScreen } from '$lib/shell/screen-cache.svelte';
 
   // Vercel telemetry (analytics + speed insights) is injected lazily from
   // +layout.ts — it was previously ALSO injected here, double-loading the
@@ -53,7 +50,6 @@
   $effect(() => syncPhoneCookie(phone.current));
 
   // A screen shown from its last copy refreshes in place; the activity bar shows it is updating.
-  beforeNavigate(screenCacheBeforeNavigate);
   afterNavigate((nav) => {
     const refresh = refreshServedScreen(nav.to?.url);
     if (refresh) actions.start(navigationAction, refresh);

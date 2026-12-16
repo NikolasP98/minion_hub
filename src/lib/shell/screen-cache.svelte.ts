@@ -1,4 +1,3 @@
-import type { BeforeNavigate } from '@sveltejs/kit';
 import { invalidate } from '$app/navigation';
 import * as m from '$lib/paraglide/messages';
 import { toastWarning } from '$lib/state/ui/toast.svelte';
@@ -63,17 +62,12 @@ export function clearScreenCache(): void {
   tabs?.postMessage('clear' satisfies TabMessage);
 }
 
-export function screenCacheBeforeNavigate(nav: BeforeNavigate): void {
-  cache?.allowPopstate(nav.type === 'popstate' ? (nav.to?.url ?? null) : null);
-  nav.complete.catch(() => cache?.allowPopstate(null));
-}
-
-/** After a navigation that was shown from a copy, refresh the copied nodes in place. A copy whose
+/** Every completed navigation: record the page on screen. After one shown from a copy, refresh the copied nodes in place. A copy whose
  *  refresh failed keeps a guarded screen read-only until the next navigation. */
 export function refreshServedScreen(to: URL | null | undefined): Promise<void> | null {
   const token = ++refreshToken;
   screenCacheState.guarded = false;
-  cache?.allowPopstate(null);
+  if (to) cache?.navigated(to);
   const copy = to ? cache?.takeServed(to) : null;
   if (!copy) return null;
   screenCacheState.guarded = copy.guard;
