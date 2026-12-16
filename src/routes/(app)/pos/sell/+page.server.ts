@@ -20,6 +20,9 @@ import { zonedDayWindow } from '$lib/components/dashboard/date-range/url';
  *  Event types + resources feed the `?step=schedule` third step (the same two
  *  reads `/pos/appointments/new` does). Skipped entirely when the scheduling
  *  module is off: that step then never renders, so fetching for it is waste. */
+// Server-rendered (hub load-speed F5 pilot): the first HTML carries the page, not an empty shell.
+export const ssr = true;
+
 export const load: PageServerLoad = async ({ locals, depends }) => {
   depends('pos:sell');
   const ctx = await datasetCtx(locals, 'pos');
@@ -57,28 +60,35 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
   const orgTz = schedulingTimeZone(resources);
   const today = todayIn(orgTz);
   const todayStart = zonedDayWindow(today, today, orgTz).from ?? undefined;
-  const [todayTickets, shifts] = await Promise.all([
-    listTickets(ctx, { from: todayStart, limit: 200 }),
-    listShifts(ctx, { from: todayStart, limit: 50 }),
-  ]);
-  // Shifts are per user now, so the activity list names whose register each
-  // row was — one batched profile lookup for the whole list. The payment
-  // methods ride along so a cashier spots a mis-tendered sale in the popover
-  // (spec 2026-10-15 T1) — same fold the history page reads.
-  const [openerNames, payments] = await Promise.all([
-    getUserNames(shifts.map((s) => s.openedBy)).catch(() => new Map<string, string>()),
-    listPaymentsFor(ctx, { ticketIds: todayTickets.map((t) => t.id) }),
-  ]);
-  const { byTicket } = foldPayments(payments);
-
-  return {
-    pos: {
-      sellables,
+  // The activity only fills the Activity popover: streamed, so its two sequential query waves
+  // never hold the server-rendered till (hub load-speed F5).
+  const activity = (async () => {
+    const [todayTickets, shifts] = await Promise.all([
+      listTickets(ctx, { from: todayStart, limit: 200 }),
+      listShifts(ctx, { from: todayStart, limit: 50 }),
+    ]);
+    // Shifts are per user now, so the activity list names whose register each
+    // row was — one batched profile lookup for the whole list. The payment
+    // methods ride along so a cashier spots a mis-tendered sale in the popover
+    // (spec 2026-10-15 T1) — same fold the history page reads.
+    const [openerNames, payments] = await Promise.all([
+      getUserNames(shifts.map((s) => s.openedBy)).catch(() => new Map<string, string>()),
+      listPaymentsFor(ctx, { ticketIds: todayTickets.map((t) => t.id) }),
+    ]);
+    const { byTicket } = foldPayments(payments);
+    return {
       todayTickets: todayTickets.map((t) => ({ ...t, payments: byTicket.get(t.id) ?? [] })),
       todayShifts: shifts.map((s) => ({
         ...s,
         openedByName: (s.openedBy && openerNames.get(s.openedBy)) || null,
       })),
+    };
+  })();
+
+  return {
+    pos: {
+      sellables,
+      activity,
       schedulingEnabled,
       orgTz,
       stockEnabled: locals.moduleStates?.stock ?? true,

@@ -28,6 +28,13 @@ import {
  *  is enforced centrally by the (app) route hook guard now (routing-
  *  simplification spec S2 — `/pos/appointments` maps to the `posAppointments`
  *  composite manifest entry) — this load only fetches the tab's data. */
+// Server-rendered (hub load-speed F5 pilot): the first HTML carries the page, not an empty shell.
+// TODO(handoff): the calendar grid paints from the server but its appointment blocks appear only
+// after hydration (positioned in the browser), and the unscheduled tray is awaited, not streamed
+// (every read here took <25 ms on the QA stack; stream it if production shows it slow). Ledger:
+// minion-meta proposals/2026-11-22-hub-first-document-ssr.md § F5 pilot.
+export const ssr = true;
+
 export const load: PageServerLoad = async ({ locals, depends, url, cookies }) => {
   const ctx = await datasetCtx(locals, 'pos');
   if (isDenied(ctx)) return { pos: ctx }; // rendered by DataSource in +page.svelte (spec 039)

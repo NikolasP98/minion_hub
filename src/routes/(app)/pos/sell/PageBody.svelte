@@ -1020,13 +1020,15 @@
 
   // ── Unified "today's activity" popover (owner ask: one dropdown, not two) ──
   // Tickets + shift open/close events for the org's calendar day, newest first.
+  // Streamed by the load (server-rendered till): resolved when the popover renders it.
+  type ActivityData = Awaited<PageData['activity']>;
   type TodayActivity =
-    | { kind: 'ticket'; at: Date; ticket: PageData['todayTickets'][number] }
-    | { kind: 'shift-opened'; at: Date; shift: PageData['todayShifts'][number] }
-    | { kind: 'shift-closed'; at: Date; shift: PageData['todayShifts'][number] };
+    | { kind: 'ticket'; at: Date; ticket: ActivityData['todayTickets'][number] }
+    | { kind: 'shift-opened'; at: Date; shift: ActivityData['todayShifts'][number] }
+    | { kind: 'shift-closed'; at: Date; shift: ActivityData['todayShifts'][number] };
 
-  const todayActivity = $derived<TodayActivity[]>(
-    [
+  function todayActivity(data: ActivityData): TodayActivity[] {
+    return [
       ...data.todayTickets.map((ticket): TodayActivity => ({
         kind: 'ticket',
         at: new Date(ticket.submittedAt),
@@ -1044,8 +1046,8 @@
           at: new Date(shift.closedAt as string | Date),
           shift,
         })),
-    ].sort((a, b) => b.at.getTime() - a.at.getTime()),
-  );
+    ].sort((a, b) => b.at.getTime() - a.at.getTime());
+  }
 </script>
 
 <svelte:head><title>{m.pos_nav_sell()} — {m.nav_pos()}</title></svelte:head>
@@ -1226,78 +1228,85 @@
                       {/snippet}
                       <div class="hpanel">
                         <h2 class="section-h">{m.pos_sell_activity_title()}</h2>
-                        {#if todayActivity.length === 0}
-                          <EmptyState title={m.pos_sell_activity_empty()} compact />
-                        {:else}
-                          <div class="activity-list">
-                            {#each todayActivity as a (`${a.kind}:${a.kind === 'ticket' ? a.ticket.id : a.shift.id}`)}
-                              <div class="activity-row">
-                                <span class="atime">{fmtTime(a.at)}</span>
-                                {#if a.kind === 'ticket'}
-                                  <Badge variant="semantic" value="info" size="sm"
-                                    >{m.pos_sell_activity_kind_sale()}</Badge
-                                  >
-                                  <PeekLink
-                                    class="amain"
-                                    href={`/pos/tickets/${a.ticket.id}`}
-                                    mode="modal"
-                                  >
-                                    {a.ticket.humanId ?? '—'} · {a.ticket.customerName ??
-                                      m.pos_pay_walk_in()}
-                                  </PeekLink>
-                                  <span class="aamount">{formatMoney(a.ticket.total)}</span>
-                                  {#each a.ticket.payments as p (p.method)}
-                                    <span class="apay">
-                                      <PeekLink
-                                        href={`/pos/tickets/${a.ticket.id}`}
-                                        mode="modal"
-                                        title={m.pos_tender_change()}>{p.method}</PeekLink
+                        {#await data.activity}
+                          <EmptyState title={m.common_loading()} compact />
+                        {:then loaded}
+                          {@const activity = todayActivity(loaded)}
+                          {#if activity.length === 0}
+                            <EmptyState title={m.pos_sell_activity_empty()} compact />
+                          {:else}
+                            <div class="activity-list">
+                              {#each activity as a (`${a.kind}:${a.kind === 'ticket' ? a.ticket.id : a.shift.id}`)}
+                                <div class="activity-row">
+                                  <span class="atime">{fmtTime(a.at)}</span>
+                                  {#if a.kind === 'ticket'}
+                                    <Badge variant="semantic" value="info" size="sm"
+                                      >{m.pos_sell_activity_kind_sale()}</Badge
+                                    >
+                                    <PeekLink
+                                      class="amain"
+                                      href={`/pos/tickets/${a.ticket.id}`}
+                                      mode="modal"
+                                    >
+                                      {a.ticket.humanId ?? '—'} · {a.ticket.customerName ??
+                                        m.pos_pay_walk_in()}
+                                    </PeekLink>
+                                    <span class="aamount">{formatMoney(a.ticket.total)}</span>
+                                    {#each a.ticket.payments as p (p.method)}
+                                      <span class="apay">
+                                        <PeekLink
+                                          href={`/pos/tickets/${a.ticket.id}`}
+                                          mode="modal"
+                                          title={m.pos_tender_change()}>{p.method}</PeekLink
+                                        >
+                                      </span>
+                                    {/each}
+                                    {#if a.ticket.status === 'void'}
+                                      <Badge variant="semantic" value="error" size="sm"
+                                        >{m.pos_voided()}</Badge
                                       >
-                                    </span>
-                                  {/each}
-                                  {#if a.ticket.status === 'void'}
-                                    <Badge variant="semantic" value="error" size="sm"
-                                      >{m.pos_voided()}</Badge
+                                    {:else if a.ticket.stockEntryId}
+                                      <a
+                                        href={`/stock/entries/${a.ticket.stockEntryId}`}
+                                        title={m.pos_sell_view_entry()}
+                                        class="stock-chip ok">✓</a
+                                      >
+                                    {:else if a.ticket.stockWarning}
+                                      <span
+                                        class="stock-chip warn"
+                                        title={(a.ticket.stockWarning as { message: string })
+                                          .message}>⚠</span
+                                      >
+                                    {/if}
+                                    {#if a.ticket.status !== 'void' && canAct('pos', 'manage')}
+                                      <Button
+                                        variant="outline"
+                                        size="xs"
+                                        type="button"
+                                        class="void-btn"
+                                        onclick={() => voidTicketRow(a.ticket.id)}
+                                        >{m.pos_void()}</Button
+                                      >
+                                    {/if}
+                                  {:else}
+                                    <Badge variant="neutral" size="sm"
+                                      >{m.pos_sell_activity_kind_shift()}</Badge
                                     >
-                                  {:else if a.ticket.stockEntryId}
-                                    <a
-                                      href={`/stock/entries/${a.ticket.stockEntryId}`}
-                                      title={m.pos_sell_view_entry()}
-                                      class="stock-chip ok">✓</a
+                                    <span class="amain"
+                                      >{a.kind === 'shift-opened'
+                                        ? m.pos_sell_activity_shift_opened()
+                                        : m.pos_sell_activity_shift_closed()}{#if a.shift.openedByName}
+                                        · {a.shift.openedByName}{/if}</span
                                     >
-                                  {:else if a.ticket.stockWarning}
-                                    <span
-                                      class="stock-chip warn"
-                                      title={(a.ticket.stockWarning as { message: string }).message}
-                                      >⚠</span
-                                    >
+                                    <span class="aamount">—</span>
                                   {/if}
-                                  {#if a.ticket.status !== 'void' && canAct('pos', 'manage')}
-                                    <Button
-                                      variant="outline"
-                                      size="xs"
-                                      type="button"
-                                      class="void-btn"
-                                      onclick={() => voidTicketRow(a.ticket.id)}
-                                      >{m.pos_void()}</Button
-                                    >
-                                  {/if}
-                                {:else}
-                                  <Badge variant="neutral" size="sm"
-                                    >{m.pos_sell_activity_kind_shift()}</Badge
-                                  >
-                                  <span class="amain"
-                                    >{a.kind === 'shift-opened'
-                                      ? m.pos_sell_activity_shift_opened()
-                                      : m.pos_sell_activity_shift_closed()}{#if a.shift.openedByName}
-                                      · {a.shift.openedByName}{/if}</span
-                                  >
-                                  <span class="aamount">—</span>
-                                {/if}
-                              </div>
-                            {/each}
-                          </div>
-                        {/if}
+                                </div>
+                              {/each}
+                            </div>
+                          {/if}
+                        {:catch}
+                          <EmptyState title={m.picker_load_failed()} compact />
+                        {/await}
                         <a class="activity-more" href="/pos/history"
                           >{m.pos_sell_activity_view_all()}</a
                         >
