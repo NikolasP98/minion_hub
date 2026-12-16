@@ -96,7 +96,11 @@
   // server-rendered document shows "…" until the browser takes over.
   const clientTime = (value: string | Date) => (browser ? formatTime(value) : '…');
   const openedAtLabel = $derived(
-    !openShift ? '' : browser ? new Date(openShift.shift.openedAt).toLocaleString(appLocale()) : '…',
+    !openShift
+      ? ''
+      : browser
+        ? new Date(openShift.shift.openedAt).toLocaleString(appLocale())
+        : '…',
   );
 
   // ── Income menu (owner ask 2026-10-10) ────────────────────────────────────
