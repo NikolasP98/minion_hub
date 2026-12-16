@@ -6,6 +6,7 @@ import {
   SCREEN_OWNER_HEADER,
   SCREEN_ROUTE_HEADER,
   servedDependencies,
+  sessionFingerprint,
   withoutRootNode,
 } from './screen-cache';
 
@@ -260,5 +261,48 @@ describe('switchBootData (F1 on server-rendered pages)', () => {
     expect(render).toContain("const args = ['element'];");
     expect(render).toContain('kit.start(app, ${args.join');
     expect(render).toContain('args.push(`{');
+  });
+});
+
+describe('sessionFingerprint (never keeps a cookie value)', () => {
+  const token =
+    'base64-eyJhY2Nlc3NfdG9rZW4iOiJzZWNyZXQtYWNjZXNzIiwicmVmcmVzaF90b2tlbiI6InNlY3JldCJ9';
+  const cookies = `theme=dark; sb-127-auth-token=${token}; sb-127-auth-token-code-verifier=abc123def; other=1`;
+
+  it('keeps the session cookie names and a digest, not the values', () => {
+    const print = sessionFingerprint(cookies);
+    expect(print).toContain('sb-127-auth-token#');
+    expect(print).toContain('sb-127-auth-token-code-verifier#');
+    expect(print).not.toContain(token);
+    expect(print).not.toContain(token.slice(7, 30));
+    expect(print).not.toContain('abc123def');
+    expect(print).not.toContain('theme');
+  });
+
+  it('changes when a session cookie value changes, and not with cookie order or other cookies', () => {
+    const print = sessionFingerprint(cookies);
+    expect(sessionFingerprint(cookies.replace(token, token + 'x'))).not.toBe(print);
+    expect(
+      sessionFingerprint(
+        `other=2; sb-127-auth-token-code-verifier=abc123def; sb-127-auth-token=${token}`,
+      ),
+    ).toBe(print);
+  });
+
+  it('is empty without a session cookie', () => {
+    expect(sessionFingerprint('theme=dark; other=1')).toBe('');
+    expect(sessionFingerprint('')).toBe('');
+  });
+
+  it('copies are stored under the digest: same cookies serve the copy, a new token does not', async () => {
+    // A copy stores only what `session()` returns, so with this fingerprint no cookie value is kept.
+    const h = harness();
+    h.signIn(sessionFingerprint(cookies));
+    expect(await h.read()).toBe('a1');
+    h.set({ value: 'a2' });
+    expect(await h.read()).toBe('a1');
+    h.signIn(sessionFingerprint(cookies.replace(token, `${token}-rotated`)));
+    h.set({ value: 'a3' });
+    expect(await h.read()).toBe('a3');
   });
 });

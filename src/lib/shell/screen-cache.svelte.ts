@@ -1,7 +1,7 @@
 import { invalidate } from '$app/navigation';
 import * as m from '$lib/paraglide/messages';
 import { toastWarning } from '$lib/state/ui/toast.svelte';
-import { ScreenCache } from './screen-cache';
+import { ScreenCache, sessionFingerprint } from './screen-cache';
 
 declare global {
   interface Window {
@@ -14,14 +14,6 @@ let cache: ScreenCache | null = null;
 let tabs: BroadcastChannel | null = null;
 type TabMessage = 'clear' | { owner: string };
 
-/** The Supabase session cookies (`sb-…`) as this browser holds them now. */
-function sessionFingerprint(): string {
-  return document.cookie
-    .split('; ')
-    .filter((cookie) => cookie.startsWith('sb-'))
-    .sort()
-    .join('; ');
-}
 let refreshToken = 0;
 /** The refresh (by token) whose request failed and left its copy on screen. */
 let staleToken = 0;
@@ -41,7 +33,7 @@ export function installScreenCache(): void {
   tabs = 'BroadcastChannel' in window ? new BroadcastChannel('hub-screen-cache') : null;
   cache = new ScreenCache(window.fetch.bind(window), () => new URL(window.location.href), {
     boot,
-    session: sessionFingerprint,
+    session: () => sessionFingerprint(document.cookie),
     onWrite: () => tabs?.postMessage('clear' satisfies TabMessage),
     onOwner: (owner) => tabs?.postMessage({ owner } satisfies TabMessage),
     onStale: () => {

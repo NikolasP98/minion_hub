@@ -48,6 +48,31 @@ export function switchBootData(html: string): string {
   return html.replace('%hub.bootData%', html.includes('kit.start(app, element, {') ? 'off' : 'on');
 }
 
+/** 32-bit FNV-1a over UTF-16 code units, from `seed`. */
+function fnv1a(text: string, seed: number): string {
+  let hash = seed;
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+/**
+ * Who this browser is signed in as, from `document.cookie`: each Supabase session cookie (`sb-…`)
+ * as its name plus a 64-bit digest of its value. The values hold the access and refresh tokens,
+ * so they are never kept, only compared through the digest. '' when there is no session cookie.
+ */
+export function sessionFingerprint(cookieHeader: string): string {
+  return cookieHeader
+    .split('; ')
+    .filter((cookie) => cookie.startsWith('sb-'))
+    .map((cookie) => {
+      const eq = cookie.indexOf('=');
+      const value = eq === -1 ? '' : cookie.slice(eq + 1);
+      return `${eq === -1 ? cookie : cookie.slice(0, eq)}#${fnv1a(value, 0x811c9dc5)}${fnv1a(value, 0x050c5d1f)}`;
+    })
+    .sort()
+    .join(' ');
+}
+
 const INVALIDATED_PARAM = 'x-sveltekit-invalidated';
 const DATA_SUFFIX = '/__data.json';
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
