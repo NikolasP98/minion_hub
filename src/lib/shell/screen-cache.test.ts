@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  switchBootData,
   pageKey,
   ScreenCache,
   SCREEN_OWNER_HEADER,
@@ -19,7 +20,12 @@ const node = (deps: string[], value: string) => ({
 const body = (value: string) =>
   JSON.stringify({
     type: 'data',
-    nodes: [{ type: 'skip' }, { type: 'skip' }, { type: 'skip' }, node(['pos:appointments'], value)],
+    nodes: [
+      { type: 'skip' },
+      { type: 'skip' },
+      { type: 'skip' },
+      node(['pos:appointments'], value),
+    ],
   }) + '\n';
 const dataUrl = (path = '/es/pos/appointments', mask = '0001') =>
   `${path}/__data.json?x-sveltekit-invalidated=${mask}`;
@@ -227,5 +233,32 @@ describe('cacheable bodies', () => {
       '/es/crm/1?t=1',
     );
     expect(pageKey(new URL(`${ORIGIN}/es/crm/1/?t=1`))).toBe('/es/crm/1?t=1');
+  });
+});
+
+describe('switchBootData (F1 on server-rendered pages)', () => {
+  const doc = (start: string) =>
+    `<script>if ('%hub.bootData%' === 'off') return;</script><body><script>${start}</script></body>`;
+
+  it('turns the early data request off when the page is server-rendered', () => {
+    expect(switchBootData(doc('kit.start(app, element, {\n node_ids: [0, 1, 7],'))).toContain(
+      "'off' === 'off'",
+    );
+  });
+
+  it('leaves it on for a browser-rendered page', () => {
+    expect(switchBootData(doc('kit.start(app, element);'))).toContain("'on' === 'off'");
+  });
+
+  it('matches what the installed SvelteKit writes into the page', async () => {
+    const { readFileSync } = await import('node:fs');
+    const render = readFileSync(
+      'node_modules/@sveltejs/kit/src/runtime/server/page/render.js',
+      'utf8',
+    );
+    // Server-rendered pages append a hydrate object after `element`; others call kit.start(app, element).
+    expect(render).toContain("const args = ['element'];");
+    expect(render).toContain('kit.start(app, ${args.join');
+    expect(render).toContain('args.push(`{');
   });
 });

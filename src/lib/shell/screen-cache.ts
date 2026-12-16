@@ -38,6 +38,16 @@
 export const SCREEN_OWNER_HEADER = 'x-hub-screen-owner';
 export const SCREEN_ROUTE_HEADER = 'x-hub-screen-route';
 
+/**
+ * F1 meets F5: a server-rendered page carries its data inline, so app.html's early data request
+ * would be wasted there. SvelteKit writes `kit.start(app, element, {…hydrate…})` only into a
+ * server-rendered document (`kit.start(app, element)` otherwise); the server sets app.html's
+ * placeholder from that.
+ */
+export function switchBootData(html: string): string {
+  return html.replace('%hub.bootData%', html.includes('kit.start(app, element, {') ? 'off' : 'on');
+}
+
 const INVALIDATED_PARAM = 'x-sveltekit-invalidated';
 const DATA_SUFFIX = '/__data.json';
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -192,7 +202,9 @@ export class ScreenCache {
 
   readonly fetch: typeof fetch = (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), this.location());
-    const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
+    const method = (
+      init?.method ?? (input instanceof Request ? input.method : 'GET')
+    ).toUpperCase();
     if (url.origin !== this.location().origin) return this.base(input, init);
     if (!SAFE_METHODS.has(method)) {
       if (IGNORED_WRITES.test(url.pathname)) return this.base(input, init);
@@ -240,7 +252,11 @@ export class ScreenCache {
       ) {
         this.#entries.delete(key);
         this.#entries.set(key, entry);
-        this.#served = { key: page, copy: { deps: entry.deps, guard: entry.guard }, body: entry.body };
+        this.#served = {
+          key: page,
+          copy: { deps: entry.deps, guard: entry.guard },
+          body: entry.body,
+        };
         return Promise.resolve(
           new Response(entry.body, { headers: { 'content-type': 'application/json' } }),
         );

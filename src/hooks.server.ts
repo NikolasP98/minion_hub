@@ -33,7 +33,7 @@ import {
   SimulationGenerationConflict,
 } from '$server/services/role-simulation.service';
 import { SIMULATION_GENERATION_HEADER, INITIAL_SIMULATION_GENERATION } from '$lib/role-simulation';
-import { SCREEN_OWNER_HEADER, SCREEN_ROUTE_HEADER } from '$lib/shell/screen-cache';
+import { SCREEN_OWNER_HEADER, SCREEN_ROUTE_HEADER, switchBootData } from '$lib/shell/screen-cache';
 import { isDevBackend } from '$server/dev-backend';
 import { env } from '$env/dynamic/private';
 import { mintWorkforceIdentity } from '$lib/server/workforce-identity';
@@ -944,7 +944,7 @@ const poolIdleHoldHandle: Handle = async ({ event, resolve }) => {
  * (`$lib/shell/screen-cache.ts`) stores and serves copies only under that server-asserted owner.
  */
 const screenOwnerHandle: Handle = async ({ event, resolve }) => {
-  const response = await resolve(event);
+  const response = await resolve(event, { transformPageChunk: ({ html }) => switchBootData(html) });
   const user = event.locals.user;
   const orgId = event.locals.tenantCtx?.tenantId;
   if (!event.isDataRequest || !user || !orgId || !event.route.id) return response;
