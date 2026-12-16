@@ -18,7 +18,11 @@
  *   nodes below them, each of which must declare a dependency so it can be refreshed.
  * - A request for the page already on screen (`invalidate`, refresh) always goes to the network.
  *   If that refresh fails (offline, 5xx), the copy stays on screen and `onStale` reports it.
- * - Writes also empty the caches of the user's other tabs (`onWrite` → BroadcastChannel).
+ * - Writes also empty the caches of the user's other tabs (`onWrite` → BroadcastChannel), and a
+ *   tab that learns a new owner tells the others (`onOwner`), which then drop theirs.
+ * - A copy is served only while the session cookies (`session()`) are the ones it was stored
+ *   under: a sign-in elsewhere (OAuth callback, another tab) changes them before any response
+ *   could reveal the new owner. No readable session, no copy.
  */
 
 export const SCREEN_OWNER_HEADER = 'x-hub-screen-owner';
@@ -56,6 +60,7 @@ export interface ServedCopy {
 
 interface Entry extends ServedCopy {
   owner: string;
+  session: string;
   body: string;
   storedAt: number;
   maxAgeMs: number;
@@ -72,6 +77,10 @@ export interface ScreenCacheOptions {
   onStale?: () => void;
   /** A same-origin write was sent; other tabs must forget their copies too. */
   onWrite?: () => void;
+  /** This tab adopted a new server-asserted owner. */
+  onOwner?: (owner: string) => void;
+  /** Fingerprint of the browser's session cookies; '' when unreadable. */
+  session?: () => string;
 }
 
 /** Page identity of a page or data URL: path without the data suffix or trailing slash, plus its
@@ -128,6 +137,10 @@ export class ScreenCache {
     this.#boot = options.boot ?? null;
     this.#now = options.now ?? Date.now;
     this.#limit = options.limit ?? 24;
+  }
+
+  get owner(): string | null {
+    return this.#owner;
   }
 
   clear(): void {
@@ -192,7 +205,13 @@ export class ScreenCache {
 
     const entry = this.#entries.get(key);
     if (entry && !onScreen) {
-      if (entry.owner === this.#owner && this.#now() - entry.storedAt <= entry.maxAgeMs) {
+      const session = this.#session();
+      if (
+        entry.owner === this.#owner &&
+        session &&
+        entry.session === session &&
+        this.#now() - entry.storedAt <= entry.maxAgeMs
+      ) {
         this.#entries.delete(key);
         this.#entries.set(key, entry);
         this.#served = { key: page, copy: { deps: entry.deps, guard: entry.guard }, body: entry.body };
@@ -202,23 +221,36 @@ export class ScreenCache {
       }
       this.#entries.delete(key);
     }
-    return this.base(input, init).then((response) => this.#learn(response, epoch, key));
+    const session = this.#session();
+    return this.base(input, init).then((response) => this.#learn(response, epoch, key, session));
   };
 
-  #learn(response: Response, epoch: number, key: string): Response {
+  #session(): string {
+    return this.options.session?.() ?? '';
+  }
+
+  #learn(response: Response, epoch: number, key: string, session = ''): Response {
     const owner = response.headers.get(SCREEN_OWNER_HEADER);
     // A response to a request sent before a write or owner change says nothing about now.
     if (epoch !== this.#epoch) return response;
     if (owner !== this.#owner) {
       this.clear();
       this.#owner = owner;
+      if (owner) this.options.onOwner?.(owner);
     }
     const policy = SCREEN_POLICIES[response.headers.get(SCREEN_ROUTE_HEADER) ?? ''];
-    if (owner && policy && response.ok) void this.#store(response.clone(), owner, policy, key);
+    if (owner && session && policy && response.ok)
+      void this.#store(response.clone(), owner, session, policy, key);
     return response;
   }
 
-  async #store(response: Response, owner: string, policy: ScreenPolicy, key: string) {
+  async #store(
+    response: Response,
+    owner: string,
+    session: string,
+    policy: ScreenPolicy,
+    key: string,
+  ) {
     const epoch = this.#epoch;
     let body: string;
     try {
@@ -226,11 +258,17 @@ export class ScreenCache {
     } catch {
       return;
     }
-    if (epoch !== this.#epoch || owner !== this.#owner || body.length > MAX_BODY_CHARS) return;
+    if (
+      epoch !== this.#epoch ||
+      owner !== this.#owner ||
+      session !== this.#session() ||
+      body.length > MAX_BODY_CHARS
+    )
+      return;
     const deps = servedDependencies(body);
     if (!deps) return;
     this.#entries.delete(key);
-    this.#entries.set(key, { ...policy, owner, body, deps, storedAt: this.#now() });
+    this.#entries.set(key, { ...policy, owner, session, body, deps, storedAt: this.#now() });
     while (this.#entries.size > this.#limit)
       this.#entries.delete(this.#entries.keys().next().value!);
   }

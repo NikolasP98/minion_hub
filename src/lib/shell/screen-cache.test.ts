@@ -40,8 +40,10 @@ function harness(page = '/es/home') {
   let now = 0;
   const onStale = vi.fn();
   const onWrite = vi.fn();
+  let session = 'sb-token=a';
   const cache = new ScreenCache(base as typeof fetch, () => location, {
     now: () => now,
+    session: () => session,
     onStale,
     onWrite,
   });
@@ -58,6 +60,7 @@ function harness(page = '/es/home') {
     onStale,
     onWrite,
     go: (path: string) => (location = new URL(path, ORIGIN)),
+    signIn: (cookie: string) => (session = cookie),
     set: (patch: { owner?: string; value?: string; now?: number; fail?: boolean }) => {
       owner = patch.owner ?? owner;
       value = patch.value ?? value;
@@ -93,6 +96,18 @@ describe('screen cache', () => {
       expect(await h.read()).toBe('other');
       expect(h.base).toHaveBeenCalledTimes(3);
     }
+  });
+
+  it('serves no copy once the session cookies change, or when they cannot be read', async () => {
+    const h = harness();
+    await h.read();
+    h.signIn('sb-token=b');
+    h.set({ value: 'b1' });
+    expect(await h.read()).toBe('b1');
+    h.signIn('');
+    expect(await h.read()).toBe('b1');
+    expect(await h.read()).toBe('b1');
+    expect(h.base).toHaveBeenCalledTimes(4);
   });
 
   it('forgets every copy on a write, on clear() and past the screen maximum age', async () => {
