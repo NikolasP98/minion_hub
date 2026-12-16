@@ -220,5 +220,11 @@
     "reason": "platform",
     "note": "spec 204 shared operation record: op ids, states and provider outcome references only, never message text; forced RLS, no policy, no grants to anon or authenticated; written only by the current custody holder through the operations route",
     "ledger": "proposals/2026-12-15-spec204-slice3-custody-open-items.md"
+  },
+  {
+    "table": "hub_data_versions",
+    "reason": "platform",
+    "note": "per-org change counters only (org id, domain, number); RLS on with a read-all policy, never granted to anon/authenticated, written only by the SECURITY DEFINER bump trigger (spec 205 F3)",
+    "ledger": "proposals/2026-12-16-hub-load-speed-b-open-ends.md"
   }
 ]

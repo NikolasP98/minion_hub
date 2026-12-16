@@ -14,6 +14,7 @@ import {
 } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
+import { versionedRead } from './org-data-version';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { memoRequest } from '$server/db/request-memo';
 import {
@@ -3700,13 +3701,20 @@ export async function listSellables(
   opts: { includeInactive?: boolean } = {},
 ): Promise<SellableRow[]> {
   const warehouseId = await resolveDefaultWarehouse(ctx);
-  return withOrgCore(ctx, async (tx) => {
-    const activeFilter = opts.includeInactive ? sql`` : sql`and p.active = true`;
-    const rows = (await tx.execute(sql`${sellableMergeSql()}
-      where p.org_id = ${ctx.tenantId} ${activeFilter}
-      order by p.name`)) as unknown as SellableSqlRow[];
-    return rows.map(mapSellableRow);
-  }).then(async (rows) => {
+  // The merge reads only `catalog` tables; stock availability below stays live.
+  return versionedRead(
+    ctx.tenantId,
+    ['catalog'],
+    `sellables:${opts.includeInactive ? 'all' : 'active'}`,
+    () =>
+      withOrgCore(ctx, async (tx) => {
+        const activeFilter = opts.includeInactive ? sql`` : sql`and p.active = true`;
+        const rows = (await tx.execute(sql`${sellableMergeSql()}
+          where p.org_id = ${ctx.tenantId} ${activeFilter}
+          order by p.name`)) as unknown as SellableSqlRow[];
+        return rows.map(mapSellableRow);
+      }),
+  ).then(async (rows) => {
     await applyRecipeAvailability(ctx, rows, warehouseId);
     return rows;
   });
@@ -4071,6 +4079,10 @@ export interface BundleEdge {
  * would be an N+1 across the whole table.
  */
 export async function listBundleEdges(ctx: CoreCtx): Promise<BundleEdge[]> {
+  return versionedRead(ctx.tenantId, ['catalog'], 'bundle-edges', () => loadBundleEdges(ctx));
+}
+
+async function loadBundleEdges(ctx: CoreCtx): Promise<BundleEdge[]> {
   const rows = (await withOrgCore(ctx, (tx) =>
     tx.execute(sql`
       select bc.id, bc.bundle_product_id, bc.child_product_id, bc.qty, bc.line_no,

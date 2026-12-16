@@ -1,5 +1,6 @@
 import { eq } from 'drizzle-orm';
-import { cached, keys, invalidateTags, tags } from '@minion-stack/cache';
+import { invalidateTags, tags } from '@minion-stack/cache';
+import { versionedRead } from './org-data-version';
 import { withOrgCore } from '$server/db/with-org-core';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { appModules } from '$server/db/pg-modules-schema';
@@ -8,22 +9,18 @@ import { lockNavigationPolicy } from './nav-policy-lock';
 const moduleTags = (orgId: string) => tags.tenantDomain(orgId, 'modules');
 
 /** Org module toggles — near-static, but read on virtually every request
- *  (route gates, API gates, bothEnabled). Cached so a navigation costs a
- *  Valkey hit instead of an org transaction. */
+ *  (route gates, API gates, bothEnabled). Kept per `shell` data version so a
+ *  navigation costs one in-region version read instead of an org transaction. */
 export async function listModuleStates(ctx: CoreCtx): Promise<Record<string, boolean>> {
-  return cached(
-    keys.hub('module-states', { t: ctx.tenantId }),
-    { ttl: '5m', swr: '1m', tags: [...moduleTags(ctx.tenantId)] },
-    async () => {
-      const rows = await withOrgCore(ctx, (tx) =>
-        tx
-          .select({ moduleId: appModules.moduleId, enabled: appModules.enabled })
-          .from(appModules)
-          .where(eq(appModules.orgId, ctx.tenantId)),
-      );
-      return Object.fromEntries(rows.map((r) => [r.moduleId, r.enabled]));
-    },
-  );
+  return versionedRead(ctx.tenantId, ['shell'], 'module-states', async () => {
+    const rows = await withOrgCore(ctx, (tx) =>
+      tx
+        .select({ moduleId: appModules.moduleId, enabled: appModules.enabled })
+        .from(appModules)
+        .where(eq(appModules.orgId, ctx.tenantId)),
+    );
+    return Object.fromEntries(rows.map((r) => [r.moduleId, r.enabled]));
+  });
 }
 
 export async function isModuleEnabled(ctx: CoreCtx, moduleId: string): Promise<boolean> {
