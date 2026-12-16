@@ -7,19 +7,19 @@ const db = vi.hoisted(() => ({
   reads: 0,
   fail: false,
 }));
-vi.mock('$server/db/pg-client', () => ({
-  getCoreDb: () => ({
-    execute: async (query: { queryChunks: unknown[] }) => {
-      db.reads += 1;
-      if (db.fail) throw Error('db down');
-      const org = query.queryChunks.find((c) => typeof c === 'string') as string;
-      return Object.entries(db.versions.get(org) ?? {}).map(([domain, version]) => ({
-        domain,
-        version: String(version),
-      }));
-    },
-  }),
-}));
+async function execute(query: { queryChunks: unknown[] }) {
+  if (db.fail) throw Error('db down');
+  const org = query.queryChunks.find((c) => typeof c === 'string') as string | undefined;
+  if (org === undefined) return [{ ok: true }]; // the once-per-process table check
+  db.reads += 1;
+  return Object.entries(db.versions.get(org) ?? {}).map(([domain, version]) => ({
+    domain,
+    version: String(version),
+  }));
+}
+const ambient = vi.hoisted(() => ({ current: undefined as unknown }));
+vi.mock('$server/db/pg-client', () => ({ getCoreDb: () => ({ execute }) }));
+vi.mock('$server/db/ambient-org-tx', () => ({ currentAmbientOrgTx: () => ambient.current }));
 
 const loader = (value: unknown) => vi.fn(async () => structuredClone(value));
 
@@ -28,6 +28,7 @@ beforeEach(() => {
   db.versions.clear();
   db.reads = 0;
   db.fail = false;
+  ambient.current = undefined;
 });
 
 describe('versionedRead', () => {
@@ -89,6 +90,19 @@ describe('versionedRead', () => {
       await versionedRead('org-a', ['shell'], 'nav', loader(2));
       await versionedRead('org-a', ['catalog'], 'sellables', loader(3));
     });
+    expect(db.reads).toBe(1);
+  });
+
+  it("reads versions on the request's own org transaction, never on a second connection", async () => {
+    const shared = vi.fn(execute);
+    ambient.current = {
+      tx: { execute: shared },
+      tenantId: 'org-a',
+      poisoned: false,
+      closed: false,
+    };
+    await versionedRead('org-a', ['shell'], 'apps', loader(1));
+    expect(shared).toHaveBeenCalledTimes(2); // table check + versions
     expect(db.reads).toBe(1);
   });
 });

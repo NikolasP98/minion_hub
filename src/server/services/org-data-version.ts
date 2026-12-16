@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { getCoreDb } from '$server/db/pg-client';
 import { memoRequest } from '$server/db/request-memo';
+import { currentAmbientOrgTx } from '$server/db/ambient-org-tx';
 
 /**
  * Hub load speed F3 (meta spec 205): org-scoped reads kept in this function instance's memory,
@@ -29,8 +30,24 @@ const MAX_ENTRIES = 500;
 const MAX_AGE_MS = 10 * 60_000;
 const entries = new Map<string, { at: number; value: unknown }>();
 
+let tableExists: boolean | undefined;
+
 async function readVersions(orgId: string): Promise<Map<string, number>> {
-  const rows = (await getCoreDb().execute(
+  // The request's org transaction holds the only RLS connection: read on it, never beside it.
+  const ambient = currentAmbientOrgTx();
+  const db =
+    ambient && ambient.tenantId === orgId && !ambient.poisoned && !ambient.closed
+      ? ambient.tx
+      : getCoreDb();
+  // A missing table must not abort a shared transaction (deploy before migrate, or rollback).
+  if (tableExists === undefined) {
+    const [row] = (await db.execute(
+      sql`select to_regclass('public.hub_data_versions') is not null as ok`,
+    )) as unknown as Array<{ ok: boolean }>;
+    tableExists = row?.ok === true;
+  }
+  if (!tableExists) throw new Error('hub_data_versions is not installed');
+  const rows = (await db.execute(
     sql`select domain, version from hub_data_versions where org_id = ${orgId}`,
   )) as unknown as Array<{ domain: string; version: string | number }>;
   return new Map(rows.map((r) => [r.domain, Number(r.version)]));
@@ -73,4 +90,5 @@ export async function versionedRead<T>(
 /** Test-only: forget every stored read. */
 export function clearVersionedReads(): void {
   entries.clear();
+  tableExists = undefined;
 }
