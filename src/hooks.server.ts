@@ -32,7 +32,8 @@ import {
   roleSimulationLocation,
   SimulationGenerationConflict,
 } from '$server/services/role-simulation.service';
-import { SIMULATION_GENERATION_HEADER } from '$lib/role-simulation';
+import { SIMULATION_GENERATION_HEADER, INITIAL_SIMULATION_GENERATION } from '$lib/role-simulation';
+import { SCREEN_OWNER_HEADER, SCREEN_ROUTE_HEADER } from '$lib/shell/screen-cache';
 import { isDevBackend } from '$server/dev-backend';
 import { env } from '$env/dynamic/private';
 import { mintWorkforceIdentity } from '$lib/server/workforce-identity';
@@ -937,6 +938,26 @@ const poolIdleHoldHandle: Handle = async ({ event, resolve }) => {
   return response;
 };
 
+/**
+ * Hub load speed F2: every page-data response names the owner it was computed for (user,
+ * organization, role-simulation generation) and its route. The browser screen cache
+ * (`$lib/shell/screen-cache.ts`) stores and serves copies only under that server-asserted owner.
+ */
+const screenOwnerHandle: Handle = async ({ event, resolve }) => {
+  const response = await resolve(event);
+  const user = event.locals.user;
+  const orgId = event.locals.tenantCtx?.tenantId;
+  if (!event.isDataRequest || !user || !orgId || !event.route.id) return response;
+  const generation = event.locals.roleSimulation?.generation ?? INITIAL_SIMULATION_GENERATION;
+  try {
+    response.headers.set(SCREEN_OWNER_HEADER, `${user.id}|${orgId}|${generation}`);
+    response.headers.set(SCREEN_ROUTE_HEADER, event.route.id);
+  } catch {
+    // Immutable headers (a proxied response): the browser simply does not cache it.
+  }
+  return response;
+};
+
 /** The built-in form-origin check is off (svelte.config.js); this one replaces it (spec 143 P1). */
 const csrfHandle: Handle = ({ event, resolve }) =>
   csrfRefusal(event.request, event.url) ?? resolve(event);
@@ -960,6 +981,7 @@ export const handle = sequence(
   wellKnownHandle,
   buildChannelHandle,
   appHandle,
+  screenOwnerHandle,
   workforceIdentityHandle,
   // Innermost: it needs the tenant/profile appHandle resolved, and it should
   // wrap nothing but the route's own load/endpoint work.

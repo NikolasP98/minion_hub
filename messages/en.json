@@ -8263,5 +8263,7 @@
   "waChat_chooseChat": "Choose a chat",
   "waChat_listLabel": "Chats",
   "waChat_newChatWith": "New chat with {number}. Write the first message.",
-  "omni_openWhatsApp": "Open WhatsApp"
+  "omni_openWhatsApp": "Open WhatsApp",
+  "screenCache_staleTitle": "Couldn't refresh this screen",
+  "screenCache_staleBody": "You are seeing the last copy loaded, not live data. Reload to try again."
 }

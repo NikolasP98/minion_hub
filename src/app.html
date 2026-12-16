@@ -21,6 +21,24 @@
             document.documentElement.setAttribute('data-theme', t.presetId);
         }
       } catch (e) {}
+      // Hub load speed F1: start this page's data request now, while the app code loads. The router
+      // asks for the same URL (plus its node mask) once it starts; src/lib/shell/screen-cache.ts
+      // hands it this response instead of sending a second request. Mirrors SvelteKit's load_data.
+      // A server-rendered page carries its data inline, so the server switches this off there
+      // (screenOwnerHandle in hooks.server.ts sets the placeholder below to 'off').
+      (function () {
+        if ('%hub.bootData%' === 'off') return;
+        try {
+          var path = location.pathname;
+          var params = new URLSearchParams(location.search);
+          if (path.slice(-1) === '/') params.append('x-sveltekit-trailing-slash', '1');
+          var query = params.toString();
+          var url = path.replace(/\/$/, '') + '/__data.json' + (query ? '?' + query : '');
+          var response = fetch(url, { credentials: 'same-origin' });
+          response.catch(function () {});
+          window.__hubBootData = { url: url, response: response };
+        } catch (e) {}
+      })();
     </script>
     %sveltekit.head%
   </head>

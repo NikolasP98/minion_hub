@@ -15,8 +15,10 @@ export interface MyAgentIdentity {
 	openedIds: string[];
 }
 
-export const load: PageServerLoad = async ({ locals }) => {
+export const load: PageServerLoad = async ({ locals, depends }) => {
 	if (!locals.user) throw redirect(302, '/login');
+	// The browser screen cache refreshes a shown copy through this key (hub load speed F2).
+	depends('home:identity');
 
 	const userName = locals.user.displayName ?? locals.user.email.split('@')[0];
 	// Greeting uses the first name only (e.g. "Nikolas", not "Nikolas Sarria").
