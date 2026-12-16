@@ -271,7 +271,11 @@
           data-part="route-viewport"
           class="flex-1 min-h-0 overflow-y-auto overscroll-contain"
         >
-          <!-- A guarded screen shown from its last copy stays read-only until the copy refreshes. -->
+          <!-- A guarded screen shown from its last copy stays read-only until the copy refreshes.
+               TODO(handoff): spec 205 FR-001 (frame and skeleton before page data) is not built:
+               streaming /pos page data would outlive the shared org transaction
+               (hooks.server.ts ambientOrgTxHandle). Ledger: minion-meta
+               proposals/2026-12-16-hub-load-speed-a-open-ends.md. -->
           <main
             id="main-content"
             tabindex="-1"

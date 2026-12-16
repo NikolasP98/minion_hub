@@ -30,6 +30,11 @@
  *   could reveal the new owner. No readable session, no copy.
  */
 
+// TODO(handoff): two limits, see minion-meta proposals/2026-12-16-hub-load-speed-a-open-ends.md.
+// (1) An owner change no browser script sees (the server recovers a stale `active_org`, a
+// membership is revoked) is only noticed by the next data response, so one copy of a screen the
+// user could see moments ago may show until its refresh lands. (2) Copies live in memory: a hard
+// reload or a new tab starts empty; persisting them would put records in browser storage.
 export const SCREEN_OWNER_HEADER = 'x-hub-screen-owner';
 export const SCREEN_ROUTE_HEADER = 'x-hub-screen-route';
 
