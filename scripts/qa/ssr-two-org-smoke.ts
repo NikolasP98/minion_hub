@@ -57,8 +57,20 @@ const markup = (html: string) => html.replace(/<(script|style)\b[^>]*>[\s\S]*?<\
 async function main(): Promise<void> {
   const a = new Session(personaEmail('tenancy.user.owner'));
   const b = new Session(personaEmail('tenancy.user.branding-owner'));
-  for (const s of [a, b])
-    await s.post('/api/auth/password-login', { identifier: s.email, password: PASSWORD });
+  // Login is limited to 5 per minute per user, and the CI smokes around this one log in as the same
+  // owner: wait out the window on a 429, and again before exiting, so this step never starves them.
+  const LOGIN_WINDOW_MS = 61_000;
+  let lastLogin = 0;
+  for (const s of [a, b]) {
+    const login = () =>
+      s.post('/api/auth/password-login', { identifier: s.email, password: PASSWORD });
+    await login().catch(async (e: Error) => {
+      if (!/-> 429/.test(e.message)) throw e;
+      await new Promise((r) => setTimeout(r, LOGIN_WINDOW_MS));
+      await login();
+    });
+    lastLogin = Date.now();
+  }
   // B works in the branding fixture whose hub name differs from its legal name.
   await b.post('/api/active-org', { orgId: matrixUuid('tenancy.branding.custom') });
 
@@ -108,6 +120,7 @@ async function main(): Promise<void> {
   console.log(
     `[ssr-two-org] ${pages.length} concurrent documents, each server-rendered with only its own organisation`,
   );
+  await new Promise((r) => setTimeout(r, Math.max(0, lastLogin + LOGIN_WINDOW_MS - Date.now())));
 }
 
 main().catch((e) => {
