@@ -5,6 +5,7 @@ import {
   SCREEN_OWNER_HEADER,
   SCREEN_ROUTE_HEADER,
   servedDependencies,
+  withoutRootNode,
 } from './screen-cache';
 
 const ORIGIN = 'https://hub.test';
@@ -202,6 +203,17 @@ describe('cacheable bodies', () => {
     expect(servedDependencies(noDeps)).toBeNull();
     expect(servedDependencies(ok + JSON.stringify({ type: 'chunk', id: 1, error: {} }))).toBeNull();
     expect(servedDependencies(JSON.stringify({ type: 'redirect', location: '/login' }))).toBeNull();
+  });
+
+  it('stores a copy with the root layout skipped, so the live root data stays', () => {
+    const rooted = JSON.stringify({
+      type: 'data',
+      nodes: [node(['app:user'], 'root'), { type: 'skip' }, node(['pos:sell'], 'x')],
+    });
+    const stored = withoutRootNode(rooted + '\n{"type":"chunk","id":1,"data":[1]}\n');
+    expect(JSON.parse(stored.split('\n')[0]).nodes[0]).toEqual({ type: 'skip' });
+    expect(stored.split('\n')[1]).toContain('chunk');
+    expect([...(servedDependencies(stored) ?? [])]).toEqual(['pos:sell']);
   });
 
   it('identifies a page by path and query, not by router parameters', () => {

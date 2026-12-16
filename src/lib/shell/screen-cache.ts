@@ -15,7 +15,9 @@
  *   the owner that stored it, and only while the copy is younger than its screen's `maxAgeMs`.
  * - Any same-origin write empties the cache before it is sent and again when it returns.
  * - Copies never carry the root or `(app)` layout (identity, permissions, organization). Only
- *   nodes below them, each of which must declare a dependency so it can be refreshed.
+ *   nodes below them, each of which must declare a dependency so it can be refreshed. The root
+ *   load reads `route.id`, so every navigation re-sends it; a copy stores it as `skip`, which makes
+ *   the router keep the live root data (identical for every `(app)` screen).
  * - A request for the page already on screen (`invalidate`, refresh) always goes to the network.
  *   If that refresh fails (offline, 5xx), the copy stays on screen and `onStale` reports it.
  * - Writes also empty the caches of the user's other tabs (`onWrite` → BroadcastChannel), and a
@@ -94,6 +96,20 @@ export function pageKey(url: URL): string {
   params.delete('x-sveltekit-trailing-slash');
   const query = params.toString();
   return path + (query ? `?${query}` : '');
+}
+
+/** The body with the root layout node replaced by `skip`: the router then keeps its live copy. */
+export function withoutRootNode(body: string): string {
+  const newline = body.indexOf('\n');
+  const first = newline < 0 ? body : body.slice(0, newline);
+  try {
+    const head = JSON.parse(first) as { type?: string; nodes?: unknown[] };
+    if (head.type !== 'data' || !Array.isArray(head.nodes) || !head.nodes.length) return body;
+    head.nodes[0] = { type: 'skip' };
+    return JSON.stringify(head) + (newline < 0 ? '' : body.slice(newline));
+  } catch {
+    return body;
+  }
 }
 
 /** Dependencies of a cacheable `__data.json` body, or null when the body must not be cached. */
@@ -265,6 +281,7 @@ export class ScreenCache {
       body.length > MAX_BODY_CHARS
     )
       return;
+    body = withoutRootNode(body);
     const deps = servedDependencies(body);
     if (!deps) return;
     this.#entries.delete(key);
