@@ -51,6 +51,9 @@ vi.mock('@minion-stack/cache', async (orig) => ({
   ...(await orig<typeof import('@minion-stack/cache')>()),
   cached: (_key: unknown, _opts: unknown, load: () => unknown) => load(),
 }));
+vi.mock('$server/services/org-data-version', () => ({
+  versionedRead: (_org: unknown, _domains: unknown, _key: unknown, load: () => unknown) => load(),
+}));
 vi.mock('$server/db/pg-client', () => ({
   getCoreDb: () => ({ execute: mocks.planRows }),
   getOrgTransactionDb: () => ({

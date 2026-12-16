@@ -2,6 +2,7 @@ import { and, eq, gte, lte, desc, sql, type SQL } from 'drizzle-orm';
 import { messages } from '@minion-stack/db/pg';
 import { cached, invalidateTags, keys, tags } from '@minion-stack/cache';
 import { withOrg, type LedgerTx } from '$server/db/pg-ledger-client';
+import { getCoreDb } from '$server/db/pg-client';
 import type { LedgerAdmit } from './custody-ledger-fence';
 import type { CoreTx } from '$server/db/with-org-core';
 import { enqueueConversationBrainChanges } from './brain-corpus-jobs.service';
@@ -408,6 +409,8 @@ export interface RecentConversation {
   /** Latest known counterparty name (from the last named inbound message). */
   senderName: string | null;
   senderHandle: string | null;
+  /** Inbound messages after our last reply; null until the precomputed threads are ready. */
+  unreadCount: number | null;
 }
 
 interface RecentConversationRow {
@@ -420,6 +423,7 @@ interface RecentConversationRow {
   occurred_at: unknown;
   sender_name: string | null;
   sender_handle: string | null;
+  unread_count?: string | number | null;
 }
 
 /**
@@ -438,12 +442,76 @@ export async function listRecentConversations(
 ): Promise<RecentConversation[]> {
   // TODO(handoff): add the sending account to conversation and thread keys
   // together. See meta: proposals/2026-12-08-whatsapp-persistent-hub-inbox.md (slice 7).
+  // The precomputed table is current on every insert, so it needs no cache (a Valkey hit from
+  // cle1 costs more than this read).
+  if (await inboxThreadsReady()) {
+    try {
+      return await loadThreadRows(orgId, limit, offset);
+    } catch (err) {
+      threadsReady = false;
+      console.warn('[messages] crm_chat_threads read failed; using the ledger', err);
+    }
+  }
   if (fresh) return loadRecentConversations(orgId, limit, offset);
   return cached(
     keys.hub('omnichat-convos', { t: orgId, d: { n: limit, o: offset } }),
     { ttl: '2m', swr: '30s', tags: [...messageTags(orgId)] },
     () => loadRecentConversations(orgId, limit, offset),
   );
+}
+
+let threadsReady = false;
+
+/** True once the batched backfill (migration 20261217130000) has finished; then stays true. */
+// TODO(handoff): production stays on the ledger until someone runs
+// `call public.crm_chat_threads_backfill(500)` after the migration (its ledger is above the
+// in-migration bound). See meta: proposals/2026-12-16-hub-load-speed-b-open-ends.md.
+async function inboxThreadsReady(): Promise<boolean> {
+  if (threadsReady) return true;
+  try {
+    const rows = (await getCoreDb().execute(
+      sql`select 1 from crm_chat_threads_state where backfilled_at is not null`,
+    )) as unknown as unknown[];
+    threadsReady = rows.length > 0;
+  } catch {
+    threadsReady = false; // table absent (rolled back): read the ledger
+  }
+  return threadsReady;
+}
+
+/** One row per thread from `crm_chat_threads`, same order and fields as the ledger query. */
+async function loadThreadRows(
+  orgId: string,
+  limit: number,
+  offset: number,
+): Promise<RecentConversation[]> {
+  return withOrg(orgId, async (tx) => {
+    const rows = (await tx.execute(sql`
+      select channel, chat_id, last_at as occurred_at, account_id, is_group, direction, content,
+             sender_name, sender_handle, unread_count
+      from crm_chat_threads
+      where org_id = ${orgId}
+      order by last_at desc nulls last, channel, chat_id
+      limit ${Math.min(limit, 100)} offset ${Math.max(offset, 0)}
+    `)) as unknown as RecentConversationRow[];
+    return rows.map(toRecentConversation);
+  });
+}
+
+function toRecentConversation(r: RecentConversationRow): RecentConversation {
+  return {
+    channel: r.channel,
+    chatId: r.chat_id,
+    accountId: r.account_id,
+    isGroup: r.is_group,
+    // A thread whose every message is empty (all-media) has no snippet row.
+    direction: r.direction ?? 'inbound',
+    content: r.content,
+    occurredAt: toTimestampMs(r.occurred_at),
+    senderName: r.sender_name,
+    senderHandle: r.sender_handle,
+    unreadCount: r.unread_count == null ? null : Number(r.unread_count),
+  };
 }
 
 /**
@@ -489,18 +557,7 @@ async function loadRecentConversations(
       ) n on true
       order by t.last_at desc nulls last
     `)) as unknown as RecentConversationRow[];
-    return rows.map((r) => ({
-      channel: r.channel,
-      chatId: r.chat_id,
-      accountId: r.account_id,
-      isGroup: r.is_group,
-      // A thread whose every message is empty (all-media) yields no lateral row.
-      direction: r.direction ?? 'inbound',
-      content: r.content,
-      occurredAt: toTimestampMs(r.occurred_at),
-      senderName: r.sender_name,
-      senderHandle: r.sender_handle,
-    }));
+    return rows.map(toRecentConversation);
   });
 }
 

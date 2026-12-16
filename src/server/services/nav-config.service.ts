@@ -1,5 +1,6 @@
 import { eq } from 'drizzle-orm';
-import { cached, invalidateTags, keys, tags } from '@minion-stack/cache';
+import { invalidateTags, tags } from '@minion-stack/cache';
+import { versionedRead } from './org-data-version';
 import { withOrgCore, withOrgCoreTransaction } from '$server/db/with-org-core';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { appNavConfig } from '$server/db/pg-schema/nav-config';
@@ -8,26 +9,23 @@ import { lockNavigationPolicy } from './nav-policy-lock';
 
 /**
  * The org's custom-navigation document (see `$lib/nav/custom-sections.ts`).
- * Read on every app-layout load, so it is cached under the org's `settings`
- * domain tag; a missing row is `EMPTY_NAV_CONFIG`. Never load-bearing: callers
+ * Read on every app-layout load, so it is kept per data version of the org's `shell`
+ * domain (org-data-version.ts); a missing row is `EMPTY_NAV_CONFIG`. Never load-bearing: callers
  * fail soft to the empty config.
  *
  * Opens its OWN withOrgCore transaction — never call from inside another one
  * (single-connection RLS pool, see crm-settings.service.ts).
  */
 export async function readNavConfig(ctx: CoreCtx): Promise<NavConfig> {
-  return cached(
-    keys.hub('nav-config', { t: ctx.tenantId }),
-    { ttl: '30m', swr: '5m', tags: tags.tenantDomain(ctx.tenantId, 'settings') },
-    async () =>
-      withOrgCore(ctx, async (tx) => {
-        const [row] = await tx
-          .select({ value: appNavConfig.value })
-          .from(appNavConfig)
-          .where(eq(appNavConfig.orgId, ctx.tenantId))
-          .limit(1);
-        return normalizeNavConfig(row?.value);
-      }),
+  return versionedRead(ctx.tenantId, ['shell'], 'nav-config', async () =>
+    withOrgCore(ctx, async (tx) => {
+      const [row] = await tx
+        .select({ value: appNavConfig.value })
+        .from(appNavConfig)
+        .where(eq(appNavConfig.orgId, ctx.tenantId))
+        .limit(1);
+      return normalizeNavConfig(row?.value);
+    }),
   );
 }
 

@@ -1,5 +1,6 @@
 import { and, eq, asc, inArray } from 'drizzle-orm';
 import { withOrgCore } from '$server/db/with-org-core';
+import { versionedRead } from './org-data-version';
 import { StaleWriteError, staleGuard, nextWriteTimestamp } from './errors';
 import type { CoreTx } from '$server/db/with-org-core';
 import type { CoreCtx } from '$server/auth/core-ctx';
@@ -32,12 +33,14 @@ import type { CalKind } from '$lib/components/scheduling/calendar/types';
 // ── Resources ────────────────────────────────────────────────────────────────
 
 export function listResources(ctx: CoreCtx): Promise<SchedResource[]> {
-  return withOrgCore(ctx, (tx) =>
-    tx
-      .select()
-      .from(schedResources)
-      .where(eq(schedResources.orgId, ctx.tenantId))
-      .orderBy(asc(schedResources.name)),
+  return versionedRead(ctx.tenantId, ['scheduling'], 'resources', () =>
+    withOrgCore(ctx, (tx) =>
+      tx
+        .select()
+        .from(schedResources)
+        .where(eq(schedResources.orgId, ctx.tenantId))
+        .orderBy(asc(schedResources.name)),
+    ),
   );
 }
 
@@ -136,10 +139,16 @@ export interface ResourceSchedule {
 }
 
 /** The default schedule (+ its availability rows) for a resource, if any. */
-export async function getResourceSchedule(
+export function getResourceSchedule(
   ctx: CoreCtx,
   resourceId: string,
 ): Promise<ResourceSchedule | null> {
+  return versionedRead(ctx.tenantId, ['scheduling'], `resource-schedule:${resourceId}`, () =>
+    loadResourceSchedule(ctx, resourceId),
+  );
+}
+
+function loadResourceSchedule(ctx: CoreCtx, resourceId: string): Promise<ResourceSchedule | null> {
   return withOrgCore(ctx, async (tx) => {
     const [sched] = await tx
       .select()
@@ -274,15 +283,17 @@ function toCalKind(row: {
 /** Ordered by position, name. Read only: an org gets its default kinds when it is created
  * (`bootstrapOrganization`); older orgs got them from the one-time fill migration
  * `20261204120000_sched_event_kinds_default_fill.sql`. An org that still has none gets []. */
-export async function listEventKinds(ctx: CoreCtx): Promise<CalKind[]> {
-  return withOrgCore(ctx, async (tx) => {
-    const rows = await tx
-      .select()
-      .from(schedEventKinds)
-      .where(eq(schedEventKinds.orgId, ctx.tenantId))
-      .orderBy(asc(schedEventKinds.position), asc(schedEventKinds.name));
-    return rows.map(toCalKind);
-  });
+export function listEventKinds(ctx: CoreCtx): Promise<CalKind[]> {
+  return versionedRead(ctx.tenantId, ['scheduling'], 'event-kinds', () =>
+    withOrgCore(ctx, async (tx) => {
+      const rows = await tx
+        .select()
+        .from(schedEventKinds)
+        .where(eq(schedEventKinds.orgId, ctx.tenantId))
+        .orderBy(asc(schedEventKinds.position), asc(schedEventKinds.name));
+      return rows.map(toCalKind);
+    }),
+  );
 }
 
 export interface EventKindInput {
@@ -414,6 +425,13 @@ export function catalogPrice(stored: string | null): number | null {
 }
 
 export function listEventTypes(ctx: CoreCtx): Promise<EventTypeListRow[]> {
+  // Prices and the currency come from `catalog` tables.
+  return versionedRead(ctx.tenantId, ['scheduling', 'catalog'], 'event-types', () =>
+    loadEventTypes(ctx),
+  );
+}
+
+function loadEventTypes(ctx: CoreCtx): Promise<EventTypeListRow[]> {
   return withOrgCore(ctx, async (tx) => {
     const joined = await tx
       .select({ type: schedEventTypes, unitPrice: finProducts.unitPrice })
