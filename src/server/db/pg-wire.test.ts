@@ -106,16 +106,18 @@ class FakeBackend extends EventEmitter {
 
 function client(options: Partial<postgres.Options<Record<string, postgres.PostgresType>>>) {
   const backends: FakeBackend[] = [];
-  const sql = postgres({
+  // `socket` is a runtime option postgres.js reads but does not declare in its types.
+  const withSocket = {
     host: 'fake-pooler',
     max: 2,
     ...options,
     socket: () => {
       const backend = new FakeBackend();
       backends.push(backend);
-      return backend as never;
+      return backend;
     },
-  });
+  };
+  const sql = postgres(withSocket);
   return { sql, backends };
 }
 
