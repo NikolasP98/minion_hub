@@ -141,6 +141,125 @@ describe('SellableWizard: adding an insumo stores it', () => {
     await vi.waitFor(() => expect(qty.value).toBe('0'));
   });
 
+  it('a non-finite quantity (1e400) saves as 0 like any invalid input', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+    vi.stubGlobal('fetch', fetchMock);
+    const { container } = render(SellableWizard, { props: props() });
+
+    const qty = container.querySelector<HTMLInputElement>('.consumption-row input[type="number"]')!;
+    await fireEvent.input(qty, { target: { value: '1e400' } });
+    await fireEvent.change(qty, { target: { value: '1e400' } });
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(bodies(fetchMock)[0]).toEqual({
+      consumption: [{ itemId: 'i1', qtyPerUnit: 0, note: null }],
+    });
+    await vi.waitFor(() => expect(qty.value).toBe('0'));
+  });
+
+  // Review r2: the edit route reuses this editor across products. A save queued for P
+  // must not run once the editor shows Q, or it would PATCH P with Q's insumos.
+  it('a save queued for one product is not sent after switching to another', async () => {
+    let releaseFirst!: () => void;
+    const fetchMock = vi.fn().mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseFirst = () => resolve({ ok: true, json: async () => ({}) });
+        }),
+    );
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({}) });
+    vi.stubGlobal('fetch', fetchMock);
+    const saveStatus = createSaveStatus();
+    const base = props(saveStatus);
+    const view = render(SellableWizard, { props: base });
+
+    const qtyP = () =>
+      view.container.querySelector<HTMLInputElement>('.consumption-row input[type="number"]')!;
+    await fireEvent.input(qtyP(), { target: { value: '5' } });
+    await fireEvent.change(qtyP(), { target: { value: '5' } });
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await fireEvent.input(qtyP(), { target: { value: '7' } }); // queued behind the first save
+    await fireEvent.change(qtyP(), { target: { value: '7' } });
+
+    const q = { ...editing, productId: 'prod-2', code: 'Q1', name: 'Otro servicio' };
+    await view.rerender({
+      ...base,
+      editing: q,
+      consumption: [...base.consumption, { finProductId: 'prod-2', itemId: 'i2', qtyPerUnit: 9 }],
+    });
+    await vi.waitFor(() => expect(qtyP().value).toBe('9'));
+    releaseFirst();
+    await new Promise((r) => setTimeout(r, 50));
+
+    for (const [url, init] of fetchMock.mock.calls) {
+      const body = JSON.parse((init as RequestInit).body as string);
+      if (String(url).endsWith('/prod-1'))
+        expect(body.consumption.map((c: { itemId: string }) => c.itemId)).toEqual(['i1']);
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // P's runs no longer speak for Q's page: no stale "Saving…" or "Saved".
+    expect(saveStatus.status).toBe('idle');
+
+    // P's finished save must not become Q's baseline: a refusal on Q rolls back to Q's rows.
+    fetchMock.mockResolvedValue({
+      ok: false,
+      status: 409,
+      json: async () => ({ error: 'refused', code: 'package_service_consumption' }),
+    });
+    await fireEvent.input(qtyP(), { target: { value: '3' } });
+    await fireEvent.change(qtyP(), { target: { value: '3' } });
+    await vi.waitFor(() => expect(saveStatus.status).toBe('error'));
+    expect(String(fetchMock.mock.calls.at(-1)![0])).toMatch(/\/prod-2$/);
+    const rowsNow = view.container.querySelectorAll('.consumption-row');
+    expect(rowsNow).toHaveLength(1);
+    await vi.waitFor(() => expect(qtyP().value).toBe('9'));
+  });
+
+  it('a rollback shows stored numbers, not the text that was being typed', async () => {
+    let releaseFirst!: () => void;
+    const fetchMock = vi.fn().mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseFirst = () => resolve({ ok: true, json: async () => ({}) });
+        }),
+    );
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({}) });
+    vi.stubGlobal('fetch', fetchMock);
+    const saveStatus = createSaveStatus();
+    const { container } = render(SellableWizard, { props: props(saveStatus) });
+    const qty = () =>
+      container.querySelector<HTMLInputElement>('.consumption-row input[type="number"]')!;
+
+    await fireEvent.input(qty(), { target: { value: '5' } });
+    await fireEvent.change(qty(), { target: { value: '5' } });
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    // Still typing (no change event yet) when the queued pick save copies the rows.
+    await fireEvent.input(qty(), { target: { value: '' } });
+    await pick('Filtro');
+    releaseFirst();
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(saveStatus.status).toBe('saved'));
+    expect(bodies(fetchMock)[1].consumption[0]).toEqual({
+      itemId: 'i1',
+      qtyPerUnit: 0,
+      note: null,
+    });
+
+    fetchMock.mockResolvedValue({
+      ok: false,
+      status: 409,
+      json: async () => ({ error: 'refused', code: 'package_service_consumption' }),
+    });
+    const second = container.querySelectorAll<HTMLInputElement>(
+      '.consumption-row input[type="number"]',
+    )[1];
+    await fireEvent.input(second, { target: { value: '2' } });
+    await fireEvent.change(second, { target: { value: '2' } });
+    await vi.waitFor(() => expect(saveStatus.status).toBe('error'));
+    // The rollback shows what is stored: 0, not the '' the field held mid-typing.
+    await vi.waitFor(() => expect(qty().value).toBe('0'));
+  });
+
   it('a refused insumo (package rule) shows the reason, not "saved"', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: false,

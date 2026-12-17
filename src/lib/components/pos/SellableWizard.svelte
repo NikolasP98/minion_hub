@@ -224,6 +224,15 @@
     tagIds = e?.tags ?? [];
   });
 
+  // The edit route reuses this editor across products: on a switch, the previous
+  // product's saves no longer speak for this page (reset also fences their runs).
+  let statusProductId: string | undefined;
+  $effect(() => {
+    const id = editing?.productId;
+    if (statusProductId !== undefined && id !== statusProductId) saveStatus?.reset();
+    statusProductId = id;
+  });
+
   // Auto-suggest the code from the name until the user edits it manually.
   $effect(() => {
     if (codeTouched) return;
@@ -277,7 +286,8 @@
   /** Owner rule 2026-12-17: "cleared qtys should default to zero". Blank, invalid
    *  and negative quantities count as 0 (a stored 0 deducts nothing). */
   function qtyOf(row: { qtyPerUnit: unknown }): number {
-    return Math.max(0, Number(row.qtyPerUnit) || 0);
+    const n = Number(row.qtyPerUnit);
+    return Number.isFinite(n) && n > 0 ? n : 0;
   }
   function setQty(row: { qtyPerUnit: string }) {
     row.qtyPerUnit = String(qtyOf(row)); // the field shows what is saved
@@ -491,9 +501,12 @@
   function autosaveConsumption() {
     if (!editing || !saveStatus) return;
     const productId = editing.productId;
+    // The edit route reuses this editor across products: a save queued for one never runs,
+    // or touches the list, once the editor shows another.
+    const isCurrent = () => editing?.productId === productId;
     // Built when the save runs, not when it is queued: a Retry sends what the list shows.
     const save = async () => {
-      const sent = rows.map((r) => ({ ...r }));
+      const sent = rows.map((r) => ({ ...r, qtyPerUnit: String(qtyOf(r)) }));
       const consumption = consumptionPayload();
       try {
         await saveSellable(productId, { consumption });
@@ -501,14 +514,14 @@
         // A business rule refused the whole list before any write (a package does not
         // re-declare its included service's insumo): show what is stored, as CompositionEditor does.
         if (e instanceof MutationRejected && e.code === 'package_service_consumption') {
-          rows = storedRows.map((r) => ({ ...r }));
+          if (isCurrent()) rows = storedRows.map((r) => ({ ...r }));
           throw new SaveOutcomeError('error', e.message);
         }
         throw e;
       }
-      storedRows = sent;
+      if (isCurrent()) storedRows = sent;
     };
-    void saveStatus.run(save).catch(() => {});
+    void saveStatus.run(save, { isCurrent }).catch(() => {});
   }
 
   function autosaveTags(ids: string[]) {
