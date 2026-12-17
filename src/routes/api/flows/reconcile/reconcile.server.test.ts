@@ -14,17 +14,25 @@ const mockGetPrefs = vi.fn<(db: unknown, u: string) => Promise<Record<string, un
 const mockUpsertPref = vi.fn<(db: unknown, u: string, s: string, v: unknown) => Promise<void>>();
 vi.mock('$server/services/user-preferences.service', () => ({
   getUserPreferences: (db: unknown, u: string) => mockGetPrefs(db, u),
-  upsertUserPreference: (db: unknown, u: string, s: string, v: unknown) => mockUpsertPref(db, u, s, v),
+  upsertUserPreference: (db: unknown, u: string, s: string, v: unknown) =>
+    mockUpsertPref(db, u, s, v),
 }));
 
 function makeLocals(): App.Locals {
-  return { user: { id: 'user-1', supabaseId: 'supa-1', email: 't@t.com', displayName: 'T', role: 'user' },
-    session: { userId: 'user-1' } as App.Locals['session'], orgId: 'org-1', tenantCtx: undefined } as App.Locals;
+  return {
+    user: { id: 'user-1', supabaseId: 'supa-1', email: 't@t.com', displayName: 'T', role: 'user' },
+    session: { userId: 'user-1' } as App.Locals['session'],
+    orgId: 'org-1',
+    tenantCtx: undefined,
+  } as App.Locals;
 }
 beforeEach(() => vi.clearAllMocks());
 
 function body(plugins: unknown) {
-  return new Request('http://x/api/flows/reconcile', { method: 'POST', body: JSON.stringify({ plugins }) });
+  return new Request('http://x/api/flows/reconcile', {
+    method: 'POST',
+    body: JSON.stringify({ plugins }),
+  });
 }
 
 describe('POST /api/flows/reconcile', () => {
@@ -38,8 +46,14 @@ describe('POST /api/flows/reconcile', () => {
     const { POST } = await import('./+server');
     const res = await POST({
       locals: makeLocals(),
-      request: body([{ pluginId: 'aw', displayName: 'Alert Watcher', enabled: true,
-        templates: [{ id: 'pipeline', name: 'P', nodes: [{ id: 'n' }], edges: [] }] }]),
+      request: body([
+        {
+          pluginId: 'aw',
+          displayName: 'Alert Watcher',
+          enabled: true,
+          templates: [{ id: 'pipeline', name: 'P', nodes: [{ id: 'n' }], edges: [] }],
+        },
+      ]),
     } as Parameters<typeof POST>[0]);
     const out = await res.json();
     expect(res.status).toBe(200);
@@ -52,7 +66,17 @@ describe('POST /api/flows/reconcile', () => {
   it('is a no-op (no inserts) when already reconciled', async () => {
     const { db, resolveSequence } = createMockDb();
     resolveSequence([
-      [{ id: 'g1', name: 'Alert Watcher', userId: 'user-1', tenantId: 'org-1', pluginId: 'aw', disabled: false, createdAt: 0 }],
+      [
+        {
+          id: 'g1',
+          name: 'Alert Watcher',
+          userId: 'user-1',
+          tenantId: 'org-1',
+          pluginId: 'aw',
+          disabled: false,
+          createdAt: 0,
+        },
+      ],
       [],
     ]);
     mockGetFlowsCtx.mockResolvedValue({ db, tenantId: 'org-1' });
@@ -61,11 +85,38 @@ describe('POST /api/flows/reconcile', () => {
     const { POST } = await import('./+server');
     const res = await POST({
       locals: makeLocals(),
-      request: body([{ pluginId: 'aw', displayName: 'Alert Watcher', enabled: true,
-        templates: [{ id: 'pipeline', name: 'P', nodes: [], edges: [] }] }]),
+      request: body([
+        {
+          pluginId: 'aw',
+          displayName: 'Alert Watcher',
+          enabled: true,
+          templates: [{ id: 'pipeline', name: 'P', nodes: [], edges: [] }],
+        },
+      ]),
     } as Parameters<typeof POST>[0]);
     expect(res.status).toBe(200);
     expect(db.insert).not.toHaveBeenCalled();
     expect(mockUpsertPref).not.toHaveBeenCalled();
+  });
+
+  it('refuses templates fetched under another org before reading or writing', async () => {
+    const { db } = createMockDb();
+    mockGetFlowsCtx.mockResolvedValue({ db, tenantId: 'org-1' });
+    mockGetTenantCtx.mockResolvedValue({ db, tenantId: 'org-1' });
+    mockGetPrefs.mockResolvedValue({});
+    const { POST } = await import('./+server');
+    const request = new Request('http://x/api/flows/reconcile', {
+      method: 'POST',
+      headers: { 'x-hub-flow-org': 'org-0' },
+      body: JSON.stringify({
+        plugins: [{ pluginId: 'aw', displayName: 'A', enabled: true, templates: [] }],
+      }),
+    });
+    await expect(
+      POST({ locals: makeLocals(), request } as Parameters<typeof POST>[0]),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(db.select).not.toHaveBeenCalled();
+    expect(db.insert).not.toHaveBeenCalled();
+    expect(mockGetPrefs).not.toHaveBeenCalled();
   });
 });
