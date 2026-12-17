@@ -102,16 +102,15 @@ async function sizes(db: Exec) {
     rows.map((r) => [r.table, { total: Number(r.total), toast: Number(r.toast) }]),
   );
 }
-async function requireQdrantGeneration(db: Exec) {
+const NO_MIGRATION =
+  'migration 20261217150000 is not applied: deploy build B before clearing vectors';
+async function hasQdrantGeneration(db: Exec) {
   const [row] = [
     ...((await db.execute(
       sql`select to_regprocedure('public.brain_vector_app_qdrant_generation()') is not null as ready`,
     )) as Iterable<{ ready: boolean }>),
   ];
-  if (!row?.ready)
-    throw new Error(
-      'migration 20261217150000 is not applied: deploy build B before clearing vectors',
-    );
+  return Boolean(row?.ready);
 }
 function printSizes(label: string, value: Awaited<ReturnType<typeof sizes>>) {
   console.log(`\n${label}`);
@@ -136,6 +135,7 @@ async function main(argv: string[]) {
     if (!apply) {
       await db.transaction(
         async (tx) => {
+          await tx.execute(sql`set local statement_timeout = '120s'`);
           printSizes('table sizes now', await sizes(tx));
           const plan = await pruneFinishedJobPayloads(tx as unknown as RetentionDb);
           console.log('\nwould change (sizes are stored, compressed bytes)');
@@ -146,7 +146,10 @@ async function main(argv: string[]) {
             `  job_effect_batches  ${plan.batches.rows} rows   ${mb(plan.batches.bytes)} of payload` +
               `   (kept, still reusable: ${plan.batches.keptReusable})`,
           );
-          await requireQdrantGeneration(tx);
+          if (!(await hasQdrantGeneration(tx))) {
+            console.log(`  knowledge_chunks    skipped: ${NO_MIGRATION}`);
+            return;
+          }
           const vectors = await clearQdrantConfirmedVectors(tx as unknown as RetentionDb);
           console.log(
             `  knowledge_chunks    ${vectors.rows} rows   ${mb(vectors.bytes)} of old vectors` +
@@ -157,7 +160,7 @@ async function main(argv: string[]) {
       );
       return;
     }
-    await requireQdrantGeneration(db);
+    if (!(await hasQdrantGeneration(db))) throw new Error(NO_MIGRATION);
     const before = await sizes(db);
     printSizes('table sizes before', before);
     const result = await pruneFinishedJobPayloads(db as unknown as RetentionDb, { apply: true });
