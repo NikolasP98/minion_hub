@@ -700,7 +700,7 @@ describe('brain hybrid retrieval — canonical/legacy compatibility', () => {
     expect(result.diagnostics.warnings).toEqual([]);
   });
 
-  it('skips vector results instead of scanning the old Supabase vector copy when a Qdrant fingerprint is stale', async () => {
+  it('finds a chunk Qdrant holds at a stale hash through the exact scan when rehydration rejects the hit', async () => {
     mocks.embeddingsEnabled.mockReturnValue(true);
     mocks.brainVectorServingEnabled.mockReturnValue(true);
     mocks.embedTexts.mockResolvedValue([[0.1, 0.2, 0.3]]);
@@ -757,12 +757,12 @@ describe('brain hybrid retrieval — canonical/legacy compatibility', () => {
       { limit: 5 },
       {},
     );
-    // Spec 206: with Qdrant serving on, the old in-table vectors are being cleared, so a scan
-    // over them would silently search only what is left. Lexical and fuzzy results still apply.
-    expect(result.hits.every((hit) => hit.scores.vector == null)).toBe(true);
-    expect(mocks.withOrgCore).toHaveBeenCalledTimes(3);
+    // Spec 206 review: the in-table vector is the only vector path for a chunk Qdrant does not
+    // hold at its current content (the cleanup keeps exactly those), so the exact scan stays.
+    expect(result.hits[0].chunkId).toBe(row.chunkId);
+    expect(result.hits[0].scores.vector).toBe(0.8);
     expect(result.diagnostics.warnings).toContain(
-      'Qdrant returned no current authorized candidates; vector results skipped',
+      'Qdrant returned no current authorized candidates; exact vector fallback used',
     );
   });
 
@@ -773,7 +773,8 @@ describe('brain hybrid retrieval — canonical/legacy compatibility', () => {
     mocks.brainVectorClientConfig.mockImplementation(() => {
       throw new Error('qdrant down');
     });
-    mocks.withOrgCore.mockResolvedValue([]);
+    // Reset: earlier tests leave queued once-values that would change the call count.
+    mocks.withOrgCore.mockReset().mockResolvedValue([]);
 
     const result = await searchBrainHybrid(
       { db: {} as never, tenantId: 'org-1' },
@@ -782,7 +783,7 @@ describe('brain hybrid retrieval — canonical/legacy compatibility', () => {
       { limit: 5 },
       {},
     );
-    expect(mocks.withOrgCore).toHaveBeenCalledTimes(2);
+    expect(mocks.withOrgCore).toHaveBeenCalledTimes(1);
     expect(result.diagnostics.warnings).toContain(
       'Qdrant vector retrieval unavailable; vector results skipped',
     );

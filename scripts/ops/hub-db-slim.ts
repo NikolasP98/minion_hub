@@ -19,8 +19,11 @@
  *      tick (`job-payload-retention.ts`): batches of 200 rows, 60 s statement timeout;
  *   1b. clears the in-table vector copy (`knowledge_chunks.embedding`) only of chunks the
  *      active Qdrant generation holds at their current content, as the Qdrant worker's ack
- *      does; unconfirmed chunks keep theirs. Needs migration 20261217150000 and the build B
- *      Hub code deployed (older code writes those vectors back), so it refuses without it;
+ *      does; unconfirmed chunks keep theirs. Order: apply migration 20261217150000, deploy
+ *      build B (hub #875), then --apply. Hub code older than build B writes the cleared vectors
+ *      back on its next business corpus run (wasted work, no data loss). The script can only
+ *      check the migration, not the deployed build: it refuses without the migration, and the
+ *      operator confirms the deploy (meta proposals/2026-12-17-hub-db-slim-open-ends.md §1);
  *   2. VACUUM FULL job_effect_pages, job_effect_batches, knowledge_chunks, one table per
  *      statement. Each holds ACCESS EXCLUSIVE on its table for the whole rewrite: every
  *      read and write of that table waits until it ends (for knowledge_chunks, brain search
@@ -103,7 +106,7 @@ async function sizes(db: Exec) {
   );
 }
 const NO_MIGRATION =
-  'migration 20261217150000 is not applied: deploy build B before clearing vectors';
+  'migration 20261217150000 is not applied: apply it and deploy build B (hub #875) before clearing vectors';
 async function hasQdrantGeneration(db: Exec) {
   const [row] = [
     ...((await db.execute(

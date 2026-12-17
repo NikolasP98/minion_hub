@@ -7,7 +7,7 @@ returns text
 language sql
 stable
 security definer
-set search_path = pg_catalog, public
+set search_path = pg_catalog, pg_temp
 as $$
   select generation.generation
   from public.brain_vector_generations generation

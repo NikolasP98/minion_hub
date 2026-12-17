@@ -1062,12 +1062,26 @@ async function retrieveVector(
       config.fingerprintKey,
     );
     if (hydrated.length > 0) return { candidates: hydrated, warnings };
-    warnings.push('Qdrant returned no current authorized candidates; vector results skipped');
+    // Qdrant answered but holds none of these chunks at their current content. Their in-table
+    // vectors are the only vector path left (spec 206 keeps exactly those), so scan them.
+    warnings.push('Qdrant returned no current authorized candidates; exact vector fallback used');
+    return {
+      candidates: await retrieveExactVector(
+        ctx,
+        brainId,
+        embedding,
+        options,
+        searchableModules,
+        fieldLevels,
+        cap,
+      ),
+      warnings,
+    };
   } catch {
     warnings.push('Qdrant vector retrieval unavailable; vector results skipped');
   }
-  // Spec 206: with serving on, the in-table vectors of Qdrant-confirmed chunks are cleared, so
-  // an exact scan here would search only the leftovers. Lexical and fuzzy retrieval still run.
+  // Spec 206: when Qdrant itself fails, the in-table copy of confirmed chunks is cleared, so an
+  // exact scan would search only the leftovers. Lexical and fuzzy retrieval still run.
   return { candidates: [], warnings };
 }
 
