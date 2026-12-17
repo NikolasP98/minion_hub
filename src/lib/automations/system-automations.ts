@@ -117,6 +117,14 @@ export const SYSTEM_AUTOMATIONS: SystemAutomation[] = [
     cadence: 'weekly',
     wiring: 'vercel',
   },
+  // Daily 09:00 UTC = 04:00 Lima, outside the 01:00-02:30 Lima maintenance window: telemetry
+  // retention plus the 30-day job payload retention (meta spec 206).
+  {
+    path: '/api/reliability/retention/tick/apply',
+    key: 'retention',
+    cadence: 'daily',
+    wiring: 'vercel',
+  },
 
   // ── On netcup, line commented out ─────────────────────────────────────────
   // Added to the crontab 2026-11-25 01:30 (spec 139 first launch) and commented out the same day:
@@ -150,12 +158,6 @@ export const SYSTEM_AUTOMATIONS: SystemAutomation[] = [
     wiring: 'unscheduled',
   },
   { path: '/api/org-config/tick', key: 'org_config', cadence: 'hourly', wiring: 'unscheduled' },
-  {
-    path: '/api/reliability/retention/tick',
-    key: 'retention',
-    cadence: 'semimonthly',
-    wiring: 'unscheduled',
-  },
   { path: '/api/memberships/tick', key: 'memberships', cadence: 'hourly', wiring: 'unscheduled' },
   { path: '/api/crm/dni-validation/tick', key: 'dni', cadence: 'hourly', wiring: 'unscheduled' },
   {

@@ -390,7 +390,7 @@
   "automation_org_config_title": "Org config",
   "automation_reminders_desc": "Sends appointment reminders as they come due.",
   "automation_reminders_title": "Booking reminders",
-  "automation_retention_desc": "Prunes reliability events past their retention window.",
+  "automation_retention_desc": "Prunes reliability events past their retention window and clears finished import bookkeeping after 30 days.",
   "automation_retention_title": "Telemetry retention",
   "automation_scheduled_count": "{count} scheduled",
   "automation_system_badge": "Scheduled",
