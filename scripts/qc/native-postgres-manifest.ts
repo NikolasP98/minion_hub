@@ -470,7 +470,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/job-effect-pages.sql.integration.test.ts',
-      minimumAssertions: 48,
+      minimumAssertions: 54,
       requiredBehaviors: [
         'native finished payload retention (spec 206) stores only the page position and a progress digest while the job cursor keeps the full progress',
         'native finished payload retention (spec 206) binds, embeds, publishes and replays pages without SELECT on the stored payload',
