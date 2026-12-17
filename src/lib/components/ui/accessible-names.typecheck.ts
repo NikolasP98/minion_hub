@@ -15,6 +15,7 @@ import type DateInput from './DateInput.svelte';
 import type Kbd from './Kbd.svelte';
 import type NumberInput from './NumberInput.svelte';
 import type TimeInput from './TimeInput.svelte';
+import type { LinkProps } from './Link.svelte';
 import type PickerCombobox from './PickerCombobox.svelte';
 import type Popover from './Popover.svelte';
 import type ProgressBar from './ProgressBar.svelte';
@@ -138,3 +139,12 @@ declare const treeList: Pick<TreeListProps<{ id: string }>, 'collection'>;
 ({ ...treeList, label: 'Agent files' }) satisfies TreeListProps<{ id: string }>;
 // @ts-expect-error a tree with no name
 treeList satisfies TreeListProps<{ id: string }>;
+
+({ href: '/crm', text: 'Contacts' }) satisfies LinkProps;
+({ href: '/crm', children: snippet, 'aria-label': 'Contacts' }) satisfies LinkProps;
+const linkWithoutDestination = { text: 'Contacts' };
+// @ts-expect-error a link must have a destination
+linkWithoutDestination satisfies LinkProps;
+const linkWithoutContent = { href: '/crm' };
+// @ts-expect-error a link must have text or content
+linkWithoutContent satisfies LinkProps;

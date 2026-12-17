@@ -90,3 +90,6 @@ export type { StepperApi, StepperProps } from './Stepper.svelte';
 
 export { default as TreeList } from './TreeList.svelte';
 export type { TreeListApi, TreeListProps } from './TreeList.svelte';
+
+export { default as Link } from './Link.svelte';
+export type { LinkPresentation, LinkProps } from './Link.svelte';

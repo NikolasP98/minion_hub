@@ -220,6 +220,7 @@
     Toggle,
     Input,
     SegmentedControl,
+    Link,
     iconSizes,
     DateInput,
     NumberInput,
@@ -4528,19 +4529,27 @@
                         {@const href = titleColumn.href(row)}
                         <span class="dt-title">
                           {#if !c.custom && !cells?.[c.key] && !actionable}
-                            <a {href} class="dt-title-link" onclick={titleAnchorClick(href)}
-                              >{@render cellBody(c, row, fi, t, isCustomOpen)}</a
+                            <Link
+                              presentation="bare"
+                              {href}
+                              class="dt-title-link"
+                              onclick={titleAnchorClick(href)}
                             >
+                              {@render cellBody(c, row, fi, t, isCustomOpen)}
+                            </Link>
                           {:else}
                             {@render cellBody(c, row, fi, t, isCustomOpen)}
                           {/if}
-                          <a
+                          <Link
+                            presentation="bare"
                             {href}
                             class="dt-open"
                             aria-label={m.data_table_open()}
                             onpointerdown={(e) => e.stopPropagation()}
-                            onclick={titleAnchorClick(href)}><ArrowUpRight /></a
+                            onclick={titleAnchorClick(href)}
                           >
+                            <ArrowUpRight />
+                          </Link>
                         </span>
                       {:else}
                         {@render cellBody(c, row, fi, t, isCustomOpen)}
@@ -5655,7 +5664,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .dt-title-link {
+  .dt-title > :global(.dt-title-link) {
     flex: 1;
     min-width: 0;
     overflow: hidden;
@@ -5663,11 +5672,11 @@
     white-space: nowrap;
     color: var(--color-link);
   }
-  .dt-title-link:hover {
+  .dt-title > :global(.dt-title-link:hover) {
     text-decoration: underline;
   }
   /* Notion: the open affordance appears on row hover / keyboard focus. */
-  .dt-open {
+  .dt-title > :global(.dt-open) {
     position: absolute;
     right: var(--space-1);
     top: 50%;
@@ -5687,19 +5696,19 @@
   /* Opaque backing matches whatever the ROW currently paints underneath it
      (default row bg vs. the `.dt-row:hover` bg) so the square never reads as
      a translucent cutout over the title text it overlays. */
-  .dt-row:hover .dt-open {
+  .dt-row:hover :global(.dt-open) {
     background: var(--color-bg3);
   }
-  .dt-row:hover .dt-open,
-  .dt-open:focus-visible,
-  .dt-cell.dt-sel-focus .dt-open {
+  .dt-row:hover :global(.dt-open),
+  .dt-title > :global(.dt-open:focus-visible),
+  .dt-cell.dt-sel-focus :global(.dt-open) {
     opacity: 1;
   }
-  .dt-open :global(svg) {
+  .dt-title > :global(.dt-open svg) {
     width: 0.75rem;
     height: 0.75rem;
   }
-  .dt-open:hover {
+  .dt-title > :global(.dt-open:hover) {
     background: color-mix(in srgb, var(--color-accent) 12%, var(--color-bg3));
   }
   /* ── Cell editing ───────────────────────────────────────────────────── */
