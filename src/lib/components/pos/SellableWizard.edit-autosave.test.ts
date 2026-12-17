@@ -99,7 +99,7 @@ describe('SellableWizard edit-mode autosave', () => {
     releases[1]();
   });
 
-  it('a 0 usage row rides along in the consumption PATCH; a blank one is dropped', async () => {
+  it('a 0 usage row rides along in the consumption PATCH', async () => {
     const fetchMock = vi.fn().mockResolvedValue(okResponse());
     vi.stubGlobal('fetch', fetchMock);
     const { container } = render(SellableWizard, {
@@ -121,13 +121,16 @@ describe('SellableWizard edit-mode autosave', () => {
       '.consumption-row input[type="number"]',
     );
     expect(qty[0].value).toBe('0');
-    await fireEvent.input(qty[1], { target: { value: '' } });
-    await fireEvent.change(qty[1], { target: { value: '' } });
+    await fireEvent.input(qty[1], { target: { value: '3' } });
+    await fireEvent.change(qty[1], { target: { value: '3' } });
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
 
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(JSON.parse(init.body as string)).toEqual({
-      consumption: [{ itemId: 'i1', qtyPerUnit: 0, note: null }],
+      consumption: [
+        { itemId: 'i1', qtyPerUnit: 0, note: null },
+        { itemId: 'i2', qtyPerUnit: 3, note: null },
+      ],
     });
   });
 });

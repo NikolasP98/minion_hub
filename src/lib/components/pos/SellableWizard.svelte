@@ -21,7 +21,7 @@
   import { registerForm } from '$lib/assistant/forms';
   import { fuzzyFind } from '$lib/assistant/fuzzy';
   import { SELLABLE_FORM } from '$lib/assistant/catalog';
-  import type { SaveStatus } from '$lib/records/save-status.svelte';
+  import { SaveOutcomeError, type SaveStatus } from '$lib/records/save-status.svelte';
   import { tryUseActions } from '$lib/services/actions/context';
   import {
     requireOk,
@@ -254,7 +254,9 @@
   function addRow(item: StockItemOption) {
     const remembered = rememberCreatedItem(item);
     if (rows.some((row) => row.itemId === remembered.id)) return;
-    rows = [...rows, { itemId: remembered.id, qtyPerUnit: '', note: '' }];
+    // Starts at 1 so the pick itself stores a row (same as CompositionEditor);
+    // a blank start was dropped from the save while "Guardado" showed (2026-12-17).
+    rows = [...rows, { itemId: remembered.id, qtyPerUnit: '1', note: '' }];
     autosaveConsumption();
   }
   function removeRow(idx: number) {
@@ -268,9 +270,17 @@
     autosaveConsumption();
   }
 
+  /** A picked insumo with no usable quantity — never saved, so never silently dropped. */
+  const missingQty = $derived(
+    rows.some(
+      (r) => r.itemId && !(String(r.qtyPerUnit ?? '').trim() !== '' && Number(r.qtyPerUnit) >= 0),
+    ),
+  );
+
   const canSubmit = $derived(
     !busy &&
       !primaryUnknown &&
+      !missingQty &&
       (tagRepair !== null ||
         (name.trim() !== '' &&
           // Format is a hard gate, not a warning: a malformed code that reaches the
@@ -368,6 +378,9 @@
   async function throwIfNotOk(res: Response): Promise<void> {
     if (res.ok) return;
     const d = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+    // A business rule, not a concurrent edit: show its reason instead of the 409 "record changed".
+    if (d.code === 'package_service_consumption')
+      throw new SaveOutcomeError('error', m.pos_catalog_package_consumption_blocked());
     throw new MutationRejected(
       res.status,
       d.code === 'code_taken'
@@ -473,6 +486,12 @@
 
   function autosaveConsumption() {
     if (!editing || !saveStatus) return;
+    if (missingQty) {
+      // Saving now would delete or skip the blank row while the indicator says "Guardado".
+      const refused = new SaveOutcomeError('error', m.pos_catalog_consumption_qty_required());
+      void saveStatus.run(() => Promise.reject(refused)).catch(() => {});
+      return;
+    }
     const productId = editing.productId;
     const consumption = consumptionPayload();
     void saveStatus.run(() => saveSellable(productId, { consumption })).catch(() => {});
@@ -775,6 +794,11 @@
           <Plus size={iconSizes.sm} />
           {m.common_add()}
         </Button>
+        {#if missingQty}
+          <p class="t-caption qty-missing" role="alert">
+            {m.pos_catalog_consumption_qty_required()}
+          </p>
+        {/if}
       </div>
     </div>
   {/if}
@@ -905,6 +929,9 @@
     gap: var(--space-1);
     font-size: var(--font-size-caption);
     color: var(--color-text-secondary);
+  }
+  .qty-missing {
+    color: var(--color-danger-fg);
   }
   .consumption-rows {
     display: flex;

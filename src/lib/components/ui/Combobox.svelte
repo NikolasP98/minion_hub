@@ -98,7 +98,12 @@
       filterQuery = inputValue;
     },
     onValueChange({ value: vals }: { value: string[] }) {
-      value = vals[0] ?? '';
+      const next = vals[0] ?? '';
+      // The sync effect below echoes the bound value into the machine; that is not a user
+      // change. Firing here made every mount look like an edit (the catalog editor saved
+      // its whole insumo list on open, 2026-12-17).
+      if (next === value) return;
+      value = next;
       onValueChange?.(value);
     },
     onOpenChange({ open, value: vals }: { open: boolean; value: string[] }) {
