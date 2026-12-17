@@ -792,6 +792,10 @@ it('never autosaves an open preview, even with a newer edit, and Apply commits f
     updated_at: 2,
     nodes: expect.stringContaining('Copilot proposed'),
   });
+  // Apply writes only the proposal; the name typed during the preview is kept for recovery.
+  await eventually(() => flowEditorState.draftConflict);
+  const recovered = JSON.parse(localStorage.getItem(`${durableKey}:recovery`) ?? '[]');
+  expect(recovered.map((raw: string) => JSON.parse(raw).name)).toContain('Edit during the preview');
 });
 
 it.each(['memory', 'storage'] as const)(

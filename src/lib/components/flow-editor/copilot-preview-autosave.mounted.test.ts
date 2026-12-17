@@ -1,10 +1,14 @@
 // @vitest-environment happy-dom
+import { cleanup, render } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import FlowActionIsland from './FlowActionIsland.svelte';
 import {
   clearFlowProposalPreview,
   flowEditorState,
   loadFlow,
+  markDirty,
   previewFlowProposal,
+  saveFlow,
   setEdges,
   setNodes,
   type FlowEdge,
@@ -53,6 +57,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
   vi.clearAllTimers();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -93,4 +98,29 @@ it('keeps an unresolved preview from a left view as a recovery copy instead of s
   await vi.advanceTimersByTimeAsync(10_000);
   expect(puts).toEqual([]);
   expect(flowEditorState).toMatchObject({ nodes: [saved], draftConflict: true });
+});
+
+it('keeps the clean pre-preview edit as a recovery copy when the editor leaves mid-preview', async () => {
+  await loadFlow('flow-a');
+  flowEditorState.flowName = 'Renamed';
+  markDirty();
+  openPreview();
+  await loadFlow('flow-a');
+  const recovery = JSON.parse(
+    localStorage.getItem('flow-editor:draft:v2:["editor","alpha","flow-a"]:recovery') ?? '[]',
+  ).map((raw: string) => JSON.parse(raw));
+  expect(recovery).toContainEqual(expect.objectContaining({ name: 'Renamed', nodes: [saved] }));
+  expect(flowEditorState.draftConflict).toBe(true);
+  expect(puts).toEqual([]);
+});
+
+it('refuses an explicit Save while a preview is open and says why', async () => {
+  await loadFlow('flow-a');
+  openPreview();
+  flowEditorState.previewDiff = { nodes: { proposed: 'added' }, edges: {} };
+  await saveFlow();
+  expect(puts).toEqual([]);
+  const island = render(FlowActionIsland);
+  const save = island.getByRole('button', { name: /apply or reject/i });
+  expect((save as HTMLButtonElement).disabled).toBe(true);
 });
