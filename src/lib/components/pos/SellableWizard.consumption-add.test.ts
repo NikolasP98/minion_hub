@@ -13,6 +13,16 @@ vi.mock('$app/environment', async (importOriginal) => {
   return { ...actual, browser: true };
 });
 
+const toast = vi.hoisted(() => ({
+  toastError: vi.fn(),
+  toastSuccess: vi.fn(),
+  toastWarning: vi.fn(),
+}));
+vi.mock('$lib/state/ui/toast.svelte', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/state/ui/toast.svelte')>()),
+  ...toast,
+}));
+
 const { default: SellableWizard } = await import('./SellableWizard.svelte');
 const { createSaveStatus } = await import('$lib/records/save-status.svelte');
 
@@ -29,6 +39,7 @@ afterAll(() => vi.restoreAllMocks());
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.clearAllMocks();
 });
 
 const editing = {
@@ -95,7 +106,8 @@ describe('SellableWizard: adding an insumo stores it', () => {
     });
   });
 
-  it('a row with no quantity is never reported saved', async () => {
+  // Owner rule 2026-12-17: "cleared qtys should default to zero".
+  it('a cleared quantity saves as 0 and shows 0', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
     vi.stubGlobal('fetch', fetchMock);
     const saveStatus = createSaveStatus();
@@ -105,8 +117,28 @@ describe('SellableWizard: adding an insumo stores it', () => {
     await fireEvent.input(qty, { target: { value: '' } });
     await fireEvent.change(qty, { target: { value: '' } });
 
-    await vi.waitFor(() => expect(saveStatus.status).toBe('error'));
-    expect(fetchMock).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(bodies(fetchMock)[0]).toEqual({
+      consumption: [{ itemId: 'i1', qtyPerUnit: 0, note: null }],
+    });
+    await vi.waitFor(() => expect(qty.value).toBe('0'));
+    await vi.waitFor(() => expect(saveStatus.status).toBe('saved'));
+  });
+
+  it('a negative quantity is clamped to 0 on screen and in the save', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+    vi.stubGlobal('fetch', fetchMock);
+    const { container } = render(SellableWizard, { props: props() });
+
+    const qty = container.querySelector<HTMLInputElement>('.consumption-row input[type="number"]')!;
+    await fireEvent.input(qty, { target: { value: '-2' } });
+    await fireEvent.change(qty, { target: { value: '-2' } });
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(bodies(fetchMock)[0]).toEqual({
+      consumption: [{ itemId: 'i1', qtyPerUnit: 0, note: null }],
+    });
+    await vi.waitFor(() => expect(qty.value).toBe('0'));
   });
 
   it('a refused insumo (package rule) shows the reason, not "saved"', async () => {
@@ -120,11 +152,44 @@ describe('SellableWizard: adding an insumo stores it', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     const saveStatus = createSaveStatus();
-    render(SellableWizard, { props: props(saveStatus) });
+
+    const { container } = render(SellableWizard, { props: props(saveStatus) });
 
     await pick('Filtro');
 
     await vi.waitFor(() => expect(saveStatus.status).toBe('error'));
     expect(saveStatus.message).toMatch(/servicio base|base service/i);
+    // Refused before any write: the pick is rolled back, so it never looks stored…
+    await vi.waitFor(() => expect(container.querySelectorAll('.consumption-row')).toHaveLength(1));
+
+    // …and the next edit neither re-sends it nor gets refused again.
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({}) });
+    const qty = container.querySelector<HTMLInputElement>('.consumption-row input[type="number"]')!;
+    await fireEvent.input(qty, { target: { value: '4' } });
+    await fireEvent.change(qty, { target: { value: '4' } });
+    await vi.waitFor(() => expect(saveStatus.status).toBe('saved'));
+    expect(bodies(fetchMock).at(-1)).toEqual({
+      consumption: [{ itemId: 'i1', qtyPerUnit: 4, note: null }],
+    });
+  });
+
+  it('the Save path keeps a package refusal a refusal (Save stays usable)', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 409,
+      json: async () => ({ error: 'refused', code: 'package_service_consumption' }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const { saveStatus: _unused, ...rest } = props();
+    void _unused;
+    render(SellableWizard, { props: { ...rest, presentation: 'modal' as const } });
+
+    const save = await screen.findByRole('button', { name: /^Save$|^Guardar$/i });
+    await fireEvent.click(save);
+
+    await vi.waitFor(() => expect(toast.toastError).toHaveBeenCalled());
+    const [title, detail] = toast.toastError.mock.calls[0] as [string, string | undefined];
+    expect(`${title} ${detail ?? ''}`).toMatch(/servicio base|base service/i);
+    await vi.waitFor(() => expect(save.hasAttribute('disabled')).toBe(false));
   });
 });
