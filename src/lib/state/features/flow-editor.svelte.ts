@@ -604,7 +604,8 @@ export function flowScopeHeaders(scope: FlowScope): Record<string, string> {
     : { 'Content-Type': 'application/json' };
 }
 
-const autoSaveDebouncer = new Debouncer(() => saveFlow(), { wait: 2000 });
+// An open Copilot preview is not the user's graph: only Apply or an explicit Save may write it.
+const autoSaveDebouncer = new Debouncer(() => proposalPreview || saveFlow(), { wait: 2000 });
 const saving = new Map<string, Promise<void>>();
 
 function getDraftKey(scope: FlowScope) {
@@ -764,7 +765,13 @@ export async function loadFlow(id: string, signal?: AbortSignal) {
   knownDraft = editable ? getDraftRaw(key) : null;
   const draft = parseDraft(knownDraft);
   flowEditorState.draftConflict = editable && recoveredDrafts(key).length > 0;
-  if (draft && serverVersion !== undefined && draft.serverVersion === serverVersion) {
+  // A draft written while a Copilot preview was open holds an unapplied proposal: recovery only.
+  if (
+    draft &&
+    draft.previewRevision === undefined &&
+    serverVersion !== undefined &&
+    draft.serverVersion === serverVersion
+  ) {
     flowEditorState.flowName = draft.name ?? flow.name;
     flowEditorState.nodes = draft.nodes;
     flowEditorState.edges = draft.edges;

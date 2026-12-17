@@ -399,11 +399,18 @@ it.each(['Apply', 'manual Save', 'autosave'])(
       const actions = render(FlowActionIsland);
       await fireEvent.click(actions.getByRole('button', { name: 'Save changes' }));
     }
-    if (mode === 'autosave') await vi.advanceTimersByTimeAsync(2000);
-    await attempt.committed;
-    attempt.release();
-    expect(received.map((body) => body.expectedUpdatedAt)).toEqual([1, 1]);
-    expect(statuses).toEqual([200, 409]);
+    if (mode === 'autosave') {
+      // An open preview is never autosaved, so there is no stale write to refuse.
+      await vi.advanceTimersByTimeAsync(10_000);
+      attempt.release();
+      expect(received.map((body) => body.expectedUpdatedAt)).toEqual([1]);
+      expect(statuses).toEqual([200]);
+    } else {
+      await attempt.committed;
+      attempt.release();
+      expect(received.map((body) => body.expectedUpdatedAt)).toEqual([1, 1]);
+      expect(statuses).toEqual([200, 409]);
+    }
     expect(await readback()).toMatchObject({
       updated_at: 2,
       nodes: expect.stringContaining('external'),
@@ -668,12 +675,15 @@ it.each(['manual', 'autosave'] as const)(
     const name = ui.getByRole('textbox', { name: 'Flow name' });
     await fireEvent.input(name, { target: { value: 'Next edit in the same view' } });
     const second = holdNextAck();
-    if (mode === 'manual') await save();
-    else {
-      await vi.advanceTimersByTimeAsync(1999);
+    if (mode === 'autosave') {
+      // The edit stays local while the preview is open; only an explicit Save writes it.
+      await vi.advanceTimersByTimeAsync(10_000);
+      second.release();
       expect(statuses).toEqual([200]);
-      await vi.advanceTimersByTimeAsync(1);
+      expect(await readback()).toMatchObject({ updated_at: 2 });
+      return;
     }
+    await save();
     await second.committed;
     second.release();
     expect({
@@ -749,7 +759,7 @@ it.each([undefined, '1', -1, 1.5])(
 );
 
 // Independent mounted/PGlite follow-ups. Append only in a disposable exact-tree export.
-it('advances the same-preview autosave lineage for a newer edit made before the first ack', async () => {
+it('never autosaves an open preview, even with a newer edit, and Apply commits from its source', async () => {
   vi.spyOn(Date, 'now').mockReturnValue(2);
   const modeled = Promise.withResolvers<void>();
   const releaseModel = Promise.withResolvers<void>();
@@ -768,36 +778,20 @@ it('advances the same-preview autosave lineage for a newer edit made before the 
     expect(check()).toBe(true);
   };
   await eventually(() => Boolean(panel.queryByRole('button', { name: 'Apply changes' })));
-  const first = holdNextAck();
-  await vi.advanceTimersByTimeAsync(1999);
+  await vi.advanceTimersByTimeAsync(10_000);
+  const name = ui.getByRole('textbox', { name: 'Flow name' });
+  await fireEvent.input(name, { target: { value: 'Edit during the preview' } });
+  await vi.advanceTimersByTimeAsync(10_000);
   expect(received).toEqual([]);
-  await vi.advanceTimersByTimeAsync(1);
-  await first.committed;
-  try {
-    expect(await readback()).toMatchObject({ updated_at: 2 });
-    const name = ui.getByRole('textbox', { name: 'Flow name' });
-    await fireEvent.input(name, { target: { value: 'Second scheduled save' } });
-    expect(JSON.parse(localStorage.getItem(durableKey) ?? '{}').serverVersion).toBe(1);
-  } finally {
-    first.release();
-  }
-  await eventually(() => !flowEditorState.isSaving);
-  expect(JSON.parse(localStorage.getItem(durableKey) ?? '{}').serverVersion).toBe(2);
-  const second = holdNextAck();
-  await vi.advanceTimersByTimeAsync(1999);
-  expect(statuses).toEqual([200]);
-  await vi.advanceTimersByTimeAsync(1);
-  await second.committed;
-  second.release();
-  await eventually(() => !flowEditorState.isDirty);
-  expect(received.map((body) => body.expectedUpdatedAt)).toEqual([1, 2]);
-  expect(statuses).toEqual([200, 200]);
-  expect(await readback()).toMatchObject({ name: 'Second scheduled save', updated_at: 3 });
+  expect(await readback()).toMatchObject({ updated_at: 1, nodes: '[]' });
   await fireEvent.click(panel.getByRole('button', { name: 'Apply changes' }));
-  await eventually(() => statuses.length === 3);
-  expect(received.map((body) => body.expectedUpdatedAt)).toEqual([1, 2, 1]);
-  expect(statuses).toEqual([200, 200, 409]);
-  expect(await readback()).toMatchObject({ name: 'Second scheduled save', updated_at: 3 });
+  await eventually(() => statuses.length === 1);
+  expect(received.map((body) => body.expectedUpdatedAt)).toEqual([1]);
+  expect(statuses).toEqual([200]);
+  expect(await readback()).toMatchObject({
+    updated_at: 2,
+    nodes: expect.stringContaining('Copilot proposed'),
+  });
 });
 
 it.each(['memory', 'storage'] as const)(
