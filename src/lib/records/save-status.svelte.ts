@@ -114,7 +114,7 @@ export function createSaveStatus(): SaveStatus {
     try {
       await prev;
       if (!current()) {
-        await options.retired?.();
+        if (options.retired) await options.retired();
         throw new SaveOutcomeError('unknown', 'Editing context changed');
       }
       if (failedRevision !== previousFailure)

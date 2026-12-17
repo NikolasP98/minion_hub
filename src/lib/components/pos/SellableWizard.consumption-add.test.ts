@@ -94,7 +94,11 @@ const refused = () => ({
 
 /** P = prod-1 shows i1 qty 6. Save 1 (qty 5) stays in flight; with `queue`, save 2 (qty 7)
  *  waits behind it. Then the editor switches to Q = prod-2 (i2 qty 9). */
-async function switchWithQueuedSave({ queue = true, saveStatus = createSaveStatus() } = {}) {
+async function switchWithQueuedSave({
+  queue = true,
+  saveStatus = createSaveStatus(),
+  beforeSwitch = async (_container: HTMLElement) => {},
+} = {}) {
   let releaseFirst!: () => void;
   let rejectFirst!: () => void;
   const fetchMock = vi.fn().mockImplementationOnce(
@@ -117,6 +121,7 @@ async function switchWithQueuedSave({ queue = true, saveStatus = createSaveStatu
     await fireEvent.input(qty(), { target: { value: '7' } });
     await fireEvent.change(qty(), { target: { value: '7' } });
   }
+  await beforeSwitch(view.container);
   const q = { ...editing, productId: 'prod-2', code: 'Q1', name: 'Otro servicio' };
   await view.rerender({
     ...base,
@@ -259,6 +264,68 @@ describe('SellableWizard: adding an insumo stores it', () => {
     rejectFirst();
     await vi.waitFor(() => expect(toast.toastError).toHaveBeenCalledTimes(1));
     expect(toast.toastError.mock.calls[0][0]).toContain(editing.name);
+    expect(saveStatus.status).toBe('idle');
+  });
+
+  // Review of #1042 (M1): every field rides the same path, not only insumos.
+  it('a price edit queued before a switch reaches its product', async () => {
+    const { view, fetchMock, releaseFirst } = await switchWithQueuedSave({
+      queue: false,
+      beforeSwitch: async (container) => {
+        const price = container.querySelector<HTMLInputElement>(
+          'input[data-assist="sellable.unitPrice"]',
+        )!;
+        await fireEvent.input(price, { target: { value: '150' } });
+        await fireEvent.change(price, { target: { value: '150' } });
+      },
+    });
+    void view;
+    releaseFirst();
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(String(fetchMock.mock.calls[1][0])).toMatch(/\/prod-1$/);
+    expect(bodies(fetchMock)[1]).toEqual({ unitPrice: 150 });
+    expect(toast.toastError).not.toHaveBeenCalled();
+  });
+
+  // Review of #1042 (M2): the record peek remounts the editor per record over ONE shared status.
+  it('in the peek, closing P for Q still sends P its queued rows and names P on failure', async () => {
+    const saveStatus = createSaveStatus();
+    let rejectFirst!: () => void;
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(
+        () => new Promise((resolve) => (rejectFirst = () => resolve(refused()))),
+      );
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({}) });
+    vi.stubGlobal('fetch', fetchMock);
+    const base = props(saveStatus);
+    const p = render(SellableWizard, { props: base });
+    const qty = p.container.querySelector<HTMLInputElement>(
+      '.consumption-row input[type="number"]',
+    )!;
+    await fireEvent.input(qty, { target: { value: '5' } });
+    await fireEvent.change(qty, { target: { value: '5' } });
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    await fireEvent.input(qty, { target: { value: '7' } });
+    await fireEvent.change(qty, { target: { value: '7' } });
+    p.unmount();
+    render(SellableWizard, {
+      props: {
+        ...base,
+        editing: { ...editing, productId: 'prod-2', name: 'Otro servicio' },
+        consumption: [{ finProductId: 'prod-2', itemId: 'i2', qtyPerUnit: 9 }],
+      },
+    });
+    rejectFirst();
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(String(fetchMock.mock.calls[1][0])).toMatch(/\/prod-1$/);
+    expect(bodies(fetchMock)[1]).toEqual({
+      consumption: [{ itemId: 'i1', qtyPerUnit: 7, note: null }],
+    });
+    await vi.waitFor(() => expect(toast.toastError).toHaveBeenCalledTimes(1));
+    expect(toast.toastError.mock.calls[0][0]).toContain(editing.name);
+    // Q's peek header never shows P's outcome.
     expect(saveStatus.status).toBe('idle');
   });
 
