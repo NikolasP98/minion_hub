@@ -299,3 +299,43 @@ You are committed to honesty and accuracy above all else. Follow these rules in 
 ## Open-items ledger (agent handoff)
 
 Finishing a task while leaving ANY open end — unwired implementation, known bug, hardcoded value, missing edge-case handling, skipped/weak test — requires documenting it TWICE before you stop: (1) an in-code `TODO(handoff): <what, why, pointer>` comment at the exact site, and (2) a proposal in minion-meta `proposals/` (new file or append to the matching open one). Undocumented open ends are defects, not shortcuts — the maintenance pipeline (base.minion-ai.org) consumes this ledger; what is not written down never gets fixed.
+
+## GitHub Projects (progress tracking)
+
+Track implementation progress in project 3 (https://github.com/users/NikolasP98/projects/3). Specs and decisions stay in minion-meta. An issue tracks progress only and never replaces a spec.
+
+Issues nest as GitHub sub-issues, five levels deep. Each level has a label of the same name:
+
+- Product (`product`): a product area, meaning a module or plugin, such as WhatsApp, POS or Agent Builder.
+- Feature (`feature`): a user-visible capability, usually one minion-meta spec.
+- Component (`component`): a screen, service or part of a feature.
+- Task (`task`): one PR of about 400 changed lines. Split anything bigger.
+- Subtask (`subtask`): a step inside a Task.
+
+Project fields: Status, Level, Claimed by, Spec (the minion-meta spec path). No automation sets Status, so you set it yourself.
+
+1. Before you write code for a spec, find its Feature issue in the project by spec path or title. If none exists, create it under its Product issue with label `feature`, Level Feature and Spec set. Create the Product or Component issues it needs, then one Task sub-issue per planned PR.
+2. Claim the Task before you start. If its Status is Claimed, In progress or In review and Claimed by names someone else, do not start it: report the overlap to whoever started you. Otherwise set Claimed by to `<agent>/<workspace>/<dispatch id>`, then set Status to In progress.
+3. Split a multi-step Task into Subtask sub-issues. Close each Subtask when you finish it.
+4. Put `Closes #<task>` in the PR body. Set Status to In review when the PR is ready. Set Blocked and comment the reason while you wait on something. Set Done and close the issue when the PR merges.
+5. When a feature spans the hub and the gateway, its Feature issue lives in the repo with most of the work. Its Task sub-issues may sit in the other repo (gateway: `NikolasP98/minion-ai`, project 4).
+6. `NikolasP98/minion_hub` is public, so its issues are public. Never put security weaknesses, customer or patient names, production hostnames or addresses, or credentials in a hub issue. Track that work as an issue in `NikolasP98/minion-ai` (private), and add it to the hub project if needed.
+
+```sh
+REPO=NikolasP98/minion_hub P=PVT_kwHOASsmI84BwPyf PARENT=<component issue number>
+# Read a Task's claim (the default list limit is 30, so keep --limit)
+gh project item-list 3 --owner NikolasP98 --format json --limit 500 --jq ".items[] | select(.content.repository==\"$REPO\" and .content.number==<task number>) | {status, \"claimed by\": .[\"claimed by\"]}"
+# Create a Task, attach it to its Component, add it to the project, claim it
+URL=$(gh issue create -R $REPO --label task --title "<what this PR does>" --body "Spec: <minion-meta spec path>")
+gh api repos/$REPO/issues/$PARENT/sub_issues -F sub_issue_id=$(gh api repos/$REPO/issues/${URL##*/} --jq .id)
+ITEM=$(gh project item-add 3 --owner NikolasP98 --url $URL --format json --jq .id)
+gh project item-edit --project-id $P --id $ITEM --field-id PVTSSF_lAHOASsmI84BwPyfzhuM2o0 --single-select-option-id b390cf76 # Level: Task
+gh project item-edit --project-id $P --id $ITEM --field-id PVTF_lAHOASsmI84BwPyfzhuM2o4 --text "<agent>/<workspace>/<dispatch id>"
+gh project item-edit --project-id $P --id $ITEM --field-id PVTSSF_lAHOASsmI84BwPyfzhuM2kc --single-select-option-id d64d2dd1 # Status: In progress
+```
+
+Field ids for `gh project item-edit` in project 3:
+
+- Status `PVTSSF_lAHOASsmI84BwPyfzhuM2kc`: Todo `dec744e5`, Claimed `5783355b`, In progress `d64d2dd1`, In review `fd4da1e4`, Blocked `e3c4d923`, Done `aa4aeaca`
+- Level `PVTSSF_lAHOASsmI84BwPyfzhuM2o0`: Product `5d1ea872`, Feature `297c74e7`, Component `e9319ee2`, Task `b390cf76`, Subtask `fb6f9390`
+- Claimed by `PVTF_lAHOASsmI84BwPyfzhuM2o4` (text), Spec `PVTF_lAHOASsmI84BwPyfzhuM2p0` (text)
