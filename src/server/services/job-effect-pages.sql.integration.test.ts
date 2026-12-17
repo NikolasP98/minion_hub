@@ -53,6 +53,7 @@ import {
   type PageHandle,
   type LoadedPageSource,
 } from './job-effect-pages.service';
+import { pruneFinishedJobPayloads } from './job-payload-retention';
 
 type Client = ReturnType<typeof postgres>;
 const context = new AsyncLocalStorage<Client>();
@@ -253,6 +254,7 @@ beforeAll(async () => {
     '20260909090300_job_effect_receipts.sql',
     '20260909090400_job_request_manifest.sql',
     '20260909090500_job_effect_page_batches.sql',
+    '20261217140000_job_effect_payload_retention.sql',
   ]) {
     const ddl = readFileSync(
       new URL(`../../../supabase/migrations/${file}`, import.meta.url),
@@ -1948,5 +1950,239 @@ describe('native immediate actor liveness', () => {
       (await owner`select state from job_effect_batches where id=${old.batch.id}`)[0]!.state,
     ).toBe('reserved');
     expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('native finished payload retention (spec 206)', () => {
+  const DAY = 86_400_000;
+  async function endJob(
+    jobId: string,
+    days: number,
+    status: 'done' | 'failed' | 'cancelled' = 'done',
+  ) {
+    const at = Date.now() - days * DAY;
+    // A cancelled job never records finished_at; its last update is when it ended.
+    await owner`update bg_jobs set status=${status},lease_until=0,updated_at=${at},
+      finished_at=${status === 'cancelled' ? null : at} where id=${jobId}`;
+  }
+  /** One owner statement, optionally under the retention session label. */
+  function retained(statement: string, label = true) {
+    return owner.begin(async (tx) => {
+      if (label) await tx`select set_config('app.job_effect_retention','v1',true)`;
+      await tx.unsafe(statement);
+    });
+  }
+  async function publishedPage(name = 'A') {
+    const value = input([source(name)], `page-${name}`);
+    await documents(value.sources);
+    const jobId = await newJob(),
+      page = await bind(jobId, value);
+    await step(jobId, async (_job, execution) => {
+      await runJobPageEmbeddings(execution, scope(), page, value.sources, guard(value.sources));
+      expect((await publish(execution, page, value)).replayed).toBe(false);
+    });
+    const [batch] = await owner`select id from job_effect_batches where dispatch_job_id=${jobId}`;
+    return { jobId, page, value, batchId: batch!.id as string };
+  }
+  /** A newer source revision re-binds the head, so the old unit can never be required again. */
+  async function moveHead(name = 'A') {
+    const changed = input([source(name, 1, `${name}-changed`)], `page-${name}-2`);
+    await documents(changed.sources);
+    await bind(await newJob(), changed);
+  }
+  const rows = () =>
+    owner`select 'page' as kind, to_jsonb(p) as row from job_effect_pages p
+      union all select 'batch', to_jsonb(b) from job_effect_batches b
+      union all select 'unit', to_jsonb(u) from job_effect_units u order by 1, 2`;
+
+  it('stores only the page position and a progress digest while the job cursor keeps the full progress', async () => {
+    const value = input([source('A')]);
+    await documents(value.sources);
+    const conversations = Array.from({ length: 500 }, (_, i) => ({
+      channel: 'whatsapp',
+      accountId: 'default',
+      chatId: `chat-${i}`,
+      months: [],
+    }));
+    const next = { kind: 'dirty', conversations, next: 3, failures: ['x'], attempts: 0 };
+    const jobId = await newJob(),
+      page = await bind(jobId, value);
+    await step(jobId, async (_job, execution) => {
+      await runJobPageEmbeddings(execution, scope(), page, value.sources, guard(value.sources));
+      expect((await publish(execution, page, value, next)).replayed).toBe(false);
+      expect(await jobEffectPageAdvanceResult(execution, scope(), page)).toEqual({
+        done: false,
+        cursor: next,
+      });
+    });
+    const [row] =
+      await owner`select completion, pg_column_size(completion) as size from job_effect_pages where job_id=${jobId}`;
+    expect(row!.completion).toEqual({
+      kind: 'dirty',
+      next: 3,
+      attempts: 0,
+      progressSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
+    expect(row!.size).toBeLessThan(1024);
+    const [job] = await owner`select cursor from bg_jobs where id=${jobId}`;
+    expect(JSON.parse(job!.cursor).conversations).toHaveLength(500);
+  });
+
+  it('binds, embeds, publishes and replays pages without SELECT on the stored payload', async () => {
+    const columns =
+      'id,tenant_id,job_id,page_key,manifest_hash,descriptor,state,created_at,updated_at';
+    await owner.unsafe(`REVOKE SELECT ON job_effect_pages FROM app_ledger;
+      GRANT SELECT (${columns}) ON job_effect_pages TO app_ledger`);
+    try {
+      const value = input([source('A')]);
+      await documents(value.sources);
+      const jobId = await newJob(),
+        page = await bind(jobId, value);
+      await step(jobId, async (_job, execution) => {
+        expect(await loadJobEffectPage(execution, scope(), 'page-1')).toMatchObject({
+          state: 'bound',
+        });
+        await runJobPageEmbeddings(execution, scope(), page, value.sources, guard(value.sources));
+        expect((await publish(execution, page, value)).replayed).toBe(false);
+        expect(await publish(execution, page, value)).toEqual({ replayed: true });
+        expect(await bindJobEffectPage(execution, scope(), value, guard(value.sources))).toEqual(
+          page,
+        );
+        expect(await jobEffectPageAdvanceResult(execution, scope(), page)).toEqual({
+          done: false,
+          cursor: { retained: 'original', page: 1 },
+        });
+      });
+    } finally {
+      await owner.unsafe(`REVOKE SELECT (${columns}) ON job_effect_pages FROM app_ledger;
+        GRANT SELECT ON job_effect_pages TO app_ledger`);
+    }
+  });
+
+  it('blanks a finished page only under the label, only to the receipt, only 30 days after its job ended', async () => {
+    const { jobId, page, value } = await publishedPage();
+    const id = page.id;
+    const blank = `update job_effect_pages set completion='{"retained":true}'::jsonb,updated_at=now() where id='${id}'`;
+    const before = await rows();
+    await expect(retained(blank)).rejects.toMatchObject({ code: '23514' }); // job not terminal
+    await endJob(jobId, 29);
+    await expect(retained(blank)).rejects.toMatchObject({ code: '23514' });
+    await endJob(jobId, 31);
+    await expect(retained(blank, false)).rejects.toMatchObject({ code: '23514' });
+    for (const statement of [
+      `update job_effect_pages set completion='{"retained":true}'::jsonb,descriptor=jsonb_set(descriptor,'{pipelineVersion}','"x"') where id='${id}'`,
+      `update job_effect_pages set completion='{"retained":true}'::jsonb,page_key='other' where id='${id}'`,
+      `update job_effect_pages set state='bound',completion=null where id='${id}'`,
+      `update job_effect_pages set completion='{"other":1}'::jsonb where id='${id}'`,
+      `delete from job_effect_pages where id='${id}'`,
+    ])
+      await expect(retained(statement)).rejects.toMatchObject({ code: '23514' });
+    expect(await rows()).toEqual(before);
+
+    await retained(blank);
+    const [after] =
+      await owner`select completion, to_jsonb(p)-array['completion','updated_at'] as rest from job_effect_pages p where id=${id}`;
+    const [was] = before.filter((r) => r.kind === 'page');
+    expect(after!.completion).toEqual({ retained: true });
+    const { completion: _c, updated_at: _u, ...rest } = was!.row as Record<string, unknown>;
+    expect(after!.rest).toEqual(rest);
+
+    // A requeued job replays the retained page and resumes from its own cursor.
+    await owner`update bg_jobs set status='queued' where id=${jobId}`;
+    await step(jobId, async (_job, execution) => {
+      expect(await publish(execution, page, value)).toEqual({ replayed: true });
+      expect(await jobEffectPageAdvanceResult(execution, scope(), page)).toEqual({
+        done: false,
+        cursor: { retained: 'original', page: 1 },
+      });
+    });
+  });
+
+  it('prunes a batch only from received, under the label, 30 days after its job ended, once every unit head moved on', async () => {
+    const { jobId, batchId } = await publishedPage();
+    const prune = `update job_effect_batches set state='pruned',result=null,updated_at=now() where id='${batchId}'`;
+    await endJob(jobId, 31);
+    await expect(retained(prune)).rejects.toMatchObject({ code: '23514' }); // vector still reusable
+    await moveHead();
+    await endJob(jobId, 29);
+    await expect(retained(prune)).rejects.toMatchObject({ code: '23514' });
+    await endJob(jobId, 31);
+    await expect(retained(prune, false)).rejects.toMatchObject({ code: '23514' });
+    for (const statement of [
+      `update job_effect_batches set state='pruned' where id='${batchId}'`,
+      `update job_effect_batches set result=null where id='${batchId}'`,
+      `update job_effect_batches set state='pruned',result=null,descriptor=jsonb_set(descriptor,'{model}','"x"') where id='${batchId}'`,
+      `update job_effect_batches set state='pruned',result=null,dispatch_generation=dispatch_generation+1 where id='${batchId}'`,
+      `delete from job_effect_batches where id='${batchId}'`,
+    ])
+      await expect(retained(statement)).rejects.toMatchObject({ code: '23514' });
+    const units = await owner`select to_jsonb(u) as row from job_effect_units u order by id`;
+
+    await retained(prune);
+    expect(
+      (await owner`select state, result from job_effect_batches where id=${batchId}`)[0],
+    ).toEqual({ state: 'pruned', result: null });
+    expect(await owner`select to_jsonb(u) as row from job_effect_units u order by id`).toEqual(
+      units,
+    );
+    // Pruned is terminal: no refill, no release of its placements.
+    await expect(
+      retained(
+        `update job_effect_batches set state='received',result='${JSON.stringify([Array(1536).fill(1)])}'::jsonb where id='${batchId}'`,
+      ),
+    ).rejects.toMatchObject({ code: '23514' });
+    await expect(
+      guardedSql(async (tx) => {
+        await tx.execute(
+          sql`update job_effect_units set batch_id=null,vector_index=null where batch_id=${batchId}`,
+        );
+      }),
+    ).rejects.toMatchObject({ cause: { code: '23514' } });
+  });
+
+  it('never prunes a reserved batch', async () => {
+    const old = await reserveWithoutDispatch(input([source('A')]));
+    await moveHead();
+    await endJob(old.jobId, 31);
+    await expect(
+      retained(`update job_effect_batches set state='pruned' where id='${old.batch.id}'`),
+    ).rejects.toMatchObject({ code: '23514' });
+  });
+
+  it('dry-runs, blanks only eligible payloads in small batches and changes nothing on a second run', async () => {
+    const gone = await publishedPage('A'),
+      reusable = await publishedPage('B'),
+      recent = await publishedPage('C');
+    await moveHead('A');
+    await endJob(gone.jobId, 40, 'cancelled');
+    await endJob(reusable.jobId, 40, 'failed');
+    await endJob(recent.jobId, 5);
+    const before = await rows();
+    expect(await pruneFinishedJobPayloads(getCoreDb())).toMatchObject({
+      applied: false,
+      pages: { rows: 2 },
+      batches: { rows: 1, keptReusable: 1 },
+    });
+    expect(await rows()).toEqual(before);
+
+    expect(
+      await pruneFinishedJobPayloads(getCoreDb(), { apply: true, batchSize: 1 }),
+    ).toMatchObject({ applied: true, pages: { rows: 2 }, batches: { rows: 1, keptReusable: 1 } });
+    const pages =
+      await owner`select job_id, completion from job_effect_pages where state='published'`;
+    const byJob = new Map(pages.map((p) => [p.job_id as string, p.completion]));
+    expect(byJob.get(gone.jobId)).toEqual({ retained: true });
+    expect(byJob.get(reusable.jobId)).toEqual({ retained: true });
+    expect(byJob.get(recent.jobId)).not.toEqual({ retained: true });
+    const batches = await owner`select id, state from job_effect_batches`;
+    expect(Object.fromEntries(batches.map((b) => [b.id, b.state]))).toEqual({
+      [gone.batchId]: 'pruned',
+      [reusable.batchId]: 'received',
+      [recent.batchId]: 'received',
+    });
+    expect(await pruneFinishedJobPayloads(getCoreDb(), { apply: true })).toMatchObject({
+      pages: { rows: 0 },
+      batches: { rows: 0 },
+    });
   });
 });

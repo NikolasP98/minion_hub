@@ -1,0 +1,128 @@
+/**
+ * ONE-TIME night cleanup (meta spec 206): give the hub database back the space held by
+ * finished job payloads, then rewrite the tables so the space is released.
+ *
+ *   bun --no-env-file scripts/ops/hub-db-slim.ts --target <project ref or host> --dry-run
+ *   bun --no-env-file scripts/ops/hub-db-slim.ts --target <project ref or host> --apply
+ *
+ * Reads SUPABASE_DB_URL. Refuses to run unless the URL contains --target. A Supabase
+ * pooler URL is switched to its session port (5432): VACUUM and a read-only transaction
+ * need one server session.
+ *
+ * --dry-run (the default) runs inside a READ ONLY transaction and prints only counts and
+ * sizes. --apply:
+ *   1. blanks finished job payloads through the same retention path as the retention
+ *      tick (`job-payload-retention.ts`): batches of 200 rows, 60 s statement timeout;
+ *   2. VACUUM FULL job_effect_pages, job_effect_batches, knowledge_chunks (one table per
+ *      statement, each with a lock timeout so it never queues the app behind it);
+ *   3. prints rows changed and table sizes before and after.
+ * Idempotent: a second --apply changes 0 rows (the VACUUM step still runs).
+ */
+import postgres from 'postgres';
+import { drizzle } from 'drizzle-orm/postgres-js';
+import { sql } from 'drizzle-orm';
+import {
+  pruneFinishedJobPayloads,
+  type RetentionDb,
+} from '../../src/server/services/job-payload-retention';
+
+export const TABLES = ['job_effect_pages', 'job_effect_batches', 'knowledge_chunks'] as const;
+const MB = 1024 * 1024;
+const mb = (bytes: number) => `${(bytes / MB).toFixed(1)} MB`;
+
+export function sessionUrl(raw: string, target: string): URL {
+  if (!target || !raw.includes(target)) throw new Error('SUPABASE_DB_URL does not match --target');
+  const url = new URL(raw);
+  if (url.hostname.endsWith('pooler.supabase.com')) url.port = '5432';
+  return url;
+}
+
+type Exec = { execute(query: ReturnType<typeof sql>): PromiseLike<unknown> };
+async function sizes(db: Exec) {
+  const rows = [
+    ...((await db.execute(sql`select c.relname as table, pg_total_relation_size(c.oid)::bigint as total,
+      coalesce(pg_total_relation_size(nullif(c.reltoastrelid, 0)), 0)::bigint as toast
+      from pg_class c where c.relnamespace = 'public'::regnamespace
+        and c.relname in ('job_effect_pages','job_effect_batches','knowledge_chunks') order by 1`)) as Iterable<{
+      table: string;
+      total: string | number;
+      toast: string | number;
+    }>),
+  ];
+  return Object.fromEntries(
+    rows.map((r) => [r.table, { total: Number(r.total), toast: Number(r.toast) }]),
+  );
+}
+function printSizes(label: string, value: Awaited<ReturnType<typeof sizes>>) {
+  console.log(`\n${label}`);
+  for (const table of TABLES) {
+    const size = value[table];
+    if (size)
+      console.log(
+        `  ${table.padEnd(20)} ${mb(size.total).padStart(12)}  (toast ${mb(size.toast)})`,
+      );
+  }
+}
+
+async function main(argv: string[]) {
+  const apply = argv.includes('--apply');
+  if (apply && argv.includes('--dry-run')) throw new Error('Choose --dry-run or --apply');
+  const target = argv[argv.indexOf('--target') + 1] ?? '';
+  const raw = process.env.SUPABASE_DB_URL;
+  if (!raw) throw new Error('SUPABASE_DB_URL is required');
+  const url = sessionUrl(raw, argv.includes('--target') ? target : '');
+  console.log(`target ${url.hostname}:${url.port}${url.pathname} (${apply ? 'APPLY' : 'dry run'})`);
+  const client = postgres(url.href, { max: 1, prepare: false, onnotice: () => undefined });
+  const db = drizzle(client);
+  try {
+    if (!apply) {
+      await db.transaction(
+        async (tx) => {
+          printSizes('table sizes now', await sizes(tx));
+          const plan = await pruneFinishedJobPayloads(tx as unknown as RetentionDb);
+          console.log('\nwould change (sizes are stored, compressed bytes)');
+          console.log(
+            `  job_effect_pages    ${plan.pages.rows} rows   ${mb(plan.pages.bytes)} of payload`,
+          );
+          console.log(
+            `  job_effect_batches  ${plan.batches.rows} rows   ${mb(plan.batches.bytes)} of payload` +
+              `   (kept, still reusable: ${plan.batches.keptReusable})`,
+          );
+        },
+        { accessMode: 'read only' },
+      );
+      return;
+    }
+    const before = await sizes(db);
+    printSizes('table sizes before', before);
+    const result = await pruneFinishedJobPayloads(db as unknown as RetentionDb, { apply: true });
+    console.log('\nchanged');
+    console.log(
+      `  job_effect_pages    ${result.pages.rows} rows   ${mb(result.pages.bytes)} of payload blanked`,
+    );
+    console.log(
+      `  job_effect_batches  ${result.batches.rows} rows   ${mb(result.batches.bytes)} of payload pruned`,
+    );
+    for (const table of TABLES) {
+      const started = Date.now();
+      await client.unsafe(`set lock_timeout = '15s'; set statement_timeout = 0`);
+      await client.unsafe(`vacuum (full, analyze) public.${table}`);
+      console.log(`  vacuum full ${table}: ${((Date.now() - started) / 1000).toFixed(1)} s`);
+    }
+    const after = await sizes(db);
+    printSizes('table sizes after', after);
+    for (const table of TABLES)
+      console.log(
+        `  freed ${table}: ${mb((before[table]?.total ?? 0) - (after[table]?.total ?? 0))}`,
+      );
+  } finally {
+    await client.end({ timeout: 5 });
+  }
+}
+
+if (import.meta.main) {
+  main(process.argv.slice(2)).catch((error) => {
+    console.error(error instanceof Error ? error.message : error);
+    process.exit(1);
+  });
+}

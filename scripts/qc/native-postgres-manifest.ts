@@ -472,6 +472,12 @@ export const NATIVE_POSTGRES_MANIFEST = {
       file: 'src/server/services/job-effect-pages.sql.integration.test.ts',
       minimumAssertions: 48,
       requiredBehaviors: [
+        'native finished payload retention (spec 206) stores only the page position and a progress digest while the job cursor keeps the full progress',
+        'native finished payload retention (spec 206) binds, embeds, publishes and replays pages without SELECT on the stored payload',
+        'native finished payload retention (spec 206) blanks a finished page only under the label, only to the receipt, only 30 days after its job ended',
+        'native finished payload retention (spec 206) prunes a batch only from received, under the label, 30 days after its job ended, once every unit head moved on',
+        'native finished payload retention (spec 206) never prunes a reserved batch',
+        'native finished payload retention (spec 206) dry-runs, blanks only eligible payloads in small batches and changes nothing on a second run',
         'native page effects and actual embedding transport packs changed units across documents and preserves per-page publication replay',
         'native page effects and actual embedding transport reuses B from a received A/B response while a new B/C page publishes independently',
         'native page effects and actual embedding transport rejects a changed full manifest even when required chunks are unchanged',

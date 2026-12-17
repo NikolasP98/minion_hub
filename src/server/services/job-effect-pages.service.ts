@@ -73,7 +73,8 @@ export type PageDescriptor = {
   sources: SourceDescriptor[];
 };
 type Progress = Record<string, unknown>;
-type PageRow = typeof jobEffectPages.$inferSelect;
+/** Page reads never load the stored progress payload (spec 206). */
+type PageRow = Omit<typeof jobEffectPages.$inferSelect, 'completion'>;
 type UnitRow = typeof jobEffectUnits.$inferSelect;
 type BatchRow = typeof jobEffectBatches.$inferSelect;
 type BatchMeta = Omit<BatchRow, 'result'>;
@@ -141,6 +142,29 @@ function bounded(value: unknown, maximum: number): value is string {
 }
 function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+const pageColumns = {
+  id: jobEffectPages.id,
+  tenantId: jobEffectPages.tenantId,
+  jobId: jobEffectPages.jobId,
+  pageKey: jobEffectPages.pageKey,
+  manifestHash: jobEffectPages.manifestHash,
+  descriptor: jobEffectPages.descriptor,
+  state: jobEffectPages.state,
+  createdAt: jobEffectPages.createdAt,
+  updatedAt: jobEffectPages.updatedAt,
+};
+/** What a published page keeps: its own position (scalar progress fields) and a digest of
+ * the full progress. The full progress is the job cursor, written in the same transaction. */
+function pageReceipt(value: Progress): Progress {
+  const position = Object.entries(value).filter(
+    ([, item]) =>
+      item === null ||
+      typeof item === 'number' ||
+      typeof item === 'boolean' ||
+      (typeof item === 'string' && item.length <= 256),
+  );
+  return { ...Object.fromEntries(position), progressSha256: hash(value) };
 }
 function progress(value: unknown): Progress {
   if (!object(value)) return conflict('Invalid page progress');
@@ -454,7 +478,7 @@ async function pageRow(
 ): Promise<PageRow> {
   validHandle(page);
   const query = tx
-    .select()
+    .select(pageColumns)
     .from(jobEffectPages)
     .where(
       and(
@@ -507,7 +531,7 @@ export async function loadJobEffectPage(execution: JobExecution, scope: OrgScope
   if (!bounded(pageKey, 160)) conflict('Invalid page key');
   return withOwnedJobScope(execution, scope, async (tx) => {
     const [row] = await tx
-      .select()
+      .select(pageColumns)
       .from(jobEffectPages)
       .where(
         and(
@@ -542,7 +566,7 @@ export async function bindJobEffectPage(
   const id = hash([scope.tenantId, execution.jobId, validated.input.pageKey]);
   return withOwnedJobScope(execution, scope, async (tx, current) => {
     const [existing] = await tx
-      .select()
+      .select(pageColumns)
       .from(jobEffectPages)
       .where(and(eq(jobEffectPages.id, id), eq(jobEffectPages.tenantId, scope.tenantId)));
     if (existing) {
@@ -722,20 +746,17 @@ export function withJobEffectPage<T>(
     value: await operation(tx, current),
   }));
 }
-/** A page publication is not whole-job completion. The corpus adopter decides final done. */
+/** A page publication is not whole-job completion. The corpus adopter decides final done.
+ * Publication writes its progress to the job cursor in the same transaction, so the job's
+ * own cursor is the resume point whether or not this page is published. */
 export function jobEffectPageAdvanceResult(
   execution: JobExecution,
   scope: OrgScope,
   page: PageHandle,
 ): Promise<AdvanceResult> {
   return withOwnedJobScope(execution, scope, async (tx, current) => {
-    const row = await pageRow(tx, execution, page);
-    return {
-      value: {
-        done: false,
-        cursor: row.state === 'published' ? progress(row.completion) : cursor(current),
-      },
-    };
+    await pageRow(tx, execution, page);
+    return { value: { done: false, cursor: cursor(current) } };
   });
 }
 const batchColumns = {
@@ -1480,7 +1501,7 @@ export async function commitJobEffectPage<T>(
           );
       await tx
         .update(jobEffectPages)
-        .set({ state: 'published', completion, updatedAt: new Date() })
+        .set({ state: 'published', completion: pageReceipt(completion), updatedAt: new Date() })
         .where(
           and(
             eq(jobEffectPages.id, page.id),
