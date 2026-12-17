@@ -70,12 +70,29 @@ it('a telemetry failure still runs the job payload retention and answers 500', a
   });
 });
 
-it('a job payload failure answers 500 after telemetry ran', async () => {
+it('telemetry still runs after a job payload failure, and the tick answers 500', async () => {
   boundary.payloads.mockRejectedValue(new Error('statement timeout'));
   const response = await applyTick(event(APPLY_PATH, AUTH));
   expect(boundary.telemetry).toHaveBeenCalledWith({ apply: true });
   expect(response.status).toBe(500);
   expect(await response.json()).toMatchObject({ jobPayloads: { error: 'statement timeout' } });
+});
+
+it('finishes the job payload prune before the unbounded telemetry delete starts', async () => {
+  // A telemetry delete that outlives the function limit must not starve the payload prune.
+  const order: string[] = [];
+  boundary.payloads.mockImplementation(async () => {
+    order.push('payloads:start');
+    await Promise.resolve();
+    order.push('payloads:end');
+    return { pages: { rows: 3 }, batches: { rows: 1 } };
+  });
+  boundary.telemetry.mockImplementation(async () => {
+    order.push('telemetry:start');
+    return { now: 1, applied: true, tiers: [], total: 0 };
+  });
+  await applyTick(event(APPLY_PATH, AUTH));
+  expect(order).toEqual(['payloads:start', 'payloads:end', 'telemetry:start']);
 });
 
 it('Vercel runs the apply tick once a day outside the 01:00-02:30 Lima maintenance window', () => {

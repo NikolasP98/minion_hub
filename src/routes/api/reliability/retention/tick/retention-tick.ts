@@ -7,19 +7,17 @@ const failure = (e: unknown) => ({ error: e instanceof Error ? e.message : Strin
 
 /**
  * Shared body of `/api/reliability/retention/tick` (dry run unless `?apply=1`) and
- * `/tick/apply` (the daily Vercel cron). Two independent prunes: telemetry in the legacy
- * Turso tables, and finished background-job payloads 30 days after the job ended (meta
- * spec 206, `job-payload-retention.ts`, at most 10 batches of 200 rows per tick). One
- * failing never skips the other; any failure answers 500 so it shows in the cron log.
+ * `/tick/apply` (the daily Vercel cron). Two independent prunes, in this order: finished
+ * background-job payloads 30 days after the job ended (meta spec 206,
+ * `job-payload-retention.ts`, at most 10 batches of 200 rows per tick), then telemetry in
+ * the legacy Turso tables. One failing never skips the other; any failure answers 500 so
+ * it shows in the cron log.
  * Callers check the cron secret first.
  */
 export async function retentionTick(apply: boolean): Promise<Response> {
   let failed = false;
-  const telemetry = await runRetention({ apply }).catch((e: unknown) => {
-    failed = true;
-    console.error('[retention] telemetry prune failed', e);
-    return failure(e);
-  });
+  // Bounded payload prune first: the telemetry DELETE has no row cap, and if it outlived the
+  // function limit it would otherwise starve the payload prune every day.
   const jobPayloads = await pruneFinishedJobPayloads(getCoreDb(), { apply, maxBatches: 10 }).catch(
     (e: unknown) => {
       failed = true;
@@ -27,5 +25,10 @@ export async function retentionTick(apply: boolean): Promise<Response> {
       return failure(e);
     },
   );
+  const telemetry = await runRetention({ apply }).catch((e: unknown) => {
+    failed = true;
+    console.error('[retention] telemetry prune failed', e);
+    return failure(e);
+  });
   return json({ telemetry, jobPayloads }, { status: failed ? 500 : 200 });
 }
