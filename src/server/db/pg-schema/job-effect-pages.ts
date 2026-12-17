@@ -73,7 +73,7 @@ export const jobEffectBatches = pgTable(
     ),
     check(
       'job_effect_batches_shape',
-      sql`(((${t.state} IN ('reserved','abandoned_unsent') AND ${t.dispatchJobId} IS NULL AND ${t.dispatchGeneration} IS NULL AND ${t.result} IS NULL) OR (${t.state} IN ('admitted','received') AND length(${t.dispatchJobId}) BETWEEN 1 AND 256 AND ${t.dispatchGeneration}>=0 AND ((${t.state}='admitted' AND ${t.result} IS NULL) OR (${t.state}='received' AND public.job_effect_vectors_valid(${t.result},${t.count}))))) AND ((${t.state}='abandoned_unsent' AND length(${t.abandonmentReason}) BETWEEN 1 AND 160) OR (${t.state}<>'abandoned_unsent' AND ${t.abandonmentReason} IS NULL))) IS TRUE`,
+      sql`(((${t.state} IN ('reserved','abandoned_unsent') AND ${t.dispatchJobId} IS NULL AND ${t.dispatchGeneration} IS NULL AND ${t.result} IS NULL) OR (${t.state} IN ('admitted','received','pruned') AND length(${t.dispatchJobId}) BETWEEN 1 AND 256 AND ${t.dispatchGeneration}>=0 AND ((${t.state}='admitted' AND ${t.result} IS NULL) OR (${t.state}='received' AND public.job_effect_vectors_valid(${t.result},${t.count})) OR (${t.state}='pruned' AND ${t.result} IS NULL)))) AND ((${t.state}='abandoned_unsent' AND length(${t.abandonmentReason}) BETWEEN 1 AND 160) OR (${t.state}<>'abandoned_unsent' AND ${t.abandonmentReason} IS NULL))) IS TRUE`,
     ),
   ],
 );

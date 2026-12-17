@@ -210,6 +210,7 @@ beforeAll(async () => {
     '20260909090300_job_effect_receipts.sql',
     '20260909090400_job_request_manifest.sql',
     '20260909090500_job_effect_page_batches.sql',
+    '20261217140000_job_effect_payload_retention.sql',
     '20260702120000_brains.sql',
     '20260721210000_unified_brain_corpus.sql',
     '20260723010000_brain_vector_outbox.sql',
