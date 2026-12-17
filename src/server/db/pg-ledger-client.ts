@@ -2,6 +2,7 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import { sql } from 'drizzle-orm';
 import { messages } from '@minion-stack/db/pg';
 import { getPgClient } from './pg-pool';
+import { serializeRawDates } from './pg-client';
 
 type LedgerDb = ReturnType<typeof drizzle<{ messages: typeof messages }>>;
 
@@ -12,7 +13,9 @@ let _db: LedgerDb | null = null;
 
 function getLedgerDb(): LedgerDb {
   if (_db) return _db;
-  _db = drizzle(getPgClient(), { schema: { messages } });
+  const client = getPgClient();
+  _db = drizzle(client, { schema: { messages } });
+  serializeRawDates(client);
   return _db;
 }
 

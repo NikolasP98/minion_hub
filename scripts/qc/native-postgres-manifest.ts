@@ -1428,6 +1428,14 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'renewal a connection approved over 180 days ago cannot renew',
       ],
     },
+    {
+      file: 'src/server/services/pos/sale-appointments.sql.integration.test.ts',
+      minimumAssertions: 1,
+      exactAssertions: true,
+      requiredBehaviors: [
+        'POS client account appointments on postgres.js lists the client appointment within the date window instead of failing on Date params',
+      ],
+    },
   ],
 } as const satisfies Record<NativePostgresLane, readonly NativePostgresAdmission[]>;
 
