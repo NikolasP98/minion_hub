@@ -751,7 +751,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
   'qa-native': [
     {
       file: 'src/server/services/booking-completion.sql.integration.test.ts',
-      minimumAssertions: 8,
+      minimumAssertions: 13,
       exactAssertions: true,
       requiredBehaviors: [
         'booking completion freshness against PostgreSQL old dialog after a service correction: 409 completion_stale, no status, log, draft, release or ledger',
