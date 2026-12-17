@@ -23,6 +23,7 @@
   import { SELLABLE_FORM } from '$lib/assistant/catalog';
   import { SaveOutcomeError, type SaveStatus } from '$lib/records/save-status.svelte';
   import { tryUseActions } from '$lib/services/actions/context';
+  import { createSellableAutosave } from './sellable-autosave.svelte';
   import {
     requireOk,
     runCompoundMutation,
@@ -224,18 +225,12 @@
     tagIds = e?.tags ?? [];
   });
 
-  // The edit route reuses this editor across products: on a switch, the previous
-  // product's saves no longer speak for this page (reset also fences their runs).
-  let statusProductId: string | undefined;
-  let productSwitches = 0;
-  $effect(() => {
-    const id = editing?.productId;
-    if (statusProductId !== undefined && id !== statusProductId) {
-      productSwitches++;
-      saveStatus?.reset();
-    }
-    statusProductId = id;
-  });
+  // The edit route reuses this editor across products and the peek remounts it: a save
+  // queued for one product still reaches it, and never reads or touches another's form.
+  const autosave = createSellableAutosave(
+    () => saveStatus,
+    () => editing,
+  );
 
   // Auto-suggest the code from the name until the user edits it manually.
   $effect(() => {
@@ -480,77 +475,59 @@
           ? { category: value.trim() || null }
           : { code: value.trim() };
     const productId = editing.productId;
-    void saveStatus.run(() => saveSellable(productId, patch)).catch(() => {});
+    autosave(() => saveSellable(productId, patch));
   }
 
   function autosaveKind(next: 'service' | 'product') {
     if (!editing || !saveStatus) return;
     const productId = editing.productId;
     const previous = editing.kind === 'product' ? 'product' : 'service';
-    void saveStatus
-      .run(async () => {
-        try {
-          await saveSellable(productId, { kind: next });
-        } catch (e) {
-          // A refused flip (service components) rolls the control back.
-          if (editing?.productId !== productId) throw e;
-          source = previous;
-          toastError(e instanceof Error ? e.message : String(e));
-          throw e;
-        }
-      })
-      .catch(() => {});
+    const write = () => saveSellable(productId, { kind: next });
+    autosave(write, async (isCurrent) => {
+      try {
+        await write();
+      } catch (e) {
+        // A refused flip (service components) rolls the control back.
+        if (!isCurrent()) throw e;
+        source = previous;
+        toastError(e instanceof Error ? e.message : String(e));
+        throw e;
+      }
+    });
   }
 
   function autosaveConsumption() {
     if (!editing || !saveStatus) return;
-    const { productId, name } = editing;
-    const scope = actions?.scopeVersion;
-    // The edit route reuses this editor across products: a save queued for one never reads,
-    // or touches, the list once the editor shows another.
-    const isCurrent = () => editing?.productId === productId;
+    const productId = editing.productId;
     // Queue-time copy of this product's rows: still owed to it if the editor moves on first.
     const queued = consumptionPayload();
-    const switchesAtQueue = productSwitches;
-    let settled = false;
-    const retired = async () => {
-      if (actions?.scopeVersion !== scope) return; // another org: nothing is sent
-      await saveSellable(productId, { consumption: queued });
-      settled = true;
-    };
-    // Built when the save runs, not when it is queued: a Retry sends what the list shows.
-    const save = async () => {
-      const sent = rows.map((r) => ({ ...r, qtyPerUnit: String(qtyOf(r)) }));
-      const consumption = consumptionPayload();
-      try {
-        await saveSellable(productId, { consumption });
-      } catch (e) {
-        // A business rule refused the whole list before any write (a package does not
-        // re-declare its included service's insumo): show what is stored, as CompositionEditor does.
-        if (e instanceof MutationRejected && e.code === 'package_service_consumption') {
-          if (isCurrent()) rows = storedRows.map((r) => ({ ...r }));
-          throw new SaveOutcomeError('error', e.message);
+    // While current, the save is built when it runs: a Retry sends what the list shows.
+    autosave(
+      () => saveSellable(productId, { consumption: queued }),
+      async (isCurrent) => {
+        const sent = rows.map((r) => ({ ...r, qtyPerUnit: String(qtyOf(r)) }));
+        const consumption = consumptionPayload();
+        try {
+          await saveSellable(productId, { consumption });
+        } catch (e) {
+          // A business rule refused the whole list before any write (a package does not
+          // re-declare its included service's insumo): show what is stored, as CompositionEditor does.
+          if (e instanceof MutationRejected && e.code === 'package_service_consumption') {
+            if (isCurrent()) rows = storedRows.map((r) => ({ ...r }));
+            throw new SaveOutcomeError('error', e.message);
+          }
+          throw e;
         }
-        throw e;
-      }
-      settled = true;
-      if (isCurrent()) storedRows = sent;
-    };
-    void saveStatus.run(save, { isCurrent, retired }).catch((e) => {
-      // Once the editor has switched product, this save has no status bar: name it in a toast.
-      if (settled || productSwitches === switchesAtQueue || actions?.scopeVersion !== scope) return;
-      toastError(
-        m.pos_catalog_consumption_not_saved({ name }),
-        e instanceof Error ? e.message : String(e),
-      );
-    });
+        if (isCurrent()) storedRows = sent;
+      },
+    );
   }
 
   function autosaveTags(ids: string[]) {
     if (!editing || !saveStatus) return;
     const productId = editing.productId;
     const tagIds = [...ids];
-    void saveStatus.run(() => saveTags(productId, tagIds)).catch(() => {});
+    autosave(() => saveTags(productId, tagIds));
   }
 
   async function submit() {
