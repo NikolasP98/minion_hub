@@ -409,6 +409,7 @@ describe('a refused write says why, never a status number (spec 158)', () => {
   it.each([
     [{ outcome: 'slot', stock: 'returned' }, 'back at its time', true],
     [{ outcome: 'tray', stock: 'none' }, 'returned to the tray', false],
+    [{ outcome: 'slot', stock: 'partly_counted' }, 'Part of the stock went back', false],
   ])(
     'undo completion: DELETE on that service, then says where it went (%o)',
     async (reply, where, stockBack) => {

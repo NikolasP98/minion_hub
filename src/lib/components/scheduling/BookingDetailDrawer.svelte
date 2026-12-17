@@ -852,7 +852,9 @@
         ? m.sched_undo_complete_stock_returned()
         : j?.stock === 'counted'
           ? m.sched_undo_complete_stock_counted()
-          : '';
+          : j?.stock === 'partly_counted'
+            ? m.sched_undo_complete_stock_partly_counted()
+            : '';
     undoDone = stock ? `${where} ${stock}` : where;
     await reloadDetail();
   }

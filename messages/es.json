@@ -8279,6 +8279,7 @@
   "sched_undo_complete_done_slot": "Completado deshecho: la cita volvió a su horario con el estado que tenía antes.",
   "sched_undo_complete_stock_returned": "El stock que registró se devolvió.",
   "sched_undo_complete_stock_counted": "Un conteo de stock posterior ya cubre este uso, así que las cantidades contadas se mantienen.",
+  "sched_undo_complete_stock_partly_counted": "Parte del stock se devolvió; un conteo de stock posterior ya cubre el resto, así que esas cantidades contadas se mantienen.",
   "sched_undo_complete_not_completed": "Esta cita ya no está completada. Recarga para ver su estado.",
   "sched_undo_complete_issued_at_sale": "Los insumos salieron con la venta {sale}, así que no se puede deshacer aquí. Corrige esa venta.",
   "sched_undo_complete_counted": "Un conteo de stock ya había absorbido este uso, así que no se puede revertir aquí.",

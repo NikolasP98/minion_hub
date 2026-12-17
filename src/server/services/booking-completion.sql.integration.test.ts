@@ -549,6 +549,30 @@ describe('undo a completion against PostgreSQL', () => {
     expect((await facts(w)).status).toBe('pending');
   });
 
+  it('a visit closed by the clock gets to_close back only while its day has passed', async () => {
+    const closed = async (w: World) => {
+      await owner`update public.sched_bookings
+        set start_time = now() - interval '2 days', end_time = now() - interval '2 days' + interval '15 minutes', status = 'to_close'
+        where id = ${w.booking}`;
+      await owner`insert into public.sched_booking_status_log(org_id,booking_id,from_status,to_status,reason)
+        values (${w.org}, ${w.booking}, 'accepted', 'to_close', 'clock_local_midnight')`;
+      await complete(w);
+    };
+    const past = await world();
+    await closed(past);
+    const stays = await scheduling.DELETE(event(past, 'DELETE'));
+    expect(await stays.json()).toMatchObject({ outcome: 'slot', status: 'to_close' });
+    const moved = await world();
+    await closed(moved);
+    // Rebooked after the completion: dragged to next week before the undo.
+    await owner`update public.sched_bookings
+      set start_time = now() + interval '7 days', end_time = now() + interval '7 days' + interval '15 minutes'
+      where id = ${moved.booking}`;
+    const res = await scheduling.DELETE(event(moved, 'DELETE'));
+    expect(await res.json()).toMatchObject({ outcome: 'slot', status: 'accepted' });
+    expect((await facts(moved)).status).toBe('accepted');
+  });
+
   it('refuses without writing: not completed, or the supplies left with the sale', async () => {
     const w = await world();
     const early = await scheduling.DELETE(event(w, 'DELETE'));

@@ -8279,6 +8279,7 @@
   "sched_undo_complete_done_slot": "Completion undone: the appointment is back at its time with the status it had before.",
   "sched_undo_complete_stock_returned": "The stock it recorded went back.",
   "sched_undo_complete_stock_counted": "A stock count taken afterwards already covers this usage, so the counted quantities stay as they are.",
+  "sched_undo_complete_stock_partly_counted": "Part of the stock went back; a stock count taken afterwards already covers the rest, so those counted quantities stay as they are.",
   "sched_undo_complete_not_completed": "This appointment is no longer completed. Reload to see its status.",
   "sched_undo_complete_issued_at_sale": "The supplies left with sale {sale}, so this cannot be undone here. Correct that sale instead.",
   "sched_undo_complete_counted": "A stock count had already absorbed this usage, so it cannot be reversed here.",

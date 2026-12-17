@@ -751,7 +751,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
   'qa-native': [
     {
       file: 'src/server/services/booking-completion.sql.integration.test.ts',
-      minimumAssertions: 15,
+      minimumAssertions: 16,
       exactAssertions: true,
       requiredBehaviors: [
         'booking completion freshness against PostgreSQL old dialog after a service correction: 409 completion_stale, no status, log, draft, release or ledger',
@@ -768,6 +768,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'undo a completion against PostgreSQL drawn from a package: the issue is reversed and the session goes back to the client',
         'undo a completion against PostgreSQL charged after a short-stock completion: the draft is cancelled and its reservation released',
         'undo a completion against PostgreSQL no status history and nothing issued: back to pending, and no stock is claimed back',
+        'undo a completion against PostgreSQL a visit closed by the clock gets to_close back only while its day has passed',
         'undo a completion against PostgreSQL refuses without writing: not completed, or the supplies left with the sale',
       ],
     },
