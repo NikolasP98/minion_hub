@@ -3783,6 +3783,7 @@
   "pos_catalog_col_kind": "Type",
   "pos_catalog_col_stock": "Stock",
   "pos_catalog_consumption": "Supply consumption",
+  "pos_catalog_consumption_not_saved": "Supply consumption for {name} was not saved",
   "pos_catalog_edit": "Edit product/service",
   "pos_catalog_edit_subtitle": "Update its commercial details and supply consumption.",
   "pos_catalog_empty": "No products or services yet",

@@ -52,6 +52,9 @@ export async function saveAndRefresh<T>(
 
 export interface SaveRunOptions {
   isCurrent?: () => boolean;
+  /** Runs in fn's queue slot when the run's context was retired before fn started (a write the
+   *  previous record still owes). Its outcome never changes the shown status. */
+  retired?: () => Promise<unknown>;
 }
 export interface SaveStatus {
   readonly status: SaveState;
@@ -110,7 +113,10 @@ export function createSaveStatus(): SaveStatus {
     });
     try {
       await prev;
-      if (!current()) throw new SaveOutcomeError('unknown', 'Editing context changed');
+      if (!current()) {
+        await options.retired?.();
+        throw new SaveOutcomeError('unknown', 'Editing context changed');
+      }
       if (failedRevision !== previousFailure)
         throw new SaveOutcomeError(
           // A predecessor may have set the shared status while this run awaited.
