@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Kbd } from '$lib/components/ui';
   // `g`-then-key nav chords (Gmail/Linear style): bare `g` arms a ~1.5s
   // window, the next key jumps to a destination. Built on the hotkey lib's
   // native sequence support (`createHotkeySequence`) — each destination is
@@ -109,8 +110,10 @@
   >
     {#each visibleChords as c (c.key)}
       <span class="flex items-center gap-1 px-1.5 py-0.5 rounded bg-bg3 border border-border">
-        <kbd class="font-mono text-[length:var(--font-size-label)] font-semibold text-foreground"
-          >{c.key}</kbd
+        <Kbd
+          presentation="bare"
+          class="font-mono text-[length:var(--font-size-label)] font-semibold text-foreground"
+          >{c.key}</Kbd
         >
         <span class="text-[length:var(--font-size-label)] text-muted-foreground whitespace-nowrap"
           >{c.label()}</span

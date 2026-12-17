@@ -3,6 +3,289 @@
   "generatedFrom": "src/lib/routes/component-design-registry.ts",
   "components": [
     {
+      "id": "feedback.banner",
+      "import": "import { Banner } from '$lib/components/ui';",
+      "source": "src/lib/components/ui/Banner.svelte",
+      "summary": "An inline, named notice that stays in the reading flow next to the affected content.",
+      "keywords": ["notice", "alert", "warning", "status", "inline banner"],
+      "props": [
+        {
+          "name": "aria-label",
+          "type": "string",
+          "required": "conditional",
+          "description": "Native spelling of `ariaLabel`."
+        },
+        {
+          "name": "aria-labelledby",
+          "type": "string",
+          "required": "conditional",
+          "description": "Native spelling of `labelledBy`, for callers that hand out ARIA attributes (a form-field wrapper)."
+        },
+        {
+          "name": "ariaLabel",
+          "type": "string",
+          "required": "conditional",
+          "description": "Name for assistive technology when nothing on screen names the field."
+        },
+        {
+          "name": "children",
+          "type": "Snippet<[]>",
+          "required": true
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": "conditional",
+          "description": "Visible label above the control."
+        },
+        {
+          "name": "labelledBy",
+          "type": "string",
+          "required": "conditional",
+          "description": "Id of a visible label elsewhere on screen (for example a column header)."
+        },
+        {
+          "name": "presentation",
+          "type": "\"banner\" | \"bare\"",
+          "required": false,
+          "default": "'banner'"
+        },
+        {
+          "name": "tone",
+          "type": "\"danger\" | \"info\" | \"success\" | \"warning\"",
+          "required": false,
+          "default": "'info'"
+        },
+        {
+          "name": "urgent",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        }
+      ],
+      "variants": {
+        "tone": ["info", "success", "warning", "danger"],
+        "presentation": ["banner", "bare"]
+      },
+      "states": ["status", "alert"],
+      "tokenRoles": ["color.info.*", "color.warning.*", "color.success.*", "color.danger.*"],
+      "a11y": {
+        "role": "status by default, alert when urgent",
+        "name": "required by FieldName, reuse the visible title when available",
+        "focus": "does not steal focus; any child controls keep their native tab order"
+      },
+      "do": [
+        "Use warning or danger for an actionable problem, and reserve urgent for immediate errors"
+      ],
+      "dont": ["Use it as a page header or a temporary toast"],
+      "example": "foundations-staticprimitives--banner",
+      "replaces": ["hand-made inline notices"]
+    },
+    {
+      "id": "navigation.collapsible",
+      "import": "import { Collapsible } from '$lib/components/ui';",
+      "source": "src/lib/components/ui/Collapsible.svelte",
+      "summary": "A native named disclosure with optional custom summary content and bindable open state.",
+      "keywords": ["details", "summary", "disclosure", "expand", "collapse", "accordion"],
+      "props": [
+        {
+          "name": "children",
+          "type": "Snippet<[]>",
+          "required": true
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "group",
+          "type": "string",
+          "required": false,
+          "description": "Shared name gives a set of disclosures native mutually exclusive behavior."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": true,
+          "description": "The disclosure's accessible name and fallback summary content."
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "required": false,
+          "default": "false",
+          "bindable": true
+        },
+        {
+          "name": "presentation",
+          "type": "\"bare\" | \"panel\"",
+          "required": false,
+          "default": "'panel'"
+        },
+        {
+          "name": "summary",
+          "type": "Snippet<[]>",
+          "required": false
+        },
+        {
+          "name": "summaryClass",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        }
+      ],
+      "variants": {
+        "presentation": ["panel", "bare"]
+      },
+      "states": ["collapsed", "expanded", "focus-visible"],
+      "tokenRoles": ["color.surface-1", "color.border-default", "space.card"],
+      "a11y": {
+        "role": "native summary disclosure button",
+        "name": "a label is required; custom visual summary content can include a count or icon",
+        "keys": ["Enter or Space: toggle the disclosure", "Tab: move through expanded content"],
+        "focus": "stays on the summary while toggling"
+      },
+      "do": ["Use group to pair mutually exclusive disclosures, such as an FAQ"],
+      "dont": ["Put another button or link inside the summary"],
+      "example": "foundations-staticprimitives--disclosure",
+      "replaces": ["hand-made details/summary disclosures"]
+    },
+    {
+      "id": "content.code-block",
+      "import": "import { CodeBlock } from '$lib/components/ui';",
+      "source": "src/lib/components/ui/CodeBlock.svelte",
+      "summary": "Preserves whitespace in a named code or tool-output region and displays a code string as text.",
+      "keywords": ["code", "preformatted", "logs", "json", "tool output"],
+      "props": [
+        {
+          "name": "aria-label",
+          "type": "string",
+          "required": "conditional",
+          "description": "Native spelling of `ariaLabel`."
+        },
+        {
+          "name": "aria-labelledby",
+          "type": "string",
+          "required": "conditional",
+          "description": "Native spelling of `labelledBy`, for callers that hand out ARIA attributes (a form-field wrapper)."
+        },
+        {
+          "name": "ariaLabel",
+          "type": "string",
+          "required": "conditional",
+          "description": "Name for assistive technology when nothing on screen names the field."
+        },
+        {
+          "name": "children",
+          "type": "Snippet<[]>",
+          "required": "conditional"
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "required": "conditional"
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": "conditional",
+          "description": "Visible label above the control."
+        },
+        {
+          "name": "labelledBy",
+          "type": "string",
+          "required": "conditional",
+          "description": "Id of a visible label elsewhere on screen (for example a column header)."
+        },
+        {
+          "name": "presentation",
+          "type": "\"bare\" | \"block\"",
+          "required": false,
+          "default": "'block'"
+        },
+        {
+          "name": "wrap",
+          "type": "boolean",
+          "required": false,
+          "default": "false",
+          "description": "Keep a long line on one line with horizontal scrolling by default."
+        }
+      ],
+      "variants": {
+        "presentation": ["block", "bare"]
+      },
+      "states": ["wrap", "scroll"],
+      "tokenRoles": ["color.surface-2", "color.border-default", "type.mono"],
+      "a11y": {
+        "role": "region containing native preformatted code",
+        "name": "required by FieldName, normally the visible heading above the block",
+        "focus": "no custom keyboard handler"
+      },
+      "do": ["Pass a code string for escaped text, or a snippet for trusted rendered markup"],
+      "dont": ["Use it as an editable code field"],
+      "example": "foundations-staticprimitives--tool-output",
+      "replaces": ["hand-made preformatted tool outputs"]
+    },
+    {
+      "id": "content.kbd",
+      "import": "import { Kbd } from '$lib/components/ui';",
+      "source": "src/lib/components/ui/Kbd.svelte",
+      "summary": "Displays the key or chord in a shortcut hint using native keyboard-input markup.",
+      "keywords": ["keyboard", "keycap", "shortcut", "hotkey", "kbd"],
+      "props": [
+        {
+          "name": "children",
+          "type": "Snippet<[]>",
+          "required": "conditional"
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "presentation",
+          "type": "\"bare\" | \"keycap\"",
+          "required": false,
+          "default": "'keycap'"
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "required": "conditional"
+        }
+      ],
+      "variants": {
+        "presentation": ["keycap", "bare"]
+      },
+      "states": ["keycap", "bare"],
+      "tokenRoles": ["color.surface-3", "color.border-default", "type.mono"],
+      "a11y": {
+        "role": "native keyboard input text",
+        "name": "requires visible key text or a child snippet",
+        "focus": "not interactive and not a tab stop"
+      },
+      "do": ["Keep the action description near the key or chord"],
+      "dont": ["Use it as a replacement for a Button or create a keyboard handler on the keycap"],
+      "example": "foundations-staticprimitives--keys",
+      "replaces": ["hand-made kbd keycaps"]
+    },
+    {
       "id": "primitive.button",
       "import": "import { Button } from '@minion-stack/ui';",
       "source": "@minion-stack/ui/dist/Button.svelte",

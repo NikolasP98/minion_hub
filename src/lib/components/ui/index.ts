@@ -16,6 +16,10 @@ export { default as Toggle } from './Toggle.svelte';
 export { default as NumberInput } from './NumberInput.svelte';
 export { default as DateInput } from './DateInput.svelte';
 export { default as TimeInput } from './TimeInput.svelte';
+export { default as Banner } from './Banner.svelte';
+export { default as CodeBlock } from './CodeBlock.svelte';
+export { default as Collapsible } from './Collapsible.svelte';
+export { default as Kbd } from './Kbd.svelte';
 export { default as Tabs } from './Tabs.svelte';
 export { default as SegmentedControl } from './SegmentedControl.svelte';
 export { default as EmptyState } from './EmptyState.svelte';
@@ -57,6 +61,10 @@ export type {
   DateInputSize,
 } from './DateInput.svelte';
 export type { TimeInputPresentation, TimeInputProps, TimeInputSize } from './TimeInput.svelte';
+export type { BannerPresentation, BannerProps, BannerTone } from './Banner.svelte';
+export type { CodeBlockPresentation, CodeBlockProps } from './CodeBlock.svelte';
+export type { CollapsiblePresentation, CollapsibleProps } from './Collapsible.svelte';
+export type { KbdPresentation, KbdProps } from './Kbd.svelte';
 export type { SpinnerProps, SpinnerSize } from './Spinner.svelte';
 export type { SkeletonProps } from './Skeleton.svelte';
 export type { TabsSize, TabItem } from './Tabs.svelte';

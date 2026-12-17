@@ -1,7 +1,7 @@
 <script lang="ts">
   import { MessageCircle } from 'lucide-svelte';
   import * as m from '$lib/paraglide/messages';
-  import { Button, iconSizes } from '$lib/components/ui';
+  import { Button, Collapsible, iconSizes } from '$lib/components/ui';
   import type { DoorPublicProps } from '$lib/doors/types';
   import { faqJsonLd, type FaqPublicData } from '$lib/doors/kinds/faq';
 
@@ -30,10 +30,15 @@
     <p class="t-body muted">{m.doors_faq_public_empty()}</p>
   {:else}
     {#each entries as entry, i (i)}
-      <details class="entry" name="faq-{uid}">
-        <summary class="t-label">{entry.q}</summary>
+      <Collapsible
+        presentation="bare"
+        class="entry"
+        group="faq-{uid}"
+        label={entry.q}
+        summaryClass="t-label"
+      >
         <p class="t-body answer">{entry.a}</p>
-      </details>
+      </Collapsible>
     {/each}
   {/if}
   {#if waHref}
@@ -50,13 +55,13 @@
     flex-direction: column;
     gap: var(--space-2);
   }
-  .entry {
+  .faq :global(.entry) {
     border: 1px solid var(--color-border);
     border-radius: var(--radius-md);
     background: var(--color-surface-1);
     padding: var(--space-2) var(--space-3);
   }
-  .entry summary {
+  .faq :global(.entry summary) {
     cursor: pointer;
     color: var(--color-text-primary);
   }

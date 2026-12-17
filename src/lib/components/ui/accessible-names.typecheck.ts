@@ -7,8 +7,12 @@
 import type { ComponentProps, Snippet } from 'svelte';
 import type { Input, Select, Textarea } from '@minion-stack/ui';
 import type { FormControlProps } from './foundations/FormField.svelte';
+import type Banner from './Banner.svelte';
+import type CodeBlock from './CodeBlock.svelte';
+import type Collapsible from './Collapsible.svelte';
 import type Combobox from './Combobox.svelte';
 import type DateInput from './DateInput.svelte';
+import type Kbd from './Kbd.svelte';
 import type NumberInput from './NumberInput.svelte';
 import type TimeInput from './TimeInput.svelte';
 import type PickerCombobox from './PickerCombobox.svelte';
@@ -108,3 +112,15 @@ const timeInput = { value: '09:30' };
 dateInput satisfies DateInputProps;
 // @ts-expect-error a time input with no name
 timeInput satisfies TimeInputProps;
+({ children: snippet, label: 'Stock alert' }) satisfies ComponentProps<typeof Banner>;
+// @ts-expect-error a banner with no accessible name
+({ children: snippet }) satisfies ComponentProps<typeof Banner>;
+({ code: '{}', ariaLabel: 'Result' }) satisfies ComponentProps<typeof CodeBlock>;
+// @ts-expect-error a code block with no accessible name
+({ code: '{}' }) satisfies ComponentProps<typeof CodeBlock>;
+({ children: snippet, label: 'More information' }) satisfies ComponentProps<typeof Collapsible>;
+// @ts-expect-error a disclosure with no labelled summary
+({ children: snippet }) satisfies ComponentProps<typeof Collapsible>;
+({ text: 'Enter' }) satisfies ComponentProps<typeof Kbd>;
+// @ts-expect-error a keycap with no visible key or chord
+({}) satisfies ComponentProps<typeof Kbd>;
