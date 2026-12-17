@@ -41,7 +41,11 @@ import {
  * service B (booking + open reservation) before or while an old dialog posts A's rows. Real
  * routes, real services, real PostgreSQL; a second backend plays the correction writer.
  */
-type Route = { GET?: (e: never) => Promise<Response>; POST: (e: never) => Promise<Response> };
+type Route = {
+  GET?: (e: never) => Promise<Response>;
+  POST: (e: never) => Promise<Response>;
+  DELETE?: (e: never) => Promise<Response>;
+};
 
 let child: CompletionNativeChild;
 let owner: postgres.Sql;
@@ -135,7 +139,12 @@ async function correctToB(w: World, hold?: Promise<void>, locked?: () => void) {
   });
 }
 
-function event(w: World, method: 'GET' | 'POST' | 'PATCH', body?: unknown, ctx: CoreCtx = w.ctx) {
+function event(
+  w: World,
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  body?: unknown,
+  ctx: CoreCtx = w.ctx,
+) {
   return {
     locals: { user: { id: 'u1', displayName: 'Staff' }, ctx },
     params: { id: w.booking },
@@ -156,6 +165,7 @@ async function preview(w: World, route: Route = scheduling as Route) {
   return (await res.json()) as {
     completionRevision: string;
     productId: string;
+    noRecipe: boolean;
     accruals: { itemId: string; qtyConsumption: number }[];
   };
 }
@@ -395,5 +405,119 @@ describe('booking completion freshness against PostgreSQL', () => {
       await owner.unsafe('drop trigger cmp_injected_failure on public.stk_entries');
     }
     expect(await facts(w)).toEqual({ ...untouched(w), productId: w.PA, openItems: [w.A] });
+  });
+});
+
+/** Confirm the preview as shown: the same body the dialog posts. */
+async function complete(w: World) {
+  const p = await preview(w);
+  const res = await scheduling.POST(
+    event(w, 'POST', { completionRevision: p?.completionRevision, lines: linesFrom(p, w.A) }),
+  );
+  expect(res.status).toBe(200);
+}
+
+const binQty = async (w: World) =>
+  Number(
+    (
+      await owner`select qty::float8 as q from public.stk_bins where org_id = ${w.org} and item_id = ${w.A}`
+    )[0]!.q,
+  );
+
+/** A submitted sale whose service line charges the booking (`linked` false: a bundle line). */
+async function chargeOnSale(w: World, linked = true) {
+  const [shift] =
+    await owner`insert into public.pos_shifts(org_id,status,opened_by) values (${w.org},'open',${w.boss}) returning id`;
+  const [ticket] =
+    await owner`insert into public.pos_tickets(org_id,human_id,shift_id,subtotal,total,created_by)
+      values (${w.org}, 'POS-U-1', ${shift!.id}, 1150, 1150, ${w.boss}) returning id, human_id`;
+  const [line] =
+    await owner`insert into public.pos_ticket_lines(org_id,ticket_id,kind,fin_product_id,booking_id,description,qty,unit_price,total)
+      values (${w.org}, ${ticket!.id}, 'service', ${w.PA}, ${linked ? w.booking : null}, 'Lips A', 1, 1150, 1150) returning id`;
+  return {
+    ticketId: String(ticket!.id),
+    humanId: String(ticket!.human_id),
+    lineId: String(line!.id),
+  };
+}
+
+describe('undo a completion against PostgreSQL', () => {
+  it('the preview names a service with nothing to deduct', async () => {
+    expect((await preview(await world({ plain: true })))?.noRecipe).toBe(true);
+    expect((await preview(await world()))?.noRecipe).toBe(false);
+  });
+
+  it('unpaid: the issue is reversed, the reservation reopens, pending again, and it completes again', async () => {
+    const w = await world();
+    await complete(w);
+    expect(await binQty(w)).toBe(4);
+    const res = await scheduling.DELETE(event(w, 'DELETE'));
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { outcome: string }).outcome).toBe('pending');
+    const f = await facts(w);
+    expect(f).toMatchObject({ status: 'pending', entries: ['cancelled'], openItems: [w.A] });
+    expect(f.ledger.map(([, q]) => q).sort()).toEqual([-1, 1]);
+    expect(await binQty(w)).toBe(5);
+    const log =
+      await owner`select from_status, to_status, reason from public.sched_booking_status_log
+      where booking_id = ${w.booking} and reason = 'completion_undone'`;
+    expect(log.map((r) => [r.from_status, r.to_status])).toEqual([['completed', 'pending']]);
+    await complete(w); // the reopened reservation is asked for again
+    expect(await binQty(w)).toBe(4);
+    expect((await facts(w)).entries.sort()).toEqual(['cancelled', 'submitted']);
+  });
+
+  it('charged on a sale: the issue is reversed and the paid service returns to the tray', async () => {
+    const w = await world();
+    await complete(w);
+    const sale = await chargeOnSale(w);
+    const res = await pos.DELETE!(event(w, 'DELETE'));
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { outcome: string }).outcome).toBe('tray');
+    const f = await facts(w);
+    expect(f).toMatchObject({ status: 'cancelled', entries: ['cancelled'], openItems: [] });
+    expect(await binQty(w)).toBe(5);
+    const [line] =
+      await owner`select booking_id from public.pos_ticket_lines where id = ${sale.lineId}`;
+    expect(line!.booking_id).toBeNull();
+  });
+
+  it('drawn from a package: the issue is reversed and the session goes back to the client', async () => {
+    const w = await world();
+    await complete(w);
+    const sale = await chargeOnSale(w, false);
+    const [grant] =
+      await owner`insert into public.pos_package_grants(org_id,party_id,source_ticket_id,source_line_id,package_product_id,service_product_id,sessions_total)
+        values (${w.org}, ${randomUUID()}, ${sale.ticketId}, ${sale.lineId}, ${w.PB}, ${w.PA}, 3) returning id`;
+    const [session] =
+      await owner`insert into public.pos_package_redemptions(org_id,grant_id,booking_id,redeemed_by)
+        values (${w.org}, ${grant!.id}, ${w.booking}, ${w.boss}) returning id`;
+    const res = await scheduling.DELETE(event(w, 'DELETE'));
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { outcome: string }).outcome).toBe('package');
+    expect(await facts(w)).toMatchObject({ status: 'cancelled', entries: ['cancelled'] });
+    expect(await binQty(w)).toBe(5);
+    const [r] =
+      await owner`select reversed_at from public.pos_package_redemptions where id = ${session!.id}`;
+    expect(r!.reversed_at).not.toBeNull();
+  });
+
+  it('refuses without writing: not completed, or the supplies left with the sale', async () => {
+    const w = await world();
+    const early = await scheduling.DELETE(event(w, 'DELETE'));
+    expect(early.status).toBe(409);
+    expect(((await early.json()) as { error: string }).error).toBe('not_completed');
+    await complete(w);
+    const sale = await chargeOnSale(w);
+    const mark = { ...sale, at: new Date().toISOString() };
+    await owner`update public.sched_bookings
+      set metadata = coalesce(metadata, '{}'::jsonb) || ${owner.json({ issuedAtSale: mark })}
+      where id = ${w.booking}`;
+    const before = await facts(w);
+    const res = await scheduling.DELETE(event(w, 'DELETE'));
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: string }).error).toBe('issued_at_sale');
+    expect(await facts(w)).toEqual(before);
+    expect(await binQty(w)).toBe(4);
   });
 });

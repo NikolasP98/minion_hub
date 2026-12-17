@@ -394,6 +394,52 @@ describe('a refused write says why, never a status number (spec 158)', () => {
     expect(await errLine(view)).toBe('The change could not be saved. Please try again.');
   });
 
+  const mountCompleted = async (canUndoComplete: boolean) => {
+    net.details.V1 = detailOf('V1', 'Ana', {
+      visit: {
+        groupId: 'g1',
+        members: [member('V1', 0), { ...member('V2', 1), status: 'completed' }],
+      },
+    });
+    const view = render(BookingDetailDrawer, { ...props('V1'), canUndoComplete });
+    await view.findByRole('button', { name: 'Actions for Service V2' });
+    return view;
+  };
+
+  it('undo completion: DELETE on that service, then says where it went', async () => {
+    const view = await mountCompleted(true);
+    net.writeReply = () => Response.json({ outcome: 'pending' });
+    await chooseServiceAction(view, 'V2', 'Undo completion');
+    const dialog = await view.findByRole('alertdialog');
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Undo completion' }));
+    await waitFor(() => expect(view.getByText(/the appointment is pending again/)).toBeTruthy());
+    expect(net.writes).toEqual(['DELETE /api/scheduling/bookings/V2/complete']);
+  });
+
+  it('undo completion refused shows the server reason in the dialog', async () => {
+    const view = await mountCompleted(true);
+    net.writeReply = reply(409, { error: 'counted_stock', message: 'Counted already.' });
+    await chooseServiceAction(view, 'V2', 'Undo completion');
+    const dialog = await view.findByRole('alertdialog');
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Undo completion' }));
+    await waitFor(() =>
+      expect(dialog.querySelector('[role="alert"]')?.textContent?.trim()).toBe('Counted already.'),
+    );
+  });
+
+  it('undo completion is offered only on completed services, and only with the permission', async () => {
+    const view = await mountCompleted(false);
+    const opener = view.getByRole('button', { name: 'Actions for Service V2' });
+    await fireEvent.click(opener);
+    const menu = await view.findByRole('menu', { name: 'Actions for Service V2' });
+    expect(within(menu).queryByRole('menuitem', { name: 'Undo completion' })).toBeNull();
+    cleanup();
+    const allowed = await mountCompleted(true);
+    await fireEvent.click(allowed.getByRole('button', { name: 'Actions for Service V1' }));
+    const v1 = await allowed.findByRole('menu', { name: 'Actions for Service V1' });
+    expect(within(v1).queryByRole('menuitem', { name: 'Undo completion' })).toBeNull();
+  });
+
   it('separate on a network failure reads the generic sentence, not "Failed to fetch"', async () => {
     const view = await mountVisit();
     net.throws = true;

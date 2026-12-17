@@ -7,7 +7,12 @@ import { requireAuth } from '$server/auth/authorize';
 import { parseBody } from '$server/api/validate';
 import { isModuleEnabled } from '$server/services/modules.service';
 import { BookingTransitionError } from '$server/services/scheduling-bookings.service';
-import { CompletionStaleError, completeBooking } from '$server/services/booking-completion.service';
+import {
+  CompletionStaleError,
+  completeBooking,
+  undoBookingCompletion,
+  UndoCompletionError,
+} from '$server/services/booking-completion.service';
 import * as m from '$lib/paraglide/messages';
 import { completionPreviewResponse } from './_preview';
 
@@ -79,4 +84,40 @@ export const POST: RequestHandler = async ({ locals, request, params }) => {
         ? { ...warning, message: m.sched_complete_booking_date_required() }
         : warning;
   return json({ ok: true, entryId: r.entry?.id ?? null, stockWarning });
+};
+
+/**
+ * DELETE /api/scheduling/bookings/[id]/complete — "Deshacer completado": the
+ * booking's stock issue is reversed and the visit goes back to the tray, its
+ * package, or pending on its slot (`undoBookingCompletion`). The central gate
+ * maps a DELETE to `scheduling:delete` (`pos:delete` under /api/pos): undoing a
+ * confirmed movement is a stronger right than completing.
+ */
+export const DELETE: RequestHandler = async ({ locals, params }) => {
+  requireAuth(locals);
+  const ctx = await getCoreCtx(locals);
+  if (!ctx) throw error(401);
+  if (!(await isModuleEnabled(ctx, 'scheduling'))) throw error(403, 'scheduling module disabled');
+  try {
+    const r = await undoBookingCompletion(ctx, {
+      bookingId: params.id!,
+      actor: {
+        id: ctx.profileId ?? null,
+        name: locals.user?.displayName ?? locals.user?.email ?? null,
+      },
+    });
+    if (!r) throw error(404, 'booking not found');
+    return json({ ok: true, ...r });
+  } catch (e) {
+    if (!(e instanceof UndoCompletionError)) throw e;
+    const message =
+      e.code === 'not_completed'
+        ? m.sched_undo_complete_not_completed()
+        : e.code === 'issued_at_sale'
+          ? m.sched_undo_complete_issued_at_sale({ sale: e.detail.sale ?? '' })
+          : e.code === 'counted_stock'
+            ? m.sched_undo_complete_counted()
+            : m.sched_undo_complete_stock_refused({ reason: e.detail.reason ?? '' });
+    return json({ error: e.code, message }, { status: 409 });
+  }
 };

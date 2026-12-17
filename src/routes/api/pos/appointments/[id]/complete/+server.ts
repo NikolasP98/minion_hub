@@ -4,7 +4,10 @@ import { getCoreCtx } from '$server/auth/core-ctx';
 import { requireAuth } from '$server/auth/authorize';
 import { isModuleEnabled } from '$server/services/modules.service';
 import { completionPreviewResponse } from '../../../../scheduling/bookings/[id]/complete/_preview';
-import { POST as schedulingComplete } from '../../../../scheduling/bookings/[id]/complete/+server';
+import {
+  DELETE as schedulingUndo,
+  POST as schedulingComplete,
+} from '../../../../scheduling/bookings/[id]/complete/+server';
 
 /**
  * POST /api/pos/appointments/[id]/complete — the scheduling handler under the
@@ -21,3 +24,5 @@ export const GET: RequestHandler = async ({ locals, params }) => {
   return completionPreviewResponse(locals, ctx, params.id!);
 };
 export const POST: RequestHandler = (event) => schedulingComplete(event);
+/** Undo a completion from the POS calendar; the central gate asks `pos:delete`. */
+export const DELETE: RequestHandler = (event) => schedulingUndo(event);
