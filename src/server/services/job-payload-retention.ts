@@ -12,6 +12,7 @@
  * the retention tick and the night cleanup script (`scripts/ops/hub-db-slim.ts`) share it.
  */
 import { sql, type SQL } from 'drizzle-orm';
+import { qdrantIndexedNow } from './knowledge-chunk-vectors';
 
 export interface RetentionDb {
   transaction<T>(operation: (tx: RetentionExec) => Promise<T>): Promise<T>;
@@ -46,6 +47,13 @@ const BATCHES = (reusable: boolean) => sql`select b.id, pg_column_size(b.result)
 type Row = { id: string; bytes: number | string | null };
 const rowsOf = (result: unknown) => [...(result as Iterable<Row>)];
 const total = (rows: Row[]) => rows.reduce((sum, row) => sum + Number(row.bytes ?? 0), 0);
+
+// Mirrors ack_brain_vector_job: only chunks the active Qdrant generation holds at their current
+// content lose the in-table copy. Unconfirmed chunks keep theirs.
+// TODO(handoff): ~26.4k FACES business chunks are not current in Qdrant and nothing is queued
+// for them; why, and whether search misses them (meta proposals/2026-12-17-hub-db-slim-open-ends.md §2).
+const CONFIRMED_VECTORS = sql`select c.id, pg_column_size(c.embedding) as bytes from knowledge_chunks c
+  where c.embedding is not null and ${qdrantIndexedNow('c')}`;
 
 async function inBatches(
   db: RetentionDb,
@@ -112,4 +120,37 @@ export async function pruneFinishedJobPayloads(
     maxBatches,
   );
   return { applied: true, pages, batches: { ...batches, keptReusable: kept } };
+}
+
+export interface OldVectorResult {
+  applied: boolean;
+  rows: number;
+  bytes: number;
+  keptUnconfirmed: number;
+}
+
+/** Clear the in-table vector copy of chunks confirmed in the active Qdrant generation. */
+export async function clearQdrantConfirmedVectors(
+  db: RetentionDb,
+  options: { apply?: boolean; batchSize?: number; maxBatches?: number } = {},
+): Promise<OldVectorResult> {
+  const { apply = false, batchSize = 200, maxBatches = Number.POSITIVE_INFINITY } = options;
+  const kept = rowsOf(
+    await db.execute(sql`select c.id from knowledge_chunks c
+      where c.embedding is not null and not ${qdrantIndexedNow('c')}`),
+  ).length;
+  if (!apply) {
+    const rows = rowsOf(await db.execute(CONFIRMED_VECTORS));
+    return { applied: false, rows: rows.length, bytes: total(rows), keptUnconfirmed: kept };
+  }
+  const cleared = await inBatches(
+    db,
+    CONFIRMED_VECTORS,
+    (ids) => sql`update knowledge_chunks c
+      set embedding = null, embedding_model = null, updated_at = now()
+      where c.id in (${ids}) and c.embedding is not null and ${qdrantIndexedNow('c')} returning c.id`,
+    batchSize,
+    maxBatches,
+  );
+  return { applied: true, ...cleared, keptUnconfirmed: kept };
 }
