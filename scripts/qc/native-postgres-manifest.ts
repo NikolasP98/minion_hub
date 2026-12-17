@@ -577,7 +577,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/brain-corpus.effect-ownership.sql.integration.test.ts',
-      minimumAssertions: 13,
+      minimumAssertions: 14,
       requiredBehaviors: [
         'conversation corpus native effect ownership publishes a dirty conversation with receipts, health and exact progress in one owned commit',
         'conversation corpus native effect ownership legacy WhatsApp and current job types share one semantic admission for the same conversation',
