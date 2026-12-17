@@ -1,3 +1,4 @@
+import { FLOW_ORG_HEADER } from '$lib/flows/editor-scope';
 import type { RequestHandler } from '@sveltejs/kit';
 import { json, error } from '@sveltejs/kit';
 import { flows, flowGroups } from '$server/db/pg-schema/flows';
@@ -31,6 +32,8 @@ export const POST: RequestHandler = async ({ locals, request }) => {
   const fctx = await getFlowsCtx(locals);
   const tctx = await getTenantCtx(locals);
   if (!fctx || !tctx) throw error(401);
+  const expectedOrg = request.headers.get(FLOW_ORG_HEADER);
+  if (expectedOrg && expectedOrg !== fctx.tenantId) throw error(409, 'Flow organization changed');
   const profileId = user.supabaseId;
 
   const { plugins: incoming } = (await request.json()) as { plugins?: ReconcilePlugin[] };

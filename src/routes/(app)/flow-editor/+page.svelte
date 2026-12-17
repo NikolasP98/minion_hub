@@ -10,6 +10,7 @@
   import FlowGroupSection from '$lib/components/flow-editor/FlowGroupSection.svelte';
   import MasterFlowsSection from '$lib/components/flow-editor/MasterFlowsSection.svelte';
   import { sendRequest } from '$lib/services/gateway.svelte';
+  import { conn } from '$lib/state/gateway/connection.svelte';
   import { sortGroups, type FlowGroupMeta } from '$lib/flows/groups';
   import { SvelteMap } from 'svelte/reactivity';
   import { iconSizes, Badge, Button, PageHeader } from '$lib/components/ui';
@@ -17,6 +18,7 @@
   import PageBody from '$lib/components/ui/foundations/PageBody.svelte';
   import PageShell from '$lib/components/ui/foundations/PageShell.svelte';
   import { fetchJson } from '$lib/api/fetch-json';
+  import { FLOW_ORG_HEADER } from '$lib/flows/editor-scope';
 
   type FlowMeta = {
     id: string;
@@ -65,7 +67,20 @@
     }
   });
 
+  // A reconcile that failed (an org switch closes the socket it was sent on) runs again on the next connect.
+  let reconcileOnConnect = false;
+  $effect(() => {
+    if (conn.connected && reconcileOnConnect) {
+      reconcileOnConnect = false;
+      reconcile();
+    }
+  });
+
+  const currentOrgId = () => (page.data as { activeOrgId?: string | null }).activeOrgId ?? null;
+
   async function loadAll() {
+    // A list that arrives after an org switch belongs to the previous org: drop it.
+    const orgId = currentOrgId();
     loading = true;
     loadError = null;
     try {
@@ -73,17 +88,22 @@
         fetchJson<{ flows: FlowMeta[] }>('/api/flows'),
         fetchJson<{ groups: FlowGroupMeta[] }>('/api/flow-groups'),
       ]);
+      if (currentOrgId() !== orgId) return;
       flows = flowResult.flows;
       groups = groupResult.groups;
     } catch (error) {
-      loadError = error instanceof Error ? error.message : m.common_error();
+      if (currentOrgId() === orgId) {
+        loadError = error instanceof Error ? error.message : m.common_error();
+      }
     } finally {
-      loading = false;
+      if (currentOrgId() === orgId) loading = false;
     }
   }
 
   async function reconcile() {
     if (!canAct('flows', 'create') && !canAct('flows', 'edit')) return;
+    // The template list belongs to the org that asked for it, not the one that is current on arrival.
+    const orgId = currentOrgId();
     try {
       const res = (await sendRequest('flows.templates.list', {})) as {
         plugins?: FlowPluginGroup[];
@@ -95,6 +115,7 @@
           edges: unknown[];
         }[];
       } | null;
+      if (currentOrgId() !== orgId) return;
       let plugins: FlowPluginGroup[] = res?.plugins ?? [];
       if (plugins.length === 0 && res?.templates?.length) {
         const byPlugin = new SvelteMap<string, Template[]>();
@@ -120,7 +141,10 @@
         groupsUpdated?: number;
       }>('/api/flows/reconcile', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(orgId ? { [FLOW_ORG_HEADER]: orgId } : {}),
+        },
         body: JSON.stringify({ plugins }),
       });
       if (
@@ -133,7 +157,7 @@
         await loadAll();
       }
     } catch {
-      // gateway not connected yet — reconcile next visit
+      reconcileOnConnect = true;
     }
   }
 
