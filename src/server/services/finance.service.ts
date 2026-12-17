@@ -26,6 +26,13 @@ import { financeSummaryMetrics } from './finance-summary.logic';
 import { scopeData } from './base';
 
 const numStr = (n: number | null) => (n == null ? null : String(n));
+/** A stored numeric (string) equals an incoming amount. */
+const sameAmount = (stored: string | null | undefined, next: number | null) =>
+  stored === undefined
+    ? false
+    : stored === null
+      ? next == null
+      : next != null && Number(stored) === next;
 
 export function financeCacheTags(orgId: string) {
   return tags.tenantDomain(orgId, 'finances');
@@ -101,6 +108,7 @@ export async function upsertInvoicesBatch(
   await withOrgCore(ctx, async (tx) => {
     let pending = deduped;
     const overlays: Array<{ targetId: string; invoice: CanonicalInvoice }> = [];
+    let overlaysChanged = 0;
     const sunatCandidates = deduped.filter(
       (inv) => inv.provider === 'sunat-sire' && inv.documentId != null,
     );
@@ -151,7 +159,10 @@ export async function upsertInvoicesBatch(
           ),
           sql`, `,
         );
-        await tx.execute(sql`
+        // Spec 207: only an overlay whose SUNAT data differs is written and logged. syncedAt
+        // alone is not a change (it used to log ~2,850 identical rows a day). `o` is the row
+        // before this statement, so `old` is the real previous providerRef.
+        const changed = (await tx.execute(sql`
           update fin_invoices as i
              set metadata = coalesce(i.metadata, '{}'::jsonb)
                    || jsonb_build_object(
@@ -160,27 +171,40 @@ export async function upsertInvoicesBatch(
                           || jsonb_build_object('sunat-sire', v.source)
                       ),
                  synced_at = now()
-            from (values ${overlayValues}) as v(id, source)
+            from (values ${overlayValues}) as v(id, source), fin_invoices as o
            where i.id = v.id
-             and i.org_id = ${ctx.tenantId}`);
-        await tx.insert(docAuditLog).values(
-          overlays.map(({ targetId, invoice }) => ({
-            orgId: ctx.tenantId,
-            refType: 'fin_invoice',
-            refId: targetId,
-            op: 'update',
-            changes: [
-              {
-                field: 'sourceOverlays.sunat-sire',
-                label: 'SUNAT SIRE source',
-                old: null,
-                new: invoice.providerRef,
-              },
-            ],
-            actorId: null,
-            actorName: 'connector:sunat-sire',
-          })),
-        );
+             and o.id = i.id
+             and i.org_id = ${ctx.tenantId}
+             and (o.metadata -> 'sourceOverlays' -> 'sunat-sire') - 'syncedAt'
+                   is distinct from v.source - 'syncedAt'
+          returning i.id, o.metadata -> 'sourceOverlays' -> 'sunat-sire' ->> 'providerRef' as old_ref`)) as unknown as Array<{
+          id: string;
+          old_ref: string | null;
+        }>;
+        const oldRefById = new Map([...changed].map((row) => [row.id, row.old_ref]));
+        overlaysChanged = oldRefById.size;
+        if (overlaysChanged > 0) {
+          await tx.insert(docAuditLog).values(
+            overlays
+              .filter(({ targetId }) => oldRefById.has(targetId))
+              .map(({ targetId, invoice }) => ({
+                orgId: ctx.tenantId,
+                refType: 'fin_invoice',
+                refId: targetId,
+                op: 'update',
+                changes: [
+                  {
+                    field: 'sourceOverlays.sunat-sire',
+                    label: 'SUNAT SIRE source',
+                    old: oldRefById.get(targetId) ?? null,
+                    new: invoice.providerRef,
+                  },
+                ],
+                actorId: null,
+                actorName: 'connector:sunat-sire',
+              })),
+          );
+        }
         const overlaidRefs = new Set(overlays.map(({ invoice }) => invoice.providerRef));
         pending = deduped.filter((inv) => !overlaidRefs.has(inv.providerRef));
       }
@@ -191,7 +215,7 @@ export async function upsertInvoicesBatch(
         type: 'finance.invoices_upserted',
         orgId: ctx.tenantId,
         created: 0,
-        updated: overlays.length,
+        updated: overlaysChanged,
       });
       return;
     }
@@ -233,6 +257,29 @@ export async function upsertInvoicesBatch(
         .returning({ providerRef: finClients.providerRef, id: finClients.id });
       for (const r of rows) clientIdByRef.set(r.providerRef, r.id);
     }
+
+    // Spec 207: the stored totals before the upsert, so a re-synced invoice is logged as an
+    // "update" only when its total moved, with the real old value.
+    const priorTotal = new Map(
+      (
+        await tx
+          .select({
+            provider: finInvoices.provider,
+            providerRef: finInvoices.providerRef,
+            total: finInvoices.total,
+          })
+          .from(finInvoices)
+          .where(
+            and(
+              eq(finInvoices.orgId, ctx.tenantId),
+              inArray(
+                finInvoices.providerRef,
+                pending.map((inv) => inv.providerRef),
+              ),
+            ),
+          )
+      ).map((row) => [`${row.provider}\u0000${row.providerRef}`, row.total]),
+    );
 
     // 2. Invoices (resolve client_id from step 1).
     const invRows = await tx
@@ -296,13 +343,15 @@ export async function upsertInvoicesBatch(
     const invIdByRef = new Map(invRows.map((r) => [r.providerRef, r.id]));
     const invoiceIds = [...invIdByRef.values()];
 
-    // Audit trail: one set-based insert for the whole page, no per-row
-    // pre-image fetch (would defeat the batch optimization). `create` rows get
-    // no diff; `update` rows get a trivial diff off the upserted data itself.
-    await tx.insert(docAuditLog).values(
-      invRows.map((r) => {
-        const inv = invMap.get(r.providerRef);
-        return {
+    // Audit trail: one set-based insert for the whole page. `create` rows get no diff; an
+    // `update` row is written only when the total moved (a re-sync of an unchanged invoice
+    // used to log one row per invoice per run).
+    const auditRows = invRows.flatMap((r) => {
+      const inv = invMap.get(r.providerRef);
+      const old = inv ? priorTotal.get(`${inv.provider}\u0000${inv.providerRef}`) : undefined;
+      if (inv && !r.inserted && sameAmount(old, inv.total)) return [];
+      return [
+        {
           orgId: ctx.tenantId,
           refType: 'fin_invoice',
           refId: r.id,
@@ -310,12 +359,13 @@ export async function upsertInvoicesBatch(
           changes:
             r.inserted || !inv
               ? []
-              : [{ field: 'total', label: 'Total', old: null, new: inv.total }],
+              : [{ field: 'total', label: 'Total', old: old ?? null, new: inv.total }],
           actorId: null,
           actorName: `connector:${inv?.provider ?? 'connector'}`,
-        };
-      }),
-    );
+        },
+      ];
+    });
+    if (auditRows.length > 0) await tx.insert(docAuditLog).values(auditRows);
 
     // 3. Replace children for these invoices (set-based delete + multi-row insert).
     await tx.delete(finInvoiceItems).where(inArray(finInvoiceItems.invoiceId, invoiceIds));
@@ -372,7 +422,7 @@ export async function upsertInvoicesBatch(
       type: 'finance.invoices_upserted',
       orgId: ctx.tenantId,
       created,
-      updated: invRows.length - created + overlays.length,
+      updated: invRows.length - created + overlaysChanged,
     });
   });
 }
