@@ -447,21 +447,26 @@ describe('undo a completion against PostgreSQL', () => {
     expect((await preview(await world()))?.noRecipe).toBe(false);
   });
 
-  it('unpaid: the issue is reversed, the reservation reopens, pending again, and it completes again', async () => {
-    const w = await world();
+  it('unpaid: the issue is reversed and audited, the reservation reopens, the confirmed status returns, and it completes again', async () => {
+    const w = await world(); // an accepted (confirmed) appointment
     await complete(w);
     expect(await binQty(w)).toBe(4);
     const res = await scheduling.DELETE(event(w, 'DELETE'));
     expect(res.status).toBe(200);
-    expect(((await res.json()) as { outcome: string }).outcome).toBe('pending');
+    const body = (await res.json()) as { outcome: string; status: string; stock: string };
+    expect(body).toMatchObject({ outcome: 'slot', status: 'accepted', stock: 'returned' });
     const f = await facts(w);
-    expect(f).toMatchObject({ status: 'pending', entries: ['cancelled'], openItems: [w.A] });
+    expect(f).toMatchObject({ status: 'accepted', entries: ['cancelled'], openItems: [w.A] });
+    const audit = await owner`select a.op, a.actor_id from public.doc_audit_log a
+      join public.stk_entries e on e.id = a.ref_id
+      where a.org_id = ${w.org} and a.ref_type = 'stk_entry' and e.status = 'cancelled'`;
+    expect(audit.map((r) => [r.op, r.actor_id])).toEqual([['workflow', w.boss]]);
     expect(f.ledger.map(([, q]) => q).sort()).toEqual([-1, 1]);
     expect(await binQty(w)).toBe(5);
     const log =
       await owner`select from_status, to_status, reason from public.sched_booking_status_log
       where booking_id = ${w.booking} and reason = 'completion_undone'`;
-    expect(log.map((r) => [r.from_status, r.to_status])).toEqual([['completed', 'pending']]);
+    expect(log.map((r) => [r.from_status, r.to_status])).toEqual([['completed', 'accepted']]);
     await complete(w); // the reopened reservation is asked for again
     expect(await binQty(w)).toBe(4);
     expect((await facts(w)).entries.sort()).toEqual(['cancelled', 'submitted']);
@@ -500,6 +505,48 @@ describe('undo a completion against PostgreSQL', () => {
     const [r] =
       await owner`select reversed_at from public.pos_package_redemptions where id = ${session!.id}`;
     expect(r!.reversed_at).not.toBeNull();
+  });
+
+  it('charged after a short-stock completion: the draft is cancelled and its reservation released', async () => {
+    const w = await world();
+    const p = await preview(w);
+    const short = await scheduling.POST(
+      event(w, 'POST', {
+        completionRevision: p?.completionRevision,
+        lines: [{ itemId: w.A, qty: 8, qtyConsumption: 8 }],
+      }),
+    );
+    expect(short.status).toBe(200);
+    expect(await facts(w)).toMatchObject({
+      status: 'completed',
+      entries: ['draft'],
+      openItems: [w.A],
+    });
+    await chargeOnSale(w);
+    const res = await scheduling.DELETE(event(w, 'DELETE'));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ outcome: 'tray', stock: 'none' });
+    expect(await facts(w)).toMatchObject({
+      status: 'cancelled',
+      entries: ['cancelled'],
+      ledger: [],
+      openItems: [],
+    });
+    expect(await binQty(w)).toBe(5);
+  });
+
+  it('no status history and nothing issued: back to pending, and no stock is claimed back', async () => {
+    const w = await world({ plain: true });
+    await owner`update public.sched_bookings set status = 'completed' where id = ${w.booking}`;
+    const res = await scheduling.DELETE(event(w, 'DELETE'));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      outcome: 'slot',
+      status: 'pending',
+      stock: 'none',
+      reversedEntryId: null,
+    });
+    expect((await facts(w)).status).toBe('pending');
   });
 
   it('refuses without writing: not completed, or the supplies left with the sale', async () => {

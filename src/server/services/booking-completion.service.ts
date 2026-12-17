@@ -15,7 +15,8 @@
  * authorization and RLS — not a credential.
  */
 import { createHash } from 'node:crypto';
-import { and, asc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
+import { isLiveBookingStatus } from '$lib/components/scheduling/booking-lifecycle';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { currentAmbientOrgTx } from '$server/db/ambient-org-tx';
 import { getOrgTransactionDb } from '$server/db/pg-client';
@@ -23,6 +24,7 @@ import { posPackageRedemptions } from '$server/db/pg-pos-schema';
 import { schedBookingStatusLog, schedBookings } from '$server/db/pg-scheduling-schema';
 import { stkAccruals, stkConsumption, stkEntries, stkItems } from '$server/db/pg-schema/stock';
 import { withOrgCore, withOrgCoreTransaction, type CoreTx } from '$server/db/with-org-core';
+import { recordAuditInTx } from './activity.service';
 import { chargingSaleInTx, liveSaleMarkInTx } from './pos/sale-appointments';
 import {
   patchBookingInTx,
@@ -33,6 +35,7 @@ import {
   bookingStockCheckpointsInTx,
   defaultWarehouseInTx,
   realizeAccrualsInTx,
+  releaseAccrualsInTx,
   type RealizeResult,
 } from './stock-accruals.service';
 import { checkpointsForEntry, stockCheckpointsEnabled } from './stock-checkpoints';
@@ -351,28 +354,41 @@ export class UndoCompletionError extends Error {
   }
 }
 
-/** Where the undone visit went: the paid-service tray, its package, or pending on its slot. */
-export type UndoCompletionOutcome = 'tray' | 'package' | 'pending';
+/** Where the undone visit went: the paid-service tray, its package, or back on its slot. */
+export type UndoCompletionOutcome = 'tray' | 'package' | 'slot';
+/** What happened to the recorded stock: returned to the bins, kept by a later count, or none
+ *  had been issued (no recipe, nothing confirmed, or the completion only left a draft). */
+export type UndoCompletionStock = 'returned' | 'counted' | 'none';
 
 /**
  * "Deshacer completado" (FACES 2026-12-17: a visit completed by mistake). One
  * transaction under the stock gates and the booking lock:
  * - the booking's own stock issue is reversed with `cancelEntryInTx` (reversing
- *   ledger rows, the entry kept as `cancelled`), a draft is cancelled;
- * - the status goes completed → pending with a `completion_undone` log row;
+ *   ledger rows, the entry kept as `cancelled`, an audit row on the entry), a
+ *   draft is cancelled. On a checkpoint org, a count locked AFTER the issue
+ *   keeps its quantities: the reversal is recorded as absorbed (`stock: 'counted'`);
+ * - the status goes back to what it was before the completion (the latest
+ *   `→ completed` log row, `pending` when unknown or no longer live) with a
+ *   `completion_undone` log row, so a confirmed appointment stays confirmed;
  * - a booking a live sale charges, or that drew a package session, is then
  *   cancelled through `setBookingStatusInTx`, which hands the paid line back to
- *   the tray and the session back to the package (the `unscheduleVisit` rule);
- * - otherwise it stays pending on its slot and its reservation reopens, so the
- *   next completion asks for the same supplies again.
+ *   the tray and the session back to the package (the `unscheduleVisit` rule),
+ *   and every reservation still open on it is released;
+ * - otherwise it stays on its slot and the reservations the completion issued
+ *   reopen, so the next completion asks for those supplies again.
  * Refuses, before any write, when the supplies left with a sale (only that
- * sale's correction can return them) or a stock count already covers the
- * movement. Returns null when the booking is not in this org.
+ * sale's correction can return them) or a stock count had already absorbed the
+ * original issue. Returns null when the booking is not in this org.
  */
 export function undoBookingCompletion(
   ctx: CoreCtx,
   input: { bookingId: string; actor: Actor },
-): Promise<{ outcome: UndoCompletionOutcome; reversedEntryId: string | null } | null> {
+): Promise<{
+  outcome: UndoCompletionOutcome;
+  status: string;
+  stock: UndoCompletionStock;
+  reversedEntryId: string | null;
+} | null> {
   const reason = 'completion_undone';
   return withOrgCore(ctx, async (tx) => {
     const guard = await lockStockWrite(tx, ctx);
@@ -391,6 +407,7 @@ export function undoBookingCompletion(
 
     const entry = await findEntryBySourceInTx(tx, ctx, 'booking', booking.id);
     let realizedIds: string[] = [];
+    let stock: UndoCompletionStock = 'none';
     if (entry?.status === 'submitted') {
       if ((await checkpointsForEntry(tx, orgId, entry.id)).length)
         throw new UndoCompletionError('counted_stock');
@@ -415,6 +432,17 @@ export function undoBookingCompletion(
           throw new UndoCompletionError('stock_refused', { reason: e.message });
         throw e;
       }
+      const absorbed = (await checkpointsForEntry(tx, orgId, entry.id)).some(
+        (c) => c.phase === 'cancel',
+      );
+      stock = absorbed ? 'counted' : 'returned';
+      await recordAuditInTx(tx, ctx, {
+        refType: 'stk_entry',
+        refId: entry.id,
+        op: 'workflow',
+        changes: [{ field: 'status', label: 'Cancel', old: 'submitted', new: 'cancelled' }],
+        actor: input.actor,
+      });
     } else if (entry?.status === 'draft') {
       await tx
         .update(stkEntries)
@@ -423,15 +451,28 @@ export function undoBookingCompletion(
     }
 
     // `setBookingStatusInTx` never reopens a closed booking: this is the one audited way back.
+    const [before] = await tx
+      .select({ status: schedBookingStatusLog.fromStatus })
+      .from(schedBookingStatusLog)
+      .where(
+        and(
+          eq(schedBookingStatusLog.orgId, orgId),
+          eq(schedBookingStatusLog.bookingId, booking.id),
+          eq(schedBookingStatusLog.toStatus, 'completed'),
+        ),
+      )
+      .orderBy(desc(schedBookingStatusLog.changedAt), desc(schedBookingStatusLog.id))
+      .limit(1);
+    const status = before?.status && isLiveBookingStatus(before.status) ? before.status : 'pending';
     await tx
       .update(schedBookings)
-      .set({ status: 'pending', updatedAt: new Date() })
+      .set({ status, updatedAt: new Date() })
       .where(and(eq(schedBookings.orgId, orgId), eq(schedBookings.id, booking.id)));
     await tx.insert(schedBookingStatusLog).values({
       orgId,
       bookingId: booking.id,
       fromStatus: 'completed',
-      toStatus: 'pending',
+      toStatus: status,
       reason,
       changedBy: input.actor.id ?? ctx.profileId ?? null,
     });
@@ -456,7 +497,14 @@ export function undoBookingCompletion(
         reason,
         actor: input.actor,
       });
-      return { outcome: charged ? 'tray' : 'package', reversedEntryId };
+      // A draft left by the completion never realized its reservations: free them with the booking.
+      await releaseAccrualsInTx(tx, ctx, 'booking', booking.id);
+      return {
+        outcome: charged ? 'tray' : 'package',
+        status: 'cancelled',
+        stock,
+        reversedEntryId,
+      };
     }
     if (realizedIds.length)
       await tx
@@ -471,6 +519,6 @@ export function undoBookingCompletion(
           updatedAt: new Date(),
         })
         .where(and(eq(stkAccruals.orgId, orgId), inArray(stkAccruals.id, realizedIds)));
-    return { outcome: 'pending', reversedEntryId };
+    return { outcome: 'slot', status, stock, reversedEntryId };
   });
 }

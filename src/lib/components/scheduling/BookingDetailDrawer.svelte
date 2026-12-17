@@ -828,7 +828,11 @@
     undoFailure = null;
     undoDone = null;
     const res = await fetch(`${apiBase}/${undoRow.id}/complete`, { method: 'DELETE' });
-    const j = (await refusalBody(res)) as { message?: unknown; outcome?: unknown } | null;
+    const j = (await refusalBody(res)) as {
+      message?: unknown;
+      outcome?: unknown;
+      stock?: unknown;
+    } | null;
     if (!res.ok) {
       undoFailure =
         res.status !== 403 && typeof j?.message === 'string'
@@ -836,12 +840,20 @@
           : refusalMessage(res.status, j);
       throw new Error('refused'); // keeps ConfirmDialog open on failureMessage
     }
-    undoDone =
+    const where =
       j?.outcome === 'tray'
         ? m.sched_undo_complete_done_tray()
         : j?.outcome === 'package'
           ? m.sched_undo_complete_done_package()
-          : m.sched_undo_complete_done_pending();
+          : m.sched_undo_complete_done_slot();
+    // Say stock went back only when the server reversed an issue (no recipe or a draft = none).
+    const stock =
+      j?.stock === 'returned'
+        ? m.sched_undo_complete_stock_returned()
+        : j?.stock === 'counted'
+          ? m.sched_undo_complete_stock_counted()
+          : '';
+    undoDone = stock ? `${where} ${stock}` : where;
     await reloadDetail();
   }
 

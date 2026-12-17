@@ -406,15 +406,22 @@ describe('a refused write says why, never a status number (spec 158)', () => {
     return view;
   };
 
-  it('undo completion: DELETE on that service, then says where it went', async () => {
-    const view = await mountCompleted(true);
-    net.writeReply = () => Response.json({ outcome: 'pending' });
-    await chooseServiceAction(view, 'V2', 'Undo completion');
-    const dialog = await view.findByRole('alertdialog');
-    await fireEvent.click(within(dialog).getByRole('button', { name: 'Undo completion' }));
-    await waitFor(() => expect(view.getByText(/the appointment is pending again/)).toBeTruthy());
-    expect(net.writes).toEqual(['DELETE /api/scheduling/bookings/V2/complete']);
-  });
+  it.each([
+    [{ outcome: 'slot', stock: 'returned' }, 'back at its time', true],
+    [{ outcome: 'tray', stock: 'none' }, 'returned to the tray', false],
+  ])(
+    'undo completion: DELETE on that service, then says where it went (%o)',
+    async (reply, where, stockBack) => {
+      const view = await mountCompleted(true);
+      net.writeReply = () => Response.json(reply);
+      await chooseServiceAction(view, 'V2', 'Undo completion');
+      const dialog = await view.findByRole('alertdialog');
+      await fireEvent.click(within(dialog).getByRole('button', { name: 'Undo completion' }));
+      const status = await waitFor(() => view.getByText(new RegExp(where)));
+      expect(status.textContent!.includes('stock it recorded went back')).toBe(stockBack);
+      expect(net.writes).toEqual(['DELETE /api/scheduling/bookings/V2/complete']);
+    },
+  );
 
   it('undo completion refused shows the server reason in the dialog', async () => {
     const view = await mountCompleted(true);
