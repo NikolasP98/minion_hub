@@ -9,12 +9,16 @@ const boundary = vi.hoisted(() => ({
   db: { fixture: 'core-db' },
   telemetry: vi.fn(),
   payloads: vi.fn(),
+  history: vi.fn(),
 }));
 vi.mock('$env/dynamic/private', () => ({ env: boundary.env }));
 vi.mock('$server/db/pg-client', () => ({ getCoreDb: () => boundary.db }));
 vi.mock('$server/services/retention.service', () => ({ runRetention: boundary.telemetry }));
 vi.mock('$server/services/job-payload-retention', () => ({
   pruneFinishedJobPayloads: boundary.payloads,
+}));
+vi.mock('$server/services/change-history-retention', () => ({
+  pruneChangeHistory: boundary.history,
 }));
 import { GET as tick } from './+server';
 import { GET as applyTick } from './apply/+server';
@@ -34,6 +38,7 @@ beforeEach(() => {
   boundary.env.CRON_SECRET = 'synthetic-cron-secret';
   boundary.telemetry.mockResolvedValue({ now: 1, applied: true, tiers: [], total: 0 });
   boundary.payloads.mockResolvedValue({ pages: { rows: 3 }, batches: { rows: 1 } });
+  boundary.history.mockResolvedValue({ applied: true, rows: 4, bytes: 4000 });
 });
 
 it.each([undefined, 'Bearer wrong', 'bearer synthetic-cron-secret'])(
@@ -42,6 +47,7 @@ it.each([undefined, 'Bearer wrong', 'bearer synthetic-cron-secret'])(
     await expect(applyTick(event(APPLY_PATH, header))).rejects.toMatchObject({ status: 401 });
     expect(boundary.telemetry).not.toHaveBeenCalled();
     expect(boundary.payloads).not.toHaveBeenCalled();
+    expect(boundary.history).not.toHaveBeenCalled();
   },
 );
 
@@ -53,9 +59,25 @@ it('the apply tick blanks finished job payloads (spec 206) and prunes telemetry'
   expect(await response.json()).toMatchObject({ jobPayloads: { pages: { rows: 3 } } });
 });
 
+it('the apply tick also deletes change history past each org plan window (spec 207)', async () => {
+  const response = await applyTick(event(APPLY_PATH, AUTH));
+  expect(boundary.history).toHaveBeenCalledWith(boundary.db, { apply: true, maxBatches: 10 });
+  expect(await response.json()).toMatchObject({ changeHistory: { rows: 4 } });
+});
+
+it('a change history failure still runs the other prunes and answers 500', async () => {
+  boundary.history.mockRejectedValue(new Error('statement timeout'));
+  const response = await applyTick(event(APPLY_PATH, AUTH));
+  expect(boundary.payloads).toHaveBeenCalled();
+  expect(boundary.telemetry).toHaveBeenCalled();
+  expect(response.status).toBe(500);
+  expect(await response.json()).toMatchObject({ changeHistory: { error: 'statement timeout' } });
+});
+
 it('the plain tick stays a dry run unless ?apply=1', async () => {
   await tick(event('/api/reliability/retention/tick', AUTH));
   expect(boundary.payloads).toHaveBeenCalledWith(boundary.db, { apply: false, maxBatches: 10 });
+  expect(boundary.history).toHaveBeenCalledWith(boundary.db, { apply: false, maxBatches: 10 });
   expect(boundary.telemetry).toHaveBeenCalledWith({ apply: false });
 });
 

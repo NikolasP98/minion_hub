@@ -1,0 +1,411 @@
+import { readFileSync } from 'node:fs';
+import { drizzle } from 'drizzle-orm/postgres-js';
+import { getTableConfig, type PgTable } from 'drizzle-orm/pg-core';
+import {
+  finClients,
+  finInvoiceItems,
+  finInvoices,
+  finPayments,
+} from '$server/db/pg-finance-schema';
+import { testDatabaseUrl } from '$server/test-utils/test-db-url';
+import postgres from 'postgres';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@minion-stack/cache', () => ({
+  cached: (_k: unknown, _o: unknown, fn: () => unknown) => fn(),
+  keys: { hub: () => 'k' },
+  tags: { tenantDomain: () => [] },
+  invalidateTags: async () => undefined,
+}));
+// Bare fixture: no app_ledger role and no event outbox. The trigger and the SIRE SQL are what is tested.
+vi.mock('$server/db/with-org-core', () => ({
+  withOrgCore: (
+    scope: { db: { transaction: (fn: (tx: unknown) => Promise<unknown>) => Promise<unknown> } },
+    fn: (tx: unknown) => Promise<unknown>,
+  ) => scope.db.transaction(fn),
+}));
+vi.mock('$server/events/emit', () => ({ emitHubEvent: async () => undefined }));
+
+import { upsertInvoicesBatch } from './finance.service';
+import { pruneChangeHistory } from './change-history-retention';
+import type { CanonicalInvoice } from '$server/finance/connector';
+import { deleteRepeats, report } from '../../../scripts/ops/audit-repeat-cleanup';
+
+const databaseUrl = testDatabaseUrl();
+
+if (process.env.REQUIRE_CRM_ACTIVITY_ROLLUP_POSTGRES && !databaseUrl) {
+  throw new Error(
+    'REQUIRE_CRM_ACTIVITY_ROLLUP_POSTGRES is set but SUPABASE_DB_URL is empty — the change history suite requires PostgreSQL.',
+  );
+}
+
+const client = databaseUrl
+  ? postgres(databaseUrl, { max: 1, prepare: false, idle_timeout: 5, connect_timeout: 10 })
+  : null;
+const schema = `change_history_${process.pid}_${Math.random().toString(36).slice(2)}`;
+const orgA = '00000000-0000-4000-8000-00000000000a';
+const orgB = '00000000-0000-4000-8000-00000000000b';
+const person = '00000000-0000-4000-8000-0000000000aa';
+
+function migrationForTestSchema(): string[] {
+  const source = readFileSync(
+    new URL('../../../supabase/migrations/20261217160000_org_change_history.sql', import.meta.url),
+    'utf8',
+  );
+  return source
+    .replaceAll('public.', `"${schema}".`)
+    .replaceAll('set search_path = pg_catalog, public', `set search_path = pg_catalog, "${schema}"`)
+    .split('--> statement-breakpoint')
+    .map((statement) => statement.replace(/^(\s*--[^\n]*\n)+/u, '').trim())
+    .filter(Boolean);
+}
+
+type History = {
+  org_id: string;
+  ref_type: string;
+  ref_id: string;
+  actor_id: string | null;
+  op: string;
+  changes: Array<{ field: string; old: unknown; new: unknown }>;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  txid: string;
+  source: string;
+};
+const history = () =>
+  client!.unsafe<History[]>(
+    `select org_id, ref_type, ref_id::text, actor_id::text, op, changes, "before", "after",
+            txid::text, source from doc_audit_log where source = 'row' order by occurred_at, txid`,
+  );
+const clearHistory = () => client!.unsafe(`delete from doc_audit_log`);
+
+async function booking(org = orgA, status = 'pending'): Promise<string> {
+  const [{ id }] = await client!.unsafe<{ id: string }[]>(
+    `insert into sched_bookings (org_id, status) values ($1, $2) returning id::text`,
+    [org, status],
+  );
+  return id;
+}
+
+describe.runIf(Boolean(databaseUrl))('org change history (spec 207 slice 1)', () => {
+  beforeAll(async () => {
+    await client!.unsafe(`create schema "${schema}"`);
+    await client!.unsafe(`set search_path to "${schema}"`);
+    // The columns the hub's writers name, as in production (pg-activity-schema.ts).
+    await client!.unsafe(`create table doc_audit_log (
+      id uuid primary key default gen_random_uuid(), org_id text not null, ref_type text not null,
+      ref_id uuid not null, actor_id uuid, actor_name text, simulation_role_key text,
+      simulation_generation uuid, op text not null default 'update',
+      changes jsonb not null default '[]', occurred_at timestamptz not null default now())`);
+    await client!.unsafe(`create table sched_bookings (
+      id uuid primary key default gen_random_uuid(), org_id text not null, status text,
+      notes text, updated_at timestamptz not null default now())`);
+    await client!.unsafe(`create table sched_booking_products (
+      id uuid primary key default gen_random_uuid(), org_id text not null,
+      booking_id uuid not null references sched_bookings(id) on delete cascade,
+      qty numeric not null default 1, updated_at timestamptz not null default now())`);
+    // The finance tables as the service names them: every Drizzle column, no other constraint
+    // than the upsert targets.
+    for (const table of [finClients, finInvoices, finInvoiceItems, finPayments] as PgTable[]) {
+      const { name, columns } = getTableConfig(table);
+      const cols = columns.map((c) =>
+        c.name === 'id'
+          ? 'id uuid primary key default gen_random_uuid()'
+          : `"${c.name}" ${c.getSQLType()}`,
+      );
+      await client!.unsafe(`create table ${name} (${cols.join(', ')})`);
+    }
+    await client!.unsafe(`create unique index on fin_clients (org_id, provider, provider_ref)`);
+    await client!.unsafe(`create unique index on fin_invoices (org_id, provider, provider_ref)`);
+    await client!.unsafe(
+      `create table org_plans (org_id uuid primary key, plan_key text not null)`,
+    );
+    for (const statement of migrationForTestSchema()) await client!.unsafe(statement);
+  }, 30_000);
+
+  afterAll(async () => {
+    if (!client) return;
+    await client.unsafe(`drop schema if exists "${schema}" cascade`);
+    await client.end({ timeout: 5 });
+  });
+
+  beforeEach(clearHistory);
+
+  describe('agenda row trigger', () => {
+    it('an insert, update and delete each write one row with the right images, transaction and actor', async () => {
+      const id = await client!.begin(async (tx) => {
+        await tx.unsafe(`select set_config('app.current_profile_id', $1, true)`, [person]);
+        const [row] = await tx.unsafe<{ id: string }[]>(
+          `insert into sched_bookings (org_id, status) values ($1, 'pending') returning id::text`,
+          [orgA],
+        );
+        return row!.id;
+      });
+      await client!.unsafe(`update sched_bookings set status = 'cancelled' where id = $1`, [id]);
+      await client!.unsafe(`delete from sched_bookings where id = $1`, [id]);
+
+      const [created, updated, deleted] = await history();
+      expect(created).toMatchObject({
+        org_id: orgA,
+        ref_type: 'sched_bookings',
+        ref_id: id,
+        actor_id: person,
+        op: 'create',
+        before: null,
+        after: { id, org_id: orgA, status: 'pending', notes: null },
+        changes: [],
+        source: 'row',
+      });
+      expect(created!.after).not.toHaveProperty('updated_at');
+      expect(updated).toMatchObject({
+        op: 'update',
+        actor_id: null,
+        before: { status: 'pending' },
+        after: { status: 'cancelled' },
+        changes: [{ field: 'status', label: null, old: 'pending', new: 'cancelled' }],
+      });
+      expect(deleted).toMatchObject({ op: 'delete', before: { status: 'cancelled' }, after: null });
+      expect(new Set([created!.txid, updated!.txid, deleted!.txid]).size).toBe(3);
+    });
+
+    it('a no-op update and an update of only updated_at write nothing', async () => {
+      const id = await booking();
+      await clearHistory();
+      await client!.unsafe(`update sched_bookings set status = status where id = $1`, [id]);
+      await client!.unsafe(
+        `update sched_bookings set updated_at = now() + interval '1 hour' where id = $1`,
+        [id],
+      );
+      expect(await history()).toEqual([]);
+    });
+
+    it('a write with no org session is recorded in the row org, never in another org', async () => {
+      await client!.begin(async (tx) => {
+        await tx.unsafe(`select set_config('app.current_org_id', $1, true)`, [orgA]);
+        await tx.unsafe(`insert into sched_bookings (org_id, status) values ($1, 'pending')`, [
+          orgB,
+        ]);
+      });
+      await booking(orgB);
+      const rows = await history();
+      expect(rows.map((r) => r.org_id)).toEqual([orgB, orgB]);
+      expect(rows.every((r) => r.actor_id === null)).toBe(true);
+    });
+
+    it('one transaction over a booking and its products is one change (shared txid), cascades included', async () => {
+      const id = await booking();
+      await client!.begin(async (tx) => {
+        await tx.unsafe(`update sched_bookings set notes = 'x' where id = $1`, [id]);
+        await tx.unsafe(`insert into sched_booking_products (org_id, booking_id) values ($1, $2)`, [
+          orgA,
+          id,
+        ]);
+      });
+      await client!.unsafe(`delete from sched_bookings where id = $1`, [id]);
+      const changes = new Map<string, string[]>();
+      for (const r of (await history()).slice(1)) {
+        changes.set(r.txid, [...(changes.get(r.txid) ?? []), `${r.ref_type}:${r.op}`].sort());
+      }
+      expect([...changes.values()]).toEqual([
+        ['sched_booking_products:create', 'sched_bookings:update'],
+        ['sched_booking_products:delete', 'sched_bookings:delete'],
+      ]);
+    });
+
+    it('a malformed profile setting records "system" instead of failing the booking write', async () => {
+      await client!.begin(async (tx) => {
+        await tx.unsafe(`select set_config('app.current_profile_id', 'not-a-uuid', true)`);
+        await tx.unsafe(`insert into sched_bookings (org_id) values ($1)`, [orgA]);
+      });
+      expect((await history()).map((r) => r.actor_id)).toEqual([null]);
+    });
+  });
+
+  describe('SUNAT SIRE overlay', () => {
+    const sire = (record: Record<string, unknown>): CanonicalInvoice =>
+      ({
+        provider: 'sunat-sire',
+        providerRef: 'sire-F001-1',
+        documentId: 'F001-1',
+        metadata: record,
+        items: [],
+        payments: [],
+        client: null,
+      }) as unknown as CanonicalInvoice;
+    const ctx = () => ({ db: drizzle(client!) as never, tenantId: orgA });
+    const auditRows = () =>
+      client!.unsafe<{ changes: Array<{ old: unknown; new: unknown }> }[]>(
+        `select changes from doc_audit_log where ref_type = 'fin_invoice' order by occurred_at`,
+      );
+    const syncedAt = async () =>
+      (
+        await client!.unsafe<{ s: string | null }[]>(
+          `select synced_at::text as s from fin_invoices`,
+        )
+      )[0]!.s;
+
+    it('logs and updates only an invoice whose SUNAT data changed; a repeat run touches nothing', async () => {
+      await client!.unsafe(`delete from fin_invoices`);
+      await client!.unsafe(
+        `insert into fin_invoices (org_id, provider, provider_ref, document_id, metadata)
+         values ($1, 'susii', 'susii-1', 'F001-1', '{}')`,
+        [orgA],
+      );
+      await upsertInvoicesBatch(ctx(), [sire({ estado: 'aceptado' })]);
+      expect(await auditRows()).toHaveLength(1);
+      const first = await syncedAt();
+      expect(first).not.toBeNull();
+
+      await upsertInvoicesBatch(ctx(), [sire({ estado: 'aceptado' })]);
+      expect(await auditRows()).toHaveLength(1);
+      expect(await syncedAt()).toBe(first);
+
+      await upsertInvoicesBatch(ctx(), [sire({ estado: 'anulado' })]);
+      const rows = await auditRows();
+      expect(rows).toHaveLength(2);
+      expect(rows[1]!.changes[0]).toMatchObject({ old: 'sire-F001-1', new: 'sire-F001-1' });
+    });
+  });
+
+  describe('SUSII re-sync', () => {
+    const susii = (total: number): CanonicalInvoice =>
+      ({
+        provider: 'susii',
+        providerRef: 'susii-77',
+        number: 'B001-77',
+        documentId: 'B001-77',
+        issuedAt: '2026-12-01T00:00:00Z',
+        total,
+        metadata: {},
+        items: [],
+        payments: [],
+        client: null,
+      }) as unknown as CanonicalInvoice;
+    const ctx = () => ({ db: drizzle(client!) as never, tenantId: orgA });
+    const audit = () =>
+      client!.unsafe<
+        { op: string; changes: Array<{ field: string; old: unknown; new: unknown }> }[]
+      >(
+        `select op, changes from doc_audit_log where ref_type = 'fin_invoice' order by occurred_at`,
+      );
+
+    it('logs an update only when the total changed, with the real old total', async () => {
+      await upsertInvoicesBatch(ctx(), [susii(118)]);
+      await upsertInvoicesBatch(ctx(), [susii(118)]);
+      expect((await audit()).map((r) => r.op)).toEqual(['create']);
+
+      await upsertInvoicesBatch(ctx(), [susii(120)]);
+      const rows = await audit();
+      expect(rows.map((r) => r.op)).toEqual(['create', 'update']);
+      expect(rows[1]!.changes).toEqual([{ field: 'total', label: 'Total', old: '118', new: 120 }]);
+    });
+  });
+
+  describe('connector audit repeat cleanup (Noise 3)', () => {
+    const log = (
+      actor: string,
+      ref: string,
+      change: Record<string, unknown>[],
+      opts: { op?: string; actorId?: string; org?: string } = {},
+    ) =>
+      client!.unsafe(
+        `insert into doc_audit_log (org_id, ref_type, ref_id, actor_id, actor_name, op, changes, occurred_at)
+         values ($1, 'fin_invoice', $2, $3, $4, $5, $6::jsonb,
+                 clock_timestamp() - interval '30 days')`,
+        [
+          opts.org ?? orgA,
+          ref,
+          opts.actorId ?? null,
+          actor,
+          opts.op ?? 'update',
+          JSON.stringify(change),
+        ],
+      );
+    const sire = (value: string) => [
+      { field: 'sourceOverlays.sunat-sire', label: 'SUNAT SIRE source', old: null, new: value },
+    ];
+    const total = (value: number, old: number | null = null) => [
+      { field: 'total', label: 'Total', old, new: value },
+    ];
+    const x = '00000000-0000-4000-8000-0000000000f1';
+    const y = '00000000-0000-4000-8000-0000000000f2';
+
+    it('deletes only rows whose value equals the one before, keeps every change, and a second run deletes 0', async () => {
+      for (const v of ['A', 'A', 'A', 'B', 'B', 'A']) await log('connector:sunat-sire', x, sire(v));
+      await log('connector:sunat-sire', x, sire('A'), { org: orgB }); // other org: its own first row
+      await log('connector:sunat-sire', x, sire('A'), { actorId: person }); // a person: never touched
+      await log('connector:susii', y, [], { op: 'create' });
+      for (const t of [100, 100, 100, 120]) await log('connector:susii', y, total(t));
+      await log('connector:sunat-sire', y, total(120)); // another connector: its own first row
+      await log('connector:susii', y, total(120, 100)); // real old value: not the repeat shape
+      await log('connector:susii', y, [...total(120), ...total(120)]); // two changes: not the shape
+
+      const plan = await report(client!);
+      expect(plan.rows).toBe(5);
+      expect(plan.bytes).toBeGreaterThan(0);
+      expect(plan.classes.map((c) => [c.actor_name, c.rows])).toEqual([
+        ['connector:sunat-sire', 3],
+        ['connector:susii', 2],
+      ]);
+      expect(await deleteRepeats(client!, 2)).toBe(5);
+
+      const left = await client!.unsafe<{ v: string }[]>(
+        `select changes -> 0 ->> 'new' as v
+           from doc_audit_log where op = 'update' and actor_id is null
+          order by occurred_at, id`,
+      );
+      expect(left.map((r) => r.v)).toEqual(['A', 'B', 'A', 'A', '100', '120', '120', '120', '120']);
+      expect((await report(client!)).rows).toBe(0);
+      expect(await deleteRepeats(client!)).toBe(0);
+    });
+  });
+
+  describe('retention by plan', () => {
+    const age = (days: number) =>
+      client!.unsafe(
+        `update doc_audit_log set occurred_at = now() - make_interval(days => $1) where id = (
+           select id from doc_audit_log where occurred_at > now() - interval '1 hour' limit 1)`,
+        [days],
+      );
+    const db = () => drizzle(client!);
+
+    it('deletes trigger rows past 7 days (no plan or base) or 30 days (premium), keeps app rows, and is idempotent', async () => {
+      await client!.unsafe(`delete from org_plans`);
+      await client!.unsafe(`insert into org_plans values ($1, 'premium')`, [orgA]);
+      await booking(orgA);
+      await age(10); // premium: kept
+      await booking(orgA);
+      await age(31); // premium: deleted
+      await booking(orgB);
+      await age(3); // no plan = base: kept
+      await booking(orgB);
+      await age(8); // base: deleted
+      await client!.unsafe(
+        `insert into doc_audit_log (org_id, ref_type, ref_id, occurred_at)
+         values ($1, 'sched_booking', gen_random_uuid(), now() - interval '400 days')`,
+        [orgB],
+      );
+
+      const dry = await pruneChangeHistory(db(), { apply: false });
+      expect(dry).toMatchObject({ applied: false, rows: 2 });
+      expect(dry.bytes).toBeGreaterThan(0);
+      const counted = await client!.unsafe(`select count(*)::int as n from doc_audit_log`);
+      expect(counted[0]!.n).toBe(5);
+
+      expect(await pruneChangeHistory(db(), { apply: true, batchSize: 1 })).toMatchObject({
+        applied: true,
+        rows: 2,
+      });
+      const left = await client!.unsafe<{ org_id: string; source: string; days: number }[]>(
+        `select org_id, source, extract(day from now() - occurred_at)::int as days
+           from doc_audit_log order by org_id, days`,
+      );
+      expect(left).toEqual([
+        { org_id: orgA, source: 'row', days: 10 },
+        { org_id: orgB, source: 'row', days: 3 },
+        { org_id: orgB, source: 'app', days: 400 },
+      ]);
+      expect(await pruneChangeHistory(db(), { apply: true })).toMatchObject({ rows: 0 });
+    });
+  });
+});
