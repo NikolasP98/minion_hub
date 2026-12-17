@@ -17,6 +17,7 @@
   import PageBody from '$lib/components/ui/foundations/PageBody.svelte';
   import PageShell from '$lib/components/ui/foundations/PageShell.svelte';
   import { fetchJson } from '$lib/api/fetch-json';
+  import { FLOW_ORG_HEADER } from '$lib/flows/editor-scope';
 
   type FlowMeta = {
     id: string;
@@ -82,8 +83,12 @@
     }
   }
 
+  const currentOrgId = () => (page.data as { activeOrgId?: string | null }).activeOrgId ?? null;
+
   async function reconcile() {
     if (!canAct('flows', 'create') && !canAct('flows', 'edit')) return;
+    // The template list belongs to the org that asked for it, not the one that is current on arrival.
+    const orgId = currentOrgId();
     try {
       const res = (await sendRequest('flows.templates.list', {})) as {
         plugins?: FlowPluginGroup[];
@@ -95,6 +100,7 @@
           edges: unknown[];
         }[];
       } | null;
+      if (currentOrgId() !== orgId) return;
       let plugins: FlowPluginGroup[] = res?.plugins ?? [];
       if (plugins.length === 0 && res?.templates?.length) {
         const byPlugin = new SvelteMap<string, Template[]>();
@@ -120,7 +126,10 @@
         groupsUpdated?: number;
       }>('/api/flows/reconcile', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(orgId ? { [FLOW_ORG_HEADER]: orgId } : {}),
+        },
         body: JSON.stringify({ plugins }),
       });
       if (
