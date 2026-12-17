@@ -270,6 +270,11 @@
     "class": "cross-org-by-design"
   },
   {
+    "file": "src/routes/api/reliability/retention/tick/+server.ts",
+    "calls": ["getCoreDb"],
+    "class": "cross-org-by-design"
+  },
+  {
     "file": "src/routes/api/scheduling/reminders/tick/+server.ts",
     "calls": ["getCoreDb"],
     "class": "cross-org-by-design"
