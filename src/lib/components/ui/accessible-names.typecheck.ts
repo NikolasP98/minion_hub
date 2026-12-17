@@ -124,3 +124,17 @@ timeInput satisfies TimeInputProps;
 ({ text: 'Enter' }) satisfies ComponentProps<typeof Kbd>;
 // @ts-expect-error a keycap with no visible key or chord
 ({}) satisfies ComponentProps<typeof Kbd>;
+
+import type { StepperApi, StepperProps } from './Stepper.svelte';
+import type { TreeListProps } from './TreeList.svelte';
+
+declare const stepPanels: Snippet<[StepperApi]>;
+const stepper = { steps: [{ title: 'Identity' }], children: stepPanels };
+({ ...stepper, label: 'Agent setup' }) satisfies StepperProps;
+// @ts-expect-error a step list with no name
+stepper satisfies StepperProps;
+
+declare const treeList: Pick<TreeListProps<{ id: string }>, 'collection'>;
+({ ...treeList, label: 'Agent files' }) satisfies TreeListProps<{ id: string }>;
+// @ts-expect-error a tree with no name
+treeList satisfies TreeListProps<{ id: string }>;
