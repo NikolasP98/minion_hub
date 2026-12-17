@@ -40,7 +40,8 @@
       ticketId: string;
       humanId: string | null;
       currency: string;
-      action: 'link' | 'move' | 'keep' | 'substitute' | 'move_and_substitute';
+      action:
+        'link' | 'link_and_substitute' | 'move' | 'keep' | 'substitute' | 'move_and_substitute';
       money: { total: string };
     } | null;
     stockLines?: {
@@ -128,6 +129,7 @@
   );
   const saleLineAction = {
     link: m.sched_correction_line_link,
+    link_and_substitute: m.sched_correction_line_link_substitute,
     move: m.sched_correction_line_move,
     keep: m.sched_correction_line_keep,
     substitute: m.sched_correction_line_substitute,

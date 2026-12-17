@@ -101,6 +101,7 @@ import {
   type SaleStockMark,
 } from './pos/sale-appointments';
 import { PosError } from './pos/errors';
+import { unlinkedServiceChargesInTx } from './pos/unlinked-charge';
 import { isUniqueViolation } from './pos/db-errors';
 import { checkedTicket, checkedPayment } from './pos/read-money';
 import { storedMoneyMinor, storedMinorNumber, requirePosCurrency } from './pos/money';
@@ -3404,7 +3405,10 @@ async function updateBookingInTx(
       existing.paymentPlanId ||
       issuedAtSaleOf(existing.metadata) ||
       issuedTwiceOf(existing.metadata) ||
-      (await chargingSaleInTx(tx, ctx.tenantId, id))
+      (await chargingSaleInTx(tx, ctx.tenantId, id)) ||
+      // A paid line that is not linked yet still pays for this visit (spec 149).
+      (await unlinkedServiceChargesInTx(tx, ctx.tenantId, existing, existing.startTime)).length ===
+        1
     )
       throw new BookingServiceCorrectionRequiredError();
     if (existing.productId || productId) {

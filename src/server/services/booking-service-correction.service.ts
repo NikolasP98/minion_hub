@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { getOrgTransactionDb } from '$server/db/pg-client';
@@ -19,7 +19,6 @@ import {
   isLiveBookingStatus,
   RETIRED_SERVICE_STATUS,
 } from '$lib/components/scheduling/booking-lifecycle';
-import { instantDateKey } from '$lib/time/zoned';
 import { recordAuditInTx } from './activity.service';
 import {
   BookingCorrectionError,
@@ -43,10 +42,10 @@ import { canonicalJson, parseReason, sha256Hex } from './stock-corrections.logic
 import { isTicketPeriodLocked } from './pos/period-locks';
 import { lockPosIdentityShared, lockPosSettingsShared } from './pos/lock-key';
 import { issuedAtSaleOf, issuedTwiceOf, sameClientInTx } from './pos/sale-appointments';
+import { unlinkedServiceChargesInTx } from './pos/unlinked-charge';
 import { lineIssuedAtSaleInTx } from './pos.service';
 import type { Actor } from './pos/actor';
 import { consumeUnlockInTx, personActor, recordLockFor } from './record-locks.service';
-import { stockCheckpointTimeZone } from './stock-checkpoints';
 import { StockRecipeChoiceRequired } from './stock-accruals.service';
 import { setBookingStatusInTx } from './scheduling-bookings.service';
 
@@ -67,7 +66,14 @@ const receiptEvidence = z.strictObject({
       humanId: z.string().nullable(),
       money: z.strictObject({ unitPrice: z.string(), discount: z.string(), total: z.string() }),
       currency: z.string(),
-      action: z.enum(['keep', 'link', 'substitute', 'move', 'move_and_substitute']),
+      action: z.enum([
+        'keep',
+        'link',
+        'link_and_substitute',
+        'substitute',
+        'move',
+        'move_and_substitute',
+      ]),
     })
     .nullable(),
   reversedEntryId: z.uuid().nullable(),
@@ -211,6 +217,22 @@ async function saleCandidates(tx: CoreTx, org: string, ids: string[], explicitId
     .orderBy(posTicketLines.id);
 }
 
+type SaleCandidate = Awaited<ReturnType<typeof saleCandidates>>[number];
+
+function admitSalePrice(
+  { line, ticket }: SaleCandidate,
+  alreadyTarget: boolean,
+  targetUnitPrice: string | null,
+) {
+  try {
+    return admitCorrectionPrice({ line, alreadyTarget, targetUnitPrice });
+  } catch (e) {
+    if (e instanceof BookingCorrectionError)
+      throw new BookingCorrectionError(e.code, { ticketId: ticket.id });
+    throw e;
+  }
+}
+
 async function planSale(
   tx: CoreTx,
   ctx: CoreCtx,
@@ -239,54 +261,25 @@ async function planSale(
     throw new BookingCorrectionError('line_not_linkable');
   const match = explicit ?? billable[0];
   if (!match) {
-    // Do not silently leave a sold service in the scheduling tray. Ask the
-    // operator to pick it explicitly, independently of the booking's name.
-    if (keep.crmContactId || keep.partyId) {
-      const possible = await tx
-        .select({
-          ticket: posTickets,
-          lineId: posTicketLines.id,
-          modifiers: posTicketLines.modifiers,
-        })
-        .from(posTicketLines)
-        .innerJoin(
-          posTickets,
-          and(eq(posTickets.id, posTicketLines.ticketId), eq(posTickets.orgId, org)),
-        )
-        .where(
-          and(
-            eq(posTicketLines.orgId, org),
-            eq(posTickets.status, 'submitted'),
-            eq(posTicketLines.kind, 'service'),
-            isNull(posTicketLines.bookingId),
-            isNull(posTicketLines.planId),
-            isNull(posTicketLines.redemptionId),
-            eq(posTicketLines.finProductId, service.productId),
-            sql`abs(extract(epoch from (${posTickets.submittedAt} - ${original.startTime.toISOString()}::timestamptz))) <= 86400`,
-          ),
-        );
-      const zone = possible.length ? await stockCheckpointTimeZone(tx, org) : '';
-      let candidate: { lineId: string; ticketLabel: string } | null = null;
-      for (const { ticket, lineId, modifiers } of possible)
-        if (
-          instantDateKey(original.startTime, zone) === instantDateKey(ticket.submittedAt, zone) &&
-          (await sameClientInTx(tx, org, keep, ticket))
-        ) {
-          // A plausible but unsupported or second matching line means we
-          // cannot resolve the charge in this limited correction flow.
-          if (candidate || !Array.isArray(modifiers) || modifiers.length)
-            throw new BookingCorrectionError('line_not_linkable', {
-              cause: 'ambiguous_sold_service',
-            });
-          candidate = { lineId, ticketLabel: ticket.humanId ?? '' };
-        }
-      if (candidate)
-        throw new BookingCorrectionError('line_not_linkable', {
-          cause: 'select_sold_service',
-          ...candidate,
-        });
-    }
-    return null;
+    // Do not silently leave a sold service in the scheduling tray, and never
+    // let a switch change what that charge paid for. Ask the operator to pick
+    // it explicitly, independently of the booking's name.
+    const charges = await unlinkedServiceChargesInTx(tx, org, keep, original.startTime);
+    const sold = charges.filter(({ line }) => line.finProductId === service.productId);
+    const only = sold.length ? sold : charges.length === 1 ? charges : [];
+    const [first] = only;
+    if (!first) return null;
+    // A plausible but unsupported or second matching line means we cannot
+    // resolve the charge in this limited correction flow.
+    if (only.length > 1 || !Array.isArray(first.line.modifiers) || first.line.modifiers.length)
+      throw new BookingCorrectionError('line_not_linkable', { cause: 'ambiguous_sold_service' });
+    // The visit's charge names another service: switch only at its price.
+    if (!sold.length) admitSalePrice(first, false, service.unitPrice);
+    throw new BookingCorrectionError('line_not_linkable', {
+      cause: 'select_sold_service',
+      lineId: first.line.id,
+      ticketLabel: first.ticket.humanId ?? '',
+    });
   }
   const { line, ticket } = match;
   const alreadyTarget = line.finProductId === service.productId;
@@ -303,23 +296,15 @@ async function planSale(
   )
     throw new BookingCorrectionError('line_not_linkable');
   if (!line.bookingId) {
-    const zone = await stockCheckpointTimeZone(tx, org);
+    // Another service's charge links only as the visit's single unlinked one.
+    const charges = await unlinkedServiceChargesInTx(tx, org, keep, original.startTime);
     if (
-      !(keep.partyId || keep.crmContactId) ||
-      !alreadyTarget ||
-      instantDateKey(original.startTime, zone) !== instantDateKey(ticket.submittedAt, zone)
+      !charges.some((charge) => charge.line.id === line.id) ||
+      (!alreadyTarget && charges.length !== 1)
     )
       throw new BookingCorrectionError('line_not_linkable');
   }
-  const money = (() => {
-    try {
-      return admitCorrectionPrice({ line, alreadyTarget, targetUnitPrice: service.unitPrice });
-    } catch (e) {
-      if (e instanceof BookingCorrectionError)
-        throw new BookingCorrectionError(e.code, { ticketId: ticket.id });
-      throw e;
-    }
-  })();
+  const money = admitSalePrice(match, alreadyTarget, service.unitPrice);
   if (
     issuedAtSaleOf(original.metadata) ||
     issuedTwiceOf(original.metadata) ||
@@ -332,7 +317,9 @@ async function planSale(
       ticketId: ticket.id,
     });
   const action: NonNullable<z.input<typeof receiptEvidence>['saleLine']>['action'] = !line.bookingId
-    ? 'link'
+    ? alreadyTarget
+      ? 'link'
+      : 'link_and_substitute'
     : line.bookingId !== keep.id
       ? alreadyTarget
         ? 'move'
@@ -889,54 +876,26 @@ export async function readBookingServiceCorrectionReceipt(
   });
 }
 
-/** A charge candidate is an ownership/topology signal, never a name comparison. */
+/** A charge candidate is an ownership/topology signal, never a name comparison.
+ * Before completion it shows only when the charge names another service, so
+ * staff can correct the visit before its stock is issued. */
 export async function getBookingServiceCorrectionHint(ctx: CoreCtx, booking: SchedBooking) {
-  if (booking.status !== 'completed' || !(booking.partyId || booking.crmContactId)) return null;
+  const completed = booking.status === 'completed';
+  if (!completed && !isLiveBookingStatus(booking.status)) return null;
   return withOrgCore(ctx, async (tx) => {
     const org = ctx.tenantId;
     if ((await saleCandidates(tx, org, [booking.id])).length) return null;
-    const possible = await tx
-      .select({
-        lineId: posTicketLines.id,
-        productId: posTicketLines.finProductId,
-        description: posTicketLines.description,
-        ticket: posTickets,
-      })
-      .from(posTicketLines)
-      .innerJoin(
-        posTickets,
-        and(eq(posTickets.id, posTicketLines.ticketId), eq(posTickets.orgId, org)),
-      )
-      .where(
-        and(
-          eq(posTicketLines.orgId, org),
-          eq(posTickets.status, 'submitted'),
-          eq(posTicketLines.kind, 'service'),
-          isNull(posTicketLines.bookingId),
-          isNull(posTicketLines.planId),
-          isNull(posTicketLines.redemptionId),
-          sql`abs(extract(epoch from (${posTickets.submittedAt} - ${booking.startTime.toISOString()}::timestamptz))) <= 86400`,
-        ),
-      );
-    const matches = [];
-    const zone = possible.length ? await stockCheckpointTimeZone(tx, org) : '';
-    for (const row of possible) {
-      if (
-        !row.productId ||
-        instantDateKey(booking.startTime, zone) !== instantDateKey(row.ticket.submittedAt, zone) ||
-        !(await sameClientInTx(tx, org, booking, row.ticket))
-      )
-        continue;
-      matches.push({
-        bookingId: booking.id,
-        lineId: row.lineId,
-        productId: row.productId,
-        description: row.description,
-        ticketLabel: row.ticket.humanId,
-        ticketId: row.ticket.id,
-      });
-      if (matches.length > 1) return null;
-    }
-    return matches[0] ?? null;
+    const charges = await unlinkedServiceChargesInTx(tx, org, booking, booking.startTime);
+    const [only] = charges;
+    if (charges.length !== 1 || !only?.line.finProductId) return null;
+    if (!completed && only.line.finProductId === booking.productId) return null;
+    return {
+      bookingId: booking.id,
+      lineId: only.line.id,
+      productId: only.line.finProductId,
+      description: only.line.description,
+      ticketLabel: only.ticket.humanId,
+      ticketId: only.ticket.id,
+    };
   });
 }

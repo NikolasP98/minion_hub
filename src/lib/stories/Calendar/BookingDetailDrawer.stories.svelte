@@ -2,6 +2,7 @@
   import { defineMeta } from '@storybook/addon-svelte-csf';
   import { fn, within } from 'storybook/test';
   import BookingDetailDrawer from '$lib/components/scheduling/BookingDetailDrawer.svelte';
+  import * as m from '$lib/paraglide/messages';
 
   // The drawer fetches `${apiBase}/${bookingId}` itself; Storybook serves no
   // API, so an open drawer shows its loading → error path. The filled state
@@ -80,10 +81,11 @@
       globalThis.fetch = real;
     };
   };
-  const serveCorrection = (retired = false) => {
+  /** `status` 'accepted' is a confirmed visit before completion (spec 149 follow-up). */
+  const serveCorrection = (retired = false, status = 'completed') => {
     const real = globalThis.fetch;
     const review = {
-      booking: { ...visitDetail.booking, status: 'completed', title: 'Rino Sculpt Aileene' },
+      booking: { ...visitDetail.booking, status, title: 'Rino Sculpt Aileene' },
       visit: {
         groupId: 'g-visit',
         members: [
@@ -95,7 +97,7 @@
               60,
               900,
             ),
-            status: 'completed',
+            status,
           },
           ...(retired ? [] : [member('b-visit-2', 1, 'Rino Sculpt Saypha', 60, 900)]),
         ],
@@ -262,6 +264,18 @@
   name="Service correction"
   args={{ bookingId: 'b-visit', canCorrect: true }}
   beforeEach={() => serveCorrection()}
+/>
+
+<Story
+  name="Service correction before completion"
+  args={{ bookingId: 'b-visit', canCorrect: true }}
+  beforeEach={() => serveCorrection(false, 'accepted')}
+  play={async ({ canvasElement }) => {
+    const root = within(canvasElement.ownerDocument.body);
+    const hint = m.sched_correction_hint({ service: 'Rino Sculpt Saypha', ticket: 'POS-FIXTURE' });
+    await root.findByText(hint, undefined, { timeout: 5000 });
+    await root.findByRole('button', { name: m.sched_correction_title() });
+  }}
 />
 
 <Story
