@@ -7,6 +7,7 @@ import { navigating } from '$app/state';
 import { PUBLIC_POSTHOG_KEY, PUBLIC_POSTHOG_HOST } from '$env/static/public';
 import { isStaleChunkError, shouldReloadForStaleChunk } from '$lib/analytics/stale-chunk';
 import { track } from '$lib/analytics/track';
+import { installScreenCache } from '$lib/shell/screen-cache.svelte';
 
 function analyticsEnabled(): boolean {
   // A locally served production build can have a real key too.
@@ -21,6 +22,8 @@ function analyticsEnabled(): boolean {
 }
 
 export function init() {
+  // Before the router's first data request (spec hub load speed F1/F2).
+  installScreenCache();
   if (!analyticsEnabled()) return;
 
   // Defer to first idle: posthog-js is ~213KB and has no business on the

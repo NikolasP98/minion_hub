@@ -48,6 +48,7 @@
   import AuthorityRetirement from '$lib/components/layout/AuthorityRetirement.svelte';
   import { wsConnect, wsDisconnect } from '$lib/services/gateway.svelte';
   import SimulationFrame from '$lib/components/layout/SimulationFrame.svelte';
+  import { clearScreenCache, screenCacheState } from '$lib/shell/screen-cache.svelte';
 
   const simulation = $derived(
     (page.data as { roleSimulation?: RoleSimulationState }).roleSimulation ?? inactiveSimulation(),
@@ -61,6 +62,7 @@
           onBeforeTransition: () => {
             wsDisconnect({ persistWorkshop: false });
             queryClient.clear();
+            clearScreenCache();
           },
           onRejected: () => {
             if (!simulation.active) void wsConnect();
@@ -77,6 +79,7 @@
               wsDisconnect({ persistWorkshop: false });
             } finally {
               queryClient.clear();
+              clearScreenCache();
             }
           },
         })
@@ -268,7 +271,18 @@
           data-part="route-viewport"
           class="flex-1 min-h-0 overflow-y-auto overscroll-contain"
         >
-          <main id="main-content" tabindex="-1" class="h-full min-h-0 flex flex-col">
+          <!-- A guarded screen shown from its last copy stays read-only until the copy refreshes.
+               TODO(handoff): spec 205 FR-001 (frame and skeleton before page data) is not built:
+               streaming /pos page data would outlive the shared org transaction
+               (hooks.server.ts ambientOrgTxHandle). Ledger: minion-meta
+               proposals/2026-12-16-hub-load-speed-a-open-ends.md. -->
+          <main
+            id="main-content"
+            tabindex="-1"
+            class="h-full min-h-0 flex flex-col"
+            inert={screenCacheState.guarded}
+            aria-busy={screenCacheState.guarded}
+          >
             <!-- Spec 045: an admin-only page reached by URL renders nothing for anyone else. -->
             {#if !adminOnlyUrlHidden(page.url.pathname)}
               {@render children()}

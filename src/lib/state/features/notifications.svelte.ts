@@ -129,7 +129,10 @@ function handleVisibilityChange() {
 export function subscribeNotificationsPolling(): () => void {
   pollSubscribers += 1;
   if (pollSubscribers === 1) {
-    void refreshNotifications();
+    // Badges never compete with the first paint (hub load speed F1): the next frame, then a task.
+    if (typeof requestAnimationFrame === 'function')
+      requestAnimationFrame(() => setTimeout(() => void refreshNotifications()));
+    else void refreshNotifications();
     pollTimer = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
       void refreshNotifications();

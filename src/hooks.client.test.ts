@@ -12,6 +12,8 @@ vi.mock('$env/static/public', () => ({
   PUBLIC_POSTHOG_KEY: 'test-key',
   PUBLIC_POSTHOG_HOST: 'https://posthog.invalid',
 }));
+// The screen cache (spec 205 F2) has its own tests; these cover analytics only.
+vi.mock('$lib/shell/screen-cache.svelte', () => ({ installScreenCache: vi.fn() }));
 vi.mock('$app/state', () => ({
   navigating: {
     get to() {
