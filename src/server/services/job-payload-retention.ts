@@ -50,6 +50,8 @@ const total = (rows: Row[]) => rows.reduce((sum, row) => sum + Number(row.bytes 
 
 // Mirrors ack_brain_vector_job: only chunks the active Qdrant generation holds at their current
 // content lose the in-table copy. Unconfirmed chunks keep theirs.
+// TODO(handoff): ~26.4k FACES business chunks are not current in Qdrant and nothing is queued
+// for them; why, and whether search misses them (meta proposals/2026-12-17-hub-db-slim-open-ends.md §2).
 const CONFIRMED_VECTORS = sql`select c.id, pg_column_size(c.embedding) as bytes from knowledge_chunks c
   where c.embedding is not null and ${qdrantIndexedNow('c')}`;
 
