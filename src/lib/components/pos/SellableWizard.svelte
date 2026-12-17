@@ -227,9 +227,13 @@
   // The edit route reuses this editor across products: on a switch, the previous
   // product's saves no longer speak for this page (reset also fences their runs).
   let statusProductId: string | undefined;
+  let productSwitches = 0;
   $effect(() => {
     const id = editing?.productId;
-    if (statusProductId !== undefined && id !== statusProductId) saveStatus?.reset();
+    if (statusProductId !== undefined && id !== statusProductId) {
+      productSwitches++;
+      saveStatus?.reset();
+    }
     statusProductId = id;
   });
 
@@ -500,10 +504,20 @@
 
   function autosaveConsumption() {
     if (!editing || !saveStatus) return;
-    const productId = editing.productId;
-    // The edit route reuses this editor across products: a save queued for one never runs,
-    // or touches the list, once the editor shows another.
+    const { productId, name } = editing;
+    const scope = actions?.scopeVersion;
+    // The edit route reuses this editor across products: a save queued for one never reads,
+    // or touches, the list once the editor shows another.
     const isCurrent = () => editing?.productId === productId;
+    // Queue-time copy of this product's rows: still owed to it if the editor moves on first.
+    const queued = consumptionPayload();
+    const switchesAtQueue = productSwitches;
+    let settled = false;
+    const retired = async () => {
+      if (actions?.scopeVersion !== scope) return; // another org: nothing is sent
+      await saveSellable(productId, { consumption: queued });
+      settled = true;
+    };
     // Built when the save runs, not when it is queued: a Retry sends what the list shows.
     const save = async () => {
       const sent = rows.map((r) => ({ ...r, qtyPerUnit: String(qtyOf(r)) }));
@@ -519,9 +533,17 @@
         }
         throw e;
       }
+      settled = true;
       if (isCurrent()) storedRows = sent;
     };
-    void saveStatus.run(save, { isCurrent }).catch(() => {});
+    void saveStatus.run(save, { isCurrent, retired }).catch((e) => {
+      // Once the editor has switched product, this save has no status bar: name it in a toast.
+      if (settled || productSwitches === switchesAtQueue || actions?.scopeVersion !== scope) return;
+      toastError(
+        m.pos_catalog_consumption_not_saved({ name }),
+        e instanceof Error ? e.message : String(e),
+      );
+    });
   }
 
   function autosaveTags(ids: string[]) {
