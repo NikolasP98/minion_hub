@@ -592,6 +592,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'conversation corpus native effect ownership tenant scoping holds under forced RLS and the restricted role never touches bg_jobs',
         'business corpus native effect ownership two business jobs share one admission, publish the sales domain once and reconcile deletions',
         'business corpus native effect ownership a stale business page cannot publish or advance over a record that changed after preparation',
+        'business corpus native effect ownership a cleared old vector of a Qdrant-confirmed chunk stays cleared: no re-embedding and the source stays ready (spec 206)',
       ],
     },
     {

@@ -29,6 +29,7 @@ import {
 } from './brain-corpus-jobs.service';
 import { BRAIN_BUSINESS_CORPUS_JOB_TYPE } from './brain-business-corpus-jobs.service';
 import { BUSINESS_KNOWLEDGE_DOMAINS } from './brain-business-corpus.service';
+import { clearQdrantConfirmedVectors } from './job-payload-retention';
 
 type Client = ReturnType<typeof postgres>;
 const context = new AsyncLocalStorage<Client>();
@@ -218,6 +219,7 @@ beforeAll(async () => {
     '20260725183500_qdrant_owned_receipts_reconcile.sql',
     '20260725193500_qdrant_ack_receipt_vector_release.sql',
     '20260725195000_qdrant_ack_active_generation_guard.sql',
+    '20261217150000_brain_vector_app_qdrant_generation.sql',
   ])
     await owner.unsafe(ddl(file));
   // Exact gateway serving-worker migration: minion-ai@064b4d34444274275be61e8e707982b772ca3543.
@@ -253,6 +255,9 @@ beforeAll(async () => {
     GRANT EXECUTE ON FUNCTION public.brain_vector_app_generation_mode() TO app_ledger;
     GRANT EXECUTE ON FUNCTION public.brain_vector_app_source_state(uuid) TO app_ledger;
     GRANT EXECUTE ON FUNCTION public.brain_vector_app_source_pending_count(uuid) TO app_ledger;
+    CREATE FUNCTION public.brain_vector_app_qdrant_generation() RETURNS text LANGUAGE sql STABLE SECURITY DEFINER
+      AS $$ select "${schema}".brain_vector_app_qdrant_generation() $$;
+    GRANT EXECUTE ON FUNCTION public.brain_vector_app_qdrant_generation() TO app_ledger;
     GRANT USAGE ON SCHEMA "${schema}" TO app_ledger;
     GRANT SELECT ON messages,parties,crm_contacts,crm_contact_identities,crm_tags,crm_contact_tags,crm_activities,sales_orders TO app_ledger;
     ALTER TABLE messages ENABLE ROW LEVEL SECURITY; ALTER TABLE messages FORCE ROW LEVEL SECURITY;
@@ -310,6 +315,7 @@ afterAll(async () => {
     await owner.unsafe(`DROP FUNCTION IF EXISTS public.brain_vector_app_generation_mode();
       DROP FUNCTION IF EXISTS public.brain_vector_app_source_state(uuid);
       DROP FUNCTION IF EXISTS public.brain_vector_app_source_pending_count(uuid);
+      DROP FUNCTION IF EXISTS public.brain_vector_app_qdrant_generation();
       DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
   }
   await harness?.close();
@@ -747,5 +753,45 @@ describe('business corpus native effect ownership', { timeout: 30_000 }, () => {
     expect(await owner`select count(*)::int as n from job_effects where kind='head'`).toEqual([
       { n: 1 },
     ]);
+  });
+
+  it('a cleared old vector of a Qdrant-confirmed chunk stays cleared: no re-embedding and the source stays ready (spec 206)', async () => {
+    await salesOrder('SO-6', 'kept in qdrant');
+    await salesOrder('SO-7', 'not yet in qdrant');
+    await run(await businessJob());
+    expect(fetchCalls()).toBe(1);
+    expect((await chunks()).every((chunk) => chunk.embedded)).toBe(true);
+    await owner`update brain_vector_generations set storage_mode='qdrant'`;
+    await owner`update knowledge_chunks c set vector_indexed_hash=c.content_hash,
+      vector_indexed_generation=(select generation from brain_vector_generations where is_active)`;
+    const [stale] = await owner`update knowledge_chunks set vector_indexed_hash='stale'
+      where id=(select c.id from knowledge_chunks c join knowledge_documents d on d.id=c.document_id
+        where d.title ilike '%SO-7%' or c.chunk_text ilike '%not yet in qdrant%' limit 1) returning id`;
+    expect(stale).toBeDefined();
+    const total = (await chunks()).length;
+
+    const dry = await on(owner, () => clearQdrantConfirmedVectors(getCoreDb()));
+    expect(dry).toMatchObject({ applied: false, rows: total - 1, keptUnconfirmed: 1 });
+    expect((await chunks()).every((chunk) => chunk.embedded)).toBe(true);
+    const applied = await on(owner, () =>
+      clearQdrantConfirmedVectors(getCoreDb(), { apply: true, batchSize: 1 }),
+    );
+    expect(applied).toMatchObject({ applied: true, rows: total - 1, keptUnconfirmed: 1 });
+    const cleared =
+      await owner`select id,(embedding is not null) as embedded,embedding_model from knowledge_chunks`;
+    for (const row of cleared) {
+      expect(row.embedded).toBe(row.id === stale!.id);
+      if (row.id !== stale!.id) expect(row.embedding_model).toBeNull();
+    }
+    expect(
+      await on(owner, () => clearQdrantConfirmedVectors(getCoreDb(), { apply: true })),
+    ).toMatchObject({ rows: 0 });
+
+    await run(await businessJob());
+    expect(fetchCalls()).toBe(1);
+    expect((await chunks()).filter((chunk) => chunk.embedded)).toHaveLength(1);
+    const [sales] =
+      await owner`select status from knowledge_sources where connector='hub-business' and external_key='sales'`;
+    expect(sales).toEqual({ status: 'ready' });
   });
 });

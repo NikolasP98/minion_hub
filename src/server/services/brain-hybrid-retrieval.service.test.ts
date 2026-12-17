@@ -700,7 +700,7 @@ describe('brain hybrid retrieval — canonical/legacy compatibility', () => {
     expect(result.diagnostics.warnings).toEqual([]);
   });
 
-  it('falls back to exact Supabase vectors when a Qdrant fingerprint is stale', async () => {
+  it('skips vector results instead of scanning the old Supabase vector copy when a Qdrant fingerprint is stale', async () => {
     mocks.embeddingsEnabled.mockReturnValue(true);
     mocks.brainVectorServingEnabled.mockReturnValue(true);
     mocks.embedTexts.mockResolvedValue([[0.1, 0.2, 0.3]]);
@@ -757,9 +757,34 @@ describe('brain hybrid retrieval — canonical/legacy compatibility', () => {
       { limit: 5 },
       {},
     );
-    expect(result.hits[0].scores.vector).toBe(0.8);
+    // Spec 206: with Qdrant serving on, the old in-table vectors are being cleared, so a scan
+    // over them would silently search only what is left. Lexical and fuzzy results still apply.
+    expect(result.hits.every((hit) => hit.scores.vector == null)).toBe(true);
+    expect(mocks.withOrgCore).toHaveBeenCalledTimes(3);
     expect(result.diagnostics.warnings).toContain(
-      'Qdrant returned no current authorized candidates; exact vector fallback used',
+      'Qdrant returned no current authorized candidates; vector results skipped',
+    );
+  });
+
+  it('skips vector results when Qdrant is unavailable and serving is on', async () => {
+    mocks.embeddingsEnabled.mockReturnValue(true);
+    mocks.brainVectorServingEnabled.mockReturnValue(true);
+    mocks.embedTexts.mockResolvedValue([[0.1, 0.2, 0.3]]);
+    mocks.brainVectorClientConfig.mockImplementation(() => {
+      throw new Error('qdrant down');
+    });
+    mocks.withOrgCore.mockResolvedValue([]);
+
+    const result = await searchBrainHybrid(
+      { db: {} as never, tenantId: 'org-1' },
+      '11111111-1111-4111-8111-111111111111',
+      'refund policy',
+      { limit: 5 },
+      {},
+    );
+    expect(mocks.withOrgCore).toHaveBeenCalledTimes(2);
+    expect(result.diagnostics.warnings).toContain(
+      'Qdrant vector retrieval unavailable; vector results skipped',
     );
   });
 

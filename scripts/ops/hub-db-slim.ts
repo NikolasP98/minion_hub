@@ -17,6 +17,10 @@
  * sizes. --apply:
  *   1. blanks finished job payloads through the same retention path as the retention
  *      tick (`job-payload-retention.ts`): batches of 200 rows, 60 s statement timeout;
+ *   1b. clears the in-table vector copy (`knowledge_chunks.embedding`) only of chunks the
+ *      active Qdrant generation holds at their current content, as the Qdrant worker's ack
+ *      does; unconfirmed chunks keep theirs. Needs migration 20261217150000 and the build B
+ *      Hub code deployed (older code writes those vectors back), so it refuses without it;
  *   2. VACUUM FULL job_effect_pages, job_effect_batches, knowledge_chunks, one table per
  *      statement. Each holds ACCESS EXCLUSIVE on its table for the whole rewrite: every
  *      read and write of that table waits until it ends (for knowledge_chunks, brain search
@@ -31,6 +35,7 @@ import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { sql } from 'drizzle-orm';
 import {
+  clearQdrantConfirmedVectors,
   pruneFinishedJobPayloads,
   type RetentionDb,
 } from '../../src/server/services/job-payload-retention';
@@ -97,6 +102,17 @@ async function sizes(db: Exec) {
     rows.map((r) => [r.table, { total: Number(r.total), toast: Number(r.toast) }]),
   );
 }
+async function requireQdrantGeneration(db: Exec) {
+  const [row] = [
+    ...((await db.execute(
+      sql`select to_regprocedure('public.brain_vector_app_qdrant_generation()') is not null as ready`,
+    )) as Iterable<{ ready: boolean }>),
+  ];
+  if (!row?.ready)
+    throw new Error(
+      'migration 20261217150000 is not applied: deploy build B before clearing vectors',
+    );
+}
 function printSizes(label: string, value: Awaited<ReturnType<typeof sizes>>) {
   console.log(`\n${label}`);
   for (const table of TABLES) {
@@ -130,11 +146,18 @@ async function main(argv: string[]) {
             `  job_effect_batches  ${plan.batches.rows} rows   ${mb(plan.batches.bytes)} of payload` +
               `   (kept, still reusable: ${plan.batches.keptReusable})`,
           );
+          await requireQdrantGeneration(tx);
+          const vectors = await clearQdrantConfirmedVectors(tx as unknown as RetentionDb);
+          console.log(
+            `  knowledge_chunks    ${vectors.rows} rows   ${mb(vectors.bytes)} of old vectors` +
+              `   (kept, not confirmed in Qdrant: ${vectors.keptUnconfirmed})`,
+          );
         },
         { accessMode: 'read only' },
       );
       return;
     }
+    await requireQdrantGeneration(db);
     const before = await sizes(db);
     printSizes('table sizes before', before);
     const result = await pruneFinishedJobPayloads(db as unknown as RetentionDb, { apply: true });
@@ -144,6 +167,13 @@ async function main(argv: string[]) {
     );
     console.log(
       `  job_effect_batches  ${result.batches.rows} rows   ${mb(result.batches.bytes)} of payload pruned`,
+    );
+    const vectors = await clearQdrantConfirmedVectors(db as unknown as RetentionDb, {
+      apply: true,
+    });
+    console.log(
+      `  knowledge_chunks    ${vectors.rows} rows   ${mb(vectors.bytes)} of old vectors cleared` +
+        `   (kept, not confirmed: ${vectors.keptUnconfirmed})`,
     );
     for (const table of vacuumTables(skipChunksVacuum)) {
       const started = Date.now();
