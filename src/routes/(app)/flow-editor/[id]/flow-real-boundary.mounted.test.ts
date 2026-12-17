@@ -394,22 +394,24 @@ it.each(['Apply', 'manual Save', 'autosave'])(
     }
     const apply = panel.getByRole('button', { name: 'Apply changes' });
     const attempt = holdNextAck();
-    if (mode === 'Apply') await fireEvent.click(apply);
-    if (mode === 'manual Save') {
-      const actions = render(FlowActionIsland);
-      await fireEvent.click(actions.getByRole('button', { name: 'Save changes' }));
-    }
-    if (mode === 'autosave') {
-      // An open preview is never autosaved, so there is no stale write to refuse.
-      await vi.advanceTimersByTimeAsync(10_000);
-      attempt.release();
-      expect(received.map((body) => body.expectedUpdatedAt)).toEqual([1]);
-      expect(statuses).toEqual([200]);
-    } else {
+    if (mode === 'Apply') {
+      await fireEvent.click(apply);
       await attempt.committed;
       attempt.release();
       expect(received.map((body) => body.expectedUpdatedAt)).toEqual([1, 1]);
       expect(statuses).toEqual([200, 409]);
+    } else {
+      // Neither Save nor autosave may write an open preview, so there is no stale write to refuse.
+      if (mode === 'manual Save') {
+        const actions = render(FlowActionIsland);
+        const save = actions.getByRole('button', { name: /apply or reject/i });
+        expect((save as HTMLButtonElement).disabled).toBe(true);
+        await saveFlow();
+      }
+      if (mode === 'autosave') await vi.advanceTimersByTimeAsync(10_000);
+      attempt.release();
+      expect(received.map((body) => body.expectedUpdatedAt)).toEqual([1]);
+      expect(statuses).toEqual([200]);
     }
     expect(await readback()).toMatchObject({
       updated_at: 2,
@@ -439,19 +441,19 @@ it('cannot save an older canvas overlay under a Copilot revision newer than the 
   const apply = await panel.findByRole('button', { name: 'Apply changes' });
   expect(flowEditorState.nodes.map((node) => node.id)).toContain('removed-canvas-node');
 
+  // Save refuses the merged canvas outright; it never reaches the server.
   await saveFlow();
   expect(await readback()).toMatchObject({
     updated_at: 2,
     nodes: JSON.stringify([graphNode('external')]),
   });
-  expect(received.map((body) => body.expectedUpdatedAt)).toEqual([1]);
-  expect(statuses).toEqual([409]);
+  expect(received).toEqual([]);
 
-  // Unlike saving the merged canvas, explicit Apply sends exactly the graph derived from row 2.
+  // Explicit Apply sends exactly the graph derived from row 2.
   await fireEvent.click(apply);
   await waitFor(() => expect(flowEditorState.previewDiff).toBeNull());
-  expect(received.map((body) => body.expectedUpdatedAt)).toEqual([1, 2]);
-  expect(statuses).toEqual([409, 200]);
+  expect(received.map((body) => body.expectedUpdatedAt)).toEqual([2]);
+  expect(statuses).toEqual([200]);
   const row = await readback();
   expect(row).toMatchObject({ updated_at: 3, nodes: expect.stringContaining('Copilot proposed') });
   expect(row?.nodes).toContain('external');
@@ -653,69 +655,37 @@ it('does not discard a newer local edit when valid Apply acknowledges and storag
   expect(reopened.drafts).toContainEqual(expect.objectContaining({ name: 'Further held edit' }));
 });
 
-it.each(['manual', 'autosave'] as const)(
-  'advances %s Save after the editor’s own successful preview save but not the proposal revision',
-  async (mode) => {
-    vi.spyOn(Date, 'now').mockReturnValue(2);
-    const ui = render(Editor);
-    const panel = await sendProposal(ui.container);
-    await panel.findByRole('button', { name: 'Apply changes' });
-    const actions = render(FlowActionIsland);
-    const save = () => fireEvent.click(actions.getByRole('button', { name: 'Save changes' }));
-    const first = holdNextAck();
-    await save();
-    await first.committed;
-    first.release();
-    await waitFor(() => expect(flowEditorState.isSaving).toBe(false));
-    expect(statuses).toEqual([200]);
-    expect(await readback()).toMatchObject({ updated_at: 2 });
-    expect(localStorage.getItem(durableKey)).toBeNull();
-
-    if (mode === 'autosave') vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const name = ui.getByRole('textbox', { name: 'Flow name' });
-    await fireEvent.input(name, { target: { value: 'Next edit in the same view' } });
-    const second = holdNextAck();
-    if (mode === 'autosave') {
-      // The edit stays local while the preview is open; only an explicit Save writes it.
-      await vi.advanceTimersByTimeAsync(10_000);
-      second.release();
-      expect(statuses).toEqual([200]);
-      expect(await readback()).toMatchObject({ updated_at: 2 });
-      return;
-    }
-    await save();
-    await second.committed;
-    second.release();
-    expect({
-      statuses,
-      expected: received.map((value) => value.expectedUpdatedAt),
-      row: await readback(),
-    }).toMatchObject({
-      statuses: [200, 200],
-      expected: [1, 2],
-      row: { name: 'Next edit in the same view', updated_at: 3 },
-    });
-    if (mode === 'manual') {
-      await waitFor(() => expect(flowEditorState.isSaving).toBe(false));
-      await fireEvent.click(panel.getByRole('button', { name: 'Apply changes' }));
-      await waitFor(() => expect(statuses).toEqual([200, 200, 409]));
-      expect(received.map((value) => value.expectedUpdatedAt)).toEqual([1, 2, 1]);
-      expect(await readback()).toMatchObject({ name: 'Next edit in the same view', updated_at: 3 });
-    }
-  },
-);
-
-it('does not retoken a different mixed preview draft when the earlier Save acknowledges late', async () => {
+it('disables Save during a preview and saves the restored graph after Discard', async () => {
   vi.spyOn(Date, 'now').mockReturnValue(2);
   const ui = render(Editor);
   const panel = await sendProposal(ui.container);
   await panel.findByRole('button', { name: 'Apply changes' });
+  const actions = render(FlowActionIsland);
+  const blocked = actions.getByRole('button', { name: /apply or reject/i });
+  expect((blocked as HTMLButtonElement).disabled).toBe(true);
+  await fireEvent.click(blocked);
+  expect(received).toEqual([]);
+
+  await fireEvent.click(panel.getByRole('button', { name: 'Discard' }));
+  await waitFor(() => expect(flowEditorState.previewDiff).toBeNull());
+  await fireEvent.click(actions.getByRole('button', { name: 'Save changes' }));
+  await waitFor(() => expect(statuses).toEqual([200]));
+  expect(received.map((value) => value.expectedUpdatedAt)).toEqual([1]);
+  expect(await readback()).toMatchObject({ updated_at: 2, nodes: '[]' });
+});
+
+it('keeps a late pre-preview Save ack off the mixed preview draft', async () => {
+  vi.spyOn(Date, 'now').mockReturnValue(2);
+  const ui = render(Editor);
+  await ui.findByRole('complementary', { name: 'Flow copilot' });
+  const name = ui.getByRole('textbox', { name: 'Flow name' });
+  await fireEvent.input(name, { target: { value: 'Saved before the preview' } });
   const first = holdNextAck();
   const saved = saveFlow();
   try {
     await first.committed;
-    await sendProposal(ui.container);
-    await waitFor(() => expect(flowEditorState.nodes).toHaveLength(2));
+    const panel = await sendProposal(ui.container);
+    await panel.findByRole('button', { name: 'Apply changes' });
     expect(await readback()).toMatchObject({ updated_at: 2 });
   } finally {
     first.release();
@@ -723,12 +693,12 @@ it('does not retoken a different mixed preview draft when the earlier Save ackno
   await saved;
   await loadFlow('flow-b');
   await loadFlow('flow-a');
-  expect(flowEditorState).toMatchObject({ isDirty: false, draftConflict: true });
-  expect(flowEditorState.nodes).toHaveLength(1);
+  expect(flowEditorState).toMatchObject({ flowName: 'Saved before the preview', isDirty: false });
+  expect(flowEditorState.draftConflict).toBe(true);
   const draft = JSON.parse(localStorage.getItem(durableKey) ?? '{}');
-  expect(draft).toMatchObject({ serverVersion: 1, nodes: expect.any(Array) });
-  expect(draft.nodes).toHaveLength(2);
+  expect(draft).toMatchObject({ serverVersion: 1, previewRevision: expect.any(Number) });
   expect(statuses).toEqual([200]);
+  expect((await readback())?.nodes).not.toContain('Copilot proposed');
 });
 
 it.each([undefined, '1', -1, 1.5])(

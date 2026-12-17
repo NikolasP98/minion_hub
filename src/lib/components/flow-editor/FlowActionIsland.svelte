@@ -10,6 +10,9 @@
   import { Check, History, Loader, Play, Save } from 'lucide-svelte';
   import * as m from '$lib/paraglide/messages';
 
+  // Saving now would write the merged preview canvas, including the items it removes.
+  const previewOpen = $derived(flowEditorState.previewDiff !== null);
+
   async function handleSave() {
     await saveFlow();
   }
@@ -69,19 +72,24 @@
         onclick={handleSave}
         disabled={flowEditorState.isSaving ||
           !flowEditorState.isDirty ||
-          flowEditorState.graphWriteHeld}
+          flowEditorState.graphWriteHeld ||
+          previewOpen}
         title={flowEditorState.isSaving
           ? 'Saving…'
-          : flowEditorState.isDirty
-            ? 'Save changes'
-            : 'All changes saved'}
+          : previewOpen
+            ? m.flow_saveBlockedByPreview()
+            : flowEditorState.isDirty
+              ? 'Save changes'
+              : 'All changes saved'}
         aria-label={flowEditorState.isSaving
           ? 'Saving'
-          : flowEditorState.isDirty
-            ? 'Save changes'
-            : 'All changes saved'}
+          : previewOpen
+            ? m.flow_saveBlockedByPreview()
+            : flowEditorState.isDirty
+              ? 'Save changes'
+              : 'All changes saved'}
         class="flex h-[var(--control-height-md)] w-8 items-center justify-center rounded-full border transition-colors
-        {flowEditorState.isDirty && !flowEditorState.isSaving
+        {flowEditorState.isDirty && !flowEditorState.isSaving && !previewOpen
           ? 'border-[var(--color-warning-border)] text-[var(--color-warning-fg)] hover:bg-[var(--color-warning-surface)]'
           : 'border-border text-muted/50 cursor-default'}"
       >

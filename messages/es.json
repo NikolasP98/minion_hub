@@ -2675,6 +2675,7 @@
   "flow_promptBox": "Cuadro de prompt",
   "flow_relationshipMode": "MODO RELACIÓN",
   "flow_testRun": "Prueba de ejecución",
+  "flow_saveBlockedByPreview": "Aplica o rechaza la propuesta de Copilot antes de guardar",
   "flow_textInputNode": "Nodo de entrada de texto",
   "flow_title": "Editor de flujos",
   "flow_unsaved": "Sin guardar",
