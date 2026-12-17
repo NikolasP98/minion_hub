@@ -117,6 +117,7 @@ vi.mock('$server/services/gateway.pg.service', () => ({
 }));
 
 import { handle } from './hooks.server';
+import { deadSessionError } from '$server/services/role-simulation.service';
 import { currentAiUsageScope } from '$server/ai-usage';
 import { listOrgApps } from '$server/services/org-apps.service';
 
@@ -237,8 +238,9 @@ describe('a token whose auth session is gone (signed out elsewhere)', () => {
       mocks.admit.mockRejectedValueOnce(cause);
     }
   };
+  const deadSession = () => mocks.admit.mockRejectedValueOnce(deadSessionError());
   it('sends a browser to /login with its return path and clears the auth cookies', async () => {
-    sessionProof(401, 'Login session expired');
+    deadSession();
     const ev = signedIn('/es/pos/sell?x=1');
     const resolve = vi.fn();
     const response = await runHook({ event: ev, resolve });
@@ -250,16 +252,26 @@ describe('a token whose auth session is gone (signed out elsewhere)', () => {
     expect(resolve).not.toHaveBeenCalled();
   });
   it('lets the login page render instead of a bare 401', async () => {
-    sessionProof(401, 'Login session expired');
+    deadSession();
     const resolve = vi.fn(async () => new Response('login'));
     expect((await runHook({ event: signedIn('/login'), resolve })).status).toBe(200);
     expect(resolve).toHaveBeenCalledOnce();
   });
   it('answers an API caller with a 401 JSON, not a redirect', async () => {
-    sessionProof(401, 'Login session expired');
+    deadSession();
     const response = await runHook({ event: signedIn('/api/notes/spelling'), resolve: vi.fn() });
     expect(response.status).toBe(401);
     expect(await response.json()).toEqual({ error: 'Authentication required' });
+  });
+  it('keeps any other 401 (session belongs to another profile) an error, not a sign-out', async () => {
+    sessionProof(401, 'Login session unavailable');
+    await expect(runHook({ event: signedIn('/pos/sell'), resolve: vi.fn() })).rejects.toMatchObject(
+      {
+        status: 401,
+        body: { message: 'Login session unavailable' },
+      },
+    );
+    expect(mocks.clearSession).not.toHaveBeenCalled();
   });
   it('still fails loudly on any other session-proof error', async () => {
     sessionProof(503, 'Session proof unavailable');

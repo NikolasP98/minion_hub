@@ -29,6 +29,7 @@ import {
 import {
   admitRoleSimulation,
   enforceSimulationGeneration,
+  isDeadSession,
   roleSimulationLocation,
   SimulationGenerationConflict,
 } from '$server/services/role-simulation.service';
@@ -279,7 +280,7 @@ const appHandle: Handle = async ({ event, resolve }) => {
       // The access token verifies locally (ES256 getClaims) but auth.sessions no longer has
       // it (signed out elsewhere): that is signed out, so the gate below sends a browser to
       // /login and an API caller a 401 instead of a bare error page that also blocks /login.
-      if (!isHttpError(cause, 401)) throw cause;
+      if (!isDeadSession(cause)) throw cause;
       clearRejectedSupabaseSession(event.cookies);
       for (const key of [
         'user',

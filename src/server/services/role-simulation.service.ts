@@ -1,6 +1,6 @@
 import { parseOrganizationRolePolicy } from './organization-role-policy';
 import { randomUUID } from 'node:crypto';
-import { error, isHttpError, type RequestEvent } from '@sveltejs/kit';
+import { error, isHttpError, type HttpError, type RequestEvent } from '@sveltejs/kit';
 import type postgres from 'postgres';
 import { getPgClient } from '$server/db/pg-pool';
 import { getCoreDb } from '$server/db/pg-client';
@@ -74,8 +74,22 @@ async function readSession(tx: Tx, profileId: string, sessionId: string): Promis
   `;
   return liveSession(rows, profileId);
 }
+const deadSessions = new WeakSet<object>();
+/** The ordinary 401 for an auth session the server no longer has, marked so the
+ * hook can treat exactly this case as signed out (any other 401 stays an error). */
+export function deadSessionError(): HttpError {
+  try {
+    error(401, 'Login session expired');
+  } catch (cause) {
+    deadSessions.add(cause as HttpError);
+    return cause as HttpError;
+  }
+}
+export function isDeadSession(cause: unknown): boolean {
+  return typeof cause === 'object' && cause !== null && deadSessions.has(cause);
+}
 function liveSession<T extends SessionRow>(rows: T[], profileId: string): T {
-  if (rows.length !== 1) throw error(401, 'Login session expired');
+  if (rows.length !== 1) throw deadSessionError();
   const row = rows[0]!;
   if (row.profile_id && row.profile_id !== profileId) throw error(401, 'Login session unavailable');
   return row;
