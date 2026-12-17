@@ -77,11 +77,27 @@ revoke all on function public.org_change_history_capture() from public;
 --> statement-breakpoint
 -- Supabase's default privileges grant new functions to the API roles; a trigger needs none.
 do $$ declare api_role text; begin
-  foreach api_role in array array['anon', 'authenticated', 'app_ledger'] loop
+  foreach api_role in array array['anon', 'authenticated', 'service_role', 'app_ledger'] loop
     if exists (select 1 from pg_roles where rolname = api_role) then
       execute format('revoke all on function public.org_change_history_capture() from %I', api_role);
     end if;
   end loop;
+end $$;
+--> statement-breakpoint
+-- The trigger writes rows of any org with no org session (jobs, scripts). That only passes
+-- doc_audit_log's row level security when the function owner bypasses it; fail here instead
+-- of failing every such booking write later.
+do $$ declare fn_owner name; can_bypass boolean; table_owner name; rls boolean; forced boolean;
+begin
+  select r.rolname, r.rolsuper or r.rolbypassrls into fn_owner, can_bypass
+    from pg_catalog.pg_proc p join pg_catalog.pg_roles r on r.oid = p.proowner
+   where p.oid = 'public.org_change_history_capture()'::regprocedure;
+  select pg_catalog.pg_get_userbyid(c.relowner), c.relrowsecurity, c.relforcerowsecurity
+    into table_owner, rls, forced
+    from pg_catalog.pg_class c where c.oid = 'public.doc_audit_log'::regclass;
+  if rls and not can_bypass and (forced or fn_owner <> table_owner) then
+    raise exception 'org change history: function owner % cannot bypass row level security on doc_audit_log', fn_owner;
+  end if;
 end $$;
 --> statement-breakpoint
 
