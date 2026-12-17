@@ -305,11 +305,11 @@
     gap: var(--space-2);
     min-width: 0;
   }
-  .rows a {
+  .rows :global(a) {
     color: var(--color-text-primary);
     font-weight: 500;
   }
-  .rows a:hover {
+  .rows :global(a:hover) {
     color: var(--color-link);
   }
   .detail {
