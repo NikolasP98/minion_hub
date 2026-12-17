@@ -1,7 +1,17 @@
 diff --git a/cf/src/connection.js b/cf/src/connection.js
-index 8e79170aeb13efe8c3c77ccede0cd3a115b5e1b5..e5c6b423f262de03a423eb308446bcac67132f1b 100644
+index 8e79170aeb13efe8c3c77ccede0cd3a115b5e1b5..10af4ffa825b023ec93dc9bcf2ee82c3d8a81a73 100644
 --- a/cf/src/connection.js
 +++ b/cf/src/connection.js
+@@ -175,8 +175,8 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
+       return write(toBuffer(q))
+         && !q.describeFirst
+         && !q.cursorFn
+-        && sent.length < max_pipeline
+         && (!q.options.onexecute || q.options.onexecute(connection))
++        && sent.length < max_pipeline
+     } catch (error) {
+       sent.length === 0 && write(Sync)
+       errored(error)
 @@ -237,7 +237,7 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
      q.onlyDescribe && (delete statements[q.signature])
      q.parameters = q.parameters || parameters
@@ -12,9 +22,19 @@ index 8e79170aeb13efe8c3c77ccede0cd3a115b5e1b5..e5c6b423f262de03a423eb308446bcac
        ? statements[q.signature]
        : { string, types, name: q.prepare ? statementId + statementCount++ : '' }
 diff --git a/cjs/src/connection.js b/cjs/src/connection.js
-index 07f6716702ac888215c86ad6e0071aaf55ae519c..e59b0143182af82d3e0b33bb018a80c250be91e8 100644
+index 07f6716702ac888215c86ad6e0071aaf55ae519c..ee3c4969be2cad24ede8e27aad5ab5d87f84ccac 100644
 --- a/cjs/src/connection.js
 +++ b/cjs/src/connection.js
+@@ -173,8 +173,8 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
+       return write(toBuffer(q))
+         && !q.describeFirst
+         && !q.cursorFn
+-        && sent.length < max_pipeline
+         && (!q.options.onexecute || q.options.onexecute(connection))
++        && sent.length < max_pipeline
+     } catch (error) {
+       sent.length === 0 && write(Sync)
+       errored(error)
 @@ -235,7 +235,7 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
      q.onlyDescribe && (delete statements[q.signature])
      q.parameters = q.parameters || parameters
@@ -25,9 +45,19 @@ index 07f6716702ac888215c86ad6e0071aaf55ae519c..e59b0143182af82d3e0b33bb018a80c2
        ? statements[q.signature]
        : { string, types, name: q.prepare ? statementId + statementCount++ : '' }
 diff --git a/src/connection.js b/src/connection.js
-index 1b1cccde43b4570d5d071d6ffaab2669b3c2065a..1b0844b50af3659aa8d477772f077483a664b24c 100644
+index 1b1cccde43b4570d5d071d6ffaab2669b3c2065a..722e7ff6ecb1ce07b62471b42e6f216956c51f4a 100644
 --- a/src/connection.js
 +++ b/src/connection.js
+@@ -173,8 +173,8 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
+       return write(toBuffer(q))
+         && !q.describeFirst
+         && !q.cursorFn
+-        && sent.length < max_pipeline
+         && (!q.options.onexecute || q.options.onexecute(connection))
++        && sent.length < max_pipeline
+     } catch (error) {
+       sent.length === 0 && write(Sync)
+       errored(error)
 @@ -235,7 +235,7 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
      q.onlyDescribe && (delete statements[q.signature])
      q.parameters = q.parameters || parameters

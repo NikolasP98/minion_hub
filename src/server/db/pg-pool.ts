@@ -25,6 +25,37 @@ export const ARRAY_TYPES = {
 // only when one is given — parse-only keeps array params exactly as before.
 const PG_TYPES = ARRAY_TYPES as unknown as Record<string, postgres.PostgresType>;
 
+/**
+ * Wire options every Hub pool shares.
+ *
+ * prepare:false + fetch_types:false = one round trip per parameterized query
+ * via patches/postgres@3.4.9.patch (spec 205 F4a: no describe-first).
+ *
+ * max_pipeline:0 = one query in flight per connection. Supavisor's
+ * transaction mode does not keep pipelined queries on one backend: a
+ * reproduction on supavisor 2.7.4 (hub PR "one query in flight per pooler
+ * connection") returned other queries' rows (some from another client's
+ * connection) and stranded most queries, which wedged pools until
+ * resetAllPgPools destroyed them. Production showed the same: rows missing
+ * columns (personal-agent getTime, user-preferences "undefined" JSON),
+ * idle-in-transaction kills, CONNECTION_DESTROYED. The patch also runs
+ * sql.begin's reservation hook before this limit, so transactions still work.
+ *
+ * fetch_types:false (debloat-b §3) also skips the `select b.oid, b.typarray
+ * from pg_catalog.pg_type…` array-type discovery query postgres.js otherwise
+ * runs on every new connection (~11s on the throttled Micro instance). Drizzle
+ * never relies on it — PgArray.mapFromDriverValue/mapToDriverValue
+ * parse/serialize the Postgres array text format itself (pg-pool.test.ts
+ * proves text[]/integer[]/uuid[] round-trip; vector/tsvector custom types were
+ * already parsed by Drizzle, not postgres.js, so they're unaffected).
+ */
+export const PG_WIRE_OPTIONS = {
+  prepare: false,
+  fetch_types: false,
+  types: PG_TYPES,
+  max_pipeline: 0,
+} as const;
+
 interface PgPoolState {
   url: string;
   client: PgClient;
@@ -97,21 +128,7 @@ export function getPgClient(): PgClient {
 
   const client = postgres(url, {
     ...tracingOptions(),
-    // prepare:false + fetch_types:false = one round trip per parameterized
-    // query via patches/postgres@3.4.9.patch (spec 205 F4a: no describe-first).
-    // TODO(handoff): qualified through pgbouncer 1.26 transaction mode, not yet
-    // through Supavisor itself (local CLI pooler failed its health check);
-    // watch DEV for stranded pipelines before PRD (hub PR body, spec 205 F4).
-    prepare: false,
-    // debloat-b §3: skips the `select b.oid, b.typarray from pg_catalog.pg_type…`
-    // array-type discovery query postgres.js otherwise runs on every new
-    // connection (~11s on the throttled Micro instance). Drizzle never relies
-    // on it — PgArray.mapFromDriverValue/mapToDriverValue parse/serialize the
-    // Postgres array text format itself (src/server/db/pg-pool.test.ts proves
-    // text[]/integer[]/uuid[] round-trip; vector/tsvector custom types were
-    // already parsed by Drizzle, not postgres.js, so they're unaffected).
-    fetch_types: false,
-    types: PG_TYPES,
+    ...PG_WIRE_OPTIONS,
     max: poolSize(),
     idle_timeout: IDLE_TIMEOUT_S,
     connect_timeout: 10,
@@ -143,9 +160,7 @@ export function getCriticalPgClient(): PgClient {
 
   const client = postgres(url, {
     ...tracingOptions(),
-    prepare: false,
-    fetch_types: false, // debloat-b §3 — see getPgClient's comment
-    types: PG_TYPES,
+    ...PG_WIRE_OPTIONS,
     // ponytail: max 1 serialized all app-shell gates behind one remote conn
     // (~500ms/query × 5 parallel layout gates → 20s CoreDbOperationTimeout).
     max: Math.min(4, poolSize()),
@@ -179,9 +194,7 @@ export function getRlsPgClient(): PgClient {
   const max = Number.isFinite(configured) ? Math.min(2, Math.max(1, configured)) : 1;
   const client = postgres(url, {
     ...tracingOptions(),
-    prepare: false,
-    fetch_types: false, // debloat-b §3 — see getPgClient's comment
-    types: PG_TYPES,
+    ...PG_WIRE_OPTIONS,
     max,
     idle_timeout: IDLE_TIMEOUT_S,
     connect_timeout: 10,
