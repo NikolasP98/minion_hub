@@ -2,14 +2,16 @@
  * ONE-TIME night cleanup (meta spec 206): give the hub database back the space held by
  * finished job payloads, then rewrite the tables so the space is released.
  *
- *   bun --no-env-file scripts/ops/hub-db-slim.ts --target <project ref or host> --dry-run
- *   bun --no-env-file scripts/ops/hub-db-slim.ts --target <project ref or host> --apply
+ *   bun --no-env-file scripts/ops/hub-db-slim.ts --target <project ref> --dry-run
+ *   bun --no-env-file scripts/ops/hub-db-slim.ts --target <project ref> --apply
  *       [--skip-vacuum-knowledge-chunks]
  *
- * Reads SUPABASE_DB_URL. Refuses to run unless --target is the URL's host, its user, the
- * `<ref>` of a `postgres.<ref>` pooler user or of a `db.<ref>.supabase.co` host. A Supabase
- * pooler URL is switched to its session port (5432): VACUUM and a read-only transaction
- * need one server session.
+ * Any other argument is an error. Reads SUPABASE_DB_URL. Refuses to run unless --target is
+ * a 20-letter project ref and both the URL's host and user name that project: a
+ * `postgres.<ref>` user on a Supabase pooler host, or a `db.<ref>.supabase.co` host with
+ * user `postgres` or `postgres.<ref>`. A loopback test database is accepted only with
+ * --target set to that same loopback host. A Supabase pooler URL is switched to its
+ * session port (5432): VACUUM and a read-only transaction need one server session.
  *
  * --dry-run (the default) runs inside a READ ONLY transaction and prints only counts and
  * sizes. --apply:
@@ -34,24 +36,47 @@ import {
 } from '../../src/server/services/job-payload-retention';
 
 export const TABLES = ['job_effect_pages', 'job_effect_batches', 'knowledge_chunks'] as const;
-export const SKIP_CHUNKS_VACUUM = '--skip-vacuum-knowledge-chunks';
-export function vacuumTables(argv: string[]): string[] {
-  return TABLES.filter(
-    (table) => table !== 'knowledge_chunks' || !argv.includes(SKIP_CHUNKS_VACUUM),
-  );
+export function vacuumTables(skipChunksVacuum: boolean): string[] {
+  return TABLES.filter((table) => table !== 'knowledge_chunks' || !skipChunksVacuum);
+}
+
+export function parseArgs(argv: string[]) {
+  const out = { target: '', apply: false, skipChunksVacuum: false };
+  const seen = new Set<string>();
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (seen.has(arg)) throw new Error(`${arg} given twice`);
+    seen.add(arg);
+    if (arg === '--target') {
+      const value = argv[++i];
+      if (!value || value.startsWith('--')) throw new Error('--target needs a project ref');
+      out.target = value;
+    } else if (arg === '--apply') out.apply = true;
+    else if (arg === '--dry-run') continue;
+    else if (arg === '--skip-vacuum-knowledge-chunks') out.skipChunksVacuum = true;
+    else throw new Error(`Unknown argument: ${arg}`);
+  }
+  if (!out.target) throw new Error('--target <project ref> is required');
+  if (out.apply && seen.has('--dry-run')) throw new Error('Choose --dry-run or --apply');
+  return out;
 }
 const MB = 1024 * 1024;
 const mb = (bytes: number) => `${(bytes / MB).toFixed(1)} MB`;
 
+const LOOPBACK = new Set(['127.0.0.1', 'localhost']);
 export function sessionUrl(raw: string, target: string): URL {
   const url = new URL(raw);
   const user = decodeURIComponent(url.username);
-  const matches =
-    url.hostname === target ||
-    user === target ||
-    user === `postgres.${target}` ||
-    url.hostname === `db.${target}.supabase.co`;
-  if (!target || !matches) throw new Error('SUPABASE_DB_URL does not match --target');
+  const host = url.hostname;
+  const pooler = host.endsWith('.pooler.supabase.com');
+  const matches = LOOPBACK.has(target)
+    ? host === target
+    : /^[a-z]{20}$/.test(target) &&
+      (pooler
+        ? user === `postgres.${target}`
+        : host === `db.${target}.supabase.co` &&
+          (user === 'postgres' || user === `postgres.${target}`));
+  if (!matches) throw new Error('SUPABASE_DB_URL does not match --target');
   if (url.hostname.endsWith('pooler.supabase.com')) url.port = '5432';
   return url;
 }
@@ -84,12 +109,10 @@ function printSizes(label: string, value: Awaited<ReturnType<typeof sizes>>) {
 }
 
 async function main(argv: string[]) {
-  const apply = argv.includes('--apply');
-  if (apply && argv.includes('--dry-run')) throw new Error('Choose --dry-run or --apply');
-  const target = argv[argv.indexOf('--target') + 1] ?? '';
+  const { apply, target, skipChunksVacuum } = parseArgs(argv);
   const raw = process.env.SUPABASE_DB_URL;
   if (!raw) throw new Error('SUPABASE_DB_URL is required');
-  const url = sessionUrl(raw, argv.includes('--target') ? target : '');
+  const url = sessionUrl(raw, target);
   console.log(`target ${url.hostname}:${url.port}${url.pathname} (${apply ? 'APPLY' : 'dry run'})`);
   const client = postgres(url.href, { max: 1, prepare: false, onnotice: () => undefined });
   const db = drizzle(client);
@@ -122,7 +145,7 @@ async function main(argv: string[]) {
     console.log(
       `  job_effect_batches  ${result.batches.rows} rows   ${mb(result.batches.bytes)} of payload pruned`,
     );
-    for (const table of vacuumTables(argv)) {
+    for (const table of vacuumTables(skipChunksVacuum)) {
       const started = Date.now();
       await client.unsafe(`set lock_timeout = '15s'; set statement_timeout = 0`);
       await client.unsafe(`vacuum (full, analyze) public.${table}`);
