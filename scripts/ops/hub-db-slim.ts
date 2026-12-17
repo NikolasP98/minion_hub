@@ -4,8 +4,10 @@
  *
  *   bun --no-env-file scripts/ops/hub-db-slim.ts --target <project ref or host> --dry-run
  *   bun --no-env-file scripts/ops/hub-db-slim.ts --target <project ref or host> --apply
+ *       [--skip-vacuum-knowledge-chunks]
  *
- * Reads SUPABASE_DB_URL. Refuses to run unless the URL contains --target. A Supabase
+ * Reads SUPABASE_DB_URL. Refuses to run unless --target is the URL's host, its user, the
+ * `<ref>` of a `postgres.<ref>` pooler user or of a `db.<ref>.supabase.co` host. A Supabase
  * pooler URL is switched to its session port (5432): VACUUM and a read-only transaction
  * need one server session.
  *
@@ -13,8 +15,13 @@
  * sizes. --apply:
  *   1. blanks finished job payloads through the same retention path as the retention
  *      tick (`job-payload-retention.ts`): batches of 200 rows, 60 s statement timeout;
- *   2. VACUUM FULL job_effect_pages, job_effect_batches, knowledge_chunks (one table per
- *      statement, each with a lock timeout so it never queues the app behind it);
+ *   2. VACUUM FULL job_effect_pages, job_effect_batches, knowledge_chunks, one table per
+ *      statement. Each holds ACCESS EXCLUSIVE on its table for the whole rewrite: every
+ *      read and write of that table waits until it ends (for knowledge_chunks, brain search
+ *      and corpus writes). lock_timeout 15 s only bounds the wait for the lock; while it
+ *      waits, new app queries on that table queue behind it for up to those 15 s.
+ *      --skip-vacuum-knowledge-chunks leaves knowledge_chunks out (its freed vector space is
+ *      then reused by later writes instead of returned);
  *   3. prints rows changed and table sizes before and after.
  * Idempotent: a second --apply changes 0 rows (the VACUUM step still runs).
  */
@@ -27,12 +34,24 @@ import {
 } from '../../src/server/services/job-payload-retention';
 
 export const TABLES = ['job_effect_pages', 'job_effect_batches', 'knowledge_chunks'] as const;
+export const SKIP_CHUNKS_VACUUM = '--skip-vacuum-knowledge-chunks';
+export function vacuumTables(argv: string[]): string[] {
+  return TABLES.filter(
+    (table) => table !== 'knowledge_chunks' || !argv.includes(SKIP_CHUNKS_VACUUM),
+  );
+}
 const MB = 1024 * 1024;
 const mb = (bytes: number) => `${(bytes / MB).toFixed(1)} MB`;
 
 export function sessionUrl(raw: string, target: string): URL {
-  if (!target || !raw.includes(target)) throw new Error('SUPABASE_DB_URL does not match --target');
   const url = new URL(raw);
+  const user = decodeURIComponent(url.username);
+  const matches =
+    url.hostname === target ||
+    user === target ||
+    user === `postgres.${target}` ||
+    url.hostname === `db.${target}.supabase.co`;
+  if (!target || !matches) throw new Error('SUPABASE_DB_URL does not match --target');
   if (url.hostname.endsWith('pooler.supabase.com')) url.port = '5432';
   return url;
 }
@@ -103,7 +122,7 @@ async function main(argv: string[]) {
     console.log(
       `  job_effect_batches  ${result.batches.rows} rows   ${mb(result.batches.bytes)} of payload pruned`,
     );
-    for (const table of TABLES) {
+    for (const table of vacuumTables(argv)) {
       const started = Date.now();
       await client.unsafe(`set lock_timeout = '15s'; set statement_timeout = 0`);
       await client.unsafe(`vacuum (full, analyze) public.${table}`);

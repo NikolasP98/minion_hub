@@ -135,6 +135,8 @@ END $$;
 
 -- Widen the shape check by one state. NOT VALID skips re-checking every stored vector
 -- (each row passed the stricter old check); it is still enforced on every write.
+-- The swap takes ACCESS EXCLUSIVE briefly: give up fast rather than queue writers behind it.
+SET LOCAL lock_timeout = '5s';
 ALTER TABLE public.job_effect_batches DROP CONSTRAINT job_effect_batches_shape;
 ALTER TABLE public.job_effect_batches ADD CONSTRAINT job_effect_batches_shape CHECK((((state IN ('reserved','abandoned_unsent') AND dispatch_job_id IS NULL AND dispatch_generation IS NULL AND result IS NULL)
     OR (state IN ('admitted','received','pruned') AND length(dispatch_job_id) BETWEEN 1 AND 256 AND dispatch_generation>=0
