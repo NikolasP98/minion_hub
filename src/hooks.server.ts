@@ -20,7 +20,7 @@ import {
 } from '$lib/server/observability-context';
 import { createServerTimingHandle } from '$lib/server/server-timing';
 import { building } from '$app/environment';
-import { resolveIdentity } from '$server/auth/resolve-identity';
+import { clearRejectedSupabaseSession, resolveIdentity } from '$server/auth/resolve-identity';
 import {
   runWithEffectiveAuthority,
   runWithRequestCapabilities,
@@ -29,6 +29,7 @@ import {
 import {
   admitRoleSimulation,
   enforceSimulationGeneration,
+  isDeadSession,
   roleSimulationLocation,
   SimulationGenerationConflict,
 } from '$server/services/role-simulation.service';
@@ -275,7 +276,23 @@ const appHandle: Handle = async ({ event, resolve }) => {
   const { locals, bypassGate } = await resolveIdentity(event);
   Object.assign(event.locals, locals);
   try {
-    const effective = await admitRoleSimulation(event);
+    const effective = await admitRoleSimulation(event).catch((cause: unknown) => {
+      // The access token verifies locally (ES256 getClaims) but auth.sessions no longer has
+      // it (signed out elsewhere): that is signed out, so the gate below sends a browser to
+      // /login and an API caller a 401 instead of a bare error page that also blocks /login.
+      if (!isDeadSession(cause)) throw cause;
+      clearRejectedSupabaseSession(event.cookies);
+      for (const key of [
+        'user',
+        'actualUser',
+        'authSessionId',
+        'orgId',
+        'tenantCtx',
+        'orgKind',
+      ] as const)
+        delete event.locals[key];
+      return undefined;
+    });
     return await runWithRequestCapabilities(event.locals.requestCapabilities, () =>
       runWithEffectiveAuthority(effective, async () => {
         await enforceSimulationGeneration(event);
