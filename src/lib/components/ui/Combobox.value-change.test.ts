@@ -5,7 +5,8 @@ import Combobox from './Combobox.svelte';
 
 afterEach(() => cleanup());
 
-const items = [
+type Item = { id: string; name: string };
+const items: Item[] = [
   { id: 'a', name: 'Ácido' },
   { id: 'b', name: 'Botox' },
 ];
@@ -16,10 +17,11 @@ it('reports a user pick, never its own value sync on mount', async () => {
   const onValueChange = vi.fn();
   const view = render(Combobox, {
     props: {
+      id: 'insumo-combobox',
       items,
       value: 'a',
-      itemToValue: (i: (typeof items)[number]) => i.id,
-      itemToString: (i: (typeof items)[number]) => i.name,
+      itemToValue: (i: unknown) => (i as Item).id,
+      itemToString: (i: unknown) => (i as Item).name,
       ariaLabel: 'Insumo',
       onValueChange,
     },
