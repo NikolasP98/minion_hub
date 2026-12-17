@@ -328,6 +328,9 @@ export async function upsertInvoicesBatch(
           status: sql`excluded.status`,
           seller: sql`excluded.seller`,
           note: sql`excluded.note`,
+          // TODO(handoff): this replaces metadata whole, so a SUSII re-sync wipes
+          // metadata.sourceOverlays.sunat-sire until the next SIRE run re-links it (and logs a
+          // fresh change). Unreachable while SUSII is off. Meta proposals/2026-12-17-org-change-history-open-ends.md item 7.
           metadata: sql`excluded.metadata`,
           syncedAt: sql`excluded.synced_at`,
         },
@@ -359,7 +362,14 @@ export async function upsertInvoicesBatch(
           changes:
             r.inserted || !inv
               ? []
-              : [{ field: 'total', label: 'Total', old: old ?? null, new: inv.total }],
+              : [
+                  {
+                    field: 'total',
+                    label: 'Total',
+                    old: old == null ? null : Number(old),
+                    new: inv.total,
+                  },
+                ],
           actorId: null,
           actorName: `connector:${inv?.provider ?? 'connector'}`,
         },

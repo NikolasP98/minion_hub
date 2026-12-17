@@ -97,6 +97,12 @@ describe.runIf(Boolean(databaseUrl))('org change history (spec 207 slice 1)', ()
       ref_id uuid not null, actor_id uuid, actor_name text, simulation_role_key text,
       simulation_generation uuid, op text not null default 'update',
       changes jsonb not null default '[]', occurred_at timestamptz not null default now())`);
+    // Row level security as in production (supabase/qa/baseline/schema.sql).
+    await client!.unsafe(`alter table doc_audit_log enable row level security`);
+    await client!.unsafe(`alter table doc_audit_log force row level security`);
+    await client!.unsafe(`create policy doc_audit_log_org_guc on doc_audit_log
+      using (org_id = current_setting('app.current_org_id', true))
+      with check (org_id = current_setting('app.current_org_id', true))`);
     await client!.unsafe(`create table sched_bookings (
       id uuid primary key default gen_random_uuid(), org_id text not null, status text,
       notes text, updated_at timestamptz not null default now())`);
@@ -297,7 +303,7 @@ describe.runIf(Boolean(databaseUrl))('org change history (spec 207 slice 1)', ()
       await upsertInvoicesBatch(ctx(), [susii(120)]);
       const rows = await audit();
       expect(rows.map((r) => r.op)).toEqual(['create', 'update']);
-      expect(rows[1]!.changes).toEqual([{ field: 'total', label: 'Total', old: '118', new: 120 }]);
+      expect(rows[1]!.changes).toEqual([{ field: 'total', label: 'Total', old: 118, new: 120 }]);
     });
   });
 
@@ -306,12 +312,12 @@ describe.runIf(Boolean(databaseUrl))('org change history (spec 207 slice 1)', ()
       actor: string,
       ref: string,
       change: Record<string, unknown>[],
-      opts: { op?: string; actorId?: string; org?: string } = {},
+      opts: { op?: string; actorId?: string; org?: string; daysAgo?: number } = {},
     ) =>
       client!.unsafe(
         `insert into doc_audit_log (org_id, ref_type, ref_id, actor_id, actor_name, op, changes, occurred_at)
          values ($1, 'fin_invoice', $2, $3, $4, $5, $6::jsonb,
-                 clock_timestamp() - interval '30 days')`,
+                 clock_timestamp() - make_interval(days => $7))`,
         [
           opts.org ?? orgA,
           ref,
@@ -319,6 +325,7 @@ describe.runIf(Boolean(databaseUrl))('org change history (spec 207 slice 1)', ()
           actor,
           opts.op ?? 'update',
           JSON.stringify(change),
+          opts.daysAgo ?? 30,
         ],
       );
     const sire = (value: string) => [
@@ -330,8 +337,13 @@ describe.runIf(Boolean(databaseUrl))('org change history (spec 207 slice 1)', ()
     const x = '00000000-0000-4000-8000-0000000000f1';
     const y = '00000000-0000-4000-8000-0000000000f2';
 
+    // The deploy cutoff (--before): rows at or after it are never read or deleted.
+    const before = new Date(Date.now() - 86_400_000).toISOString();
+
     it('deletes only rows whose value equals the one before, keeps every change, and a second run deletes 0', async () => {
       for (const v of ['A', 'A', 'A', 'B', 'B', 'A']) await log('connector:sunat-sire', x, sire(v));
+      // After the cutoff (a real restore once the fix is live): same value, kept.
+      await log('connector:sunat-sire', x, sire('A'), { daysAgo: 0 });
       await log('connector:sunat-sire', x, sire('A'), { org: orgB }); // other org: its own first row
       await log('connector:sunat-sire', x, sire('A'), { actorId: person }); // a person: never touched
       await log('connector:susii', y, [], { op: 'create' });
@@ -340,23 +352,62 @@ describe.runIf(Boolean(databaseUrl))('org change history (spec 207 slice 1)', ()
       await log('connector:susii', y, total(120, 100)); // real old value: not the repeat shape
       await log('connector:susii', y, [...total(120), ...total(120)]); // two changes: not the shape
 
-      const plan = await report(client!);
+      const plan = await report(client!, before);
       expect(plan.rows).toBe(5);
       expect(plan.bytes).toBeGreaterThan(0);
       expect(plan.classes.map((c) => [c.actor_name, c.rows])).toEqual([
         ['connector:sunat-sire', 3],
         ['connector:susii', 2],
       ]);
-      expect(await deleteRepeats(client!, 2)).toBe(5);
+      expect(await deleteRepeats(client!, before, 2)).toBe(5);
 
       const left = await client!.unsafe<{ v: string }[]>(
         `select changes -> 0 ->> 'new' as v
            from doc_audit_log where op = 'update' and actor_id is null
           order by occurred_at, id`,
       );
-      expect(left.map((r) => r.v)).toEqual(['A', 'B', 'A', 'A', '100', '120', '120', '120', '120']);
-      expect((await report(client!)).rows).toBe(0);
-      expect(await deleteRepeats(client!)).toBe(0);
+      expect(left.map((r) => r.v)).toEqual([
+        ...['A', 'B', 'A', 'A', '100', '120', '120', '120', '120'],
+        'A',
+      ]);
+      expect((await report(client!, before)).rows).toBe(0);
+      expect(await deleteRepeats(client!, before)).toBe(0);
+    });
+  });
+
+  describe('row level security', () => {
+    // Cluster-wide name, unique per run; dropped in finally.
+    const role = `${schema}_ledger`;
+
+    it('an org B session sees none of org A history, the app role cannot delete, and a function owner that cannot bypass RLS fails the migration', async () => {
+      await booking(orgA);
+      await client!.unsafe(`create role "${role}" nologin noinherit nobypassrls`);
+      try {
+        await client!.unsafe(`grant usage on schema "${schema}" to "${role}"`);
+        // app_ledger's grant in production: select and insert only.
+        await client!.unsafe(`grant select, insert on doc_audit_log to "${role}"`);
+        const as = <T>(org: string, statement: string) =>
+          client!.begin(async (tx) => {
+            await tx.unsafe(`set local role "${role}"`);
+            await tx.unsafe(`select set_config('app.current_org_id', $1, true)`, [org]);
+            return tx.unsafe<T[]>(statement);
+          });
+        const count = `select count(*)::int as n from doc_audit_log`;
+        expect((await as<{ n: number }>(orgB, count))[0]!.n).toBe(0);
+        expect((await as<{ n: number }>(orgA, count))[0]!.n).toBe(1);
+        await expect(as(orgA, `delete from doc_audit_log`)).rejects.toThrow(/permission denied/);
+
+        await client!.unsafe(`alter function org_change_history_capture() owner to "${role}"`);
+        await expect(
+          (async () => {
+            for (const statement of migrationForTestSchema()) await client!.unsafe(statement);
+          })(),
+        ).rejects.toThrow(/cannot bypass row level security/);
+      } finally {
+        await client!.unsafe(`alter function org_change_history_capture() owner to current_user`);
+        await client!.unsafe(`drop owned by "${role}"`);
+        await client!.unsafe(`drop role "${role}"`);
+      }
     });
   });
 

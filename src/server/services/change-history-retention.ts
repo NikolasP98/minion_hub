@@ -47,8 +47,12 @@ export async function pruneChangeHistory(
 ): Promise<ChangeHistoryRetentionResult> {
   const { apply = false, batchSize = 500, maxBatches = Number.POSITIVE_INFINITY } = options;
   if (!apply) {
-    const rows = rowsOf(await db.execute(EXPIRED));
-    return { applied: false, rows: rows.length, bytes: total(rows) };
+    const [counted] = [
+      ...((await db.execute(
+        sql`select count(*)::int as rows, coalesce(sum(bytes), 0)::bigint as bytes from (${EXPIRED}) e`,
+      )) as Iterable<{ rows: number; bytes: number | string }>),
+    ];
+    return { applied: false, rows: Number(counted?.rows ?? 0), bytes: Number(counted?.bytes ?? 0) };
   }
   let rows = 0,
     bytes = 0;
