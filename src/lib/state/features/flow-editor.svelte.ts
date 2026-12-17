@@ -567,6 +567,7 @@ type ProposalPreview = {
   saveVersion: number | undefined;
   renderedRevision: number;
   priorDrafts: Set<string>;
+  draftKey: string | null;
   applying: { latestDraft: string | null } | null;
 };
 let proposalPreview: ProposalPreview | null = null;
@@ -715,9 +716,22 @@ export function downloadFlowDrafts() {
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
+function scopeDraftKey() {
+  const scope = captureFlowScope();
+  return scope ? getDraftKey(scope) : null;
+}
+
 export async function loadFlow(id: string, signal?: AbortSignal) {
   const opening = { ...identity(), flowId: id, view: ++view };
   autoSaveDebouncer.cancel();
+  // Leaving mid-preview: the stored draft is the mixed canvas, so keep the clean pre-preview copies.
+  if (proposalPreview?.draftKey && proposalPreview.priorDrafts.size) {
+    try {
+      keepRecoveryDrafts(proposalPreview.draftKey, proposalPreview.priorDrafts);
+    } catch {
+      keepMemoryRecovery(proposalPreview.draftKey, proposalPreview.priorDrafts);
+    }
+  }
   proposalPreview = null;
   heldApplyDraft = null;
   flowEditorState.flowId = null;
@@ -764,7 +778,13 @@ export async function loadFlow(id: string, signal?: AbortSignal) {
   knownDraft = editable ? getDraftRaw(key) : null;
   const draft = parseDraft(knownDraft);
   flowEditorState.draftConflict = editable && recoveredDrafts(key).length > 0;
-  if (draft && serverVersion !== undefined && draft.serverVersion === serverVersion) {
+  // A draft written while a Copilot preview was open holds an unapplied proposal: recovery only.
+  if (
+    draft &&
+    draft.previewRevision === undefined &&
+    serverVersion !== undefined &&
+    draft.serverVersion === serverVersion
+  ) {
     flowEditorState.flowName = draft.name ?? flow.name;
     flowEditorState.nodes = draft.nodes;
     flowEditorState.edges = draft.edges;
@@ -899,6 +919,7 @@ export function previewFlowProposal(version: number, nodes: FlowNode[], edges: F
     saveVersion: canvasVersion === undefined ? undefined : Math.min(canvasVersion, version),
     renderedRevision: revision + 1,
     priorDrafts,
+    draftKey: proposalPreview?.draftKey ?? scopeDraftKey(),
     applying: null,
   };
   flowEditorState.nodes = nodes;
@@ -1016,7 +1037,8 @@ export async function saveFlow() {
     !canEditFlow() ||
     !scope ||
     !flowEditorState.isDirty ||
-    proposalPreview?.applying ||
+    // An open Copilot preview is not the user's graph (it keeps removed items): only Apply writes it.
+    proposalPreview ||
     heldApplyDraft
   )
     return;

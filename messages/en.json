@@ -2675,6 +2675,7 @@
   "flow_promptBox": "Prompt Box",
   "flow_relationshipMode": "RELATIONSHIP MODE",
   "flow_testRun": "Test Run",
+  "flow_saveBlockedByPreview": "Apply or reject the Copilot proposal before saving",
   "flow_textInputNode": "Text input node",
   "flow_title": "Flow Editor",
   "flow_unsaved": "Unsaved",
