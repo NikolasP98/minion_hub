@@ -62,6 +62,18 @@ export async function retryOnPoolDrop<T>(op: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * drizzle(client) replaces postgres.js's timestamptz serializer with identity
+ * (Drizzle's own columns already send ISO strings), so a raw `Date` in a sql``
+ * fragment reached the socket as an object: ERR_INVALID_ARG_TYPE (the till's
+ * client account, Dec 2026). postgres.js types every Date param 1184. Call
+ * right after every drizzle(client) on a Hub pool; test fakes carry no options.
+ */
+export function serializeRawDates(client: PgClient): void {
+  const serializers = client.options?.serializers;
+  if (serializers) serializers[1184] = (x: unknown) => (x instanceof Date ? x.toISOString() : x);
+}
+
 function createDrizzle(client = clientContext.getStore() ?? getPgClient()) {
   const db = drizzle(client, {
     schema: pgSchema,
@@ -69,6 +81,7 @@ function createDrizzle(client = clientContext.getStore() ?? getPgClient()) {
     // request for the layout/page-load measurement; no-op logger otherwise.
     ...(sqlTraceEnabled() ? { logger: { logQuery: () => recordSqlStatement() } } : {}),
   });
+  serializeRawDates(client);
   Object.defineProperty(db, MANAGED_CORE_DB, { value: true });
   return db;
 }
