@@ -10,6 +10,7 @@
   import FlowGroupSection from '$lib/components/flow-editor/FlowGroupSection.svelte';
   import MasterFlowsSection from '$lib/components/flow-editor/MasterFlowsSection.svelte';
   import { sendRequest } from '$lib/services/gateway.svelte';
+  import { conn } from '$lib/state/gateway/connection.svelte';
   import { sortGroups, type FlowGroupMeta } from '$lib/flows/groups';
   import { SvelteMap } from 'svelte/reactivity';
   import { iconSizes, Badge, Button, PageHeader } from '$lib/components/ui';
@@ -66,7 +67,20 @@
     }
   });
 
+  // A reconcile that failed (an org switch closes the socket it was sent on) runs again on the next connect.
+  let reconcileOnConnect = false;
+  $effect(() => {
+    if (conn.connected && reconcileOnConnect) {
+      reconcileOnConnect = false;
+      reconcile();
+    }
+  });
+
+  const currentOrgId = () => (page.data as { activeOrgId?: string | null }).activeOrgId ?? null;
+
   async function loadAll() {
+    // A list that arrives after an org switch belongs to the previous org: drop it.
+    const orgId = currentOrgId();
     loading = true;
     loadError = null;
     try {
@@ -74,16 +88,17 @@
         fetchJson<{ flows: FlowMeta[] }>('/api/flows'),
         fetchJson<{ groups: FlowGroupMeta[] }>('/api/flow-groups'),
       ]);
+      if (currentOrgId() !== orgId) return;
       flows = flowResult.flows;
       groups = groupResult.groups;
     } catch (error) {
-      loadError = error instanceof Error ? error.message : m.common_error();
+      if (currentOrgId() === orgId) {
+        loadError = error instanceof Error ? error.message : m.common_error();
+      }
     } finally {
-      loading = false;
+      if (currentOrgId() === orgId) loading = false;
     }
   }
-
-  const currentOrgId = () => (page.data as { activeOrgId?: string | null }).activeOrgId ?? null;
 
   async function reconcile() {
     if (!canAct('flows', 'create') && !canAct('flows', 'edit')) return;
@@ -142,7 +157,7 @@
         await loadAll();
       }
     } catch {
-      // gateway not connected yet — reconcile next visit
+      reconcileOnConnect = true;
     }
   }
 
