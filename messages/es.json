@@ -3794,6 +3794,7 @@
   "pos_catalog_new_subtitle": "Configura precios, respaldo de inventario y consumo de insumos.",
   "pos_catalog_pick_item": "Insumo",
   "pos_catalog_qty_per_unit": "Cant. por unidad",
+  "pos_catalog_package_consumption_blocked": "Este paquete incluye un servicio que ya consume ese insumo. Regístralo en el servicio base.",
   "pos_catalog_show_inactive": "Mostrar inactivos",
   "pos_catalog_source": "Respaldado por",
   "pos_catalog_source_existing_item": "Insumo existente",

@@ -3794,6 +3794,7 @@
   "pos_catalog_new_subtitle": "Set up pricing, inventory backing, and supply consumption.",
   "pos_catalog_pick_item": "Stock item",
   "pos_catalog_qty_per_unit": "Qty per unit",
+  "pos_catalog_package_consumption_blocked": "This package includes a service that already uses that supply. Record it on the base service.",
   "pos_catalog_show_inactive": "Show inactive",
   "pos_catalog_source": "Backed by",
   "pos_catalog_source_existing_item": "Existing item",

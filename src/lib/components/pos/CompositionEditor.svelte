@@ -242,7 +242,11 @@
   async function failed(res: Response): Promise<void> {
     const d = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
     toastError(
-      d.code === 'component_cycle' ? m.pos_recipe_cycle() : (d.error ?? m.data_table_save_failed()),
+      d.code === 'component_cycle'
+        ? m.pos_recipe_cycle()
+        : d.code === 'package_service_consumption'
+          ? m.pos_catalog_package_consumption_blocked()
+          : (d.error ?? m.data_table_save_failed()),
     );
   }
 
