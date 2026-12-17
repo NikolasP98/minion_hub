@@ -390,7 +390,7 @@
   "automation_org_config_title": "Configuracion de organizacion",
   "automation_reminders_desc": "Envia recordatorios de citas cuando corresponde.",
   "automation_reminders_title": "Recordatorios de citas",
-  "automation_retention_desc": "Elimina eventos de fiabilidad fuera de su ventana de retencion.",
+  "automation_retention_desc": "Elimina eventos de fiabilidad fuera de su ventana de retencion y limpia el registro de importaciones terminadas tras 30 dias.",
   "automation_retention_title": "Retencion de telemetria",
   "automation_scheduled_count": "{count} programados",
   "automation_system_badge": "Programado",

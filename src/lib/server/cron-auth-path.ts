@@ -19,6 +19,7 @@ const CRON_AUTH_PATHS = new Set([
   '/api/crm/insights/word-frequency/refresh',
   '/api/crm/insights/word-frequency/refresh/full',
   '/api/reliability/retention/tick',
+  '/api/reliability/retention/tick/apply',
   '/api/attachments/sweep/tick',
   '/api/pos/shifts/auto-close',
   '/api/releases',
