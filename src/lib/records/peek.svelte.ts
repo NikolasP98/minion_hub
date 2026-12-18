@@ -142,6 +142,11 @@ export async function openRecord(
     if (options.fallbackToPage !== false) await goto(href);
     return;
   }
+  // The build may have changed while the preload ran.
+  if (updated.current) {
+    if (options.fallbackToPage !== false) location.href = localizePath(href);
+    return;
+  }
   pushState('', {
     peek: { href, mode, data: result.data as Record<string, unknown>, authorityKey },
   });

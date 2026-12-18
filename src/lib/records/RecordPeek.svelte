@@ -6,7 +6,8 @@
    * that turns the peek into the full page. See peek.svelte.ts.
    */
   import { untrack } from 'svelte';
-  import { page } from '$app/state';
+  import { page, updated } from '$app/state';
+  import { localizePath } from '$lib/canonical-path';
   import { Maximize2 } from 'lucide-svelte';
   import * as m from '$lib/paraglide/messages';
   import { Button, Tooltip, iconSizes } from '$lib/components/ui';
@@ -19,13 +20,28 @@
     providePeekContext,
     peekSaveStatus,
     isCurrentPeek,
+    type PeekState,
   } from './peek.svelte';
   import SaveIndicator from './SaveIndicator.svelte';
 
   providePeekContext();
   const saveStatus = peekSaveStatus();
 
-  const peek = $derived(isCurrentPeek(page.state.peek) ? page.state.peek : undefined);
+  const current = $derived(isCurrentPeek(page.state.peek) ? page.state.peek : undefined);
+  // The peek on screen; read untracked, so only a NEW entry is judged against it.
+  let shown = $state.raw<PeekState | undefined>(); // raw: the same object stays the same prop
+  // After a deploy, Back/Forward into ANOTHER peek entry is shallow (no navigation, so
+  // openRecord's and the layout's full-load guards never run) and would mount that
+  // page's code from this stale bundle: load it fully instead, and keep the peek on
+  // screen until the page unloads so a draft in it is not dropped first.
+  const stale = $derived(
+    !!current && updated.current && current.href !== untrack(() => shown?.href),
+  );
+  const peek = $derived(stale ? untrack(() => shown) : current);
+  $effect(() => {
+    if (stale && current) location.href = localizePath(current.href);
+    else shown = peek;
+  });
   const loader = $derived(peek ? resolvePeekPage(peek.href) : null);
   // Bindable mirror of "a peek exists" so the Dialog's own close paths
   // (Escape, backdrop, ✕) flip it and we pop the history entry in `onclose`.

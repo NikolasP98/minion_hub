@@ -125,3 +125,21 @@ it('loads the record fully instead of peeking once a newer build is out', async 
     vi.unstubAllGlobals();
   }
 });
+
+it('loads fully when a newer build is detected while the preload runs', async () => {
+  const build = updated as { current: boolean }; // the vitest stub is writable
+  const location = { href: 'https://hub.test/es/crm' };
+  vi.stubGlobal('location', location);
+  vi.mocked(preloadData).mockImplementationOnce(async () => {
+    build.current = true;
+    return { type: 'loaded', status: 200, data: {} };
+  });
+  try {
+    await openRecord('/pos/catalog/p1/edit', 'tray');
+    expect(pushState).not.toHaveBeenCalled();
+    expect(location.href).toMatch(/\/pos\/catalog\/p1\/edit$/);
+  } finally {
+    build.current = false;
+    vi.unstubAllGlobals();
+  }
+});
