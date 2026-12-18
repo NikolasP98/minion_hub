@@ -35,8 +35,9 @@ vi.mock('$lib/auth', () => ({
 // Mock the supabase client + public env so importing user.svelte.ts doesn't
 // pull $env/static/public (unresolvable under vitest).
 vi.mock('$env/dynamic/public', () => ({ env: { PUBLIC_AUTH_PROVIDER: 'better-auth' } }));
+const signOut = vi.hoisted(() => vi.fn(async (_options?: { scope?: string }) => ({ error: null })));
 vi.mock('$lib/supabase/client', () => ({
-  supabaseBrowser: () => ({ auth: { signOut: vi.fn(async () => {}) } }),
+  supabaseBrowser: () => ({ auth: { signOut } }),
 }));
 
 describe('user.svelte.ts canonical getters', () => {
@@ -97,5 +98,20 @@ describe('user.svelte.ts canonical getters', () => {
     const { userState } = await import('./user.svelte');
     expect(userState.allowedAgentIds).toBeInstanceOf(Set);
     expect(userState.allowedAgentIds?.size).toBe(2);
+  });
+});
+
+describe('logout', () => {
+  test('ends only this device session, so a shared account stays signed in elsewhere', async () => {
+    vi.stubGlobal('window', { location: { href: '/' } });
+    try {
+      const { logout } = await import('./user.svelte');
+      await logout();
+      // Supabase defaults to 'global', which revokes every session of the user.
+      expect(signOut).toHaveBeenCalledWith({ scope: 'local' });
+      expect(window.location.href).toBe('/login');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
