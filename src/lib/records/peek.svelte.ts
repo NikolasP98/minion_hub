@@ -16,7 +16,7 @@
  * (`app_table_config[tableId].openIn`, set on /settings/tables) > `'page'`.
  */
 import { getContext, setContext } from 'svelte';
-import { page } from '$app/state';
+import { page, updated } from '$app/state';
 import { peekAuthorityKey } from './peek-authority';
 import { INITIAL_SIMULATION_GENERATION, type RoleSimulationState } from '$lib/role-simulation';
 import { goto, preloadData, pushState } from '$lib/navigation';
@@ -109,6 +109,12 @@ export async function openRecord(
   const source = page.url.href;
   if (mode === 'page' || !authorityKey || !resolvePeekPage(href)) {
     if (options.fallbackToPage !== false) await goto(href);
+    return;
+  }
+  // A newer build is out: a shallow peek would render this tab's stale page code
+  // (no navigation, so the layout's reload guard never runs). Load the record fully.
+  if (updated.current) {
+    if (options.fallbackToPage !== false) location.href = localizePath(href);
     return;
   }
   let result: Awaited<ReturnType<typeof preloadData>>;

@@ -23,6 +23,7 @@
   import { locale } from '$lib/state/ui/locale.svelte';
   import { loadAndApplyServerPreferences } from '$lib/state/ui/preference-sync.svelte';
   import { installInterceptor } from '$lib/utils/console-interceptor';
+  import { notifyNewVersion } from '$lib/state/ui/new-version';
   import { createActionRuntime } from '$lib/services/actions/runtime.svelte';
   import { provideActions } from '$lib/services/actions/context';
   import { createNavigationTracker } from '$lib/services/actions/navigation';
@@ -102,6 +103,11 @@
       }
     });
   }
+
+  // Ask once to reload when a newer build is deployed; never reload by itself.
+  $effect(() => {
+    if (updated.current) untrack(notifyNewVersion);
+  });
 
   onMount(async () => {
     installInterceptor();
