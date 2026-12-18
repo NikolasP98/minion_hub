@@ -1647,6 +1647,7 @@
   startInReschedule={detailReschedule}
   apiBase="/api/pos/appointments"
   canEdit={canSchedule}
+  canUndoComplete={canAct('pos', 'delete')}
   onclose={() => {
     detailId = null;
     detailReschedule = false;

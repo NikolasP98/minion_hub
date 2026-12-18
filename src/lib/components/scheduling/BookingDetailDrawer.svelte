@@ -222,6 +222,8 @@
     canEdit?: boolean;
     /** Optional host admission. A cashier's general `canEdit` does not grant corrections. */
     canCorrect?: boolean;
+    /** May undo a completion (`DELETE …/complete`); defaults to `scheduling:delete`. */
+    canUndoComplete?: boolean;
     /** IANA organization timezone used for every label and reschedule write. */
     timeZone: string;
     lifecycleToday?: string;
@@ -250,6 +252,7 @@
     apiBase = '/api/scheduling/bookings',
     canEdit: canEditProp,
     canCorrect: canCorrectProp,
+    canUndoComplete: canUndoCompleteProp,
     timeZone,
     lifecycleToday,
     mutationScope,
@@ -367,6 +370,7 @@
     cancelReason = '';
     cancelScope = 'one';
     statusApplied = null;
+    undoDone = null;
     void (async () => {
       try {
         const d = await loadDetail(id);
@@ -665,6 +669,7 @@
   );
   const svcSummary = $derived(visitSummary(svcRows));
   const canCorrectService = $derived(canCorrectProp ?? canAct('scheduling', 'edit'));
+  const canUndoComplete = $derived(canUndoCompleteProp ?? canAct('scheduling', 'delete'));
   let correction = $state<CorrectionRequest | null>(null);
   function openCorrectionReceipt(bookingId: string, receiptId: string) {
     correction = { mode: 'receipt', bookingId, receiptId };
@@ -805,6 +810,53 @@
     } else {
       await reloadDetail();
     }
+  }
+
+  // Undo a completion (FACES 2026-12-17): the server reverses the service's
+  // stock issue and sends it back to the tray, its package, or pending.
+  let undoOpen = $state(false);
+  let undoRow = $state<VisitRow | null>(null);
+  let undoFailure = $state<string | null>(null);
+  let undoDone = $state<string | null>(null);
+  function openUndo(row: VisitRow) {
+    undoRow = row;
+    undoFailure = null;
+    undoOpen = true;
+  }
+  async function confirmUndo() {
+    if (!undoRow || !detailIsCurrent) return;
+    undoFailure = null;
+    undoDone = null;
+    const res = await fetch(`${apiBase}/${undoRow.id}/complete`, { method: 'DELETE' });
+    const j = (await refusalBody(res)) as {
+      message?: unknown;
+      outcome?: unknown;
+      stock?: unknown;
+    } | null;
+    if (!res.ok) {
+      undoFailure =
+        res.status !== 403 && typeof j?.message === 'string'
+          ? j.message
+          : refusalMessage(res.status, j);
+      throw new Error('refused'); // keeps ConfirmDialog open on failureMessage
+    }
+    const where =
+      j?.outcome === 'tray'
+        ? m.sched_undo_complete_done_tray()
+        : j?.outcome === 'package'
+          ? m.sched_undo_complete_done_package()
+          : m.sched_undo_complete_done_slot();
+    // Say stock went back only when the server reversed an issue (no recipe or a draft = none).
+    const stock =
+      j?.stock === 'returned'
+        ? m.sched_undo_complete_stock_returned()
+        : j?.stock === 'counted'
+          ? m.sched_undo_complete_stock_counted()
+          : j?.stock === 'partly_counted'
+            ? m.sched_undo_complete_stock_partly_counted()
+            : '';
+    undoDone = stock ? `${where} ${stock}` : where;
+    await reloadDetail();
   }
 
   // Add: the same service Picker the create form uses, filtered to active
@@ -1341,6 +1393,9 @@
                       )
                         ? () => startCorrection(row, 'adopt')
                         : undefined}
+                      onundo={canUndoComplete && row.status === 'completed'
+                        ? () => openUndo(row)
+                        : undefined}
                     />
                   </div>
                 {/if}
@@ -1787,6 +1842,7 @@
           })}
         </p>
       {/if}
+      {#if undoDone}<p class="t-caption" role="status">{undoDone}</p>{/if}
       {#if err}<p class="t-caption bad">{err}</p>{/if}
     </div>
   {/if}
@@ -1986,6 +2042,17 @@
   confirmLabel={m.sched_detail_service_remove()}
   onconfirm={confirmRemoveService}
   onclose={() => (removeRow = null)}
+/>
+
+<ConfirmDialog
+  bind:open={undoOpen}
+  title={m.sched_undo_complete_title({ service: undoRow?.title ?? '' })}
+  message={m.sched_undo_complete_message()}
+  failureMessage={undoFailure ?? m.sched_write_failed()}
+  tone="danger"
+  confirmLabel={m.sched_undo_complete()}
+  onconfirm={confirmUndo}
+  onclose={() => (undoRow = null)}
 />
 
 <ConfirmDialog

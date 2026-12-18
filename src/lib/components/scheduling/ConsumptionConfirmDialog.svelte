@@ -25,10 +25,15 @@
    * Spec 133 (coordinator C1): a member whose supplies already left with the
    * sale that charges it (`issuedAtSale`) shows one line naming that sale in
    * place of its rows and posts none of them; the server issues nothing for it.
+   *
+   * A member the server reports as `noRecipe` (stock visible, nothing reserved,
+   * no recipe on its service) is named with a link to its catalog entry:
+   * completing it deducts nothing, and saying so beats a silent zero (FACES
+   * 2026-12-17, two Botox services created without supplies).
    */
   import { RotateCcw } from 'lucide-svelte';
   import { untrack } from 'svelte';
-  import { Button, NumberInput, Spinner, iconSizes } from '$lib/components/ui';
+  import { Button, Link, NumberInput, Spinner, iconSizes } from '$lib/components/ui';
   import { Dialog } from '$lib/components/ui/foundations';
   import ConsumptionGauge from '$lib/components/stock/ConsumptionGauge.svelte';
   import CheckpointNote from '$lib/components/stock/CheckpointNote.svelte';
@@ -79,6 +84,9 @@
   /** bookingId → sale number whose movement already carried that member's supplies. */
   let soldWith = $state<Record<string, string>>({});
   const anySold = $derived(Object.keys(soldWith).length > 0);
+  /** bookingId → its service's product (null when unlinked) for members with nothing to deduct. */
+  let noRecipe = $state<Record<string, string | null>>({});
+  const anyNoRecipe = $derived(Object.keys(noRecipe).length > 0);
   let loading = $state(false);
   let busy = $state(false);
   let err = $state<string | null>(null);
@@ -101,6 +109,8 @@
   };
   type Preview = {
     completionRevision: string;
+    productId?: string | null;
+    noRecipe?: boolean;
     issuedAtSale: { humanId: string } | null;
     accruals: (PreviewRow & { qtyConsumption: number })[];
     defaults: (PreviewRow & { qtyPerUnit: number })[];
@@ -126,12 +136,20 @@
     rows: Omit<ConsumptionRow, 'bookingId'>[];
     soldWith: string | null;
     revision: string;
+    noRecipe?: { productId: string | null };
   }> {
     const res = await fetcher(`${apiBase}/${id}/complete`);
     if (!res.ok) throw new Error(String(res.status));
     const p = (await res.json()) as Preview;
     if (p.issuedAtSale)
       return { rows: [], soldWith: p.issuedAtSale.humanId, revision: p.completionRevision };
+    if (p.noRecipe)
+      return {
+        rows: [],
+        soldWith: null,
+        revision: p.completionRevision,
+        noRecipe: { productId: p.productId ?? null },
+      };
     const covered = p.checkpoints === undefined ? null : checkpointsSchema.parse(p.checkpoints);
     const row = (r: PreviewRow, qty: number) => ({ ...r, expected: qty, actual: qty });
     const merged = mergeConsumptionRows(
@@ -159,10 +177,14 @@
         soldWith = Object.fromEntries(
           loaded.flatMap((l) => (l.soldWith ? [[l.mb.bookingId, l.soldWith]] : [])),
         );
+        noRecipe = Object.fromEntries(
+          loaded.flatMap((l) => (l.noRecipe ? [[l.mb.bookingId, l.noRecipe.productId]] : [])),
+        );
       } catch {
         if (token !== gen) return;
         rows = [];
         soldWith = {};
+        noRecipe = {};
         revisions = {};
         loadError = true;
       } finally {
@@ -176,6 +198,7 @@
       ++gen;
       rows = [];
       soldWith = {};
+      noRecipe = {};
       revisions = {};
       err = null;
       loadError = false;
@@ -258,7 +281,7 @@
         <p class="t-caption bad" role="status">{m.common_error()}</p>
         <Button size="sm" variant="ghost" onclick={() => load(members)}>{m.common_retry()}</Button>
       </div>
-    {:else if rows.length === 0 && !anySold}
+    {:else if rows.length === 0 && !anySold && !anyNoRecipe}
       <p class="t-caption">{m.sched_complete_no_defaults()}</p>
     {:else}
       {#if rows.length > 0}<p class="t-caption">{m.sched_complete_hint()}</p>{/if}
@@ -327,6 +350,19 @@
               {/if}
             </div>
           {/each}
+        {:else if mb.bookingId in noRecipe}
+          {@const productId = noRecipe[mb.bookingId]}
+          <p class="t-caption" role="status">
+            {mb.title
+              ? m.sched_complete_no_recipe({ service: mb.title })
+              : m.sched_complete_no_defaults()}
+            {#if productId}
+              <Link
+                href={`/pos/catalog/${encodeURIComponent(productId)}/edit`}
+                text={m.sched_complete_add_recipe()}
+              />
+            {/if}
+          </p>
         {/if}
       {/each}
     {/if}
