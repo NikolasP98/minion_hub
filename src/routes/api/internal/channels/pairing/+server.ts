@@ -6,6 +6,13 @@ import {
   upsertPairingRequest,
   type PairingScope,
 } from '$server/services/channel-pairing.service';
+import { resolveWorkloadIdentity } from '$server/services/logical-binding.service';
+import {
+  listScopedPairing,
+  recordScopedPairing,
+  scopedPairingSelector,
+  withPairingRefusals,
+} from '$server/services/scoped-pairing.service';
 
 /**
  * Internal gateway→hub channel pairing store (DB-backed replacement for the gateway's
@@ -15,6 +22,10 @@ import {
  *
  *   GET  ?channelType=&accountId=          → { requests: [{id, senderId, codeHash, meta, ...}] }
  *   POST { channelType, accountId, senderId, codeHash, meta? } → { created }
+ *
+ * Spec 204 step 2.4: a replica's workload bearer (never an existing gateway token) takes the
+ * scoped path instead (scoped-pairing.service.ts), which also needs `cutoverRevision`.
+ * A refusal answers 409 { refused: <code> }. The legacy path never reads the new columns.
  */
 
 async function gatewayScope(
@@ -31,7 +42,17 @@ async function gatewayScope(
   return { gatewayId, channelType, accountId };
 }
 
-export const GET: RequestHandler = async ({ locals, url }) => {
+const workloadOf = (locals: App.Locals, request: Request) =>
+  (locals as Record<string, unknown>).serverId
+    ? null
+    : resolveWorkloadIdentity(request.headers.get('authorization'));
+
+export const GET: RequestHandler = async ({ locals, url, request }) => {
+  const workload = await workloadOf(locals, request);
+  if (workload) {
+    const selector = scopedPairingSelector(Object.fromEntries(url.searchParams));
+    return withPairingRefusals(() => listScopedPairing(workload, selector));
+  }
   const scope = await gatewayScope(
     locals,
     url.searchParams.get('channelType'),
@@ -42,6 +63,16 @@ export const GET: RequestHandler = async ({ locals, url }) => {
 
 export const POST: RequestHandler = async ({ locals, request }) => {
   const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+  const workload = await workloadOf(locals, request);
+  if (workload) {
+    const selector = scopedPairingSelector(body);
+    if (typeof body.senderId !== 'string' || !body.senderId) throw error(400, 'senderId required');
+    if (typeof body.codeHash !== 'string' || !body.codeHash) throw error(400, 'codeHash required');
+    const meta =
+      body.meta && typeof body.meta === 'object' ? (body.meta as Record<string, unknown>) : {};
+    const input = { senderId: body.senderId, codeHash: body.codeHash, meta };
+    return withPairingRefusals(() => recordScopedPairing(workload, selector, input));
+  }
   const scope = await gatewayScope(locals, body.channelType, body.accountId);
   if (typeof body.senderId !== 'string' || !body.senderId) throw error(400, 'senderId required');
   if (typeof body.codeHash !== 'string' || !body.codeHash) throw error(400, 'codeHash required');
