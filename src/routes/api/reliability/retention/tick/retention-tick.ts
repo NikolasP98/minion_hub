@@ -10,8 +10,8 @@ const failure = (e: unknown) => ({ error: e instanceof Error ? e.message : Strin
  * Shared body of `/api/reliability/retention/tick` (dry run unless `?apply=1`) and
  * `/tick/apply` (the daily Vercel cron). Three independent prunes, in this order: finished
  * background-job payloads 30 days after the job ended (meta spec 206,
- * `job-payload-retention.ts`, at most 10 batches of 200 rows per tick), change history past
- * each org's plan window (meta spec 207, `change-history-retention.ts`, at most 10 batches of
+ * `job-payload-retention.ts`, at most 10 batches of 200 rows per tick), change-history rows older
+ * than two years (Reglamento 29733 art. 46.3; meta spec 207, `change-history-retention.ts`, at most 10 batches of
  * 500 rows), then telemetry in the legacy Turso tables. One failing never skips another; any
  * failure answers 500 so it shows in the cron log.
  * Callers check the cron secret first.

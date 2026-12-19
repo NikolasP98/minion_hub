@@ -108,7 +108,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'org change history (spec 207 slice 1) SUSII re-sync logs an update only when the total changed, with the real old total',
         'org change history (spec 207 slice 1) connector audit repeat cleanup (Noise 3) deletes only rows whose value equals the one before, keeps every change, and a second run deletes 0',
         'org change history (spec 207 slice 1) row level security an org B session sees none of org A history, the app role cannot delete, and a function owner that cannot bypass RLS fails the migration',
-        'org change history (spec 207 slice 1) retention by plan deletes trigger rows past 7 days (no plan or base) or 30 days (premium), keeps app rows, and is idempotent',
+        'org change history (spec 207 slice 1) retention: two years for every plan (Reglamento 29733 art. 46.3) keeps trigger rows inside two years whatever the plan window, deletes older ones, keeps app rows, and is idempotent',
       ],
     },
     {
