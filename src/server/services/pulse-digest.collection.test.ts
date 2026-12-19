@@ -13,8 +13,9 @@ import {
   digestFixtureSnapshot,
   digestFixtureResponse,
 } from '../test-utils/pulse-digest-fixtures';
-const boundary = vi.hoisted(() => ({ pool: vi.fn(), source: vi.fn(), admin: vi.fn() }));
-vi.mock('$server/supabase', () => ({ supabaseAdmin: boundary.admin }));
+const boundary = vi.hoisted(() => ({ pool: vi.fn(), source: vi.fn(), endSessions: vi.fn() }));
+vi.mock('$server/supabase', () => ({ supabaseAdmin: vi.fn() }));
+vi.mock('$server/auth/end-member-sessions', () => ({ endMemberSessions: boundary.endSessions }));
 vi.mock('$server/db/pg-pool', () => ({
   getPgClient: boundary.pool,
   getRlsPgClient: boundary.pool,
@@ -60,27 +61,7 @@ beforeEach(async () => {
   version = 'v1';
   sourceCalls = 0;
   modelCalls = 0;
-  boundary.admin.mockReturnValue({
-    from: (table: string) => {
-      if (table !== 'organization_members') throw new Error('fixture table');
-      return {
-        select: () => ({
-          eq: async () => ({
-            data: await f.pg`select organization_id from organization_members where profile_id=${profile}`,
-            error: null,
-          }),
-        }),
-        delete: () => ({
-          eq: () => ({
-            in: async () => {
-              await f.peer`delete from organization_members where profile_id=${profile}`;
-              return { error: null };
-            },
-          }),
-        }),
-      };
-    },
-  });
+  boundary.endSessions.mockReset().mockResolvedValue(undefined);
   boundary.source.mockReset();
   boundary.source.mockImplementation(async () => {
     sourceCalls++;
@@ -399,9 +380,13 @@ describe('native cold-start collection and authenticated selected tick', () => {
     });
     const pending = collectDueDigest(policy, performance.now() + 15000);
     await ready;
-    await updateUserOrganizations({ db: {} as never, tenantId: org }, profile, []);
-    release();
-    await pending;
+    try {
+      await updateUserOrganizations({ db: {} as never, tenantId: org }, profile, []);
+      expect(boundary.endSessions).toHaveBeenCalledExactlyOnceWith(profile);
+    } finally {
+      release();
+      await pending;
+    }
     expect(await f.pg`select id from pulse_digest_runs`).toHaveLength(0);
     const [ns] = await f.pg`select enabled,collection_owner from pulse_digest_admission`;
     expect(ns.enabled).toBe(false);
