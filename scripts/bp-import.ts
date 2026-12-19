@@ -114,6 +114,8 @@ export interface Src {
     numero_operacion: string | null;
     estado: string;
   }>;
+  /** Their payment accounts, used or not (each BT / Leiva one becomes a BP method). */
+  formasPago?: Array<{ nombre: string }>;
   realizaciones: Array<{
     id_realizacion: number;
     id_detalle_venta: number | null;
@@ -154,6 +156,8 @@ export interface Existing {
   planVentas: Set<number>;
   /** Stored fingerprints of imported tickets, by ticket id. */
   fingerprints: Map<string, string>;
+  /** Method of each already-imported payment, by payment id. */
+  paymentMethods: Map<string, string>;
 }
 
 // ---------------------------------------------------------------------------
@@ -179,10 +183,11 @@ const fullName = (a: string | null, b: string | null) =>
     .filter(Boolean)
     .join(' ') || null;
 
-/** Their payment accounts collapse onto the hub's default method ids; the
- *  original name stays on the payment's metadata. */
-export function methodFor(formaPago: string): string {
-  const f = formaPago.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+const plain = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+
+/** The hub default method a payment account belongs to (cash, card, yape, plin, transfer). */
+export function baseMethodFor(formaPago: string): string {
+  const f = plain(formaPago);
   if (f.startsWith('efectivo')) return 'cash';
   if (f.startsWith('yape')) return 'yape';
   if (f.startsWith('plin')) return 'plin';
@@ -190,6 +195,50 @@ export function methodFor(formaPago: string): string {
   // Transfers, and their "Medio de pago de prueba" (flagged in the report).
   return 'transfer';
 }
+
+/** Owner decision (item 206): each BT / Leiva account is its own BP payment method,
+ *  id = the account name slug (`yape-bt`, `tarjeta-credito-bt`, …). Any other
+ *  account uses the hub default method. */
+export function methodFor(formaPago: string): string {
+  return /\b(bt|leiva)\b/.test(plain(formaPago))
+    ? slugify(plain(formaPago))
+    : baseMethodFor(formaPago);
+}
+
+/** The BP payment methods for their BT / Leiva accounts, in the pos_settings shape. */
+export function accountMethods(names: readonly string[]): Row[] {
+  const out = new Map<string, Row>();
+  for (const name of names) {
+    const id = methodFor(name);
+    if (id === baseMethodFor(name) || out.has(id)) continue;
+    out.set(id, {
+      id,
+      label: name.trim(),
+      enabled: true,
+      takesTendered: baseMethodFor(name) === 'cash',
+      drawsOnCredit: false,
+      requiresCreditDecision: false,
+    });
+  }
+  return [...out.values()];
+}
+
+/** DEFAULT_POS_SETTINGS.methods (src/server/services/pos/settings.ts), which BP uses
+ *  while it has no pos_settings row. Copied: that module loads the app's database client. */
+const DEFAULT_METHODS: Row[] = [
+  ['cash', 'Efectivo'],
+  ['card', 'Tarjeta'],
+  ['yape', 'Yape'],
+  ['plin', 'Plin'],
+  ['transfer', 'Transferencia'],
+].map(([id, label]) => ({
+  id,
+  label,
+  enabled: true,
+  takesTendered: id === 'cash',
+  drawsOnCredit: false,
+  requiresCreditDecision: false,
+}));
 
 type Row = Record<string, unknown>;
 export type Tables = Record<string, Row[]>;
@@ -209,6 +258,8 @@ export interface SaleRecon {
 
 export interface Plan {
   tables: Tables;
+  /** BP payment methods for their BT / Leiva accounts (merged into pos_settings). */
+  methods: Row[];
   warnings: string[];
   drift: string[];
 }
@@ -391,7 +442,12 @@ export function buildPlan(src: Src, ex: Existing, actor: string): Plan {
         length: EVENT_LENGTH_MINUTES,
         product_id: id,
         active,
-        metadata: { import: marker('tratamiento', tr.id_tratamiento) },
+        // Owner decision (item 206): BP services are not bookable online.
+        public: false,
+        metadata: {
+          import: marker('tratamiento', tr.id_tratamiento),
+          importVisibility: 'private',
+        },
       });
       // Same assignee rule as scheduling-catalog-sync for an org with no event types yet.
       for (const resourceId of resources)
@@ -702,7 +758,10 @@ export function buildPlan(src: Src, ex: Existing, actor: string): Plan {
       occurred_at: s.fecha_contacto,
     });
   }
-  return { tables: t, warnings, drift };
+  const accountNames = [...(src.formasPago ?? []), ...src.pagos].map((f) =>
+    'nombre' in f ? f.nombre : f.forma_pago,
+  );
+  return { tables: t, methods: accountMethods(accountNames), warnings, drift };
 }
 
 function fingerprintOf(
@@ -723,6 +782,26 @@ function group<T, K>(rows: T[], key: (r: T) => K): Map<K, T[]> {
   const m = new Map<K, T[]>();
   for (const r of rows) (m.get(key(r)) ?? m.set(key(r), []).get(key(r))!).push(r);
   return m;
+}
+
+/** Imported payments still on the method an earlier run gave them, to move to the
+ *  method this run plans. A payment someone re-assigned since keeps its method. */
+export function methodRemaps(
+  plan: Plan,
+  ex: Existing,
+): { moves: Array<{ id: string; from: string; to: string }>; kept: string[] } {
+  const moves: Array<{ id: string; from: string; to: string }> = [];
+  const kept: string[] = [];
+  for (const p of plan.tables.pos_payments ?? []) {
+    const id = p.id as string;
+    const stored = ex.paymentMethods.get(id);
+    const to = p.method as string;
+    if (stored === undefined || stored === to) continue;
+    const name = (p.metadata as { paymentMethodName: string }).paymentMethodName;
+    if (stored === baseMethodFor(name)) moves.push({ id, from: stored, to });
+    else kept.push(`payment ${id}: method ${stored} set in the hub, kept (plan ${to})`);
+  }
+  return { moves, kept };
 }
 
 /** Per-sale reconciliation over hub rows (planned or read back). */
@@ -827,6 +906,7 @@ export async function loadSource(sql: postgres.Sql): Promise<Src> {
     pagos:
       await q(`select p.id_pago::int, p.id_venta::int, f.nombre as forma_pago, p.monto::text, p.fecha_hora, p.numero_operacion, p.estado
       from pago p join forma_pago f on f.id_forma_pago = p.id_forma_pago order by 1`),
+    formasPago: await q(`select nombre from forma_pago order by id_forma_pago`),
     realizaciones:
       await q(`select id_realizacion::int, id_detalle_venta::int, fecha_hora_realizacion, numero_sesion
       from tratamiento_realizado order by 1`),
@@ -892,12 +972,13 @@ async function readExisting(
       await sql`select id::text from ${sql(table)} where org_id = ${ORG} and id = any(${ids}::uuid[])`;
     for (const r of rows) found.add(r.id);
   }
-  const [codes, slugs, cats, plans, fps] = await Promise.all([
+  const [codes, slugs, cats, plans, fps, pays] = await Promise.all([
     sql`select code from fin_products where org_id = ${ORG}`,
     sql`select slug from sched_event_types where org_id = ${ORG}`,
     sql`select name from fin_product_categories where org_id = ${ORG}`,
     sql`select note from pos_payment_plans where org_id = ${ORG} and note like 'Importado de la app BP (venta %)'`,
     sql`select id::text, metadata->>'fingerprint' as fp from pos_tickets where org_id = ${ORG} and metadata->'import'->>'source' = ${SOURCE}`,
+    sql`select id::text, method from pos_payments where org_id = ${ORG} and metadata->'import'->>'source' = ${SOURCE}`,
   ]);
   return {
     ids: found,
@@ -906,6 +987,7 @@ async function readExisting(
     categories: cats.map((r) => r.name),
     planVentas: new Set(plans.map((r) => Number(/venta (\d+)/.exec(r.note)![1]))),
     fingerprints: new Map(fps.map((r) => [r.id, r.fp])),
+    paymentMethods: new Map(pays.map((r) => [r.id, r.method])),
   };
 }
 
@@ -916,6 +998,7 @@ const emptyExisting = (): Existing => ({
   categories: [],
   planVentas: new Set(),
   fingerprints: new Map(),
+  paymentMethods: new Map(),
 });
 
 function arg(name: string): string | undefined {
@@ -977,6 +1060,29 @@ async function main() {
       printRecon(reconcile(source, planned));
       for (const w of plan.warnings) console.log(`warning: ${w}`);
       for (const d of plan.drift) console.log(`DRIFT: ${d}`);
+      const [settings] = await tx`select methods from pos_settings where org_id = ${ORG}`;
+      const storedMethods = (settings?.methods as Row[] | string[] | undefined) ?? null;
+      const haveIds = new Set(
+        (storedMethods ?? DEFAULT_METHODS).map((m) =>
+          typeof m === 'string' ? m : (m.id as string),
+        ),
+      );
+      const newMethods = plan.methods.filter((m) => !haveIds.has(m.id as string));
+      console.log(
+        `pos_settings: ${settings ? 'row present' : 'no row (defaults)'}; methods to add: ${newMethods.map((m) => m.id).join(', ') || 'none'}`,
+      );
+      const remap = methodRemaps(plan, existing);
+      const moveCount = new Map<string, number>();
+      for (const m of remap.moves)
+        moveCount.set(`${m.from} → ${m.to}`, (moveCount.get(`${m.from} → ${m.to}`) ?? 0) + 1);
+      console.log(`payments to re-method: ${remap.moves.length}`);
+      for (const [k, n] of moveCount) console.log(`  ${k}: ${n}`);
+      for (const k of remap.kept) console.log(`kept: ${k}`);
+      const eventIds = (plan.tables.sched_event_types ?? []).map((r) => r.id as string);
+      const [{ n: toPrivate }] =
+        await tx`select count(*)::int as n from sched_event_types where org_id = ${ORG} and id = any(${eventIds}::uuid[])
+          and metadata->>'importVisibility' is null`;
+      console.log(`event types to make private: ${toPrivate}`);
       if (!apply) return;
 
       {
@@ -994,6 +1100,21 @@ async function main() {
             await tx`insert into ${tx(table)} ${tx(filled, cols)} on conflict (${tx.unsafe(key)}) do nothing`;
           }
         }
+        // BP payment methods: add the missing account methods, never touching the ones BP has.
+        if (newMethods.length) {
+          if (!storedMethods)
+            await tx`insert into pos_settings (org_id, methods) values (${ORG}, ${tx.json([...DEFAULT_METHODS, ...newMethods] as postgres.JSONValue)})`;
+          else
+            await tx`update pos_settings set methods = ${tx.json([...storedMethods, ...newMethods] as postgres.JSONValue)}, updated_at = now()
+              where org_id = ${ORG}`;
+        }
+        for (const m of remap.moves)
+          await tx`update pos_payments set method = ${m.to} where org_id = ${ORG} and id = ${m.id} and method = ${m.from}`;
+        // Owner decision: imported services are private, once; a later choice in the hub stands.
+        await tx`update sched_event_types set public = false, updated_at = now(),
+            metadata = coalesce(metadata, '{}'::jsonb) || '{"importVisibility":"private"}'::jsonb
+          where org_id = ${ORG} and id = any(${eventIds}::uuid[]) and metadata->>'importVisibility' is null`;
+
         // Rows this import owns that a delta changes: the shift's totals and plan status.
         for (const s of plan.tables.pos_shifts ?? [])
           await tx`update pos_shifts set opened_at = ${s.opened_at as Date}, closed_at = ${s.closed_at as Date},
@@ -1022,6 +1143,26 @@ async function main() {
           throw new Error(
             `reconciliation failed for venta ${bad.map((r) => r.venta).join(', ')}; rolled back`,
           );
+        const methodsNow = new Set(
+          (
+            ((await tx`select methods from pos_settings where org_id = ${ORG}`)[0]?.methods as
+              Row[] | undefined) ?? DEFAULT_METHODS
+          ).map((m) => (typeof m === 'string' ? m : (m.id as string))),
+        );
+        const payIds = ids('pos_payments');
+        const byMethod =
+          await tx`select method, count(*)::int as n, sum(amount)::text as amount from pos_payments
+            where org_id = ${ORG} and id = any(${payIds}::uuid[]) group by 1 order by 1`;
+        for (const r of byMethod)
+          console.log(`read-back payments ${r.method}: ${r.n} / ${r.amount}`);
+        const unknown = byMethod.filter((r) => !methodsNow.has(r.method));
+        if (unknown.length)
+          throw new Error(
+            `payments on methods missing from pos_settings: ${unknown.map((r) => r.method).join(', ')}; rolled back`,
+          );
+        const [{ n: stillPublic }] =
+          await tx`select count(*)::int as n from sched_event_types where org_id = ${ORG} and id = any(${eventIds}::uuid[]) and public`;
+        console.log(`read-back imported event types still public: ${stillPublic}`);
         for (const [table, key] of ORDER) {
           if (!byId(key) || !plan.tables[table]?.length) continue;
           const [{ n }] =

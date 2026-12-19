@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { buildPlan, methodFor, reconcile, uuid5, type Existing, type Src } from './bp-import';
+import {
+  buildPlan,
+  methodFor,
+  methodRemaps,
+  reconcile,
+  uuid5,
+  type Existing,
+  type Src,
+} from './bp-import';
 
 // Synthetic fixture: invented people and amounts, shaped like their tables.
 const at = (d: string) => new Date(`${d}T15:00:00Z`);
@@ -269,6 +277,7 @@ const none = (): Existing => ({
   categories: [],
   planVentas: new Set(),
   fingerprints: new Map(),
+  paymentMethods: new Map(),
 });
 const ACTOR = '00000000-0000-4000-8000-000000000001';
 const hub = (t: ReturnType<typeof buildPlan>['tables']) => ({
@@ -325,13 +334,14 @@ describe('bp-import plan', () => {
     ).toBe(true);
     expect(tables.pos_shifts[0]).toMatchObject({
       status: 'closed',
-      expected: { yape: 1000, cash: 700, card: 400 },
+      expected: { 'yape-bt': 1000, 'efectivo-leiva': 700, 'tarjeta-leiva': 400 },
     });
     expect(tables.pos_package_grants).toEqual([
       expect.objectContaining({ sessions_total: 2, unit_value: '450.00' }),
     ]);
     expect(tables.pos_package_redemptions).toHaveLength(2);
     expect(tables.sched_event_types).toHaveLength(1); // the product gets no event type
+    expect(tables.sched_event_types[0]).toMatchObject({ public: false });
     expect(tables.sales_orders.map((o) => o.status)).toEqual(['confirmed', 'cancelled']);
     expect(tables.crm_activities).toHaveLength(1); // only a contact that happened
   });
@@ -387,7 +397,7 @@ describe('bp-import plan', () => {
     ]);
   });
 
-  it('maps their payment accounts onto hub method ids', () => {
+  it('gives each BT / Leiva account its own method and keeps the rest on hub defaults', () => {
     expect(
       [
         'Efectivo (BT)',
@@ -398,6 +408,52 @@ describe('bp-import plan', () => {
         'Transferencia Dólares (Leiva)',
         'Medio de pago de prueba',
       ].map(methodFor),
-    ).toEqual(['cash', 'yape', 'plin', 'card', 'card', 'transfer', 'transfer']);
+    ).toEqual([
+      'efectivo-bt',
+      'yape-leiva',
+      'plin-leiva',
+      'tarjeta-credito-bt',
+      'card',
+      'transferencia-dolares-leiva',
+      'transfer',
+    ]);
+    const { methods } = buildPlan(
+      {
+        ...src,
+        formasPago: [
+          { nombre: 'Yape BT' },
+          { nombre: 'Mercado Pago' },
+          { nombre: 'Efectivo (BT)' },
+        ],
+      },
+      none(),
+      ACTOR,
+    );
+    expect(methods.map((m) => [m.id, m.label, m.takesTendered])).toEqual([
+      ['yape-bt', 'Yape BT', false],
+      ['efectivo-bt', 'Efectivo (BT)', true],
+      ['efectivo-leiva', 'Efectivo (Leiva)', true],
+      ['tarjeta-leiva', 'Tarjeta (Leiva)', false],
+      ['plin-leiva', 'Plin Leiva', false],
+    ]);
+  });
+
+  it('moves a payment off the old default method, but keeps one re-assigned in the hub', () => {
+    const plan = buildPlan(src, none(), ACTOR);
+    const yape = uuid5('payment:pago:300');
+    const cash = uuid5('payment:pago:301');
+    const card = uuid5('payment:pago:302');
+    const ex = {
+      ...none(),
+      paymentMethods: new Map([
+        [yape, 'yape'],
+        [cash, 'transfer'],
+        [card, 'tarjeta-leiva'],
+      ]),
+    };
+    const { moves, kept } = methodRemaps(plan, ex);
+    expect(moves).toEqual([{ id: yape, from: 'yape', to: 'yape-bt' }]);
+    expect(kept).toHaveLength(1);
+    expect(kept[0]).toContain(cash);
   });
 });
