@@ -98,7 +98,9 @@ export async function logout(): Promise<void> {
     // ONLY supabase-js consumer there — a static import shipped 212KB of
     // supabase-js to every page load.
     const { supabaseBrowser } = await import('$lib/supabase/client');
-    await supabaseBrowser().auth.signOut();
+    // 'local' ends only this device's session: staff share one account across PCs,
+    // and the default 'global' would sign every other PC out (owner decision 2026-12-17).
+    await supabaseBrowser().auth.signOut({ scope: 'local' });
   } finally {
     clearScreenCache();
     window.location.href = '/login';
