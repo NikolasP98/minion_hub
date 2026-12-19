@@ -1,11 +1,12 @@
 import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
 import { paraglide } from '@inlang/paraglide-sveltekit/vite';
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { serializePluginBuildStart } from './scripts/config/serialize-plugin-build-start';
 import { clientBuildBoundaryPlugin } from './scripts/qc/client-build-boundary-plugin.mjs';
+import { assertLocalDbTargetOrOptIn } from './scripts/qa/db-target';
 
 const pkg = JSON.parse(readFileSync('./package.json', 'utf-8'));
 
@@ -67,6 +68,17 @@ export default defineConfig({
     ),
   },
   plugins: [
+    {
+      // Dev and preview servers default to the local seeded DB (item 185);
+      // production needs HUB_DB_TARGET=prod. Same merge as $env/dynamic/private.
+      name: 'hub-db-target-guard',
+      apply: 'serve',
+      configResolved(config) {
+        if (process.env.STORYBOOK_TESTS === '1') return; // stories never run the app server
+        const envDir = typeof config.envDir === 'string' ? config.envDir : config.root;
+        assertLocalDbTargetOrOptIn({ ...loadEnv(config.mode, envDir, ''), ...process.env });
+      },
+    },
     clientBuildBoundaryPlugin(),
     // vite-plugin-svelte 7 removed the `plugin.api.sveltePreprocess` auto-collection
     // hook, so paraglide's `register-preprocessor` plugin is now dead weight in the

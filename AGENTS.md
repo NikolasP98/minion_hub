@@ -49,7 +49,7 @@ There is **no longer a tolerated baseline of pre-existing errors/warnings**. Any
 
 Install with `bun install --frozen-lockfile`. Use the guarded loopback QA workflow in `docs/qa-stack.md`: it supplies Supabase Auth, PostgreSQL schema/fixtures and the legacy SQLite compatibility database. A SQLite file alone cannot run the current Hub. Inspect `bun run qa:status` before starting or resetting a stack another checkout may share.
 
-`bun run dev` uses the resolved environment directly; it is not a local-data safety boundary. Keep production credentials out of QA, and never run schema push or seed commands copied from obsolete instructions. Only scripts declared in `package.json` are runnable entrypoints. B2 configuration is needed for the external blob-storage adapter; local fixtures use the QA transport.
+Local development and agent QA use the local seeded database by default (owner, 19 Dec 2026: "Yes, local by default"). Start the app with `bun run dev:local`. `bun run dev`, `bun run preview` and Playwright's own dev server refuse to start when `SUPABASE_DB_URL`, `PUBLIC_SUPABASE_URL` or `TURSO_DB_URL` points off this machine (`scripts/qa/db-target.ts`), and unit tests drop such values before they run. `HUB_DB_TARGET=prod` is the only way past the refusal and prints a warning. Agents never set it, and never point any script at production, without the owner's OK; reads count. Operator scripts that must reach production take an explicit `--target` (for example `scripts/ops/hub-db-slim.ts`). Never run schema push or seed commands copied from obsolete instructions. Only scripts declared in `package.json` are runnable entrypoints. B2 configuration is needed for the external blob-storage adapter; local fixtures use the QA transport.
 
 ## Testing against the local QA stack
 
@@ -112,8 +112,8 @@ can't drift) but runs the SvelteKit dev server on the host instead of in a conta
 normal Vite hot reload. It forces `.env.qa`'s values into the dev server's environment so a
 developer's `.env.local` production values can never leak into the DEV backend, and prints the
 resolved Supabase host at startup as proof. Ctrl-C stops only the dev server. See `docs/qa-stack.md`
-§"Day-to-day". The Minion CLI wraps this as `minion run hub` (`minion run hub --prd` for the
-unmodified `bun run dev` against production).
+§"Day-to-day". The Minion CLI wraps this as `minion run hub`. `minion run hub --prd` runs `bun run dev`, which
+reaches production only with `HUB_DB_TARGET=prod` set.
 
 ## Architecture
 
