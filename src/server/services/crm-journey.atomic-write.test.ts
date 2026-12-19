@@ -213,6 +213,8 @@ async function createJourneyDb() {
       direction text, content text, is_bot boolean,
       occurred_at timestamptz, created_at timestamptz not null default now()
     );
+    create view messages_for_actions as select * from messages;
+    create view crm_contact_action_first_contact as select * from crm_contact_stats;
   `);
   // pglite is one session; the GUC withOrgCore normally sets per-transaction is
   // set once here so the org-scoped predicates in the shipped SQL still match.

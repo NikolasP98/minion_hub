@@ -75,3 +75,20 @@ describe.each([
     expect(mocks.getSession).not.toHaveBeenCalled();
   });
 });
+
+describe('WhatsApp S1 transport handoff', () => {
+  it('selects scoped authentication only on the message ingest route', async () => {
+    const ingest = eventFor('/api/messages/ingest');
+    ingest.request.headers.set('x-minion-ledger-protocol', 'whatsapp-s1');
+    expect(await resolveIdentity(ingest as never)).toEqual({ locals: {}, bypassGate: true });
+    expect(mocks.registry).not.toHaveBeenCalled();
+    expect(mocks.getSession).not.toHaveBeenCalled();
+
+    const claim = eventFor('/api/gateway/whatsapp/claim');
+    claim.request.headers.set('x-minion-ledger-protocol', 'whatsapp-s1');
+    expect(await resolveIdentity(claim as never)).toEqual({
+      bypassGate: true,
+      locals: { serverId: GATEWAY, tenantCtx: { db: legacyDb, tenantId: ORG } },
+    });
+  });
+});

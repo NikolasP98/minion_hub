@@ -42,8 +42,10 @@ beforeAll(async () => {
     create table messages (
       id uuid primary key, org_id text not null, chat_id text not null,
       direction text not null, is_bot boolean, content text,
-      occurred_at timestamptz, created_at timestamptz not null default now()
+      occurred_at timestamptz, created_at timestamptz not null default now(),
+      whatsapp_s1_capture boolean not null default false
     );
+    create view messages_for_actions as select * from messages where not whatsapp_s1_capture;
     create table crm_message_sentiment (
       org_id text not null, message_id uuid not null, score real, label text, model text,
       primary key (org_id, message_id)
@@ -65,13 +67,22 @@ beforeEach(async () => {
 
 let seq = 0;
 /** One inbound customer message `at` (a SQL expression over now()). */
-async function message(at: string, opts: { chat?: string; org?: string } = {}): Promise<string> {
+async function message(
+  at: string,
+  opts: { chat?: string; org?: string; captured?: boolean } = {},
+): Promise<string> {
   seq++;
   const id = `00000000-0000-4000-8000-${String(seq).padStart(12, '0')}`;
   await client.query(
-    `insert into messages (id, org_id, chat_id, direction, is_bot, content, occurred_at)
-     values ($1, $2, $3, 'inbound', false, $4, ${at})`,
-    [id, opts.org ?? ORG, opts.chat ?? 'chat-a', `texto ${seq}`],
+    `insert into messages (id, org_id, chat_id, direction, is_bot, content, occurred_at, whatsapp_s1_capture)
+     values ($1, $2, $3, 'inbound', false, $4, ${at}, $5)`,
+    [
+      id,
+      opts.org ?? ORG,
+      opts.chat ?? 'chat-a',
+      opts.captured ? 'capture-only sentinel' : `texto ${seq}`,
+      opts.captured ?? false,
+    ],
   );
   return id;
 }
@@ -116,6 +127,19 @@ describe('scoreSentimentBatch backlog window (real SQL)', () => {
     await scoreSentimentBatch({ tenantId: ORG } as never, { cap: 1 });
 
     expect(await scoredIds()).toEqual([newest]);
+  });
+
+  it('ignores capture-only days and leaves a capture out of the same ordinary chat-day', async () => {
+    const ordinary = await message(`${DAY0} - interval '1 day'`);
+    await message(`${DAY0} - interval '1 day' + interval '1 hour'`, { captured: true });
+    await message(`${DAY0} + interval '1 minute'`, { chat: 'capture-only', captured: true });
+
+    const result = await scoreSentimentBatch({ tenantId: ORG } as never, { cap: 1 });
+
+    expect(result.scored).toBe(1);
+    expect(await scoredIds()).toEqual([ordinary]);
+    expect(mocks.generateObject).toHaveBeenCalledTimes(1);
+    expect(mocks.generateObject.mock.calls[0][0].prompt).not.toContain('capture-only sentinel');
   });
 
   it('never selects another org’s messages', async () => {

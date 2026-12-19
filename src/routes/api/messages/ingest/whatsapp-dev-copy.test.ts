@@ -46,6 +46,7 @@ beforeAll(async () => {
       account_id text, chat_id text, is_group boolean, sender_id text, sender_name text,
       sender_handle text, is_bot boolean, content text, message_id text, agent_id text,
       session_key text, success boolean, error text, occurred_at timestamptz, metadata jsonb,
+      whatsapp_s1_capture boolean not null default false,
       unique (org_id, client_id)
     );
   `);

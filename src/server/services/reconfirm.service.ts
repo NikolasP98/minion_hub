@@ -461,7 +461,7 @@ export async function humanWroteSince(
   const found = rows(
     await withOrgCore(ctx, (tx) =>
       tx.execute(sql`
-        select 1 from messages o
+        select 1 from messages_for_actions o
         where o.org_id = ${ctx.tenantId} and o.direction = 'outbound' and o.channel = ${c.channel}
           and coalesce(o.is_group, false) = false
           and (right(regexp_replace(coalesce(o.chat_id,''),'\\D','','g'), 9) = ${p9}
@@ -492,7 +492,7 @@ async function clientWroteSince(ctx: CoreCtx, c: OpenCaseRow, since: string): Pr
   const found = rows(
     await withOrgCore(ctx, (tx) =>
       tx.execute(sql`
-        select 1 from messages m
+        select 1 from messages_for_actions m
         where m.org_id = ${ctx.tenantId} and m.direction = 'inbound' and m.channel = ${c.channel}
           and coalesce(m.is_group, false) = false
           and right(regexp_replace(coalesce(m.sender_id,''),'\\D','','g'), 9) = ${phone9(c.recipient)}

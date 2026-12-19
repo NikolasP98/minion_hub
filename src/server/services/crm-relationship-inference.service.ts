@@ -283,7 +283,7 @@ async function loadHeadTailRows(
           order by coalesce(m.occurred_at, m.created_at) desc, m.id desc
         ) as rn_desc,
         count(*) over (partition by m.channel, m.chat_id) as total
-      from messages m
+      from messages_for_actions m
       where m.org_id = ${orgId} and ${ELIGIBLE_WHERE}
         and (m.channel, m.chat_id) in (${keysValuesList(keys)})
     )

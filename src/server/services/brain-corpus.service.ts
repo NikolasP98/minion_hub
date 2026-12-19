@@ -840,7 +840,7 @@ export async function discoverConversationSources(
         )) filter (
           where ${eligibleConversationMessagePredicate('message')}
         )::int as conversation_count
-      from messages message
+      from messages_for_actions message
       where message.org_id = current_setting('app.current_org_id', true)
         and nullif(trim(message.channel), '') is not null
       group by lower(trim(message.channel)),
@@ -1051,7 +1051,7 @@ async function markVerifiedEmptyConversationSourcesReadyTx(tx: CoreTx): Promise<
             and document.status <> 'deleted'
         )
         and not exists (
-          select 1 from messages message
+          select 1 from messages_for_actions message
           where message.org_id = source.org_id
             and lower(trim(message.channel)) = source.connector
             and coalesce(nullif(trim(message.account_id), ''), 'default') = source.external_key
@@ -1160,7 +1160,7 @@ async function scanConversationKeys(
     select lower(trim(m.channel)) as channel,
       coalesce(nullif(trim(m.account_id), ''), 'default') as account_id,
       m.chat_id
-    from messages m
+    from messages_for_actions m
     where m.org_id = current_setting('app.current_org_id', true)
       and (
         lower(trim(m.channel)),
@@ -1203,7 +1203,7 @@ async function scanConversationSourceKeys(
   const cursorFilter = cursor ? sql`and m.chat_id > ${cursor.chatId}` : sql``;
   const rows = (await tx.execute(sql`
     select m.chat_id
-    from messages m
+    from messages_for_actions m
     where m.org_id = current_setting('app.current_org_id', true)
       and m.channel = ${channel}
       and ${accountFilter}
@@ -1281,7 +1281,7 @@ async function loadConversationRows(
       ) m.*,
         lower(trim(m.channel)) as normalized_channel,
         coalesce(nullif(trim(m.account_id), ''), 'default') as normalized_account_id
-      from messages m
+      from messages_for_actions m
       where m.org_id = current_setting('app.current_org_id', true)
         and ${eligibleConversationMessagePredicate('m')}
         and ${sourceFilter}
@@ -1886,7 +1886,7 @@ async function reconcileDeletedConversationDocumentsTx(
         and (
           document.metadata->>'segmentMonth' is null
           or not exists (
-          select 1 from messages message
+          select 1 from messages_for_actions message
           where message.org_id = document.org_id
             and lower(trim(message.channel)) = source.connector
             and coalesce(nullif(trim(message.account_id), ''), 'default') = source.external_key

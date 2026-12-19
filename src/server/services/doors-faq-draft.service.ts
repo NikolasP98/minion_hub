@@ -48,10 +48,10 @@ export async function sampleCustomerQuestions(ctx: CoreCtx): Promise<FaqSampleRo
   const rows = (await withOrgCore(ctx, (tx) =>
     tx.execute(sql`
       select q.content as question, r.content as reply
-      from messages q
+      from messages_for_actions q
       left join lateral (
         select o.content
-        from messages o
+        from messages_for_actions o
         where o.org_id = q.org_id
           and o.channel = q.channel
           and o.chat_id = q.chat_id

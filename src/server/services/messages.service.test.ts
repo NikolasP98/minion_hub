@@ -114,9 +114,13 @@ describe('message ingest idempotency', () => {
       const savepoint = {
         insert: () => ({
           values: (value: { clientId: string }) => ({
-            onConflictDoUpdate: async () => {
-              if (value.clientId === 'bad') throw sqlError('22001', 'sensitive poison row detail');
-            },
+            onConflictDoUpdate: () => ({
+              returning: async () => {
+                if (value.clientId === 'bad')
+                  throw sqlError('22001', 'sensitive poison row detail');
+                return [{ clientId: value.clientId }];
+              },
+            }),
           }),
         }),
       };
@@ -159,7 +163,9 @@ describe('message ingest idempotency', () => {
       if (transactionCall === 3) throw transient;
       return operation({
         insert: () => ({
-          values: () => ({ onConflictDoUpdate: async () => undefined }),
+          values: () => ({
+            onConflictDoUpdate: () => ({ returning: async () => [{ clientId: 'c1' }] }),
+          }),
         }),
       });
     });
