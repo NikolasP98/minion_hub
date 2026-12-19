@@ -168,7 +168,7 @@ async function actor(org: string, profile: string) {
 }
 type Actor = Awaited<ReturnType<typeof actor>>;
 
-function post(as: Actor, id: string, body: unknown, signal?: AbortSignal) {
+async function post(as: Actor, id: string, body: unknown, signal?: AbortSignal) {
   return as.run(() =>
     POST({
       locals: as.locals,
