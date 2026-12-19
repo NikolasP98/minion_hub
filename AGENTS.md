@@ -106,8 +106,15 @@ is already running:
    (`scripts/ops/hub-worker-release.md`).
 
 The `production-migration-compatibility` CI job checks the stable Hub web build's exercised
-read/write paths on a disposable database with the candidate migrations applied. Supply separate
-release and compatibility evidence for the worker, Gateway and any affected path outside this smoke.
+read/write paths on a disposable database with the candidate migrations applied. Preserve migration
+filenames and contents already in either the tested PR base or the stable production source.
+
+For a PR that changes migrations or the compatibility harness, the independent reviewer records
+the successful job URL and its tested head and base before approving. The owner rechecks those refs
+and the result immediately before merge. Requalify when either ref changes. For a CLI merge, bind
+it to the reviewed SHA with `gh pr merge --match-head-commit`. This step is part of the human merge
+gate while `master` has no required status check for the job. Supply separate release and
+compatibility evidence for the worker, Gateway and affected paths outside the smoke.
 
 Each migration waits at most 5 s for a table lock (`lock_timeout`, set in
 `scripts/db-migrate-core.ts`), is retried twice, then fails the build, so an `ALTER` stuck behind

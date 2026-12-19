@@ -187,6 +187,11 @@ jobs:
       - name: Migration expand-then-contract check (contract-step label to allow)
         run: bun scripts/qa/check-migration-compat.ts --base 'HEAD^1'
 
+      - name: Published migration immutability fixtures
+        run: bash scripts/qa/test-published-migrations.sh
+
+  # TODO(handoff): Item 127 needs the owner's enforcement decision. Hub uses
+  # the exact-head human gate in AGENTS.md while this check is optional in GitHub.
   production-migration-compatibility:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -205,9 +210,13 @@ jobs:
         id: changes
         working-directory: candidate
         run: |
+          git show -s --format='Tested PR merge %H (base and head parents: %P)' HEAD
           harness=$(git diff --name-only HEAD^1 HEAD -- \
-            .github/workflows/ci.yml ':(glob)scripts/db-migrate*.ts' scripts/db-migration-versions.ts \
-            scripts/qa/env.ts scripts/qa/qa-database-guard.ts scripts/qa/smoke-production-migration-probes.sh \
+            .github/workflows/ci.yml package.json bun.lock \
+            ':(glob)scripts/db-migrate*.ts' scripts/db-migration-versions.ts \
+            scripts/qa/check-published-migrations.sh scripts/qa/env.ts scripts/qa/backend.ts \
+            scripts/qa/gateway.ts scripts/qa/snapshot-env.ts scripts/qa/supabase-cli.ts \
+            scripts/qa/qa-database-guard.ts scripts/qa/smoke-production-migration-probes.sh \
             scripts/qa/smoke-production-migrations.sh supabase/config.toml)
           migrations=$(git diff --name-only HEAD^1 HEAD -- ':(glob)supabase/migrations/*.sql')
           if [[ -n "$harness" || -n "$migrations" ]]; then
@@ -241,14 +250,7 @@ jobs:
             echo 'No recent successful Vercel Production baseline found in the Hub release branch.' >&2
             exit 1
           fi
-          # The runner keys its ledger by version and would skip edits to already applied SQL.
-          changed=$(git diff --no-renames --name-only --diff-filter=DMRT "$stable_sha" HEAD \
-            -- ':(glob)supabase/migrations/*.sql')
-          if [[ -n "$changed" ]]; then
-            echo 'Published migration files must be preserved. Add a new migration instead:' >&2
-            printf '%s\n' "$changed" >&2
-            exit 1
-          fi
+          bash scripts/qa/check-published-migrations.sh "$stable_sha"
           echo "Stable Hub: $stable_sha (GitHub deployment $id)"
           echo "sha=$stable_sha" >> "$GITHUB_OUTPUT"
 
