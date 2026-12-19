@@ -195,7 +195,9 @@ beforeAll(async () => {
     CREATE TABLE organizations(id uuid primary key default gen_random_uuid());
     CREATE TABLE messages(id uuid primary key default gen_random_uuid(),org_id text not null,channel text not null,account_id text,chat_id text,message_id text,
       direction text not null default 'inbound',content text,sender_id text,sender_name text,occurred_at timestamptz,created_at timestamptz not null default now(),
-      is_group boolean default false,is_bot boolean default false);
+      is_group boolean default false,is_bot boolean default false,
+      client_id text,gateway_id text,sender_handle text,agent_id text,session_key text,
+      success boolean,error text,metadata jsonb,whatsapp_s1_capture boolean not null default false);
     CREATE TABLE parties(id uuid primary key default gen_random_uuid(),org_id text not null,type text not null default 'person',name text);
     CREATE TABLE crm_contacts(id uuid primary key default gen_random_uuid(),org_id text not null,party_id uuid,human_id text,display_name text,
       lifecycle_override text,source text not null default 'manual',deleted_at timestamptz);
@@ -220,6 +222,7 @@ beforeAll(async () => {
     '20260725193500_qdrant_ack_receipt_vector_release.sql',
     '20260725195000_qdrant_ack_active_generation_guard.sql',
     '20261217150000_brain_vector_app_qdrant_generation.sql',
+    '20261219181000_whatsapp_s1_action_projection.sql',
   ])
     await owner.unsafe(ddl(file));
   // Exact gateway serving-worker migration: minion-ai@064b4d34444274275be61e8e707982b772ca3543.
