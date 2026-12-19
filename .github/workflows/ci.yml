@@ -187,6 +187,134 @@ jobs:
       - name: Migration expand-then-contract check (contract-step label to allow)
         run: bun scripts/qa/check-migration-compat.ts --base 'HEAD^1'
 
+  production-migration-compatibility:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      deployments: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect migration or compatibility job changes
+        id: changes
+        working-directory: candidate
+        run: |
+          paths=$(git diff --name-only HEAD^1 HEAD -- ':(glob)supabase/migrations/*.sql' \
+            .github/workflows/ci.yml ':(glob)scripts/db-migrate*.ts' scripts/db-migration-versions.ts \
+            scripts/qa/env.ts scripts/qa/smoke-production-migrations.sh supabase/config.toml)
+          if [[ -n "$paths" ]]; then
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'No migration or compatibility job changes.'
+          fi
+
+      - name: Resolve the stable Hub production revision
+        if: steps.changes.outputs.run == 'true'
+        id: stable
+        working-directory: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          deployments=$(gh api "repos/$GITHUB_REPOSITORY/deployments?environment=Production&per_page=20")
+          stable_sha=''
+          while IFS=$'\t' read -r id sha; do
+            statuses=$(gh api "repos/$GITHUB_REPOSITORY/deployments/$id/statuses?per_page=1")
+            if jq -e '.[0] | .state == "success" and .creator.login == "vercel[bot]"' \
+                <<< "$statuses" >/dev/null; then
+              stable_sha=$sha
+              break
+            fi
+          done < <(jq -r '.[] | select(.creator.login == "vercel[bot]") | [.id, .sha] | @tsv' <<< "$deployments")
+          if [[ ! "$stable_sha" =~ ^[a-f0-9]{40}$ ]] ||
+              ! git merge-base --is-ancestor "$stable_sha" origin/master; then
+            echo 'No recent successful Vercel Production baseline found in the Hub release branch.' >&2
+            exit 1
+          fi
+          # The runner keys its ledger by version and would skip edits to already applied SQL.
+          changed=$(git diff --no-renames --name-only --diff-filter=DMRT "$stable_sha" HEAD \
+            -- ':(glob)supabase/migrations/*.sql')
+          if [[ -n "$changed" ]]; then
+            echo 'Published migration files must be preserved. Add a new migration instead:' >&2
+            printf '%s\n' "$changed" >&2
+            exit 1
+          fi
+          echo "Stable Hub: $stable_sha (GitHub deployment $id)"
+          echo "sha=$stable_sha" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        if: steps.changes.outputs.run == 'true'
+        with:
+          ref: ${{ steps.stable.outputs.sha }}
+          path: stable
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        if: steps.changes.outputs.run == 'true'
+        with:
+          node-version: 22.23.2
+
+      - uses: oven-sh/setup-bun@v2
+        if: steps.changes.outputs.run == 'true'
+        with:
+          bun-version: 1.4.4
+
+      - uses: supabase/setup-cli@v1
+        if: steps.changes.outputs.run == 'true'
+        id: supabase
+        with:
+          version: 2.101.0
+
+      - name: Start disposable Supabase and prepare fixture environment
+        if: steps.changes.outputs.run == 'true'
+        working-directory: candidate
+        run: |
+          supabase start --workdir . \
+            -x studio,realtime,storage,imgproxy,inbucket,analytics,edge-runtime,vector,meta
+          bun install --frozen-lockfile
+          bun scripts/qa/env.ts
+          install -m 600 .env.qa ../stable/.env
+
+      - name: Bootstrap and seed the stable Hub schema
+        if: steps.changes.outputs.run == 'true'
+        working-directory: stable
+        run: |
+          bun install --frozen-lockfile
+          bun scripts/qa/db-bootstrap.ts --json
+          mkdir -p data/qa
+          bun src/server/run-migrations.ts
+          bun run qa:seed
+
+      - name: Apply candidate migrations to the seeded database
+        if: steps.changes.outputs.run == 'true'
+        working-directory: candidate
+        env:
+          SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54422/postgres
+          FORCE_DB_MIGRATE: '1'
+        run: bun --no-env-file scripts/db-migrate.ts
+
+      - name: Build the stable Hub in production mode
+        if: steps.changes.outputs.run == 'true'
+        working-directory: stable
+        run: bun run build
+
+      - name: Exercise stable Hub writes and reads against the migrated schema
+        if: steps.changes.outputs.run == 'true'
+        working-directory: stable
+        # TODO(handoff): Gateway and worker coverage needs release-bound artifacts and smoke
+        # fixtures. Until available, verify those consumers in each affected contract PR (item 127).
+        run: bash ../candidate/scripts/qa/smoke-production-migrations.sh
+
+      - name: Remove disposable Supabase
+        if: always() && steps.supabase.outcome == 'success'
+        working-directory: candidate
+        run: supabase stop --workdir . --no-backup
+
   crm-deposit-rule-postgres:
     runs-on: ubuntu-latest
     services:
