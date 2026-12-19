@@ -16,6 +16,7 @@ import { suggestHubName, validateHubName, brandingValidationAvailable } from '$l
 import { error, isHttpError } from '@sveltejs/kit';
 import { getPgClient } from '$server/db/pg-pool';
 import { endMemberSessions } from '$server/auth/end-member-sessions';
+import { invalidateRbac } from './rbac.service';
 
 export type OrganizationProvisionStepId =
   'organization' | 'membership' | 'rbac' | 'workforce' | 'gateway' | 'workstation' | 'readiness';
@@ -351,7 +352,12 @@ export async function provisionOrganization(
     });
   });
   await step('rbac', 'Organization capabilities are active', async () => {
-    if (existingOwnerAccessChanged) await endMemberSessions(params.profileId);
+    if (!organization || !existingOwnerAccessChanged) return;
+    if (params.profileId.toLowerCase() === event.locals.user?.supabaseId?.toLowerCase()) {
+      await invalidateRbac(organization.id);
+    } else {
+      await endMemberSessions(params.profileId);
+    }
   });
   await step('workforce', 'Workforce workspace is ready', async () => {
     if (!organization) throw new Error('Organization was not created');

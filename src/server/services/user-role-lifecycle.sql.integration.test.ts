@@ -220,6 +220,19 @@ describe('organization role lifecycle on PostgreSQL', () => {
       expect(await app`select user_id from auth.sessions`).toEqual([{ user_id: operator }]);
     },
   );
+  it('preserves both sessions when the acting administrator removes their own membership', async () => {
+    await app`update profiles set role='admin' where id=${target}`;
+    await app`insert into auth.sessions(user_id) values(${target}),(${target})`;
+
+    await updateUserOrganizations(ctx, target.toUpperCase(), [], target);
+
+    expect(await app`select role from organization_members where profile_id=${target}`).toEqual([]);
+    expect(await app`select role_key from member_roles where profile_id=${target}`).toEqual([]);
+    expect(await app`select user_id from auth.sessions`).toEqual([
+      { user_id: target },
+      { user_id: target },
+    ]);
+  });
   it('keeps the committed bulk membership changes and reports a failed session deletion', async () => {
     const otherOrg = randomUUID();
     await app`insert into organizations values(${otherOrg},'Other org','active','legacy',null)`;

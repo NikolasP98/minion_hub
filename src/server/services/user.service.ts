@@ -420,5 +420,7 @@ export async function updateUserOrganizations(
     }
     return removed || legacyRemoved;
   });
-  if (removed) await endMemberSessions(userId);
+  if (removed && userId.toLowerCase() !== actorProfileId?.toLowerCase()) {
+    await endMemberSessions(userId);
+  }
 }

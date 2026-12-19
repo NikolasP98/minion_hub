@@ -624,9 +624,20 @@ export async function mutateOrganizationMemberRoles(
     if (grantedBy) await audit(tx, orgId, grantedBy, 'member.roles', old, { profileId, ...input });
     return old.length !== after.length || old.some((key) => !after.includes(key));
   });
+  let sessionStepComplete = false;
   try {
-    if (rolesChanged) await endMemberSessions(profileId);
+    if (rolesChanged && profileId !== grantedBy) await endMemberSessions(profileId);
+    sessionStepComplete = true;
   } finally {
-    await invalidateRbac(orgId);
+    try {
+      await invalidateRbac(orgId);
+    } catch (cause) {
+      if (sessionStepComplete) throw cause;
+      console.error(
+        '[organization-role-admin] Could not invalidate RBAC for organization',
+        orgId,
+        cause,
+      );
+    }
   }
 }
