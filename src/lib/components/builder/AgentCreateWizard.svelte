@@ -349,23 +349,6 @@
     color: var(--color-foreground);
   }
 
-  .close-btn {
-    background: transparent;
-    border: none;
-    color: var(--color-muted);
-    cursor: pointer;
-    padding: var(--space-1);
-    border-radius: var(--radius-sm);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: color var(--duration-fast);
-    flex-shrink: 0;
-  }
-  .close-btn:hover {
-    color: var(--color-foreground);
-  }
-
   /* ── Step content ────────────────────────────────────────────────────── */
   .step-content-area {
     flex: 1;
@@ -407,40 +390,4 @@
     flex-shrink: 0;
   }
 
-  /* ── Buttons ──────────────────────────────────────────────────────────── */
-  .btn {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-    font-family: inherit;
-    font-size: var(--font-size-caption);
-    font-weight: 600;
-    padding: var(--space-2) var(--space-3);
-    border-radius: var(--radius-md);
-    cursor: pointer;
-    transition: all var(--duration-fast) var(--ease-standard);
-    border: none;
-  }
-
-  .btn--ghost {
-    background: transparent;
-    border: 1px solid var(--color-border);
-    color: var(--color-muted);
-  }
-  .btn--ghost:hover {
-    color: var(--color-foreground);
-    border-color: var(--color-foreground);
-  }
-
-  .btn--primary {
-    background: var(--color-accent);
-    color: white;
-  }
-  .btn--primary:hover:not(:disabled) {
-    filter: brightness(1.15);
-  }
-  .btn--primary:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-  }
 </style>
