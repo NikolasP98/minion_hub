@@ -47,6 +47,13 @@ export function init() {
       // (idle-deferred init loses buffered entries) and can be toggled off
       // project-side without any trace in the repo.
       capture_performance: { web_vitals: true },
+      // Clinics show patient data on every screen (Ley 29733 health data, Reglamento art. 46.4):
+      // replay keeps layout, clicks, page loads and timings, but never page text or typed
+      // values, and autocapture drops element text. Console logs can echo record data, so they
+      // are not recorded. Set here so a project-side toggle cannot turn masking back off.
+      session_recording: { maskAllInputs: true, maskTextSelector: '*' },
+      mask_all_text: true,
+      enable_recording_console_log: false,
     });
     // Expose for browser console debugging
     (window as Window & { posthog?: typeof posthog }).posthog = posthog;
