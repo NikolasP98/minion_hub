@@ -53,6 +53,7 @@ vi.mock('$lib/server/workforce-fetch', () => ({
 }));
 vi.mock('$server/services/gateway.pg.service', () => ({
   ensureDefaultGatewayForUser: async () => {},
+  ensureOrgPrdGateway: async () => 'gateway-fixture',
 }));
 vi.mock('$server/services/gateway-jwt.service', () => ({
   issueGatewayJwt: async () => ({ token: 'fixture' }),

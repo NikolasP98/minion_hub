@@ -2,7 +2,10 @@ import type { RequestEvent } from '@sveltejs/kit';
 import { WebSocket } from 'ws';
 import { supabaseAdmin } from '$server/supabase';
 import { workforceClientForOrg } from '$lib/server/workforce-fetch';
-import { ensureDefaultGatewayForUser } from '$server/services/gateway.pg.service';
+import {
+  ensureDefaultGatewayForUser,
+  ensureOrgPrdGateway,
+} from '$server/services/gateway.pg.service';
 import { browserSharedTokenOff } from '$lib/gateway-browser-token';
 import { gatewayCallAsUser, resolveCredentialsForUser } from '$lib/server/gateway-rpc';
 import { gatewayAudience, issueGatewayJwt } from '$server/services/gateway-jwt.service';
@@ -352,6 +355,11 @@ export async function provisionOrganization(
   });
   await step('gateway', 'Provisioning admin has a default gateway route', async () => {
     if (!organization) throw new Error('Organization was not created');
+    // The org's own assignment row first: without it the hub lists no host
+    // for the org and the workstation/readiness RPCs below cannot resolve.
+    if (!(await ensureOrgPrdGateway(organization.id))) {
+      throw new Error('No shared prd gateway to assign');
+    }
     await ensureDefaultGatewayForUser(params.profileId, organization.id);
   });
   await step('workstation', 'Default cloud workstation is provisioned', async () => {

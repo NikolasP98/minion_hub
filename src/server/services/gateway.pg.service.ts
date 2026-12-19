@@ -571,63 +571,74 @@ export async function userHasGatewayAccess(
 }
 
 /**
- * Onboarding default-server policy. If the user has no gateway link yet, link
- * one as their default so onboarding (channel setup + agent creation, which
- * run over the gateway WS) has a live connection to establish.
+ * Give `orgId` its own prd assignment row, so the org-scoped host list
+ * (`listGatewayHostsForUser`) and the channel lease have something to resolve.
+ * A row is an ASSIGNMENT, not ownership: it copies url, sealed token and
+ * auth_mode from the shared pool row (the oldest token-bearing prd row of
+ * another org, i.e. netcup-prd), exactly as PINONITE and BP got theirs
+ * (supabase/scripts/2026-07-19-gateway-channel-repoint.sql step 3). The token
+ * is copied sealed; it is never decrypted here.
  *
- * Priority: the gateway currently assigned to the caller's active org
- * (per-org volume tenancy §3.4 — `gateway.org_id` is a mutable assignment,
- * not ownership), else the OLDEST token-bearing gateway row. Instances are
- * neutral (no name-based pins — rows are being renamed to minion-1/minion-2);
- * real load-balancing replaces the oldest-row fallback once it exists.
- *
- * Idempotent: no-op when the user already has any gateway link (don't
- * override an explicit selection) or when no usable gateway row exists.
+ * Idempotent: an org that already has a prd row is left alone, and the
+ * `gateway_uniq_url_org_channel` index turns a concurrent duplicate into a
+ * no-op. Returns the org's prd row id, or null when no shared row exists.
  */
-export async function ensureDefaultGatewayForUser(
-  profileId: string,
-  orgId?: string | null,
-): Promise<void> {
-  if (!profileId) return;
+export async function ensureOrgPrdGateway(orgId: string): Promise<string | null> {
   const db = getCoreDb();
-
-  const [existing] = await db
-    .select({ profileId: userGateway.profileId })
-    .from(userGateway)
-    .where(eq(userGateway.profileId, profileId))
-    .limit(1);
-  if (existing) return;
-
-  if (orgId) {
-    const [assigned] = await db
-      .select({ id: gateway.id })
-      .from(gateway)
-      .where(eq(gateway.orgId, orgId))
-      .orderBy(channelFirst('prd'), gateway.createdAt, gateway.id)
-      .limit(1);
-    if (assigned) {
-      await db
-        .insert(userGateway)
-        .values({ profileId, gatewayId: assigned.id, isDefault: true })
-        .onConflictDoNothing();
-      return;
-    }
-  }
-
-  // Oldest token-bearing row = the shared default pool (`<> ''` also excludes
-  // NULL). Org routing above and resolveCredentialsForUser step-0 handle the
-  // specific cases; this is only the "some live gateway" onboarding fallback.
-  const [oldest] = await db
+  await db.execute(sql`
+    insert into public.gateway (org_id, name, url, token_ciphertext, token_iv, auth_mode)
+    select ${orgId}::uuid, g.name, g.url, g.token_ciphertext, g.token_iv, g.auth_mode
+      from public.gateway g
+     where g.token_ciphertext <> ''
+       and coalesce(to_jsonb(g) ->> 'channel', 'prd') = 'prd'
+       and g.org_id is distinct from ${orgId}::uuid
+       and not exists (
+         select 1 from public.gateway o
+          where o.org_id = ${orgId}::uuid
+            and coalesce(to_jsonb(o) ->> 'channel', 'prd') = 'prd')
+     order by g.created_at, g.id
+     limit 1
+    on conflict do nothing`);
+  const [row] = await db
     .select({ id: gateway.id })
     .from(gateway)
-    .where(sql`${gateway.tokenCiphertext} <> ''`)
+    .where(and(eq(gateway.orgId, orgId), sql`${channelExpr} = 'prd'`))
+    .orderBy(gateway.createdAt, gateway.id)
+    .limit(1);
+  return row?.id ?? null;
+}
+
+/**
+ * Link `profileId` to `orgId`'s gateway (prd first), as their default only
+ * when they have no default yet — a user who already has one elsewhere keeps
+ * it, the same shape as the BP and PINONITE owner rows.
+ *
+ * Never falls back to another org's row: `listGatewayHostsForUser` filters by
+ * the active org, so such a link can never connect ("No server connected").
+ * An org without a gateway row gets no link; `ensureOrgPrdGateway` creates one.
+ *
+ * Idempotent: the (profile, gateway) primary key makes a repeat a no-op.
+ */
+export async function ensureDefaultGatewayForUser(profileId: string, orgId: string): Promise<void> {
+  if (!profileId || !orgId) return;
+  const db = getCoreDb();
+
+  const [assigned] = await db
+    .select({ id: gateway.id })
+    .from(gateway)
+    .where(eq(gateway.orgId, orgId))
     .orderBy(channelFirst('prd'), gateway.createdAt, gateway.id)
     .limit(1);
-  if (!oldest) return;
+  if (!assigned) return;
 
+  const [hasDefault] = await db
+    .select({ gatewayId: userGateway.gatewayId })
+    .from(userGateway)
+    .where(and(eq(userGateway.profileId, profileId), eq(userGateway.isDefault, true)))
+    .limit(1);
   await db
     .insert(userGateway)
-    .values({ profileId, gatewayId: oldest.id, isDefault: true })
+    .values({ profileId, gatewayId: assigned.id, isDefault: !hasDefault })
     .onConflictDoNothing();
 }
 
