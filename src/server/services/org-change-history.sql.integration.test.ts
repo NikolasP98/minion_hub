@@ -411,7 +411,7 @@ describe.runIf(Boolean(databaseUrl))('org change history (spec 207 slice 1)', ()
     });
   });
 
-  describe('retention by plan', () => {
+  describe('retention: two years for every plan (Reglamento 29733 art. 46.3)', () => {
     const age = (days: number) =>
       client!.unsafe(
         `update doc_audit_log set occurred_at = now() - make_interval(days => $1) where id = (
@@ -420,20 +420,22 @@ describe.runIf(Boolean(databaseUrl))('org change history (spec 207 slice 1)', ()
       );
     const db = () => drizzle(client!);
 
-    it('deletes trigger rows past 7 days (no plan or base) or 30 days (premium), keeps app rows, and is idempotent', async () => {
+    it('keeps trigger rows inside two years whatever the plan window, deletes older ones, keeps app rows, and is idempotent', async () => {
       await client!.unsafe(`delete from org_plans`);
       await client!.unsafe(`insert into org_plans values ($1, 'premium')`, [orgA]);
       await booking(orgA);
-      await age(10); // premium: kept
+      await age(31); // past the premium screen window: still stored
       await booking(orgA);
-      await age(31); // premium: deleted
+      await age(800); // past two years: deleted
       await booking(orgB);
-      await age(3); // no plan = base: kept
+      await age(8); // past the base screen window: still stored
       await booking(orgB);
-      await age(8); // base: deleted
+      await age(720); // just under two years: still stored
+      await booking(orgB);
+      await age(740); // past two years: deleted
       await client!.unsafe(
         `insert into doc_audit_log (org_id, ref_type, ref_id, occurred_at)
-         values ($1, 'sched_booking', gen_random_uuid(), now() - interval '400 days')`,
+         values ($1, 'sched_booking', gen_random_uuid(), now() - interval '900 days')`,
         [orgB],
       );
 
@@ -441,7 +443,7 @@ describe.runIf(Boolean(databaseUrl))('org change history (spec 207 slice 1)', ()
       expect(dry).toMatchObject({ applied: false, rows: 2 });
       expect(dry.bytes).toBeGreaterThan(0);
       const counted = await client!.unsafe(`select count(*)::int as n from doc_audit_log`);
-      expect(counted[0]!.n).toBe(5);
+      expect(counted[0]!.n).toBe(6);
 
       expect(await pruneChangeHistory(db(), { apply: true, batchSize: 1 })).toMatchObject({
         applied: true,
@@ -452,9 +454,10 @@ describe.runIf(Boolean(databaseUrl))('org change history (spec 207 slice 1)', ()
            from doc_audit_log order by org_id, days`,
       );
       expect(left).toEqual([
-        { org_id: orgA, source: 'row', days: 10 },
-        { org_id: orgB, source: 'row', days: 3 },
-        { org_id: orgB, source: 'app', days: 400 },
+        { org_id: orgA, source: 'row', days: 31 },
+        { org_id: orgB, source: 'row', days: 8 },
+        { org_id: orgB, source: 'row', days: 720 },
+        { org_id: orgB, source: 'app', days: 900 },
       ]);
       expect(await pruneChangeHistory(db(), { apply: true })).toMatchObject({ rows: 0 });
     });

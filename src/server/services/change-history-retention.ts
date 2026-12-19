@@ -7,9 +7,13 @@
  * The window comes from the stored row, never from resolveEntitlements (which answers `base`
  * for everyone while ENTITLEMENTS_ENFORCED is off).
  *
- * Only trigger rows (`source = 'row'`, 20261217160000_org_change_history.sql) are deleted.
- * App rows keep today's lifetime. Dry run by default (counts and sizes only), batched,
- * idempotent; one statement computes each org's window, so a failing plan lookup deletes nothing.
+ * The plan window is what the change-history screen and undo may show. It is NOT how long a
+ * row is stored: these rows are the log of who changed which personal data and when, and the
+ * Peruvian data-protection Reglamento (DS 016-2024-JUS art. 46.3) requires such logs to be kept
+ * at least two years. So the prune deletes only trigger rows (`source = 'row'`,
+ * 20261217160000_org_change_history.sql) older than AUDIT_LOG_MIN_RETENTION, for every plan.
+ * App rows (and any future view or export rows) are never deleted here. Dry run by default
+ * (counts and sizes only), batched, idempotent.
  */
 import { sql, type SQL } from 'drizzle-orm';
 import type { PlanKey } from '$server/entitlements/catalog';
@@ -22,6 +26,9 @@ export const CHANGE_HISTORY_DAYS = { base: 7, premium: 30 } as const satisfies R
   number
 >;
 
+/** Reglamento de la Ley 29733 (DS 016-2024-JUS) art. 46.3: interaction logs kept >= 2 years. */
+export const AUDIT_LOG_MIN_RETENTION = '2 years';
+
 export interface ChangeHistoryDb {
   execute(query: SQL): PromiseLike<unknown>;
 }
@@ -32,10 +39,9 @@ export interface ChangeHistoryRetentionResult {
 }
 
 const EXPIRED = sql`select a.id, pg_column_size(a.*) as bytes
-  from doc_audit_log a left join org_plans p on p.org_id::text = a.org_id
+  from doc_audit_log a
   where a.source = 'row'
-    and a.occurred_at < now() - make_interval(days => case p.plan_key
-      when 'premium' then ${CHANGE_HISTORY_DAYS.premium}::int else ${CHANGE_HISTORY_DAYS.base}::int end)`;
+    and a.occurred_at < now() - ${AUDIT_LOG_MIN_RETENTION}::interval`;
 
 type Row = { id: string; bytes: number | string | null };
 const rowsOf = (result: unknown) => [...(result as Iterable<Row>)];
