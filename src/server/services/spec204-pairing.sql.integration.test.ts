@@ -61,10 +61,10 @@ async function call(
     const response = await handler({ locals: {}, request, url } as never);
     return { status: response.status, body: await response.json() };
   } catch (caught) {
-      (await import('node:fs')).appendFileSync(
-        '/var/tmp/k204-debug.txt',
-        String((caught as Error)?.stack ?? JSON.stringify(caught)) + '\n',
-      );
+    (await import('node:fs')).appendFileSync(
+      '/var/tmp/k204-debug.txt',
+      String((caught as Error)?.stack ?? JSON.stringify(caught)) + '\n',
+    );
     return { status: (caught as { status: number }).status, body: null };
   }
 }
