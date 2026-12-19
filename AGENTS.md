@@ -302,7 +302,9 @@ Finishing a task while leaving ANY open end — unwired implementation, known bu
 
 ## GitHub Projects (progress tracking)
 
-Track implementation progress in the MINION project, project 3 (https://github.com/users/NikolasP98/projects/3). It is the one board for `NikolasP98/minion_hub` and `NikolasP98/minion-ai`. Specs and decisions stay in minion-meta. An issue tracks progress only and never replaces a spec.
+Track implementation progress in the MINION project, project 3 (https://github.com/users/NikolasP98/projects/3). It is the one board for `NikolasP98/minion-meta`, `NikolasP98/minion_hub` and `NikolasP98/minion-ai`. Specs and decisions stay in minion-meta. An issue tracks progress only and never replaces a spec.
+
+Every issue body is a copy of a minion-meta spec file, made by minion-meta's `scripts/spec-sync.mjs` (owner decision, 18 Dec 2026: "Write once, copy text"). The rules for writing each level and running the copy are in minion-meta's AGENTS.md, section "Specs on the MINION board", and its `templates/levels/`. Never edit an issue body by hand: change the minion-meta file and run the copy again. Discuss in issue comments; the copy never touches them.
 
 Issues nest as GitHub sub-issues, five levels deep. Each level has a label of the same name:
 
@@ -314,24 +316,21 @@ Issues nest as GitHub sub-issues, five levels deep. Each level has a label of th
 
 Project fields: Status, Level, Work type (Feature, Bug, Improvement, Refactor, Infra, Security, Data, Docs), Claimed by, Spec (the minion-meta spec path). Once the board workflows are on, closing an item or merging its PR moves it to Done and reopening it moves it to Todo; you still set Claimed, In progress, In review and Blocked yourself.
 
-1. Before you write code for a spec, find its Feature issue in the project by spec path or title. If none exists, create it under its Product issue with label `feature`, Level Feature and Spec set. Create the Product or Component issues it needs, then one Task sub-issue per planned PR.
-2. Set Level and Work type on every issue when you create it.
+1. Before you write code for a spec, find its Task issue in the project by the Spec field (the minion-meta path) or title. Product, Feature and Component issues live in minion-meta; Task and Subtask issues live in the repo they change. If an issue is missing, run the copy from minion-meta (`node scripts/spec-sync.mjs --apply <spec file>`), which creates it, links it under its parent and sets its fields. Do not create spec issues by hand.
+2. The copy sets Level, Work type and Spec. Set Level and Work type yourself only on an issue that has no spec, such as a bug report.
 3. Claim the Task before you start. If its Status is Claimed, In progress or In review and Claimed by names someone else, do not start it: report the overlap to whoever started you. Otherwise set Claimed by to `<agent>/<workspace>/<dispatch id>`, then set Status to In progress.
-4. Create Subtasks from the spec's `tasks.md`: one Subtask sub-issue per T-line the Task covers, with the body `Spec: <path>#<Txxx> at <commit>`, where `<path>` is the `tasks.md` path in minion-meta and `<commit>` is the minion-meta commit you read. Close each Subtask when you finish it.
+4. Subtasks are the T-lines of the Task. The copy makes them sub-issues (`--subtasks`); otherwise they stay a checklist in the Task body. Close each Subtask issue when you finish it.
 5. Put `Closes #<task>` in the PR body. Set Status to In review when the PR is ready. Set Blocked and comment the reason while you wait on something. Set Done and close the issue when the PR merges.
-6. When a feature spans the hub and the gateway, its Feature issue lives in the repo with most of the work. Its Task sub-issues may sit in the other repo.
-7. `NikolasP98/minion_hub` is public, so its issues are public. Never put security weaknesses, customer or patient names, production hostnames or addresses, or credentials in a hub issue. Track that work as an issue in `NikolasP98/minion-ai` (private) and add it to the project.
+6. When a feature spans the hub and the gateway, its Feature and Component issues stay in minion-meta. Each Task issue sits in the repo its pull request changes.
+7. `NikolasP98/minion_hub` is public, so its issues are public. Never put security weaknesses, customer or patient names, production hostnames or addresses, or credentials in a hub issue. Write every slice that targets the hub public-safe; the copy refuses one that is not. Track sensitive work as an issue in `NikolasP98/minion-ai` (private) and add it to the project.
 
 ```sh
-REPO=<NikolasP98/minion_hub or NikolasP98/minion-ai> P=PVT_kwHOASsmI84BwPyf PARENT=<component issue number>
+REPO=<NikolasP98/minion_hub or NikolasP98/minion-ai> P=PVT_kwHOASsmI84BwPyf
 # Read a Task's claim (one issue at a time: the board has more items than item-list returns)
 gh api graphql -f r=${REPO#*/} -F n=<task number> -f query='query($r:String!,$n:Int!){repository(owner:"NikolasP98",name:$r){issue(number:$n){projectItems(first:5){nodes{project{number} status:fieldValueByName(name:"Status"){...on ProjectV2ItemFieldSingleSelectValue{name}} claimedBy:fieldValueByName(name:"Claimed by"){...on ProjectV2ItemFieldTextValue{text}}}}}}}' --jq '.data.repository.issue.projectItems.nodes[] | select(.project.number==3) | {status: .status.name, claimedBy: .claimedBy.text}'
-# Create a Task, attach it to its Component, add it to the project, set its fields, claim it
-URL=$(gh issue create -R $REPO --label task --title "<what this PR does>" --body "Spec: <minion-meta spec path>")
-gh api repos/$REPO/issues/$PARENT/sub_issues -F sub_issue_id=$(gh api repos/$REPO/issues/${URL##*/} --jq .id)
+# Claim a Task the copy created (item-add returns the existing board item)
+URL=https://github.com/$REPO/issues/<task number>
 ITEM=$(gh project item-add 3 --owner NikolasP98 --url $URL --format json --jq .id)
-gh project item-edit --project-id $P --id $ITEM --field-id PVTSSF_lAHOASsmI84BwPyfzhuM2o0 --single-select-option-id b390cf76 # Level: Task
-gh project item-edit --project-id $P --id $ITEM --field-id PVTSSF_lAHOASsmI84BwPyfzhuNfms --single-select-option-id 0d9a3fe1 # Work type: Feature
 gh project item-edit --project-id $P --id $ITEM --field-id PVTF_lAHOASsmI84BwPyfzhuM2o4 --text "<agent>/<workspace>/<dispatch id>"
 gh project item-edit --project-id $P --id $ITEM --field-id PVTSSF_lAHOASsmI84BwPyfzhuM2kc --single-select-option-id d64d2dd1 # Status: In progress
 ```
