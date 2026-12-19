@@ -12,7 +12,7 @@ const f = vi.hoisted(() => ({
   insert: vi.fn(),
   safeUrl: vi.fn(),
 }));
-vi.mock('$app/environment', () => ({ building: false }));
+vi.mock('$app/environment', () => ({ building: false, dev: false }));
 vi.mock('$env/dynamic/public', () => ({ env: { PUBLIC_POSTHOG_KEY: 'synthetic-test-key' } }));
 vi.mock('posthog-node', () => ({
   PostHog: class {

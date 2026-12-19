@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Check, CircleCheck } from 'lucide-svelte';
   import * as m from '$lib/paraglide/messages';
-  import { iconSizes, Button, Input, Select } from '$lib/components/ui';
+  import { iconSizes, Button, Input, Select, DateInput } from '$lib/components/ui';
   import { FormField } from '$lib/components/ui/foundations';
   import {
     FORM_IMAGE_TYPES,
@@ -271,10 +271,10 @@
                 value={text(field.key)}
                 oninput={(e) => set(field.key, e.currentTarget.value)}></textarea>
             {:else}
-              <input
+              <DateInput
+                presentation="bare"
                 {...p}
                 class="ctl"
-                type="date"
                 value={text(field.key)}
                 oninput={(e) => set(field.key, e.currentTarget.value)}
               />
@@ -326,7 +326,8 @@
     flex-direction: column;
     gap: var(--space-4);
   }
-  .ctl {
+  .ctl,
+  .door-form :global(.ctl[data-component='date-input']) {
     width: 100%;
     min-height: var(--control-height-touch);
     padding: var(--space-2) var(--space-3);
@@ -340,6 +341,7 @@
     resize: vertical;
   }
   .ctl[aria-invalid='true'],
+  .door-form :global(.ctl[data-component='date-input'][aria-invalid='true']),
   .check input[aria-invalid='true'] {
     border-color: var(--color-danger-border);
     outline-color: var(--color-danger-border);

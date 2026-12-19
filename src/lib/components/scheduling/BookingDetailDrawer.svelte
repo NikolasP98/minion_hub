@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { page } from '$app/state';
   /**
    * Booking detail drawer (spec `2026-09-13-pos-scheduling-packages-payment-plans`
    * §4.1) — the scheduling module's first event-detail surface. Opened from the
@@ -30,6 +31,8 @@
     Spinner,
     Tooltip,
     iconSizes,
+    DateInput,
+    TimeInput,
   } from '$lib/components/ui';
   import { ConfirmDialog, Sheet } from '$lib/components/ui/foundations';
   import { untrack } from 'svelte';
@@ -45,6 +48,11 @@
   import PlanScheduleWarning from '$lib/components/pos/PlanScheduleWarning.svelte';
   import BookingCustomFields from './BookingCustomFields.svelte';
   import BookingServiceActions from './BookingServiceActions.svelte';
+  import BookingServiceCorrectionSheet, {
+    type BookingCorrectionReceipt,
+    type CorrectionHint,
+    type CorrectionRequest,
+  } from './BookingServiceCorrectionSheet.svelte';
   import ReconfirmSection from './ReconfirmSection.svelte';
   import type { ReconfirmCase } from './ReconfirmSection.svelte';
   import type { BookingCustomValues } from './kit/booking-custom-values.svelte';
@@ -78,6 +86,7 @@
    * what this surface actually renders.
    */
   type Detail = {
+    serviceCorrectionHint?: CorrectionHint | null;
     booking: {
       id: string;
       status: string;
@@ -211,6 +220,10 @@
     apiBase?: string;
     /** Overrides the default `scheduling:edit` gate on every mutation. */
     canEdit?: boolean;
+    /** Optional host admission. A cashier's general `canEdit` does not grant corrections. */
+    canCorrect?: boolean;
+    /** May undo a completion (`DELETE …/complete`); defaults to `scheduling:delete`. */
+    canUndoComplete?: boolean;
     /** IANA organization timezone used for every label and reschedule write. */
     timeZone: string;
     lifecycleToday?: string;
@@ -238,6 +251,8 @@
     onpay,
     apiBase = '/api/scheduling/bookings',
     canEdit: canEditProp,
+    canCorrect: canCorrectProp,
+    canUndoComplete: canUndoCompleteProp,
     timeZone,
     lifecycleToday,
     mutationScope,
@@ -318,7 +333,13 @@
     const lead = visitAnchorId(d);
     if (!lead || lead === d.booking.id) return d;
     const again = await fetch(`${apiBase}/${lead}`);
-    return again.ok ? ((await again.json()) as Detail) : d;
+    if (!again.ok) return d;
+    const anchor = (await again.json()) as Detail;
+    // Keep the focused member's evidence as the first choice, independently
+    // of which member anchors the surrounding visit.
+    return d.serviceCorrectionHint
+      ? { ...anchor, serviceCorrectionHint: d.serviceCorrectionHint }
+      : anchor;
   }
 
   let gen = 0;
@@ -349,6 +370,7 @@
     cancelReason = '';
     cancelScope = 'one';
     statusApplied = null;
+    undoDone = null;
     void (async () => {
       try {
         const d = await loadDetail(id);
@@ -646,6 +668,33 @@
       : [],
   );
   const svcSummary = $derived(visitSummary(svcRows));
+  const canCorrectService = $derived(canCorrectProp ?? canAct('scheduling', 'edit'));
+  const canUndoComplete = $derived(canUndoCompleteProp ?? canAct('scheduling', 'delete'));
+  let correction = $state<CorrectionRequest | null>(null);
+  function openCorrectionReceipt(bookingId: string, receiptId: string) {
+    correction = { mode: 'receipt', bookingId, receiptId };
+  }
+  function startCorrection(row: VisitRow, mode: 'in_place' | 'adopt') {
+    if (!detailIsCurrent || !canCorrectService) return;
+    correction = {
+      mode,
+      bookingId: row.id,
+      eventTypeId: row.eventTypeId,
+      replacements: svcRows
+        .filter(
+          (member) => member.id !== row.id && ['accepted', 'completed'].includes(member.status),
+        )
+        .map((member) => ({ id: member.id, title: member.title, length: member.minutes })),
+    };
+  }
+  async function correctionApplied(receipt: BookingCorrectionReceipt) {
+    if (receipt.survivingBookingId !== detail?.booking.id && onnavigate) {
+      onnavigate(receipt.survivingBookingId);
+      await onchanged?.();
+    } else {
+      await reloadDetail();
+    }
+  }
 
   /** Every service the till can still charge — the shared rule (`visit.ts`),
    *  which the calendar's context menu applies to the same payload. */
@@ -761,6 +810,53 @@
     } else {
       await reloadDetail();
     }
+  }
+
+  // Undo a completion (FACES 2026-12-17): the server reverses the service's
+  // stock issue and sends it back to the tray, its package, or pending.
+  let undoOpen = $state(false);
+  let undoRow = $state<VisitRow | null>(null);
+  let undoFailure = $state<string | null>(null);
+  let undoDone = $state<string | null>(null);
+  function openUndo(row: VisitRow) {
+    undoRow = row;
+    undoFailure = null;
+    undoOpen = true;
+  }
+  async function confirmUndo() {
+    if (!undoRow || !detailIsCurrent) return;
+    undoFailure = null;
+    undoDone = null;
+    const res = await fetch(`${apiBase}/${undoRow.id}/complete`, { method: 'DELETE' });
+    const j = (await refusalBody(res)) as {
+      message?: unknown;
+      outcome?: unknown;
+      stock?: unknown;
+    } | null;
+    if (!res.ok) {
+      undoFailure =
+        res.status !== 403 && typeof j?.message === 'string'
+          ? j.message
+          : refusalMessage(res.status, j);
+      throw new Error('refused'); // keeps ConfirmDialog open on failureMessage
+    }
+    const where =
+      j?.outcome === 'tray'
+        ? m.sched_undo_complete_done_tray()
+        : j?.outcome === 'package'
+          ? m.sched_undo_complete_done_package()
+          : m.sched_undo_complete_done_slot();
+    // Say stock went back only when the server reversed an issue (no recipe or a draft = none).
+    const stock =
+      j?.stock === 'returned'
+        ? m.sched_undo_complete_stock_returned()
+        : j?.stock === 'counted'
+          ? m.sched_undo_complete_stock_counted()
+          : j?.stock === 'partly_counted'
+            ? m.sched_undo_complete_stock_partly_counted()
+            : '';
+    undoDone = stock ? `${where} ${stock}` : where;
+    await reloadDetail();
   }
 
   // Add: the same service Picker the create form uses, filtered to active
@@ -1144,11 +1240,22 @@
               <div class="row">
                 <label class="fld">
                   <span class="t-caption">{m.sched_detail_edit_date()}</span>
-                  <input class="txt" type="date" bind:value={editDay} />
+                  <DateInput
+                    ariaLabel={m.sched_detail_edit_date()}
+                    presentation="bare"
+                    class="txt"
+                    bind:value={editDay}
+                  />
                 </label>
                 <label class="fld">
                   <span class="t-caption">{m.sched_detail_edit_time()}</span>
-                  <input class="txt" type="time" step="900" bind:value={editTime} />
+                  <TimeInput
+                    ariaLabel={m.sched_detail_edit_time()}
+                    presentation="bare"
+                    class="txt"
+                    step={900}
+                    bind:value={editTime}
+                  />
                 </label>
               </div>
               {#if resources?.length}
@@ -1203,6 +1310,25 @@
            more services… keep it simple for the users"). -->
       <section class="blk">
         <h4 class="t-label">{m.sched_detail_services()}</h4>
+        {#if canCorrectService && d.serviceCorrectionHint}
+          {@const hint = d.serviceCorrectionHint}
+          <div class="row wrap">
+            <span class="t-caption"
+              >{m.sched_correction_hint({
+                service: hint.description,
+                ticket: hint.ticketLabel ?? '—',
+              })}</span
+            >
+            <Button
+              size="sm"
+              variant="outline"
+              onclick={() =>
+                (correction = { mode: 'in_place', bookingId: hint.bookingId, hint, direct: true })}
+            >
+              {m.sched_correction_title()}
+            </Button>
+          </div>
+        {/if}
         <ul class="svc-list">
           {#each svcRows as row, idx (row.id)}
             {@const inactive = isInactiveMemberStatus(row.status)}
@@ -1233,6 +1359,9 @@
                     {m.cal_visit_member_length({ minutes: row.minutes })}
                   </span>
                   <Badge size="sm" {...statusBadge(row.status)}>{statusLabel(row.status)}</Badge>
+                  {#if row.status === 'accepted' && displayStatus(row.status, d.booking.startTime) === TO_CLOSE}
+                    <span class="t-caption">{m.sched_correction_late_appointment()}</span>
+                  {/if}
                   {#if row.paid}
                     <Badge size="sm" variant="semantic" value="success">
                       {m.sched_detail_service_paid()}
@@ -1253,6 +1382,20 @@
                       onreorder={(direction) => reorderService(idx, direction)}
                       onseparate={() => separateService(row)}
                       onremove={() => openRemove(row)}
+                      oncorrect={canCorrectService && !inactive
+                        ? () => startCorrection(row, 'in_place')
+                        : undefined}
+                      onadopt={canCorrectService &&
+                      row.status === 'completed' &&
+                      svcRows.some(
+                        (member) =>
+                          member.id !== row.id && ['accepted', 'completed'].includes(member.status),
+                      )
+                        ? () => startCorrection(row, 'adopt')
+                        : undefined}
+                      onundo={canUndoComplete && row.status === 'completed'
+                        ? () => openUndo(row)
+                        : undefined}
                     />
                   </div>
                 {/if}
@@ -1260,6 +1403,22 @@
             </li>
           {/each}
         </ul>
+        {#each d.visit?.retired ?? [] as old (old.bookingId)}
+          <details
+            class="t-caption"
+            open={page.url?.searchParams.get('retiredService') === old.bookingId}
+          >
+            <summary>{m.sched_correction_retired()}</summary>
+            <span>{old.title ?? '—'}</span>
+            <Button
+              size="sm"
+              variant="ghost"
+              onclick={() => openCorrectionReceipt(old.bookingId, old.receiptId)}
+            >
+              {m.sched_correction_receipt_link()}
+            </Button>
+          </details>
+        {/each}
         <div class="svc-foot">
           {#if svcRows.length > 1}
             <p class="t-caption svc-summary">
@@ -1683,6 +1842,7 @@
           })}
         </p>
       {/if}
+      {#if undoDone}<p class="t-caption" role="status">{undoDone}</p>{/if}
       {#if err}<p class="t-caption bad">{err}</p>{/if}
     </div>
   {/if}
@@ -1848,6 +2008,18 @@
   storageKey="sched-detail-add-service"
 />
 
+{#if correction}
+  {#key correction}
+    <BookingServiceCorrectionSheet
+      request={correction}
+      onclose={() => (correction = null)}
+      onapplied={correctionApplied}
+      onreceipt={(receipt) =>
+        openCorrectionReceipt(receipt.originalBookingId, receipt.correctionId)}
+    />
+  {/key}
+{/if}
+
 <Picker
   bind:open={addProductOpen}
   title={m.sched_detail_product_add()}
@@ -1870,6 +2042,17 @@
   confirmLabel={m.sched_detail_service_remove()}
   onconfirm={confirmRemoveService}
   onclose={() => (removeRow = null)}
+/>
+
+<ConfirmDialog
+  bind:open={undoOpen}
+  title={m.sched_undo_complete_title({ service: undoRow?.title ?? '' })}
+  message={m.sched_undo_complete_message()}
+  failureMessage={undoFailure ?? m.sched_write_failed()}
+  tone="danger"
+  confirmLabel={m.sched_undo_complete()}
+  onconfirm={confirmUndo}
+  onclose={() => (undoRow = null)}
 />
 
 <ConfirmDialog
@@ -2112,7 +2295,9 @@
     color: var(--color-link);
     text-decoration: none;
   }
-  .txt {
+  .txt,
+  .fld :global(.txt[data-component='date-input']),
+  .fld :global(.txt[data-component='time-input']) {
     width: 100%;
     border: 1px solid var(--color-border);
     border-radius: var(--radius-md);

@@ -3,7 +3,12 @@
   import { Handle, Position } from '@xyflow/svelte';
   import type { NodeProps } from '@xyflow/svelte';
   import type { PromptBoxData } from '$lib/state/features/flow-editor.svelte';
-  import { flowEditorState, setNodes } from '$lib/state/features/flow-editor.svelte';
+  import {
+    canEditFlow,
+    openNodeContextMenu,
+    flowEditorState,
+    setNodes,
+  } from '$lib/state/features/flow-editor.svelte';
   import { Type } from 'lucide-svelte';
   import * as m from '$lib/paraglide/messages';
 
@@ -38,11 +43,7 @@
   role="presentation"
   onmouseenter={() => (hovered = true)}
   onmouseleave={() => (hovered = false)}
-  oncontextmenu={(e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    flowEditorState.contextMenu = { open: true, x: e.clientX, y: e.clientY, nodeId: id };
-  }}
+  oncontextmenu={(e) => openNodeContextMenu(e, id)}
 >
   <div class="flex items-center gap-1.5 mb-2">
     <div
@@ -56,6 +57,7 @@
   </div>
 
   <textarea
+    readonly={!canEditFlow()}
     class="w-full text-xs bg-bg3 border border-border rounded-lg px-2 py-1.5 text-foreground resize-none focus:outline-none focus:border-focus-ring min-h-16"
     placeholder={m.flow_enterPromptText()}
     value={data.value}

@@ -20,7 +20,7 @@ import {
 } from '$lib/server/observability-context';
 import { createServerTimingHandle } from '$lib/server/server-timing';
 import { building } from '$app/environment';
-import { resolveIdentity } from '$server/auth/resolve-identity';
+import { clearRejectedSupabaseSession, resolveIdentity } from '$server/auth/resolve-identity';
 import {
   runWithEffectiveAuthority,
   runWithRequestCapabilities,
@@ -29,10 +29,12 @@ import {
 import {
   admitRoleSimulation,
   enforceSimulationGeneration,
+  isDeadSession,
   roleSimulationLocation,
   SimulationGenerationConflict,
 } from '$server/services/role-simulation.service';
-import { SIMULATION_GENERATION_HEADER } from '$lib/role-simulation';
+import { SIMULATION_GENERATION_HEADER, INITIAL_SIMULATION_GENERATION } from '$lib/role-simulation';
+import { SCREEN_OWNER_HEADER, SCREEN_ROUTE_HEADER, switchBootData } from '$lib/shell/screen-cache';
 import { isDevBackend } from '$server/dev-backend';
 import { env } from '$env/dynamic/private';
 import { mintWorkforceIdentity } from '$lib/server/workforce-identity';
@@ -274,7 +276,23 @@ const appHandle: Handle = async ({ event, resolve }) => {
   const { locals, bypassGate } = await resolveIdentity(event);
   Object.assign(event.locals, locals);
   try {
-    const effective = await admitRoleSimulation(event);
+    const effective = await admitRoleSimulation(event).catch((cause: unknown) => {
+      // The access token verifies locally (ES256 getClaims) but auth.sessions no longer has
+      // it (signed out elsewhere): that is signed out, so the gate below sends a browser to
+      // /login and an API caller a 401 instead of a bare error page that also blocks /login.
+      if (!isDeadSession(cause)) throw cause;
+      clearRejectedSupabaseSession(event.cookies);
+      for (const key of [
+        'user',
+        'actualUser',
+        'authSessionId',
+        'orgId',
+        'tenantCtx',
+        'orgKind',
+      ] as const)
+        delete event.locals[key];
+      return undefined;
+    });
     return await runWithRequestCapabilities(event.locals.requestCapabilities, () =>
       runWithEffectiveAuthority(effective, async () => {
         await enforceSimulationGeneration(event);
@@ -840,10 +858,14 @@ const sqlTraceHandle: Handle = ({ event, resolve }) =>
  */
 function sharesOrgTransaction(routeId: string | null): boolean {
   if (!routeId) return false;
+  // This endpoint owns a read-only repeatable-read snapshot. It cannot acquire
+  // the RLS pool's single connection while this hook is holding it.
+  if (routeId === '/api/pos/contacts/[id]/next-offers') return false;
   return (
     routeId === '/(app)/pos' ||
     routeId.startsWith('/(app)/pos/') ||
-    routeId.startsWith('/api/pos/') ||
+    // The completion preview owns its REPEATABLE READ snapshot (booking-completion.service).
+    (routeId.startsWith('/api/pos/') && routeId !== '/api/pos/appointments/[id]/complete') ||
     // Reads only, the same services /pos/appointments already shares (11 → 3 transactions).
     routeId === '/(app)/scheduling/calendar'
   );
@@ -933,6 +955,26 @@ const poolIdleHoldHandle: Handle = async ({ event, resolve }) => {
   return response;
 };
 
+/**
+ * Hub load speed F2: every page-data response names the owner it was computed for (user,
+ * organization, role-simulation generation) and its route. The browser screen cache
+ * (`$lib/shell/screen-cache.ts`) stores and serves copies only under that server-asserted owner.
+ */
+const screenOwnerHandle: Handle = async ({ event, resolve }) => {
+  const response = await resolve(event, { transformPageChunk: ({ html }) => switchBootData(html) });
+  const user = event.locals.user;
+  const orgId = event.locals.tenantCtx?.tenantId;
+  if (!event.isDataRequest || !user || !orgId || !event.route.id) return response;
+  const generation = event.locals.roleSimulation?.generation ?? INITIAL_SIMULATION_GENERATION;
+  try {
+    response.headers.set(SCREEN_OWNER_HEADER, `${user.id}|${orgId}|${generation}`);
+    response.headers.set(SCREEN_ROUTE_HEADER, event.route.id);
+  } catch {
+    // Immutable headers (a proxied response): the browser simply does not cache it.
+  }
+  return response;
+};
+
 /** The built-in form-origin check is off (svelte.config.js); this one replaces it (spec 143 P1). */
 const csrfHandle: Handle = ({ event, resolve }) =>
   csrfRefusal(event.request, event.url) ?? resolve(event);
@@ -956,6 +998,7 @@ export const handle = sequence(
   wellKnownHandle,
   buildChannelHandle,
   appHandle,
+  screenOwnerHandle,
   workforceIdentityHandle,
   // Innermost: it needs the tenant/profile appHandle resolved, and it should
   // wrap nothing but the route's own load/endpoint work.
@@ -967,6 +1010,7 @@ import type { HandleServerError } from '@sveltejs/kit';
 const serverErrorHandler: HandleServerError = ({ error, event, status }) => {
   // Server log keeps the full error: it stays on the host, unlike telemetry.
   console.error(`[handleError] ${event.request.method} ${event.url.pathname}`, error);
+  if (status === 404) return { message: 'Internal Error' };
   // OBS-01: the event carries sanitized execution identity (org/actor/request/
   // trace/agent-run ids, route TEMPLATE, release) and a digest of the message
   // — never the message itself, which routinely embeds SQL, tokens, headers or

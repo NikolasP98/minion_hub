@@ -159,11 +159,15 @@ export const BUSINESS_ACTION_PERMISSIONS = BUSINESS_ACTION_MODULES.flatMap((m) =
   BUSINESS_ACTIONS.map((a) => `${m}:${a}` as const),
 );
 
+/** Flow editor client affordances mirror the existing API write capabilities. */
+export const FLOW_WRITE_ACTIONS = ['create', 'edit', 'delete'] as const;
+
 export const PERMISSIONS = [
   ...RESOURCE_PERMISSIONS,
   ...BUSINESS_PERMISSIONS,
   ...PLATFORM_VIEW_PERMISSIONS,
   ...WORKSPACE_ACTION_PERMISSIONS,
+  ...FLOW_WRITE_ACTIONS.map((action) => `flows:${action}` as const),
   ...SUBRESOURCE_VIEW_PERMISSIONS,
   ...MODULE_PERMISSIONS,
   ...BUSINESS_ACTION_PERMISSIONS,

@@ -23,9 +23,14 @@ export interface WhatsAppPairResult {
 export async function requestWhatsAppPair(
   channelId: string,
   accountId?: string,
+  devCopy = false,
 ): Promise<WhatsAppPairResult> {
-  const res = (await sendRequest('channels.whatsapp.pair', { channelId, accountId })) as
-    | WhatsAppPairResult
-    | undefined;
+  // A distinct method prevents an older gateway ignoring a mode flag and doing
+  // an ordinary, destructive relink instead.
+  const res = (
+    devCopy
+      ? await sendRequest('whatsapp.devCopy.pair', { channelId })
+      : await sendRequest('channels.whatsapp.pair', { channelId, accountId })
+  ) as WhatsAppPairResult | undefined;
   return res ?? { ok: false, message: 'No response from gateway' };
 }

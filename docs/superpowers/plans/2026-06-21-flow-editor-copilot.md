@@ -9,6 +9,7 @@
 **Tech Stack:** SvelteKit 2, Svelte 5 runes, AI SDK `generateText`+`tool` (ai ^6), zod ^4, OpenRouter, Drizzle (pg), Vitest.
 
 ## Global Constraints
+
 - `bun run check` 0/0/0; `bun run test` green. Svelte 5 only. No new dependency (ai/zod present).
 - i18n via `m.*`, keys in en.json + es.json, then `bun run i18n:compile`.
 - `OPENROUTER_API_KEY` (same env as artifact-builder). Model env `ARTIFACT_BUILDER_MODEL` reused or a new `FLOW_COPILOT_MODEL` default `anthropic/claude-3.7-sonnet`.
@@ -37,7 +38,15 @@
 
 ```ts
 import { describe, it, expect } from 'vitest';
-import { addNode, connectNodes, updateNodeConfig, setNodeLabel, removeNode, removeEdge, validateFlow } from './flow-ops';
+import {
+  addNode,
+  connectNodes,
+  updateNodeConfig,
+  setNodeLabel,
+  removeNode,
+  removeEdge,
+  validateFlow,
+} from './flow-ops';
 
 const empty = { nodes: [], edges: [] };
 
@@ -59,7 +68,11 @@ describe('flow-ops', () => {
   });
 
   it('connectNodes dedups identical edges', () => {
-    let f = addNode(addNode(empty, { type: 'trigger', label: 'T', id: 't1' }).flow, { type: 'llm', label: 'L', id: 'l1' }).flow;
+    let f = addNode(addNode(empty, { type: 'trigger', label: 'T', id: 't1' }).flow, {
+      type: 'llm',
+      label: 'L',
+      id: 'l1',
+    }).flow;
     f = connectNodes(f, { source: 't1', target: 'l1' });
     f = connectNodes(f, { source: 't1', target: 'l1' });
     expect(f.edges).toHaveLength(1);
@@ -74,7 +87,11 @@ describe('flow-ops', () => {
   });
 
   it('removeNode drops the node + incident edges', () => {
-    let f = addNode(addNode(empty, { type: 'trigger', label: 'T', id: 't1' }).flow, { type: 'llm', label: 'L', id: 'l1' }).flow;
+    let f = addNode(addNode(empty, { type: 'trigger', label: 'T', id: 't1' }).flow, {
+      type: 'llm',
+      label: 'L',
+      id: 'l1',
+    }).flow;
     f = connectNodes(f, { source: 't1', target: 'l1' });
     f = removeNode(f, { nodeId: 'l1' });
     expect(f.nodes).toHaveLength(1);
@@ -82,7 +99,11 @@ describe('flow-ops', () => {
   });
 
   it('removeEdge drops by id', () => {
-    let f = addNode(addNode(empty, { type: 'trigger', label: 'T', id: 't1' }).flow, { type: 'llm', label: 'L', id: 'l1' }).flow;
+    let f = addNode(addNode(empty, { type: 'trigger', label: 'T', id: 't1' }).flow, {
+      type: 'llm',
+      label: 'L',
+      id: 'l1',
+    }).flow;
     f = connectNodes(f, { source: 't1', target: 'l1' });
     const edgeId = f.edges[0].id;
     f = removeEdge(f, { edgeId });
@@ -92,7 +113,19 @@ describe('flow-ops', () => {
   it('validateFlow flags missing trigger + dangling edge', () => {
     const noTrigger = addNode(empty, { type: 'llm', label: 'L', id: 'l1' }).flow;
     expect(validateFlow(noTrigger).issues.some((i) => /trigger/i.test(i))).toBe(true);
-    const dangling = { nodes: [{ id: 't1', type: 'trigger', position: { x: 0, y: 0 }, data: { label: 'T' } }], edges: [{ id: 'e1', source: 't1', sourceHandle: 'out', target: 'ghost', targetHandle: 'in', type: 'flow' }] } as never;
+    const dangling = {
+      nodes: [{ id: 't1', type: 'trigger', position: { x: 0, y: 0 }, data: { label: 'T' } }],
+      edges: [
+        {
+          id: 'e1',
+          source: 't1',
+          sourceHandle: 'out',
+          target: 'ghost',
+          targetHandle: 'in',
+          type: 'flow',
+        },
+      ],
+    } as never;
     expect(validateFlow(dangling).issues.some((i) => /ghost|missing/i.test(i))).toBe(true);
   });
 });
@@ -112,7 +145,13 @@ const has = (f: WorkingFlow, id: string) => f.nodes.some((n) => n.id === id);
 
 export function addNode(
   f: WorkingFlow,
-  args: { type: string; label: string; data?: Record<string, unknown>; position?: { x: number; y: number }; id?: string },
+  args: {
+    type: string;
+    label: string;
+    data?: Record<string, unknown>;
+    position?: { x: number; y: number };
+    id?: string;
+  },
 ): { flow: WorkingFlow; nodeId: string } {
   const id = args.id ?? `${args.type}-${crypto.randomUUID().slice(0, 8)}`;
   if (has(f, id)) throw new Error(`node id already exists: ${id}`);
@@ -136,7 +175,11 @@ export function connectNodes(
   const sourceHandle = args.sourceHandle ?? 'out';
   const targetHandle = args.targetHandle ?? 'in';
   const dup = f.edges.some(
-    (e) => e.source === args.source && e.target === args.target && e.sourceHandle === sourceHandle && e.targetHandle === targetHandle,
+    (e) =>
+      e.source === args.source &&
+      e.target === args.target &&
+      e.sourceHandle === sourceHandle &&
+      e.targetHandle === targetHandle,
   );
   if (dup) return f;
   const edge = {
@@ -159,12 +202,23 @@ function mapNode(f: WorkingFlow, nodeId: string, fn: (n: FlowNode) => FlowNode):
   return flow;
 }
 
-export function updateNodeConfig(f: WorkingFlow, args: { nodeId: string; data: Record<string, unknown> }): WorkingFlow {
-  return mapNode(f, args.nodeId, (n) => ({ ...n, data: { ...(n.data as object), ...args.data } }) as FlowNode);
+export function updateNodeConfig(
+  f: WorkingFlow,
+  args: { nodeId: string; data: Record<string, unknown> },
+): WorkingFlow {
+  return mapNode(
+    f,
+    args.nodeId,
+    (n) => ({ ...n, data: { ...(n.data as object), ...args.data } }) as FlowNode,
+  );
 }
 
 export function setNodeLabel(f: WorkingFlow, args: { nodeId: string; label: string }): WorkingFlow {
-  return mapNode(f, args.nodeId, (n) => ({ ...n, data: { ...(n.data as object), label: args.label } }) as FlowNode);
+  return mapNode(
+    f,
+    args.nodeId,
+    (n) => ({ ...n, data: { ...(n.data as object), label: args.label } }) as FlowNode,
+  );
 }
 
 export function removeNode(f: WorkingFlow, args: { nodeId: string }): WorkingFlow {
@@ -185,12 +239,14 @@ const TRIGGER_TYPES = new Set(['trigger', 'schedule', 'pluginTrigger']);
 
 export function validateFlow(f: WorkingFlow): { ok: boolean; issues: string[] } {
   const issues: string[] = [];
-  if (!f.nodes.some((n) => TRIGGER_TYPES.has(n.type))) issues.push('Flow has no trigger/schedule node.');
+  if (!f.nodes.some((n) => TRIGGER_TYPES.has(n.type)))
+    issues.push('Flow has no trigger/schedule node.');
   const ids = new Set(f.nodes.map((n) => n.id));
   if (ids.size !== f.nodes.length) issues.push('Duplicate node ids.');
   for (const e of f.edges) {
     if (!ids.has(e.source)) issues.push(`Edge ${e.id} references missing source ${e.source}.`);
-    if (!ids.has(e.target)) issues.push(`Edge ${e.id} references missing (ghost) target ${e.target}.`);
+    if (!ids.has(e.target))
+      issues.push(`Edge ${e.id} references missing (ghost) target ${e.target}.`);
   }
   return { ok: issues.length === 0, issues };
 }
@@ -215,8 +271,20 @@ export function validateFlow(f: WorkingFlow): { ok: boolean; issues: string[] } 
 import { describe, it, expect } from 'vitest';
 import { diffFlow } from './flow-diff';
 
-const n = (id: string, data: object = { label: id }) => ({ id, type: 'llm', position: { x: 0, y: 0 }, data });
-const e = (id: string, s: string, t: string) => ({ id, source: s, sourceHandle: 'out', target: t, targetHandle: 'in', type: 'flow' });
+const n = (id: string, data: object = { label: id }) => ({
+  id,
+  type: 'llm',
+  position: { x: 0, y: 0 },
+  data,
+});
+const e = (id: string, s: string, t: string) => ({
+  id,
+  source: s,
+  sourceHandle: 'out',
+  target: t,
+  targetHandle: 'in',
+  type: 'flow',
+});
 
 describe('diffFlow', () => {
   it('classifies added / removed / changed', () => {
@@ -290,9 +358,14 @@ vi.mock('@ai-sdk/openai', () => ({ createOpenAI: () => () => ({}) }));
 vi.mock('$env/dynamic/private', () => ({ env: { OPENROUTER_API_KEY: 'k' } }));
 
 const flowRow = { id: 'f1', userId: 'owner1', tenantId: 'org1', nodes: '[]', edges: '[]' };
-vi.mock('$server/db/with-org-core', () => ({ withOrgCore: (_s: unknown, fn: (t: unknown) => unknown) => fn({ select: () => ({ from: () => ({ where: () => Promise.resolve([flowRow]) }) }) }) }));
+vi.mock('$server/db/with-org-core', () => ({
+  withOrgCore: (_s: unknown, fn: (t: unknown) => unknown) =>
+    fn({ select: () => ({ from: () => ({ where: () => Promise.resolve([flowRow]) }) }) }),
+}));
 vi.mock('$server/db/pg-client', () => ({ getCoreDb: () => ({}) }));
-vi.mock('$server/auth/core-ctx', () => ({ requireCoreCtx: async () => ({ tenantId: 'org1', profileId: 'p1' }) }));
+vi.mock('$server/auth/core-ctx', () => ({
+  requireCoreCtx: async () => ({ tenantId: 'org1', profileId: 'p1' }),
+}));
 
 import { POST } from './+server';
 
@@ -342,11 +415,16 @@ const SYSTEM = `You edit an automation flow (nodes + edges). Node types: trigger
 
 export const POST: RequestHandler = async ({ locals, params, request }) => {
   const ctx = await requireCoreCtx(locals);
-  const body = (await request.json().catch(() => null)) as { messages?: { role: 'user' | 'assistant'; content: string }[] } | null;
+  const body = (await request.json().catch(() => null)) as {
+    messages?: { role: 'user' | 'assistant'; content: string }[];
+  } | null;
   const messages = body?.messages ?? [];
 
   const [row] = await withOrgCore({ db: getCoreDb(), tenantId: ctx.tenantId }, (tx) =>
-    tx.select().from(flows).where(and(eq(flows.id, params.id), eq(flows.tenantId, ctx.tenantId))),
+    tx
+      .select()
+      .from(flows)
+      .where(and(eq(flows.id, params.id), eq(flows.tenantId, ctx.tenantId))),
   );
   if (!row) throw error(404, 'flow not found');
   const isAdmin = locals.user?.role === 'admin';
@@ -362,33 +440,61 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
   const tools = {
     addNode: tool({
       description: 'Add a node. Returns the new node id.',
-      parameters: z.object({ type: z.string(), label: z.string(), data: z.record(z.unknown()).optional() }),
-      execute: async (a) => { const r = ops.addNode(work, a); work = r.flow; return { nodeId: r.nodeId }; },
+      parameters: z.object({
+        type: z.string(),
+        label: z.string(),
+        data: z.record(z.unknown()).optional(),
+      }),
+      execute: async (a) => {
+        const r = ops.addNode(work, a);
+        work = r.flow;
+        return { nodeId: r.nodeId };
+      },
     }),
     connectNodes: tool({
       description: 'Connect source → target.',
-      parameters: z.object({ source: z.string(), target: z.string(), sourceHandle: z.string().optional(), targetHandle: z.string().optional() }),
-      execute: async (a) => { work = ops.connectNodes(work, a); return { ok: true }; },
+      parameters: z.object({
+        source: z.string(),
+        target: z.string(),
+        sourceHandle: z.string().optional(),
+        targetHandle: z.string().optional(),
+      }),
+      execute: async (a) => {
+        work = ops.connectNodes(work, a);
+        return { ok: true };
+      },
     }),
     updateNodeConfig: tool({
       description: 'Shallow-merge data into a node.',
       parameters: z.object({ nodeId: z.string(), data: z.record(z.unknown()) }),
-      execute: async (a) => { work = ops.updateNodeConfig(work, a); return { ok: true }; },
+      execute: async (a) => {
+        work = ops.updateNodeConfig(work, a);
+        return { ok: true };
+      },
     }),
     setNodeLabel: tool({
       description: 'Rename a node.',
       parameters: z.object({ nodeId: z.string(), label: z.string() }),
-      execute: async (a) => { work = ops.setNodeLabel(work, a); return { ok: true }; },
+      execute: async (a) => {
+        work = ops.setNodeLabel(work, a);
+        return { ok: true };
+      },
     }),
     removeNode: tool({
       description: 'Remove a node and its edges.',
       parameters: z.object({ nodeId: z.string() }),
-      execute: async (a) => { work = ops.removeNode(work, a); return { ok: true }; },
+      execute: async (a) => {
+        work = ops.removeNode(work, a);
+        return { ok: true };
+      },
     }),
     removeEdge: tool({
       description: 'Remove an edge by id.',
       parameters: z.object({ edgeId: z.string() }),
-      execute: async (a) => { work = ops.removeEdge(work, a); return { ok: true }; },
+      execute: async (a) => {
+        work = ops.removeEdge(work, a);
+        return { ok: true };
+      },
     }),
     validate: tool({
       description: 'Validate the current flow.',
@@ -397,7 +503,8 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
     }),
   };
 
-  const model = env.FLOW_COPILOT_MODEL || env.ARTIFACT_BUILDER_MODEL || 'anthropic/claude-3.7-sonnet';
+  const model =
+    env.FLOW_COPILOT_MODEL || env.ARTIFACT_BUILDER_MODEL || 'anthropic/claude-3.7-sonnet';
   let text: string;
   try {
     const res = await generateText({
@@ -436,6 +543,7 @@ In `flow-editor.svelte.ts`, in the `export const flowEditorState = $state({ … 
 - [ ] **Step 2: Ring styling in FlowCanvas**
 
 In `FlowCanvas.svelte` `<script>` add:
+
 ```ts
 function diffRing(id: string): string {
   const s = flowEditorState.previewDiff?.nodes[id];
@@ -448,6 +556,7 @@ function diffRing(id: string): string {
         : '';
 }
 ```
+
 At the node-data mapping (~line 106, where `flowEditorState.nodes.map((n) => …)` builds the SvelteFlow nodes), merge `diffRing(n.id)` into each node's `class`/`className` field (SvelteFlow node supports a `class`). When `previewDiff` is null the function returns `''` → no change to today's rendering. (Edge tinting optional v1 — node rings carry the signal; skip edge styling unless trivial.)
 
 - [ ] **Step 3: Verify** · `bun run check` → 0/0/0.
@@ -460,6 +569,7 @@ At the node-data mapping (~line 106, where `flowEditorState.nodes.map((n) => …
 **Files:** Modify `messages/en.json`, `messages/es.json`.
 
 - [ ] **Step 1: Add keys** (en, with es equivalents):
+
 ```
 "flow_copilot_title": "Flow copilot",
 "flow_copilot_placeholder": "Describe the change you want…",
@@ -470,6 +580,7 @@ At the node-data mapping (~line 106, where `flowEditorState.nodes.map((n) => …
 "flow_copilot_proposed": "Proposed changes — review on the canvas.",
 "flow_copilot_invalid": "Heads up: the proposal has validation warnings."
 ```
+
 es: "Copiloto de flujo" / "Describe el cambio que quieres…" / "Enviar" / "Pensando…" / "Aplicar cambios" / "Descartar" / "Cambios propuestos — revísalos en el lienzo." / "Aviso: la propuesta tiene advertencias de validación."
 
 - [ ] **Step 2:** `bun run i18n:compile && bun run check` → 0/0/0.
@@ -478,6 +589,15 @@ es: "Copiloto de flujo" / "Describe el cambio que quieres…" / "Enviar" / "Pens
 ---
 
 ### Task 6: `FlowCopilotPanel` + wire into `/flow-editor/[id]`
+
+The item 76 write boundary supersedes the historical Apply example below. Carry
+the proposal endpoint's numeric `baseUpdatedAt` and its original editor scope
+through Apply. Send it as `expectedUpdatedAt` before writing either graph field.
+The regression must read the committed row after both a matching Apply and a
+stale Apply. The latter must retain the competing graph and keep the exact
+proposal available for scoped download. Verify that manual Save and autosave
+also retain the older base of the original canvas and the proposal when their
+graph includes its preview.
 
 **Files:** Create `src/lib/components/flow-editor/FlowCopilotPanel.svelte`; Modify `src/routes/(app)/flow-editor/[id]/+page.svelte`; create/modify `src/routes/(app)/flow-editor/[id]/+page.ts` (or `.server.ts`) for `canCopilot`.
 
@@ -537,7 +657,11 @@ If `/flow-editor/[id]` has a `+page.ts`, fetch the flow's `userId` (the GET `/ap
         errorMsg = (b as { message?: string }).message ?? `Error ${res.status}`;
         return;
       }
-      const data = (await res.json()) as { message: string; proposedFlow: WorkingFlow; validation: { ok: boolean; issues: string[] } };
+      const data = (await res.json()) as {
+        message: string;
+        proposedFlow: WorkingFlow;
+        validation: { ok: boolean; issues: string[] };
+      };
       messages = [...messages, { role: 'assistant', content: data.message }];
       proposal = data.proposedFlow;
       validation = data.validation;
@@ -551,23 +675,34 @@ If `/flow-editor/[id]` has a `+page.ts`, fetch the flow's `userId` (the GET `/ap
 
   function apply() {
     if (proposal) onapply(proposal);
-    proposal = null; validation = null; onpreview(null);
+    proposal = null;
+    validation = null;
+    onpreview(null);
   }
   function reject() {
-    proposal = null; validation = null; onpreview(null); onreject();
+    proposal = null;
+    validation = null;
+    onpreview(null);
+    onreject();
   }
 </script>
 
 <aside class="flex h-full w-80 shrink-0 flex-col border-l border-white/10 bg-white/[0.02]">
-  <header class="flex items-center gap-2 border-b border-white/10 px-4 py-3 text-sm font-semibold text-white">
-    <Sparkles size={15} /> {m.flow_copilot_title()}
+  <header
+    class="flex items-center gap-2 border-b border-white/10 px-4 py-3 text-sm font-semibold text-white"
+  >
+    <Sparkles size={15} />
+    {m.flow_copilot_title()}
   </header>
 
   <div class="flex-1 space-y-3 overflow-y-auto p-3">
     {#each messages as msg (msg)}
       <ChatMessage message={msg} />
     {/each}
-    {#if busy}<div class="flex items-center gap-2 text-xs text-white/50"><Spinner size="xs" /> {m.flow_copilot_thinking()}</div>{/if}
+    {#if busy}<div class="flex items-center gap-2 text-xs text-white/50">
+        <Spinner size="xs" />
+        {m.flow_copilot_thinking()}
+      </div>{/if}
     {#if errorMsg}<p class="text-xs text-red-400">{errorMsg}</p>{/if}
   </div>
 
@@ -578,11 +713,21 @@ If `/flow-editor/[id]` has a `+page.ts`, fetch the flow's `userId` (the GET `/ap
         <p class="mb-2 text-[11px] text-amber-300">{m.flow_copilot_invalid()}</p>
       {/if}
       <div class="flex gap-2">
-        <button type="button" onclick={apply} class="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-300 ring-1 ring-emerald-500/30 hover:bg-emerald-500/25">
-          <Check size={13} /> {m.flow_copilot_confirm()}
+        <button
+          type="button"
+          onclick={apply}
+          class="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-300 ring-1 ring-emerald-500/30 hover:bg-emerald-500/25"
+        >
+          <Check size={13} />
+          {m.flow_copilot_confirm()}
         </button>
-        <button type="button" onclick={reject} class="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-white/5 px-3 py-1.5 text-xs font-medium text-white/70 ring-1 ring-white/10 hover:bg-white/10">
-          <X size={13} /> {m.flow_copilot_reject()}
+        <button
+          type="button"
+          onclick={reject}
+          class="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-white/5 px-3 py-1.5 text-xs font-medium text-white/70 ring-1 ring-white/10 hover:bg-white/10"
+        >
+          <X size={13} />
+          {m.flow_copilot_reject()}
         </button>
       </div>
     </div>
@@ -594,10 +739,20 @@ If `/flow-editor/[id]` has a `+page.ts`, fetch the flow's `userId` (the GET `/ap
         bind:value={input}
         rows={2}
         placeholder={m.flow_copilot_placeholder()}
-        onkeydown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
+        onkeydown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            send();
+          }
+        }}
         class="flex-1 resize-none rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2 text-sm text-white placeholder-white/30 outline-none focus:border-white/30"
       ></textarea>
-      <button type="button" onclick={send} disabled={busy || !input.trim()} class="grid size-9 shrink-0 place-items-center rounded-lg bg-white/10 text-white hover:bg-white/20 disabled:opacity-40">
+      <button
+        type="button"
+        onclick={send}
+        disabled={busy || !input.trim()}
+        class="grid size-9 shrink-0 place-items-center rounded-lg bg-white/10 text-white hover:bg-white/20 disabled:opacity-40"
+      >
         <Send size={15} />
       </button>
     </div>
@@ -608,6 +763,7 @@ If `/flow-editor/[id]` has a `+page.ts`, fetch the flow's `userId` (the GET `/ap
 - [ ] **Step 3: Wire into the page**
 
 In `/flow-editor/[id]/+page.svelte`. Preview works by writing the MERGED flow into the editor store (so the existing `FlowCanvas` shows it) + setting `flowEditorState.previewDiff`; a backup restores on reject.
+
 ```ts
 import FlowCopilotPanel from '$lib/components/flow-editor/FlowCopilotPanel.svelte';
 import { diffFlow } from '$lib/flows/flow-diff';
@@ -615,11 +771,19 @@ import { flowEditorState, setNodes, setEdges } from '$lib/state/features/flow-ed
 import type { WorkingFlow } from '$lib/flows/flow-ops';
 
 let backup: WorkingFlow | null = null;
-const current = $derived({ nodes: flowEditorState.nodes, edges: flowEditorState.edges } as WorkingFlow);
+const current = $derived({
+  nodes: flowEditorState.nodes,
+  edges: flowEditorState.edges,
+} as WorkingFlow);
 
 function onPreview(proposed: WorkingFlow | null) {
-  if (!proposed) { // clear preview, restore real flow
-    if (backup) { setNodes(backup.nodes); setEdges(backup.edges); backup = null; }
+  if (!proposed) {
+    // clear preview, restore real flow
+    if (backup) {
+      setNodes(backup.nodes);
+      setEdges(backup.edges);
+      backup = null;
+    }
     flowEditorState.previewDiff = null;
     return;
   }
@@ -635,22 +799,30 @@ function onPreview(proposed: WorkingFlow | null) {
 }
 
 async function onApply(proposed: WorkingFlow) {
-  setNodes(proposed.nodes); setEdges(proposed.edges); // drop ghosts → exactly the proposal
-  flowEditorState.previewDiff = null; backup = null;
+  setNodes(proposed.nodes);
+  setEdges(proposed.edges); // drop ghosts → exactly the proposal
+  flowEditorState.previewDiff = null;
+  backup = null;
   await fetch(`/api/flows/${flowEditorState.flowId}`, {
-    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ nodes: proposed.nodes, edges: proposed.edges }),
   });
 }
 
-function onReject() { onPreview(null); }
+function onReject() {
+  onPreview(null);
+}
 ```
+
 Wrap the canvas + panel in a `flex` row; render the panel last:
+
 ```svelte
 {#if data.canCopilot}
   <FlowCopilotPanel flowId={flowEditorState.flowId!} {current} onpreview={onPreview} onapply={onApply} onreject={onReject} />
 {/if}
 ```
+
 `FlowCanvas` needs no prop change — it already reads `flowEditorState` (nodes/edges + `previewDiff` from Task 4).
 
 - [ ] **Step 4: Verify** · `bun run i18n:compile && bun run check` → 0/0/0; `bun run test` green.
@@ -659,10 +831,12 @@ Wrap the canvas + panel in a `flex` row; render the panel last:
 ---
 
 ## Final verification
+
 - [ ] `bun run check` 0/0/0; `bun run test` green (flow-ops, flow-diff, copilot gating).
 - [ ] Manual (`:5173`, admin): open a DB flow at `/flow-editor/[id]` → copilot panel present → "add an LLM node after the trigger and connect them" → assistant replies, canvas shows a green node + edge (diff) + Apply/Discard bar → Apply persists (reload shows it); Discard reverts. Non-admin non-owner: panel hidden + endpoint 403.
 
 ## Self-review notes
+
 - Spec coverage: §1 ops→T1, §2 diff→T2, §3 endpoint→T3, §4 overlay→T4, §5 panel→T6, §6 wiring→T6, i18n→T5. ✓
 - Type consistency: `WorkingFlow`/`FlowDiff` defined T1/T2, consumed T3/T4/T6 by the same names. `addNode` signature matches across plan + spec. ✓
 - No placeholders; all code shown. Pure logic + gating are unit-tested; UI is check-verified + manual.

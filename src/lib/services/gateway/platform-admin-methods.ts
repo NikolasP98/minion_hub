@@ -31,6 +31,7 @@ export const PLATFORM_ADMIN_ONLY: ReadonlySet<string> = new Set([
   'channels.plugins.list',
   'channels.telegram.validateToken',
   'channels.whatsapp.pair',
+  'whatsapp.devCopy.pair',
   // Gateway config (config.get is a read method)
   'config.patch',
   'config.schema',
@@ -158,8 +159,8 @@ const ADMIN_ONLY_PAGES: ReadonlyArray<readonly [RegExp, string]> = [
   [/^\/config(\/|$)/, 'config.schema'],
   [/^\/prompt(\/|$)/, 'prompt.sections.list'],
   [/^\/plugins\/[^/]/, PLUGIN_RPC],
-  // Channel plugin pages are the same plugin iframe; gmail is a hub-API page.
-  [/^\/channels\/(?!gmail(\/|$))[^/]/, PLUGIN_RPC],
+  // Channel plugin pages are the same plugin iframe; gmail and the WhatsApp chat (spec 168) are hub-API pages.
+  [/^\/channels\/(?!gmail(\/|$)|whatsapp\/?$)[^/]/, PLUGIN_RPC],
   [/^\/sessions\/[^/]+\/debug(\/|$)/, 'debug.setSteppedBuild'],
   [/^\/agents\/workshop\/(compare|groupchat)(\/|$)/, 'playground.complete'],
 ];

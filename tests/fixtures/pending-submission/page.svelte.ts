@@ -7,6 +7,6 @@ export const page = $state({
     user: { id: 'actor-a', role: 'admin', email: 'fixture@example.test' },
     activeOrgId: 'org-a',
     personalAgent: { agent: { agentId: 'agent-a' } },
-    permissions: { permissions: [] },
+    permissions: { permissions: [] as string[] },
   },
 });

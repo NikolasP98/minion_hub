@@ -4,7 +4,7 @@
    * or a daily From–To window, with a reason everyone sees. One submit = one
    * closure per day on the server.
    */
-  import { Button, Input, Toggle } from '$lib/components/ui';
+  import { Button, Input, Toggle, DateInput, TimeInput } from '$lib/components/ui';
   import { FormField } from '$lib/components/ui/foundations';
   import { toastError, toastSuccess } from '$lib/state/ui/toast.svelte';
   import * as m from '$lib/paraglide/messages';
@@ -87,12 +87,12 @@
   <div class="row">
     <FormField label={m.cal_closure_from()} required>
       {#snippet children(field)}
-        <input {...field} class="txt" type="date" bind:value={fromDate} />
+        <DateInput presentation="bare" {...field} class="txt" bind:value={fromDate} />
       {/snippet}
     </FormField>
     <FormField label={m.cal_closure_to()} required>
       {#snippet children(field)}
-        <input {...field} class="txt" type="date" min={fromDate} bind:value={toDate} />
+        <DateInput presentation="bare" {...field} class="txt" min={fromDate} bind:value={toDate} />
       {/snippet}
     </FormField>
   </div>
@@ -101,12 +101,12 @@
     <div class="row">
       <FormField label={m.cal_closure_start()} required>
         {#snippet children(field)}
-          <input {...field} class="txt" type="time" step="900" bind:value={startTime} />
+          <TimeInput presentation="bare" {...field} class="txt" step={900} bind:value={startTime} />
         {/snippet}
       </FormField>
       <FormField label={m.cal_closure_end()} required>
         {#snippet children(field)}
-          <input {...field} class="txt" type="time" step="900" bind:value={endTime} />
+          <TimeInput presentation="bare" {...field} class="txt" step={900} bind:value={endTime} />
         {/snippet}
       </FormField>
     </div>
@@ -138,7 +138,7 @@
     grid-template-columns: 1fr 1fr;
     gap: var(--space-3);
   }
-  .txt {
+  .closure-form :global(.txt) {
     width: 100%;
     height: var(--control-height-md);
     border: 1px solid var(--color-border);

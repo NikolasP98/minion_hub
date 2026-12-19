@@ -69,7 +69,12 @@ vi.mock('$server/db/pg-client', () => ({
   }),
 }));
 vi.mock('./scheduling-slots.service', () => ({ getSlotsForEventType: h.slots }));
-vi.mock('$lib/server/gateway-rpc', () => ({ gatewayCall: h.send }));
+vi.mock('$lib/server/gateway-rpc', async () => {
+  const { reminderGatewayFixture } = await import('$server/test-utils/reminder-gateway');
+  return {
+    resolveOrgGatewayRpc: (orgId: string) => reminderGatewayFixture(orgId, 'acct', h.send),
+  };
+});
 vi.mock('./messages.service', () => ({ insertMessages: async () => {} }));
 vi.mock('./modules.service', () => ({ isModuleEnabled: async () => true }));
 

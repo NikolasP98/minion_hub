@@ -21,7 +21,7 @@ export type { Rule, RuleResult } from './types';
 // only ever reflects the config `enabled` flag, written by
 // `channel-sync.service.ts`'s `writeChannelRows` — never a real gateway
 // session state. The only live signal is `crm-channels.service.ts`'s
-// `getChannelCatalog`, a best-effort RPC (`gatewayCall('channels.status', …)`)
+// `getChannelCatalog`, a best-effort org gateway RPC (`channels.status`)
 // that a `withOrgCore` DB-transaction rule on a 10-minute tick can't rely on
 // the way the other rules rely on a table. Build this once the gateway (or a
 // sync job) persists channel session state into a queryable column — do not

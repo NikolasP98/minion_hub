@@ -1,6 +1,7 @@
 {
   "name": "minion_hub",
   "version": "0.0.1",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "dependencies": {
     "@ai-sdk/openai": "^4",
     "@aws-sdk/client-s3": "^3.1083.0",
@@ -51,6 +52,7 @@
     "@wterm/dom": "^0.3.0",
     "@xyflow/svelte": "^1.6.2",
     "@zag-js/combobox": "^1.42.0",
+    "@zag-js/date-picker": "^1.42.0",
     "@zag-js/dialog": "^1.42.0",
     "@zag-js/editable": "^1.42.0",
     "@zag-js/file-upload": "^1.42.0",
@@ -94,7 +96,7 @@
     "lucide-svelte": "^1",
     "msedge-tts": "^2.0.6",
     "pixi.js": "^8.19.0",
-    "postgres": "^3.4.9",
+    "postgres": "3.4.9",
     "posthog-js": "^1.399.0",
     "posthog-node": "^5.40.0",
     "resend": "^6.17.2",
@@ -223,6 +225,7 @@
     "qa:seed:verify": "HUB_TEST_DB_URL=\"${HUB_TEST_DB_URL:-postgresql://postgres:postgres@127.0.0.1:54422/postgres}\" vitest run scripts/qa/seed/seed.contract.test.ts",
     "audit:ui:capture": "E2E_UI_AUDIT=1 playwright test tests/e2e/ui-audit/route-audit.spec.ts",
     "audit:ui:certify": "E2E_UI_AUDIT=1 E2E_UI_AUDIT_CERTIFY=1 playwright test tests/e2e/ui-audit/route-audit.spec.ts",
+    "ops:spec204-shadow": "bun src/server/ops/spec204-shadow/cli.ts",
     "recon:architecture": "bun scripts/architecture-recon-index.ts scan",
     "recon:architecture:status": "bun scripts/architecture-recon-index.ts status",
     "tauri": "tauri",
@@ -237,5 +240,8 @@
     "test:storybook": "STORYBOOK_TESTS=1 vitest run --project storybook"
   },
   "type": "module",
-  "prettier": "@minion-stack/lint-config/prettier.config.cjs"
+  "prettier": "@minion-stack/lint-config/prettier.config.cjs",
+  "patchedDependencies": {
+    "postgres@3.4.9": "patches/postgres@3.4.9.patch"
+  }
 }

@@ -7,7 +7,7 @@
    */
   import { page } from '$app/state';
   import { untrack } from 'svelte';
-  import { Button, Select } from '$lib/components/ui';
+  import { Button, Select, DateInput } from '$lib/components/ui';
   import { goto } from '$lib/navigation';
   import * as m from '$lib/paraglide/messages';
   import { formatTime } from '$lib/utils/format';
@@ -465,9 +465,10 @@
     </div>
     <label class="field">
       <span class="t-caption">{m.sched_book_pick_time()}</span>
-      <input
+      <DateInput
+        ariaLabel={m.sched_cal_pick_date()}
+        presentation="bare"
         class="txt"
-        type="date"
         data-assist="booking.date"
         bind:value={date}
         onchange={loadSlots}
@@ -566,7 +567,7 @@
     justify-content: space-between;
     gap: var(--space-2);
   }
-  .txt {
+  .booking-form :global(.txt[data-component='date-input']) {
     border: 1px solid var(--color-border);
     border-radius: var(--radius-lg);
     padding: var(--space-2);

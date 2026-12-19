@@ -12,6 +12,7 @@ import {
   defaultSinceDate,
   listConnectedOrgIds,
   runJob,
+  type MetaSyncOutcome,
 } from '$server/services/meta/meta-sync.service';
 import { SYNC_STALE_ALERT_MS, tickStatus } from '$server/services/meta/meta-sync-cursor';
 
@@ -87,17 +88,24 @@ const handle: RequestHandler = async ({ request }) => {
     orgId: string;
     kind: string;
     ok: boolean;
+    outcome: MetaSyncOutcome;
     error?: string;
   }> = [];
-  for (const j of due) {
-    const ctx = { db: getCoreDb(), tenantId: j.orgId };
+  for (const { jobId, orgId, kind } of due) {
+    const ctx = { db: getCoreDb(), tenantId: orgId };
     try {
-      await runJob(ctx, j.jobId);
-      results.push({ jobId: j.jobId, orgId: j.orgId, kind: j.kind, ok: true });
+      const outcome = await runJob(ctx, jobId);
+      results.push({
+        jobId,
+        orgId,
+        kind,
+        ok: outcome === 'succeeded' || outcome === 'advanced',
+        outcome,
+      });
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'tick job failed';
-      console.error('[meta-sync] tick runJob failed', j.jobId, e);
-      results.push({ jobId: j.jobId, orgId: j.orgId, kind: j.kind, ok: false, error: msg });
+      console.error('[meta-sync] tick runJob failed', jobId, e);
+      results.push({ jobId, orgId, kind, ok: false, outcome: 'failed', error: msg });
     }
   }
   let pruned = 0;
@@ -106,7 +114,8 @@ const handle: RequestHandler = async ({ request }) => {
   } catch (e) {
     console.error('[meta-sync] tail job retention failed', e);
   }
-  // Re-check after the slices ran: a kind that just succeeded is no longer stale.
+  // Health uses the post-slice read for the same org/kind. Another invocation can
+  // clear that warning without changing this invocation's skipped outcome.
   const stale: string[] = [];
   for (const { orgId, kind } of staleBefore) {
     try {

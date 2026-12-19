@@ -6,6 +6,7 @@
   import * as m from '$lib/paraglide/messages';
   import { adminOnlyPageHidden } from '$lib/services/gateway/platform-admin-methods';
   import { hasFeature } from '$lib/access/premium';
+  import { canViewPath } from '$lib/access/can.svelte';
   import { channelHref } from './channel-href';
 
   let { channels }: { channels: Array<{ pluginId: string; title: string; icon?: string }> } =
@@ -17,7 +18,7 @@
         id: e.pluginId,
         label: e.title,
         icon: resolvePluginIcon(e.icon),
-        href: channelHref(e.pluginId, hasFeature('ai')),
+        href: channelHref(e.pluginId, hasFeature('ai'), canViewPath('/channels/whatsapp')),
       }))
       .filter((i) => !adminOnlyPageHidden(i.href)),
   );

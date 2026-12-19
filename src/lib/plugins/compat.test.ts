@@ -19,6 +19,33 @@ describe('compareVersionStrings', () => {
     expect(compareVersionStrings('2026.6.14-dev', '2026.6.14')).toBe(0);
     expect(compareVersionStrings('2026.7.0-dev.123', '2026.6.99')).toBe(1);
   });
+  it('ignores +build metadata (the gateway reports 2026.8.7+f7d2c8f)', () => {
+    expect(compareVersionStrings('2026.8.7+f7d2c8f', '2026.8.7')).toBe(0);
+    expect(compareVersionStrings('2026.8.7+f7d2c8f', '2026.8.8')).toBe(-1);
+    expect(compareVersionStrings('2026.8.7-dev+63cb76b', '2026.8.6')).toBe(1);
+  });
+});
+
+describe('minGatewayVersion against the reported gateway version', () => {
+  const min = { minGatewayVersion: '2026.8.0' };
+  it('accepts a version with a +commit suffix', () => {
+    expect(checkPluginCompat(min, caps({ version: '2026.8.7+f7d2c8f' }))).toEqual({ ok: true });
+    expect(
+      checkPluginCompat({ minGatewayVersion: '2026.9.0' }, caps({ version: '2026.8.7+f7d2c8f' })),
+    ).toEqual({
+      ok: false,
+      reasons: ['requires gateway ≥ 2026.9.0 (running 2026.8.7+f7d2c8f)'],
+    });
+  });
+  it('accepts a plain version', () => {
+    expect(checkPluginCompat(min, caps({ version: '2026.8.7' }))).toEqual({ ok: true });
+  });
+  it('keeps the literal "dev" (no MINION_VERSION) as unknown', () => {
+    expect(checkPluginCompat(min, caps({ version: 'dev' }))).toEqual({
+      ok: false,
+      reasons: ['gateway version is unknown or invalid'],
+    });
+  });
 });
 
 describe('checkPluginCompat', () => {

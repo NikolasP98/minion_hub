@@ -117,6 +117,9 @@ const local = $state({
   /** Build channel the user is on. The ONLY thing a human picks (§D4) — the
    *  instance behind it is resolved server-side and arrives in page.data. */
   activeChannel: null as BuildChannel | null,
+  /** True when this session's DEV pick was dropped because the active org has
+   *  no dev channel (owner 2026-12-10: say so where the dev copies would be). */
+  devPickDropped: false,
   /** Local overlay applied after add/remove/update mutations so the UI
    *  reflects the change before `invalidateHosts()` re-runs the
    *  layout-load. Cleared on the next page-data read that includes the
@@ -186,7 +189,17 @@ export const hostsState = {
   get activeChannel(): BuildChannel | null {
     return local.activeChannel;
   },
+  get devPickDropped(): boolean {
+    return local.devPickDropped;
+  },
 };
+
+/** Remember whether a DEV pick had to go because the org has no dev channel;
+ *  an org with one clears it, and an org without one keeps an earlier drop. */
+function noteDevPick(pick: BuildChannel | null, channels: ChannelEndpoint[]) {
+  if (channels.some((c) => c.channel === 'dev')) local.devPickDropped = false;
+  else if (pick === 'dev') local.devPickDropped = true;
+}
 
 /**
  * Switch build channel. Returns the instance the SERVER resolved for it, or
@@ -199,6 +212,7 @@ export const hostsState = {
 export function selectChannel(channel: BuildChannel): string | null {
   const target = pageChannels().find((c) => c.channel === channel);
   if (!target) return null;
+  local.devPickDropped = false;
   local.activeChannel = channel;
   writeChannelCookie(channel);
   if (typeof sessionStorage !== 'undefined') {
@@ -269,6 +283,7 @@ export function loadHosts(): void {
   const channels = pageChannels();
   if (channels.length > 0) {
     const pick = readChannelPick();
+    noteDevPick(pick, channels);
     const chosen =
       channels.find((c) => c.channel === pick) ??
       channels.find((c) => c.channel === pageDefaultChannel()) ??
@@ -309,10 +324,12 @@ export function applyOrgAssignedHost(): boolean {
   // The channel pick belonged to the PREVIOUS org — the new org may not even
   // have that channel (FACES is prd-only). Drop it and take the new org's
   // default; keeping it is how an org gets pinned to a channel it lost.
+  const pick = readChannelPick();
   if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(BUILD_CHANNEL_KEY);
   writeChannelCookie(null);
   const channels = pageChannels();
   if (channels.length > 0) {
+    noteDevPick(pick, channels);
     const chosen = channels.find((c) => c.channel === pageDefaultChannel()) ?? channels[0];
     local.activeChannel = chosen.channel;
     writeChannelCookie(chosen.channel);

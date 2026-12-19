@@ -1,5 +1,6 @@
 import { page } from '$app/state';
 import { invalidate } from '$app/navigation';
+import { clearScreenCache } from '$lib/shell/screen-cache.svelte';
 
 type UserRole = 'user' | 'admin';
 
@@ -99,6 +100,7 @@ export async function logout(): Promise<void> {
     const { supabaseBrowser } = await import('$lib/supabase/client');
     await supabaseBrowser().auth.signOut();
   } finally {
+    clearScreenCache();
     window.location.href = '/login';
   }
 }

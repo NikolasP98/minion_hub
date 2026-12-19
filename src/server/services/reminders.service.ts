@@ -283,9 +283,6 @@ export async function processOrgReminders(
             ) {
               text = `${text}\n\n${confirmCta(config.locale)}`;
             }
-            // TODO(handoff): spec 139 §6 - sends go through the hub's SYSTEM gateway, not the org's lease
-            // (`gatewayCallAsUser(..., undefined, { orgId })`). Fine while the chosen account lives there; needed
-            // when the picker lacks the org's number or the number moves gateway. meta proposals/2026-10-10-hub-inbox-notifications-reminders.md.
             const messageId = await sendReminderMessage(ctx, {
               channel: chan.channel,
               to: recipient,

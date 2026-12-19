@@ -73,6 +73,180 @@ function component(
  */
 export const COMPONENT_DESIGN_REGISTRY = [
   component(
+    'feedback.banner',
+    '$lib/components/ui/Banner.svelte',
+    { tone: ['info', 'success', 'warning', 'danger'], presentation: ['banner', 'bare'] },
+    ['status', 'alert'],
+    ['color.info.*', 'color.warning.*', 'color.success.*', 'color.danger.*'],
+    {
+      variantTypes: {
+        tone: { typeName: 'BannerTone' },
+        presentation: { typeName: 'BannerPresentation' },
+      },
+    },
+    {
+      summary:
+        'An inline, named notice that stays in the reading flow next to the affected content.',
+      keywords: ['notice', 'alert', 'warning', 'status', 'inline banner'],
+      a11y: {
+        role: 'status by default, alert when urgent',
+        name: 'required by FieldName, reuse the visible title when available',
+        focus: 'does not steal focus; any child controls keep their native tab order',
+      },
+      do: [
+        'Use warning or danger for an actionable problem, and reserve urgent for immediate errors',
+      ],
+      dont: ['Use it as a page header or a temporary toast'],
+      example: 'foundations-staticprimitives--banner',
+      replaces: ['hand-made inline notices'],
+    },
+  ),
+  component(
+    'navigation.collapsible',
+    '$lib/components/ui/Collapsible.svelte',
+    { presentation: ['panel', 'bare'] },
+    ['collapsed', 'expanded', 'focus-visible'],
+    ['color.surface-1', 'color.border-default', 'space.card'],
+    { variantTypes: { presentation: { typeName: 'CollapsiblePresentation' } } },
+    {
+      summary:
+        'A native named disclosure with optional custom summary content and bindable open state.',
+      keywords: ['details', 'summary', 'disclosure', 'expand', 'collapse', 'accordion'],
+      a11y: {
+        role: 'native summary disclosure button',
+        name: 'a label is required; custom visual summary content can include a count or icon',
+        keys: ['Enter or Space: toggle the disclosure', 'Tab: move through expanded content'],
+        focus: 'stays on the summary while toggling',
+      },
+      do: ['Use group to pair mutually exclusive disclosures, such as an FAQ'],
+      dont: ['Put another button or link inside the summary'],
+      example: 'foundations-staticprimitives--disclosure',
+      replaces: ['hand-made details/summary disclosures'],
+    },
+  ),
+  component(
+    'content.code-block',
+    '$lib/components/ui/CodeBlock.svelte',
+    { presentation: ['block', 'bare'] },
+    ['wrap', 'scroll'],
+    ['color.surface-2', 'color.border-default', 'type.mono'],
+    { variantTypes: { presentation: { typeName: 'CodeBlockPresentation' } } },
+    {
+      summary:
+        'Preserves whitespace in a named code or tool-output region and displays a code string as text.',
+      keywords: ['code', 'preformatted', 'logs', 'json', 'tool output'],
+      a11y: {
+        role: 'region containing native preformatted code',
+        name: 'required by FieldName, normally the visible heading above the block',
+        focus: 'no custom keyboard handler',
+      },
+      do: ['Pass a code string for escaped text, or a snippet for trusted rendered markup'],
+      dont: ['Use it as an editable code field'],
+      example: 'foundations-staticprimitives--tool-output',
+      replaces: ['hand-made preformatted tool outputs'],
+    },
+  ),
+  component(
+    'content.kbd',
+    '$lib/components/ui/Kbd.svelte',
+    { presentation: ['keycap', 'bare'] },
+    ['keycap', 'bare'],
+    ['color.surface-3', 'color.border-default', 'type.mono'],
+    { variantTypes: { presentation: { typeName: 'KbdPresentation' } } },
+    {
+      summary: 'Displays the key or chord in a shortcut hint using native keyboard-input markup.',
+      keywords: ['keyboard', 'keycap', 'shortcut', 'hotkey', 'kbd'],
+      a11y: {
+        role: 'native keyboard input text',
+        name: 'requires visible key text or a child snippet',
+        focus: 'not interactive and not a tab stop',
+      },
+      do: ['Keep the action description near the key or chord'],
+      dont: ['Use it as a replacement for a Button or create a keyboard handler on the keycap'],
+      example: 'foundations-staticprimitives--keys',
+      replaces: ['hand-made kbd keycaps'],
+    },
+  ),
+  component(
+    'navigation.stepper',
+    '$lib/components/ui/Stepper.svelte',
+    {},
+    ['current', 'completed', 'upcoming', 'linear'],
+    ['color.accent', 'color.on-accent', 'color.border'],
+    undefined,
+    {
+      summary: 'Named sequence of setup steps with a bindable active index and linked panels.',
+      keywords: ['steps', 'wizard', 'progress', 'step indicator'],
+      a11y: {
+        role: 'named tablist with step tabs and their linked tabpanels',
+        name: 'required label describes the entire sequence; each step title names its tab',
+        keys: [
+          'Arrow Left/Right or Home/End: select the adjacent or outer step in a non-linear flow',
+          'Tab: leave the step list for the current panel',
+        ],
+        focus: 'moves with non-linear keyboard navigation; linear flows provide separate actions',
+      },
+      do: [
+        'Render a panel with getContentProps for every step and keep form validation in the flow',
+      ],
+      dont: ['Use step triggers to bypass a validation requirement in a linear flow'],
+      example: 'foundations-navigationprimitives--steps',
+      replaces: ['direct Zag steps chrome in multi-step forms'],
+    },
+  ),
+  component(
+    'navigation.tree-list',
+    '$lib/components/ui/TreeList.svelte',
+    {},
+    ['expanded', 'collapsed', 'selected', 'focus-visible'],
+    ['color.text-primary', 'color.surface-2', 'color.accent'],
+    undefined,
+    {
+      summary: 'Named, single-selection hierarchical list backed by a Zag tree collection.',
+      keywords: ['tree', 'files', 'hierarchy', 'directory', 'expand'],
+      a11y: {
+        role: 'tree with treeitems and nested groups',
+        name: 'required label describes the tree; the collection supplies item names',
+        keys: [
+          'Arrow Up/Down or Home/End: navigate visible items',
+          'Arrow Right/Left: expand, collapse, or move between levels',
+          'Enter or Space: select a leaf or toggle a branch',
+        ],
+        focus: 'one tab stop represents the focused tree item',
+      },
+      do: ['Use stable unique values and apply all Zag props when supplying custom rows'],
+      dont: ['Use a tree for controls or content without a hierarchy'],
+      example: 'foundations-navigationprimitives--files',
+      replaces: ['direct Zag tree root and list wrappers'],
+    },
+  ),
+  component(
+    'navigation.link',
+    '$lib/components/ui/Link.svelte',
+    { presentation: ['inline', 'bare'] },
+    ['focus-visible'],
+    ['color.link', 'space.0-5'],
+    { variantTypes: { presentation: { typeName: 'LinkPresentation' } } },
+    {
+      summary:
+        'Native destination link with an underlined inline default and a bare option for existing record layouts.',
+      keywords: ['anchor', 'navigation', 'href', 'record link', 'external link'],
+      a11y: {
+        role: 'native link',
+        name: 'supply meaningful visible text or a snippet; name icon-only snippets with aria-label',
+        keys: ['Enter: follow the destination', 'Tab: move to the next control'],
+        focus: 'uses the native tab order and the application focus ring',
+      },
+      do: [
+        'Keep a real href so browser actions like copying a link and opening it in a new tab work',
+        'Use the bare presentation if the parent owns an existing link style',
+      ],
+      dont: ['Use a link for a command with no destination; use Button instead'],
+      example: 'foundations-link--inline',
+      replaces: ['hand-made inline and record anchor wrappers'],
+    },
+  ),
+  component(
     'primitive.button',
     '@minion-stack/ui#Button',
     {
@@ -327,6 +501,90 @@ export const COMPONENT_DESIGN_REGISTRY = [
     },
   ),
   component(
+    'form.date-input',
+    '$lib/components/ui/DateInput.svelte',
+    {
+      kind: ['date', 'datetime-local', 'month'],
+      picker: ['native', 'calendar'],
+      presentation: ['field', 'bare'],
+      size: ['sm', 'md'],
+    },
+    ['empty', 'filled', 'focus-visible', 'disabled', 'readonly', 'invalid'],
+    ['color.field.*', 'space.control.*', 'radius.control', 'type.body'],
+    {
+      variantTypes: {
+        kind: { typeName: 'DateInputKind' },
+        picker: { typeName: 'DateInputPicker' },
+        presentation: {
+          typeName: 'TemporalInputPresentation',
+          sourcePath: '$lib/components/ui/temporal-input.ts',
+        },
+        size: { typeName: 'TemporalInputSize', sourcePath: '$lib/components/ui/temporal-input.ts' },
+      },
+    },
+    {
+      summary:
+        'Binds a native local date, date and time, or month string. The optional Zag day calendar shares the date-only value with the native field. An empty control binds an empty string.',
+      keywords: ['date', 'month', 'calendar', 'datetime-local', 'date picker'],
+      a11y: {
+        role: 'native date control, with an optional calendar grid',
+        name: 'required by FieldName: label, labelledBy, ariaLabel, or the native ARIA spelling',
+        keys: [
+          'Tab and arrow keys: native date segments',
+          'Enter on the calendar button: open the optional day grid',
+          'Arrow keys or Page Up / Down in the grid: navigate days or months',
+          'Enter in the grid: select a date. Escape closes the calendar',
+        ],
+        focus: 'native field focus, with the calendar taking focus while navigating dates',
+      },
+      do: [
+        'Use `bind:value` to read a local string without converting time zones',
+        'Use `kind="month"` or `kind="datetime-local"` when the value is not just a day',
+        'Use `presentation="bare"` to keep existing field styles',
+      ],
+      dont: [
+        'Hand-write <input type="date"> (lint: raw-date-input)',
+        'Use the calendar picker for month-only or date-time fields',
+      ],
+      example: 'atoms-inputs-dateinput--default',
+      replaces: ['raw date, datetime-local and month inputs'],
+    },
+  ),
+  component(
+    'form.time-input',
+    '$lib/components/ui/TimeInput.svelte',
+    { presentation: ['field', 'bare'], size: ['sm', 'md'] },
+    ['empty', 'filled', 'focus-visible', 'disabled', 'readonly', 'invalid'],
+    ['color.field.*', 'space.control.*', 'radius.control', 'type.body'],
+    {
+      variantTypes: {
+        presentation: {
+          typeName: 'TemporalInputPresentation',
+          sourcePath: '$lib/components/ui/temporal-input.ts',
+        },
+        size: { typeName: 'TemporalInputSize', sourcePath: '$lib/components/ui/temporal-input.ts' },
+      },
+    },
+    {
+      summary:
+        'Binds a local time of day with native platform time segments and time picker. An empty control binds an empty string.',
+      keywords: ['time', 'time picker', 'clock time', 'schedule'],
+      a11y: {
+        role: 'native time control',
+        name: 'required by FieldName: label, labelledBy, ariaLabel, or the native ARIA spelling',
+        keys: ['Tab and arrow keys: native time segments'],
+        focus: 'native; follows browser and platform conventions',
+      },
+      do: [
+        'Set `min`, `max`, and numeric `step` in seconds when the caller restricts time slots',
+        'Use `presentation="bare"` to keep existing field styles',
+      ],
+      dont: ['Hand-write <input type="time"> (lint: raw-date-input)'],
+      example: 'atoms-inputs-timeinput--default',
+      replaces: ['raw <input type="time">'],
+    },
+  ),
+  component(
     'primitive.textarea',
     '@minion-stack/ui#Textarea',
     { size: ['sm', 'md', 'lg'] },
@@ -535,7 +793,7 @@ export const COMPONENT_DESIGN_REGISTRY = [
       dont: [
         'Generate ids yourself or with an instance counter',
         'Put a radio or checkbox group in it: use form.fieldset',
-        'Hand-write a date or time <input> outside it: until S7 adds DateInput/TimeInput it is counted either way (lint: raw-date-input), and here it at least gets its name',
+        'Hand-write a date or time <input>: use form.date-input or form.time-input with the supplied control props',
       ],
       example: 'atoms-forms-field--with-error',
       replaces: ['local label + error markup'],

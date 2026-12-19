@@ -2,12 +2,16 @@
   import { iconSizes, Button } from '$lib/components/ui';
   import {
     flowEditorState,
+    canEditFlow,
     runFlow,
     saveFlow,
     toggleHistory,
   } from '$lib/state/features/flow-editor.svelte';
   import { Check, History, Loader, Play, Save } from 'lucide-svelte';
   import * as m from '$lib/paraglide/messages';
+
+  // Saving now would write the merged preview canvas, including the items it removes.
+  const previewOpen = $derived(flowEditorState.previewDiff !== null);
 
   async function handleSave() {
     await saveFlow();
@@ -42,52 +46,61 @@
       <History size={iconSizes.sm} />
     </Button>
 
-    <div class="h-5 w-px bg-border/60"></div>
+    {#if canEditFlow()}
+      <div class="h-5 w-px bg-border/60"></div>
 
-    <!-- Test Run -->
-    <Button
-      variant="ghost"
-      onclick={runFlow}
-      disabled={flowEditorState.isRunning}
-      class="flex h-[var(--control-height-md)] items-center gap-1.5 rounded-full border border-[var(--color-success-border)] px-4 text-xs font-medium text-[var(--color-success-fg)] transition-colors hover:bg-[var(--color-success-fg)]/10 disabled:cursor-default disabled:opacity-50"
-    >
-      {#if flowEditorState.isRunning}
-        <Loader size={iconSizes.sm} class="animate-spin" />
-      {:else}
-        <Play size={iconSizes.sm} />
-      {/if}
-      {m.flow_testRun()}
-    </Button>
+      <!-- Test Run -->
+      <Button
+        variant="ghost"
+        onclick={runFlow}
+        disabled={flowEditorState.runPending}
+        class="flex h-[var(--control-height-md)] items-center gap-1.5 rounded-full border border-[var(--color-success-border)] px-4 text-xs font-medium text-[var(--color-success-fg)] transition-colors hover:bg-[var(--color-success-fg)]/10 disabled:cursor-default disabled:opacity-50"
+      >
+        {#if flowEditorState.isRunning}
+          <Loader size={iconSizes.sm} class="animate-spin" />
+        {:else}
+          <Play size={iconSizes.sm} />
+        {/if}
+        {m.flow_testRun()}
+      </Button>
 
-    <div class="h-5 w-px bg-border/60"></div>
+      <div class="h-5 w-px bg-border/60"></div>
 
-    <!-- Save (icon-only, status-colored): spinner=saving, save=pending, check=up-to-date -->
-    <Button
-      variant="ghost"
-      onclick={handleSave}
-      disabled={flowEditorState.isSaving || !flowEditorState.isDirty}
-      title={flowEditorState.isSaving
-        ? 'Saving…'
-        : flowEditorState.isDirty
-          ? 'Save changes'
-          : 'All changes saved'}
-      aria-label={flowEditorState.isSaving
-        ? 'Saving'
-        : flowEditorState.isDirty
-          ? 'Save changes'
-          : 'All changes saved'}
-      class="flex h-[var(--control-height-md)] w-8 items-center justify-center rounded-full border transition-colors
-        {flowEditorState.isDirty && !flowEditorState.isSaving
-        ? 'border-[var(--color-warning-border)] text-[var(--color-warning-fg)] hover:bg-[var(--color-warning-surface)]'
-        : 'border-border text-muted/50 cursor-default'}"
-    >
-      {#if flowEditorState.isSaving}
-        <Loader size={iconSizes.sm} class="animate-spin" />
-      {:else if flowEditorState.isDirty}
-        <Save size={iconSizes.sm} />
-      {:else}
-        <Check size={iconSizes.sm} />
-      {/if}
-    </Button>
+      <!-- Save (icon-only, status-colored): spinner=saving, save=pending, check=up-to-date -->
+      <Button
+        variant="ghost"
+        onclick={handleSave}
+        disabled={flowEditorState.isSaving ||
+          !flowEditorState.isDirty ||
+          flowEditorState.graphWriteHeld ||
+          previewOpen}
+        title={flowEditorState.isSaving
+          ? 'Saving…'
+          : previewOpen
+            ? m.flow_saveBlockedByPreview()
+            : flowEditorState.isDirty
+              ? 'Save changes'
+              : 'All changes saved'}
+        aria-label={flowEditorState.isSaving
+          ? 'Saving'
+          : previewOpen
+            ? m.flow_saveBlockedByPreview()
+            : flowEditorState.isDirty
+              ? 'Save changes'
+              : 'All changes saved'}
+        class="flex h-[var(--control-height-md)] w-8 items-center justify-center rounded-full border transition-colors
+        {flowEditorState.isDirty && !flowEditorState.isSaving && !previewOpen
+          ? 'border-[var(--color-warning-border)] text-[var(--color-warning-fg)] hover:bg-[var(--color-warning-surface)]'
+          : 'border-border text-muted/50 cursor-default'}"
+      >
+        {#if flowEditorState.isSaving}
+          <Loader size={iconSizes.sm} class="animate-spin" />
+        {:else if flowEditorState.isDirty}
+          <Save size={iconSizes.sm} />
+        {:else}
+          <Check size={iconSizes.sm} />
+        {/if}
+      </Button>
+    {/if}
   </div>
 </div>

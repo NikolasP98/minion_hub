@@ -26,7 +26,7 @@
     loading = true;
     failure = null;
     try {
-      const r = await fetch(`/api/crm/contacts/${contactId}/next-offers`);
+      const r = await fetch(`/api/pos/contacts/${contactId}/next-offers`);
       if (r.ok) result = (await r.json()) as Result;
       else failure = r.status === 403 ? m.crm_offers_forbidden() : m.crm_offers_error();
     } catch {

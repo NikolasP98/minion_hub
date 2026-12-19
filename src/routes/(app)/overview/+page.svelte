@@ -7,7 +7,7 @@
   import { Plus, Trash2 } from 'lucide-svelte';
   import OverviewGraph from '$lib/components/overview/OverviewGraph.svelte';
   import EntityChip from '$lib/components/ui/EntityChip.svelte';
-  import { iconSizes, Button, Input, PageHeader } from '$lib/components/ui';
+  import { iconSizes, Button, Collapsible, Input, PageHeader } from '$lib/components/ui';
   import {
     AsyncBoundary,
     FormFieldset,
@@ -208,8 +208,10 @@
               >
             </div>
 
-            <details>
-              <summary>{m.overview_agents()} ({area.agentIds.length})</summary>
+            <Collapsible
+              presentation="bare"
+              label={`${m.overview_agents()} (${area.agentIds.length})`}
+            >
               <!-- Each toggle PATCHes immediately (toggleAgent) — nothing is
                    lost by dismissing right after, so it must not mark the
                    sheet dirty. -->
@@ -229,10 +231,12 @@
                   </label>
                 {/each}
               </div>
-            </details>
+            </Collapsible>
 
-            <details>
-              <summary>{m.overview_users()} ({area.userIds.length})</summary>
+            <Collapsible
+              presentation="bare"
+              label={`${m.overview_users()} (${area.userIds.length})`}
+            >
               <!-- Same immediate-PATCH toggle as the agents list above. -->
               <div class="assignment-list" data-dirty-ignore>
                 {#each members as member (member.id)}
@@ -248,7 +252,7 @@
                   </label>
                 {/each}
               </div>
-            </details>
+            </Collapsible>
           </section>
         {/each}
       </div>
@@ -387,18 +391,18 @@
     justify-content: space-between;
     gap: var(--space-2, 8px);
   }
-  details {
+  .area-card :global(details) {
     min-width: 0;
     color: var(--color-text-secondary, var(--color-muted));
     font-size: var(--font-size-caption, 12px);
     line-height: var(--line-height-compact, 16px);
   }
-  summary {
+  .area-card :global(summary) {
     padding-block: var(--space-1, 4px);
     cursor: pointer;
   }
-  summary:hover,
-  summary:focus-visible {
+  .area-card :global(summary:hover),
+  .area-card :global(summary:focus-visible) {
     color: var(--color-text-primary, var(--color-foreground));
   }
   .assignment-list {

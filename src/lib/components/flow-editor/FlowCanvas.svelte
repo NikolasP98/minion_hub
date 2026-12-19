@@ -38,6 +38,7 @@
 
   import {
     flowEditorState,
+    canEditFlow,
     setNodes,
     setEdges,
     setRelationshipMode,
@@ -92,6 +93,7 @@
     context: ContextEdgeComponent,
   };
 
+  const canEdit = $derived(canEditFlow());
   const colorMode: ColorMode = $derived(theme.mode);
 
   // Decorate nodes with a run-status class so the status-colored outline (the
@@ -116,7 +118,8 @@
     flowEditorState.nodes.map((n) => {
       const status = flowEditorState.nodeRuns[n.id]?.status;
       const cls = [status ? statusClass[status] : '', diffRing(n.id)].filter(Boolean).join(' ');
-      return cls ? { ...n, class: cls } : n;
+      const styled = cls ? { ...n, class: cls } : n;
+      return canEdit ? styled : { ...styled, draggable: false, connectable: false };
     }),
   );
 
@@ -137,6 +140,7 @@
 
   function handleDrop(e: DragEvent) {
     e.preventDefault();
+    if (!canEditFlow()) return;
     const raw = e.dataTransfer?.getData('application/flow-node');
     if (!raw) return;
 
@@ -377,6 +381,7 @@
   }
 
   function handleConnect(connection: Connection) {
+    if (!canEditFlow()) return;
     // Infer edge type from target handle: bottom handle → context, others → flow
     const isContext =
       connection.targetHandle?.includes('ctx') || connection.sourceHandle?.includes('ctx');
@@ -393,7 +398,7 @@
   }
 
   function handleKeyDown(e: KeyboardEvent) {
-    if (e.key === 'Shift') setRelationshipMode(true);
+    if (e.key === 'Shift' && canEditFlow()) setRelationshipMode(true);
     if (e.key === 'Escape') {
       flowEditorState.contextMenu.open = false;
       closeNodeConfig();
@@ -441,6 +446,10 @@
     {colorMode}
     bind:viewport={flowEditorState.canvasViewport}
     fitView
+    nodesDraggable={canEdit}
+    nodesConnectable={canEdit}
+    deleteKey={canEdit ? undefined : null}
+    onbeforedelete={async () => canEditFlow()}
     nodesFocusable
     edgesFocusable
     elementsSelectable
@@ -449,7 +458,7 @@
       flowEditorState.selectedNodeIds = selected.map((n) => n.id);
     }}
     onnodedragstop={({ targetNode }) => {
-      if (!targetNode) return;
+      if (!canEditFlow() || !targetNode) return;
       const updated = flowEditorState.nodes.map((n) =>
         n.id === targetNode.id ? { ...n, position: targetNode.position } : n,
       );
@@ -470,7 +479,7 @@
     proOptions={{ hideAttribution: true }}
   >
     <Background />
-    <Controls />
+    <Controls showLock={canEdit} />
     <MiniMap />
   </SvelteFlow>
   <FlowRunStatusLayer />

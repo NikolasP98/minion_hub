@@ -18,6 +18,7 @@ vi.mock('$app/state', () => ({
     },
     url: new URL('http://localhost/en/crm'),
   },
+  updated: { current: false },
 }));
 vi.mock('./peek-registry', () => ({
   resolvePeekPage: () => {

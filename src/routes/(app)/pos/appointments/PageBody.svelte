@@ -283,10 +283,20 @@
   let detailReschedule = $state(false);
   // Deep link (spec 139): `?booking=<id>` opens that appointment once (kit reader) —
   // where `bookingHref()` sends viewers who cannot open the scheduling calendar.
+  /** Hydrating the server-rendered page runs the first URL write before the router starts, and
+   *  kit's `replaceState` then throws; retry once on the next task (as the view override below). */
+  function replaceUrl(params: URLSearchParams) {
+    const write = () => replaceState(`?${params}`, page.state);
+    try {
+      write();
+    } catch {
+      setTimeout(write, 0);
+    }
+  }
   readBookingDeepLink({
     searchParams: () => page.url.searchParams,
     open: (id) => (detailId = id),
-    replaceUrl: (params) => replaceState(`?${params}`, page.state),
+    replaceUrl,
   });
 
   /**
@@ -300,7 +310,7 @@
   const settled = createSettledDay({
     pageDay: () => data.day,
     view: () => view,
-    replaceUrl: (params) => replaceState(`?${params}`, page.state),
+    replaceUrl,
   });
   const currentDay = $derived(settled.currentDay);
   const localDay = (iso: string) => instantDateKey(new Date(iso), data.orgTz);
@@ -1637,6 +1647,7 @@
   startInReschedule={detailReschedule}
   apiBase="/api/pos/appointments"
   canEdit={canSchedule}
+  canUndoComplete={canAct('pos', 'delete')}
   onclose={() => {
     detailId = null;
     detailReschedule = false;

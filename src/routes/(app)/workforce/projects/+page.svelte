@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { PageData } from './$types';
   import { invalidate, goto } from '$lib/navigation';
-  import { iconSizes, PageHeader, Button, Select } from '$lib/components/ui';
+  import { iconSizes, PageHeader, Button, Select, DateInput } from '$lib/components/ui';
   import PartyPicker from '$lib/components/crm/PartyPicker.svelte';
   import {
     GanttChartSquare,
@@ -149,7 +149,13 @@
           bind:value={name}
           onkeydown={(e) => e.key === 'Enter' && create()}
         />
-        <input class="in date" type="date" bind:value={targetDate} title="Target date" />
+        <DateInput
+          ariaLabel={m.workforce_project_target_date()}
+          presentation="bare"
+          class="in date"
+          bind:value={targetDate}
+          title={m.workforce_project_target_date()}
+        />
         <Button
           variant="ghost"
           class="btn"
@@ -302,7 +308,8 @@
     gap: var(--space-2);
     align-items: center;
   }
-  .in {
+  .in,
+  .create-row :global(.in.date) {
     height: var(--control-height-md);
     font-size: var(--font-size-body);
     border-radius: var(--radius-md);
@@ -312,7 +319,7 @@
     flex: 1;
     color: var(--color-foreground);
   }
-  .in.date {
+  .create-row :global(.in.date) {
     flex: 0 0 9rem;
   }
   .btn {

@@ -31,7 +31,8 @@
   import { ensurePermissions } from '$lib/state/features/permissions.svelte';
   import { maybeRequestDailyKnock } from '$lib/state/features/notifications.svelte';
   import { hydratePluginNav } from '$lib/state/plugin-nav.svelte';
-  import { QueryClientProvider } from '@tanstack/svelte-query';
+  import { QueryClient, QueryClientProvider } from '@tanstack/svelte-query';
+  import { browser } from '$app/environment';
   import { queryClient } from '$lib/query/client';
   import { AppViewport } from '$lib/components/ui/foundations';
   import { density } from '$lib/state/ui/density.svelte';
@@ -47,6 +48,7 @@
   import AuthorityRetirement from '$lib/components/layout/AuthorityRetirement.svelte';
   import { wsConnect, wsDisconnect } from '$lib/services/gateway.svelte';
   import SimulationFrame from '$lib/components/layout/SimulationFrame.svelte';
+  import { clearScreenCache, screenCacheState } from '$lib/shell/screen-cache.svelte';
 
   const simulation = $derived(
     (page.data as { roleSimulation?: RoleSimulationState }).roleSimulation ?? inactiveSimulation(),
@@ -60,6 +62,7 @@
           onBeforeTransition: () => {
             wsDisconnect({ persistWorkshop: false });
             queryClient.clear();
+            clearScreenCache();
           },
           onRejected: () => {
             if (!simulation.active) void wsConnect();
@@ -76,6 +79,7 @@
               wsDisconnect({ persistWorkshop: false });
             } finally {
               queryClient.clear();
+              clearScreenCache();
             }
           },
         })
@@ -146,7 +150,9 @@
   // route loads. See meta proposal 2026-10-19-hub-module-state-keep-alive and
   // docs/verification/2026-10-20-app-backlog/README.md.
   afterNavigate(async (navigation) => {
-    const replaced = replaceWithCanonicalAddress();
+    // Hydrating a server-rendered page fires 'enter' before the router starts, when
+    // replaceState throws; onMount's timeout canonicalizes the first address instead.
+    const replaced = navigation.type !== 'enter' && replaceWithCanonicalAddress();
     settingsLayer.observe();
     if (replaced) return;
     const epoch = ++navigationEpoch;
@@ -242,7 +248,8 @@
   }
 </script>
 
-<QueryClientProvider client={queryClient}>
+<!-- The module singleton is one tab's cache; on the server every render gets its own (no cross-org entries). -->
+<QueryClientProvider client={browser ? queryClient : new QueryClient()}>
   <!-- First focusable element on every signed-in page (spec 151). Visible only on focus. -->
   <a class="skip-link" href="#main-content" onclick={skipToContent}>
     {a11yMessages.a11y_skip_to_content()}
@@ -264,7 +271,18 @@
           data-part="route-viewport"
           class="flex-1 min-h-0 overflow-y-auto overscroll-contain"
         >
-          <main id="main-content" tabindex="-1" class="h-full min-h-0 flex flex-col">
+          <!-- A guarded screen shown from its last copy stays read-only until the copy refreshes.
+               TODO(handoff): spec 205 FR-001 (frame and skeleton before page data) is not built:
+               streaming /pos page data would outlive the shared org transaction
+               (hooks.server.ts ambientOrgTxHandle). Ledger: minion-meta
+               proposals/2026-12-16-hub-load-speed-a-open-ends.md. -->
+          <main
+            id="main-content"
+            tabindex="-1"
+            class="h-full min-h-0 flex flex-col"
+            inert={screenCacheState.guarded}
+            aria-busy={screenCacheState.guarded}
+          >
             <!-- Spec 045: an admin-only page reached by URL renders nothing for anyone else. -->
             {#if !adminOnlyUrlHidden(page.url.pathname)}
               {@render children()}

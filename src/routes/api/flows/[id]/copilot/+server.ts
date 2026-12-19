@@ -8,6 +8,7 @@ import { requireCoreCtx } from '$server/auth/core-ctx';
 import { getCoreDb } from '$server/db/pg-client';
 import { withOrgCore } from '$server/db/with-org-core';
 import { flows } from '$server/db/pg-schema/flows';
+import { FLOW_ACTOR_HEADER, FLOW_ORG_HEADER } from '$lib/flows/editor-scope';
 import * as ops from '$lib/flows/flow-ops';
 import type { WorkingFlow } from '$lib/flows/flow-ops';
 import { getOpenRouterModel } from '$server/llm';
@@ -18,6 +19,10 @@ const SYSTEM = `You edit an automation flow (nodes + edges). Node types: trigger
 export const POST: RequestHandler = async ({ locals, params, request }) => {
   await requireFeature(locals, 'ai');
   const ctx = await requireCoreCtx(locals);
+  const expectedOrg = request.headers.get(FLOW_ORG_HEADER);
+  if (expectedOrg && expectedOrg !== ctx.tenantId) throw error(409, 'Flow organization changed');
+  const expectedActor = request.headers.get(FLOW_ACTOR_HEADER);
+  if (expectedActor && expectedActor !== locals.user?.id) throw error(409, 'Flow editor changed');
   const body = (await request.json().catch(() => null)) as {
     messages?: { role: 'user' | 'assistant'; content: string }[];
   } | null;
@@ -112,5 +117,11 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
     throw error(502, `copilot failed: ${(e as Error).message}`);
   }
 
-  return json({ message: text, proposedFlow: work, validation: ops.validateFlow(work) });
+  return json({
+    message: text,
+    proposedFlow: work,
+    // The model worked on this row snapshot. Do not reread the version after generation.
+    baseUpdatedAt: row.updatedAt,
+    validation: ops.validateFlow(work),
+  });
 };

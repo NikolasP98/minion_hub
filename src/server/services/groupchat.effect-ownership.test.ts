@@ -8,7 +8,7 @@ vi.mock('$server/db/pg-client', () => ({
   getCoreDb: boundary.db,
   getOrgTransactionDb: (db: unknown) => db,
 }));
-vi.mock('$lib/server/gateway-rpc', () => ({ gatewayCall: boundary.provider }));
+vi.mock('$lib/server/gateway-rpc', () => ({ gatewayCallForOrg: boundary.provider }));
 import { advanceJob, cancelJobsByRef, enqueueJob } from './bg-runtime';
 import { createGroupchatRun, setRunStatus } from './groupchat.service';
 
@@ -77,6 +77,12 @@ describe('groupchat effect ownership with a fake provider and actual SQL', () =>
       runId,
     ]);
     await advanceJob(jobId);
+    expect(boundary.provider).toHaveBeenCalledWith(
+      'tenant-a',
+      'playground.complete',
+      expect.any(Object),
+      { timeoutMs: 120_000 },
+    );
     const [row] = (
       await client.query<{ settings: string }>('SELECT settings FROM workshop_groupchat_runs')
     ).rows;

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Button, iconSizes } from '$lib/components/ui';
+  import { Banner, Button, iconSizes } from '$lib/components/ui';
   import { X } from 'lucide-svelte';
   import * as m from '$lib/paraglide/messages';
   import {
@@ -32,7 +32,13 @@
 </script>
 
 {#each visible as record (record.runId)}
-  <div class="interruption-notice" role="status" aria-live="polite">
+  <Banner
+    label={m.assistant_interruption_title()}
+    tone="warning"
+    presentation="bare"
+    class="interruption-notice"
+    aria-live="polite"
+  >
     <div class="notice-copy">
       <p class="t-label">{m.assistant_interruption_title()}</p>
       <p class="t-caption">
@@ -60,11 +66,11 @@
     >
       <X size={iconSizes.xs} />
     </Button>
-  </div>
+  </Banner>
 {/each}
 
 <style>
-  .interruption-notice {
+  :global(.interruption-notice[data-component='banner']) {
     display: flex;
     align-items: flex-start;
     gap: var(--space-control-gap);

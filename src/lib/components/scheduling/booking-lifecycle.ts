@@ -2,6 +2,7 @@ import { instantDateKey, startOfZonedDate } from '$lib/time/zoned';
 
 export const CLOCK_SOURCE_STATUSES = ['accepted', 'pending'] as const;
 export const TO_CLOSE = 'to_close';
+export const RETIRED_SERVICE_STATUS = 'retired_service';
 export const BOOKING_MIDNIGHT_REASON = 'clock_local_midnight';
 export const LIVE_BOOKING_STATUSES = [...CLOCK_SOURCE_STATUSES, TO_CLOSE] as const;
 

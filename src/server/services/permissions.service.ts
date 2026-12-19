@@ -1,5 +1,10 @@
 import { error } from '@sveltejs/kit';
-import { PERMISSIONS, ALL_SUBRESOURCES, BUSINESS_ACTION_MODULES } from '$lib/permissions';
+import {
+  PERMISSIONS,
+  ALL_SUBRESOURCES,
+  BUSINESS_ACTION_MODULES,
+  FLOW_WRITE_ACTIONS,
+} from '$lib/permissions';
 import { resolveCapabilities, type Capabilities } from './rbac.service';
 import { readNavConfig } from './nav-config.service';
 import { getCoreDb } from '$server/db/pg-client';
@@ -73,6 +78,7 @@ export function capsToLegacyPermissions(caps: Capabilities): string[] {
   add('workspace:manage', caps.can('workspace', 'manage'));
   // business-module view gates (drive nav visibility + the central route guard)
   add('flows:view', caps.can('flows', 'view'));
+  for (const action of FLOW_WRITE_ACTIONS) add(`flows:${action}`, caps.can('flows', action));
   add('marketplace:view', caps.can('marketplace', 'view'));
   add('crm:view', caps.can('crm', 'view'));
   add('finance:view', caps.can('finance', 'view'));

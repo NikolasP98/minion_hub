@@ -4,7 +4,7 @@
   import type { PageData } from './$types';
   import * as m from '$lib/paraglide/messages';
   import { appLocale } from '$lib/utils/format';
-  import { iconSizes, Button, Input, Spinner } from '$lib/components/ui';
+  import { iconSizes, Button, Input, Spinner, DateInput } from '$lib/components/ui';
   import { PublicTaskShell } from '$lib/components/ui/foundations';
 
   let { data }: { data: PageData } = $props();
@@ -354,9 +354,10 @@
           <label for="booking-custom-date" class="text-xs font-medium text-muted">
             {m.sched_book_other_date()}
           </label>
-          <input
+          <DateInput
+            ariaLabel={m.sched_book_other_date()}
+            presentation="bare"
             id="booking-custom-date"
-            type="date"
             bind:value={customDate}
             onchange={loadCustomDay}
             class="h-[var(--control-height-touch)] w-full rounded-[var(--radius-md)] border border-border bg-bg px-3 text-sm text-foreground outline-none transition-[border-color,box-shadow] duration-[var(--duration-fast)] focus-visible:border-focus-ring focus-visible:shadow-[var(--shadow-focus)]"

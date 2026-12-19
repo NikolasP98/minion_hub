@@ -18,6 +18,7 @@
     Select,
     Toggle,
     iconSizes,
+    DateInput,
   } from '$lib/components/ui';
   import type { DropdownItem, SelectOption } from '$lib/components/ui';
   import { FormField } from '$lib/components/ui/foundations';
@@ -540,7 +541,7 @@
   <div class="hr-form">
     <FormField label={m.team_holiday_date()} required>
       {#snippet children(control)}
-        <input {...control} class="hr-date" type="date" bind:value={newDate} />
+        <DateInput presentation="bare" {...control} class="hr-date" bind:value={newDate} />
       {/snippet}
     </FormField>
     <FormField label={m.team_holiday_name()} required>
@@ -562,7 +563,7 @@
     {#if moveTarget}<p class="t-body">{moveTarget.name}</p>{/if}
     <FormField label={m.team_holiday_date()} required>
       {#snippet children(control)}
-        <input {...control} class="hr-date" type="date" bind:value={moveDate} />
+        <DateInput presentation="bare" {...control} class="hr-date" bind:value={moveDate} />
       {/snippet}
     </FormField>
   </div>
@@ -610,12 +611,12 @@
     <div class="hr-inline">
       <FormField label={m.team_period_start()} required>
         {#snippet children(control)}
-          <input {...control} class="hr-date" type="date" bind:value={allocStart} />
+          <DateInput presentation="bare" {...control} class="hr-date" bind:value={allocStart} />
         {/snippet}
       </FormField>
       <FormField label={m.team_period_end()} required>
         {#snippet children(control)}
-          <input {...control} class="hr-date" type="date" bind:value={allocEnd} />
+          <DateInput presentation="bare" {...control} class="hr-date" bind:value={allocEnd} />
         {/snippet}
       </FormField>
     </div>

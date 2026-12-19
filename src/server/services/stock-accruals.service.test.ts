@@ -218,6 +218,33 @@ describe('realizeAccruals', () => {
     expect(db.insert).not.toHaveBeenCalled();
   });
 
+  it('resumeOnly (bare status write) never issues or releases an unconfirmed open accrual', async () => {
+    const { db, resolveSequence } = createMockDb();
+    resolveSequence([
+      [
+        {
+          id: 'a1',
+          itemId: 'i1',
+          qty: '1',
+          qtyConsumption: '1',
+          finProductId: 'p1',
+          warehouseId: 'w1',
+        },
+      ], // open accruals that appeared after the route's precheck
+      [], // findEntryBySource: no draft to resume
+      [], // sale mark: none
+    ]);
+    const r = await realizeAccruals(ctx(db), {
+      source: 'booking',
+      sourceId: 'b1',
+      resumeOnly: true,
+      actor,
+    });
+    expect(r).toEqual({ entry: null, realized: 0, stockWarning: null });
+    expect(db.insert).not.toHaveBeenCalled();
+    expect(db.update).not.toHaveBeenCalled();
+  });
+
   it('no open accruals + no lines → clean no-op', async () => {
     const { db, resolveSequence } = createMockDb();
     resolveSequence([
@@ -396,6 +423,7 @@ describe('restoreAfterSaleVoid (spec 133 R8)', () => {
     const { db, resolveSequence } = createMockDb();
     resolveSequence([
       [{ id: 'a1' }], // reopen … returning
+      [{ status: 'completed', productId: 'p1' }], // booking re-read under the gates
       [
         {
           id: 'a1',
@@ -412,6 +440,16 @@ describe('restoreAfterSaleVoid (spec 133 R8)', () => {
     ]);
     await restoreAfterSaleVoid(ctx(db), [b({ status: 'completed' })], actor);
     expect(db.update).toHaveBeenCalledTimes(2); // reopen, then realize
+  });
+
+  it('a completed appointment whose service changed since the void read issues nothing', async () => {
+    const { db, resolveSequence } = createMockDb();
+    resolveSequence([
+      [{ id: 'a1' }], // reopen … returning
+      [{ status: 'completed', productId: 'p2' }], // corrected under the gates
+    ]);
+    await restoreAfterSaleVoid(ctx(db), [b({ status: 'completed' })], actor);
+    expect(db.update).toHaveBeenCalledTimes(1); // reopen only
   });
 
   it('issuedTwice, cancelled and service-less appointments are left alone', async () => {

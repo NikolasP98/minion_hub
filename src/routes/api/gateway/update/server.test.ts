@@ -107,6 +107,17 @@ describe('POST /api/gateway/update', () => {
     expect(res.status).toBe(200);
   });
 
+  it('action=run: a socket error after dispatch answers accepted (the gateway is restarting)', async () => {
+    mockGatewayCall.mockRejectedValue(new Error('read ECONNRESET (request sent)'));
+    const res = await POST(makeEvent({ action: 'run' }));
+    expect(await res.json()).toEqual({ ok: true, accepted: true });
+  });
+
+  it('action=run: a socket error before dispatch is still an error', async () => {
+    mockGatewayCall.mockRejectedValue(new Error('connect ECONNREFUSED'));
+    await expect(POST(makeEvent({ action: 'run' }))).rejects.toThrow('connect ECONNREFUSED');
+  });
+
   it('400 on missing/invalid action', async () => {
     await expect(POST(makeEvent({}))).rejects.toMatchObject({ status: 400 });
     await expect(POST(makeEvent({ action: 'bogus' }))).rejects.toMatchObject({ status: 400 });

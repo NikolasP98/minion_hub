@@ -54,6 +54,7 @@ export const posSettings = pgTable('pos_settings', {
   /** Spec 148: `'auto'` opens the cashier's shift with the first sale and a
    *  daily job closes it at local midnight; `'manual'` = the open/close dialogs. */
   shiftMode: text('shift_mode').notNull().default('manual'),
+  serviceCorrectionWindowHours: integer('service_correction_window_hours').notNull().default(24),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });

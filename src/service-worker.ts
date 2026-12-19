@@ -11,6 +11,39 @@ const immutable = new Set(
   build.filter((path) => path.startsWith('/_app/immutable/') && !path.endsWith('.html')),
 );
 
+const offlinePage = async () =>
+  (await (await caches.open(cacheName)).match(fallback)) ??
+  new Response('Offline', { status: 503 });
+
+/**
+ * Documents stream through the worker, and fetch() resolves on the headers. A
+ * server that dies mid-response would hand the browser an errored body: Firefox
+ * shows a blank Quirks-mode page ("A ServiceWorker intercepted the request and
+ * encountered an unexpected error"). End the stream instead: bytes already
+ * shown stay; a document with nothing shown yet becomes the fallback page,
+ * which retries on its own.
+ */
+function guardDocument(response: Response): Response {
+  if (!response.body) return response;
+  const reader = response.body.getReader();
+  let shown = false;
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) return controller.close();
+        shown ||= value.byteLength > 0;
+        controller.enqueue(value);
+      } catch {
+        if (!shown) controller.enqueue(new Uint8Array(await (await offlinePage()).arrayBuffer()));
+        controller.close();
+      }
+    },
+    cancel: (reason) => reader.cancel(reason),
+  });
+  return new Response(body, response);
+}
+
 worker.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
@@ -46,12 +79,7 @@ worker.addEventListener('fetch', (event) => {
   )
     return;
   if (request.mode === 'navigate') {
-    event.respondWith(
-      fetch(request, { cache: 'no-store' }).catch(async () => {
-        const offline = await (await caches.open(cacheName)).match(fallback);
-        return offline ?? new Response('Offline', { status: 503 });
-      }),
-    );
+    event.respondWith(fetch(request, { cache: 'no-store' }).then(guardDocument, offlinePage));
     return;
   }
   if (!immutable.has(url.pathname) || url.search) return;

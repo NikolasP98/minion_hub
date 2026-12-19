@@ -1,5 +1,14 @@
 <script lang="ts">
-  import { ChevronDown, ChevronUp, MoreHorizontal, Trash2, Ungroup } from 'lucide-svelte';
+  import {
+    ChevronDown,
+    ChevronUp,
+    MoreHorizontal,
+    RefreshCw,
+    Replace,
+    Trash2,
+    Undo2,
+    Ungroup,
+  } from 'lucide-svelte';
   import { Dropdown, iconSizes } from '$lib/components/ui';
   import * as m from '$lib/paraglide/messages';
 
@@ -13,6 +22,10 @@
     onreorder: (direction: -1 | 1) => void;
     onseparate: () => void;
     onremove: () => void;
+    oncorrect?: () => void;
+    onadopt?: () => void;
+    /** "Deshacer completado": present only for a completed service the user may undo. */
+    onundo?: () => void;
   }
 
   let {
@@ -25,9 +38,21 @@
     onreorder,
     onseparate,
     onremove,
+    oncorrect,
+    onadopt,
+    onundo,
   }: Props = $props();
 
   const items = $derived([
+    ...(oncorrect
+      ? [{ value: 'correct', label: m.sched_correction_title(), icon: RefreshCw, disabled: busy }]
+      : []),
+    ...(onadopt
+      ? [{ value: 'adopt', label: m.sched_correction_adopt(), icon: Replace, disabled: busy }]
+      : []),
+    ...(onundo
+      ? [{ value: 'undo', label: m.sched_undo_complete(), icon: Undo2, disabled: busy }]
+      : []),
     {
       value: 'up',
       label: m.sched_detail_service_move_up(),
@@ -57,6 +82,9 @@
 
   function select(value: string) {
     if (busy) return;
+    if (value === 'correct') oncorrect?.();
+    if (value === 'adopt') onadopt?.();
+    if (value === 'undo') onundo?.();
     if (value === 'up' && !first) onreorder(-1);
     if (value === 'down' && !last) onreorder(1);
     if (value === 'separate' && !onlyService) onseparate();

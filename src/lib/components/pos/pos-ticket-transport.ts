@@ -3,6 +3,7 @@ export interface PosTicketRequest {
     kind: 'service' | 'product';
     finProductId: string | null;
     bookingId: string | null;
+    bookingServiceChange?: { fromProductId: string };
     description: string;
     qty: number;
     unitPrice: number;

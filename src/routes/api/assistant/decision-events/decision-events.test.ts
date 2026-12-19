@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RequestEvent } from '@sveltejs/kit';
 const sink = vi.hoisted(() => ({ capture: vi.fn(), enabled: true }));
+vi.mock('$app/environment', async (original) => ({
+  ...(await original<typeof import('$app/environment')>()),
+  dev: false,
+}));
 vi.mock('$env/dynamic/public', () => ({
   env: {
     get PUBLIC_POSTHOG_KEY() {

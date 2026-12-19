@@ -12,7 +12,13 @@ import { posPackageRedemptions, posTicketLines, posTickets } from '$server/db/pg
 import { finInvoices } from '$server/db/pg-finance-schema';
 import type { CoreCtx } from '$server/auth/core-ctx';
 
-const effects = vi.hoisted(() => ({ release: vi.fn(), realize: vi.fn(), audit: vi.fn() }));
+const effects = vi.hoisted(() => ({
+  release: vi.fn(),
+  realize: vi.fn(),
+  audit: vi.fn(),
+  plan: vi.fn(),
+  replace: vi.fn(),
+}));
 vi.mock('$server/db/with-org-core', () => ({
   // Real PostgreSQL transaction/rollback; role/RLS has its own native fixture.
   withOrgCore: (ctx: CoreCtx, fn: Parameters<CoreCtx['db']['transaction']>[0]) =>
@@ -22,6 +28,8 @@ vi.mock('./scheduling-slots.service', () => ({ serviceRulesOf: () => undefined }
 vi.mock('$server/events/emit', () => ({ emitHubEvent: async () => {} }));
 vi.mock('./stock-accruals.service', () => ({
   accrueConsumption: vi.fn(),
+  planBookingReservationInTx: effects.plan,
+  replaceOpenBookingReservationInTx: effects.replace,
   releaseAccruals: effects.release,
   realizeAccruals: effects.realize,
 }));
@@ -64,6 +72,8 @@ beforeEach(async () => {
   vi.clearAllMocks();
   effects.audit.mockResolvedValue(undefined);
   effects.release.mockResolvedValue(0);
+  effects.plan.mockResolvedValue([]);
+  effects.replace.mockResolvedValue(undefined);
   await client.exec(
     'TRUNCATE sched_bookings, sched_booking_status_log, sched_resources, sched_event_types, fin_invoices, pos_package_redemptions, pos_tickets, pos_ticket_lines',
   );
@@ -76,7 +86,7 @@ beforeEach(async () => {
     [resource, ctx.tenantId, replacement],
   );
   await client.query(
-    'INSERT INTO sched_event_types (id,org_id,before_buffer,after_buffer) VALUES ($1,$2,0,0)',
+    'INSERT INTO sched_event_types (id,org_id,before_buffer,after_buffer,active) VALUES ($1,$2,0,0,true)',
     [eventType, ctx.tenantId],
   );
 });
@@ -89,6 +99,20 @@ async function row() {
   ).rows[0];
 }
 describe('atomic booking changes', () => {
+  it('refuses a completed booking service change through ordinary PATCH without writing', async () => {
+    await client.query("update sched_bookings set status = 'completed' where id = $1", [id]);
+    await client.query('insert into sched_event_types (id,org_id) values ($1,$2)', [
+      missing,
+      ctx.tenantId,
+    ]);
+    const before = await row();
+    await expect(
+      patchBooking(ctx, id, { eventTypeId: missing, title: 'Changed' }),
+    ).rejects.toMatchObject({ code: 'use_service_correction' });
+    expect(await row()).toEqual(before);
+    expect(effects.replace).not.toHaveBeenCalled();
+  });
+
   it('rejects a compound PATCH without realizing stock or changing the booking', async () => {
     const before = await row();
     const request = new Request('https://fixture.invalid/api/scheduling/bookings/' + id, {
@@ -154,7 +178,7 @@ describe('atomic booking changes', () => {
     expect(result.status).toBe('cancelled');
     expect(effects.release).toHaveBeenCalledOnce();
   });
-  it('keeps the POS-owned stock marks through a calendar move and service edit', async () => {
+  it('keeps POS-owned stock marks through a move and refuses an ordinary service edit', async () => {
     const mark = {
       ticketId: missing,
       humanId: 'POS-2026-00001',
@@ -166,7 +190,7 @@ describe('atomic booking changes', () => {
       JSON.stringify({ issuedAtSale: mark, issuedTwice: mark }),
     ]);
     await client.query(
-      'INSERT INTO sched_event_types (id,org_id,before_buffer,after_buffer) VALUES ($1,$2,0,0)',
+      'INSERT INTO sched_event_types (id,org_id,before_buffer,after_buffer,active) VALUES ($1,$2,0,0,true)',
       [missing, ctx.tenantId],
     );
     const later = new Date('2026-09-12T16:00:00Z');
@@ -175,15 +199,20 @@ describe('atomic booking changes', () => {
       end: new Date('2026-09-12T17:00:00Z'),
     });
     expect(moved.startTime).toEqual(later);
+    await expect(
+      updateBooking(ctx, id, {
+        eventTypeId: missing,
+        metadata: { note: 'Service updated', issuedAtSale: null, issuedTwice: null },
+      }),
+    ).rejects.toMatchObject({ code: 'use_service_correction' });
     const edited = await updateBooking(ctx, id, {
-      eventTypeId: missing,
-      metadata: { note: 'Service updated', issuedAtSale: null, issuedTwice: null },
+      metadata: { note: 'Metadata updated', issuedAtSale: null, issuedTwice: null },
     });
-    expect(edited.eventTypeId).toBe(missing);
+    expect(edited.eventTypeId).toBe(eventType);
     expect(edited.metadata).toEqual({
       issuedAtSale: mark,
       issuedTwice: mark,
-      note: 'Service updated',
+      note: 'Metadata updated',
     });
   });
   // Spec 116 slice 5 (FR-009, FR-011, FR-012) on real SQL.

@@ -21,7 +21,7 @@
   import { registerForm } from '$lib/assistant/forms';
   import { fuzzyFind } from '$lib/assistant/fuzzy';
   import { SELLABLE_FORM } from '$lib/assistant/catalog';
-  import type { SaveStatus } from '$lib/records/save-status.svelte';
+  import { SaveOutcomeError, type SaveStatus } from '$lib/records/save-status.svelte';
   import { tryUseActions } from '$lib/services/actions/context';
   import {
     requireOk,
@@ -161,6 +161,8 @@
   const kind = $derived<'product' | 'service'>(source === 'service' ? 'service' : 'product');
   const allStockItems = $derived([...createdStockItems, ...stockItems]);
   let rows = $state<{ itemId: string; qtyPerUnit: string; note: string }[]>([]);
+  /** The rows as last stored: what a refused save rolls back to. */
+  let storedRows: { itemId: string; qtyPerUnit: string; note: string }[] = [];
   let tagIds = $state<string[]>([]);
   let busy = $state(false);
   const actions = tryUseActions();
@@ -212,12 +214,23 @@
     source = e ? (e.kind === 'product' ? 'product' : 'service') : 'service';
     existingItemId = '';
     uom = 'unit';
-    rows = e
+    const seeded = e
       ? consumption
           .filter((c) => c.finProductId === e.productId)
           .map((c) => ({ itemId: c.itemId, qtyPerUnit: String(c.qtyPerUnit), note: c.note ?? '' }))
       : [];
+    rows = seeded;
+    storedRows = seeded.map((r) => ({ ...r }));
     tagIds = e?.tags ?? [];
+  });
+
+  // The edit route reuses this editor across products: on a switch, the previous
+  // product's saves no longer speak for this page (reset also fences their runs).
+  let statusProductId: string | undefined;
+  $effect(() => {
+    const id = editing?.productId;
+    if (statusProductId !== undefined && id !== statusProductId) saveStatus?.reset();
+    statusProductId = id;
   });
 
   // Auto-suggest the code from the name until the user edits it manually.
@@ -254,7 +267,9 @@
   function addRow(item: StockItemOption) {
     const remembered = rememberCreatedItem(item);
     if (rows.some((row) => row.itemId === remembered.id)) return;
-    rows = [...rows, { itemId: remembered.id, qtyPerUnit: '', note: '' }];
+    // Starts at 1 so the pick itself stores a row (same as CompositionEditor);
+    // a blank start was dropped from the save while "Guardado" showed (2026-12-17).
+    rows = [...rows, { itemId: remembered.id, qtyPerUnit: '1', note: '' }];
     autosaveConsumption();
   }
   function removeRow(idx: number) {
@@ -265,6 +280,17 @@
       the picker's checkmarks and the form's row list stay one shared truth. */
   function removeRowByItem(item: StockItemOption) {
     rows = rows.filter((row) => row.itemId !== item.id);
+    autosaveConsumption();
+  }
+
+  /** Owner rule 2026-12-17: "cleared qtys should default to zero". Blank, invalid
+   *  and negative quantities count as 0 (a stored 0 deducts nothing). */
+  function qtyOf(row: { qtyPerUnit: unknown }): number {
+    const n = Number(row.qtyPerUnit);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  }
+  function setQty(row: { qtyPerUnit: string }) {
+    row.qtyPerUnit = String(qtyOf(row)); // the field shows what is saved
     autosaveConsumption();
   }
 
@@ -374,7 +400,10 @@
         ? m.pos_catalog_code_taken()
         : d.code === 'kind_has_services'
           ? m.pos_catalog_kind_has_services()
-          : (d.error ?? `Failed (${res.status})`),
+          : d.code === 'package_service_consumption'
+            ? m.pos_catalog_package_consumption_blocked()
+            : (d.error ?? `Failed (${res.status})`),
+      d.code,
     );
   }
 
@@ -422,12 +451,10 @@
   // note here would silently blank it on every save.
   function consumptionPayload() {
     return rows
-      .filter(
-        (r) => r.itemId && String(r.qtyPerUnit ?? '').trim() !== '' && Number(r.qtyPerUnit) >= 0,
-      )
+      .filter((r) => r.itemId)
       .map((r) => ({
         itemId: r.itemId,
-        qtyPerUnit: Number(r.qtyPerUnit),
+        qtyPerUnit: qtyOf(r),
         note: r.note.trim() || null,
       }));
   }
@@ -474,8 +501,27 @@
   function autosaveConsumption() {
     if (!editing || !saveStatus) return;
     const productId = editing.productId;
-    const consumption = consumptionPayload();
-    void saveStatus.run(() => saveSellable(productId, { consumption })).catch(() => {});
+    // The edit route reuses this editor across products: a save queued for one never runs,
+    // or touches the list, once the editor shows another.
+    const isCurrent = () => editing?.productId === productId;
+    // Built when the save runs, not when it is queued: a Retry sends what the list shows.
+    const save = async () => {
+      const sent = rows.map((r) => ({ ...r, qtyPerUnit: String(qtyOf(r)) }));
+      const consumption = consumptionPayload();
+      try {
+        await saveSellable(productId, { consumption });
+      } catch (e) {
+        // A business rule refused the whole list before any write (a package does not
+        // re-declare its included service's insumo): show what is stored, as CompositionEditor does.
+        if (e instanceof MutationRejected && e.code === 'package_service_consumption') {
+          if (isCurrent()) rows = storedRows.map((r) => ({ ...r }));
+          throw new SaveOutcomeError('error', e.message);
+        }
+        throw e;
+      }
+      if (isCurrent()) storedRows = sent;
+    };
+    void saveStatus.run(save, { isCurrent }).catch(() => {});
   }
 
   function autosaveTags(ids: string[]) {
@@ -748,7 +794,7 @@
               step="0.01"
               placeholder={`${m.pos_catalog_qty_per_unit()} (${unitLabel(row.itemId)})`}
               bind:value={row.qtyPerUnit}
-              onchange={() => autosaveConsumption()}
+              onchange={() => setQty(row)}
             />
             <Input
               size="sm"

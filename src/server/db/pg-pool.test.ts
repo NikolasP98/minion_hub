@@ -32,23 +32,33 @@ describe('getPgClient', () => {
       .__minionHubPgPoolReset;
   });
 
-  test('holdUntilPoolIdle outlives the idle timeout after the LAST request, one shared promise', async () => {
+  test('every request holds the isolate for the idle timeout after it, even under steady traffic', async () => {
+    // Vercel counts a request's waitUntil work against its 300 s limit. A hold
+    // shared by all requests and re-armed by each one never settled while
+    // /ingest and /api/shell/counts kept polling: "Task timed out after 300
+    // seconds" on responses that had already returned 200.
     vi.useFakeTimers();
     try {
       const pg = await import('./pg-pool');
       const { holdUntilPoolIdle } = await import('./pool-idle-hold');
       expect(holdUntilPoolIdle()).toBeNull(); // no pool, nothing to drain
       pg.getPgClient();
-      let settled = false;
-      const first = holdUntilPoolIdle()!;
-      void first.then(() => (settled = true));
-      await vi.advanceTimersByTimeAsync(15_000);
-      expect(holdUntilPoolIdle()).toBe(first); // a new request extends the same hold
+      const settled: boolean[] = [];
+      const track = (hold: Promise<void> | null) => {
+        const index = settled.push(false) - 1;
+        void hold!.then(() => (settled[index] = true));
+      };
+      track(holdUntilPoolIdle());
+      for (let second = 10; second <= 40; second += 10) {
+        await vi.advanceTimersByTimeAsync(10_000);
+        track(holdUntilPoolIdle()); // traffic never pauses for 22 s
+      }
+      // t = 40 s: the first request (t = 0) and the second (t = 10) are released.
+      expect(settled).toEqual([true, true, false, false, false]);
       await vi.advanceTimersByTimeAsync(21_000);
-      expect(settled).toBe(false); // 36 s total, but only 21 s since the last request
+      expect(settled.at(-1)).toBe(false); // the last request still covers the idle close
       await vi.advanceTimersByTimeAsync(1_000);
-      expect(settled).toBe(true);
-      expect(holdUntilPoolIdle()).not.toBe(first);
+      expect(settled.every(Boolean)).toBe(true);
     } finally {
       vi.useRealTimers();
     }

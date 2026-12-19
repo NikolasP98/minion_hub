@@ -3,6 +3,543 @@
   "generatedFrom": "src/lib/routes/component-design-registry.ts",
   "components": [
     {
+      "id": "feedback.banner",
+      "import": "import { Banner } from '$lib/components/ui';",
+      "source": "src/lib/components/ui/Banner.svelte",
+      "summary": "An inline, named notice that stays in the reading flow next to the affected content.",
+      "keywords": ["notice", "alert", "warning", "status", "inline banner"],
+      "props": [
+        {
+          "name": "aria-label",
+          "type": "string",
+          "required": "conditional",
+          "description": "Native spelling of `ariaLabel`."
+        },
+        {
+          "name": "aria-labelledby",
+          "type": "string",
+          "required": "conditional",
+          "description": "Native spelling of `labelledBy`, for callers that hand out ARIA attributes (a form-field wrapper)."
+        },
+        {
+          "name": "ariaLabel",
+          "type": "string",
+          "required": "conditional",
+          "description": "Name for assistive technology when nothing on screen names the field."
+        },
+        {
+          "name": "children",
+          "type": "Snippet<[]>",
+          "required": true
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": "conditional",
+          "description": "Visible label above the control."
+        },
+        {
+          "name": "labelledBy",
+          "type": "string",
+          "required": "conditional",
+          "description": "Id of a visible label elsewhere on screen (for example a column header)."
+        },
+        {
+          "name": "presentation",
+          "type": "\"banner\" | \"bare\"",
+          "required": false,
+          "default": "'banner'"
+        },
+        {
+          "name": "tone",
+          "type": "\"danger\" | \"info\" | \"success\" | \"warning\"",
+          "required": false,
+          "default": "'info'"
+        },
+        {
+          "name": "urgent",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        }
+      ],
+      "variants": {
+        "tone": ["info", "success", "warning", "danger"],
+        "presentation": ["banner", "bare"]
+      },
+      "states": ["status", "alert"],
+      "tokenRoles": ["color.info.*", "color.warning.*", "color.success.*", "color.danger.*"],
+      "a11y": {
+        "role": "status by default, alert when urgent",
+        "name": "required by FieldName, reuse the visible title when available",
+        "focus": "does not steal focus; any child controls keep their native tab order"
+      },
+      "do": [
+        "Use warning or danger for an actionable problem, and reserve urgent for immediate errors"
+      ],
+      "dont": ["Use it as a page header or a temporary toast"],
+      "example": "foundations-staticprimitives--banner",
+      "replaces": ["hand-made inline notices"]
+    },
+    {
+      "id": "navigation.collapsible",
+      "import": "import { Collapsible } from '$lib/components/ui';",
+      "source": "src/lib/components/ui/Collapsible.svelte",
+      "summary": "A native named disclosure with optional custom summary content and bindable open state.",
+      "keywords": ["details", "summary", "disclosure", "expand", "collapse", "accordion"],
+      "props": [
+        {
+          "name": "children",
+          "type": "Snippet<[]>",
+          "required": true
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "group",
+          "type": "string",
+          "required": false,
+          "description": "Shared name gives a set of disclosures native mutually exclusive behavior."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": true,
+          "description": "The disclosure's accessible name and fallback summary content."
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "required": false,
+          "default": "false",
+          "bindable": true
+        },
+        {
+          "name": "presentation",
+          "type": "\"bare\" | \"panel\"",
+          "required": false,
+          "default": "'panel'"
+        },
+        {
+          "name": "summary",
+          "type": "Snippet<[]>",
+          "required": false
+        },
+        {
+          "name": "summaryClass",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        }
+      ],
+      "variants": {
+        "presentation": ["panel", "bare"]
+      },
+      "states": ["collapsed", "expanded", "focus-visible"],
+      "tokenRoles": ["color.surface-1", "color.border-default", "space.card"],
+      "a11y": {
+        "role": "native summary disclosure button",
+        "name": "a label is required; custom visual summary content can include a count or icon",
+        "keys": ["Enter or Space: toggle the disclosure", "Tab: move through expanded content"],
+        "focus": "stays on the summary while toggling"
+      },
+      "do": ["Use group to pair mutually exclusive disclosures, such as an FAQ"],
+      "dont": ["Put another button or link inside the summary"],
+      "example": "foundations-staticprimitives--disclosure",
+      "replaces": ["hand-made details/summary disclosures"]
+    },
+    {
+      "id": "content.code-block",
+      "import": "import { CodeBlock } from '$lib/components/ui';",
+      "source": "src/lib/components/ui/CodeBlock.svelte",
+      "summary": "Preserves whitespace in a named code or tool-output region and displays a code string as text.",
+      "keywords": ["code", "preformatted", "logs", "json", "tool output"],
+      "props": [
+        {
+          "name": "aria-label",
+          "type": "string",
+          "required": "conditional",
+          "description": "Native spelling of `ariaLabel`."
+        },
+        {
+          "name": "aria-labelledby",
+          "type": "string",
+          "required": "conditional",
+          "description": "Native spelling of `labelledBy`, for callers that hand out ARIA attributes (a form-field wrapper)."
+        },
+        {
+          "name": "ariaLabel",
+          "type": "string",
+          "required": "conditional",
+          "description": "Name for assistive technology when nothing on screen names the field."
+        },
+        {
+          "name": "children",
+          "type": "Snippet<[]>",
+          "required": "conditional"
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "code",
+          "type": "string",
+          "required": "conditional"
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": "conditional",
+          "description": "Visible label above the control."
+        },
+        {
+          "name": "labelledBy",
+          "type": "string",
+          "required": "conditional",
+          "description": "Id of a visible label elsewhere on screen (for example a column header)."
+        },
+        {
+          "name": "presentation",
+          "type": "\"bare\" | \"block\"",
+          "required": false,
+          "default": "'block'"
+        },
+        {
+          "name": "wrap",
+          "type": "boolean",
+          "required": false,
+          "default": "false",
+          "description": "Keep a long line on one line with horizontal scrolling by default."
+        }
+      ],
+      "variants": {
+        "presentation": ["block", "bare"]
+      },
+      "states": ["wrap", "scroll"],
+      "tokenRoles": ["color.surface-2", "color.border-default", "type.mono"],
+      "a11y": {
+        "role": "region containing native preformatted code",
+        "name": "required by FieldName, normally the visible heading above the block",
+        "focus": "no custom keyboard handler"
+      },
+      "do": ["Pass a code string for escaped text, or a snippet for trusted rendered markup"],
+      "dont": ["Use it as an editable code field"],
+      "example": "foundations-staticprimitives--tool-output",
+      "replaces": ["hand-made preformatted tool outputs"]
+    },
+    {
+      "id": "content.kbd",
+      "import": "import { Kbd } from '$lib/components/ui';",
+      "source": "src/lib/components/ui/Kbd.svelte",
+      "summary": "Displays the key or chord in a shortcut hint using native keyboard-input markup.",
+      "keywords": ["keyboard", "keycap", "shortcut", "hotkey", "kbd"],
+      "props": [
+        {
+          "name": "children",
+          "type": "Snippet<[]>",
+          "required": "conditional"
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "presentation",
+          "type": "\"bare\" | \"keycap\"",
+          "required": false,
+          "default": "'keycap'"
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "required": "conditional"
+        }
+      ],
+      "variants": {
+        "presentation": ["keycap", "bare"]
+      },
+      "states": ["keycap", "bare"],
+      "tokenRoles": ["color.surface-3", "color.border-default", "type.mono"],
+      "a11y": {
+        "role": "native keyboard input text",
+        "name": "requires visible key text or a child snippet",
+        "focus": "not interactive and not a tab stop"
+      },
+      "do": ["Keep the action description near the key or chord"],
+      "dont": ["Use it as a replacement for a Button or create a keyboard handler on the keycap"],
+      "example": "foundations-staticprimitives--keys",
+      "replaces": ["hand-made kbd keycaps"]
+    },
+    {
+      "id": "navigation.stepper",
+      "import": "import { Stepper } from '$lib/components/ui';",
+      "source": "src/lib/components/ui/Stepper.svelte",
+      "summary": "Named sequence of setup steps with a bindable active index and linked panels.",
+      "keywords": ["steps", "wizard", "progress", "step indicator"],
+      "props": [
+        {
+          "name": "children",
+          "type": "Snippet<[StepsApi<PropTypes>]>",
+          "required": true
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "linear",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "step",
+          "type": "number",
+          "required": false,
+          "default": "0",
+          "bindable": true
+        },
+        {
+          "name": "steps",
+          "type": "readonly { title: string; }[]",
+          "required": true
+        }
+      ],
+      "variants": {},
+      "states": ["current", "completed", "upcoming", "linear"],
+      "tokenRoles": ["color.accent", "color.on-accent", "color.border"],
+      "a11y": {
+        "role": "named tablist with step tabs and their linked tabpanels",
+        "name": "required label describes the entire sequence; each step title names its tab",
+        "keys": [
+          "Arrow Left/Right or Home/End: select the adjacent or outer step in a non-linear flow",
+          "Tab: leave the step list for the current panel"
+        ],
+        "focus": "moves with non-linear keyboard navigation; linear flows provide separate actions"
+      },
+      "do": [
+        "Render a panel with getContentProps for every step and keep form validation in the flow"
+      ],
+      "dont": ["Use step triggers to bypass a validation requirement in a linear flow"],
+      "example": "foundations-navigationprimitives--steps",
+      "replaces": ["direct Zag steps chrome in multi-step forms"]
+    },
+    {
+      "id": "navigation.tree-list",
+      "import": "import { TreeList } from '$lib/components/ui';",
+      "source": "src/lib/components/ui/TreeList.svelte",
+      "summary": "Named, single-selection hierarchical list backed by a Zag tree collection.",
+      "keywords": ["tree", "files", "hierarchy", "directory", "expand"],
+      "props": [
+        {
+          "name": "children",
+          "type": "Snippet<[TreeViewApi<PropTypes, object>]>",
+          "required": false
+        },
+        {
+          "name": "collection",
+          "type": "TreeCollection<object>",
+          "required": true
+        },
+        {
+          "name": "expandedValue",
+          "type": "string[]",
+          "required": false,
+          "default": "[]",
+          "bindable": true
+        },
+        {
+          "name": "focusedValue",
+          "type": "string",
+          "required": false,
+          "default": "null",
+          "bindable": true
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "onExpandedChange",
+          "type": "(details: ExpandedChangeDetails<object>) => void",
+          "required": false
+        },
+        {
+          "name": "onSelectionChange",
+          "type": "(details: SelectionChangeDetails<object>) => void",
+          "required": false
+        },
+        {
+          "name": "selectedValue",
+          "type": "string[]",
+          "required": false,
+          "default": "[]",
+          "bindable": true
+        }
+      ],
+      "variants": {},
+      "states": ["expanded", "collapsed", "selected", "focus-visible"],
+      "tokenRoles": ["color.text-primary", "color.surface-2", "color.accent"],
+      "a11y": {
+        "role": "tree with treeitems and nested groups",
+        "name": "required label describes the tree; the collection supplies item names",
+        "keys": [
+          "Arrow Up/Down or Home/End: navigate visible items",
+          "Arrow Right/Left: expand, collapse, or move between levels",
+          "Enter or Space: select a leaf or toggle a branch"
+        ],
+        "focus": "one tab stop represents the focused tree item"
+      },
+      "do": ["Use stable unique values and apply all Zag props when supplying custom rows"],
+      "dont": ["Use a tree for controls or content without a hierarchy"],
+      "example": "foundations-navigationprimitives--files",
+      "replaces": ["direct Zag tree root and list wrappers"]
+    },
+    {
+      "id": "navigation.link",
+      "import": "import { Link } from '$lib/components/ui';",
+      "source": "src/lib/components/ui/Link.svelte",
+      "summary": "Native destination link with an underlined inline default and a bare option for existing record layouts.",
+      "keywords": ["anchor", "navigation", "href", "record link", "external link"],
+      "props": [
+        {
+          "name": "aria-current",
+          "type": "\"step\" | \"date\" | \"page\" | \"time\" | Booleanish | \"location\"",
+          "required": false,
+          "description": "Indicates the element that represents the current item within a container or set of related elements."
+        },
+        {
+          "name": "aria-describedby",
+          "type": "string",
+          "required": false,
+          "description": "Identifies the element (or elements) that describes the object."
+        },
+        {
+          "name": "aria-label",
+          "type": "string",
+          "required": false,
+          "description": "Defines a string value that labels the current element."
+        },
+        {
+          "name": "aria-labelledby",
+          "type": "string",
+          "required": false,
+          "description": "Identifies the element (or elements) that labels the current element."
+        },
+        {
+          "name": "children",
+          "type": "Snippet<[]>",
+          "required": "conditional"
+        },
+        {
+          "name": "class",
+          "type": "ClassValue",
+          "required": false
+        },
+        {
+          "name": "download",
+          "type": "string | boolean",
+          "required": false
+        },
+        {
+          "name": "href",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "hreflang",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onclick",
+          "type": "MouseEventHandler<HTMLAnchorElement>",
+          "required": false
+        },
+        {
+          "name": "onkeydown",
+          "type": "KeyboardEventHandler<HTMLAnchorElement>",
+          "required": false
+        },
+        {
+          "name": "onpointerdown",
+          "type": "PointerEventHandler<HTMLAnchorElement>",
+          "required": false
+        },
+        {
+          "name": "presentation",
+          "type": "\"bare\" | \"inline\"",
+          "required": false,
+          "default": "'inline'"
+        },
+        {
+          "name": "referrerpolicy",
+          "type": "\"\" | \"no-referrer\" | \"no-referrer-when-downgrade\" | \"origin\" | \"origin-when-cross-origin\" | \"same-origin\" | \"strict-origin\" | \"strict-origin-when-cross-origin\" | \"unsafe-url\"",
+          "required": false
+        },
+        {
+          "name": "rel",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "target",
+          "type": "HTMLAttributeAnchorTarget",
+          "required": false
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "required": "conditional"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": false
+        }
+      ],
+      "variants": {
+        "presentation": ["inline", "bare"]
+      },
+      "states": ["focus-visible"],
+      "tokenRoles": ["color.link", "space.0-5"],
+      "a11y": {
+        "role": "native link",
+        "name": "supply meaningful visible text or a snippet; name icon-only snippets with aria-label",
+        "keys": ["Enter: follow the destination", "Tab: move to the next control"],
+        "focus": "uses the native tab order and the application focus ring"
+      },
+      "do": [
+        "Keep a real href so browser actions like copying a link and opening it in a new tab work",
+        "Use the bare presentation if the parent owns an existing link style"
+      ],
+      "dont": ["Use a link for a command with no destination; use Button instead"],
+      "example": "foundations-link--inline",
+      "replaces": ["hand-made inline and record anchor wrappers"]
+    },
+    {
       "id": "primitive.button",
       "import": "import { Button } from '@minion-stack/ui';",
       "source": "@minion-stack/ui/dist/Button.svelte",
@@ -747,6 +1284,330 @@
       "replaces": ["raw <input type=\"number\">", "Input type=\"number\""]
     },
     {
+      "id": "form.date-input",
+      "import": "import { DateInput } from '$lib/components/ui';",
+      "source": "src/lib/components/ui/DateInput.svelte",
+      "summary": "Binds a native local date, date and time, or month string. The optional Zag day calendar shares the date-only value with the native field. An empty control binds an empty string.",
+      "keywords": ["date", "month", "calendar", "datetime-local", "date picker"],
+      "props": [
+        {
+          "name": "aria-label",
+          "type": "string",
+          "required": "conditional",
+          "description": "Native spelling of `ariaLabel`."
+        },
+        {
+          "name": "aria-labelledby",
+          "type": "string",
+          "required": "conditional",
+          "description": "Native spelling of `labelledBy`, for callers that hand out ARIA attributes (a form-field wrapper)."
+        },
+        {
+          "name": "ariaLabel",
+          "type": "string",
+          "required": "conditional",
+          "description": "Name for assistive technology when nothing on screen names the field."
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''",
+          "description": "Classes for the native control."
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "kind",
+          "type": "\"date\" | \"datetime-local\" | \"month\"",
+          "required": false,
+          "default": "'date'"
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": "conditional",
+          "description": "Visible label above the control."
+        },
+        {
+          "name": "labelledBy",
+          "type": "string",
+          "required": "conditional",
+          "description": "Id of a visible label elsewhere on screen (for example a column header)."
+        },
+        {
+          "name": "max",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "min",
+          "type": "string",
+          "required": false,
+          "description": "Inclusive bounds in the same format as the value."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onblur",
+          "type": "FocusEventHandler<HTMLInputElement>",
+          "required": false
+        },
+        {
+          "name": "onchange",
+          "type": "ChangeEventHandler<HTMLInputElement>",
+          "required": false
+        },
+        {
+          "name": "oninput",
+          "type": "FormEventHandler<HTMLInputElement>",
+          "required": false
+        },
+        {
+          "name": "onkeydown",
+          "type": "KeyboardEventHandler<HTMLInputElement>",
+          "required": false
+        },
+        {
+          "name": "onValueChange",
+          "type": "(value: string) => void",
+          "required": false,
+          "description": "Whenever the native field or calendar changes the selected value."
+        },
+        {
+          "name": "picker",
+          "type": "\"calendar\" | \"native\"",
+          "required": false,
+          "default": "'native'",
+          "description": "Opt into the shared date-only calendar. Other kinds use their native UI."
+        },
+        {
+          "name": "presentation",
+          "type": "\"bare\" | \"field\"",
+          "required": false,
+          "default": "'field'"
+        },
+        {
+          "name": "readonly",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "required",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "size",
+          "type": "\"md\" | \"sm\"",
+          "required": false,
+          "default": "'md'"
+        },
+        {
+          "name": "step",
+          "type": "number | \"any\"",
+          "required": false,
+          "description": "Step in the native unit, such as seconds for a time."
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": false,
+          "default": "''",
+          "bindable": true,
+          "description": "The browser's normalized date or time string, or an empty string (bindable)."
+        }
+      ],
+      "variants": {
+        "kind": ["date", "datetime-local", "month"],
+        "picker": ["native", "calendar"],
+        "presentation": ["field", "bare"],
+        "size": ["sm", "md"]
+      },
+      "states": ["empty", "filled", "focus-visible", "disabled", "readonly", "invalid"],
+      "tokenRoles": ["color.field.*", "space.control.*", "radius.control", "type.body"],
+      "a11y": {
+        "role": "native date control, with an optional calendar grid",
+        "name": "required by FieldName: label, labelledBy, ariaLabel, or the native ARIA spelling",
+        "keys": [
+          "Tab and arrow keys: native date segments",
+          "Enter on the calendar button: open the optional day grid",
+          "Arrow keys or Page Up / Down in the grid: navigate days or months",
+          "Enter in the grid: select a date. Escape closes the calendar"
+        ],
+        "focus": "native field focus, with the calendar taking focus while navigating dates"
+      },
+      "do": [
+        "Use `bind:value` to read a local string without converting time zones",
+        "Use `kind=\"month\"` or `kind=\"datetime-local\"` when the value is not just a day",
+        "Use `presentation=\"bare\"` to keep existing field styles"
+      ],
+      "dont": [
+        "Hand-write <input type=\"date\"> (lint: raw-date-input)",
+        "Use the calendar picker for month-only or date-time fields"
+      ],
+      "example": "atoms-inputs-dateinput--default",
+      "replaces": ["raw date, datetime-local and month inputs"]
+    },
+    {
+      "id": "form.time-input",
+      "import": "import { TimeInput } from '$lib/components/ui';",
+      "source": "src/lib/components/ui/TimeInput.svelte",
+      "summary": "Binds a local time of day with native platform time segments and time picker. An empty control binds an empty string.",
+      "keywords": ["time", "time picker", "clock time", "schedule"],
+      "props": [
+        {
+          "name": "aria-label",
+          "type": "string",
+          "required": "conditional",
+          "description": "Native spelling of `ariaLabel`."
+        },
+        {
+          "name": "aria-labelledby",
+          "type": "string",
+          "required": "conditional",
+          "description": "Native spelling of `labelledBy`, for callers that hand out ARIA attributes (a form-field wrapper)."
+        },
+        {
+          "name": "ariaLabel",
+          "type": "string",
+          "required": "conditional",
+          "description": "Name for assistive technology when nothing on screen names the field."
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''",
+          "description": "Classes for the native control."
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": "conditional",
+          "description": "Visible label above the control."
+        },
+        {
+          "name": "labelledBy",
+          "type": "string",
+          "required": "conditional",
+          "description": "Id of a visible label elsewhere on screen (for example a column header)."
+        },
+        {
+          "name": "max",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "min",
+          "type": "string",
+          "required": false,
+          "description": "Inclusive bounds in the same format as the value."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": false
+        },
+        {
+          "name": "onblur",
+          "type": "FocusEventHandler<HTMLInputElement>",
+          "required": false
+        },
+        {
+          "name": "onchange",
+          "type": "ChangeEventHandler<HTMLInputElement>",
+          "required": false
+        },
+        {
+          "name": "oninput",
+          "type": "FormEventHandler<HTMLInputElement>",
+          "required": false
+        },
+        {
+          "name": "onkeydown",
+          "type": "KeyboardEventHandler<HTMLInputElement>",
+          "required": false
+        },
+        {
+          "name": "presentation",
+          "type": "\"bare\" | \"field\"",
+          "required": false
+        },
+        {
+          "name": "readonly",
+          "type": "boolean",
+          "required": false
+        },
+        {
+          "name": "required",
+          "type": "boolean",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "size",
+          "type": "\"md\" | \"sm\"",
+          "required": false
+        },
+        {
+          "name": "step",
+          "type": "number | \"any\"",
+          "required": false,
+          "description": "Step in the native unit, such as seconds for a time."
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "required": false,
+          "description": "The browser's normalized date or time string, or an empty string (bindable)."
+        }
+      ],
+      "variants": {
+        "presentation": ["field", "bare"],
+        "size": ["sm", "md"]
+      },
+      "states": ["empty", "filled", "focus-visible", "disabled", "readonly", "invalid"],
+      "tokenRoles": ["color.field.*", "space.control.*", "radius.control", "type.body"],
+      "a11y": {
+        "role": "native time control",
+        "name": "required by FieldName: label, labelledBy, ariaLabel, or the native ARIA spelling",
+        "keys": ["Tab and arrow keys: native time segments"],
+        "focus": "native; follows browser and platform conventions"
+      },
+      "do": [
+        "Set `min`, `max`, and numeric `step` in seconds when the caller restricts time slots",
+        "Use `presentation=\"bare\"` to keep existing field styles"
+      ],
+      "dont": ["Hand-write <input type=\"time\"> (lint: raw-date-input)"],
+      "example": "atoms-inputs-timeinput--default",
+      "replaces": ["raw <input type=\"time\">"]
+    },
+    {
       "id": "primitive.textarea",
       "import": "import { Textarea } from '@minion-stack/ui';",
       "source": "@minion-stack/ui/dist/Textarea.svelte",
@@ -1401,7 +2262,7 @@
       "dont": [
         "Generate ids yourself or with an instance counter",
         "Put a radio or checkbox group in it: use form.fieldset",
-        "Hand-write a date or time <input> outside it: until S7 adds DateInput/TimeInput it is counted either way (lint: raw-date-input), and here it at least gets its name"
+        "Hand-write a date or time <input>: use form.date-input or form.time-input with the supplied control props"
       ],
       "example": "atoms-forms-field--with-error",
       "replaces": ["local label + error markup"]

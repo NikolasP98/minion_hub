@@ -99,7 +99,8 @@ const LEGACY_MODULE_VARS = [
   {
     key: 'MINION_HUB_ACTION_BOOKING_COMPLETE',
     path: '/api/gateway/actions/booking-complete',
-    description: 'Mark a booking complete.',
+    description:
+      'Mark a booking complete: call with confirm:false to preview, then confirm:true echoing the preview completionRevision.',
   },
   {
     key: 'MINION_HUB_ACTION_CONTACT_TAG',

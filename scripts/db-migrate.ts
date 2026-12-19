@@ -24,6 +24,7 @@
  */
 import postgres from 'postgres';
 import { applyHubMigration } from './db-migrate-core';
+import { inspectMigrationVersions, warnLegacyVersions } from './db-migration-versions';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,7 +35,6 @@ const MIGRATIONS_DIR = join(
   'supabase',
   'migrations',
 );
-const versionOf = (file: string) => file.replace(/_.*/, '');
 
 // ── guard: only touch prod on a production build or an explicit manual run ──
 if (process.env.VERCEL_ENV !== 'production' && process.env.FORCE_DB_MIGRATE !== '1') {
@@ -49,9 +49,9 @@ if (!url) {
   process.exit(1);
 }
 
-const files = readdirSync(MIGRATIONS_DIR)
-  .filter((f) => f.endsWith('.sql'))
-  .sort();
+// Validate the whole checkout before opening any database connection.
+const versions = inspectMigrationVersions(readdirSync(MIGRATIONS_DIR));
+warnLegacyVersions(versions);
 
 const sql = postgres(url, { prepare: false, max: 1, onnotice: () => {} });
 try {
@@ -60,8 +60,7 @@ try {
   const applied = new Set(rows.map((r) => r.version));
 
   let count = 0;
-  for (const file of files) {
-    const ver = versionOf(file);
+  for (const [ver, [file]] of versions) {
     if (applied.has(ver)) continue;
     const body = readFileSync(join(MIGRATIONS_DIR, file), 'utf8');
     console.log(`db:migrate — applying ${ver} (${file})…`);

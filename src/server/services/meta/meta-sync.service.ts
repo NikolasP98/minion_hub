@@ -66,7 +66,12 @@ import {
   startMetaJobExecution,
   type MetaJobExecution,
 } from './meta-sync-execution';
-import { parseResume, serializeResume, cursorAfterPage } from './meta-sync-cursor';
+import {
+  parseResume,
+  serializeResume,
+  cursorAfterPage,
+  hasAdsCursorProgress,
+} from './meta-sync-cursor';
 export { sanitizeGraphPagingUrl } from './meta-sync-cursor';
 import {
   recordPostMediaInTransaction,
@@ -621,6 +626,8 @@ async function latestAdInsightDate(ctx: CoreCtx, adAccountId: string): Promise<s
 type SliceResult = {
   cursor: string | null;
   counts: Record<string, number | string[]>;
+  /** A provider error parked this window for retry, not forward progress. */
+  retrying?: true;
   tokenExpired?: boolean;
   /** Which connection's token actually expired — only `syncPosts` can span more than one (see runJob). */
   expiredConnectionId?: string;
@@ -982,6 +989,7 @@ async function syncAds(
             return {
               cursor: serializeResume({ i, cs: windows[w].since, f: priorFails + 1 }),
               counts,
+              retrying: true,
             };
           }
           counts.accountsSkipped++;
@@ -1332,19 +1340,22 @@ export async function listConnectedOrgIds(): Promise<string[]> {
 // Dispatcher
 // ---------------------------------------------------------------------------
 
-/** Claim `jobId` and advance one bounded, generation-owned slice. */
-export async function runJob(ctx: CoreCtx, jobId: string): Promise<void> {
+export type MetaSyncOutcome = 'advanced' | 'succeeded' | 'retrying' | 'skipped' | 'failed';
+
+/** Claim `jobId` and report what the generation-owned slice actually committed. */
+export async function runJob(ctx: CoreCtx, jobId: string): Promise<MetaSyncOutcome> {
   const ownerId = randomUUID();
   const job = await claimJob(ctx, jobId, ownerId);
-  if (!job) return;
+  if (!job) return 'skipped';
   const lease = leaseFor(job);
   const execution = startMetaJobExecution(ctx, job, lease);
+  const failJob = async (error: string): Promise<MetaSyncOutcome> => {
+    const settled = await settleJob(ctx, lease, { status: 'failed', error });
+    return settled ? 'failed' : 'skipped';
+  };
   try {
     const candidates = await getUsableConnections(ctx);
-    if (candidates.length === 0) {
-      await settleJob(ctx, lease, { status: 'failed', error: 'no meta connection' });
-      return;
-    }
+    if (candidates.length === 0) return await failJob('no meta connection');
 
     // Each connection ages independently. Every status/token write compares
     // the exact snapshot read here, so another job kind or a user disconnect wins.
@@ -1378,10 +1389,7 @@ export async function runJob(ctx: CoreCtx, jobId: string): Promise<void> {
       }
       usable.push(connection);
     }
-    if (usable.length === 0) {
-      await settleJob(ctx, lease, { status: 'failed', error: 'token_expired' });
-      return;
-    }
+    if (usable.length === 0) return await failJob('token_expired');
 
     // Jobs are org+kind scoped; posts can span FLB and IG-Login connections.
     const assets = (await listAssets(ctx)).filter(
@@ -1400,10 +1408,7 @@ export async function runJob(ctx: CoreCtx, jobId: string): Promise<void> {
     if (job.kind === 'ads' || job.kind === 'posts') {
       const decrypted = primary ? (tokensByConnection.get(primary.id) ?? null) : null;
       if (decrypted) primaryToken = decrypted;
-      else if (job.kind === 'ads') {
-        await settleJob(ctx, lease, { status: 'failed', error: 'token decrypt failed' });
-        return;
-      }
+      else if (job.kind === 'ads') return await failJob('token decrypt failed');
     }
 
     let result: SliceResult;
@@ -1412,20 +1417,13 @@ export async function runJob(ctx: CoreCtx, jobId: string): Promise<void> {
     else if (job.kind === 'ads') result = await syncAds(ctx, execution, primaryToken, assets, job);
     else if (job.kind === 'messages' || job.kind === 'messages_tail')
       result = await syncMessages(ctx, execution, assets, job, tokensByConnection);
-    else {
-      await settleJob(ctx, lease, {
-        status: 'failed',
-        error: `unknown job kind: ${job.kind}`,
-      });
-      return;
-    }
+    else return await failJob(`unknown job kind: ${job.kind}`);
 
     if (result.tokenExpired) {
       const expiredId = result.expiredConnectionId ?? primary?.id;
       const expired = usable.find((connection) => connection.id === expiredId);
       if (expired) await markConnectionStatus(ctx, execution, expired, 'expired');
-      await settleJob(ctx, lease, { status: 'failed', error: 'token_expired' });
-      return;
+      return await failJob('token_expired');
     }
 
     const settled = await settleJob(ctx, lease, {
@@ -1433,13 +1431,18 @@ export async function runJob(ctx: CoreCtx, jobId: string): Promise<void> {
       pageCursor: result.cursor,
       countsDelta: result.counts,
     });
-    if (settled) await bustSocialsCache(ctx.tenantId);
+    if (!settled) return 'skipped';
+    await bustSocialsCache(ctx.tenantId);
+    if (!result.cursor) return 'succeeded';
+    if (result.retrying) return 'retrying';
+    const progressed =
+      job.kind === 'ads'
+        ? hasAdsCursorProgress(job.pageCursor, result.cursor)
+        : result.cursor !== job.pageCursor;
+    return progressed ? 'advanced' : 'retrying';
   } catch (error) {
-    if (isMetaOwnershipLost(error) || execution.signal.aborted) return;
-    await settleJob(ctx, lease, {
-      status: 'failed',
-      error: sanitizeError(error) || 'sync failed',
-    });
+    if (isMetaOwnershipLost(error) || execution.signal.aborted) return 'skipped';
+    return await failJob(sanitizeError(error) || 'sync failed');
   } finally {
     await execution.stop();
   }

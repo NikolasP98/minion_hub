@@ -23,12 +23,15 @@
   import { locale } from '$lib/state/ui/locale.svelte';
   import { loadAndApplyServerPreferences } from '$lib/state/ui/preference-sync.svelte';
   import { installInterceptor } from '$lib/utils/console-interceptor';
+  import { notifyNewVersion } from '$lib/state/ui/new-version';
   import { createActionRuntime } from '$lib/services/actions/runtime.svelte';
   import { provideActions } from '$lib/services/actions/context';
   import { createNavigationTracker } from '$lib/services/actions/navigation';
   import FinanceSyncMonitor from '$lib/components/finance/FinanceSyncMonitor.svelte';
   import DesktopTitlebar from '$lib/components/layout/DesktopTitlebar.svelte';
   import GlobalActivity from '$lib/components/layout/GlobalActivity.svelte';
+  import { navigationAction } from '$lib/services/actions/navigation';
+  import { refreshServedScreen } from '$lib/shell/screen-cache.svelte';
 
   // Vercel telemetry (analytics + speed insights) is injected lazily from
   // +layout.ts — it was previously ALSO injected here, double-loading the
@@ -46,6 +49,12 @@
   });
 
   $effect(() => syncPhoneCookie(phone.current));
+
+  // A screen shown from its last copy refreshes in place; the activity bar shows it is updating.
+  afterNavigate((nav) => {
+    const refresh = refreshServedScreen(nav.to?.url);
+    if (refresh) actions.start(navigationAction, refresh);
+  });
 
   const isVoxelized = $derived(theme.preset.id === 'voxelized');
 
@@ -94,6 +103,11 @@
       }
     });
   }
+
+  // Ask once to reload when a newer build is deployed; never reload by itself.
+  $effect(() => {
+    if (updated.current) untrack(notifyNewVersion);
+  });
 
   onMount(async () => {
     installInterceptor();

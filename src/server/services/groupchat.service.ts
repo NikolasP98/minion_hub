@@ -10,7 +10,7 @@
 
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
-import { gatewayCall } from '$lib/server/gateway-rpc';
+import { gatewayCallForOrg } from '$lib/server/gateway-rpc';
 import { getCoreDb } from '$server/db/pg-client';
 import {
   workshopGroupchatAgents,
@@ -149,16 +149,17 @@ function transcriptAsMessages(
 }
 
 async function callModel(
+  orgId: string,
   provider: string,
   modelId: string,
   system: string,
   messages: { role: 'user'; content: string }[],
 ): Promise<{ text: string; latencyMs?: number; tokens?: number; costUsd?: number }> {
-  const res = await gatewayCall<{
+  const res = await gatewayCallForOrg<{
     text: string;
     latencyMs?: number;
     usage?: { output?: number; cost?: { total?: number } };
-  }>('playground.complete', { provider, modelId, system, messages }, { timeoutMs: 120_000 });
+  }>(orgId, 'playground.complete', { provider, modelId, system, messages }, { timeoutMs: 120_000 });
   return {
     text: res.text ?? '',
     latencyMs: res.latencyMs,
@@ -390,7 +391,7 @@ async function advanceGroupchatStep(job: BgJob, execution: JobExecution): Promis
   execution.signal.throwIfAborted();
   let output: Awaited<ReturnType<typeof callModel>>;
   try {
-    output = await callModel(agent.provider, agent.modelId, system, transcript);
+    output = await callModel(job.tenantId, agent.provider, agent.modelId, system, transcript);
   } catch {
     // Do not expose unsanitized gateway errors or pretend a timeout means no call.
     return execution.withOwnership(async (tx) => {

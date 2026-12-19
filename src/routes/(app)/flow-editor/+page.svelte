@@ -2,6 +2,7 @@
   import { appLocale } from '$lib/utils/format';
   import { recordPathSegment } from '$lib/utils/record-path';
   import { goto } from '$lib/navigation';
+  import { canAct } from '$lib/access/can.svelte';
   import { page } from '$app/state';
   import { onMount } from 'svelte';
   import { Plus, Workflow } from 'lucide-svelte';
@@ -9,13 +10,15 @@
   import FlowGroupSection from '$lib/components/flow-editor/FlowGroupSection.svelte';
   import MasterFlowsSection from '$lib/components/flow-editor/MasterFlowsSection.svelte';
   import { sendRequest } from '$lib/services/gateway.svelte';
+  import { conn } from '$lib/state/gateway/connection.svelte';
   import { sortGroups, type FlowGroupMeta } from '$lib/flows/groups';
   import { SvelteMap } from 'svelte/reactivity';
-  import { iconSizes, Button, PageHeader } from '$lib/components/ui';
+  import { iconSizes, Badge, Button, PageHeader } from '$lib/components/ui';
   import AsyncBoundary from '$lib/components/ui/foundations/AsyncBoundary.svelte';
   import PageBody from '$lib/components/ui/foundations/PageBody.svelte';
   import PageShell from '$lib/components/ui/foundations/PageShell.svelte';
   import { fetchJson } from '$lib/api/fetch-json';
+  import { FLOW_ORG_HEADER } from '$lib/flows/editor-scope';
 
   type FlowMeta = {
     id: string;
@@ -39,6 +42,9 @@
   let pluginTemplates = $state<Record<string, Template[]>>({});
   let loading = $state(true);
   let createError = $state<string | null>(null);
+  const canCreate = $derived(canAct('flows', 'create'));
+  const canEdit = $derived(canAct('flows', 'edit'));
+  const canDelete = $derived(canAct('flows', 'delete'));
   let loadError = $state<string | null>(null);
 
   onMount(async () => {
@@ -61,7 +67,20 @@
     }
   });
 
+  // A reconcile that failed (an org switch closes the socket it was sent on) runs again on the next connect.
+  let reconcileOnConnect = false;
+  $effect(() => {
+    if (conn.connected && reconcileOnConnect) {
+      reconcileOnConnect = false;
+      reconcile();
+    }
+  });
+
+  const currentOrgId = () => (page.data as { activeOrgId?: string | null }).activeOrgId ?? null;
+
   async function loadAll() {
+    // A list that arrives after an org switch belongs to the previous org: drop it.
+    const orgId = currentOrgId();
     loading = true;
     loadError = null;
     try {
@@ -69,16 +88,22 @@
         fetchJson<{ flows: FlowMeta[] }>('/api/flows'),
         fetchJson<{ groups: FlowGroupMeta[] }>('/api/flow-groups'),
       ]);
+      if (currentOrgId() !== orgId) return;
       flows = flowResult.flows;
       groups = groupResult.groups;
     } catch (error) {
-      loadError = error instanceof Error ? error.message : m.common_error();
+      if (currentOrgId() === orgId) {
+        loadError = error instanceof Error ? error.message : m.common_error();
+      }
     } finally {
-      loading = false;
+      if (currentOrgId() === orgId) loading = false;
     }
   }
 
   async function reconcile() {
+    if (!canAct('flows', 'create') && !canAct('flows', 'edit')) return;
+    // The template list belongs to the org that asked for it, not the one that is current on arrival.
+    const orgId = currentOrgId();
     try {
       const res = (await sendRequest('flows.templates.list', {})) as {
         plugins?: FlowPluginGroup[];
@@ -90,6 +115,7 @@
           edges: unknown[];
         }[];
       } | null;
+      if (currentOrgId() !== orgId) return;
       let plugins: FlowPluginGroup[] = res?.plugins ?? [];
       if (plugins.length === 0 && res?.templates?.length) {
         const byPlugin = new SvelteMap<string, Template[]>();
@@ -106,6 +132,7 @@
         }));
       }
       pluginTemplates = Object.fromEntries(plugins.map((p) => [p.pluginId, p.templates]));
+      if (!canAct('flows', 'edit')) return;
       const out = await fetchJson<{
         groupsCreated?: number;
         flowsSeeded?: number;
@@ -114,7 +141,10 @@
         groupsUpdated?: number;
       }>('/api/flows/reconcile', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(orgId ? { [FLOW_ORG_HEADER]: orgId } : {}),
+        },
         body: JSON.stringify({ plugins }),
       });
       if (
@@ -127,7 +157,7 @@
         await loadAll();
       }
     } catch {
-      // gateway not connected yet — reconcile next visit
+      reconcileOnConnect = true;
     }
   }
 
@@ -138,6 +168,7 @@
   }
 
   async function handleCreate(groupId: string | null) {
+    if (!canAct('flows', 'create')) return;
     createError = null;
     try {
       const name = `Flow ${new Date().toLocaleDateString(appLocale())}`;
@@ -153,6 +184,7 @@
   }
 
   async function handleDeleteFlow(flow: { id: string }) {
+    if (!canAct('flows', 'delete')) return;
     createError = null;
     try {
       await fetchJson(`/api/flows/${recordPathSegment(flow.id)}`, { method: 'DELETE' });
@@ -163,6 +195,7 @@
   }
 
   async function handleNewGroup() {
+    if (!canAct('flows', 'create')) return;
     const name = prompt(m.flow_groupNamePrompt());
     if (!name) return;
     createError = null;
@@ -179,6 +212,7 @@
   }
 
   async function handleRenameGroup(group: FlowGroupMeta) {
+    if (!canAct('flows', 'edit')) return;
     const name = prompt(m.flow_groupNamePrompt(), group.name);
     if (!name) return;
     createError = null;
@@ -195,6 +229,7 @@
   }
 
   async function handleDeleteGroup(group: FlowGroupMeta) {
+    if (!canAct('flows', 'delete')) return;
     createError = null;
     try {
       await fetchJson(`/api/flow-groups/${group.id}`, { method: 'DELETE' });
@@ -209,16 +244,22 @@
   <PageHeader title={m.flow_title()} subtitle={m.flow_canvasLabel()}>
     {#snippet leading()}<Workflow size={iconSizes.md} aria-hidden="true" />{/snippet}
     {#snippet primaryActions()}
-      <Button variant="primary" size="sm" onclick={() => handleCreate(null)}>
-        {#snippet icon()}<Plus size={iconSizes.sm} aria-hidden="true" />{/snippet}
-        {m.flow_newFlow()}
-      </Button>
+      {#if canCreate}
+        <Button variant="primary" size="sm" onclick={() => handleCreate(null)}>
+          {#snippet icon()}<Plus size={iconSizes.sm} aria-hidden="true" />{/snippet}
+          {m.flow_newFlow()}
+        </Button>
+      {/if}
     {/snippet}
     {#snippet secondaryActions()}
-      <Button variant="secondary" size="sm" onclick={handleNewGroup}>
-        {#snippet icon()}<Plus size={iconSizes.sm} aria-hidden="true" />{/snippet}
-        {m.flow_newGroup()}
-      </Button>
+      {#if canCreate}
+        <Button variant="secondary" size="sm" onclick={handleNewGroup}>
+          {#snippet icon()}<Plus size={iconSizes.sm} aria-hidden="true" />{/snippet}
+          {m.flow_newGroup()}
+        </Button>
+      {:else if !canEdit && !canDelete}
+        <Badge variant="neutral" size="sm">{m.flow_readOnly()}</Badge>
+      {/if}
     {/snippet}
   </PageHeader>
 
@@ -235,20 +276,26 @@
         : loadError
           ? { kind: 'error', title: m.common_error(), description: loadError, retry: loadAll }
           : flows.length === 0 && groups.length === 0
-            ? { kind: 'empty', title: m.flow_noFlows(), description: m.flow_createFirst() }
+            ? {
+                kind: 'empty',
+                title: m.flow_noFlows(),
+                description: canCreate ? m.flow_createFirst() : undefined,
+              }
             : { kind: 'ready' }}
     >
       {#snippet emptyAction()}
-        <Button variant="primary" size="sm" onclick={() => handleCreate(null)}
-          >{m.flow_newFlow()}</Button
-        >
+        {#if canCreate}
+          <Button variant="primary" size="sm" onclick={() => handleCreate(null)}
+            >{m.flow_newFlow()}</Button
+          >
+        {/if}
       {/snippet}
       <FlowGroupSection
         title={m.flow_myFlows()}
         kind="my"
         flows={ungrouped}
-        onNewBlank={() => handleCreate(null)}
-        onDeleteFlow={handleDeleteFlow}
+        onNewBlank={canCreate ? () => handleCreate(null) : undefined}
+        onDeleteFlow={canDelete ? handleDeleteFlow : undefined}
       />
       {#each orderedGroups as group (group.id)}
         <FlowGroupSection
@@ -259,10 +306,11 @@
           disabled={group.disabled}
           flows={flowsIn(group.id)}
           templates={group.pluginId ? (pluginTemplates[group.pluginId] ?? []) : []}
-          onNewBlank={group.pluginId ? undefined : () => handleCreate(group.id)}
-          onDeleteFlow={handleDeleteFlow}
-          onRenameGroup={() => handleRenameGroup(group)}
-          onDeleteGroup={() => handleDeleteGroup(group)}
+          onNewBlank={canCreate && !group.pluginId ? () => handleCreate(group.id) : undefined}
+          onDeleteFlow={canDelete ? handleDeleteFlow : undefined}
+          onRenameGroup={canEdit ? () => handleRenameGroup(group) : undefined}
+          onDeleteGroup={canDelete ? () => handleDeleteGroup(group) : undefined}
+          canCreateFromTemplate={canCreate}
           onChanged={loadAll}
         />
       {/each}

@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { keys, tags } from '@minion-stack/cache';
 import { effectiveModuleEnabled } from '$lib/modules/availability';
 import { loadSystemAgentVMs } from '$lib/server/system-agents/registry';
 import type { CoreCtx } from '$server/auth/core-ctx';
@@ -9,7 +8,9 @@ import { bothEnabled, isModuleEnabled, listModuleStates } from './modules.servic
 import { listOrgApps, setOrgApp } from './org-apps.service';
 
 const f = vi.hoisted(() => ({
-  cached: vi.fn((_key: unknown, _options: unknown, run: () => unknown) => run()),
+  read: vi.fn((_org: string, _domains: readonly string[], _key: string, run: () => unknown) =>
+    run(),
+  ),
   invalidate: vi.fn(async (_tags: readonly string[]) => {}),
   select: vi.fn(),
   insert: vi.fn(),
@@ -20,9 +21,9 @@ const f = vi.hoisted(() => ({
 }));
 vi.mock('@minion-stack/cache', async (original) => ({
   ...(await original<typeof import('@minion-stack/cache')>()),
-  cached: f.cached,
   invalidateTags: f.invalidate,
 }));
+vi.mock('./org-data-version', () => ({ versionedRead: f.read }));
 vi.mock('$server/db/with-org-core', () => ({
   withOrgCore: async (_ctx: unknown, run: (tx: unknown) => unknown) =>
     run({ select: f.select, insert: f.insert, delete: f.delete }),
@@ -38,7 +39,6 @@ vi.mock('$lib/server/artifacts/store', () => ({
 }));
 
 const ctx = { db: {} as CoreCtx['db'], tenantId: 'org-a' };
-const appTags = [...tags.tenantDomain(ctx.tenantId, 'apps')];
 const appsRows = vi.fn();
 
 beforeEach(() => {
@@ -67,11 +67,7 @@ describe('org app service', () => {
   it('reads the scoped app keys in a cache separate from module and plan state', async () => {
     expect(await listOrgApps(ctx)).toEqual(['clinic', 'extras']);
     expect(appsRows).toHaveBeenCalledOnce();
-    expect(f.cached).toHaveBeenCalledWith(
-      keys.hub('org-apps', { t: ctx.tenantId }),
-      { ttl: '5m', swr: '1m', tags: appTags },
-      expect.any(Function),
-    );
+    expect(f.read).toHaveBeenCalledWith(ctx.tenantId, ['shell'], 'org-apps', expect.any(Function));
   });
 
   it.each(['empty', 'unreadable'])(
@@ -124,10 +120,9 @@ describe('org app service', () => {
     expect(before.agents).toContain('scheduling.reminders');
     appsRows.mockResolvedValue([{ app: 'extras' }]);
     expect(await listOrgApps(ctx)).toEqual(['extras']);
-    f.cached.mockClear();
+    f.read.mockClear();
     expect(await readers()).toEqual(before);
-    expect(
-      f.cached.mock.calls.every(([key]) => key === keys.hub('module-states', { t: ctx.tenantId })),
-    ).toBe(true);
+    expect(f.read.mock.calls.map(([, , key]) => key)).toContain('module-states');
+    expect(f.read.mock.calls.every(([, , key]) => key === 'module-states')).toBe(true);
   });
 });

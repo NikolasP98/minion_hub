@@ -4,6 +4,7 @@
   import type { NodeProps } from '@xyflow/svelte';
   import type { LLMNodeData } from '$lib/state/features/flow-editor.svelte';
   import {
+    canEditFlow,
     flowEditorState,
     setNodes,
     openNodeContextMenu,
@@ -94,6 +95,7 @@
   {/if}
 
   <Select
+    disabled={!canEditFlow()}
     ariaLabel={m.common_model()}
     size="sm"
     class="text-[length:var(--font-size-telemetry)] bg-bg3 border border-border rounded px-1 py-0.5 text-foreground"

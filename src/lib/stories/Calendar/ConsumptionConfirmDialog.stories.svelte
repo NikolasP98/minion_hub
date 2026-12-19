@@ -3,8 +3,8 @@
   import { fn } from 'storybook/test';
   import ConsumptionConfirmDialog from '$lib/components/scheduling/ConsumptionConfirmDialog.svelte';
 
-  // The dialog reads `/api/stock/accruals` and `/api/stock/consumption` itself.
-  // Storybook serves no API, so each story answers those two reads (and the
+  // The dialog reads its completion preview (`GET …/[id]/complete`) itself.
+  // Storybook serves no API, so each story answers that read (and the
   // completion POST) with a fixed body for as long as it is shown.
   type Answer = { accruals: unknown[]; issuedAtSale?: unknown };
   function serve(accruals: Answer, consumption: unknown[]) {
@@ -13,8 +13,13 @@
       globalThis.fetch = async (input, init) => {
         const url = String(input);
         if (init?.method === 'POST') return Response.json({ ok: true, stockWarning: null });
-        if (url.startsWith('/api/stock/accruals')) return Response.json(accruals);
-        if (url.startsWith('/api/stock/consumption')) return Response.json(consumption);
+        if (url.endsWith('/complete'))
+          return Response.json({
+            completionRevision: 'c1.story',
+            issuedAtSale: accruals.issuedAtSale ?? null,
+            accruals: accruals.accruals,
+            defaults: consumption,
+          });
         return real(input, init);
       };
       return () => {

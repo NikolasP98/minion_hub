@@ -468,7 +468,7 @@
           class="shrink-0 text-xs font-medium px-1.5 py-0.5 rounded-full {channel.replies ===
           'bound'
             ? 'bg-accent/10 text-link'
-            : 'bg-muted text-muted-foreground'}"
+            : 'border border-border bg-bg3 text-muted-foreground'}"
           title={channel.replies === 'bound'
             ? m.channel_modeBoundHint()
             : m.channel_modeReceiveOnlyHint()}

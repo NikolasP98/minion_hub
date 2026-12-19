@@ -1,7 +1,7 @@
 <script lang="ts">
   import { recordPathSegment } from '$lib/utils/record-path';
   import { page } from '$app/state';
-  import { onMount } from 'svelte';
+  import { untrack } from 'svelte';
   import { createBackNav } from '$lib/nav/back-nav.svelte';
   import FlowCanvas from '$lib/components/flow-editor/FlowCanvas.svelte';
   import FlowSidebar from '$lib/components/flow-editor/FlowSidebar.svelte';
@@ -9,6 +9,19 @@
   import { hasFeature } from '$lib/access/premium';
   import {
     flowEditorState,
+    canEditFlow,
+    beginFlowProposalApply,
+    clearFlowProposalPreview,
+    commitFlowProposal,
+    previewFlowProposal,
+    captureFlowScope,
+    captureFlowWriteAcknowledgement,
+    downloadFlowDrafts,
+    flowDraftRecoveryAvailable,
+    flowScopeHeaders,
+    isFlowScopeCurrent,
+    isFlowScopeVisible,
+    markDirty,
     loadFlow,
     deleteNode,
     duplicateNode,
@@ -18,6 +31,12 @@
     setNodes,
     setEdges,
   } from '$lib/state/features/flow-editor.svelte';
+  import { ApiError } from '$lib/api/fetch-json';
+  import {
+    FLOW_ACTOR_HEADER,
+    FLOW_VERSION_CONFLICT,
+    type FlowProposal,
+  } from '$lib/flows/editor-scope';
   import { diffFlow } from '$lib/flows/flow-diff';
   import { coordinateFlowActivation } from '$lib/flows/flow-activation';
   import type { WorkingFlow } from '$lib/flows/flow-ops';
@@ -25,7 +44,7 @@
   import { isAdmin } from '$lib/state/features/user.svelte';
   import type { TriggerNodeData, ScheduleNodeData } from '$lib/state/features/flow-editor.svelte';
   import ConsolePanel from '$lib/components/flow-editor/ConsolePanel.svelte';
-  import { sendRequest } from '$lib/services/gateway.svelte';
+  import { captureGatewayRequests } from '$lib/services/gateway-rpc';
   import { ArrowLeft, Copy, PanelLeft, Sparkles, Trash2 } from 'lucide-svelte';
   import { iconSizes, Badge, Button, Input, PageHeader } from '$lib/components/ui';
   import AsyncBoundary from '$lib/components/ui/foundations/AsyncBoundary.svelte';
@@ -37,10 +56,13 @@
   import { floatingLayer } from '$lib/components/ui/floating-layer.svelte';
   const back = createBackNav('/flow-editor', m.flow_backToFlows);
   const flowId = $derived(page.params.id);
+  const canEdit = $derived(canEditFlow());
   let flowLoading = $state(true);
   let loadError = $state<string | null>(null);
   let operationError = $state<string | null>(null);
-  let isActivating = $state(false);
+  type EditorScope = NonNullable<ReturnType<typeof captureFlowScope>>;
+  let activation = $state.raw<EditorScope | null>(null);
+  const isActivating = $derived(!!activation && isFlowScopeVisible(activation));
   let paletteOpen = $state(false);
   let copilotOpen = $state(false);
   const hasTrigger = $derived(
@@ -50,8 +72,15 @@
   );
 
   async function handleActivate() {
-    if (isActivating || !flowEditorState.flowId) return;
-    isActivating = true;
+    const scope = captureFlowScope();
+    if (!canEditFlow() || activation || !scope) return;
+    const requestGateway = captureGatewayRequests([
+      'flows.schedule.register',
+      'flows.schedule.unregister',
+      'flows.trigger.register',
+      'flows.trigger.unregister',
+    ]);
+    activation = scope;
     operationError = null;
     try {
       const previousActive = flowEditorState.flowActive;
@@ -70,14 +99,14 @@
           if (scheduleNode) {
             const sd = scheduleNode.data as ScheduleNodeData;
             if (active) {
-              await sendRequest('flows.schedule.register', {
-                flowId: flowEditorState.flowId,
+              await requestGateway('flows.schedule.register', {
+                flowId: scope.flowId,
                 every: sd.every,
                 unit: sd.unit,
                 atTime: sd.atTime,
               });
             } else {
-              await sendRequest('flows.schedule.unregister', { flowId: flowEditorState.flowId });
+              await requestGateway('flows.schedule.unregister', { flowId: scope.flowId });
             }
             return;
           }
@@ -85,77 +114,111 @@
           if (!triggerNode) return;
           const td = triggerNode.data as TriggerNodeData;
           if (active) {
-            await sendRequest('flows.trigger.register', {
-              flowId: flowEditorState.flowId,
+            await requestGateway('flows.trigger.register', {
+              flowId: scope.flowId,
               event: td.event,
               deliverResponse: td.deliverResponse,
               ...triggerChannelFilter(td),
               filterAgentId: td.filterAgentId,
             });
           } else {
-            await sendRequest('flows.trigger.unregister', { flowId: flowEditorState.flowId });
+            await requestGateway('flows.trigger.unregister', { flowId: scope.flowId });
           }
         },
         persist: async (active) => {
-          await jsonMutation<{ ok: boolean }>({
-            input: `/api/flows/${recordPathSegment(flowEditorState.flowId)}`,
+          if (!isFlowScopeCurrent(scope) || !canEditFlow()) throw new Error(m.common_error());
+          const acknowledge = captureFlowWriteAcknowledgement(scope);
+          await jsonMutation({
+            input: `/api/flows/${recordPathSegment(scope.flowId)}`,
             init: {
               method: 'PUT',
-              headers: { 'Content-Type': 'application/json' },
+              headers: flowScopeHeaders(scope),
               body: JSON.stringify({ active }),
             },
+            onSuccess: acknowledge,
           });
         },
       });
       // Local UI commits only after both systems agree.
-      flowEditorState.flowActive = newActive;
+      if (isFlowScopeVisible(scope)) flowEditorState.flowActive = newActive;
     } catch (error) {
-      operationError = mutationErrorMessage(error, m.common_error());
+      if (isFlowScopeVisible(scope)) operationError = mutationErrorMessage(error, m.common_error());
     } finally {
-      isActivating = false;
+      activation = null;
     }
   }
 
-  async function hydrateFlow() {
+  async function hydrateFlow(id: string, signal: AbortSignal) {
     flowLoading = true;
     loadError = null;
     try {
-      await loadFlow(flowId!);
+      await loadFlow(id, signal);
     } catch (e) {
-      loadError = e instanceof Error ? e.message : m.common_error();
+      if (!signal.aborted) loadError = e instanceof Error ? e.message : m.common_error();
     } finally {
-      flowLoading = false;
+      if (!signal.aborted) flowLoading = false;
     }
   }
 
-  onMount(hydrateFlow);
+  let retryLoad = $state(0);
+  $effect(() => {
+    const id = flowId;
+    // Refetch the saved graph on a route, org or permission change.
+    void page.data.activeOrgId;
+    void page.data.user?.id;
+    void canEdit;
+    void retryLoad;
+    if (!id) return;
+    const abort = new AbortController();
+    untrack(() => {
+      backup = null;
+      operationError = null;
+      paletteOpen = false;
+      copilotOpen = false;
+      void hydrateFlow(id, abort.signal);
+    });
+    return () => abort.abort();
+  });
 
   function handleNameInput(e: Event) {
+    if (!canEditFlow()) return;
     flowEditorState.flowName = (e.target as HTMLInputElement).value;
-    flowEditorState.isDirty = true;
+    markDirty();
   }
 
   // ── Flow copilot (admin or flow owner) ──────────────────────────────────────
   const currentUserId = $derived((page.data as { user?: { id?: string } }).user?.id ?? null);
   // Spec 043: the copilot is a model call; not rendered for an org without `ai`.
   const canCopilot = $derived(
-    hasFeature('ai') &&
+    canEdit &&
+      hasFeature('ai') &&
       (isAdmin.value ||
         (!!flowEditorState.flowOwnerId && flowEditorState.flowOwnerId === currentUserId)),
   );
 
   let backup: WorkingFlow | null = null;
 
-  function onPreview(proposed: WorkingFlow | null) {
-    if (!proposed) {
+  function copilotHeaders(scope: EditorScope) {
+    return { ...flowScopeHeaders(scope), [FLOW_ACTOR_HEADER]: scope.actorId ?? '' };
+  }
+
+  function isCopilotVisible(scope: EditorScope) {
+    return flowId === scope.flowId && isFlowScopeVisible(scope) && canEditFlow() && canCopilot;
+  }
+
+  function onPreview(scope: EditorScope, proposal: FlowProposal | null) {
+    if (!isCopilotVisible(scope) || flowEditorState.graphWriteHeld) return false;
+    if (!proposal) {
+      clearFlowProposalPreview();
       if (backup) {
         setNodes(backup.nodes);
         setEdges(backup.edges);
         backup = null;
       }
       flowEditorState.previewDiff = null;
-      return;
+      return true;
     }
+    const proposed = proposal.flow;
     if (!backup) backup = { nodes: [...flowEditorState.nodes], edges: [...flowEditorState.edges] };
     flowEditorState.previewDiff = diffFlow(backup, proposed);
     // Merge backup ∪ proposed so removed items still render (as red-ringed ghosts).
@@ -163,73 +226,111 @@
     for (const n of proposed.nodes) nById.set(n.id, n);
     const eById = new Map(backup.edges.map((e) => [e.id, e]));
     for (const e of proposed.edges) eById.set(e.id, e);
-    setNodes([...nById.values()]);
-    setEdges([...eById.values()]);
+    previewFlowProposal(proposal.baseUpdatedAt, [...nById.values()], [...eById.values()]);
+    return true;
   }
 
-  async function onApply(proposed: WorkingFlow) {
+  async function onApply(scope: EditorScope, proposal: FlowProposal) {
+    if (!isCopilotVisible(scope)) return false;
+    const finish = beginFlowProposalApply(scope, proposal);
+    if (!finish) return false;
     operationError = null;
+    let result: unknown;
     try {
-      await jsonMutation<{ ok: boolean }>({
-        input: `/api/flows/${recordPathSegment(flowEditorState.flowId)}`,
+      result = await jsonMutation({
+        input: `/api/flows/${recordPathSegment(scope.flowId)}`,
         init: {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ nodes: proposed.nodes, edges: proposed.edges }),
-        },
-        onSuccess: () => {
-          setNodes(proposed.nodes);
-          setEdges(proposed.edges);
-          flowEditorState.previewDiff = null;
-          backup = null;
+          headers: copilotHeaders(scope),
+          body: JSON.stringify({
+            nodes: proposal.flow.nodes,
+            edges: proposal.flow.edges,
+            expectedUpdatedAt: proposal.baseUpdatedAt,
+          }),
         },
       });
-      return true;
     } catch (error) {
-      // Keep the proposal preview and backup intact so the user can retry or reject it.
-      operationError = mutationErrorMessage(error, m.common_error());
+      const recovered = finish(false);
+      if (!isCopilotVisible(scope)) return false;
+      if (
+        recovered &&
+        error instanceof ApiError &&
+        error.status === 409 &&
+        typeof error.details === 'object' &&
+        error.details !== null &&
+        'code' in error.details &&
+        error.details.code === FLOW_VERSION_CONFLICT
+      ) {
+        // Refresh the saved graph only after keeping the exact proposal for download.
+        retryLoad += 1;
+      } else {
+        operationError = mutationErrorMessage(error, m.common_error());
+      }
       return false;
     }
+    const finalized = finish(true);
+    if (!isCopilotVisible(scope)) return false;
+    const adopted = commitFlowProposal(scope, proposal, result, finalized);
+    if (adopted || !finalized) backup = null;
+    else retryLoad += 1;
+    return true;
   }
 
-  function onReject() {
-    onPreview(null);
-  }
+  const copilot = $derived.by(() => {
+    const scope = canCopilot ? captureFlowScope() : null;
+    if (!scope?.orgId || !scope.actorId) return null;
+    return {
+      flowId: scope.flowId,
+      headers: copilotHeaders(scope),
+      onpreview: (next: FlowProposal) => onPreview(scope, next),
+      onapply: (next: FlowProposal) => onApply(scope, next),
+      onreject: () => onPreview(scope, null),
+    };
+  });
 </script>
 
 <PageShell archetype="canvas" scroll="none" variant="canvas">
-  <PageHeader title={flowEditorState.flowName || m.flow_untitledFlow()} sticky={false}>
+  <PageHeader
+    title={(!flowLoading && flowEditorState.flowName) || m.flow_untitledFlow()}
+    subtitle={canEdit ? undefined : m.flow_readOnlyDescription()}
+    sticky={false}
+  >
     {#snippet leading()}
       <Button variant="ghost" size="sm" shape="icon" onclick={back.go} aria-label={back.label}>
         {#snippet icon()}<ArrowLeft size={iconSizes.md} aria-hidden="true" />{/snippet}
       </Button>
     {/snippet}
     {#snippet secondaryActions()}
-      <Input
-        aria-label={m.flow_name()}
-        value={flowEditorState.flowName}
-        size="sm"
-        oninput={handleNameInput}
-      />
-      {#if flowEditorState.flowPluginId}
+      {#if !canEdit}
+        <Badge variant="neutral" size="sm">{m.flow_readOnly()}</Badge>
+      {:else if !flowLoading && !loadError}
+        <Input
+          aria-label={m.flow_name()}
+          value={flowEditorState.flowName}
+          size="sm"
+          oninput={handleNameInput}
+        />
+      {/if}
+      {#if !flowLoading && flowEditorState.flowPluginId}
         <Badge variant="neutral" size="sm">
           {flowEditorState.flowPluginId}
         </Badge>
       {/if}
-      {#if flowEditorState.relationshipMode}
+      {#if canEdit && flowEditorState.relationshipMode}
         <Badge variant="semantic" value="warning" size="sm">
           {m.flow_relationshipMode()}
         </Badge>
-      {:else if flowEditorState.isDirty}
+      {:else if canEdit && flowEditorState.isDirty}
         <Badge variant="neutral" size="sm">{m.flow_unsaved()}</Badge>
       {/if}
     {/snippet}
     {#snippet primaryActions()}
-      {#if hasTrigger}
+      {#if canEdit && !flowLoading && !loadError && hasTrigger}
         <Button
           variant={flowEditorState.flowActive ? 'danger' : 'primary'}
           size="sm"
           loading={isActivating}
+          disabled={!!activation && !isActivating}
           onclick={handleActivate}
         >
           {flowEditorState.flowActive ? m.flow_deactivate() : m.flow_activate()}
@@ -238,41 +339,63 @@
     {/snippet}
   </PageHeader>
 
+  {#if !flowLoading && flowId === flowEditorState.flowId && flowDraftRecoveryAvailable()}
+    <div class="operation-error">
+      <p role="status">
+        {flowEditorState.draftInMemory ? m.flow_draftInMemory() : m.flow_draftConflict()}
+      </p>
+      <Button variant="secondary" size="sm" onclick={downloadFlowDrafts}>
+        {m.flow_downloadDrafts()}
+      </Button>
+    </div>
+  {/if}
+
   {#if operationError}
     <p class="operation-error" role="alert">{operationError}</p>
   {/if}
 
-  <div class="mobile-editor-controls">
-    <Button variant="secondary" size="sm" onclick={() => (paletteOpen = !paletteOpen)}>
-      {#snippet icon()}<PanelLeft size={iconSizes.sm} aria-hidden="true" />{/snippet}
-      {m.flow_palette()}
-    </Button>
-    {#if canCopilot && flowEditorState.flowId}
-      <Button variant="secondary" size="sm" onclick={() => (copilotOpen = !copilotOpen)}>
-        {#snippet icon()}<Sparkles size={iconSizes.sm} aria-hidden="true" />{/snippet}
-        {m.flow_copilot_title()}
+  {#if canEdit}
+    <div class="mobile-editor-controls">
+      <Button variant="secondary" size="sm" onclick={() => (paletteOpen = !paletteOpen)}>
+        {#snippet icon()}<PanelLeft size={iconSizes.sm} aria-hidden="true" />{/snippet}
+        {m.flow_palette()}
       </Button>
-    {/if}
-  </div>
+      {#if canCopilot && flowEditorState.flowId}
+        <Button variant="secondary" size="sm" onclick={() => (copilotOpen = !copilotOpen)}>
+          {#snippet icon()}<Sparkles size={iconSizes.sm} aria-hidden="true" />{/snippet}
+          {m.flow_copilot_title()}
+        </Button>
+      {/if}
+    </div>
+  {/if}
 
   <PageBody padding="none" scroll="none" class="flow-editor-body">
     <AsyncBoundary
       state={flowLoading
         ? { kind: 'loading' }
         : loadError
-          ? { kind: 'error', title: m.common_error(), description: loadError, retry: hydrateFlow }
+          ? {
+              kind: 'error',
+              title: m.common_error(),
+              description: loadError,
+              retry: () => {
+                retryLoad += 1;
+              },
+            }
           : { kind: 'ready' }}
       class="flow-boundary"
     >
       <div class="editor-stage">
-        <div class:mobile-open={paletteOpen} class="palette-pane">
-          <div class="mobile-pane-header">
-            <span>{m.flow_palette()}</span>
-            <Button variant="ghost" size="sm" onclick={() => (paletteOpen = false)}>
-              {m.flow_collapsePalette()}
-            </Button>
-          </div>
-          <FlowSidebar />
+        <div class:mobile-open={canEdit && paletteOpen} class="palette-pane">
+          {#if canEdit}
+            <div class="mobile-pane-header">
+              <span>{m.flow_palette()}</span>
+              <Button variant="ghost" size="sm" onclick={() => (paletteOpen = false)}>
+                {m.flow_collapsePalette()}
+              </Button>
+            </div>
+          {/if}
+          <FlowSidebar {canEdit} />
         </div>
 
         <div class="canvas-stack">
@@ -290,12 +413,9 @@
                 {m.common_close()}
               </Button>
             </div>
-            <FlowCopilotPanel
-              flowId={flowEditorState.flowId}
-              onpreview={onPreview}
-              onapply={onApply}
-              onreject={onReject}
-            />
+            {#if copilot}
+              <FlowCopilotPanel {...copilot} paused={flowEditorState.graphWriteHeld} />
+            {/if}
           </div>
         {/if}
       </div>
@@ -303,7 +423,7 @@
   </PageBody>
 </PageShell>
 
-{#if flowEditorState.contextMenu.open}
+{#if canEdit && flowEditorState.contextMenu.open}
   <Layer tier="dropdown" portal position="fixed" class="context-backdrop-layer">
     <div
       class="context-backdrop"

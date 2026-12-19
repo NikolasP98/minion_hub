@@ -8,6 +8,9 @@ import { requireOrgCapability } from '$server/services/rbac.service';
 import { getPosSettings, updatePosSettings } from '$server/services/pos.service';
 import { handlePosError } from '../_errors';
 import { StaleWriteError } from '$server/services/errors';
+import { setPosBookingServiceCorrectionWindow } from '$server/services/pos/settings';
+import { PosError } from '$server/services/pos/errors';
+import * as m from '$lib/paraglide/messages';
 import { REQUIREMENT_KINDS, REQUIREMENT_LEVELS, type RequirementKind } from '$lib/pos/requirements';
 
 const paymentMethodSchema = z.object({
@@ -47,6 +50,7 @@ const putSchema = z.object({
   emission: emissionSchema.optional(),
   requirements: requirementsSchema.optional(),
   shiftMode: z.enum(['manual', 'auto']).optional(),
+  serviceCorrectionWindowHours: z.number().int().min(1).max(8760).optional(),
   expectedUpdatedAt: z.coerce.date().optional(),
 });
 
@@ -64,13 +68,27 @@ export const PUT: RequestHandler = async ({ locals, request }) => {
   if (!ctx) throw error(401);
   if (!(await isModuleEnabled(ctx, 'pos'))) throw error(404);
   await requireOrgCapability(locals, 'pos', 'manage');
-  const { expectedUpdatedAt, ...body } = await parseBody(request, putSchema);
+  const { expectedUpdatedAt, serviceCorrectionWindowHours, ...body } = await parseBody(
+    request,
+    putSchema,
+  );
   try {
-    const settings = await updatePosSettings(ctx, body, expectedUpdatedAt);
+    if (serviceCorrectionWindowHours !== undefined && Object.keys(body).length > 0)
+      return json({ error: m.sched_correction_error_invalid() }, { status: 400 });
+    const settings =
+      serviceCorrectionWindowHours === undefined
+        ? await updatePosSettings(ctx, body, expectedUpdatedAt)
+        : await setPosBookingServiceCorrectionWindow(
+            ctx,
+            serviceCorrectionWindowHours,
+            expectedUpdatedAt,
+          );
     return json({ ok: true, settings });
   } catch (e) {
     if (e instanceof StaleWriteError)
       return json({ error: 'stale', current: e.current }, { status: 409 });
+    if (e instanceof PosError && e.code === 'forbidden')
+      return json({ error: m.sched_correction_error_forbidden() }, { status: 403 });
     try {
       return handlePosError(e);
     } catch (unhandled) {

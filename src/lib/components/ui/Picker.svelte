@@ -944,6 +944,13 @@
   .picker-table-wrap :global(.picker-add-row.removable) {
     color: var(--color-danger-fg);
   }
+  /* Touch users must be able to hit the pick action without a prior hover. */
+  @media (hover: none), (pointer: coarse) {
+    .picker-table-wrap :global(.dt-root:not(.dt-actions-always) tr.dt-row .dt-row-actions) {
+      opacity: 1;
+      pointer-events: auto;
+    }
+  }
 
   .picker-footer {
     display: flex;

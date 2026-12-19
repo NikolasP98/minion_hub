@@ -35,6 +35,7 @@ import {
   stkBins,
   stkCounts,
   stkCheckpointSkips,
+  stkAccruals,
   stkConsumption,
   stkItemComponents,
   type StkItem,
@@ -1516,6 +1517,28 @@ export async function cancelEntryInTx(
     })
     .where(eq(stkEntries.id, id))
     .returning();
+  const source = entry.metadata as { source?: unknown; sourceId?: unknown } | null;
+  if (
+    entry.type === 'issue' &&
+    source?.source === 'booking' &&
+    typeof source.sourceId === 'string'
+  ) {
+    // Keep historical quantities and the reversed entry reference. Only the
+    // exact booking's currently realized rows stop reporting consumption.
+    const now = new Date();
+    await tx
+      .update(stkAccruals)
+      .set({ status: 'released', releasedAt: now, updatedAt: now })
+      .where(
+        and(
+          eq(stkAccruals.orgId, orgId),
+          eq(stkAccruals.source, 'booking'),
+          eq(sql`${stkAccruals.sourceId}::text`, source.sourceId),
+          eq(stkAccruals.status, 'realized'),
+          eq(stkAccruals.realizedEntryId, id),
+        ),
+      );
+  }
   return updated;
 }
 

@@ -10,6 +10,36 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Minion" />
+    <script>
+      // The saved theme before first paint: server-rendered routes would otherwise paint the
+      // default theme until hydration runs applyTheme (src/lib/themes/runtime.ts). Accent follows then.
+      try {
+        var t = JSON.parse(localStorage.getItem('minion-hub-theme') || 'null');
+        if (t && typeof t.presetId === 'string') {
+          document.documentElement.setAttribute('data-minion-theme', t.presetId);
+          if (/^(voxelized|obsidian|crt)$/.test(t.presetId))
+            document.documentElement.setAttribute('data-theme', t.presetId);
+        }
+      } catch (e) {}
+      // Hub load speed F1: start this page's data request now, while the app code loads. The router
+      // asks for the same URL (plus its node mask) once it starts; src/lib/shell/screen-cache.ts
+      // hands it this response instead of sending a second request. Mirrors SvelteKit's load_data.
+      // A server-rendered page carries its data inline, so the server switches this off there
+      // (screenOwnerHandle in hooks.server.ts sets the placeholder below to 'off').
+      (function () {
+        if ('%hub.bootData%' === 'off') return;
+        try {
+          var path = location.pathname;
+          var params = new URLSearchParams(location.search);
+          if (path.slice(-1) === '/') params.append('x-sveltekit-trailing-slash', '1');
+          var query = params.toString();
+          var url = path.replace(/\/$/, '') + '/__data.json' + (query ? '?' + query : '');
+          var response = fetch(url, { credentials: 'same-origin' });
+          response.catch(function () {});
+          window.__hubBootData = { url: url, response: response };
+        } catch (e) {}
+      })();
+    </script>
     %sveltekit.head%
   </head>
   <body data-sveltekit-preload-data="hover">

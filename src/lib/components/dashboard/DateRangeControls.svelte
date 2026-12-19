@@ -10,7 +10,7 @@
   import * as menu from '@zag-js/menu';
   import { useMachine, normalizeProps } from '@zag-js/svelte';
   import { MoreHorizontal, Check, Star } from 'lucide-svelte';
-  import { Button, iconSizes } from '$lib/components/ui';
+  import { Button, iconSizes, DateInput } from '$lib/components/ui';
   import SegmentedControl, { type SegmentItem } from '$lib/components/ui/SegmentedControl.svelte';
   import * as m from '$lib/paraglide/messages';
   import { registerLayer } from '$lib/components/ui/floating-layer.svelte';
@@ -191,8 +191,10 @@
   <div class="dr-dates">
     <label class="dr-field">
       <span>{m.dr_from()}</span>
-      <input
-        type={withTime ? 'datetime-local' : 'date'}
+      <DateInput
+        ariaLabel={m.dr_from()}
+        presentation="bare"
+        kind={withTime ? 'datetime-local' : 'date'}
         value={from}
         max={to || undefined}
         oninput={onFrom}
@@ -200,8 +202,10 @@
     </label>
     <label class="dr-field">
       <span>{m.dr_to()}</span>
-      <input
-        type={withTime ? 'datetime-local' : 'date'}
+      <DateInput
+        ariaLabel={m.dr_to()}
+        presentation="bare"
+        kind={withTime ? 'datetime-local' : 'date'}
         value={to}
         min={from || undefined}
         oninput={onTo}
@@ -326,7 +330,7 @@
     font-size: var(--font-size-caption);
     color: var(--color-text-secondary);
   }
-  .dr-field input {
+  .dr-field :global(input) {
     height: var(--control-height-sm);
     padding: 0 var(--space-2);
     border: 1px solid var(--color-border, var(--hairline));
@@ -336,7 +340,7 @@
     font-size: var(--font-size-caption);
     font-variant-numeric: tabular-nums;
   }
-  .dr-field input:focus-visible {
+  .dr-field :global(input:focus-visible) {
     outline: none;
     border-color: var(--color-focus-ring);
   }
@@ -447,7 +451,7 @@
   /* Coarse-pointer / narrow floor on every target (toolbar rule, addressed by
      role so the SegmentedControl pills are covered through their scoped ancestor). */
   @media (max-width: 767.98px), (pointer: coarse) {
-    .dr-field input,
+    .dr-field :global(input),
     .dr :global(.seg-btn),
     .dr-quick :global(.dr-cfg-btn),
     .dr-row :global(.dr-row-toggle),

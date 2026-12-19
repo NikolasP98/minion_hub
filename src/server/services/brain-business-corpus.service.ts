@@ -22,6 +22,7 @@ import {
   type PageDomainGuard,
 } from './job-effect-pages.service';
 import type { Module } from './rbac.service';
+import { chunkNeedsVector, qdrantIndexedNow } from './knowledge-chunk-vectors';
 
 export const BUSINESS_CONNECTOR = 'hub-business';
 /** Semantic receipt identity: independent of job id, lease and scheduling type. */
@@ -1388,6 +1389,8 @@ interface ExistingChunkRow {
   content_hash: string;
   embedding_model: string | null;
   has_embedding: boolean;
+  /** Current in the active Qdrant generation: needs no in-table vector (spec 206). */
+  qdrant_indexed: boolean;
 }
 
 export interface PreparedBusinessDocument {
@@ -1968,7 +1971,7 @@ async function prepareBusinessDocuments(
       ? []
       : ((await tx.execute(sql`
     select document_id::text, chunk_key, content_hash, embedding_model,
-      (embedding is not null) as has_embedding
+      (embedding is not null) as has_embedding, ${qdrantIndexedNow('knowledge_chunks')} as qdrant_indexed
     from knowledge_chunks
     where org_id = current_setting('app.current_org_id', true)
       and document_id = any(${uuidArray(documentIds)})
@@ -1992,8 +1995,8 @@ async function prepareBusinessDocuments(
           return (
             !old ||
             old.content_hash !== chunk.contentHash ||
-            !old.has_embedding ||
-            old.embedding_model !== KNOWLEDGE_EMBEDDING_MODEL
+            (!old.qdrant_indexed &&
+              (!old.has_embedding || old.embedding_model !== KNOWLEDGE_EMBEDDING_MODEL))
           );
         })
         .map((chunk) => chunk.chunkKey),
@@ -2219,7 +2222,7 @@ async function reconcileBusinessDeletionsTx(
         status = case when exists (
           select 1 from knowledge_chunks chunk
           where chunk.org_id = current_setting('app.current_org_id', true)
-            and chunk.source_id = ${source.id}::uuid and chunk.embedding is null
+            and chunk.source_id = ${source.id}::uuid and ${chunkNeedsVector('chunk')}
         ) then 'queued' else 'ready' end,
         last_synced_at = now(), last_error = null, updated_at = now()
       where org_id = current_setting('app.current_org_id', true) and id = ${source.id}::uuid

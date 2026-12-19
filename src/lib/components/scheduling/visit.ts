@@ -48,8 +48,9 @@ export interface VisitMember {
 
 export interface BookingVisit {
   groupId: string;
-  /** Every member of ANY status, in `seq` order — cancelled ones render struck. */
+  /** Members in `seq` order — cancelled ones render struck. Retired service history is separate. */
   members: VisitMember[];
+  retired?: { bookingId: string; title: string | null; receiptId: string }[];
 }
 
 /**

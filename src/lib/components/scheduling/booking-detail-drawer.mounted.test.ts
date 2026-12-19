@@ -88,8 +88,14 @@ beforeEach(() => {
       }
       net.gets.push(url);
       if (url.startsWith('/api/tags')) return Response.json({ tags: [] });
-      if (url.startsWith('/api/stock/accruals')) return Response.json({ accruals: [] });
-      if (url.startsWith('/api/stock/consumption')) return Response.json([]);
+      // The consumption dialog's completion preview (one GET per member).
+      if (url.endsWith('/complete'))
+        return Response.json({
+          completionRevision: 'c1.rev',
+          issuedAtSale: null,
+          accruals: [],
+          defaults: [],
+        });
       const id = url.split('/').pop()!;
       const held = net.hold[id];
       if (held) {
@@ -190,13 +196,26 @@ describe('BookingDetailDrawer acts on the booking it shows (spec 116 FR-008)', (
     });
     const view = render(BookingDetailDrawer, props('V1'));
     await fireEvent.click(await view.findByRole('button', { name: 'Mark completed' }));
-    await waitFor(() =>
-      expect(net.gets.some((u) => u.startsWith('/api/stock/accruals'))).toBe(true),
-    );
-    const read = net.gets
-      .filter((u) => u.startsWith('/api/stock/accruals'))
-      .map((u) => new URL(u, 'http://x').searchParams.get('sourceId'));
-    expect(read).toEqual(['V1']);
+    await waitFor(() => expect(net.gets.some((u) => u.endsWith('/complete'))).toBe(true));
+    const read = net.gets.filter((u) => u.endsWith('/complete'));
+    expect(read).toEqual(['/api/scheduling/bookings/V1/complete']);
+    // Confirming completes that member only, echoing the revision it was shown.
+    const posted: unknown[] = [];
+    net.writeReply = (method, url, body) => {
+      if (method === 'POST' && url.endsWith('/complete')) posted.push([url, body]);
+      return undefined;
+    };
+    const dialog = await view.findByRole('dialog', { name: 'Complete appointment' });
+    const confirm = within(dialog).getByRole('button', { name: 'Mark completed' });
+    await waitFor(() => expect(confirm.hasAttribute('disabled')).toBe(false));
+    await fireEvent.click(confirm);
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted).toEqual([
+      [
+        '/api/scheduling/bookings/V1/complete',
+        expect.objectContaining({ completionRevision: 'c1.rev' }),
+      ],
+    ]);
   });
 
   it('startInReschedule opens the time editor once the detail has loaded, and only once', async () => {
@@ -373,6 +392,60 @@ describe('a refused write says why, never a status number (spec 158)', () => {
     net.writeReply = reply(500, { message: 'Internal Error' });
     await fireEvent.click(view.getByRole('button', { name: 'Remove' }));
     expect(await errLine(view)).toBe('The change could not be saved. Please try again.');
+  });
+
+  const mountCompleted = async (canUndoComplete: boolean) => {
+    net.details.V1 = detailOf('V1', 'Ana', {
+      visit: {
+        groupId: 'g1',
+        members: [member('V1', 0), { ...member('V2', 1), status: 'completed' }],
+      },
+    });
+    const view = render(BookingDetailDrawer, { ...props('V1'), canUndoComplete });
+    await view.findByRole('button', { name: 'Actions for Service V2' });
+    return view;
+  };
+
+  it.each([
+    [{ outcome: 'slot', stock: 'returned' }, 'back at its time', true],
+    [{ outcome: 'tray', stock: 'none' }, 'returned to the tray', false],
+    [{ outcome: 'slot', stock: 'partly_counted' }, 'Part of the stock went back', false],
+  ])(
+    'undo completion: DELETE on that service, then says where it went (%o)',
+    async (reply, where, stockBack) => {
+      const view = await mountCompleted(true);
+      net.writeReply = () => Response.json(reply);
+      await chooseServiceAction(view, 'V2', 'Undo completion');
+      const dialog = await view.findByRole('alertdialog');
+      await fireEvent.click(within(dialog).getByRole('button', { name: 'Undo completion' }));
+      const status = await waitFor(() => view.getByText(new RegExp(where)));
+      expect(status.textContent!.includes('stock it recorded went back')).toBe(stockBack);
+      expect(net.writes).toEqual(['DELETE /api/scheduling/bookings/V2/complete']);
+    },
+  );
+
+  it('undo completion refused shows the server reason in the dialog', async () => {
+    const view = await mountCompleted(true);
+    net.writeReply = reply(409, { error: 'counted_stock', message: 'Counted already.' });
+    await chooseServiceAction(view, 'V2', 'Undo completion');
+    const dialog = await view.findByRole('alertdialog');
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Undo completion' }));
+    await waitFor(() =>
+      expect(dialog.querySelector('[role="alert"]')?.textContent?.trim()).toBe('Counted already.'),
+    );
+  });
+
+  it('undo completion is offered only on completed services, and only with the permission', async () => {
+    const view = await mountCompleted(false);
+    const opener = view.getByRole('button', { name: 'Actions for Service V2' });
+    await fireEvent.click(opener);
+    const menu = await view.findByRole('menu', { name: 'Actions for Service V2' });
+    expect(within(menu).queryByRole('menuitem', { name: 'Undo completion' })).toBeNull();
+    cleanup();
+    const allowed = await mountCompleted(true);
+    await fireEvent.click(allowed.getByRole('button', { name: 'Actions for Service V1' }));
+    const v1 = await allowed.findByRole('menu', { name: 'Actions for Service V1' });
+    expect(within(v1).queryByRole('menuitem', { name: 'Undo completion' })).toBeNull();
   });
 
   it('separate on a network failure reads the generic sentence, not "Failed to fetch"', async () => {

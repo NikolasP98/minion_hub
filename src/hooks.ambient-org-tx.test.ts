@@ -73,7 +73,8 @@ vi.mock('$server/services/gateway.pg.service', () => ({
   isGatewayChannel: (channel: string) => ['prd', 'dev'].includes(channel),
 }));
 
-import { handle } from './hooks.server';
+import { handle, handleError } from './hooks.server';
+import { captureServerEvent } from '$lib/server/posthog';
 
 const kitRuntimePath = '@sveltejs/kit/internal/server';
 const kitRuntime = (await import(kitRuntimePath)) as {
@@ -110,6 +111,31 @@ function event(routeId: string, pathname: string, method = 'GET'): RequestEvent 
     setHeaders: vi.fn(),
   } as unknown as RequestEvent;
 }
+
+it('keeps a plain server 404 out of PostHog while reporting 5xx', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const request = event('/not-found', '/en/not-found');
+  try {
+    await handleError({
+      event: request,
+      error: new Error('miss'),
+      message: 'Not Found',
+      status: 404,
+    });
+    expect(captureServerEvent).not.toHaveBeenCalled();
+    await handleError({
+      event: request,
+      error: new Error('unexpected'),
+      message: 'Internal Error',
+      status: 500,
+    });
+    expect(captureServerEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'server_error' }),
+    );
+  } finally {
+    log.mockRestore();
+  }
+});
 
 /** A drizzle-ish transaction: hands the callback a tx that answers set_config. */
 function fakeTransaction() {
@@ -161,6 +187,25 @@ describe('ambientOrgTxHandle', () => {
       },
     });
     expect(mocks.transaction).toHaveBeenCalledOnce();
+  });
+
+  it('excludes the exact POS offers route, not its neighbors', async () => {
+    const route = '/api/pos/contacts/[id]/next-offers';
+    const path = '/es/api/pos/contacts/synthetic-contact/next-offers';
+    for (const suffix of ['', '/adjacent']) {
+      const shouldShare = Boolean(suffix);
+      mocks.transaction.mockClear();
+      fakeTransaction();
+      const response = await runHook({
+        event: event(route + suffix, path + suffix),
+        resolve: async () => {
+          expect(Boolean(currentAmbientOrgTx())).toBe(shouldShare);
+          return new Response('ok');
+        },
+      });
+      expect(response.status).toBe(200);
+      expect(mocks.transaction).toHaveBeenCalledTimes(Number(shouldShare));
+    }
   });
 
   it('shares it for the scheduling calendar page-data GET', async () => {

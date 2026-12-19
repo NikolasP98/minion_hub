@@ -22,10 +22,14 @@ const mockCreateBooking = vi.fn();
 const mockPreviewAssistantBooking = vi.fn();
 const mockGetBooking = vi.fn();
 const mockSetBookingStatus = vi.fn();
-const mockRealizeAccruals = vi.fn();
-const { FakeBookingTransitionError } = vi.hoisted(() => ({
+const mockCompleteBooking = vi.fn();
+const mockPreviewCompletion = vi.fn();
+const { FakeBookingTransitionError, FakeCompletionStaleError } = vi.hoisted(() => ({
   FakeBookingTransitionError: class extends Error {
     readonly code = 'invalid_transition';
+  },
+  FakeCompletionStaleError: class extends Error {
+    readonly code = 'completion_stale';
   },
 }));
 vi.mock('$server/services/scheduling-bookings.service', () => ({
@@ -37,9 +41,10 @@ vi.mock('$server/services/scheduling-bookings.service', () => ({
   BookingConflictError: class BookingConflictError extends Error {},
   BookingTransitionError: FakeBookingTransitionError,
 }));
-vi.mock('$server/services/stock-accruals.service', () => ({
-  listAccruals: vi.fn(),
-  realizeAccruals: (...args: unknown[]) => mockRealizeAccruals(...args),
+vi.mock('$server/services/booking-completion.service', () => ({
+  completeBooking: (...args: unknown[]) => mockCompleteBooking(...args),
+  previewCompletion: (...args: unknown[]) => mockPreviewCompletion(...args),
+  CompletionStaleError: FakeCompletionStaleError,
 }));
 
 const mockUpdateIssue = vi.fn();
@@ -237,7 +242,6 @@ describe('POST /api/gateway/actions/booking-create', () => {
 });
 
 describe('POST /api/gateway/actions/booking-complete', () => {
-  const booking = { id: 'b1', title: 'Botox', status: 'no_show', productId: null, partyId: null };
   beforeEach(() =>
     mockResolveAssistantPrincipal.mockResolvedValue({
       principalId: 'u1',
@@ -246,31 +250,55 @@ describe('POST /api/gateway/actions/booking-complete', () => {
     }),
   );
 
-  it('a closed booking answers 409 invalid_transition and realizes no stock', async () => {
-    mockGetBooking.mockResolvedValue(booking);
-    mockSetBookingStatus.mockRejectedValue(
+  it('confirm:false relays the preview with its completionRevision and writes nothing', async () => {
+    mockPreviewCompletion.mockResolvedValue({
+      bookingId: 'b1',
+      title: 'Botox',
+      status: 'accepted',
+      completionRevision: 'c1.abc',
+      accruals: [{ itemId: 'i1', qty: 1, qtyConsumption: 1 }],
+    });
+    const res = await bookingCompletePOST(
+      makeEvent('/api/gateway/actions/booking-complete', { confirm: false, bookingId: 'b1' }),
+    );
+    expect(res.status).toBe(200);
+    expect((await res.json()).preview).toMatchObject({
+      bookingId: 'b1',
+      completionRevision: 'c1.abc',
+      accruals: [{ itemId: 'i1' }],
+    });
+    expect(mockCompleteBooking).not.toHaveBeenCalled();
+  });
+
+  it('confirm:true passes the echoed revision; a missing or stale one answers 409 completion_stale', async () => {
+    mockCompleteBooking.mockRejectedValue(new FakeCompletionStaleError('reload'));
+    const res = await bookingCompletePOST(
+      makeEvent('/api/gateway/actions/booking-complete', { confirm: true, bookingId: 'b1' }),
+    );
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: 'completion_stale', message: 'reload' });
+    expect(mockCompleteBooking).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ bookingId: 'b1', completionRevision: undefined }),
+    );
+  });
+
+  it('a closed booking answers 409 invalid_transition', async () => {
+    mockCompleteBooking.mockRejectedValue(
       new FakeBookingTransitionError('booking is no_show; it cannot become completed'),
     );
     const res = await bookingCompletePOST(
-      makeEvent('/api/gateway/actions/booking-complete', { confirm: true, bookingId: 'b1' }),
+      makeEvent('/api/gateway/actions/booking-complete', {
+        confirm: true,
+        bookingId: 'b1',
+        completionRevision: 'c1.abc',
+      }),
     );
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({
       error: 'invalid_transition',
       message: 'booking is no_show; it cannot become completed',
     });
-    expect(mockRealizeAccruals).not.toHaveBeenCalled();
-  });
-
-  it('an already-completed booking stays idempotent: no status write, the realize retries', async () => {
-    mockGetBooking.mockResolvedValue({ ...booking, status: 'completed' });
-    mockRealizeAccruals.mockResolvedValue({ entry: null, realized: 0, stockWarning: null });
-    const res = await bookingCompletePOST(
-      makeEvent('/api/gateway/actions/booking-complete', { confirm: true, bookingId: 'b1' }),
-    );
-    expect(res.status).toBe(200);
-    expect(mockSetBookingStatus).not.toHaveBeenCalled();
-    expect(mockRealizeAccruals).toHaveBeenCalledTimes(1);
   });
 });
 

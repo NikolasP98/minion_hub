@@ -3,16 +3,18 @@ import { json, error } from '@sveltejs/kit';
 import { z } from 'zod';
 import { parseBody } from '$server/api/validate';
 import { requireAssistantCapability, agentActor } from '../../_shared/action-auth';
+import { BookingTransitionError } from '$server/services/scheduling-bookings.service';
 import {
-  BookingTransitionError,
-  getBooking,
-  setBookingStatus,
-} from '$server/services/scheduling-bookings.service';
-import { listAccruals, realizeAccruals } from '$server/services/stock-accruals.service';
+  CompletionStaleError,
+  completeBooking,
+  previewCompletion,
+} from '$server/services/booking-completion.service';
 
 const bodySchema = z.object({
   confirm: z.boolean(),
   bookingId: z.string().min(1).max(200),
+  /** Echo of `preview.completionRevision`; required on confirm:true. */
+  completionRevision: z.string().max(200).nullable().optional(),
   lines: z
     .array(
       z.object({
@@ -28,72 +30,53 @@ const bodySchema = z.object({
 
 /**
  * POST /api/gateway/actions/booking-complete?agentId=personal-<uuid>[&orgId=]
- * body: { confirm, bookingId, lines?, warehouseId? }
+ * body: { confirm, bookingId, completionRevision?, lines?, warehouseId? }
  *
- * confirm:false — returns the booking's open accrued consumption for the agent
- * to relay (adjust via `lines` on confirm).
- * confirm:true — marks the booking completed and realizes the accrued stock
- * into a posted issue entry. A short bin never blocks completion — the
- * response carries stockWarning and the same call can be retried.
+ * confirm:false — returns the booking's open accrued consumption and the
+ * `completionRevision` that binds it, for the agent to relay.
+ * confirm:true — must echo that revision: `completeBooking` refuses a missing
+ * or stale one (409 `completion_stale`, nothing written; preview again), then
+ * marks the booking completed and realizes the stock in one transaction. A
+ * short bin still completes with a draft + stockWarning.
  */
 export const POST: RequestHandler = async ({ locals, url, request }) => {
   const { ctx, principalId } = await requireAssistantCapability(locals, url, 'scheduling', 'edit');
   const b = await parseBody(request, bodySchema);
 
-  const booking = await getBooking(ctx, b.bookingId);
-  if (!booking) throw error(404, 'booking not found');
-
   if (!b.confirm) {
-    const accruals = await listAccruals(ctx, {
-      source: 'booking',
-      sourceId: b.bookingId,
-      status: 'open',
-    });
+    const preview = await previewCompletion(ctx, b.bookingId, { stockRows: true });
+    if (!preview) throw error(404, 'booking not found');
     return json({
       preview: {
         action: 'booking-complete',
-        bookingId: b.bookingId,
-        bookingTitle: booking.title,
-        status: booking.status,
-        accruals,
+        bookingId: preview.bookingId,
+        bookingTitle: preview.title,
+        status: preview.status,
+        completionRevision: preview.completionRevision,
+        accruals: preview.accruals,
       },
     });
   }
 
+  let r: Awaited<ReturnType<typeof completeBooking>>;
   try {
-    if (booking.status !== 'completed') await setBookingStatus(ctx, b.bookingId, 'completed');
+    r = await completeBooking(ctx, {
+      bookingId: b.bookingId,
+      completionRevision: b.completionRevision,
+      lines: b.lines ?? null,
+      warehouseId: b.warehouseId ?? null,
+      actor: await agentActor(principalId),
+    });
   } catch (e) {
-    if (e instanceof BookingTransitionError)
+    if (e instanceof BookingTransitionError || e instanceof CompletionStaleError)
       return json({ error: e.code, message: e.message }, { status: 409 });
     throw e;
   }
-  const actor = await agentActor(principalId);
-  try {
-    const r = await realizeAccruals(ctx, {
-      source: 'booking',
-      sourceId: b.bookingId,
-      lines: b.lines ?? null,
-      warehouseId: b.warehouseId ?? null,
-      finProductId: booking.productId ?? null,
-      partyId: booking.partyId ?? null,
-      note: `Booking: ${booking.title}`,
-      actor,
-    });
-    return json({
-      ok: true,
-      entryId: r.entry?.id ?? null,
-      realized: r.realized,
-      stockWarning: r.stockWarning,
-    });
-  } catch (e) {
-    return json({
-      ok: true,
-      entryId: null,
-      realized: 0,
-      stockWarning: {
-        code: 'realize_failed',
-        message: e instanceof Error ? e.message : 'stock realize failed',
-      },
-    });
-  }
+  if (!r) throw error(404, 'booking not found');
+  return json({
+    ok: true,
+    entryId: r.entry?.id ?? null,
+    realized: r.realized,
+    stockWarning: r.stockWarning,
+  });
 };

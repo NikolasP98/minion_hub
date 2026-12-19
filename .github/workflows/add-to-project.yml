@@ -1,0 +1,32 @@
+# Adds every new issue and pull request to the MINION board (users/NikolasP98/projects/3).
+# The board's single built-in auto-add workflow covers minion-ai, so this repo uses an Action.
+name: Add to project
+
+on:
+  issues:
+    types: [opened, reopened, transferred]
+  # Never pull_request_target: the repo is public. Fork PRs get no secrets, so they are skipped.
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+
+# The ADD_TO_PROJECT_PAT token (classic, "project" scope only) does the work, not GITHUB_TOKEN.
+permissions: {}
+
+jobs:
+  add:
+    if: github.event_name == 'issues' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      ADD_TO_PROJECT_PAT: ${{ secrets.ADD_TO_PROJECT_PAT }}
+    steps:
+      - name: Skip when the token secret is missing
+        if: env.ADD_TO_PROJECT_PAT == ''
+        run: echo "::notice title=Add to project skipped::Repository secret ADD_TO_PROJECT_PAT is not set."
+
+      - name: Add to the MINION board
+        if: env.ADD_TO_PROJECT_PAT != ''
+        uses: actions/add-to-project@f2c1f1fa649a891be84948ea89b5dfba1526ef05 # v2.0.1
+        with:
+          project-url: https://github.com/users/NikolasP98/projects/3
+          github-token: ${{ env.ADD_TO_PROJECT_PAT }}

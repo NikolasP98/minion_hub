@@ -560,22 +560,28 @@ jobs:
 
       # Independent of db-bootstrap.ts's own internal tripwire (see its
       # baseline.json comparison): queries the ledger directly and diffs it
-      # against the migration files newer than the baseline on disk. Proves
-      # "0 pending" and "applied exactly the expected set" are the same thing.
-      - name: Assert the runner applied exactly the migrations newer than the baseline
+      # against the expected versions newer than the baseline. This cannot
+      # distinguish the files in the two explicitly admitted historical collisions.
+      - name: Assert the ledger contains exactly the expected newer versions
         run: |
           MAX_LEDGER_VERSION=$(node -e "console.log(require('./supabase/qa/baseline/baseline.json').maxLedgerVersion)")
           EXPECTED=$(basename -a supabase/migrations/*.sql | sed -E 's/_.*$//' | sort -u | awk -v m="$MAX_LEDGER_VERSION" '$0 > m')
           ACTUAL=$(psql -Atc "select version from public.hub_migrations where version > '$MAX_LEDGER_VERSION' order by version" "$SUPABASE_DB_URL")
           echo "baseline maxLedgerVersion: $MAX_LEDGER_VERSION"
-          echo "expected applied (migration files newer than the baseline):"
+          echo "expected ledger versions (newer than the baseline):"
           echo "$EXPECTED"
-          echo "actually applied (hub_migrations ledger, newer than the baseline):"
+          echo "actual ledger versions (newer than the baseline):"
           echo "$ACTUAL"
           if [ "$EXPECTED" != "$ACTUAL" ]; then
-            echo "MISMATCH — the runner did not apply exactly the migrations newer than the baseline"
+            echo "MISMATCH — the ledger does not contain exactly the expected versions"
             exit 1
           fi
+
+      - name: Qualify WhatsApp primary claims repair in disposable Postgres
+        run: bun scripts/qa/whatsapp-claims-migration-smoke.ts
+
+      - name: Qualify the event kinds refill and its rollback in disposable Postgres
+        run: bun scripts/qa/sched-event-kinds-refill-smoke.ts
 
       # `supabase status -o env` prints KEY="value" lines (API_URL, DB_URL,
       # ANON_KEY, SERVICE_ROLE_KEY, …). Mask the two secrets before anything
@@ -854,6 +860,14 @@ jobs:
       - name: Smoke test — DEV backend mode + /api/dev user switcher
         run: bun scripts/qa/smoke-dev-switcher.ts
 
+      # Hub load-speed F5: /pos/sell and /pos/appointments are server-rendered. Two
+      # owners of different organisations (and languages) request them concurrently;
+      # each document must carry only its own organisation's data, name and branding.
+      - name: Smoke test — server-rendered POS pages stay per organisation
+        env:
+          E2E_BASE_URL: http://127.0.0.1:5199
+        run: bun scripts/qa/ssr-two-org-smoke.ts
+
       - name: Smoke test — typed custom-column lifecycle and permissions
         env:
           E2E_BASE_URL: http://127.0.0.1:5199
@@ -906,6 +920,24 @@ jobs:
         # counts each page recorded against tests/ui-audit/a11y-ledger.json (decrease-only).
         run: bun run a11y --only pages --ci
 
+      - name: Home chat dock and direct read require CRM view
+        id: home-crm-dock
+        timeout-minutes: 5
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/qa-playwright-browsers
+          E2E_BASE_URL: http://127.0.0.1:5199
+        run: bun scripts/qa/home-crm-dock-smoke.ts
+
+      - name: Retain synthetic Home chat dock evidence
+        if: always() && steps.home-crm-dock.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: home-crm-dock-permissions
+          path: |
+            test-results/ui-audit/home-crm-dock/receipt.json
+            test-results/ui-audit/home-crm-dock/*.png
+          if-no-files-found: error
+
       - name: Retain the conformance run artifacts, summary and failing screenshots
         if: always()
         uses: actions/upload-artifact@v4
@@ -919,6 +951,24 @@ jobs:
             test-results/ui-audit/settings-navigation/**
             test-results/a11y/report.json
           if-no-files-found: ignore
+
+      - name: Signed-in Communications Dev copy regression
+        timeout-minutes: 7
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/qa-playwright-browsers
+          E2E_BASE_URL: http://127.0.0.1:5199
+        run: |
+          bun scripts/qa/whatsapp-dev-copy-smoke.ts
+          cd test-results/whatsapp-dev-copy-browser
+          sha256sum -c SHA256SUMS
+
+      - name: Retain the Communications browser witness
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: whatsapp-dev-copy-browser
+          path: test-results/whatsapp-dev-copy-browser/
+          if-no-files-found: error
 
       - name: Stop the app
         if: always()

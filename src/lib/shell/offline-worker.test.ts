@@ -46,6 +46,8 @@ function worker(version: string, store = new Map<string, Map<string, Response>>(
     fetch,
     URL,
     Response,
+    ReadableStream,
+    Uint8Array,
   });
   return {
     fetch,
@@ -104,6 +106,30 @@ describe('actual offline service worker', () => {
     expect([...next.store.keys()]).toEqual(['another-app', 'minion-hub-offline-next']);
     next.fetch.mockResolvedValueOnce(new Response('new deployment'));
     expect(await (await next.request('/crm', 'navigate'))?.text()).toBe('new deployment');
+  });
+  it('turns a document whose body dies before its first byte into the fallback page', async () => {
+    // Prod 2026-12-16: the streamed /pos/sell document died mid-response; Firefox
+    // showed a blank Quirks-mode page ("A ServiceWorker intercepted the request
+    // and encountered an unexpected error") because fetch() had already resolved.
+    const dying = (first?: string) => {
+      let sent = !first;
+      return new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (sent) return controller.error(new TypeError('network error'));
+          sent = true;
+          controller.enqueue(new TextEncoder().encode(first));
+        },
+      });
+    };
+    const sw = worker('first');
+    await sw.lifecycle('install');
+    sw.fetch.mockResolvedValueOnce(new Response(dying(), { status: 200 }));
+    const blank = await sw.request('/pos/sell', 'navigate');
+    expect(blank?.status).toBe(200);
+    expect(await blank?.text()).toBe('network');
+    sw.fetch.mockResolvedValueOnce(new Response(dying('<!doctype html><h1>Till</h1>')));
+    const partial = await sw.request('/pos/sell', 'navigate');
+    expect(await partial?.text()).toBe('<!doctype html><h1>Till</h1>');
   });
   it('does not replace a real authorization failure with the offline screen', async () => {
     const sw = worker('first');

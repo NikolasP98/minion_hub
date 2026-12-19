@@ -16,6 +16,27 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+/** `GET …/[id]/complete`: rows and revision from one server snapshot. */
+const preview = (over: Record<string, unknown> = {}) =>
+  Response.json({
+    completionRevision: 'c1.rev',
+    issuedAtSale: null,
+    accruals: [],
+    defaults: [],
+    ...over,
+  });
+const row = (itemId: string, itemName: string, over: Record<string, unknown> = {}) => ({
+  itemId,
+  itemName,
+  uom: 'unit',
+  consumptionUom: null,
+  unitsPerStockUom: null,
+  subunitsPerStockUom: null,
+  diagramEnabled: false,
+  ...over,
+});
+const isPost = (init?: RequestInit) => init?.method === 'POST';
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -30,10 +51,10 @@ describe('ConsumptionConfirmDialog waits for its rows (spec 116 FR-013)', () => 
     const itemId = '30000000-0000-4000-8000-000000000001';
     const countId = '30000000-0000-4000-8000-000000000002';
     const oncompleted = vi.fn();
-    const fetcher = vi.fn<typeof fetch>(async (url) => {
-      if (String(url).includes('/accruals'))
-        return Response.json({
-          accruals: [],
+    const fetcher = vi.fn<typeof fetch>(async (_url, init) => {
+      if (!isPost(init))
+        return preview({
+          defaults: [row(itemId, 'Dysport', { qtyPerUnit: 6 })],
           checkpoints: {
             [itemId]: {
               countId,
@@ -43,8 +64,6 @@ describe('ConsumptionConfirmDialog waits for its rows (spec 116 FR-013)', () => 
             },
           },
         });
-      if (String(url).includes('/consumption'))
-        return Response.json([{ itemId, itemName: 'Dysport', uom: 'unit', qtyPerUnit: 6 }]);
       return Response.json({ ok: true, entryId: 'movement', stockWarning: null });
     });
     const view = render(ConsumptionConfirmDialog, {
@@ -58,8 +77,9 @@ describe('ConsumptionConfirmDialog waits for its rows (spec 116 FR-013)', () => 
     expect(view.queryByRole('spinbutton', { name: 'Dysport' })).toBeNull();
     await fireEvent.click(confirmButton(view));
     await waitFor(() => expect(oncompleted).toHaveBeenCalledOnce());
-    const [, request] = fetcher.mock.calls.find(([url]) => String(url).endsWith('/complete')) ?? [];
+    const [, request] = fetcher.mock.calls.find(([, init]) => isPost(init)) ?? [];
     expect(JSON.parse(String(request?.body))).toEqual({
+      completionRevision: 'c1.rev',
       lines: [{ itemId, qty: 6, qtyConsumption: 6 }],
       expectedCheckpointItems: [itemId],
     });
@@ -75,8 +95,8 @@ describe('ConsumptionConfirmDialog waits for its rows (spec 116 FR-013)', () => 
           posts.push(url);
           return Response.json({ ok: true, stockWarning: null });
         }
-        if (url.startsWith('/api/stock/accruals')) return accruals.promise;
-        return Response.json([]);
+        if (url.endsWith('/complete')) return accruals.promise;
+        throw new Error(`unexpected read ${url}`);
       }),
     );
     const view = render(ConsumptionConfirmDialog, {
@@ -90,7 +110,7 @@ describe('ConsumptionConfirmDialog waits for its rows (spec 116 FR-013)', () => 
     await fireEvent.click(button);
     expect(posts).toEqual([]);
 
-    accruals.resolve(Response.json({ accruals: [] }));
+    accruals.resolve(preview());
     await waitFor(() => expect(confirmButton(view).disabled).toBe(false));
   });
 
@@ -100,11 +120,11 @@ describe('ConsumptionConfirmDialog waits for its rows (spec 116 FR-013)', () => 
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
-        if (url.startsWith('/api/stock/accruals')) {
+        if (url.endsWith('/complete')) {
           if (fail) throw new TypeError('Failed to fetch');
-          return Response.json({ accruals: [] });
+          return preview();
         }
-        return Response.json([]);
+        throw new Error(`unexpected read ${url}`);
       }),
     );
     const view = render(ConsumptionConfirmDialog, {
@@ -130,8 +150,7 @@ describe('ConsumptionConfirmDialog: supplies already out with the sale (spec 133
     vi.stubGlobal(
       'fetch',
       vi.fn(async () =>
-        Response.json({
-          accruals: [],
+        preview({
           issuedAtSale: { humanId: 'POS-2026-00161' },
           checkpoints: { ignored: 'sale provenance is authoritative before checkpoint parsing' },
         }),
@@ -177,14 +196,11 @@ describe('ConsumptionConfirmDialog: supplies already out with the sale (spec 133
             posts.push({ url, body: JSON.parse(String(init.body)) });
             return Response.json({ ok: true, stockWarning: null });
           }
-          if (url.startsWith('/api/stock/accruals'))
-            return Response.json({
-              accruals: [],
-              issuedAtSale: { humanId: 'POS-2026-00161' },
-            });
           // The service's default recipe: must NOT be offered for issue again.
-          if (!hasDefaults) return new Response(null, { status: 500 });
-          return Response.json([{ itemId: 'i1', itemName: 'Toxina', uom: 'vial', qtyPerUnit: 1 }]);
+          return preview({
+            issuedAtSale: { humanId: 'POS-2026-00161' },
+            defaults: hasDefaults ? [row('i1', 'Toxina', { qtyPerUnit: 1 })] : [],
+          });
         }),
       );
       const view = render(ConsumptionConfirmDialog, {
@@ -202,8 +218,109 @@ describe('ConsumptionConfirmDialog: supplies already out with the sale (spec 133
       await waitFor(() => expect(posts).toHaveLength(1));
       expect(posts[0]).toEqual({
         url: '/api/scheduling/bookings/b1/complete',
-        body: { lines: null },
+        body: { completionRevision: 'c1.rev', lines: null },
       });
     },
   );
+});
+
+describe('ConsumptionConfirmDialog: completion freshness', () => {
+  it('a 409 completion_stale keeps the old rows unsent, asks for a reload, and only the reloaded revision posts', async () => {
+    const posts: { url: string; body: { completionRevision: string; lines: unknown } }[] = [];
+    let served = 'A';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (isPost(init)) {
+          const body = JSON.parse(String(init?.body));
+          posts.push({ url, body });
+          if (body.completionRevision !== `c1.${served}`)
+            return Response.json(
+              { error: 'completion_stale', message: 'changed' },
+              { status: 409 },
+            );
+          return Response.json({ ok: true, entryId: 'e1', stockWarning: null });
+        }
+        return preview({
+          completionRevision: `c1.${served}`,
+          accruals: [row(`item-${served}`, `Filler ${served}`, { qtyConsumption: 1 })],
+        });
+      }),
+    );
+    const oncompleted = vi.fn();
+    const view = render(ConsumptionConfirmDialog, {
+      bookingId: 'b1',
+      onclose: () => {},
+      oncompleted,
+    });
+    await view.findByText('Filler A');
+    served = 'B'; // a service correction commits while the dialog is open
+    await fireEvent.click(view.getByRole('button', { name: 'Complete & post stock' }));
+    const alert = await view.findByRole('alert');
+    expect(alert.textContent).toContain('changed since it was shown');
+    expect(oncompleted).not.toHaveBeenCalled();
+    expect(
+      (view.getByRole('button', { name: 'Complete & post stock' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(posts).toHaveLength(1); // never re-sent under a newer revision
+
+    await fireEvent.click(view.getByRole('button', { name: 'Retry' }));
+    await view.findByText('Filler B');
+    expect(view.queryByText('Filler A')).toBeNull();
+    await fireEvent.click(view.getByRole('button', { name: 'Complete & post stock' }));
+    await waitFor(() => expect(oncompleted).toHaveBeenCalledOnce());
+    expect(posts.map((p) => p.body)).toEqual([
+      { completionRevision: 'c1.A', lines: [{ itemId: 'item-A', qty: 1, qtyConsumption: 1 }] },
+      { completionRevision: 'c1.B', lines: [{ itemId: 'item-B', qty: 1, qtyConsumption: 1 }] },
+    ]);
+  });
+
+  it('each visit member posts its own revision and rows', async () => {
+    const posts: { url: string; body: unknown }[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (isPost(init)) {
+          posts.push({ url, body: JSON.parse(String(init?.body)) });
+          return Response.json({ ok: true, entryId: null, stockWarning: null });
+        }
+        const id = url.split('/').at(-2);
+        return preview({
+          completionRevision: `c1.${id}`,
+          accruals: [row(`item-${id}`, `Item ${id}`, { qtyConsumption: 2 })],
+        });
+      }),
+    );
+    const view = render(ConsumptionConfirmDialog, {
+      bookingId: 'm1',
+      members: [
+        { bookingId: 'm1', productId: null, title: 'Control' },
+        { bookingId: 'm2', productId: null, title: 'Lips' },
+      ],
+      apiBase: '/api/pos/appointments',
+      onclose: () => {},
+      oncompleted: () => {},
+    });
+    await view.findByText('Item m2');
+    await fireEvent.click(view.getByRole('button', { name: 'Complete & post stock' }));
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts).toEqual([
+      {
+        url: '/api/pos/appointments/m1/complete',
+        body: {
+          completionRevision: 'c1.m1',
+          lines: [{ itemId: 'item-m1', qty: 2, qtyConsumption: 2 }],
+        },
+      },
+      {
+        url: '/api/pos/appointments/m2/complete',
+        body: {
+          completionRevision: 'c1.m2',
+          lines: [{ itemId: 'item-m2', qty: 2, qtyConsumption: 2 }],
+        },
+      },
+    ]);
+  });
 });

@@ -9,12 +9,14 @@
   interface Props {
     channelId: string;
     serverId: string;
+    devCopy?: boolean;
     /** Optional explicit WhatsApp accountId; defaults to deriving from channelId. */
     accountId?: string;
     onpaired?: (phone: string) => void;
   }
 
-  let { channelId, serverId, accountId, onpaired }: Props = $props();
+  let { channelId, serverId, accountId, onpaired, devCopy = false }: Props = $props();
+  let operationId = $state<string | null>(null);
   // svelte-ignore state_referenced_locally
   void serverId; // QR pairing now runs over the active gateway WS connection, not a per-server REST route.
 
@@ -49,7 +51,10 @@
   const api = $derived(qrCode.connect(service as any, normalizeProps));
 
   function handleQrEvent(e: Event) {
-    const detail = (e as CustomEvent<{ qrData: string; expiresIn?: number }>).detail;
+    const detail = (e as CustomEvent<{ channelId: string; qrData: string; expiresIn?: number }>)
+      .detail;
+    if (devCopy ? !isForThisChannel(detail.channelId) : detail.channelId?.startsWith('dev-copy-'))
+      return;
     qrData = detail.qrData;
     pairingStatus = 'waiting';
     // QR arrived → cancel the no-QR backstop, arm the scan backstop.
@@ -67,14 +72,19 @@
 
   // `channelId === 'pending'` is a wizard sentinel (no account exists yet) — accept any matching event.
   function isForThisChannel(eventChannelId: string) {
-    return channelId === 'pending' || eventChannelId === channelId;
+    return devCopy
+      ? operationId !== null && eventChannelId === operationId
+      : !eventChannelId?.startsWith('dev-copy-') &&
+          (channelId === 'pending' || eventChannelId === channelId);
   }
 
   function handlePairedEvent(e: Event) {
-    const detail = (e as CustomEvent<{ channelId: string; phone?: string }>).detail;
+    const detail = (e as CustomEvent<{ channelId: string; phone?: string; accountId?: string }>)
+      .detail;
     if (isForThisChannel(detail.channelId)) {
       clearTimers();
       pairingStatus = 'connected';
+      if (devCopy && detail.accountId) onpaired?.(detail.accountId);
       if (detail.phone) onpaired?.(detail.phone);
     }
   }
@@ -103,6 +113,7 @@
 
   async function startPairing() {
     clearTimers();
+    if (devCopy) operationId = `dev-copy-${crypto.randomUUID()}`;
     pairingStatus = 'waiting';
     errorMsg = null;
     // Backstop the "gateway never pushed a QR" case (its own no-QR failure
@@ -115,7 +126,7 @@
       // QR generation is driven entirely over the gateway WS connection: the
       // gateway starts a web login, then pushes `channels.whatsapp.qr` and the
       // terminal paired/pairFailed events. No per-server REST precondition.
-      const res = await requestWhatsAppPair(channelId, accountId);
+      const res = await requestWhatsAppPair(operationId ?? channelId, accountId, devCopy);
       if (!res.ok) {
         failWith(
           res.alreadyLinked

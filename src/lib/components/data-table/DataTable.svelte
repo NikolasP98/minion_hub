@@ -220,9 +220,13 @@
     Toggle,
     Input,
     SegmentedControl,
+    Link,
     iconSizes,
+    DateInput,
+    NumberInput,
   } from '$lib/components/ui';
   import type { DropdownItem } from '$lib/components/ui/Dropdown.svelte';
+  import type { NumberInputDraft } from '$lib/components/ui/NumberInput.svelte';
   import ContextMenu from '$lib/components/ui/ContextMenu.svelte';
   import { findRecordAction, type RecordAction } from '$lib/records/actions';
   import { page } from '$app/state';
@@ -2497,6 +2501,7 @@
   let editing = $state<Pos | null>(null);
   let customOpen = $state<Pos | null>(null);
   let editVal = $state('');
+  let editNumber = $state<NumberInputDraft>('');
   /** rowId → draft overlay shown while a save is in flight (visual feedback = trust). */
   let pending = $state(new Map<string, EditDraft>());
 
@@ -2795,6 +2800,7 @@
         }
         editing = null;
         editVal = '';
+        editNumber = '';
         sel = null;
         fillTo = null;
         copied = null;
@@ -2996,6 +3002,7 @@
         return;
       }
       editVal = seed ?? cellStr(fr, c);
+      if (colType(c) === 'number') editNumber = editVal;
       editing = pos;
       if (colType(c) === 'select') {
         // The Select adapter does not forward attachments to its native
@@ -3023,8 +3030,12 @@
     editing = null;
     const c = visibleColumns[pos.c],
       fr = flatRows[pos.r];
-    if (c && fr && (editVal !== cellStr(fr, c) || failed.has(cellKey(fr.id, c.key))))
-      void saveCells([{ r: pos.r, changes: { [c.key]: editVal } }]);
+    if (c && fr) {
+      // Keep the native numeric draft (including empty) until the string save boundary.
+      const next = colType(c) === 'number' ? String(editNumber ?? '') : editVal;
+      if (next !== cellStr(fr, c) || failed.has(cellKey(fr.id, c.key)))
+        void saveCells([{ r: pos.r, changes: { [c.key]: next } }]);
+    }
     wrapperEl?.focus({ preventScroll: true });
     if (move) moveSel(move[0], move[1]);
   }
@@ -3369,14 +3380,22 @@
   }
 
   const autofocus = (root: HTMLElement) => {
-    // A component attachment lands on the component's root (the Select
-    // adapter's wrapper), so reach the real control inside it.
-    const el =
-      root instanceof HTMLInputElement || root instanceof HTMLSelectElement
-        ? root
-        : (root.querySelector<HTMLElement>('select, input') ?? root);
-    el.focus();
-    if (el instanceof HTMLInputElement && el.type === 'text') el.select();
+    // Let the mounted control install its focus handler first. For NumberInput,
+    // focusing during the attachment itself can leave Zag in its idle state.
+    queueMicrotask(() => {
+      if (!root.isConnected) return;
+      const el =
+        root instanceof HTMLInputElement || root instanceof HTMLSelectElement
+          ? root
+          : (root.querySelector<HTMLElement>('select, input') ?? root);
+      el.focus();
+      if (
+        el instanceof HTMLInputElement &&
+        el.type === 'text' &&
+        el.getAttribute('role') !== 'spinbutton'
+      )
+        el.select();
+    });
   };
 
   // Fill handle: drag the selection's corner up/down; the selected block is
@@ -4473,11 +4492,34 @@
                           }}
                           onkeydown={onEditorKeydown}
                         />
-                      {:else if isEditing}
-                        <input
+                      {:else if isEditing && t === 'number'}
+                        <NumberInput
+                          presentation="bare"
+                          ariaLabel={colLabel(c)}
                           class="dt-inp w-full {c.align === 'right' ? 'text-right' : ''}"
-                          type={t === 'number' ? 'number' : t === 'date' ? 'date' : 'text'}
-                          step={t === 'number' ? 'any' : undefined}
+                          binding="draft"
+                          bind:draft={editNumber}
+                          step="any"
+                          onkeydown={onEditorKeydown}
+                          onblur={() => commitEdit()}
+                          {@attach autofocus}
+                        />
+                      {:else if isEditing && t === 'date'}
+                        <DateInput
+                          presentation="bare"
+                          ariaLabel={colLabel(c)}
+                          class="dt-inp w-full {c.align === 'right' ? 'text-right' : ''}"
+                          bind:value={editVal}
+                          onkeydown={onEditorKeydown}
+                          onblur={() => commitEdit()}
+                          {@attach autofocus}
+                        />
+                      {:else if isEditing}
+                        <Input
+                          size="sm"
+                          ariaLabel={colLabel(c)}
+                          class="dt-cell-input"
+                          inputClass="dt-inp w-full {c.align === 'right' ? 'text-right' : ''}"
                           bind:value={editVal}
                           onkeydown={onEditorKeydown}
                           onblur={() => commitEdit()}
@@ -4487,19 +4529,27 @@
                         {@const href = titleColumn.href(row)}
                         <span class="dt-title">
                           {#if !c.custom && !cells?.[c.key] && !actionable}
-                            <a {href} class="dt-title-link" onclick={titleAnchorClick(href)}
-                              >{@render cellBody(c, row, fi, t, isCustomOpen)}</a
+                            <Link
+                              presentation="bare"
+                              {href}
+                              class="dt-title-link"
+                              onclick={titleAnchorClick(href)}
                             >
+                              {@render cellBody(c, row, fi, t, isCustomOpen)}
+                            </Link>
                           {:else}
                             {@render cellBody(c, row, fi, t, isCustomOpen)}
                           {/if}
-                          <a
+                          <Link
+                            presentation="bare"
                             {href}
                             class="dt-open"
                             aria-label={m.data_table_open()}
                             onpointerdown={(e) => e.stopPropagation()}
-                            onclick={titleAnchorClick(href)}><ArrowUpRight /></a
+                            onclick={titleAnchorClick(href)}
                           >
+                            <ArrowUpRight />
+                          </Link>
                         </span>
                       {:else}
                         {@render cellBody(c, row, fi, t, isCustomOpen)}
@@ -4692,8 +4742,10 @@
                           {/each}
                         </div>
                       {:else if rules.type === 'date'}
-                        <input
-                          type={dateRuleOptions(rules).includeTime ? 'datetime-local' : 'date'}
+                        <DateInput
+                          ariaLabel={m.data_table_bulk_edit_value()}
+                          presentation="bare"
+                          kind={dateRuleOptions(rules).includeTime ? 'datetime-local' : 'date'}
                           class="dt-inp"
                           bind:value={bulkEditValue}
                         />
@@ -4722,7 +4774,12 @@
                           onchange={(v) => (bulkEditValue = String(v))}
                         />
                       {:else if bt === 'date'}
-                        <input type="date" class="dt-inp" bind:value={bulkEditValue} />
+                        <DateInput
+                          ariaLabel={m.data_table_bulk_edit_value()}
+                          presentation="bare"
+                          class="dt-inp"
+                          bind:value={bulkEditValue}
+                        />
                       {:else}
                         <Input
                           size="sm"
@@ -5559,7 +5616,8 @@
     color: var(--color-on-accent);
   }
 
-  .dt-inp {
+  .dt-cell :global(.dt-inp),
+  .dt-bulk-edit-panel :global(.dt-inp) {
     height: var(--control-height-sm);
     padding: 0 var(--space-2);
     font-size: var(--font-size-body);
@@ -5567,6 +5625,10 @@
     background: var(--color-bg3);
     border: 1px solid var(--hairline);
     color: var(--color-foreground);
+  }
+  .dt-cell :global(.dt-cell-input),
+  .dt-cell :global(.dt-cell-input [data-part='input-wrap']) {
+    display: contents;
   }
   /* ── ID + Title columns (table registry) ───────────────────────────── */
   .dt-cell.dt-id {
@@ -5602,7 +5664,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .dt-title-link {
+  .dt-title > :global(.dt-title-link) {
     flex: 1;
     min-width: 0;
     overflow: hidden;
@@ -5610,11 +5672,11 @@
     white-space: nowrap;
     color: var(--color-link);
   }
-  .dt-title-link:hover {
+  .dt-title > :global(.dt-title-link:hover) {
     text-decoration: underline;
   }
   /* Notion: the open affordance appears on row hover / keyboard focus. */
-  .dt-open {
+  .dt-title > :global(.dt-open) {
     position: absolute;
     right: var(--space-1);
     top: 50%;
@@ -5634,19 +5696,19 @@
   /* Opaque backing matches whatever the ROW currently paints underneath it
      (default row bg vs. the `.dt-row:hover` bg) so the square never reads as
      a translucent cutout over the title text it overlays. */
-  .dt-row:hover .dt-open {
+  .dt-row:hover :global(.dt-open) {
     background: var(--color-bg3);
   }
-  .dt-row:hover .dt-open,
-  .dt-open:focus-visible,
-  .dt-cell.dt-sel-focus .dt-open {
+  .dt-row:hover :global(.dt-open),
+  .dt-title > :global(.dt-open:focus-visible),
+  .dt-cell.dt-sel-focus :global(.dt-open) {
     opacity: 1;
   }
-  .dt-open :global(svg) {
+  .dt-title > :global(.dt-open svg) {
     width: 0.75rem;
     height: 0.75rem;
   }
-  .dt-open:hover {
+  .dt-title > :global(.dt-open:hover) {
     background: color-mix(in srgb, var(--color-accent) 12%, var(--color-bg3));
   }
   /* ── Cell editing ───────────────────────────────────────────────────── */

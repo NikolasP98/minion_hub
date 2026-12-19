@@ -15,6 +15,7 @@
   import ChannelCard from './ChannelCard.svelte';
   import ChannelGroup from './ChannelGroup.svelte';
   import ChannelSetupWizard from './ChannelSetupWizard.svelte';
+  import WhatsAppDevCopies from './WhatsAppDevCopies.svelte';
   import HistorySyncControl from './HistorySyncControl.svelte';
   import { MessageSquare, Download } from 'lucide-svelte';
   import { toastError, toastSuccess } from '$lib/state/ui/toast.svelte';
@@ -370,6 +371,13 @@
 </script>
 
 <div class="space-y-4">
+  {#if gatewayAdmin && hostsState.activeChannel === 'dev' && serverId}
+    {#key deleteOwner()}
+      <WhatsAppDevCopies {serverId} />
+    {/key}
+  {:else if gatewayAdmin && hostsState.devPickDropped}
+    <p class="t-caption" data-testid="wa-dev-copy-no-dev-hint">{m.waDevCopy_noDevGateway()}</p>
+  {/if}
   <!-- Header -->
   <div class="flex items-start justify-between gap-3">
     <div>

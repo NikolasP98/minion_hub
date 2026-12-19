@@ -21,6 +21,7 @@ const getJobById = vi.fn();
 const recordProgress = vi.fn<(...a: unknown[]) => Promise<void>>(async () => {});
 const requeue = vi.fn<(...a: unknown[]) => Promise<void>>(async () => {});
 const finishJob = vi.fn<(...a: unknown[]) => Promise<void>>(async () => {});
+const ownsSettlement = vi.fn(() => true);
 vi.mock('./meta-sync-jobs.service', () => ({
   claimJob: async () => ((await claimJob()) ? getJobById() : null),
   getJobById: () => getJobById(),
@@ -40,6 +41,7 @@ vi.mock('./meta-sync-jobs.service', () => ({
       error?: string;
     },
   ) => {
+    if (!ownsSettlement()) return false;
     if (settlement.pageCursor !== undefined || settlement.countsDelta !== undefined) {
       await recordProgress(ctx, lease.jobId, {
         pageCursor: settlement.pageCursor ?? null,
@@ -1035,7 +1037,7 @@ describe('runJob — connection-by-kind selection (spec 2026-07-05-instagram-log
 
     const { db } = createMockDb();
     const ctx = { db: db as never, tenantId: 'org-1' };
-    await runJob(ctx, 'job-ads');
+    expect(await runJob(ctx, 'job-ads')).toBe('succeeded');
 
     expect(adInsightsMock).toHaveBeenCalledWith(
       'act_1',
@@ -1086,12 +1088,13 @@ describe('runJob — connection-by-kind selection (spec 2026-07-05-instagram-log
       getJobById.mockResolvedValue(job);
       const windows = adTimeWindows(job.since!, new Date().toISOString().slice(0, 10));
       expect(windows.length).toBeGreaterThan(1);
+      job.pageCursor = JSON.stringify({ i: 0, cs: windows[0].since });
       adInsightsMock
         .mockResolvedValueOnce({ ok: true, status: 200, data: adRows(count) })
         .mockResolvedValue({ ok: true, status: 200, data: [] });
       const { db } = createMockDb();
       const ctx = { db: db as never, tenantId: 'org-1' };
-      await runJob(ctx, job.id);
+      expect(await runJob(ctx, job.id)).toBe('advanced');
       expect(JSON.parse(resumeRecordedJob(job)!)).toEqual({ i: 0, cs: windows[1].since });
       await runJob(ctx, job.id);
       expect(adInsightsMock.mock.calls.map((call) => call[2])).toEqual(windows);
@@ -1111,7 +1114,7 @@ describe('runJob — connection-by-kind selection (spec 2026-07-05-instagram-log
     adInsightsMock.mockResolvedValue({ ok: true, status: 200, data: adRows(100) });
     const { db } = createMockDb();
     const ctx = { db: db as never, tenantId: 'org-1' };
-    await runJob(ctx, job.id);
+    expect(await runJob(ctx, job.id)).toBe('advanced');
     expect(JSON.parse(resumeRecordedJob(job)!)).toEqual({ i: 1 });
     await runJob(ctx, job.id);
     expect(adInsightsMock.mock.calls.map((call) => call[0])).toEqual(['act_1', 'act_2']);
@@ -1135,7 +1138,7 @@ describe('runJob — connection-by-kind selection (spec 2026-07-05-instagram-log
     fetchNextPage.mockResolvedValue({ ok: true, status: 200, data: [] });
     const { db } = createMockDb();
     const ctx = { db: db as never, tenantId: 'org-1' };
-    await runJob(ctx, job.id);
+    expect(await runJob(ctx, job.id)).toBe('advanced');
     expect(JSON.parse(resumeRecordedJob(job)!)).toEqual({
       i: 0,
       cs: job.since,
@@ -1163,7 +1166,7 @@ describe('runJob — connection-by-kind selection (spec 2026-07-05-instagram-log
     });
     const { db } = createMockDb();
     const ctx = { db: db as never, tenantId: 'org-1' };
-    await runJob(ctx, job.id);
+    expect(await runJob(ctx, job.id)).toBe('failed');
     expect(adInsightsMock).toHaveBeenCalledTimes(1);
     expect(fetchNextPage).not.toHaveBeenCalled();
     expect(recordProgress).not.toHaveBeenCalled();
@@ -1171,6 +1174,130 @@ describe('runJob — connection-by-kind selection (spec 2026-07-05-instagram-log
     expect(finishJob).toHaveBeenCalledExactlyOnceWith(ctx, job.id, 'failed', {
       error: 'Invalid Meta paging cursor',
     });
+  });
+
+  it('distinguishes an Ads provider retry from forward cursor progress', async () => {
+    listConnections.mockResolvedValue([flbConnection]);
+    listAssets.mockResolvedValue([adAccountAsset]);
+    const job = sliceJob('ads', defaultSinceDate(1));
+    getJobById.mockResolvedValue(job);
+    adInsightsMock.mockResolvedValue({ ok: false, status: 503, error: 'unavailable' });
+    const { db } = createMockDb();
+    const ctx = { db: db as never, tenantId: 'org-1' };
+
+    expect(await runJob(ctx, job.id)).toBe('retrying');
+    expect(JSON.parse(resumeRecordedJob(job)!)).toEqual({ i: 0, cs: job.since, f: 1 });
+    expect(finishJob).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['identical', '?after=abc&limit=25', '?after=abc&limit=25', '?after=abc&limit=25'],
+    ['reordered', '?after=abc&limit=25', '?limit=25&after=abc', '?limit=25&after=abc'],
+    [
+      'new credentials and reordered',
+      '?after=abc&limit=25',
+      '?appsecret_proof=fixture-proof&limit=25&access_token=fixture-token&after=abc',
+      '?limit=25&after=abc',
+    ],
+    [
+      'reordered unrelated keys with stable duplicates',
+      '?after=abc&fields=a&fields=b&limit=25',
+      '?fields=a&limit=25&after=abc&fields=b',
+      '?fields=a&limit=25&after=abc&fields=b',
+    ],
+  ])(
+    'does not report forward progress for an equivalent Ads page (%s)',
+    async (_case, beforeQuery, returnedQuery, storedQuery) => {
+      listConnections.mockResolvedValue([flbConnection]);
+      listAssets.mockResolvedValue([adAccountAsset]);
+      const job = sliceJob('ads', defaultSinceDate(1));
+      const page = 'https://graph.facebook.com/v23.0/act_1/insights';
+      job.pageCursor = JSON.stringify({ i: 0, next: page + beforeQuery, cs: job.since });
+      getJobById.mockResolvedValue(job);
+      fetchNextPage.mockResolvedValue({
+        ok: true,
+        status: 200,
+        data: adRows(100),
+        nextCursor: page + returnedQuery,
+      });
+      const { db } = createMockDb();
+
+      expect(await runJob({ db: db as never, tenantId: 'org-1' }, job.id)).toBe('retrying');
+      expect(fetchNextPage).toHaveBeenCalledExactlyOnceWith(
+        page + beforeQuery,
+        expect.objectContaining({ accessToken: 'user-token' }),
+      );
+      expect(resumeRecordedJob(job)).toBe(
+        JSON.stringify({ i: 0, next: page + storedQuery, cs: job.since }),
+      );
+    },
+  );
+
+  it.each([
+    ['different opaque token', '?after=abc%2B1&limit=25', '?limit=25&after=abc%2B2'],
+    ['reversed duplicate values', '?after=abc&fields=a&fields=b', '?fields=b&after=abc&fields=a'],
+    ['additional duplicate value', '?after=abc&fields=a', '?after=abc&fields=a&fields=a'],
+  ])('reports distinct adjacent Ads page progress (%s)', async (_case, beforeQuery, afterQuery) => {
+    listConnections.mockResolvedValue([flbConnection]);
+    listAssets.mockResolvedValue([adAccountAsset]);
+    const job = sliceJob('ads', defaultSinceDate(1));
+    const page = 'https://graph.facebook.com/v23.0/act_1/insights';
+    job.pageCursor = JSON.stringify({ i: 0, next: page + beforeQuery, cs: job.since });
+    getJobById.mockResolvedValue(job);
+    fetchNextPage.mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: adRows(100),
+      nextCursor: page + afterQuery,
+    });
+    const { db } = createMockDb();
+
+    expect(await runJob({ db: db as never, tenantId: 'org-1' }, job.id)).toBe('advanced');
+    expect(resumeRecordedJob(job)).toBe(
+      JSON.stringify({ i: 0, next: page + afterQuery, cs: job.since }),
+    );
+  });
+
+  it('does not count a committed Ads continuation with no opaque page identity as progress', async () => {
+    listConnections.mockResolvedValue([flbConnection]);
+    listAssets.mockResolvedValue([adAccountAsset]);
+    const job = sliceJob('ads', defaultSinceDate(1));
+    const next = 'https://graph.facebook.com/v23.0/act_1/insights?limit=25';
+    getJobById.mockResolvedValue(job);
+    adInsightsMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: adRows(100),
+      nextCursor: next,
+    });
+    const { db } = createMockDb();
+
+    expect(await runJob({ db: db as never, tenantId: 'org-1' }, job.id)).toBe('retrying');
+    expect(resumeRecordedJob(job)).toBe(JSON.stringify({ i: 0, next, cs: job.since }));
+    expect(requeue).toHaveBeenCalledOnce();
+    expect(finishJob).not.toHaveBeenCalled();
+  });
+
+  it('reports no progress when another worker owns the job', async () => {
+    claimJob.mockResolvedValue(false);
+    const { db } = createMockDb();
+
+    expect(await runJob({ db: db as never, tenantId: 'org-1' }, 'job-ads')).toBe('skipped');
+    expect(listConnections).not.toHaveBeenCalled();
+  });
+
+  it('reports no progress when the slice loses its lease before settlement', async () => {
+    listConnections.mockResolvedValue([flbConnection]);
+    listAssets.mockResolvedValue([adAccountAsset]);
+    const job = sliceJob('ads', defaultSinceDate(1));
+    getJobById.mockResolvedValue(job);
+    adInsightsMock.mockResolvedValue({ ok: true, status: 200, data: [] });
+    ownsSettlement.mockReturnValueOnce(false);
+    const { db } = createMockDb();
+
+    expect(await runJob({ db: db as never, tenantId: 'org-1' }, job.id)).toBe('skipped');
+    expect(adInsightsMock).toHaveBeenCalledOnce();
+    expect(bustSocialsCache).not.toHaveBeenCalled();
   });
 
   it('advances terminal Posts pages across assets and completes the final capped asset', async () => {

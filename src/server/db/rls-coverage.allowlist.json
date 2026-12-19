@@ -184,5 +184,47 @@
     "reason": "todo",
     "note": "org-scoped table without forced RLS + current_org_id policy: convert and remove from this list",
     "ledger": "proposals/2026-10-28-hub-tenant-isolation-hardening-before-org-3.md"
+  },
+  {
+    "table": "account_custody",
+    "reason": "platform",
+    "note": "spec 204 account custody: forced RLS, no policy, no grants to anon or authenticated; written and read only by the gateway custody route and its SQL functions under the gateway server token, which also checks that no other org owns the number",
+    "ledger": "proposals/2026-12-15-spec204-slice3-custody-open-items.md"
+  },
+  {
+    "table": "whatsapp_credential_replica",
+    "reason": "platform",
+    "note": "spec 204 encrypted credential replica: ciphertext and wrapped keys only; forced RLS, no policy, no grants to anon or authenticated; reached only through the credential-replica route, which requires the current custody holder of the org's account",
+    "ledger": "proposals/2026-12-15-spec204-slice3-custody-open-items.md"
+  },
+  {
+    "table": "whatsapp_credential_watermark",
+    "reason": "platform",
+    "note": "spec 204 encrypted credential replica: ciphertext and wrapped keys only; forced RLS, no policy, no grants to anon or authenticated; reached only through the credential-replica route, which requires the current custody holder of the org's account",
+    "ledger": "proposals/2026-12-15-spec204-slice3-custody-open-items.md"
+  },
+  {
+    "table": "whatsapp_credential_keys",
+    "reason": "platform",
+    "note": "spec 204 encrypted credential replica: ciphertext and wrapped keys only; forced RLS, no policy, no grants to anon or authenticated; reached only through the credential-replica route, which requires the current custody holder of the org's account",
+    "ledger": "proposals/2026-12-15-spec204-slice3-custody-open-items.md"
+  },
+  {
+    "table": "account_custody_replicas",
+    "reason": "platform",
+    "note": "spec 204 custody placement: replicas seen by placement; forced RLS, no policy, no grants to anon or authenticated; every read and write is scoped to the calling gateway's org inside account_custody_place",
+    "ledger": "proposals/2026-12-15-spec204-slice3-custody-open-items.md"
+  },
+  {
+    "table": "account_operations",
+    "reason": "platform",
+    "note": "spec 204 shared operation record: op ids, states and provider outcome references only, never message text; forced RLS, no policy, no grants to anon or authenticated; written only by the current custody holder through the operations route",
+    "ledger": "proposals/2026-12-15-spec204-slice3-custody-open-items.md"
+  },
+  {
+    "table": "hub_data_versions",
+    "reason": "platform",
+    "note": "per-org change counters only (org id, domain, number); RLS on with a read-all policy, never granted to anon/authenticated, written only by the SECURITY DEFINER bump trigger (spec 205 F3)",
+    "ledger": "proposals/2026-12-16-hub-load-speed-b-open-ends.md"
   }
 ]

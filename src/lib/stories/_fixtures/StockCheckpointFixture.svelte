@@ -16,19 +16,28 @@
   let open = $state(false);
   let result = $state('');
   const fetcher: typeof fetch = async (url, request) => {
-    if (String(url).endsWith('/complete')) {
-      result = String(request?.body ?? '');
+    if (!String(url).endsWith('/complete')) throw new Error('unexpected fixture request');
+    if (request?.method === 'POST') {
+      result = String(request.body ?? '');
       return Response.json({ ok: true, entryId: 'STE-EXAMPLE', stockWarning: null });
     }
-    if (String(url).includes('/accruals'))
-      return Response.json({
-        accruals: [
-          { itemId: item, itemName: 'Dysport', itemUom: 'unit', qtyConsumption: 6 },
-          { itemId: syringe, itemName: 'Syringe', itemUom: 'unit', qtyConsumption: 1 },
-        ],
-        ...(enabled ? { checkpoints: { [item]: checkpoint } } : {}),
-      });
-    throw new Error('unexpected fixture request');
+    const row = (itemId: string, itemName: string, qtyConsumption: number) => ({
+      itemId,
+      itemName,
+      uom: 'unit',
+      consumptionUom: null,
+      unitsPerStockUom: null,
+      subunitsPerStockUom: null,
+      diagramEnabled: false,
+      qtyConsumption,
+    });
+    return Response.json({
+      completionRevision: 'c1.fixture',
+      issuedAtSale: null,
+      accruals: [row(item, 'Dysport', 6), row(syringe, 'Syringe', 1)],
+      defaults: [],
+      ...(enabled ? { checkpoints: { [item]: checkpoint } } : {}),
+    });
   };
 </script>
 

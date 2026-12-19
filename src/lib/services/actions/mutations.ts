@@ -4,11 +4,14 @@ import type { CommandContext, CommandOutcome } from './definition';
 /** A response reached the client and the server explicitly rejected the command. */
 export class MutationRejected extends Error {
   readonly status: number;
+  /** The server's machine-readable refusal code, when it sent one. */
+  readonly code?: string;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.name = 'MutationRejected';
     this.status = status;
+    this.code = code;
   }
 }
 

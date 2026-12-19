@@ -22,7 +22,15 @@
     MessageCircle,
     Bookmark,
   } from 'lucide-svelte';
-  import { PageHeader, Button, Select, Badge, Toggle, iconSizes } from '$lib/components/ui';
+  import {
+    PageHeader,
+    Button,
+    Select,
+    Badge,
+    Toggle,
+    iconSizes,
+    DateInput,
+  } from '$lib/components/ui';
   import { PageBody, PageShell } from '$lib/components/ui/foundations';
   import { CRM_PII_FIELD_KEYS } from '$lib/pii';
   import { appLocale, formatDate, formatMoney } from '$lib/utils/format';
@@ -36,6 +44,8 @@
   import ContactChat from '$lib/components/crm/ContactChat.svelte';
   import CrmSimilarWins from '$lib/components/crm/CrmSimilarWins.svelte';
   import CrmNextOffers from '$lib/components/crm/CrmNextOffers.svelte';
+  import { moduleSlotRenderers } from '$lib/components/modules/module-slot-renderers';
+  import { crmFacts } from '$lib/modules/crm/facts';
   import Connections from '$lib/components/crm/Connections.svelte';
   import ChannelBrandIcon from '$lib/components/channels/ChannelBrandIcon.svelte';
   import { AttachmentButton, AttachmentList } from '$lib/components/attachments';
@@ -64,13 +74,11 @@
   import { canAct, hasFeature } from '$lib/access/can.svelte';
   import { bookingHref } from '$lib/components/scheduling/kit/booking-href';
   import { floatingLayer } from '$lib/components/ui/floating-layer.svelte';
-  import {
-    subscribeMessageCommitted,
-    type MessageCommittedEvent,
-    type OrgRealtimeStatus,
-  } from '$lib/realtime/org-events';
+  import { watchMessageChanges } from '$lib/realtime/message-refresh';
+  import { subscribeModulesChanged } from '$lib/realtime/org-events';
 
   type PageData = Granted<LoadedPageData['crm']>;
+  const OffersRenderer = moduleSlotRenderers[crmFacts.slots[0]].offers;
   const stageOpt = createOptimistic<string>();
   const optOutOpt = createOptimistic<boolean>();
   let { data }: { data: PageData } = $props();
@@ -560,64 +568,46 @@
     timeline.filter((r) => r.kind === 'message' && r.channel === channelTab),
   );
 
-  const REALTIME_COALESCE_MS = 100;
-  const FALLBACK_REFRESH_MS = 5 * 60_000;
-  let scheduledContactRefresh: ReturnType<typeof setTimeout> | null = null;
-  let realtimeStatus = $state<OrgRealtimeStatus>('CLOSED');
-
-  function messageBelongsToContact(event: MessageCommittedEvent): boolean {
-    if (!event.chatId) return false;
-    return data.identities.some(
-      (identity) => identity.channel === event.channel && identity.externalId === event.chatId,
-    );
+  // Spec 163: a committed module switch hides POS-owned content at once.
+  // Only a load that started after the latest hint may show it again, so an
+  // older in-flight load cannot restore it. The hint is never authorization.
+  let offersFenced = $state(false);
+  let hintGeneration = 0;
+  async function refreshContact() {
+    const generation = hintGeneration;
+    await invalidate('crm:contact');
+    if (generation === hintGeneration) offersFenced = false;
   }
 
-  function scheduleContactRefresh() {
-    if (scheduledContactRefresh) return;
-    scheduledContactRefresh = setTimeout(() => {
-      scheduledContactRefresh = null;
-      void invalidate('crm:contact');
-    }, REALTIME_COALESCE_MS);
-  }
-
-  // Database-originated Broadcast is a change signal only. The canonical
-  // SvelteKit load still applies owner scope, field masking, and timeline
-  // pagination. Exact channel/chat identity filtering prevents every message in
-  // a busy org from refetching every open contact page.
+  // The signal has no record identity. The existing authorized load does all
+  // record selection and supplies the rendered timeline.
+  // Primitive keys: a new page load with the same org and profile must not
+  // re-run the subscription (that would lift the fence on a pre-hint load).
+  const realtimeOrgId = $derived(page.data.activeOrgId);
+  const realtimeProfileId = $derived(page.data.user?.supabaseId);
   $effect(() => {
-    const orgId = page.data.activeOrgId;
+    const orgId = realtimeOrgId;
     if (!orgId) return;
-    const unsubscribe = subscribeMessageCommitted(
+    const profileId = realtimeProfileId;
+    hintGeneration++;
+    offersFenced = false;
+    const watcher = watchMessageChanges({
       orgId,
-      (event) => {
-        if (messageBelongsToContact(event)) scheduleContactRefresh();
-      },
-      (status) => {
-        realtimeStatus = status;
-        if (status === 'SUBSCRIBED') scheduleContactRefresh();
-      },
-    );
+      profileId,
+      fallbackMs: 12_000,
+      refresh: refreshContact,
+    });
+    const stopModules = profileId
+      ? subscribeModulesChanged(orgId, profileId, () => {
+          hintGeneration++;
+          offersFenced = true;
+          // A failed refresh keeps the card hidden; focus or reconnect retries.
+          refreshContact().catch(() => {});
+        })
+      : undefined;
     return () => {
-      unsubscribe();
-      realtimeStatus = 'CLOSED';
-      if (scheduledContactRefresh) clearTimeout(scheduledContactRefresh);
-      scheduledContactRefresh = null;
-    };
-  });
-
-  // Slow self-heal for Realtime outages/missed events. Visibility regain
-  // refreshes immediately; the old twelve-second foreground poll is removed.
-  $effect(() => {
-    const refreshVisible = () => {
-      if (!document.hidden) invalidate('crm:contact');
-    };
-    const onVisibilityChange = () => refreshVisible();
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    const fallbackMs = realtimeStatus === 'SUBSCRIBED' ? FALLBACK_REFRESH_MS : 12_000;
-    const iv = setInterval(refreshVisible, fallbackMs);
-    return () => {
-      clearInterval(iv);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
+      watcher.stop();
+      stopModules?.();
     };
   });
 
@@ -627,6 +617,16 @@
   // Personal orgs de-emphasize the sales funnel (WP2): no funnel card, and the
   // finance card is the cashflow bridge (fin_transactions) instead.
   const isPersonal = $derived(page.data.activeOrgKind === 'personal');
+  const showOffers = $derived(data.canShowOffers && !offersFenced);
+  let contactTitle = $state<HTMLHeadingElement>();
+  $effect.pre(() => {
+    if (showOffers || !contactTitle) return;
+    const focusedCell = document.activeElement?.closest('[data-grid-id="offers"]');
+    if (focusedCell && contactTitle.closest('.crm-contact-surface')?.contains(focusedCell)) {
+      contactTitle.focus();
+    }
+  });
+
   const gridItems = $derived(
     [
       { id: 'details', w: 4, h: 4 },
@@ -640,7 +640,7 @@
       data.finance ? { id: 'financials', w: 2, h: 2 } : null,
       // Spec 043: similar wins come from the AI win index; no empty cell without `ai`.
       data.finance && hasFeature('ai') ? { id: 'wins', w: 2, h: 2 } : null,
-      isPersonal ? null : { id: 'offers', w: 2, h: 2 },
+      showOffers ? { id: 'offers', w: 2, h: 2 } : null,
       { id: 'bookings', w: 2, h: 2 },
       { id: 'attachments', w: 2, h: 2 },
     ].filter((x): x is { id: string; w: number; h: number } => x !== null),
@@ -780,10 +780,11 @@
               </div>
             {:else if f.kind === 'dob'}
               <div class="dob-edit">
-                <input
+                <DateInput
+                  ariaLabel={f.label()}
+                  presentation="bare"
                   id={`std-${f.id}`}
                   class="meta-val"
-                  type="date"
                   max={today}
                   bind:value={stdDraft[f.id]}
                 />
@@ -971,7 +972,7 @@
         {#if score}
           <div class="score-hover">
             <ScoreBadge score={score.score} r={score.r_score} f={score.f_score} m={score.m_score} />
-            <div class="formula-pop" role="tooltip">
+            <div class="formula-pop" role="tooltip" aria-label={m.crm_engagement_score()}>
               <div class="formula"><MathFormula tex={texSymbolic} /></div>
               <div class="formula sub"><MathFormula tex={texValues} /></div>
             </div>
@@ -1167,7 +1168,15 @@
   {:else if idv === 'wins'}
     {#if data.finance && hasFeature('ai')}<CrmSimilarWins contactId={c.id} />{/if}
   {:else if idv === 'offers'}
-    {#if !isPersonal}<CrmNextOffers contactId={c.id} />{/if}
+    {#if showOffers}
+      {#key `${c.orgId}:${c.id}`}
+        {#if data.useOffersSlot}
+          <OffersRenderer contactId={c.id} />
+        {:else}
+          <CrmNextOffers contactId={c.id} />
+        {/if}
+      {/key}
+    {/if}
   {:else if idv === 'bookings'}
     <section class="card">
       <header class="card-h">
@@ -1239,6 +1248,11 @@
     title={contactLabel(c.displayName)}
     subtitle={c.source === 'manual' ? m.crm_manual_contact() : m.crm_harvested()}
   >
+    {#snippet titleContent(headingId)}
+      <h1 bind:this={contactTitle} id={headingId} tabindex="-1" class="t-heading truncate">
+        {contactLabel(c.displayName)}
+      </h1>
+    {/snippet}
     {#snippet leading()}
       <Button
         variant="ghost"
@@ -1840,7 +1854,8 @@
     gap: var(--space-2, 8px);
   }
   .meta-key,
-  .meta-val {
+  .meta-val,
+  .dob-edit :global(.meta-val) {
     height: 1.8rem;
     padding: 0 var(--space-2);
     font-size: var(--font-size-body, 14px);
@@ -1853,7 +1868,8 @@
     flex-shrink: 0;
     text-transform: capitalize;
   }
-  .meta-val {
+  .meta-val,
+  .dob-edit :global(.meta-val) {
     flex: 1;
     min-width: 0;
   }

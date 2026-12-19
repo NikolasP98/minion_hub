@@ -19,7 +19,7 @@
     "path": "src/lib/state/features/flow-editor.svelte.ts",
     "urls": [
       "/api/flows/${recordPathSegment(id)}",
-      "/api/flows/${recordPathSegment(flowEditorState.flowId)}",
+      "/api/flows/${recordPathSegment(scope.flowId)}",
       "/api/flows/${recordPathSegment(flowId)}/runs"
     ]
   },
@@ -105,8 +105,8 @@
   {
     "path": "src/routes/(app)/flow-editor/[id]/+page.svelte",
     "urls": [
-      "/api/flows/${recordPathSegment(flowEditorState.flowId)}",
-      "/api/flows/${recordPathSegment(flowEditorState.flowId)}"
+      "/api/flows/${recordPathSegment(scope.flowId)}",
+      "/api/flows/${recordPathSegment(scope.flowId)}"
     ]
   }
 ]

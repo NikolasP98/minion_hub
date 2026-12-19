@@ -27,105 +27,16 @@ import type { ServerCtx } from '$server/auth/core-ctx';
 /** 30 min — a DB-write-then-Valkey-write gap self-heals by expiry (consensus M1). */
 const TTL_MS = 30 * 60 * 1000;
 
-/** The single source of truth for the key both sides compute. type:accountId, no
- *  gatewayId (single-gateway tracer). The gateway derives the identical string from
- *  the broadcast tag. */
-export function channelKey(type: string, accountId: string): string {
-  return `channel:${type}:${accountId}`;
-}
+import { channelKey, projectChannelRow } from './channel-projection';
 
-/** The minimal resolved projection compared on both sides. STRICT allowlist — never
- *  spread the row: `config.get`/credentials must not leak into Valkey (consensus M2). */
-export interface ChannelProjection {
-  enabled: boolean;
-  allowFrom: string[];
-  groupAllowFrom: string[];
-  requireMention: boolean;
-  replies: 'none' | 'bound';
-  /** Allowlisted transport knobs (P1-T2 backfill); never secrets. */
-  settings: Record<string, unknown>;
-  /** Creds POINTER (whatsapp: `whatsapp/<accountId>`; else null). Never the creds. */
-  authRef: string | null;
-}
-
-export function projectChannelRow(row: {
-  enabled: boolean;
-  allowFrom: string[] | null;
-  groupAllowFrom: string[] | null;
-  requireMention: boolean;
-  replies: string;
-  settings?: unknown;
-  authRef?: string | null;
-}): ChannelProjection {
-  return {
-    enabled: row.enabled,
-    allowFrom: row.allowFrom ?? [],
-    groupAllowFrom: row.groupAllowFrom ?? [],
-    requireMention: row.requireMention,
-    replies: row.replies === 'bound' ? 'bound' : 'none',
-    settings:
-      row.settings && typeof row.settings === 'object'
-        ? (row.settings as Record<string, unknown>)
-        : {},
-    authRef: row.authRef ?? null,
-  };
-}
-
-/** A channels-table row reduced to the fields the hydration endpoint reads. */
-export interface ChannelRowLite {
-  type: string;
-  accountId: string | null;
-  enabled: boolean;
-  allowFrom: string[] | null;
-  groupAllowFrom: string[] | null;
-  requireMention: boolean;
-  replies: string;
-  settings?: unknown;
-  authRef?: string | null;
-  /** Owning org (channels.tenant_id) — the DB source of accountOrgs for P4. */
-  tenantId?: string;
-  /** Set => account is USER-scoped (follows this person across orgs); null/absent
-   *  => ORG-scoped via tenantId (P0 classification primitive, channel-scoping-fix §3). */
-  ownerProfileId?: string | null;
-}
-export interface HydrationItem {
-  accountId: string;
-  type: string;
-  /** Owning org id — the gateway derives accountOrgs[type][accountId] from this (P4). */
-  orgId: string | null;
-  /** Set => USER-scoped account (visible to this profile in every org); null =>
-   *  classify by orgId instead. Additive — P0 carries the class, no enforcement yet. */
-  ownerProfileId: string | null;
-  projection: ChannelProjection;
-  /** Spec 043: whether the owning org's plan includes `ai` (agent replies). Read by the gateway mirror. */
-  aiEnabled: boolean;
-}
-
-/** The channel types the gateway mirror covers (P3-T1: all three, not whatsapp-only). */
-const HYDRATABLE_TYPES = new Set(['whatsapp', 'telegram', 'discord']);
-
-/** Pure: rows → hydration items for the gateway pull. All migrated channel types,
- *  account-keyed; allowlisted projection (settings/authRef pointer — never secrets).
- *  Shared by the /api/internal/channels/resolved route. */
-export function toResolvedChannels(
-  rows: ChannelRowLite[],
-  /** tenantId → `ai` allowed; a missing org (or a null tenantId) is `true`. */
-  aiEnabledByOrg: ReadonlyMap<string, boolean> = new Map(),
-): HydrationItem[] {
-  return rows
-    .filter(
-      (r): r is ChannelRowLite & { accountId: string } =>
-        HYDRATABLE_TYPES.has(r.type) && typeof r.accountId === 'string' && r.accountId.length > 0,
-    )
-    .map((r) => ({
-      accountId: r.accountId,
-      type: r.type,
-      orgId: r.tenantId ?? null,
-      ownerProfileId: r.ownerProfileId ?? null,
-      projection: projectChannelRow(r),
-      aiEnabled: r.tenantId ? (aiEnabledByOrg.get(r.tenantId) ?? true) : true,
-    }));
-}
+export {
+  channelKey,
+  projectChannelRow,
+  toResolvedChannels,
+  type ChannelProjection,
+  type ChannelRowLite,
+  type HydrationItem,
+} from './channel-projection';
 
 // Lazy raw Valkey client (mirrors the gateway's ttl-cache pattern). Best-effort:
 // no client → publish silently no-ops (the signal still fires via invalidateTags).

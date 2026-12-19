@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { canAct } from '$lib/access/can.svelte';
   import { recordPathSegment } from '$lib/utils/record-path';
   import { iconSizes, Button } from '$lib/components/ui';
   import { goto } from '$lib/navigation';
@@ -24,7 +25,7 @@
   let busy = $state(false);
 
   async function instantiate(t: Template) {
-    if (busy) return;
+    if (busy || disabled || !canAct('flows', 'create')) return;
     busy = true;
     open = false;
     try {

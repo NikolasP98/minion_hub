@@ -77,7 +77,7 @@ export async function seed(ctx: SeedContext): Promise<void> {
   const owner = userId('tenancy.user.owner');
 
   await sql`
-    insert into pos_settings (org_id, methods, surcharges, emission)
+    insert into pos_settings (org_id, methods, surcharges, emission, service_correction_window_hours)
     values (
       ${ORG_BUSINESS},
       ${sql.json([
@@ -95,9 +95,11 @@ export async function seed(ctx: SeedContext): Promise<void> {
         { id: 'transfer', label: 'Transferencia', enabled: true, takesTendered: false },
       ])},
       ${sql.json({ card: { type: 'percent', amount: 3.5, label: 'Recargo tarjeta' } })},
-      ${sql.json({ mode: 'shadow', docTypeDefault: '03' })}
+      ${sql.json({ mode: 'shadow', docTypeDefault: '03' })},
+      168
     )
-    on conflict (org_id) do update set methods = excluded.methods, surcharges = excluded.surcharges, emission = excluded.emission
+    on conflict (org_id) do update set methods = excluded.methods, surcharges = excluded.surcharges, emission = excluded.emission,
+      service_correction_window_hours = excluded.service_correction_window_hours
   `;
   register('pos.settings.business', { table: 'pos_settings', where: { org_id: ORG_BUSINESS } });
 

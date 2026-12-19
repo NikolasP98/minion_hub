@@ -197,7 +197,10 @@ async function gatewayCallWithCreds<T = unknown>(
     );
     timer.unref?.();
 
-    ws.on('error', (err) => fail(err instanceof Error ? err : new Error(String(err))));
+    ws.on('error', (err) => {
+      const cause = err instanceof Error ? err : new Error(String(err));
+      fail(requestId ? new Error(`${cause.message} (request sent)`, { cause }) : cause);
+    });
     ws.on('close', () =>
       fail(new Error(`gateway WS closed before response${requestId ? ' (request sent)' : ''}`)),
     );
@@ -316,6 +319,61 @@ export async function gatewayCallAsUser<T = unknown>(
 ): Promise<T> {
   const { url, token } = await resolveCredentialsForUser(profileId, opts.orgId, opts.channel);
   return gatewayCallWithCreds<T>(method, params, url, token, opts);
+}
+
+type OrgRpcOptions = { timeoutMs?: number };
+
+export type OrgGatewayRpc = {
+  gatewayId: string;
+  /** `legacy_server_id ?? id`: what ingest stamps on `messages.gateway_id` (spec 168). */
+  serverId: string;
+  call<T = unknown>(
+    method: string,
+    params?: Record<string, unknown>,
+    opts?: OrgRpcOptions,
+  ): Promise<T>;
+};
+
+/**
+ * Address only the assigned (org, channel) lease holder. Unlike AsUser, a miss
+ * or a lookup error cannot fall through to user, system, or bootstrap creds.
+ * Resolve once when a DB write and an RPC (or two RPCs) must use the same target.
+ */
+export async function resolveOrgGatewayRpc(
+  orgId: string,
+  channel: GatewayChannel = currentBuildChannel(),
+): Promise<OrgGatewayRpc> {
+  const gateway = await findOrgGatewayRpc(orgId, channel);
+  if (!gateway)
+    throw new Error(`No gateway is assigned to this organization for the ${channel} channel.`);
+  return gateway;
+}
+
+/** resolveOrgGatewayRpc, but `null` when no gateway is assigned for the channel. */
+export async function findOrgGatewayRpc(
+  orgId: string,
+  channel: GatewayChannel = currentBuildChannel(),
+): Promise<OrgGatewayRpc | null> {
+  rejectSimulatedDelegation();
+  const { resolveOrgChannelTarget } = await import('$server/services/gateway-lease.service');
+  const target = await resolveOrgChannelTarget(orgId, channel);
+  if (!target) return null;
+  return {
+    gatewayId: target.gatewayId,
+    serverId: target.serverId,
+    call: <T = unknown>(method: string, params = {}, opts?: OrgRpcOptions) =>
+      gatewayCallWithCreds<T>(method, params, toWsUrl(target.url), target.token, opts),
+  };
+}
+
+export async function gatewayCallForOrg<T = unknown>(
+  orgId: string,
+  method: string,
+  params: Record<string, unknown> = {},
+  opts: OrgRpcOptions & { channel?: GatewayChannel } = {},
+): Promise<T> {
+  const gateway = await resolveOrgGatewayRpc(orgId, opts.channel);
+  return gateway.call<T>(method, params, opts);
 }
 
 /**

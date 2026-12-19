@@ -4,6 +4,7 @@
   import type { NodeProps } from '@xyflow/svelte';
   import type { TransformNodeData } from '$lib/state/features/flow-editor.svelte';
   import {
+    canEditFlow,
     flowEditorState,
     setNodes,
     openNodeContextMenu,
@@ -51,6 +52,7 @@
     >
   </div>
   <textarea
+    readonly={!canEditFlow()}
     class="w-full text-[length:var(--font-size-telemetry)] bg-bg3 border border-border rounded px-1 py-0.5 text-foreground resize-y min-h-12"
     placeholder={m.flownode_templatePlaceholder({ input: '{input}' })}
     value={data.template}

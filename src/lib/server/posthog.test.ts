@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const sdk = vi.hoisted(() => ({
   env: { PUBLIC_POSTHOG_KEY: 'synthetic-test-key' as string | undefined },
   building: false,
+  dev: false,
   capture: vi.fn(),
   flushValue: undefined as Promise<void> | undefined,
   flushCalls: 0,
@@ -12,6 +13,9 @@ const sdk = vi.hoisted(() => ({
 vi.mock('$app/environment', () => ({
   get building() {
     return sdk.building;
+  },
+  get dev() {
+    return sdk.dev;
   },
 }));
 vi.mock('$env/dynamic/public', () => ({ env: sdk.env }));
@@ -38,11 +42,21 @@ beforeEach(async () => {
   sdk.flushValue = undefined;
   sdk.flushCalls = 0;
   sdk.building = false;
+  sdk.dev = false;
   sdk.env.PUBLIC_POSTHOG_KEY = 'synthetic-test-key';
   await import('posthog-node');
 });
 
 describe('actual server capture boundary', () => {
+  it('does not start PostHog or send errors from a development server with a key', async () => {
+    sdk.dev = true;
+    const { captureServerEvent } = await import('./posthog');
+    captureServerEvent({ event: 'server_error', distinctId: 'server' });
+    await settle();
+    expect(sdk.construct).not.toHaveBeenCalled();
+    expect(sdk.capture).not.toHaveBeenCalled();
+  });
+
   it('keeps fixed timing metrics but drops unknown events and fields', async () => {
     const { captureServerEvent } = await import('./posthog');
     captureServerEvent({

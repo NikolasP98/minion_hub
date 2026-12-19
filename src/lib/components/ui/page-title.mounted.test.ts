@@ -98,7 +98,7 @@ describe('main landmark (spec 151)', () => {
     expect(firstTag[1]).toBe('a');
     expect(firstTag[2]).toContain('href="#main-content"');
     expect(markup.match(/<main[\s>]/g)).toHaveLength(1);
-    expect(markup).toContain('<main id="main-content" tabindex="-1"');
+    expect(markup).toMatch(/<main\s+id="main-content"\s+tabindex="-1"/);
     expect(layout).toContain('setContext(MAIN_LANDMARK, true)');
     // No signed-in page renders a <main> of its own any more.
     const nested: string[] = [];

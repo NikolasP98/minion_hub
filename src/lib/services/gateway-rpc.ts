@@ -88,6 +88,17 @@ export function sendRequest(
   return client.request<unknown>(method, params, { timeoutMs });
 }
 
+/** Bind a reversible operation to its original authenticated socket and exact methods. */
+export function captureGatewayRequests(methods: readonly string[]) {
+  const socket = client;
+  const allowed = new Set(methods.filter((method) => gatewayMethodAllowed(method)));
+  return (method: string, params?: unknown): Promise<unknown> => {
+    if (!allowed.has(method)) return refuseForRole();
+    if (!socket) return Promise.reject(new Error('not connected'));
+    return socket.request(method, params);
+  };
+}
+
 /** Fetch and publish a fresh channels.status snapshot through the registered sink. */
 export async function refreshChannelStatus(): Promise<object | null> {
   const status = await sendRequest('channels.status', {});

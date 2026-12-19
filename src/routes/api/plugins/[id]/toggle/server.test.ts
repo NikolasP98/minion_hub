@@ -4,21 +4,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const m = vi.hoisted(() => ({
   requireOrgCapability: vi.fn(),
   getCoreCtx: vi.fn(),
-  listHosts: vi.fn(),
-  resolveGatewayId: vi.fn(),
+  resolveGateway: vi.fn(),
   setDisabled: vi.fn(),
   gatewayCall: vi.fn(),
 }));
 vi.mock('$server/services/rbac.service', () => ({ requireOrgCapability: m.requireOrgCapability }));
 vi.mock('$server/auth/core-ctx', () => ({ getCoreCtx: m.getCoreCtx }));
-vi.mock('$server/services/gateway.pg.service', () => ({
-  listGatewayHostsForUser: m.listHosts,
-  resolveGatewayId: m.resolveGatewayId,
-}));
 vi.mock('$server/services/org-config-sync.service', () => ({
   setPluginDisabledForOrg: m.setDisabled,
 }));
-vi.mock('$lib/server/gateway-rpc', () => ({ gatewayCall: m.gatewayCall }));
+vi.mock('$lib/server/gateway-rpc', () => ({ resolveOrgGatewayRpc: m.resolveGateway }));
 
 import { POST } from './+server';
 
@@ -32,8 +27,7 @@ const call = () =>
 beforeEach(() => {
   vi.clearAllMocks();
   m.getCoreCtx.mockResolvedValue({ tenantId: 'org-a', profileId: 'p' });
-  m.listHosts.mockResolvedValue([{ id: 'srv-1' }]);
-  m.resolveGatewayId.mockResolvedValue('gw-1');
+  m.resolveGateway.mockReset().mockResolvedValue({ gatewayId: 'gw-1', call: m.gatewayCall });
   m.gatewayCall.mockResolvedValue({ ok: true, restartRequired: false });
 });
 
@@ -43,6 +37,7 @@ describe('POST /api/plugins/[id]/toggle (spec 045 N4)', () => {
     await expect(call()).rejects.toMatchObject({ status: 403 });
     expect(m.requireOrgCapability).toHaveBeenCalledWith(expect.anything(), 'settings', 'manage');
     expect(m.setDisabled).not.toHaveBeenCalled();
+    expect(m.resolveGateway).not.toHaveBeenCalled();
     expect(m.gatewayCall).not.toHaveBeenCalled();
   });
 
@@ -50,12 +45,21 @@ describe('POST /api/plugins/[id]/toggle (spec 045 N4)', () => {
     m.requireOrgCapability.mockResolvedValue(null);
     const res = await call();
     expect(res.status).toBe(200);
+    expect(m.resolveGateway).toHaveBeenCalledWith('org-a');
     expect(m.setDisabled).toHaveBeenCalledWith(expect.anything(), 'gw-1', 'whatsapp', true);
     expect(m.gatewayCall).toHaveBeenCalledWith('plugins.org.set', {
       pluginId: 'whatsapp',
       orgId: 'org-a',
       enabled: false,
     });
+  });
+
+  it('does not persist the toggle when no org gateway is available', async () => {
+    m.requireOrgCapability.mockResolvedValue(null);
+    m.resolveGateway.mockRejectedValue(new Error('No assigned gateway'));
+    expect((await call()).status).toBe(502);
+    expect(m.setDisabled).not.toHaveBeenCalled();
+    expect(m.gatewayCall).not.toHaveBeenCalled();
   });
 
   it('settings:manage is held by owner and admin, not by a member', async () => {

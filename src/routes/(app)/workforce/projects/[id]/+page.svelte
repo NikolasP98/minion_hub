@@ -2,7 +2,14 @@
   import { createOptimistic } from '$lib/utils/optimistic';
   import type { PageData } from './$types';
   import { invalidate } from '$app/navigation';
-  import { iconSizes, PageHeader, Button, NumberInput, Select } from '$lib/components/ui';
+  import {
+    iconSizes,
+    PageHeader,
+    Button,
+    NumberInput,
+    Select,
+    DateInput,
+  } from '$lib/components/ui';
   import { Flag, Plus, Clock, Boxes, Link2, Unlink, Workflow } from 'lucide-svelte';
   import DocTimeline from '$lib/components/shared/DocTimeline.svelte';
   import { toastError, toastWarning } from '$lib/state/ui/toast.svelte';
@@ -528,7 +535,12 @@
     <section class="card ts">
       <header class="ts-head"><Clock size={iconSizes.sm} /> Timesheets</header>
       <div class="ts-add">
-        <input class="in date" type="date" bind:value={tsDate} />
+        <DateInput
+          ariaLabel={m.workforce_timesheet_date()}
+          presentation="bare"
+          class="in date"
+          bind:value={tsDate}
+        />
         <NumberInput
           presentation="bare"
           class="in mins"
@@ -659,7 +671,7 @@
     flex: 1;
     color: var(--color-foreground);
   }
-  .in.date {
+  .ts-add :global(.in.date) {
     flex: 0 0 9rem;
   }
   .in.mins,
@@ -956,7 +968,7 @@
       align-items: stretch;
       flex-direction: column;
     }
-    .in.date,
+    .ts-add :global(.in.date),
     .in.mins,
     .ts-add :global(.in.mins) {
       flex-basis: auto;

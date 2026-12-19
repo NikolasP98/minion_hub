@@ -88,6 +88,21 @@
     triggerEl?.focus();
     api.setOpen(false);
   }
+
+  function routeOpenTriggerKey(e: KeyboardEvent) {
+    if (!api.open) return;
+    if (e.key === 'Tab') {
+      api.setOpen(false);
+      return;
+    }
+    // Focus can remain on the trigger in the native top layer. In that case
+    // Zag's trigger maps a second Enter to ArrowDown instead of selection.
+    if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === 'Escape') api.setOpen(false);
+    else service.send({ type: 'ENTER' });
+  }
   $effect(() => {
     if (!api.open || !positionerEl) return;
     return registerLayer(positionerEl);
@@ -97,6 +112,7 @@
 <button
   bind:this={triggerEl}
   {...api.getTriggerProps()}
+  onkeydowncapture={routeOpenTriggerKey}
   class="inline-flex items-center bg-transparent border-none p-0 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-focus-ring rounded-[var(--radius-md)]"
 >
   {@render trigger()}

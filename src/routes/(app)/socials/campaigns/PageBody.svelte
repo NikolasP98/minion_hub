@@ -6,7 +6,7 @@
   import * as m from '$lib/paraglide/messages';
   import { appLocale, formatMoney } from '$lib/utils/format';
   import { Target, Image } from 'lucide-svelte';
-  import { iconSizes, PageHeader, EmptyState, Button } from '$lib/components/ui';
+  import { iconSizes, PageHeader, EmptyState, Button, DateInput } from '$lib/components/ui';
   import DataTable from '$lib/components/data-table/DataTable.svelte';
   import type { DataColumn } from '$lib/components/data-table/DataTable.svelte';
 
@@ -248,15 +248,21 @@
       {#snippet toolbar()}
         <label class="date-label">
           <span>{m.ads_date_from()}</span>
-          <input
-            type="date"
+          <DateInput
+            ariaLabel={m.ads_date_from()}
+            presentation="bare"
             bind:value={fromDate}
             oninput={() => navigateRange(fromDate, toDate)}
           />
         </label>
         <label class="date-label">
           <span>{m.ads_date_to()}</span>
-          <input type="date" bind:value={toDate} oninput={() => navigateRange(fromDate, toDate)} />
+          <DateInput
+            ariaLabel={m.ads_date_to()}
+            presentation="bare"
+            bind:value={toDate}
+            oninput={() => navigateRange(fromDate, toDate)}
+          />
         </label>
         <Button variant="ghost" size="sm" class="preset" onclick={preset30d}
           >{m.ads_preset_30d()}</Button
@@ -322,7 +328,7 @@
     color: var(--color-muted-foreground);
     white-space: nowrap;
   }
-  .date-label input {
+  .date-label :global(input) {
     height: var(--control-height-sm);
     padding: var(--space-1) var(--space-2);
     border: 1px solid var(--hairline);

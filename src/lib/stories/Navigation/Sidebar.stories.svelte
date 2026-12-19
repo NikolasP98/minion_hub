@@ -1,6 +1,8 @@
 <script module lang="ts">
   import { defineMeta } from '@storybook/addon-svelte-csf';
+  import type { HelloOk } from '@minion-stack/shared';
   import Sidebar from '$lib/components/layout/Sidebar.svelte';
+  import { gw } from '$lib/state/gateway/gateway-data.svelte';
 
   // The shell sidebar is wired to page.data (org, permissions, nav config, hosts)
   // and module state; this is the admin business-org shape the layout load produces.
@@ -30,6 +32,24 @@
     schedulingEnabled: true,
     preferences: { preferences: {} },
   };
+
+  // The footer shows the connected gateway's version (spec: owner 2026-12-10),
+  // `dev-` prefixed on the dev channel. Seed the handshake the label reads.
+  const connectedTo = (version: string) => async () => {
+    gw.hello = { server: { version, connId: 'conn-1' } } as HelloOk;
+  };
+  const onChannel = (channel: 'dev' | 'prd') => ({
+    sveltekit_experimental: {
+      state: {
+        page: {
+          data: {
+            ...pageData,
+            hosts: { ...pageData.hosts, channels: [{ channel, serverId: 'gw-1', healthy: true }] },
+          },
+        },
+      },
+    },
+  });
 
   const { Story } = defineMeta({
     title: 'Components/Navigation/Sidebar',
@@ -107,6 +127,28 @@
   name="Expanded (admin, business org) · Tablet"
   globals={{ viewport: { value: 'tablet', isRotated: false } }}
 >
+  {#snippet template()}
+    <div class="h-[640px] flex surface-1"><Sidebar /></div>
+  {/snippet}
+</Story>
+
+<Story name="Footer on PRD gateway" play={connectedTo('2026.8.7+63cb76b')}>
+  {#snippet template()}
+    <div class="h-[640px] flex surface-1"><Sidebar /></div>
+  {/snippet}
+</Story>
+
+<Story
+  name="Footer on Dev gateway"
+  parameters={onChannel('dev')}
+  play={connectedTo('2026.8.7+63cb76b')}
+>
+  {#snippet template()}
+    <div class="h-[640px] flex surface-1"><Sidebar /></div>
+  {/snippet}
+</Story>
+
+<Story name="Footer on PRD gateway without a version" play={connectedTo('dev')}>
   {#snippet template()}
     <div class="h-[640px] flex surface-1"><Sidebar /></div>
   {/snippet}

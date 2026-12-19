@@ -3,7 +3,7 @@
  * reads (callers pass `now`). The month rule IS spec 124's `evaluateReceiptPeriod`, so the default
  * policy cannot drift from today's behaviour.
  */
-import type { LockHit, LockPolicy } from '$lib/types/record-locks';
+import type { LockableRecord, LockHit, LockPolicy } from '$lib/types/record-locks';
 import { instantDateKey, parseDateKey } from '$lib/time/zoned';
 import { CorrectionError, evaluateReceiptPeriod, monthInZone } from './stock-corrections.logic';
 
@@ -31,7 +31,7 @@ export interface EvaluateInput {
   /** null = no finance settings row -> `policy_unverified`, as today. */
   settingsTimezone: string | null;
   now: Date;
-  recordType: 'stock_receipt';
+  recordType: LockableRecord['type'];
   /** The record's own date: the month rule keeps using it (research R4). */
   postedAt: Date;
   /** The first receipt of the replacement chain: the `days` and `webhook` rules use its date. */

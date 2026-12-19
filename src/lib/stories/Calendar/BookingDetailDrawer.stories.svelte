@@ -2,6 +2,7 @@
   import { defineMeta } from '@storybook/addon-svelte-csf';
   import { fn, within } from 'storybook/test';
   import BookingDetailDrawer from '$lib/components/scheduling/BookingDetailDrawer.svelte';
+  import * as m from '$lib/paraglide/messages';
 
   // The drawer fetches `${apiBase}/${bookingId}` itself; Storybook serves no
   // API, so an open drawer shows its loading → error path. The filled state
@@ -70,6 +71,108 @@
     globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input instanceof Request ? input.url : input);
       if (url.includes('/api/scheduling/bookings/b-visit')) return Response.json(visitDetail);
+      if (url.includes('/api/tags')) return Response.json({ tags: [] });
+      if (url.includes('/api/stock/accruals')) return Response.json({ accruals: [] });
+      if (url.includes('/api/stock/consumption')) return Response.json([]);
+      if (url.includes('/api/')) return new Response(null, { status: 404 });
+      return real(input, init);
+    };
+    return () => {
+      globalThis.fetch = real;
+    };
+  };
+  /** `status` 'accepted' is a confirmed visit before completion (spec 149 follow-up). */
+  const serveCorrection = (retired = false, status = 'completed') => {
+    const real = globalThis.fetch;
+    const review = {
+      booking: { ...visitDetail.booking, status, title: 'Rino Sculpt Aileene' },
+      visit: {
+        groupId: 'g-visit',
+        members: [
+          {
+            ...member(
+              'b-visit',
+              0,
+              retired ? 'Rino Sculpt Saypha' : 'Rino Sculpt Aileene',
+              60,
+              900,
+            ),
+            status,
+          },
+          ...(retired ? [] : [member('b-visit-2', 1, 'Rino Sculpt Saypha', 60, 900)]),
+        ],
+        ...(retired
+          ? {
+              retired: [
+                {
+                  bookingId: 'b-visit-2',
+                  title: 'Rino Sculpt Aileene',
+                  receiptId: 'correction-149',
+                },
+              ],
+            }
+          : {}),
+      },
+      serviceCorrectionHint: retired
+        ? null
+        : {
+            bookingId: 'b-visit',
+            lineId: 'line-149',
+            productId: 'p-saypha',
+            description: 'Rino Sculpt Saypha',
+            ticketId: 'ticket-149',
+            ticketLabel: 'POS-FIXTURE',
+          },
+    };
+    let fixtureMode = 'in_place';
+    const summary = () => ({
+      mode: fixtureMode,
+      originalBookingId: 'b-visit',
+      survivingBookingId: fixtureMode === 'adopt' ? 'b-visit-2' : 'b-visit',
+      previousTitle: 'Rino Sculpt Aileene',
+      nextTitle: 'Rino Sculpt Saypha',
+      saleLine: {
+        humanId: 'POS-FIXTURE',
+        ticketId: 'ticket-149',
+        currency: 'PEN',
+        action: fixtureMode === 'adopt' ? 'keep' : 'link',
+        money: { total: '900.00' },
+      },
+      stockLines: [
+        { itemId: 'a', itemName: 'Aileene Vol 3', qty: '1', action: 'reverse' },
+        { itemId: 'b', itemName: 'Saypha Volume Plus', qty: '1', action: 'issue' },
+      ],
+    });
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.includes('/service-correction/preview')) {
+        fixtureMode = JSON.parse(String(init?.body)).mode;
+        return Response.json({
+          ...summary(),
+          previewHash: 'fixture',
+          stock: { reverse: 'stock-old', issue: true, retain: null, reserve: false, recipe: [] },
+        });
+      }
+      if (url.includes('/service-correction')) {
+        const receipt = {
+          ...summary(),
+          correctionId: 'correction-149',
+          reason: 'Wrong service',
+          reversedEntryId: 'stock-old',
+          issuedEntryId: 'stock-new',
+          retainedEntryId: null,
+        };
+        return Response.json(init?.method === 'POST' ? { receipt } : receipt);
+      }
+      if (url.includes('/api/scheduling/event-types'))
+        return Response.json({
+          eventTypes: [
+            { id: 'et-b-visit', title: 'Rino Sculpt Aileene', productId: 'p-aileene', length: 60 },
+            { id: 'et-saypha', title: 'Rino Sculpt Saypha', productId: 'p-saypha', length: 60 },
+          ],
+        });
+      if (url.includes('/api/scheduling/bookings/b-visit'))
+        return Response.json({ ...visitDetail, ...review });
       if (url.includes('/api/tags')) return Response.json({ tags: [] });
       if (url.includes('/api/stock/accruals')) return Response.json({ accruals: [] });
       if (url.includes('/api/stock/consumption')) return Response.json([]);
@@ -156,6 +259,30 @@
 <Story name="Closed" />
 <Story name="Open (fetch fails)" args={{ bookingId: 'b-404' }} />
 <Story name="Open, read-only" args={{ bookingId: 'b-404', canEdit: false, onpay: undefined }} />
+
+<Story
+  name="Service correction"
+  args={{ bookingId: 'b-visit', canCorrect: true }}
+  beforeEach={() => serveCorrection()}
+/>
+
+<Story
+  name="Service correction before completion"
+  args={{ bookingId: 'b-visit', canCorrect: true }}
+  beforeEach={() => serveCorrection(false, 'accepted')}
+  play={async ({ canvasElement }) => {
+    const root = within(canvasElement.ownerDocument.body);
+    const hint = m.sched_correction_hint({ service: 'Rino Sculpt Saypha', ticket: 'POS-FIXTURE' });
+    await root.findByText(hint, undefined, { timeout: 5000 });
+    await root.findByRole('button', { name: m.sched_correction_title() });
+  }}
+/>
+
+<Story
+  name="Retired service history"
+  args={{ bookingId: 'b-visit', canCorrect: true }}
+  beforeEach={() => serveCorrection(true)}
+/>
 
 <Story
   name="Open, two services"

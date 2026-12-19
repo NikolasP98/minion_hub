@@ -47,8 +47,7 @@ export const sellables: Sellable[] = SEEDS.map(([code, name, kind, unitPrice, st
 
 export const sellData: SellData = {
   sellables,
-  todayTickets: [],
-  todayShifts: [],
+  activity: Promise.resolve({ todayTickets: [], todayShifts: [] }),
   schedulingEnabled: true,
   orgTz: 'America/Lima',
   stockEnabled: true,
@@ -69,6 +68,7 @@ const method = (id: string, label: string, takesTendered = false) => ({
 });
 
 export const posSettings: Settings = {
+  serviceCorrectionWindowHours: 24,
   methods: [
     method('cash', 'Efectivo', true),
     method('card', 'Tarjeta'),

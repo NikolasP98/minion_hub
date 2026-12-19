@@ -10,6 +10,8 @@ import { OperatorAuthorityError } from '$server/auth/active-operator-principal';
 import { getOrgTransactionDb } from '$server/db/pg-client';
 import { withOrgCore, withOrgCoreTransaction, type CoreTx } from '$server/db/with-org-core';
 import { stkEntries } from '$server/db/pg-schema/stock';
+import { schedBookings } from '$server/db/pg-scheduling-schema';
+import { lockNavigationPolicy } from './nav-policy-lock';
 import { isUniqueViolation } from './pos/db-errors';
 import { finSettings } from '$server/db/pg-finance-schema';
 import { posPeriodLocks } from '$server/db/pg-pos-schema';
@@ -104,6 +106,7 @@ async function activeUnlock(
   orgId: string,
   recordId: string,
   now: Date,
+  recordType: LockableRecord['type'],
 ): Promise<{
   unlock: NonNullable<RecordLockResult['unlock']>;
   granted: LockHit[];
@@ -120,7 +123,7 @@ async function activeUnlock(
       and(
         eq(orgLockEvents.orgId, orgId),
         eq(orgLockEvents.action, 'unlock'),
-        eq(orgLockEvents.recordType, 'stock_receipt'),
+        eq(orgLockEvents.recordType, recordType),
         eq(orgLockEvents.recordId, recordId),
         gt(orgLockEvents.expiresAt, now),
         sql`not exists (select 1 from org_lock_events u
@@ -162,7 +165,7 @@ export async function recordLockFor(
     .where(eq(posPeriodLocks.orgId, orgId));
   const lockedPeriods = periodRows.map((r) => r.period);
 
-  const chain = await receiptChain(tx, orgId, record.id);
+  const chain = record.type === 'stock_receipt' ? await receiptChain(tx, orgId, record.id) : [];
   const chainIds = chain.length ? chain.map((c) => c.id) : [record.id];
   const firstRaw = chain.length ? chain[chain.length - 1]!.posted_at : null;
   const firstPostedAt = firstRaw ? new Date(firstRaw) : record.postedAt;
@@ -214,7 +217,7 @@ export async function recordLockFor(
   // The unlock is read only for a record some rule locks, so an unlocked record costs no extra read.
   // An unlock is bound to the hits it was granted for: a hit that appeared after the grant (a new
   // webhook lock) or was never shown to the owner keeps the record locked until a new unlock.
-  const found = rules.length ? await activeUnlock(tx, orgId, record.id, now) : null;
+  const found = rules.length ? await activeUnlock(tx, orgId, record.id, now, record.type) : null;
   const grantedKeys = new Set((found?.granted ?? []).map(hitKey));
   const covers = found !== null && rules.every((h) => grantedKeys.has(hitKey(h)));
   const unlock = covers ? found.unlock : null;
@@ -489,7 +492,7 @@ export const UNLOCK_TTL_MS = 24 * 60 * 60 * 1000;
 const REASON_MAX = 1000;
 
 export interface UnlockInput {
-  recordType: 'stock_receipt';
+  recordType: LockableRecord['type'];
   recordId: string;
   reason: string;
 }
@@ -501,12 +504,13 @@ export function parseUnlockInput(raw: unknown): UnlockInput {
   const o = raw as Record<string, unknown>;
   for (const k of Object.keys(o))
     if (!['recordType', 'recordId', 'reason'].includes(k)) throw bad(`campo desconocido ${k}`);
-  if (o.recordType !== 'stock_receipt') throw bad('recordType debe ser stock_receipt');
+  if (o.recordType !== 'stock_receipt' && o.recordType !== 'sched_booking')
+    throw bad('recordType debe ser stock_receipt o sched_booking');
   if (typeof o.recordId !== 'string' || !UUID_RE.test(o.recordId)) throw bad('recordId inválido');
   const reason = typeof o.reason === 'string' ? o.reason.trim() : '';
   if (!reason || reason.length > REASON_MAX)
     throw bad('el motivo es obligatorio (1 a 1000 caracteres)');
-  return { recordType: 'stock_receipt', recordId: o.recordId, reason };
+  return { recordType: o.recordType, recordId: o.recordId, reason };
 }
 
 /**
@@ -523,27 +527,39 @@ export async function grantUnlock(
   const now = opts.now ?? new Date();
   return withOrgCore(ctx, async (tx) => {
     await assertOwnerInTx(tx, ctx);
-    const [entry] = await tx
-      .select({ id: stkEntries.id, postedAt: stkEntries.postedAt })
-      .from(stkEntries)
-      .where(
-        and(
-          eq(stkEntries.id, input.recordId),
-          eq(stkEntries.orgId, ctx.tenantId),
-          eq(stkEntries.type, 'receipt'),
-          eq(stkEntries.status, 'submitted'),
-        ),
-      );
-    if (!entry?.postedAt) throw new CorrectionError('receipt not found', 'not_found');
+    const [entry] =
+      input.recordType === 'stock_receipt'
+        ? await tx
+            .select({ id: stkEntries.id, postedAt: stkEntries.postedAt })
+            .from(stkEntries)
+            .where(
+              and(
+                eq(stkEntries.id, input.recordId),
+                eq(stkEntries.orgId, ctx.tenantId),
+                eq(stkEntries.type, 'receipt'),
+                eq(stkEntries.status, 'submitted'),
+              ),
+            )
+        : await tx
+            .select({ id: schedBookings.id, postedAt: schedBookings.startTime })
+            .from(schedBookings)
+            .where(
+              and(eq(schedBookings.orgId, ctx.tenantId), eq(schedBookings.id, input.recordId)),
+            );
+    if (!entry?.postedAt) throw new CorrectionError('record not found', 'not_found');
     const lock = await recordLockFor(
       tx,
       ctx.tenantId,
-      { type: 'stock_receipt', id: entry.id, postedAt: entry.postedAt },
+      { type: input.recordType, id: entry.id, postedAt: entry.postedAt },
       { now },
     );
     if (!lock.rules.length) throw new CorrectionError('record is not locked', 'not_locked');
     // A closed current month is a property of the month: only reopening it helps (R5).
-    if (lock.rules.some((h) => !h.unlockable))
+    if (
+      lock.rules.some(
+        (h) => !h.unlockable || (input.recordType === 'sched_booking' && h.rule === 'month'),
+      )
+    )
       throw new CorrectionError('the current month is closed', 'not_unlockable', {
         locks: lock.rules,
       });
@@ -572,6 +588,7 @@ export async function consumeUnlockInTx(
   tx: CoreTx,
   orgId: string,
   use: {
+    recordType?: LockableRecord['type'];
     eventId: string;
     recordId: string;
     correctionId?: string;
@@ -583,7 +600,7 @@ export async function consumeUnlockInTx(
   try {
     await logLockEventInTx(tx, orgId, {
       action: 'unlock_used',
-      recordType: 'stock_receipt',
+      recordType: use.recordType ?? 'stock_receipt',
       recordId: use.recordId,
       rules: use.rules,
       actor,
@@ -634,6 +651,9 @@ export async function applyExternalLock(
 ): Promise<HookResult> {
   const now = opts.now ?? new Date();
   return withOrgCore(ctx, async (tx) => {
+    // Prevent a new general date lock arriving between appointment admission
+    // and its transaction commit. The correction holds this authority lock.
+    await lockNavigationPolicy(tx, ctx.tenantId);
     const { policy } = await readPolicy(tx, ctx.tenantId);
     if (!policy.webhook) throw new HookError('webhook_rule_off');
     return body.action === 'lock'

@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RequestEvent } from '@sveltejs/kit';
 const sink = vi.hoisted(() => ({ capture: vi.fn() }));
+vi.mock('$app/environment', async (original) => ({
+  ...(await original<typeof import('$app/environment')>()),
+  dev: false,
+}));
 vi.mock('$env/dynamic/private', () => ({ env: { OPENROUTER_API_KEY: 'fixture-only' } }));
 vi.mock('$env/dynamic/public', () => ({ env: { PUBLIC_POSTHOG_KEY: 'fixture-key' } }));
 vi.mock('posthog-node', () => ({

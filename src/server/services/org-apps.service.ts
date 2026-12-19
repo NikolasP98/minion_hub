@@ -1,5 +1,6 @@
 import { and, eq } from 'drizzle-orm';
-import { cached, invalidateTags, keys, tags } from '@minion-stack/cache';
+import { invalidateTags, tags } from '@minion-stack/cache';
+import { versionedRead } from './org-data-version';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { orgApps } from '$server/db/pg-schema/org-apps';
 import { withOrgCore } from '$server/db/with-org-core';
@@ -10,16 +11,12 @@ const appsTags = (orgId: string) => tags.tenantDomain(orgId, 'apps');
 export async function listOrgApps(ctx: CoreCtx): Promise<readonly string[] | undefined> {
   const { tenantId } = ctx;
   try {
-    const apps = await cached(
-      keys.hub('org-apps', { t: tenantId }),
-      { ttl: '5m', swr: '1m', tags: [...appsTags(tenantId)] },
-      async () => {
-        const rows = await withOrgCore(ctx, (tx) =>
-          tx.select({ app: orgApps.app }).from(orgApps).where(eq(orgApps.orgId, tenantId)),
-        );
-        return rows.map((row) => row.app);
-      },
-    );
+    const apps = await versionedRead(tenantId, ['shell'], 'org-apps', async () => {
+      const rows = await withOrgCore(ctx, (tx) =>
+        tx.select({ app: orgApps.app }).from(orgApps).where(eq(orgApps.orgId, tenantId)),
+      );
+      return rows.map((row) => row.app);
+    });
     if (apps.length) return apps;
     // TODO(handoff): treat empty as a valid install state when P3 enables it (proposals/2026-11-26-hub-apps-clinic-package.md).
     console.warn('[org-apps] empty', { orgId: tenantId });

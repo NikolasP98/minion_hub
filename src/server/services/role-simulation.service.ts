@@ -1,6 +1,6 @@
 import { parseOrganizationRolePolicy } from './organization-role-policy';
 import { randomUUID } from 'node:crypto';
-import { error, isHttpError, type RequestEvent } from '@sveltejs/kit';
+import { error, isHttpError, type HttpError, type RequestEvent } from '@sveltejs/kit';
 import type postgres from 'postgres';
 import { getPgClient } from '$server/db/pg-pool';
 import { getCoreDb } from '$server/db/pg-client';
@@ -72,10 +72,49 @@ async function readSession(tx: Tx, profileId: string, sessionId: string): Promis
     where a.id=${sessionId}::uuid and a.user_id=${profileId}::uuid
       and (a.not_after is null or a.not_after>now())
   `;
-  if (rows.length !== 1) throw error(401, 'Login session expired');
+  return liveSession(rows, profileId);
+}
+const deadSessions = new WeakSet<object>();
+/** The ordinary 401 for an auth session the server no longer has, marked so the
+ * hook can treat exactly this case as signed out (any other 401 stays an error). */
+export function deadSessionError(): HttpError {
+  try {
+    error(401, 'Login session expired');
+  } catch (cause) {
+    deadSessions.add(cause as HttpError);
+    return cause as HttpError;
+  }
+}
+export function isDeadSession(cause: unknown): boolean {
+  return typeof cause === 'object' && cause !== null && deadSessions.has(cause);
+}
+function liveSession<T extends SessionRow>(rows: T[], profileId: string): T {
+  if (rows.length !== 1) throw deadSessionError();
   const row = rows[0]!;
   if (row.profile_id && row.profile_id !== profileId) throw error(401, 'Login session unavailable');
   return row;
+}
+/** Spec 112 amendment (RS-A1/A2): the same session proof plus the capability
+ * inputs in ONE statement, still after its own lock statement, so liveness,
+ * simulation row and capabilities share one post-lock READ COMMITTED snapshot.
+ * `inputs` null = live session without an active membership (403 at use). */
+async function readSessionAndCapabilities(
+  tx: Tx,
+  profileId: string,
+  sessionId: string,
+  orgId: string,
+): Promise<{ row: SessionRow; inputs: CapabilityInputs | null }> {
+  await tx`select pg_advisory_xact_lock_shared(hashtextextended(${sessionId},113))`;
+  const rows = await tx<(SessionRow & { capability_inputs: CapabilityInputs | null })[]>`
+    select a.id::text as session_id,s.profile_id::text,s.org_id::text,s.role_key,
+           s.generation::text,s.return_to,s.expires_at,to_jsonb(c) as capability_inputs
+    from auth.sessions a left join public.app_role_simulations s on s.session_id=a.id
+    left join lateral (${capabilityInputsSql(tx, orgId, profileId)}) c on true
+    where a.id=${sessionId}::uuid and a.user_id=${profileId}::uuid
+      and (a.not_after is null or a.not_after>now())
+  `;
+  const { capability_inputs, ...row } = liveSession(rows, profileId);
+  return { row, inputs: capability_inputs };
 }
 /** Acting browser authority is fresh even off-mode: failed tag invalidation can
  * never restore a pre-commit field/scope grant on the next document request. */
@@ -84,22 +123,29 @@ async function freshActorCapabilities(
   orgId: string,
   profileId: string,
 ): Promise<Capabilities> {
-  const [row] = await tx<
-    {
-      role: string | null;
-      role_model: string | null;
-      default_role_key: string | null;
-      local_roles: string[];
-      assigned: { role_key: string }[];
-      rules: CapabilityOverrideRow[];
-    }[]
+  const [row] = await capabilityInputsSql(tx, orgId, profileId);
+  return capabilitiesFrom(row);
+}
+interface CapabilityInputs {
+  role: string | null;
+  role_model: string | null;
+  default_role_key: string | null;
+  local_roles: string[];
+  assigned: { role_key: string }[];
+  rules: CapabilityOverrideRow[];
+}
+function capabilityInputsSql(tx: Tx, orgId: string, profileId: string) {
+  return tx<
+    CapabilityInputs[]
   >`select m.role,to_jsonb(o)->>'role_model' as role_model,to_jsonb(o)->>'default_role_key' as default_role_key,
     coalesce((select jsonb_agg(key) from public.org_roles where org_id=${orgId}),'[]'::jsonb) as local_roles,
     coalesce((select jsonb_agg(x) from (select role_key from public.member_roles where org_id=${orgId}::uuid and profile_id=${profileId}::uuid) x),'[]'::jsonb) as assigned,
     coalesce((select jsonb_agg(x) from (select role_key,module,can_view,can_create,can_edit,can_delete,can_export,can_manage,if_owner,field_level from public.permission_rules
       where org_id=${orgId}::uuid and (role_key in ('owner','admin','manager','staff','viewer') or role_key in (select role_key from public.member_roles where org_id=${orgId}::uuid and profile_id=${profileId}::uuid))) x),'[]'::jsonb) as rules
     from public.organization_members m join public.organizations o on o.id=m.organization_id and o.status='active'
-    where m.organization_id=${orgId}::uuid and m.profile_id=${profileId}::uuid`;
+    where m.organization_id=${orgId}::uuid and m.profile_id=${profileId}::uuid limit 1`;
+}
+function capabilitiesFrom(row: CapabilityInputs | null | undefined): Capabilities {
   if (!row) throw error(403, 'Active organization membership required');
   return buildCapabilities(
     resolveMemberRoleKeys(
@@ -284,8 +330,17 @@ export async function admitRoleSimulation(
   locals.actualUser = { ...locals.user };
   const identity = actor(locals);
   const orgId = locals.orgId ?? locals.tenantCtx?.tenantId ?? null;
+  const finishing =
+    event.request.method === 'DELETE' && /\/api\/me\/role-simulation$/.test(event.url.pathname);
   return getPgClient().begin('isolation level read committed', async (tx) => {
-    let row = await readSession(tx, identity.profileId, identity.sessionId);
+    const read =
+      orgId && !finishing
+        ? await readSessionAndCapabilities(tx, identity.profileId, identity.sessionId, orgId)
+        : { row: await readSession(tx, identity.profileId, identity.sessionId), inputs: undefined };
+    let row = read.row;
+    // RS-A3/A4: the combined inputs stand only for an idle simulation already in
+    // the request org; any other case keeps today's reads (undefined below).
+    const inputs = !row.role_key && (!row.org_id || row.org_id === orgId) ? read.inputs : undefined;
     // A real organization change retires the old role. No selected role crosses organizations.
     if (row.org_id && orgId && row.org_id !== orgId) {
       const generation = randomUUID();
@@ -312,8 +367,6 @@ export async function admitRoleSimulation(
         expires_at: null,
       };
     }
-    const finishing =
-      event.request.method === 'DELETE' && /\/api\/me\/role-simulation$/.test(event.url.pathname);
     let s: AuthoritySnapshot | undefined;
     try {
       s =
@@ -330,7 +383,11 @@ export async function admitRoleSimulation(
         platformAdmin: identity.user.role === 'admin',
         orgId,
         profileId: identity.profileId,
-        capabilities: s?.actual ?? (await freshActorCapabilities(tx, orgId, identity.profileId)),
+        capabilities:
+          s?.actual ??
+          (inputs !== undefined
+            ? capabilitiesFrom(inputs)
+            : await freshActorCapabilities(tx, orgId, identity.profileId)),
       };
     const state = project(row, orgId, s);
     locals.roleSimulation = state;

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { render, cleanup, fireEvent, waitFor } from '@testing-library/svelte';
+import { render, cleanup, fireEvent, waitFor, within } from '@testing-library/svelte';
 import { createRawSnippet, type Component } from 'svelte';
 import { Button } from '@minion-stack/ui';
 import { page } from '$app/state';
@@ -425,9 +425,12 @@ describe('DataTable cell editing (Notion-style cells + Excel fill handle)', () =
     const cell = cellOf(container, 1, 'qty');
     await fireEvent.pointerDown(cell, { button: 0 });
     await fireEvent.pointerDown(cell, { button: 0 });
-    const input = cell.querySelector<HTMLInputElement>('input.dt-inp')!;
+    const input = within(cell).getByRole('spinbutton', { name: 'Qty' }) as HTMLInputElement;
+    expect(document.activeElement).toBe(input);
     expect(input.type).toBe('number');
+    expect(input.step).toBe('any');
     await fireEvent.input(input, { target: { value: '99' } });
+    expect(input.valueAsNumber).toBe(99);
     await fireEvent.keyDown(input, { key: 'Escape' });
     expect(cell.querySelector('input')).toBeNull();
     expect(onSaveRow).not.toHaveBeenCalled();
@@ -436,6 +439,56 @@ describe('DataTable cell editing (Notion-style cells + Excel fill handle)', () =
     await fireEvent.keyDown(cell.querySelector('input')!, { key: 'Enter' });
     expect(onSaveRow).not.toHaveBeenCalled();
     unmount();
+    cleanup();
+  });
+
+  it('keeps arbitrary decimal and empty numeric drafts beside native date and text editors', async () => {
+    const onSaveRow = saveSpy();
+    const row = { ...editRows[0], due: '2026-12-06T23:45:00Z' };
+    const view = render(EditDataTable, {
+      props: {
+        data: [row],
+        columns: [...editColumns, { key: 'due', label: 'Due', editable: true, type: 'date' }],
+        getRowId: (r) => r.id,
+        onSaveRow,
+        canEdit: true,
+      },
+    });
+    const open = async (key: string, label: string) => {
+      await waitFor(() => expect(cellOf(view.container, 0, key)).toBeTruthy());
+      const cell = cellOf(view.container, 0, key);
+      await fireEvent.pointerDown(cell, { button: 0 });
+      if (!cell.querySelector('input')) await fireEvent.pointerDown(cell, { button: 0 });
+      const input = within(cell).getByLabelText(label) as HTMLInputElement;
+      expect(document.activeElement).toBe(input);
+      return input;
+    };
+
+    const amount = await open('qty', 'Qty');
+    expect(amount.dataset.component).toBe('number-input');
+    await fireEvent.input(amount, { target: { value: '3.1234567' } });
+    expect(amount.valueAsNumber).toBe(3.1234567);
+    await fireEvent.keyDown(amount, { key: 'Enter' });
+    expect(savedArgs(onSaveRow)[0][1]).toMatchObject({ qty: '3.1234567', due: '2026-12-06' });
+
+    const date = await open('due', 'Due');
+    expect(date.dataset.component).toBe('date-input');
+    expect(date.value).toBe('2026-12-06');
+    await fireEvent.input(date, { target: { value: '2026-12-14' } });
+    await fireEvent.keyDown(date, { key: 'Tab' });
+    expect(savedArgs(onSaveRow)[1][1]).toMatchObject({ qty: '3.1234567', due: '2026-12-14' });
+
+    const text = await open('name', 'Name');
+    expect(text.type).toBe('text');
+    await fireEvent.input(text, { target: { value: 'Uncommitted' } });
+    await fireEvent.keyDown(text, { key: 'Escape' });
+    expect(onSaveRow).toHaveBeenCalledTimes(2);
+
+    const clear = await open('qty', 'Qty');
+    await fireEvent.input(clear, { target: { value: '' } });
+    await fireEvent.keyDown(clear, { key: 'Enter' });
+    expect(savedArgs(onSaveRow)[2][1]).toMatchObject({ qty: '', due: '2026-12-14' });
+    view.unmount();
     cleanup();
   });
 
@@ -473,8 +526,10 @@ describe('DataTable cell editing (Notion-style cells + Excel fill handle)', () =
     const cell = cellOf(container, 1, 'qty');
     await fireEvent.pointerDown(cell, { button: 0 });
     await fireEvent.pointerDown(cell, { button: 0 });
-    const input = cell.querySelector<HTMLInputElement>('input.dt-inp')!;
+    const input = within(cell).getByRole('spinbutton', { name: 'Qty' }) as HTMLInputElement;
+    expect(document.activeElement).toBe(input);
     await fireEvent.input(input, { target: { value: '9' } });
+    expect(input.valueAsNumber).toBe(9);
     await fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() => expect(onSaveRow).toHaveBeenCalledTimes(1));
     // The caller re-fetches: the rows prop gets a NEW array identity with the

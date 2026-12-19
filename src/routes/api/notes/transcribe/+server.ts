@@ -2,7 +2,8 @@ import type { RequestHandler } from '@sveltejs/kit';
 import { json, error } from '@sveltejs/kit';
 import { env } from '$env/dynamic/private';
 import { requireAuth } from '$server/auth/authorize';
-import { gatewayCall } from '$lib/server/gateway-rpc';
+import { gatewayCallForOrg } from '$lib/server/gateway-rpc';
+import { getOrCreateTenantCtx } from '$server/auth/tenant-ctx';
 import { requireFeature } from '$server/services/entitlements.service';
 
 const MODEL = env.NOTES_TRANSCRIBE_MODEL || 'whisper-1';
@@ -23,6 +24,7 @@ const MAX_BYTES = 25 * 1024 * 1024; // OpenAI's per-file limit
 export const POST: RequestHandler = async ({ locals, request }) => {
   await requireFeature(locals, 'ai');
   requireAuth(locals);
+  const ctx = await getOrCreateTenantCtx(locals);
 
   const inForm = await request.formData();
   const file = inForm.get('file');
@@ -33,7 +35,8 @@ export const POST: RequestHandler = async ({ locals, request }) => {
   const audioBase64 = Buffer.from(await file.arrayBuffer()).toString('base64');
 
   try {
-    const res = await gatewayCall<{ text?: string }>(
+    const res = await gatewayCallForOrg<{ text?: string }>(
+      ctx.tenantId,
       'media.transcribe',
       {
         audioBase64,

@@ -12,7 +12,8 @@
  * marked appointment issues nothing. `issuedTwice` records the case where the
  * appointment had already issued its own movement before the link.
  */
-import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne, notInArray, sql } from 'drizzle-orm';
+import { RETIRED_SERVICE_STATUS } from '$lib/components/scheduling/booking-lifecycle';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { schedBookings } from '$server/db/pg-scheduling-schema';
@@ -41,9 +42,14 @@ export interface SaleClient {
 }
 
 /** Statuses that can never be charged: the appointment is gone or did not happen. */
-export const UNCHARGEABLE_STATUSES = ['cancelled', 'rejected', 'no_show'] as const;
+export const UNCHARGEABLE_STATUSES = [
+  'cancelled',
+  'rejected',
+  'no_show',
+  RETIRED_SERVICE_STATUS,
+] as const;
 /** Statuses that make a line's claim on an appointment invalid at submit (FR-006). */
-export const DEAD_FOR_SALE = new Set<string>(['cancelled', 'rejected']);
+export const DEAD_FOR_SALE = new Set<string>(['cancelled', 'rejected', RETIRED_SERVICE_STATUS]);
 /** Matching looks this far around now (spec 133 assumption: older ones are stale). */
 export const CHOICE_WINDOW_DAYS = 30;
 const CHOICE_LIMIT = 20;
@@ -177,7 +183,7 @@ export async function unchargedAppointmentsInTx(
       and(
         eq(schedBookings.orgId, orgId),
         sql`(${sameClient})`,
-        sql`${schedBookings.status} not in ('cancelled', 'rejected', 'no_show')`,
+        notInArray(schedBookings.status, [...UNCHARGEABLE_STATUSES]),
         sql`${schedBookings.startTime} between ${from} and ${to}`,
         sql`not exists (select 1 from ${posTicketLines} l join ${posTickets} t on t.id = l.ticket_id and t.org_id = l.org_id where l.org_id = ${orgId} and l.booking_id = ${schedBookings.id} and l.kind = 'service' and l.plan_id is null and t.status = 'submitted')`,
       ),

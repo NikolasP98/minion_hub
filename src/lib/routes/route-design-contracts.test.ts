@@ -123,8 +123,9 @@ describe('route design contracts', () => {
     // /pos/funnel (spec 132) adds one more Wave-B collection surface.
     // /oauth/authorize (spec 143) adds one more Wave-E public-auth surface.
     // /settings/record-locks (spec 140 S2) adds one more Wave-A organization surface.
+    // /channels/whatsapp (spec 168 S1) adds one Wave-B business surface; its diagnostics one Wave-A.
     // Spec 164 adds the Custom pages collection and detail in Wave A.
-    expect(counts).toEqual({ A: 42, B: 78, C: 17, D: 23, E: 11 });
+    expect(counts).toEqual({ A: 43, B: 79, C: 17, D: 23, E: 11 });
     expect(
       ROUTE_DESIGN_MANIFEST.find((route) => route.pattern === '/memberships')?.migrationWave,
     ).toBe('B');

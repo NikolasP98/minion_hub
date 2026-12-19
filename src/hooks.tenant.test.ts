@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Handle, RequestEvent } from '@sveltejs/kit';
+import { error, type Handle, type RequestEvent } from '@sveltejs/kit';
 
 const mocks = vi.hoisted(() => ({
   identity: vi.fn(),
@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   enforced: { list: [] as string[] },
   planRows: vi.fn(),
   prefs: vi.fn(),
+  admit: vi.fn(),
+  clearSession: vi.fn(),
 }));
 vi.mock('$server/env-hoist', () => ({}));
 vi.mock('$env/dynamic/private', () => ({ env: mocks.cronEnv }));
@@ -45,11 +47,22 @@ vi.mock('$lib/server/cache', () => ({
   initCache: async () => {},
   initCacheDataPlane: async () => {},
 }));
-vi.mock('$server/auth/resolve-identity', () => ({ resolveIdentity: mocks.identity }));
+vi.mock('$server/auth/resolve-identity', () => ({
+  resolveIdentity: mocks.identity,
+  clearRejectedSupabaseSession: mocks.clearSession,
+}));
+vi.mock('$server/services/role-simulation.service', async (original) => {
+  const service = await original<typeof import('$server/services/role-simulation.service')>();
+  mocks.admit.mockImplementation(service.admitRoleSimulation);
+  return { ...service, admitRoleSimulation: mocks.admit };
+});
 vi.mock('$server/db/client', () => ({ getDb: mocks.db }));
 vi.mock('@minion-stack/cache', async (orig) => ({
   ...(await orig<typeof import('@minion-stack/cache')>()),
   cached: (_key: unknown, _opts: unknown, load: () => unknown) => load(),
+}));
+vi.mock('$server/services/org-data-version', () => ({
+  versionedRead: (_org: unknown, _domains: unknown, _key: unknown, load: () => unknown) => load(),
 }));
 vi.mock('$server/db/pg-client', () => ({
   getCoreDb: () => ({ execute: mocks.planRows }),
@@ -104,6 +117,7 @@ vi.mock('$server/services/gateway.pg.service', () => ({
 }));
 
 import { handle } from './hooks.server';
+import { deadSessionError } from '$server/services/role-simulation.service';
 import { currentAiUsageScope } from '$server/ai-usage';
 import { listOrgApps } from '$server/services/org-apps.service';
 
@@ -198,6 +212,75 @@ beforeEach(() => {
       ],
     },
     builtin: {},
+  });
+});
+
+describe('a token whose auth session is gone (signed out elsewhere)', () => {
+  function signedIn(path: string, method = 'GET') {
+    const ev = event(path, method);
+    (ev as { cookies: unknown }).cookies = {
+      get: () => undefined,
+      getAll: () => [],
+      delete: vi.fn(),
+    };
+    return ev;
+  }
+  beforeEach(() => {
+    mocks.identity.mockImplementation(async (ev: RequestEvent) => {
+      ev.locals.authSessionId = '11111111-1111-4111-8111-111111111111';
+      return { locals: { user, tenantCtx: ctx, orgId: 'member-org' }, bypassGate: false };
+    });
+  });
+  const sessionProof = (status: number, message: string) => {
+    try {
+      error(status, message);
+    } catch (cause) {
+      mocks.admit.mockRejectedValueOnce(cause);
+    }
+  };
+  const deadSession = () => mocks.admit.mockRejectedValueOnce(deadSessionError());
+  it('sends a browser to /login with its return path and clears the auth cookies', async () => {
+    deadSession();
+    const ev = signedIn('/es/pos/sell?x=1');
+    const resolve = vi.fn();
+    const response = await runHook({ event: ev, resolve });
+    expect(response.status).toBe(302);
+    expect(response.headers.get('location')).toBe('/login?redirectTo=%2Fpos%2Fsell%3Fx%3D1');
+    expect(mocks.clearSession).toHaveBeenCalledWith(ev.cookies);
+    expect(ev.locals).not.toHaveProperty('user');
+    expect(ev.locals).not.toHaveProperty('authSessionId');
+    expect(resolve).not.toHaveBeenCalled();
+  });
+  it('lets the login page render instead of a bare 401', async () => {
+    deadSession();
+    const resolve = vi.fn(async () => new Response('login'));
+    expect((await runHook({ event: signedIn('/login'), resolve })).status).toBe(200);
+    expect(resolve).toHaveBeenCalledOnce();
+  });
+  it('answers an API caller with a 401 JSON, not a redirect', async () => {
+    deadSession();
+    const response = await runHook({ event: signedIn('/api/notes/spelling'), resolve: vi.fn() });
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: 'Authentication required' });
+  });
+  it('keeps any other 401 (session belongs to another profile) an error, not a sign-out', async () => {
+    sessionProof(401, 'Login session unavailable');
+    await expect(runHook({ event: signedIn('/pos/sell'), resolve: vi.fn() })).rejects.toMatchObject(
+      {
+        status: 401,
+        body: { message: 'Login session unavailable' },
+      },
+    );
+    expect(mocks.clearSession).not.toHaveBeenCalled();
+  });
+  it('still fails loudly on any other session-proof error', async () => {
+    sessionProof(503, 'Session proof unavailable');
+    await expect(runHook({ event: signedIn('/pos/sell'), resolve: vi.fn() })).rejects.toMatchObject(
+      {
+        status: 503,
+      },
+    );
+    expect(mocks.clearSession).not.toHaveBeenCalled();
   });
 });
 

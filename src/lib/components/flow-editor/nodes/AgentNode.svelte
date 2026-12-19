@@ -4,7 +4,12 @@
   import { Handle, Position } from '@xyflow/svelte';
   import type { NodeProps } from '@xyflow/svelte';
   import type { AgentNodeData } from '$lib/state/features/flow-editor.svelte';
-  import { flowEditorState, setNodes } from '$lib/state/features/flow-editor.svelte';
+  import {
+    canEditFlow,
+    openNodeContextMenu,
+    flowEditorState,
+    setNodes,
+  } from '$lib/state/features/flow-editor.svelte';
   import { gw } from '$lib/state/gateway/gateway-data.svelte';
   import { builderState } from '$lib/state/builder';
   import { agentDisplayName } from '$lib/utils/agent-display';
@@ -174,11 +179,7 @@
   onmouseleave={() => (hovered = false)}
   ondblclick={() => (showSettings = !showSettings)}
   {...buttonKeys(() => (showSettings = !showSettings))}
-  oncontextmenu={(e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    flowEditorState.contextMenu = { open: true, x: e.clientX, y: e.clientY, nodeId: id };
-  }}
+  oncontextmenu={(e) => openNodeContextMenu(e, id)}
 >
   <div class="flex items-center gap-2 mb-1">
     <div
@@ -191,6 +192,7 @@
 
   <!-- Type picker -->
   <Select
+    disabled={!canEditFlow()}
     ariaLabel={m.prompt_layerAgentType()}
     size="sm"
     class="text-[length:var(--font-size-telemetry)] bg-bg3 border border-border rounded px-1 py-0.5 text-foreground"
@@ -211,7 +213,7 @@
     class="text-[length:var(--font-size-telemetry)] bg-bg3 border border-border rounded px-1 py-0.5 text-foreground disabled:opacity-50"
     fieldClass="mt-1 w-full"
     value={data.agentId}
-    disabled={!data.agentKind}
+    disabled={!canEditFlow() || !data.agentKind}
     onclick={(e: MouseEvent) => e.stopPropagation()}
     onchange={pickInstance}
   >
@@ -233,6 +235,7 @@
   <!-- Session mode toggle -->
   <div class="mt-1.5 flex gap-1">
     <Button
+      disabled={!canEditFlow()}
       variant="ghost"
       class="flex-1 text-[length:var(--font-size-telemetry)] font-semibold rounded px-1 py-0.5 transition-colors
         {(data.sessionMode ?? 'ephemeral') === 'ephemeral'
@@ -246,6 +249,7 @@
       Ephemeral
     </Button>
     <Button
+      disabled={!canEditFlow()}
       variant="ghost"
       class="flex-1 text-[length:var(--font-size-telemetry)] font-semibold rounded px-1 py-0.5 transition-colors
         {(data.sessionMode ?? 'ephemeral') === 'shared'

@@ -1,3 +1,4 @@
+import { FLOW_ORG_HEADER } from '$lib/flows/editor-scope';
 import type { RequestHandler } from '@sveltejs/kit';
 import { json, error } from '@sveltejs/kit';
 import { randomUUID } from 'node:crypto';
@@ -52,6 +53,8 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
   const user = requireAuth(locals);
   const ctx = await getFlowsCtx(locals);
   if (!ctx) throw error(401);
+  const expectedOrg = request.headers.get(FLOW_ORG_HEADER);
+  if (expectedOrg && expectedOrg !== ctx.tenantId) throw error(409, 'Flow organization changed');
   await requireFlowInOrg(ctx.tenantId, params.id!, ctx);
 
   const body = (await request.json()) as {

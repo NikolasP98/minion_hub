@@ -13,6 +13,7 @@
     ProgressBar,
     Spinner,
     iconSizes,
+    DateInput,
   } from '$lib/components/ui';
   import { PageBody, PageShell } from '$lib/components/ui/foundations';
   import * as m from '$lib/paraglide/messages';
@@ -847,8 +848,9 @@
         {/if}
         {#if canLock}
           <div class="actions lock-form">
-            <input
-              type="month"
+            <DateInput
+              presentation="bare"
+              kind="month"
               class="lock-input"
               bind:value={lockPeriod}
               aria-label={m.fin_period_month()}
@@ -1038,7 +1040,8 @@
   .lock-form {
     align-items: center;
   }
-  .lock-input {
+  .lock-input,
+  .lock-form :global(.lock-input) {
     padding: var(--space-1) var(--space-2);
     border-radius: var(--radius-md);
     border: 1px solid var(--color-border);

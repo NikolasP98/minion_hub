@@ -60,7 +60,7 @@ vi.mock('$lib/state/workshop/workshop.svelte', () => ({
 }));
 vi.mock('$lib/query/client', () => ({ queryClient: { invalidateQueries: vi.fn() } }));
 vi.mock('$lib/state/features/agent-groups.svelte', () => ({ loadAgentGroups: vi.fn() }));
-vi.mock('$lib/access/can.svelte', () => ({ canViewPath: () => true }));
+vi.mock('$lib/access/can.svelte', () => ({ canViewPath: () => true, canAct: () => false }));
 vi.mock('$lib/state/config/config.svelte', () => ({
   configState: { loaded: false },
   loadConfig: vi.fn(),

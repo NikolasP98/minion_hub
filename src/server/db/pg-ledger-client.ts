@@ -2,6 +2,7 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import { sql } from 'drizzle-orm';
 import { messages } from '@minion-stack/db/pg';
 import { getPgClient } from './pg-pool';
+import { serializeRawDates } from './pg-client';
 
 type LedgerDb = ReturnType<typeof drizzle<{ messages: typeof messages }>>;
 
@@ -12,7 +13,9 @@ let _db: LedgerDb | null = null;
 
 function getLedgerDb(): LedgerDb {
   if (_db) return _db;
-  _db = drizzle(getPgClient(), { schema: { messages } });
+  const client = getPgClient();
+  _db = drizzle(client, { schema: { messages } });
+  serializeRawDates(client);
   return _db;
 }
 
@@ -25,9 +28,18 @@ function getLedgerDb(): LedgerDb {
  * This is the ONLY supported way to touch the messages table. Never use
  * getCoreDb() for the ledger (it runs as a bypass role).
  */
-export function withOrg<T>(orgId: string, fn: (tx: LedgerTx) => Promise<T>): Promise<T> {
+export function withOrg<T>(
+  orgId: string,
+  fn: (tx: LedgerTx) => Promise<T>,
+  /**
+   * Runs first, in the same transaction but before the role switch, so it can read and lock
+   * non-ledger rows the write depends on (spec 204 custody fence). Never write here.
+   */
+  beforeRole?: (tx: LedgerTx) => Promise<void>,
+): Promise<T> {
   if (!orgId) throw new Error('withOrg requires a non-empty orgId');
   return getLedgerDb().transaction(async (tx) => {
+    if (beforeRole) await beforeRole(tx);
     await tx.execute(sql`set local role app_ledger`);
     await tx.execute(sql`select set_config('app.current_org_id', ${orgId}, true)`);
     return fn(tx);

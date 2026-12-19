@@ -7,8 +7,15 @@
 import type { ComponentProps, Snippet } from 'svelte';
 import type { Input, Select, Textarea } from '@minion-stack/ui';
 import type { FormControlProps } from './foundations/FormField.svelte';
+import type Banner from './Banner.svelte';
+import type CodeBlock from './CodeBlock.svelte';
+import type Collapsible from './Collapsible.svelte';
 import type Combobox from './Combobox.svelte';
+import type DateInput from './DateInput.svelte';
+import type Kbd from './Kbd.svelte';
 import type NumberInput from './NumberInput.svelte';
+import type TimeInput from './TimeInput.svelte';
+import type { LinkProps } from './Link.svelte';
 import type PickerCombobox from './PickerCombobox.svelte';
 import type Popover from './Popover.svelte';
 import type ProgressBar from './ProgressBar.svelte';
@@ -93,3 +100,51 @@ const numberInput = { value: 3, min: 0 };
 ({ ...numberInput, ...control }) satisfies NumberInputProps;
 // @ts-expect-error a number input with no name
 numberInput satisfies NumberInputProps;
+
+type DateInputProps = ComponentProps<typeof DateInput>;
+type TimeInputProps = ComponentProps<typeof TimeInput>;
+const dateInput = { value: '2026-11-28' };
+const timeInput = { value: '09:30' };
+({ ...dateInput, ...control }) satisfies DateInputProps;
+({ ...dateInput, labelledBy: 'due-label' }) satisfies DateInputProps;
+({ ...timeInput, ariaLabel: 'Start time' }) satisfies TimeInputProps;
+({ ...timeInput, label: 'Start time' }) satisfies TimeInputProps;
+// @ts-expect-error a date input with no name
+dateInput satisfies DateInputProps;
+// @ts-expect-error a time input with no name
+timeInput satisfies TimeInputProps;
+({ children: snippet, label: 'Stock alert' }) satisfies ComponentProps<typeof Banner>;
+// @ts-expect-error a banner with no accessible name
+({ children: snippet }) satisfies ComponentProps<typeof Banner>;
+({ code: '{}', ariaLabel: 'Result' }) satisfies ComponentProps<typeof CodeBlock>;
+// @ts-expect-error a code block with no accessible name
+({ code: '{}' }) satisfies ComponentProps<typeof CodeBlock>;
+({ children: snippet, label: 'More information' }) satisfies ComponentProps<typeof Collapsible>;
+// @ts-expect-error a disclosure with no labelled summary
+({ children: snippet }) satisfies ComponentProps<typeof Collapsible>;
+({ text: 'Enter' }) satisfies ComponentProps<typeof Kbd>;
+// @ts-expect-error a keycap with no visible key or chord
+({}) satisfies ComponentProps<typeof Kbd>;
+
+import type { StepperApi, StepperProps } from './Stepper.svelte';
+import type { TreeListProps } from './TreeList.svelte';
+
+declare const stepPanels: Snippet<[StepperApi]>;
+const stepper = { steps: [{ title: 'Identity' }], children: stepPanels };
+({ ...stepper, label: 'Agent setup' }) satisfies StepperProps;
+// @ts-expect-error a step list with no name
+stepper satisfies StepperProps;
+
+declare const treeList: Pick<TreeListProps<{ id: string }>, 'collection'>;
+({ ...treeList, label: 'Agent files' }) satisfies TreeListProps<{ id: string }>;
+// @ts-expect-error a tree with no name
+treeList satisfies TreeListProps<{ id: string }>;
+
+({ href: '/crm', text: 'Contacts' }) satisfies LinkProps;
+({ href: '/crm', children: snippet, 'aria-label': 'Contacts' }) satisfies LinkProps;
+const linkWithoutDestination = { text: 'Contacts' };
+// @ts-expect-error a link must have a destination
+linkWithoutDestination satisfies LinkProps;
+const linkWithoutContent = { href: '/crm' };
+// @ts-expect-error a link must have text or content
+linkWithoutContent satisfies LinkProps;

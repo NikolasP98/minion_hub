@@ -1,7 +1,9 @@
 import { and, eq, gte, lte, desc, sql, type SQL } from 'drizzle-orm';
 import { messages } from '@minion-stack/db/pg';
 import { cached, invalidateTags, keys, tags } from '@minion-stack/cache';
-import { withOrg } from '$server/db/pg-ledger-client';
+import { withOrg, type LedgerTx } from '$server/db/pg-ledger-client';
+import { getCoreDb } from '$server/db/pg-client';
+import type { LedgerAdmit } from './custody-ledger-fence';
 import type { CoreTx } from '$server/db/with-org-core';
 import { enqueueConversationBrainChanges } from './brain-corpus-jobs.service';
 
@@ -9,7 +11,7 @@ import { enqueueConversationBrainChanges } from './brain-corpus-jobs.service';
 const messageTags = (orgId: string) => tags.tenantDomain(orgId, 'messages');
 
 /** Bust cached ledger reads after a write. Never lets a cache error fail ingest. */
-async function bustMessageCaches(orgId: string): Promise<void> {
+export async function bustMessageCaches(orgId: string): Promise<void> {
   try {
     await invalidateTags([...messageTags(orgId)]);
   } catch (cause) {
@@ -36,12 +38,16 @@ export interface IngestRow {
   error: string | null;
   occurredAt: number | null;
   metadata: Record<string, unknown>;
+  /** Spec 204 step 3.5: custody generation of the holder that produced the row. */
+  custodyGeneration?: number | null;
 }
 
 export interface RoutingPatch {
   clientId: string;
   agentId: string | null;
   sessionKey: string;
+  /** Spec 204 step 3.5: custody generation of the holder that produced the patch. */
+  custodyGeneration?: number | null;
 }
 
 export interface MessageIngestResult {
@@ -236,14 +242,30 @@ export async function completeOwnedMessageInsert(
 export async function insertMessagesDetailed(
   orgId: string,
   gatewayId: string | null,
-  rows: IngestRow[],
+  submitted: IngestRow[],
+  admit?: LedgerAdmit<IngestRow>,
 ): Promise<MessageIngestResult> {
-  if (rows.length === 0) return { accepted: 0, acceptedClientIds: [], brainJobId: null };
-  const values = rows.map((r) => toInsertValues(r, orgId, gatewayId));
+  if (submitted.length === 0) return { accepted: 0, acceptedClientIds: [], brainJobId: null };
+  // `admit` (the custody fence) decides inside each write transaction what may be stored.
+  let rows = submitted;
+  let values = rows.map((r) => toInsertValues(r, orgId, gatewayId));
+  const beforeRole = admit
+    ? async (tx: LedgerTx) => {
+        rows = await admit(tx, submitted);
+        values = rows.map((r) => toInsertValues(r, orgId, gatewayId));
+      }
+    : undefined;
   try {
-    await withOrg(orgId, async (tx) => {
-      await tx.insert(messages).values(values).onConflictDoUpdate(ON_CONFLICT);
-    });
+    await withOrg(
+      orgId,
+      async (tx) => {
+        if (values.length > 0) {
+          await tx.insert(messages).values(values).onConflictDoUpdate(ON_CONFLICT);
+        }
+      },
+      beforeRole,
+    );
+    if (values.length === 0) return { accepted: 0, acceptedClientIds: [], brainJobId: null };
     const result = {
       accepted: values.length,
       acceptedClientIds: values.map((value) => value.clientId),
@@ -253,22 +275,26 @@ export async function insertMessagesDetailed(
     return { ...result, brainJobId };
   } catch (bulkErr) {
     const acceptedClientIds: string[] = [];
-    await withOrg(orgId, async (tx) => {
-      for (const v of values) {
-        try {
-          // Nested tx = SAVEPOINT: a failed row rolls back to the savepoint and
-          // leaves the outer transaction usable for the rest of the batch.
-          await tx.transaction(async (sp) => {
-            await sp.insert(messages).values(v).onConflictDoUpdate(ON_CONFLICT);
-          });
-          acceptedClientIds.push(v.clientId);
-        } catch (rowErr) {
-          console.warn(
-            `[ingest] rejecting unpersistable message client_id=${v.clientId}: ${String(rowErr)}`,
-          );
+    await withOrg(
+      orgId,
+      async (tx) => {
+        for (const v of values) {
+          try {
+            // Nested tx = SAVEPOINT: a failed row rolls back to the savepoint and
+            // leaves the outer transaction usable for the rest of the batch.
+            await tx.transaction(async (sp) => {
+              await sp.insert(messages).values(v).onConflictDoUpdate(ON_CONFLICT);
+            });
+            acceptedClientIds.push(v.clientId);
+          } catch (rowErr) {
+            console.warn(
+              `[ingest] rejecting unpersistable message client_id=${v.clientId}: ${String(rowErr)}`,
+            );
+          }
         }
-      }
-    });
+      },
+      beforeRole,
+    );
     console.warn(
       `[ingest] bulk insert failed (${String(bulkErr)}); per-row fallback accepted ${acceptedClientIds.length}/${values.length}`,
     );
@@ -325,25 +351,40 @@ export async function getMessageIngestStats(
 }
 
 /** Apply late routing backfills, keyed by client_id. */
-export async function applyRoutingPatches(orgId: string, patches: RoutingPatch[]): Promise<void> {
-  if (patches.length === 0) return;
-  await withOrg(orgId, (tx) => {
-    // Single set-based update from an inline VALUES table, keyed on client_id.
-    // First row is cast so Postgres infers the column types (agent_id is nullable).
-    const rows = sql.join(
-      patches.map((p, i) =>
-        i === 0
-          ? sql`(${p.clientId}::text, ${p.agentId}::text, ${p.sessionKey}::text)`
-          : sql`(${p.clientId}, ${p.agentId}, ${p.sessionKey})`,
-      ),
-      sql`, `,
-    );
-    return tx.execute(sql`
+export async function applyRoutingPatches(
+  orgId: string,
+  submitted: RoutingPatch[],
+  admit?: LedgerAdmit<RoutingPatch>,
+): Promise<void> {
+  if (submitted.length === 0) return;
+  let patches = submitted;
+  const beforeRole = admit
+    ? async (tx: LedgerTx) => {
+        patches = await admit(tx, submitted);
+      }
+    : undefined;
+  await withOrg(
+    orgId,
+    async (tx) => {
+      if (patches.length === 0) return;
+      // Single set-based update from an inline VALUES table, keyed on client_id.
+      // First row is cast so Postgres infers the column types (agent_id is nullable).
+      const rows = sql.join(
+        patches.map((p, i) =>
+          i === 0
+            ? sql`(${p.clientId}::text, ${p.agentId}::text, ${p.sessionKey}::text)`
+            : sql`(${p.clientId}, ${p.agentId}, ${p.sessionKey})`,
+        ),
+        sql`, `,
+      );
+      return tx.execute(sql`
       update messages m set agent_id = v.agent_id, session_key = v.session_key
       from (values ${rows}) as v(client_id, agent_id, session_key)
       where m.client_id = v.client_id
     `);
-  });
+    },
+    beforeRole,
+  );
 }
 
 export interface ListFilters {
@@ -368,6 +409,8 @@ export interface RecentConversation {
   /** Latest known counterparty name (from the last named inbound message). */
   senderName: string | null;
   senderHandle: string | null;
+  /** Inbound messages after our last reply; null until the precomputed threads are ready. */
+  unreadCount: number | null;
 }
 
 interface RecentConversationRow {
@@ -380,6 +423,7 @@ interface RecentConversationRow {
   occurred_at: unknown;
   sender_name: string | null;
   sender_handle: string | null;
+  unread_count?: string | number | null;
 }
 
 /**
@@ -394,12 +438,80 @@ export async function listRecentConversations(
   orgId: string,
   limit = 25,
   offset = 0,
+  { fresh = false } = {},
 ): Promise<RecentConversation[]> {
+  // TODO(handoff): add the sending account to conversation and thread keys
+  // together. See meta: proposals/2026-12-08-whatsapp-persistent-hub-inbox.md (slice 7).
+  // The precomputed table is current on every insert, so it needs no cache (a Valkey hit from
+  // cle1 costs more than this read).
+  if (await inboxThreadsReady()) {
+    try {
+      return await loadThreadRows(orgId, limit, offset);
+    } catch (err) {
+      threadsReady = false;
+      console.warn('[messages] crm_chat_threads read failed; using the ledger', err);
+    }
+  }
+  if (fresh) return loadRecentConversations(orgId, limit, offset);
   return cached(
     keys.hub('omnichat-convos', { t: orgId, d: { n: limit, o: offset } }),
     { ttl: '2m', swr: '30s', tags: [...messageTags(orgId)] },
     () => loadRecentConversations(orgId, limit, offset),
   );
+}
+
+let threadsReady = false;
+
+/** True once the batched backfill (migration 20261217130000) has finished; then stays true. */
+// TODO(handoff): production stays on the ledger until someone runs
+// `call public.crm_chat_threads_backfill(500)` after the migration (its ledger is above the
+// in-migration bound). See meta: proposals/2026-12-16-hub-load-speed-b-open-ends.md.
+async function inboxThreadsReady(): Promise<boolean> {
+  if (threadsReady) return true;
+  try {
+    const rows = (await getCoreDb().execute(
+      sql`select 1 from crm_chat_threads_state where backfilled_at is not null`,
+    )) as unknown as unknown[];
+    threadsReady = rows.length > 0;
+  } catch {
+    threadsReady = false; // table absent (rolled back): read the ledger
+  }
+  return threadsReady;
+}
+
+/** One row per thread from `crm_chat_threads`, same order and fields as the ledger query. */
+async function loadThreadRows(
+  orgId: string,
+  limit: number,
+  offset: number,
+): Promise<RecentConversation[]> {
+  return withOrg(orgId, async (tx) => {
+    const rows = (await tx.execute(sql`
+      select channel, chat_id, last_at as occurred_at, account_id, is_group, direction, content,
+             sender_name, sender_handle, unread_count
+      from crm_chat_threads
+      where org_id = ${orgId}
+      order by last_at desc nulls last, channel, chat_id
+      limit ${Math.min(limit, 100)} offset ${Math.max(offset, 0)}
+    `)) as unknown as RecentConversationRow[];
+    return rows.map(toRecentConversation);
+  });
+}
+
+function toRecentConversation(r: RecentConversationRow): RecentConversation {
+  return {
+    channel: r.channel,
+    chatId: r.chat_id,
+    accountId: r.account_id,
+    isGroup: r.is_group,
+    // A thread whose every message is empty (all-media) has no snippet row.
+    direction: r.direction ?? 'inbound',
+    content: r.content,
+    occurredAt: toTimestampMs(r.occurred_at),
+    senderName: r.sender_name,
+    senderHandle: r.sender_handle,
+    unreadCount: r.unread_count == null ? null : Number(r.unread_count),
+  };
 }
 
 /**
@@ -445,18 +557,7 @@ async function loadRecentConversations(
       ) n on true
       order by t.last_at desc nulls last
     `)) as unknown as RecentConversationRow[];
-    return rows.map((r) => ({
-      channel: r.channel,
-      chatId: r.chat_id,
-      accountId: r.account_id,
-      isGroup: r.is_group,
-      // A thread whose every message is empty (all-media) yields no lateral row.
-      direction: r.direction ?? 'inbound',
-      content: r.content,
-      occurredAt: toTimestampMs(r.occurred_at),
-      senderName: r.sender_name,
-      senderHandle: r.sender_handle,
-    }));
+    return rows.map(toRecentConversation);
   });
 }
 
@@ -491,10 +592,217 @@ export async function listThreadMessages(
   channel: string,
   chatId: string,
   limit = 60,
+  { fresh = false } = {},
 ): Promise<LedgerMessage[]> {
+  if (fresh) return listMessages(orgId, { channel, chatId, limit });
   return cached(
     keys.hub('omnichat-thread', { t: orgId, d: { c: channel, id: chatId, n: limit } }),
     { ttl: '2m', swr: '30s', tags: [...messageTags(orgId)] },
     () => listMessages(orgId, { channel, chatId, limit }),
+  );
+}
+
+/**
+ * Spec 168 S1: the WhatsApp page reads only its build channel's gateway, in both
+ * stamped forms (ingest writes `legacy_server_id ?? id`, Hub sends the uuid), and
+ * only the person's usable accounts. A new function pair: the dock and CRM reads
+ * above stay unscoped and unchanged.
+ */
+export interface WhatsAppScope {
+  gatewayId: string;
+  serverId: string;
+  /** The usable account set (FR-03), already narrowed to one account by a filter. */
+  accounts: string[];
+}
+
+export type PageSendState = 'sent' | 'unknown' | 'refused' | 'pending';
+
+export interface ScopedConversation {
+  accountId: string;
+  chatId: string;
+  direction: 'inbound' | 'outbound';
+  content: string | null;
+  occurredAt: number | null;
+  senderName: string | null;
+  senderHandle: string | null;
+  sendState: PageSendState | null;
+}
+
+export interface ScopedThreadMessage {
+  clientId: string;
+  direction: 'inbound' | 'outbound';
+  content: string | null;
+  occurredAt: number | null;
+  accountId: string;
+  senderName: string | null;
+  sendState: PageSendState | null;
+}
+
+/** Contract 1: the stored page state, `sent` for any other outbound row, `null` for inbound. */
+function pageSendState(direction: string | null, stored: unknown): PageSendState | null {
+  if (direction !== 'outbound') return null;
+  return stored === 'unknown' || stored === 'refused' || stored === 'pending' ? stored : 'sent';
+}
+
+const inList = (values: string[]) =>
+  sql.join(
+    values.map((v) => sql`${v}`),
+    sql`, `,
+  );
+
+interface ScopedConversationRow {
+  account_id: string;
+  chat_id: string;
+  occurred_at: unknown;
+  direction: string | null;
+  content: string | null;
+  send_state: string | null;
+  sender_name: string | null;
+  sender_handle: string | null;
+}
+
+async function loadScopedWhatsAppConversations(
+  orgId: string,
+  scope: WhatsAppScope,
+  limit: number,
+  offset: number,
+): Promise<ScopedConversation[]> {
+  const gw = sql`(${scope.gatewayId}, ${scope.serverId})`;
+  return withOrg(orgId, async (tx) => {
+    const rows = (await tx.execute(sql`
+      with threads as (
+        select account_id, chat_id, max(occurred_at) as last_at
+        from messages m
+        where m.org_id = ${orgId}
+          and m.channel = 'whatsapp'
+          and m.gateway_id in ${gw}
+          and m.account_id in (${inList(scope.accounts)})
+          and m.chat_id is not null
+          and m.is_group is not true
+        group by account_id, chat_id
+        order by max(occurred_at) desc nulls last
+        limit ${Math.min(limit, 100)} offset ${Math.max(offset, 0)}
+      )
+      select t.account_id, t.chat_id, t.last_at as occurred_at,
+             l.direction, l.content, l.send_state,
+             n.sender_name, n.sender_handle
+      from threads t
+      left join lateral (
+        select direction, content, metadata->>'sendState' as send_state
+        from messages m
+        where m.org_id = ${orgId} and m.channel = 'whatsapp'
+          and m.account_id = t.account_id and m.chat_id = t.chat_id
+          and m.gateway_id in ${gw}
+          and m.is_group is not true
+          and m.content is not null and m.content <> ''
+        order by m.occurred_at desc nulls last limit 1
+      ) l on true
+      left join lateral (
+        select sender_name, sender_handle
+        from messages m
+        where m.org_id = ${orgId} and m.channel = 'whatsapp'
+          and m.account_id = t.account_id and m.chat_id = t.chat_id
+          and m.gateway_id in ${gw}
+          and m.is_group is not true
+          and m.direction = 'inbound' and m.sender_name is not null
+        order by m.occurred_at desc nulls last limit 1
+      ) n on true
+      order by t.last_at desc nulls last
+    `)) as unknown as ScopedConversationRow[];
+    return rows.map((r) => {
+      const direction = r.direction === 'outbound' ? 'outbound' : 'inbound';
+      return {
+        accountId: r.account_id,
+        chatId: r.chat_id,
+        direction,
+        content: r.content,
+        occurredAt: toTimestampMs(r.occurred_at),
+        senderName: r.sender_name,
+        senderHandle: r.sender_handle,
+        sendState: r.direction ? pageSendState(direction, r.send_state) : null,
+      };
+    });
+  });
+}
+
+/** Spec 168 FR-02: the page's conversation list, scoped to (gateway, usable accounts). */
+export async function listScopedWhatsAppConversations(
+  orgId: string,
+  scope: WhatsAppScope,
+  limit = 25,
+  offset = 0,
+  { fresh = false } = {},
+): Promise<ScopedConversation[]> {
+  if (!scope.accounts.length) return [];
+  if (fresh) return loadScopedWhatsAppConversations(orgId, scope, limit, offset);
+  return cached(
+    keys.hub('wa-convos', {
+      t: orgId,
+      d: { g: scope.gatewayId, a: [...scope.accounts].sort().join(','), n: limit, o: offset },
+    }),
+    { ttl: '2m', swr: '30s', tags: [...messageTags(orgId)] },
+    () => loadScopedWhatsAppConversations(orgId, scope, limit, offset),
+  );
+}
+
+async function loadScopedWhatsAppThread(
+  orgId: string,
+  scope: WhatsAppScope,
+  accountId: string,
+  chatId: string,
+  limit: number,
+): Promise<ScopedThreadMessage[]> {
+  return withOrg(orgId, async (tx) => {
+    const rows = (await tx.execute(sql`
+      select client_id, direction, content, occurred_at, account_id, sender_name,
+             metadata->>'sendState' as send_state
+      from messages m
+      where m.org_id = ${orgId} and m.channel = 'whatsapp'
+        and m.account_id = ${accountId} and m.chat_id = ${chatId}
+        and m.gateway_id in (${scope.gatewayId}, ${scope.serverId})
+        and m.is_group is not true
+      order by m.occurred_at desc nulls last
+      limit ${Math.min(limit, 200)}
+    `)) as unknown as Array<{
+      client_id: string;
+      direction: string;
+      content: string | null;
+      occurred_at: unknown;
+      account_id: string;
+      sender_name: string | null;
+      send_state: string | null;
+    }>;
+    return rows.map((r) => {
+      const direction = r.direction === 'outbound' ? 'outbound' : 'inbound';
+      return {
+        clientId: r.client_id,
+        direction,
+        content: r.content,
+        occurredAt: toTimestampMs(r.occurred_at),
+        accountId: r.account_id,
+        senderName: r.sender_name,
+        sendState: pageSendState(direction, r.send_state),
+      };
+    });
+  });
+}
+
+/** Spec 168 FR-02: one chat of one account on the page's gateway, newest first. */
+export async function listScopedWhatsAppThread(
+  orgId: string,
+  scope: WhatsAppScope,
+  accountId: string,
+  chatId: string,
+  limit = 60,
+  { fresh = false } = {},
+): Promise<ScopedThreadMessage[]> {
+  if (fresh) return loadScopedWhatsAppThread(orgId, scope, accountId, chatId, limit);
+  return cached(
+    keys.hub('wa-thread', {
+      t: orgId,
+      d: { g: scope.gatewayId, a: accountId, id: chatId, n: limit },
+    }),
+    { ttl: '2m', swr: '30s', tags: [...messageTags(orgId)] },
+    () => loadScopedWhatsAppThread(orgId, scope, accountId, chatId, limit),
   );
 }

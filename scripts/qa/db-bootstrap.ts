@@ -242,9 +242,9 @@ async function main(): Promise<void> {
 
 /** Same connection string with the username swapped — nothing else changes. */
 /**
- * QA-only ownership fix-up: hand every `public` table/view that the
- * `supabase_admin` restore created to `postgres`, the role that owns them in
- * production. Runs as `supabase_admin` (only it may reassign its own objects).
+ * QA-only ownership fix-up: hand every `public` table/view and non-extension
+ * function that the `supabase_admin` restore created to `postgres`, the role that
+ * owns them in production. Runs as `supabase_admin` (only it may reassign its own objects).
  */
 async function ensurePostgresOwnsPublic(dbUrl: string): Promise<void> {
   const adminSql = postgres(withUser(dbUrl, 'supabase_admin'), {
@@ -266,8 +266,21 @@ async function ensurePostgresOwnsPublic(dbUrl: string): Promise<void> {
       const ident = '"' + r.name.replace(/"/g, '""') + '"';
       await adminSql.unsafe(`alter ${r.kind} public.${ident} owner to postgres`);
     }
-    if (rows.length)
-      log(`qa:bootstrap — reassigned ${rows.length} public objects supabase_admin → postgres`);
+    // Production also owns every non-extension public function as `postgres`; a migration
+    // that replaces a baseline function (CREATE OR REPLACE) needs that ownership too.
+    const functions = await adminSql<{ signature: string }[]>`
+      select p.oid::regprocedure::text as signature
+        from pg_proc p
+       where p.pronamespace = 'public'::regnamespace
+         and pg_get_userbyid(p.proowner) = 'supabase_admin'
+         and not exists (select 1 from pg_depend d
+           where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e')`;
+    for (const f of functions)
+      await adminSql.unsafe(`alter function ${f.signature} owner to postgres`);
+    if (rows.length + functions.length)
+      log(
+        `qa:bootstrap — reassigned ${rows.length} public objects and ${functions.length} functions supabase_admin → postgres`,
+      );
   } finally {
     await adminSql.end({ timeout: 5 });
   }

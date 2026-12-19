@@ -1,7 +1,8 @@
 import { and, eq, sql, type SQL } from 'drizzle-orm';
 import type { EmissionDocType } from '$server/finance/emission';
 import type { CoreCtx } from '$server/auth/core-ctx';
-import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
+import { withOrgCore, withOrgCoreTransaction, type CoreTx } from '$server/db/with-org-core';
+import { getOrgTransactionDb } from '$server/db/pg-client';
 import { posSettings } from '$server/db/pg-pos-schema';
 import {
   REQUIREMENT_KINDS as REQ_KINDS,
@@ -22,6 +23,10 @@ import {
 import { lockPosSettingsExclusive, lockPosSettingsShared } from './lock-key';
 import { currencyReadPolicy, requirePosCurrency } from './money';
 import { memoRequest } from '$server/db/request-memo';
+import {
+  resolveFreshCapabilitiesReadOnlyInTransaction,
+  resolveFreshOperatorCapabilitiesForWriteInTransaction,
+} from '../rbac.service';
 
 /**
  * POS settings normalization and admission. Every transaction-aware reader keeps
@@ -173,6 +178,7 @@ function normalizeEmission(raw: unknown): EmissionSettings {
 const normalizeRequirements = reqNormalize;
 
 export interface PosSettingsRead extends PosSettings {
+  serviceCorrectionWindowHours: number;
   currencyIssue: 'unsupported_pos_currency' | null;
   supportedCurrencies: readonly string[];
   paymentPolicyRevision: string;
@@ -202,6 +208,7 @@ function settingsRead(row?: SettingsRow | null): PosSettingsRead {
   const read = { ...base, ...currencyReadPolicy(base.currency) };
   return {
     ...read,
+    serviceCorrectionWindowHours: row?.serviceCorrectionWindowHours ?? 24,
     paymentPolicyRevision: paymentPolicyRevision(read),
     updatedAt: row?.updatedAt ?? null,
   };
@@ -302,6 +309,56 @@ export type PosSettingsPatch = Omit<Partial<PosSettings>, 'requirements' | 'meth
   methods?: PaymentMethodWrite[];
   requirements?: Partial<Reqs>;
 };
+
+/** Page visibility only. The mutation independently locks and rechecks authority. */
+export async function canEditBookingServiceCorrectionWindow(ctx: CoreCtx): Promise<boolean> {
+  const profile = ctx.profileId;
+  if (!profile) return false;
+  // The read-only authority snapshot refuses (in SQL) anything but READ ONLY REPEATABLE READ.
+  const authority = await getOrgTransactionDb(ctx.db).transaction(async (tx) => {
+    await tx.execute(sql`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY`);
+    return withOrgCoreTransaction(ctx, tx, (t) =>
+      resolveFreshCapabilitiesReadOnlyInTransaction(t, ctx.tenantId, profile),
+    );
+  });
+  return authority.membershipRole === 'owner' || authority.membershipRole === 'admin';
+}
+
+export async function setPosBookingServiceCorrectionWindow(
+  ctx: CoreCtx,
+  hours: number,
+  expectedUpdatedAt?: Date,
+) {
+  if (!Number.isInteger(hours) || hours < 1 || hours > 8760)
+    throw new PosError('invalid service correction window', 'invalid_service_correction_window');
+  const profile = ctx.profileId;
+  if (!profile) throw new PosError('owner or administrator required', 'forbidden');
+  return withOrgCore(ctx, async (tx) => {
+    // Same order as the correction (authority before POS settings).
+    const authority = await resolveFreshOperatorCapabilitiesForWriteInTransaction(
+      tx,
+      ctx.tenantId,
+      profile,
+    );
+    if (authority.membershipRole !== 'owner' && authority.membershipRole !== 'admin')
+      throw new PosError('owner or administrator required', 'forbidden');
+    await lockPosSettingsExclusive(tx, ctx.tenantId);
+    const scope = eq(posSettings.orgId, ctx.tenantId);
+    const [before] = await tx.select().from(posSettings).where(scope);
+    const [row] = before
+      ? await tx
+          .update(posSettings)
+          .set({ serviceCorrectionWindowHours: hours, updatedAt: new Date() })
+          .where(and(scope, staleGuard(posSettings.updatedAt, expectedUpdatedAt)))
+          .returning()
+      : await tx
+          .insert(posSettings)
+          .values({ orgId: ctx.tenantId, serviceCorrectionWindowHours: hours })
+          .returning();
+    if (!row) throw new StaleWriteError(settingsRead(before));
+    return settingsRead(row);
+  });
+}
 
 export async function updatePosSettings(
   ctx: CoreCtx,

@@ -34,6 +34,7 @@
     disabled = false,
     flows,
     templates = [],
+    canCreateFromTemplate = false,
     onNewBlank,
     onDeleteFlow,
     onRenameGroup,
@@ -47,6 +48,7 @@
     disabled?: boolean;
     flows: FlowMeta[];
     templates?: Template[];
+    canCreateFromTemplate?: boolean;
     onNewBlank?: () => void;
     onDeleteFlow?: (flow: FlowMeta) => void;
     onRenameGroup?: () => void;
@@ -87,7 +89,7 @@
       <span class="text-muted/50">({flows.length})</span>
     </Button>
     <div class="flex items-center gap-1">
-      {#if kind === 'plugin' && groupId}
+      {#if kind === 'plugin' && groupId && canCreateFromTemplate}
         <NewFromTemplateMenu
           pluginId={pluginId ?? ''}
           groupId={groupId ?? ''}
@@ -106,7 +108,7 @@
           {m.flow_newFlow()}
         </Button>
       {/if}
-      {#if kind === 'user'}
+      {#if kind === 'user' && onRenameGroup}
         <Button
           variant="ghost"
           type="button"
@@ -115,6 +117,8 @@
           title="Rename group"
           aria-label={m.a11y_rename_group()}><Pencil size={iconSizes.sm} /></Button
         >
+      {/if}
+      {#if kind === 'user' && onDeleteGroup}
         <Button
           variant="ghost"
           type="button"

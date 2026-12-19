@@ -221,7 +221,7 @@ const RULES = {
   ),
   'raw-date-input': inputRule(
     'date',
-    'raw date/time <input> outside ui/ — no DateInput/TimeInput until S7: use DateRangeControls for a range, else keep it inside FormField so it has an accessible name',
+    'raw date/time <input> outside ui/ — use DateInput, TimeInput, or DateRangeControls for a range',
   ),
   'unnamed-select': {
     desc: 'hub <Select> with no label / labelledBy / aria-label — name it (labelledBy for a visible <label for>); the type requires one too, this flags it without a type check',

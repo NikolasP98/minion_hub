@@ -20,6 +20,7 @@ import {
 import type { AccessPrincipal } from './brains.service';
 import type { JobExecution } from './bg-runtime';
 import { JobEffectError, jobEffectHeadId, withOwnedJobScope } from './job-effects.service';
+import { chunkNeedsVector } from './knowledge-chunk-vectors';
 import {
   bindJobEffectPage,
   commitJobEffectPage,
@@ -2237,7 +2238,7 @@ async function computeSourceAggregates(
       select chunk.source_id, count(*)::int as unembedded_chunk_count
       from knowledge_chunks chunk
       where chunk.org_id = current_setting('app.current_org_id', true)
-        and chunk.embedding is null
+        and ${chunkNeedsVector('chunk')}
       group by chunk.source_id
     ),
     source_stats as (

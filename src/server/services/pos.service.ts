@@ -14,6 +14,7 @@ import {
 } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
+import { versionedRead } from './org-data-version';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { memoRequest } from '$server/db/request-memo';
 import {
@@ -180,13 +181,36 @@ import {
   paidWithUndeclaredSql,
   type PosSettings,
 } from './pos/settings';
-export * from './pos/settings';
+export {
+  DEFAULT_POS_SETTINGS,
+  REQUIREMENT_ERROR_CODE,
+  REQUIREMENT_KINDS,
+  REQUIREMENT_LEVELS,
+  emissionAllowedByMethods,
+  getPosCurrencyInTx,
+  getPosSettings,
+  getPosSettingsInTx,
+  missingRequirements,
+  normalizeMethods,
+  normalizeRequirements,
+  paidWithUndeclaredSql,
+  updatePosSettings,
+  type EmissionSettings,
+  type PaymentMethod,
+  type PosRequirements,
+  type PosSettings,
+  type PosSettingsPatch,
+  type PosSettingsRead,
+  type RequirementKind,
+  type RequirementLevel,
+} from './pos/settings';
 import { isUniqueViolation } from './pos/db-errors';
 import { planOperationId } from './pos/plan-operation';
 export { isUniqueViolation } from './pos/db-errors';
 import { assertTicketMutable, effectiveMethod, planTenderChange } from './pos/tender-correction';
 import { recordAuditInTx } from './activity.service';
 import { isTicketPeriodLocked, normalizePeriod, periodLockExists } from './pos/period-locks';
+import { applyCheckoutBookingServiceChangesInTx } from './pos/booking-service-change';
 
 const round2 = moneyNumber;
 
@@ -824,6 +848,7 @@ export interface TicketLineInput {
   kind: 'service' | 'product';
   finProductId?: string | null;
   bookingId?: string | null;
+  bookingServiceChange?: { fromProductId: string };
   description: string;
   qty: number;
   unitPrice: number;
@@ -2519,6 +2544,9 @@ export async function submitTicket(
   const ticket = await withOrgCore(ctx, async (tx) => {
     // A sale waiting on a closing shift fails after 5 s instead of stalling the pooled connection.
     await tx.execute(sql`set local lock_timeout = '5s'`);
+    const serviceChangeGuard = input.lines.some((line) => line.bookingServiceChange)
+      ? await lockStockWrite(tx, ctx)
+      : null;
     const lockedSettings = await getPosSettingsInTx(tx, ctx.tenantId);
     if (input.paymentPolicyRevision !== lockedSettings.paymentPolicyRevision)
       throw new PosError('POS settings changed. Review the sale again.', 'pos_settings_changed');
@@ -2561,6 +2589,15 @@ export async function submitTicket(
       input.lines,
       canonicalClient ?? { partyId: null, crmContactId: null },
     );
+    if (serviceChangeGuard)
+      await applyCheckoutBookingServiceChangesInTx(
+        tx,
+        ctx,
+        serviceChangeGuard,
+        input.lines,
+        canonicalClient ?? { partyId: null, crmContactId: null },
+        input.actor,
+      );
     if (lockedMoney.creditPaid > 0)
       await requireClientCredit(
         tx,
@@ -3664,13 +3701,20 @@ export async function listSellables(
   opts: { includeInactive?: boolean } = {},
 ): Promise<SellableRow[]> {
   const warehouseId = await resolveDefaultWarehouse(ctx);
-  return withOrgCore(ctx, async (tx) => {
-    const activeFilter = opts.includeInactive ? sql`` : sql`and p.active = true`;
-    const rows = (await tx.execute(sql`${sellableMergeSql()}
-      where p.org_id = ${ctx.tenantId} ${activeFilter}
-      order by p.name`)) as unknown as SellableSqlRow[];
-    return rows.map(mapSellableRow);
-  }).then(async (rows) => {
+  // The merge reads only `catalog` tables; stock availability below stays live.
+  return versionedRead(
+    ctx.tenantId,
+    ['catalog'],
+    `sellables:${opts.includeInactive ? 'all' : 'active'}`,
+    () =>
+      withOrgCore(ctx, async (tx) => {
+        const activeFilter = opts.includeInactive ? sql`` : sql`and p.active = true`;
+        const rows = (await tx.execute(sql`${sellableMergeSql()}
+          where p.org_id = ${ctx.tenantId} ${activeFilter}
+          order by p.name`)) as unknown as SellableSqlRow[];
+        return rows.map(mapSellableRow);
+      }),
+  ).then(async (rows) => {
     await applyRecipeAvailability(ctx, rows, warehouseId);
     return rows;
   });
@@ -4035,6 +4079,10 @@ export interface BundleEdge {
  * would be an N+1 across the whole table.
  */
 export async function listBundleEdges(ctx: CoreCtx): Promise<BundleEdge[]> {
+  return versionedRead(ctx.tenantId, ['catalog'], 'bundle-edges', () => loadBundleEdges(ctx));
+}
+
+async function loadBundleEdges(ctx: CoreCtx): Promise<BundleEdge[]> {
   const rows = (await withOrgCore(ctx, (tx) =>
     tx.execute(sql`
       select bc.id, bc.bundle_product_id, bc.child_product_id, bc.qty, bc.line_no,
