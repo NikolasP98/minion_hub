@@ -679,6 +679,12 @@ const MAX_AUTOMATIC_SEND_ERRORS = 3;
 
 /** The shift's live tickets SUNAT has not seen: non-void, and no emission row
  *  other than `error` (I5 — close and retry are the same read). */
+/** A ticket written by a data import (`metadata.import`, e.g. scripts/bp-import.ts) is
+ *  history from another system: never declared to SUNAT, never posted to stock. */
+export function isImportedTicket(ticket: { metadata?: unknown }): boolean {
+  return Boolean((ticket.metadata as { import?: unknown } | null | undefined)?.import);
+}
+
 async function listUnemittedTickets(
   ctx: CoreCtx,
   shiftId: string,
@@ -747,7 +753,11 @@ export async function emitShiftTickets(
   for (const ticket of tickets) {
     const own = payments.filter((p) => p.ticketId === ticket.id);
     // "Sin monto": a 0-total ticket has nothing to declare (spec 148 S2).
-    if (!(Number(ticket.total) > 0) || !emissionAllowedByMethods(settings.methods, own)) {
+    if (
+      isImportedTicket(ticket) ||
+      !(Number(ticket.total) > 0) ||
+      !emissionAllowedByMethods(settings.methods, own)
+    ) {
       skipped++;
       continue;
     }
@@ -767,6 +777,8 @@ export async function emitTicketNow(ctx: CoreCtx, ticketId: string): Promise<Pos
   const ticket = await loadTicketRow(ctx, ticketId);
   if (!ticket) throw new PosError('ticket not found', 'not_found');
   if (ticket.status === 'void') throw new PosError('ticket is void', 'ticket_void');
+  if (isImportedTicket(ticket))
+    throw new PosError('imported history is not declared to SUNAT', 'imported_ticket');
   if (await withOrgCore(ctx, (tx) => isTicketPeriodLocked(tx, ctx.tenantId, ticket.submittedAt)))
     throw new PosError('Periodo cerrado por contabilidad', 'period_locked');
   const status = (await emissionStatusByTicket(ctx, [ticketId]))[ticketId];
@@ -1456,6 +1468,7 @@ export async function postTicketStockInTx(
   const ticket = await loadTicketRowInTx(tx, ctx, ticketId, { forUpdate: true });
   if (!ticket) throw new PosError('ticket not found', 'not_found');
   if (ticket.status === 'void') throw new PosError('ticket is void', 'already_void');
+  if (isImportedTicket(ticket)) return { entryId: null, stockWarning: null };
 
   if (ticket.stockEntryId) {
     // A stamp left on a cancelled (or vanished) entry is an interrupted
