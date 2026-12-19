@@ -21,6 +21,7 @@ import { MODULES } from '../../../src/server/services/rbac.service';
 import { templateCaps } from '../../../src/server/services/role-templates';
 import { GRANT_HALF_USED, GRANT_EXHAUSTED } from './pos';
 import { CHAIN_INVOICE_ID } from './stock';
+import { WHATSAPP_S1_QA_CAPTURE, WHATSAPP_S1_QA_ORDINARY, WHATSAPP_S1_QA_ORG } from './whatsapp-s1';
 import {
   ORG_BUSINESS,
   ORG_PERSONAL,
@@ -184,6 +185,20 @@ describe.skipIf(!dbUrl)('QA seed matrix contract', () => {
         `${matrixId}: no row matches ${ref!.table} ${JSON.stringify(ref!.where)}`,
       ).toBe(true);
     }
+  });
+
+  it('retains both WhatsApp history rows and excludes message-only capture from action input', async () => {
+    await sql.begin(async (tx) => {
+      await tx`set local role app_ledger`;
+      await tx`select set_config('app.current_org_id', ${WHATSAPP_S1_QA_ORG}, true)`;
+      expect(await tx`select id::text as id from messages order by occurred_at`).toEqual([
+        { id: WHATSAPP_S1_QA_ORDINARY },
+        { id: WHATSAPP_S1_QA_CAPTURE },
+      ]);
+      expect(await tx`select id::text as id from messages_for_actions`).toEqual([
+        { id: WHATSAPP_S1_QA_ORDINARY },
+      ]);
+    });
   });
 
   it('pos.grant.half-used has exactly 4 live redemptions of 6 (incl. sched.booking.fully-linked)', async () => {
