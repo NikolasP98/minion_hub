@@ -3779,6 +3779,7 @@
   "pos_bundle_needs_service": "Bundles group existing products and services",
   "pos_bundle_qty": "Qty",
   "pos_bundle_self_ref": "A bundle cannot contain itself",
+  "pos_catalog_changes_not_saved": "Changes to {name} were not saved",
   "pos_catalog_code_taken": "That code is already taken",
   "pos_catalog_col_kind": "Type",
   "pos_catalog_col_stock": "Stock",

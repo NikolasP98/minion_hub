@@ -3779,6 +3779,7 @@
   "pos_bundle_needs_service": "Los paquetes agrupan productos y servicios existentes",
   "pos_bundle_qty": "Cant.",
   "pos_bundle_self_ref": "Un paquete no puede contenerse a sí mismo",
+  "pos_catalog_changes_not_saved": "No se guardaron los cambios de {name}",
   "pos_catalog_code_taken": "Ese código ya existe",
   "pos_catalog_col_kind": "Tipo",
   "pos_catalog_col_stock": "Stock",
