@@ -8284,5 +8284,7 @@
   "sched_undo_complete_not_completed": "Esta cita ya no está completada. Recarga para ver su estado.",
   "sched_undo_complete_issued_at_sale": "Los insumos salieron con la venta {sale}, así que no se puede deshacer aquí. Corrige esa venta.",
   "sched_undo_complete_counted": "Un conteo de stock ya había absorbido este uso, así que no se puede revertir aquí.",
-  "sched_undo_complete_stock_refused": "No se pudo devolver el stock: {reason}"
+  "sched_undo_complete_stock_refused": "No se pudo devolver el stock: {reason}",
+  "app_new_version": "Hay una nueva versión.",
+  "app_new_version_reload": "Recargar"
 }

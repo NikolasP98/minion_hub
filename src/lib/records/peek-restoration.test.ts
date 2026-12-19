@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, expect, it, vi } from 'vitest';
-import { page } from '$app/state';
+import { page, updated } from '$app/state';
 import { goto, preloadData, pushState } from '$app/navigation';
 import { openRecord, currentPeekAuthorityKey, isCurrentPeek } from './peek.svelte';
 import { retireRecordPeeks } from './peek-authority';
@@ -104,4 +104,42 @@ it('does not publish an old preload failure after its authority retires', async 
   await expect(opening).resolves.toBeUndefined();
   expect(pushState).not.toHaveBeenCalled();
   expect(goto).not.toHaveBeenCalled();
+});
+
+it('loads the record fully instead of peeking once a newer build is out', async () => {
+  const build = updated as { current: boolean }; // the vitest stub is writable
+  build.current = true;
+  const location = { href: 'https://hub.test/es/crm' };
+  vi.stubGlobal('location', location);
+  try {
+    await openRecord('/pos/catalog/p1/edit', 'tray');
+    expect(location.href).toMatch(/\/pos\/catalog\/p1\/edit$/);
+    expect(preloadData).not.toHaveBeenCalled();
+    expect(pushState).not.toHaveBeenCalled();
+    // A remembered panel never navigates the view away; the reload notice covers it.
+    location.href = 'https://hub.test/es/crm';
+    await openRecord('/crm/one', 'tray', { fallbackToPage: false });
+    expect(location.href).toBe('https://hub.test/es/crm');
+  } finally {
+    build.current = false;
+    vi.unstubAllGlobals();
+  }
+});
+
+it('loads fully when a newer build is detected while the preload runs', async () => {
+  const build = updated as { current: boolean }; // the vitest stub is writable
+  const location = { href: 'https://hub.test/es/crm' };
+  vi.stubGlobal('location', location);
+  vi.mocked(preloadData).mockImplementationOnce(async () => {
+    build.current = true;
+    return { type: 'loaded', status: 200, data: {} };
+  });
+  try {
+    await openRecord('/pos/catalog/p1/edit', 'tray');
+    expect(pushState).not.toHaveBeenCalled();
+    expect(location.href).toMatch(/\/pos\/catalog\/p1\/edit$/);
+  } finally {
+    build.current = false;
+    vi.unstubAllGlobals();
+  }
 });
