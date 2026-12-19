@@ -287,12 +287,10 @@ describe('spec204 restore rehearsal against PostgreSQL', () => {
   it('a cold copy restored for both replicas loses, duplicates and relabels nothing', async () => {
     const before = await ledger();
     const heldSnapshot = await hydrate(replica1);
-    // Restart: every session to the held database ends, then a new database is copied from it.
+    // Restart: every session to the held database ends (the fixture handle too, which is not
+    // used again), then a new database is copied from it.
     await service.end({ timeout: 5 });
-    await controller.owner.unsafe(
-      `select pg_terminate_backend(pid) from pg_stat_activity
-       where datname = '${fixture.identity.name}' and pid <> pg_backend_pid()`,
-    );
+    await fixture.owner.end({ timeout: 5 });
     restoredName = `${fixture.identity.name}_cold`;
     // A copy of the full baseline can take longer than the controller's statement timeout.
     const copier = postgres(process.env.MINION_QC_DATABASE_URL!, {
