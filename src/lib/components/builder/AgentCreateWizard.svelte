@@ -389,5 +389,4 @@
     color: var(--color-muted);
     flex-shrink: 0;
   }
-
 </style>
