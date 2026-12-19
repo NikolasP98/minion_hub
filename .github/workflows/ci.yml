@@ -205,13 +205,18 @@ jobs:
         id: changes
         working-directory: candidate
         run: |
-          paths=$(git diff --name-only HEAD^1 HEAD -- ':(glob)supabase/migrations/*.sql' \
+          harness=$(git diff --name-only HEAD^1 HEAD -- \
             .github/workflows/ci.yml ':(glob)scripts/db-migrate*.ts' scripts/db-migration-versions.ts \
-            scripts/qa/env.ts scripts/qa/smoke-production-migrations.sh supabase/config.toml)
-          if [[ -n "$paths" ]]; then
+            scripts/qa/env.ts scripts/qa/qa-database-guard.ts scripts/qa/smoke-production-migration-probes.sh \
+            scripts/qa/smoke-production-migrations.sh supabase/config.toml)
+          migrations=$(git diff --name-only HEAD^1 HEAD -- ':(glob)supabase/migrations/*.sql')
+          if [[ -n "$harness" || -n "$migrations" ]]; then
             echo 'run=true' >> "$GITHUB_OUTPUT"
           else
             echo 'No migration or compatibility job changes.'
+          fi
+          if [[ -n "$harness" ]]; then
+            echo 'probes=true' >> "$GITHUB_OUTPUT"
           fi
 
       - name: Resolve the stable Hub production revision
@@ -309,6 +314,13 @@ jobs:
         # TODO(handoff): Gateway and worker coverage needs release-bound artifacts and smoke
         # fixtures. Until available, verify those consumers in each affected contract PR (item 127).
         run: bash ../candidate/scripts/qa/smoke-production-migrations.sh
+
+      - name: Verify the smoke accepts a compatible expansion and rejects an incompatible one
+        if: steps.changes.outputs.probes == 'true'
+        working-directory: candidate
+        env:
+          SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54422/postgres
+        run: bash scripts/qa/smoke-production-migration-probes.sh ../stable
 
       - name: Remove disposable Supabase
         if: always() && steps.supabase.outcome == 'success'
