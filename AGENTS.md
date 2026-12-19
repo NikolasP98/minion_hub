@@ -312,7 +312,7 @@ Issues nest as GitHub sub-issues, five levels deep. Each level has a label of th
 - Task (`task`): one PR of about 400 changed lines. Split anything bigger.
 - Subtask (`subtask`): one T-line from the spec's spec-kit `tasks.md`.
 
-Project fields: Status, Level, Work type (Feature, Bug, Improvement, Refactor, Infra, Security, Data, Docs), Claimed by, Spec (the minion-meta spec path). No automation sets Status, so you set it yourself.
+Project fields: Status, Level, Work type (Feature, Bug, Improvement, Refactor, Infra, Security, Data, Docs), Claimed by, Spec (the minion-meta spec path). Once the board workflows are on, closing an item or merging its PR moves it to Done and reopening it moves it to Todo; you still set Claimed, In progress, In review and Blocked yourself.
 
 1. Before you write code for a spec, find its Feature issue in the project by spec path or title. If none exists, create it under its Product issue with label `feature`, Level Feature and Spec set. Create the Product or Component issues it needs, then one Task sub-issue per planned PR.
 2. Set Level and Work type on every issue when you create it.
