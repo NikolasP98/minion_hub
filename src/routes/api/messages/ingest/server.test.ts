@@ -66,6 +66,45 @@ describe('POST /api/messages/ingest', () => {
     expect(advanceBrainCorpusJobNow).not.toHaveBeenCalled();
   });
 
+  it('keeps the ordinary acknowledgement and write separate from an S1 extension', async () => {
+    const rows = [{ clientId: 'client-1', messageId: 'ordinary-provider-id' }];
+    const patches = [{ clientId: 'patch-1' }];
+    const response = (await POST!({
+      locals: {
+        tenantCtx: { tenantId: 'org-1' },
+        serverId: 'gateway-1',
+      },
+      request: new Request('http://localhost/api/messages/ingest', {
+        method: 'POST',
+        body: JSON.stringify({
+          rows,
+          patches,
+          s1: {
+            version: 1,
+            capture: [{ operationId: 'capture-operation', messageId: 'ordinary-provider-id' }],
+            mapping: [{ operationId: 'mapping-operation', messageId: 'ordinary-provider-id' }],
+          },
+        }),
+      }),
+    } as never)) as Response;
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      ok: true,
+      accepted: 1,
+      acceptedClientIds: ['client-1'],
+      patched: 1,
+      patchedClientIds: ['patch-1'],
+    });
+    expect(insertMessagesDetailed).toHaveBeenCalledExactlyOnceWith(
+      'org-1',
+      'gateway-1',
+      rows,
+      undefined,
+    );
+    expect(applyRoutingPatches).toHaveBeenCalledExactlyOnceWith('org-1', patches, undefined);
+  });
+
   it('rejects a session-only caller (tenantCtx without serverId) with 401', async () => {
     await expect(
       POST!({

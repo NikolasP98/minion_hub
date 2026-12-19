@@ -1366,6 +1366,13 @@ export const NATIVE_POSTGRES_MANIFEST = {
       ],
     },
     {
+      file: 'src/server/services/whatsapp-s1-journey.sql.integration.test.ts',
+      minimumAssertions: 1,
+      requiredBehaviors: [
+        'WhatsApp Slice 1 Journey baseline on migrated PostgreSQL uses the ordinary transcript and its migrated first-contact event',
+      ],
+    },
+    {
       file: 'src/server/services/pos/accounts/audit.sql.integration.test.ts',
       minimumAssertions: 8,
       exactAssertions: true,
