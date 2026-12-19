@@ -13,8 +13,9 @@ import { getDb } from '$server/db/client';
 import { env } from '$env/dynamic/private';
 import { bootstrapOrganization } from './organization-bootstrap.service';
 import { suggestHubName, validateHubName, brandingValidationAvailable } from '$lib/branding';
-import { error } from '@sveltejs/kit';
+import { error, isHttpError } from '@sveltejs/kit';
 import { getPgClient } from '$server/db/pg-pool';
+import { endMemberSessions } from '$server/auth/end-member-sessions';
 
 export type OrganizationProvisionStepId =
   'organization' | 'membership' | 'rbac' | 'workforce' | 'gateway' | 'workstation' | 'readiness';
@@ -65,7 +66,11 @@ export function organizationSlug(name: string): string {
 }
 
 function safeMessage(error: unknown): string {
-  const message = error instanceof Error ? error.message : 'Unknown provisioning error';
+  const message = isHttpError(error)
+    ? error.body.message
+    : error instanceof Error
+      ? error.message
+      : 'Unknown provisioning error';
   return message.replace(/(token|secret|password|authorization)=[^\s,;]+/gi, '$1=[redacted]');
 }
 
@@ -266,6 +271,7 @@ export async function provisionOrganization(
   let organization: OrganizationRow | null = null;
   let failed = false;
   let qualifiedBootstrap = false;
+  let existingOwnerAccessChanged = false;
 
   async function step(
     id: OrganizationProvisionStepId,
@@ -325,29 +331,27 @@ export async function provisionOrganization(
   await step('membership', 'Provisioning admin is an organization owner', async () => {
     if (!organization) throw new Error('Organization was not created');
     if (qualifiedBootstrap || organization.role_model === 'organization') return;
-    const { error } = await supabaseAdmin().from('organization_members').upsert(
-      {
-        organization_id: organization.id,
-        profile_id: params.profileId,
-        role: 'owner',
-      },
-      { onConflict: 'organization_id,profile_id' },
-    );
-    if (error) throw new Error(`Owner membership failed: ${error.message}`);
+    const orgId = organization.id;
+    const { profileId } = params;
+    existingOwnerAccessChanged = await getPgClient().begin(async (tx) => {
+      await tx`select pg_advisory_xact_lock(hashtextextended(${orgId},112))`;
+      const [previous] = await tx<{ role: string; assigned: boolean }[]>`
+        select m.role, exists(select 1 from member_roles
+          where org_id=m.organization_id and profile_id=m.profile_id and role_key='owner') as assigned
+        from organization_members m
+        where m.organization_id=${orgId}::uuid and m.profile_id=${profileId}::uuid
+      `;
+      await tx`insert into organization_members(organization_id,profile_id,role)
+        values(${orgId}::uuid,${profileId}::uuid,'owner')
+        on conflict(organization_id,profile_id) do update set role=excluded.role`;
+      await tx`insert into member_roles(org_id,profile_id,role_key,granted_by)
+        values(${orgId}::uuid,${profileId}::uuid,'owner',${profileId}::uuid)
+        on conflict(org_id,profile_id,role_key) do update set granted_by=excluded.granted_by`;
+      return !!previous && (previous.role !== 'owner' || !previous.assigned);
+    });
   });
   await step('rbac', 'Organization capabilities are active', async () => {
-    if (!organization) throw new Error('Organization was not created');
-    if (qualifiedBootstrap || organization.role_model === 'organization') return;
-    const { error } = await supabaseAdmin().from('member_roles').upsert(
-      {
-        org_id: organization.id,
-        profile_id: params.profileId,
-        role_key: 'owner',
-        granted_by: params.profileId,
-      },
-      { onConflict: 'org_id,profile_id,role_key' },
-    );
-    if (error) throw new Error(`Owner role assignment failed: ${error.message}`);
+    if (existingOwnerAccessChanged) await endMemberSessions(params.profileId);
   });
   await step('workforce', 'Workforce workspace is ready', async () => {
     if (!organization) throw new Error('Organization was not created');

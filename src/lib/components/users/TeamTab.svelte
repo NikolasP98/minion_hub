@@ -3,6 +3,8 @@
   import { onMount } from 'svelte';
   import { appLocale } from '$lib/utils/format';
   import { invalidate } from '$app/navigation';
+  import { jsonMutation } from '$lib/api/json-mutation';
+  import { isMemberSessionError } from '$lib/api/member-access';
   import * as m from '$lib/paraglide/messages';
   import { toastSuccess, toastError } from '$lib/state/ui/toast.svelte';
   import { invalidateAliases } from '$lib/state/features/aliases.svelte';
@@ -230,24 +232,37 @@
   }
 
   async function updateUserOrgs(userId: string, orgIds: string[]) {
+    let sessionsEnded = true;
     try {
-      const res = await fetch(`/api/users/${userId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ organizationIds: orgIds }),
+      await jsonMutation({
+        input: `/api/users/${userId}`,
+        init: {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ organizationIds: orgIds }),
+        },
       });
-      if (!res.ok) throw new Error('Failed to update orgs');
-      // The membership change committed even if the following roster refresh fails.
-      invalidateAliases();
+    } catch (cause) {
+      if (!isMemberSessionError(cause)) {
+        toastError('Failed to update organizations');
+        return;
+      }
+      sessionsEnded = false;
+      toastError(cause.message);
+    }
+
+    // Refresh the committed membership even if sign-out failed.
+    invalidateAliases();
+    try {
       // Refresh local state
       const refreshed = await fetch('/api/users');
       if (refreshed.ok) {
         const data = (await refreshed.json()) as { users: UserRow[] };
         users = normalizeUsers(data.users);
       }
-      toastSuccess('Organizations updated');
+      if (sessionsEnded) toastSuccess('Organizations updated');
     } catch {
-      toastError('Failed to update organizations');
+      if (sessionsEnded) toastError('Failed to update organizations');
     }
   }
 
