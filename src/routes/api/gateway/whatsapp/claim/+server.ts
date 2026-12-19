@@ -162,6 +162,22 @@ export const POST: RequestHandler = async ({ locals, request }) => {
       number,
       accountId,
     );
+    if (!granted && action === 'claim-dev-copy') {
+      // Another organisation holding the number gets the same alerts as an ordinary
+      // cross-org claim (spec 199 FR-002b). The refusal never waits on them.
+      try {
+        const [holder] = await db.execute<{ org_id: string | null }>(sql`
+          select g.org_id from whatsapp_number_claims c join gateway g on g.id = c.gateway_id
+          where c.number = ${number} limit 1
+        `);
+        if (holder?.org_id && holder.org_id !== orgId) {
+          const claimInfo = { number, gatewayId, gatewayName: gateways[0].name, accountId, orgId };
+          await alertRefusedClaim(db, claimInfo, [holder.org_id]);
+        }
+      } catch {
+        console.error('[whatsapp/claim] refused dev copy holder lookup failed');
+      }
+    }
     return json(granted ? { claimed: true, mode: 'dev-copy' } : { claimed: false });
   }
   if (action === 'consume-dev-copy-send') {
