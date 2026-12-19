@@ -275,7 +275,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/join/pending.repository.sql.integration.test.ts',
-      minimumAssertions: 12,
+      minimumAssertions: 9,
       requiredBehaviors: [
         'pending join identity on PostgreSQL selects pending identity only for the exact applicant and current target organization',
         'pending join identity on PostgreSQL creates independent org requests and retries only the exact target',
@@ -1375,7 +1375,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/whatsapp-s1-ingress.sql.integration.test.ts',
-      minimumAssertions: 9,
+      minimumAssertions: 12,
       requiredBehaviors: [
         'WhatsApp S1 scoped ingress and exact capture receipts settles only the current scoped operation and leaves matching earlier rows immutable',
         'WhatsApp S1 scoped ingress and exact capture receipts settles ordinary history and ignores routing updates without changing the captured row or queuing work',
