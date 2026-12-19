@@ -1,4 +1,4 @@
-import { and, eq, gt, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, sql, type SQL } from 'drizzle-orm';
 import { files } from '@minion-stack/db/pg';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
@@ -91,6 +91,56 @@ export interface LockedAttachmentFile {
   file: AttachmentFile;
   refs: AttachmentObjectRef[];
   state?: AttachmentState;
+}
+/** Lock only the rows in a prepared response, in the same object/file/link order as writes. */
+export async function lockPreparedAttachmentFiles(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  ids: string[],
+  extra: readonly AttachmentObjectRef[] = [],
+): Promise<LockedAttachmentFile[]> {
+  const readLinks = () =>
+    tx
+      .select({
+        fileId: attachmentLinks.fileId,
+        objectType: attachmentLinks.objectType,
+        objectId: attachmentLinks.objectId,
+      })
+      .from(attachmentLinks)
+      .where(and(eq(attachmentLinks.orgId, ctx.tenantId), inArray(attachmentLinks.fileId, ids)))
+      .orderBy(
+        asc(attachmentLinks.fileId),
+        asc(attachmentLinks.objectType),
+        asc(attachmentLinks.objectId),
+      );
+  const before = ids.length ? await readLinks() : [];
+  await lockAttachmentObjectsInTx(tx, ctx, [...extra, ...(before as AttachmentObjectRef[])]);
+  if (!ids.length) return [];
+  const rows = await tx
+    .select()
+    .from(files)
+    .where(and(eq(files.tenantId, ctx.tenantId), inArray(files.id, ids)))
+    .orderBy(asc(files.id))
+    .for('share');
+  const links = await readLinks();
+  if (rows.length !== ids.length || JSON.stringify(links) !== JSON.stringify(before))
+    throw new ChangedLinks();
+  const states = await tx
+    .select()
+    .from(attachmentFileState)
+    .where(
+      and(eq(attachmentFileState.orgId, ctx.tenantId), inArray(attachmentFileState.fileId, ids)),
+    );
+  return rows.map((file) => {
+    const state = states.find((row) => row.fileId === file.id);
+    if (state && state.fileKey !== file.b2FileKey)
+      throw new AttachmentError('not_found', 'file identity mismatch');
+    return {
+      file,
+      state,
+      refs: links.filter((link) => link.fileId === file.id) as AttachmentObjectRef[],
+    };
+  });
 }
 /** One order for all writers/readers: object rows, file rows, state/links.
  * Snapshot changes while acquiring the file lock restart the entire transaction.

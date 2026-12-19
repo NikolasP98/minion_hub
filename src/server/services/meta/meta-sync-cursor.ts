@@ -130,7 +130,7 @@ export function tickStatus(
   }>,
   stale: readonly string[],
 ): 200 | 500 | 503 {
-  const attempted = results.filter((r) => r.outcome !== 'skipped');
+  const attempted = results.filter((r) => r.outcome !== 'skipped' && r.outcome !== 'paused');
   if (attempted.length > 0 && attempted.every((r) => r.outcome === 'failed')) return 500;
   const progressed = new Set(results.filter((r) => r.ok).map((r) => `${r.orgId}:${r.kind}`));
   return stale.some((key) => !progressed.has(key)) ? 503 : 200;

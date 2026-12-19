@@ -42,7 +42,6 @@
     "src/routes/api/email-ledger/tick/+server.ts": 1,
     "src/routes/api/files/+server.ts": 1,
     "src/routes/api/files/[id]/+server.ts": 1,
-    "src/routes/api/files/[id]/raw/+server.ts": 1,
     "src/routes/api/finances/invoices/+server.ts": 1,
     "src/routes/api/finances/purchases/+server.ts": 1,
     "src/routes/api/finances/statement-imports/[id]/+server.ts": 1,

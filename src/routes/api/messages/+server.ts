@@ -3,6 +3,8 @@ import { json } from '@sveltejs/kit';
 import { error } from '@sveltejs/kit';
 import { requireTenantCtx } from '$server/auth/authorize';
 import { requireOrgCapability } from '$server/services/rbac.service';
+import { requireCoreCtx } from '$server/auth/core-ctx';
+import { readInstagramProjection } from '$server/services/meta/instagram-request';
 import {
   listMessages,
   listRecentConversations,
@@ -10,7 +12,6 @@ import {
   listScopedWhatsAppThread,
   listThreadMessages,
 } from '$server/services/messages.service';
-import { requireCoreCtx } from '$server/auth/core-ctx';
 import { usableWhatsAppAccounts } from '$server/services/crm-channels.service';
 import { resolveWhatsAppPageTarget } from '$server/services/whatsapp-page.service';
 import { currentBuildChannel } from '$server/gateway-channel';
@@ -91,7 +92,7 @@ async function whatsappPageRead(
   return json({ messages }, init);
 }
 
-export const GET: RequestHandler = async ({ locals, request, url }) => {
+export const GET: RequestHandler = async ({ locals, request, url, platform }) => {
   const ctx = requireTenantCtx(locals);
   await requireOrgCapability(locals, 'crm', 'view');
   const response = { headers: { 'cache-control': 'private, no-store' } };
@@ -109,13 +110,22 @@ export const GET: RequestHandler = async ({ locals, request, url }) => {
   if (url.searchParams.get('scope') === 'whatsapp' || view === 'accounts')
     return whatsappPageRead(locals, url, view, fresh, response);
 
+  const channelFilter = url.searchParams.get('channel');
+  const projection =
+    !channelFilter || channelFilter === 'instagram' || view === 'conversations'
+      ? await readInstagramProjection(await requireCoreCtx(locals), platform, () => {})
+      : undefined;
+  const hidden = projection?.includeInstagram === false ? ['instagram'] : [];
+  if (channelFilter && hidden.includes(channelFilter))
+    return json({ code: 'plugin_disabled' }, { ...response, status: 404 });
+
   // Omnichat dock: latest thread per (channel, chat_id) across all channels.
   if (view === 'conversations') {
     const conversations = await listRecentConversations(
       ctx.tenantId,
       num('limit') ?? 25,
       num('offset') ?? 0,
-      { fresh },
+      { fresh, excludeChannels: hidden },
     );
     return json({ conversations }, response);
   }
@@ -140,6 +150,7 @@ export const GET: RequestHandler = async ({ locals, request, url }) => {
     until: num('until'),
     limit: num('limit'),
     offset: num('offset'),
+    excludeChannels: hidden,
   });
 
   return json({ messages: rows }, response);

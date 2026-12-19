@@ -15,6 +15,10 @@ const mockCreateContact = vi.fn();
 const mockRankFresh = vi.fn();
 const mockListTags = vi.fn(async () => [] as unknown[]);
 const mockLoadCustomPropertyBundle = vi.fn();
+const mockInstagramProjection = vi.fn();
+vi.mock('$server/services/meta/instagram-request', () => ({
+  readInstagramProjection: (...args: unknown[]) => mockInstagramProjection(...args),
+}));
 vi.mock('$server/services/crm-contacts.service', () => ({
   ROSTER_CAP: 50_000,
   rankContactsPage: (...a: unknown[]) => mockRankFresh(...a),
@@ -77,6 +81,7 @@ const callGET = (search = '') =>
 beforeEach(() => {
   vi.clearAllMocks();
   mockGetCoreCtx.mockResolvedValue({ tenantId: 't1' });
+  mockInstagramProjection.mockResolvedValue(undefined);
   mockOwnerFilter.mockResolvedValue(undefined);
   mockShouldMask.mockResolvedValue(false);
   mockListTags.mockResolvedValue([]);
@@ -96,6 +101,20 @@ beforeEach(() => {
 });
 
 describe('GET /api/crm/contacts (S3 page contract)', () => {
+  it.each(['?fields=id&channel=instagram', '?limit=5', '?fresh=1'])(
+    'passes the same scoped Off revision to the %s roster query',
+    async (query) => {
+      mockInstagramProjection.mockResolvedValue({ includeInstagram: false, revision: 4 });
+      mockRankFresh.mockResolvedValue({ rows: [], total: 0 });
+      expect((await callGET(query)).status).toBe(200);
+      const rank = query.includes('fresh') ? mockRankFresh : mockRankContactsPage;
+      expect(rank).toHaveBeenCalledWith(
+        { tenantId: 't1' },
+        expect.objectContaining({ instagramProjection: 'off:4' }),
+      );
+    },
+  );
+
   it('401s without a core ctx', async () => {
     mockGetCoreCtx.mockResolvedValueOnce(null);
     await expect(callGET()).rejects.toMatchObject({ status: 401 });

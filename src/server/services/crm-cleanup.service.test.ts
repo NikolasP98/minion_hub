@@ -105,6 +105,20 @@ describe('cleanup scans: field-level PII masking', () => {
     expect(dniGroup!.contacts[0].customFields['distrito']).toBe('Lima');
   });
 
+  it('withholds automatic Funnel reasons from duplicate groups only while Instagram is Off', async () => {
+    const automatic = { auto: true, reason: 'synthetic automatic' };
+    const manual = { auto: false, reason: 'synthetic manual' };
+    fixtureRows = dupRows.map((row, index) => ({
+      ...row,
+      custom_fields: { ...row.custom_fields, _funnel: index === 0 ? automatic : manual },
+    }));
+    const fields = async (instagramOff: boolean) =>
+      (await findDuplicates(ctx, { instagramOff }))[0].contacts.map((row) => row.customFields._funnel);
+    expect(await fields(false)).toEqual([automatic, manual]);
+    expect(await fields(true)).toEqual([undefined, manual]);
+    expect(await fields(false)).toEqual([automatic, manual]);
+  });
+
   it('findDuplicates leaves everything raw for an unmasked caller', async () => {
     fixtureRows = dupRows;
     const groups = await findDuplicates(ctx);

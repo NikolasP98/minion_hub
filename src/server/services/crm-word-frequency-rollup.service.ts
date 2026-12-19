@@ -13,24 +13,40 @@ function canonicalRange(fromIso: string, toIso: string): { fromIso: string; toIs
   return { fromIso: from.toISOString(), toIso: to.toISOString() };
 }
 
-/** UTC-date word frequency backed entirely by daily document-frequency
- * rollups. Complete UTC day buckets are the deliberate product contract for
- * this trend-oriented word cloud; an hourly refresh keeps the current day
- * fresh while removing all historic tokenization from the request path. */
+/** Complete UTC-day document frequency. The shared daily rollup has no
+ * channel dimension, so a scoped read tokenizes only permitted messages. */
 export function wordFrequencyRollup(
   ctx: CoreCtx,
-  opts: { fromIso: string; toIso: string; limit?: number },
+  opts: { fromIso: string; toIso: string; limit?: number; excludeInstagram?: boolean },
 ): Promise<{ word: string; count: number }[]> {
   const { fromIso, toIso } = canonicalRange(opts.fromIso, opts.toIso);
   const limit = Math.min(200, Math.max(10, Math.floor(opts.limit ?? 80)));
+  const fromDay = sql`(${fromIso}::timestamptz at time zone 'UTC')::date`;
+  const toDay = sql`(${toIso}::timestamptz at time zone 'UTC')::date`;
+  const documents = opts.excludeInstagram
+    ? sql`
+        select lexeme.word, 1 as document_count
+        from messages m
+        cross join lateral unnest(
+          tsvector_to_array(to_tsvector('simple', coalesce(m.content, '')))
+        ) as lexeme(word)
+        where m.org_id = current_setting('app.current_org_id', true)
+          and lower(m.channel) <> 'instagram'
+          and m.direction = 'inbound' and m.is_bot is not true
+          and coalesce(m.occurred_at, m.created_at) >= (${fromDay}::timestamp at time zone 'UTC')
+          and coalesce(m.occurred_at, m.created_at) < ((${toDay} + 1)::timestamp at time zone 'UTC')
+      `
+    : sql`
+        select word, document_count
+        from crm_word_frequency_daily
+        where org_id = current_setting('app.current_org_id', true)
+          and day between ${fromDay} and ${toDay}
+      `;
   return withOrgCore(ctx, async (tx) => {
     const rows = (await tx.execute(sql`
       select word, sum(document_count)::int as count
-      from crm_word_frequency_daily
-      where org_id = current_setting('app.current_org_id', true)
-        and day >= (${fromIso}::timestamptz at time zone 'UTC')::date
-        and day <= (${toIso}::timestamptz at time zone 'UTC')::date
-        and char_length(word) >= 3
+      from (${documents}) documents
+      where char_length(word) >= 3
       group by word
       order by sum(document_count) desc
       limit ${sql.raw(String(limit * 2))}

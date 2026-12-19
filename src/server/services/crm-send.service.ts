@@ -1,3 +1,4 @@
+import { readInstagramPolicy } from './meta/instagram-policy.service';
 import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { withOrgCore } from '$server/db/with-org-core';
@@ -54,6 +55,16 @@ export function buildOutboundRow(args: {
   };
 }
 
+export class CrmChannelUnavailable extends Error {}
+
+async function requireCrmSendChannel(ctx: CoreCtx, channel: string): Promise<void> {
+  if (channel.trim().toLowerCase() !== 'instagram') return;
+  // Cohort Instagram is Hub-only for either preference and even without a writer.
+  if ((await readInstagramPolicy(ctx, null)).mode !== 'legacy') {
+    throw new CrmChannelUnavailable('Channel unavailable');
+  }
+}
+
 /**
  * Send a message to a contact from the CRM detail page.
  * Resolves the recipient + originating account from the contact's identity and
@@ -73,6 +84,7 @@ export async function sendContactMessage(
 ): Promise<{ ok: true }> {
   const body = text.trim();
   if (!body) throw new Error('Message text is required');
+  await requireCrmSendChannel(ctx, channel);
 
   // Recipient + originating account resolved together in one round-trip.
   const resolved = (await withOrgCore(ctx, (tx) =>
@@ -132,6 +144,7 @@ export async function sendConversationMessage(
 ): Promise<{ ok: true }> {
   const body = args.text.trim();
   if (!body) throw new Error('Message text is required');
+  await requireCrmSendChannel(ctx, args.channel);
 
   const resolved = (await withOrgCore(ctx, (tx) =>
     tx.execute(sql`

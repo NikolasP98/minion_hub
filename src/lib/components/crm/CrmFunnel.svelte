@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { iconSizes, Button } from '$lib/components/ui';
 
   import { invalidate } from '$app/navigation';
@@ -22,11 +23,15 @@
     customFields,
     inbound,
     financeFloor = null,
+    canAnalyzeFunnel = true,
+    analysisScope,
   }: {
     contactId: string;
     customFields: Record<string, unknown> | null;
     inbound: number;
     financeFloor?: FunnelStage | null;
+    canAnalyzeFunnel?: boolean;
+    analysisScope?: string;
   } = $props();
 
   const meta = $derived(readFunnelMeta(customFields));
@@ -43,11 +48,25 @@
       (!chatStage || funnelStageIndex(financeFloor) > funnelStageIndex(chatStage)),
   );
 
+  // Spec 043: the funnel analysis is a model call; without `ai` no button and no auto-run.
+  const aiEnabled = $derived(hasFeature('ai'));
+
   let busy = $state(false);
-  let analyzing = $state(false);
+  let analysisRequest = $state.raw<AbortController>();
+  const analyzing = $derived(analysisRequest !== undefined);
+  const scope = $derived(JSON.stringify([contactId, analysisScope, canAnalyzeFunnel, aiEnabled]));
   // A suggestion the agent returned but did NOT apply (because a human pinned
   // the stage). Surfaced as a hint so the override stays in control.
-  let suggestion = $state<{ stage: FunnelStage; reason: string; confidence: number } | null>(null);
+  let preview = $state.raw<{ scope: string; stage: FunnelStage; reason: string; confidence: number }>();
+  const suggestion = $derived(preview?.scope === scope ? preview : undefined);
+  $effect.pre(() => {
+    void scope;
+    preview = undefined;
+    return () => {
+      untrack(() => analysisRequest?.abort());
+      analysisRequest = undefined;
+    };
+  });
 
   async function setStage(stage: FunnelStage) {
     if (busy || stage === current) return;
@@ -59,7 +78,7 @@
         body: JSON.stringify({ stage }),
       });
       if (res.ok) {
-        suggestion = null;
+        preview = undefined;
         await invalidate('crm:contact');
       }
     } finally {
@@ -67,30 +86,41 @@
     }
   }
 
-  // Spec 043: the funnel analysis is a model call; without `ai` no button and no auto-run.
-  const aiEnabled = $derived(hasFeature('ai'));
-
   async function analyze() {
-    if (analyzing || !aiEnabled) return;
-    analyzing = true;
+    if (analyzing || !aiEnabled || !canAnalyzeFunnel) return;
+    const request = new AbortController();
+    const capturedScope = scope;
+    analysisRequest = request;
+    const current = () => analysisRequest === request && !request.signal.aborted && scope === capturedScope;
     try {
-      const res = await fetch(`/api/crm/contacts/${contactId}/funnel/analyze`, { method: 'POST' });
-      if (await isPremiumResponse(res)) return;
+      const res = await fetch(`/api/crm/contacts/${contactId}/funnel/analyze`, {
+        method: 'POST',
+        signal: request.signal,
+      });
+      if (!current() || await isPremiumResponse(res) || !current()) return;
       if (!res.ok) {
         toastError(res.status === 403 ? m.crm_ai_no_permission() : m.crm_ai_failed());
         return;
       }
       const r = await res.json();
+      if (!current()) return;
       if (r.applied) {
-        suggestion = null;
+        preview = undefined;
         await invalidate('crm:contact');
       } else if (r.stage && funnelStageIndex(r.stage) > curIdx) {
         // Not applied (a human pinned the stage) but the agent sees the
         // contact further along — surface it as a non-destructive hint.
-        suggestion = { stage: r.stage, reason: r.reason ?? '', confidence: r.confidence ?? 0 };
+        preview = {
+          scope: capturedScope,
+          stage: r.stage,
+          reason: r.reason ?? '',
+          confidence: r.confidence ?? 0,
+        };
       }
+    } catch {
+      if (current()) toastError(m.crm_ai_failed());
     } finally {
-      analyzing = false;
+      if (analysisRequest === request) analysisRequest = undefined;
     }
   }
 
@@ -99,7 +129,7 @@
   // never re-fires within the session even if the call fails.
   let autoTried = $state(false);
   $effect(() => {
-    if (aiEnabled && !autoTried && !meta && inbound > 0 && !analyzing) {
+    if (aiEnabled && canAnalyzeFunnel && !autoTried && !meta && inbound > 0 && !analyzing) {
       autoTried = true;
       analyze();
     }
@@ -109,7 +139,7 @@
 <section class="card">
   <header class="card-h">
     <span>{m.crm_funnel_title()}</span>
-    {#if aiEnabled}
+    {#if aiEnabled && canAnalyzeFunnel}
       <Button
         class="reanalyze"
         onclick={analyze}

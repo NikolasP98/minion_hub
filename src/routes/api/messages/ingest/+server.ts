@@ -13,11 +13,15 @@ import { handleInboundForReminders } from '$server/services/reminder-reply-trigg
 import { advanceBrainCorpusJobNow } from '$server/services/brain-corpus-jobs.service';
 import { isDevCopyClientId, isDevCopySlot } from '$server/services/whatsapp-dev-copy.service';
 import { custodyLedgerFence } from '$server/services/custody-ledger-fence';
+import { readInstagramPolicy } from '$server/services/meta/instagram-policy.service';
 
 export const POST: RequestHandler = async ({ locals, request }) => {
   // Gateway token only: a browser session has tenantCtx but no serverId.
   const { tenantCtx, serverId } = requireServerToken(locals);
   const orgId = tenantCtx.tenantId;
+  const scope = await getCoreCtx(locals);
+  const gatewayInstagramExcluded =
+    !scope || (await readInstagramPolicy(scope, null)).mode !== 'legacy';
 
   const body = (await request.json()) as { rows?: IngestRow[]; patches?: RoutingPatch[] };
   const submittedRows = (Array.isArray(body.rows) ? body.rows : []).filter(
@@ -29,7 +33,12 @@ export const POST: RequestHandler = async ({ locals, request }) => {
   const isDevRow = (r: IngestRow) =>
     r.channel === 'whatsapp' && (isDevCopySlot(r.accountId) || isDevCopyClientId(r.clientId));
   const droppedRows = submittedRows.filter(isDevRow);
-  const rows = submittedRows.filter((r) => !isDevRow(r));
+  const denied = (r: IngestRow) =>
+    gatewayInstagramExcluded &&
+    typeof r.channel === 'string' &&
+    r.channel.trim().toLowerCase() === 'instagram';
+  const rejectedClientIds = submittedRows.filter(denied).map((row) => row.clientId);
+  const rows = submittedRows.filter((r) => !isDevRow(r) && !denied(r));
   const droppedPatches = submittedPatches.filter((p) => isDevCopyClientId(p?.clientId));
   const patches = submittedPatches.filter((p) => !isDevCopyClientId(p?.clientId));
 
@@ -37,7 +46,11 @@ export const POST: RequestHandler = async ({ locals, request }) => {
   // so it is never stored or patched and triggers nothing downstream.
   const fence = custodyLedgerFence(orgId, serverId, rows, patches);
   const ingest = await insertMessagesDetailed(orgId, serverId, rows, fence.admitRows);
-  await applyRoutingPatches(orgId, patches, fence.admitPatches);
+  if (gatewayInstagramExcluded) {
+    await applyRoutingPatches(orgId, patches, fence.admitPatches, serverId);
+  } else {
+    await applyRoutingPatches(orgId, patches, fence.admitPatches);
+  }
   const refusedClientIds = fence.refusedRowIds();
   const refusedPatches = new Set(fence.refusedPatchIds());
 
@@ -93,6 +106,7 @@ export const POST: RequestHandler = async ({ locals, request }) => {
     ok: true,
     accepted: ingest.accepted + droppedRows.length,
     acceptedClientIds: [...ingest.acceptedClientIds, ...droppedRows.map((row) => row.clientId)],
+    ...(rejectedClientIds.length ? { rejectedClientIds } : {}),
     ...(refusedClientIds.length > 0 && { refusedClientIds }),
     patched: submittedPatches.length - refusedPatches.size,
     patchedClientIds: [...patches, ...droppedPatches]

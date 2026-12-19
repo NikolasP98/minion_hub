@@ -2,6 +2,7 @@ import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import { paraglide } from '@inlang/paraglide-sveltekit/vite';
 import { svelteKitOutDir } from './scripts/config/sveltekit-outdir.js';
 import { workerArtifactVersion } from './scripts/config/worker-artifact-version.js';
+import { instagramQaAdapter } from './scripts/config/instagram-qa-adapter.js';
 
 // D-05: dynamic import() selects adapter based on DESKTOP env var.
 // Top-level await works because package.json has "type": "module".
@@ -12,6 +13,10 @@ const adapterModule =
 
 const adapter = adapterModule.default;
 const workerArtifactSha = workerArtifactVersion();
+const instagramQaArtifact = process.env.HUB_INSTAGRAM_QA_BUILD_SHA;
+if (instagramQaArtifact && !/^[0-9a-f]{40}$/.test(instagramQaArtifact)) {
+  throw new Error('Instagram QA build requires an exact source SHA');
+}
 
 // @sveltejs/vite-plugin-svelte 7 removed the `plugin.api.sveltePreprocess`
 // auto-registration hook that @inlang/paraglide-sveltekit (deprecated) relies on
@@ -32,8 +37,9 @@ const config = {
     // Single serverless function (no per-route `export const config`): split
     // functions break locale-prefixed URLs — the /en|/es catchall lands in a
     // routes:[] 404 function where reroute() has nothing to resolve to.
-    adapter:
-      process.env.DESKTOP === '1'
+    adapter: instagramQaArtifact
+      ? instagramQaAdapter()
+      : process.env.DESKTOP === '1'
         ? adapter()
         : // cle1 = us-east-2, the Supabase region: every DB round trip stays in-region.
           adapter({ runtime: 'nodejs22.x', maxDuration: 300, regions: ['cle1'] }),
@@ -55,7 +61,9 @@ const config = {
     // deploy into a full-page load (see beforeNavigate in +layout.svelte).
     version: {
       pollInterval: 300_000,
-      ...(workerArtifactSha ? { name: workerArtifactSha } : {}),
+      ...(instagramQaArtifact || workerArtifactSha
+        ? { name: instagramQaArtifact ?? workerArtifactSha }
+        : {}),
     },
   },
 };

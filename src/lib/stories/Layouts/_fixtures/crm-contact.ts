@@ -128,6 +128,8 @@ export const contactData: Data = {
     { id: 'j3', type: 'purchase', label: 'First treatment', at: iso(2, 2) },
     { id: 'j4', type: 'purchase', label: 'Repeat treatment', at: iso(7, 5) },
   ],
+  instagramRevision: null,
+  journeyAccess: { canAnalyze: true, canViewFinance: true, ownerScope: null },
   bookings: [],
   guardians: [],
   customProperties: EMPTY_BUNDLE,

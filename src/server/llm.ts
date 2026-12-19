@@ -128,18 +128,25 @@ const usageMiddleware: LanguageModelMiddleware = {
  */
 export function getOpenRouterModel(
   modelId: string,
-  bounded?: { mode: 'pulse-digest-v1'; fetch: typeof fetch },
+  bounded?: { mode: 'pulse-digest-v1' | 'journey-v1' | 'funnel-v1'; fetch: typeof fetch },
 ) {
   rejectSimulatedDelegation();
   if (bounded) {
-    if (!env.OPENROUTER_API_KEY) throw new Error('digest_transport_unconfigured');
-    // The digest owns one bounded terminal-envelope transport; metering stays shared.
-    const digestProvider = createOpenAI({
+    if (!env.OPENROUTER_API_KEY) {
+      throw new Error(
+        bounded.mode === 'pulse-digest-v1'
+          ? 'digest_transport_unconfigured'
+          : bounded.mode === 'journey-v1' ? 'journey_transport_unconfigured' : 'funnel_transport_unconfigured',
+      );
+    }
+    const requestProvider = createOpenAI({
       apiKey: env.OPENROUTER_API_KEY,
       baseURL: OPENROUTER_BASE_URL,
       fetch: bounded.fetch,
     });
-    return wrapLanguageModel({ model: digestProvider.chat(modelId), middleware: usageMiddleware });
+    const model =
+      bounded.mode === 'pulse-digest-v1' ? requestProvider.chat(modelId) : requestProvider(modelId);
+    return wrapLanguageModel({ model, middleware: usageMiddleware });
   }
   return wrapLanguageModel({ model: openrouter()(modelId), middleware: usageMiddleware });
 }

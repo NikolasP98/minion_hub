@@ -257,13 +257,18 @@ export function sentimentByDay(
 }
 
 /** Trailing-30d average sentiment, or null when nothing scored. */
-export function currentSentiment(ctx: CoreCtx): Promise<{ avg: number; n: number } | null> {
+export function currentSentiment(
+  ctx: CoreCtx,
+  excludeInstagram = false,
+): Promise<{ avg: number; n: number } | null> {
   return withOrgCore(ctx, async (tx) => {
     const [r] = (await tx.execute(sql`
       select avg(s.score)::float8 as avg, count(*)::int as n
       from crm_message_sentiment s
+      ${excludeInstagram ? sql`join messages m on m.id = s.message_id and m.org_id = s.org_id` : sql.empty()}
       where s.org_id = current_setting('app.current_org_id', true)
         and s.analyzed_at >= now() - interval '30 days'
+        ${excludeInstagram ? sql`and lower(m.channel) <> 'instagram'` : sql.empty()}
     `)) as unknown as Array<{ avg: number | null; n: number }>;
     if (!r || Number(r.n) === 0) return null;
     return { avg: Number(r.avg ?? 0), n: Number(r.n) };

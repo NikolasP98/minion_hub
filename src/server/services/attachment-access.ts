@@ -8,7 +8,13 @@ import { schedBookings, schedEventTypes } from '$server/db/pg-scheduling-schema'
 import { finInvoices, finProducts } from '$server/db/pg-finance-schema';
 import { stkItems, stkEntries } from '$server/db/pg-schema/stock';
 import { posTickets } from '$server/db/pg-pos-schema';
-import { hasOrgCapability, ownerFilter, type Module } from './rbac.service';
+import {
+  hasOrgCapability,
+  ownerFilter,
+  OWNER_SCOPABLE_MODULES,
+  type Capabilities,
+  type Module,
+} from './rbac.service';
 
 export const ATTACHMENT_OBJECT_MODULE = {
   crm_contact: 'crm',
@@ -50,6 +56,24 @@ export interface AttachmentAccess {
   tenantId: string;
   profileId: string;
   modules: Record<AttachmentModule, { view: boolean; edit: boolean; ownerId?: string }>;
+}
+export function attachmentAccessFromCapabilities(
+  ctx: CoreCtx,
+  capabilities: Capabilities | null,
+): AttachmentAccess {
+  if (!ctx.profileId) throw error(401, 'Authentication required');
+  const modules = {} as AttachmentAccess['modules'];
+  for (const module of new Set(Object.values(ATTACHMENT_OBJECT_MODULE))) {
+    modules[module] = {
+      view: capabilities?.can(module, 'view') ?? true,
+      edit: capabilities?.can(module, 'edit') ?? true,
+      ownerId:
+        OWNER_SCOPABLE_MODULES[module] && capabilities?.ownerScoped(module)
+          ? ctx.profileId
+          : undefined,
+    };
+  }
+  return { tenantId: ctx.tenantId, profileId: ctx.profileId, modules };
 }
 export async function resolveAttachmentAccess(
   locals: App.Locals,

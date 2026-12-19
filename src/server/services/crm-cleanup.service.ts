@@ -6,6 +6,7 @@ import {
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { crmContacts } from '$server/db/pg-crm-schema';
 import { lockContactsInOrg } from './crm-contacts.service';
+import { visibleFunnelFields } from './crm-funnel-visibility';
 import { cached, invalidateTags, keys, tags } from '@minion-stack/cache';
 import { withOrgCore } from '$server/db/with-org-core';
 import type { CoreCtx } from '$server/auth/core-ctx';
@@ -46,6 +47,7 @@ export function scanStandardizationCached(ctx: CoreCtx): Promise<NameFix[]> {
 export interface CleanupScanScope {
   ownerId?: string;
   maskSensitive?: boolean;
+  instagramOff?: boolean;
 }
 
 /** Fold owner + mask into the tenant key — an if-owner-scoped or PII-masked
@@ -61,7 +63,9 @@ export function findDuplicatesCached(
   scope: CleanupScanScope = {},
 ): Promise<DupGroup[]> {
   return cached(
-    keys.hub('crm-duplicates', { t: scopedTenantKey(ctx.tenantId, scope) }),
+    keys.hub('crm-duplicates', {
+      t: scopedTenantKey(ctx.tenantId, scope) + (scope.instagramOff ? ':ig-off' : ''),
+    }),
     { ttl: '2m', swr: '30s', tags: [...tags.tenantDomain(ctx.tenantId, 'crm')] },
     () => findDuplicates(ctx, scope),
   );
@@ -311,9 +315,12 @@ export async function findDuplicates(
     // sanitizeContactFields (not maskContactFields): it ALWAYS strips the
     // internal `_relationshipClaim` lease — including for an unmasked caller —
     // and drops `_relationship` entirely when masked.
-    customFields: sanitizeContactFields(
-      r.custom_fields && typeof r.custom_fields === 'object' ? r.custom_fields : {},
-      maskSensitive,
+    customFields: visibleFunnelFields(
+      sanitizeContactFields(
+        r.custom_fields && typeof r.custom_fields === 'object' ? r.custom_fields : {},
+        maskSensitive,
+      ),
+      scope.instagramOff === true,
     ),
   });
 

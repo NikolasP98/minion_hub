@@ -5,6 +5,7 @@ import { PgDialect } from 'drizzle-orm/pg-core';
 // Mock every service the loader fans out to, before importing the module.
 const mocks = vi.hoisted(() => ({
   getCoreCtx: vi.fn(),
+  hasOrgCapability: vi.fn(async () => false),
   ownerFilter: vi.fn(),
   shouldMaskSensitive: vi.fn(),
   getContact: vi.fn(),
@@ -18,11 +19,12 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('$server/auth/dataset-ctx', () => ({
-  datasetCtx: (l: unknown) => mocks.getCoreCtx(l),
+  datasetCtx: (l: unknown, dataset: string) => mocks.getCoreCtx(l, dataset),
   isDenied: (v: unknown) => !!v && typeof v === 'object' && 'denied' in v,
   viewableModules: async () => new Set(['scheduling', 'stock', 'finance', 'sales', 'support']),
 }));
 vi.mock('$server/services/rbac.service', () => ({
+  hasOrgCapability: mocks.hasOrgCapability,
   ownerFilter: (l: unknown, m: unknown) => mocks.ownerFilter(l, m),
   shouldMaskSensitive: (l: unknown, m: unknown) => mocks.shouldMaskSensitive(l, m),
   resolveFreshCapabilitiesReadOnlyInTransaction: mocks.freshCapabilities,
@@ -31,6 +33,9 @@ vi.mock('$server/db/pg-client', () => ({
   getOrgTransactionDb: () => ({ transaction: mocks.transaction }),
 }));
 vi.mock('$server/db/with-org-core', () => ({ applyOrgTxScope: vi.fn() }));
+vi.mock('$server/services/meta/instagram-request', () => ({
+  readInstagramProjection: vi.fn(async () => undefined),
+}));
 vi.mock('$server/services/pos-next-offers.service', () => ({
   readPosNextOffers: mocks.readOffers,
 }));
@@ -80,6 +85,7 @@ function event(locals: App.Locals = {}) {
     locals,
     params: { contactId: CONTACT_ID },
     depends: vi.fn(),
+    setHeaders: vi.fn(),
     parent: vi.fn(async () => ({ activeOrgKind: 'business' })),
   } as never;
 }
@@ -123,6 +129,25 @@ describe('crm contact detail loader — bookings fan-out (S10)', () => {
     const data = ((await load(event())) as { crm: Record<string, unknown> }).crm;
 
     expect(data.bookings).toEqual([]);
+  });
+
+  it('refreshes the Journey access from the current CRM edit and Finance view decisions', async () => {
+    const locals: App.Locals = {};
+    mocks.ownerFilter.mockResolvedValue(PROFILE_ID);
+    mocks.hasOrgCapability.mockResolvedValueOnce(true);
+    const authorized = await load(event(locals));
+
+    expect(mocks.hasOrgCapability).toHaveBeenLastCalledWith(locals, 'crm', 'edit');
+    expect(authorized).toMatchObject({
+      crm: { journeyAccess: { canAnalyze: true, canViewFinance: true, ownerScope: PROFILE_ID } },
+    });
+
+    mocks.getCoreCtx.mockImplementation(async (_locals, dataset) =>
+      dataset === 'finance' ? { denied: true } : CTX,
+    );
+    expect(await load(event(locals))).toMatchObject({
+      crm: { journeyAccess: { canAnalyze: false, canViewFinance: false, ownerScope: PROFILE_ID } },
+    });
   });
 });
 

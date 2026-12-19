@@ -4,6 +4,7 @@ const h = vi.hoisted(() => ({
   findDueJobs: vi.fn(),
   listConnectedOrgIds: vi.fn(),
   getLatestSucceededJob: vi.fn(),
+  metaSyncEligibility: vi.fn(),
   runJob: vi.fn(),
 }));
 vi.mock('$env/dynamic/private', () => ({ env: { CRON_SECRET: 'test-secret' } }));
@@ -16,7 +17,9 @@ vi.mock('$server/services/meta/meta-sync-jobs.service', () => ({
 }));
 vi.mock('$server/services/meta/meta-sync.service', () => ({
   defaultSinceDate: () => '2026-09-06',
+  enqueueEligibleMetaSync: async () => null,
   listConnectedOrgIds: h.listConnectedOrgIds,
+  metaSyncEligibility: h.metaSyncEligibility,
   runJob: h.runJob,
 }));
 
@@ -35,6 +38,7 @@ const call = () =>
 beforeEach(() => {
   vi.resetAllMocks();
   h.listConnectedOrgIds.mockResolvedValue(['shop']);
+  h.metaSyncEligibility.mockResolvedValue(null);
   h.findDueJobs.mockResolvedValue([tail, ads]);
   h.runJob.mockResolvedValueOnce('succeeded').mockResolvedValue('advanced');
   h.getLatestSucceededJob.mockImplementation(async (_ctx, kind) => ({
@@ -43,6 +47,18 @@ beforeEach(() => {
 });
 
 describe('POST /api/meta/sync/tick', () => {
+  it('uses one database cutoff for all claims in the scoped tail sweep', async () => {
+    const sweepStartedAt = new Date();
+    h.findDueJobs.mockResolvedValue([{ ...tail, sweepStartedAt }]);
+    h.metaSyncEligibility.mockResolvedValue([{ kind: tail.kind, key: 'page' }]);
+    h.runJob.mockReset().mockResolvedValue('advanced');
+
+    expect((await call()).status).toBe(200);
+    expect(h.runJob.mock.calls.map(([, id, , cutoff]) => [id, cutoff])).toEqual(
+      Array.from({ length: 4 }, () => [tail.jobId, sweepStartedAt]),
+    );
+  });
+
   it('returns 200 for a committed ads slice while keeping completion staleness in the body', async () => {
     const response = await call();
 

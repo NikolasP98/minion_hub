@@ -1,10 +1,24 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import { redirect } from '@sveltejs/kit';
+import { env } from '$env/dynamic/private';
 import { getCoreCtx } from '$server/auth/core-ctx';
 import { requireOrgCapability } from '$server/services/rbac.service';
 import { verifyOAuthState } from '$server/services/meta/oauth-state';
-import { createIgConnectionFromOAuth, enqueueInitialSyncJobs } from '$server/services/meta/meta-connections.service';
+import {
+  createIgConnectionFromOAuth,
+  enqueueInitialSyncJobs,
+} from '$server/services/meta/meta-connections.service';
 import { hubBaseUrl } from '$server/config/urls';
+import {
+  guardInstagramResponse,
+  instagramRequestPolicy,
+} from '$server/services/meta/instagram-request';
+import { readInstagramOAuthIntent } from '$server/services/meta/instagram-oauth-intent';
+import {
+  completeInstagramOAuth,
+  instagramOAuthTargetCurrent,
+  instagramQaRedirectUri,
+} from '$server/services/meta/instagram-qualified-oauth';
 
 const STATE_COOKIE = 'meta_ig_oauth_state';
 
@@ -19,7 +33,7 @@ const STATE_COOKIE = 'meta_ig_oauth_state';
  * covers this connection's media once `runJob` picks it up (see
  * meta-sync.service.ts's connection-by-kind selection).
  */
-export const GET: RequestHandler = async ({ locals, url, cookies }) => {
+export const GET: RequestHandler = async ({ locals, url, cookies, platform, setHeaders }) => {
   const clearStateCookie = () => cookies.delete(STATE_COOKIE, { path: '/' });
 
   if (url.searchParams.get('error')) {
@@ -30,8 +44,54 @@ export const GET: RequestHandler = async ({ locals, url, cookies }) => {
   const code = url.searchParams.get('code');
   const stateParam = url.searchParams.get('state');
   const cookieState = cookies.get(STATE_COOKIE);
+  clearStateCookie();
+  const ctx = await getCoreCtx(locals);
+  if (ctx) {
+    const { runtime, policy } = await instagramRequestPolicy(ctx, platform);
+    if (policy.mode !== 'legacy') {
+      setHeaders({ 'cache-control': 'private, no-store' });
+      await requireOrgCapability(locals, 'ads', 'manage');
+      const intent = readInstagramOAuthIntent(
+        stateParam,
+        cookieState,
+        env.HUB_INSTAGRAM_INTENT_SECRET ?? '',
+      );
+      if (
+        !code ||
+        !intent ||
+        !runtime ||
+        policy.mode !== 'qualified' ||
+        !policy.enabled ||
+        policy.revision !== intent.revision ||
+        intent.orgId !== ctx.tenantId ||
+        intent.viewer !== ctx.profileId
+      )
+        throw redirect(303, '/socials/settings?connected=0&reason=unavailable');
+      const redirectUri = instagramQaRedirectUri(url);
+      if (!redirectUri || redirectUri !== intent.redirectUri)
+        throw redirect(303, '/socials/settings?connected=0&reason=unavailable');
+      const wasAdmin = locals.user?.role === 'admin';
+      const completed = await completeInstagramOAuth(ctx, runtime, intent, {
+        code,
+        wasAdmin,
+        redirectUri,
+      }).catch(() => null);
+      if (!completed) throw redirect(303, '/socials/settings?connected=0&reason=unavailable');
+      guardInstagramResponse(
+        ctx,
+        platform,
+        runtime,
+        policy.revision,
+        (tx) => instagramOAuthTargetCurrent(tx, ctx, completed, wasAdmin),
+        true,
+        true,
+      );
+
+      throw redirect(303, '/socials/settings?connected=1');
+    }
+  }
+
   const verified = verifyOAuthState(stateParam, cookieState);
-  clearStateCookie(); // state is single-use regardless of outcome
 
   if (!verified.ok) {
     throw redirect(303, `/socials/settings?connected=0&reason=state_${verified.reason}`);
@@ -40,12 +100,10 @@ export const GET: RequestHandler = async ({ locals, url, cookies }) => {
     throw redirect(303, '/socials/settings?connected=0&reason=missing_code');
   }
 
-  const ctx = await getCoreCtx(locals);
   if (!ctx || ctx.tenantId !== verified.payload.org) {
     throw redirect(303, '/socials/settings?connected=0&reason=org_mismatch');
   }
   await requireOrgCapability(locals, 'ads', 'manage');
-
   try {
     const redirectUri = `${hubBaseUrl()}/api/meta/ig/callback`;
     const result = await createIgConnectionFromOAuth(ctx, {

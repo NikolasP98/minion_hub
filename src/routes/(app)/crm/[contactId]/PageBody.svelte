@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { fetchJson } from '$lib/api/fetch-json';
   import { preferenceOwner } from '$lib/state/ui/scoped-preference.svelte';
   import { createOptimistic } from '$lib/utils/optimistic';
@@ -535,16 +536,64 @@
     at: string | null;
     detail?: string | null;
   };
-  const journey = $derived((data.journey ?? []) as Milestone[]); // already newest-first
-  let analyzingJourney = $state(false);
+  const canAnalyzeJourney = $derived(data.journeyAccess.canAnalyze && hasFeature('ai'));
+  const journeyScope = $derived(
+    JSON.stringify([
+      preferenceOwner(),
+      c.id,
+      c.ownerId,
+      data.instagramRevision,
+      canAnalyzeJourney,
+      data.journeyAccess.canViewFinance,
+      data.journeyAccess.ownerScope,
+      data.canEditSensitiveFields,
+    ]),
+  );
+  const canAnalyzeFunnel = $derived(
+    data.canAnalyzeFunnel &&
+      (page.data.instagramState == null ||
+        (page.data.instagramState.enabled &&
+          page.data.instagramState.revision === String(data.instagramRevision))),
+  );
+  const funnelScope = $derived(JSON.stringify([
+    preferenceOwner(), c.id, c.ownerId, data.journeyAccess.ownerScope,
+    data.instagramRevision, canAnalyzeFunnel,
+  ]));
+  let journeyPreview = $state.raw<{ scope: string; milestones: Milestone[] }>();
+  const journey = $derived(
+    (journeyPreview?.scope === journeyScope ? journeyPreview.milestones : data.journey) ?? [],
+  );
+  let journeyRequest = $state.raw<AbortController>();
+  const analyzingJourney = $derived(journeyRequest !== undefined);
+  $effect.pre(() => {
+    // A refresh at the same scope keeps the preview. An observed scope change clears it permanently.
+    void journeyScope;
+    journeyPreview = undefined;
+    return () => {
+      untrack(() => journeyRequest?.abort());
+      journeyRequest = undefined;
+    };
+  });
+
   async function analyzeJourney() {
-    if (analyzingJourney) return;
-    analyzingJourney = true;
+    if (analyzingJourney || !canAnalyzeJourney) return;
+    const scope = journeyScope;
+    const request = new AbortController();
+    journeyRequest = request;
     try {
-      const res = await fetch(`/api/crm/contacts/${c.id}/journey/analyze`, { method: 'POST' });
-      if (res.ok) await invalidate('crm:contact');
+      const res = await fetch(`/api/crm/contacts/${c.id}/journey/analyze`, {
+        method: 'POST',
+        signal: request.signal,
+      });
+      if (!res.ok || request.signal.aborted || scope !== journeyScope) return;
+      const result: { preview?: boolean; milestones: Milestone[] } = await res.json();
+      if (request.signal.aborted || scope !== journeyScope) return;
+      if (result.preview) journeyPreview = { scope, milestones: result.milestones };
+      else await invalidate('crm:contact');
+    } catch (error) {
+      if (!request.signal.aborted) throw error;
     } finally {
-      analyzingJourney = false;
+      if (journeyRequest === request) journeyRequest = undefined;
     }
   }
   // ── Notes + channel messages (from the contact timeline) ──────────────────
@@ -1072,6 +1121,8 @@
       contactId={c.id}
       customFields={fields}
       inbound={score?.inbound_msgs ?? 0}
+      {canAnalyzeFunnel}
+      analysisScope={funnelScope}
       financeFloor={financeFloorStage(data.finance)}
     />
   {:else if idv === 'details'}
@@ -1310,7 +1361,7 @@
       <section class="card">
         <header class="card-h">
           <span>{m.crm_journey_map()}</span>
-          {#if hasFeature('ai')}
+          {#if canAnalyzeJourney}
             <Button
               variant="ghost"
               size="sm"

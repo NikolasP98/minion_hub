@@ -5,10 +5,11 @@
     type OmnichatThreadMessage as CachedThreadMessage,
   } from './omnichat-thread-cache';
 
-  function createDockCache(orgId: string | null, viewerId?: string) {
+  function createDockCache(orgId: string | null, viewerId?: string, instagramRevision?: string) {
     return {
       orgId,
       viewerId,
+      instagramRevision,
       convos: [] as RecentConversation[],
       loaded: false,
       hasMore: true,
@@ -19,9 +20,13 @@
 
   // Keep the warm cache across remounts, never across a viewer or org switch.
   let dockCache = createDockCache(null);
-  function cacheFor(orgId: string | null, viewerId?: string) {
-    if (dockCache.orgId !== orgId || dockCache.viewerId !== viewerId)
-      dockCache = createDockCache(orgId, viewerId);
+  function cacheFor(orgId: string | null, viewerId?: string, instagramRevision?: string) {
+    if (
+      dockCache.orgId !== orgId ||
+      dockCache.viewerId !== viewerId ||
+      dockCache.instagramRevision !== instagramRevision
+    )
+      dockCache = createDockCache(orgId, viewerId, instagramRevision);
     return dockCache;
   }
 
@@ -80,8 +85,11 @@
   );
   const orgId = $derived(canRead ? (page.data.activeOrgId ?? null) : null);
   const viewerId = $derived(page.data.user?.supabaseId ?? page.data.user?.id);
+  const instagramRevision = $derived(page.data.instagramState?.revision);
   const initialCache = untrack(() =>
-    browser ? cacheFor(orgId, viewerId) : createDockCache(orgId, viewerId),
+    browser
+      ? cacheFor(orgId, viewerId, instagramRevision)
+      : createDockCache(orgId, viewerId, instagramRevision),
   );
   let scope = $state.raw(initialCache);
   let deniedScope = $state.raw<typeof initialCache>();
@@ -101,7 +109,8 @@
       admitted &&
       cache === scope &&
       cache.orgId === orgId &&
-      cache.viewerId === viewerId
+      cache.viewerId === viewerId &&
+      cache.instagramRevision === instagramRevision
     );
   }
 
@@ -118,11 +127,16 @@
   // 1 channel: inert gray indicator. 2 channels: single-select (gray pair =
   // "all", clicking the active one returns to all). 3+: classic multi-toggle,
   // empty selection = all.
-  const channels = $derived([...new Set(convos.map((c) => c.channel))].sort());
+  const shown = $derived(
+    page.data.instagramState?.enabled === false
+      ? convos.filter((c) => c.channel !== 'instagram')
+      : convos,
+  );
+  const channels = $derived([...new Set(shown.map((c) => c.channel))].sort());
   let chanSel = $state<string[]>([]);
   const effectiveSel = $derived(chanSel.filter((s) => channels.includes(s)));
   const visible = $derived(
-    effectiveSel.length === 0 ? convos : convos.filter((c) => effectiveSel.includes(c.channel)),
+    effectiveSel.length === 0 ? shown : shown.filter((c) => effectiveSel.includes(c.channel)),
   );
   function clickChannel(ch: string) {
     if (channels.length < 2) return;
@@ -145,18 +159,35 @@
   $effect.pre(() => {
     const nextOrgId = orgId;
     const nextViewerId = viewerId;
+    const nextInstagramRevision = instagramRevision;
     untrack(() => {
-      if (scope.orgId === nextOrgId && scope.viewerId === nextViewerId) return;
-      scope = cacheFor(nextOrgId, nextViewerId);
+      if (
+        scope.orgId === nextOrgId &&
+        scope.viewerId === nextViewerId &&
+        scope.instagramRevision === nextInstagramRevision
+      )
+        return;
+      const sameOrg = scope.orgId === nextOrgId;
+      const samePrincipal = sameOrg && scope.viewerId === nextViewerId;
+      const retained = samePrincipal && selected?.channel !== 'instagram' ? selected : null;
+      scope = cacheFor(nextOrgId, nextViewerId, nextInstagramRevision);
       convos = scope.convos;
       loaded = scope.loaded;
       hasMore = scope.hasMore;
       loadingMore = false;
-      chanSel = [];
-      selected = null;
-      thread = [];
+      chanSel = samePrincipal ? chanSel.filter((channel) => channel !== 'instagram') : [];
+      selected = retained;
+      if (retained) scope.threads.set(threadKey(retained), thread);
+      else {
+        thread = [];
+        draft = '';
+      }
       threadLoading = false;
-      draft = '';
+      // The watcher already performs the immediate read on an org change.
+      if (sameOrg && admitted && !rail && notesState.open) {
+        if (retained) void refreshThread(retained);
+        void refresh();
+      }
     });
   });
 
