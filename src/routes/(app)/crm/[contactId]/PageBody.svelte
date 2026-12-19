@@ -555,10 +555,16 @@
         (page.data.instagramState.enabled &&
           page.data.instagramState.revision === String(data.instagramRevision))),
   );
-  const funnelScope = $derived(JSON.stringify([
-    preferenceOwner(), c.id, c.ownerId, data.journeyAccess.ownerScope,
-    data.instagramRevision, canAnalyzeFunnel,
-  ]));
+  const funnelScope = $derived(
+    JSON.stringify([
+      preferenceOwner(),
+      c.id,
+      c.ownerId,
+      data.journeyAccess.ownerScope,
+      data.instagramRevision,
+      canAnalyzeFunnel,
+    ]),
+  );
   let journeyPreview = $state.raw<{ scope: string; milestones: Milestone[] }>();
   const journey = $derived(
     (journeyPreview?.scope === journeyScope ? journeyPreview.milestones : data.journey) ?? [],

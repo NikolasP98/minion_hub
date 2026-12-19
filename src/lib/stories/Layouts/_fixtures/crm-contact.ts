@@ -129,6 +129,7 @@ export const contactData: Data = {
     { id: 'j4', type: 'purchase', label: 'Repeat treatment', at: iso(7, 5) },
   ],
   instagramRevision: null,
+  canAnalyzeFunnel: true,
   journeyAccess: { canAnalyze: true, canViewFinance: true, ownerScope: null },
   bookings: [],
   guardians: [],

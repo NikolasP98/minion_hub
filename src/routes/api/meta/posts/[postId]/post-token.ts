@@ -93,19 +93,37 @@ export async function resolveQualifiedPostToken(
   const basic = 'instagram_business_basic';
   const needed = operation === 'comments' ? 'instagram_business_manage_comments' : basic;
   function eligible(value: OwnedPost) {
-    if (value.platform !== 'ig' || value.asset_kind !== 'ig' ||
-      value.connection_kind !== 'ig_login' || value.parent_page_id ||
-      !Array.isArray(value.granted_scopes)) return false;
-    const proven = verifiedInstagramScopes({
-      orgId: ctx.tenantId, connectionId: value.connection_id, kind: value.asset_kind,
-      parentPageId: value.parent_page_id, externalId: value.asset_external_id, meta: value.asset_meta,
-    }, {
-      orgId: ctx.tenantId, id: value.connection_id, kind: value.connection_kind,
-      fbUserId: value.provider_id, tokenCiphertext: value.conn_token_ciphertext,
-      tokenIv: value.conn_token_iv, grantedScopes: value.granted_scopes,
-    });
-    return (proven ?? (value.granted_scopes.length > 1 ? value.granted_scopes : []))
-      .includes(needed) && value.granted_scopes.includes(basic);
+    if (
+      value.platform !== 'ig' ||
+      value.asset_kind !== 'ig' ||
+      value.connection_kind !== 'ig_login' ||
+      value.parent_page_id ||
+      !Array.isArray(value.granted_scopes)
+    )
+      return false;
+    const proven = verifiedInstagramScopes(
+      {
+        orgId: ctx.tenantId,
+        connectionId: value.connection_id,
+        kind: value.asset_kind,
+        parentPageId: value.parent_page_id,
+        externalId: value.asset_external_id,
+        meta: value.asset_meta,
+      },
+      {
+        orgId: ctx.tenantId,
+        id: value.connection_id,
+        kind: value.connection_kind,
+        fbUserId: value.provider_id,
+        tokenCiphertext: value.conn_token_ciphertext,
+        tokenIv: value.conn_token_iv,
+        grantedScopes: value.granted_scopes,
+      },
+    );
+    return (
+      (proven ?? (value.granted_scopes.length > 1 ? value.granted_scopes : [])).includes(needed) &&
+      value.granted_scopes.includes(basic)
+    );
   }
 
   if (!eligible(row)) return null;

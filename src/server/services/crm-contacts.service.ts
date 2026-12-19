@@ -1605,14 +1605,18 @@ export async function getContactTimeline(
   return withOrgCore(ctx, async (tx) => {
     const rows = await tx.execute(sql`
       select kind, direction, channel, body, agent_id, occurred_at, source_id, client_id,
-        ${instagramOff
-          ? sql`case when kind = 'funnel' and channel is null then data - 'from' else data end`
-          : sql`data`} as data
+        ${
+          instagramOff
+            ? sql`case when kind = 'funnel' and channel is null then data - 'from' else data end`
+            : sql`data`
+        } as data
       from crm_contact_timeline
       where contact_id = ${id}
-      ${instagramOff
-        ? sql`and (kind <> 'funnel' or channel is not null or data->>'by' = 'user')`
-        : sql``}
+      ${
+        instagramOff
+          ? sql`and (kind <> 'funnel' or channel is not null or data->>'by' = 'user')`
+          : sql``
+      }
       ${
         excludeChannels.length
           ? sql`and (channel is null or lower(channel) not in (${sql.join(
@@ -2477,7 +2481,14 @@ export async function ensureAccountInScopeInTransaction(
     .for('update');
   const value = row?.value as { accounts?: unknown } | undefined;
   const accounts = parseAccountConfigs(value?.accounts);
-  if (!accounts || accounts.some((account) => accountKey(account.channel, account.accountId) === accountKey(channel, accountId))) return;
+  if (
+    !accounts ||
+    accounts.some(
+      (account) =>
+        accountKey(account.channel, account.accountId) === accountKey(channel, accountId),
+    )
+  )
+    return;
   await tx
     .update(crmSettings)
     .set({

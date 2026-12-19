@@ -88,7 +88,8 @@ export const POST: RequestHandler = async ({ locals, params, platform }) => {
         current.mode !== 'qualified' ||
         !current.enabled ||
         current.revision !== qualified.revision
-      ) throw unavailable();
+      )
+        throw unavailable();
       return run(tx);
     });
   }
@@ -110,11 +111,17 @@ export const POST: RequestHandler = async ({ locals, params, platform }) => {
   // Billing-derived Loyal takes precedence when known (stub returns 0 today).
   const visits = await distinctVisitDates(ctx, id);
   if (visits >= 2) {
-    const r = await setFunnelStage(ctx, id, 'loyal', {
-      by: 'auto',
-      reason: `${visits} distinct visits`,
-      confidence: 1,
-    }, persist);
+    const r = await setFunnelStage(
+      ctx,
+      id,
+      'loyal',
+      {
+        by: 'auto',
+        reason: `${visits} distinct visits`,
+        confidence: 1,
+      },
+      persist,
+    );
     return deliver({
       stage: 'loyal',
       confidence: 1,

@@ -113,7 +113,9 @@ describe('cleanup scans: field-level PII masking', () => {
       custom_fields: { ...row.custom_fields, _funnel: index === 0 ? automatic : manual },
     }));
     const fields = async (instagramOff: boolean) =>
-      (await findDuplicates(ctx, { instagramOff }))[0].contacts.map((row) => row.customFields._funnel);
+      (await findDuplicates(ctx, { instagramOff }))[0].contacts.map(
+        (row) => row.customFields._funnel,
+      );
     expect(await fields(false)).toEqual([automatic, manual]);
     expect(await fields(true)).toEqual([undefined, manual]);
     expect(await fields(false)).toEqual([automatic, manual]);

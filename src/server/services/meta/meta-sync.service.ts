@@ -1605,21 +1605,28 @@ async function runScopedMetaJob(
   const lease = leaseFor(job);
   const execution = startMetaJobExecution(ctx, job, lease);
   try {
-    const target = admitted.target.revision !== null && runtime
-      ? await refreshSelectedInstagram(ctx, runtime, execution, admitted.target)
-      : admitted.target;
+    const target =
+      admitted.target.revision !== null && runtime
+        ? await refreshSelectedInstagram(ctx, runtime, execution, admitted.target)
+        : admitted.target;
     const scope = {
       policy,
       runtime,
       connections: new Map([[target.connection.id, target.connection]]),
     };
     const window = scopedTargetWindow(job, target);
-    const ownedTarget = target.revision === null
-      ? null
-      : instagramSyncLane(
-        ctx, execution, scope, target.asset,
-        target.kind === 'posts' ? 'instagram_business_basic' : 'instagram_business_manage_messages',
-      );
+    const ownedTarget =
+      target.revision === null
+        ? null
+        : instagramSyncLane(
+            ctx,
+            execution,
+            scope,
+            target.asset,
+            target.kind === 'posts'
+              ? 'instagram_business_basic'
+              : 'instagram_business_manage_messages',
+          );
     if (target.revision !== null && !ownedTarget) throw new InstagramLanePaused();
     const result = await runScopedTarget(ctx, execution, { ...job, ...window }, scope, target);
     const retryPending = Boolean(result.retrying || result.tokenExpired || result.failed);

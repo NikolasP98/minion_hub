@@ -40,8 +40,12 @@ export const load: PageServerLoad = async ({ locals, platform, depends, setHeade
       guardInstagramResponse(ctx, platform, runtime, policy.revision);
       if (runtime && instagramQaRedirectUri(url)) {
         instagramConnectAllowed = Boolean(
-          await prepareInstagramOAuth(ctx, runtime, policy.revision, locals.user?.role === 'admin')
-            .catch(() => null),
+          await prepareInstagramOAuth(
+            ctx,
+            runtime,
+            policy.revision,
+            locals.user?.role === 'admin',
+          ).catch(() => null),
         );
       }
     }
@@ -64,7 +68,9 @@ export const load: PageServerLoad = async ({ locals, platform, depends, setHeade
     syncJobHistory(ctx, { limit: 20, includeInstagram }),
   ]);
 
-  return { ads: { connections, assets, jobs, includeInstagram, instagramIntent, instagramConnectAllowed } };
+  return {
+    ads: { connections, assets, jobs, includeInstagram, instagramIntent, instagramConnectAllowed },
+  };
 };
 
 export const actions: Actions = {

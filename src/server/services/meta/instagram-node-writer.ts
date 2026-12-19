@@ -33,9 +33,12 @@ export async function writeInstagramResponse(
     }
     for (const name of output.getHeaderNames()) output.removeHeader(name);
     if (clearOAuthCookieOnFailure) {
-      const cleared = response.headers.getSetCookie().filter((cookie) =>
-        /^meta_ig_oauth_state=;/.test(cookie) && /(?:^|;)\s*Max-Age=0(?:;|$)/i.test(cookie),
-      );
+      const cleared = response.headers
+        .getSetCookie()
+        .filter(
+          (cookie) =>
+            /^meta_ig_oauth_state=;/.test(cookie) && /(?:^|;)\s*Max-Age=0(?:;|$)/i.test(cookie),
+        );
       if (cleared.length) output.setHeader('set-cookie', cleared);
     }
     output.writeHead(404, { 'cache-control': 'private, no-store' }).end();

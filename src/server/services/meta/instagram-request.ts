@@ -183,7 +183,7 @@ export function qualifiedInstagramFetch(
         runtime,
         { orgId: ctx.tenantId, revision, enabled },
         bindingCurrent,
-        () => lifecycle ? lifecycle.accept(accept) : accept(),
+        () => (lifecycle ? lifecycle.accept(accept) : accept()),
       );
     });
   };

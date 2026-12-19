@@ -57,7 +57,12 @@
   const scope = $derived(JSON.stringify([contactId, analysisScope, canAnalyzeFunnel, aiEnabled]));
   // A suggestion the agent returned but did NOT apply (because a human pinned
   // the stage). Surfaced as a hint so the override stays in control.
-  let preview = $state.raw<{ scope: string; stage: FunnelStage; reason: string; confidence: number }>();
+  let preview = $state.raw<{
+    scope: string;
+    stage: FunnelStage;
+    reason: string;
+    confidence: number;
+  }>();
   const suggestion = $derived(preview?.scope === scope ? preview : undefined);
   $effect.pre(() => {
     void scope;
@@ -91,13 +96,14 @@
     const request = new AbortController();
     const capturedScope = scope;
     analysisRequest = request;
-    const current = () => analysisRequest === request && !request.signal.aborted && scope === capturedScope;
+    const current = () =>
+      analysisRequest === request && !request.signal.aborted && scope === capturedScope;
     try {
       const res = await fetch(`/api/crm/contacts/${contactId}/funnel/analyze`, {
         method: 'POST',
         signal: request.signal,
       });
-      if (!current() || await isPremiumResponse(res) || !current()) return;
+      if (!current() || (await isPremiumResponse(res)) || !current()) return;
       if (!res.ok) {
         toastError(res.status === 403 ? m.crm_ai_no_permission() : m.crm_ai_failed());
         return;

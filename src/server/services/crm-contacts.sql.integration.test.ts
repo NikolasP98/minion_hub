@@ -564,7 +564,12 @@ describe.runIf(Boolean(databaseUrl))('rankContactsPage against PostgreSQL', () =
       await client!`update crm_contacts set custom_fields = jsonb_build_object('_funnel', ${JSON.stringify(manual)}::jsonb)
         where id = ${ids.ana2}`;
       const activity = { by: 'agent', to: auto.stage, reason: auto.reason };
-      const manualActivity = { by: 'user', from: auto.stage, to: manual.stage, reason: manual.reason };
+      const manualActivity = {
+        by: 'user',
+        from: auto.stage,
+        to: manual.stage,
+        reason: manual.reason,
+      };
       await client!`
         insert into crm_contact_timeline (contact_id, kind, data, occurred_at, body) values
         (${ids.ana1}, 'note', null, now() - interval '1 minute', 'Independent note'),
@@ -586,7 +591,9 @@ describe.runIf(Boolean(databaseUrl))('rankContactsPage against PostgreSQL', () =
       expect(field(on, ids.ana1)).toEqual(auto);
       expect(field(off, ids.ana1)).toBeUndefined();
       expect(field(off, ids.ana2)).toEqual(manual);
-      expect(off.rows.find((row) => row.contact_id === ids.ana1)?.funnel_stage).not.toBe('customer');
+      expect(off.rows.find((row) => row.contact_id === ids.ana1)?.funnel_stage).not.toBe(
+        'customer',
+      );
       expect((await getContactTimeline(ctx, ids.ana1, 1))[0]?.data).toEqual(activity);
       const visible = await getContactTimeline(ctx, ids.ana1, 2, ['instagram']);
       expect(visible.map(({ kind }) => kind)).toEqual(['funnel', 'note']);

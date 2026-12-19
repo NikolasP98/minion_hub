@@ -136,7 +136,9 @@ export function getOpenRouterModel(
       throw new Error(
         bounded.mode === 'pulse-digest-v1'
           ? 'digest_transport_unconfigured'
-          : bounded.mode === 'journey-v1' ? 'journey_transport_unconfigured' : 'funnel_transport_unconfigured',
+          : bounded.mode === 'journey-v1'
+            ? 'journey_transport_unconfigured'
+            : 'funnel_transport_unconfigured',
       );
     }
     const requestProvider = createOpenAI({

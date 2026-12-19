@@ -24,7 +24,13 @@ import { metaTargetBindingVersion, type MetaSyncTarget } from './meta-sync-targe
 
 const refreshWindowMs = 7 * 24 * 3600 * 1000;
 const reservationMs = 30_000;
-const retryableSocketErrors = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENETUNREACH', 'EHOSTUNREACH']);
+const retryableSocketErrors = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'ENETUNREACH',
+  'EHOSTUNREACH',
+]);
 
 export class InstagramRefreshDeferred extends Error {}
 
@@ -171,20 +177,22 @@ export async function refreshSelectedInstagram(
     );
   }
 
-  const reserved = await withCurrent(async (tx, { asset, connection, expiresAt, now, leaseUntil }) => {
-    if (expiresAt.getTime() - now >= refreshWindowMs) return false;
-    const retry = instagramRefreshRetry(asset, connection, revision);
-    if (retry && now < retry.until) return false;
-    const existing = currentClaim(asset);
-    if (existing?.state === 'armed' && now >= existing.until) {
-      await writeClaim(tx, asset, { ...existing, state: 'unresolved' });
-      return false;
-    }
-    if (existing && (existing.state !== 'reserved' || now < existing.until)) return false;
-    const until = Math.min(now + reservationMs, leaseUntil);
-    await writeClaim(tx, asset, { ...owner, until, state: 'reserved' });
-    return true;
-  });
+  const reserved = await withCurrent(
+    async (tx, { asset, connection, expiresAt, now, leaseUntil }) => {
+      if (expiresAt.getTime() - now >= refreshWindowMs) return false;
+      const retry = instagramRefreshRetry(asset, connection, revision);
+      if (retry && now < retry.until) return false;
+      const existing = currentClaim(asset);
+      if (existing?.state === 'armed' && now >= existing.until) {
+        await writeClaim(tx, asset, { ...existing, state: 'unresolved' });
+        return false;
+      }
+      if (existing && (existing.state !== 'reserved' || now < existing.until)) return false;
+      const until = Math.min(now + reservationMs, leaseUntil);
+      await writeClaim(tx, asset, { ...owner, until, state: 'reserved' });
+      return true;
+    },
+  );
   if (!reserved) throw new InstagramLanePaused();
 
   let possiblyAccepted = false;
@@ -217,37 +225,43 @@ export async function refreshSelectedInstagram(
         },
       },
     );
-    const result = await refreshIgToken({ token }, {
-      signal: execution.signal,
-      fetchImpl: async (input, init) => {
-        try {
-          return await sender(input, init);
-        } catch (cause) {
-          const code = (cause as NodeJS.ErrnoException | null)?.code;
-          const timeout = init?.signal?.reason?.name === 'TimeoutError';
-          if (!possiblyAccepted && !execution.signal.aborted &&
-              (timeout || (code && retryableSocketErrors.has(code)))) {
-            // Prove the original authority is still current before granting a retry cadence.
-            // The claim and cooldown transition together, across all manual and scheduled kinds.
-            const deferred = await withCurrent(async (tx, { asset, connection, now }) => {
-              const claim = currentClaim(asset);
-              if (!owns(claim, now, 'reserved') && !owns(claim, now, 'armed')) return false;
-              const previous = instagramRefreshRetry(asset, connection, revision);
-              const attempts = Math.min(5, (previous?.attempts ?? 0) + 1);
-              const until = now + Math.min(15 * 60_000, 60_000 * 2 ** (attempts - 1));
-              const meta = {
-                ...(asset.meta as Record<string, unknown>),
-                [instagramRefreshRetryKey]: { credential, revision, attempts, until },
-              };
-              await writeClaim(tx, { ...asset, meta }, null);
-              return true;
-            });
-            settled = deferred === true;
+    const result = await refreshIgToken(
+      { token },
+      {
+        signal: execution.signal,
+        fetchImpl: async (input, init) => {
+          try {
+            return await sender(input, init);
+          } catch (cause) {
+            const code = (cause as NodeJS.ErrnoException | null)?.code;
+            const timeout = init?.signal?.reason?.name === 'TimeoutError';
+            if (
+              !possiblyAccepted &&
+              !execution.signal.aborted &&
+              (timeout || (code && retryableSocketErrors.has(code)))
+            ) {
+              // Prove the original authority is still current before granting a retry cadence.
+              // The claim and cooldown transition together, across all manual and scheduled kinds.
+              const deferred = await withCurrent(async (tx, { asset, connection, now }) => {
+                const claim = currentClaim(asset);
+                if (!owns(claim, now, 'reserved') && !owns(claim, now, 'armed')) return false;
+                const previous = instagramRefreshRetry(asset, connection, revision);
+                const attempts = Math.min(5, (previous?.attempts ?? 0) + 1);
+                const until = now + Math.min(15 * 60_000, 60_000 * 2 ** (attempts - 1));
+                const meta = {
+                  ...(asset.meta as Record<string, unknown>),
+                  [instagramRefreshRetryKey]: { credential, revision, attempts, until },
+                };
+                await writeClaim(tx, { ...asset, meta }, null);
+                return true;
+              });
+              settled = deferred === true;
+            }
+            throw cause;
           }
-          throw cause;
-        }
+        },
       },
-    });
+    );
     if (settled) throw new InstagramRefreshDeferred();
     const seconds = result.data?.expires_in;
     if (

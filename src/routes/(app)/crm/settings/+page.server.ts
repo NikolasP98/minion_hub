@@ -46,7 +46,11 @@ export const load: PageServerLoad = async ({ locals, depends, platform, setHeade
   // STREAM it too (unawaited promise) so it never blocks the default Tags tab.
   const cleanup = Promise.all([
     scanStandardizationCached(ctx),
-    findDuplicatesCached(ctx, { ownerId, maskSensitive, instagramOff: projection?.includeInstagram === false }),
+    findDuplicatesCached(ctx, {
+      ownerId,
+      maskSensitive,
+      instagramOff: projection?.includeInstagram === false,
+    }),
     findBlanksCached(ctx, { ownerId, maskSensitive }),
   ])
     .then(([fixes, groups, blanks]) => ({ fixes, groups, blanks }))

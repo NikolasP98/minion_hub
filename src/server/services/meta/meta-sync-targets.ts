@@ -12,7 +12,11 @@ import {
   type MetaSyncJob,
 } from '$server/db/pg-meta-schema';
 import type { InstagramPolicy } from './instagram-policy.service';
-import { instagramRefreshClaimKey, instagramRefreshRetry, verifiedInstagramScopes } from './instagram-qa-owner';
+import {
+  instagramRefreshClaimKey,
+  instagramRefreshRetry,
+  verifiedInstagramScopes,
+} from './instagram-qa-owner';
 import type { SyncKind } from './meta-sync.service';
 
 export const META_SYNC_KINDS = ['posts', 'ads', 'messages', 'messages_tail'] as const;
@@ -22,7 +26,12 @@ const hash = (values: readonly unknown[]) =>
   createHash('sha256').update(JSON.stringify(values)).digest('hex');
 
 export function metaTargetBindingVersion(asset: MetaAsset, connection: MetaConnection) {
-  return hash([connection.tokenCiphertext, connection.tokenIv, asset.pageTokenCiphertext, asset.pageTokenIv]);
+  return hash([
+    connection.tokenCiphertext,
+    connection.tokenIv,
+    asset.pageTokenCiphertext,
+    asset.pageTokenIv,
+  ]);
 }
 
 export type TargetProgress = typeof metaSyncTargetProgress.$inferSelect;
@@ -70,8 +79,11 @@ export function selectMetaSyncTargets(
         { state?: string } | undefined;
       const retry = instagramRefreshRetry(asset, connection, policy.revision);
       if (retry && now.getTime() < retry.until) return [];
-      if (claim?.state === 'unresolved' ||
-          (!verified && (!grants.includes('instagram_business_basic') || grants.length <= 1))) return [];
+      if (
+        claim?.state === 'unresolved' ||
+        (!verified && (!grants.includes('instagram_business_basic') || grants.length <= 1))
+      )
+        return [];
       kinds = grants.includes('instagram_business_manage_messages')
         ? ['posts', 'messages', 'messages_tail']
         : ['posts'];

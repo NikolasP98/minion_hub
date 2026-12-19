@@ -25,7 +25,10 @@ export class InstagramLanePaused extends Error {}
 
 /** Scheduled leases have worker authority. Inline leases also need the current actor. */
 export async function currentInstagramSyncActor(
-  tx: CoreTx, ctx: CoreCtx, runtime: InstagramRuntime, requireManager: boolean,
+  tx: CoreTx,
+  ctx: CoreCtx,
+  runtime: InstagramRuntime,
+  requireManager: boolean,
 ) {
   if (!ctx.profileId) return runtime.role === 'worker';
   if (requireManager && ctx.profileId !== instagramQaManager) return false;
@@ -60,7 +63,8 @@ export function instagramSyncLane(
   const grantEvidence = (asset.meta as Record<string, unknown> | null)?.[instagramGrantEvidenceKey];
 
   async function binding(tx: CoreTx) {
-    if (!(await currentInstagramSyncActor(tx, ctx, qualifiedRuntime, Boolean(verified)))) return false;
+    if (!(await currentInstagramSyncActor(tx, ctx, qualifiedRuntime, Boolean(verified))))
+      return false;
     const [row] = await tx
       .select({ id: metaAssets.id })
       .from(metaAssets)

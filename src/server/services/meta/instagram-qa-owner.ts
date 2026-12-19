@@ -70,7 +70,8 @@ export function instagramRefreshRetry(
     retry.attempts > 5 ||
     typeof retry.until !== 'number' ||
     !Number.isSafeInteger(retry.until)
-  ) return;
+  )
+    return;
   return { credential: retry.credential, revision, attempts: retry.attempts, until: retry.until };
 }
 

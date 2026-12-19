@@ -46,7 +46,8 @@ vi.mock('./instagram-provider-transport', async (load) => {
   return {
     ...actual,
     submitInstagramRequest: (async (url, init, handoff) => {
-      if (boundary.zeroSend) throw Object.assign(new Error('Fixture socket refused'), { code: 'ECONNREFUSED' });
+      if (boundary.zeroSend)
+        throw Object.assign(new Error('Fixture socket refused'), { code: 'ECONNREFUSED' });
       return actual.submitInstagramRequest(url, init, async (accept) => {
         await boundary.beforeAccept?.();
         return handoff(accept);
@@ -485,72 +486,107 @@ it.runIf(enabled)(
   15000,
 );
 
-
-it.runIf(enabled)('defers a proven zero-send across job kinds and resumes after the bounded wait', async () => {
-  const fx = await setup();
-  const before = await fx.before();
-  try {
-    boundary.zeroSend = true;
-    await expect(refreshSelectedInstagram(first, runtime, fx.run, fx.posts))
-      .rejects.toBeInstanceOf(InstagramRefreshDeferred);
-    expect(await fx.metadata()).toMatchObject({
-      [instagramRefreshRetryKey]: { attempts: 1, revision: 0 },
-    });
-    expect(await fx.metadata()).not.toHaveProperty(instagramRefreshClaimKey);
-    expect(await fx.before()).toEqual(before);
-    expect(paths).toEqual([]);
-    boundary.zeroSend = false;
-    await expect(refreshSelectedInstagram(second, runtime, fx.alternate, fx.messages))
-      .rejects.toBeInstanceOf(InstagramLanePaused);
-    expect(paths).toEqual([]);
-    const policy = { mode: 'qualified', enabled: true, revision: 0 } as const;
-    expect(selectMetaSyncTargets(policy, [{ ...fx.posts.asset, meta: await fx.metadata() }],
-      [fx.posts.connection], [], new Date())).toEqual([]);
-    await db.owner`update meta_assets set meta = jsonb_set(meta, ${[instagramRefreshRetryKey, 'until']}, '0')
+it.runIf(enabled)(
+  'defers a proven zero-send across job kinds and resumes after the bounded wait',
+  async () => {
+    const fx = await setup();
+    const before = await fx.before();
+    try {
+      boundary.zeroSend = true;
+      await expect(
+        refreshSelectedInstagram(first, runtime, fx.run, fx.posts),
+      ).rejects.toBeInstanceOf(InstagramRefreshDeferred);
+      expect(await fx.metadata()).toMatchObject({
+        [instagramRefreshRetryKey]: { attempts: 1, revision: 0 },
+      });
+      expect(await fx.metadata()).not.toHaveProperty(instagramRefreshClaimKey);
+      expect(await fx.before()).toEqual(before);
+      expect(paths).toEqual([]);
+      boundary.zeroSend = false;
+      await expect(
+        refreshSelectedInstagram(second, runtime, fx.alternate, fx.messages),
+      ).rejects.toBeInstanceOf(InstagramLanePaused);
+      expect(paths).toEqual([]);
+      const policy = { mode: 'qualified', enabled: true, revision: 0 } as const;
+      expect(
+        selectMetaSyncTargets(
+          policy,
+          [{ ...fx.posts.asset, meta: await fx.metadata() }],
+          [fx.posts.connection],
+          [],
+          new Date(),
+        ),
+      ).toEqual([]);
+      await db.owner`update meta_assets set meta = jsonb_set(meta, ${[instagramRefreshRetryKey, 'until']}, '0')
       where id = ${fx.posts.asset.id}`;
-    await refreshSelectedInstagram(second, runtime, fx.alternate, fx.messages);
-    expect(paths).toEqual(['/refresh_access_token']);
-    expect(await fx.metadata()).not.toHaveProperty(instagramRefreshRetryKey);
-  } finally {
-    boundary.zeroSend = false;
-    await Promise.all([fx.run.stop(), fx.alternate.stop()]);
-  }
-}, 15000);
+      await refreshSelectedInstagram(second, runtime, fx.alternate, fx.messages);
+      expect(paths).toEqual(['/refresh_access_token']);
+      expect(await fx.metadata()).not.toHaveProperty(instagramRefreshRetryKey);
+    } finally {
+      boundary.zeroSend = false;
+      await Promise.all([fx.run.stop(), fx.alternate.stop()]);
+    }
+  },
+  15000,
+);
 
-it.runIf(enabled)('rechecks the manual actor after refresh at the poll sender and accepting writer', async () => {
-  const fx = await setup();
-  const manual = { ...first, profileId: instagramQaManager };
-  try {
-    const fresh = await refreshSelectedInstagram(manual, runtime, fx.run, fx.posts);
-    const scope = {
-      runtime,
-      policy: { mode: 'qualified', enabled: true, revision: 0 } as const,
-      connections: new Map([[fresh.connection.id, fresh.connection]]),
-    };
-    const lane = instagramSyncLane(manual, fx.run, scope, fresh.asset, 'instagram_business_basic')!;
-    const write = vi.fn(async () => true);
-    const poll = () => lane.fetchImpl('https://fixture.invalid/synthetic-poll');
-    boundary.beforeAccept = async () => { boundary.manage = false; };
-    await expect(poll()).rejects.toThrow('unavailable');
-    expect(paths).toEqual(['/refresh_access_token']);
-    await expect(lane.withOwnership(write)).rejects.toBeInstanceOf(InstagramLanePaused);
-    expect(write).not.toHaveBeenCalled();
-    expect(await fx.metadata()).not.toHaveProperty(instagramRefreshRetryKey);
+it.runIf(enabled)(
+  'rechecks the manual actor after refresh at the poll sender and accepting writer',
+  async () => {
+    const fx = await setup();
+    const manual = { ...first, profileId: instagramQaManager };
+    try {
+      const fresh = await refreshSelectedInstagram(manual, runtime, fx.run, fx.posts);
+      const scope = {
+        runtime,
+        policy: { mode: 'qualified', enabled: true, revision: 0 } as const,
+        connections: new Map([[fresh.connection.id, fresh.connection]]),
+      };
+      const lane = instagramSyncLane(
+        manual,
+        fx.run,
+        scope,
+        fresh.asset,
+        'instagram_business_basic',
+      )!;
+      const write = vi.fn(async () => true);
+      const poll = () => lane.fetchImpl('https://fixture.invalid/synthetic-poll');
+      boundary.beforeAccept = async () => {
+        boundary.manage = false;
+      };
+      await expect(poll()).rejects.toThrow('unavailable');
+      expect(paths).toEqual(['/refresh_access_token']);
+      await expect(lane.withOwnership(write)).rejects.toBeInstanceOf(InstagramLanePaused);
+      expect(write).not.toHaveBeenCalled();
+      expect(await fx.metadata()).not.toHaveProperty(instagramRefreshRetryKey);
 
-    boundary.beforeAccept = null;
-    boundary.manage = true;
-    expect((await poll()).ok).toBe(true);
-    boundary.manage = false;
-    await expect(lane.withOwnership(write)).rejects.toBeInstanceOf(InstagramLanePaused);
-    expect(write).not.toHaveBeenCalled();
-    const scheduled = instagramSyncLane(second, fx.alternate, scope, fresh.asset,
-      'instagram_business_manage_messages')!;
-    expect((await scheduled.fetchImpl('https://fixture.invalid/synthetic-scheduled-poll')).ok).toBe(true);
-    await expect(scheduled.withOwnership(write)).resolves.toBe(true);
-    expect(paths).toEqual(['/refresh_access_token', '/synthetic-poll', '/synthetic-scheduled-poll']);
-  } finally {
-    boundary.beforeAccept = null;
-    boundary.manage = true;
-    await Promise.all([fx.run.stop(), fx.alternate.stop()]);
-  }
-}, 15000);
+      boundary.beforeAccept = null;
+      boundary.manage = true;
+      expect((await poll()).ok).toBe(true);
+      boundary.manage = false;
+      await expect(lane.withOwnership(write)).rejects.toBeInstanceOf(InstagramLanePaused);
+      expect(write).not.toHaveBeenCalled();
+      const scheduled = instagramSyncLane(
+        second,
+        fx.alternate,
+        scope,
+        fresh.asset,
+        'instagram_business_manage_messages',
+      )!;
+      expect(
+        (await scheduled.fetchImpl('https://fixture.invalid/synthetic-scheduled-poll')).ok,
+      ).toBe(true);
+      await expect(scheduled.withOwnership(write)).resolves.toBe(true);
+      expect(paths).toEqual([
+        '/refresh_access_token',
+        '/synthetic-poll',
+        '/synthetic-scheduled-poll',
+      ]);
+    } finally {
+      boundary.beforeAccept = null;
+      boundary.manage = true;
+      await Promise.all([fx.run.stop(), fx.alternate.stop()]);
+    }
+  },
+  15000,
+);

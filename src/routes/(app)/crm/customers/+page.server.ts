@@ -94,7 +94,14 @@ export function _legacyFilterRedirect(url: URL): string | null {
   return search ? `${url.pathname}?${search}` : url.pathname;
 }
 
-export const load: PageServerLoad = async ({ locals, depends, parent, url, setHeaders, platform }) => {
+export const load: PageServerLoad = async ({
+  locals,
+  depends,
+  parent,
+  url,
+  setHeaders,
+  platform,
+}) => {
   const legacyTarget = _legacyFilterRedirect(url);
   if (legacyTarget) redirect(308, legacyTarget);
   const timing = new ServerTiming();
