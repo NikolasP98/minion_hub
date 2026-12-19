@@ -681,7 +681,7 @@ const MAX_AUTOMATIC_SEND_ERRORS = 3;
  *  other than `error` (I5 — close and retry are the same read). */
 /** A ticket written by a data import (`metadata.import`, e.g. scripts/bp-import.ts) is
  *  history from another system: never declared to SUNAT, never posted to stock. */
-export function isImportedTicket(ticket: { metadata?: unknown }): boolean {
+function isImportedTicket(ticket: { metadata?: unknown }): boolean {
   return Boolean((ticket.metadata as { import?: unknown } | null | undefined)?.import);
 }
 
