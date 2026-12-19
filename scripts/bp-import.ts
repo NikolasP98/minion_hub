@@ -964,7 +964,9 @@ async function main() {
         const all = plan.tables[table]?.length ?? 0;
         if (!all) continue;
         const add = fresh(table, key).length;
-        console.log(`${table} | ${all} | ${byId(key) ? all - add : '(upsert-skip)'} | ${add}`);
+        console.log(
+          `${table} | ${all} | ${byId(key) ? `${all - add} | ${add}` : '? | ≤' + add + ' (duplicates skipped on insert)'}`,
+        );
       }
       const planned = {
         tickets: plan.tables.pos_tickets ?? [],
