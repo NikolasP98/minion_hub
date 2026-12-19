@@ -22,6 +22,7 @@ const ROLLBACK = new URL(
   import.meta.url,
 );
 let service: postgres.Sql;
+let legacyClient: postgres.Sql;
 let coreDb: unknown;
 const GATEWAY = randomUUID();
 vi.mock('$server/db/pg-pool', async (load) => ({
@@ -30,6 +31,7 @@ vi.mock('$server/db/pg-pool', async (load) => ({
 }));
 vi.mock('$server/db/pg-client', () => ({ getCoreDb: () => coreDb }));
 vi.mock('$server/services/gateway.pg.service', () => ({ resolveGatewayId: async () => GATEWAY }));
+const { PG_WIRE_OPTIONS } = await import('$server/db/pg-pool');
 const pairingRoute = await import('../../routes/api/internal/channels/pairing/+server');
 const approveRoute = await import('../../routes/api/internal/channels/pairing/approve/+server');
 const { switchFamily } = await import('./logical-binding.service');
@@ -48,7 +50,12 @@ type Listed = { requestId: string; senderId: string; codeHash: string; generatio
 async function call(
   handler: (event: never) => Promise<Response>,
   bearer: string | null,
-  init: { method: 'GET' | 'POST'; query?: Record<string, unknown>; body?: unknown },
+  init: {
+    method: 'GET' | 'POST';
+    query?: Record<string, unknown>;
+    body?: unknown;
+    locals?: Record<string, unknown>;
+  },
 ): Promise<Call> {
   const url = new URL('http://localhost/api/internal/channels/pairing');
   for (const [k, v] of Object.entries(init.query ?? {})) url.searchParams.set(k, String(v));
@@ -58,13 +65,9 @@ async function call(
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   });
   try {
-    const response = await handler({ locals: {}, request, url } as never);
+    const response = await handler({ locals: init.locals ?? {}, request, url } as never);
     return { status: response.status, body: await response.json() };
   } catch (caught) {
-    (await import('node:fs')).appendFileSync(
-      '/var/tmp/k204-debug.txt',
-      String((caught as Error)?.stack ?? JSON.stringify(caught)) + '\n',
-    );
     return { status: (caught as { status: number }).status, body: null };
   }
 }
@@ -132,8 +135,11 @@ describe('spec204 scoped pairing against PostgreSQL', () => {
     for (const migration of MIGRATIONS) {
       await owner.begin((tx) => tx.unsafe(readFileSync(migration, 'utf8')));
     }
-    service = postgres(fixture.url.href, { max: 4, prepare: false, onnotice: () => undefined });
-    coreDb = drizzle(service);
+    // Production wire options on a bare pool, as getPgClient() opens it. The legacy service reads
+    // through drizzle, which rewrites its client's parsers, so it gets a client of its own.
+    service = postgres(fixture.url.href, { ...PG_WIRE_OPTIONS, max: 4 });
+    legacyClient = postgres(fixture.url.href, { ...PG_WIRE_OPTIONS, max: 2 });
+    coreDb = drizzle(legacyClient);
     await owner`insert into organizations (id, name) values
       (${ORG_A}, 'Synthetic A'), (${ORG_B}, 'Synthetic B'), (${ORG_UNPLACED}, 'Synthetic C')`;
     await owner`insert into gateway (id, name, url, org_id)
@@ -158,6 +164,7 @@ describe('spec204 scoped pairing against PostgreSQL', () => {
 
   afterAll(async () => {
     await service?.end({ timeout: 5 }).catch(() => undefined);
+    await legacyClient?.end({ timeout: 5 }).catch(() => undefined);
     await fixture?.close();
   });
 
@@ -411,6 +418,18 @@ describe('spec204 scoped pairing against PostgreSQL', () => {
       select channel_id, generation, expires_at from channel_pairing_requests
       where sender_id = 'legacy-sender'`;
     expect(row).toEqual({ channel_id: null, generation: '1', expires_at: null });
+    // A gateway token wins over a workload bearer sent with it: the legacy answer, no adoption.
+    const both = await call(pairingRoute.GET as never, replica1, {
+      method: 'GET',
+      query: select('a-2'),
+      locals: { serverId: 'legacy-server', tenantCtx: { tenantId: ORG_A } },
+    });
+    expect(both.status).toBe(200);
+    expect(both.body.requests).toEqual(expect.any(Array));
+    expect(both.body.bindingRevision).toBeUndefined();
+    const [still] = await fixture.owner<{ channel_id: string | null }[]>`
+      select channel_id from channel_pairing_requests where sender_id = 'legacy-sender'`;
+    expect(still.channel_id).toBeNull();
     const unauth = await call(pairingRoute.GET as never, null, {
       method: 'GET',
       query: select('b-1'),
@@ -427,22 +446,85 @@ describe('spec204 scoped pairing against PostgreSQL', () => {
         expect(grant.ok).toBe(false);
       }
     }
+    const rls = await fixture.owner<{ on: boolean; forced: boolean }[]>`
+      select relrowsecurity as on, relforcerowsecurity as forced from pg_class
+      where oid in ('public.channel_pairing_receipts'::regclass,
+        'public.org_observation_sources'::regclass, 'public.org_agent_observations'::regclass)`;
+    expect(rls).toEqual(Array(3).fill({ on: true, forced: true }));
   });
 
   it('rolls back with the undo script and re-applies cleanly', async () => {
-    await fixture.owner.begin((tx) => tx.unsafe(readFileSync(ROLLBACK, 'utf8')));
-    const [gone] = await fixture.owner<{ n: number }[]>`
-      select count(*)::int as n from information_schema.columns
-      where table_name = 'channel_pairing_requests' and column_name in ('channel_id', 'generation', 'expires_at')`;
-    expect(gone.n).toBe(0);
+    const owner = fixture.owner;
+    const NEW = ['channel_id', 'generation', 'expires_at'];
+    const original = (rows: Record<string, unknown>[]) =>
+      rows.map((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !NEW.includes(k))));
+    const tables = () => owner<{ a: string | null; b: string | null; c: string | null }[]>`
+      select to_regclass('public.channel_pairing_receipts')::text as a,
+        to_regclass('public.org_observation_sources')::text as b,
+        to_regclass('public.org_agent_observations')::text as c`;
+    const familyCheck = async () =>
+      (
+        await owner<{ def: string }[]>`select pg_get_constraintdef(oid) as def from pg_constraint
+          where conname = 'gateway_family_cutover_family_check'`
+      )[0].def;
+    const before = original(await owner`select * from channel_pairing_requests order by id`);
+    expect(before.length).toBeGreaterThan(0);
+
+    const undo = () => owner.begin((tx) => tx.unsafe(readFileSync(ROLLBACK, 'utf8')));
+    await undo();
+    await undo(); // running it twice is safe
+    expect(await owner`select * from channel_pairing_requests order by id`).toEqual(before);
+    expect(await tables()).toEqual([{ a: null, b: null, c: null }]);
+    expect(await familyCheck()).not.toMatch(/pairing|observations/);
     await legacy.upsertPairingRequest(
       { gatewayId: GATEWAY, channelType: 'telegram', accountId: 'a-2' },
       { senderId: 'after-rollback', codeHash: sha('r') },
     );
-    await fixture.owner.begin((tx) => tx.unsafe(readFileSync(MIGRATIONS[1], 'utf8')));
-    const [back] = await fixture.owner<{ n: number }[]>`
-      select count(*)::int as n from information_schema.tables
-      where table_name in ('channel_pairing_receipts', 'org_observation_sources', 'org_agent_observations')`;
-    expect(back.n).toBe(3);
+
+    // A live reader on the table: the migration gives up at its 2 s lock timeout and adds nothing.
+    const reader = postgres(fixture.url.href, {
+      max: 1,
+      prepare: false,
+      onnotice: () => undefined,
+    });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let locked!: () => void;
+    const taken = new Promise<void>((resolve) => (locked = resolve));
+    const holding = reader.begin(async (tx) => {
+      await tx`select 1 from channel_pairing_requests limit 1`;
+      locked();
+      await held;
+    });
+    await taken;
+    const apply = () => owner.begin((tx) => tx.unsafe(readFileSync(MIGRATIONS[1], 'utf8')));
+    const started = Date.now();
+    const refused = await apply().then(
+      () => null,
+      (caught: { code?: string }) => caught,
+    );
+    const waited = Date.now() - started;
+    release();
+    await holding;
+    await reader.end({ timeout: 5 });
+    expect(refused?.code).toBe('55P03');
+    expect(waited).toBeLessThan(4000);
+    expect(await tables()).toEqual([{ a: null, b: null, c: null }]);
+
+    await apply();
+    await apply(); // re-applying is idempotent
+    expect(await tables()).toEqual([
+      {
+        a: 'channel_pairing_receipts',
+        b: 'org_observation_sources',
+        c: 'org_agent_observations',
+      },
+    ]);
+    expect(await familyCheck()).toMatch(/pairing.*observations/);
+    const after = await owner`select * from channel_pairing_requests order by id`;
+    expect(original(after.filter((r) => r.sender_id !== 'after-rollback'))).toEqual(before);
+    expect(after.map((r) => [r.channel_id, r.generation, r.expires_at])).toEqual(
+      after.map(() => [null, '1', null]),
+    );
   });
 });

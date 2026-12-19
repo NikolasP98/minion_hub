@@ -1,6 +1,5 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
@@ -30,17 +29,14 @@ vi.mock('$server/db/pg-pool', async (load) => ({
   getPgClient: () => service,
 }));
 vi.mock('$server/db/pg-client', () => ({ getCoreDb: () => null }));
-// Production pools are drizzle-wrapped (getCoreDb), which changes the json and timestamp
-// serializers; open every pool the same way.
-const pool = (url: string) => {
-  const client = postgres(url, { max: 4, prepare: false, onnotice: () => undefined });
-  drizzle(client);
-  return client;
-};
+// Every pool uses the production wire options, as getPgClient() opens it. A pool that describes
+// its parameters (the postgres.js default) would store JSON params as jsonb strings.
+const pool = (url: string) => postgres(url, { ...PG_WIRE_OPTIONS, max: 4 });
 vi.mock('$server/services/entitlements.service', () => ({
   isEnforced: () => false,
   orgAllowsForConfig: async () => true,
 }));
+const { PG_WIRE_OPTIONS } = await import('$server/db/pg-pool');
 const { GET: hydrateRoute } = await import('../../routes/api/internal/channels/resolved/+server');
 const binding = await import('./logical-binding.service');
 const pairing = await import('./scoped-pairing.service');

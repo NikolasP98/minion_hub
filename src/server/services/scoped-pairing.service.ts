@@ -208,8 +208,8 @@ export async function approveScopedPairing(
     }
     // The revision row is taken `for update`: a binding change that commits first makes this
     // approval stale, and one that commits later waits for it.
-    // shortcut: an org with no revision row yet (0) has nothing to lock; a first-ever channel
-    // change racing this approval is not detected. Upgrade if revision 0 orgs are placed.
+    // No row means revision 0; nothing to lock then, since the channel row, placement and
+    // cutover this approval depends on are already locked above.
     const [rev] = await tx<{ revision: string }[]>`
       select revision from public.gateway_org_revision
       where gateway_id = ${workload.gatewayId} and org_id = ${channel.tenant_id} for update`;
