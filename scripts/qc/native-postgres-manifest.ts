@@ -773,6 +773,18 @@ export const NATIVE_POSTGRES_MANIFEST = {
       ],
     },
     {
+      file: 'src/server/services/org-gateway-route.sql.integration.test.ts',
+      minimumAssertions: 5,
+      exactAssertions: true,
+      requiredBehaviors: [
+        'org gateway route on PostgreSQL never links a user to another org row when the org has no gateway',
+        'org gateway route on PostgreSQL a freshly provisioned org lists its own prd host to the provisioning user',
+        'org gateway route on PostgreSQL keeps an existing default elsewhere and links the new org as non-default',
+        'org gateway route on PostgreSQL is idempotent across overlapping and repeated retries',
+        'org gateway route on PostgreSQL leaves an org that already has a prd row alone',
+      ],
+    },
+    {
       file: 'src/server/services/org-apps.sql.integration.test.ts',
       minimumAssertions: 5,
       exactAssertions: true,
