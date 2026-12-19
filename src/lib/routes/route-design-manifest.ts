@@ -578,7 +578,10 @@ export const ROUTE_DESIGN_MANIFEST: readonly RouteDesignMeta[] = [
   screen('/home', 'Home', 'immersive-workspaces', 'dashboard'),
   screen('/home/settings', 'Home settings', 'immersive-workspaces', 'form-settings'),
   screen('/home/pages', 'Custom pages', 'organization', 'collection'),
-  screen('/home/pages/[id]', 'Custom page', 'organization', 'workspace-editor'),
+  screen('/home/pages/[id]', 'Custom page', 'organization', 'workspace-editor', {
+    fixtureId: 'custom-page-detail',
+    states: ['default'],
+  }),
   screen('/cloud', 'Cloud workspace', 'immersive-workspaces', 'dashboard'),
   screen('/cloud/gui', 'Cloud remote desktop', 'immersive-workspaces', 'terminal-remote-desktop'),
   screen('/cloud/settings', 'Cloud settings', 'immersive-workspaces', 'form-settings'),

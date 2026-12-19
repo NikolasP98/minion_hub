@@ -1,7 +1,6 @@
 import { json, error } from '@sveltejs/kit';
 import { customPagesEnabled } from '$lib/custom-pages/availability';
-import { requireOrgCapability } from '$server/services/rbac.service';
-import { requireCoreCtx } from '$server/auth/core-ctx';
+import { requireDataset } from '$server/auth/dataset-ctx';
 import { pageCommand, pageId } from '$lib/custom-pages/document';
 import { dispatchPageCommand, PageCommandError } from '$server/custom-pages/commands';
 import type { RequestHandler } from './$types';
@@ -39,8 +38,7 @@ const noCache = { 'cache-control': 'private, no-store' };
 
 export const POST: RequestHandler = async ({ params, locals, request }) => {
   if (!customPagesEnabled()) error(404);
-  await requireOrgCapability(locals, 'settings', 'manage');
-  const ctx = await requireCoreCtx(locals);
+  const ctx = await requireDataset(locals, 'settings', 'manage');
   const id = pageId.safeParse(params.id);
   if (!id.success) error(404);
   try {

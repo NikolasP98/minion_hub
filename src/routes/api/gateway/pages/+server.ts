@@ -13,7 +13,8 @@ import { HUB_ROUTE_MAP, HUB_NOTABLE_PARAMS } from '../_shared/hub-route-map';
  * principal resolution or RBAC needed (same reasoning as /api/marketplace).
  */
 export const GET: RequestHandler = async () => {
-	const pages = HUB_ROUTE_MAP.filter(([route]) => !isCustomPagePath(route) || customPagesEnabled())
-		.map(([route, description]) => ({ route, description }));
-	return json({ pages, notableParams: HUB_NOTABLE_PARAMS });
+  const pages = HUB_ROUTE_MAP.filter(
+    ([route]) => !isCustomPagePath(route) || customPagesEnabled(),
+  ).map(([route, description]) => ({ route, description }));
+  return json({ pages, notableParams: HUB_NOTABLE_PARAMS });
 };

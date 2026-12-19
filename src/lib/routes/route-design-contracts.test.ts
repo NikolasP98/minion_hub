@@ -4,7 +4,7 @@ import {
   resolveCaptureMatrix,
   resetCapturePlanEntry,
 } from './capture-route-resolver';
-import { CAPTURE_FIXTURE_IDS } from './capture-fixtures';
+import { CAPTURE_FIXTURE_IDS, CUSTOM_PAGE_CAPTURE_ID } from './capture-fixtures';
 import { COMPONENT_DESIGN_REGISTRY } from './component-design-registry';
 import { PUBLIC_ROUTE_PATTERNS } from './route-access-policies';
 import {
@@ -64,6 +64,27 @@ describe('route design contracts', () => {
     );
   });
 
+  it('includes both custom-page screens with a resolved disposable detail fixture', async () => {
+    const patterns = ['/home/pages', '/home/pages/[id]'];
+    const screens = SCREEN_DESIGN_MANIFEST.filter((route) => patterns.includes(route.pattern));
+    expect(screens.map((route) => route.pattern)).toEqual(patterns);
+    for (const screen of screens) {
+      expect(screen.accessPolicyId).toBe('org-capability:settings:manage');
+    }
+    const matrix = await resolveCaptureMatrix(screens, { namespace: 'custom-pages' });
+    expect(matrix).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ pattern: '/home/pages', url: '/home/pages' }),
+        expect.objectContaining({
+          pattern: '/home/pages/[id]',
+          url: '/home/pages/' + CUSTOM_PAGE_CAPTURE_ID,
+          fixtureId: 'custom-page-detail',
+          state: 'default',
+        }),
+      ]),
+    );
+  });
+
   it('assigns every endpoint to one complete Phase 5 migration wave', () => {
     const counts = ROUTE_DESIGN_MANIFEST.reduce<Record<string, number>>((output, route) => {
       output[route.migrationWave] = (output[route.migrationWave] ?? 0) + 1;
@@ -102,7 +123,8 @@ describe('route design contracts', () => {
     // /pos/funnel (spec 132) adds one more Wave-B collection surface.
     // /oauth/authorize (spec 143) adds one more Wave-E public-auth surface.
     // /settings/record-locks (spec 140 S2) adds one more Wave-A organization surface.
-    expect(counts).toEqual({ A: 40, B: 78, C: 17, D: 23, E: 11 });
+    // Spec 164 adds the Custom pages collection and detail in Wave A.
+    expect(counts).toEqual({ A: 42, B: 78, C: 17, D: 23, E: 11 });
     expect(
       ROUTE_DESIGN_MANIFEST.find((route) => route.pattern === '/memberships')?.migrationWave,
     ).toBe('B');

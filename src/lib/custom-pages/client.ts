@@ -18,7 +18,7 @@ export class CustomPageClientError extends Error {
 }
 
 export async function sendPageCommand(id: string, command: PageCommand, signal: AbortSignal) {
-  const response = await fetch('/api/custom-pages/' + encodeURIComponent(id), {
+  const response = await fetch(`/api/custom-pages/${encodeURIComponent(id)}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json' },
     body: JSON.stringify(command),

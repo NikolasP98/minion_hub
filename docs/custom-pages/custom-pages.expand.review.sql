@@ -1,6 +1,6 @@
--- REVIEW ONLY. Not in the migration runner and not executed by this dispatch.
--- TODO(handoff): activate this expand migration with the seed-contract changes
--- and native RLS/CAS qualification after approval, per meta spec 164.
+-- REVIEW ONLY. Not in the migration runner. Apply only in disposable QA.
+-- TODO(handoff): move to the expand runner and pair with the durable seed
+-- contract only after activation approval, per meta spec 164.
 create table public.custom_pages (
   org_id text not null,
   id uuid not null default gen_random_uuid(),
@@ -10,12 +10,16 @@ create table public.custom_pages (
   document jsonb not null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  primary key (org_id, id),
+  -- A stored URL must not resolve to another org's page after a tenant switch.
+  primary key (id),
   check (jsonb_typeof(document) = 'object')
 );
 
+create index custom_pages_org_created_idx on public.custom_pages (org_id, created_at desc, id);
 alter table public.custom_pages enable row level security;
 alter table public.custom_pages force row level security;
+-- Supabase defaults can grant new public tables to API-facing roles.
+revoke all on public.custom_pages from public, anon, authenticated, service_role, app_ledger;
 grant select, insert on public.custom_pages to app_ledger;
 grant update (document, revision, updated_at) on public.custom_pages to app_ledger;
 create policy custom_pages_org_scope on public.custom_pages

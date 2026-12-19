@@ -8,7 +8,13 @@ describe('getSections — core nav taxonomy', () => {
     const ids = getSections().map((s) => s.id);
     expect(ids).toEqual(['organization', 'agents']);
     const org = getSections().find((s) => s.id === 'organization');
-    expect(org?.items.map((i) => i.href)).toEqual(['/home', '/overview', '/team', '/sandbox', '/home/pages']);
+    expect(org?.items.map((i) => i.href)).toEqual([
+      '/home',
+      '/overview',
+      '/team',
+      '/sandbox',
+      '/home/pages',
+    ]);
     expect(org?.items.find((i) => i.href === '/home')?.matcher('/home/pages')).toBe(false);
   });
 
@@ -84,13 +90,24 @@ describe('personal-org nav gating', () => {
 describe('getSections — personal org (R2)', () => {
   it('drops /team but keeps page entry points and relabels the group "My Space"', () => {
     const org = getSections('personal').find((s) => s.id === 'organization');
-    expect(org?.items.map((i) => i.href)).toEqual(['/home', '/overview', '/sandbox', '/home/pages']);
+    expect(org?.items.map((i) => i.href)).toEqual([
+      '/home',
+      '/overview',
+      '/sandbox',
+      '/home/pages',
+    ]);
     expect(org?.label).toBe('My Space');
   });
 
   it('business orgs retain Team, Sandbox and the Organization label', () => {
     const org = getSections('business').find((s) => s.id === 'organization');
-    expect(org?.items.map((i) => i.href)).toEqual(['/home', '/overview', '/team', '/sandbox', '/home/pages']);
+    expect(org?.items.map((i) => i.href)).toEqual([
+      '/home',
+      '/overview',
+      '/team',
+      '/sandbox',
+      '/home/pages',
+    ]);
     expect(org?.label).toBe('Organization');
   });
 });
@@ -163,7 +180,13 @@ describe('getNavSections — personal org regrouping (R2)', () => {
     expect(secs.find((s) => s.id === 'plugins:my-space')).toBeUndefined();
     const org = secs.find((s) => s.id === 'organization');
     expect(org?.label).toBe('Organization');
-    expect(org?.items.map((i) => i.href)).toEqual(['/home', '/overview', '/team', '/sandbox', '/home/pages']);
+    expect(org?.items.map((i) => i.href)).toEqual([
+      '/home',
+      '/overview',
+      '/team',
+      '/sandbox',
+      '/home/pages',
+    ]);
   });
 });
 

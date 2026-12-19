@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   env: { PUBLIC_CUSTOM_PAGES_ENABLED: 'true' },
 }));
 vi.mock('$env/dynamic/public', () => ({ env: mocks.env }));
-vi.mock('$server/auth/core-ctx', () => ({ requireCoreCtx: mocks.ctx }));
+vi.mock('$server/auth/core-ctx', () => ({ getCoreCtx: mocks.ctx, requireCoreCtx: mocks.ctx }));
 vi.mock('$server/db/with-org-core', () => ({
   withOrgCore: (_scope: unknown, fn: (tx: unknown) => unknown) => fn({ execute: mocks.execute }),
 }));
