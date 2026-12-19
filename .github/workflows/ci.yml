@@ -216,15 +216,30 @@ jobs:
             ':(glob)scripts/db-migrate*.ts' scripts/db-migration-versions.ts \
             scripts/qa/check-published-migrations.sh scripts/qa/env.ts scripts/qa/backend.ts \
             scripts/qa/gateway.ts scripts/qa/snapshot-env.ts scripts/qa/supabase-cli.ts \
-            scripts/qa/qa-database-guard.ts scripts/qa/smoke-production-migration-probes.sh \
+            scripts/qa/qa-database-guard.ts scripts/qa/replay-candidate-migrations.ts \
+            scripts/qa/smoke-production-migration-probes.sh \
             scripts/qa/smoke-production-migrations.sh supabase/config.toml)
+          patches=$(node --input-type=module -e '
+            import { execFileSync } from "node:child_process";
+            import { readFileSync } from "node:fs";
+            import { relative, resolve } from "node:path";
+            const manifest = JSON.parse(readFileSync("package.json", "utf8"));
+            const paths = Object.values(manifest.patchedDependencies ?? {}).map(
+              (patch) => `:(top,literal)${relative(process.cwd(), resolve(patch))}`,
+            );
+            if (paths.length > 0) {
+              process.stdout.write(execFileSync("git", [
+                "diff", "--no-renames", "--name-only", "HEAD^1", "HEAD", "--", ...paths,
+              ]));
+            }
+          ')
           migrations=$(git diff --name-only HEAD^1 HEAD -- ':(glob)supabase/migrations/*.sql')
-          if [[ -n "$harness" || -n "$migrations" ]]; then
+          if [[ -n "$harness" || -n "$patches" || -n "$migrations" ]]; then
             echo 'run=true' >> "$GITHUB_OUTPUT"
           else
             echo 'No migration or compatibility job changes.'
           fi
-          if [[ -n "$harness" ]]; then
+          if [[ -n "$harness" || -n "$patches" ]]; then
             echo 'probes=true' >> "$GITHUB_OUTPUT"
           fi
 
@@ -302,8 +317,7 @@ jobs:
         working-directory: candidate
         env:
           SUPABASE_DB_URL: postgresql://postgres:postgres@127.0.0.1:54422/postgres
-          FORCE_DB_MIGRATE: '1'
-        run: bun --no-env-file scripts/db-migrate.ts
+        run: bun --no-env-file scripts/qa/replay-candidate-migrations.ts
 
       - name: Build the stable Hub in production mode
         if: steps.changes.outputs.run == 'true'
