@@ -4,6 +4,11 @@ export const WHATSAPP_S1_VERSION = 1;
 export const WHATSAPP_S1_PROTOCOL_HEADER = 'x-minion-ledger-protocol';
 export const WHATSAPP_S1_PROTOCOL = 'whatsapp-s1';
 
+/** PostgreSQL UTF-8 text cannot preserve a NUL or an unpaired UTF-16 surrogate. */
+export function isWhatsAppS1PostgresText(value: string): boolean {
+  return !/[\u0000\p{Cs}]/u.test(value);
+}
+
 const identifier = z
   .string()
   .min(1)
@@ -42,7 +47,7 @@ const scope = z.strictObject({
   gatewayId: z.uuid(),
   bindingId: z.uuid(),
   attemptRevision: z.string().regex(/^[1-9]\d{0,18}$/),
-  accountId: identifier,
+  accountId: identifier.refine(isWhatsAppS1PostgresText),
 });
 
 // The authenticated binding owns the entire batch. Account, channel and routing

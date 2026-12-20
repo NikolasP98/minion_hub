@@ -55,21 +55,36 @@ function workWhere(key: WorkKey) {
 }
 
 /** Bounded metadata-only lookup. It never reads message payloads across orgs. */
-async function nextEvidence(): Promise<WorkKey | undefined> {
+async function nextEvidence(workerRef: string): Promise<WorkKey | undefined> {
   const [next] = await getCoreDb().execute<WorkKey>(sql`
     select org_id, binding_id, operation_id
     from whatsapp_s1_mapping_evidence
     where processed_at is null and next_attempt_at <= clock_timestamp()
+      and exists (
+        select 1 from whatsapp_s1_admission where active_worker_ref = ${workerRef} and open
+      )
     order by next_attempt_at, org_id, binding_id, operation_id
     limit 1
   `);
   return next;
 }
 
-async function deferEvidence(key: WorkKey): Promise<void> {
+async function lockActiveWorker(tx: LedgerTx, workerRef: string): Promise<boolean> {
+  const [floor] = await tx.execute<{ active_worker_ref: string }>(sql`
+    select active_worker_ref from whatsapp_s1_admission
+    where active_worker_ref = ${workerRef} and open
+    limit 1
+    for share
+  `);
+  return Boolean(floor);
+}
+
+async function deferEvidence(key: WorkKey, workerRef: string): Promise<void> {
+  let workerAdmitted = false;
   await withOrg(
     key.org_id,
     async (tx) => {
+      if (!workerAdmitted) return;
       await tx.execute(sql`
       update whatsapp_s1_mapping_evidence
       set next_attempt_at = clock_timestamp() + interval '1 minute'
@@ -79,6 +94,7 @@ async function deferEvidence(key: WorkKey): Promise<void> {
     async (tx) => {
       await tx.execute(sql`set local lock_timeout = '300ms'`);
       await tx.execute(sql`set local statement_timeout = '1s'`);
+      workerAdmitted = await lockActiveWorker(tx, workerRef);
     },
   );
 }
@@ -97,9 +113,11 @@ async function finishEvidence(tx: LedgerTx, key: WorkKey): Promise<void> {
 export async function advanceWhatsAppS1Repair(key: WorkKey, workerRef: string): Promise<number> {
   if (!/^[0-9a-f]{40}$/.test(workerRef)) return 0;
   let authority: { revision: string; expires_at: string } | undefined;
+  let workerAdmitted = false;
   const outcome = await withOrg(
     key.org_id,
     async (tx) => {
+      if (!workerAdmitted) return 0;
       if (!authority) return 'unavailable' as const;
       const [evidence] = await tx.execute<Evidence>(sql`
         select org_id, binding_id, operation_id, gateway_id, account_id,
@@ -144,19 +162,11 @@ export async function advanceWhatsAppS1Repair(key: WorkKey, workerRef: string): 
           and authority.revoked_at is null and authority.expires_at > clock_timestamp()
         for share of authority, o, g, c, policy
       `);
-      if (authority) {
-        const [floor] = await tx.execute<{ active_worker_ref: string }>(sql`
-          select active_worker_ref from whatsapp_s1_admission
-          where active_worker_ref = ${workerRef} and open
-          limit 1
-          for share
-        `);
-        if (!floor) authority = undefined;
-      }
+      workerAdmitted = await lockActiveWorker(tx, workerRef);
     },
   );
   if (outcome === 'unavailable') {
-    await deferEvidence(key);
+    await deferEvidence(key, workerRef);
     return 0;
   }
   return outcome;
@@ -286,7 +296,7 @@ export async function runWhatsAppS1RepairTick(workerRef: string | undefined): Pr
   let moved = 0;
   try {
     for (let step = 0; step < MAX_CHUNKS && performance.now() < deadline; step++) {
-      const key = await nextEvidence();
+      const key = await nextEvidence(workerRef);
       if (!key) break;
       try {
         const count = await advanceWhatsAppS1Repair(key, workerRef);
@@ -295,7 +305,7 @@ export async function runWhatsAppS1RepairTick(workerRef: string | undefined): Pr
       } catch (error) {
         // Requeue in a separate transaction. Even if that update also fails,
         // the accepted marker remains pending for the next worker invocation.
-        await deferEvidence(key);
+        await deferEvidence(key, workerRef);
         if (!(error instanceof RepairAuthorityExpired)) {
           console.warn('[whatsapp-s1] detached repair deferred after transaction failure');
         }

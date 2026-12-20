@@ -220,6 +220,117 @@ begin
 end;
 $$;
 
+-- Keep the hot insert path incremental, using the same carriers as a cold rebuild.
+create or replace function public.crm_contact_activity_on_message_insert()
+returns trigger
+language plpgsql
+set search_path = public, pg_temp
+as $$
+begin
+  if new.is_bot is true then
+    return new;
+  end if;
+
+  insert into public.crm_contact_activity_stats (
+    contact_id, org_id, message_count, inbound_count, outbound_count,
+    channels_used, first_contact_at, last_contact_at,
+    last_inbound_at, last_outbound_at, updated_at
+  )
+  select carrier.contact_id,
+         carrier.org_id,
+         1,
+         case when new.direction = 'inbound' then 1 else 0 end,
+         case when new.direction = 'outbound' then 1 else 0 end,
+         1,
+         coalesce(new.occurred_at, new.created_at),
+         coalesce(new.occurred_at, new.created_at),
+         case when new.direction = 'inbound' then coalesce(new.occurred_at, new.created_at) end,
+         case when new.direction = 'outbound' then coalesce(new.occurred_at, new.created_at) end,
+         now()
+  from public.messages_for_crm_history carrier
+  where carrier.org_id = new.org_id and carrier.id = new.id
+  on conflict (contact_id) do update set
+    message_count = crm_contact_activity_stats.message_count + 1,
+    inbound_count = crm_contact_activity_stats.inbound_count
+      + case when new.direction = 'inbound' then 1 else 0 end,
+    outbound_count = crm_contact_activity_stats.outbound_count
+      + case when new.direction = 'outbound' then 1 else 0 end,
+    channels_used = crm_contact_activity_stats.channels_used + case when not exists (
+      select 1
+      from public.messages_for_crm_history m2
+      where m2.org_id = new.org_id
+        and m2.contact_id = crm_contact_activity_stats.contact_id
+        and m2.channel = new.channel
+        and m2.id <> new.id
+        and m2.is_bot is not true
+    ) then 1 else 0 end,
+    first_contact_at = least(
+      crm_contact_activity_stats.first_contact_at,
+      coalesce(new.occurred_at, new.created_at)
+    ),
+    last_contact_at = greatest(
+      crm_contact_activity_stats.last_contact_at,
+      coalesce(new.occurred_at, new.created_at)
+    ),
+    last_inbound_at = case when new.direction = 'inbound' then greatest(
+      crm_contact_activity_stats.last_inbound_at,
+      coalesce(new.occurred_at, new.created_at)
+    ) else crm_contact_activity_stats.last_inbound_at end,
+    last_outbound_at = case when new.direction = 'outbound' then greatest(
+      crm_contact_activity_stats.last_outbound_at,
+      coalesce(new.occurred_at, new.created_at)
+    ) else crm_contact_activity_stats.last_outbound_at end,
+    updated_at = now();
+
+  return new;
+end;
+$$;
+
+-- For a changed or deleted row include old candidate contacts from both
+-- addresses. The action key can already be gone on a cascading delete.
+-- Rebuild applies the current identity/owner check before counting any row.
+create or replace function public.crm_contact_activity_on_message_change()
+returns trigger
+language plpgsql
+set search_path = public, pg_temp
+as $$
+declare
+  affected uuid[];
+  updated_contact_ids uuid[];
+begin
+  select array_agg(contact_id) into affected
+  from (
+    select i.contact_id
+    from public.crm_contact_identities i
+    where i.org_id = old.org_id and i.channel = old.channel and i.external_id = old.chat_id
+    union
+    select d.old_contact_id
+    from public.whatsapp_s1_repair_decisions d
+    where d.org_id = old.org_id and d.channel = old.channel and d.account_id = old.account_id
+      and d.phone_chat_id = old.chat_id and d.rows_moved > 0 and d.old_contact_id is not null
+  ) old_candidates;
+
+  if tg_op = 'DELETE' then
+    perform public.crm_rebuild_contact_activity(affected);
+    return old;
+  end if;
+
+  select array_agg(m.contact_id) into updated_contact_ids
+  from public.messages_for_crm_history m
+  where m.org_id = new.org_id and m.id = new.id;
+  select array_agg(distinct contact_id) into affected
+  from unnest(affected || updated_contact_ids) contacts(contact_id);
+  perform public.crm_rebuild_contact_activity(affected);
+  return new;
+end;
+$$;
+
+drop trigger if exists crm_contact_activity_message_change on public.messages;
+create trigger crm_contact_activity_message_change
+after update of org_id, channel, account_id, chat_id, direction, is_bot, occurred_at, created_at or delete
+on public.messages
+for each row execute function public.crm_contact_activity_on_message_change();
+
 -- A new owner cannot see the moved history. Rebuild the cached aggregate in
 -- the same transaction when its stable owner is reassigned or retired.
 create or replace function public.whatsapp_s1_refresh_crm_owner()

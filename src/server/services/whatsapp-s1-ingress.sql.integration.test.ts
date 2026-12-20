@@ -20,6 +20,7 @@ import { advanceWhatsAppS1Repair } from './whatsapp-s1-repair';
 import { ensureCrmContact } from './crm-contact-ensure';
 import { syncContactsFromLedger } from './crm-contacts.service';
 import { mergeContacts } from './crm-cleanup.service';
+import { POST as ingest } from '../../routes/api/messages/ingest/+server';
 
 vi.mock('$env/dynamic/private', () => ({
   env: { SUPABASE_DB_URL: process.env.HUB_TEST_DB_URL },
@@ -296,6 +297,150 @@ describe.runIf(marker === '1')('WhatsApp S1 scoped ingress and exact capture rec
     ]);
     expect(await owner!`select * from messages where id = ${carrier.id}`).toEqual(before);
   }, 30_000);
+
+  it('returns independent exact receipts when protected text is incompatible with PostgreSQL', async () => {
+    const wellFormed = {
+      ...capture,
+      operationId: 'mixed-text-valid',
+      messageId: 'mixed-text-valid',
+      clientId: 'mixed-text-valid',
+      content: 'Synthetic text with a valid surrogate pair: 🙂',
+    };
+    const badContent = {
+      ...wellFormed,
+      operationId: 'mixed-text-bad-content',
+      messageId: 'mixed-text-bad-content',
+      clientId: 'mixed-text-bad-content',
+      content: 'Invalid\u0000text',
+    };
+    const badName = {
+      ...wellFormed,
+      operationId: 'mixed-text-bad-name',
+      messageId: 'mixed-text-bad-name',
+      clientId: 'mixed-text-bad-name',
+      senderName: 'Invalid\uD800name',
+    };
+    vi.stubEnv('VERCEL_GIT_COMMIT_SHA', apiRef);
+    try {
+      const request = new Request('http://localhost/api/messages/ingest', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${credential}`,
+          'x-minion-ledger-protocol': 'whatsapp-s1',
+        },
+        body: JSON.stringify({
+          s1: { version: 1, scope, capture: [badContent, wellFormed, badName] },
+        }),
+      });
+      const response = await ingest({ request } as Parameters<typeof ingest>[0]);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        ok: true,
+        s1Receipts: [
+          {
+            ...scope,
+            version: 1,
+            channel: 'whatsapp',
+            kind: 'capture',
+            result: 'stored',
+            operationId: wellFormed.operationId,
+            messageId: wellFormed.messageId,
+          },
+        ],
+      });
+      expect(
+        await owner!`
+        select message_id, content from messages
+        where org_id = ${orgId} and client_id like 'mixed-text-%'
+      `,
+      ).toEqual([{ message_id: wellFormed.messageId, content: wellFormed.content }]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('keeps warm and cold CRM activity equal across repair and closed admission', async () => {
+    const contactId = randomUUID();
+    const mapping: WhatsAppS1Mapping = {
+      operationId: 'warm-rollup',
+      messageId: 'warm-rollup-1',
+      carrierClientId: 'warm-rollup-1',
+      source: 'history',
+      oldChatId: '77770000000019@lid',
+      phoneChatId: '+19995550119',
+    };
+    await owner!`insert into crm_contacts (id, org_id) values (${contactId}, ${orgId})`;
+    await owner!`
+      insert into crm_contact_identities (org_id, contact_id, channel, external_id)
+      values (${orgId}, ${contactId}, 'whatsapp', ${mapping.oldChatId})
+    `;
+    const write = (n: number) => owner!`
+      insert into messages
+        (org_id, gateway_id, client_id, direction, channel, account_id, chat_id, message_id, occurred_at)
+      values (${orgId}, ${gatewayId}, ${`warm-rollup-${n}`}, 'inbound', 'whatsapp',
+              ${accountId}, ${mapping.oldChatId}, ${`warm-rollup-${n}`},
+              '2026-12-01'::timestamptz + ${n}::int * interval '1 second')
+    `;
+    const warm = async () => {
+      const [row] = await owner!`
+        select to_jsonb(s) - array['updated_at', 'contact_id', 'org_id'] as counts
+        from crm_contact_activity_stats s where org_id = ${orgId} and contact_id = ${contactId}
+      `;
+      return row.counts;
+    };
+    const assertParity = async (messageCount: number, outboundCount = 0) => {
+      const before = await warm();
+      expect(before).toMatchObject({
+        message_count: messageCount,
+        channels_used: messageCount ? 1 : 0,
+        inbound_count: messageCount - outboundCount,
+        outbound_count: outboundCount,
+      });
+      expect(
+        await owner!`
+        select message_count::int, inbound_count::int, outbound_count::int, channels_used::int,
+               first_contact_at::text, last_contact_at::text
+        from crm_contact_stats where org_id = ${orgId} and contact_id = ${contactId}
+      `,
+      ).toMatchObject(
+        messageCount
+          ? [
+              {
+                message_count: messageCount,
+                channels_used: 1,
+                inbound_count: messageCount - outboundCount,
+                outbound_count: outboundCount,
+              },
+            ]
+          : [],
+      );
+      await owner!`select crm_rebuild_contact_activity(array[${contactId}::uuid])`;
+      expect(await warm()).toEqual(before);
+    };
+    await write(1);
+    await write(2);
+    await assertParity(2);
+    expect((await acceptMapping(mapping))?.kind).toBe('mapping');
+    await expect(repair(mapping)).resolves.toBe(2);
+    await assertParity(2);
+    await write(3);
+    await assertParity(3);
+    await owner!`
+      update messages set direction = 'outbound', occurred_at = '2026-12-02'
+      where org_id = ${orgId} and client_id = 'warm-rollup-1' and chat_id = ${mapping.phoneChatId}
+    `;
+    await assertParity(3, 1);
+    await owner!`update whatsapp_s1_admission set open = false where active_api_ref = ${apiRef}`;
+    try {
+      await owner!`
+        delete from messages
+        where org_id = ${orgId} and client_id = 'warm-rollup-2' and chat_id = ${mapping.phoneChatId}
+      `;
+      await assertParity(2, 1);
+    } finally {
+      await owner!`update whatsapp_s1_admission set open = true where active_api_ref = ${apiRef}`;
+    }
+  });
 
   it('moves bounded history with the pinned CRM owner and pauses if ownership changes', async () => {
     const contactId = randomUUID();

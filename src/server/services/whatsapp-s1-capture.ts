@@ -4,6 +4,7 @@ import type { LedgerTx } from '$server/db/pg-ledger-client';
 import { isDevCopyClientId } from './whatsapp-dev-copy.service';
 import {
   WHATSAPP_S1_VERSION,
+  isWhatsAppS1PostgresText,
   type WhatsAppS1Capture,
   type WhatsAppS1Receipt,
 } from './whatsapp-s1-ingest-contract';
@@ -17,7 +18,15 @@ export async function acceptWhatsAppS1Capture(
   scope: WhatsAppS1LockedScope,
   capture: WhatsAppS1Capture,
 ): Promise<WhatsAppS1Receipt | null> {
-  if (scope.memberMode || isDevCopyClientId(capture.clientId)) return null;
+  const texts = [capture.operationId, capture.messageId, capture.clientId, capture.content];
+  if (capture.senderName !== null) texts.push(capture.senderName);
+  if (
+    scope.memberMode ||
+    isDevCopyClientId(capture.clientId) ||
+    !texts.every(isWhatsAppS1PostgresText)
+  ) {
+    return null;
+  }
 
   const identity = {
     version: WHATSAPP_S1_VERSION,

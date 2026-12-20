@@ -1375,11 +1375,13 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/whatsapp-s1-ingress.sql.integration.test.ts',
-      minimumAssertions: 12,
+      minimumAssertions: 14,
       requiredBehaviors: [
         'WhatsApp S1 scoped ingress and exact capture receipts settles only the current scoped operation and leaves matching earlier rows immutable',
         'WhatsApp S1 scoped ingress and exact capture receipts settles ordinary history and ignores routing updates without changing the captured row or queuing work',
         'WhatsApp S1 scoped ingress and exact capture receipts accepts independently proven carriers with exact mapping receipts and a durable pending marker',
+        'WhatsApp S1 scoped ingress and exact capture receipts returns independent exact receipts when protected text is incompatible with PostgreSQL',
+        'WhatsApp S1 scoped ingress and exact capture receipts keeps warm and cold CRM activity equal across repair and closed admission',
         'WhatsApp S1 scoped ingress and exact capture receipts moves bounded history with the pinned CRM owner and pauses if ownership changes',
         'WhatsApp S1 scoped ingress and exact capture receipts fences repair against the actual CRM ensure writer without delaying evidence acceptance',
         'WhatsApp S1 scoped ingress and exact capture receipts fences repair against the actual CRM harvest writer without delaying evidence acceptance',
