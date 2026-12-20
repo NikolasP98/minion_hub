@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -9,6 +10,13 @@ const mocks = vi.hoisted(() => ({
   resolveDevGateway: vi.fn(),
   serverCtx: vi.fn(),
   requireCapability: vi.fn(),
+  // Work the route hands to Vercel's request lifecycle (`waitUntil`) after it answers.
+  detached: [] as Promise<unknown>[],
+  // Runs once right after the dev-copy claim statement, to move the holder mid-request.
+  afterDecision: undefined as undefined | (() => Promise<unknown>),
+}));
+vi.mock('@vercel/functions', () => ({
+  waitUntil: (work: Promise<unknown>) => mocks.detached.push(work),
 }));
 vi.mock('$server/auth/rate-limit', () => ({ checkRateLimit: mocks.limit }));
 vi.mock('$server/auth/effective-authority', () => ({ rejectSimulatedDelegation: vi.fn() }));
@@ -21,11 +29,23 @@ vi.mock('$server/services/inbox/inbox.service', () => ({ upsertNotification: moc
 
 const db = new PGlite();
 const pg = drizzle(db);
+const dialect = new PgDialect();
 // PGlite returns { rows }; production postgres-js returns the row array.
 vi.mock('$server/db/pg-client', () => ({
   getCoreDb: () => ({
-    execute: async (statement: Parameters<typeof pg.execute>[0]) =>
-      (await pg.execute(statement)).rows,
+    execute: async (statement: Parameters<typeof pg.execute>[0]) => {
+      const rows = (await pg.execute(statement)).rows;
+      const hook = mocks.afterDecision;
+      if (
+        hook &&
+        typeof statement !== 'string' &&
+        dialect.sqlToQuery(statement.getSQL()).sql.includes('insert into whatsapp_dev_copy_claims')
+      ) {
+        mocks.afterDecision = undefined;
+        await hook();
+      }
+      return rows;
+    },
   }),
 }));
 import { getCoreDb } from '$server/db/pg-client';
@@ -96,6 +116,10 @@ beforeAll(async () => {
 afterAll(() => db.close());
 beforeEach(async () => {
   vi.clearAllMocks();
+  // Reset, not only clear: one test's failing writer must not reach the next test.
+  mocks.upsert.mockReset();
+  mocks.detached.length = 0;
+  mocks.afterDecision = undefined;
   mocks.limit.mockReturnValue(true);
   await db.exec(`truncate whatsapp_dev_copy_sends, whatsapp_dev_copy_claims, whatsapp_number_claims, account_custody; delete from gateway; delete from channels;
     insert into gateway values ('${faces}','srv-faces','${org}','faces'),
@@ -195,14 +219,16 @@ describe('POST /api/gateway/whatsapp/claim', () => {
       { org: devOrg, key: `wa-claim-refused:51900000738:${devOther}:${devOrg}` },
       { org, key: `wa-claim-refused:51900000738:${devOther}:${org}` },
     ];
+    const copy3 = 'dev-copy-80000000-0000-4000-8000-000000000003';
+    const foreign = { action: 'claim-dev-copy', number, accountId: copy3 };
+    const settle = () => Promise.all(mocks.detached);
 
     it("refuses another organisation's Dev gateway, grants the same org's, and a retry stays idempotent", async () => {
       await claim('srv-faces', 'primary-slot');
-      const copy3 = 'dev-copy-80000000-0000-4000-8000-000000000003';
-      const foreign = { action: 'claim-dev-copy', number, accountId: copy3 };
       expect(await dev('srv-dev-other', devOrg, foreign)).toEqual({ claimed: false });
       expect(await dev('srv-dev-other', devOrg, foreign)).toEqual({ claimed: false });
       expect((await db.query('select 1 from whatsapp_dev_copy_claims')).rows).toEqual([]);
+      await settle();
       // Both refusals carry the same dedupe keys, so the inbox keeps one alert per side.
       expect(critical()).toEqual([...refusedKeys, ...refusedKeys]);
 
@@ -210,6 +236,8 @@ describe('POST /api/gateway/whatsapp/claim', () => {
       expect(await dev('srv-dev-one', org, own)).toEqual({ claimed: true, mode: 'dev-copy' });
       expect(await dev('srv-dev-one', org, own)).toEqual({ claimed: true, mode: 'dev-copy' });
       expect(await dev('srv-dev-other', devOrg, foreign)).toEqual({ claimed: false });
+      await settle();
+      expect(critical()).toEqual([...refusedKeys, ...refusedKeys, ...refusedKeys]);
       expect(
         (await db.query('select gateway_id, account_id from whatsapp_dev_copy_claims')).rows,
       ).toEqual([{ gateway_id: dev1, account_id: copy1 }]);
@@ -217,13 +245,8 @@ describe('POST /api/gateway/whatsapp/claim', () => {
 
     it('alerts both organisations through the ordinary refused-claim alert, showing only the last digits', async () => {
       await claim('srv-faces', 'primary-slot');
-      const copy3 = 'dev-copy-80000000-0000-4000-8000-000000000003';
-      const res = await dev('srv-dev-other', devOrg, {
-        action: 'claim-dev-copy',
-        number,
-        accountId: copy3,
-      });
-      expect(res).toEqual({ claimed: false });
+      expect(await dev('srv-dev-other', devOrg, foreign)).toEqual({ claimed: false });
+      await settle();
       expect(critical()).toEqual(refusedKeys);
       const drafts = mocks.upsert.mock.calls.map(([, draft]) => draft);
       for (const draft of drafts)
@@ -241,19 +264,105 @@ describe('POST /api/gateway/whatsapp/claim', () => {
       expect(shown).not.toContain('primary-slot');
     });
 
-    it('a failing alert still returns the refusal', async () => {
+    it('answers the refusal while the alert writes are still held', async () => {
       await claim('srv-faces', 'primary-slot');
-      mocks.upsert.mockRejectedValue(new Error('db down'));
+      mocks.upsert.mockReturnValue(new Promise(() => {}));
+      const timeout = new Promise((resolve) => setTimeout(resolve, 2_000, 'timed out'));
+      const answer = await Promise.race([dev('srv-dev-other', devOrg, foreign), timeout]);
+      expect(answer).toEqual({ claimed: false });
+      // The held write is the asking side's; the holder side's waits behind it.
+      expect(mocks.detached).toHaveLength(1);
+      expect(mocks.upsert).toHaveBeenCalledTimes(1);
+      expect((await db.query('select 1 from whatsapp_dev_copy_claims')).rows).toEqual([]);
+    });
+
+    it('a refusal whose alert writes both fail still answers, logging static context only', async () => {
+      await claim('srv-faces', 'primary-slot');
+      mocks.upsert
+        .mockRejectedValueOnce(new Error('down'))
+        .mockRejectedValueOnce(new Error('down'));
       const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-      const body = {
-        action: 'claim-dev-copy',
-        number,
-        accountId: 'dev-copy-80000000-0000-4000-8000-000000000003',
-      };
-      expect(await dev('srv-dev-other', devOrg, body)).toEqual({ claimed: false });
-      expect(log).toHaveBeenCalledTimes(2);
+      expect(await dev('srv-dev-other', devOrg, foreign)).toEqual({ claimed: false });
+      await settle();
+      expect(log.mock.calls).toEqual([
+        ['[whatsapp/claim] refused-claim alert failed', { side: 'asking', error: 'Error' }],
+        ['[whatsapp/claim] refused-claim alert failed', { side: 'holder', error: 'Error' }],
+      ]);
       log.mockRestore();
       expect((await db.query('select 1 from whatsapp_dev_copy_claims')).rows).toEqual([]);
+    });
+
+    it.each([
+      ['asking', 0],
+      ['holder', 1],
+    ] as const)(
+      "a failed %s-side write leaves the other side's alert and keeps bound values out of logs",
+      async (side, failing) => {
+        await claim('srv-faces', 'primary-slot');
+        // A driver error that echoes every bound parameter of the insert.
+        const leaky = new Error(
+          `duplicate key wa-claim-refused:51900000738:${devOther}:${org} ${devOrg} faces primary-slot ${copy3}`,
+        );
+        mocks.upsert.mockImplementation(async () => {
+          if (mocks.upsert.mock.calls.length === failing + 1) throw leaky;
+        });
+        const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        expect(await dev('srv-dev-other', devOrg, foreign)).toEqual({ claimed: false });
+        await settle();
+        expect(critical()).toEqual(refusedKeys);
+        expect(log.mock.calls).toEqual([
+          ['[whatsapp/claim] refused-claim alert failed', { side, error: 'Error' }],
+        ]);
+        const logged = JSON.stringify([log.mock.calls, warn.mock.calls]);
+        for (const secret of ['900000738', devOther, devOrg, org, 'faces', 'primary-slot', copy3])
+          expect(logged).not.toContain(secret);
+        log.mockRestore();
+        warn.mockRestore();
+      },
+    );
+
+    describe('a holder change after the refusal cannot redirect or invent the alert', () => {
+      const thirdOrg = '10000000-0000-4000-8000-000000000009';
+      const thirdPrd = '30000000-0000-4000-8000-000000000012';
+      const moveTo = (gateway: string | null) => async () => {
+        await db.query('delete from whatsapp_number_claims');
+        if (gateway)
+          await db.query(
+            `insert into whatsapp_number_claims (number, gateway_id, account_id) values ('51900000738', $1, 'third-wa')`,
+            [gateway],
+          );
+      };
+      beforeEach(() =>
+        db.exec(
+          `insert into gateway values ('${thirdPrd}','srv-third-prd','${thirdOrg}','third');`,
+        ),
+      );
+
+      it('the holder that refused is alerted even after the number moves to a third organisation', async () => {
+        await claim('srv-faces', 'primary-slot');
+        mocks.afterDecision = moveTo(thirdPrd);
+        expect(await dev('srv-dev-other', devOrg, foreign)).toEqual({ claimed: false });
+        await settle();
+        expect(critical()).toEqual(refusedKeys);
+      });
+
+      it('the holder that refused is alerted even after it releases the number', async () => {
+        await claim('srv-faces', 'primary-slot');
+        mocks.afterDecision = moveTo(null);
+        expect(await dev('srv-dev-other', devOrg, foreign)).toEqual({ claimed: false });
+        await settle();
+        expect(critical()).toEqual(refusedKeys);
+      });
+
+      it('a refusal that was not cross-organisation stays silent when a foreign holder arrives', async () => {
+        mocks.afterDecision = moveTo(thirdPrd);
+        expect(await dev('srv-dev-one', org, { ...foreign, accountId: copy1 })).toEqual({
+          claimed: false,
+        });
+        await settle();
+        expect(critical()).toEqual([]);
+      });
     });
 
     it('raises no critical alert for a same-organisation grant or for refusals that are not cross-organisation', async () => {
@@ -266,6 +375,7 @@ describe('POST /api/gateway/whatsapp/claim', () => {
       // A start-time check is not the claim path and stays silent.
       const check = { action: 'check-dev-copy', number, accountId: copy2 };
       expect(await dev('srv-dev-other', devOrg, check)).toEqual({ claimed: false });
+      await settle();
       expect(critical()).toEqual([]);
       expect(mocks.upsert).toHaveBeenCalledTimes(1);
     });

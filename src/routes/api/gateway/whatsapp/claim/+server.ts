@@ -1,6 +1,7 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import { json, error } from '@sveltejs/kit';
 import { sql } from 'drizzle-orm';
+import { waitUntil } from '@vercel/functions';
 import { getCoreDb } from '$server/db/pg-client';
 import { checkRateLimit } from '$server/auth/rate-limit';
 import { normalizeChannelUserId } from '$server/identity/channel-claim.service';
@@ -48,7 +49,7 @@ async function alertRefusedClaim(
         title: `WhatsApp ${masked}: un gateway de otra organización intentó usar este número`,
       })),
   ];
-  for (const side of sides) {
+  for (const [index, side] of sides.entries()) {
     try {
       await upsertNotification(
         { db, tenantId: side.org },
@@ -69,7 +70,11 @@ async function alertRefusedClaim(
         },
       );
     } catch (e) {
-      console.error('[whatsapp/claim] refused-claim alert failed', e);
+      // Static context only: a database error can carry the bound number and gateway ids.
+      console.error('[whatsapp/claim] refused-claim alert failed', {
+        side: index === 0 ? 'asking' : 'holder',
+        error: e instanceof Error ? e.name : 'unknown',
+      });
     }
   }
 }
@@ -156,29 +161,20 @@ export const POST: RequestHandler = async ({ locals, request }) => {
   if (devAction && gateways[0].channel !== 'dev') throw error(403, 'A Dev gateway is required');
   if (action === 'can-pair-dev-copy') return json({ authorized: true, mode: 'dev-copy' });
   if (action === 'claim-dev-copy' || action === 'check-dev-copy') {
-    const granted = await (action === 'claim-dev-copy' ? claimDevCopy : checkDevCopy)(
+    const decision = await (action === 'claim-dev-copy' ? claimDevCopy : checkDevCopy)(
       db,
       gatewayId,
       number,
       accountId,
     );
-    if (!granted && action === 'claim-dev-copy') {
-      // Another organisation holding the number gets the same alerts as an ordinary
-      // cross-org claim (spec 199 FR-002b). The refusal never waits on them.
-      try {
-        const [holder] = await db.execute<{ org_id: string | null }>(sql`
-          select g.org_id from whatsapp_number_claims c join gateway g on g.id = c.gateway_id
-          where c.number = ${number} limit 1
-        `);
-        if (holder?.org_id && holder.org_id !== orgId) {
-          const claimInfo = { number, gatewayId, gatewayName: gateways[0].name, accountId, orgId };
-          await alertRefusedClaim(db, claimInfo, [holder.org_id]);
-        }
-      } catch {
-        console.error('[whatsapp/claim] refused dev copy holder lookup failed');
-      }
+    if (action === 'claim-dev-copy' && decision.refusingOrgId) {
+      // Both organisations get the ordinary refused-claim alerts (spec 199 FR-002b), addressed
+      // from the deciding statement. The refusal is answered first: on Vercel the request
+      // lifecycle keeps the alerts running, elsewhere they run detached.
+      const claimInfo = { number, gatewayId, gatewayName: gateways[0].name, accountId, orgId };
+      waitUntil(alertRefusedClaim(db, claimInfo, [decision.refusingOrgId]));
     }
-    return json(granted ? { claimed: true, mode: 'dev-copy' } : { claimed: false });
+    return json(decision.granted ? { claimed: true, mode: 'dev-copy' } : { claimed: false });
   }
   if (action === 'consume-dev-copy-send') {
     const { permitId, to, text } = body ?? {};
