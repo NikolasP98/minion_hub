@@ -652,6 +652,31 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'spec204 logical binding against PostgreSQL rolls back with the undo script, keeps channel writes working and re-applies cleanly',
       ],
     },
+    {
+      file: 'src/server/services/spec204-pairing.sql.integration.test.ts',
+      minimumAssertions: 8,
+      exactAssertions: true,
+      requiredBehaviors: [
+        'spec204 scoped pairing against PostgreSQL refuses every scoped path while pairing is incumbent or held, and writes nothing',
+        'spec204 scoped pairing against PostgreSQL matching selectors across A and B stay apart; a shared or unplaced account is refused before any write',
+        'spec204 scoped pairing against PostgreSQL concurrent approvals from both replicas commit one allowlist change and one receipt',
+        'spec204 scoped pairing against PostgreSQL a binding change or a revoked placement before commit refuses the approval and writes nothing',
+        'spec204 scoped pairing against PostgreSQL a refresh issues a new generation at the original expiry and the old code cannot consume it',
+        'spec204 scoped pairing against PostgreSQL prunes only the scoped channel, refuses an expired request, and a replay changes nothing',
+        'spec204 scoped pairing against PostgreSQL leaves the legacy gateway-token path unchanged and gives browser roles no access',
+        'spec204 scoped pairing against PostgreSQL rolls back with the undo script and re-applies cleanly',
+      ],
+    },
+    {
+      file: 'src/server/services/spec204-restore.sql.integration.test.ts',
+      minimumAssertions: 3,
+      exactAssertions: true,
+      requiredBehaviors: [
+        'spec204 restore rehearsal against PostgreSQL first canonical commits for each family: an agent, a job, an approval and observations',
+        'spec204 restore rehearsal against PostgreSQL holding every family after its first canonical commit refuses writes and preserves state',
+        'spec204 restore rehearsal against PostgreSQL a cold copy restored for both replicas loses, duplicates and relabels nothing',
+      ],
+    },
   ],
   attachments: [
     {
