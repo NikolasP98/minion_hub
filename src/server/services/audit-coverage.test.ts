@@ -1,4 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
+import { PgDialect } from 'drizzle-orm/pg-core';
+import type { SQL } from 'drizzle-orm';
 import { finInvoices, finClients } from '$server/db/pg-finance-schema';
 import { docAuditLog } from '$server/db/pg-activity-schema';
 import { crmContacts } from '$server/db/pg-crm-schema';
@@ -12,7 +14,13 @@ import type { CanonicalInvoice } from '$server/finance/connector';
  * identity (imported from the same schema modules the services use), so
  * `table === finInvoices` etc. just works without mocking the schema.
  */
-function buildTx(opts: { existingInvoices?: Array<{ id: string; documentId: string }> } = {}) {
+function buildTx(
+  opts: {
+    existingInvoices?: Array<{ id: string; documentId: string }>;
+    /** Rows the SUNAT overlay update returns, one entry per run (spec 207: only changed overlays). */
+    changedOverlays?: Array<Array<{ id: string; old_ref: string | null }>>;
+  } = {},
+) {
   const insertCalls: Array<{ table: unknown; rows: unknown[] }> = [];
   const insert = vi.fn((table: unknown) => ({
     values: (value: unknown | unknown[]) => {
@@ -43,7 +51,12 @@ function buildTx(opts: { existingInvoices?: Array<{ id: string; documentId: stri
     },
   }));
   const del = vi.fn(() => ({ where: () => Promise.resolve(undefined) }));
-  const execute = vi.fn().mockResolvedValue(undefined);
+  const dialect = new PgDialect();
+  const execute = vi.fn(async (query: SQL) =>
+    dialect.sqlToQuery(query).sql.includes('as old_ref')
+      ? (opts.changedOverlays?.shift() ?? [])
+      : [],
+  );
   const select = vi.fn(() => ({
     from: () => ({ where: () => Promise.resolve(opts.existingInvoices ?? []) }),
   }));
@@ -114,6 +127,8 @@ describe('finance audit (§B.1)', () => {
     const { upsertInvoicesBatch } = await import('./finance.service');
     const { tx, insertCalls } = buildTx({
       existingInvoices: [{ id: 'susii-inv-1', documentId: 'F001-1' }],
+      // The first run changes the overlay; the repeat finds nothing different.
+      changedOverlays: [[{ id: 'susii-inv-1', old_ref: null }], []],
     });
 
     const incoming = invoiceFixture({
@@ -127,14 +142,16 @@ describe('finance audit (§B.1)', () => {
 
     expect(insertCalls.find((c) => c.table === finInvoices)).toBeUndefined();
     expect(tx.delete).not.toHaveBeenCalled();
-    const auditCall = insertCalls.find((c) => c.table === docAuditLog);
-    expect(auditCall?.rows).toEqual([
-      expect.objectContaining({
-        refType: 'fin_invoice',
-        refId: 'susii-inv-1',
-        op: 'update',
-        actorName: 'connector:sunat-sire',
-      }),
+    const auditCalls = insertCalls.filter((c) => c.table === docAuditLog);
+    expect(auditCalls.map((c) => c.rows)).toEqual([
+      [
+        expect.objectContaining({
+          refType: 'fin_invoice',
+          refId: 'susii-inv-1',
+          op: 'update',
+          actorName: 'connector:sunat-sire',
+        }),
+      ],
     ]);
   });
 
