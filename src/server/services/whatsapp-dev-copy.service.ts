@@ -36,6 +36,12 @@ function hashPayload(input: DevCopyText): string {
     .digest('hex');
 }
 
+/** A gateway of another organisation holding the number's primary claim (at most one row). */
+function foreignHolder(number: SQL | string, devGateway: SQL) {
+  return sql`select hg.org_id from whatsapp_number_claims h join gateway hg on hg.id = h.gateway_id
+    where h.number = ${number} and hg.org_id is distinct from ${devGateway}.org_id`;
+}
+
 /**
  * The one admission rule for a dev copy, checked at the claim and on every later use:
  * no gateway in another organisation holds the number's primary claim (same
@@ -43,38 +49,61 @@ function hashPayload(input: DevCopyText): string {
  * left, a confirmed copy stays isolated (FR-002).
  */
 function holderAdmits(number: SQL | string, devGateway: SQL) {
-  return sql`not exists (
-    select 1 from whatsapp_number_claims h join gateway hg on hg.id = h.gateway_id
-    where h.number = ${number} and hg.org_id is distinct from ${devGateway}.org_id
-  )`;
+  return sql`not exists (${foreignHolder(number, devGateway)})`;
 }
 
+/** `refusingOrgId` is the other organisation whose holder refused this very decision
+ *  (spec 199 FR-002b), read in the statement that decided; null for any other outcome. */
+export type DevCopyDecision = { granted: boolean; refusingOrgId: string | null };
+
 /** Grant beside an existing production claim. Never UPDATE the incumbent. */
-export async function claimDevCopy(db: Db, gatewayId: string, number: string, accountId: string) {
+export async function claimDevCopy(
+  db: Db,
+  gatewayId: string,
+  number: string,
+  accountId: string,
+): Promise<DevCopyDecision> {
   // Read and lock the production claimant in the same statement that grants.
   // A second candidate that loses either unique constraint cannot acquire the slot.
-  const rows = await db.execute<{ org_id: string | null; primary_gateway_id: string }>(sql`
-    with incumbent as (
+  // The insert admits only when `refusal` is empty, so a refusal and its reason
+  // come from one snapshot.
+  const rows = await db.execute<{
+    org_id: string | null;
+    primary_gateway_id: string | null;
+    granted: boolean;
+    cross_org: boolean;
+    refusing_org_id: string | null;
+  }>(sql`
+    with dev as (
+      select id, org_id from gateway where id = ${gatewayId}::uuid and channel = 'dev'
+    ), incumbent as (
       select c.gateway_id, prd.org_id
       from whatsapp_number_claims c join gateway prd on prd.id = c.gateway_id
       where c.number = ${number} and prd.channel = 'prd'
       for share of c, prd
+    ), refusal as (
+      select f.org_id from dev cross join lateral (${foreignHolder(number, sql`dev`)}) f
     ), inserted as (
       insert into whatsapp_dev_copy_claims (number, gateway_id, account_id)
       select ${number}, dev.id, ${accountId}
-      from gateway dev cross join incumbent
-      where dev.id = ${gatewayId}::uuid and dev.channel = 'dev'
-        and ${holderAdmits(number, sql`dev`)}
+      from dev cross join incumbent
+      where not exists (select 1 from refusal)
       on conflict do nothing returning number
     )
-    select org_id, gateway_id as primary_gateway_id from incumbent cross join inserted
+    select i.org_id, i.gateway_id as primary_gateway_id,
+      exists (select 1 from inserted) as granted,
+      exists (select 1 from refusal) as cross_org,
+      (select org_id from refusal limit 1) as refusing_org_id
+    from (select 1) one left join incumbent i on true
   `);
-  if (rows.length === 0) {
+  const decided = rows[0];
+  if (decided?.cross_org) return { granted: false, refusingOrgId: decided.refusing_org_id };
+  if (!decided?.granted) {
     // A request retried by the very same candidate is idempotent. New QR attempts
     // always use a different slot, so they cannot use this response.
     return checkDevCopy(db, gatewayId, number, accountId);
   }
-  const { org_id: orgId, primary_gateway_id: primaryGatewayId } = rows[0];
+  const { org_id: orgId, primary_gateway_id: primaryGatewayId } = decided;
   if (orgId) {
     const masked = `…${number.slice(-3)}`;
     try {
@@ -98,17 +127,28 @@ export async function claimDevCopy(db: Db, gatewayId: string, number: string, ac
       console.warn('[whatsapp/dev-copy] informational notice not recorded');
     }
   }
-  return true;
+  return { granted: true, refusingOrgId: null };
 }
 
-export async function checkDevCopy(db: Db, gatewayId: string, number: string, accountId: string) {
-  const rows = await db.execute(sql`
-    select 1 from whatsapp_dev_copy_claims c join gateway g on g.id = c.gateway_id
+export async function checkDevCopy(
+  db: Db,
+  gatewayId: string,
+  number: string,
+  accountId: string,
+): Promise<DevCopyDecision> {
+  const rows = await db.execute<{ held: boolean; org_id: string | null }>(sql`
+    select f.held is not null as held, f.org_id
+    from whatsapp_dev_copy_claims c join gateway g on g.id = c.gateway_id
+    left join lateral (
+      select true as held, x.org_id from (${foreignHolder(sql`c.number`, sql`g`)}) x limit 1
+    ) f on true
     where c.number = ${number} and c.gateway_id = ${gatewayId}::uuid
       and c.account_id = ${accountId} and g.channel = 'dev'
-      and ${holderAdmits(sql`c.number`, sql`g`)}
   `);
-  return rows.length === 1;
+  if (rows.length !== 1) return { granted: false, refusingOrgId: null };
+  return rows[0].held
+    ? { granted: false, refusingOrgId: rows[0].org_id }
+    : { granted: true, refusingOrgId: null };
 }
 
 export async function releaseDevCopy(db: Db, gatewayId: string, number: string, accountId: string) {

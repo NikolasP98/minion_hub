@@ -583,6 +583,8 @@ try {
     );
   await copyCount(0);
   // One critical notice per side, deduplicated across the retry, masked to the last digits.
+  // The alerts finish after the refusal is answered.
+  await expect.poll(async () => (await criticalNotices()).length).toBe(2);
   const devRefusal = await criticalNotices();
   assert.deepEqual(
     devRefusal.map((notice) => [notice.org_id, notice.dedupe_key]).sort(),
