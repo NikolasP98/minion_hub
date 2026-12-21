@@ -1,4 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import {
+  GET as listRoute,
+  POST as subscribeRoute,
+} from '../../routes/api/shared-identities/+server';
+import { DELETE as unsubscribeRoute } from '../../routes/api/shared-identities/[identityId]/+server';
+import {
+  GET as adminListRoute,
+  POST as adminRoute,
+} from '../../routes/api/shared-identities/manage/+server';
+import { load as loadConnections } from '../../routes/(app)/account/connections/+page.server';
+import { googleWorkspaceAvailability } from './google-workspace-policy';
+
+vi.mock('./google-workspace-policy', { spy: true });
 
 // shared-identity.service talks to Supabase via `supabaseAdmin()` query chains
 // plus two credential getters imported directly. Mock all three the same way
@@ -14,6 +27,8 @@ vi.mock('./identity.service', () => ({
 const getGoogleCredentialFromSupabase = vi.fn();
 vi.mock('./supabase-credential', () => ({
   getGoogleCredentialFromSupabase: (...args: unknown[]) => getGoogleCredentialFromSupabase(...args),
+  listOAuthIdentitiesFromSupabase: async () => [],
+  listChannelIdentitiesFromSupabase: async () => [],
 }));
 
 // Table fixtures + a tiny filter engine that actually applies the recorded
@@ -21,6 +36,8 @@ vi.mock('./supabase-credential', () => ({
 // stops passing an org filter rather than because the mock special-cased it.
 type Row = Record<string, unknown>;
 let fixtures: Record<string, Row[]> = {};
+const writes = vi.fn();
+const reads = vi.fn();
 
 function applyChain(rows: Row[], methods: unknown[][]): Row[] {
   let result = rows;
@@ -28,6 +45,9 @@ function applyChain(rows: Row[], methods: unknown[][]): Row[] {
     if (op === 'eq') {
       const [col, val] = args as [string, unknown];
       result = result.filter((r) => r[col] === val);
+    } else if (op === 'neq') {
+      const [col, val] = args as [string, unknown];
+      result = result.filter((r) => r[col] !== val);
     } else if (op === 'in') {
       const [col, vals] = args as [string, unknown[]];
       const set = new Set(vals);
@@ -39,20 +59,18 @@ function applyChain(rows: Row[], methods: unknown[][]): Row[] {
 
 function makeAdmin() {
   function from(table: string) {
+    reads(table);
     const methods: unknown[][] = [];
     const handler: ProxyHandler<object> = {
       get(_t, prop: string) {
         if (prop === 'then') {
           return (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) =>
-            Promise.resolve({ data: applyChain(fixtures[table] ?? [], methods), error: null }).then(
-              res,
-              rej,
-            );
+            Promise.resolve(readResult()).then(res, rej);
         }
         if (prop === 'maybeSingle') {
           return () => {
-            const rows = applyChain(fixtures[table] ?? [], methods);
-            return Promise.resolve({ data: rows[0] ?? null, error: null });
+            const result = readResult();
+            return Promise.resolve({ data: result.data[0] ?? null, error: null });
           };
         }
         return (...args: unknown[]) => {
@@ -61,6 +79,23 @@ function makeAdmin() {
         };
       },
     };
+    function readResult() {
+      const rows = applyChain(fixtures[table] ?? [], methods);
+      const mutation = methods.find(([op]) => ['delete', 'upsert', 'update'].includes(String(op)));
+      if (mutation) {
+        writes(
+          table,
+          mutation,
+          methods.filter(([op]) => op === 'eq'),
+        );
+        if (mutation[0] === 'delete') {
+          fixtures[table] = (fixtures[table] ?? []).filter((row) => !rows.includes(row));
+        } else if (mutation[0] === 'update') {
+          rows.forEach((row) => Object.assign(row, mutation[1]));
+        }
+      }
+      return { data: rows, error: null };
+    }
     const proxy: Record<string, unknown> = new Proxy({}, handler);
     return proxy;
   }
@@ -69,7 +104,11 @@ function makeAdmin() {
 
 vi.mock('$server/supabase', () => ({ supabaseAdmin: () => makeAdmin() }));
 
-import { listAvailableSharedIdentities, resolveFeedGoogleCredentials } from './shared-identity.service';
+import {
+  listAvailableSharedIdentities,
+  listOrgSubscriptionEdges,
+  resolveFeedGoogleCredentials,
+} from './shared-identity.service';
 
 const ORG_B = 'bbbbbbbb-0000-0000-0000-000000000002';
 const ORG_A = 'aaaaaaaa-0000-0000-0000-000000000001';
@@ -80,6 +119,7 @@ const STRANGER = '99999999-0000-0000-0000-000000000009';
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(googleWorkspaceAvailability).mockReturnValue({ gmail: true, calendar: true });
   // Subscriber belongs to BOTH orgs. Identity id-a is shared/subscribed only
   // in orgA; id-b only in orgB. Any test scoping to orgB must never surface
   // id-a — that's the cross-tenant leak this fix closes.
@@ -95,7 +135,9 @@ beforeEach(() => {
         id: 'id-b',
         user_id: OWNER_B,
         provider: 'google',
-        external_id: 'ownerb@x.com',
+        external_id: 'owner-b@example.test',
+        secret_ciphertext: 'opaque-synthetic-grant',
+        secret_iv: 'synthetic-iv',
         display_name: 'B Identity',
         shareable: true,
       },
@@ -103,13 +145,13 @@ beforeEach(() => {
         id: 'id-a',
         user_id: OWNER_A,
         provider: 'google',
-        external_id: 'ownera@x.com',
+        external_id: 'owner-a@example.test',
         display_name: 'A Identity',
         shareable: true,
       },
     ],
     profiles: [
-      { id: OWNER_B, display_name: 'Owner B' },
+      { id: OWNER_B, display_name: 'Owner B', account_type: 'service' },
       { id: OWNER_A, display_name: 'Owner A' },
     ],
     identity_subscriptions: [
@@ -138,11 +180,20 @@ describe('resolveFeedGoogleCredentials', () => {
       ownerId === OWNER_B ? { email: 'ownerb@x.com', adc: { type: 'authorized_user' } } : null,
     );
 
-    const result = await resolveFeedGoogleCredentials({ db: {} as never, tenantId: ORG_B }, SUB, ORG_B);
+    const result = await resolveFeedGoogleCredentials(
+      { db: {} as never, tenantId: ORG_B },
+      SUB,
+      ORG_B,
+    );
 
     expect(result).toEqual([
       { email: 'me@x.com', adc: { type: 'authorized_user' }, shared: false },
-      { email: 'ownerb@x.com', adc: { type: 'authorized_user' }, shared: true, ownerName: 'Owner B' },
+      {
+        email: 'ownerb@x.com',
+        adc: { type: 'authorized_user' },
+        shared: true,
+        ownerName: 'Owner B',
+      },
     ]);
     expect(getGoogleCredentialFromSupabase).not.toHaveBeenCalledWith(OWNER_A);
   });
@@ -152,7 +203,161 @@ describe('resolveFeedGoogleCredentials', () => {
 
     const result = await resolveFeedGoogleCredentials({ db: {} as never, tenantId: ORG_B }, SUB);
 
-    expect(result).toEqual([{ email: 'me@x.com', adc: { type: 'authorized_user' }, shared: false }]);
+    expect(result).toEqual([
+      { email: 'me@x.com', adc: { type: 'authorized_user' }, shared: false },
+    ]);
     expect(getGoogleCredentialFromSupabase).not.toHaveBeenCalled();
   });
+});
+
+const paused = { gmail: false, calendar: false };
+const otherIdentity = {
+  id: 'id-other',
+  user_id: OWNER_B,
+  provider: 'outlook',
+  external_id: 'outlook-fixture@example.test',
+  display_name: 'Other inbox',
+  shareable: true,
+};
+const requestLocals = {
+  user: { id: SUB, supabaseId: SUB, role: 'admin' },
+  orgId: ORG_B,
+  tenantCtx: { tenantId: ORG_B },
+};
+
+function routeEvent(body?: unknown, method = body === undefined ? 'GET' : 'POST') {
+  return {
+    locals: requestLocals,
+    request: new Request('https://hub.fixture.test', {
+      method,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }),
+    url: new URL(`https://hub.fixture.test/?profileId=${OWNER_B}`),
+    params: { identityId: 'id-b' },
+  } as unknown as Parameters<typeof listRoute>[0];
+}
+
+it.each([paused, { gmail: true, calendar: false }, { gmail: false, calendar: true }])(
+  'redacts and denies admission to the indivisible Google feed when availability is %j',
+  async (availability) => {
+    vi.mocked(googleWorkspaceAvailability).mockReturnValue(availability);
+    const hiddenGoogleIdentity = {
+      ...fixtures.user_identities[0],
+      id: 'id-new',
+      external_id: 'new-paused-mailbox@example.test',
+      display_name: 'Hidden mailbox name',
+    };
+    fixtures.user_identities.push(otherIdentity, hiddenGoogleIdentity, {
+      ...hiddenGoogleIdentity,
+      id: 'id-unshared',
+      shareable: false,
+    });
+    fixtures.identity_subscriptions.push(
+      { identity_id: 'id-other', subscriber_profile_id: SUB, organization_id: ORG_B },
+      { identity_id: 'id-new', subscriber_profile_id: STRANGER, organization_id: ORG_B },
+    );
+    const originalRows = structuredClone(fixtures.user_identities);
+    const originalSubscriptions = structuredClone(fixtures.identity_subscriptions);
+    const listed = await (await listRoute(routeEvent())).json();
+    const page = await loadConnections({
+      locals: requestLocals,
+      depends: vi.fn(),
+    } as unknown as Parameters<typeof loadConnections>[0]);
+
+    expect(page?.sharedIdentities).toEqual(listed.available);
+    expect(listed.available).toEqual([
+      { identityId: 'id-b', subscribed: true, revokeOnly: true },
+      expect.objectContaining({ identityId: 'id-other', provider: 'outlook' }),
+    ]);
+    const admin = await (await adminListRoute(routeEvent())).json();
+    expect(admin.identities).toEqual([
+      { id: 'id-b', shareable: true, revokeOnly: true },
+      expect.objectContaining({ id: 'id-other', provider: 'outlook' }),
+      { id: 'id-new', shareable: true, revokeOnly: true },
+    ]);
+    expect(await listOrgSubscriptionEdges({ db: {} as never, tenantId: ORG_B })).toEqual([
+      { ownerProfileId: OWNER_B, subscriberProfileId: SUB },
+    ]);
+
+    for (const identityId of ['id-new', 'id-b', 'id-unshared']) {
+      await expect(subscribeRoute(routeEvent({ identityId }))).rejects.toMatchObject({
+        status: 400,
+      });
+      await expect(
+        adminRoute(routeEvent({ kind: 'shareable', identityId, shareable: true })),
+      ).rejects.toMatchObject({ status: 400 });
+    }
+
+    reads.mockClear();
+    expect(
+      await resolveFeedGoogleCredentials({ db: {} as never, tenantId: ORG_B }, SUB, ORG_B),
+    ).toEqual([]);
+    expect(reads).not.toHaveBeenCalled();
+    expect(writes).not.toHaveBeenCalled();
+    expect(getGoogleCredential).not.toHaveBeenCalled();
+    expect(getGoogleCredentialFromSupabase).not.toHaveBeenCalled();
+    expect(fixtures.user_identities).toEqual(originalRows);
+    expect(fixtures.identity_subscriptions).toEqual(originalSubscriptions);
+  },
+);
+
+it('preserves scoped revoke, unshare and non-Google changes while Google is paused', async () => {
+  vi.mocked(googleWorkspaceAvailability).mockReturnValue(paused);
+  fixtures.user_identities.push(otherIdentity, {
+    ...otherIdentity,
+    id: 'id-other-unshared',
+    shareable: false,
+  });
+  const existingOtherSubscriber = {
+    identity_id: 'id-b',
+    subscriber_profile_id: STRANGER,
+    organization_id: ORG_B,
+  };
+  fixtures.identity_subscriptions.push(existingOtherSubscriber);
+  const initialIdentity = { ...fixtures.user_identities[0] };
+  expect((await unsubscribeRoute(routeEvent(undefined, 'DELETE'))).status).toBe(200);
+  expect(fixtures.identity_subscriptions).toEqual([
+    { identity_id: 'id-a', subscriber_profile_id: SUB, organization_id: ORG_A },
+    existingOtherSubscriber,
+  ]);
+
+  expect(
+    (await adminRoute(routeEvent({ kind: 'shareable', identityId: 'id-b', shareable: false })))
+      .status,
+  ).toBe(200);
+  const { shareable, updated_at: updatedAt, ...stored } = fixtures.user_identities[0];
+  const { shareable: _initialFlag, ...original } = initialIdentity;
+  expect(stored).toEqual(original);
+  expect(fixtures.identity_subscriptions).toEqual([
+    { identity_id: 'id-a', subscriber_profile_id: SUB, organization_id: ORG_A },
+  ]);
+  expect(shareable).toBe(false);
+  expect(updatedAt).toEqual(expect.any(String));
+
+  expect((await subscribeRoute(routeEvent({ identityId: 'id-other' }))).status).toBe(200);
+  expect(writes).toHaveBeenCalledWith(
+    'identity_subscriptions',
+    [
+      'upsert',
+      {
+        identity_id: 'id-other',
+        subscriber_profile_id: SUB,
+        organization_id: ORG_B,
+      },
+      { onConflict: 'identity_id,subscriber_profile_id' },
+    ],
+    [],
+  );
+  expect(
+    (
+      await adminRoute(
+        routeEvent({ kind: 'shareable', identityId: 'id-other-unshared', shareable: true }),
+      )
+    ).status,
+  ).toBe(200);
+  expect(
+    fixtures.user_identities.find((identity) => identity.id === 'id-other-unshared')?.shareable,
+  ).toBe(true);
+  expect(getGoogleCredential).not.toHaveBeenCalled();
+  expect(getGoogleCredentialFromSupabase).not.toHaveBeenCalled();
 });

@@ -8,9 +8,8 @@ import {
 
 /**
  * GET  /api/shared-identities            → { available: AvailableSharedIdentity[] }
- *   Shared identities the current user may opt into (each flagged `subscribed`),
- *   scoped to the caller's ACTIVE org (`locals.orgId`) — never any org they
- *   merely belong to.
+ *   Available inboxes and revoke-only controls for paused subscriptions,
+ *   scoped to the caller's active organization.
  * POST /api/shared-identities { identityId } → { ok: true }
  *   Subscribe the current user (availability re-validated server-side, same
  *   active-org scope).
