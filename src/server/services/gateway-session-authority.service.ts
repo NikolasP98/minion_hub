@@ -59,8 +59,9 @@ export interface LockedPolicy extends Record<string, unknown> {
   canonicalKey: string;
   actions: readonly Operation[];
   delegationRef: string | null;
-  notBefore: Date | string;
-  expiresAt: Date | string;
+  /** PostgreSQL timestamp text preserves precision across the policy boundary. */
+  notBefore: string;
+  expiresAt: string;
   revoked: boolean;
 }
 /** No implementation is supplied in shipping composition. A policy provider owns
@@ -147,6 +148,8 @@ type Certificate = Omit<SessionInput, 'requestId' | 'expectedGeneration'> & {
   generation: string;
   certifierId: string;
   delegationRef: string | null;
+  lastRequestId: string;
+  lastRequestDigest: string;
 };
 export interface SessionReceipt {
   version: 1;
@@ -203,7 +206,8 @@ function predicate(s: Scope) {
 const certificateColumns = sql`logical_gateway_id::text as "gatewayId",environment,canonical_key as "canonicalKey",session_id as "sessionId",
   owner_org_id::text as "ownerOrgId",personal_owner_profile_id::text as "personalOwnerProfileId",storage_domain_id as "storageDomainId",
   storage_incarnation as "storageIncarnation",transcript_locator as "transcriptLocator",generation::text as generation,state,
-  certification_receipt as "certificationReceipt",certifier_id::text as "certifierId",delegation_ref as "delegationRef",provenance`;
+  certification_receipt as "certificationReceipt",certifier_id::text as "certifierId",delegation_ref as "delegationRef",provenance,
+  last_request_id as "lastRequestId",last_request_digest as "lastRequestDigest"`;
 function mapError(error: unknown): RefusalCode {
   if (error instanceof Refusal) return error.code;
   if (error instanceof OperatorAuthorityError)
@@ -220,11 +224,7 @@ async function placements(tx: CoreTx, orgs: string[], gatewayId: string) {
     if (!row) refuse('not-placed');
   }
 }
-function policyValid(
-  policy: LockedPolicy | null,
-  s: PolicySelector,
-  at: Date,
-): policy is LockedPolicy {
+function policyValid(policy: LockedPolicy | null, s: PolicySelector): policy is LockedPolicy {
   return (
     !!policy &&
     bytes(200).safeParse(policy.policyId).success &&
@@ -237,14 +237,25 @@ function policyValid(
     policy.actions.includes(s.action) &&
     !policy.revoked &&
     (policy.kind === 'owner' ||
-      (policy.kind === 'delegate' && bytes(200).safeParse(policy.delegationRef).success)) &&
-    new Date(policy.notBefore).getTime() <= at.getTime() &&
-    at.getTime() < new Date(policy.expiresAt).getTime()
+      (policy.kind === 'delegate' && bytes(200).safeParse(policy.delegationRef).success))
   );
 }
-async function clock(tx: CoreTx) {
-  const [row] = await tx.execute<{ at: Date }>(sql`select clock_timestamp() as at`);
-  return new Date(row.at);
+async function policyClock(tx: CoreTx, policy: LockedPolicy): Promise<string> {
+  const [row] = await tx.execute<{
+    at: string;
+    eligible: boolean;
+  }>(sql`with sampled as materialized (select clock_timestamp() as checked_at)
+    select to_char(checked_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at,
+      (${policy.notBefore}::timestamptz <= checked_at and checked_at < ${policy.expiresAt}::timestamptz) as eligible from sampled`);
+  if (!row?.eligible) refuse('uncertified-delegate');
+  return row.at;
+}
+async function expiresAfter(tx: CoreTx, expiry: string, at?: string): Promise<boolean> {
+  const instant = at === undefined ? sql`clock_timestamp()` : sql`${at}::timestamptz`;
+  const [row] = await tx.execute<{ valid: boolean }>(
+    sql`select ${expiry}::timestamptz > ${instant} as valid`,
+  );
+  return row?.valid === true;
 }
 async function admitted<T>(
   host: object,
@@ -307,8 +318,8 @@ async function admitted<T>(
       canonicalKey: s.canonicalKey,
     };
     const locked = await deps.readLockedPolicy(tx, selector);
-    if (!locked || !policyValid(locked.snapshot, selector, await clock(tx)))
-      refuse('uncertified-delegate');
+    if (!locked || !policyValid(locked.snapshot, selector)) refuse('uncertified-delegate');
+    await policyClock(tx, locked.snapshot);
     const original = canonicalJson(locked.snapshot);
     const final = async () => {
       const nowRequired = await currentGrantees();
@@ -320,10 +331,9 @@ async function admitted<T>(
         if (!active) refuse('not-placed');
       }
       const current = await locked.validateBeforeCommit();
-      const at = await clock(tx);
-      if (!policyValid(current, selector, at) || canonicalJson(current) !== original)
+      if (!policyValid(current, selector) || canonicalJson(current) !== original)
         refuse('uncertified-delegate');
-      return at.toISOString();
+      return policyClock(tx, current);
     };
     return work(tx, locked.snapshot, identity.actorId, final);
   });
@@ -398,6 +408,8 @@ async function mutate(
             generation: nextGeneration,
             certifierId: actorId,
             delegationRef: policy.delegationRef,
+            lastRequestId: value.requestId,
+            lastRequestDigest: hash,
           };
         } else {
           if (!record) refuse('unknown-resource');
@@ -407,7 +419,7 @@ async function mutate(
               refuse(record.state === 'held' ? 'held-resource' : 'revoked-resource');
             if (
               value.granteeOrgId === value.ownerOrgId ||
-              new Date(value.expiresAt) <= (await clock(tx))
+              !(await expiresAfter(tx, value.expiresAt))
             )
               refuse('invalid-input');
             const matches = await tx.execute<{ grantId: string }>(
@@ -440,7 +452,7 @@ async function mutate(
         const checkedAt = await final();
         if (
           operation === 'certifySessionGrant' &&
-          new Date((input as GrantInput).expiresAt).getTime() <= Date.parse(checkedAt)
+          !(await expiresAfter(tx, (input as GrantInput).expiresAt, checkedAt))
         )
           refuse('invalid-input');
         const receipt: SessionReceipt = {
@@ -573,7 +585,7 @@ async function read(
             return { status: record.state };
           }
           const grants = await current.execute<Record<string, unknown>>(
-            sql`select grant_id as "grantId",grantee_org_id::text as "granteeOrgId",subject_id as "subjectId",resource_type as "resourceType",actions,fields,expires_at as "expiresAt",revoked,certification_receipt as "certificationReceipt" from ${relation(deps, 'gateway_session_authority_grants')} where ${predicate(s)} order by grant_id for share`,
+            sql`select logical_gateway_id::text as "gatewayId",environment,canonical_key as "canonicalKey",owner_org_id::text as "ownerOrgId",grant_id as "grantId",grantee_org_id::text as "granteeOrgId",subject_id as "subjectId",resource_type as "resourceType",actions,fields,expires_at::text as "expiresAt",revoked,certification_receipt as "certificationReceipt" from ${relation(deps, 'gateway_session_authority_grants')} where ${predicate(s)} order by grant_id for share`,
           );
           // Historical grants are returned only to the admitted certifier; eligibility
           // of any grantee remains a separate L2 decision, never a permit here.

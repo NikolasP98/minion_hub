@@ -214,7 +214,7 @@ beforeAll(async () => {
         actor_id::text as "actorId",owner_org_id::text as "ownerOrgId",gateway_id::text as "gatewayId",
         environment, case when ${selector.canonicalKey}=any(canonical_keys) then ${selector.canonicalKey} else '' end as "canonicalKey",kind,delegation_ref as "delegationRef",revoked,
         actions,
-        not_before as "notBefore",expires_at as "expiresAt" from `;
+        not_before::text as "notBefore",expires_at::text as "expiresAt" from `;
       const from = sql.raw(`${schema}.fixture_policy`);
       const read = async () => {
         const [row] = await tx.execute<LockedPolicy>(
@@ -294,6 +294,7 @@ describe('gateway session authority', () => {
         sessionId: input.sessionId,
         transcriptLocator: input.transcriptLocator,
         generation: '1',
+        lastRequestId: input.requestId,
       },
     });
     const [other] = await reader.unsafe(
