@@ -69,8 +69,11 @@ export const PUT: RequestHandler = async ({ locals, params, request }) => {
   const newlyArmed =
     followUp.enabled &&
     (previous.data?.enabled !== true || followUp.accountId !== previous.data.accountId);
+  const selectingAccount = !!followUp.accountId && followUp.accountId !== previous.data?.accountId;
+  const requiresAdmission = newlyArmed || selectingAccount;
+  if (requiresAdmission && !(await automationChannelsAllowed(ctx, ['whatsapp'])))
+    return pluginDisabledResponse();
   if (newlyArmed) {
-    if (!(await automationChannelsAllowed(ctx, ['whatsapp']))) return pluginDisabledResponse();
     const catalog = await getChannelCatalog(ctx);
     if (!catalog) return json({ error: 'gateway_unavailable' }, { status: 503 });
     const ok = catalog.accounts.some(
@@ -78,10 +81,11 @@ export const PUT: RequestHandler = async ({ locals, params, request }) => {
     );
     if (!ok) return json({ error: 'account_not_available' }, { status: 400 });
   }
-  const stored = followUp.enabled
+  const compareAndSet = followUp.enabled || selectingAccount;
+  const stored = compareAndSet
     ? await setFollowUp(ctx, id, followUp, { followUp: door.followUp })
     : await setFollowUp(ctx, id, followUp);
-  if (!stored && followUp.enabled) return json({ code: 'door_changed' }, { status: 409 });
+  if (!stored && compareAndSet) return json({ code: 'door_changed' }, { status: 409 });
   if (!stored) throw error(404, 'Not found');
   try {
     const projected = await projectDoorFollowUp(ctx, { ...door, followUp: stored });

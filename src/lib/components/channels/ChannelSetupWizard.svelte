@@ -47,8 +47,8 @@
   let verifying = $state(false);
   let verifyError = $state<string | null>(null);
   let verified = $state<
-    | { kind: 'telegram'; username: string; firstName: string; id: number }
-    | { kind: 'discord'; username: string; appName?: string; id: string }
+    | { kind: 'telegram'; username: string; firstName: string; id: number; token: string }
+    | { kind: 'discord'; username: string; appName?: string; id: string; token: string }
     | { kind: 'whatsapp'; phone: string }
     | null
   >(null);
@@ -69,7 +69,13 @@
   let dmPolicy = $state<DmPolicy>(defaultDmPolicy(intent, channelType));
 
   // Step 3 state
-  let committedChannel = $state<{ id: string; label: string } | null>(null);
+  type SetupAttempt = {
+    isCurrent: () => boolean;
+    accountId: string;
+    label: string;
+    patch: Record<string, unknown>;
+  };
+  let committedChannel = $state.raw<(SetupAttempt & { id: string }) | null>(null);
   let committing = $state(false);
   let retired = false;
   onDestroy(() => {
@@ -77,17 +83,18 @@
   });
 
   async function verifyTelegram() {
+    const verifiedToken = token;
     verifying = true;
     verifyError = null;
     try {
-      const res = (await sendRequest('channels.telegram.validateToken', { token })) as
+      const res = (await sendRequest('channels.telegram.validateToken', { token: verifiedToken })) as
         | { ok: boolean; bot?: { id: number; username: string; firstName: string }; error?: string }
         | undefined;
       if (!res?.ok || !res.bot) {
         verifyError = res?.error ?? m.channelWizard_tokenInvalid();
         return;
       }
-      verified = { kind: 'telegram', ...res.bot };
+      verified = { kind: 'telegram', ...res.bot, token: verifiedToken };
       label = res.bot.username;
     } catch (e) {
       verifyError = (e as Error).message ?? m.channelWizard_tokenInvalid();
@@ -97,10 +104,11 @@
   }
 
   async function verifyDiscord() {
+    const verifiedToken = token;
     verifying = true;
     verifyError = null;
     try {
-      const res = (await sendRequest('channels.discord.validateToken', { token })) as
+      const res = (await sendRequest('channels.discord.validateToken', { token: verifiedToken })) as
         | {
             ok: boolean;
             bot?: { id: string; username: string };
@@ -117,6 +125,7 @@
         id: res.bot.id,
         username: res.bot.username,
         appName: res.application?.name,
+        token: verifiedToken,
       };
       label = res.bot.username;
     } catch (e) {
@@ -159,13 +168,33 @@
     return !!(await loadBaseHash());
   }
 
-  async function commitVerified(verifiedAccount: NonNullable<typeof verified>) {
+  function setupAttempt(verifiedAccount: NonNullable<typeof verified>): SetupAttempt {
     const owner = captureChannelConfigOwner(channelType);
     const selectedServer = serverId;
     const selectedType = channelType;
-    const savedLabel = committedChannel?.label ?? label;
-    const isCurrent = () =>
-      !retired && owner() && selectedServer === serverId && selectedType === channelType;
+    const selectedIntent = intent;
+    const accountId =
+      verifiedAccount.kind === 'whatsapp' ? verifiedAccount.phone : String(verifiedAccount.id);
+    // Only transport fields belong in gateway.json. The Hub row owns access policy.
+    const accountPatch: Record<string, unknown> = { name: label };
+    if (verifiedAccount.kind === 'telegram') accountPatch.botToken = verifiedAccount.token;
+    if (verifiedAccount.kind === 'discord') accountPatch.token = verifiedAccount.token;
+    return {
+      isCurrent: () =>
+        !retired &&
+        owner() &&
+        selectedServer === serverId &&
+        selectedType === channelType &&
+        selectedIntent === intent,
+      accountId,
+      label,
+      patch: { channels: { [selectedType]: { accounts: { [accountId]: accountPatch } } } },
+    };
+  }
+
+  async function commitVerified(verifiedAccount: NonNullable<typeof verified>) {
+    const attempt = committedChannel ?? setupAttempt(verifiedAccount);
+    const { isCurrent, accountId, label: savedLabel, patch } = attempt;
     if (!isCurrent()) return;
     const loaded = await ensureBaseHash();
     if (!isCurrent()) return;
@@ -180,13 +209,6 @@
       );
       return;
     }
-    const accountId =
-      verifiedAccount.kind === 'telegram'
-        ? String(verifiedAccount.id)
-        : verifiedAccount.kind === 'discord'
-          ? verifiedAccount.id
-          : verifiedAccount.phone;
-
     // 1) DB create FIRST (access fields live here now — Phase 4). If this fails,
     // no gateway.json account is written, so nothing is left half-configured.
     const { replies, allowFrom, memberAgents } = accessFieldsFor(dmPolicy);
@@ -214,7 +236,7 @@
           throw new Error(data.error ?? `HTTP ${res.status}`);
         }
         if (!isCurrent()) return;
-        committedChannel = { id: data.id, label: savedLabel };
+        committedChannel = { ...attempt, id: data.id };
       }
     } catch (e) {
       if (isCurrent()) toastError('Save failed', e instanceof Error ? e.message : 'Unknown error');
@@ -222,14 +244,7 @@
     }
     if (!isCurrent()) return;
 
-    // 2) gateway.json patch — transport fields ONLY. The gateway account schemas
-    // are strict and use `name` (not `label`) for the display name — an unknown
-    // `label` key is rejected. Access rules (dmPolicy/allowFrom) no longer go
-    // here; they reach the gateway via the channel-publish mirror (above).
-    const accountPatch: Record<string, unknown> = { name: savedLabel };
-    if (verifiedAccount.kind === 'telegram') accountPatch.botToken = token;
-    if (verifiedAccount.kind === 'discord') accountPatch.token = token;
-    const patch = { channels: { [channelType]: { accounts: { [accountId]: accountPatch } } } };
+    // 2) Patch the same verified account for every retry of this Hub row.
     try {
       const result = (await sendRequest('config.patch', {
         raw: JSON.stringify(patch),
@@ -261,6 +276,7 @@
   }
 
   function startVerify() {
+    if (verifying || committedChannel) return;
     if (channelType === 'telegram') verifyTelegram();
     else if (channelType === 'discord') verifyDiscord();
   }
@@ -381,7 +397,13 @@
     <!-- Step 2: Name -->
   {:else if step === 'name'}
     <div class="space-y-3">
-      <Input id="wizard-label" type="text" label="Label" bind:value={label} />
+      <Input
+        id="wizard-label"
+        type="text"
+        label="Label"
+        bind:value={label}
+        disabled={committing || !!committedChannel}
+      />
       {#if mode.asksDmPolicy}
         <div>
           <label
@@ -389,7 +411,13 @@
             for="wizard-dm"
             class="text-xs font-medium text-muted-foreground block mb-1">DM policy</label
           >
-          <Select labelledBy="wizard-dm-label" id="wizard-dm" bind:value={dmPolicy} size="md">
+          <Select
+            labelledBy="wizard-dm-label"
+            id="wizard-dm"
+            bind:value={dmPolicy}
+            size="md"
+            disabled={committing || !!committedChannel}
+          >
             {#if MEMBER_MODE_CHANNELS.includes(channelType)}
               <option value="members">{m.channelWizard_dmMembers()}</option>
             {/if}
@@ -405,7 +433,7 @@
         type="button"
         variant="secondary"
         onclick={() => (step = 'connect')}
-        disabled={committing}
+        disabled={committing || !!committedChannel}
       >
         {m.channelWizard_back()}
       </Button>
@@ -426,7 +454,7 @@
     {/if}
 
     <!-- Step 3: Assign -->
-  {:else if step === 'assign' && committedChannel}
+  {:else if step === 'assign' && committedChannel?.isCurrent()}
     <div>
       <h4 class="text-xs font-semibold uppercase tracking-wider mb-2">
         {m.channelWizard_stepAssign()}

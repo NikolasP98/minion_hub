@@ -274,6 +274,52 @@ it('refuses an Off provision flag and reports a skipped step in the actual SSE r
 });
 
 it.each([
+  ['DEV On, PRD Off', [], ['whatsapp'], 404],
+  ['DEV Off, PRD On', ['whatsapp'], [], 404],
+  ['missing PRD', [], null, 404],
+  ['both On', [], [], 200],
+] as const)(
+  'N1 checks sender selection in a disabled configuration with %s',
+  async (_name, dev, prd, status) => {
+    switches([...dev], prd && [...prd]);
+    h.findRule.mockResolvedValue({ ...rule, channel: 'telegram', accountId: null });
+    h.reminder.mockResolvedValue({
+      ...reminder,
+      enabled: false,
+      channels: [],
+      channel: '',
+      accountId: null,
+    });
+    const stopped = { ...storedFollowUp, enabled: false };
+    h.door.mockResolvedValue({ id, kind: 'form', active: false, followUp: stopped });
+    const replacement = { ...stopped, accountId: 'fixture-other-wa' };
+    h.setFollowUp.mockResolvedValue(replacement);
+    for (const [label, handler, body, method, mutation] of [
+      ['rule move', updateRule, { channel: 'whatsapp' }, 'PATCH', h.update],
+      ['reminder addition', saveReminders, { channels: [sender] }, 'PUT', h.reminderSave],
+      [
+        'legacy reminder swap',
+        saveReminders,
+        { channel: 'whatsapp', accountId: sender.accountId },
+        'PUT',
+        h.reminderSave,
+      ],
+      ['follow-up selection', followUp, replacement, 'PUT', h.setFollowUp],
+    ] as const) {
+      mutation.mockClear();
+      const response = await send(handler, body, method);
+      expect.soft(response.status, label).toBe(status);
+      if (status === 404) {
+        expect.soft(await response.json(), label).toEqual({ code: 'plugin_disabled' });
+        expect.soft(mutation, label).not.toHaveBeenCalled();
+      } else {
+        expect.soft(mutation, label).toHaveBeenCalledOnce();
+      }
+    }
+  },
+);
+
+it.each([
   ['PRD Off', ['whatsapp']],
   ['missing PRD', null],
 ] as const)(
@@ -290,7 +336,7 @@ it.each([
       expect.anything(),
     );
     expect(h.switches).not.toHaveBeenCalled();
-    const doorStop = { ...storedFollowUp, enabled: false, accountId: 'changed-but-disarmed' };
+    const doorStop = { ...storedFollowUp, enabled: false, accountId: '' };
     h.setFollowUp.mockResolvedValue(doorStop);
     const response = await send(followUp, doorStop);
     expect(response.status, 'mixed door stop ' + label).toBe(200);

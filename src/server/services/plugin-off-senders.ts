@@ -87,24 +87,47 @@ export async function loadOffSenderSummary(
   return summarizeOffSenders(off, { ...snapshot, reminder });
 }
 
-/** Compare what the worker would resolve, including an empty array revealing legacy fields. */
-export function reminderChannelsNewlyArmed(
+/** Admission covers newly activated stages and newly selected senders. */
+export function reminderChannelsRequiringAdmission(
   before: SchedReminderConfig,
   patch: ReminderConfigPatch,
 ): string[] {
   const after = { ...before, ...patch };
-  if (!after.enabled) return [];
   const activeStages = new Set(activeReminderStageKeys(before.stages));
   const newStage = activeReminderStageKeys(after.stages).some((key) => !activeStages.has(key));
   const afterSenders = effectiveChannels(after);
-  if (!before.enabled || newStage) return afterSenders.map((sender) => sender.channel);
-  const beforeSenders = effectiveChannels(before);
-  return afterSenders
+  if (after.enabled && (!before.enabled || newStage))
+    return afterSenders.map((sender) => sender.channel);
+
+  const selected = (
+    old: ReturnType<typeof effectiveChannels>,
+    next: ReturnType<typeof effectiveChannels>,
+  ) =>
+    next.filter(
+      (sender) =>
+        !old.some(
+          (prior) =>
+            prior.channel === sender.channel &&
+            (prior.accountId === sender.accountId || !sender.accountId),
+        ),
+    );
+  const additions = selected(effectiveChannels(before), afterSenders);
+  if (patch.channel !== undefined || patch.accountId !== undefined) {
+    additions.push(
+      ...selected(
+        effectiveChannels({ ...before, channels: [] }),
+        effectiveChannels({ ...after, channels: [] }),
+      ),
+    );
+  }
+  // Removing the last array entry can reveal the legacy placeholder with no
+  // account. It cannot send and the removal did not select it.
+  return additions
     .filter(
       (sender) =>
-        !beforeSenders.some(
-          (old) => old.channel === sender.channel && old.accountId === sender.accountId,
-        ),
+        sender.accountId ||
+        patch.channel ||
+        patch.channels?.some((item) => item.channel === sender.channel),
     )
     .map((sender) => sender.channel);
 }

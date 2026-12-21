@@ -507,6 +507,7 @@ async function manifestCells(base: string, persona: Persona, compareLegacy: bool
         status,
         clientRedirect,
         landings: destination === route.pattern ? undefined : [destination],
+        ...manifestControls(route.pattern, persona),
       },
     ];
   });
@@ -517,6 +518,50 @@ function namedCells(persona: Persona): Cell[] {
   return specialPages(persona)
     .filter((cell) => (cell.roles ?? ['admin']).includes(persona.role))
     .map((cell) => ({ ...cell, status: cell.status?.(persona) ?? 200 }));
+}
+
+// Background shell polling and reminder preview requests can stay active after
+// these screens have rendered. Wait for their own usable controls.
+function manifestControls(path: string, persona: Persona): Pick<Cell, 'prepare' | 'verify'> {
+  switch (path) {
+    case '/socials/settings':
+      return {
+        prepare: (page) =>
+          expect(page.getByRole('heading', { name: 'Ads Settings' })).toBeVisible(),
+        verify: async (page) => {
+          await expect(
+            page.getByRole('main').getByRole('link', { name: 'Connect Instagram' }),
+          ).toBeVisible();
+        },
+      };
+    case '/scheduling/reminders':
+      return {
+        prepare: async (page) => {
+          await expect(
+            page.getByRole('heading', { name: 'Notifications', exact: true }),
+          ).toBeVisible();
+          await expect(button(page, 'Add reminder')).toBeVisible();
+        },
+        verify: async (page) => {
+          if (persona.role !== 'staff') await expect(button(page, 'QA-TG-ACCOUNT')).toBeVisible();
+          if (persona.state === 'off') {
+            await expect(page.locator('[data-plugin-still-sends]')).toBeVisible();
+            await expect(button(page, 'QA-OFF-WA-ACCOUNT')).toHaveCount(0);
+          } else {
+            await expect(button(page, 'QA-ON-WA-ACCOUNT')).toBeVisible();
+          }
+        },
+      };
+    case '/channels/whatsapp':
+      return persona.state === 'on'
+        ? {
+            prepare: (page) => expect(page.locator('#wa-chat-title')).toBeVisible(),
+            verify: (page) => expect(button(page, 'New chat')).toBeVisible(),
+          }
+        : {};
+    default:
+      return {};
+  }
 }
 
 async function visitCell(options: Options, persona: Persona, cell: Cell, result: CellResult) {
@@ -566,6 +611,9 @@ async function visitCell(options: Options, persona: Persona, cell: Cell, result:
       result.landed = canonicalPath(url.pathname);
       assert.equal(url.origin, base, 'fixture destination origin');
       const reason = url.searchParams.get('reason');
+      // TODO(handoff): qualify the connected Workforce pages with a synthetic
+      // company fixture. This loopback inventory can only prove the welcome fallback.
+      // Evidence and follow-up: minion-meta#1805 and the Spec 208 W0 handoff.
       if (
         cell.label === 'manifest' &&
         cell.path.startsWith('/workforce/') &&
@@ -589,9 +637,14 @@ async function visitCell(options: Options, persona: Persona, cell: Cell, result:
     assertDestination();
     if (cell.status === 200) {
       phase = 'readiness';
-      if (cell.prepare) await cell.prepare(page, persona);
-      else await page.waitForLoadState('networkidle', { timeout: 15_000 });
-      await ready(page);
+      if (cell.prepare) {
+        await cell.prepare(page, persona);
+        await expect(page.locator('#main-content')).toBeVisible({ timeout: 8000 });
+        if (cell.label !== 'manifest') await ready(page);
+      } else {
+        await page.waitForLoadState('networkidle', { timeout: 15_000 });
+        await ready(page);
+      }
       if (result.fixtureFallback) {
         await visible(page, 'Reason code: ' + result.fixtureFallback);
       }

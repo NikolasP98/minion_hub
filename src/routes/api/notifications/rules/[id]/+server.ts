@@ -30,14 +30,14 @@ export const PATCH: RequestHandler = async ({ locals, params, request }) => {
       ? await getRule(ctx, params.id!)
       : undefined;
   if (current === null) throw error(404);
-  if (
-    current &&
-    (body.enabled ?? current.enabled) &&
-    (!current.enabled ||
-      (body.channel !== undefined && body.channel !== current.channel) ||
-      (body.accountId !== undefined && body.accountId !== current.accountId))
-  ) {
-    if (!(await automationChannelsAllowed(ctx, [body.channel ?? current.channel])))
+  if (current) {
+    const enabling = body.enabled === true && !current.enabled;
+    const moving = body.channel !== undefined && body.channel !== current.channel;
+    const selectingAccount = !!body.accountId && body.accountId !== current.accountId;
+    if (
+      (enabling || moving || selectingAccount) &&
+      !(await automationChannelsAllowed(ctx, [body.channel ?? current.channel]))
+    )
       return pluginDisabledResponse();
   }
   const rule = await updateRule(ctx, params.id!, body, current);

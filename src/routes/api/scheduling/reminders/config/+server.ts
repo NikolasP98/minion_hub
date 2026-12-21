@@ -9,7 +9,7 @@ import { isModuleEnabled } from '$server/services/modules.service';
 import { getReminderConfig, saveReminderConfig } from '$server/services/reminder-config.service';
 import type { ReminderStage, ReminderChannel } from '$server/db/pg-reminders-schema';
 import { normalizeTestPhones, TEST_PHONES_MAX } from '$server/services/reminder-egress';
-import { reminderChannelsNewlyArmed } from '$server/services/plugin-off-senders';
+import { reminderChannelsRequiringAdmission } from '$server/services/plugin-off-senders';
 import { automationChannelsAllowed, pluginDisabledResponse } from '$lib/server/plugin-route-access';
 import type { ReminderConfigPatch } from '$server/services/reminder-config.service';
 
@@ -94,7 +94,9 @@ export const PUT: RequestHandler = async ({ locals, request }) => {
       ? await getReminderConfig(ctx)
       : undefined;
   if (previous) {
-    if (!(await automationChannelsAllowed(ctx, reminderChannelsNewlyArmed(previous, patch))))
+    if (
+      !(await automationChannelsAllowed(ctx, reminderChannelsRequiringAdmission(previous, patch)))
+    )
       return pluginDisabledResponse();
   }
   const saved = previous
