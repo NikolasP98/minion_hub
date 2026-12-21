@@ -6,7 +6,7 @@ import * as m from '$lib/paraglide/messages';
 import { SYSTEM_AUTOMATIONS } from '$lib/automations/system-automations';
 import Page from './+page.svelte';
 
-vi.mock('$lib/components/agents/AutonomousAgentCard.svelte', () => ({ default: () => {} }));
+vi.mock('$lib/components/artifacts/ArtifactCreateModal.svelte', () => ({ default: () => {} }));
 vi.mock('$lib/state/gateway/gateway-data.svelte', () => ({ visibleAgents: { value: [] } }));
 vi.mock('$lib/state/gateway/connection.svelte', () => ({ conn: { connected: false } }));
 vi.mock('$lib/state/config/config.svelte', () => ({
@@ -19,7 +19,19 @@ afterEach(cleanup);
 
 it('renders every catalog resource with its title and scheduled cadence', () => {
   const data = {
-    systemAgents: [{ id: 'synthetic-autonomous-agent' }],
+    systemAgents: [
+      {
+        id: 'scheduling.reminders',
+        source: 'system',
+        name: m.sysagent_reminders_name(),
+        role: m.sysagent_reminders_role(),
+        description: m.sysagent_reminders_desc(),
+        avatarUrl: '/synthetic/reminders.svg',
+        trigger: m.sysagent_reminders_trigger(),
+        managePath: '/scheduling/reminders',
+        status: { enabled: true, state: 'attention', detail: m.sysagent_status_no_account() },
+      },
+    ],
     workforceAgents: [],
     isAdmin: true,
     artifactsByAgent: {},
@@ -35,4 +47,7 @@ it('renders every catalog resource with its title and scheduled cadence', () => 
   expect(view.getByText(m.automation_marketplace_sync_title())).toBeTruthy();
   expect(view.getByText(m.automation_cadence_five_minutes())).toBeTruthy();
   expect(view.getByText(m.automation_cadence_weekly())).toBeTruthy();
+  // The built-in Reminders card also represents Telegram/email configurations.
+  // Its descriptive and missing-sender copy must not assume a specific channel.
+  expect(view.queryAllByText(/\bWhatsApp\b/)).toHaveLength(0);
 });

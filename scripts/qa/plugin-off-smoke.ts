@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync, execFileSync, type ChildProcess } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
+import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
@@ -230,6 +231,10 @@ async function main() {
   const actorIds = new Map<BrowserContext, string>();
   const contexts: BrowserContext[] = [];
   let child: ChildProcess | undefined;
+  let stoppingApp = false;
+  let appExit:
+    | { code: number | null; signal: NodeJS.Signals | null; expected: boolean; stage: string }
+    | undefined;
   let catalogScratch: string | undefined;
   let finance: Awaited<ReturnType<typeof idlePluginProofFinance>> | undefined;
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
@@ -340,6 +345,7 @@ async function main() {
     child = spawn(
       process.execPath,
       [
+        '--max-old-space-size=2048',
         '--disable-warning=DEP0205',
         '--import',
         fileURLToPath(new URL('./plugin-off-loopback.mjs', import.meta.url)),
@@ -370,6 +376,11 @@ async function main() {
         detached: true,
       },
     );
+    child.once('exit', (code, signal) => {
+      appExit = { code, signal, expected: stoppingApp, stage };
+      if (!stoppingApp)
+        process.stderr.write(`Synthetic QA Hub exited unexpectedly: ${JSON.stringify(appExit)}\n`);
+    });
     stage = 'local QA Hub and Chromium';
     await waitForHub(child);
     // Browser request routing disables Chromium's HTTP cache for the entire
@@ -1084,7 +1095,14 @@ async function main() {
     for (const context of contexts) await cleanup('browser context', () => context.close());
     if (browser) await cleanup('browser', () => browser!.close());
     if (browserDenyProxy) await cleanup('browser deny proxy', browserDenyProxy.close);
-    if (child?.pid && child.exitCode === null) process.kill(-child.pid, 'SIGTERM');
+    stoppingApp = true;
+    if (child?.pid && child.exitCode === null && child.signalCode === null) {
+      await cleanup('local QA Hub', async () => {
+        const exited = once(child!, 'exit', { signal: AbortSignal.timeout(10_000) });
+        process.kill(-child!.pid!, 'SIGTERM');
+        await exited;
+      });
+    }
     await cleanup(
       'inbound message',
       () => sql`delete from messages where org_id = ${PLUGINS_OFF_ORG} and id = ${lateId}`,
@@ -1151,6 +1169,7 @@ async function main() {
           comparisonOnly: selectedMatrix === 'compare',
           comparisonCells,
           financeFixture: finance?.receipt,
+          appProcess: { heapLimitMiB: 2048, exit: appExit },
           stage,
           workforceRequests: workforce.requests,
           receipts,

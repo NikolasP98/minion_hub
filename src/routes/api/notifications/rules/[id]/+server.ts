@@ -37,8 +37,7 @@ export const PATCH: RequestHandler = async ({ locals, params, request }) => {
     // An absent account dispatches through the default sender. Clearing an
     // explicit account therefore selects another sender, even in a disabled form.
     const selectingAccount =
-      body.accountId !== undefined &&
-      (body.accountId || null) !== (current.accountId || null);
+      body.accountId !== undefined && (body.accountId || null) !== (current.accountId || null);
     if (
       !stopping &&
       (enabling || moving || selectingAccount) &&
