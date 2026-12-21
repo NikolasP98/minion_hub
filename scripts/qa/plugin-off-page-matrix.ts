@@ -498,10 +498,8 @@ async function manifestCells(base: string, persona: Persona, compareLegacy: bool
       ['/channels/whatsapp', '/channels/whatsapp/diagnostics'].includes(route.pattern)
         ? 404
         : 200;
-    // TODO(handoff): resolve the observed Marketplace loading/redirect failure;
-    // do not qualify the entry screen instead of its required destination.
-    // minion-meta/proposals/2026-12-19-plugin-off-automated-messages-slice-1c.md#remaining-w0-inventory-gates
-    // Marketplace is a manifest screen that hands off to Plugins in onMount.
+    // Marketplace's loader resolves the entry to Plugins. Qualify that
+    // destination rather than accepting the entry's loading shell.
     const clientRedirect = route.pattern === '/marketplace' ? '/marketplace/plugins' : undefined;
     const destination = actualDestination(clientRedirect ?? route.pattern);
     return [
@@ -787,9 +785,8 @@ async function visitCell(options: Options, persona: Persona, cell: Cell, result:
       if (cell.prepare) {
         await cell.prepare(page, persona);
       }
-      // TODO(handoff): failed readiness cells remain W0 gates, including failures
-      // from background shell requests; retain the literal contract until resolved.
-      // minion-meta/proposals/2026-12-19-plugin-off-automated-messages-slice-1c.md#remaining-w0-inventory-gates
+      // Background shell requests count too. Retain the literal readiness
+      // contract after any route-specific preparation.
       if (cell.label === 'manifest' || !cell.prepare)
         await page.waitForLoadState('networkidle', { timeout: 25_000 });
       await ready(page);
