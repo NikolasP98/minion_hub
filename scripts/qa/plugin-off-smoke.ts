@@ -925,7 +925,7 @@ async function main() {
         });
         assert.equal(transport.failure, undefined);
       });
-    if (selectedMatrix !== 'send')
+    if (selectedMatrix !== 'send') {
       await matrix('Signed-in route and visible-label matrix', async () => {
         const { qualifyPageMatrix } = await import('./plugin-off-page-matrix');
         const all = [
@@ -989,6 +989,8 @@ async function main() {
           },
           personas: selected,
         });
+      });
+      await matrix('Connected Workforce and off-plugin asset witnesses', async () => {
         assert.deepEqual(
           workforce.requests.filter(({ status }) => status !== 200),
           [],
@@ -997,9 +999,11 @@ async function main() {
         record('Connected synthetic Workforce backend', {
           companies: [...new Set(workforce.requests.map(({ companyId }) => companyId))],
           requests: workforce.requests.length,
+          offPluginAssetRequests: bGatewayRequests,
         });
         assert.deepEqual(bGatewayRequests, []);
       });
+    }
     assert.deepEqual(failures, [], 'QA qualification matrices');
     matricesPassed = true;
   } finally {

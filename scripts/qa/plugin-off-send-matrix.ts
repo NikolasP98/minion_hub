@@ -39,6 +39,7 @@ function frames(page: Page, holdHint: boolean) {
   let deliveredHintAt: number | undefined;
   const joins = new Set<string>();
   const inventoryRequests: number[] = [];
+  const deliveredHints: number[] = [];
   let navigations = 0;
 
   page.on('request', (request) => {
@@ -82,6 +83,7 @@ function frames(page: Page, holdHint: boolean) {
         if (!message.toString().includes('plugins.changed')) return proxy.send(message);
         const deliver = () => {
           deliveredHintAt = performance.now();
+          deliveredHints.push(deliveredHintAt);
           proxy.send(message);
         };
         if (holdHint) heldHint = deliver;
@@ -93,6 +95,7 @@ function frames(page: Page, holdHint: boolean) {
   return {
     ready,
     inventoryRequests,
+    deliveredHints,
     get navigations() {
       return navigations;
     },
@@ -184,6 +187,9 @@ async function qualifyCell(surface: Surface, order: Order, outcome: Outcome, opt
   let phase = 'instrumentation';
   let frameWitness: ReturnType<typeof frames> | undefined;
   let switchStarted: number | undefined;
+  let toggleResponseAt: number | undefined;
+  let refusalResponseAt: number | undefined;
+  let withdrawalVerifiedAt: number | undefined;
   try {
     await page.addInitScript(() => {
       window.pluginProofInventory = [];
@@ -270,15 +276,18 @@ async function qualifyCell(surface: Surface, order: Order, outcome: Outcome, opt
     switchStarted = performance.now();
     if (order === '404-first') releaseReads = () => undefined;
     await setWhatsApp(false);
+    toggleResponseAt = performance.now();
     phase = order + ' withdrawal';
     if (order === '404-first') {
       assert.equal(live.deliveredHintAt, undefined);
       const second = responseFor(refusedText);
       await submit(composer, refusedText);
       const refusal = await second;
+      refusalResponseAt = performance.now();
       assert.equal(refusal?.status(), 404, `${label} real second request`);
       assert.deepEqual(await refusal!.json(), { code: 'plugin_disabled' });
       await expect(composer).toHaveCount(0, { timeout: 2000 });
+      withdrawalVerifiedAt = performance.now();
       await expect.poll(() => live.hasHeldHint, { timeout: 5000 }).toBe(true);
       const authoritativeOff = reenableBeforeSettlement
         ? page
@@ -299,6 +308,7 @@ async function qualifyCell(surface: Surface, order: Order, outcome: Outcome, opt
       if (authoritativeOff) assert(await authoritativeOff, `${label} authoritative Off refresh`);
     } else {
       await expect(composer).toHaveCount(0, { timeout: 2000 });
+      withdrawalVerifiedAt = performance.now();
       assert(live.deliveredHintAt !== undefined, `${label} must receive the committed hint`);
       assert(
         !live.inventoryRequests.some(
@@ -333,9 +343,12 @@ async function qualifyCell(surface: Surface, order: Order, outcome: Outcome, opt
     transport.release(outcome);
     phase = 'settlement';
     const settled = await finished;
+    const settlementResponseAt = performance.now();
     assert.equal(settled?.status(), outcomes[outcome].status, `${label} real endpoint status`);
     await expect(page.locator(`[data-send-receipt="${outcomes[outcome].receipt}"]`)).toHaveCount(1);
     await expect(page.locator('[data-send-receipt]')).toHaveCount(1);
+    const receiptCount = await page.locator('[data-send-receipt]').count();
+    const settledPostCount = postCount;
     assert.equal(postCount, order === '404-first' ? 2 : 1, `${label} send was retried`);
     assert.equal(transport.dispatches.filter((dispatch) => dispatch.text === text).length, 1);
     assert(!transport.dispatches.some((dispatch) => dispatch.text === refusedText));
@@ -367,11 +380,20 @@ async function qualifyCell(surface: Surface, order: Order, outcome: Outcome, opt
     }
     report(`Send settlement ${label}`, {
       status: settled!.status(),
+      receipt: outcomes[outcome].receipt,
+      receiptCount,
+      postCount: settledPostCount,
+      providerAdmissions: transport.dispatches.filter((dispatch) => dispatch.text === text).length,
       navigations: 0,
       ...(testScopeSwitch && { scopeCleared: true }),
       inventory: await page.evaluate(() => window.pluginProofInventory),
       orderWitness: {
         switchStarted,
+        toggleResponseAt,
+        refusalResponseAt,
+        withdrawalVerifiedAt,
+        settlementResponseAt,
+        deliveredHints: live.deliveredHints,
         deliveredHintAt: live.deliveredHintAt,
         inventoryRequests: live.inventoryRequests,
       },
@@ -383,6 +405,10 @@ async function qualifyCell(surface: Surface, order: Order, outcome: Outcome, opt
       inventory: await page.evaluate(() => window.pluginProofInventory).catch(() => []),
       orderWitness: {
         switchStarted,
+        toggleResponseAt,
+        refusalResponseAt,
+        withdrawalVerifiedAt,
+        deliveredHints: frameWitness?.deliveredHints,
         deliveredHintAt: frameWitness?.deliveredHintAt,
         inventoryRequests: frameWitness?.inventoryRequests,
       },

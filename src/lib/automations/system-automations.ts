@@ -85,6 +85,10 @@ export const SYSTEM_AUTOMATIONS: SystemAutomation[] = [
   // Box-local controller, not a hub API route — no path/allowlist entry
   // applies. Lives at ~/.config/minion/brain-vector-health-controller on
   // the netcup box; see scripts/ops/ for related worker/runbook docs.
+  // TODO(handoff): the Autonomous page's copy map omits brain_vector_health and
+  // marketplace_sync, and its cadence map omits five_minutes. Rendering these
+  // entries crashes that page; all three personas remain blocked in W0 inventory.
+  // minion-meta/proposals/2026-12-19-plugin-off-automated-messages-slice-1c.md#remaining-w0-inventory-gates
   {
     path: '(box-local) brain-vector-health-controller',
     key: 'brain_vector_health',

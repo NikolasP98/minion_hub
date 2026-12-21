@@ -72,8 +72,8 @@ type CellResult = {
 };
 
 async function ready(page: Page) {
-  await expect(page.locator('#main-content')).toBeVisible({ timeout: 8000 });
-  await expect(page.locator('[aria-busy="true"]').first()).toHaveCount(0, { timeout: 8000 });
+  await expect(page.locator('#main-content')).toBeVisible({ timeout: 25_000 });
+  await expect(page.locator('[aria-busy="true"]').first()).toHaveCount(0, { timeout: 25_000 });
 }
 const visible = (page: Page, label: string | RegExp) =>
   expect(page.getByText(label).first()).toBeVisible({ timeout: 8000 });
@@ -497,6 +497,9 @@ async function manifestCells(base: string, persona: Persona, compareLegacy: bool
       ['/channels/whatsapp', '/channels/whatsapp/diagnostics'].includes(route.pattern)
         ? 404
         : 200;
+    // TODO(handoff): resolve the observed Marketplace loading/redirect failure;
+    // do not qualify the entry screen instead of its required destination.
+    // minion-meta/proposals/2026-12-19-plugin-off-automated-messages-slice-1c.md#remaining-w0-inventory-gates
     // Marketplace is a manifest screen that hands off to Plugins in onMount.
     const clientRedirect = route.pattern === '/marketplace' ? '/marketplace/plugins' : undefined;
     const destination = actualDestination(clientRedirect ?? route.pattern);
@@ -520,8 +523,8 @@ function namedCells(persona: Persona): Cell[] {
     .map((cell) => ({ ...cell, status: cell.status?.(persona) ?? 200 }));
 }
 
-// Background shell polling and reminder preview requests can stay active after
-// these screens have rendered. Wait for their own usable controls.
+// First wait for the route's own controls. The manifest's network-idle and
+// no-busy contract is then enforced independently for every ready destination.
 function manifestControls(path: string, persona: Persona): Pick<Cell, 'prepare' | 'verify'> {
   const timeout = 25_000;
   switch (path) {
@@ -582,12 +585,31 @@ function manifestControls(path: string, persona: Persona): Pick<Cell, 'prepare' 
         : {};
     default:
       if (path.startsWith('/workforce')) {
+        const headings: Record<string, string> = {
+          '/workforce': 'Dashboard',
+          '/workforce/activity': 'Activity',
+          '/workforce/approvals': 'Approvals',
+          '/workforce/costs': 'Costs',
+          '/workforce/goals': 'Goals',
+          '/workforce/inbox': 'Inbox',
+          '/workforce/issues': 'Issues',
+          '/workforce/org': 'Org chart',
+          '/workforce/portfolios': 'Portfolios',
+          '/workforce/projects': 'Projects',
+          '/workforce/reliability': 'Reliability',
+          '/workforce/settings': 'Workforce settings',
+          '/workforce/settings/agents': 'Agents',
+          '/workforce/welcome': 'Workforce unavailable',
+        };
+        assert(headings[path], 'Explicit Workforce destination readiness for ' + path);
         return {
           prepare: async (page) => {
             await expect(page.locator('#main-content')).toBeVisible({ timeout });
-            await expect(page.locator('#main-content').getByRole('heading').first()).toBeVisible({
-              timeout,
-            });
+            await expect(
+              page
+                .locator('#main-content')
+                .getByRole('heading', { name: headings[path], exact: true }),
+            ).toBeVisible({ timeout });
             await expect(
               page.getByText('Workforce backend unavailable', { exact: true }),
             ).toHaveCount(0);
@@ -677,12 +699,13 @@ async function visitCell(options: Options, persona: Persona, cell: Cell, result:
       phase = 'readiness';
       if (cell.prepare) {
         await cell.prepare(page, persona);
-        await expect(page.locator('#main-content')).toBeVisible({ timeout: 8000 });
-        if (cell.label !== 'manifest') await ready(page);
-      } else {
-        await page.waitForLoadState('networkidle', { timeout: 15_000 });
-        await ready(page);
       }
+      // TODO(handoff): failed readiness cells remain W0 gates, including failures
+      // from background shell requests; retain the literal contract until resolved.
+      // minion-meta/proposals/2026-12-19-plugin-off-automated-messages-slice-1c.md#remaining-w0-inventory-gates
+      if (cell.label === 'manifest' || !cell.prepare)
+        await page.waitForLoadState('networkidle', { timeout: 25_000 });
+      await ready(page);
       if (workforceData) {
         const response = await workforceData;
         assert(response, 'connected Workforce page data');
@@ -714,6 +737,17 @@ async function visitCell(options: Options, persona: Persona, cell: Cell, result:
       location: actual.origin === base ? actual.pathname : actual.origin,
       pending: requests,
       pageErrors: clientErrors.slice(0, 4),
+      busy: await page
+        .locator('[aria-busy="true"]')
+        .evaluateAll((elements) =>
+          elements.map((element) => ({
+            tag: element.tagName,
+            id: element.id,
+            role: element.getAttribute('role'),
+            text: element.textContent?.trim().slice(0, 100),
+          })),
+        )
+        .catch(() => []),
       assertion: cause instanceof Error ? cause.message : String(cause),
       actual:
         cause instanceof assert.AssertionError && typeof cause.actual === 'number'
