@@ -27,3 +27,5 @@ create table public.pos_ticket_lines (
   plan_id uuid references public.pos_payment_plans
 );
 grant select on public.crm_contacts to app_ledger;
+create table public.fin_products (id uuid primary key, org_id text not null, name text not null, active boolean not null);
+grant select on public.fin_products to app_ledger;

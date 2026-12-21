@@ -1,0 +1,110 @@
+import { randomUUID } from 'node:crypto';
+import { error, fail, isHttpError, redirect } from '@sveltejs/kit';
+import { z } from 'zod';
+import { fromSameOrigin } from '$server/auth/csrf';
+import { requireDataset } from '$server/auth/dataset-ctx';
+import { ownerFilter } from '$server/services/rbac.service';
+import { ClinicRuleError } from '$server/services/clinic-workflows/clinical';
+import { workflowForm } from '$server/services/clinic-workflows/form';
+import {
+  createWorkflow,
+  findWorkflowContacts,
+  loadClinicWorkflows,
+  mayPrintClinicWorkflow,
+  runWorkflow,
+  workflowDomain,
+} from '$server/services/clinic-workflows/service';
+import type { Actions, PageServerLoad, RequestEvent } from './$types';
+
+async function context(locals: App.Locals) {
+  return {
+    ...(await requireDataset(locals, 'crm')),
+    ownerFilter: await ownerFilter(locals, 'crm'),
+  };
+}
+async function input(event: RequestEvent) {
+  if (!fromSameOrigin(event.request, event.url)) throw error(403, 'Same origin required');
+  event.setHeaders({ 'cache-control': 'private, no-store' });
+  return {
+    ctx: await context(event.locals).catch(sanitizedError),
+    fields: await event.request.formData(),
+  };
+}
+function sanitizedError(cause: unknown): never {
+  if (isHttpError(cause, 404)) throw error(404, 'Not found');
+  if (isHttpError(cause, 401)) throw error(401, 'Authentication required');
+  if (isHttpError(cause, 403)) throw error(403, 'Access denied');
+  // Database errors can embed protected query parameters. Keep these off the request log.
+  throw error(500, 'Clinic workflow unavailable');
+}
+function safeFailure(cause: unknown) {
+  if (cause instanceof ClinicRuleError) return fail(409, { rejected: cause.message });
+  if (cause instanceof z.ZodError) return fail(400, { rejected: 'invalid' });
+  return sanitizedError(cause);
+}
+
+export const load: PageServerLoad = async ({ locals, url, request, setHeaders }) => {
+  if (request.method === 'GET') setHeaders({ 'cache-control': 'private, no-store' });
+  const parsed = z.uuid().safeParse(url.searchParams.get('case'));
+  if (url.searchParams.has('case') && !parsed.success) throw error(404, 'Not found');
+  const ctx = await context(locals).catch(sanitizedError);
+  const work = await loadClinicWorkflows(ctx, parsed.success ? parsed.data : null).catch(
+    sanitizedError,
+  );
+  const print = url.searchParams.get('view') === 'print';
+  const mayPrint = mayPrintClinicWorkflow(work);
+  if (print && !mayPrint) throw error(404, 'Not found');
+  return {
+    ...work,
+    requestId: randomUUID(),
+    rowId: randomUUID(),
+    now: new Date().toISOString(),
+    print,
+    mayPrint,
+  };
+};
+
+export const actions = {
+  search: async (event) => {
+    const { ctx, fields } = await input(event);
+    const query = z.string().trim().min(2).max(100).safeParse(fields.get('query'));
+    if (!query.success) return fail(400, { rejected: 'invalid' });
+    const contacts = await findWorkflowContacts(ctx, query.data).catch(sanitizedError);
+    return { matches: contacts.map((contact) => ({ ...contact, requestId: randomUUID() })) };
+  },
+  create: async (event) => {
+    const { ctx, fields } = await input(event);
+    let id: string;
+    try {
+      id = await createWorkflow(
+        ctx,
+        z.uuid().parse(fields.get('id')),
+        workflowDomain.parse(fields.get('domain')),
+        z.uuid().parse(fields.get('contact')),
+        fields.get('origin') ? z.uuid().parse(fields.get('origin')) : undefined,
+      );
+    } catch (cause) {
+      return safeFailure(cause);
+    }
+    redirect(303, `/clinic/workflows?case=${id}`);
+  },
+  save: async (event) => {
+    const { ctx, fields } = await input(event);
+    try {
+      const result = await runWorkflow(ctx, {
+        caseId: z.uuid().parse(fields.get('caseId')),
+        requestId: z.uuid().parse(fields.get('requestId')),
+        revision: z
+          .string()
+          .regex(/^\d+$/)
+          .transform(Number)
+          .pipe(z.number().int().max(2147483646))
+          .parse(fields.get('revision')),
+        command: workflowForm(fields),
+      });
+      return { saved: true, ...result };
+    } catch (cause) {
+      return safeFailure(cause);
+    }
+  },
+} satisfies Actions;
