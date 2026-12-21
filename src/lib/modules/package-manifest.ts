@@ -199,11 +199,36 @@ function admit(input: unknown, budget?: ResolutionBudget): PackageAdmission {
   }
   checkLimit('catalog_bytes', total);
   checkLimit('descriptor_bytes', recordBytes);
-  const rawValues = records.map((record) => scanJson(record.bytes, flags, nativeIdentities));
+  const rawValues: unknown[] = [];
+  const ids = new Set<string>();
+  // Continue the bounded structural/header scan after the raw-record flag saturates.
+  // Otherwise reversing a duplicate-heavy catalog could change package_ids vs raw_records priority.
+  for (let index = 0; index < catalogInput.length; index++) {
+    const raw =
+      records[index] ??
+      parse(
+        rawRecord,
+        JSON.parse(
+          encodeBounded(Object.getOwnPropertyDescriptor(catalogInput, String(index))?.value),
+        ),
+      );
+    const value = scanJson(raw.bytes, flags, nativeIdentities);
+    if (rawValues.length <= PACKAGE_LIMITS.raw_records) rawValues.push(value);
+    if (
+      value &&
+      typeof value === 'object' &&
+      'packageId' in value &&
+      typeof value.packageId === 'string' &&
+      ids.size <= PACKAGE_LIMITS.package_ids
+    )
+      ids.add(value.packageId);
+  }
   const envValue = scanJson(envelopeRaw, flags, nativeIdentities);
   for (const limit of ['json_depth', 'identifier_bytes', 'string_bytes'] as const)
     checkLimit(limit, flags[limit] ?? 0);
   const env = parse(envelope, envValue);
+  checkLimit('package_ids', ids.size);
+  checkLimit('raw_records', catalogInput.length);
   const parsed = rawValues.map((value) => {
     budget?.step();
     if (
@@ -215,9 +240,6 @@ function admit(input: unknown, budget?: ResolutionBudget): PackageAdmission {
       refuse('unsupported_manifest');
     return parse(manifest, value);
   });
-  const ids = new Set(parsed.map((d) => d.packageId));
-  checkLimit('package_ids', ids.size);
-  checkLimit('raw_records', catalogInput.length);
   const unique = new Map<string, CatalogDescriptor>();
   let conflict = false;
   for (let i = 0; i < parsed.length; i++) {

@@ -79,6 +79,23 @@ describe('bounded package admission', () => {
       observed: 1_048_577,
     });
   });
+  it('preserves table-order priority when several limits fail in a duplicate-heavy catalog', () => {
+    const input = inputFor([manifestFor('core.rbac')]);
+    input.catalog = Array.from({ length: 512 }, () => recordFor(manifestFor('core.rbac'))).concat(
+      Array.from({ length: 128 }, (_, i) => recordFor(manifestFor(`p${i}`))),
+    );
+    const expected = {
+      ok: false,
+      code: 'limit_exceeded',
+      phase: 'preflight',
+      limit: 'package_ids',
+      maximum: 128,
+      observed: 129,
+    };
+    expect(admitPackageInput(input)).toEqual(expected);
+    input.catalog.reverse();
+    expect(admitPackageInput(input)).toEqual(expected);
+  });
   it('counts UTF-8 bytes, raw repeated roots and implementation identities at their own bounds', () => {
     const m = manifestFor('core.rbac');
     m.localizationKey = 'é'.repeat(128);
