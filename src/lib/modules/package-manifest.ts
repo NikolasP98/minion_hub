@@ -199,7 +199,7 @@ function admit(input: unknown, budget?: ResolutionBudget): PackageAdmission {
   checkLimit('catalog_bytes', total);
   const records: z.infer<typeof rawRecord>[] = [];
   let recordBytes = 0;
-  const readRecord = (index: number): z.infer<typeof rawRecord> => {
+  const readRecord = (index: number, accountTransport: boolean): z.infer<typeof rawRecord> => {
     const property = Object.getOwnPropertyDescriptor(catalogInput, String(index));
     const entry: unknown = property && 'value' in property ? property.value : undefined;
     const result = { bytes: '', artifact: '', provenance: '' };
@@ -217,7 +217,7 @@ function admit(input: unknown, budget?: ResolutionBudget): PackageAdmission {
         flags.invalid_manifest = 1;
         // Unknown data still consumes transport budget, without calling getters.
         const extra = Object.getOwnPropertyDescriptor(entry, key);
-        if (extra && 'value' in extra) {
+        if (accountTransport && extra && 'value' in extra) {
           total += byteLength(encodeBounded(extra.value, flags));
           checkLimit('catalog_bytes', total);
         }
@@ -233,7 +233,7 @@ function admit(input: unknown, budget?: ResolutionBudget): PackageAdmission {
   };
   // First complete total-byte accounting, including malformed records. Schema errors wait.
   for (let index = 0; index < catalogInput.length; index++) {
-    const raw = readRecord(index);
+    const raw = readRecord(index, true);
     const bytes = byteLength(raw.bytes);
     total += Math.max(1, bytes) + byteLength(raw.artifact) + byteLength(raw.provenance);
     checkLimit('catalog_bytes', total);
@@ -257,9 +257,10 @@ function admit(input: unknown, budget?: ResolutionBudget): PackageAdmission {
       return null;
     }
   };
+  // Structural rereads beyond retention never charge transport bytes a second time.
   // Scan all bounded headers even when raw_records has saturated, preserving table priority.
   for (let index = 0; index < catalogInput.length; index++) {
-    const raw = records[index] ?? readRecord(index);
+    const raw = records[index] ?? readRecord(index, false);
     const value = scan(raw.bytes);
     if (rawValues.length <= PACKAGE_LIMITS.raw_records) rawValues.push(value);
     if (

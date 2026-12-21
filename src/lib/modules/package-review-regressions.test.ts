@@ -200,6 +200,55 @@ describe('WP1 independent review regressions', () => {
     }
   });
 
+  it('F3 charges each own unknown-field value once when structural rereads exceed retained records', () => {
+    for (const extra of [
+      { unknown: 'a'.repeat(600_000) },
+      { unknown: 'a'.repeat(300_000), other: 'a'.repeat(300_000) },
+    ]) {
+      for (const reverse of [false, true]) {
+        const input = inputFor([manifestFor('core.rbac')]);
+        input.catalog = Array.from({ length: 513 }, () => ({ ...input.catalog[0] }));
+        input.catalog.push({ ...input.catalog[0], ...extra });
+        if (reverse) input.catalog.reverse();
+        for (const envelope of [input.envelope, JSON.stringify(input.envelope)]) {
+          const request = { catalog: input.catalog, envelope };
+          const before = JSON.stringify(request);
+          expect(Buffer.byteLength(before)).toBeLessThan(PACKAGE_LIMITS.catalog_bytes);
+          expect(planPackages(request)).toEqual({
+            ok: false,
+            code: 'limit_exceeded',
+            phase: 'preflight',
+            limit: 'raw_records',
+            maximum: 512,
+            observed: 513,
+          });
+          expect(JSON.stringify(request)).toBe(before);
+        }
+      }
+    }
+  });
+
+  it('F3 counts separate own unknown-field values even when they contain the same string', () => {
+    const value = 'a'.repeat(600_000);
+    const input = inputFor([manifestFor('core.rbac')]);
+    const extra = { ...input.catalog[0], unknown: value, other: value };
+    for (const catalog of [
+      [extra, ...input.catalog],
+      [...input.catalog, extra],
+    ]) {
+      for (const envelope of [input.envelope, JSON.stringify(input.envelope)]) {
+        expect(planPackages({ catalog, envelope })).toEqual({
+          ok: false,
+          code: 'limit_exceeded',
+          phase: 'preflight',
+          limit: 'catalog_bytes',
+          maximum: 1048576,
+          observed: 1048577,
+        });
+      }
+    }
+  });
+
   it('F3 bounds scalar package identities in disabled arrays for SDK and raw envelopes', () => {
     const input = inputFor([manifestFor('core.rbac')]);
     input.envelope.disabled = ['a'.repeat(97)];
