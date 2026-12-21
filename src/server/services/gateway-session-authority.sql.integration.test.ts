@@ -423,6 +423,26 @@ describe('gateway session authority', () => {
       ).toMatchObject({ status: 'refused' });
       expect(await counts()).toEqual(before);
     }
+    let reachedFinal = false;
+    beforeFinal = async () => {
+      reachedFinal = true;
+      await reader`select pg_sleep(1.1)`;
+    };
+    expect(
+      await certifySessionGrant(
+        host,
+        {
+          ...grant,
+          requestId: randomUUID(),
+          expectedGeneration: '2',
+          expiresAt: new Date(Date.now() + 1000).toISOString(),
+        },
+        deps,
+      ),
+    ).toEqual({ status: 'refused', code: 'invalid-input' });
+    beforeFinal = undefined;
+    expect(reachedFinal).toBe(true);
+    expect(await counts()).toEqual(before);
     await writer`delete from public.org_binding_placement where org_id=${f.orgB}`;
     expect(
       await certifySessionGrant(

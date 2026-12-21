@@ -437,6 +437,11 @@ async function mutate(
         }
         if (!record) refuse('unknown-resource');
         const checkedAt = await final();
+        if (
+          operation === 'certifySessionGrant' &&
+          new Date((input as GrantInput).expiresAt).getTime() <= Date.parse(checkedAt)
+        )
+          refuse('invalid-input');
         const receipt: SessionReceipt = {
           version: 1,
           operation,
