@@ -88,6 +88,22 @@ describe('emitShiftTickets', () => {
     expect(trigger.mock.calls.map((c) => c[1].id)).toEqual(['t1', 't3']);
   });
 
+  it('skips an imported ticket: history from another system is never declared', async () => {
+    const { emitShiftTickets } = await import('./pos.service');
+    results.push(
+      [
+        { ...ticket('t0'), metadata: { import: { source: 'bp', table: 'venta', id: 2 } } },
+        ticket('t1'),
+      ],
+      [
+        { ticketId: 't0', method: 'cash' },
+        { ticketId: 't1', method: 'cash' },
+      ],
+    );
+    expect(await emitShiftTickets(ctx, 'shift-1')).toEqual({ queued: 1, skipped: 1 });
+    expect(trigger.mock.calls.map((c) => c[1].id)).toEqual(['t1']);
+  });
+
   it('skips a 0-total ticket: nothing to declare (spec 148 S2)', async () => {
     const { emitShiftTickets } = await import('./pos.service');
     results.push(

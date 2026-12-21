@@ -659,6 +659,42 @@ describe('postTicketStock — line resolution', () => {
     expect(createSourcedIssueMock).not.toHaveBeenCalled();
   });
 
+  it('an imported ticket posts no stock: its goods left in the other system', async () => {
+    const { db, resolveSequence } = createMockDb();
+    resolveSequence([
+      [
+        ticketRow({
+          id: 'ticket-i',
+          metadata: { import: { source: 'bp', table: 'venta', id: 2 } },
+        }),
+      ],
+      [
+        {
+          id: 'l1',
+          orgId: 'org-1',
+          ticketId: 'ticket-i',
+          kind: 'product',
+          finProductId: 'fp-prod',
+          bookingId: null,
+          redemptionId: null,
+          qty: '1',
+          unitPrice: '10',
+        },
+      ], // ticket lines (read only without the guard)
+      [{ finProductId: 'fp-prod', itemId: 'item-a', qtyPerUnit: '1' }], // stk_consumption
+      [{ itemId: 'item-a', qty: 5 }], // bins
+      [], // item names
+      [], // stampTicketStock update
+    ]);
+    resolveDefaultWarehouseMock.mockResolvedValue('wh-1');
+    createSourcedIssueMock.mockResolvedValue({ id: 'entry-i' });
+
+    const out = await postTicketStock(ctx(db), 'ticket-i', actor);
+
+    expect(out).toEqual({ entryId: null, stockWarning: null });
+    expect(createSourcedIssueMock).not.toHaveBeenCalled();
+  });
+
   it('a stamp left on a cancelled entry is an interrupted rebuild: posts again (spec 120)', async () => {
     const { db, resolveSequence } = createMockDb();
     getEntryMock.mockResolvedValue({ entry: { id: 'entry-old', status: 'cancelled' }, lines: [] });
