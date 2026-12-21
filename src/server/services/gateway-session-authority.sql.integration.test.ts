@@ -388,6 +388,7 @@ describe('gateway session authority', () => {
     await writer`insert into public.org_binding_placement values (${f.orgA},${f.gateway})`;
     for (const overrides of [
       { canonicalKey: 'x'.repeat(513) },
+      { canonicalKey: '\ud800' },
       { sessionId: 'é'.repeat(257) },
       { storageDomainId: 'x'.repeat(201) },
       { provenance: ['x'.repeat(513)] },
