@@ -757,6 +757,21 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'native assistant persisted assignment and revocation denies a nonmember override request before any native permission mutation',
       ],
     },
+    {
+      file: 'src/server/services/gateway-session-authority.sql.integration.test.ts',
+      minimumAssertions: 8,
+      exactAssertions: true,
+      requiredBehaviors: [
+        'gateway session authority L01 exact certified binding',
+        'gateway session authority L02 restart and lost reply',
+        'gateway session authority L03 owner and delegate admission',
+        'gateway session authority L04 identity provenance and canonical target refusal',
+        'gateway session authority L05 explicit session grants',
+        'gateway session authority L06 transaction and revocation ordering',
+        'gateway session authority L07 revisions and current reads after restart',
+        'gateway session authority L08 schema seed and guarded rollback',
+      ],
+    },
   ],
   'custom-properties': [
     {
