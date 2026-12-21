@@ -468,6 +468,7 @@ async function main() {
         {
           base,
           scan: async () => {}, // Comparison is readiness only, never Off qualification.
+          diagnostics: process.env.PLUGIN_OFF_PROOF_DIAGNOSTICS === '1',
           screenshot,
           report: (check, detail) => {
             if (check !== 'W0 browser page cell') receipts.push({ check, detail });

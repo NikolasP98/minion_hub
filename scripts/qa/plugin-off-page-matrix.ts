@@ -25,6 +25,7 @@ type Options = {
   scan: (page: Page) => Promise<void>;
   screenshot: (page: Page, name: string) => Promise<void>;
   report: (check: string, detail?: unknown) => void;
+  diagnostics?: boolean;
 };
 
 type SpecialPage = {
@@ -635,11 +636,45 @@ async function visitCell(options: Options, persona: Persona, cell: Cell, result:
   const clientErrors: string[] = [];
   const consoleErrors: string[] = [];
   const reads = new Map<string, { count: number; statuses: Record<string, number> }>();
+  const pendingAll = new Map<Request, { url: string; type: string; since: number }>();
+  const recent: Array<{ at: number; event: string; url: string }> = [];
+  const dataPackets: Array<{ url: string; type?: unknown; location?: unknown; nodes?: unknown[] }> =
+    [];
+  const safeUrl = (raw: string) => {
+    const url = new URL(raw);
+    for (const key of ['token', 'access_token', 'apikey'])
+      if (url.searchParams.has(key)) url.searchParams.set(key, '[redacted]');
+    return url.href;
+  };
+  if (options.diagnostics) {
+    await page.addInitScript(() => {
+      const trace: Array<{ method: string; url: string; stack: string }> = [];
+      Object.assign(window, { pluginProofHistory: trace });
+      for (const method of ['pushState', 'replaceState'] as const) {
+        const original = history[method].bind(history);
+        history[method] = (state: unknown, title: string, url?: string | URL | null) => {
+          if (trace.length < 30)
+            trace.push({
+              method,
+              url: url == null ? '' : String(url),
+              stack: new Error('history cause').stack ?? '',
+            });
+          return original(state, title, url);
+        };
+      }
+    });
+  }
   const readKey = (request: Request) => {
     const url = new URL(request.url());
     return request.method() + ' ' + url.pathname + url.search;
   };
   page.on('request', (request) => {
+    if (options.diagnostics) {
+      const url = safeUrl(request.url());
+      pendingAll.set(request, { url, type: request.resourceType(), since: performance.now() });
+      recent.push({ at: performance.now(), event: 'start', url });
+      if (recent.length > 40) recent.shift();
+    }
     const url = new URL(request.url());
     if (url.origin === base) {
       pending.set(request, url.pathname + url.search);
@@ -654,13 +689,43 @@ async function visitCell(options: Options, persona: Persona, cell: Cell, result:
   page.on('response', (response) => {
     const value = reads.get(readKey(response.request()));
     if (value) value.statuses[response.status()] = (value.statuses[response.status()] ?? 0) + 1;
+    if (options.diagnostics && new URL(response.url()).pathname.endsWith('/__data.json')) {
+      void response
+        .text()
+        .then((body) => {
+          try {
+            const packet = JSON.parse(body.split('\n')[0]) as {
+              type?: unknown;
+              location?: unknown;
+              nodes?: Array<{ type?: unknown }>;
+            };
+            dataPackets.push({
+              url: safeUrl(response.url()),
+              type: packet.type,
+              location: packet.location,
+              nodes: packet.nodes?.map((node) => node?.type),
+            });
+          } catch {
+            dataPackets.push({ url: safeUrl(response.url()), type: 'unparsed' });
+          }
+        })
+        .catch(() => {});
+    }
   });
   page.on('console', (message) => {
     if (message.type() === 'error' && consoleErrors.length < 12)
       consoleErrors.push(message.text().slice(0, 400));
   });
-  page.on('requestfinished', (request) => pending.delete(request));
-  page.on('requestfailed', (request) => pending.delete(request));
+  const finished = (request: Request) => {
+    pending.delete(request);
+    if (options.diagnostics) {
+      pendingAll.delete(request);
+      recent.push({ at: performance.now(), event: 'finish', url: safeUrl(request.url()) });
+      if (recent.length > 40) recent.shift();
+    }
+  };
+  page.on('requestfinished', finished);
+  page.on('requestfailed', finished);
   page.on('pageerror', (error) =>
     clientErrors.push(error.name + ': ' + error.message.split('\n')[0]),
   );
@@ -761,6 +826,18 @@ async function visitCell(options: Options, persona: Persona, cell: Cell, result:
       pageErrors: clientErrors.slice(0, 4),
       consoleErrors,
       reads: Object.fromEntries(reads),
+      diagnostics: options.diagnostics
+        ? {
+            pending: [...pendingAll.values()],
+            recent,
+            dataPackets,
+            history: await page
+              .evaluate(
+                () => (window as Window & { pluginProofHistory?: unknown[] }).pluginProofHistory,
+              )
+              .catch(() => []),
+          }
+        : undefined,
       busy: await page
         .locator('[aria-busy="true"]')
         .evaluateAll((elements) =>
