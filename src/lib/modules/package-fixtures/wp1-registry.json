@@ -1,0 +1,805 @@
+{
+  "fixtureVersion": 1,
+  "status": "normative oracles; actual planner not implemented",
+  "hostInventoryVersion": "spec212-c1-v1",
+  "hostReservations": [
+    {
+      "namespace": "gateway-rpc",
+      "key": "host/recovery",
+      "owner": "host"
+    },
+    {
+      "namespace": "module",
+      "key": "crm",
+      "owner": "business.crm"
+    }
+  ],
+  "cases": [
+    {
+      "id": "same-descriptor-repeat",
+      "prior": {
+        "generation": 7,
+        "graph": [
+          "business.crm",
+          "business.pos",
+          "core.rbac"
+        ],
+        "records": [
+          {
+            "namespace": "slot",
+            "key": "crm.contact.grid",
+            "owner": "business.crm"
+          },
+          {
+            "namespace": "panel",
+            "key": "business.crm/summary",
+            "owner": "business.crm",
+            "slot": "crm.contact.grid",
+            "generation": 7
+          },
+          {
+            "namespace": "panel",
+            "key": "business.pos/offers",
+            "owner": "business.pos",
+            "slot": "crm.contact.grid",
+            "alias": "crm.contact.grid:offers",
+            "generation": 7
+          }
+        ]
+      },
+      "stage": {
+        "descriptorRecords": [
+          {
+            "package": "sample.one",
+            "version": "1.0.0",
+            "verifiedBytes": "exact-a",
+            "artifact": "artifact-a",
+            "provenance": "publisher-a"
+          },
+          {
+            "package": "sample.one",
+            "version": "1.0.0",
+            "verifiedBytes": "exact-a",
+            "artifact": "artifact-a",
+            "provenance": "publisher-a"
+          }
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "selectedDescriptorCount": 1,
+        "stagedClaimCount": 0,
+        "published": false
+      }
+    },
+    {
+      "id": "descriptor-bytes-mismatch",
+      "prior": {
+        "generation": 7,
+        "graph": [
+          "business.crm",
+          "business.pos",
+          "core.rbac"
+        ],
+        "records": [
+          {
+            "namespace": "slot",
+            "key": "crm.contact.grid",
+            "owner": "business.crm"
+          },
+          {
+            "namespace": "panel",
+            "key": "business.crm/summary",
+            "owner": "business.crm",
+            "slot": "crm.contact.grid",
+            "generation": 7
+          },
+          {
+            "namespace": "panel",
+            "key": "business.pos/offers",
+            "owner": "business.pos",
+            "slot": "crm.contact.grid",
+            "alias": "crm.contact.grid:offers",
+            "generation": 7
+          }
+        ]
+      },
+      "stage": {
+        "descriptorRecords": [
+          {
+            "package": "sample.one",
+            "version": "1.0.0",
+            "verifiedBytes": "a"
+          },
+          {
+            "package": "sample.one",
+            "version": "1.0.0",
+            "verifiedBytes": "b"
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "code": "descriptor_conflict",
+        "published": false,
+        "registry": {
+          "generation": 7,
+          "graph": [
+            "business.crm",
+            "business.pos",
+            "core.rbac"
+          ],
+          "records": [
+            {
+              "namespace": "slot",
+              "key": "crm.contact.grid",
+              "owner": "business.crm"
+            },
+            {
+              "namespace": "panel",
+              "key": "business.crm/summary",
+              "owner": "business.crm",
+              "slot": "crm.contact.grid",
+              "generation": 7
+            },
+            {
+              "namespace": "panel",
+              "key": "business.pos/offers",
+              "owner": "business.pos",
+              "slot": "crm.contact.grid",
+              "alias": "crm.contact.grid:offers",
+              "generation": 7
+            }
+          ]
+        },
+        "graph": [
+          "business.crm",
+          "business.pos",
+          "core.rbac"
+        ],
+        "startedResources": []
+      }
+    },
+    {
+      "id": "descriptor-artifact-mismatch",
+      "prior": {
+        "generation": 7,
+        "graph": [
+          "business.crm",
+          "business.pos",
+          "core.rbac"
+        ],
+        "records": [
+          {
+            "namespace": "slot",
+            "key": "crm.contact.grid",
+            "owner": "business.crm"
+          },
+          {
+            "namespace": "panel",
+            "key": "business.crm/summary",
+            "owner": "business.crm",
+            "slot": "crm.contact.grid",
+            "generation": 7
+          },
+          {
+            "namespace": "panel",
+            "key": "business.pos/offers",
+            "owner": "business.pos",
+            "slot": "crm.contact.grid",
+            "alias": "crm.contact.grid:offers",
+            "generation": 7
+          }
+        ]
+      },
+      "stage": {
+        "descriptorRecords": [
+          {
+            "package": "sample.one",
+            "version": "1.0.0",
+            "verifiedBytes": "a",
+            "artifact": "one"
+          },
+          {
+            "package": "sample.one",
+            "version": "1.0.0",
+            "verifiedBytes": "a",
+            "artifact": "two"
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "code": "descriptor_conflict",
+        "published": false,
+        "registry": {
+          "generation": 7,
+          "graph": [
+            "business.crm",
+            "business.pos",
+            "core.rbac"
+          ],
+          "records": [
+            {
+              "namespace": "slot",
+              "key": "crm.contact.grid",
+              "owner": "business.crm"
+            },
+            {
+              "namespace": "panel",
+              "key": "business.crm/summary",
+              "owner": "business.crm",
+              "slot": "crm.contact.grid",
+              "generation": 7
+            },
+            {
+              "namespace": "panel",
+              "key": "business.pos/offers",
+              "owner": "business.pos",
+              "slot": "crm.contact.grid",
+              "alias": "crm.contact.grid:offers",
+              "generation": 7
+            }
+          ]
+        },
+        "graph": [
+          "business.crm",
+          "business.pos",
+          "core.rbac"
+        ],
+        "startedResources": []
+      }
+    },
+    {
+      "id": "reserved-core-method",
+      "prior": {
+        "generation": 7,
+        "graph": [
+          "business.crm",
+          "business.pos",
+          "core.rbac"
+        ],
+        "records": [
+          {
+            "namespace": "slot",
+            "key": "crm.contact.grid",
+            "owner": "business.crm"
+          },
+          {
+            "namespace": "panel",
+            "key": "business.crm/summary",
+            "owner": "business.crm",
+            "slot": "crm.contact.grid",
+            "generation": 7
+          },
+          {
+            "namespace": "panel",
+            "key": "business.pos/offers",
+            "owner": "business.pos",
+            "slot": "crm.contact.grid",
+            "alias": "crm.contact.grid:offers",
+            "generation": 7
+          }
+        ]
+      },
+      "stage": {
+        "claims": [
+          {
+            "namespace": "gateway-rpc",
+            "key": "host/recovery",
+            "owner": "sample.one"
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "code": "reserved_key",
+        "published": false,
+        "registry": {
+          "generation": 7,
+          "graph": [
+            "business.crm",
+            "business.pos",
+            "core.rbac"
+          ],
+          "records": [
+            {
+              "namespace": "slot",
+              "key": "crm.contact.grid",
+              "owner": "business.crm"
+            },
+            {
+              "namespace": "panel",
+              "key": "business.crm/summary",
+              "owner": "business.crm",
+              "slot": "crm.contact.grid",
+              "generation": 7
+            },
+            {
+              "namespace": "panel",
+              "key": "business.pos/offers",
+              "owner": "business.pos",
+              "slot": "crm.contact.grid",
+              "alias": "crm.contact.grid:offers",
+              "generation": 7
+            }
+          ]
+        },
+        "graph": [
+          "business.crm",
+          "business.pos",
+          "core.rbac"
+        ],
+        "startedResources": []
+      }
+    },
+    {
+      "id": "native-crm-takeover",
+      "prior": {
+        "generation": 7,
+        "graph": [
+          "business.crm",
+          "business.pos",
+          "core.rbac"
+        ],
+        "records": [
+          {
+            "namespace": "slot",
+            "key": "crm.contact.grid",
+            "owner": "business.crm"
+          },
+          {
+            "namespace": "panel",
+            "key": "business.crm/summary",
+            "owner": "business.crm",
+            "slot": "crm.contact.grid",
+            "generation": 7
+          },
+          {
+            "namespace": "panel",
+            "key": "business.pos/offers",
+            "owner": "business.pos",
+            "slot": "crm.contact.grid",
+            "alias": "crm.contact.grid:offers",
+            "generation": 7
+          }
+        ]
+      },
+      "stage": {
+        "claims": [
+          {
+            "namespace": "module",
+            "key": "crm",
+            "owner": "sample.one"
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "code": "ownership_conflict",
+        "published": false,
+        "registry": {
+          "generation": 7,
+          "graph": [
+            "business.crm",
+            "business.pos",
+            "core.rbac"
+          ],
+          "records": [
+            {
+              "namespace": "slot",
+              "key": "crm.contact.grid",
+              "owner": "business.crm"
+            },
+            {
+              "namespace": "panel",
+              "key": "business.crm/summary",
+              "owner": "business.crm",
+              "slot": "crm.contact.grid",
+              "generation": 7
+            },
+            {
+              "namespace": "panel",
+              "key": "business.pos/offers",
+              "owner": "business.pos",
+              "slot": "crm.contact.grid",
+              "alias": "crm.contact.grid:offers",
+              "generation": 7
+            }
+          ]
+        },
+        "graph": [
+          "business.crm",
+          "business.pos",
+          "core.rbac"
+        ],
+        "startedResources": []
+      }
+    },
+    {
+      "id": "late-cross-package-collision",
+      "prior": {
+        "generation": 7,
+        "graph": [
+          "business.crm",
+          "business.pos",
+          "core.rbac"
+        ],
+        "records": [
+          {
+            "namespace": "slot",
+            "key": "crm.contact.grid",
+            "owner": "business.crm"
+          },
+          {
+            "namespace": "panel",
+            "key": "business.crm/summary",
+            "owner": "business.crm",
+            "slot": "crm.contact.grid",
+            "generation": 7
+          },
+          {
+            "namespace": "panel",
+            "key": "business.pos/offers",
+            "owner": "business.pos",
+            "slot": "crm.contact.grid",
+            "alias": "crm.contact.grid:offers",
+            "generation": 7
+          }
+        ]
+      },
+      "stage": {
+        "claims": [
+          {
+            "namespace": "action",
+            "key": "sample.one/read",
+            "owner": "sample.one"
+          },
+          {
+            "namespace": "panel",
+            "key": "sample.two/view",
+            "owner": "sample.two",
+            "slot": "crm.contact.grid"
+          },
+          {
+            "namespace": "action",
+            "key": "sample.one/read",
+            "owner": "sample.two"
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "code": "dispatch_collision",
+        "published": false,
+        "registry": {
+          "generation": 7,
+          "graph": [
+            "business.crm",
+            "business.pos",
+            "core.rbac"
+          ],
+          "records": [
+            {
+              "namespace": "slot",
+              "key": "crm.contact.grid",
+              "owner": "business.crm"
+            },
+            {
+              "namespace": "panel",
+              "key": "business.crm/summary",
+              "owner": "business.crm",
+              "slot": "crm.contact.grid",
+              "generation": 7
+            },
+            {
+              "namespace": "panel",
+              "key": "business.pos/offers",
+              "owner": "business.pos",
+              "slot": "crm.contact.grid",
+              "alias": "crm.contact.grid:offers",
+              "generation": 7
+            }
+          ]
+        },
+        "graph": [
+          "business.crm",
+          "business.pos",
+          "core.rbac"
+        ],
+        "startedResources": []
+      }
+    },
+    {
+      "id": "same-owner-key-different-handler",
+      "prior": {
+        "generation": 7,
+        "graph": [
+          "business.crm",
+          "business.pos",
+          "core.rbac"
+        ],
+        "records": [
+          {
+            "namespace": "slot",
+            "key": "crm.contact.grid",
+            "owner": "business.crm"
+          },
+          {
+            "namespace": "panel",
+            "key": "business.crm/summary",
+            "owner": "business.crm",
+            "slot": "crm.contact.grid",
+            "generation": 7
+          },
+          {
+            "namespace": "panel",
+            "key": "business.pos/offers",
+            "owner": "business.pos",
+            "slot": "crm.contact.grid",
+            "alias": "crm.contact.grid:offers",
+            "generation": 7
+          }
+        ]
+      },
+      "stage": {
+        "claims": [
+          {
+            "namespace": "panel",
+            "key": "sample.one/view",
+            "owner": "sample.one",
+            "implementation": "first"
+          },
+          {
+            "namespace": "panel",
+            "key": "sample.one/view",
+            "owner": "sample.one",
+            "implementation": "second"
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "code": "dispatch_collision",
+        "published": false,
+        "registry": {
+          "generation": 7,
+          "graph": [
+            "business.crm",
+            "business.pos",
+            "core.rbac"
+          ],
+          "records": [
+            {
+              "namespace": "slot",
+              "key": "crm.contact.grid",
+              "owner": "business.crm"
+            },
+            {
+              "namespace": "panel",
+              "key": "business.crm/summary",
+              "owner": "business.crm",
+              "slot": "crm.contact.grid",
+              "generation": 7
+            },
+            {
+              "namespace": "panel",
+              "key": "business.pos/offers",
+              "owner": "business.pos",
+              "slot": "crm.contact.grid",
+              "alias": "crm.contact.grid:offers",
+              "generation": 7
+            }
+          ]
+        },
+        "graph": [
+          "business.crm",
+          "business.pos",
+          "core.rbac"
+        ],
+        "startedResources": []
+      }
+    },
+    {
+      "id": "distinct-occupants-one-slot",
+      "prior": {
+        "generation": 7,
+        "graph": [
+          "business.crm",
+          "business.pos",
+          "core.rbac"
+        ],
+        "records": [
+          {
+            "namespace": "slot",
+            "key": "crm.contact.grid",
+            "owner": "business.crm"
+          },
+          {
+            "namespace": "panel",
+            "key": "business.crm/summary",
+            "owner": "business.crm",
+            "slot": "crm.contact.grid",
+            "generation": 7
+          },
+          {
+            "namespace": "panel",
+            "key": "business.pos/offers",
+            "owner": "business.pos",
+            "slot": "crm.contact.grid",
+            "alias": "crm.contact.grid:offers",
+            "generation": 7
+          }
+        ]
+      },
+      "stage": {
+        "claims": [
+          {
+            "namespace": "panel",
+            "key": "sample.one/detail",
+            "owner": "sample.one",
+            "slot": "crm.contact.grid"
+          },
+          {
+            "namespace": "panel",
+            "key": "sample.two/detail",
+            "owner": "sample.two",
+            "slot": "crm.contact.grid"
+          }
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "stagedOccupants": [
+          "business.crm/summary",
+          "business.pos/offers",
+          "sample.one/detail",
+          "sample.two/detail"
+        ],
+        "slotOwner": "business.crm",
+        "published": false
+      }
+    },
+    {
+      "id": "remove-one-preserves-sibling",
+      "prior": {
+        "generation": 7,
+        "graph": [
+          "business.crm",
+          "business.pos",
+          "core.rbac"
+        ],
+        "records": [
+          {
+            "namespace": "slot",
+            "key": "crm.contact.grid",
+            "owner": "business.crm"
+          },
+          {
+            "namespace": "panel",
+            "key": "business.crm/summary",
+            "owner": "business.crm",
+            "slot": "crm.contact.grid",
+            "generation": 7
+          },
+          {
+            "namespace": "panel",
+            "key": "business.pos/offers",
+            "owner": "business.pos",
+            "slot": "crm.contact.grid",
+            "alias": "crm.contact.grid:offers",
+            "generation": 7
+          }
+        ]
+      },
+      "remove": {
+        "owner": "business.pos",
+        "contributionId": "offers",
+        "generation": 7
+      },
+      "expected": {
+        "ok": true,
+        "records": [
+          {
+            "namespace": "slot",
+            "key": "crm.contact.grid",
+            "owner": "business.crm"
+          },
+          {
+            "namespace": "panel",
+            "key": "business.crm/summary",
+            "owner": "business.crm",
+            "slot": "crm.contact.grid",
+            "generation": 7
+          }
+        ],
+        "remainingOccupants": [
+          "business.crm/summary"
+        ],
+        "slotOwner": "business.crm"
+      }
+    },
+    {
+      "id": "stale-disposer",
+      "prior": {
+        "generation": 7,
+        "graph": [
+          "business.crm",
+          "business.pos",
+          "core.rbac"
+        ],
+        "records": [
+          {
+            "namespace": "slot",
+            "key": "crm.contact.grid",
+            "owner": "business.crm"
+          },
+          {
+            "namespace": "panel",
+            "key": "business.crm/summary",
+            "owner": "business.crm",
+            "slot": "crm.contact.grid",
+            "generation": 7
+          },
+          {
+            "namespace": "panel",
+            "key": "business.pos/offers",
+            "owner": "business.pos",
+            "slot": "crm.contact.grid",
+            "alias": "crm.contact.grid:offers",
+            "generation": 7
+          }
+        ]
+      },
+      "stage": {
+        "remove": {
+          "owner": "business.pos",
+          "contributionId": "offers",
+          "generation": 6
+        }
+      },
+      "expected": {
+        "ok": false,
+        "code": "stale_generation",
+        "published": false,
+        "registry": {
+          "generation": 7,
+          "graph": [
+            "business.crm",
+            "business.pos",
+            "core.rbac"
+          ],
+          "records": [
+            {
+              "namespace": "slot",
+              "key": "crm.contact.grid",
+              "owner": "business.crm"
+            },
+            {
+              "namespace": "panel",
+              "key": "business.crm/summary",
+              "owner": "business.crm",
+              "slot": "crm.contact.grid",
+              "generation": 7
+            },
+            {
+              "namespace": "panel",
+              "key": "business.pos/offers",
+              "owner": "business.pos",
+              "slot": "crm.contact.grid",
+              "alias": "crm.contact.grid:offers",
+              "generation": 7
+            }
+          ]
+        },
+        "graph": [
+          "business.crm",
+          "business.pos",
+          "core.rbac"
+        ],
+        "startedResources": []
+      }
+    }
+  ],
+  "permutationRule": "Reverse descriptor and claim arrays: same success set or same sorted refusal; never pick last writer."
+}
