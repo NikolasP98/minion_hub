@@ -42,6 +42,12 @@
 
   type Line = PageData['lines'][number];
   type Payment = PageData['payments'][number];
+  type Allocation = PageData['clinicAllocations'][number];
+  const allocationColumns: DataColumn<Allocation>[] = [
+    { key: 'sourceLine', label: m.pos_clinic_allocation_original_line(), custom: true },
+    { key: 'paymentMethod', label: m.pos_clinic_allocation_method(), custom: true },
+    { key: 'amount', label: m.pos_clinic_allocation_amount(), custom: true, align: 'right' },
+  ];
 
   const ticketStatus = $derived(presentPosTicketStatus(t.status));
   const money = (v: string | number | null | undefined) => formatMoney(v, cur);
@@ -534,6 +540,31 @@
                 {row.tendered ? money(row.tendered) : ''}
               {:else if col.key === 'paidAt'}
                 {stamp(row.paidAt)}
+              {/if}
+            {/snippet}
+          </DataTable>
+        </section>
+      {/if}
+
+      {#if data.clinicAllocations?.length}
+        <section class="card">
+          <header class="card-h"><span>{m.pos_clinic_allocations()}</span></header>
+          <DataTable
+            ariaLabel={m.pos_clinic_allocations()}
+            variant="plain"
+            data={data.clinicAllocations}
+            columns={allocationColumns}
+            getRowId={(allocation) => allocation.id}
+          >
+            {#snippet cell(row: Allocation, col: DataColumn<Allocation>)}
+              {#if col.key === 'sourceLine'}
+                {row.lineLabel ?? m.pos_clinic_allocation_line_reference({ line: row.sourceLine })}
+                {#if row.installment}<Badge size="sm">{m.pos_clinic_allocation_installment()}</Badge
+                  >{/if}
+              {:else if col.key === 'paymentMethod'}
+                {methodLabel(row.paymentMethod)}
+              {:else if col.key === 'amount'}
+                {money(row.amount)}
               {/if}
             {/snippet}
           </DataTable>

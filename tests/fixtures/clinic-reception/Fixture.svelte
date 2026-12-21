@@ -1,0 +1,45 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import Reception from '../../../src/routes/(app)/clinic/reception/+page.svelte';
+  import type { ComponentProps } from 'svelte';
+
+  type Props = ComponentProps<typeof Reception>;
+  let data: Props['data'] = $state({ arrivals: [] });
+  let form: Props['form'] = $state(null);
+  let seen = new Set<string>();
+  onMount(() => {
+    window.addEventListener('clinic-fixture-submit', submit);
+    return () => window.removeEventListener('clinic-fixture-submit', submit);
+  });
+
+  function submit(event: Event) {
+    if (!(event instanceof CustomEvent)) return;
+    const { action, fields } = event.detail as { action: string; fields: FormData };
+    if (action === '?/search') {
+      form = {
+        matches: [
+          { id: 'fixture-contact', requestId: 'fixture-request', name: 'Synthetic Patient' },
+        ],
+      };
+    }
+    if (action === '?/arrive') {
+      const id = String(fields.get('id'));
+      if (!seen.has(id)) {
+        seen = new Set([...seen, id]);
+        data.arrivals = [
+          { id, name: 'Synthetic Patient', status: 'waiting', arrivedAt: '2026-10-14T12:00:00Z' },
+        ];
+      }
+      form = { saved: true };
+    }
+    if (action === '?/close') {
+      const status = fields.get('status');
+      if (status === 'attended' || status === 'withdrawn') {
+        data.arrivals = data.arrivals.map((arrival) => ({ ...arrival, status }));
+        form = { saved: true };
+      }
+    }
+  }
+</script>
+
+<Reception {data} {form} />
