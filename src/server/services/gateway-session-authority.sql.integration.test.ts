@@ -32,6 +32,13 @@ const rollback = readFileSync(
 let harness: Awaited<ReturnType<typeof openDisposablePostgres>>;
 let writer: ReturnType<typeof harness.createConnection>;
 let reader: typeof writer;
+let replicas: [typeof writer, typeof writer];
+let replicaTurn = 0;
+async function restartReplicas() {
+  if (replicas) await Promise.all(replicas.map((client) => client.end({ timeout: 5 })));
+  replicas = [harness.createConnection(), harness.createConnection()];
+  replicaTurn = 0;
+}
 let deps: AuthorityDependencies;
 const host = Object.freeze({ replica: 'R1' }),
   host2 = Object.freeze({ replica: 'R2' });
@@ -156,6 +163,7 @@ beforeAll(async () => {
   });
   writer = harness.createConnection();
   reader = harness.createConnection();
+  await restartReplicas();
   // This task exclusively owns the disposable database. Canonical tables mirror the
   // bridge's current columns; no captured application rows or shared catalog refresh.
   await writer.unsafe(`create schema ${schema};
@@ -194,7 +202,7 @@ beforeAll(async () => {
   deps = {
     schema,
     transaction: (fn) =>
-      drizzle(harness.createConnection()).transaction((tx) =>
+      drizzle(replicas[replicaTurn++ % 2]).transaction((tx) =>
         fn(tx as unknown as import('$server/db/with-org-core').CoreTx),
       ),
     readVerifiedHost: (context) => identities.get(context) ?? null,
@@ -290,6 +298,7 @@ describe('gateway session authority', () => {
       status: 'committed',
       receipt: { version: 1, generation: '1' },
     });
+    await restartReplicas();
     expect(await certifySession(host2, input, { ...deps })).toEqual(original);
     expect(await counts()).toEqual(before);
     await refuse({ ...input, transcriptLocator: '/fixture/changed.jsonl' }, 'request-conflict');
@@ -537,6 +546,7 @@ describe('gateway session authority', () => {
       status: 'committed',
       receipt: { generation: '2', state: 'revoked' },
     });
+    await restartReplicas();
     expect(await readCertifiedSessionByKey(host2, selector('revision'), { ...deps })).toEqual({
       status: 'revoked',
     });
@@ -571,6 +581,32 @@ describe('gateway session authority', () => {
       status: 'certified',
       record: { generation: '3', storageIncarnation: 'new' },
     });
+    const grantRevoke = {
+      ...selector('grant'),
+      requestId: randomUUID(),
+      expectedGeneration: '2',
+      grantId: 'grant-b',
+      certificationReceipt: 'grant-revoke',
+      provenance: ['fixture:grant-revoke'],
+    };
+    expect(await revokeSessionAuthority(host, grantRevoke, deps)).toMatchObject({
+      status: 'committed',
+      receipt: { generation: '3', grantId: 'grant-b' },
+    });
+    const [durableGrant] = await reader.unsafe(
+      `select revoked from ${schema}.gateway_session_authority_grants where canonical_key='grant' and grant_id='grant-b'`,
+    );
+    expect(durableGrant.revoked).toBe(true);
+    await writer.unsafe(
+      `update ${schema}.gateway_session_authority set generation=9007199254740993 where canonical_key='revision'`,
+    );
+    expect(
+      await certifySession(
+        host,
+        { ...input, requestId: randomUUID(), expectedGeneration: '9007199254740993' },
+        deps,
+      ),
+    ).toMatchObject({ status: 'committed', receipt: { generation: '9007199254740994' } });
   });
   it('L08 schema seed and guarded rollback', async () => {
     expect(
@@ -592,6 +628,18 @@ describe('gateway session authority', () => {
       const [acl] =
         await reader`select has_table_privilege('anon',${schema + '.' + row.relname},'SELECT') as anon,has_table_privilege('authenticated',${schema + '.' + row.relname},'INSERT') as browser,has_table_privilege('app_ledger',${schema + '.' + row.relname},'SELECT') as ledger`;
       expect(acl).toEqual({ anon: false, browser: false, ledger: false });
+      await expect(
+        writer.begin(async (tx) => {
+          await tx`set local role anon`;
+          await tx.unsafe(`select * from ${schema}.${row.relname}`);
+        }),
+      ).rejects.toThrow('permission denied');
+      await expect(
+        writer.begin(async (tx) => {
+          await tx`set local role authenticated`;
+          await tx.unsafe(`delete from ${schema}.${row.relname}`);
+        }),
+      ).rejects.toThrow('permission denied');
     }
     const undo = rollback.replaceAll('public.gateway_session_', `${schema}.gateway_session_`);
     const before = await counts();
