@@ -1,13 +1,26 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import DryRunPanel from '$lib/components/builder/DryRunPanel.svelte';
   import CrmHygiene from '$lib/components/crm/CrmHygiene.svelte';
   import PinboardOverlay from '$lib/components/workshop/PinboardOverlay.svelte';
   import TaskPromptDialog from '$lib/components/workshop/_workshop-canvas/TaskPromptDialog.svelte';
   import PipelineSidebar from '$lib/components/agents/_agent-prompt-simulator/PipelineSidebar.svelte';
   import ContactChat from '$lib/components/crm/ContactChat.svelte';
+  import { seedPluginNav } from '$lib/state/plugin-nav.svelte';
   let { mode }: { mode: string } = $props();
   let value = $state('');
   const record = (kind: string) => window.__deeperEvents.push({ kind });
+
+  onMount(() => {
+    if (mode === 'contact') {
+      // The standalone contact host needs the synthetic On state normally set by the Hub layout.
+      seedPluginNav(
+        { orgId: 'fixture-org', buildChannel: 'dev', gatewayId: 'fixture-gateway' },
+        [],
+        { crmView: true, simulation: false },
+      );
+    }
+  });
 </script>
 
 {#if mode === 'dry-run'}<DryRunPanel />
