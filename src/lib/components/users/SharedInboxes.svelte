@@ -53,7 +53,7 @@
           </span>
           <span class="flex-1 min-w-0">
             {#if s.revokeOnly}
-              <span class="t-body text-foreground">{m.shared_pausedInboxAccess()}</span>
+              <span class="t-body text-foreground">{m.shared_unavailableInboxAccess()}</span>
             {:else}
               <span class="block text-sm text-foreground truncate">
                 {s.displayName ?? s.ownerName ?? s.externalId}

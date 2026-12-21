@@ -8,7 +8,7 @@ import {
 
 /**
  * GET  /api/shared-identities            → { available: AvailableSharedIdentity[] }
- *   Available inboxes and revoke-only controls for paused subscriptions,
+ *   Available inboxes and revoke-only controls for ineligible subscriptions,
  *   scoped to the caller's active organization.
  * POST /api/shared-identities { identityId } → { ok: true }
  *   Subscribe the current user (availability re-validated server-side, same
