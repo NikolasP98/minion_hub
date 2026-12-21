@@ -7,6 +7,15 @@ export const L1_FIXTURE = Object.freeze({
   orgB: '10000000-0000-4000-8000-000000000002',
   actor: '20000000-0000-4000-8000-000000000001',
   delegate: '20000000-0000-4000-8000-000000000002',
+  actorB: '20000000-0000-4000-8000-000000000003',
+  readOnlyA: '20000000-0000-4000-8000-000000000004',
+  readOnlyB: '20000000-0000-4000-8000-000000000005',
+  inactive: '20000000-0000-4000-8000-000000000006',
+  ordinaryAdmin: '20000000-0000-4000-8000-000000000007',
+  serviceActor: '20000000-0000-4000-8000-000000000008',
+  agentSelector: 'shared-agent',
+  peerSelector: 'shared-peer',
+  operationSelector: 'shared-operation',
   gateway: '30000000-0000-4000-8000-000000000001',
   otherGateway: '30000000-0000-4000-8000-000000000002',
 });
@@ -32,10 +41,19 @@ export async function seedGatewaySessionAuthority(connection: postgres.Sql) {
       [f.orgB, 'L1-B'],
     ])
       await connection`insert into public.organizations(id,name,status) values (${id},${name},'active') on conflict do nothing`;
-    for (const id of [f.actor, f.delegate]) {
-      await connection`insert into public.profiles(id,deletion_pending) values (${id},false) on conflict do nothing`;
+    for (const [id, org, role] of [
+      [f.actor, f.orgA, 'owner'],
+      [f.delegate, f.orgA, 'owner'],
+      [f.actorB, f.orgB, 'owner'],
+      [f.readOnlyA, f.orgA, 'viewer'],
+      [f.readOnlyB, f.orgB, 'viewer'],
+      [f.inactive, f.orgA, 'owner'],
+      [f.ordinaryAdmin, f.orgA, 'admin'],
+      [f.serviceActor, f.orgA, 'admin'],
+    ]) {
+      await connection`insert into public.profiles(id,deletion_pending) values (${id},${id === f.inactive}) on conflict do nothing`;
       await connection`insert into public.organization_members(organization_id,profile_id,role)
-        values (${f.orgA},${id},'owner') on conflict do nothing`;
+        values (${org},${id},${role}) on conflict do nothing`;
     }
     for (const [id, channel] of [
       [f.gateway, 'dev'],
@@ -48,6 +66,13 @@ export async function seedGatewaySessionAuthority(connection: postgres.Sql) {
     return GATEWAY_SESSION_AUTHORITY_MATRIX.map((entry, index) => ({
       id: entry.id,
       orgId: index === 0 ? f.orgA : f.orgB,
+      actorId: index === 0 ? f.actor : f.actorB,
+      canonicalKey: index === 0 ? 'a-session' : 'b-session',
+      sessionId: index === 0 ? 'id-a-session' : 'id-b-session',
+      storageIncarnation: index === 0 ? 'fixture-boot-a' : 'fixture-boot-b',
+      agentSelector: f.agentSelector,
+      peerSelector: f.peerSelector,
+      operationSelector: f.operationSelector,
     }));
   } finally {
     await guard.close();
