@@ -523,6 +523,13 @@ async function read(
   if (!parsed.success) return { status: 'conflict' };
   try {
     const value = parsed.data;
+    const hostIdentity = deps.readVerifiedHost(host);
+    if (!hostIdentity) refuse('inactive-certifier');
+    if (
+      hostIdentity.gatewayId !== value.gatewayId ||
+      hostIdentity.environment !== value.environment
+    )
+      refuse('target-scope-mismatch');
     // ID resolution is exact and returns no data before locked admission. No key
     // fallback is possible. The identity is rechecked under the resource lock.
     const lookup = 'sessionId' in value ? value.sessionId : value.canonicalKey;
@@ -531,8 +538,9 @@ async function read(
       const [index] = await tx.execute<{ canonicalKey: string; ownerOrgId: string }>(
         sql`select canonical_key as "canonicalKey",owner_org_id::text as "ownerOrgId" from ${certs} where logical_gateway_id=${value.gatewayId}::uuid and environment=${value.environment} and ${byId ? sql`session_id=${lookup}` : sql`canonical_key=${lookup}`}`,
       );
-      // No undisclosed identity/locator escapes. Absence still requires full fresh
-      // actor/target/policy admission, using the exact supplied opaque identity.
+      // An unknown ID cannot supply a canonical key for policy admission. Fail
+      // closed rather than treating that ID as a candidate key or alternate index.
+      if (byId && !index) refuse('unknown-resource');
       const s: Scope = { ...value, canonicalKey: index?.canonicalKey ?? lookup };
       // Reuse this server-owned transaction; never nest a new DB transaction.
       return admitted(
@@ -546,11 +554,13 @@ async function read(
             sql`select pg_advisory_xact_lock(hashtextextended(${s.gatewayId + ':' + s.environment + ':key:' + s.canonicalKey},221))`,
           );
           const [record] = await current.execute<Certificate>(
-            sql`select ${certificateColumns} from ${certs} where ${predicate(s)} for share`,
+            sql`select ${certificateColumns} from ${certs} where logical_gateway_id=${s.gatewayId}::uuid and environment=${s.environment} and ${byId ? sql`session_id=${lookup}` : sql`canonical_key=${lookup}`} for share`,
           );
           if (
             record &&
-            (record.ownerOrgId !== s.ownerOrgId || (byId && record.sessionId !== lookup))
+            (record.ownerOrgId !== s.ownerOrgId ||
+              record.canonicalKey !== s.canonicalKey ||
+              (byId && record.sessionId !== lookup))
           )
             refuse('conflicting-identity');
           if (!record) {
