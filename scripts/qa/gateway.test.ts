@@ -130,6 +130,26 @@ describe('buildGatewayEnvFile', () => {
 });
 
 describe('buildGatewayConfig', () => {
+  test('enables the QA plugin inventory while retaining unrelated plugin settings', () => {
+    const out = buildGatewayConfig(
+      {
+        plugins: {
+          allow: ['telegram'],
+          entries: { telegram: { enabled: true }, whatsapp: { enabled: false } },
+        },
+      },
+      { hubUrl: 'http://127.0.0.1:5199', token: 't', serverId: 's' },
+    );
+    expect(out.plugins).toEqual({
+      allow: ['telegram', 'meta-graph', 'whatsapp'],
+      entries: {
+        telegram: { enabled: true },
+        'meta-graph': { enabled: true },
+        whatsapp: { enabled: true },
+      },
+    });
+  });
+
   test('adds hubMetrics without discarding the image defaults', () => {
     const base = {
       gateway: { mode: 'local', auth: { mode: 'token', allowTailscale: true } },

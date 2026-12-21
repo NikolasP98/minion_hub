@@ -91,10 +91,8 @@ export function buildGatewayEnvFile(token: string, providerKeys: Record<string, 
   ].join('\n');
 }
 
-/** Pure: the gateway's `minion.json`. `base` is the image's own
- *  docker/default-config.json (extracted at run time, so this never drifts
- *  from the image); the only thing added is `gateway.hubMetrics`, which is the
- *  ONLY way the gateway learns to call the hub back — it reads no hub env var
+/** Pure: the image defaults plus QA plugin inventory and `gateway.hubMetrics`,
+ *  the only way the gateway learns to call the hub back — it reads no hub env var
  *  (minion/src/gateway/hub-metrics-config.ts). `apiKey` is the gateway token:
  *  the hub matches an inbound bearer token against `gateway.token_ciphertext`
  *  and takes the org from that row (src/server/auth/resolve-identity.ts:114). */
@@ -116,7 +114,22 @@ export function buildGatewayConfig(
     apiKey: opts.token,
     serverId: opts.serverId,
   };
-  return { ...base, gateway };
+  const plugins = (base.plugins as {
+    allow?: string[];
+    entries?: Record<string, Record<string, unknown>>;
+  }) ?? {};
+  const entries = { ...plugins.entries };
+  const fixturePlugins = ['meta-graph', 'whatsapp'];
+  for (const id of fixturePlugins) entries[id] = { ...entries[id], enabled: true };
+  return {
+    ...base,
+    gateway,
+    plugins: {
+      ...plugins,
+      ...(plugins.allow?.length && { allow: [...new Set([...plugins.allow, ...fixturePlugins])] }),
+      entries,
+    },
+  };
 }
 
 /** Load-or-create the per-stack gateway shared secret. Same contract as
