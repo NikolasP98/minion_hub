@@ -25,5 +25,10 @@
       "schedule": "0 9 * * *"
     }
   ],
-  "ignoreCommand": "bash scripts/vercel-ignore-build.sh"
+  "git": {
+    "deploymentEnabled": {
+      "review/item115-hub-identity-no-preview": false
+    }
+  },
+  "ignoreCommand": "if [ \"${VERCEL_GIT_COMMIT_REF:-}\" = 'review/item115-hub-identity-no-preview' ]; then echo 'item115: skip exact identity-only Hub review ref'; exit 0; fi; bash scripts/vercel-ignore-build.sh"
 }
