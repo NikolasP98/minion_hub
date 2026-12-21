@@ -145,6 +145,15 @@ async function refuse(input: ReturnType<typeof certificate>, code: string, conte
 }
 beforeAll(async () => {
   harness = await openDisposablePostgres();
+  console.info('L1 guarded fixture receipt', {
+    ...harness.identity,
+    schema,
+    tenants: 2,
+    providerCalls: 0,
+    transcriptOpens: 0,
+    eventCalls: 0,
+    jobCalls: 0,
+  });
   writer = harness.createConnection();
   reader = harness.createConnection();
   // This task exclusively owns the disposable database. Canonical tables mirror the
@@ -239,6 +248,18 @@ describe('gateway session authority', () => {
       status: 'committed',
       receipt: { version: 1, generation: '1', ownerOrgId: f.orgA },
     });
+    const [durable] = await reader.unsafe(
+      `select owner_org_id::text,session_id,storage_domain_id,storage_incarnation,transcript_locator,generation::text from ${schema}.gateway_session_authority where logical_gateway_id=$1 and environment='dev' and canonical_key=$2`,
+      [f.gateway, input.canonicalKey],
+    );
+    expect(durable).toEqual({
+      owner_org_id: f.orgA,
+      session_id: input.sessionId,
+      storage_domain_id: input.storageDomainId,
+      storage_incarnation: input.storageIncarnation,
+      transcript_locator: input.transcriptLocator,
+      generation: '1',
+    });
     const key = await readCertifiedSessionByKey(host, selector(input.canonicalKey), deps);
     const id = await readCertifiedSessionById(
       host,
@@ -265,6 +286,10 @@ describe('gateway session authority', () => {
     const input = certificate('replay');
     const original = await certifySession(host, input, deps),
       before = await counts();
+    expect(original).toMatchObject({
+      status: 'committed',
+      receipt: { version: 1, generation: '1' },
+    });
     expect(await certifySession(host2, input, { ...deps })).toEqual(original);
     expect(await counts()).toEqual(before);
     await refuse({ ...input, transcriptLocator: '/fixture/changed.jsonl' }, 'request-conflict');
@@ -284,6 +309,11 @@ describe('gateway session authority', () => {
       await restorePolicy();
       expect(await certifySession(host2, input, deps)).toEqual(original);
     }
+    const [stored] = await reader.unsafe(
+      `select result from ${schema}.gateway_session_authority_receipts where request_id=$1`,
+      [input.requestId],
+    );
+    expect(stored.result).toEqual(original.status === 'committed' ? original.receipt : null);
   });
   it('L03 owner and delegate admission', async () => {
     expect(await certifySession(delegateHost, certificate('delegate'), deps)).toMatchObject({
