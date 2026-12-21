@@ -142,7 +142,11 @@ async function counts() {
     (select count(*)::int from ${schema}.gateway_session_authority) as certificates,
     (select count(*)::int from ${schema}.gateway_session_authority_grants) as grants,
     (select count(*)::int from ${schema}.gateway_session_authority_receipts) as receipts,
-    (select coalesce(sum(generation),0)::text from ${schema}.gateway_session_authority) as generations`);
+    (select coalesce(sum(generation),0)::text from ${schema}.gateway_session_authority) as generations,
+    (select coalesce(jsonb_agg(to_jsonb(c) order by logical_gateway_id,environment,canonical_key)::text,'[]') from ${schema}.gateway_session_authority c) as certificate_state,
+    (select coalesce(jsonb_agg(to_jsonb(g) order by logical_gateway_id,environment,canonical_key,grant_id)::text,'[]') from ${schema}.gateway_session_authority_grants g) as grant_state,
+    (select coalesce(jsonb_agg(to_jsonb(r) order by logical_gateway_id,environment,request_id)::text,'[]') from ${schema}.gateway_session_authority_receipts r) as receipt_state`);
+  // Whole-row text also detects payload-only changes and preserves bigint precision.
   return row;
 }
 async function refuse(input: ReturnType<typeof certificate>, code: string, context = host) {
@@ -472,6 +476,7 @@ describe('gateway session authority', () => {
       status: 'refused',
       code: 'not-placed',
     });
+    expect(await counts()).toEqual(before);
     await writer`insert into public.org_binding_placement values (${f.orgB},${f.gateway})`;
   });
   it('L06 transaction and revocation ordering', async () => {
@@ -567,6 +572,16 @@ describe('gateway session authority', () => {
     );
     expect(results.filter((r) => r.status === 'committed')).toHaveLength(1);
     expect(results.filter((r) => r.status === 'refused')).toHaveLength(1);
+    expect(results.find((r) => r.status === 'committed')).toMatchObject({
+      receipt: { generation: '2' },
+    });
+    const [durableCas] = await reader.unsafe(
+      `select c.generation::text as generation,
+      (select count(*)::int from ${schema}.gateway_session_authority_receipts r where r.logical_gateway_id=c.logical_gateway_id and r.environment=c.environment and r.canonical_key=c.canonical_key) as receipts
+      from ${schema}.gateway_session_authority c where c.logical_gateway_id=$1 and c.environment='dev' and c.canonical_key='cas'`,
+      [f.gateway],
+    );
+    expect(durableCas).toEqual({ generation: '2', receipts: 2 });
   });
   it('L07 revisions and current reads after restart', async () => {
     const input = certificate('revision');
