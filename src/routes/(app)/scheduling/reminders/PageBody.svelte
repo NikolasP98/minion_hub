@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { appLocale } from '$lib/utils/format';
   import type { PageData as LoadedPageData } from './$types';
   import type { Granted } from '$lib/permissions';
@@ -310,8 +311,13 @@
     }
   }
   $effect(() => {
-    // Fetch a first preview when AI personalization is turned on and none shown.
-    if (aiProactive && personalize.value && !previewText && !previewLoading) void regenerate();
+    // Attempt once on activation. Empty/refused responses must not schedule
+    // another automatic request; the Regenerate button owns explicit retries.
+    if (aiProactive && personalize.value) {
+      untrack(() => {
+        if (!previewText && !previewLoading) void regenerate();
+      });
+    }
   });
 </script>
 

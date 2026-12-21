@@ -48,7 +48,7 @@ export interface SystemAutomation {
 // TODO(handoff): `/api/pos/shifts/auto-close` (vercel.json, hourly, spec 148) is missing from this list; adding
 // it needs `automation_pos_shift_auto_close_{title,desc}` messages (es, en). meta proposals/2026-10-10-hub-inbox-notifications-reminders.md.
 /** Verified against `crontab -l` on 152.53.91.108 + vercel.json on 2026-09-13. */
-export const SYSTEM_AUTOMATIONS: SystemAutomation[] = [
+export const SYSTEM_AUTOMATIONS = [
   // ── Scheduled on netcup — cadence verified against `crontab -l` ──────────
   { path: '/api/meta/sync/tick', key: 'meta_sync', cadence: 'ten_minutes', wiring: 'netcup' },
   // SUSII is decommissioned; this is a no-op safety net, so hourly is plenty.
@@ -85,10 +85,6 @@ export const SYSTEM_AUTOMATIONS: SystemAutomation[] = [
   // Box-local controller, not a hub API route — no path/allowlist entry
   // applies. Lives at ~/.config/minion/brain-vector-health-controller on
   // the netcup box; see scripts/ops/ for related worker/runbook docs.
-  // TODO(handoff): the Autonomous page's copy map omits brain_vector_health and
-  // marketplace_sync, and its cadence map omits five_minutes. Rendering these
-  // entries crashes that page; all three personas remain blocked in W0 inventory.
-  // minion-meta/proposals/2026-12-19-plugin-off-automated-messages-slice-1c.md#remaining-w0-inventory-gates
   {
     path: '(box-local) brain-vector-health-controller',
     key: 'brain_vector_health',
@@ -191,10 +187,13 @@ export const SYSTEM_AUTOMATIONS: SystemAutomation[] = [
     cadence: 'hourly',
     wiring: 'unscheduled',
   },
-];
+] as const satisfies readonly SystemAutomation[];
+
+export type SystemAutomationEntry = (typeof SYSTEM_AUTOMATIONS)[number];
+export type SystemAutomationKey = SystemAutomationEntry['key'];
 
 /** Live first, then paused, then unscheduled — the gaps are what need attention. */
-export function sortedSystemAutomations(): SystemAutomation[] {
+export function sortedSystemAutomations(): SystemAutomationEntry[] {
   const rank: Record<AutomationWiring, number> = {
     netcup: 0,
     vercel: 1,
