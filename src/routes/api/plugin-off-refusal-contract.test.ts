@@ -142,7 +142,10 @@ vi.mock('$server/services/pulse.service', () => ({
   getSettings: f.pulse,
   saveSettings: f.mutation,
 }));
-vi.mock('$server/services/provision.service', () => ({ upsertProvisionConfig: f.mutation }));
+vi.mock('$server/services/provision.service', () => ({
+  getProvisionConfig: async () => null,
+  upsertProvisionConfig: f.mutation,
+}));
 
 import { POST as crmSend } from './crm/contacts/[id]/message/+server';
 import { POST as send } from './messages/send/+server';
