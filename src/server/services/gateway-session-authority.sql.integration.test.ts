@@ -299,7 +299,9 @@ describe('gateway session authority', () => {
       receipt: { version: 1, generation: '1' },
     });
     await restartReplicas();
-    expect(await certifySession(host2, input, { ...deps })).toEqual(original);
+    const replayed = await certifySession(host2, input, { ...deps });
+    expect(replayed).toEqual(original);
+    expect(JSON.stringify(replayed)).toBe(JSON.stringify(original));
     expect(await counts()).toEqual(before);
     await refuse({ ...input, transcriptLocator: '/fixture/changed.jsonl' }, 'request-conflict');
     await policyEditor(f.actor, 'revoked=true');

@@ -459,10 +459,13 @@ async function mutate(
           policyCheckedAt: checkedAt,
           committedAt: checkedAt,
         };
-        await tx.execute(
-          sql`insert into ${receipts}(logical_gateway_id,environment,request_id,request_digest,owner_org_id,canonical_key,generation,result) values (${input.gatewayId}::uuid,${input.environment},${input.requestId},${hash},${input.ownerOrgId}::uuid,${input.canonicalKey},${nextGeneration}::bigint,${JSON.stringify(receipt)}::jsonb)`,
+        const [stored] = await tx.execute<{ result: SessionReceipt }>(
+          sql`insert into ${receipts}(logical_gateway_id,environment,request_id,request_digest,owner_org_id,canonical_key,generation,result) values (${input.gatewayId}::uuid,${input.environment},${input.requestId},${hash},${input.ownerOrgId}::uuid,${input.canonicalKey},${nextGeneration}::bigint,${JSON.stringify(receipt)}::jsonb) returning result`,
         );
-        return { status: 'committed' as const, receipt };
+        if (!stored) refuse('unavailable');
+        // First response and recovery share PostgreSQL's exact stored representation,
+        // including object-key ordering when serialized by the host.
+        return { status: 'committed' as const, receipt: stored.result };
       },
     );
   } catch (error) {
