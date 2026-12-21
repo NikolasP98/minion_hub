@@ -1169,7 +1169,7 @@ async function main() {
           comparisonOnly: selectedMatrix === 'compare',
           comparisonCells,
           financeFixture: finance?.receipt,
-          appProcess: { heapLimitMiB: 2048, exit: appExit },
+          appProcess: { oldSpaceLimitMiB: 2048, exit: appExit },
           stage,
           workforceRequests: workforce.requests,
           receipts,

@@ -18,7 +18,7 @@ vi.mock('$lib/state/config/config.svelte', () => ({
 afterEach(cleanup);
 
 it('renders every catalog resource with its title and scheduled cadence', () => {
-  const data = {
+  const data: ComponentProps<typeof Page>['data'] = {
     systemAgents: [
       {
         id: 'scheduling.reminders',
@@ -35,7 +35,7 @@ it('renders every catalog resource with its title and scheduled cadence', () => 
     workforceAgents: [],
     isAdmin: true,
     artifactsByAgent: {},
-  } as unknown as ComponentProps<typeof Page>['data'];
+  };
   const view = render(Page, { data });
   expect(view.getByRole('heading', { name: m.autonomous_page_title() })).toBeTruthy();
   expect(view.container.querySelectorAll('article.auto-card')).toHaveLength(
