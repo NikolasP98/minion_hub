@@ -33,8 +33,15 @@ export const PATCH: RequestHandler = async ({ locals, params, request }) => {
   if (current) {
     const enabling = body.enabled === true && !current.enabled;
     const moving = body.channel !== undefined && body.channel !== current.channel;
-    const selectingAccount = !!body.accountId && body.accountId !== current.accountId;
+    const remainsEnabled = body.enabled ?? current.enabled;
+    // An absent account dispatches through the default sender. Clearing an
+    // explicit account on a still-enabled rule therefore selects another sender.
+    const selectingAccount =
+      body.accountId !== undefined &&
+      (body.accountId || null) !== (current.accountId || null) &&
+      (remainsEnabled || !!body.accountId);
     if (
+      body.enabled !== false &&
       (enabling || moving || selectingAccount) &&
       !(await automationChannelsAllowed(ctx, [body.channel ?? current.channel]))
     )

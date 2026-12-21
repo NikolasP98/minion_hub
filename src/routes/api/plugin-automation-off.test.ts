@@ -320,6 +320,49 @@ it.each([
 );
 
 it.each([
+  ['request Off', ['whatsapp'], [], 404],
+  ['PRD Off', [], ['whatsapp'], 404],
+  ['missing PRD', [], null, 404],
+  ['both On', [], [], 200],
+] as const)(
+  'R3 admits every effective sender change on an enabled rule with %s',
+  async (_name, dev, prd, status) => {
+    switches([...dev], prd && [...prd]);
+    for (const accountId of [null, '', 'fixture-other-wa']) {
+      h.findRule.mockResolvedValue({ ...rule, enabled: true, accountId: sender.accountId });
+      h.update.mockClear();
+      const response = await send(updateRule, { accountId }, 'PATCH');
+      expect.soft(response.status, 'sender ' + String(accountId)).toBe(status);
+      if (status === 404) {
+        expect.soft(await response.json()).toEqual({ code: 'plugin_disabled' });
+        expect.soft(h.update).not.toHaveBeenCalled();
+      } else {
+        expect.soft(h.update).toHaveBeenCalledOnce();
+      }
+    }
+  },
+);
+
+it('R3 keeps harmless active saves and atomic disable-and-clear independent of admission', async () => {
+  h.switches.mockRejectedValue(new Error('admission must not run'));
+  for (const [accountId, body] of [
+    ['fixture-wa', { name: 'Edited name' }],
+    ['fixture-wa', { enabled: true, accountId: 'fixture-wa' }],
+    [null, { accountId: '' }],
+    ['', { accountId: null }],
+    ['fixture-wa', { enabled: false, accountId: null }],
+    ['fixture-wa', { enabled: false, accountId: '' }],
+    ['fixture-wa', { enabled: false, channel: 'telegram', accountId: 'fixture-tg' }],
+  ] as const) {
+    h.findRule.mockResolvedValue({ ...rule, enabled: true, accountId });
+    h.update.mockClear();
+    expect((await send(updateRule, body, 'PATCH')).status).toBe(200);
+    expect(h.update).toHaveBeenCalledOnce();
+  }
+  expect(h.switches).not.toHaveBeenCalled();
+});
+
+it.each([
   ['PRD Off', ['whatsapp']],
   ['missing PRD', null],
 ] as const)(

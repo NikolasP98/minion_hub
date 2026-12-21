@@ -6,6 +6,12 @@ type Outcome = 'accepted' | 'refused' | 'unknown';
 type Order = 'hint-first' | '404-first';
 type Surface = 'native' | 'crm' | 'dock';
 type Transport = Awaited<ReturnType<typeof startPluginProofTransport>>;
+type InventoryWitness = { started: number; finished?: number; stack: string };
+declare global {
+  interface Window {
+    pluginProofInventory: InventoryWitness[];
+  }
+}
 type Options = {
   base: string;
   nativeUrl: string;
@@ -106,6 +112,27 @@ function frames(page: Page, holdHint: boolean) {
   };
 }
 
+async function inventoryReady(page: Page) {
+  await page.waitForFunction(
+    () => {
+      const reads = window.pluginProofInventory;
+      return reads?.length > 0 && reads.every((read) => read.finished !== undefined);
+    },
+    undefined,
+    { timeout: 20_000 },
+  );
+  // Drain the effects triggered by the subscription and the initial inventory.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  await page.waitForFunction(() =>
+    window.pluginProofInventory.every((read) => read.finished !== undefined),
+  );
+}
+
 async function openComposer(page: Page, surface: Surface, options: Options) {
   const { base, nativeUrl, contactPath, dockName } = options;
   const path =
@@ -120,7 +147,12 @@ async function openComposer(page: Page, surface: Surface, options: Options) {
       .click();
   }
   const composer = page.locator('[data-composer-channel="whatsapp"]');
-  await expect(composer).toHaveCount(1);
+  await inventoryReady(page);
+  if (surface === 'native') {
+    await page.getByText('QA-ON-WA-PEER-0', { exact: true }).first().click();
+  }
+  await expect(composer, `${surface} initial composer`).toHaveCount(1, { timeout: 20_000 });
+  await expect(composer.getByRole('textbox'), `${surface} usable composer`).toBeEnabled();
   return composer;
 }
 
@@ -149,8 +181,33 @@ async function qualifyCell(surface: Surface, order: Order, outcome: Outcome, opt
   }
   const label = `${surface}-${order}-${outcome}`;
   const text = `Synthetic admitted ${label}`;
+  let phase = 'instrumentation';
+  let frameWitness: ReturnType<typeof frames> | undefined;
+  let switchStarted: number | undefined;
   try {
+    await page.addInitScript(() => {
+      window.pluginProofInventory = [];
+      const fetch = window.fetch;
+      window.fetch = async (...args) => {
+        const path = new URL(
+          args[0] instanceof Request ? args[0].url : String(args[0]),
+          location.href,
+        ).pathname;
+        if (path !== '/api/plugins/ui-list') return fetch(...args);
+        const read = {
+          started: performance.now(),
+          stack: new Error('inventory cause').stack ?? '',
+        } as InventoryWitness;
+        window.pluginProofInventory.push(read);
+        try {
+          return await fetch(...args);
+        } finally {
+          read.finished = performance.now();
+        }
+      };
+    });
     const live = frames(page, order === '404-first');
+    frameWitness = live;
     // Keep background switch and native-thread reads from winning the race
     // with the user's second POST. The POST itself travels to the real Hub.
     if (order === '404-first') {
@@ -173,8 +230,10 @@ async function qualifyCell(surface: Surface, order: Order, outcome: Outcome, opt
       );
     }
     await live.ready;
+    phase = 'initial composer';
     const composer = await openComposer(page, surface, options);
     await expect.poll(() => live.subscribed, { timeout: 15_000 }).toBe(true);
+    await inventoryReady(page);
     const url =
       surface === 'crm'
         ? `/api/crm/contacts/${contactPath.split('/').at(-1)}/message`
@@ -197,6 +256,7 @@ async function qualifyCell(surface: Surface, order: Order, outcome: Outcome, opt
 
     const admitted = transport.hold(text);
     const finished = responseFor(text);
+    phase = 'admission';
     await submit(composer, text);
     await expect
       .poll(() => transport.dispatches.some((dispatch) => dispatch.text === text), {
@@ -204,11 +264,13 @@ async function qualifyCell(surface: Surface, order: Order, outcome: Outcome, opt
       })
       .toBe(true);
     await admitted;
+    await inventoryReady(page);
 
     const documentsBefore = live.navigations;
-    const switchStarted = performance.now();
+    switchStarted = performance.now();
     if (order === '404-first') releaseReads = () => undefined;
     await setWhatsApp(false);
+    phase = order + ' withdrawal';
     if (order === '404-first') {
       assert.equal(live.deliveredHintAt, undefined);
       const second = responseFor(refusedText);
@@ -240,7 +302,7 @@ async function qualifyCell(surface: Surface, order: Order, outcome: Outcome, opt
       assert(live.deliveredHintAt !== undefined, `${label} must receive the committed hint`);
       assert(
         !live.inventoryRequests.some(
-          (time) => time >= switchStarted && time < live.deliveredHintAt!,
+          (time) => time >= switchStarted! && time < live.deliveredHintAt!,
         ),
         `${label} read before the hint`,
       );
@@ -249,6 +311,7 @@ async function qualifyCell(surface: Surface, order: Order, outcome: Outcome, opt
     await expect(page.getByText(text, { exact: true })).toHaveCount(0);
     await expect(page.locator('[data-send-receipt]')).toHaveCount(0);
     if (reenableBeforeSettlement) {
+      phase = 'reenable';
       await setWhatsApp(true);
       await expect.poll(() => live.hasHeldHint, { timeout: 5000 }).toBe(true);
       live.deliver();
@@ -261,10 +324,14 @@ async function qualifyCell(surface: Surface, order: Order, outcome: Outcome, opt
           .filter({ hasText: /QA-ON-WA-PEER-0\b/ })
           .click();
       }
-      await expect(composer.getByRole('textbox')).toHaveValue('');
+      await expect(composer.getByRole('textbox'), `${label} empty restored composer`).toHaveValue(
+        '',
+        { timeout: 20_000 },
+      );
       assert.equal(postCount, 2, `${label} re-enable must not repeat a send`);
     }
     transport.release(outcome);
+    phase = 'settlement';
     const settled = await finished;
     assert.equal(settled?.status(), outcomes[outcome].status, `${label} real endpoint status`);
     await expect(page.locator(`[data-send-receipt="${outcomes[outcome].receipt}"]`)).toHaveCount(1);
@@ -302,8 +369,24 @@ async function qualifyCell(surface: Surface, order: Order, outcome: Outcome, opt
       status: settled!.status(),
       navigations: 0,
       ...(testScopeSwitch && { scopeCleared: true }),
+      inventory: await page.evaluate(() => window.pluginProofInventory),
+      orderWitness: {
+        switchStarted,
+        deliveredHintAt: live.deliveredHintAt,
+        inventoryRequests: live.inventoryRequests,
+      },
     });
   } catch (cause) {
+    report(`Send evidence failure ${label}`, {
+      phase,
+      assertion: cause instanceof Error ? cause.message : String(cause),
+      inventory: await page.evaluate(() => window.pluginProofInventory).catch(() => []),
+      orderWitness: {
+        switchStarted,
+        deliveredHintAt: frameWitness?.deliveredHintAt,
+        inventoryRequests: frameWitness?.inventoryRequests,
+      },
+    });
     await screenshot(page, `send-failed-${label}`).catch(() => undefined);
     throw cause;
   } finally {

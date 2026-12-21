@@ -55,8 +55,8 @@ type CellResult = {
   label: string;
   path: string;
   landed?: string;
-  fixtureFallback?: 'no-company' | 'provision-failed';
   status?: number;
+  connectedCompanyId?: string;
   issue?: string;
   phase?:
     | 'preflight'
@@ -525,6 +525,26 @@ function namedCells(persona: Persona): Cell[] {
 function manifestControls(path: string, persona: Persona): Pick<Cell, 'prepare' | 'verify'> {
   const timeout = 25_000;
   switch (path) {
+    case '/agents/autonomous':
+      return {
+        prepare: (page) => expect(page.locator('#autonomous-page-title')).toBeVisible({ timeout }),
+      };
+    case '/finances/settings':
+      return {
+        prepare: (page) =>
+          expect(page.locator('#finances-settings-title')).toBeVisible({ timeout }),
+      };
+    case '/pos/settings':
+      return {
+        prepare: (page) => expect(page.locator('#pos-settings-title')).toBeVisible({ timeout }),
+      };
+    case '/stock/entries':
+      return {
+        prepare: (page) =>
+          expect(page.getByRole('heading', { name: 'Stock entries', exact: true })).toBeVisible({
+            timeout,
+          }),
+      };
     case '/socials/settings':
       return {
         prepare: (page) =>
@@ -561,6 +581,19 @@ function manifestControls(path: string, persona: Persona): Pick<Cell, 'prepare' 
           }
         : {};
     default:
+      if (path.startsWith('/workforce')) {
+        return {
+          prepare: async (page) => {
+            await expect(page.locator('#main-content')).toBeVisible({ timeout });
+            await expect(page.locator('#main-content').getByRole('heading').first()).toBeVisible({
+              timeout,
+            });
+            await expect(
+              page.getByText('Workforce backend unavailable', { exact: true }),
+            ).toHaveCount(0);
+          },
+        };
+      }
       return {};
   }
 }
@@ -591,6 +624,23 @@ async function visitCell(options: Options, persona: Persona, cell: Cell, result:
   let phase: NonNullable<CellResult['phase']> = 'preflight';
   try {
     await cell.preflight?.(base, persona);
+    const connectedWorkforce =
+      cell.path.startsWith('/workforce') && cell.path !== '/workforce/welcome';
+    const workforceData = connectedWorkforce
+      ? page
+          .waitForResponse(
+            (response) => {
+              const url = new URL(response.url());
+              return (
+                response.ok() &&
+                canonicalPath(url.pathname.replace(/\/__data\.json$/, '')) === cell.path &&
+                url.pathname.endsWith('/__data.json')
+              );
+            },
+            { timeout: 25_000 },
+          )
+          .catch(() => null)
+      : null;
     phase = 'navigation';
     const response = await page.goto(base + cell.path, {
       waitUntil: 'domcontentloaded',
@@ -612,20 +662,7 @@ async function visitCell(options: Options, persona: Persona, cell: Cell, result:
       result.landed = canonicalPath(url.pathname);
       assert.equal(url.origin, base, 'fixture destination origin');
       const reason = url.searchParams.get('reason');
-      // TODO(handoff): qualify the connected Workforce pages with a synthetic
-      // company fixture. This loopback inventory can only prove the welcome fallback.
-      // Evidence and follow-up: minion-meta#1805 and the Spec 208 W0 handoff.
-      if (
-        cell.label === 'manifest' &&
-        cell.path.startsWith('/workforce/') &&
-        cell.path !== '/workforce/welcome' &&
-        result.landed === '/workforce/welcome' &&
-        (reason === 'no-company' || reason === 'provision-failed')
-      ) {
-        result.fixtureFallback = reason;
-        return;
-      }
-      delete result.fixtureFallback;
+      assert(!reason || !cell.path.startsWith('/workforce'), 'connected Workforce destination');
       assert(
         destinations.length
           ? destinations.includes(result.landed + url.search)
@@ -646,8 +683,16 @@ async function visitCell(options: Options, persona: Persona, cell: Cell, result:
         await page.waitForLoadState('networkidle', { timeout: 15_000 });
         await ready(page);
       }
-      if (result.fixtureFallback) {
-        await visible(page, 'Reason code: ' + result.fixtureFallback);
+      if (workforceData) {
+        const response = await workforceData;
+        assert(response, 'connected Workforce page data');
+        const gate = (await decodePageBranches(await response.text())).find((branch) =>
+          Object.hasOwn(branch, 'workforceAvailable'),
+        );
+        assert.equal(gate?.companyId, persona.orgId, 'connected synthetic company scope');
+        assert.equal(gate?.workforceAvailable, true, 'connected Workforce availability');
+        assert.deepEqual(clientErrors, [], 'connected Workforce client errors');
+        result.connectedCompanyId = persona.orgId;
       }
       phase = 'response';
       assertDestination();
@@ -669,6 +714,7 @@ async function visitCell(options: Options, persona: Persona, cell: Cell, result:
       location: actual.origin === base ? actual.pathname : actual.origin,
       pending: requests,
       pageErrors: clientErrors.slice(0, 4),
+      assertion: cause instanceof Error ? cause.message : String(cause),
       actual:
         cause instanceof assert.AssertionError && typeof cause.actual === 'number'
           ? cause.actual

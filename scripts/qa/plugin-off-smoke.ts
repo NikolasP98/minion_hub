@@ -37,6 +37,7 @@ import {
   type Observation,
 } from './plugin-off-proof';
 import { startPluginProofTransport } from './plugin-off-transport';
+import { startPluginProofWorkforce } from './plugin-off-workforce';
 import { qualifySendMatrix } from './plugin-off-send-matrix';
 import { scanWhatsAppOff } from './plugin-off-visible-labels';
 
@@ -211,6 +212,7 @@ async function main() {
   if (selectedMatrix !== 'send') await writeFile(routeReceipt, '');
   const sql = postgres(dbUrl.href, { max: 1, prepare: false });
   const transport = await startPluginProofTransport([...tenants]);
+  const workforce = await startPluginProofWorkforce(tenants.map(({ orgId }) => orgId));
   const switches: Array<{ context: BrowserContext; tenant: Tenant }> = [];
   const wsOrigin = transport.origin.replace(/^http/, 'ws');
   const priorRows: Array<{
@@ -352,6 +354,8 @@ async function main() {
           PATH: process.env.PATH,
           ...env,
           ...emptyOutbound,
+          WORKFORCE_INTERNAL_URL: workforce.origin,
+          HUB_WORKFORCE_SHARED_SECRET: workforce.secret,
           PUBLIC_DEFAULT_ORG_SLUG: 'qa-business',
           MINION_GATEWAY_URL: wsOrigin,
           REGISTRY_CATALOG_PATH: catalogPath,
@@ -985,6 +989,15 @@ async function main() {
           },
           personas: selected,
         });
+        assert.deepEqual(
+          workforce.requests.filter(({ status }) => status !== 200),
+          [],
+          'Every connected Workforce fixture request was modelled and scoped',
+        );
+        record('Connected synthetic Workforce backend', {
+          companies: [...new Set(workforce.requests.map(({ companyId }) => companyId))],
+          requests: workforce.requests.length,
+        });
         assert.deepEqual(bGatewayRequests, []);
       });
     assert.deepEqual(failures, [], 'QA qualification matrices');
@@ -1043,6 +1056,7 @@ async function main() {
       await cleanup('synthetic catalog', () => rm(catalogScratch!, { recursive: true }));
     await cleanup('SQL connection', () => sql.end({ timeout: 5 }));
     await cleanup('offline transport', () => transport.close());
+    await cleanup('synthetic Workforce', workforce.close);
     const sourceAtEnd = sourceReceipt();
     const sourceMatches =
       !sourceAtStart.unstaged &&
@@ -1060,6 +1074,7 @@ async function main() {
           matricesPassed,
           selectedMatrix,
           stage,
+          workforceRequests: workforce.requests,
           receipts,
         },
         null,
