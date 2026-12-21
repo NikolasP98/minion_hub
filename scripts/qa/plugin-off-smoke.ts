@@ -2,7 +2,9 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync, execFileSync, type ChildProcess } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { appendFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -53,6 +55,7 @@ const base = 'http://127.0.0.1:5199';
 const out = process.env.PLUGIN_OFF_PROOF_OUTPUT ?? 'test-results/plugin-off-w0';
 const expect = browserExpect.configure({ timeout: 20_000 });
 const receipts: Array<{ check: string; detail?: unknown }> = [];
+const pagePersonas = process.env.PLUGIN_OFF_PROOF_PERSONAS?.split(',');
 const record = (check: string, detail?: unknown) => {
   receipts.push({ check, detail });
   process.stdout.write(`PASS ${check}\n`);
@@ -146,11 +149,34 @@ async function waitForHub(child: ChildProcess) {
   throw new Error('Local QA Hub did not start');
 }
 
+async function startBrowserDenyProxy(allowedOrigins: string[]) {
+  const server = createServer((_request, response) => response.writeHead(403).end());
+  server.on('connect', (_request, socket) => socket.destroy());
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const address = server.address();
+  assert(address && typeof address !== 'string', 'Local browser deny proxy address');
+  return {
+    args: [
+      '--proxy-server=http://127.0.0.1:' + address.port,
+      '--proxy-bypass-list=' +
+        ['<-loopback>', ...allowedOrigins.map((origin) => new URL(origin).host)].join(';'),
+    ],
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
 async function main() {
   const selectedMatrix = process.argv[2] ?? 'all';
   assert(
     ['all', 'send', 'pages'].includes(selectedMatrix),
     'Select the send or pages matrix, or run both',
+  );
+  assert(
+    !pagePersonas || selectedMatrix === 'pages',
+    'Persona selection is for the page inventory',
   );
   const sourceReceipt = () => {
     const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
@@ -181,6 +207,8 @@ async function main() {
   );
   process.env.ENCRYPTION_KEY = env.ENCRYPTION_KEY;
   await mkdir(out, { recursive: true });
+  const routeReceipt = join(out, 'route-inventory.jsonl');
+  if (selectedMatrix !== 'send') await writeFile(routeReceipt, '');
   const sql = postgres(dbUrl.href, { max: 1, prepare: false });
   const transport = await startPluginProofTransport([...tenants]);
   const switches: Array<{ context: BrowserContext; tenant: Tenant }> = [];
@@ -198,6 +226,7 @@ async function main() {
   let child: ChildProcess | undefined;
   let catalogScratch: string | undefined;
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+  let browserDenyProxy: Awaited<ReturnType<typeof startBrowserDenyProxy>> | undefined;
   let witness: Page | undefined;
   let focusedChecksPassed = false;
   let matricesPassed = false;
@@ -266,8 +295,21 @@ async function main() {
     await writeFile(catalogPath, '[]');
     const emptyOutbound = Object.fromEntries(OUTBOUND_SERVICE_ENV_KEYS.map((key) => [key, '']));
     child = spawn(
-      'bun',
-      ['run', 'dev', '--', '--port', '5199', '--strictPort', '--host', '127.0.0.1'],
+      process.execPath,
+      [
+        '--disable-warning=DEP0205',
+        '--import',
+        fileURLToPath(new URL('./plugin-off-loopback.mjs', import.meta.url)),
+        'node_modules/vite/bin/vite.js',
+        'dev',
+        '--config',
+        'scripts/qa/plugin-off-vite.config.ts',
+        '--port',
+        '5199',
+        '--strictPort',
+        '--host',
+        '127.0.0.1',
+      ],
       {
         env: {
           PATH: process.env.PATH,
@@ -276,6 +318,8 @@ async function main() {
           PUBLIC_DEFAULT_ORG_SLUG: 'qa-business',
           MINION_GATEWAY_URL: wsOrigin,
           REGISTRY_CATALOG_PATH: catalogPath,
+          VITE_CACHE_DIR: '',
+          PLUGIN_OFF_VITE_CACHE_DIR: process.env.PLUGIN_OFF_VITE_CACHE_DIR,
         },
         stdio: ['ignore', 'inherit', 'inherit'],
         detached: true,
@@ -283,7 +327,10 @@ async function main() {
     );
     stage = 'local QA Hub and Chromium';
     await waitForHub(child);
-    browser = await chromium.launch({ headless: true });
+    // Browser request routing disables Chromium's HTTP cache for the entire
+    // context. A deny-only proxy preserves caching across the route inventory.
+    browserDenyProxy = await startBrowserDenyProxy([base, authOrigin, transport.origin]);
+    browser = await chromium.launch({ headless: true, args: browserDenyProxy.args });
     async function login(person: string, tenant: Tenant) {
       const context = await browser!.newContext({
         viewport: { width: 1440, height: 900 },
@@ -297,11 +344,6 @@ async function main() {
         sessionStorage.setItem('minion-dash-build-channel', 'dev');
         localStorage.setItem('minion-agent-notes-open', '1');
       });
-      await context.route('**/*', (route) =>
-        [base, authOrigin, transport.origin].includes(new URL(route.request().url()).origin)
-          ? route.continue()
-          : route.abort('blockedbyclient'),
-      );
       await context.routeWebSocket(
         (url) =>
           ![wsOrigin, base.replace(/^http/, 'ws'), authOrigin.replace(/^http/, 'ws')].includes(
@@ -839,50 +881,64 @@ async function main() {
     if (selectedMatrix !== 'send')
       await matrix('Signed-in route and visible-label matrix', async () => {
         const { qualifyPageMatrix } = await import('./plugin-off-page-matrix');
+        const all = [
+          {
+            state: 'on',
+            role: 'admin',
+            context: aAdmin,
+            orgId: a.orgId,
+            profileId: actorIds.get(aAdmin)!,
+          },
+          {
+            state: 'off',
+            role: 'admin',
+            context: bAdmin,
+            orgId: b.orgId,
+            profileId: actorIds.get(bAdmin)!,
+          },
+          {
+            state: 'off',
+            role: 'member',
+            context: bMember,
+            orgId: b.orgId,
+            profileId: actorIds.get(bMember)!,
+          },
+          {
+            state: 'off',
+            role: 'staff',
+            context: staff,
+            orgId: b.orgId,
+            profileId: actorIds.get(staff)!,
+          },
+          {
+            state: 'on',
+            role: 'member',
+            context: aMember,
+            orgId: a.orgId,
+            profileId: actorIds.get(aMember)!,
+          },
+        ] as const;
+        const selected = pagePersonas
+          ? all.filter(({ state, role }) => pagePersonas.includes(state + '-' + role))
+          : [...all];
+        assert.equal(
+          selected.length,
+          pagePersonas?.length ?? all.length,
+          'Known, unique QA personas',
+        );
         await qualifyPageMatrix({
           base,
           scan: scanWhatsAppOff,
           screenshot,
           report: (check, detail) => {
-            receipts.push({ check, detail });
+            if (check !== 'W0 browser page cell') receipts.push({ check, detail });
+            if (
+              check === 'W0 browser page cell' ||
+              check.startsWith('W0 browser persona admission')
+            )
+              appendFileSync(routeReceipt, JSON.stringify({ check, detail }) + '\n');
           },
-          personas: [
-            {
-              state: 'on',
-              role: 'admin',
-              context: aAdmin,
-              orgId: a.orgId,
-              profileId: actorIds.get(aAdmin)!,
-            },
-            {
-              state: 'off',
-              role: 'admin',
-              context: bAdmin,
-              orgId: b.orgId,
-              profileId: actorIds.get(bAdmin)!,
-            },
-            {
-              state: 'off',
-              role: 'member',
-              context: bMember,
-              orgId: b.orgId,
-              profileId: actorIds.get(bMember)!,
-            },
-            {
-              state: 'off',
-              role: 'staff',
-              context: staff,
-              orgId: b.orgId,
-              profileId: actorIds.get(staff)!,
-            },
-            {
-              state: 'on',
-              role: 'member',
-              context: aMember,
-              orgId: a.orgId,
-              profileId: actorIds.get(aMember)!,
-            },
-          ],
+          personas: selected,
         });
         assert.deepEqual(bGatewayRequests, []);
       });
@@ -895,6 +951,7 @@ async function main() {
       await cleanup('original switch', () => setWhatsApp(context, tenant, true));
     for (const context of contexts) await cleanup('browser context', () => context.close());
     if (browser) await cleanup('browser', () => browser!.close());
+    if (browserDenyProxy) await cleanup('browser deny proxy', browserDenyProxy.close);
     if (child?.pid && child.exitCode === null) process.kill(-child.pid, 'SIGTERM');
     await cleanup(
       'inbound message',
