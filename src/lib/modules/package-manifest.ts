@@ -276,6 +276,47 @@ function admit(input: unknown, budget?: ResolutionBudget): PackageAdmission {
     checkLimit(limit, flags[limit] ?? 0);
   checkLimit('package_ids', ids.size);
   checkLimit('raw_records', catalogInput.length);
+  // Count bounded decoded headers before schema errors. Conflicting equal-version headers
+  // use maximum local counts, so their input order cannot alter a higher-priority bound.
+  const headers = new Map<string, { packageId: string; dependencies: number; claims: number }>();
+  for (const value of rawValues) {
+    if (
+      !value ||
+      typeof value !== 'object' ||
+      !('packageId' in value) ||
+      !('packageVersion' in value) ||
+      typeof value.packageId !== 'string' ||
+      typeof value.packageVersion !== 'string'
+    )
+      continue;
+    const key = `${value.packageId}@${value.packageVersion}`;
+    const previous = headers.get(key);
+    const dependencies =
+      'dependencies' in value && Array.isArray(value.dependencies) ? value.dependencies.length : 0;
+    const claims = 'claims' in value && Array.isArray(value.claims) ? value.claims.length : 0;
+    headers.set(key, {
+      packageId: value.packageId,
+      dependencies: Math.max(previous?.dependencies ?? 0, dependencies),
+      claims: Math.max(previous?.claims ?? 0, claims),
+    });
+  }
+  checkLimit('descriptors', headers.size);
+  const versions = new Map<string, number>();
+  for (const h of headers.values()) versions.set(h.packageId, (versions.get(h.packageId) ?? 0) + 1);
+  checkLimit('versions_per_package', Math.max(0, ...versions.values()));
+  checkLimit('roots', flags.roots ?? 0);
+  checkLimit('dependencies_per_descriptor', flags.dependencies_per_descriptor ?? 0);
+  checkLimit(
+    'catalog_edges',
+    [...headers.values()].reduce((n, h) => n + h.dependencies, 0),
+  );
+  checkLimit('claims_per_descriptor', flags.claims_per_descriptor ?? 0);
+  checkLimit(
+    'catalog_claims',
+    [...headers.values()].reduce((n, h) => n + h.claims, 0),
+  );
+  checkLimit('selected_packages', flags.selected_packages ?? 0, 'resolution');
+  checkLimit('selected_edges', flags.selected_edges ?? 0, 'resolution');
   if (flags.invalid_manifest) refuse('invalid_manifest');
   const env = parse(envelope, envValue);
   const parsed = rawValues.map((value) => {
@@ -305,38 +346,11 @@ function admit(input: unknown, budget?: ResolutionBudget): PackageAdmission {
       conflict = true;
     else unique.set(key, { manifest: m, ...r });
   }
-  checkLimit('descriptors', unique.size);
   const catalog = [...unique.values()].sort(
     (a, b) =>
       asciiCompare(a.manifest.packageId, b.manifest.packageId) ||
       asciiCompare(a.manifest.packageVersion, b.manifest.packageVersion),
   );
-  const versions = new Map<string, number>();
-  for (const d of catalog)
-    versions.set(d.manifest.packageId, (versions.get(d.manifest.packageId) ?? 0) + 1);
-  checkLimit('versions_per_package', Math.max(0, ...versions.values()));
-  checkLimit('roots', Math.max(env.roots.length, flags.roots ?? 0));
-  checkLimit(
-    'dependencies_per_descriptor',
-    Math.max(
-      flags.dependencies_per_descriptor ?? 0,
-      ...catalog.map((d) => d.manifest.dependencies.length),
-    ),
-  );
-  checkLimit(
-    'catalog_edges',
-    catalog.reduce((n, d) => n + d.manifest.dependencies.length, 0),
-  );
-  checkLimit(
-    'claims_per_descriptor',
-    Math.max(flags.claims_per_descriptor ?? 0, ...catalog.map((d) => d.manifest.claims.length)),
-  );
-  checkLimit(
-    'catalog_claims',
-    catalog.reduce((n, d) => n + d.manifest.claims.length, 0),
-  );
-  checkLimit('selected_packages', flags.selected_packages ?? 0, 'resolution');
-  checkLimit('selected_edges', flags.selected_edges ?? 0, 'resolution');
   if (flags.incomplete_snapshot) refuse('incomplete_snapshot');
   if (conflict) refuse('descriptor_conflict');
   for (const d of catalog) {

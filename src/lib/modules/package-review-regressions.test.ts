@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import limits from './package-fixtures/wp1-limits.json';
 import { planPackages } from './package-plan';
 import { admitPackageInput } from './package-manifest';
 import { PACKAGE_LIMITS } from './package-limits';
@@ -139,6 +141,36 @@ describe('WP1 independent review regressions', () => {
         observed: 257,
       });
   });
+
+  for (const boundary of limits.boundaryCases.filter(
+    (c) => c.oneOver.expected.phase === 'preflight',
+  )) {
+    it(`F3 preserves ${boundary.id} priority with a malformed record in either catalog order`, () => {
+      for (const reverse of [false, true]) {
+        const input = JSON.parse(
+          readFileSync(
+            new URL(`./package-fixtures/${boundary.id}-over.json`, import.meta.url),
+            'utf8',
+          ),
+        ) as {
+          catalog: unknown[];
+          envelope: unknown;
+        };
+        input.catalog.push(null);
+        if (reverse) input.catalog.reverse();
+        const representations =
+          typeof input.envelope === 'string'
+            ? [input.envelope]
+            : [input.envelope, JSON.stringify(input.envelope)];
+        for (const envelope of representations) {
+          const request = { catalog: input.catalog, envelope };
+          const before = JSON.stringify(request);
+          expect(planPackages(request)).toEqual(boundary.oneOver.expected);
+          expect(JSON.stringify(request)).toBe(before);
+        }
+      }
+    });
+  }
 
   it('F3 gates malformed-record permutations after transport and structural budgets', () => {
     const valid = inputFor([manifestFor('core.rbac')]);
