@@ -87,6 +87,7 @@ const bytes = (max: number) =>
     .refine(
       (v) =>
         !v.includes('\0') &&
+        Buffer.from(v, 'utf8').toString('utf8') === v &&
         Buffer.byteLength(v, 'utf8') >= 1 &&
         Buffer.byteLength(v, 'utf8') <= max,
     );
