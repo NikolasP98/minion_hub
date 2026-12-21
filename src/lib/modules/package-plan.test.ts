@@ -349,6 +349,13 @@ describe('offline package planning', () => {
     ).toBe('2.0.0');
     expect(planPackages(a)).toEqual(first);
   });
+  it('preserves a host tenant UUID independently of lowercase package identifiers', () => {
+    const input = sharedInput();
+    input.envelope.tenantId = '123e4567-e89b-42d3-a456-426614174000';
+    input.envelope.prior.tenantId = input.envelope.tenantId;
+    const result = planPackages(input);
+    expect(result.ok && result.candidate.tenantId).toBe(input.envelope.tenantId);
+  });
   it.each([
     ['tool', 'sample/read', undefined, 'ok'],
     ['action', 'sample/read', undefined, 'ok'],

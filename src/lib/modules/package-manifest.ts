@@ -16,6 +16,8 @@ import {
 
 const text = z.string();
 const id = text.regex(/^[a-z][a-z0-9._-]*$/);
+// Tenant identity is host-owned opaque data; existing UUIDs can start with a digit.
+const tenantId = text.regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/);
 const revision = z
   .number()
   .int()
@@ -57,7 +59,7 @@ const registration = claim.extend({
   generation: revision,
 });
 const snapshot = z.strictObject({
-  tenantId: id,
+  tenantId,
   revision,
   generation: revision,
   roots: z.array(root),
@@ -66,7 +68,7 @@ const snapshot = z.strictObject({
   registry: z.array(registration),
 });
 const envelope = z.strictObject({
-  tenantId: id,
+  tenantId,
   expectedRevision: revision,
   expectedGeneration: revision,
   contracts,
