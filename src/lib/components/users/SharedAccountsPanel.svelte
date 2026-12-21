@@ -4,6 +4,7 @@
   import { Building2, User, ChevronDown, ChevronRight } from 'lucide-svelte';
   import * as m from '$lib/paraglide/messages';
   import { iconSizes, Button, Select, Spinner } from '$lib/components/ui';
+  import type { AdminIdentityRow } from '$server/services/shared-identity.service';
 
   type Member = {
     id: string;
@@ -11,18 +12,11 @@
     displayName: string | null;
     accountType?: string;
   };
-  type AdminIdentity = {
-    id: string;
-    provider: string;
-    externalId: string;
-    displayName: string | null;
-    shareable: boolean;
-  };
 
   let members = $state<Member[]>([]);
   let loading = $state(true);
   let expanded = $state<string | null>(null);
-  let identitiesByUser = $state<Record<string, AdminIdentity[]>>({});
+  let identitiesByUser = $state<Record<string, AdminIdentityRow[]>>({});
   let busy = $state<string | null>(null);
 
   async function load() {
@@ -60,7 +54,9 @@
   async function loadIdentities(userId: string) {
     const res = await fetch(`/api/shared-identities/manage?profileId=${userId}`);
     if (res.ok) {
-      identitiesByUser[userId] = ((await res.json()) as { identities: AdminIdentity[] }).identities;
+      identitiesByUser[userId] = (
+        (await res.json()) as { identities: AdminIdentityRow[] }
+      ).identities;
     }
   }
 
@@ -73,7 +69,7 @@
     if (!identitiesByUser[member.id]) void loadIdentities(member.id);
   }
 
-  async function setShareable(userId: string, identity: AdminIdentity, shareable: boolean) {
+  async function setShareable(userId: string, identity: AdminIdentityRow, shareable: boolean) {
     busy = identity.id;
     try {
       const res = await fetch('/api/shared-identities/manage', {
@@ -82,9 +78,12 @@
         body: JSON.stringify({ kind: 'shareable', identityId: identity.id, shareable }),
       });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message ?? 'failed');
-      identitiesByUser[userId] = (identitiesByUser[userId] ?? []).map((i) =>
-        i.id === identity.id ? { ...i, shareable } : i,
-      );
+      const identities = identitiesByUser[userId] ?? [];
+      identitiesByUser[userId] = identity.revokeOnly
+        ? identities.filter((row) => row.id !== identity.id)
+        : identities.map((row) =>
+            row.id === identity.id && !row.revokeOnly ? { ...row, shareable } : row,
+          );
       toastSuccess(shareable ? m.shared_sharedWithOrg() : m.shared_sharingRevoked());
     } catch (e) {
       toastError(e instanceof Error ? e.message : m.shared_toastError());
@@ -178,23 +177,37 @@
               {:else}
                 <div class="flex flex-col gap-1.5">
                   {#each identitiesByUser[member.id] as id (id.id)}
-                    <label
-                      class="flex items-center gap-2 text-[length:var(--font-size-label)] cursor-pointer"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={id.shareable}
-                        disabled={busy === id.id}
-                        onchange={(e) =>
-                          setShareable(
-                            member.id,
-                            id,
-                            (e.currentTarget as HTMLInputElement).checked,
-                          )}
-                      />
-                      <span class="capitalize text-foreground">{id.provider}</span>
-                      <span class="text-muted-foreground truncate">{id.externalId}</span>
-                    </label>
+                    {#if id.revokeOnly}
+                      <div class="flex items-center gap-2">
+                        <span class="t-label text-foreground">{m.shared_pausedInboxAccess()}</span>
+                        <Button
+                          variant="ghost"
+                          size="touch"
+                          loading={busy === id.id}
+                          onclick={() => setShareable(member.id, id, false)}
+                        >
+                          {m.shared_revokeSharing()}
+                        </Button>
+                      </div>
+                    {:else}
+                      <label
+                        class="flex items-center gap-2 text-[length:var(--font-size-label)] cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={id.shareable}
+                          disabled={busy === id.id}
+                          onchange={(e) =>
+                            setShareable(
+                              member.id,
+                              id,
+                              (e.currentTarget as HTMLInputElement).checked,
+                            )}
+                        />
+                        <span class="capitalize text-foreground">{id.provider}</span>
+                        <span class="text-muted-foreground truncate">{id.externalId}</span>
+                      </label>
+                    {/if}
                   {/each}
                 </div>
               {/if}

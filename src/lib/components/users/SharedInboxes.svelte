@@ -4,22 +4,13 @@
   import { Check, Building2 } from 'lucide-svelte';
   import * as m from '$lib/paraglide/messages';
   import { iconSizes, Button } from '$lib/components/ui';
+  import type { AvailableSharedIdentity } from '$server/services/shared-identity.service';
 
-  type SharedIdentity = {
-    identityId: string;
-    provider: string;
-    externalId: string;
-    displayName: string | null;
-    ownerName: string | null;
-    organizationId: string;
-    subscribed: boolean;
-  };
-
-  let { sharedIdentities }: { sharedIdentities: SharedIdentity[] } = $props();
+  let { sharedIdentities }: { sharedIdentities: AvailableSharedIdentity[] } = $props();
 
   let busy = $state<string | null>(null);
 
-  async function toggle(s: SharedIdentity) {
+  async function toggle(s: AvailableSharedIdentity) {
     busy = s.identityId;
     try {
       const res = s.subscribed
@@ -48,9 +39,11 @@
       >
         {m.shared_inboxesTitle()}
       </div>
-      <div class="text-[length:var(--font-size-label)] text-muted-foreground mt-0.5">
-        {m.shared_inboxesSubtitle()}
-      </div>
+      {#if sharedIdentities.some((identity) => !identity.revokeOnly)}
+        <div class="text-[length:var(--font-size-label)] text-muted-foreground mt-0.5">
+          {m.shared_inboxesSubtitle()}
+        </div>
+      {/if}
     </div>
     <div class="divide-y divide-border/60">
       {#each sharedIdentities as s (s.identityId)}
@@ -59,16 +52,21 @@
             <Building2 size={iconSizes.sm} />
           </span>
           <span class="flex-1 min-w-0">
-            <span class="block text-sm text-foreground truncate">
-              {s.displayName ?? s.ownerName ?? s.externalId}
-            </span>
-            <span class="block text-[length:var(--font-size-label)] text-muted-foreground truncate"
-              >{s.externalId}</span
-            >
+            {#if s.revokeOnly}
+              <span class="t-body text-foreground">{m.shared_pausedInboxAccess()}</span>
+            {:else}
+              <span class="block text-sm text-foreground truncate">
+                {s.displayName ?? s.ownerName ?? s.externalId}
+              </span>
+              <span
+                class="block text-[length:var(--font-size-label)] text-muted-foreground truncate"
+                >{s.externalId}</span
+              >
+            {/if}
           </span>
           <Button
             variant="ghost"
-            size="xs"
+            size={s.revokeOnly ? 'touch' : 'xs'}
             class="inline-flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-md cursor-pointer border disabled:opacity-50
               {s.subscribed
               ? 'bg-accent/15 text-link border-accent/30 hover:bg-accent/25'
@@ -76,8 +74,14 @@
             loading={busy === s.identityId}
             onclick={() => toggle(s)}
           >
-            {#if s.subscribed}<Check size={iconSizes.xs} />
-              {m.shared_inFeed()}{:else}{m.shared_addToFeed()}{/if}
+            {#if s.revokeOnly}
+              {m.shared_removeFromFeed()}
+            {:else if s.subscribed}
+              <Check size={iconSizes.xs} />
+              {m.shared_inFeed()}
+            {:else}
+              {m.shared_addToFeed()}
+            {/if}
           </Button>
         </div>
       {/each}
