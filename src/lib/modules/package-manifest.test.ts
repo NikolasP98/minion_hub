@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { admitPackageInput } from './package-manifest';
-import { PACKAGE_LIMITS, PackageRejection, ResolutionBudget, scanJson } from './package-limits';
+import {
+  PACKAGE_LIMITS,
+  PackageRejection,
+  ResolutionBudget,
+  scanJson,
+  type StructuralFlags,
+} from './package-limits';
 import limits from './package-fixtures/wp1-limits.json';
 import { inputFor, manifestFor, recordFor } from './package-test-fixtures';
 
@@ -160,6 +166,18 @@ describe('bounded package admission', () => {
       ok: false,
       code: 'invalid_manifest',
     });
+  });
+  it('does not retain the one-over array element while scanning the remaining bounded input', () => {
+    const flags: StructuralFlags = {};
+    const decoded = scanJson('{"dependencies":[' + Array(17).fill('0').join(',') + ']}', flags);
+    expect(flags.dependencies_per_descriptor).toBe(17);
+    expect(
+      decoded &&
+        typeof decoded === 'object' &&
+        'dependencies' in decoded &&
+        Array.isArray(decoded.dependencies) &&
+        decoded.dependencies.length,
+    ).toBe(16);
   });
   for (const key of ['candidate_trials', 'resolution_steps'] as const) {
     it(`${key}: the actual counter permits exactly the cap and refuses before executing one over`, () => {

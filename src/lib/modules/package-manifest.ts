@@ -83,6 +83,10 @@ const rawRecord = z.strictObject({
 const nativeIdentities = new Set(
   nativeInventory.records.flatMap((r) => [r.key, ...('alias' in r ? [String(r.alias)] : [])]),
 );
+const nativeMaximum = Math.max(
+  PACKAGE_LIMITS.identifier_bytes,
+  ...[...nativeIdentities].map((value) => byteLength(value)),
+);
 
 export type PackageManifest = z.infer<typeof manifest>;
 export type PackageClaim = z.infer<typeof claim>;
@@ -165,14 +169,22 @@ function admit(input: unknown, budget?: ResolutionBudget): PackageAdmission {
   if (!input || typeof input !== 'object' || Array.isArray(input)) refuse('invalid_manifest');
   // The bounded encoder rejects accessors/cycles before the schema reads any object values.
   // Descriptor raw strings have separate byte accounting, so do not double-count JSON escaping.
-  const outer = Object.getOwnPropertyDescriptors(input);
+  if (Object.getPrototypeOf(input) !== Object.prototype && Object.getPrototypeOf(input) !== null)
+    refuse('invalid_manifest');
+  for (const key in input)
+    if (!Object.hasOwn(input, key) || (key !== 'catalog' && key !== 'envelope'))
+      refuse('invalid_manifest');
+  const catalogProperty = Object.getOwnPropertyDescriptor(input, 'catalog');
+  const envelopeProperty = Object.getOwnPropertyDescriptor(input, 'envelope');
   if (
-    Object.keys(outer).sort().join(',') !== 'catalog,envelope' ||
-    Object.values(outer).some((p) => !('value' in p))
+    !catalogProperty ||
+    !envelopeProperty ||
+    !('value' in catalogProperty) ||
+    !('value' in envelopeProperty)
   )
     refuse('invalid_manifest');
-  const catalogInput: unknown = outer.catalog.value;
-  const envelopeInput: unknown = outer.envelope.value;
+  const catalogInput: unknown = catalogProperty.value;
+  const envelopeInput: unknown = envelopeProperty.value;
   if (!Array.isArray(catalogInput)) refuse('invalid_manifest');
   const envelopeRaw =
     typeof envelopeInput === 'string' ? envelopeInput : encodeBounded(envelopeInput);
@@ -212,7 +224,7 @@ function admit(input: unknown, budget?: ResolutionBudget): PackageAdmission {
           encodeBounded(Object.getOwnPropertyDescriptor(catalogInput, String(index))?.value),
         ),
       );
-    const value = scanJson(raw.bytes, flags, nativeIdentities);
+    const value = scanJson(raw.bytes, flags, nativeIdentities, nativeMaximum);
     if (rawValues.length <= PACKAGE_LIMITS.raw_records) rawValues.push(value);
     if (
       value &&
@@ -223,9 +235,10 @@ function admit(input: unknown, budget?: ResolutionBudget): PackageAdmission {
     )
       ids.add(value.packageId);
   }
-  const envValue = scanJson(envelopeRaw, flags, nativeIdentities);
+  const envValue = scanJson(envelopeRaw, flags, nativeIdentities, nativeMaximum);
   for (const limit of ['json_depth', 'identifier_bytes', 'string_bytes'] as const)
     checkLimit(limit, flags[limit] ?? 0);
+  if (flags.invalid_manifest) refuse('invalid_manifest');
   const env = parse(envelope, envValue);
   checkLimit('package_ids', ids.size);
   checkLimit('raw_records', catalogInput.length);
@@ -266,20 +279,29 @@ function admit(input: unknown, budget?: ResolutionBudget): PackageAdmission {
   for (const d of catalog)
     versions.set(d.manifest.packageId, (versions.get(d.manifest.packageId) ?? 0) + 1);
   checkLimit('versions_per_package', Math.max(0, ...versions.values()));
-  checkLimit('roots', env.roots.length);
+  checkLimit('roots', Math.max(env.roots.length, flags.roots ?? 0));
   checkLimit(
     'dependencies_per_descriptor',
-    Math.max(0, ...catalog.map((d) => d.manifest.dependencies.length)),
+    Math.max(
+      flags.dependencies_per_descriptor ?? 0,
+      ...catalog.map((d) => d.manifest.dependencies.length),
+    ),
   );
   checkLimit(
     'catalog_edges',
     catalog.reduce((n, d) => n + d.manifest.dependencies.length, 0),
   );
-  checkLimit('claims_per_descriptor', Math.max(0, ...catalog.map((d) => d.manifest.claims.length)));
+  checkLimit(
+    'claims_per_descriptor',
+    Math.max(flags.claims_per_descriptor ?? 0, ...catalog.map((d) => d.manifest.claims.length)),
+  );
   checkLimit(
     'catalog_claims',
     catalog.reduce((n, d) => n + d.manifest.claims.length, 0),
   );
+  checkLimit('selected_packages', flags.selected_packages ?? 0, 'resolution');
+  checkLimit('selected_edges', flags.selected_edges ?? 0, 'resolution');
+  if (flags.incomplete_snapshot) refuse('incomplete_snapshot');
   if (conflict) refuse('descriptor_conflict');
   for (const d of catalog) {
     assertVersion(d.manifest.packageVersion);

@@ -126,6 +126,7 @@ export function encodeBounded(value: unknown): string {
         if (array && key !== String(count)) refuse('invalid_manifest');
         if (count++) append(',');
         if (!array) {
+          checkLimit('catalog_bytes', byteLength(key));
           append(JSON.stringify(key));
           append(':');
         }
@@ -141,8 +142,27 @@ export function encodeBounded(value: unknown): string {
 }
 
 export type StructuralFlags = Partial<
-  Record<'json_depth' | 'identifier_bytes' | 'string_bytes', number>
+  Record<PackageLimit | 'invalid_manifest' | 'incomplete_snapshot', number>
 >;
+const ARRAY_LIMITS: Readonly<Record<string, { maximum: number; flag: keyof StructuralFlags }>> = {
+  dependencies: {
+    maximum: PACKAGE_LIMITS.dependencies_per_descriptor,
+    flag: 'dependencies_per_descriptor',
+  },
+  claims: { maximum: PACKAGE_LIMITS.claims_per_descriptor, flag: 'claims_per_descriptor' },
+  roots: { maximum: PACKAGE_LIMITS.roots, flag: 'roots' },
+  packages: { maximum: PACKAGE_LIMITS.selected_packages, flag: 'selected_packages' },
+  edges: { maximum: PACKAGE_LIMITS.selected_edges, flag: 'selected_edges' },
+  registry: {
+    maximum: PACKAGE_LIMITS.selected_packages * PACKAGE_LIMITS.claims_per_descriptor,
+    flag: 'incomplete_snapshot',
+  },
+  remove: {
+    maximum: PACKAGE_LIMITS.selected_packages * PACKAGE_LIMITS.claims_per_descriptor,
+    flag: 'incomplete_snapshot',
+  },
+  disabled: { maximum: PACKAGE_LIMITS.selected_packages, flag: 'incomplete_snapshot' },
+};
 const ID_FIELDS = new Set([
   'packageId',
   'key',
@@ -156,11 +176,12 @@ const ID_FIELDS = new Set([
   'namespace',
 ]);
 
-/** Scan before JSON.parse: duplicate properties, finite numbers, depth and string budgets. */
+/** Bounded JSON decoder: never construct an oversized array/object and discard it later. */
 export function scanJson(
   raw: string,
   flags: StructuralFlags,
   nativeIdentities: ReadonlySet<string> = new Set(),
+  nativeMaximum: number = PACKAGE_LIMITS.identifier_bytes,
 ): unknown {
   let i = 0;
   const primitive = /(?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/y;
@@ -173,6 +194,13 @@ export function scanJson(
     while (i < raw.length) {
       const c = raw[i++];
       if (!escaped && c === '"') {
+        const limit = identity ? 'identifier_bytes' : 'string_bytes';
+        const maximum = PACKAGE_LIMITS[limit];
+        // A JSON escape needs at most six raw characters per decoded byte.
+        if (i - start - 2 > 6 * (nativeAlias ? Math.max(maximum, nativeMaximum) : maximum)) {
+          flags[limit] = maximum + 1;
+          return '';
+        }
         let value: unknown;
         try {
           value = JSON.parse(raw.slice(start, i));
@@ -180,33 +208,41 @@ export function scanJson(
           refuse('invalid_manifest');
         }
         if (typeof value !== 'string') refuse('invalid_manifest');
-        const limit = identity ? 'identifier_bytes' : 'string_bytes';
         const length = byteLength(value, PACKAGE_LIMITS[limit]);
-        if (length > PACKAGE_LIMITS[limit] && !(nativeAlias && nativeIdentities.has(value)))
+        if (length > PACKAGE_LIMITS[limit] && !(nativeAlias && nativeIdentities.has(value))) {
           flags[limit] = length;
+          return value.slice(0, maximum + 1);
+        }
         return value;
       }
       escaped = !escaped && c === '\\';
     }
     return refuse('invalid_manifest');
   }
-  function value(depth: number, field = ''): void {
+  function value(depth: number, field = ''): unknown {
     ws();
     const c = raw[i];
     if (c === '{' || c === '[') {
       if (depth > PACKAGE_LIMITS.json_depth) {
         flags.json_depth = PACKAGE_LIMITS.json_depth + 1;
         // No recursive descent or allocation beyond the structural ceiling.
-        return;
+        return null;
       }
       const object = c === '{';
       const end = object ? '}' : ']';
       const keys = new Set<string>();
+      const objectValue: Record<string, unknown> = Object.create(null);
+      const arrayValue: unknown[] = [];
+      const bound = (Object.hasOwn(ARRAY_LIMITS, field) ? ARRAY_LIMITS[field] : undefined) ?? {
+        maximum: PACKAGE_LIMITS.raw_records,
+        flag: 'invalid_manifest' as const,
+      };
+      let count = 0;
       i++;
       ws();
       if (raw[i] === end) {
         i++;
-        return;
+        return object ? objectValue : arrayValue;
       }
       for (;;) {
         let key = '';
@@ -214,21 +250,28 @@ export function scanJson(
           if (raw[i] !== '"') refuse('invalid_manifest');
           key = string(false);
           if (keys.has(key)) refuse('invalid_manifest');
-          keys.add(key);
+          if (keys.size <= PACKAGE_LIMITS.raw_records) keys.add(key);
           ws();
           if (raw[i++] !== ':') refuse('invalid_manifest');
         }
-        value(depth + 1, key);
-        if (flags.json_depth) return;
+        const child = value(depth + 1, key);
+        if (flags.json_depth) return null;
+        count++;
+        if (object) {
+          if (count <= PACKAGE_LIMITS.raw_records) objectValue[key] = child;
+          else flags.invalid_manifest = 1;
+        } else if (count <= bound.maximum) arrayValue.push(child);
+        else flags[bound.flag] = bound.maximum + 1;
         ws();
         if (raw[i] === end) {
           i++;
-          return;
+          return object ? objectValue : arrayValue;
         }
         if (raw[i++] !== ',') refuse('invalid_manifest');
         ws();
       }
-    } else if (c === '"') string(ID_FIELDS.has(field), ['key', 'slot', 'alias'].includes(field));
+    } else if (c === '"')
+      return string(ID_FIELDS.has(field), ['key', 'slot', 'alias'].includes(field));
     else {
       primitive.lastIndex = i;
       const token = primitive.exec(raw);
@@ -236,17 +279,20 @@ export function scanJson(
       if (!['true', 'false', 'null'].includes(token[0]) && !Number.isFinite(Number(token[0])))
         refuse('invalid_manifest');
       i += token[0].length;
+      return token[0] === 'null'
+        ? null
+        : token[0] === 'true'
+          ? true
+          : token[0] === 'false'
+            ? false
+            : Number(token[0]);
     }
   }
-  value(1);
+  const decoded = value(1);
   ws();
   if (flags.json_depth) return null;
   if (i !== raw.length) refuse('invalid_manifest');
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return refuse('invalid_manifest');
-  }
+  return decoded;
 }
 
 export class ResolutionBudget {
