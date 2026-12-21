@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isChannelOff } from '$lib/state/plugin-nav.svelte';
   import { provisionState, saveConfig } from '$lib/state/features/provision.svelte';
   import { Server, Bot, Package, Radio, Key, Save } from 'lucide-svelte';
   import { iconSizes, Button, NumberInput, Select } from '$lib/components/ui';
@@ -221,9 +222,9 @@
       {m.provision_channels()}
     </h3>
     <div class="space-y-2">
-      <Checkbox label="WhatsApp" bind:checked={provisionState.config.enableWhatsapp} />
-      <Checkbox label="Telegram" bind:checked={provisionState.config.enableTelegram} />
-      <Checkbox label="Discord" bind:checked={provisionState.config.enableDiscord} />
+      {#if !isChannelOff('whatsapp')}<Checkbox label="WhatsApp" bind:checked={provisionState.config.enableWhatsapp} />{/if}
+      {#if !isChannelOff('telegram')}<Checkbox label="Telegram" bind:checked={provisionState.config.enableTelegram} />{/if}
+      {#if !isChannelOff('discord')}<Checkbox label="Discord" bind:checked={provisionState.config.enableDiscord} />{/if}
     </div>
   </div>
 

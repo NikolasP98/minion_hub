@@ -103,8 +103,9 @@ export interface MasterFlowEdge {
 export interface MasterFlow {
   id: string;
   name: string;
-  /** One-line summary shown on the card + viewer header. */
+  /** Detail shown in the viewer and used as the card summary when none is supplied. */
   description: string;
+  cardSummary?: string;
   tags?: string[];
   nodes: MasterFlowNode[];
   edges: MasterFlowEdge[];
@@ -459,6 +460,7 @@ const heartbeatProactive: MasterFlow = {
 const humanHandoffRelay: MasterFlow = {
   id: 'human-handoff-relay',
   name: 'Human handoff & relay',
+  cardSummary: 'A flow hands a conversation to an owner, buffers messages while waiting for a claim, and relays replies until the session closes.',
   description:
     'The triage path: a flow Handoff node opens a relay session, owners are alerted (📥), the agent is silenced by a screen-window while client messages buffer, an owner claims by quote-replying (💬), then the gateway relays human ↔ human (💬) until /end (✅). Reconstructed from extensions/flows/src/relay/*. Emojis shown are the live WhatsApp set; Telegram falls back to 👀/🫡/✍️/👍.',
   tags: ['handoff', 'triage', 'reactions', 'relay'],

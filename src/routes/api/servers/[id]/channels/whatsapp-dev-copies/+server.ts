@@ -7,6 +7,8 @@ import { getServerCtx } from '$server/auth/core-ctx';
 import { rejectSimulatedDelegation } from '$server/auth/effective-authority';
 import { checkRateLimit } from '$server/auth/rate-limit';
 import { requireOrgCapability } from '$server/services/rbac.service';
+import { assertChannelOn, PluginDisabledError } from '$server/services/plugin-org.service';
+import { pluginDisabledResponse } from '$lib/server/plugin-route-access';
 import {
   finalizeDevCopyRemoval,
   isDevCopyRecipient,
@@ -39,15 +41,29 @@ async function requireDevManager(locals: App.Locals, serverId: string) {
 
 export const GET: RequestHandler = async ({ locals, params }) => {
   const ctx = await requireDevManager(locals, params.id);
+  try {
+    await assertChannelOn(ctx, 'whatsapp', ctx.gatewayId);
+  } catch (cause) {
+    if (cause instanceof PluginDisabledError) return pluginDisabledResponse();
+    throw cause;
+  }
   return json({ copies: await listDevCopies(ctx.db, ctx.gatewayId, ctx.tenantId) });
 };
 
 export const POST: RequestHandler = async ({ locals, params, request }) => {
   const ctx = await requireDevManager(locals, params.id);
   const body = await parseBody(request, input);
-  if (!checkRateLimit(`wa-dev-manual:${ctx.profileId}`, 10, 60_000)) throw error(429);
   const gateway = await resolveOrgGatewayRpc(ctx.tenantId, 'dev');
   if (gateway.gatewayId !== ctx.gatewayId) throw error(404);
+  if (body.action === 'send') {
+    try {
+      await assertChannelOn(ctx, 'whatsapp', ctx.gatewayId);
+    } catch (cause) {
+      if (cause instanceof PluginDisabledError) return pluginDisabledResponse();
+      throw cause;
+    }
+  }
+  if (!checkRateLimit(`wa-dev-manual:${ctx.profileId}`, 10, 60_000)) throw error(429);
 
   if (body.action === 'remove') {
     const copies = await listDevCopies(ctx.db, ctx.gatewayId, ctx.tenantId);

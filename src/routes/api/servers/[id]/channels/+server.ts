@@ -4,13 +4,17 @@ import { listChannels, createChannel, isValidChannelType } from '$server/service
 import { getServerCtx } from '$server/auth/core-ctx';
 import { publishChannel } from '$server/services/channel-publish.service';
 import { requireOrgCapability } from '$server/services/rbac.service';
+import { assertChannelOn, listOffPluginIds, PluginDisabledError } from '$server/services/plugin-org.service';
+import { offChannels } from '$lib/plugins/channel-plugin';
+import { pluginDisabledResponse } from '$lib/server/plugin-route-access';
 
 export const GET: RequestHandler = async ({ locals, params }) => {
   const ctx = await getServerCtx(locals, params.id!);
   if (!ctx) throw error(401);
   try {
+    const off = offChannels(await listOffPluginIds(ctx, ctx.gatewayId));
     const items = await listChannels(ctx);
-    return json({ channels: items });
+    return json({ channels: items.filter((channel) => !off.includes(channel.type)) });
   } catch (e) {
     console.error(`[GET /api/servers/${params.id}/channels]`, e);
     return json(
@@ -46,6 +50,8 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
       throw error(400, 'memberAgents must be a boolean');
     }
 
+    await assertChannelOn(ctx, body.type, ctx.gatewayId);
+
     const id = await createChannel(ctx, {
       type: body.type,
       label: body.label,
@@ -72,6 +78,7 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
 
     return json({ ok: true, id });
   } catch (e) {
+    if (e instanceof PluginDisabledError) return pluginDisabledResponse();
     if (e && typeof e === 'object' && 'status' in e) throw e;
     console.error(`[POST /api/servers/${params.id}/channels]`, e);
     return json(

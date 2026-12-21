@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isChannelOff } from '$lib/state/plugin-nav.svelte';
   import type { PageData as LoadedPageData } from './$types';
   import type { Granted } from '$lib/permissions';
   import { goto } from '$lib/navigation';
@@ -302,7 +303,7 @@
       </div>
     </section>
   {:else if id === 'channels'}
-    <section class="card">
+    <section class="card" data-plugin-record="crm-channel-widget">
       <header class="card-h">{m.crm_dash_channels()}</header>
       {#if s.channels.length === 0}
         <p class="t-caption py-2">{m.crm_channels_none()}</p>
@@ -327,7 +328,7 @@
         <span class="flex items-center gap-1.5"
           ><Megaphone size={iconSizes.xs} /> {m.crm_dash_lead_origin()}</span
         >
-        <span class="kpi-help" title={m.crm_dash_lead_origin_help()}
+        <span class="kpi-help" title={(isChannelOff('whatsapp') ? m.crm_dash_lead_origin_helpAvailable() : m.crm_dash_lead_origin_help())}
           ><Info size={iconSizes.xs} /></span
         >
       </header>

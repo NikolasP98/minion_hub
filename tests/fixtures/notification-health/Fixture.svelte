@@ -104,7 +104,10 @@
       // on every page, not only inside each module's own subtree.
       schedulingEnabled: true,
       stockEnabled: true,
-      whatsappActive: true,
+      orgGateway: true,
+      pluginBuildChannel: 'prd',
+      pluginGatewayId: `fixture-gateway-${owner}`,
+      pluginsOff: [],
       moduleStates: {},
       entitlements: { plan: 'premium', features: ['ai', 'ai.chat', 'ai.proactive', 'marketplace'] },
       user: {

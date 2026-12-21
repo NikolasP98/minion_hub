@@ -29,6 +29,9 @@
   } from '$lib/components/ui';
   import { PageBody, PageShell } from '$lib/components/ui/foundations';
   import ChannelBrandIcon from '$lib/components/channels/ChannelBrandIcon.svelte';
+  import { isChannelOff, pluginNavState } from '$lib/state/plugin-nav.svelte';
+  import { channelPluginDisplayName, pluginForChannel } from '$lib/plugins/channel-plugin';
+  import { reminderKeepsSending } from '$lib/plugins/plugin-off-senders';
   import * as m from '$lib/paraglide/messages';
   import { createAutosave } from '$lib/records/autosave.svelte';
   import { createSaveStatus, saveAndRefresh } from '$lib/records/save-status.svelte';
@@ -167,10 +170,16 @@
 
   const counts = $derived(data.activity?.counts ?? { sent: 0, failed: 0, skipped: 0 });
   const recent = $derived(data.activity?.recent ?? []);
-  const catalog = $derived(data.channels ?? []);
+  const catalog = $derived((data.channels ?? []).filter((account) => !isChannelOff(account.channel)));
+  const offSenders = $derived(channels.filter((sender) =>
+    pluginNavState.off?.includes(pluginForChannel(sender.channel) ?? '')));
+  const stillSending = $derived(reminderKeepsSending({
+    enabled: data.config?.enabled ?? false,
+    stages: data.config?.stages,
+  }));
 
   // `channelsChecked === null` means the viewer has no channels access.
-  const chosenWhatsApp = $derived(channels.filter((c) => c.channel === 'whatsapp'));
+  const chosenWhatsApp = $derived(channels.filter((c) => c.channel === 'whatsapp' && !isChannelOff(c.channel)));
   const unlinkedNames = $derived(
     chosenWhatsApp
       .map((c) => catalog.find((a) => a.channel === c.channel && a.accountId === c.accountId))
@@ -183,6 +192,7 @@
       channels.some(
         (c) =>
           c.accountId &&
+          !isChannelOff(c.channel) &&
           !catalog.some((a) => a.channel === c.channel && a.accountId === c.accountId),
       ),
   );
@@ -204,6 +214,7 @@
     return catalog.some((a) => a.channel === c.channel && a.accountId === c.accountId);
   }
   function toggleChannel(c: { channel: string; accountId: string | null }) {
+    if (isChannelOff(c.channel)) return;
     const k = chanKey(c);
     channels = chanSelected(c)
       ? channels.filter((x) => chanKey(x) !== k)
@@ -214,6 +225,14 @@
           { channel: c.channel, accountId: c.accountId },
         ];
     void saveChannels();
+  }
+
+  function removeSender(sender: Chan) {
+    channels = channels.filter((item) => chanKey(item) !== chanKey(sender));
+    const patch = data.config?.channel === sender.channel && data.config?.accountId === sender.accountId
+      ? { channel: '', accountId: null }
+      : {};
+    void saveStatus.run(() => put({ ...patch, channels: $state.snapshot(channels) })).catch(() => {});
   }
 
   function addStage() {
@@ -346,6 +365,16 @@
     <Card padding="lg">
       <div class="t-label">{m.sched_rem_channels()}</div>
       <p class="t-caption mb-2">{m.sched_rem_channels_help()}</p>
+      {#each offSenders as sender (chanKey(sender))}
+        <div class="flex items-center gap-2">
+          <span class="t-caption" data-plugin-still-sends>
+            {stillSending
+              ? m.plugin_sender_still_sends({ channel: channelPluginDisplayName(sender.channel) })
+              : m.plugin_sender_off()}
+          </span>
+          <Button variant="ghost" size="sm" onclick={() => removeSender(sender)}>{m.plugin_remove_sender()}</Button>
+        </div>
+      {/each}
       {#if savedSenderMissing}
         <p class="notice notice-warning" role="status">{m.sched_rem_notice_sender_missing()}</p>
       {/if}

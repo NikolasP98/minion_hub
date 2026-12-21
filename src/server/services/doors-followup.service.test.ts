@@ -230,6 +230,16 @@ describe('runDoorFollowUps', () => {
     expect(await setFollowUp(ctx, DOOR, { ...on, enabled: false })).toBeNull();
   });
 
+  it('compares the saved sender before applying an admitted enabled configuration', async () => {
+    const execute = vi.fn(async (_query: SQL) => []);
+    const ctx = { db: { execute } as never, tenantId: 'org-1' };
+    const before = { enabled: true, delayMinutes: 15, accountId: 'synthetic', template: 'Hello' };
+    expect(await setFollowUp(ctx, DOOR, { ...before, template: 'Hello again' }, { followUp: before })).toBeNull();
+    const query = dialect.sqlToQuery(execute.mock.calls[0][0]);
+    expect(query.sql).toMatch(/follow_up is not distinct from \$\d+::jsonb/);
+    expect(query.params).toContain(JSON.stringify(before));
+  });
+
   it('ten consecutive ticks still send once (SC-004)', async () => {
     const f = fakeDb(['org-1'], [cand('c1')]);
     h.db = f.db;

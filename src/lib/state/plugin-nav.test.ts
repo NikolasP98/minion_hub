@@ -1,5 +1,151 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { getDynamicPluginsSections } from "$lib/components/layout/sections";
+import * as nav from './plugin-nav.svelte';
+import type { PluginUiManifestOccupant } from '$lib/plugins/plugin-types';
+
+const env = vi.hoisted(() => ({ browser: true }));
+vi.mock('$app/environment', () => ({ get browser() { return env.browser; } }));
+
+const scope = { orgId: 'org-a', buildChannel: 'dev' as const, gatewayId: 'gw-a' };
+const waEntry = { pluginId: 'whatsapp', title: 'WhatsApp', description: '', slot: 'plugins.controlCenter', entrypoint: 'wa.html' } as const;
+const tgEntry = { ...waEntry, pluginId: 'telegram', title: 'Telegram', entrypoint: 'tg.html' };
+
+function reply(gatewayId: string, off: string[] | null, entries: readonly PluginUiManifestOccupant[] = [waEntry, tgEntry], error?: string) {
+  return Response.json({ orgId: scope.orgId, gatewayId, buildChannel: 'dev', off, entries, error });
+}
+
+function defer<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+describe('Spec 208 plugin refresh scope', () => {
+  afterEach(() => {
+    env.browser = true;
+    nav.resetPluginNav?.();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it('runs one fresh read after a hint arrives during an older request', async () => {
+    const first = defer<Response>();
+    const fetchMock = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValueOnce(reply('gw-a', ['whatsapp']));
+    vi.stubGlobal('fetch', fetchMock);
+    nav.seedPluginNav(scope, [], { crmView: true, simulation: false });
+    const older = nav.refreshPluginNav();
+    const hint = nav.refreshPluginNav('background');
+    first.resolve(reply('gw-a', []));
+    await Promise.all([older, hint]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(nav.isPluginOff('whatsapp')).toBe(true);
+  });
+
+  it('applies committed Off immediately when only inventory failed', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(reply('gw-a', []))
+      .mockResolvedValueOnce(reply('gw-a', ['whatsapp'], [], 'plugin_inventory_unavailable')));
+    nav.seedPluginNav(scope, [], { crmView: true, simulation: false });
+    await nav.refreshPluginNav();
+    await nav.refreshPluginNav();
+    expect(nav.isPluginOff('whatsapp')).toBe(true);
+    expect(nav.pluginNavState.controlCenters.map((entry) => entry.pluginId)).toEqual(['telegram']);
+  });
+
+  it('fences overlapping reads and drops old inventory when a gateway changes', async () => {
+    const first = defer<Response>();
+    const fetchMock = vi.fn().mockResolvedValueOnce(reply('gw-a', []))
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce(reply('gw-b', ['telegram'], [], 'plugin_inventory_unavailable'));
+    vi.stubGlobal('fetch', fetchMock);
+    nav.seedPluginNav(scope, [], { crmView: true, simulation: false });
+    await nav.refreshPluginNav();
+    const former = nav.refreshPluginNav();
+    nav.seedPluginNav({ ...scope, gatewayId: 'gw-b' }, null, { crmView: true, simulation: false });
+    await nav.refreshPluginNav();
+    first.resolve(reply('gw-a', []));
+    await former;
+    expect(nav.pluginNavState.scope?.gatewayId).toBe('gw-b');
+    expect(nav.pluginNavState.controlCenters).toEqual([]);
+    expect(nav.isPluginOff('telegram')).toBe(true);
+  });
+
+  it('does not retry a deliberate failure for staff with known first paint', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn().mockResolvedValue(reply('gw-a', null, [], 'plugin_state_unavailable'));
+    vi.stubGlobal('fetch', fetchMock);
+    nav.seedPluginNav(scope, [], { crmView: false, simulation: false });
+    await nav.refreshPluginNav();
+    await nav.refreshPluginNav('background');
+    await vi.advanceTimersByTimeAsync(65_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(nav.isPluginOff('whatsapp')).toBe(false);
+  });
+
+  it('never refreshes a null first paint under simulation', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    nav.seedPluginNav(scope, null, { crmView: true, simulation: true });
+    await nav.refreshPluginNav();
+    await nav.refreshPluginNav('background');
+    await vi.advanceTimersByTimeAsync(65_000);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(nav.isPluginOff('whatsapp')).toBe(true);
+  });
+
+  it('lets staff finish an unknown first paint and stops background retries once known', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn().mockResolvedValueOnce(reply('gw-a', null, [], 'plugin_state_unavailable'))
+      .mockResolvedValueOnce(reply('gw-a', ['whatsapp']));
+    vi.stubGlobal('fetch', fetchMock);
+    nav.seedPluginNav(scope, null, { crmView: false, simulation: false });
+    await nav.refreshPluginNav();
+    await vi.advanceTimersByTimeAsync(2_001);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(nav.isPluginOff('telegram')).toBe(false);
+    await nav.refreshPluginNav('background');
+    await vi.advanceTimersByTimeAsync(65_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('preserves Off set identity across reordered and repeated IDs', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply('gw-a', ['telegram', 'whatsapp', 'telegram'])));
+    nav.seedPluginNav(scope, ['whatsapp', 'telegram'], { crmView: true, simulation: false });
+    const before = nav.pluginNavState.off;
+    await nav.refreshPluginNav();
+    expect(nav.pluginNavState.off).toBe(before);
+  });
+
+  it('never seeds request data during server rendering, and retired org reads do not revive inventory', async () => {
+    env.browser = false;
+    nav.seedPluginNav(scope, [], { crmView: true, simulation: false });
+    expect(nav.pluginNavState.scope).toBeNull();
+    env.browser = true;
+    const response = defer<Response>();
+    vi.stubGlobal('fetch', vi.fn().mockReturnValue(response.promise));
+    nav.seedPluginNav(scope, [], { crmView: true, simulation: false });
+    const formerRead = nav.refreshPluginNav();
+    nav.resetPluginNav();
+    response.resolve(reply('gw-a', []));
+    await formerRead;
+    expect(nav.pluginNavState.scope).toBeNull();
+    expect(nav.pluginNavState.entries).toEqual([]);
+    expect(nav.MODULES_QUERY_KEY('org-a')).not.toEqual(nav.MODULES_QUERY_KEY('org-b'));
+  });
+
+  it('W0-9 keeps Socials and the WhatsApp channels navigation when Meta is Off', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply('gw-a', ['meta-graph'], [
+      { ...waEntry, category: 'channel' },
+    ])));
+    nav.seedPluginNav(scope, ['meta-graph'], { crmView: true, simulation: false }, { ads: true });
+    await nav.refreshPluginNav();
+    expect(nav.isPluginOff('whatsapp')).toBe(false);
+    expect(nav.pluginNavState.controlCenters.map((entry) => entry.pluginId)).toContain('whatsapp');
+    const links = getDynamicPluginsSections(nav.pluginNavState.controlCenters, nav.pluginNavState.enabledByPluginId)
+      .flatMap((section) => section.items.map((item) => item.href));
+    expect(links).toEqual(expect.arrayContaining(['/socials', '/channels']));
+  });
+});
 
 describe("getDynamicPluginsSections", () => {
   it("surfaces built-in CRM under Marketing and Kanban under Operations when no control centers", () => {
@@ -124,88 +270,5 @@ describe("getDynamicPluginsSections", () => {
     const none = getDynamicPluginsSections(entries, { whatsapp: false, telegram: false });
     const csNone = none.find((s) => s.id === "plugins:customer-support");
     expect(csNone?.items.some((i) => i.href === "/channels")).toBe(false);
-  });
-});
-
-describe("hydratePluginNav — enabledByPluginId", () => {
-  beforeEach(() => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({
-        ok: true,
-        json: async () => ({
-          entries: [
-            {
-              pluginId: "flows",
-              slot: "settings.plugins",
-              configEnabled: false,
-              title: "Flows",
-              entrypoint: "flows.html",
-            },
-            {
-              pluginId: "whatsapp",
-              slot: "settings.plugins",
-              // configEnabled absent — should default to true
-              title: "WhatsApp",
-              entrypoint: "whatsapp.html",
-            },
-          ],
-        }),
-      }),
-    );
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
-  it("populates enabledByPluginId from entries' configEnabled (absent ⇒ true)", async () => {
-    const { pluginNavState, hydratePluginNav } = await import(
-      "$lib/state/plugin-nav.svelte"
-    );
-    pluginNavState.loaded = false;
-    await hydratePluginNav();
-    expect(pluginNavState.enabledByPluginId.flows).toBe(false);
-    expect(pluginNavState.enabledByPluginId.whatsapp).toBe(true);
-  });
-});
-
-describe("hydratePluginNav — orgEnabled precedence + setPluginEnabled", () => {
-  beforeEach(() => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue({
-        ok: true,
-        json: async () => ({
-          entries: [
-            // orgEnabled=false must win even though globally configEnabled=true.
-            { pluginId: "discord", slot: "settings.plugins", configEnabled: true, orgEnabled: false, title: "Discord", entrypoint: "d.html" },
-            { pluginId: "telegram", slot: "settings.plugins", configEnabled: true, orgEnabled: true, title: "Telegram", entrypoint: "t.html" },
-          ],
-        }),
-      }),
-    );
-  });
-  afterEach(() => vi.unstubAllGlobals());
-
-  it("prefers per-org orgEnabled over global configEnabled", async () => {
-    const { pluginNavState, hydratePluginNav } = await import("$lib/state/plugin-nav.svelte");
-    pluginNavState.loaded = false;
-    await hydratePluginNav();
-    expect(pluginNavState.enabledByPluginId.discord).toBe(false);
-    expect(pluginNavState.enabledByPluginId.telegram).toBe(true);
-  });
-
-  it("setPluginEnabled flips state reactively (new object identity)", async () => {
-    const { pluginNavState, hydratePluginNav, setPluginEnabled } = await import(
-      "$lib/state/plugin-nav.svelte"
-    );
-    pluginNavState.loaded = false;
-    await hydratePluginNav();
-    const before = pluginNavState.enabledByPluginId;
-    setPluginEnabled("discord", true);
-    expect(pluginNavState.enabledByPluginId.discord).toBe(true);
-    // Reassigned (not mutated) so Svelte $derived consumers re-run.
-    expect(pluginNavState.enabledByPluginId).not.toBe(before);
   });
 });

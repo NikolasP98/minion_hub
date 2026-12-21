@@ -1,7 +1,8 @@
-import { eq, and } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { userIdentities } from '../db/schema/user-identities';
 import { newId, nowMs } from '$server/db/utils';
 import type { TenantContext } from './base';
+import type { CoreCtx } from '$server/auth/core-ctx';
 
 /** A channel identity entry as returned by the service. */
 export interface ChannelIdentityEntry {
@@ -73,47 +74,39 @@ export interface ChannelIdentityPick {
  */
 export async function listChannelIdentitiesForPicker(
   ctx: TenantContext,
+  core: CoreCtx,
 ): Promise<ChannelIdentityPick[]> {
-  const rows = await ctx.db
-    .select({
-      id: userIdentities.id,
-      userId: userIdentities.userId,
-      channel: userIdentities.provider,
-      channelUserId: userIdentities.externalId,
-      displayName: userIdentities.displayName,
-      verifiedAt: userIdentities.verifiedAt,
-    })
-    .from(userIdentities)
-    .where(eq(userIdentities.kind, 'channel'));
-
-  // Name source: a user's OAuth/channel identity carries their name or email in
-  // display_name. Resolve a best-effort name per user from any identity so the
-  // picker shows a person, not a raw channel id. (The legacy Turso `user` join
-  // was removed — Supabase is the identity store; this display_name fallback is
-  // what was already powering names in Supabase-primary mode anyway.)
-  const all = await ctx.db
-    .select({
-      userId: userIdentities.userId,
-      kind: userIdentities.kind,
-      displayName: userIdentities.displayName,
-    })
-    .from(userIdentities);
-  const nameByUser = new Map<string, string>();
-  for (const n of all) {
-    const dn = n.displayName?.trim();
-    if (!dn) continue;
-    // Prefer a non-channel (e.g. oauth) name; don't let a channel row clobber it.
-    if (!nameByUser.has(n.userId) || n.kind !== 'channel') nameByUser.set(n.userId, dn);
+  if (ctx.tenantId !== core.tenantId) return [];
+  type MemberIdentity = ChannelIdentityPick & { memberId: string };
+  // The canonical identity vault has self-read RLS. Use an explicit current
+  // membership join for the org picker and select only its public columns.
+  const members = await core.db.execute(sql`
+    select member.profile_id as "memberId", identity.id, identity.provider as channel,
+      identity.external_id as "channelUserId", identity.display_name as "displayName",
+      profile.display_name as "userName", identity.verified_at as "verifiedAt"
+    from organization_members member
+    join profiles profile on profile.id = member.profile_id
+    left join user_identities identity on identity.user_id = profile.id and identity.kind = 'channel'
+    where member.organization_id = ${core.tenantId}
+  `) as unknown as Array<Omit<MemberIdentity, 'id'> & { id: string | null }>;
+  const names = new Map(members.map((row) => [row.memberId, row.userName]));
+  if (!names.size) return [];
+  const key = (row: ChannelIdentityPick) => `${row.channel}:${row.channelUserId}`;
+  const visible = new Map<string, ChannelIdentityPick>();
+  for (const { memberId: _memberId, ...row } of members) {
+    if (row.id) visible.set(key({ ...row, id: row.id }), { ...row, id: row.id });
   }
 
-  return rows.map((r) => ({
-    id: r.id,
-    channel: r.channel,
-    channelUserId: r.channelUserId,
-    displayName: r.displayName,
-    userName: nameByUser.get(r.userId) ?? null,
-    verifiedAt: r.verifiedAt,
-  }));
+  // Older signed link pages still write into the legacy vault. Only current
+  // members' legacy rows are eligible, and canonical rows take precedence.
+  const legacy = await ctx.db.select(channelProjection).from(userIdentities).where(and(
+    eq(userIdentities.kind, 'channel'), inArray(userIdentities.userId, [...names.keys()]),
+  ));
+  for (const { id, channel, channelUserId, displayName, userId, verifiedAt } of legacy) {
+    const entry = { id, channel, channelUserId, displayName, userName: names.get(userId) ?? null, verifiedAt };
+    if (!visible.has(key(entry))) visible.set(key(entry), entry);
+  }
+  return [...visible.values()];
 }
 
 /**

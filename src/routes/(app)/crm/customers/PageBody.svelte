@@ -24,6 +24,7 @@
   import ScoreCell from '$lib/components/crm/ScoreCell.svelte';
   import StagePill from '$lib/components/crm/StagePill.svelte';
   import FunnelStagePill from '$lib/components/crm/FunnelStagePill.svelte';
+  import { isChannelOff } from '$lib/state/plugin-nav.svelte';
   import ChannelBrandIcon from '$lib/components/channels/ChannelBrandIcon.svelte';
   import Highlight from '$lib/components/crm/Highlight.svelte';
   import { relativeTime, contactLabel, identityValue } from '$lib/components/crm/crm-format';
@@ -180,7 +181,7 @@
         ? m.crm_sex_f()
         : ((c.custom_fields?.sexo as string | undefined) ?? '');
   const channelOptions = $derived(
-    data.channels.map((ch) => ({
+    data.channels.filter((channel) => !isChannelOff(channel)).map((ch) => ({
       value: ch,
       label: ch.charAt(0).toUpperCase() + ch.slice(1),
     })),
@@ -620,7 +621,7 @@
       align: 'right',
       custom: true,
       sortable: false,
-      accessor: (c) => (c.channels ?? []).join(', '),
+      accessor: (c) => (c.channels ?? []).filter((channel) => !isChannelOff(channel)).join(', '),
       exportValue: (c) => (c.channels ?? []).join(', '),
       filter: {
         options: () => channelOptions,
@@ -1130,9 +1131,10 @@
             >{finOf(c)?.lastPurchaseAt ? relativeTime(finOf(c)!.lastPurchaseAt!) : '—'}</span
           >
         {:else if col.key === 'channels'}
-          {#if c.channels && c.channels.length > 0}
+          {@const availableChannels = (c.channels ?? []).filter((channel) => !isChannelOff(channel))}
+          {#if availableChannels.length > 0}
             <div class="flex items-center justify-end gap-1.5 text-muted-foreground">
-              {#each c.channels as ch (ch)}<ChannelBrandIcon
+              {#each availableChannels as ch (ch)}<ChannelBrandIcon
                   channel={ch}
                   size={iconSizes.sm}
                 />{/each}

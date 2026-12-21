@@ -396,6 +396,10 @@ export async function gatewayCallToInstance<T = unknown>(
 // alert-watcher is surfaced as the Triage autonomous agent, not a plugin.
 const HIDDEN_PLUGIN_IDS = new Set(['alert-watcher', 'alerts']);
 
+export function isHiddenPluginId(id: string): boolean {
+  return HIDDEN_PLUGIN_IDS.has(id);
+}
+
 /**
  * Convenience: list plugin UI manifest occupants for a specific user.
  *
@@ -413,7 +417,7 @@ export async function pluginsUiList(
     | PluginUiManifestOccupant[]
   >('plugins.ui.list', orgId ? { orgId } : {}, profileId, { orgId });
   const raw = Array.isArray(res) ? res : (res?.entries ?? res?.occupants ?? []);
-  return raw.filter((e) => !HIDDEN_PLUGIN_IDS.has(e.pluginId));
+  return raw.filter((e) => !isHiddenPluginId(e.pluginId));
 }
 
 export type QualifiedGatewayInput = {

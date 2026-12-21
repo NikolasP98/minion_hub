@@ -2,13 +2,13 @@ import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { withOrgCore } from '$server/db/with-org-core';
 import type { CoreCtx } from '$server/auth/core-ctx';
-import { findOrgGatewayRpc, resolveOrgGatewayRpc } from '$lib/server/gateway-rpc';
+import { findOrgGatewayRpc, resolveOrgGatewayRpc, type OrgGatewayRpc } from '$lib/server/gateway-rpc';
 import { currentBuildChannel } from '$server/gateway-channel';
 import { parseWhatsAppRecipient } from '$lib/whatsapp/recipient';
 import { insertMessages, listScopedWhatsAppThread, type IngestRow } from './messages.service';
 import { maskAccountId, usableWhatsAppAccounts } from './crm-channels.service';
 import { isPluginDisabledForOrg } from './plugin-org.service';
-import { classifySendResult, type SendCallResult } from './whatsapp-send-classify';
+import { classifySendResult, type SendCallResult, type SendClassification } from './whatsapp-send-classify';
 import { claimPageSend, finalizePageSend } from './whatsapp-send-ledger';
 
 /** The gateway accepted the message but the timeline (ledger) insert failed: it WAS sent. */
@@ -17,6 +17,35 @@ export class SentNotRecordedError extends Error {
     super('Message sent but not recorded on the timeline', { cause });
     this.name = 'SentNotRecordedError';
   }
+}
+
+export class SendTargetChangedError extends Error {
+  constructor() { super('gateway_changed'); }
+}
+
+export class InteractiveDispatchError extends Error {
+  constructor(readonly result: Exclude<SendClassification, { outcome: 'accepted' }>) {
+    super(result.outcome);
+  }
+}
+
+async function resolveSendGateway(orgId: string, expectedGatewayId?: string | null): Promise<OrgGatewayRpc> {
+  if (expectedGatewayId === undefined) return resolveOrgGatewayRpc(orgId);
+  const gateway = await findOrgGatewayRpc(orgId);
+  if ((gateway?.gatewayId ?? null) !== expectedGatewayId) throw new SendTargetChangedError();
+  if (!gateway) throw new InteractiveDispatchError({ outcome: 'refused', reason: 'connect' });
+  return gateway;
+}
+
+async function dispatchInteractiveMessage(gateway: OrgGatewayRpc, params: Record<string, unknown>) {
+  let result: SendCallResult;
+  try {
+    result = { ok: true, value: await gateway.call('channels.send', params) };
+  } catch (cause) {
+    result = { ok: false, error: cause };
+  }
+  const outcome = classifySendResult(result);
+  if (outcome.outcome !== 'accepted') throw new InteractiveDispatchError(outcome);
 }
 
 /** Build the outbound ledger row for a CRM-sent message. Pure → testable. */
@@ -69,7 +98,7 @@ export async function sendContactMessage(
   channel: string,
   text: string,
   clientId?: string,
-  opts?: { accountId?: string },
+  opts?: { accountId?: string; expectedGatewayId?: string | null },
 ): Promise<{ ok: true }> {
   const body = text.trim();
   if (!body) throw new Error('Message text is required');
@@ -92,15 +121,17 @@ export async function sendContactMessage(
   const to = resolved[0]?.to;
   if (!to) throw new Error(`Contact has no ${channel} identity`);
   const accountId = opts?.accountId ?? resolved[0]?.account_id ?? null;
-  const gateway = await resolveOrgGatewayRpc(ctx.tenantId);
+  const gateway = await resolveSendGateway(ctx.tenantId, opts?.expectedGatewayId);
 
-  await gateway.call('channels.send', {
+  const dispatchParams = {
     channel,
     to,
     text: body,
     ...(accountId ? { accountId } : {}),
     idempotencyKey: clientId ?? randomUUID(),
-  });
+  };
+  if (opts?.expectedGatewayId === undefined) await gateway.call('channels.send', dispatchParams);
+  else await dispatchInteractiveMessage(gateway, dispatchParams);
 
   try {
     await insertMessages(ctx.tenantId, gateway.gatewayId, [
@@ -128,7 +159,7 @@ export async function sendContactMessage(
  */
 export async function sendConversationMessage(
   ctx: CoreCtx,
-  args: { channel: string; chatId: string; text: string; clientId?: string },
+  args: { channel: string; chatId: string; text: string; clientId?: string; expectedGatewayId?: string | null },
 ): Promise<{ ok: true }> {
   const body = args.text.trim();
   if (!body) throw new Error('Message text is required');
@@ -146,38 +177,44 @@ export async function sendConversationMessage(
   if (resolved.length === 0) throw new Error('Unknown conversation');
   const accountId = resolved[0].account_id ?? null;
 
-  const gateway = await resolveOrgGatewayRpc(ctx.tenantId);
-  await gateway.call('channels.send', {
+  const gateway = await resolveSendGateway(ctx.tenantId, args.expectedGatewayId);
+  const dispatchParams = {
     channel: args.channel,
     to: args.chatId,
     text: body,
     ...(accountId ? { accountId } : {}),
     idempotencyKey: args.clientId ?? randomUUID(),
-  });
+  };
+  if (args.expectedGatewayId === undefined) await gateway.call('channels.send', dispatchParams);
+  else await dispatchInteractiveMessage(gateway, dispatchParams);
 
   const occurredAt = Date.now();
-  await insertMessages(ctx.tenantId, gateway.gatewayId, [
-    {
-      clientId: args.clientId ?? `omni-send:${args.chatId}:${occurredAt}`,
-      direction: 'outbound',
-      channel: args.channel,
-      accountId,
-      chatId: args.chatId,
-      isGroup: resolved[0].is_group,
-      senderId: accountId,
-      senderName: null,
-      senderHandle: null,
-      isBot: false,
-      content: body,
-      messageId: null,
-      agentId: null,
-      sessionKey: null,
-      success: true,
-      error: null,
-      occurredAt,
-      metadata: { source: 'omnichat-compose' },
-    },
-  ]);
+  const row: IngestRow = {
+    clientId: args.clientId ?? `omni-send:${args.chatId}:${occurredAt}`,
+    direction: 'outbound',
+    channel: args.channel,
+    accountId,
+    chatId: args.chatId,
+    isGroup: resolved[0].is_group,
+    senderId: accountId,
+    senderName: null,
+    senderHandle: null,
+    isBot: false,
+    content: body,
+    messageId: null,
+    agentId: null,
+    sessionKey: null,
+    success: true,
+    error: null,
+    occurredAt,
+    metadata: { source: 'omnichat-compose' },
+  };
+  try {
+    await insertMessages(ctx.tenantId, gateway.gatewayId, [row]);
+  } catch (cause) {
+    if (args.expectedGatewayId === undefined) throw cause;
+    throw new SentNotRecordedError(cause);
+  }
 
   return { ok: true };
 }

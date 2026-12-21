@@ -65,6 +65,9 @@ import {
 } from '$lib/routes/route-access-policies';
 import { SCREEN_DESIGN_MANIFEST } from '$lib/routes/route-design-manifest';
 import { getCoreCtx } from '$server/auth/core-ctx';
+import { channelActionWithNoOrg, pluginDisabledResponse } from '$lib/server/plugin-route-access';
+import { loadPluginControlCenter } from '$lib/server/plugin-control-center';
+import { resolveOrgPluginState } from '$server/services/plugin-org.service';
 import { readNavConfig } from '$server/services/nav-config.service';
 import {
   EMPTY_NAV_CONFIG,
@@ -649,9 +652,25 @@ const finishApp: Handle = async ({ event, resolve }) => {
   // same guard itself); request classification is defense in depth on top of that.
   // Existing per-route pulse guards stay in place until this hook has soaked
   // (belt-and-suspenders).
+  if (channelActionWithNoOrg(event.locals, path, event.request.method)) return pluginDisabledResponse();
   const guard = await prepareRouteGuard(event);
   await applyModuleAvailabilityGuard(event, guard?.path);
   await applyRouteAccessGuard(event, guard);
+
+  // The browser-rendered document serves a shell without executing page loaders.
+  // Apply its plugin guard here as well so a direct document gets the same status.
+  if (!event.isDataRequest && event.request.method === 'GET') {
+    const route = event.route.id;
+    if (route === '/(app)/plugins/[id]' || route === '/(app)/channels/[id]' ||
+        route === '/(app)/channels/whatsapp/diagnostics') {
+      if (route !== '/(app)/plugins/[id]' && event.locals.entitlements &&
+          !event.locals.entitlements.features.includes('ai')) throw error(404, 'Not found');
+      await loadPluginControlCenter(event.params.id ?? 'whatsapp', event.locals, event.url.origin);
+    } else if (route === '/(app)/channels/whatsapp') {
+      const ctx = await getCoreCtx(event.locals);
+      if (ctx && (await resolveOrgPluginState(ctx)).off.includes('whatsapp')) throw error(404, 'Not found');
+    }
+  }
 
   // Central RBAC write guard: business-data + org-config mutating API calls
   // (/api/crm|finances|sales|scheduling|support|memberships|projects|work|

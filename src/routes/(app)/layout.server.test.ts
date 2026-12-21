@@ -1,6 +1,10 @@
 import { inactiveSimulation } from '$lib/role-simulation';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 const telemetry = vi.hoisted(() => ({ capture: vi.fn() }));
+const pluginState = vi.hoisted(() => vi.fn(async () => ({
+  target: { gatewayId: 'gw-1', channel: 'prd' },
+  off: ['whatsapp'],
+})));
 vi.mock('$app/environment', () => ({ building: false, dev: false, browser: false }));
 vi.mock('$env/dynamic/public', () => ({ env: { PUBLIC_POSTHOG_KEY: 'synthetic-test-key' } }));
 vi.mock('posthog-node', () => ({
@@ -42,8 +46,8 @@ vi.mock('$server/services/tenant.service', () => ({
 vi.mock('$server/auth/core-ctx', () => ({
   getCoreCtx: vi.fn(async () => ({ db: {} as never, tenantId: 'tenant-x' })),
 }));
-vi.mock('$server/services/whatsapp-page.service', () => ({
-  whatsAppPageActive: async () => true,
+vi.mock('$server/services/plugin-org.service', () => ({
+  resolveOrgPluginState: pluginState,
 }));
 vi.mock('$server/services/brain-agents.service', () => ({
   listBrainAgentIds: vi.fn(async () => []),
@@ -185,7 +189,11 @@ describe('(app)/+layout.server load', () => {
       navConfig: { version: 1, sections: [], builtinSections: {}, builtin: {} },
       // The guard did not run for this request: full catalog, as before plans existed (spec 043).
       entitlements: { plan: 'base', features: ['ai', 'ai.chat', 'ai.proactive', 'marketplace'] },
-      whatsappActive: true,
+      orgGateway: true,
+      orgApps: undefined,
+      pluginGatewayId: 'gw-1',
+      pluginBuildChannel: 'prd',
+      pluginsOff: ['whatsapp'],
     });
     // depends() should register all nine keys
     expect(ev.depends).toHaveBeenCalledWith(

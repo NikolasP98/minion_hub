@@ -1,3 +1,4 @@
+import type { SendReceipt } from '$lib/chat/off-send-receipts.svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import type { BubbleState } from '$lib/components/conversation/ConversationThread.svelte';
 import type { LocalBubble } from './thread-merge';
@@ -111,6 +112,8 @@ export interface SendControllerDeps {
  * send keeps the bubble in its own thread and the response settles it there.
  */
 export class SendController {
+  private readonly offPending = new Set<string>();
+  offReceipts = $state<SendReceipt[]>([]);
   readonly bubbles = new SvelteMap<string, Bubble>();
   private poll: ReturnType<typeof setInterval> | undefined;
   /** Closed: Off or teardown. No polling, no settle refresh, no new posts. */
@@ -192,6 +195,18 @@ export class SendController {
   close(): void {
     this.closed = true;
     this.epoch++;
+    this.offPending.clear();
+    this.offReceipts = [];
+    this.stop();
+  }
+
+  /** Stop new work and polling while the sends already in flight settle. */
+  enterOff(): void {
+    if (this.closed) return;
+    this.closed = true;
+    for (const [id, bubble] of this.bubbles) {
+      if (bubble.inFlight && bubble.epoch === this.epoch) this.offPending.add(id);
+    }
     this.stop();
   }
 
@@ -234,6 +249,7 @@ export class SendController {
     const timer = setTimeout(() => abort.abort(), SEND_TIMEOUT_MS);
     let next: Settled;
     let failure: string | null = null;
+    let control: ReturnType<typeof controlOf> = null;
     try {
       const res = await this.deps.fetch('/api/messages/send', {
         method: 'POST',
@@ -254,13 +270,23 @@ export class SendController {
       const body: unknown = await res.json().catch(() => null);
       next = settleFromResponse(res.status, body, wasUnconfirmed);
       failure = next === 'failed' ? failureOf(body) : null;
-      const control = controlOf(res.status, body);
+      control = controlOf(res.status, body);
       if (live() && control === 'gateway_changed') this.deps.onGatewayChanged();
       if (live() && control === 'plugin_disabled') this.deps.onPluginOff?.();
     } catch {
       next = 'unconfirmed'; // T-B5: no answer in 30 s, or the fetch rejected
     } finally {
       clearTimeout(timer);
+    }
+    if (this.offPending.delete(clientId)) {
+      if (control !== 'plugin_disabled') {
+        const receipt: SendReceipt = next === 'sent' ? { id: clientId, status: 'sent' }
+          : next === 'failed' ? { id: clientId, status: 'not_sent', reason: failure ?? undefined }
+          : { id: clientId, status: 'unknown' };
+        this.offReceipts = [...this.offReceipts, receipt];
+      }
+      this.bubbles.delete(clientId);
+      return;
     }
     const current = this.bubbles.get(clientId);
     if (current) this.bubbles.set(clientId, { ...current, state: next, failure, inFlight: false });

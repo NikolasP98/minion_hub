@@ -23,6 +23,7 @@
     summary?: Snippet;
     /** Provider badges shown beside the count (linked account sources). */
     providers?: ProviderKey[];
+    record?: 'home-feed-channel-group';
   }
 
   let {
@@ -34,6 +35,7 @@
     collapsed = $bindable(false),
     summary,
     providers = [],
+    record,
   }: Props = $props();
 
   const sectionId = `feed-sec-${Math.random().toString(36).slice(2, 8)}`;
@@ -64,7 +66,7 @@
   const slideParams = $derived(prefersReducedMotion.current ? { duration: 0 } : {});
 </script>
 
-<section class="feed-section" class:scrollable class:collapsed={isCollapsed}>
+<section class="feed-section" class:scrollable class:collapsed={isCollapsed} data-plugin-record={record}>
   <div class="header">
     {#if collapsible}
       <Button

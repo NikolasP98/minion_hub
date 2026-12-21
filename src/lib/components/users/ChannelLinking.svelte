@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isChannelOff, isPluginOff, pluginNavState } from '$lib/state/plugin-nav.svelte';
   import * as m from '$lib/paraglide/messages';
   import { invalidate } from '$app/navigation';
   import { sendRequest } from '$lib/services/gateway.svelte';
@@ -218,10 +219,14 @@
 
   <!-- Claiming is attribution; only a matching live gateway account is an integration. -->
   <p class="px-3 pt-2.5 pb-1 text-[length:var(--font-size-label)] text-muted-foreground">
-    {m.usersui_channelLinkingHelp()}
+    {isChannelOff('whatsapp') ? m.usersui_channelLinkingHelpAvailable() : m.usersui_channelLinkingHelp()}
   </p>
+  {#if pluginNavState.off === null}
+    <p class="t-caption px-3 text-muted-foreground">{m.plugin_channels_unavailable()}</p>
+  {/if}
   <div class="channel-rows divide-y divide-border/60">
-    <div>
+    {#if !isChannelOff('whatsapp')}
+    <div data-channel="whatsapp">
       <WhatsAppClaimCard
         {userId}
         identity={whatsappIdentity}
@@ -242,12 +247,15 @@
         </div>
       {/if}
     </div>
-    <div>
-      <TelegramClaimCard {userId} identity={telegramIdentity} onUnclaim={unclaim} />
-    </div>
+    {/if}
+    {#if !isChannelOff('telegram')}
+      <div data-channel="telegram">
+        <TelegramClaimCard {userId} identity={telegramIdentity} onUnclaim={unclaim} />
+      </div>
+    {/if}
 
     {#if conn.connected}
-      {#each otherPlugins as p (p.pluginId)}
+      {#each otherPlugins.filter((plugin) => !isPluginOff(plugin.pluginId)) as p (p.pluginId)}
         {@const isOpen = openPluginId === p.pluginId}
         <div>
           <Button
@@ -354,8 +362,8 @@
 
   <!-- Full-sync provisioning wizard (same wizard used by /settings CHANNEL
        ACCOUNTS "Add account" — provisions a channels row + live session). -->
-  <Dialog open={wizardType !== null} title={m.usersui_setupSync()} size="md" onclose={closeWizard}>
-    {#if wizardType}
+  <Dialog open={wizardType !== null && !isChannelOff('whatsapp')} title={m.usersui_setupSync()} size="md" onclose={closeWizard}>
+    {#if wizardType && !isChannelOff('whatsapp')}
       <ChannelSetupWizard
         {serverId}
         channelType={wizardType}

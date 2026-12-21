@@ -15,6 +15,14 @@
  * just flips the assertion.
  */
 
+import {
+  PLUGINS_OFF_ORG_MATRIX_ID,
+  PLUGIN_PROOF_MODULES,
+  PLUGIN_PROOF_ORGS,
+  PLUGIN_PROOF_PERSONAS,
+  pluginProofId,
+} from './plugin-off-ids';
+
 export interface MatrixEntry {
   readonly id: string;
   readonly domain:
@@ -38,13 +46,27 @@ export interface MatrixEntry {
     | 'release'
     | 'pulse'
     | 'doors'
-    | 'entitlements';
+    | 'entitlements'
+    | 'plugin-off';
   readonly why: string;
 }
 
 export const MATRIX_VERSION = 'qa-seed-v1';
 
 export const MATRIX: readonly MatrixEntry[] = [
+  ...[
+    PLUGINS_OFF_ORG_MATRIX_ID,
+    PLUGIN_PROOF_PERSONAS.bAdmin,
+    PLUGIN_PROOF_PERSONAS.bMember,
+    PLUGIN_PROOF_PERSONAS.bStaff,
+    PLUGIN_PROOF_PERSONAS.both,
+  ].map((id) => ({ id, domain: 'tenancy' as const, why: 'Spec 208 business tenants and browser roles' })),
+  { id: 'entitlements.org.plugins-off', domain: 'entitlements', why: 'Spec 208 plugin screens require the AI feature' },
+  ...PLUGIN_PROOF_ORGS.flatMap((org) => [
+    ...PLUGIN_PROOF_MODULES.map((module) => `module.${module}`),
+    'contact', 'whatsapp.identity', 'telegram.identity', 'whatsapp.messages', 'telegram.messages',
+    'account', 'rule.enabled', 'rule.disabled', 'rule.sibling', 'reminders', 'claim', 'door', 'flow',
+  ].map((entry) => ({ id: pluginProofId(org, entry), domain: 'plugin-off' as const, why: 'Spec 208 W0 matched WhatsApp and Telegram browser fixtures' }))),
   ...['business', 'personal'].flatMap((kind) =>
     ['clinic', 'extras'].map((app) => ({
       id: `tenancy.org-app.${kind}.${app}`,

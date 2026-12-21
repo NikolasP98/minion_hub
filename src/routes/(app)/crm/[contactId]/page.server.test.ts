@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   ownerFilter: vi.fn(),
   shouldMaskSensitive: vi.fn(),
   getContact: vi.fn(),
+  rankContacts: vi.fn(async () => [] as unknown[]),
   listBookings: vi.fn(),
   listGuardians: vi.fn(),
   listAdultGuardianCandidates: vi.fn(),
@@ -39,7 +40,7 @@ vi.mock('$server/services/crm-contacts.service', () => ({
   getContactTimeline: vi.fn(async () => []),
   getContactTags: vi.fn(async () => []),
   listTags: vi.fn(async () => []),
-  rankContacts: vi.fn(async () => []),
+  rankContacts: mocks.rankContacts,
 }));
 vi.mock('$server/services/crm-scoring', () => ({ evaluateTagRule: vi.fn(() => false) }));
 vi.mock('$server/services/crm-finance.service', () => ({
@@ -86,6 +87,7 @@ function event(locals: App.Locals = {}) {
 
 describe('crm contact detail loader — bookings fan-out (S10)', () => {
   beforeEach(() => {
+    mocks.rankContacts.mockResolvedValue([]);
     mocks.getCoreCtx.mockResolvedValue(CTX);
     mocks.ownerFilter.mockResolvedValue(null);
     // 'scheduling' → masked, everything else unmasked (distinguishes the two
@@ -123,6 +125,19 @@ describe('crm contact detail loader — bookings fan-out (S10)', () => {
     const data = ((await load(event())) as { crm: Record<string, unknown> }).crm;
 
     expect(data.bookings).toEqual([]);
+  });
+
+  it('keeps score figures and leaves channel identities in the authorized record', async () => {
+    const identities = [{ channel: 'whatsapp', externalId: 'synthetic-peer' }];
+    mocks.getContact.mockResolvedValueOnce({ contact: { id: CONTACT_ID }, identities });
+    mocks.rankContacts.mockResolvedValueOnce([{
+      score: 75, channels_used: 1, channels: ['whatsapp'], identities, stage: 'active',
+    }]);
+    const data = ((await load(event())) as { crm: Record<string, unknown> }).crm;
+    expect(data.score).toMatchObject({ score: 75, channels_used: 1, stage: 'active' });
+    expect(data.score).not.toHaveProperty('channels');
+    expect(data.score).not.toHaveProperty('identities');
+    expect(data.identities).toEqual(identities);
   });
 });
 

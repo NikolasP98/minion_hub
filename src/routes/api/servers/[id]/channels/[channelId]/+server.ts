@@ -10,6 +10,8 @@ import { getServerCtx } from '$server/auth/core-ctx';
 import { ensureGatewayWhatsappAccountSafe } from '$server/services/org-config-sync.service';
 import { publishChannel, signalChannelChange } from '$server/services/channel-publish.service';
 import { requireOrgCapability } from '$server/services/rbac.service';
+import { assertChannelOn, PluginDisabledError } from '$server/services/plugin-org.service';
+import { pluginDisabledResponse } from '$lib/server/plugin-route-access';
 
 export const GET: RequestHandler = async ({ locals, params }) => {
   const ctx = await getServerCtx(locals, params.id!);
@@ -17,8 +19,10 @@ export const GET: RequestHandler = async ({ locals, params }) => {
   try {
     const channel = await getChannel(ctx, params.channelId!);
     if (!channel) throw error(404, 'Channel not found');
+    await assertChannelOn(ctx, channel.type, ctx.gatewayId);
     return json({ channel });
   } catch (e) {
+    if (e instanceof PluginDisabledError) return pluginDisabledResponse();
     if (e && typeof e === 'object' && 'status' in e) throw e;
     console.error(`[GET /api/servers/${params.id}/channels/${params.channelId}]`, e);
     return json(
@@ -83,6 +87,11 @@ export const PUT: RequestHandler = async ({ locals, params, request }) => {
     if (body.credentials !== undefined) input.credentials = body.credentials;
     if (body.credentialsMeta !== undefined) input.credentialsMeta = body.credentialsMeta;
 
+    if (input.enabled === true || input.status === 'active' || input.status === 'pairing' ||
+      (existing.type === 'whatsapp' && typeof input.accountId === 'string')) {
+      await assertChannelOn(ctx, existing.type, ctx.gatewayId);
+    }
+
     await updateChannel(ctx, params.channelId!, input);
 
     // On pair-persist (account_id bound to a phone), additively register the account
@@ -101,6 +110,7 @@ export const PUT: RequestHandler = async ({ locals, params, request }) => {
 
     return json({ ok: true });
   } catch (e) {
+    if (e instanceof PluginDisabledError) return pluginDisabledResponse();
     if (e && typeof e === 'object' && 'status' in e) throw e;
     console.error(`[PUT /api/servers/${params.id}/channels/${params.channelId}]`, e);
     return json(

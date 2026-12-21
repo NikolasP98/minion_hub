@@ -15,6 +15,7 @@
   } from '$lib/state/features/channel-sources.svelte';
   import { Plus, Trash2, User, Pencil } from 'lucide-svelte';
   import * as m from '$lib/paraglide/messages';
+  import { isChannelOff, pluginNavState } from '$lib/state/plugin-nav.svelte';
 
   // Controlled field: parent owns the value (node data for the built-in Channel
   // node, or a `config[key]` slot for a `destination-list` plugin field).
@@ -29,6 +30,7 @@
   const channels = $derived(channelPlugins());
   const accounts = $derived(accountsFor(channel));
   const registered = $derived(identitiesFor(channel));
+  const channelOff = $derived(!!channel && isChannelOff(channel));
 
   $effect(() => {
     if (!conn.connected) return;
@@ -55,6 +57,7 @@
 
   // ── Mutations ───────────────────────────────────────────────────────────────
   function setChannel(next: string) {
+    if (isChannelOff(next)) return;
     // Reset account + registered destinations: they're channel-specific.
     onChange({
       ...value,
@@ -103,19 +106,24 @@
       id="ch-channel"
       class="text-xs bg-bg3 border border-border rounded px-2 py-1 text-foreground capitalize"
       fieldClass="w-full"
-      value={channel}
+      value={channelOff ? '' : channel}
       onchange={(value) => setChannel(String(value))}
     >
       <option value="" disabled>{m.flowcfg_selectChannel()}</option>
       {#each channels as c (c.id)}
         <option value={c.id}>{c.label}</option>
       {/each}
-      {#if channel && !channels.some((c) => c.id === channel)}
+      {#if channel && !channelOff && !channels.some((c) => c.id === channel)}
         <option value={channel}>{channel}</option>
       {/if}
     </Select>
   </div>
 
+  {#if channelOff}
+    <p class="t-caption" data-plugin-still-sends>
+      {pluginNavState.off === null ? m.plugin_channels_unavailable() : m.plugin_flow_may_send()}
+    </p>
+  {:else}
   <!-- Sending account (linked accounts only — no free text) -->
   <div class="flex flex-col gap-1">
     <label
@@ -271,4 +279,5 @@
       </div>
     {/each}
   </div>
+  {/if}
 </div>

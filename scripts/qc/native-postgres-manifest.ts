@@ -791,6 +791,22 @@ export const NATIVE_POSTGRES_MANIFEST = {
   ],
   'qa-native': [
     {
+      file: 'src/server/services/plugin-off-paging.sql.integration.test.ts',
+      minimumAssertions: 1,
+      exactAssertions: true,
+      requiredBehaviors: [
+        'T014 T028 W0-1 paging real seeded PostgreSQL rows returns two full distinct pages and the expected tail through the ledger and prepared-thread readers',
+      ],
+    },
+    {
+      file: 'src/server/services/plugin-org-broadcast.sql.integration.test.ts',
+      minimumAssertions: 1,
+      exactAssertions: true,
+      requiredBehaviors: [
+        'plugin switch broadcast against local QA PostgreSQL routes changes to eligible profiles, skips no-ops, and preserves revisions on publish failure',
+      ],
+    },
+    {
       file: 'src/server/services/booking-completion.sql.integration.test.ts',
       minimumAssertions: 16,
       exactAssertions: true,

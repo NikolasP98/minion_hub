@@ -12,6 +12,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { matrixUuid, matrixTextId, personaEmail, QA_PASSWORD } from './ids';
 import type { SeedContext } from './db';
+import { PLUGINS_OFF_ORG, PLUGINS_OFF_ORG_MATRIX_ID, PLUGIN_PROOF_PERSONAS } from './plugin-off-ids';
 
 export const ORG_BUSINESS = matrixUuid('tenancy.org.business');
 export const ORG_PERSONAL = matrixUuid('tenancy.org.personal');
@@ -165,6 +166,10 @@ interface UserSpec {
 }
 
 const USERS: UserSpec[] = [
+  { id: PLUGIN_PROOF_PERSONAS.bAdmin, systemRole: 'admin', legacyRole: 'admin', orgs: [PLUGINS_OFF_ORG] },
+  { id: PLUGIN_PROOF_PERSONAS.bMember, systemRole: 'manager', legacyRole: 'member', orgs: [PLUGINS_OFF_ORG] },
+  { id: PLUGIN_PROOF_PERSONAS.bStaff, systemRole: 'staff', legacyRole: 'member', orgs: [PLUGINS_OFF_ORG] },
+  { id: PLUGIN_PROOF_PERSONAS.both, systemRole: 'manager', legacyRole: 'member', orgs: [ORG_BUSINESS, PLUGINS_OFF_ORG] },
   {
     id: 'tenancy.user.access-manager',
     systemRole: 'custom-qa-access',
@@ -325,6 +330,13 @@ export async function seed(ctx: SeedContext): Promise<void> {
     values (${ORG_IDENTITY_REQUIRED}, ${sql.json({ identityDocument: 'required' })})
     on conflict (org_id) do update set requirements = excluded.requirements
   `;
+
+  await sql`
+    insert into organizations (id, name, slug, kind, onboarded_at)
+    values (${PLUGINS_OFF_ORG}, 'QA Plugin Proof Business', 'qa-plugins-off', 'business', ${now})
+    on conflict (id) do update set name = excluded.name, kind = excluded.kind
+  `;
+  register(PLUGINS_OFF_ORG_MATRIX_ID, { table: 'organizations', where: { id: PLUGINS_OFF_ORG } });
 
   await seedOrganizationRoleFixtures(ctx);
 

@@ -14,6 +14,8 @@ import { requireCoreCtx } from '$server/auth/core-ctx';
 import { usableWhatsAppAccounts } from '$server/services/crm-channels.service';
 import { resolveWhatsAppPageTarget } from '$server/services/whatsapp-page.service';
 import { currentBuildChannel } from '$server/gateway-channel';
+import { resolveOrgPluginState } from '$server/services/plugin-org.service';
+import { offChannels } from '$lib/plugins/channel-plugin';
 
 /** A positive integer query param capped at `max`; absent or invalid → `fallback`. */
 function cappedInt(url: URL, key: string, fallback: number, max: number): number {
@@ -109,20 +111,27 @@ export const GET: RequestHandler = async ({ locals, request, url }) => {
   if (url.searchParams.get('scope') === 'whatsapp' || view === 'accounts')
     return whatsappPageRead(locals, url, view, fresh, response);
 
+  const { off } = await resolveOrgPluginState(await requireCoreCtx(locals));
+  const excludeChannels = offChannels(off);
+  const channel = url.searchParams.get('channel');
+  if (channel && excludeChannels.includes(channel)) {
+    return json({ code: 'plugin_disabled' }, { ...response, status: 404 });
+  }
+  const exclusion = excludeChannels.length ? { excludeChannels } : {};
+
   // Omnichat dock: latest thread per (channel, chat_id) across all channels.
   if (view === 'conversations') {
     const conversations = await listRecentConversations(
       ctx.tenantId,
       num('limit') ?? 25,
       num('offset') ?? 0,
-      { fresh },
+      { fresh, ...exclusion },
     );
     return json({ conversations }, response);
   }
 
   // Omnichat dock: one conversation's messages, cached.
   if (view === 'thread') {
-    const channel = url.searchParams.get('channel');
     const chatId = url.searchParams.get('chatId');
     if (!channel || !chatId) throw error(400, 'channel and chatId are required');
     const rows = await listThreadMessages(ctx.tenantId, channel, chatId, num('limit') ?? 60, {
@@ -132,7 +141,8 @@ export const GET: RequestHandler = async ({ locals, request, url }) => {
   }
 
   const rows = await listMessages(ctx.tenantId, {
-    channel: url.searchParams.get('channel') ?? undefined,
+    ...exclusion,
+    channel: channel ?? undefined,
     chatId: url.searchParams.get('chatId') ?? undefined,
     accountId: url.searchParams.get('accountId') ?? undefined,
     agentId: url.searchParams.get('agentId') ?? undefined,

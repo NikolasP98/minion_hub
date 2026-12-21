@@ -1,4 +1,4 @@
-import { and, eq, gte, lte, desc, sql, type SQL } from 'drizzle-orm';
+import { and, eq, gte, lte, desc, notInArray, sql, type SQL } from 'drizzle-orm';
 import { messages } from '@minion-stack/db/pg';
 import { cached, invalidateTags, keys, tags } from '@minion-stack/cache';
 import { withOrg, type LedgerTx } from '$server/db/pg-ledger-client';
@@ -388,6 +388,7 @@ export async function applyRoutingPatches(
 }
 
 export interface ListFilters {
+  excludeChannels?: readonly string[];
   channel?: string;
   chatId?: string;
   accountId?: string;
@@ -438,26 +439,33 @@ export async function listRecentConversations(
   orgId: string,
   limit = 25,
   offset = 0,
-  { fresh = false } = {},
+  { fresh = false, excludeChannels = [] }: { fresh?: boolean; excludeChannels?: readonly string[] } = {},
 ): Promise<RecentConversation[]> {
+  const excluded = [...new Set(excludeChannels)].sort();
   // TODO(handoff): add the sending account to conversation and thread keys
   // together. See meta: proposals/2026-12-08-whatsapp-persistent-hub-inbox.md (slice 7).
   // The precomputed table is current on every insert, so it needs no cache (a Valkey hit from
   // cle1 costs more than this read).
   if (await inboxThreadsReady()) {
     try {
-      return await loadThreadRows(orgId, limit, offset);
+      return await loadThreadRows(orgId, limit, offset, excluded);
     } catch (err) {
       threadsReady = false;
       console.warn('[messages] crm_chat_threads read failed; using the ledger', err);
     }
   }
-  if (fresh) return loadRecentConversations(orgId, limit, offset);
+  if (fresh) return loadRecentConversations(orgId, limit, offset, excluded);
   return cached(
-    keys.hub('omnichat-convos', { t: orgId, d: { n: limit, o: offset } }),
+    keys.hub('omnichat-convos', {
+      t: orgId, d: { n: limit, o: offset, ...(excluded.length ? { x: JSON.stringify(excluded) } : {}) },
+    }),
     { ttl: '2m', swr: '30s', tags: [...messageTags(orgId)] },
-    () => loadRecentConversations(orgId, limit, offset),
+    () => loadRecentConversations(orgId, limit, offset, excluded),
   );
+}
+
+function excludeMessageChannels(channels: readonly string[], column = sql`channel`) {
+  return channels.length ? notInArray(column, [...channels]) : undefined;
 }
 
 let threadsReady = false;
@@ -484,13 +492,15 @@ async function loadThreadRows(
   orgId: string,
   limit: number,
   offset: number,
+  excluded: readonly string[],
 ): Promise<RecentConversation[]> {
+  const excludedClause = excludeMessageChannels(excluded);
   return withOrg(orgId, async (tx) => {
     const rows = (await tx.execute(sql`
       select channel, chat_id, last_at as occurred_at, account_id, is_group, direction, content,
              sender_name, sender_handle, unread_count
       from crm_chat_threads
-      where org_id = ${orgId}
+      where org_id = ${orgId}${excludedClause ? sql` and ${excludedClause}` : sql.empty()}
       order by last_at desc nulls last, channel, chat_id
       limit ${Math.min(limit, 100)} offset ${Math.max(offset, 0)}
     `)) as unknown as RecentConversationRow[];
@@ -526,13 +536,15 @@ async function loadRecentConversations(
   orgId: string,
   limit: number,
   offset: number,
+  excluded: readonly string[],
 ): Promise<RecentConversation[]> {
+  const excludedClause = excludeMessageChannels(excluded);
   return withOrg(orgId, async (tx) => {
     const rows = (await tx.execute(sql`
       with threads as (
         select channel, chat_id, max(occurred_at) as last_at
         from messages
-        where org_id = ${orgId} and chat_id is not null
+        where org_id = ${orgId} and chat_id is not null${excludedClause ? sql` and ${excludedClause}` : sql.empty()}
         group by channel, chat_id
         order by max(occurred_at) desc nulls last
         limit ${Math.min(limit, 100)} offset ${Math.max(offset, 0)}
@@ -565,6 +577,8 @@ async function loadRecentConversations(
 export async function listMessages(orgId: string, filters: ListFilters) {
   return withOrg(orgId, async (tx) => {
     const conds: SQL[] = [eq(messages.orgId, orgId)];
+    const excluded = excludeMessageChannels(filters.excludeChannels ?? [], sql`${messages.channel}`);
+    if (excluded) conds.push(excluded);
     if (filters.channel) conds.push(eq(messages.channel, filters.channel));
     if (filters.chatId) conds.push(eq(messages.chatId, filters.chatId));
     if (filters.accountId) conds.push(eq(messages.accountId, filters.accountId));

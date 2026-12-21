@@ -12,7 +12,10 @@ import { channels, channelBindings } from '@minion-stack/db/pg';
 import { newId } from '$server/db/utils';
 import { withOrgCore } from '$server/db/with-org-core';
 import { getCoreDb } from '$server/db/pg-client';
-import { gatewayCall, gatewayCallAsUser } from '$lib/server/gateway-rpc';
+import { gatewayCall, gatewayCallToInstance } from '$lib/server/gateway-rpc';
+import { offChannels } from '$lib/plugins/channel-plugin';
+import { listOffPluginIds } from './plugin-org.service';
+import { getGatewayCredentialsById } from './gateway.pg.service';
 import { unwrapConfigSnapshot, reconcileOrgConfigSafe } from './org-config-sync.service';
 import type { ServerCtx } from '$server/auth/core-ctx';
 
@@ -97,26 +100,33 @@ async function writeChannelRows(
  * Import the gateway's accounts for the acting org into the DB (idempotent upsert on
  * (tenant_id, gateway_id, type, account_id)). Returns the number of channels synced.
  */
-export async function importGatewayChannels(ctx: ServerCtx): Promise<{ imported: number }> {
+export async function importGatewayChannels(ctx: ServerCtx) {
+  const gateway = await getGatewayCredentialsById(ctx.gatewayId, ctx.tenantId);
+  if (!gateway) throw new Error('Gateway is unavailable for this organization');
+  const excluded = new Set(offChannels(await listOffPluginIds(ctx, ctx.gatewayId)));
   // config.get returns a ConfigFileSnapshot { config, hash, … } — the config is
   // nested under `.config`, so unwrap before reading channels/accountOrgs.
-  const snap = await gatewayCallAsUser<{ config?: GatewayConfig } & GatewayConfig>(
+  const snap = await gatewayCallToInstance<{ config?: GatewayConfig } & GatewayConfig>(
+    gateway.url,
+    gateway.token,
     'config.get',
     {},
-    ctx.profileId,
-    // orgId routes to the org's assigned gateway when one exists (tenancy §3.4).
-    { timeoutMs: 5000, orgId: ctx.tenantId },
+    { timeoutMs: 5000 },
   );
   const config = unwrapConfigSnapshot<GatewayConfig>(snap);
-  const rows = gatewayConfigToChannelRows(config, ctx.tenantId);
+  const eligible = gatewayConfigToChannelRows(config, ctx.tenantId);
+  const rows = eligible.filter(({ channel }) => !excluded.has(channel.type));
+  const skipped = eligible.filter(({ channel }) => excluded.has(channel.type)).map(({ channel }) => ({
+    type: channel.type, accountId: channel.accountId, code: 'plugin_disabled' as const,
+  }));
 
-  await withOrgCore(ctx, (tx) => writeChannelRows(tx, ctx.tenantId, ctx.gatewayId, rows));
+  if (rows.length) {
+    await withOrgCore(ctx, (tx) => writeChannelRows(tx, ctx.tenantId, ctx.gatewayId, rows));
+    // Push only after imported rows change the org's account registry.
+    await reconcileOrgConfigSafe(ctx.gatewayId);
+  }
 
-  // Org→account ownership just changed in the DB — push it to the gateway now
-  // instead of waiting for the hourly tick (matters for multi-tenant isolation).
-  await reconcileOrgConfigSafe(ctx.gatewayId);
-
-  return { imported: rows.length };
+  return { imported: rows.length, skipped };
 }
 
 /** Collect every org id referenced by any account in channels.accountOrgs. */

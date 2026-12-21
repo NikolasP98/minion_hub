@@ -5,6 +5,7 @@ import type { SQL } from 'drizzle-orm';
 
 // Spec 168 SC-02b: capture the dock's SQL and cache keys without a database.
 const capture = vi.hoisted(() => ({ queries: [] as string[], keys: [] as string[] }));
+vi.mock('$server/db/pg-client', () => ({ getCoreDb: () => ({ execute: async () => [] }) }));
 vi.mock('$server/db/pg-ledger-client', () => {
   const dialect = new PgDialect();
   const builderDb = drizzle.mock();
@@ -196,6 +197,16 @@ describe('toTimestampMs', () => {
 });
 
 describe('dock reads are unchanged by spec 168 (SC-02b)', () => {
+  it('puts the excluded channels inside the thread page query and keys the ledger cache by the set', async () => {
+    capture.queries.length = 0;
+    capture.keys.length = 0;
+    await listRecentConversations('org-1', 25, 25, { excludeChannels: ['whatsapp'] });
+    await listRecentConversations('org-1', 25, 25, { excludeChannels: ['instagram', 'whatsapp'] });
+    await listRecentConversations('org-1', 25, 25, { excludeChannels: ['whatsapp', 'instagram'] });
+    expect(capture.queries.every((query) => /channel not in.*group by.*limit/.test(query))).toBe(true);
+    expect(capture.keys[0]).not.toEqual(capture.keys[1]);
+    expect(capture.keys[1]).toEqual(capture.keys[2]);
+  });
   it('the conversation list SQL and cache key are byte-identical', async () => {
     capture.queries.length = 0;
     capture.keys.length = 0;

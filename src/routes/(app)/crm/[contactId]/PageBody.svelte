@@ -48,6 +48,7 @@
   import { crmFacts } from '$lib/modules/crm/facts';
   import Connections from '$lib/components/crm/Connections.svelte';
   import ChannelBrandIcon from '$lib/components/channels/ChannelBrandIcon.svelte';
+  import { isChannelOff } from '$lib/state/plugin-nav.svelte';
   import { AttachmentButton, AttachmentList } from '$lib/components/attachments';
   import TagChip from '$lib/components/tags/TagChip.svelte';
   import TagsField from '$lib/components/tags/TagsField.svelte';
@@ -161,7 +162,7 @@
     if (f.kind === 'dni') return data.party?.docNumber ?? cfValue(f.keys);
     if (f.kind === 'dob') return data.party?.dob ?? '';
     if (f.kind === 'phone') {
-      const wa = data.identities.find((i) => i.channel === 'whatsapp');
+      const wa = isChannelOff('whatsapp') ? undefined : data.identities.find((i) => i.channel === 'whatsapp');
       if (wa) return identityValue(wa.externalId, wa.handle);
       const ph = data.identities.find((i) => i.channel === 'phone');
       if (ph) return ph.externalId;
@@ -1079,7 +1080,7 @@
   {:else if idv === 'guardians'}
     {@render guardiansCard()}
   {:else if idv === 'identities'}
-    <section class="card">
+    <section class="card" data-plugin-record="contact-identities">
       <header class="card-h"><span>{m.crm_identities()}</span></header>
       <ul class="ids">
         {#each data.identities as id (id.id)}
@@ -1394,7 +1395,7 @@
           >
         </header>
         {#if data.identities.length > 0}
-          <div class="jtabs">
+          <div class="jtabs" data-plugin-record="contact-identities">
             {#each data.identities as id (id.id)}
               <Button
                 variant="ghost"

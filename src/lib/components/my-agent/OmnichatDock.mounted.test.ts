@@ -4,7 +4,7 @@ import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { page } from '../../../../tests/fixtures/pending-submission/page.svelte';
 import OmnichatDock from './OmnichatDock.svelte';
-import { pluginNavState } from '$lib/state/plugin-nav.svelte';
+import { pluginNavState, resetPluginNav, seedPluginNav } from '$lib/state/plugin-nav.svelte';
 
 const wire = vi.hoisted(() => {
   type Frame = { event: string; payload: unknown };
@@ -69,11 +69,16 @@ async function advance(ms: number) {
 
 let listPreview: string;
 let threadContent: string;
+let switchOff: boolean;
 const readMessages = vi.fn(async (input: string, _init?: RequestInit): Promise<Response> => {
+  if (input === '/api/plugins/ui-list') return Response.json({
+    off: switchOff ? ['whatsapp'] : [], entries: [], orgId: 'org-a', gatewayId: 'fixture-dev', buildChannel: 'dev',
+  });
   const view = new URL(input, 'https://fixture.invalid').searchParams.get('view');
   if (view === 'conversations')
     return Response.json({ conversations: [conversation(listPreview)] });
   if (view === 'thread') {
+    if (switchOff) return Response.json({ code: 'plugin_disabled' }, { status: 404 });
     return Response.json({
       messages: [
         {
@@ -98,6 +103,9 @@ beforeEach(() => {
   page.data.activeOrgId = 'org-a';
   Object.assign(page.data.user, { supabaseId: 'profile-a' });
   page.data.permissions.permissions = ['crm:view'];
+  pluginNavState.off = [];
+  switchOff = false;
+  (page.data as Record<string, unknown>).orgGateway = false;
   listPreview = 'Initial conversation';
   threadContent = 'Initial bubble';
   vi.stubGlobal('fetch', readMessages);
@@ -106,6 +114,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetPluginNav();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -244,7 +253,8 @@ describe('home dock message freshness', () => {
   });
 
   const activation = (value: boolean | null | undefined) => {
-    (page.data as Record<string, unknown>).whatsappActive = value;
+    (page.data as Record<string, unknown>).orgGateway = value ?? false;
+    pluginNavState.off = value === null ? null : [];
   };
 
   it('offers Open WhatsApp to a crm:view member without channels:view (spec 168 SC-01d)', async () => {
@@ -269,15 +279,118 @@ describe('home dock message freshness', () => {
     await tick();
     expect(screen.queryByTestId('omni-open-whatsapp')).toBeNull();
     activation(true);
-    await tick();
+    await advance(150);
     expect(screen.getByTestId('omni-open-whatsapp')).toBeTruthy();
     activation(false); // off, or no gateway for this build channel, after a layout reload
-    await tick();
+    await advance(150);
     expect(screen.queryByTestId('omni-open-whatsapp')).toBeNull();
     // The dock's own conversations are other channels' too; they stay (legacy, mapped separately).
     expect(screen.getByText('Initial conversation')).toBeTruthy();
     pluginNavState.loaded = false;
     pluginNavState.enabledByPluginId = {};
     activation(undefined);
+  });
+
+  it('W0-9 leaves the native WhatsApp dock and its deep link available when Meta is Off', async () => {
+    activation(true);
+    pluginNavState.off = ['meta-graph'];
+    render(OmnichatDock);
+    await advance(150);
+    expect(screen.getByTestId('omni-open-whatsapp').getAttribute('href')).toBe('/channels/whatsapp');
+    await fireEvent.click(screen.getByText('Fixture customer'));
+    await advance(150);
+    expect(document.querySelectorAll('[data-composer-channel="whatsapp"]')).toHaveLength(1);
+  });
+
+  it('drops a selected WhatsApp thread, draft and composer on the Off hint', async () => {
+    pluginNavState.off = [];
+    const view = render(OmnichatDock);
+    await advance(150);
+    await fireEvent.click(screen.getByText('Fixture customer'));
+    await advance(0);
+    const composer = screen.getByRole('textbox');
+    await fireEvent.input(composer, { target: { value: 'draft to discard' } });
+    pluginNavState.off = ['whatsapp'];
+    await advance(150);
+    expect(screen.queryByText('Initial bubble')).toBeNull();
+    expect(screen.queryByText('Fixture customer')).toBeNull();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(view.container.querySelector('[data-composer-channel="whatsapp"]')).toBeNull();
+    pluginNavState.off = [];
+  });
+
+  it('T027 never mounts a cold Off thread and keeps a Telegram composer', async () => {
+    pluginNavState.off = ['whatsapp'];
+    const sibling = {
+      ...conversation('Telegram preview'), channel: 'telegram', chatId: 'telegram-peer',
+      senderName: 'Telegram peer',
+    };
+    readMessages.mockResolvedValueOnce(Response.json({ conversations: [conversation(listPreview), sibling] }));
+    const view = render(OmnichatDock);
+    await advance(150);
+    expect(screen.queryByText('Fixture customer')).toBeNull();
+    await fireEvent.click(screen.getByText('Telegram peer'));
+    await advance(150);
+    expect(view.container.querySelectorAll('[data-composer-channel="telegram"]')).toHaveLength(1);
+    expect(view.container.querySelector('[data-composer-channel="whatsapp"]')).toBeNull();
+  });
+
+  it.each([
+    ['accepted', true],
+    ['refused', false],
+    ['no answer', false],
+  ] as const)('T029 settles one %s receipt outside a withdrawn dock thread', async (result, resumeBeforeReply) => {
+    pluginNavState.off = [];
+    render(OmnichatDock);
+    await advance(150);
+    await fireEvent.click(screen.getByText('Fixture customer'));
+    await advance(0);
+    let release!: (response: Response) => void;
+    const held = new Promise<Response>((resolve) => { release = resolve; });
+    readMessages.mockReturnValueOnce(held);
+    await fireEvent.input(screen.getByRole('textbox'), { target: { value: 'held message' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(readMessages.mock.calls.some(([url]) => url === '/api/messages/send')).toBe(true);
+    pluginNavState.off = ['whatsapp'];
+    await advance(150);
+    if (resumeBeforeReply) {
+      pluginNavState.off = [];
+      await advance(150);
+    }
+    const label = result === 'accepted' ? 'Sent' : result === 'refused' ? 'Not sent' : 'Unknown';
+    if (result === 'accepted') release(Response.json({ ok: true, outcome: 'accepted' }));
+    if (result === 'refused') release(Response.json({ code: 'refused', reason: 'invalid' }, { status: 422 }));
+    await advance(result === 'no answer' ? 30_000 : 150);
+    expect(screen.queryByText('held message')).toBeNull();
+    expect(screen.getAllByText(new RegExp(`^${label}`))).toHaveLength(1);
+    page.data.activeOrgId = 'org-new';
+    await advance(0);
+    expect(screen.queryByText(new RegExp(`^${label}`))).toBeNull();
+    pluginNavState.off = [];
+  });
+
+  it('T029 keeps one terminal receipt when the dock learns Off through a read before the hint', async () => {
+    seedPluginNav({ orgId: 'org-a', gatewayId: 'fixture-dev', buildChannel: 'dev' }, [],
+      { crmView: true, simulation: false });
+    render(OmnichatDock);
+    await advance(150);
+    await fireEvent.click(screen.getByText('Fixture customer'));
+    await advance(0);
+    let release!: (response: Response) => void;
+    readMessages.mockReturnValueOnce(new Promise<Response>((resolve) => { release = resolve; }));
+    await fireEvent.input(screen.getByRole('textbox'), { target: { value: 'Synthetic held message' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    switchOff = true;
+    wire.channels.get('org:org-a:crm-messages:v1:profile-a')!.handlers.receive(commit());
+    await advance(150);
+    expect(pluginNavState.off).toEqual(['whatsapp']);
+    expect(screen.queryByText('Initial bubble')).toBeNull();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    const readsAfterOff = readsOf('thread').length;
+    release(Response.json({ outcome: 'accepted', recorded: false }));
+    await advance(60_000);
+    expect(readsOf('thread')).toHaveLength(readsAfterOff);
+    expect(screen.getAllByText('Sent')).toHaveLength(1);
+    expect(readMessages.mock.calls.filter(([url]) => url === '/api/messages/send')).toHaveLength(1);
   });
 });

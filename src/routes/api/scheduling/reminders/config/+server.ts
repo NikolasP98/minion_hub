@@ -9,6 +9,9 @@ import { isModuleEnabled } from '$server/services/modules.service';
 import { getReminderConfig, saveReminderConfig } from '$server/services/reminder-config.service';
 import type { ReminderStage, ReminderChannel } from '$server/db/pg-reminders-schema';
 import { normalizeTestPhones, TEST_PHONES_MAX } from '$server/services/reminder-egress';
+import { reminderChannelsNewlyArmed } from '$server/services/plugin-off-senders';
+import { automationChannelsAllowed, pluginDisabledResponse } from '$lib/server/plugin-route-access';
+import type { ReminderConfigPatch } from '$server/services/reminder-config.service';
 
 // stages/channels are loose JSON blobs — kept as z.unknown() per plan (no deep
 // structural schema in this pass); per-item shape is validated below as before.
@@ -67,7 +70,7 @@ export const PUT: RequestHandler = async ({ locals, request }) => {
   } catch {
     throw error(400, 'invalid test phone');
   }
-  await saveReminderConfig(ctx, {
+  const patch: ReminderConfigPatch = {
     ...(b.enabled !== undefined ? { enabled: b.enabled === true } : {}),
     ...(stages ? { stages } : {}),
     ...(channels ? { channels } : {}),
@@ -81,6 +84,13 @@ export const PUT: RequestHandler = async ({ locals, request }) => {
     ...(b.fromName !== undefined ? { fromName: b.fromName ? String(b.fromName) : null } : {}),
     ...(b.negationWaitHours !== undefined ? { negationWaitHours: b.negationWaitHours } : {}),
     ...(testPhones !== undefined ? { testPhones } : {}),
-  });
+  };
+  const previous = patch.enabled === true || patch.channels || patch.stages ||
+    patch.channel !== undefined || patch.accountId !== undefined ? await getReminderConfig(ctx) : undefined;
+  if (previous) {
+    if (!(await automationChannelsAllowed(ctx, reminderChannelsNewlyArmed(previous, patch)))) return pluginDisabledResponse();
+  }
+  const saved = previous ? await saveReminderConfig(ctx, patch, previous) : await saveReminderConfig(ctx, patch);
+  if (saved === false) return json({ code: 'reminder_config_changed' }, { status: 409 });
   return json({ ok: true });
 };

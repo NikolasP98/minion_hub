@@ -5,6 +5,7 @@
   import { conn } from '$lib/state/gateway';
   import { wsConnect, wsDisconnect } from '$lib/services/gateway.svelte';
   import { applyOrgAssignedHost } from '$lib/state/features/hosts.svelte';
+  import { resetPluginNav } from '$lib/state/plugin-nav.svelte';
   import { toastSuccess, toastError } from '$lib/state/ui/toast.svelte';
   import { Building2, User, Check } from 'lucide-svelte';
   import { Button, Spinner, iconSizes } from '$lib/components/ui';
@@ -59,6 +60,7 @@
         body: JSON.stringify({ orgId }),
       });
       if (!res.ok) throw new Error(`active-org ${res.status}`);
+      resetPluginNav();
       // Re-runs every load fn so layout data (active org, permissions, …)
       // reflects the new org. Pages that fetch client-side react to the
       // changed activeOrgId in page.data.

@@ -117,7 +117,8 @@
     {#if loadFailed}<p class="t-caption muted">{m.doors_offer_load_error()}</p>{/if}
   </div>
 
-  <FormField
+  <div data-plugin-record="doors-whatsapp-number">
+    <FormField
     label={m.doors_offer_whatsapp()}
     helper={m.doors_offer_whatsapp_hint()}
     disabled={!canManage}
@@ -132,7 +133,8 @@
           patch({ whatsappNumber: (e.currentTarget as HTMLInputElement).value.trim() || null })}
       />
     {/snippet}
-  </FormField>
+    </FormField>
+  </div>
 
   <Select
     label={m.doors_offer_booking()}

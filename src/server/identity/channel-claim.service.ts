@@ -252,6 +252,18 @@ export type ClaimStatus =
   | { state: 'expired' }
   | { state: 'unknown' };
 
+/** A switch check must precede even an unsuccessful verification attempt. */
+export async function getOwnedClaimChannel(input: { supabaseId: string; requestId: string }): Promise<string | null> {
+  if (!UUID_RE.test(input.requestId)) return null;
+  const admin = supabaseAdmin();
+  const profileId = await resolveProfileId(admin, input.supabaseId);
+  if (!profileId) return null;
+  const { data, error } = await admin.from(TABLE).select('channel')
+    .eq('id', input.requestId).eq('user_id', profileId).maybeSingle();
+  if (error) throw new Error('Could not read claim channel', { cause: error });
+  return typeof data?.channel === 'string' ? data.channel : null;
+}
+
 /** Read a claim's status (for the deep-link poller). Scoped to the caller. */
 export async function getClaim(input: {
   supabaseId: string;

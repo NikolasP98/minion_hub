@@ -197,7 +197,8 @@
     </div>
   {/if}
 
-  <FormField
+  <div data-plugin-record="doors-whatsapp-number">
+    <FormField
     label={m.doors_faq_whatsapp()}
     helper={m.doors_faq_whatsapp_hint()}
     disabled={!canManage}
@@ -210,7 +211,8 @@
         oninput={(e: Event) =>
           emit(cfg.entries, (e.currentTarget as HTMLInputElement).value.trim() || undefined)}
       />{/snippet}
-  </FormField>
+    </FormField>
+  </div>
 </div>
 
 <style>

@@ -14,10 +14,12 @@ import { and, eq, sql } from 'drizzle-orm';
 import { channels } from '@minion-stack/db/pg';
 import { cached, keys } from '@minion-stack/cache';
 import { resolveOrgGatewayRpc, type OrgGatewayRpc } from '$lib/server/gateway-rpc';
+import { offChannels } from '$lib/plugins/channel-plugin';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { withOrgCore } from '$server/db/with-org-core';
 import type { GatewayChannel } from './gateway.pg.service';
 import { isDevCopySlot } from './whatsapp-dev-copy.service';
+import { resolveOrgPluginState } from './plugin-org.service';
 import {
   getAccountScope,
   type AccountScope,
@@ -102,8 +104,25 @@ export async function getChannelCatalog(
  * pure {@link getAccountScope} stays gateway-free (and unit-testable).
  */
 export async function getAccountScopeLive(ctx: CoreCtx): Promise<AccountScope> {
-  const catalog = await getChannelCatalog(ctx);
-  return getAccountScope(ctx, catalog);
+  const { target, off } = await resolveOrgPluginState(ctx);
+  let catalog: OrgChannelCatalog | null = null;
+  if (target) {
+    try {
+      const gateway = await resolveOrgGatewayRpc(ctx.tenantId);
+      if (gateway.gatewayId === target.gatewayId) {
+        catalog = await readOrgChannelCatalog(ctx.tenantId, gateway.call);
+      }
+    } catch {
+      // The saved CRM scope and ledger remain available without the gateway.
+    }
+  }
+  const scope = await getAccountScope(ctx, catalog);
+  const hidden = new Set(offChannels(off));
+  return {
+    ...scope,
+    added: scope.added.filter((account) => !hidden.has(account.channel)),
+    available: scope.available.filter((account) => !hidden.has(account.channel)),
+  };
 }
 
 /** `…` plus the last three digits; an ID with fewer than three digits has no mask (spec 168 FR-04). */

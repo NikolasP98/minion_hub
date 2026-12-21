@@ -441,6 +441,7 @@ export async function getGatewayUrlForOrg(serverId: string, orgId: string): Prom
  */
 export async function getGatewayCredentialsById(
   gatewayId: string,
+  orgId?: string,
 ): Promise<{ url: string; token: string } | null> {
   const [row] = await getCoreDb()
     .select({
@@ -449,7 +450,7 @@ export async function getGatewayCredentialsById(
       tokenIv: gateway.tokenIv,
     })
     .from(gateway)
-    .where(eq(gateway.id, gatewayId))
+    .where(and(eq(gateway.id, gatewayId), orgId === undefined ? undefined : eq(gateway.orgId, orgId)))
     .limit(1);
   if (!row?.tokenCiphertext) return null;
   const token = row.tokenIv ? decrypt(row.tokenCiphertext, row.tokenIv) : row.tokenCiphertext;

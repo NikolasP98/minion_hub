@@ -1,0 +1,152 @@
+import { beforeEach, expect, it, vi } from 'vitest';
+import { runWithBuildChannel } from '$server/gateway-channel';
+
+const h = vi.hoisted(() => ({
+  switches: vi.fn(), findRule: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn(),
+  reminder: vi.fn(), reminderSave: vi.fn(), pulse: vi.fn(), pulseSave: vi.fn(),
+  door: vi.fn(), setFollowUp: vi.fn(), updateDoor: vi.fn(), catalog: vi.fn(),
+  provisionConfig: vi.fn(), provisionSave: vi.fn(), provisionStart: vi.fn(), provisionStatuses: vi.fn(),
+  gatewaySwitches: vi.fn(),
+}));
+const ctx = { tenantId: 'fixture-org', gatewayId: 'addressed-dev', profileId: 'fixture-profile' };
+vi.mock('$server/auth/core-ctx', () => ({ getCoreCtx: async () => ctx, requireCoreCtx: async () => ctx, getServerCtx: async () => ctx }));
+vi.mock('$server/services/rbac.service', () => ({ requireOrgCapability: async () => {} }));
+vi.mock('$server/services/modules.service', () => ({ isModuleEnabled: async () => true }));
+vi.mock('$server/services/notifications/authority', () => ({ requireNotificationRuleManager: async () => ctx }));
+vi.mock('$server/services/plugin-org.service', async (actual) => ({
+  ...(await actual<typeof import('$server/services/plugin-org.service')>()),
+  resolveOrgPluginState: h.switches, listOffPluginIds: h.gatewaySwitches,
+}));
+vi.mock('$server/services/notif.service', () => ({ listRules: h.findRule, getRule: h.findRule, createRule: h.create, updateRule: h.update, deleteRule: h.remove }));
+vi.mock('$server/services/reminder-config.service', async (actual) => ({
+  ...(await actual<typeof import('$server/services/reminder-config.service')>()), getReminderConfig: h.reminder, saveReminderConfig: h.reminderSave,
+}));
+vi.mock('$server/services/pulse.service', () => ({ getSettings: h.pulse, saveSettings: h.pulseSave }));
+vi.mock('$server/services/doors.service', () => ({ DOOR_SLUG_RE: /^fixture/, getDoor: h.door, updateDoor: h.updateDoor }));
+vi.mock('$server/services/doors-followup.service', async (actual) => ({
+  ...(await actual<typeof import('$server/services/doors-followup.service')>()), setFollowUp: h.setFollowUp,
+}));
+vi.mock('$server/services/crm-channels.service', () => ({ getChannelCatalog: h.catalog }));
+vi.mock('$server/services/provision.service', () => ({
+  PHASES: [{ id: '1' }], getProvisionConfig: h.provisionConfig, upsertProvisionConfig: h.provisionSave,
+  savePhaseStatuses: h.provisionStatuses, markProvisionRun: async () => {}, runSetupPhase: h.provisionStart,
+}));
+
+import { PUT as saveReminders } from './scheduling/reminders/config/+server';
+import { POST as savePulse } from './pulse/settings/+server';
+import { POST as createRule } from './notifications/rules/+server';
+import { PATCH as updateRule, DELETE as deleteRule } from './notifications/rules/[id]/+server';
+import { PUT as followUp } from './crm/doors/[id]/follow-up/+server';
+import { PATCH as door } from './crm/doors/[id]/+server';
+import { PUT as provision } from './servers/[id]/provision/config/+server';
+import { POST as runProvision } from './servers/[id]/provision/run/+server';
+
+const id = '00000000-0000-4000-8000-100000000001';
+const rule = { id, channel: 'whatsapp', name: 'fixture rule', enabled: false, triggerTable: 'crm_contacts', triggerEvent: 'insert', template: 'Synthetic text' };
+const sender = { channel: 'whatsapp', accountId: 'fixture-wa' };
+const storedFollowUp = { enabled: true, delayMinutes: 60, accountId: sender.accountId, template: 'Synthetic text' };
+const reminder = { enabled: true, stages: [{ key: 'confirmation', enabled: false }], channels: [sender], channel: 'whatsapp', accountId: sender.accountId };
+const idleWatch = { email: false, calendar: false, whatsapp: false };
+const state = (gatewayId: string, off: string[]) => ({ target: { gatewayId }, off });
+
+function send(handler: (event: never) => Response | Promise<Response>, body: object, method = 'PUT') {
+  const localhost = 'http://127.0.0.1/fixture';
+  const request = new Request(localhost, { method, body: JSON.stringify(body) });
+  return runWithBuildChannel('dev', () => handler({
+    params: { id }, request, route: { id: '/fixture' }, locals: { user: { id, role: 'admin' }, tenantCtx: ctx },
+  } as never));
+}
+
+function switches(dev: string[], prd: string[] | null) {
+  h.switches.mockImplementation(async (_ctx, opts?: { buildChannel: string }) =>
+    opts?.buildChannel === 'prd' ? (prd === null ? { target: null, off: [] } : state('prd-holder', prd)) : state('dev-holder', dev));
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  switches(['whatsapp'], []);
+  h.gatewaySwitches.mockResolvedValue(['whatsapp']);
+  h.findRule.mockResolvedValue(rule);
+  h.create.mockResolvedValue(rule);
+  h.update.mockResolvedValue(rule);
+  h.reminder.mockResolvedValue(reminder);
+  h.pulse.mockResolvedValue({ enabled: false, channels: ['whatsapp'], watch: idleWatch });
+  h.door.mockResolvedValue({ id, kind: 'form', active: false, followUp: storedFollowUp });
+  h.setFollowUp.mockResolvedValue(storedFollowUp);
+  h.updateDoor.mockResolvedValue({ id, active: true });
+  h.catalog.mockResolvedValue({ accounts: [sender] });
+  h.provisionSave.mockResolvedValue('fixture-config');
+  h.provisionConfig.mockResolvedValue({ sshHost: '127.0.0.1', enableWhatsapp: true, enableTelegram: true });
+  h.provisionStart.mockImplementation(() => new ReadableStream({
+    start(controller) { controller.enqueue('| Phase 1\n[Process exited with code 0]'); controller.close(); },
+  }));
+});
+
+it.each([
+  ['DEV On, PRD Off', [], ['whatsapp']],
+  ['DEV Off, PRD On', ['whatsapp'], []],
+  ['missing PRD', [], null],
+] as const)('refuses new activation with %s without writing or dispatching', async (_name, dev, prd) => {
+  switches([...dev], prd && [...prd]);
+  for (const [handler, body, method] of [
+    [createRule, { ...rule, enabled: true }, 'POST'],
+    [updateRule, { enabled: true }, 'PATCH'],
+    [saveReminders, { stages: [{ key: 'confirmation', enabled: true }] }, 'PUT'],
+    [followUp, { ...storedFollowUp, accountId: 'other-fixture-wa' }, 'PUT'],
+    [door, { active: true }, 'PATCH'],
+  ] as const) {
+    const response = await send(handler, body, method);
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ code: 'plugin_disabled' });
+  }
+  for (const sideEffect of [h.create, h.update, h.reminderSave, h.setFollowUp, h.updateDoor, h.catalog]) expect(sideEffect).not.toHaveBeenCalled();
+});
+
+it('checks the current production holder, including an On failover and a subsequent explicit Off row', async () => {
+  switches([], []);
+  h.switches.mockResolvedValueOnce(state('dev-holder', [])).mockResolvedValueOnce(state('prd-replacement-on', []));
+  expect((await send(createRule, { ...rule, enabled: true }, 'POST')).status).toBe(201);
+  h.switches.mockResolvedValueOnce(state('dev-holder', [])).mockResolvedValueOnce(state('prd-replacement-off', ['whatsapp']));
+  expect((await send(createRule, { ...rule, enabled: true }, 'POST')).status).toBe(404);
+  expect(h.create).toHaveBeenCalledOnce();
+});
+
+it('allows disable, removal and unchanged reminder saves even with no execution gateway', async () => {
+  switches(['whatsapp'], null);
+  expect((await send(updateRule, { enabled: false }, 'PATCH')).status).toBe(200);
+  expect((await send(deleteRule, {}, 'DELETE')).status).toBe(200);
+  expect((await send(saveReminders, { personalize: false, channels: [sender] })).status).toBe(200);
+  expect((await send(followUp, { ...storedFollowUp, enabled: false })).status).toBe(200);
+  expect(h.catalog).not.toHaveBeenCalled();
+});
+
+it('detects effective reminder additions, including revealing the legacy sender from an empty list', async () => {
+  h.reminder.mockResolvedValue({ ...reminder, channels: [{ channel: 'telegram', accountId: 'fixture-tg' }] });
+  for (const patch of [{ channels: [] }, { channels: [sender] }]) {
+    expect((await send(saveReminders, patch)).status).toBe(404);
+  }
+  h.reminder.mockResolvedValue({ ...reminder, channels: [], channel: 'telegram', accountId: 'fixture-tg' });
+  expect((await send(saveReminders, { channel: 'whatsapp', accountId: sender.accountId })).status).toBe(404);
+  expect(h.reminderSave).not.toHaveBeenCalled();
+});
+
+it('refuses only newly armed Pulse watches or channels', async () => {
+  expect((await send(savePulse, { enabled: true }, 'POST')).status).toBe(404);
+  expect((await send(savePulse, { watch: { ...idleWatch, whatsapp: true } }, 'POST')).status).toBe(404);
+  h.pulse.mockResolvedValue({ enabled: false, channels: [], watch: idleWatch });
+  expect((await send(savePulse, { channels: ['whatsapp'] }, 'POST')).status).toBe(404);
+  expect(h.pulseSave).not.toHaveBeenCalled();
+  expect((await send(savePulse, { enabled: false, channels: [] }, 'POST')).status).toBe(200);
+});
+
+it('refuses an Off provision flag and reports a skipped step in the actual SSE response', async () => {
+  expect((await send(provision, { enableWhatsapp: true })).status).toBe(404);
+  expect(h.provisionSave).not.toHaveBeenCalled();
+  const stream = await send(runProvision, {}, 'POST');
+  expect(stream.headers.get('content-type')).toContain('text/event-stream');
+  expect(h.provisionStart).toHaveBeenCalledWith(expect.objectContaining({ enableWhatsapp: false, enableTelegram: true }), undefined, expect.any(AbortSignal));
+  const payload = await stream.text();
+  expect(payload).toContain('event: skipped\ndata: [{"pluginId":"whatsapp","code":"plugin_disabled"}]');
+  expect(payload).toContain('event: phase');
+  expect(payload).toContain('event: done');
+});

@@ -337,7 +337,12 @@ export async function setFollowUp(
   ctx: CoreCtx,
   doorId: string,
   followUp: FollowUp,
+  expectedEnabledState?: { followUp: unknown },
 ): Promise<StoredFollowUp | null> {
+  const unchanged = expectedEnabledState
+    ? sql`and follow_up is not distinct from ${expectedEnabledState.followUp == null
+      ? null : JSON.stringify(expectedEnabledState.followUp)}::jsonb`
+    : sql.empty();
   const rows = (await withOrgCore(ctx, (tx) =>
     tx.execute(sql`
       update crm_doors set
@@ -348,7 +353,7 @@ export async function setFollowUp(
           else jsonb_build_object('enabledAt', now())
         end,
         updated_at = now()
-      where org_id = ${ctx.tenantId} and id = ${doorId} and kind = 'form'
+      where org_id = ${ctx.tenantId} and id = ${doorId} and kind = 'form' ${unchanged}
       returning follow_up
     `),
   )) as unknown as Array<{ follow_up: StoredFollowUp }>;

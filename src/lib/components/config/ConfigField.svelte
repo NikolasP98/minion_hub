@@ -4,7 +4,7 @@
   import { REDACTED_SENTINEL } from '$lib/types/config';
   import { resolveFieldType } from '$lib/utils/config-schema';
   import { hasConfiguredValues } from '$lib/utils/config-schema';
-  import { setField, getOriginalField, configState } from '$lib/state/config/config.svelte';
+  import { setField, getOriginalField, configState, configFieldIsOff } from '$lib/state/config/config.svelte';
   import ConfigJsonEditor from './ConfigJsonEditor.svelte';
   import ConfigField from './ConfigField.svelte';
   import ToggleSwitch from './ToggleSwitch.svelte';
@@ -297,7 +297,7 @@
             {/if}
 
             {#if enabledValue || !hasEnabledToggle}
-              {#each Object.entries(schema.properties) as [key, propSchema] (key)}
+              {#each Object.entries(schema.properties).filter(([key]) => !configFieldIsOff(`${path}.${key}`)) as [key, propSchema] (key)}
                 {#if !(hasEnabledToggle && key === 'enabled')}
                   {@const childPath = `${path}.${key}`}
                   {@const childHint = configState.uiHints[childPath] ?? {}}
@@ -340,7 +340,7 @@
         {/if}
 
         {#if enabledValue || !hasEnabledToggle}
-          {#each Object.entries(schema.properties) as [key, propSchema] (key)}
+          {#each Object.entries(schema.properties).filter(([key]) => !configFieldIsOff(`${path}.${key}`)) as [key, propSchema] (key)}
             {#if !(hasEnabledToggle && key === 'enabled')}
               {@const childPath = `${path}.${key}`}
               {@const childHint = configState.uiHints[childPath] ?? {}}
@@ -515,7 +515,7 @@
   <div class="flex flex-col gap-1.5 py-1">
     {@render fieldLabel(label, tooltipContent)}
     <div class="space-y-1.5">
-      {#each entries as [key, val]}
+      {#each entries.filter(([key]) => !configFieldIsOff(`${path}.${key}`)) as [key, val]}
         <div class="flex flex-col gap-1.5">
           <div class="flex gap-1.5 items-center">
             <span class="text-xs text-muted-foreground font-mono min-w-20 shrink-0">{key}</span>

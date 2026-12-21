@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isPluginOff } from '$lib/state/plugin-nav.svelte';
   import {
     SECRETS_METHODS,
     type SecretsSummary,
@@ -34,8 +35,9 @@
   let vaultUnavailable = $state(false);
   let editing = $state<EditTarget | null>(null);
 
-  const statics = $derived(secrets.filter((s) => s.kind === 'static'));
-  const dynamics = $derived(secrets.filter((s) => s.kind === 'dynamic'));
+  const visibleSecrets = $derived(secrets.filter((secret) => !secret.ownerPlugin || !isPluginOff(secret.ownerPlugin)));
+  const statics = $derived(visibleSecrets.filter((s) => s.kind === 'static'));
+  const dynamics = $derived(visibleSecrets.filter((s) => s.kind === 'dynamic'));
 
   // Group dynamics by groupKey
   const dynamicGroups = $derived.by(() => {
@@ -294,7 +296,7 @@
     </div>
   {:else if !loaded}
     <div class="surface-2 rounded-lg px-5 py-4 text-xs text-muted-foreground">Loading secrets…</div>
-  {:else if secrets.length === 0}
+  {:else if visibleSecrets.length === 0}
     <div class="surface-2 rounded-lg px-5 py-6 text-center text-xs text-muted-foreground">
       No plugins have declared secrets, or the gateway vault is not configured.
     </div>

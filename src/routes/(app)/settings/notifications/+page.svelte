@@ -16,6 +16,9 @@
   } from '$lib/services/actions/mutations';
   import { checkedRefresh } from '$lib/services/actions/refresh';
   import * as m from '$lib/paraglide/messages';
+  import { isChannelOff } from '$lib/state/plugin-nav.svelte';
+  import { channelPluginDisplayName } from '$lib/plugins/channel-plugin';
+  import { notificationKeepsSending } from '$lib/plugins/plugin-off-senders';
 
   let { data }: { data: PageData } = $props();
   const health = createNotificationHealthController(
@@ -63,6 +66,7 @@
 
   const EVENTS = ['insert', 'update', 'date_offset'];
   const CHANNELS = ['whatsapp', 'telegram', 'email'];
+  const availableChannels = $derived(CHANNELS.filter((id) => !isChannelOff(id)));
   const TABLE_LABEL: Record<string, string> = {
     support_issues: m.notif_table_supportIssues(),
     sales_orders: m.notif_table_salesOrders(),
@@ -102,7 +106,7 @@
     triggerEvent = 'insert';
     dateField = '';
     dateOffsetMins = 0;
-    channel = 'whatsapp';
+    channel = availableChannels[0] ?? '';
     accountId = '';
     conditionText = '[]';
     recipientsText = '[{ "type": "static", "value": "" }]';
@@ -147,6 +151,7 @@
   }
 
   function loadRule(r: (typeof data.rules)[number], event: MouseEvent) {
+    if (isChannelOff(r.channel)) return;
     const trigger = event.currentTarget;
     if (!(trigger instanceof HTMLButtonElement)) return;
     if (formOwnerKey === null) {
@@ -277,6 +282,7 @@
   }
 
   async function save() {
+    if (!channel || isChannelOff(channel)) return;
     err = '';
     let condition: unknown, recipients: unknown;
     try {
@@ -323,6 +329,20 @@
       if (editId === id) reset();
     });
   }
+
+  async function stop(id: string) {
+    await mutateRule('save', `/api/notifications/rules/${id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ enabled: false }),
+    }, () => { if (editId === id) reset(); });
+  }
+
+  $effect.pre(() => {
+    if (formOwnerKey !== null && (isChannelOff(channel) || (!channel && availableChannels.length))) {
+      untrack(reset);
+    }
+  });
 </script>
 
 <PageHeader title={m.notif_title()} subtitle={m.notif_subtitle()} />
@@ -349,7 +369,7 @@
       <label
         >{m.notif_channel()}
         <Select ariaLabel={m.notif_channel()} size="sm" bind:value={channel}
-          >{#each CHANNELS as c (c)}<option value={c}>{c}</option>{/each}</Select
+          >{#each availableChannels as c (c)}<option value={c}>{c}</option>{/each}</Select
         >
       </label>
       <label
@@ -411,7 +431,7 @@
     <label class="row"><input type="checkbox" bind:checked={enabled} /> {m.notif_enabled()}</label>
     {#if err}<p class="err">{err}</p>{/if}
     <div class="actions">
-      <Button onclick={save} disabled={busy || mutationBlocked || !name.trim()} loading={busy}
+      <Button onclick={save} disabled={busy || mutationBlocked || !name.trim() || !channel} loading={busy}
         >{editId ? m.notif_updateRule() : m.notif_createRule()}</Button
       >
       {#if editId}<Button variant="ghost" disabled={busy} onclick={() => void cancelEdit()}
@@ -421,24 +441,36 @@
   </div>
 
   {#each data.rules as r (r.id)}
+    {@const off = isChannelOff(r.channel)}
     <div class="card def">
       <div class="def-head">
-        <strong>{r.name}</strong>
-        {#if r.enabled}
+        {#if off}
+          <div data-plugin-still-sends>
+            <strong>{r.name}</strong>
+            <p class="muted small">
+              {notificationKeepsSending(r)
+                ? m.plugin_sender_still_sends({ channel: channelPluginDisplayName(r.channel) })
+                : m.plugin_sender_off()}
+            </p>
+          </div>
+        {:else if r.enabled}
+          <strong>{r.name}</strong>
           <Badge variant="semantic" value="success" size="sm">{m.notif_enabled()}</Badge>
           {#if health.warning}
             <span class="rule-health-warning" role="status">{m.notif_legacyWorkerWarning()}</span>
           {/if}
         {:else}
+          <strong>{r.name}</strong>
           <Badge variant="neutral" size="sm">{m.notif_disabled()}</Badge>
         {/if}
         <div class="spacer"></div>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={busy || mutationBlocked}
-          onclick={(event) => loadRule(r, event)}>{m.common_edit()}</Button
-        >
+        {#if !off}
+          <Button size="sm" variant="ghost" disabled={busy || mutationBlocked}
+            onclick={(event) => loadRule(r, event)}>{m.common_edit()}</Button>
+        {:else if r.enabled}
+          <Button size="sm" variant="ghost" disabled={busy || mutationBlocked}
+            onclick={() => stop(r.id)}>{m.plugin_stop_sender()}</Button>
+        {/if}
         <Button
           size="sm"
           variant="ghost"
@@ -446,9 +478,11 @@
           onclick={() => remove(r.id)}>{m.common_delete()}</Button
         >
       </div>
-      <div class="muted small">
-        {TABLE_LABEL[r.triggerTable] ?? r.triggerTable} · {r.triggerEvent} → {r.channel}
-      </div>
+      {#if !off}
+        <div class="muted small">
+          {TABLE_LABEL[r.triggerTable] ?? r.triggerTable} · {r.triggerEvent} → {r.channel}
+        </div>
+      {/if}
     </div>
   {:else}
     <p class="muted small">{m.notif_empty()}</p>

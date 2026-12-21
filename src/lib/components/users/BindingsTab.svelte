@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isChannelOff } from '$lib/state/plugin-nav.svelte';
   import { conn } from '$lib/state/gateway/connection.svelte';
   import * as m from '$lib/paraglide/messages';
   import { configState, setField, isDirty, save, discard } from '$lib/state/config/config.svelte';
@@ -35,7 +36,11 @@
 
   // Add form state
   let addAgentId = $state('');
-  let addChannel = $state<Channel>('whatsapp');
+  const onChannels = $derived(CHANNELS.filter((channel) => !isChannelOff(channel)));
+  let addChannel = $state<Channel | ''>('');
+  $effect(() => {
+    if (!onChannels.some((channel) => channel === addChannel)) addChannel = onChannels[0] ?? '';
+  });
   let addKind = $state<'dm' | 'group'>('dm');
   let addPeerId = $state('');
   let addError = $state<string | null>(null);
@@ -48,6 +53,7 @@
 
   function addBinding() {
     addError = null;
+    if (!addChannel || isChannelOff(addChannel)) return;
     if (!addAgentId.trim()) {
       addError = m.bindings_agentIdRequired();
       return;
@@ -121,6 +127,9 @@
                 <div
                   class="flex items-center gap-3 px-4 py-2.5 hover:bg-bg2/50 transition-colors group"
                 >
+                  {#if isChannelOff(b.match.channel)}
+                    <span class="t-caption text-muted-foreground flex-1">{m.plugin_binding_channel_off()}</span>
+                  {:else}
                   <span class="text-base leading-none" title={b.match.channel}>
                     {CHANNEL_ICONS[b.match.channel as Channel] ?? '🔗'}
                   </span>
@@ -138,6 +147,7 @@
                   <span class="text-[length:var(--font-size-telemetry)] text-muted capitalize"
                     >{b.match.channel}</span
                   >
+                  {/if}
                   <Button
                     variant="ghost"
                     size="xs"
@@ -179,7 +189,7 @@
             bind:value={addPeerId}
           />
           <Select ariaLabel={m.usersui_channel()} bind:value={addChannel} size="sm">
-            {#each CHANNELS as c (c)}
+            {#each onChannels as c (c)}
               <option value={c}>{c}</option>
             {/each}
           </Select>
@@ -195,6 +205,7 @@
           variant="primary"
           size="sm"
           type="submit"
+          disabled={!addChannel}
           class="text-xs px-3 py-1.5 rounded-md bg-accent text-accent-foreground border-none cursor-pointer font-[inherit] font-semibold hover:opacity-90 transition-opacity"
         >
           {m.common_add()}

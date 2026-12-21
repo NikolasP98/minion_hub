@@ -1,6 +1,6 @@
 import type { RequestHandler } from '@sveltejs/kit';
-import { json } from '@sveltejs/kit';
-import { requireCoreCtx } from '$server/auth/core-ctx';
+import { error, json } from '@sveltejs/kit';
+import { getServerCtx } from '$server/auth/core-ctx';
 import { requireAdmin } from '$server/auth/authorize';
 import {
   PHASES,
@@ -12,10 +12,15 @@ import {
 } from '$server/services/provision.service';
 import { captureServerEvent } from '$lib/server/posthog';
 import { requestIdentity, distinctIdFor, correlationId } from '$lib/server/observability-context';
+import { listOffPluginIds } from '$server/services/plugin-org.service';
+import { pluginDisabledResponse } from '$lib/server/plugin-route-access';
+import { skippedProvisionFlags } from '$lib/server/provision-plugin-flags';
 
 export const POST: RequestHandler = async ({ locals, params, request, route }) => {
   requireAdmin(locals);
-  const ctx = await requireCoreCtx(locals);
+  if (!locals.tenantCtx) return pluginDisabledResponse();
+  const ctx = await getServerCtx(locals, params.id!);
+  if (!ctx) throw error(404);
   try {
     const config = await getProvisionConfig(ctx, params.id!);
     if (!config?.sshHost) {
@@ -46,7 +51,11 @@ export const POST: RequestHandler = async ({ locals, params, request, route }) =
     }
 
     const controller = new AbortController();
-    const stream = runSetupPhase(config, startFrom, controller.signal);
+    const skippedFlags = skippedProvisionFlags(config, await listOffPluginIds(ctx, ctx.gatewayId));
+    const admissible = { ...config };
+    for (const [flag] of skippedFlags) admissible[flag] = false;
+    const skipped = skippedFlags.map(([, pluginId]) => ({ pluginId, code: 'plugin_disabled' }));
+    const stream = runSetupPhase(admissible, startFrom, controller.signal);
 
     // Transform ReadableStream<string> into SSE format
     const encoder = new TextEncoder();
@@ -58,6 +67,7 @@ export const POST: RequestHandler = async ({ locals, params, request, route }) =
         let exitCode: number | null = null;
 
         try {
+          if (skipped.length) sseController.enqueue(encoder.encode(`event: skipped\ndata: ${JSON.stringify(skipped)}\n\n`));
           while (true) {
             const { done, value } = await reader.read();
             if (done) break;

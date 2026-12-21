@@ -6,6 +6,7 @@
   import { PageHeader, Button, Select, Toggle, TimeInput } from '$lib/components/ui';
   import { jsonMutation, mutationErrorMessage } from '$lib/api/json-mutation';
   import * as m from '$lib/paraglide/messages';
+  import { isChannelOff } from '$lib/state/plugin-nav.svelte';
 
   let { data }: { data: PageData } = $props();
 
@@ -18,6 +19,7 @@
     { value: 'telegram', label: 'Telegram' },
     { value: 'email', label: 'Email' },
   ];
+  const availableChannels = $derived(CHANNELS.filter(({ value }) => !isChannelOff(value)));
 
   // svelte-ignore state_referenced_locally -- seeding editable form state once from the load prop
   let enabled = $state(data.settings.enabled);
@@ -25,8 +27,7 @@
   let briefingTime = $state(data.settings.briefingTime);
   // svelte-ignore state_referenced_locally
   let locale = $state(data.settings.locale);
-  // svelte-ignore state_referenced_locally
-  let channel = $state(data.settings.channels[0] ?? 'whatsapp');
+  let pickedChannel = $state<string | null>(null);
   // svelte-ignore state_referenced_locally
   let watchEmail = $state(data.settings.watch.email);
   // svelte-ignore state_referenced_locally
@@ -36,6 +37,10 @@
 
   let err = $state('');
   let busy = $state(false);
+  const visibleChoice = $derived(
+    [pickedChannel, ...data.settings.channels].find((item) => item && !isChannelOff(item))
+      ?? availableChannels[0]?.value ?? '',
+  );
 
   async function save() {
     err = '';
@@ -50,8 +55,14 @@
             enabled,
             briefingTime,
             locale,
-            channels: [channel],
-            watch: { email: watchEmail, whatsapp: watchWhatsapp, calendar: watchCalendar },
+            channels: pickedChannel && !isChannelOff(pickedChannel)
+              ? [...new Set([pickedChannel, ...data.settings.channels.filter(isChannelOff)])]
+              : data.settings.channels.length ? data.settings.channels : visibleChoice ? [visibleChoice] : [],
+            watch: {
+              email: watchEmail,
+              whatsapp: isChannelOff('whatsapp') ? data.settings.watch.whatsapp : watchWhatsapp,
+              calendar: watchCalendar,
+            },
           }),
         },
         onSuccess: async () => {
@@ -92,14 +103,17 @@
       </label>
       <label class="field">
         <span class="field-label">{m.pulse_channel()}</span>
-        <Select ariaLabel={m.pulse_channel()} size="sm" bind:value={channel} options={CHANNELS} />
+        <Select ariaLabel={m.pulse_channel()} size="sm" value={visibleChoice} options={availableChannels}
+          onchange={(value) => { if (typeof value === 'string') pickedChannel = value; }} />
       </label>
     </div>
 
     <h3>{m.pulse_watchHeading()}</h3>
     <div class="watch-row">
       <Toggle bind:checked={watchEmail} label={m.pulse_watchEmail()} />
-      <Toggle bind:checked={watchWhatsapp} label={m.pulse_watchWhatsapp()} />
+      {#if !isChannelOff('whatsapp')}
+        <Toggle bind:checked={watchWhatsapp} label={m.pulse_watchWhatsapp()} />
+      {/if}
       <Toggle bind:checked={watchCalendar} label={m.pulse_watchCalendar()} />
     </div>
 

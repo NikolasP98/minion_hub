@@ -4,7 +4,7 @@
  * route, in both flag states, and never sends `config.patch` from the browser.
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { env as publicEnv } from '$env/dynamic/public';
 import { page } from '$app/state';
@@ -13,6 +13,7 @@ import Page from './+page.svelte';
 import { setClient } from '$lib/services/gateway-rpc';
 import { conn } from '$lib/state/gateway/connection.svelte';
 import { configState } from '$lib/state/config/config.svelte';
+import { pluginNavState, resetPluginNav } from '$lib/state/plugin-nav.svelte';
 
 const request = vi.fn();
 const fetchMock = vi.fn();
@@ -68,6 +69,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  resetPluginNav();
   setClient(null);
   conn.connected = false;
   vi.unstubAllGlobals();
@@ -109,3 +111,19 @@ it('a 403 from the route says "your role can\'t"', async () => {
   await settle();
   expect(view.container.textContent).toMatch(/role can.?t|rol no puede|tu rol/i);
 }, 20_000);
+
+it('withdraws a linked Off channel from personal agent settings and keeps Telegram', async () => {
+  page.data = {
+    ...data, user: { role: 'user' },
+    channelIdentities: [
+      { id: 'wa', channel: 'whatsapp', channelUserId: '12025550101', displayName: 'Synthetic WA identity' },
+      { id: 'tg', channel: 'telegram', channelUserId: '99101', displayName: 'Synthetic Telegram identity' },
+    ],
+  };
+  pluginNavState.off = [];
+  render(Page);
+  await waitFor(() => expect(screen.getByText(/Synthetic WA identity/)).toBeTruthy());
+  pluginNavState.off = ['whatsapp'];
+  await waitFor(() => expect(screen.queryByText(/Synthetic WA identity/)).toBeNull());
+  expect(screen.getByText(/Synthetic Telegram identity/)).toBeTruthy();
+});

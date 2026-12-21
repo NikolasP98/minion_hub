@@ -1,6 +1,7 @@
 import type { LayoutServerLoad } from './$types';
-import { pluginsUiList } from '$lib/server/gateway-rpc';
+import { orgPluginEntries } from '$lib/server/org-plugin-entries';
 import { isChannelPlugin } from '$lib/components/layout/sections';
+import type { PluginNavScope } from '$lib/state/plugin-nav.svelte';
 
 export type ChannelEntry = {
   pluginId: string;
@@ -20,10 +21,16 @@ export const load: LayoutServerLoad = async ({ locals }) => {
   // "no gateway plugins" instead, and tell the page THAT it failed — not WHY.
   // The RPC's message can carry the gateway URL, internal hostnames, or auth
   // detail, so the cause stays in the server log; the client gets a boolean.
-  let all: Awaited<ReturnType<typeof pluginsUiList>> = [];
+  let all: Awaited<ReturnType<typeof orgPluginEntries>>['entries'] = [];
+  let pluginInventoryScope: PluginNavScope | null = null;
   let gatewayUnavailable = false;
   try {
-    all = await pluginsUiList(locals?.user?.supabaseId, orgId);
+    const inventory = await orgPluginEntries(locals);
+    all = inventory.entries;
+    pluginInventoryScope = inventory.orgId ? {
+      orgId: inventory.orgId, gatewayId: inventory.gatewayId, buildChannel: inventory.buildChannel,
+    } : null;
+    gatewayUnavailable = Boolean(inventory.error);
   } catch (e) {
     gatewayUnavailable = true;
     console.error('[channels] plugins.ui.list failed:', e);
@@ -67,5 +74,5 @@ export const load: LayoutServerLoad = async ({ locals }) => {
     status: gmailConnected ? 'loaded' : undefined,
   });
 
-  return { channels, gatewayUnavailable };
+  return { channels, gatewayUnavailable, pluginInventoryScope };
 };

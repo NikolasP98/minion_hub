@@ -16,12 +16,13 @@ vi.mock('$server/services/org-config-sync.service', () => ({
 vi.mock('$lib/server/gateway-rpc', () => ({ resolveOrgGatewayRpc: m.resolveGateway }));
 
 import { POST } from './+server';
+import { runWithBuildChannel } from '$server/gateway-channel';
 
-const call = () =>
+const call = (target = { buildChannel: 'prd', gatewayId: 'gw-1' }) =>
   POST({
     locals: { user: { id: 'u', role: 'user' } },
     params: { id: 'whatsapp' },
-    request: new Request('http://x', { method: 'POST', body: JSON.stringify({ enabled: false }) }),
+    request: new Request('http://x', { method: 'POST', body: JSON.stringify({ enabled: false, ...target }) }),
   } as unknown as Parameters<typeof POST>[0]);
 
 beforeEach(() => {
@@ -45,7 +46,7 @@ describe('POST /api/plugins/[id]/toggle (spec 045 N4)', () => {
     m.requireOrgCapability.mockResolvedValue(null);
     const res = await call();
     expect(res.status).toBe(200);
-    expect(m.resolveGateway).toHaveBeenCalledWith('org-a');
+    expect(m.resolveGateway).toHaveBeenCalledWith('org-a', 'prd');
     expect(m.setDisabled).toHaveBeenCalledWith(expect.anything(), 'gw-1', 'whatsapp', true);
     expect(m.gatewayCall).toHaveBeenCalledWith('plugins.org.set', {
       pluginId: 'whatsapp',
@@ -58,6 +59,18 @@ describe('POST /api/plugins/[id]/toggle (spec 045 N4)', () => {
     m.requireOrgCapability.mockResolvedValue(null);
     m.resolveGateway.mockRejectedValue(new Error('No assigned gateway'));
     expect((await call()).status).toBe(502);
+    expect(m.setDisabled).not.toHaveBeenCalled();
+    expect(m.gatewayCall).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { buildChannel: 'prd', gatewayId: 'gw-1' },
+    { buildChannel: 'dev', gatewayId: 'gw-old' },
+  ])('rejects stale target $buildChannel/$gatewayId before any switch write or RPC', async (target) => {
+    m.requireOrgCapability.mockResolvedValue(null);
+    const res = await runWithBuildChannel('dev', () => call(target));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ ok: false, code: 'gateway_changed' });
     expect(m.setDisabled).not.toHaveBeenCalled();
     expect(m.gatewayCall).not.toHaveBeenCalled();
   });

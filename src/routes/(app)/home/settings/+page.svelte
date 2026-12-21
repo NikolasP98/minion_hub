@@ -8,6 +8,7 @@
   import { agentDisplayName } from '$lib/utils/agent-display';
   import { deepGet } from '$lib/utils/config-schema';
   import { ui } from '$lib/state/ui/ui.svelte';
+  import { isChannelOff } from '$lib/state/plugin-nav.svelte';
   import { User, MessageSquare, Clock, Zap, Plug } from 'lucide-svelte';
   import * as m from '$lib/paraglide/messages';
   import { iconSizes, Button, PageHeader, Spinner } from '$lib/components/ui';
@@ -29,6 +30,10 @@
       }>;
       userName: string;
     },
+  );
+
+  const channelIdentities = $derived(
+    (serverData.channelIdentities ?? []).filter((identity) => !isChannelOff(identity.channel)),
   );
 
   // Initialize client-side state from server data
@@ -470,9 +475,9 @@
           <h3 class="text-xs font-medium text-muted-foreground uppercase tracking-wide">
             {m.myAgent_channels()}
           </h3>
-          {#if serverData.channelIdentities.length > 0}
+          {#if channelIdentities.length > 0}
             <div class="space-y-2">
-              {#each serverData.channelIdentities as identity}
+              {#each channelIdentities as identity (identity.id)}
                 <div class="flex items-center gap-3 py-2 px-3 rounded-lg bg-bg2/50">
                   <div class="w-2 h-2 rounded-full bg-success shrink-0"></div>
                   <span class="text-sm font-medium text-foreground"

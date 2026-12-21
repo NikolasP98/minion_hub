@@ -1145,7 +1145,7 @@
 
             <!-- Recent cross-channel agent activity, grouped by channel. -->
             {#each grouped as group (group.channel)}
-              <FeedSection label={group.label} count={group.items.length}>
+              <FeedSection label={group.label} count={group.items.length} record={group.channel === 'whatsapp' ? 'home-feed-channel-group' : undefined}>
                 {#each group.items as obs (obs.id)}
                   {@const title = obs.contentPreview ?? '(no content)'}
                   {@const subtitle = `${obs.direction === 'inbound' ? '←' : '→'} ${obs.agentId ?? '?'} · ${formatRelative(obs.observedAt)}`}

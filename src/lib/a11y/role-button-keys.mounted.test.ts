@@ -23,6 +23,7 @@ import PipelineSidebar from '$lib/components/agents/_agent-prompt-simulator/Pipe
 import AgentCard from '$lib/components/marketplace/AgentCard.svelte';
 import EmailCard from '$lib/components/my-agent/EmailCard.svelte';
 import EventCard from '$lib/components/my-agent/EventCard.svelte';
+import { pluginNavState, resetPluginNav } from '$lib/state/plugin-nav.svelte';
 import OmnichatDock from '$lib/components/my-agent/OmnichatDock.svelte';
 import BreakdownTree from '$lib/components/prompt/BreakdownTree.svelte';
 import KpiRow from '$lib/components/reliability/KpiRow.svelte';
@@ -304,6 +305,7 @@ const sites: Site[] = [
       (page.data as Record<string, unknown>).permissions = { permissions: ['crm:view'] };
       vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
       notesState.open = true;
+      pluginNavState.off = [];
       const v = render(OmnichatDock);
       await vi.waitFor(() => {
         if (!q(v.container, '.row[role="button"]')) throw new Error('rows not loaded');
@@ -376,6 +378,7 @@ const inertCtx: object = new Proxy({}, { get: () => () => inertCtx, set: () => t
 HTMLCanvasElement.prototype.getContext = (() => inertCtx) as never;
 afterEach(() => {
   cleanup();
+  resetPluginNav();
   delete (page.data as Record<string, unknown>).activeOrgId;
   delete (page.data as Record<string, unknown>).permissions;
   vi.restoreAllMocks();

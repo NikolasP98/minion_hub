@@ -3,6 +3,7 @@ import { supabaseBrowser } from '$lib/supabase/client';
 
 export const MESSAGE_COMMITTED_EVENT = 'message.committed' as const;
 export const MODULES_CHANGED_EVENT = 'modules.changed' as const;
+export const PLUGINS_CHANGED_EVENT = 'plugins.changed' as const;
 
 export type OrgRealtimeStatus =
   'CONNECTING' | 'SUBSCRIBED' | 'TIMED_OUT' | 'CLOSED' | 'CHANNEL_ERROR';
@@ -12,6 +13,7 @@ type StatusHandler = (status: OrgRealtimeStatus, error?: Error) => void;
 
 type BroadcastEnvelope = {
   event?: unknown;
+  meta?: { id?: unknown };
   payload?: unknown;
 };
 
@@ -32,7 +34,15 @@ function dispatch(entry: OrgChannelEntry, envelope: BroadcastEnvelope): void {
   if (typeof envelope.event !== 'string') return;
   const handlers = entry.handlers.get(envelope.event);
   if (!handlers) return;
-  for (const handler of handlers) handler(envelope.payload);
+  let payload = envelope.payload;
+  const deliveryId = envelope.meta?.id;
+  // Supabase copies the delivery ID into the application payload of database
+  // broadcasts. Remove only the copy that matches the transport metadata.
+  if (typeof deliveryId === 'string' && payload && typeof payload === 'object' && !Array.isArray(payload)) {
+    const { id, ...applicationPayload } = payload as Record<string, unknown>;
+    if (id === deliveryId) payload = applicationPayload;
+  }
+  for (const handler of handlers) handler(payload);
 }
 
 function setStatus(entry: OrgChannelEntry, status: OrgRealtimeStatus, error?: Error): void {
@@ -195,6 +205,28 @@ export function subscribeModulesChanged(
       if ((payload as { version?: unknown } | null)?.version === 1) handler();
     },
     onStatus,
+  );
+}
+
+export function subscribePluginsChanged(
+  orgId: string,
+  profileId: string,
+  handler: () => void,
+  onResubscribe: () => void,
+): () => void {
+  let subscribed = false;
+  return subscribePrivateBroadcast(
+    messageRealtimeTopic(orgId, profileId),
+    PLUGINS_CHANGED_EVENT,
+    (payload) => {
+      if ((payload as { version?: unknown } | null)?.version === 1 &&
+        Object.keys(payload as object).length === 1) handler();
+    },
+    (status) => {
+      if (status !== 'SUBSCRIBED') return;
+      if (subscribed) onResubscribe();
+      subscribed = true;
+    },
   );
 }
 

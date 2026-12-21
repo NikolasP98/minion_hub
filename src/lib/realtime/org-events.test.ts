@@ -39,6 +39,7 @@ import {
   messageRealtimeTopic,
   subscribeMessageCommitted,
   subscribeModulesChanged,
+  subscribePluginsChanged,
 } from './org-events';
 
 describe('org realtime channel', () => {
@@ -121,6 +122,39 @@ describe('org realtime channel', () => {
     expect(status).toHaveBeenCalledWith('CONNECTING');
     mocks.getSubscribeHandler()?.('SUBSCRIBED');
     expect(status).toHaveBeenLastCalledWith('SUBSCRIBED', undefined);
+  });
+
+  it('handles only the versioned plugin hint and signals a re-subscribe', async () => {
+    const changed = vi.fn();
+    const rejoined = vi.fn();
+    subscribePluginsChanged('org-1', 'profile-1', changed, rejoined);
+    await Promise.resolve();
+    const send = (payload: unknown) =>
+      mocks.getBroadcastHandler()?.({ event: 'plugins.changed', payload });
+    send({ version: 2 });
+    send({ version: 1, org: 'another-org' });
+    send(null);
+    expect(changed).not.toHaveBeenCalled();
+    send({ version: 1 });
+    expect(changed).toHaveBeenCalledOnce();
+    mocks.getSubscribeHandler()?.('SUBSCRIBED');
+    expect(rejoined).not.toHaveBeenCalled();
+    mocks.getSubscribeHandler()?.('CHANNEL_ERROR');
+    mocks.getSubscribeHandler()?.('SUBSCRIBED');
+    expect(rejoined).toHaveBeenCalledOnce();
+    expect(mocks.client.channel).toHaveBeenCalledOnce();
+  });
+
+  it('accepts the committed plugin hint with the Realtime delivery ID but no extra application fields', async () => {
+    const changed = vi.fn();
+    subscribePluginsChanged('org-1', 'profile-1', changed, vi.fn());
+    await Promise.resolve();
+    const deliver = mocks.getBroadcastHandler()!;
+    deliver({ event: 'plugins.changed', meta: { id: 'db-broadcast' }, payload: { version: 1, id: 'unrelated' } });
+    deliver({ event: 'plugins.changed', meta: { id: 'db-broadcast' }, payload: { version: 1, id: 'db-broadcast', org: 'org-2' } });
+    expect(changed).not.toHaveBeenCalled();
+    deliver({ event: 'plugins.changed', meta: { id: 'db-broadcast' }, payload: { version: 1, id: 'db-broadcast' } });
+    expect(changed).toHaveBeenCalledOnce();
   });
 
   it('recovers from an auth failure and a terminal close on the same private topic', async () => {

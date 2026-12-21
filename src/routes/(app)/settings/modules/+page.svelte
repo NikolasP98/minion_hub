@@ -3,7 +3,8 @@
   import { Blocks } from 'lucide-svelte';
   import { iconSizes, PageHeader, Toggle } from '$lib/components/ui';
   import * as m from '$lib/paraglide/messages';
-  import { setPluginEnabled, MODULES_QUERY_KEY } from '$lib/state/plugin-nav.svelte';
+  import { setModuleEnabled, MODULES_QUERY_KEY } from '$lib/state/plugin-nav.svelte';
+  import { page } from '$app/state';
   import { queryClient } from '$lib/query/client';
 
   let { data }: { data: PageData } = $props();
@@ -42,8 +43,8 @@
         body: JSON.stringify({ moduleId, enabled }),
       });
       if (res.ok) {
-        setPluginEnabled(moduleId, enabled);
-        void queryClient.invalidateQueries({ queryKey: MODULES_QUERY_KEY });
+        setModuleEnabled(moduleId, enabled);
+        void queryClient.invalidateQueries({ queryKey: MODULES_QUERY_KEY(page.data.activeOrgId ?? null) });
       } else {
         moduleMsg = { id: moduleId, ok: false, text: m.fin_module_error() };
         if (moduleId === 'finances') finEnabled = !enabled;

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import type { ComponentProps } from 'svelte';
 import * as m from '$lib/paraglide/messages';
+import { pluginNavState } from '$lib/state/plugin-nav.svelte';
 import PageBody from './PageBody.svelte';
 
 vi.mock('$app/environment', async (importOriginal) => ({
@@ -19,7 +20,7 @@ type Data = ComponentProps<typeof PageBody>['data'];
 const account = (over: Record<string, unknown> = {}) => ({
   channel: 'whatsapp',
   accountId: 'acct-1',
-  name: 'FACES Recepción',
+  name: 'Synthetic Reception',
   phone: null,
   enabled: true,
   linked: true,
@@ -48,6 +49,7 @@ const data = (over: Record<string, unknown> = {}, cfg: Record<string, unknown> =
 let puts: Array<Record<string, unknown>>;
 let putStatus = 200;
 beforeEach(() => {
+  pluginNavState.off = [];
   puts = [];
   putStatus = 200;
   vi.stubGlobal(
@@ -63,6 +65,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  pluginNavState.off = null;
   vi.unstubAllGlobals();
 });
 
@@ -84,7 +87,7 @@ describe('reminders settings notices', () => {
   it('"WhatsApp disconnected" names the chosen account that is not linked', () => {
     const v = render(PageBody, { data: data({ channels: [account({ linked: false })] }) });
     expect(
-      v.getByText(/WhatsApp disconnected\. The number “FACES Recepción” is not linked/),
+      v.getByText(/WhatsApp disconnected\. The number “Synthetic Reception” is not linked/),
     ).toBeTruthy();
   });
 
@@ -113,7 +116,7 @@ describe('reminders settings notices', () => {
     expect(v.getByText(/accounts are hidden because they have no organization tag/)).toBeTruthy();
     expect(v.getByText(/A saved sender is unavailable/)).toBeTruthy();
     expect(puts).toEqual([]);
-    await fireEvent.click(v.getByRole('button', { name: /FACES Recepción/ }));
+    await fireEvent.click(v.getByRole('button', { name: /Synthetic Reception/ }));
     await waitFor(() =>
       expect(puts).toEqual([{ channels: [{ channel: 'whatsapp', accountId: 'acct-1' }] }]),
     );
@@ -176,19 +179,19 @@ describe('test mode (spec 139 §7)', () => {
   it('no list: no banner; a saved list: the banner says only those phones receive reminders', () => {
     expect(render(PageBody, { data: data() }).queryByText(/Test mode is on/)).toBeNull();
     cleanup();
-    const v = render(PageBody, { data: data({}, { testPhones: ['51900000738', '51999000111'] }) });
+    const v = render(PageBody, { data: data({}, { testPhones: ['12025550101', '12025550102'] }) });
     expect(v.getByText(/Test mode is on: reminders only go to the 2 listed phones\./)).toBeTruthy();
-    expect(box(v).value).toBe('51900000738\n51999000111');
+    expect(box(v).value).toBe('12025550101\n12025550102');
   });
 
   it('saves the typed list, and an emptied list turns test mode off', async () => {
     const v = render(PageBody, { data: data() });
-    await fireEvent.input(box(v), { target: { value: '+51 900 000 738\n' } });
+    await fireEvent.input(box(v), { target: { value: '+1 202 555 0101\n' } });
     await fireEvent.click(saveBtn(v));
-    await waitFor(() => expect(puts).toEqual([{ testPhones: ['+51 900 000 738'] }]));
+    await waitFor(() => expect(puts).toEqual([{ testPhones: ['+1 202 555 0101'] }]));
     cleanup();
     puts = [];
-    const on = render(PageBody, { data: data({}, { testPhones: ['51900000738'] }) });
+    const on = render(PageBody, { data: data({}, { testPhones: ['12025550101'] }) });
     await fireEvent.input(box(on), { target: { value: '' } });
     await fireEvent.click(saveBtn(on));
     await waitFor(() => expect(puts).toEqual([{ testPhones: null }]));
@@ -207,11 +210,24 @@ describe('test mode keyboard (spec 139 §7)', () => {
   it('after a save the disabled button does not drop focus to the page', async () => {
     const v = render(PageBody, { data: data() });
     const ta = v.container.querySelector<HTMLTextAreaElement>('#sched-rem-test-phones')!;
-    await fireEvent.input(ta, { target: { value: '+51 900 000 738' } });
+    await fireEvent.input(ta, { target: { value: '+1 202 555 0101' } });
     const btn = v.getByRole('button', { name: 'Save list' });
     btn.focus();
     await fireEvent.click(btn);
     await waitFor(() => expect(puts).toHaveLength(1));
     await waitFor(() => expect(document.activeElement).toBe(ta));
   });
+});
+
+
+it.each([
+  [true, [{ key: 'confirmation', enabled: true }], 'Still sends on WhatsApp (plugin off)'],
+  [true, [{ key: 'confirmation', enabled: false }], 'Off. Its channel is turned off.'],
+  [false, [{ key: 'confirmation', enabled: true }], 'Off. Its channel is turned off.'],
+] as const)('T031 projects the stored Off sender with reminders enabled %s and the saved stages', (enabled, stages, text) => {
+  pluginNavState.off = ['whatsapp'];
+  const view = render(PageBody, { data: data({}, { enabled, stages }) });
+  expect(view.getByText(text)).toBeTruthy();
+  expect(view.queryByText(/A saved sender is unavailable/)).toBeNull();
+  expect(view.queryByRole('button', { name: 'Synthetic Reception' })).toBeNull();
 });
