@@ -32,7 +32,8 @@ export const PATCH: RequestHandler = async ({ locals, params, request }) => {
   if (current === null) throw error(404);
   if (
     current &&
-    ((body.enabled === true && !current.enabled) ||
+    (body.enabled ?? current.enabled) &&
+    (!current.enabled ||
       (body.channel !== undefined && body.channel !== current.channel) ||
       (body.accountId !== undefined && body.accountId !== current.accountId))
   ) {

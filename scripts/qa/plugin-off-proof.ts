@@ -24,7 +24,12 @@ export type Observation = {
   data: unknown;
 };
 type Identity = Pick<Observation, 'org' | 'profile'>;
-export type PageCell = { path: string; state: 'on' | 'off'; status: number };
+export type PageCell = {
+  path: string;
+  state: 'on' | 'off';
+  status: number;
+  destinations?: readonly string[];
+};
 
 const offPages = new Set([
   '/plugins/whatsapp',
@@ -34,10 +39,14 @@ const offPages = new Set([
 
 export function validatePageCells(cells: ReadonlyArray<PageCell>) {
   if (!cells.length) throw new Error('No browser page cells');
-  for (const { path, state, status } of cells) {
+  for (const { path, state, status, destinations } of cells) {
     if (path === '/settings/pulse') throw new Error('Pulse settings are personal-only');
-    if (ROUTE_DESIGN_BY_PATTERN.get(path)?.kind === 'redirect') {
-      throw new Error(`${path} is a redirect. Check its destination's ready condition.`);
+    const route = ROUTE_DESIGN_BY_PATTERN.get(path);
+    if (route?.kind === 'redirect') {
+      const declared = [route.target, ...(route.alternates ?? [])];
+      if (!destinations?.length || destinations.some((target) => !declared.includes(target))) {
+        throw new Error(`${path} is a redirect. Check its destination's ready condition.`);
+      }
     }
     const expected = offPages.has(path) && state === 'off' ? 404 : 200;
     if (status !== expected) throw new Error(`${path} must expect ${expected}, got ${status}`);

@@ -250,8 +250,14 @@ it('refuses only newly armed Pulse watches or channels', async () => {
 });
 
 it('refuses an Off provision flag and reports a skipped step in the actual SSE response', async () => {
+  h.provisionConfig.mockResolvedValueOnce({ sshHost: '127.0.0.1', enableWhatsapp: false });
   expect((await send(provision, { enableWhatsapp: true })).status).toBe(404);
   expect(h.provisionSave).not.toHaveBeenCalled();
+  h.provisionConfig.mockResolvedValue({
+    sshHost: '127.0.0.1',
+    enableWhatsapp: true,
+    enableTelegram: true,
+  });
   const stream = await send(runProvision, {}, 'POST');
   expect(stream.headers.get('content-type')).toContain('text/event-stream');
   expect(h.provisionStart).toHaveBeenCalledWith(
@@ -265,4 +271,88 @@ it('refuses an Off provision flag and reports a skipped step in the actual SSE r
   );
   expect(payload).toContain('event: phase');
   expect(payload).toContain('event: done');
+});
+
+it.each([
+  ['PRD Off', ['whatsapp']],
+  ['missing PRD', null],
+] as const)(
+  'M1 allows an atomically disabled rule and door sender plus removal under %s',
+  async (label, prd) => {
+    switches([], prd && [...prd]);
+    h.findRule.mockResolvedValue({ ...rule, enabled: true, accountId: sender.accountId });
+    const ruleStop = await send(updateRule, { enabled: false, accountId: null }, 'PATCH');
+    expect(ruleStop.status, 'mixed rule stop ' + label).toBe(200);
+    expect(h.update).toHaveBeenCalledWith(
+      ctx,
+      id,
+      expect.objectContaining({ enabled: false, accountId: null }),
+      expect.anything(),
+    );
+    expect(h.switches).not.toHaveBeenCalled();
+    const doorStop = { ...storedFollowUp, enabled: false, accountId: 'changed-but-disarmed' };
+    h.setFollowUp.mockResolvedValue(doorStop);
+    const response = await send(followUp, doorStop);
+    expect(response.status, 'mixed door stop ' + label).toBe(200);
+    expect(h.setFollowUp).toHaveBeenCalledWith(ctx, id, doorStop);
+    expect(h.switches.mock.calls.filter(([, options]) => options?.buildChannel === 'prd')).toEqual(
+      [],
+    );
+    h.switches.mockClear();
+    expect(
+      (
+        await send(saveReminders, {
+          enabled: false,
+          stages: [{ key: 'confirmation', enabled: true }],
+        })
+      ).status,
+      'disable with stage change ' + label,
+    ).toBe(200);
+    expect(
+      (await send(saveReminders, { enabled: false, channels: [], channel: '', accountId: null }))
+        .status,
+    ).toBe(200);
+    expect(h.reminderSave).toHaveBeenCalledWith(
+      ctx,
+      expect.objectContaining({ enabled: false, channels: [], channel: '', accountId: null }),
+      expect.anything(),
+    );
+    expect(h.switches).not.toHaveBeenCalled();
+    expect(h.catalog).not.toHaveBeenCalled();
+  },
+);
+
+it('M1 acknowledges an already committed door stop when switch projection fails', async () => {
+  h.switches.mockRejectedValue(new Error('synthetic switch read outage'));
+  h.setFollowUp.mockResolvedValue({ ...storedFollowUp, enabled: false });
+  const response = await send(followUp, { enabled: false });
+  expect(response.status).toBe(200);
+  expect(h.setFollowUp).toHaveBeenCalledOnce();
+  expect(await response.json()).toMatchObject({
+    pluginOffFollowUp: { enabled: false, stillSends: false },
+  });
+});
+
+it('M2 allows a stored true Off provision flag in an unrelated save', async () => {
+  const response = await send(provision, { enableWhatsapp: true, enableTelegram: false });
+  expect(response.status).toBe(200);
+  expect(h.provisionSave).toHaveBeenCalledWith(
+    ctx,
+    id,
+    expect.objectContaining({ enableTelegram: false }),
+  );
+});
+
+it.each([
+  ['PRD Off', ['whatsapp']],
+  ['missing PRD', null],
+] as const)('M1 reminder disable wins over a stage change under %s', async (_label, prd) => {
+  switches([], prd && [...prd]);
+  const resp = await send(saveReminders, {
+    enabled: false,
+    stages: [{ key: 'confirmation', enabled: true }],
+  });
+  expect(resp.status).toBe(200);
+  expect(h.reminderSave).toHaveBeenCalledOnce();
+  expect(h.switches).not.toHaveBeenCalled();
 });

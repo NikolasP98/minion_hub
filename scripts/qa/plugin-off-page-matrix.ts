@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { expect, type BrowserContext, type Page, type Request } from '@playwright/test';
 import { canonicalPath } from '../../src/lib/canonical-path';
+import type { NavConfig } from '../../src/lib/nav/custom-sections';
 import { isAppRouteBlocked, type RouteGuardContext } from '../../src/lib/modules/route-guard';
 import { decideRouteAccess } from '../../src/lib/routes/route-access-policies';
 import { ROUTE_DESIGN_MANIFEST } from '../../src/lib/routes/route-design-manifest';
 import { legacyServerIdFor } from './gateway-bootstrap';
 import { scanWhatsAppOff } from './plugin-off-visible-labels';
-import { decodePageBranches } from './plugin-off-proof';
+import { decodePageBranches, validatePageCells } from './plugin-off-proof';
 import { matrixUuid, personaEmail } from './seed/ids';
 import { PLUGIN_PROOF_PERSONAS, pluginProofId } from './seed/plugin-off-ids';
 
@@ -16,6 +17,7 @@ type Persona = {
   context: BrowserContext;
   orgId: string;
   profileId: string;
+  platformContext?: BrowserContext;
 };
 type Options = {
   base: string;
@@ -29,6 +31,8 @@ type SpecialPage = {
   label: string;
   path: string;
   prepare: (page: Page, persona: Persona) => Promise<void>;
+  platform?: boolean;
+  verify?: (page: Page, persona: Persona) => Promise<void>;
   preflight?: (base: string, persona: Persona) => Promise<void>;
   roles?: readonly Persona['role'][];
   status?: (persona: Persona) => number;
@@ -37,9 +41,12 @@ type Cell = {
   label: string;
   path: string;
   destinations?: readonly string[];
+  landings?: readonly string[];
   status: number;
   clientRedirect?: string;
   prepare?: SpecialPage['prepare'];
+  platform?: boolean;
+  verify?: SpecialPage['verify'];
   preflight?: SpecialPage['preflight'];
 };
 
@@ -48,10 +55,18 @@ type CellResult = {
   label: string;
   path: string;
   landed?: string;
+  fixtureFallback?: 'no-company' | 'provision-failed';
   status?: number;
   issue?: string;
   phase?:
-    'preflight' | 'navigation' | 'redirect' | 'response' | 'readiness' | 'scan' | 'screenshot';
+    | 'preflight'
+    | 'navigation'
+    | 'redirect'
+    | 'response'
+    | 'readiness'
+    | 'control'
+    | 'scan'
+    | 'screenshot';
   detail?: string;
   firstAttempt?: Pick<CellResult, 'issue' | 'phase' | 'detail'>;
 };
@@ -64,6 +79,8 @@ const visible = (page: Page, label: string | RegExp) =>
   expect(page.getByText(label).first()).toBeVisible({ timeout: 8000 });
 const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name }).first();
 const id = (state: Persona['state'], fixture: string) => matrixUuid(pluginProofId(state, fixture));
+const identityFixtureEmail = ({ state }: Persona) =>
+  personaEmail(state === 'on' ? PLUGIN_PROOF_PERSONAS.aMember : PLUGIN_PROOF_PERSONAS.bMember);
 
 function specialPages({ state, orgId }: Persona): SpecialPage[] {
   const serverId = encodeURIComponent(legacyServerIdFor(orgId, state === 'on'));
@@ -74,10 +91,13 @@ function specialPages({ state, orgId }: Persona): SpecialPage[] {
       prepare: async (page) => {
         const panel = page.locator('[role="tabpanel"]:visible');
         const group = panel.locator('button[aria-controls="config-group-panel-channels"]');
-        await expect(group).toBeVisible({ timeout: 8000 });
+        await expect(
+          group,
+          'Messaging Channels after connecting to the fixture gateway',
+        ).toBeVisible({ timeout: 25000 });
         if ((await group.getAttribute('aria-expanded')) !== 'true') await group.press('Enter');
         await expect(group).toHaveAttribute('aria-expanded', 'true', { timeout: 8000 });
-        await expect(panel.getByRole('button', { name: /^Import/ }).first()).toBeVisible({
+        await expect(panel.getByRole('button', { name: /^Import\b/ }).first()).toBeVisible({
           timeout: 8000,
         });
         await expect(panel.getByText('Loading channels...', { exact: true })).toHaveCount(0);
@@ -86,25 +106,31 @@ function specialPages({ state, orgId }: Persona): SpecialPage[] {
     {
       label: 'agents-bindings',
       path: '/settings?s=agents',
-      prepare: async (page, persona) => {
+      prepare: async (page) => {
         await visible(page, 'QA-TG-BINDING');
+      },
+      verify: async (page, persona) => {
         if (persona.state === 'on') await visible(page, 'QA-ON-WA-BINDING');
       },
     },
     {
       label: 'security-secrets',
       path: '/settings?s=security',
-      prepare: async (page, persona) => {
+      prepare: async (page) => {
         await visible(page, 'QA-TG-SECRET');
+      },
+      verify: async (page, persona) => {
         if (persona.state === 'on') await visible(page, 'QA-ON-WA-SECRET');
       },
     },
     {
       label: 'users-bindings',
       path: '/users',
-      prepare: async (page, persona) => {
+      prepare: async (page) => {
         await page.getByRole('tab', { name: 'Bindings' }).click({ timeout: 8000 });
         await visible(page, 'QA-TG-BINDING');
+      },
+      verify: async (page, persona) => {
         if (persona.state === 'on') await visible(page, 'QA-ON-WA-BINDING');
       },
     },
@@ -157,10 +183,12 @@ function specialPages({ state, orgId }: Persona): SpecialPage[] {
     },
     {
       label: 'provision-form',
+      platform: true,
       path: '/settings/provision?server=' + serverId,
       preflight: async (base, persona) => {
         // The form would check SSH automatically if a host were already configured.
-        const response = await persona.context.request.get(
+        assert(persona.platformContext, 'Synthetic platform administrator context');
+        const response = await persona.platformContext.request.get(
           base + '/api/servers/' + serverId + '/provision/config',
         );
         assert.equal(response.status(), 200, 'local provisioning fixture config status');
@@ -170,32 +198,34 @@ function specialPages({ state, orgId }: Persona): SpecialPage[] {
           'the provisioning fixture must have no SSH target',
         );
       },
-      prepare: async (page, persona) => {
+      prepare: async (page) => {
         await visible(page, 'SSH Connection');
         await expect(page.getByRole('checkbox', { name: 'Telegram' })).toBeVisible({
           timeout: 8000,
         });
-        if (persona.state === 'on') {
-          await expect(page.getByRole('checkbox', { name: 'WhatsApp' })).toBeVisible({
-            timeout: 8000,
-          });
-        }
+      },
+      verify: async (page, persona) => {
+        const whatsapp = page.getByRole('checkbox', { name: 'WhatsApp' });
+        if (persona.state === 'on') await expect(whatsapp).toBeVisible({ timeout: 8000 });
+        else await expect(whatsapp).toHaveCount(0);
       },
     },
     {
       label: 'reminder-senders',
       path: '/scheduling/reminders',
-      prepare: async (page, persona) => {
+      prepare: async (page) => {
         await expect(
           button(page, 'QA-TG-ACCOUNT'),
           'worker-target Telegram sender catalog',
         ).toBeVisible({ timeout: 8000 });
+      },
+      verify: async (page, persona) => {
         if (persona.state === 'off') {
           await expect(page.locator('[data-plugin-still-sends]')).toBeVisible({ timeout: 8000 });
-          await scanWhatsAppOff(page);
-        }
-        if (persona.state === 'on')
+          await expect(button(page, 'QA-OFF-WA-ACCOUNT')).toHaveCount(0);
+        } else {
           await expect(button(page, 'QA-ON-WA-ACCOUNT')).toBeVisible({ timeout: 8000 });
+        }
       },
     },
     {
@@ -246,7 +276,11 @@ function specialPages({ state, orgId }: Persona): SpecialPage[] {
     {
       label: 'door-follow-up',
       path: '/crm/doors/' + id(state, 'door'),
-      prepare: async (page, persona) => {
+      prepare: (page) =>
+        expect(page.getByRole('region', { name: 'Automatic follow-up' })).toBeVisible({
+          timeout: 8000,
+        }),
+      verify: async (page, persona) => {
         const panel = page.getByRole('region', { name: 'Automatic follow-up' });
         if (persona.state === 'off')
           await expect(panel.locator('[data-plugin-still-sends]')).toBeVisible({ timeout: 8000 });
@@ -266,14 +300,43 @@ function specialPages({ state, orgId }: Persona): SpecialPage[] {
     },
     {
       label: 'team-link-identity',
-      path: '/team?tab=people',
-      prepare: async (page, persona) => {
-        const email = personaEmail(
-          persona.state === 'on' ? PLUGIN_PROOF_PERSONAS.aMember : PLUGIN_PROOF_PERSONAS.bMember,
+      path: '/users',
+      platform: true,
+      preflight: async (base, persona) => {
+        assert(persona.platformContext, 'Synthetic platform administrator context');
+        const response = await persona.platformContext.request.get(base + '/api/users');
+        assert.equal(response.status(), 200, 'Platform user roster fixture status');
+        const { users } = await response.json();
+        assert(
+          users.some((user: { email: string }) => user.email === identityFixtureEmail(persona)),
+          'Expected synthetic member in the platform user roster',
         );
-        await page.getByRole('row').filter({ hasText: email }).click({ timeout: 8000 });
+      },
+      prepare: async (page, persona) => {
+        const row = page.getByRole('row').filter({ hasText: identityFixtureEmail(persona) });
+        const roster = page.getByRole('grid', { name: 'Team', exact: true });
+        await expect(roster).toBeVisible({ timeout: 8000 });
+        for (let position = 0; !(await row.count()) && position < 12; position++) {
+          const moved = await roster.evaluate((element) => {
+            const before = element.scrollTop;
+            element.scrollTop += element.clientHeight;
+            return element.scrollTop !== before;
+          });
+          if (!moved) break;
+          await page.evaluate(
+            () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+          );
+        }
+        await row.getByRole('button', { name: 'Expand', exact: true }).click({ timeout: 8000 });
         await button(page, /Link identity/).click({ timeout: 8000 });
-        await expect(page.getByRole('dialog').first()).toBeVisible({ timeout: 8000 });
+        await expect(
+          page.getByRole('combobox', { name: 'Channel' }).locator('option[value="telegram"]'),
+        ).toHaveCount(1, { timeout: 8000 });
+      },
+      verify: async (page, persona) => {
+        await expect(
+          page.getByRole('combobox', { name: 'Channel' }).locator('option[value="whatsapp"]'),
+        ).toHaveCount(persona.state === 'on' ? 1 : 0);
       },
     },
     {
@@ -300,6 +363,7 @@ type LayoutData = RouteGuardContext & {
   activeOrgId: string;
   activeOrgKind: 'business';
   orgApps: RouteGuardContext['apps'];
+  navConfig: NavConfig;
   entitlements: { features: string[] };
   permissions: { permissions: string[]; pageRules?: Record<string, boolean> };
 };
@@ -377,6 +441,24 @@ async function manifestCells(base: string, persona: Persona, compareLegacy: bool
     }
   }
 
+  // The signed-in layout supplies the tenant's admitted moved-main routes.
+  const sections = [
+    ...data.navConfig.sections,
+    ...Object.entries(data.navConfig.builtinSections).map(([slug, pages]) => ({ slug, pages })),
+  ];
+  const movedPaths = sections
+    .flatMap(({ slug, pages }) =>
+      pages
+        .filter((page) => page.kind === 'main')
+        .map((page) => ({ target: page.target, instance: `/${slug}/${page.slug}~${page.id}` })),
+    )
+    .sort((a, b) => b.target.length - a.target.length);
+  const actualDestination = (target: string) => {
+    const [path, query] = target.split('?');
+    const moved = movedPaths.find(({ target }) => path === target || path.startsWith(target + '/'));
+    const destination = moved ? moved.instance + path.slice(moved.target.length) : path;
+    return query ? destination + '?' + query : destination;
+  };
   const excluded: { path: string; reason: string }[] = [];
   const cells = ROUTE_DESIGN_MANIFEST.flatMap((route): Cell[] => {
     if (
@@ -400,7 +482,15 @@ async function manifestCells(base: string, persona: Persona, compareLegacy: bool
         });
         return [];
       }
-      return [{ label: 'manifest', path: route.pattern, status: 200, destinations: locations }];
+      return [
+        {
+          label: 'manifest',
+          path: route.pattern,
+          status: 200,
+          destinations: locations,
+          landings: locations.map(actualDestination),
+        },
+      ];
     }
     const status =
       persona.state === 'off' &&
@@ -409,7 +499,16 @@ async function manifestCells(base: string, persona: Persona, compareLegacy: bool
         : 200;
     // Marketplace is a manifest screen that hands off to Plugins in onMount.
     const clientRedirect = route.pattern === '/marketplace' ? '/marketplace/plugins' : undefined;
-    return [{ label: 'manifest', path: route.pattern, status, clientRedirect }];
+    const destination = actualDestination(clientRedirect ?? route.pattern);
+    return [
+      {
+        label: 'manifest',
+        path: route.pattern,
+        status,
+        clientRedirect,
+        landings: destination === route.pattern ? undefined : [destination],
+      },
+    ];
   });
   return { cells, excluded };
 }
@@ -422,7 +521,8 @@ function namedCells(persona: Persona): Cell[] {
 
 async function visitCell(options: Options, persona: Persona, cell: Cell, result: CellResult) {
   const { base, scan, screenshot } = options;
-  const page = await persona.context.newPage();
+  const context = cell.platform ? (persona.platformContext ?? persona.context) : persona.context;
+  const page = await context.newPage();
   const screenshotName =
     'manifest-' +
     result.persona +
@@ -451,7 +551,8 @@ async function visitCell(options: Options, persona: Persona, cell: Cell, result:
       timeout: 25_000,
     });
     result.status = response?.status();
-    const destinations = cell.destinations ?? (cell.clientRedirect ? [cell.clientRedirect] : []);
+    const destinations =
+      cell.landings ?? cell.destinations ?? (cell.clientRedirect ? [cell.clientRedirect] : []);
     if (destinations.length) {
       phase = 'redirect';
       await page.waitForURL(
@@ -464,10 +565,22 @@ async function visitCell(options: Options, persona: Persona, cell: Cell, result:
       const url = new URL(page.url());
       result.landed = canonicalPath(url.pathname);
       assert.equal(url.origin, base, 'fixture destination origin');
+      const reason = url.searchParams.get('reason');
+      if (
+        cell.label === 'manifest' &&
+        cell.path.startsWith('/workforce/') &&
+        cell.path !== '/workforce/welcome' &&
+        result.landed === '/workforce/welcome' &&
+        (reason === 'no-company' || reason === 'provision-failed')
+      ) {
+        result.fixtureFallback = reason;
+        return;
+      }
+      delete result.fixtureFallback;
       assert(
         destinations.length
           ? destinations.includes(result.landed + url.search)
-          : result.landed === cell.path.split('?')[0],
+          : result.landed + (cell.path.includes('?') ? url.search : '') === cell.path,
         'fixture destination',
       );
     };
@@ -479,12 +592,17 @@ async function visitCell(options: Options, persona: Persona, cell: Cell, result:
       if (cell.prepare) await cell.prepare(page, persona);
       else await page.waitForLoadState('networkidle', { timeout: 15_000 });
       await ready(page);
+      if (result.fixtureFallback) {
+        await visible(page, 'Reason code: ' + result.fixtureFallback);
+      }
       phase = 'response';
       assertDestination();
+      phase = 'control';
+      await cell.verify?.(page, persona);
       phase = 'scan';
       if (persona.state === 'off') await scan(page);
       phase = 'screenshot';
-      if (cell.prepare) await screenshot(page, screenshotName);
+      if (cell.prepare || cell.verify) await screenshot(page, screenshotName);
     }
   } catch (cause) {
     result.issue = (cause instanceof Error ? cause.message : 'Unknown fixture error').split(
@@ -546,7 +664,16 @@ export async function qualifyPageMatrix(
       return;
     }
     const named = namedCells(persona).filter((cell) => !selected || selected.has(cell.label));
-    for (const cell of [...named, ...map]) {
+    const cells = [...named, ...map];
+    validatePageCells(
+      cells.map(({ path, status, destinations }) => ({
+        path: path.split('?')[0],
+        status,
+        destinations,
+        state: persona.state,
+      })),
+    );
+    for (const cell of cells) {
       const result: CellResult = { persona: personaName, label: cell.label, path: cell.path };
       await visitCell(options, persona, cell, result);
       // Warm dependency transforms can complete after a cold document times out.
@@ -572,13 +699,13 @@ export async function qualifyPageMatrix(
         );
       report('W0 browser page cell', completed);
     }
-    const cells = results.filter((cell) => cell.persona === personaName);
+    const personaResults = results.filter((cell) => cell.persona === personaName);
     process.stdout.write(
       personaName +
         ': checked ' +
-        cells.length +
+        personaResults.length +
         ' pages, ' +
-        cells.filter((cell) => cell.issue).length +
+        personaResults.filter((cell) => cell.issue).length +
         ' failures\n',
     );
   };

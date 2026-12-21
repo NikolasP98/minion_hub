@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
+  import { captureChannelConfigOwner } from './channel-config-owner';
   import type { ChannelType } from '$lib/types/channels';
   import { CHANNEL_TYPE_LABELS } from '$lib/types/channels';
   import { sendRequest } from '$lib/services/gateway.svelte';
@@ -67,8 +69,12 @@
   let dmPolicy = $state<DmPolicy>(defaultDmPolicy(intent, channelType));
 
   // Step 3 state
-  let committedChannelId = $state<string | null>(null);
+  let committedChannel = $state<{ id: string; label: string } | null>(null);
   let committing = $state(false);
+  let retired = false;
+  onDestroy(() => {
+    retired = true;
+  });
 
   async function verifyTelegram() {
     verifying = true;
@@ -154,7 +160,16 @@
   }
 
   async function commitVerified(verifiedAccount: NonNullable<typeof verified>) {
-    if (!(await ensureBaseHash())) {
+    const owner = captureChannelConfigOwner(channelType);
+    const selectedServer = serverId;
+    const selectedType = channelType;
+    const savedLabel = committedChannel?.label ?? label;
+    const isCurrent = () =>
+      !retired && owner() && selectedServer === serverId && selectedType === channelType;
+    if (!isCurrent()) return;
+    const loaded = await ensureBaseHash();
+    if (!isCurrent()) return;
+    if (!loaded) {
       // loadBaseHash() stores the cause in configState.loadError — surface it
       // instead of the generic string, which sent us chasing the wrong bug twice.
       toastError(
@@ -175,40 +190,43 @@
     // 1) DB create FIRST (access fields live here now — Phase 4). If this fails,
     // no gateway.json account is written, so nothing is left half-configured.
     const { replies, allowFrom, memberAgents } = accessFieldsFor(dmPolicy);
-    let channelId: string;
     try {
-      const res = await fetch(`/api/servers/${serverId}/channels`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          type: channelType,
-          label,
-          accountId,
-          replies,
-          allowFrom,
-          ...(memberAgents ? { memberAgents } : {}),
-          personal: mode.personal,
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        ok?: boolean;
-        id?: string;
-        error?: string;
-      };
-      if (!res.ok || data.ok === false || !data.id) {
-        throw new Error(data.error ?? `HTTP ${res.status}`);
+      if (!committedChannel) {
+        const res = await fetch(`/api/servers/${serverId}/channels`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            type: channelType,
+            label: savedLabel,
+            accountId,
+            replies,
+            allowFrom,
+            ...(memberAgents ? { memberAgents } : {}),
+            personal: mode.personal,
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          id?: string;
+          error?: string;
+        };
+        if (!res.ok || data.ok === false || !data.id) {
+          throw new Error(data.error ?? `HTTP ${res.status}`);
+        }
+        if (!isCurrent()) return;
+        committedChannel = { id: data.id, label: savedLabel };
       }
-      channelId = data.id;
     } catch (e) {
-      toastError('Save failed', e instanceof Error ? e.message : 'Unknown error');
+      if (isCurrent()) toastError('Save failed', e instanceof Error ? e.message : 'Unknown error');
       return;
     }
+    if (!isCurrent()) return;
 
     // 2) gateway.json patch — transport fields ONLY. The gateway account schemas
     // are strict and use `name` (not `label`) for the display name — an unknown
     // `label` key is rejected. Access rules (dmPolicy/allowFrom) no longer go
     // here; they reach the gateway via the channel-publish mirror (above).
-    const accountPatch: Record<string, unknown> = { name: label };
+    const accountPatch: Record<string, unknown> = { name: savedLabel };
     if (verifiedAccount.kind === 'telegram') accountPatch.botToken = token;
     if (verifiedAccount.kind === 'discord') accountPatch.token = token;
     const patch = { channels: { [channelType]: { accounts: { [accountId]: accountPatch } } } };
@@ -219,13 +237,15 @@
         note: `Create ${channelType}:${accountId} via Hub wizard`,
       })) as { reloadMode?: string } | undefined;
       void result; // reloadMode is informational — restart happens in background; user still advances to Step 3
+      if (!isCurrent()) return;
       await loadBaseHash(); // refresh baseHash for any follow-up patch (schema not needed)
-      committedChannelId = channelId;
-      toastSuccess(`Created ${CHANNEL_TYPE_LABELS[channelType]}: ${label}`);
+      if (!isCurrent()) return;
+      toastSuccess(`Created ${CHANNEL_TYPE_LABELS[channelType]}: ${savedLabel}`);
       step = steps.includes('assign') ? 'assign' : steps.includes('sync') ? 'sync' : 'done';
     } catch (e) {
+      if (!isCurrent()) return;
       await loadBaseHash(); // refresh baseHash so a retry isn't stale
-      toastError('Save failed', (e as Error).message);
+      if (isCurrent()) toastError('Save failed', (e as Error).message);
     }
   }
 
@@ -406,12 +426,12 @@
     {/if}
 
     <!-- Step 3: Assign -->
-  {:else if step === 'assign' && committedChannelId}
+  {:else if step === 'assign' && committedChannel}
     <div>
       <h4 class="text-xs font-semibold uppercase tracking-wider mb-2">
         {m.channelWizard_stepAssign()}
       </h4>
-      <ChannelAssignmentPicker {serverId} channelId={committedChannelId} />
+      <ChannelAssignmentPicker {serverId} channelId={committedChannel.id} />
     </div>
     {#if steps.includes('sync')}
       <Button type="button" variant="primary" onclick={() => (step = 'sync')}>

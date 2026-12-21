@@ -93,11 +93,11 @@ export function reminderChannelsNewlyArmed(
   patch: ReminderConfigPatch,
 ): string[] {
   const after = { ...before, ...patch };
+  if (!after.enabled) return [];
   const activeStages = new Set(activeReminderStageKeys(before.stages));
   const newStage = activeReminderStageKeys(after.stages).some((key) => !activeStages.has(key));
   const afterSenders = effectiveChannels(after);
-  if ((after.enabled && !before.enabled) || newStage)
-    return afterSenders.map((sender) => sender.channel);
+  if (!before.enabled || newStage) return afterSenders.map((sender) => sender.channel);
   const beforeSenders = effectiveChannels(before);
   return afterSenders
     .filter(

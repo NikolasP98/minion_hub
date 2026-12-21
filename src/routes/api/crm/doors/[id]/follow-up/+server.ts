@@ -64,20 +64,13 @@ export const PUT: RequestHandler = async ({ locals, params, request }) => {
   if (!door) throw error(404, 'Not found');
   if (door.kind !== 'form') return json({ error: 'not_form' }, { status: 400 });
   const previous = followUpSchema.strip().safeParse(door.followUp);
-  if (!('accountId' in change) && !previous.success) {
-    const projected = await projectDoorFollowUp(ctx, door);
-    return json({
-      followUp: projected.followUp ?? null,
-      ...(projected.pluginOffFollowUp && { pluginOffFollowUp: projected.pluginOffFollowUp }),
-    });
-  }
+  if (!('accountId' in change) && !previous.success) return json({ followUp: null });
   const followUp = 'accountId' in change ? change : { ...previous.data!, enabled: false };
-  const newlyConfigured = !!followUp.accountId && followUp.accountId !== previous.data?.accountId;
-  const newlyEnabled = followUp.enabled && previous.data?.enabled !== true;
-  if ((newlyConfigured || newlyEnabled) && !(await automationChannelsAllowed(ctx, ['whatsapp'])))
-    return pluginDisabledResponse();
-  // Turning it off never depends on the gateway.
-  if (followUp.enabled && (newlyConfigured || newlyEnabled)) {
+  const newlyArmed =
+    followUp.enabled &&
+    (previous.data?.enabled !== true || followUp.accountId !== previous.data.accountId);
+  if (newlyArmed) {
+    if (!(await automationChannelsAllowed(ctx, ['whatsapp']))) return pluginDisabledResponse();
     const catalog = await getChannelCatalog(ctx);
     if (!catalog) return json({ error: 'gateway_unavailable' }, { status: 503 });
     const ok = catalog.accounts.some(
@@ -90,9 +83,17 @@ export const PUT: RequestHandler = async ({ locals, params, request }) => {
     : await setFollowUp(ctx, id, followUp);
   if (!stored && followUp.enabled) return json({ code: 'door_changed' }, { status: 409 });
   if (!stored) throw error(404, 'Not found');
-  const projected = await projectDoorFollowUp(ctx, { ...door, followUp: stored });
-  return json({
-    followUp: projected.followUp,
-    ...(projected.pluginOffFollowUp && { pluginOffFollowUp: projected.pluginOffFollowUp }),
-  });
+  try {
+    const projected = await projectDoorFollowUp(ctx, { ...door, followUp: stored });
+    return json({
+      followUp: projected.followUp,
+      ...(projected.pluginOffFollowUp && { pluginOffFollowUp: projected.pluginOffFollowUp }),
+    });
+  } catch (cause) {
+    if (stored.enabled) throw cause;
+    // The stop has committed. Keep stored channel fields private until switch
+    // authority can be read again.
+    console.warn('[door follow-up] stop projection unavailable', cause);
+    return json({ followUp: null, pluginOffFollowUp: { enabled: false, stillSends: false } });
+  }
 };

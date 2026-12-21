@@ -620,9 +620,35 @@ describe('T029 native send receipts', () => {
     await settle();
     expect(screen.getAllByText(new RegExp(`^${label}`))).toHaveLength(1);
     expect(screen.queryByText('Synthetic held reply')).toBeNull();
+    if (order.endsWith('then On')) {
+      await fireEvent.click(screen.getByText(chat.senderName));
+      await settle();
+      expect((screen.getByLabelText(m.waChat_composerLabel()) as HTMLTextAreaElement).value).toBe(
+        '',
+      );
+    }
     expect(nav.invalidateAll).not.toHaveBeenCalled();
     page.data.activeOrgId = 'org-b';
     await settle();
     expect(screen.queryByText(new RegExp(`^${label}`))).toBeNull();
   });
+});
+
+it('M7 keeps the native WhatsApp composer when only Ads is Off', async () => {
+  seedPluginNav(
+    { orgId: 'org-a', buildChannel: 'prd', gatewayId: gateway.id },
+    [],
+    {
+      crmView: true,
+      simulation: false,
+    },
+    { ads: false },
+  );
+  render(WhatsAppPage, {
+    props: {
+      data: data({ selection: { accountId: front.accountId, chatId: chat.chatId } }) as never,
+    },
+  });
+  await settle();
+  expect(screen.getByLabelText(m.waChat_composerLabel())).toBeTruthy();
 });

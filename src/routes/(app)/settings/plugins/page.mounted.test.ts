@@ -31,6 +31,8 @@ vi.mock('$lib/state/plugin-nav.svelte', async (load) => ({
 }));
 
 import PluginsPage from './+page.svelte';
+import { summarizeOffSenders } from '$server/services/plugin-off-senders';
+import { waSenderFixtures } from '../../../../../tests/fixtures/plugin-off/senders';
 import { pluginNavState } from '$lib/state/plugin-nav.svelte';
 
 const entry = (pluginId: string, title: string) => ({
@@ -164,17 +166,25 @@ describe('Settings → Plugins toggle (spec 208)', () => {
     pluginNavState.off = ['whatsapp'];
     const off = { pluginId: 'whatsapp', title: 'WhatsApp', description: '', orgEnabled: false };
     const seed = { ...data([]), offEntries: [off] };
+    const flow = summarizeOffSenders(['whatsapp'], {
+      flows: [JSON.stringify([waSenderFixtures.flow])],
+    });
     const view = render(PluginsPage, {
       props: {
-        data: { ...seed, offSenderSummary: [{ confirmed: 0, flowsMaySend: true }] } as never,
+        data: { ...seed, offSenderSummary: [flow.whatsapp] } as never,
       },
     });
     expect(screen.queryByText(/Existing automations still sending/)).toBeNull();
     expect(screen.getByText('Existing flows may still send on this channel.')).toBeTruthy();
+    const senders = summarizeOffSenders(['whatsapp'], {
+      reminder: waSenderFixtures.reminders[3].config,
+      rules: waSenderFixtures.rules,
+      doors: [{ kind: 'form', active: true, followUp: { enabled: true } }],
+    });
     await view.rerender({
       data: {
         ...seed,
-        offSenderSummary: [{ confirmed: 3, flowsMaySend: false }],
+        offSenderSummary: [senders.whatsapp],
       } as never,
     });
     await settle();

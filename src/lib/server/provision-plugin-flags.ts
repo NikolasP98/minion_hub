@@ -1,4 +1,4 @@
-const provisionFlags = [
+export const provisionFlags = [
   ['enableWhatsapp', 'whatsapp'],
   ['enableTelegram', 'telegram'],
   ['enableDiscord', 'discord'],

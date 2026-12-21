@@ -34,7 +34,11 @@
   import { reminderKeepsSending } from '$lib/plugins/plugin-off-senders';
   import * as m from '$lib/paraglide/messages';
   import { createAutosave } from '$lib/records/autosave.svelte';
-  import { createSaveStatus, saveAndRefresh } from '$lib/records/save-status.svelte';
+  import {
+    createSaveStatus,
+    saveAndRefresh,
+    SaveOutcomeError,
+  } from '$lib/records/save-status.svelte';
   import { fetchJson } from '$lib/api/fetch-json';
   import { hasFeature } from '$lib/access/premium';
   import SaveIndicator from '$lib/records/SaveIndicator.svelte';
@@ -154,6 +158,7 @@
   let stages = $state<Stage[]>(seedStages());
   // svelte-ignore state_referenced_locally
   let channels = $state<Chan[]>(seedChannels());
+  let removingSender = $state(false);
   const saveStages = () => {
     const snapshot = $state.snapshot(stages);
     return saveStatus.run(() => put({ stages: snapshot })).catch(() => {});
@@ -223,7 +228,7 @@
     return catalog.some((a) => a.channel === c.channel && a.accountId === c.accountId);
   }
   function toggleChannel(c: { channel: string; accountId: string | null }) {
-    if (isChannelOff(c.channel)) return;
+    if (removingSender || isChannelOff(c.channel)) return;
     const k = chanKey(c);
     channels = chanSelected(c)
       ? channels.filter((x) => chanKey(x) !== k)
@@ -236,15 +241,32 @@
     void saveChannels();
   }
 
-  function removeSender(sender: Chan) {
-    channels = channels.filter((item) => chanKey(item) !== chanKey(sender));
-    const patch =
-      data.config?.channel === sender.channel && data.config?.accountId === sender.accountId
-        ? { channel: '', accountId: null }
-        : {};
-    void saveStatus
-      .run(() => put({ ...patch, channels: $state.snapshot(channels) }))
-      .catch(() => {});
+  async function removeSender(sender: Chan) {
+    if (removingSender) return;
+    const remaining = $state.snapshot(channels).filter((item) => chanKey(item) !== chanKey(sender));
+    const clearLegacy =
+      remaining.length === 0 ||
+      (data.config?.channel === sender.channel && data.config?.accountId === sender.accountId);
+    removingSender = true;
+    try {
+      await saveStatus.run(async () => {
+        try {
+          await put({
+            ...(clearLegacy ? { channel: '', accountId: null } : {}),
+            channels: remaining,
+          });
+          channels = remaining;
+        } catch (cause) {
+          if (cause instanceof SaveOutcomeError && cause.outcome === 'committed-refreshing')
+            channels = remaining;
+          throw cause;
+        }
+      });
+    } catch {
+      // Keep the displayed sender and the shared save status when the write fails.
+    } finally {
+      removingSender = false;
+    }
   }
 
   function addStage() {
@@ -384,8 +406,11 @@
               ? m.plugin_sender_still_sends({ channel: channelPluginDisplayName(sender.channel) })
               : m.plugin_sender_off()}
           </span>
-          <Button variant="ghost" size="sm" onclick={() => removeSender(sender)}
-            >{m.plugin_remove_sender()}</Button
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={removingSender}
+            onclick={() => removeSender(sender)}>{m.plugin_remove_sender()}</Button
           >
         </div>
       {/each}
@@ -405,6 +430,7 @@
               size="sm"
               type="button"
               class="chip {chanSelected(c) ? 'chip-on' : ''}"
+              disabled={removingSender}
               onclick={() => toggleChannel(c)}
               title={`${c.channel} · ${c.name ?? c.phone ?? c.accountId}`}
             >

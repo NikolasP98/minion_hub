@@ -10,8 +10,17 @@ import * as hosts from '$lib/state/features/hosts.svelte';
 import * as m from '$lib/paraglide/messages';
 import ChannelsTab from './ChannelsTab.svelte';
 import { pluginNavState } from '$lib/state/plugin-nav.svelte';
+import { configState } from '$lib/state/config/config.svelte';
 
-const pair = vi.hoisted(() => vi.fn());
+const { pair, patch, readConfig } = vi.hoisted(() => ({
+  pair: vi.fn(),
+  patch: vi.fn(),
+  readConfig: vi.fn(),
+}));
+vi.mock('$lib/state/config/config.svelte', async (original) => ({
+  ...(await original<typeof import('$lib/state/config/config.svelte')>()),
+  loadConfig: readConfig,
+}));
 const initialPageData = page.data;
 
 vi.mock('$lib/state/channels', () => ({
@@ -24,6 +33,7 @@ vi.mock('$lib/state/channels', () => ({
 vi.mock('$lib/services/gateway.svelte', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   requestWhatsAppPair: pair,
+  sendRequest: patch,
 }));
 
 const setSwitch = (on: boolean) => {
@@ -39,6 +49,9 @@ function openWizard(group: string) {
 
 beforeEach(() => {
   pair.mockReset();
+  patch.mockReset();
+  readConfig.mockReset();
+  configState.baseHash = '';
   pair.mockReturnValue(new Promise(() => {}));
   vi.stubGlobal(
     'fetch',
@@ -97,4 +110,30 @@ it('Off leaves an open Telegram wizard open', async () => {
   await tick();
   expect(screen.getByText(m.channelWizard_telegramHint())).toBeTruthy();
   expect(pair).not.toHaveBeenCalled();
+});
+
+it('M9 retires a held WhatsApp Comms write after the committed Off hint and keeps Telegram editable', async () => {
+  let release!: () => void;
+  readConfig.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      release = resolve;
+    }),
+  );
+  patch.mockResolvedValue({ reloadMode: 'hot' });
+  const toggle = (group: string) =>
+    within(screen.getByRole('heading', { name: group }).closest('section')!).getByRole('switch');
+  await fireEvent.click(toggle('WhatsApp'));
+  expect(readConfig).toHaveBeenCalledOnce();
+  setSwitch(false);
+  await tick();
+  configState.baseHash = 'synthetic-hash';
+  release();
+  await tick();
+  expect(screen.queryByRole('heading', { name: 'WhatsApp' })).toBeNull();
+  expect(patch).not.toHaveBeenCalled();
+  await fireEvent.click(toggle('Telegram'));
+  expect(patch).toHaveBeenCalledWith(
+    'config.patch',
+    expect.objectContaining({ raw: expect.stringContaining('telegram') }),
+  );
 });

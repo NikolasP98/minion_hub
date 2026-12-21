@@ -157,7 +157,6 @@
   let thread = $state<OmnichatThreadMessage[]>([]);
   let threadLoading = $state(false);
   let draft = $state('');
-  const refusedDrafts = new Map<string, string>();
   let sendSeq = 0;
   let threadEl = $state<HTMLDivElement | null>(null);
   let messageRefresh: ReturnType<typeof watchMessageChanges> | undefined;
@@ -176,7 +175,6 @@
       scope = cacheFor(nextOrgId, nextViewerId, nextTarget);
       receipts.reset();
       deniedChannels.clear();
-      refusedDrafts.clear();
       pluginNotice = false;
       convos = scope.convos;
       loaded = scope.loaded;
@@ -377,9 +375,7 @@
     if (channelOff(c.channel)) return;
     pluginNotice = false;
     selected = c;
-    const key = threadKey(c);
-    draft = refusedDrafts.get(key) ?? '';
-    refusedDrafts.delete(key);
+    draft = '';
     thread = scope.threads.get(threadKey(c)) ?? [];
     threadLoading = thread.length === 0;
     messageRefresh?.setFallbackMs(THREAD_POLL_MS);
@@ -420,10 +416,7 @@
       clientId,
     });
     if (!isCurrent(cache)) return;
-    if (outcome.status === 'plugin_disabled') {
-      refusedDrafts.set(key, text);
-      authoritativeOff(c.channel);
-    }
+    if (outcome.status === 'plugin_disabled') authoritativeOff(c.channel);
     if (channelOff(c.channel)) receipts.detach(c.channel);
     if (receipts.finish(clientId, outcome)) return;
     const settled = settleOptimisticMessage(

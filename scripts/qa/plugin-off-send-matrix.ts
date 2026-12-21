@@ -133,9 +133,20 @@ async function submit(composer: Locator, text: string) {
 async function qualifyCell(surface: Surface, order: Order, outcome: Outcome, options: Options) {
   const { context, switchContext, transport, setWhatsApp, screenshot, report, contactPath } =
     options;
-  const testScopeSwitch = surface === 'dock' && order === '404-first' && outcome === 'accepted';
+  const reenableBeforeSettlement = order === '404-first' && outcome === 'accepted';
+  const testScopeSwitch = surface === 'dock' && reenableBeforeSettlement;
   const page = await (testScopeSwitch ? switchContext : context).newPage();
   let releaseReads: (() => void) | undefined;
+  function waitForReads() {
+    const previous = releaseReads;
+    if (!previous) return undefined;
+    return new Promise<void>((resume) => {
+      releaseReads = () => {
+        previous();
+        resume();
+      };
+    });
+  }
   const label = `${surface}-${order}-${outcome}`;
   const text = `Synthetic admitted ${label}`;
   try {
@@ -148,17 +159,16 @@ async function qualifyCell(surface: Surface, order: Order, outcome: Outcome, opt
           url.pathname === '/api/plugins/ui-list' ||
           (surface === 'native' &&
             url.pathname === '/api/messages' &&
-            url.searchParams.get('view') === 'thread'),
+            (url.searchParams.get('channel') === 'whatsapp' ||
+              url.searchParams.get('scope') === 'whatsapp')),
         async (route) => {
-          if (releaseReads)
-            await new Promise<void>((resume) => {
-              const previous = releaseReads!;
-              releaseReads = () => {
-                previous();
-                resume();
-              };
-            });
-          await route.continue();
+          const before = waitForReads();
+          if (before) await before;
+          const response = await route.fetch({ maxRedirects: 0 });
+          // A read already in flight can return after the switch is committed.
+          const after = waitForReads();
+          if (after) await after;
+          await route.fulfill({ response });
         },
       );
     }
@@ -208,9 +218,23 @@ async function qualifyCell(surface: Surface, order: Order, outcome: Outcome, opt
       assert.deepEqual(await refusal!.json(), { code: 'plugin_disabled' });
       await expect(composer).toHaveCount(0, { timeout: 2000 });
       await expect.poll(() => live.hasHeldHint, { timeout: 5000 }).toBe(true);
+      const authoritativeOff = reenableBeforeSettlement
+        ? page
+            .waitForResponse(
+              async (response) => {
+                if (!response.ok() || new URL(response.url()).pathname !== '/api/plugins/ui-list')
+                  return false;
+                const data = await response.json().catch(() => null);
+                return data?.off?.includes('whatsapp') === true;
+              },
+              { timeout: 10000 },
+            )
+            .catch(() => null)
+        : null;
       live.deliver();
       releaseReads?.();
       releaseReads = undefined;
+      if (authoritativeOff) assert(await authoritativeOff, `${label} authoritative Off refresh`);
     } else {
       await expect(composer).toHaveCount(0, { timeout: 2000 });
       assert(live.deliveredHintAt !== undefined, `${label} must receive the committed hint`);
@@ -224,7 +248,22 @@ async function qualifyCell(surface: Surface, order: Order, outcome: Outcome, opt
     assert.equal(live.navigations, documentsBefore);
     await expect(page.getByText(text, { exact: true })).toHaveCount(0);
     await expect(page.locator('[data-send-receipt]')).toHaveCount(0);
-    if (testScopeSwitch) await setWhatsApp(true);
+    if (reenableBeforeSettlement) {
+      await setWhatsApp(true);
+      await expect.poll(() => live.hasHeldHint, { timeout: 5000 }).toBe(true);
+      live.deliver();
+      if (surface === 'native') {
+        await page.getByText('QA-ON-WA-PEER-0', { exact: true }).first().click();
+      } else if (surface === 'dock') {
+        await page
+          .getByRole('complementary', { name: options.dockName })
+          .locator('[data-channel="whatsapp"]')
+          .filter({ hasText: /QA-ON-WA-PEER-0\b/ })
+          .click();
+      }
+      await expect(composer.getByRole('textbox')).toHaveValue('');
+      assert.equal(postCount, 2, `${label} re-enable must not repeat a send`);
+    }
     transport.release(outcome);
     const settled = await finished;
     assert.equal(settled?.status(), outcomes[outcome].status, `${label} real endpoint status`);

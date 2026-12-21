@@ -7,6 +7,8 @@ import type {
   NotificationWorkerHealth,
 } from '$lib/notifications/worker-health';
 import Page from './+page.svelte';
+import * as m from '$lib/paraglide/messages';
+import { waSenderFixtures } from '../../../../../tests/fixtures/plugin-off/senders';
 
 function health(
   checkedAt: string,
@@ -425,4 +427,33 @@ describe('notification settings worker health', () => {
     await waitFor(() => expect(view.getByText('3')).toBeTruthy());
     expect(view.queryByText(/whose delivery status is not verified/i)).toBeNull();
   });
+});
+
+it('M6 ties mounted rule warnings and stop controls to the shared sender fixtures', () => {
+  pluginNavState.off = ['whatsapp'];
+  const seed = pageData('actor-a', 'org-a', {
+    actorId: 'actor-a',
+    orgId: 'org-a',
+    status: 'ready',
+    value: health('2026-12-20T12:00:00Z'),
+  });
+  try {
+    const view = render(Page, {
+      data: {
+        ...seed,
+        rules: waSenderFixtures.rules.map((rule) => ({ ...(seed.rules as object[])[0], ...rule })),
+      },
+    } as never);
+    for (const rule of waSenderFixtures.rules) {
+      const region = view.getByText(rule.name).closest('[data-plugin-still-sends]')!;
+      expect(region.textContent).toContain(
+        rule.enabled ? m.plugin_sender_still_sends({ channel: 'WhatsApp' }) : m.plugin_sender_off(),
+      );
+      const card = region.closest('.card')! as HTMLElement;
+      expect(within(card).queryByRole('button', { name: 'Edit' })).toBeNull();
+      expect(within(card).getByRole('button', { name: 'Delete' })).toBeTruthy();
+    }
+  } finally {
+    pluginNavState.off = [];
+  }
 });

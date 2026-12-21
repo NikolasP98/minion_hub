@@ -208,5 +208,10 @@ it('shows the admitted CRM receipt once when a separate send returns Off before 
   await waitFor(() => expect(screen.getAllByText('Sent')).toHaveLength(1));
   expect(screen.queryByText('Synthetic admitted send')).toBeNull();
   expect(screen.queryByText('Synthetic unadmitted send')).toBeNull();
+  pluginNavState.off = [];
+  await tick();
+  expect(
+    (screen.getByPlaceholderText(m.crm_message_placeholder()) as HTMLTextAreaElement).value,
+  ).toBe('');
   expect(posts).toBe(2);
 });

@@ -62,7 +62,8 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
       idempotencyKey: randomUUID(),
     });
   } catch (e) {
-    throw error(502, `could not send the code: ${e instanceof Error ? e.message : String(e)}`);
+    console.error('[channel claim] gateway verification delivery failed', e);
+    throw error(502, 'could not send the code');
   }
 
   return json({ requestId: res.requestId, cooldownMs: res.cooldownMs });

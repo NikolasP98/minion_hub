@@ -220,6 +220,9 @@ async function main() {
     token_iv: string | null;
   }> = [];
   const priorLinks: Array<{ id: string; orgId: string }> = [];
+  const platformPersona = 'tenancy.user.platform-admin';
+  const platformMemberships: Array<{ profileId: string; orgId: string }> = [];
+  const platformLinks: Array<{ profileId: string; gatewayId: string }> = [];
   const insertedChannels: Array<{ id: string; orgId: string }> = [];
   const actorIds = new Map<BrowserContext, string>();
   const contexts: BrowserContext[] = [];
@@ -290,6 +293,40 @@ async function main() {
         if (created) insertedChannels.push({ id: created.id, orgId: tenant.orgId });
       }
     }
+    if (selectedMatrix !== 'send') {
+      const [platform] = await sql<{ id: string }[]>`
+        select id from profiles where email = ${personaEmail(platformPersona)} and role = 'admin'
+      `;
+      assert(platform, 'Seeded synthetic platform administrator');
+      for (const tenant of tenants) {
+        const devGateway = gatewayId(tenant);
+        const prdGateway = matrixUuid(pluginProofId(tenant.side, 'prd-catalog-gateway'));
+        const [member] = await sql`
+          insert into organization_members (profile_id, organization_id, role)
+          values (${platform.id}, ${tenant.orgId}, 'owner')
+          on conflict (organization_id, profile_id) do nothing returning profile_id
+        `;
+        if (member) platformMemberships.push({ profileId: platform.id, orgId: tenant.orgId });
+        const [link] = await sql`
+          insert into user_gateway (profile_id, gateway_id, is_default)
+          values (${platform.id}, ${devGateway}, true)
+          on conflict (profile_id, gateway_id) do nothing returning profile_id
+        `;
+        if (link) platformLinks.push({ profileId: platform.id, gatewayId: devGateway });
+        const existingPrd = await sql`
+          select id from gateway where org_id = ${tenant.orgId} and channel = 'prd'
+        `;
+        assert.equal(existingPrd.length, 0, 'PRD catalog fixture requires an isolated QA org');
+        const token = sealSecret(tenant.token);
+        await sql`
+          insert into gateway
+            (id, legacy_server_id, org_id, name, url, token_ciphertext, token_iv, auth_mode, channel)
+          values (${prdGateway}, ${'qa-plugin-off-catalog-' + tenant.side}, ${tenant.orgId},
+            'Synthetic QA worker catalog', ${wsOrigin}, ${token.ciphertext}, ${token.iv}, 'token', 'prd')
+        `;
+        priorLinks.push({ id: prdGateway, orgId: tenant.orgId });
+      }
+    }
     catalogScratch = await mkdtemp(join('/var/tmp', 'minion-plugin-off-'));
     const catalogPath = join(catalogScratch, 'catalog.json');
     await writeFile(catalogPath, '[]');
@@ -331,7 +368,7 @@ async function main() {
     // context. A deny-only proxy preserves caching across the route inventory.
     browserDenyProxy = await startBrowserDenyProxy([base, authOrigin, transport.origin]);
     browser = await chromium.launch({ headless: true, args: browserDenyProxy.args });
-    async function login(person: string, tenant: Tenant) {
+    async function login(person: string, tenant: Tenant, pinOrg = false) {
       const context = await browser!.newContext({
         viewport: { width: 1440, height: 900 },
         locale: 'en-US',
@@ -367,6 +404,12 @@ async function main() {
         data: { identifier: email, password: personas[`${prefix}_PASSWORD`] },
       });
       assert.equal(login.status(), 200, `Real GoTrue sign-in for ${person}`);
+      if (pinOrg) {
+        const selected = await context.request.post(base + '/api/active-org', {
+          data: { orgId: tenant.orgId },
+        });
+        assert.equal(selected.status(), 200, 'Platform fixture organization membership');
+      }
       const me = await context.request.get(base + '/api/me');
       assert.equal(me.status(), 200);
       const actor = await me.json();
@@ -886,6 +929,7 @@ async function main() {
             state: 'on',
             role: 'admin',
             context: aAdmin,
+            platformContext: await login(platformPersona, a, true),
             orgId: a.orgId,
             profileId: actorIds.get(aAdmin)!,
           },
@@ -893,6 +937,7 @@ async function main() {
             state: 'off',
             role: 'admin',
             context: bAdmin,
+            platformContext: await login(platformPersona, b, true),
             orgId: b.orgId,
             profileId: actorIds.get(bAdmin)!,
           },
@@ -975,6 +1020,18 @@ async function main() {
         'gateway restore',
         () => sql`update gateway set url = ${row.url}, token_ciphertext = ${row.token_ciphertext},
       token_iv = ${row.token_iv} where id = ${row.id} and url = ${wsOrigin}`,
+      );
+    for (const row of platformLinks)
+      await cleanup(
+        'platform fixture DEV link',
+        () => sql`delete from user_gateway
+          where profile_id = ${row.profileId} and gateway_id = ${row.gatewayId}`,
+      );
+    for (const row of platformMemberships)
+      await cleanup(
+        'platform fixture membership',
+        () => sql`delete from organization_members
+          where profile_id = ${row.profileId} and organization_id = ${row.orgId}`,
       );
     for (const row of priorLinks)
       await cleanup(

@@ -173,3 +173,14 @@ describe('T028 reachable W0 browser preflight', () => {
     ).not.toThrow();
   });
 });
+
+it('M5 preflights a generated redirect against its declared reachable destination', () => {
+  expect(() =>
+    validatePageCells([{ path: '/ads', state: 'off', status: 200, destinations: ['/socials'] }]),
+  ).not.toThrow();
+  expect(() =>
+    validatePageCells([
+      { path: '/ads', state: 'off', status: 200, destinations: ['/settings/pulse'] },
+    ]),
+  ).toThrow();
+});

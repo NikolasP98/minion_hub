@@ -344,3 +344,30 @@ describe('getDynamicPluginsSections', () => {
     expect(csNone?.items.some((i) => i.href === '/channels')).toBe(false);
   });
 });
+
+it('M4 retries partial inventory failure for a CRM viewer and recovers without reviving Off', async () => {
+  vi.useFakeTimers();
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(reply('gw-a', ['whatsapp'], [], 'plugin_inventory_unavailable'))
+    .mockResolvedValueOnce(reply('gw-a', ['whatsapp'], [], 'plugin_inventory_unavailable'))
+    .mockResolvedValueOnce(reply('gw-a', ['whatsapp']));
+  vi.stubGlobal('fetch', fetchMock);
+  try {
+    nav.seedPluginNav(scope, [], { crmView: true, simulation: false });
+    await nav.refreshPluginNav();
+    expect(nav.isPluginOff('whatsapp')).toBe(true);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(nav.pluginNavState.error).toBeNull();
+    expect(nav.pluginNavState.controlCenters.map((entry) => entry.pluginId)).toEqual(['telegram']);
+  } finally {
+    nav.resetPluginNav();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});

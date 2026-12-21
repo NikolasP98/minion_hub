@@ -167,12 +167,15 @@ async function readInventory(owner: number, scope: PluginNavScope): Promise<void
         pluginNavState.off = sorted;
       }
       firstPaintUnknown = false;
-      failures = 0;
     }
     if (!data.error) applyInventory(data.entries);
     else if (data.off !== null) applyInventory(pluginNavState.entries);
     pluginNavState.error = data.error ?? null;
-    if (data.off === null) scheduleRetry(owner);
+    if (data.off === null || data.error) scheduleRetry(owner);
+    else {
+      clearRetry();
+      failures = 0;
+    }
   } catch {
     if (generation !== owner) return;
     pluginNavState.error = 'plugin_state_unavailable';

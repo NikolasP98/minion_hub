@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
+  import { captureChannelConfigOwner } from './channel-config-owner';
   import type { Snippet } from 'svelte';
   import type { Channel, ChannelType } from '$lib/types/channels';
   import { CHANNEL_TYPE_LABELS } from '$lib/types/channels';
@@ -59,11 +61,19 @@
   });
 
   let toggling = $state(false);
+  let retired = false;
+  onDestroy(() => {
+    retired = true;
+  });
+
   async function toggleTransport() {
-    if (toggling) return;
+    const owner = captureChannelConfigOwner(type);
+    const isCurrent = () => !retired && owner();
+    if (toggling || !isCurrent()) return;
     toggling = true;
     try {
       if (!configState.baseHash) await loadConfig();
+      if (!isCurrent()) return;
       if (!configState.baseHash) {
         toastError('Toggle failed', 'Could not load config — refresh the page.');
         return;
@@ -76,6 +86,7 @@
         note: `${next ? 'Enable' : 'Disable'} ${type} transport via Hub`,
       })) as { reloadMode?: string } | undefined;
 
+      if (!isCurrent()) return;
       const reloadMode = result?.reloadMode ?? 'restart';
       if (reloadMode === 'restart') {
         beginRestart();
@@ -86,8 +97,10 @@
       } catch {
         /* refresh baseHash on next call */
       }
-      toastSuccess(`${next ? 'Enabled' : 'Disabled'} ${CHANNEL_TYPE_LABELS[type]} transport`);
+      if (isCurrent())
+        toastSuccess(`${next ? 'Enabled' : 'Disabled'} ${CHANNEL_TYPE_LABELS[type]} transport`);
     } catch (e) {
+      if (!isCurrent()) return;
       const msg = (e as Error).message ?? '';
       if (msg.includes('closed') || msg.includes('not connected')) beginRestart();
       else toastError('Toggle failed', msg || 'Unknown error');

@@ -89,3 +89,21 @@ describe('POST /api/plugins/[id]/toggle (spec 045 N4)', () => {
     expect(['owner', 'admin', 'member'].map(canManage)).toEqual([true, true, false]);
   });
 });
+
+it('M8 hides both thrown failures and unrecognized gateway response fields', async () => {
+  m.requireOrgCapability.mockResolvedValue(null);
+  const marker = 'synthetic-gateway-internal-sentinel';
+  m.gatewayCall.mockRejectedValueOnce(new Error(marker));
+  const failed = await call();
+  expect(failed.status).toBe(502);
+  expect(await failed.json()).toEqual({ ok: false, error: 'plugin_gateway_unavailable' });
+  m.gatewayCall.mockResolvedValueOnce({
+    ok: false,
+    restartRequired: false,
+    errors: [marker],
+    debug: marker,
+  });
+  const rejected = await call();
+  expect(rejected.status).toBe(502);
+  expect(await rejected.json()).toEqual({ ok: false, error: 'plugin_gateway_unavailable' });
+});

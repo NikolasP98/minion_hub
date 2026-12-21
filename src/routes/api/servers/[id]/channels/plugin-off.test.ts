@@ -149,3 +149,21 @@ it('T033 T034 refuses Dev Copy detail and send before issuing any permit on the 
   expect(h.finalize).toHaveBeenCalled();
   expect(h.permit).not.toHaveBeenCalled();
 });
+
+it('M2 allows unchanged Off enable, status and account fields without repeating pairing', async () => {
+  const { getChannel } = await vi.importActual<typeof import('$server/services/channel.service')>(
+    '$server/services/channel.service',
+  );
+  h.query.mockResolvedValueOnce([{ ...whatsapp, enabled: true, status: 'active' }]);
+  h.channel.mockImplementationOnce(getChannel);
+  const response = await run(update, {
+    enabled: true,
+    status: 'active',
+    accountId: 'wa',
+    label: 'Changed',
+  });
+  expect(response.status).toBe(200);
+  expect(h.update).toHaveBeenCalledWith(ctx, whatsapp.id, { label: 'Changed' });
+  expect(h.query).toHaveBeenCalledTimes(1);
+  expect(h.pair).not.toHaveBeenCalled();
+});

@@ -115,7 +115,6 @@
   });
 
   let draft = $state('');
-  const refusedDrafts = new Map<string, string>();
   let seq = 0;
 
   function setStatus(clientId: string, status: Pending['status']) {
@@ -142,7 +141,6 @@
         pending = [];
         draft = '';
         refusedChannels.clear();
-        refusedDrafts.clear();
         receipts.reset();
       }
       if (currentChannel !== previousComposerChannel) {
@@ -156,10 +154,6 @@
         if (scopedOff(name)) withdraw(name);
       }
       if (channelIsOff) withdraw(currentChannel);
-      else if (refusedDrafts.has(currentChannel)) {
-        draft = refusedDrafts.get(currentChannel) ?? '';
-        refusedDrafts.delete(currentChannel);
-      }
     });
   });
 
@@ -173,7 +167,6 @@
     });
     if (destroyed || origin !== scope) return;
     if (result.status === 'plugin_disabled') {
-      refusedDrafts.set(p.channel, p.text);
       refusedChannels.add(p.channel);
       withdraw(p.channel);
       void refreshPluginNav('background').then(() => {

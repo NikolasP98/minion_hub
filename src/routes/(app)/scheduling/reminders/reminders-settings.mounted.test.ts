@@ -6,6 +6,7 @@ import type { ComponentProps } from 'svelte';
 import * as m from '$lib/paraglide/messages';
 import { pluginNavState } from '$lib/state/plugin-nav.svelte';
 import PageBody from './PageBody.svelte';
+import { waSenderFixtures } from '../../../../../tests/fixtures/plugin-off/senders';
 
 vi.mock('$app/environment', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$app/environment')>()),
@@ -231,5 +232,42 @@ it.each([
     expect(view.getByText(text)).toBeTruthy();
     expect(view.queryByText(/A saved sender is unavailable/)).toBeNull();
     expect(view.queryByRole('button', { name: 'Synthetic Reception' })).toBeNull();
+  },
+);
+
+it('M6 clears a different legacy sender when removing the last listed Off sender', async () => {
+  pluginNavState.off = ['whatsapp'];
+  const view = render(PageBody, {
+    data: data(
+      {},
+      { accountId: 'legacy-account', stages: [{ key: 'confirmation', enabled: true }] },
+    ),
+  });
+  await fireEvent.click(view.getByRole('button', { name: 'Remove sender' }));
+  await waitFor(() => expect(puts).toEqual([{ channels: [], channel: '', accountId: null }]));
+});
+
+it('M6 restores the committed Off sender when removing it fails', async () => {
+  pluginNavState.off = ['whatsapp'];
+  putStatus = 502;
+  const view = render(PageBody, {
+    data: data({}, { stages: [{ key: 'confirmation', enabled: true }] }),
+  });
+  await fireEvent.click(view.getByRole('button', { name: 'Remove sender' }));
+  await waitFor(() => expect(puts).toHaveLength(1));
+  await waitFor(() => expect(view.getByRole('button', { name: 'Remove sender' })).toBeTruthy());
+});
+
+it.each(waSenderFixtures.reminders)(
+  'M6 shows the worker warning for a shared reminder fixture with stillSends=$stillSends',
+  ({ config, stillSends }) => {
+    pluginNavState.off = ['whatsapp'];
+    const view = render(PageBody, { data: data({}, config) });
+    const warning = view.container.querySelector('[data-plugin-still-sends]');
+    expect(warning?.textContent).toContain(
+      stillSends ? m.plugin_sender_still_sends({ channel: 'WhatsApp' }) : m.plugin_sender_off(),
+    );
+    expect(view.queryByRole('button', { name: /Synthetic Reception/ })).toBeNull();
+    expect(view.getByRole('button', { name: m.plugin_remove_sender() })).toBeTruthy();
   },
 );

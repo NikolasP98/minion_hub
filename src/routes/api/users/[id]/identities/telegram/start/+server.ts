@@ -51,10 +51,8 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
     if (!armed?.botUsername) throw new Error('gateway returned no bot username');
     botUsername = armed.botUsername.replace(/^@/, '');
   } catch (e) {
-    throw error(
-      502,
-      `telegram is not available on this gateway: ${e instanceof Error ? e.message : String(e)}`,
-    );
+    console.error('[telegram claim] gateway arming failed', e);
+    throw error(502, 'telegram is not available on this gateway');
   }
 
   const deepLink = `https://t.me/${botUsername}?start=${res.token}`;

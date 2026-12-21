@@ -57,9 +57,13 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
       restartRequired: boolean;
       errors?: string[];
     }>('plugins.org.set', { pluginId, orgId, enabled: body.enabled });
-    return json(result);
+    if (!result.ok) {
+      console.error('[plugin toggle] gateway rejected reconciliation', result.errors);
+      return json({ ok: false, error: 'plugin_gateway_unavailable' }, { status: 502 });
+    }
+    return json({ ok: true, restartRequired: result.restartRequired === true });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return json({ ok: false, error: message }, { status: 502 });
+    console.error('[plugin toggle] gateway reconciliation failed', err);
+    return json({ ok: false, error: 'plugin_gateway_unavailable' }, { status: 502 });
   }
 };

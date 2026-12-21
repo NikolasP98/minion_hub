@@ -418,4 +418,46 @@ describe('home dock message freshness', () => {
     expect(screen.getAllByText('Sent')).toHaveLength(1);
     expect(readMessages.mock.calls.filter(([url]) => url === '/api/messages/send')).toHaveLength(1);
   });
+
+  it('drops a 404-refused dock draft on re-enable and settles the admitted request once', async () => {
+    seedPluginNav({ orgId: 'org-a', gatewayId: 'fixture-dev', buildChannel: 'dev' }, [], {
+      crmView: true,
+      simulation: false,
+    });
+    render(OmnichatDock);
+    await advance(150);
+    await fireEvent.click(screen.getByText('Fixture customer'));
+    await advance(0);
+    let release!: (response: Response) => void;
+    readMessages.mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        release = resolve;
+      }),
+    );
+    await fireEvent.input(screen.getByRole('textbox'), {
+      target: { value: 'Synthetic dock admission' },
+    });
+    await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+    switchOff = true;
+    readMessages.mockResolvedValueOnce(Response.json({ code: 'plugin_disabled' }, { status: 404 }));
+    await fireEvent.input(screen.getByRole('textbox'), {
+      target: { value: 'Synthetic refused dock draft' },
+    });
+    await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await advance(150);
+    expect(pluginNavState.off).toEqual(['whatsapp']);
+    expect(screen.queryByRole('textbox')).toBeNull();
+
+    switchOff = false;
+    pluginNavState.off = [];
+    await advance(150);
+    await fireEvent.click(screen.getByText('Fixture customer'));
+    await advance(0);
+    expect((screen.getByRole('textbox') as HTMLInputElement).value).toBe('');
+    release(Response.json({ outcome: 'accepted' }));
+    await advance(150);
+    expect(screen.getAllByText('Sent')).toHaveLength(1);
+    expect(readMessages.mock.calls.filter(([url]) => url === '/api/messages/send')).toHaveLength(2);
+  });
 });
