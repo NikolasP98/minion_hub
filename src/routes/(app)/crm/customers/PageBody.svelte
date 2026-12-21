@@ -181,10 +181,12 @@
         ? m.crm_sex_f()
         : ((c.custom_fields?.sexo as string | undefined) ?? '');
   const channelOptions = $derived(
-    data.channels.filter((channel) => !isChannelOff(channel)).map((ch) => ({
-      value: ch,
-      label: ch.charAt(0).toUpperCase() + ch.slice(1),
-    })),
+    data.channels
+      .filter((channel) => !isChannelOff(channel))
+      .map((ch) => ({
+        value: ch,
+        label: ch.charAt(0).toUpperCase() + ch.slice(1),
+      })),
   );
 
   // ── URL-mirrored table state (data-table kit) ──────────────────────────────
@@ -1131,7 +1133,9 @@
             >{finOf(c)?.lastPurchaseAt ? relativeTime(finOf(c)!.lastPurchaseAt!) : '—'}</span
           >
         {:else if col.key === 'channels'}
-          {@const availableChannels = (c.channels ?? []).filter((channel) => !isChannelOff(channel))}
+          {@const availableChannels = (c.channels ?? []).filter(
+            (channel) => !isChannelOff(channel),
+          )}
           {#if availableChannels.length > 0}
             <div class="flex items-center justify-end gap-1.5 text-muted-foreground">
               {#each availableChannels as ch (ch)}<ChannelBrandIcon

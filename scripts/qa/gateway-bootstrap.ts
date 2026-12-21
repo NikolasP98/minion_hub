@@ -33,7 +33,12 @@ import { parseEnvFile } from './snapshot-env';
 import { assertLoopback } from './seed/db';
 import { matrixUuid } from './seed/ids';
 import { ORG_BUSINESS } from './seed/tenancy';
-import { PLUGINS_OFF_ORG, pluginProofAccount, pluginProofChat, pluginProofId } from './seed/plugin-off-ids';
+import {
+  PLUGINS_OFF_ORG,
+  pluginProofAccount,
+  pluginProofChat,
+  pluginProofId,
+} from './seed/plugin-off-ids';
 import {
   GATEWAY_WS_URL,
   LOCAL_GATEWAY_NAME,

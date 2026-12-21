@@ -40,8 +40,15 @@ export const pluginNavState = $state<{
   loaded: boolean;
   error: string | null;
 }>({
-  scope: null, entries: [], off: null, controlCenters: [], settingsByPluginId: {},
-  enabledByPluginId: {}, moduleFlags: {}, loaded: false, error: null,
+  scope: null,
+  entries: [],
+  off: null,
+  controlCenters: [],
+  settingsByPluginId: {},
+  enabledByPluginId: {},
+  moduleFlags: {},
+  loaded: false,
+  error: null,
 });
 
 export const isPluginOff = (id: string) => pluginNavState.off?.includes(id) ?? true;
@@ -52,7 +59,9 @@ export function isChannelOff(channel: string): boolean {
 }
 
 export function samePluginScope(a: PluginNavScope | null, b: PluginNavScope | null): boolean {
-  return a?.orgId === b?.orgId && a?.buildChannel === b?.buildChannel && a?.gatewayId === b?.gatewayId;
+  return (
+    a?.orgId === b?.orgId && a?.buildChannel === b?.buildChannel && a?.gatewayId === b?.gatewayId
+  );
 }
 
 function clearRetry(): void {
@@ -66,7 +75,9 @@ function applyInventory(entries: PluginUiManifestOccupant[]): void {
   pluginNavState.entries = visible;
   pluginNavState.controlCenters = visible.filter((entry) => entry.slot === 'plugins.controlCenter');
   pluginNavState.settingsByPluginId = Object.fromEntries(
-    visible.filter((entry) => entry.slot === 'settings.plugins').map((entry) => [entry.pluginId, entry]),
+    visible
+      .filter((entry) => entry.slot === 'settings.plugins')
+      .map((entry) => [entry.pluginId, entry]),
   );
   pluginNavState.enabledByPluginId = {
     ...pluginNavState.moduleFlags,
@@ -125,7 +136,10 @@ function scheduleRetry(owner: number): void {
 
 async function readInventory(owner: number, scope: PluginNavScope): Promise<void> {
   try {
-    const res = await fetch('/api/plugins/ui-list', { credentials: 'same-origin', cache: 'no-store' });
+    const res = await fetch('/api/plugins/ui-list', {
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
     if (!res.ok) throw new Error('plugin_state_unavailable');
     const data = (await res.json()) as InventoryResponse;
     if (generation !== owner) return;
@@ -133,7 +147,11 @@ async function readInventory(owner: number, scope: PluginNavScope): Promise<void
       resetPluginNav();
       return;
     }
-    const nextScope = { orgId: scope.orgId, gatewayId: data.gatewayId, buildChannel: data.buildChannel };
+    const nextScope = {
+      orgId: scope.orgId,
+      gatewayId: data.gatewayId,
+      buildChannel: data.buildChannel,
+    };
     const sameTarget = samePluginScope(pluginNavState.scope, nextScope);
     if (!sameTarget) {
       pluginNavState.scope = nextScope;
@@ -142,7 +160,10 @@ async function readInventory(owner: number, scope: PluginNavScope): Promise<void
     }
     if (data.off !== null) {
       const sorted = [...new Set(data.off)].sort();
-      if (pluginNavState.off?.length !== sorted.length || sorted.some((id, i) => id !== pluginNavState.off?.[i])) {
+      if (
+        pluginNavState.off?.length !== sorted.length ||
+        sorted.some((id, i) => id !== pluginNavState.off?.[i])
+      ) {
         pluginNavState.off = sorted;
       }
       firstPaintUnknown = false;
@@ -163,8 +184,13 @@ async function readInventory(owner: number, scope: PluginNavScope): Promise<void
 
 /** Callers may coalesce, but a hint received in flight always gets a fresh read. */
 export function refreshPluginNav(reason: RefreshReason = 'deliberate'): Promise<void> {
-  if (!browser || !pluginNavState.scope || audience.simulation ||
-    (reason === 'background' && !audience.crmView)) return Promise.resolve();
+  if (
+    !browser ||
+    !pluginNavState.scope ||
+    audience.simulation ||
+    (reason === 'background' && !audience.crmView)
+  )
+    return Promise.resolve();
   clearRetry();
   if (pending) {
     pending.dirty = true;
@@ -185,7 +211,9 @@ export function refreshPluginNav(reason: RefreshReason = 'deliberate'): Promise<
   return request.promise;
 }
 
-export async function refreshPluginsForBuildChannel(buildChannel: PluginBuildChannel): Promise<void> {
+export async function refreshPluginsForBuildChannel(
+  buildChannel: PluginBuildChannel,
+): Promise<void> {
   const scope = pluginNavState.scope;
   if (!scope || audience.simulation) return;
   const moduleFlags = $state.snapshot(pluginNavState.moduleFlags);

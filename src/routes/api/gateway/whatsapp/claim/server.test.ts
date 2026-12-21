@@ -18,7 +18,7 @@ vi.mock('$lib/server/gateway-rpc', () => ({ resolveOrgGatewayRpc: mocks.resolveD
 // upsertNotification inserts with on conflict (dedupe_key) do nothing (inbox.service), so
 // the same dedupeKey on a repeat refusal means no second row.
 vi.mock('$server/services/plugin-org.service', async (actual) => ({
-  ...await actual<typeof import('$server/services/plugin-org.service')>(),
+  ...(await actual<typeof import('$server/services/plugin-org.service')>()),
   assertChannelOn: async () => {},
 }));
 vi.mock('$server/services/inbox/inbox.service', () => ({ upsertNotification: mocks.upsert }));

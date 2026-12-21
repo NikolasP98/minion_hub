@@ -29,8 +29,11 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
   if (typeof body?.enabled !== 'boolean') {
     return json({ error: 'enabled boolean required' }, { status: 400 });
   }
-  if ((body.buildChannel !== 'prd' && body.buildChannel !== 'dev') ||
-    typeof body.gatewayId !== 'string' || !body.gatewayId) {
+  if (
+    (body.buildChannel !== 'prd' && body.buildChannel !== 'dev') ||
+    typeof body.gatewayId !== 'string' ||
+    !body.gatewayId
+  ) {
     return json({ error: 'buildChannel and gatewayId required' }, { status: 400 });
   }
 

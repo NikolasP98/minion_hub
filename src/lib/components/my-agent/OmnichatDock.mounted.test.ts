@@ -71,9 +71,14 @@ let listPreview: string;
 let threadContent: string;
 let switchOff: boolean;
 const readMessages = vi.fn(async (input: string, _init?: RequestInit): Promise<Response> => {
-  if (input === '/api/plugins/ui-list') return Response.json({
-    off: switchOff ? ['whatsapp'] : [], entries: [], orgId: 'org-a', gatewayId: 'fixture-dev', buildChannel: 'dev',
-  });
+  if (input === '/api/plugins/ui-list')
+    return Response.json({
+      off: switchOff ? ['whatsapp'] : [],
+      entries: [],
+      orgId: 'org-a',
+      gatewayId: 'fixture-dev',
+      buildChannel: 'dev',
+    });
   const view = new URL(input, 'https://fixture.invalid').searchParams.get('view');
   if (view === 'conversations')
     return Response.json({ conversations: [conversation(listPreview)] });
@@ -296,7 +301,9 @@ describe('home dock message freshness', () => {
     pluginNavState.off = ['meta-graph'];
     render(OmnichatDock);
     await advance(150);
-    expect(screen.getByTestId('omni-open-whatsapp').getAttribute('href')).toBe('/channels/whatsapp');
+    expect(screen.getByTestId('omni-open-whatsapp').getAttribute('href')).toBe(
+      '/channels/whatsapp',
+    );
     await fireEvent.click(screen.getByText('Fixture customer'));
     await advance(150);
     expect(document.querySelectorAll('[data-composer-channel="whatsapp"]')).toHaveLength(1);
@@ -322,10 +329,14 @@ describe('home dock message freshness', () => {
   it('T027 never mounts a cold Off thread and keeps a Telegram composer', async () => {
     pluginNavState.off = ['whatsapp'];
     const sibling = {
-      ...conversation('Telegram preview'), channel: 'telegram', chatId: 'telegram-peer',
+      ...conversation('Telegram preview'),
+      channel: 'telegram',
+      chatId: 'telegram-peer',
       senderName: 'Telegram peer',
     };
-    readMessages.mockResolvedValueOnce(Response.json({ conversations: [conversation(listPreview), sibling] }));
+    readMessages.mockResolvedValueOnce(
+      Response.json({ conversations: [conversation(listPreview), sibling] }),
+    );
     const view = render(OmnichatDock);
     await advance(150);
     expect(screen.queryByText('Fixture customer')).toBeNull();
@@ -339,46 +350,60 @@ describe('home dock message freshness', () => {
     ['accepted', true],
     ['refused', false],
     ['no answer', false],
-  ] as const)('T029 settles one %s receipt outside a withdrawn dock thread', async (result, resumeBeforeReply) => {
-    pluginNavState.off = [];
-    render(OmnichatDock);
-    await advance(150);
-    await fireEvent.click(screen.getByText('Fixture customer'));
-    await advance(0);
-    let release!: (response: Response) => void;
-    const held = new Promise<Response>((resolve) => { release = resolve; });
-    readMessages.mockReturnValueOnce(held);
-    await fireEvent.input(screen.getByRole('textbox'), { target: { value: 'held message' } });
-    await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    expect(readMessages.mock.calls.some(([url]) => url === '/api/messages/send')).toBe(true);
-    pluginNavState.off = ['whatsapp'];
-    await advance(150);
-    if (resumeBeforeReply) {
+  ] as const)(
+    'T029 settles one %s receipt outside a withdrawn dock thread',
+    async (result, resumeBeforeReply) => {
       pluginNavState.off = [];
+      render(OmnichatDock);
       await advance(150);
-    }
-    const label = result === 'accepted' ? 'Sent' : result === 'refused' ? 'Not sent' : 'Unknown';
-    if (result === 'accepted') release(Response.json({ ok: true, outcome: 'accepted' }));
-    if (result === 'refused') release(Response.json({ code: 'refused', reason: 'invalid' }, { status: 422 }));
-    await advance(result === 'no answer' ? 30_000 : 150);
-    expect(screen.queryByText('held message')).toBeNull();
-    expect(screen.getAllByText(new RegExp(`^${label}`))).toHaveLength(1);
-    page.data.activeOrgId = 'org-new';
-    await advance(0);
-    expect(screen.queryByText(new RegExp(`^${label}`))).toBeNull();
-    pluginNavState.off = [];
-  });
+      await fireEvent.click(screen.getByText('Fixture customer'));
+      await advance(0);
+      let release!: (response: Response) => void;
+      const held = new Promise<Response>((resolve) => {
+        release = resolve;
+      });
+      readMessages.mockReturnValueOnce(held);
+      await fireEvent.input(screen.getByRole('textbox'), { target: { value: 'held message' } });
+      await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+      expect(readMessages.mock.calls.some(([url]) => url === '/api/messages/send')).toBe(true);
+      pluginNavState.off = ['whatsapp'];
+      await advance(150);
+      if (resumeBeforeReply) {
+        pluginNavState.off = [];
+        await advance(150);
+      }
+      const label = result === 'accepted' ? 'Sent' : result === 'refused' ? 'Not sent' : 'Unknown';
+      if (result === 'accepted') release(Response.json({ ok: true, outcome: 'accepted' }));
+      if (result === 'refused')
+        release(Response.json({ code: 'refused', reason: 'invalid' }, { status: 422 }));
+      await advance(result === 'no answer' ? 30_000 : 150);
+      expect(screen.queryByText('held message')).toBeNull();
+      expect(screen.getAllByText(new RegExp(`^${label}`))).toHaveLength(1);
+      page.data.activeOrgId = 'org-new';
+      await advance(0);
+      expect(screen.queryByText(new RegExp(`^${label}`))).toBeNull();
+      pluginNavState.off = [];
+    },
+  );
 
   it('T029 keeps one terminal receipt when the dock learns Off through a read before the hint', async () => {
-    seedPluginNav({ orgId: 'org-a', gatewayId: 'fixture-dev', buildChannel: 'dev' }, [],
-      { crmView: true, simulation: false });
+    seedPluginNav({ orgId: 'org-a', gatewayId: 'fixture-dev', buildChannel: 'dev' }, [], {
+      crmView: true,
+      simulation: false,
+    });
     render(OmnichatDock);
     await advance(150);
     await fireEvent.click(screen.getByText('Fixture customer'));
     await advance(0);
     let release!: (response: Response) => void;
-    readMessages.mockReturnValueOnce(new Promise<Response>((resolve) => { release = resolve; }));
-    await fireEvent.input(screen.getByRole('textbox'), { target: { value: 'Synthetic held message' } });
+    readMessages.mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        release = resolve;
+      }),
+    );
+    await fireEvent.input(screen.getByRole('textbox'), {
+      target: { value: 'Synthetic held message' },
+    });
     await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     switchOff = true;
     wire.channels.get('org:org-a:crm-messages:v1:profile-a')!.handlers.receive(commit());

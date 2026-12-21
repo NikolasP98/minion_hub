@@ -33,17 +33,27 @@
   // that flips pending → sent in place. The server's echo of that same message
   // (matched by client_id) is hidden while its optimistic bubble exists, so the
   // bubble never de-renders or duplicates — it just changes status.
-  type Pending = { clientId: string; channel: string; text: string; status: 'pending' | 'sent' | 'failed' | 'unknown' };
+  type Pending = {
+    clientId: string;
+    channel: string;
+    text: string;
+    status: 'pending' | 'sent' | 'failed' | 'unknown';
+  };
   const receipts = new OffSendReceipts();
   const refusedChannels = new SvelteSet<string>();
   const scopedOff = (name: string) => refusedChannels.has(name) || isChannelOff(name);
   const off = $derived(scopedOff(channel));
-  const scope = $derived(JSON.stringify([page.data.activeOrgId, page.data.user?.id, pluginNavState.scope, contactId]));
+  const scope = $derived(
+    JSON.stringify([page.data.activeOrgId, page.data.user?.id, pluginNavState.scope, contactId]),
+  );
   let previousScope = untrack(() => scope);
   let previousComposerChannel = untrack(() => channel);
   let heading = $state<HTMLParagraphElement>();
   let destroyed = false;
-  onDestroy(() => { destroyed = true; receipts.reset(); });
+  onDestroy(() => {
+    destroyed = true;
+    receipts.reset();
+  });
   let pending = $state<Pending[]>([]);
   const chatPending = $derived(off ? [] : pending.filter((p) => p.channel === channel));
   const pendingIds = $derived(new Set(chatPending.map((p) => p.clientId)));
@@ -157,7 +167,9 @@
     const origin = scope;
     receipts.start(p.clientId, p.channel);
     const result = await postInteractiveMessage(`/api/crm/contacts/${contactId}/message`, {
-      channel: p.channel, text: p.text, clientId: p.clientId,
+      channel: p.channel,
+      text: p.text,
+      clientId: p.clientId,
     });
     if (destroyed || origin !== scope) return;
     if (result.status === 'plugin_disabled') {
@@ -165,13 +177,23 @@
       refusedChannels.add(p.channel);
       withdraw(p.channel);
       void refreshPluginNav('background').then(() => {
-        if (!destroyed && origin === scope && pluginNavState.scope && pluginNavState.loaded &&
-          pluginNavState.off !== null && !pluginNavState.error) refusedChannels.delete(p.channel);
+        if (
+          !destroyed &&
+          origin === scope &&
+          pluginNavState.scope &&
+          pluginNavState.loaded &&
+          pluginNavState.off !== null &&
+          !pluginNavState.error
+        )
+          refusedChannels.delete(p.channel);
       });
     }
     if (scopedOff(p.channel)) receipts.detach(p.channel);
     if (receipts.finish(p.clientId, result)) return;
-    setStatus(p.clientId, result.status === 'sent' ? 'sent' : result.status === 'unknown' ? 'unknown' : 'failed');
+    setStatus(
+      p.clientId,
+      result.status === 'sent' ? 'sent' : result.status === 'unknown' ? 'unknown' : 'failed',
+    );
     // The already-open contact still receives later authorized history records.
     if (result.status === 'sent') void invalidate('crm:contact');
   }
@@ -237,7 +259,9 @@
 
   <SendReceipts lines={receipts.lines} />
   {#if off}
-    <p class="t-caption px-3 py-2 text-muted-foreground" tabindex="-1" bind:this={heading}>{m.plugin_channel_off()}</p>
+    <p class="t-caption px-3 py-2 text-muted-foreground" tabindex="-1" bind:this={heading}>
+      {m.plugin_channel_off()}
+    </p>
   {:else if canSend}
     <div class="composer" data-composer-channel={channel}>
       <textarea

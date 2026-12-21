@@ -340,8 +340,9 @@ export async function setFollowUp(
   expectedEnabledState?: { followUp: unknown },
 ): Promise<StoredFollowUp | null> {
   const unchanged = expectedEnabledState
-    ? sql`and follow_up is not distinct from ${expectedEnabledState.followUp == null
-      ? null : JSON.stringify(expectedEnabledState.followUp)}::jsonb`
+    ? sql`and follow_up is not distinct from ${
+        expectedEnabledState.followUp == null ? null : JSON.stringify(expectedEnabledState.followUp)
+      }::jsonb`
     : sql.empty();
   const rows = (await withOrgCore(ctx, (tx) =>
     tx.execute(sql`

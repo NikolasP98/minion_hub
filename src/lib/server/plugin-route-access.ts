@@ -17,7 +17,10 @@ const channelActionRoutes: ReadonlyArray<[string, RegExp]> = [
   ['PATCH', /^\/api\/crm\/doors\/[^/]+$/],
   ['POST', /^\/api\/servers\/[^/]+\/channels(?:\/whatsapp-dev-copies|\/[^/]+\/qr)?$/],
   ['PUT', /^\/api\/servers\/[^/]+\/(?:channels\/[^/]+|provision\/config)$/],
-  ['POST', /^\/api\/users\/[^/]+\/identities(?:\/(?:verify-request|verify-confirm|telegram\/start))?$/],
+  [
+    'POST',
+    /^\/api\/users\/[^/]+\/identities(?:\/(?:verify-request|verify-confirm|telegram\/start))?$/,
+  ],
   ['GET', /^\/api\/users\/[^/]+\/identities\/claim\/[^/]+$/],
   ['POST', /^\/api\/(?:notifications\/rules|pulse\/settings)$/],
   ['PATCH', /^\/api\/notifications\/rules\/[^/]+$/],
@@ -26,8 +29,13 @@ const channelActionRoutes: ReadonlyArray<[string, RegExp]> = [
 
 /** Member capabilities can be evaluated in the active org's scope only. */
 export function channelActionWithNoOrg(locals: App.Locals, path: string, method: string): boolean {
-  return !!locals.user && !locals.tenantCtx && !locals.orgId && !locals.roleSimulation?.active
-    && channelActionRoutes.some(([verb, route]) => method === verb && route.test(path));
+  return (
+    !!locals.user &&
+    !locals.tenantCtx &&
+    !locals.orgId &&
+    !locals.roleSimulation?.active &&
+    channelActionRoutes.some(([verb, route]) => method === verb && route.test(path))
+  );
 }
 
 export async function interactiveSendContext(locals: App.Locals): Promise<CoreCtx | null> {
@@ -47,15 +55,18 @@ export async function resolveCheckedChannelTarget(ctx: CoreCtx, channel: string)
   return target;
 }
 
-
 /** Spec 208 D-J clarification: admission covers the request and execution gateways. */
-export async function automationChannelsAllowed(ctx: CoreCtx, channels: readonly string[]): Promise<boolean> {
+export async function automationChannelsAllowed(
+  ctx: CoreCtx,
+  channels: readonly string[],
+): Promise<boolean> {
   const ids = channels.map(pluginForChannel).filter((id): id is string => id !== undefined);
   if (!ids.length) return true;
   const request = await resolveOrgPluginState(ctx);
   if (ids.some((id) => request.off.includes(id))) return false;
-  const execution = currentBuildChannel() === 'prd'
-    ? request
-    : await resolveOrgPluginState(ctx, { buildChannel: 'prd' });
+  const execution =
+    currentBuildChannel() === 'prd'
+      ? request
+      : await resolveOrgPluginState(ctx, { buildChannel: 'prd' });
   return execution.target !== null && !ids.some((id) => execution.off.includes(id));
 }

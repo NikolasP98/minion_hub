@@ -290,7 +290,9 @@ export function setField(path: string, value: unknown): void {
 
 export function configFieldIsOff(path: string): boolean {
   const channel = /^channels\.([^.[\]]+)/.exec(path)?.[1];
-  const plugin = channel ? pluginForChannel(channel) : /^plugins\.entries\.([^.[\]]+)/.exec(path)?.[1];
+  const plugin = channel
+    ? pluginForChannel(channel)
+    : /^plugins\.entries\.([^.[\]]+)/.exec(path)?.[1];
   return plugin !== undefined && isPluginOff(plugin);
 }
 

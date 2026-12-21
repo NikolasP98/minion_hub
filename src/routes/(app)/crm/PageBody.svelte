@@ -328,8 +328,11 @@
         <span class="flex items-center gap-1.5"
           ><Megaphone size={iconSizes.xs} /> {m.crm_dash_lead_origin()}</span
         >
-        <span class="kpi-help" title={(isChannelOff('whatsapp') ? m.crm_dash_lead_origin_helpAvailable() : m.crm_dash_lead_origin_help())}
-          ><Info size={iconSizes.xs} /></span
+        <span
+          class="kpi-help"
+          title={isChannelOff('whatsapp')
+            ? m.crm_dash_lead_origin_helpAvailable()
+            : m.crm_dash_lead_origin_help()}><Info size={iconSizes.xs} /></span
         >
       </header>
       <div class="chmix">

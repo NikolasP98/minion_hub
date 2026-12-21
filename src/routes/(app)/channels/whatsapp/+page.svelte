@@ -36,8 +36,13 @@
   const viewerKey = $derived(JSON.stringify([orgId, profileId]));
   const liveScope = $derived(pluginNavState.scope);
   const scopeKey = $derived(JSON.stringify([viewerKey, data.channel, gateway?.id, liveScope]));
-  const targetChanged = $derived(Boolean(liveScope && gateway &&
-    (liveScope.buildChannel !== data.channel || liveScope.gatewayId !== gateway.id)));
+  const targetChanged = $derived(
+    Boolean(
+      liveScope &&
+      gateway &&
+      (liveScope.buildChannel !== data.channel || liveScope.gatewayId !== gateway.id),
+    ),
+  );
   const switchUnknown = $derived(pluginNavState.off === null);
   let off = $state(false);
   let offHeading = $state<HTMLElement>();
@@ -73,7 +78,9 @@
   // A surviving page needs fresh load data before it reads again. This also prevents
   // repeating the same recovery if invalidation fails or this load still represents Off.
   let invalidatedData = $state.raw<PageData | null>(null);
-  const suspended = $derived(off || switchUnknown || targetChanged || reloading || data === invalidatedData);
+  const suspended = $derived(
+    off || switchUnknown || targetChanged || reloading || data === invalidatedData,
+  );
 
   function scopeGuard() {
     const key = scopeKey;
@@ -130,9 +137,16 @@
     enterOff();
     const scope = scopeKey;
     void refreshPluginNav().then(() => {
-      if (!destroyed && scope === scopeKey && pluginNavState.scope && pluginNavState.loaded &&
-        !pluginNavState.error && pluginNavState.off &&
-        !pluginNavState.off.includes('whatsapp')) off = false;
+      if (
+        !destroyed &&
+        scope === scopeKey &&
+        pluginNavState.scope &&
+        pluginNavState.loaded &&
+        !pluginNavState.error &&
+        pluginNavState.off &&
+        !pluginNavState.off.includes('whatsapp')
+      )
+        off = false;
     });
   }
 
@@ -143,7 +157,9 @@
     reloading = true;
     retire();
     clearView();
-    void invalidateAll().catch(() => undefined).finally(() => (reloading = false));
+    void invalidateAll()
+      .catch(() => undefined)
+      .finally(() => (reloading = false));
   }
   const FAILURE_NOTES: Record<string, () => string> = {
     no_listener: m.waChat_failNotLinked,
@@ -495,163 +511,167 @@
 
 {#if off}
   <section class="px-4 py-3" aria-labelledby="plugin-off-heading">
-    <h1 id="plugin-off-heading" class="t-heading" tabindex="-1" bind:this={offHeading}>{m.plugin_channel_off()}</h1>
+    <h1 id="plugin-off-heading" class="t-heading" tabindex="-1" bind:this={offHeading}>
+      {m.plugin_channel_off()}
+    </h1>
     <SendReceipts lines={sender.offReceipts} />
   </section>
 {:else if switchUnknown}
   <h1 class="t-heading px-4 py-3">{m.plugin_state_unknown()}</h1>
 {:else}
-<PageShell archetype="master-detail" scroll="none" labelledBy="wa-chat-title">
-  <PageHeader
-    titleId="wa-chat-title"
-    title={m.waChat_title()}
-    subtitle={m.waChat_subtitle()}
-    sticky={false}
-  >
-    {#snippet leading()}
-      <ChannelBrandIcon channel="whatsapp" size={iconSizes.md} class="shrink-0" />
-    {/snippet}
-    {#snippet primaryActions()}
-      {#if gateway && canSendRole && catalog === 'ok' && accounts.length > 0}
-        <Button variant="primary" size="sm" onclick={openNewChat}>
-          <MessageSquarePlus size={iconSizes.sm} aria-hidden="true" />
-          {m.waChat_newChat()}
-        </Button>
-      {/if}
-    {/snippet}
-  </PageHeader>
+  <PageShell archetype="master-detail" scroll="none" labelledBy="wa-chat-title">
+    <PageHeader
+      titleId="wa-chat-title"
+      title={m.waChat_title()}
+      subtitle={m.waChat_subtitle()}
+      sticky={false}
+    >
+      {#snippet leading()}
+        <ChannelBrandIcon channel="whatsapp" size={iconSizes.md} class="shrink-0" />
+      {/snippet}
+      {#snippet primaryActions()}
+        {#if gateway && canSendRole && catalog === 'ok' && accounts.length > 0}
+          <Button variant="primary" size="sm" onclick={openNewChat}>
+            <MessageSquarePlus size={iconSizes.sm} aria-hidden="true" />
+            {m.waChat_newChat()}
+          </Button>
+        {/if}
+      {/snippet}
+    </PageHeader>
 
-  <PageBody padding="none" scroll="none">
-    <SendReceipts lines={sender.offReceipts} />
-    {#if !gateway}
-      <div class="wa-empty" data-testid="wa-no-gateway">
-        <EmptyState
-          title={data.channel === 'dev' ? m.waChat_noGatewayDev() : m.waChat_noGatewayPrd()}
-        >
-          {#snippet action()}
-            {#if canDiagnostics}
-              <Button variant="outline" size="sm" href={DIAGNOSTICS}
-                >{m.waChat_openDiagnostics()}</Button
+    <PageBody padding="none" scroll="none">
+      <SendReceipts lines={sender.offReceipts} />
+      {#if !gateway}
+        <div class="wa-empty" data-testid="wa-no-gateway">
+          <EmptyState
+            title={data.channel === 'dev' ? m.waChat_noGatewayDev() : m.waChat_noGatewayPrd()}
+          >
+            {#snippet action()}
+              {#if canDiagnostics}
+                <Button variant="outline" size="sm" href={DIAGNOSTICS}
+                  >{m.waChat_openDiagnostics()}</Button
+                >
+              {/if}
+            {/snippet}
+          </EmptyState>
+        </div>
+      {:else}
+        <div class="wa-layout" data-has-selection={selected ? 'true' : 'false'}>
+          <div class="wa-master" data-part="master">
+            <div class="wa-master-head">
+              <Select
+                size="sm"
+                label={m.waChat_accountFilter()}
+                options={accountOptions}
+                value={filter}
+                onchange={(e: Event) => changeFilter((e.currentTarget as HTMLSelectElement).value)}
+              />
+              <p
+                class="wa-status t-caption"
+                data-tone={banner.tone}
+                data-testid="wa-status"
+                role="status"
               >
-            {/if}
-          {/snippet}
-        </EmptyState>
-      </div>
-    {:else}
-      <div class="wa-layout" data-has-selection={selected ? 'true' : 'false'}>
-        <div class="wa-master" data-part="master">
-          <div class="wa-master-head">
-            <Select
-              size="sm"
-              label={m.waChat_accountFilter()}
-              options={accountOptions}
-              value={filter}
-              onchange={(e: Event) => changeFilter((e.currentTarget as HTMLSelectElement).value)}
-            />
-            <p
-              class="wa-status t-caption"
-              data-tone={banner.tone}
-              data-testid="wa-status"
-              role="status"
-            >
-              {banner.text}
-            </p>
-            {#if catalog === 'unavailable'}
-              <p class="wa-status t-caption" data-tone="warning">{m.waChat_catalogUnavailable()}</p>
+                {banner.text}
+              </p>
+              {#if catalog === 'unavailable'}
+                <p class="wa-status t-caption" data-tone="warning">
+                  {m.waChat_catalogUnavailable()}
+                </p>
+              {/if}
+            </div>
+            <nav class="wa-list" aria-label={m.waChat_listLabel()}>
+              {#if !accountsLoaded || !listLoaded}
+                <div class="wa-loading"><Spinner /></div>
+              {:else if accounts.length === 0}
+                <EmptyState title={m.waChat_noAccounts()} compact />
+              {:else if conversations.length === 0}
+                <EmptyState title={m.waChat_noChats()} compact />
+              {/if}
+              {#each conversations as c (keyOf(c))}
+                {@const current = selected !== null && keyOf(selected) === keyOf(c)}
+                <a
+                  class="wa-row"
+                  class:current
+                  href={`?account=${encodeURIComponent(c.accountId)}&chat=${encodeURIComponent(c.chatId)}`}
+                  aria-current={current ? 'true' : undefined}
+                  onclick={(e) => {
+                    e.preventDefault();
+                    openChat(c);
+                  }}
+                >
+                  <span class="wa-row-top">
+                    <span class="wa-row-name t-label">{displayName(c)}</span>
+                    <span class="wa-row-when t-caption"
+                      >{c.occurredAt ? fmtTimeAgo(c.occurredAt) : ''}</span
+                    >
+                  </span>
+                  <span class="wa-row-snippet t-caption">
+                    {#if c.direction === 'outbound'}↩{/if}
+                    {c.content ?? ''}
+                  </span>
+                  {#if !filter && accounts.length > 1}
+                    <span class="wa-row-account t-caption">
+                      {accounts.find((a) => a.accountId === c.accountId)?.masked ?? ''}
+                    </span>
+                  {/if}
+                </a>
+              {/each}
+              {#if hasMore && conversations.length > 0}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={loadingMore}
+                  onclick={() => void loadMore()}
+                >
+                  {#if loadingMore}<Spinner />{:else}{m.omni_loadMore()}{/if}
+                </Button>
+              {/if}
+            </nav>
+          </div>
+
+          <div class="wa-detail" data-part="detail">
+            {#if selected}
+              <div class="wa-back">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onclick={() => {
+                    selected = null;
+                    draft = '';
+                    syncUrl();
+                  }}
+                >
+                  <ArrowLeft size={iconSizes.md} aria-hidden="true" />
+                  {m.common_back()}
+                </Button>
+              </div>
+              <ConversationThread
+                messages={threadMessages}
+                account={selectedAccount
+                  ? {
+                      label: selectedAccount.label,
+                      masked: selectedAccount.masked,
+                      receiveOnly: selectedAccount.receiveOnly,
+                      linked: selectedAccount.linked,
+                    }
+                  : null}
+                {canSend}
+                sending={sender.sending}
+                emptyText={selected.to ? m.waChat_newChatWith({ number: selected.to }) : undefined}
+                bind:draft
+                {onsend}
+                onretry={(id) => sender.retry(id)}
+                onsendagain={(id) => sender.sendAgain(id)}
+              />
+            {:else}
+              <div class="wa-empty"><EmptyState title={m.waChat_chooseChat()} compact /></div>
             {/if}
           </div>
-          <nav class="wa-list" aria-label={m.waChat_listLabel()}>
-            {#if !accountsLoaded || !listLoaded}
-              <div class="wa-loading"><Spinner /></div>
-            {:else if accounts.length === 0}
-              <EmptyState title={m.waChat_noAccounts()} compact />
-            {:else if conversations.length === 0}
-              <EmptyState title={m.waChat_noChats()} compact />
-            {/if}
-            {#each conversations as c (keyOf(c))}
-              {@const current = selected !== null && keyOf(selected) === keyOf(c)}
-              <a
-                class="wa-row"
-                class:current
-                href={`?account=${encodeURIComponent(c.accountId)}&chat=${encodeURIComponent(c.chatId)}`}
-                aria-current={current ? 'true' : undefined}
-                onclick={(e) => {
-                  e.preventDefault();
-                  openChat(c);
-                }}
-              >
-                <span class="wa-row-top">
-                  <span class="wa-row-name t-label">{displayName(c)}</span>
-                  <span class="wa-row-when t-caption"
-                    >{c.occurredAt ? fmtTimeAgo(c.occurredAt) : ''}</span
-                  >
-                </span>
-                <span class="wa-row-snippet t-caption">
-                  {#if c.direction === 'outbound'}↩{/if}
-                  {c.content ?? ''}
-                </span>
-                {#if !filter && accounts.length > 1}
-                  <span class="wa-row-account t-caption">
-                    {accounts.find((a) => a.accountId === c.accountId)?.masked ?? ''}
-                  </span>
-                {/if}
-              </a>
-            {/each}
-            {#if hasMore && conversations.length > 0}
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={loadingMore}
-                onclick={() => void loadMore()}
-              >
-                {#if loadingMore}<Spinner />{:else}{m.omni_loadMore()}{/if}
-              </Button>
-            {/if}
-          </nav>
         </div>
-
-        <div class="wa-detail" data-part="detail">
-          {#if selected}
-            <div class="wa-back">
-              <Button
-                variant="ghost"
-                size="sm"
-                onclick={() => {
-                  selected = null;
-                  draft = '';
-                  syncUrl();
-                }}
-              >
-                <ArrowLeft size={iconSizes.md} aria-hidden="true" />
-                {m.common_back()}
-              </Button>
-            </div>
-            <ConversationThread
-              messages={threadMessages}
-              account={selectedAccount
-                ? {
-                    label: selectedAccount.label,
-                    masked: selectedAccount.masked,
-                    receiveOnly: selectedAccount.receiveOnly,
-                    linked: selectedAccount.linked,
-                  }
-                : null}
-              {canSend}
-              sending={sender.sending}
-              emptyText={selected.to ? m.waChat_newChatWith({ number: selected.to }) : undefined}
-              bind:draft
-              {onsend}
-              onretry={(id) => sender.retry(id)}
-              onsendagain={(id) => sender.sendAgain(id)}
-            />
-          {:else}
-            <div class="wa-empty"><EmptyState title={m.waChat_chooseChat()} compact /></div>
-          {/if}
-        </div>
-      </div>
-    {/if}
-  </PageBody>
-</PageShell>
+      {/if}
+    </PageBody>
+  </PageShell>
 {/if}
 
 <Modal bind:open={newOpen} title={m.waChat_newChat()} size="sm">

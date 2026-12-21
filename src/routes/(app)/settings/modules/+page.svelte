@@ -44,7 +44,9 @@
       });
       if (res.ok) {
         setModuleEnabled(moduleId, enabled);
-        void queryClient.invalidateQueries({ queryKey: MODULES_QUERY_KEY(page.data.activeOrgId ?? null) });
+        void queryClient.invalidateQueries({
+          queryKey: MODULES_QUERY_KEY(page.data.activeOrgId ?? null),
+        });
       } else {
         moduleMsg = { id: moduleId, ok: false, text: m.fin_module_error() };
         if (moduleId === 'finances') finEnabled = !enabled;

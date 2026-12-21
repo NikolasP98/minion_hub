@@ -66,34 +66,45 @@
     Partial<PluginUiManifestOccupant>;
   let selected = $state<string | null>(null);
   let inventory = $state.raw<PageData | null>(null);
-  const scopeFor = (value: PageData) => value.orgId
-    ? { orgId: value.orgId, buildChannel: value.buildChannel, gatewayId: value.gatewayId }
-    : null;
+  const scopeFor = (value: PageData) =>
+    value.orgId
+      ? { orgId: value.orgId, buildChannel: value.buildChannel, gatewayId: value.gatewayId }
+      : null;
   const currentInventory = $derived(inventory ?? data);
   const scope = $derived(scopeFor(currentInventory));
   const matchesStore = $derived(samePluginScope(scope, pluginNavState.scope));
-  const switchUnknown = $derived(pluginNavState.scope ? pluginNavState.off === null : Boolean(currentInventory.error));
+  const switchUnknown = $derived(
+    pluginNavState.scope ? pluginNavState.off === null : Boolean(currentInventory.error),
+  );
   const rows = $derived.by(() => {
     const result = new Map<string, PanelRow>();
     if (matchesStore) {
-      for (const entry of [...currentInventory.entries, ...currentInventory.offEntries]) result.set(entry.pluginId, entry);
-      for (const entry of Object.values(pluginNavState.settingsByPluginId)) result.set(entry.pluginId, entry);
+      for (const entry of [...currentInventory.entries, ...currentInventory.offEntries])
+        result.set(entry.pluginId, entry);
+      for (const entry of Object.values(pluginNavState.settingsByPluginId))
+        result.set(entry.pluginId, entry);
     }
     return [...result.values()];
   });
   const current = $derived(rows.find((entry) => entry.pluginId === selected) ?? rows[0]);
-  const sendersByPlugin = $derived(new Map(currentInventory.offEntries.map((entry, index) =>
-    [entry.pluginId, currentInventory.offSenderSummary?.[index]],
-  )));
-  const gatewayLabel = $derived(currentInventory.buildChannel === 'dev'
-    ? m.plugin_gateway_dev()
-    : m.plugin_gateway_prd());
+  const sendersByPlugin = $derived(
+    new Map(
+      currentInventory.offEntries.map((entry, index) => [
+        entry.pluginId,
+        currentInventory.offSenderSummary?.[index],
+      ]),
+    ),
+  );
+  const gatewayLabel = $derived(
+    currentInventory.buildChannel === 'dev' ? m.plugin_gateway_dev() : m.plugin_gateway_prd(),
+  );
   const scopeKey = $derived(JSON.stringify(scope));
 
   $effect.pre(() => {
     const next = data;
     const previous = untrack(() => inventory);
-    if (!next.error || !previous || !samePluginScope(scopeFor(previous), scopeFor(next))) inventory = next;
+    if (!next.error || !previous || !samePluginScope(scopeFor(previous), scopeFor(next)))
+      inventory = next;
   });
 
   $effect(() => {
@@ -148,7 +159,7 @@
           toggleError = m.pluginsPage_toggleForbidden();
           return false;
         }
-        const body = await res.json() as { ok?: boolean; restartRequired?: boolean };
+        const body = (await res.json()) as { ok?: boolean; restartRequired?: boolean };
         if (!res.ok || body.ok === false) return false;
         if (body.restartRequired) restartRequired = true;
         return true;
@@ -415,7 +426,9 @@
                       </p>
                     {/if}
                     {#if senderSummary?.flowsMaySend}
-                      <p class="t-caption px-4 pb-2" data-plugin-still-sends>{m.plugin_flow_may_send()}</p>
+                      <p class="t-caption px-4 pb-2" data-plugin-still-sends>
+                        {m.plugin_flow_may_send()}
+                      </p>
                     {/if}
                   {/if}
                 </li>
@@ -523,7 +536,9 @@
                     />
                   {/key}
                 {:else if !current.entrypoint && !switchUnknown}
-                  <p class="t-caption px-4 py-3 text-muted-foreground">{m.plugin_panel_loading()}</p>
+                  <p class="t-caption px-4 py-3 text-muted-foreground">
+                    {m.plugin_panel_loading()}
+                  </p>
                 {/if}
               </div>
             {/if}

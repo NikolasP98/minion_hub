@@ -25,14 +25,19 @@ const patchSchema = z.object({
 export const PATCH: RequestHandler = async ({ locals, params, request }) => {
   const ctx = await requireNotificationRuleManager(locals);
   const body = await parseBody(request, patchSchema);
-  const current = body.channel !== undefined || body.enabled === true || body.accountId !== undefined
-    ? await getRule(ctx, params.id!)
-    : undefined;
+  const current =
+    body.channel !== undefined || body.enabled === true || body.accountId !== undefined
+      ? await getRule(ctx, params.id!)
+      : undefined;
   if (current === null) throw error(404);
-  if (current && ((body.enabled === true && !current.enabled) ||
-    (body.channel !== undefined && body.channel !== current.channel) ||
-    (body.accountId !== undefined && body.accountId !== current.accountId))) {
-    if (!(await automationChannelsAllowed(ctx, [body.channel ?? current.channel]))) return pluginDisabledResponse();
+  if (
+    current &&
+    ((body.enabled === true && !current.enabled) ||
+      (body.channel !== undefined && body.channel !== current.channel) ||
+      (body.accountId !== undefined && body.accountId !== current.accountId))
+  ) {
+    if (!(await automationChannelsAllowed(ctx, [body.channel ?? current.channel])))
+      return pluginDisabledResponse();
   }
   const rule = await updateRule(ctx, params.id!, body, current);
   if (!rule) throw error(current ? 409 : 404);

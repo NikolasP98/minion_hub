@@ -70,10 +70,14 @@ let holdList: Promise<void> | null = null;
 let holdAccounts: Promise<void> | null = null;
 const api = vi.fn(async (input: string, _init?: RequestInit): Promise<Response> => {
   if (input === '/api/messages/send') return sendAnswer();
-  if (input === '/api/plugins/ui-list') return Response.json({
-    orgId: 'org-a', gatewayId: gateway.id, buildChannel: 'prd', entries: [],
-    off: pluginOff ? ['whatsapp'] : [],
-  });
+  if (input === '/api/plugins/ui-list')
+    return Response.json({
+      orgId: 'org-a',
+      gatewayId: gateway.id,
+      buildChannel: 'prd',
+      entries: [],
+      off: pluginOff ? ['whatsapp'] : [],
+    });
   const q = new URL(input, 'https://fixture.invalid').searchParams;
   if (holdAccounts && q.get('view') === 'accounts') {
     await holdAccounts;
@@ -572,7 +576,6 @@ describe('WhatsApp page (spec 168 FR-01, FR-08, FR-09)', () => {
   });
 });
 
-
 describe('T029 native send receipts', () => {
   it.each([
     ['hint first', 200, { outcome: 'accepted' }, 'Sent'],
@@ -583,10 +586,15 @@ describe('T029 native send receipts', () => {
     ['404 first', 202, { outcome: 'unknown' }, 'Unknown'],
     ['404 first then On', 200, { outcome: 'accepted' }, 'Sent'],
   ] as const)('settles once with %s and HTTP %d', async (order, httpStatus, result, label) => {
-    seedPluginNav({ orgId: 'org-a', gatewayId: gateway.id, buildChannel: 'prd' }, [],
-      { crmView: true, simulation: false });
+    seedPluginNav({ orgId: 'org-a', gatewayId: gateway.id, buildChannel: 'prd' }, [], {
+      crmView: true,
+      simulation: false,
+    });
     let release!: (response: Response) => void;
-    sendAnswer = () => new Promise((resolve) => { release = resolve; });
+    sendAnswer = () =>
+      new Promise((resolve) => {
+        release = resolve;
+      });
     const selection = { accountId: front.accountId, chatId: chat.chatId };
     render(WhatsAppPage, { props: { data: data({ selection }) as never } });
     await settle();

@@ -36,56 +36,88 @@ function frames(page: Page, holdHint: boolean) {
   let navigations = 0;
 
   page.on('request', (request) => {
-    if (new URL(request.url()).pathname === '/api/plugins/ui-list') inventoryRequests.push(performance.now());
+    if (new URL(request.url()).pathname === '/api/plugins/ui-list')
+      inventoryRequests.push(performance.now());
     if (request.isNavigationRequest() && request.resourceType() === 'document') navigations++;
   });
 
-  const ready = page.routeWebSocket((url) => url.pathname === '/realtime/v1/websocket', (proxy) => {
-    const server = proxy.connectToServer();
-    proxy.onMessage((message) => {
-      try {
-        const frame = JSON.parse(message.toString());
-        const [ref, topic, event] = Array.isArray(frame) ? [frame[1], frame[2], frame[3]]
-          : [frame.ref, frame.topic, frame.event];
-        if (typeof topic === 'string' && topic.includes(':crm-messages:v1:') && event === 'phx_join') joins.add(ref);
-      } catch { /* Pass through transport frames outside the Phoenix JSON control protocol. */ }
-      server.send(message);
-    });
-    server.onMessage((message) => {
-      try {
-        const frame = JSON.parse(message.toString());
-        const [ref, event, body] = Array.isArray(frame) ? [frame[1], frame[3], frame[4]]
-          : [frame.ref, frame.event, frame.payload];
-        if (event === 'phx_reply' && joins.delete(ref) && body?.status === 'ok') subscribed = true;
-      } catch { /* Binary broadcast frames are matched by the event string below. */ }
-      if (!message.toString().includes('plugins.changed')) return proxy.send(message);
-      const deliver = () => {
-        deliveredHintAt = performance.now();
-        proxy.send(message);
-      };
-      if (holdHint) heldHint = deliver;
-      else deliver();
-    });
-  });
+  const ready = page.routeWebSocket(
+    (url) => url.pathname === '/realtime/v1/websocket',
+    (proxy) => {
+      const server = proxy.connectToServer();
+      proxy.onMessage((message) => {
+        try {
+          const frame = JSON.parse(message.toString());
+          const [ref, topic, event] = Array.isArray(frame)
+            ? [frame[1], frame[2], frame[3]]
+            : [frame.ref, frame.topic, frame.event];
+          if (
+            typeof topic === 'string' &&
+            topic.includes(':crm-messages:v1:') &&
+            event === 'phx_join'
+          )
+            joins.add(ref);
+        } catch {
+          /* Pass through transport frames outside the Phoenix JSON control protocol. */
+        }
+        server.send(message);
+      });
+      server.onMessage((message) => {
+        try {
+          const frame = JSON.parse(message.toString());
+          const [ref, event, body] = Array.isArray(frame)
+            ? [frame[1], frame[3], frame[4]]
+            : [frame.ref, frame.event, frame.payload];
+          if (event === 'phx_reply' && joins.delete(ref) && body?.status === 'ok')
+            subscribed = true;
+        } catch {
+          /* Binary broadcast frames are matched by the event string below. */
+        }
+        if (!message.toString().includes('plugins.changed')) return proxy.send(message);
+        const deliver = () => {
+          deliveredHintAt = performance.now();
+          proxy.send(message);
+        };
+        if (holdHint) heldHint = deliver;
+        else deliver();
+      });
+    },
+  );
 
   return {
-    ready, inventoryRequests,
-    get navigations() { return navigations; },
-    get subscribed() { return subscribed; },
-    get deliveredHintAt() { return deliveredHintAt; },
-    get hasHeldHint() { return heldHint !== undefined; },
-    deliver() { heldHint?.(); heldHint = undefined; },
+    ready,
+    inventoryRequests,
+    get navigations() {
+      return navigations;
+    },
+    get subscribed() {
+      return subscribed;
+    },
+    get deliveredHintAt() {
+      return deliveredHintAt;
+    },
+    get hasHeldHint() {
+      return heldHint !== undefined;
+    },
+    deliver() {
+      heldHint?.();
+      heldHint = undefined;
+    },
   };
 }
 
 async function openComposer(page: Page, surface: Surface, options: Options) {
   const { base, nativeUrl, contactPath, dockName } = options;
-  const path = surface === 'native' ? nativeUrl : base + (surface === 'crm' ? contactPath : '/home');
+  const path =
+    surface === 'native' ? nativeUrl : base + (surface === 'crm' ? contactPath : '/home');
   assert.equal((await page.goto(path))?.status(), 200, `${surface} ready document`);
   if (surface === 'crm') await page.getByRole('button', { name: 'whatsapp', exact: true }).click();
   if (surface === 'dock') {
     const dock = page.getByRole('complementary', { name: dockName });
-    await dock.locator('[data-channel="whatsapp"]').filter({ hasText: /QA-ON-WA-PEER-0\b/ }).click();
+    await dock
+      .locator('[data-channel="whatsapp"]')
+      .filter({ hasText: /QA-ON-WA-PEER-0\b/ })
+      .click();
   }
   const composer = page.locator('[data-composer-channel="whatsapp"]');
   await expect(composer).toHaveCount(1);
@@ -99,7 +131,8 @@ async function submit(composer: Locator, text: string) {
 }
 
 async function qualifyCell(surface: Surface, order: Order, outcome: Outcome, options: Options) {
-  const { context, switchContext, transport, setWhatsApp, screenshot, report, contactPath } = options;
+  const { context, switchContext, transport, setWhatsApp, screenshot, report, contactPath } =
+    options;
   const testScopeSwitch = surface === 'dock' && order === '404-first' && outcome === 'accepted';
   const page = await (testScopeSwitch ? switchContext : context).newPage();
   let releaseReads: (() => void) | undefined;
@@ -110,33 +143,56 @@ async function qualifyCell(surface: Surface, order: Order, outcome: Outcome, opt
     // Keep background switch and native-thread reads from winning the race
     // with the user's second POST. The POST itself travels to the real Hub.
     if (order === '404-first') {
-      await page.route((url) => url.pathname === '/api/plugins/ui-list' ||
-        (surface === 'native' && url.pathname === '/api/messages' && url.searchParams.get('view') === 'thread'),
+      await page.route(
+        (url) =>
+          url.pathname === '/api/plugins/ui-list' ||
+          (surface === 'native' &&
+            url.pathname === '/api/messages' &&
+            url.searchParams.get('view') === 'thread'),
         async (route) => {
-          if (releaseReads) await new Promise<void>((resume) => {
-            const previous = releaseReads!;
-            releaseReads = () => { previous(); resume(); };
-          });
+          if (releaseReads)
+            await new Promise<void>((resume) => {
+              const previous = releaseReads!;
+              releaseReads = () => {
+                previous();
+                resume();
+              };
+            });
           await route.continue();
-        });
+        },
+      );
     }
     await live.ready;
     const composer = await openComposer(page, surface, options);
     await expect.poll(() => live.subscribed, { timeout: 15_000 }).toBe(true);
-    const url = surface === 'crm' ? `/api/crm/contacts/${contactPath.split('/').at(-1)}/message` : '/api/messages/send';
+    const url =
+      surface === 'crm'
+        ? `/api/crm/contacts/${contactPath.split('/').at(-1)}/message`
+        : '/api/messages/send';
     const refusedText = `Synthetic refused ${label}`;
     let postCount = 0;
     const matchesPost = (request: { method(): string; url(): string }) =>
       request.method() === 'POST' && new URL(request.url()).pathname === url;
-    page.on('request', (request) => { if (matchesPost(request)) postCount++; });
-    const responseFor = (body: string) => page.waitForResponse((response) =>
-      matchesPost(response.request()) && response.request().postDataJSON()?.text === body,
-      { timeout: 20_000 }).catch(() => null);
+    page.on('request', (request) => {
+      if (matchesPost(request)) postCount++;
+    });
+    const responseFor = (body: string) =>
+      page
+        .waitForResponse(
+          (response) =>
+            matchesPost(response.request()) && response.request().postDataJSON()?.text === body,
+          { timeout: 20_000 },
+        )
+        .catch(() => null);
 
     const admitted = transport.hold(text);
     const finished = responseFor(text);
     await submit(composer, text);
-    await expect.poll(() => transport.dispatches.some((dispatch) => dispatch.text === text), { timeout: 10_000 }).toBe(true);
+    await expect
+      .poll(() => transport.dispatches.some((dispatch) => dispatch.text === text), {
+        timeout: 10_000,
+      })
+      .toBe(true);
     await admitted;
 
     const documentsBefore = live.navigations;
@@ -158,7 +214,12 @@ async function qualifyCell(surface: Surface, order: Order, outcome: Outcome, opt
     } else {
       await expect(composer).toHaveCount(0, { timeout: 2000 });
       assert(live.deliveredHintAt !== undefined, `${label} must receive the committed hint`);
-      assert(!live.inventoryRequests.some((time) => time >= switchStarted && time < live.deliveredHintAt!), `${label} read before the hint`);
+      assert(
+        !live.inventoryRequests.some(
+          (time) => time >= switchStarted && time < live.deliveredHintAt!,
+        ),
+        `${label} read before the hint`,
+      );
     }
     assert.equal(live.navigations, documentsBefore);
     await expect(page.getByText(text, { exact: true })).toHaveCount(0);
@@ -181,17 +242,28 @@ async function qualifyCell(surface: Surface, order: Order, outcome: Outcome, opt
       const reply = responseFor(text);
       await submit(telegram, text);
       assert.equal((await reply)?.status(), 200);
-      assert.equal(transport.dispatches.filter((dispatch) => dispatch.channel === 'telegram' && dispatch.text === text).length, 1);
+      assert.equal(
+        transport.dispatches.filter(
+          (dispatch) => dispatch.channel === 'telegram' && dispatch.text === text,
+        ).length,
+        1,
+      );
       report('Telegram composer and provider admission survive WhatsApp Off');
     }
 
     if (testScopeSwitch) {
       await page.getByRole('button', { name: 'QA Business Org', exact: true }).click();
       await page.getByRole('menuitem', { name: /QA Plugin Proof Business/ }).click();
-      await expect(page.getByRole('button', { name: 'QA Plugin Proof Business', exact: true })).toBeVisible();
+      await expect(
+        page.getByRole('button', { name: 'QA Plugin Proof Business', exact: true }),
+      ).toBeVisible();
       await expect(page.locator('[data-send-receipt]')).toHaveCount(0);
     }
-    report(`Send settlement ${label}`, { status: settled!.status(), navigations: 0, ...(testScopeSwitch && { scopeCleared: true }) });
+    report(`Send settlement ${label}`, {
+      status: settled!.status(),
+      navigations: 0,
+      ...(testScopeSwitch && { scopeCleared: true }),
+    });
   } catch (cause) {
     await screenshot(page, `send-failed-${label}`).catch(() => undefined);
     throw cause;
@@ -211,7 +283,8 @@ export async function qualifySendMatrix(options: Options) {
         try {
           await qualifyCell(surface, order, outcome, options);
         } catch (cause) {
-          const message = cause instanceof Error ? cause.message.split('\n')[0] : 'Unknown fixture error';
+          const message =
+            cause instanceof Error ? cause.message.split('\n')[0] : 'Unknown fixture error';
           failures.push(surface + '-' + order + '-' + outcome + ' ' + message);
         }
       }

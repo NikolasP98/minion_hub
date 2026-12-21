@@ -87,8 +87,12 @@ export const PUT: RequestHandler = async ({ locals, params, request }) => {
     if (body.credentials !== undefined) input.credentials = body.credentials;
     if (body.credentialsMeta !== undefined) input.credentialsMeta = body.credentialsMeta;
 
-    if (input.enabled === true || input.status === 'active' || input.status === 'pairing' ||
-      (existing.type === 'whatsapp' && typeof input.accountId === 'string')) {
+    if (
+      input.enabled === true ||
+      input.status === 'active' ||
+      input.status === 'pairing' ||
+      (existing.type === 'whatsapp' && typeof input.accountId === 'string')
+    ) {
       await assertChannelOn(ctx, existing.type, ctx.gatewayId);
     }
 

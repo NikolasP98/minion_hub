@@ -148,13 +148,16 @@ export async function saveSettings(
       .values({ orgId: ctx.tenantId, ...DEFAULT_SETTINGS, ...patch, updatedAt: new Date() })
       .onConflictDoUpdate({
         target: pulseSettings.orgId,
-        setWhere: checked && and(
-          eq(pulseSettings.enabled, checked.enabled),
-          eq(pulseSettings.channels, checked.channels),
-          sql`${pulseSettings.watch} is not distinct from ${JSON.stringify(checked.watch)}::jsonb`,
-        ),
+        setWhere:
+          checked &&
+          and(
+            eq(pulseSettings.enabled, checked.enabled),
+            eq(pulseSettings.channels, checked.channels),
+            sql`${pulseSettings.watch} is not distinct from ${JSON.stringify(checked.watch)}::jsonb`,
+          ),
         set: { ...patch, updatedAt: new Date() },
-      }).returning({ orgId: pulseSettings.orgId }),
+      })
+      .returning({ orgId: pulseSettings.orgId }),
   );
   return rows.length !== 0;
 }

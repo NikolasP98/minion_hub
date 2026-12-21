@@ -38,7 +38,12 @@ function dispatch(entry: OrgChannelEntry, envelope: BroadcastEnvelope): void {
   const deliveryId = envelope.meta?.id;
   // Supabase copies the delivery ID into the application payload of database
   // broadcasts. Remove only the copy that matches the transport metadata.
-  if (typeof deliveryId === 'string' && payload && typeof payload === 'object' && !Array.isArray(payload)) {
+  if (
+    typeof deliveryId === 'string' &&
+    payload &&
+    typeof payload === 'object' &&
+    !Array.isArray(payload)
+  ) {
     const { id, ...applicationPayload } = payload as Record<string, unknown>;
     if (id === deliveryId) payload = applicationPayload;
   }
@@ -219,8 +224,11 @@ export function subscribePluginsChanged(
     messageRealtimeTopic(orgId, profileId),
     PLUGINS_CHANGED_EVENT,
     (payload) => {
-      if ((payload as { version?: unknown } | null)?.version === 1 &&
-        Object.keys(payload as object).length === 1) handler();
+      if (
+        (payload as { version?: unknown } | null)?.version === 1 &&
+        Object.keys(payload as object).length === 1
+      )
+        handler();
     },
     (status) => {
       if (status !== 'SUBSCRIBED') return;

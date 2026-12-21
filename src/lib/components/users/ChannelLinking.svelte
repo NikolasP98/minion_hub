@@ -219,34 +219,36 @@
 
   <!-- Claiming is attribution; only a matching live gateway account is an integration. -->
   <p class="px-3 pt-2.5 pb-1 text-[length:var(--font-size-label)] text-muted-foreground">
-    {isChannelOff('whatsapp') ? m.usersui_channelLinkingHelpAvailable() : m.usersui_channelLinkingHelp()}
+    {isChannelOff('whatsapp')
+      ? m.usersui_channelLinkingHelpAvailable()
+      : m.usersui_channelLinkingHelp()}
   </p>
   {#if pluginNavState.off === null}
     <p class="t-caption px-3 text-muted-foreground">{m.plugin_channels_unavailable()}</p>
   {/if}
   <div class="channel-rows divide-y divide-border/60">
     {#if !isChannelOff('whatsapp')}
-    <div data-channel="whatsapp">
-      <WhatsAppClaimCard
-        {userId}
-        identity={whatsappIdentity}
-        accountState={whatsappAccountState}
-        {canSync}
-        onSetupSync={gatewayAdmin ? () => (wizardType = 'whatsapp') : undefined}
-        onUnclaim={unclaim}
-      />
-      {#if isSyncActive(whatsappSync, whatsappDelivery)}
-        <div class="px-3 pb-2">
-          <ChannelSyncStatus
-            sync={whatsappSync}
-            delivery={whatsappDelivery}
-            {serverId}
-            accountId={whatsappIdentity?.externalId}
-            compact
-          />
-        </div>
-      {/if}
-    </div>
+      <div data-channel="whatsapp">
+        <WhatsAppClaimCard
+          {userId}
+          identity={whatsappIdentity}
+          accountState={whatsappAccountState}
+          {canSync}
+          onSetupSync={gatewayAdmin ? () => (wizardType = 'whatsapp') : undefined}
+          onUnclaim={unclaim}
+        />
+        {#if isSyncActive(whatsappSync, whatsappDelivery)}
+          <div class="px-3 pb-2">
+            <ChannelSyncStatus
+              sync={whatsappSync}
+              delivery={whatsappDelivery}
+              {serverId}
+              accountId={whatsappIdentity?.externalId}
+              compact
+            />
+          </div>
+        {/if}
+      </div>
     {/if}
     {#if !isChannelOff('telegram')}
       <div data-channel="telegram">
@@ -362,7 +364,12 @@
 
   <!-- Full-sync provisioning wizard (same wizard used by /settings CHANNEL
        ACCOUNTS "Add account" — provisions a channels row + live session). -->
-  <Dialog open={wizardType !== null && !isChannelOff('whatsapp')} title={m.usersui_setupSync()} size="md" onclose={closeWizard}>
+  <Dialog
+    open={wizardType !== null && !isChannelOff('whatsapp')}
+    title={m.usersui_setupSync()}
+    size="md"
+    onclose={closeWizard}
+  >
     {#if wizardType && !isChannelOff('whatsapp')}
       <ChannelSetupWizard
         {serverId}

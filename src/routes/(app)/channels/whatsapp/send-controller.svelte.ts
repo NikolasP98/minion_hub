@@ -280,9 +280,12 @@ export class SendController {
     }
     if (this.offPending.delete(clientId)) {
       if (control !== 'plugin_disabled') {
-        const receipt: SendReceipt = next === 'sent' ? { id: clientId, status: 'sent' }
-          : next === 'failed' ? { id: clientId, status: 'not_sent', reason: failure ?? undefined }
-          : { id: clientId, status: 'unknown' };
+        const receipt: SendReceipt =
+          next === 'sent'
+            ? { id: clientId, status: 'sent' }
+            : next === 'failed'
+              ? { id: clientId, status: 'not_sent', reason: failure ?? undefined }
+              : { id: clientId, status: 'unknown' };
         this.offReceipts = [...this.offReceipts, receipt];
       }
       this.bubbles.delete(clientId);

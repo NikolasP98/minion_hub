@@ -12,7 +12,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { matrixUuid, matrixTextId, personaEmail, QA_PASSWORD } from './ids';
 import type { SeedContext } from './db';
-import { PLUGINS_OFF_ORG, PLUGINS_OFF_ORG_MATRIX_ID, PLUGIN_PROOF_PERSONAS } from './plugin-off-ids';
+import {
+  PLUGINS_OFF_ORG,
+  PLUGINS_OFF_ORG_MATRIX_ID,
+  PLUGIN_PROOF_PERSONAS,
+} from './plugin-off-ids';
 
 export const ORG_BUSINESS = matrixUuid('tenancy.org.business');
 export const ORG_PERSONAL = matrixUuid('tenancy.org.personal');
@@ -166,10 +170,30 @@ interface UserSpec {
 }
 
 const USERS: UserSpec[] = [
-  { id: PLUGIN_PROOF_PERSONAS.bAdmin, systemRole: 'admin', legacyRole: 'admin', orgs: [PLUGINS_OFF_ORG] },
-  { id: PLUGIN_PROOF_PERSONAS.bMember, systemRole: 'manager', legacyRole: 'member', orgs: [PLUGINS_OFF_ORG] },
-  { id: PLUGIN_PROOF_PERSONAS.bStaff, systemRole: 'staff', legacyRole: 'member', orgs: [PLUGINS_OFF_ORG] },
-  { id: PLUGIN_PROOF_PERSONAS.both, systemRole: 'manager', legacyRole: 'member', orgs: [ORG_BUSINESS, PLUGINS_OFF_ORG] },
+  {
+    id: PLUGIN_PROOF_PERSONAS.bAdmin,
+    systemRole: 'admin',
+    legacyRole: 'admin',
+    orgs: [PLUGINS_OFF_ORG],
+  },
+  {
+    id: PLUGIN_PROOF_PERSONAS.bMember,
+    systemRole: 'manager',
+    legacyRole: 'member',
+    orgs: [PLUGINS_OFF_ORG],
+  },
+  {
+    id: PLUGIN_PROOF_PERSONAS.bStaff,
+    systemRole: 'staff',
+    legacyRole: 'member',
+    orgs: [PLUGINS_OFF_ORG],
+  },
+  {
+    id: PLUGIN_PROOF_PERSONAS.both,
+    systemRole: 'manager',
+    legacyRole: 'member',
+    orgs: [ORG_BUSINESS, PLUGINS_OFF_ORG],
+  },
   {
     id: 'tenancy.user.access-manager',
     systemRole: 'custom-qa-access',

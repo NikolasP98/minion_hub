@@ -60,13 +60,38 @@ export const MATRIX: readonly MatrixEntry[] = [
     PLUGIN_PROOF_PERSONAS.bMember,
     PLUGIN_PROOF_PERSONAS.bStaff,
     PLUGIN_PROOF_PERSONAS.both,
-  ].map((id) => ({ id, domain: 'tenancy' as const, why: 'Spec 208 business tenants and browser roles' })),
-  { id: 'entitlements.org.plugins-off', domain: 'entitlements', why: 'Spec 208 plugin screens require the AI feature' },
-  ...PLUGIN_PROOF_ORGS.flatMap((org) => [
-    ...PLUGIN_PROOF_MODULES.map((module) => `module.${module}`),
-    'contact', 'whatsapp.identity', 'telegram.identity', 'whatsapp.messages', 'telegram.messages',
-    'account', 'rule.enabled', 'rule.disabled', 'rule.sibling', 'reminders', 'claim', 'door', 'flow',
-  ].map((entry) => ({ id: pluginProofId(org, entry), domain: 'plugin-off' as const, why: 'Spec 208 W0 matched WhatsApp and Telegram browser fixtures' }))),
+  ].map((id) => ({
+    id,
+    domain: 'tenancy' as const,
+    why: 'Spec 208 business tenants and browser roles',
+  })),
+  {
+    id: 'entitlements.org.plugins-off',
+    domain: 'entitlements',
+    why: 'Spec 208 plugin screens require the AI feature',
+  },
+  ...PLUGIN_PROOF_ORGS.flatMap((org) =>
+    [
+      ...PLUGIN_PROOF_MODULES.map((module) => `module.${module}`),
+      'contact',
+      'whatsapp.identity',
+      'telegram.identity',
+      'whatsapp.messages',
+      'telegram.messages',
+      'account',
+      'rule.enabled',
+      'rule.disabled',
+      'rule.sibling',
+      'reminders',
+      'claim',
+      'door',
+      'flow',
+    ].map((entry) => ({
+      id: pluginProofId(org, entry),
+      domain: 'plugin-off' as const,
+      why: 'Spec 208 W0 matched WhatsApp and Telegram browser fixtures',
+    })),
+  ),
   ...['business', 'personal'].flatMap((kind) =>
     ['clinic', 'extras'].map((app) => ({
       id: `tenancy.org-app.${kind}.${app}`,

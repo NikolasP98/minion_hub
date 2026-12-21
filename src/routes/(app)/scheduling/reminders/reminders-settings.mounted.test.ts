@@ -219,15 +219,17 @@ describe('test mode keyboard (spec 139 §7)', () => {
   });
 });
 
-
 it.each([
   [true, [{ key: 'confirmation', enabled: true }], 'Still sends on WhatsApp (plugin off)'],
   [true, [{ key: 'confirmation', enabled: false }], 'Off. Its channel is turned off.'],
   [false, [{ key: 'confirmation', enabled: true }], 'Off. Its channel is turned off.'],
-] as const)('T031 projects the stored Off sender with reminders enabled %s and the saved stages', (enabled, stages, text) => {
-  pluginNavState.off = ['whatsapp'];
-  const view = render(PageBody, { data: data({}, { enabled, stages }) });
-  expect(view.getByText(text)).toBeTruthy();
-  expect(view.queryByText(/A saved sender is unavailable/)).toBeNull();
-  expect(view.queryByRole('button', { name: 'Synthetic Reception' })).toBeNull();
-});
+] as const)(
+  'T031 projects the stored Off sender with reminders enabled %s and the saved stages',
+  (enabled, stages, text) => {
+    pluginNavState.off = ['whatsapp'];
+    const view = render(PageBody, { data: data({}, { enabled, stages }) });
+    expect(view.getByText(text)).toBeTruthy();
+    expect(view.queryByText(/A saved sender is unavailable/)).toBeNull();
+    expect(view.queryByRole('button', { name: 'Synthetic Reception' })).toBeNull();
+  },
+);

@@ -58,11 +58,15 @@
     crmView: page.data.permissions?.permissions?.includes('crm:view') ?? false,
     simulation: simulation.active,
   });
-  const pluginScope = $derived(page.data.activeOrgId ? {
-    orgId: page.data.activeOrgId,
-    buildChannel: page.data.pluginBuildChannel ?? 'prd',
-    gatewayId: page.data.pluginGatewayId ?? null,
-  } as const : null);
+  const pluginScope = $derived(
+    page.data.activeOrgId
+      ? ({
+          orgId: page.data.activeOrgId,
+          buildChannel: page.data.pluginBuildChannel ?? 'prd',
+          gatewayId: page.data.pluginGatewayId ?? null,
+        } as const)
+      : null,
+  );
 
   $effect.pre(() => {
     const scope = pluginScope;

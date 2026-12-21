@@ -30,16 +30,20 @@ export const POST: RequestHandler = async ({ locals, request }) => {
   await requireOrgCapability(locals, 'pulse', 'edit');
   const ctx = await requireCoreCtx(locals);
   const patch = await parseBody(request, patchSchema);
-  const before = patch.enabled === true || patch.channels || patch.watch ? await getSettings(ctx) : undefined;
+  const before =
+    patch.enabled === true || patch.channels || patch.watch ? await getSettings(ctx) : undefined;
   if (before) {
     const channels = patch.channels ?? before.channels;
     const watch = patch.watch ?? before.watch;
     const enable = patch.enabled === true && !before.enabled;
-    const newlyArmed = enable ? [...channels] : channels.filter((channel) => !before.channels.includes(channel));
+    const newlyArmed = enable
+      ? [...channels]
+      : channels.filter((channel) => !before.channels.includes(channel));
     if (watch.whatsapp && (enable || !before.watch.whatsapp)) newlyArmed.push('whatsapp');
     if (newlyArmed.length) {
       const { off } = await resolveOrgPluginState(ctx);
-      if (offChannels(off).some((channel) => newlyArmed.includes(channel))) return pluginDisabledResponse();
+      if (offChannels(off).some((channel) => newlyArmed.includes(channel)))
+        return pluginDisabledResponse();
     }
   }
   const saved = before ? await saveSettings(ctx, patch, before) : await saveSettings(ctx, patch);

@@ -117,7 +117,11 @@ afterEach(() => {
 
 it('T013 T031 limits an Off notification rule to the stop and removal actions', async () => {
   pluginNavState.off = ['whatsapp'];
-  const data = pageData('actor-a', 'org-a', { actorId: 'actor-a', orgId: 'org-a', status: 'unavailable' });
+  const data = pageData('actor-a', 'org-a', {
+    actorId: 'actor-a',
+    orgId: 'org-a',
+    status: 'unavailable',
+  });
   const [rule] = data.rules as Array<Record<string, unknown>>;
   data.rules = [
     { ...rule, id: 'on-wa', name: 'Active synthetic rule', channel: 'whatsapp' },
@@ -126,14 +130,20 @@ it('T013 T031 limits an Off notification rule to the stop and removal actions', 
   ];
   const view = render(Page, { props: { data: data as never } });
   const row = (name: string) => within(view.getByText(name).closest('.card.def') as HTMLElement);
-  expect(row('Active synthetic rule').getByText('Still sends on WhatsApp (plugin off)')).toBeTruthy();
+  expect(
+    row('Active synthetic rule').getByText('Still sends on WhatsApp (plugin off)'),
+  ).toBeTruthy();
   expect(row('Active synthetic rule').getByRole('button', { name: 'Turn off' })).toBeTruthy();
   expect(row('Active synthetic rule').queryByRole('button', { name: 'Edit' })).toBeNull();
   expect(row('Inactive synthetic rule').getByText('Off. Its channel is turned off.')).toBeTruthy();
   expect(row('Inactive synthetic rule').queryByRole('button', { name: 'Turn off' })).toBeNull();
   expect(row('Sibling synthetic rule').getByRole('button', { name: 'Edit' })).toBeTruthy();
   pluginNavState.off = ['telegram'];
-  await waitFor(() => expect(row('Sibling synthetic rule').getByText('Still sends on Telegram (plugin off)')).toBeTruthy());
+  await waitFor(() =>
+    expect(
+      row('Sibling synthetic rule').getByText('Still sends on Telegram (plugin off)'),
+    ).toBeTruthy(),
+  );
   expect(row('Active synthetic rule').getByRole('button', { name: 'Edit' })).toBeTruthy();
 });
 

@@ -41,10 +41,11 @@ export const GET: RequestHandler = async ({ locals, params }) => {
   return json({
     followUp: projected.followUp ?? null,
     ...(projected.pluginOffFollowUp && { pluginOffFollowUp: projected.pluginOffFollowUp }),
-    accounts: projected.pluginOffFollowUp ? [] :
-      catalog?.accounts
-        .filter((a) => a.channel === 'whatsapp')
-        .map((a) => ({ accountId: a.accountId, name: a.name, phone: a.phone })) ?? null,
+    accounts: projected.pluginOffFollowUp
+      ? []
+      : (catalog?.accounts
+          .filter((a) => a.channel === 'whatsapp')
+          .map((a) => ({ accountId: a.accountId, name: a.name, phone: a.phone })) ?? null),
     counts: activity.counts,
     rows: mask
       ? activity.rows.map((r) => ({ ...r, recipient: r.recipient ? maskPii(r.recipient) : null }))
@@ -65,15 +66,16 @@ export const PUT: RequestHandler = async ({ locals, params, request }) => {
   const previous = followUpSchema.strip().safeParse(door.followUp);
   if (!('accountId' in change) && !previous.success) {
     const projected = await projectDoorFollowUp(ctx, door);
-    return json({ followUp: projected.followUp ?? null, ...(projected.pluginOffFollowUp && { pluginOffFollowUp: projected.pluginOffFollowUp }) });
+    return json({
+      followUp: projected.followUp ?? null,
+      ...(projected.pluginOffFollowUp && { pluginOffFollowUp: projected.pluginOffFollowUp }),
+    });
   }
-  const followUp = 'accountId' in change
-    ? change
-    : { ...previous.data!, enabled: false };
+  const followUp = 'accountId' in change ? change : { ...previous.data!, enabled: false };
   const newlyConfigured = !!followUp.accountId && followUp.accountId !== previous.data?.accountId;
   const newlyEnabled = followUp.enabled && previous.data?.enabled !== true;
-  if ((newlyConfigured || newlyEnabled) &&
-    !(await automationChannelsAllowed(ctx, ['whatsapp']))) return pluginDisabledResponse();
+  if ((newlyConfigured || newlyEnabled) && !(await automationChannelsAllowed(ctx, ['whatsapp'])))
+    return pluginDisabledResponse();
   // Turning it off never depends on the gateway.
   if (followUp.enabled && (newlyConfigured || newlyEnabled)) {
     const catalog = await getChannelCatalog(ctx);
@@ -89,5 +91,8 @@ export const PUT: RequestHandler = async ({ locals, params, request }) => {
   if (!stored && followUp.enabled) return json({ code: 'door_changed' }, { status: 409 });
   if (!stored) throw error(404, 'Not found');
   const projected = await projectDoorFollowUp(ctx, { ...door, followUp: stored });
-  return json({ followUp: projected.followUp, ...(projected.pluginOffFollowUp && { pluginOffFollowUp: projected.pluginOffFollowUp }) });
+  return json({
+    followUp: projected.followUp,
+    ...(projected.pluginOffFollowUp && { pluginOffFollowUp: projected.pluginOffFollowUp }),
+  });
 };

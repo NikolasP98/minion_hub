@@ -1,6 +1,10 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import { json, error } from '@sveltejs/kit';
-import { verifyOtpClaim, attachChannelIdentitySupabase, getOwnedClaimChannel } from '$server/identity/channel-claim.service';
+import {
+  verifyOtpClaim,
+  attachChannelIdentitySupabase,
+  getOwnedClaimChannel,
+} from '$server/identity/channel-claim.service';
 import { getCoreCtx } from '$server/auth/core-ctx';
 import { checkedChannelTarget, pluginDisabledResponse } from '$lib/server/plugin-route-access';
 import { PluginDisabledError } from '$server/services/plugin-org.service';
@@ -42,7 +46,8 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
     displayName: result.displayName,
   });
   if (!attached.ok) {
-    if (attached.reason === 'taken') throw error(409, 'this number is already claimed by another account');
+    if (attached.reason === 'taken')
+      throw error(409, 'this number is already claimed by another account');
     throw error(500, 'could not save identity');
   }
   return json({ ok: true, id: attached.id });

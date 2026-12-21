@@ -11,7 +11,10 @@ export const GET: RequestHandler = async ({ locals }) => {
   } catch (cause) {
     console.warn('[plugins/ui-list] switch unavailable', cause);
     return json({
-      entries: [], off: null, ...pluginSwitchReadFailure(cause), error: 'plugin_state_unavailable',
+      entries: [],
+      off: null,
+      ...pluginSwitchReadFailure(cause),
+      error: 'plugin_state_unavailable',
     });
   }
 };

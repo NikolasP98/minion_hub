@@ -67,7 +67,10 @@ export const POST: RequestHandler = async ({ locals, params, request, route }) =
         let exitCode: number | null = null;
 
         try {
-          if (skipped.length) sseController.enqueue(encoder.encode(`event: skipped\ndata: ${JSON.stringify(skipped)}\n\n`));
+          if (skipped.length)
+            sseController.enqueue(
+              encoder.encode(`event: skipped\ndata: ${JSON.stringify(skipped)}\n\n`),
+            );
           while (true) {
             const { done, value } = await reader.read();
             if (done) break;

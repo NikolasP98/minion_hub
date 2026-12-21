@@ -80,7 +80,7 @@ export async function listChannelIdentitiesForPicker(
   type MemberIdentity = ChannelIdentityPick & { memberId: string };
   // The canonical identity vault has self-read RLS. Use an explicit current
   // membership join for the org picker and select only its public columns.
-  const members = await core.db.execute(sql`
+  const members = (await core.db.execute(sql`
     select member.profile_id as "memberId", identity.id, identity.provider as channel,
       identity.external_id as "channelUserId", identity.display_name as "displayName",
       profile.display_name as "userName", identity.verified_at as "verifiedAt"
@@ -88,7 +88,7 @@ export async function listChannelIdentitiesForPicker(
     join profiles profile on profile.id = member.profile_id
     left join user_identities identity on identity.user_id = profile.id and identity.kind = 'channel'
     where member.organization_id = ${core.tenantId}
-  `) as unknown as Array<Omit<MemberIdentity, 'id'> & { id: string | null }>;
+  `)) as unknown as Array<Omit<MemberIdentity, 'id'> & { id: string | null }>;
   const names = new Map(members.map((row) => [row.memberId, row.userName]));
   if (!names.size) return [];
   const key = (row: ChannelIdentityPick) => `${row.channel}:${row.channelUserId}`;
@@ -99,11 +99,21 @@ export async function listChannelIdentitiesForPicker(
 
   // Older signed link pages still write into the legacy vault. Only current
   // members' legacy rows are eligible, and canonical rows take precedence.
-  const legacy = await ctx.db.select(channelProjection).from(userIdentities).where(and(
-    eq(userIdentities.kind, 'channel'), inArray(userIdentities.userId, [...names.keys()]),
-  ));
+  const legacy = await ctx.db
+    .select(channelProjection)
+    .from(userIdentities)
+    .where(
+      and(eq(userIdentities.kind, 'channel'), inArray(userIdentities.userId, [...names.keys()])),
+    );
   for (const { id, channel, channelUserId, displayName, userId, verifiedAt } of legacy) {
-    const entry = { id, channel, channelUserId, displayName, userName: names.get(userId) ?? null, verifiedAt };
+    const entry = {
+      id,
+      channel,
+      channelUserId,
+      displayName,
+      userName: names.get(userId) ?? null,
+      verifiedAt,
+    };
     if (!visible.has(key(entry))) visible.set(key(entry), entry);
   }
   return [...visible.values()];

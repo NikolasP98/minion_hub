@@ -9,6 +9,8 @@
 </script>
 
 <SectionShell mode="responsive">
-  {#snippet navigation()}<ChannelsNav channels={channelCards(data.channels, data.pluginInventoryScope)} />{/snippet}
+  {#snippet navigation()}<ChannelsNav
+      channels={channelCards(data.channels, data.pluginInventoryScope)}
+    />{/snippet}
   {@render children()}
 </SectionShell>

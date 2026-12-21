@@ -130,9 +130,15 @@ describe('crm contact detail loader — bookings fan-out (S10)', () => {
   it('keeps score figures and leaves channel identities in the authorized record', async () => {
     const identities = [{ channel: 'whatsapp', externalId: 'synthetic-peer' }];
     mocks.getContact.mockResolvedValueOnce({ contact: { id: CONTACT_ID }, identities });
-    mocks.rankContacts.mockResolvedValueOnce([{
-      score: 75, channels_used: 1, channels: ['whatsapp'], identities, stage: 'active',
-    }]);
+    mocks.rankContacts.mockResolvedValueOnce([
+      {
+        score: 75,
+        channels_used: 1,
+        channels: ['whatsapp'],
+        identities,
+        stage: 'active',
+      },
+    ]);
     const data = ((await load(event())) as { crm: Record<string, unknown> }).crm;
     expect(data.score).toMatchObject({ score: 75, channels_used: 1, stage: 'active' });
     expect(data.score).not.toHaveProperty('channels');

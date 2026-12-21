@@ -439,7 +439,10 @@ export async function listRecentConversations(
   orgId: string,
   limit = 25,
   offset = 0,
-  { fresh = false, excludeChannels = [] }: { fresh?: boolean; excludeChannels?: readonly string[] } = {},
+  {
+    fresh = false,
+    excludeChannels = [],
+  }: { fresh?: boolean; excludeChannels?: readonly string[] } = {},
 ): Promise<RecentConversation[]> {
   const excluded = [...new Set(excludeChannels)].sort();
   // TODO(handoff): add the sending account to conversation and thread keys
@@ -457,7 +460,8 @@ export async function listRecentConversations(
   if (fresh) return loadRecentConversations(orgId, limit, offset, excluded);
   return cached(
     keys.hub('omnichat-convos', {
-      t: orgId, d: { n: limit, o: offset, ...(excluded.length ? { x: JSON.stringify(excluded) } : {}) },
+      t: orgId,
+      d: { n: limit, o: offset, ...(excluded.length ? { x: JSON.stringify(excluded) } : {}) },
     }),
     { ttl: '2m', swr: '30s', tags: [...messageTags(orgId)] },
     () => loadRecentConversations(orgId, limit, offset, excluded),
@@ -577,7 +581,10 @@ async function loadRecentConversations(
 export async function listMessages(orgId: string, filters: ListFilters) {
   return withOrg(orgId, async (tx) => {
     const conds: SQL[] = [eq(messages.orgId, orgId)];
-    const excluded = excludeMessageChannels(filters.excludeChannels ?? [], sql`${messages.channel}`);
+    const excluded = excludeMessageChannels(
+      filters.excludeChannels ?? [],
+      sql`${messages.channel}`,
+    );
     if (excluded) conds.push(excluded);
     if (filters.channel) conds.push(eq(messages.channel, filters.channel));
     if (filters.chatId) conds.push(eq(messages.chatId, filters.chatId));

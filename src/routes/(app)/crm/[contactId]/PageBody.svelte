@@ -162,7 +162,9 @@
     if (f.kind === 'dni') return data.party?.docNumber ?? cfValue(f.keys);
     if (f.kind === 'dob') return data.party?.dob ?? '';
     if (f.kind === 'phone') {
-      const wa = isChannelOff('whatsapp') ? undefined : data.identities.find((i) => i.channel === 'whatsapp');
+      const wa = isChannelOff('whatsapp')
+        ? undefined
+        : data.identities.find((i) => i.channel === 'whatsapp');
       if (wa) return identityValue(wa.externalId, wa.handle);
       const ph = data.identities.find((i) => i.channel === 'phone');
       if (ph) return ph.externalId;

@@ -66,7 +66,12 @@
   const slideParams = $derived(prefersReducedMotion.current ? { duration: 0 } : {});
 </script>
 
-<section class="feed-section" class:scrollable class:collapsed={isCollapsed} data-plugin-record={record}>
+<section
+  class="feed-section"
+  class:scrollable
+  class:collapsed={isCollapsed}
+  data-plugin-record={record}
+>
   <div class="header">
     {#if collapsible}
       <Button

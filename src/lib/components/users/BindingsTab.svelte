@@ -128,25 +128,27 @@
                   class="flex items-center gap-3 px-4 py-2.5 hover:bg-bg2/50 transition-colors group"
                 >
                   {#if isChannelOff(b.match.channel)}
-                    <span class="t-caption text-muted-foreground flex-1">{m.plugin_binding_channel_off()}</span>
+                    <span class="t-caption text-muted-foreground flex-1"
+                      >{m.plugin_binding_channel_off()}</span
+                    >
                   {:else}
-                  <span class="text-base leading-none" title={b.match.channel}>
-                    {CHANNEL_ICONS[b.match.channel as Channel] ?? '🔗'}
-                  </span>
-                  <span
-                    class="text-[length:var(--font-size-telemetry)] font-semibold px-2 py-0.5 rounded-full
+                    <span class="text-base leading-none" title={b.match.channel}>
+                      {CHANNEL_ICONS[b.match.channel as Channel] ?? '🔗'}
+                    </span>
+                    <span
+                      class="text-[length:var(--font-size-telemetry)] font-semibold px-2 py-0.5 rounded-full
                     {b.match.peer?.kind === 'dm'
-                      ? 'bg-accent/15 text-link'
-                      : 'bg-muted-foreground/20 text-muted-foreground'}"
-                  >
-                    {(b.match.peer?.kind ?? b.match.chatType ?? 'unknown').toUpperCase()}
-                  </span>
-                  <span class="font-mono text-xs text-foreground flex-1 min-w-0 truncate"
-                    >{b.match.peer?.id ?? b.match.chatId ?? '—'}</span
-                  >
-                  <span class="text-[length:var(--font-size-telemetry)] text-muted capitalize"
-                    >{b.match.channel}</span
-                  >
+                        ? 'bg-accent/15 text-link'
+                        : 'bg-muted-foreground/20 text-muted-foreground'}"
+                    >
+                      {(b.match.peer?.kind ?? b.match.chatType ?? 'unknown').toUpperCase()}
+                    </span>
+                    <span class="font-mono text-xs text-foreground flex-1 min-w-0 truncate"
+                      >{b.match.peer?.id ?? b.match.chatId ?? '—'}</span
+                    >
+                    <span class="text-[length:var(--font-size-telemetry)] text-muted capitalize"
+                      >{b.match.channel}</span
+                    >
                   {/if}
                   <Button
                     variant="ghost"

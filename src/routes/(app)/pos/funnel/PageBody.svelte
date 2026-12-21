@@ -228,7 +228,12 @@
 {#snippet reachCell(r: CustomerRow)}
   <span class="channels">
     {#each reachability(r) as k (k)}
-      <span title={reachLabel(k)} aria-label={reachLabel(k)} data-plugin-record={k === 'whatsapp' ? 'pos-funnel-channel' : undefined}>{@render channelIcon(k)}</span>
+      <span
+        title={reachLabel(k)}
+        aria-label={reachLabel(k)}
+        data-plugin-record={k === 'whatsapp' ? 'pos-funnel-channel' : undefined}
+        >{@render channelIcon(k)}</span
+      >
     {:else}—{/each}
   </span>
 {/snippet}
@@ -330,7 +335,9 @@
           · {m.pos_funnel_reach_phone()}
           {int(totals.phone)} · {m.pos_funnel_reach_email()}
           {int(totals.email)} ·
-          <span data-plugin-record="pos-funnel-channel">{m.pos_funnel_reach_whatsapp()} {int(totals.whatsapp)}</span>
+          <span data-plugin-record="pos-funnel-channel"
+            >{m.pos_funnel_reach_whatsapp()} {int(totals.whatsapp)}</span
+          >
           · {m.pos_funnel_reach_instagram()}
           {int(totals.instagram)}
         </p>

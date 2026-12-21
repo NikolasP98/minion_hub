@@ -14,7 +14,8 @@ vi.mock('$lib/server/gateway-rpc', () => ({
   toHttpUrl: (url: string) => url.replace('ws:', 'http:'),
 }));
 vi.mock('$server/auth/core-ctx', () => ({
-  getCoreCtx: async (locals: App.Locals) => locals.orgId ? { tenantId: locals.orgId, db: {} } : null,
+  getCoreCtx: async (locals: App.Locals) =>
+    locals.orgId ? { tenantId: locals.orgId, db: {} } : null,
 }));
 vi.mock('$server/services/gateway-lease.service', () => ({ resolveOrgChannelTarget: h.target }));
 vi.mock('$server/services/plugin-org.service', () => ({ listOffPluginIds: h.off }));
@@ -23,8 +24,18 @@ import { GET } from './+server';
 import { runWithBuildChannel } from '$server/gateway-channel';
 import { orgPluginEntries } from '$lib/server/org-plugin-entries';
 
-const whatsapp = { pluginId: 'whatsapp', slot: 'settings.plugins', orgEnabled: true, entrypoint: 'wa.html' };
-const telegram = { pluginId: 'telegram', slot: 'settings.plugins', orgEnabled: false, entrypoint: 'tg.html' };
+const whatsapp = {
+  pluginId: 'whatsapp',
+  slot: 'settings.plugins',
+  orgEnabled: true,
+  entrypoint: 'wa.html',
+};
+const telegram = {
+  pluginId: 'telegram',
+  slot: 'settings.plugins',
+  orgEnabled: false,
+  entrypoint: 'tg.html',
+};
 const syntheticInternalError = 'internal-gateway.test: synthetic private diagnostic';
 
 function request(orgId: string | null = 'org-a') {
@@ -34,20 +45,35 @@ function request(orgId: string | null = 'org-a') {
 
 beforeEach(() => {
   vi.resetAllMocks();
-  h.target.mockResolvedValue({ gatewayId: 'gateway-a', url: 'ws://127.0.0.1:19991', token: 'fixture-token' });
+  h.target.mockResolvedValue({
+    gatewayId: 'gateway-a',
+    url: 'ws://127.0.0.1:19991',
+    token: 'fixture-token',
+  });
   h.off.mockResolvedValue(['whatsapp']);
   h.legacyList.mockResolvedValue([whatsapp, telegram]);
-  h.instanceCall.mockResolvedValue({ entries: [whatsapp, telegram, { ...telegram, pluginId: 'discord', status: 'disabled' }] });
+  h.instanceCall.mockResolvedValue({
+    entries: [whatsapp, telegram, { ...telegram, pluginId: 'discord', status: 'disabled' }],
+  });
 });
 
 describe('GET /api/plugins/ui-list (spec 208 D4)', () => {
   it('projects the committed switch from the same gateway whose inventory it reads', async () => {
     const response = await request();
     expect(await response.json()).toEqual({
-      entries: [{ ...telegram, orgEnabled: true }], off: ['whatsapp'], orgId: 'org-a', gatewayId: 'gateway-a', buildChannel: 'dev',
+      entries: [{ ...telegram, orgEnabled: true }],
+      off: ['whatsapp'],
+      orgId: 'org-a',
+      gatewayId: 'gateway-a',
+      buildChannel: 'dev',
     });
     expect(h.target).toHaveBeenCalledExactlyOnceWith('org-a', 'dev');
-    expect(h.instanceCall).toHaveBeenCalledExactlyOnceWith('ws://127.0.0.1:19991', 'fixture-token', 'plugins.ui.list', { orgId: 'org-a' });
+    expect(h.instanceCall).toHaveBeenCalledExactlyOnceWith(
+      'ws://127.0.0.1:19991',
+      'fixture-token',
+      'plugins.ui.list',
+      { orgId: 'org-a' },
+    );
     expect(h.legacyList).not.toHaveBeenCalled();
   });
 
@@ -60,32 +86,56 @@ describe('GET /api/plugins/ui-list (spec 208 D4)', () => {
       const body = await response.json();
       expect(JSON.stringify(body)).not.toContain(syntheticInternalError);
       expect(body).toEqual({
-        entries: [], off: ['whatsapp'], orgId: 'org-a', gatewayId: 'gateway-a', buildChannel: 'dev', error: 'plugin_inventory_unavailable',
+        entries: [],
+        off: ['whatsapp'],
+        orgId: 'org-a',
+        gatewayId: 'gateway-a',
+        buildChannel: 'dev',
+        error: 'plugin_inventory_unavailable',
       });
-      expect(log.mock.calls.flat().some((value) => String(value).includes(syntheticInternalError))).toBe(true);
+      expect(
+        log.mock.calls.flat().some((value) => String(value).includes(syntheticInternalError)),
+      ).toBe(true);
     } finally {
       log.mockRestore();
     }
   });
 
   it('keeps the Off plugin identifier in one field when its icon uses the same key', async () => {
-    h.instanceCall.mockResolvedValue({ entries: [{ ...whatsapp, title: 'WhatsApp', icon: 'whatsapp', description: '' }] });
-    const inventory = await runWithBuildChannel('dev', () => orgPluginEntries({ orgId: 'org-a' } as App.Locals));
-    expect(inventory.offEntries).toEqual([{ pluginId: 'whatsapp', title: 'WhatsApp', description: '', orgEnabled: false }]);
+    h.instanceCall.mockResolvedValue({
+      entries: [{ ...whatsapp, title: 'WhatsApp', icon: 'whatsapp', description: '' }],
+    });
+    const inventory = await runWithBuildChannel('dev', () =>
+      orgPluginEntries({ orgId: 'org-a' } as App.Locals),
+    );
+    expect(inventory.offEntries).toEqual([
+      { pluginId: 'whatsapp', title: 'WhatsApp', description: '', orgEnabled: false },
+    ]);
   });
 
   it('reports an unknown switch without leaking the cause or calling the gateway', async () => {
     h.off.mockRejectedValue(new Error(syntheticInternalError));
     const response = await request();
     expect(await response.json()).toEqual({
-      entries: [], off: null, orgId: 'org-a', gatewayId: 'gateway-a', buildChannel: 'dev', error: 'plugin_state_unavailable',
+      entries: [],
+      off: null,
+      orgId: 'org-a',
+      gatewayId: 'gateway-a',
+      buildChannel: 'dev',
+      error: 'plugin_state_unavailable',
     });
     expect(h.instanceCall).not.toHaveBeenCalled();
   });
 
   it('returns an empty inventory without an active org', async () => {
     const response = await request(null);
-    expect(await response.json()).toEqual({ entries: [], off: [], orgId: null, gatewayId: null, buildChannel: 'dev' });
+    expect(await response.json()).toEqual({
+      entries: [],
+      off: [],
+      orgId: null,
+      gatewayId: null,
+      buildChannel: 'dev',
+    });
     expect(h.instanceCall).not.toHaveBeenCalled();
     expect(h.legacyList).not.toHaveBeenCalled();
   });

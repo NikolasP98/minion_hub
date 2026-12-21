@@ -6,12 +6,9 @@ import { orgPluginEntries } from './org-plugin-entries';
  * Shared by the generic `/plugins/[id]` route and the channels `/channels/[id]`
  * route so the 404 / org-disabled rules stay in one place.
  */
-export async function loadPluginControlCenter(
-  id: string,
-  locals: App.Locals,
-  origin: string,
-) {
-  const { entries, gatewayBaseUrl, orgId, gatewayId, buildChannel } = await orgPluginEntries(locals);
+export async function loadPluginControlCenter(id: string, locals: App.Locals, origin: string) {
+  const { entries, gatewayBaseUrl, orgId, gatewayId, buildChannel } =
+    await orgPluginEntries(locals);
   const entry = entries.find((e) => e.slot === 'plugins.controlCenter' && e.pluginId === id);
   if (!entry) {
     error(404, `Plugin control center not found: ${id}`);

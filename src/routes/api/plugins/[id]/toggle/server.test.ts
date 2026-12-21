@@ -22,7 +22,10 @@ const call = (target = { buildChannel: 'prd', gatewayId: 'gw-1' }) =>
   POST({
     locals: { user: { id: 'u', role: 'user' } },
     params: { id: 'whatsapp' },
-    request: new Request('http://x', { method: 'POST', body: JSON.stringify({ enabled: false, ...target }) }),
+    request: new Request('http://x', {
+      method: 'POST',
+      body: JSON.stringify({ enabled: false, ...target }),
+    }),
   } as unknown as Parameters<typeof POST>[0]);
 
 beforeEach(() => {
@@ -66,14 +69,17 @@ describe('POST /api/plugins/[id]/toggle (spec 045 N4)', () => {
   it.each([
     { buildChannel: 'prd', gatewayId: 'gw-1' },
     { buildChannel: 'dev', gatewayId: 'gw-old' },
-  ])('rejects stale target $buildChannel/$gatewayId before any switch write or RPC', async (target) => {
-    m.requireOrgCapability.mockResolvedValue(null);
-    const res = await runWithBuildChannel('dev', () => call(target));
-    expect(res.status).toBe(409);
-    expect(await res.json()).toEqual({ ok: false, code: 'gateway_changed' });
-    expect(m.setDisabled).not.toHaveBeenCalled();
-    expect(m.gatewayCall).not.toHaveBeenCalled();
-  });
+  ])(
+    'rejects stale target $buildChannel/$gatewayId before any switch write or RPC',
+    async (target) => {
+      m.requireOrgCapability.mockResolvedValue(null);
+      const res = await runWithBuildChannel('dev', () => call(target));
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ ok: false, code: 'gateway_changed' });
+      expect(m.setDisabled).not.toHaveBeenCalled();
+      expect(m.gatewayCall).not.toHaveBeenCalled();
+    },
+  );
 
   it('settings:manage is held by owner and admin, not by a member', async () => {
     const { defaultCaps, legacyRoleKey } = await vi.importActual<

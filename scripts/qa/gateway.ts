@@ -114,10 +114,11 @@ export function buildGatewayConfig(
     apiKey: opts.token,
     serverId: opts.serverId,
   };
-  const plugins = (base.plugins as {
-    allow?: string[];
-    entries?: Record<string, Record<string, unknown>>;
-  }) ?? {};
+  const plugins =
+    (base.plugins as {
+      allow?: string[];
+      entries?: Record<string, Record<string, unknown>>;
+    }) ?? {};
   const entries = { ...plugins.entries };
   const fixturePlugins = ['meta-graph', 'whatsapp'];
   for (const id of fixturePlugins) entries[id] = { ...entries[id], enabled: true };

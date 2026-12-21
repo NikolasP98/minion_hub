@@ -450,7 +450,9 @@ export async function getGatewayCredentialsById(
       tokenIv: gateway.tokenIv,
     })
     .from(gateway)
-    .where(and(eq(gateway.id, gatewayId), orgId === undefined ? undefined : eq(gateway.orgId, orgId)))
+    .where(
+      and(eq(gateway.id, gatewayId), orgId === undefined ? undefined : eq(gateway.orgId, orgId)),
+    )
     .limit(1);
   if (!row?.tokenCiphertext) return null;
   const token = row.tokenIv ? decrypt(row.tokenCiphertext, row.tokenIv) : row.tokenCiphertext;

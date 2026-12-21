@@ -42,7 +42,8 @@ export const PUT: RequestHandler = async ({ locals, params, request }) => {
   if (!ctx) throw error(404);
   try {
     const body = await request.json();
-    if (skippedProvisionFlags(body, await listOffPluginIds(ctx, ctx.gatewayId)).length) return pluginDisabledResponse();
+    if (skippedProvisionFlags(body, await listOffPluginIds(ctx, ctx.gatewayId)).length)
+      return pluginDisabledResponse();
     const id = await upsertProvisionConfig(ctx, params.id!, body);
     return json({ ok: true, id });
   } catch (e) {

@@ -20,7 +20,11 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
   const ctx = await getCoreCtx(locals);
   if (!ctx || !locals.tenantCtx) return pluginDisabledResponse();
   if (!params.id) throw error(400, 'missing id');
-  const b = (await request.json()) as { channel?: string; channelUserId?: string; displayName?: string };
+  const b = (await request.json()) as {
+    channel?: string;
+    channelUserId?: string;
+    displayName?: string;
+  };
   if (!b.channel || !b.channelUserId) throw error(400, 'channel + channelUserId required');
   try {
     await checkedChannelTarget(ctx, b.channel);

@@ -2,7 +2,12 @@
   import { subscribePluginsChanged } from '$lib/realtime/org-events';
   import { refreshPluginNav } from '$lib/state/plugin-nav.svelte';
 
-  let { orgId, profileId, crmView, simulation }: {
+  let {
+    orgId,
+    profileId,
+    crmView,
+    simulation,
+  }: {
     orgId?: string | null;
     profileId?: string | null;
     crmView: boolean;

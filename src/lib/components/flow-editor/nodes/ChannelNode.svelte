@@ -65,21 +65,21 @@
       {pluginNavState.off === null ? m.plugin_channels_unavailable() : m.plugin_flow_may_send()}
     </p>
   {:else}
-  <div class="flex items-center gap-1.5">
-    <span
-      class="text-[length:var(--font-size-telemetry)] font-medium px-1.5 py-0.5 rounded bg-[color-mix(in_srgb,var(--color-cyan)_15%,transparent)] text-[var(--color-cyan)] capitalize"
-    >
-      {channelLabel}
-    </span>
-    <span class="text-[length:var(--font-size-telemetry)] text-muted">
-      {destCount}
-      {m.flownode_destination({ count: destCount })}
-    </span>
-  </div>
-  {#if destCount === 0 || !data.channel}
-    <p class="text-[length:var(--font-size-telemetry)] text-[var(--color-warning-fg)]/80 mt-1">
-      {m.flownode_doubleClickPickChannelDestinations()}
-    </p>
-  {/if}
+    <div class="flex items-center gap-1.5">
+      <span
+        class="text-[length:var(--font-size-telemetry)] font-medium px-1.5 py-0.5 rounded bg-[color-mix(in_srgb,var(--color-cyan)_15%,transparent)] text-[var(--color-cyan)] capitalize"
+      >
+        {channelLabel}
+      </span>
+      <span class="text-[length:var(--font-size-telemetry)] text-muted">
+        {destCount}
+        {m.flownode_destination({ count: destCount })}
+      </span>
+    </div>
+    {#if destCount === 0 || !data.channel}
+      <p class="text-[length:var(--font-size-telemetry)] text-[var(--color-warning-fg)]/80 mt-1">
+        {m.flownode_doubleClickPickChannelDestinations()}
+      </p>
+    {/if}
   {/if}
 </div>

@@ -40,7 +40,12 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
-  import { isChannelOff, isPluginOff, pluginNavState, refreshPluginNav } from '$lib/state/plugin-nav.svelte';
+  import {
+    isChannelOff,
+    isPluginOff,
+    pluginNavState,
+    refreshPluginNav,
+  } from '$lib/state/plugin-nav.svelte';
   import { OffSendReceipts, postInteractiveMessage } from '$lib/chat/off-send-receipts.svelte';
   import SendReceipts from '$lib/components/conversation/SendReceipts.svelte';
   import { browser } from '$app/environment';
@@ -114,7 +119,8 @@
       admitted &&
       cache === scope &&
       cache.orgId === orgId &&
-      cache.viewerId === viewerId && cache.target === target
+      cache.viewerId === viewerId &&
+      cache.target === target
     );
   }
 
@@ -161,7 +167,12 @@
     const nextViewerId = viewerId;
     const nextTarget = target;
     untrack(() => {
-      if (scope.orgId === nextOrgId && scope.viewerId === nextViewerId && scope.target === nextTarget) return;
+      if (
+        scope.orgId === nextOrgId &&
+        scope.viewerId === nextViewerId &&
+        scope.target === nextTarget
+      )
+        return;
       scope = cacheFor(nextOrgId, nextViewerId, nextTarget);
       receipts.reset();
       deniedChannels.clear();
@@ -230,8 +241,14 @@
     applyOff();
     const owner = scope;
     void refreshPluginNav('background').then(() => {
-      if (isCurrent(owner) && pluginNavState.scope && pluginNavState.loaded &&
-        pluginNavState.off !== null && !pluginNavState.error) deniedChannels.delete(channel);
+      if (
+        isCurrent(owner) &&
+        pluginNavState.scope &&
+        pluginNavState.loaded &&
+        pluginNavState.off !== null &&
+        !pluginNavState.error
+      )
+        deniedChannels.delete(channel);
     });
   }
 
@@ -245,7 +262,12 @@
       if (res.status === 403) denyRead(cache);
       if (!res.ok) return;
       const rows = ((await res.json()).conversations ?? []) as RecentConversation[];
-      if (!isCurrent(cache) || !cache.requests.isLatest('conversations', requestId) || generation !== listGeneration) return;
+      if (
+        !isCurrent(cache) ||
+        !cache.requests.isLatest('conversations', requestId) ||
+        generation !== listGeneration
+      )
+        return;
       const page = rows.filter((row) => !channelOff(row.channel));
       // Replace the first page, keep any load-more tail (deduped — a thread that
       // moved up into page 1 is dropped from the tail).
@@ -278,8 +300,9 @@
       if (!res.ok) return;
       const page = ((await res.json()).conversations ?? []) as RecentConversation[];
       if (!isCurrent(cache) || generation !== listGeneration) return;
-      const fresh = page.filter((p) => !channelOff(p.channel) &&
-        !convos.some((c) => threadKey(c) === threadKey(p)));
+      const fresh = page.filter(
+        (p) => !channelOff(p.channel) && !convos.some((c) => threadKey(c) === threadKey(p)),
+      );
       convos = [...convos, ...fresh];
       hasMore = page.length === PAGE;
       cache.convos = convos;
@@ -307,13 +330,25 @@
       const res = await fetch(`/api/messages?${q}`, FRESH_READ);
       if (res.status === 403) denyRead(cache);
       if (res.status === 404) {
-        const body = await res.json().catch(() => null) as { code?: string } | null;
-        if (body?.code === 'plugin_disabled' && isCurrent(cache) && cache.requests.isLatest(key, requestId) && generation === listGeneration) authoritativeOff(c.channel);
+        const body = (await res.json().catch(() => null)) as { code?: string } | null;
+        if (
+          body?.code === 'plugin_disabled' &&
+          isCurrent(cache) &&
+          cache.requests.isLatest(key, requestId) &&
+          generation === listGeneration
+        )
+          authoritativeOff(c.channel);
       }
       if (!res.ok) return;
       const rows = ((await res.json()).messages ?? []) as OmnichatThreadMessage[];
       const asc = rows.slice().reverse();
-      if (!isCurrent(cache) || !cache.requests.isLatest(key, requestId) || generation !== listGeneration || channelOff(c.channel)) return;
+      if (
+        !isCurrent(cache) ||
+        !cache.requests.isLatest(key, requestId) ||
+        generation !== listGeneration ||
+        channelOff(c.channel)
+      )
+        return;
 
       // Merge against this conversation's cache, never whichever thread happens
       // to be visible after navigation while the request was in flight.
@@ -378,7 +413,12 @@
     thread = optimistic;
     draft = '';
     receipts.start(clientId, c.channel);
-    const outcome = await postInteractiveMessage('/api/messages/send', { channel: c.channel, chatId: c.chatId, text, clientId });
+    const outcome = await postInteractiveMessage('/api/messages/send', {
+      channel: c.channel,
+      chatId: c.chatId,
+      text,
+      clientId,
+    });
     if (!isCurrent(cache)) return;
     if (outcome.status === 'plugin_disabled') {
       refusedDrafts.set(key, text);
@@ -386,11 +426,14 @@
     }
     if (channelOff(c.channel)) receipts.detach(c.channel);
     if (receipts.finish(clientId, outcome)) return;
-    const settled = settleOptimisticMessage(cache.threads.get(key) ?? optimistic, clientId, outcome.status !== 'sent');
+    const settled = settleOptimisticMessage(
+      cache.threads.get(key) ?? optimistic,
+      clientId,
+      outcome.status !== 'sent',
+    );
     cache.threads.set(key, settled);
     if (selected && threadKey(selected) === key) thread = settled;
     if (outcome.status === 'sent') void refresh();
-
   }
 
   $effect(() => {
@@ -490,7 +533,9 @@
         {/if}
       {/if}
     </header>
-    {#if pluginNotice}<p class="t-caption px-3 py-2 text-muted-foreground">{m.plugin_channel_off()}</p>{/if}
+    {#if pluginNotice}<p class="t-caption px-3 py-2 text-muted-foreground">
+        {m.plugin_channel_off()}
+      </p>{/if}
     <SendReceipts lines={receipts.lines} />
 
     {#if selected && !channelOff(selected.channel)}
@@ -555,7 +600,8 @@
           <EmptyState title={m.omni_empty()} icon={MessagesSquare} compact />
         {/if}
         {#each visible.filter((row) => !channelOff(row.channel)) as c (`${c.channel}:${c.chatId}`)}
-          <div data-channel={c.channel}
+          <div
+            data-channel={c.channel}
             class="row"
             role="button"
             tabindex="0"

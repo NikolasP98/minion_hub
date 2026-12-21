@@ -28,13 +28,15 @@ export const GET: RequestHandler = async ({ locals }) => {
     ]);
     const hidden = new Set(offChannels(state.off));
     // Label preference: channel display name → hub user's name → raw channel id.
-    const identities = rows.filter((row) => !hidden.has(row.channel)).map((r) => ({
-      id: r.id,
-      channel: r.channel,
-      to: r.channelUserId,
-      displayName: r.displayName?.trim() || r.userName?.trim() || null,
-      verified: r.verifiedAt != null,
-    }));
+    const identities = rows
+      .filter((row) => !hidden.has(row.channel))
+      .map((r) => ({
+        id: r.id,
+        channel: r.channel,
+        to: r.channelUserId,
+        displayName: r.displayName?.trim() || r.userName?.trim() || null,
+        verified: r.verifiedAt != null,
+      }));
     return json({ identities });
   } catch (e) {
     console.error('[GET /api/channels/identities]', e);

@@ -222,9 +222,18 @@
       {m.provision_channels()}
     </h3>
     <div class="space-y-2">
-      {#if !isChannelOff('whatsapp')}<Checkbox label="WhatsApp" bind:checked={provisionState.config.enableWhatsapp} />{/if}
-      {#if !isChannelOff('telegram')}<Checkbox label="Telegram" bind:checked={provisionState.config.enableTelegram} />{/if}
-      {#if !isChannelOff('discord')}<Checkbox label="Discord" bind:checked={provisionState.config.enableDiscord} />{/if}
+      {#if !isChannelOff('whatsapp')}<Checkbox
+          label="WhatsApp"
+          bind:checked={provisionState.config.enableWhatsapp}
+        />{/if}
+      {#if !isChannelOff('telegram')}<Checkbox
+          label="Telegram"
+          bind:checked={provisionState.config.enableTelegram}
+        />{/if}
+      {#if !isChannelOff('discord')}<Checkbox
+          label="Discord"
+          bind:checked={provisionState.config.enableDiscord}
+        />{/if}
     </div>
   </div>
 

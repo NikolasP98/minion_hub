@@ -44,10 +44,13 @@ export const GET: RequestHandler = async ({ locals, url }) => {
   let base: string;
   try {
     const { target, off } = await resolveOrgPluginState(ctx);
-    if (off.includes(pluginId)) return json({ ok: false, error: 'plugin_disabled' }, { status: 404 });
+    if (off.includes(pluginId))
+      return json({ ok: false, error: 'plugin_disabled' }, { status: 404 });
     if (!subpath) return json({ ok: false, error: 'invalid pluginId or subpath' }, { status: 400 });
     rejectSimulatedDelegation();
-    base = target ? toHttpUrl(target.url).replace(/\/+$/, '') : await getGatewayHttpUrlForUser(profileId, ctx.tenantId);
+    base = target
+      ? toHttpUrl(target.url).replace(/\/+$/, '')
+      : await getGatewayHttpUrlForUser(profileId, ctx.tenantId);
   } catch {
     return json({ ok: false, error: 'no gateway configured' }, { status: 502 });
   }

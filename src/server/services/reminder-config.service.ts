@@ -95,13 +95,15 @@ export async function saveReminderConfig(
       })
       .onConflictDoUpdate({
         target: schedReminderConfig.orgId,
-        setWhere: checked && and(
-          eq(schedReminderConfig.enabled, checked.enabled),
-          eq(schedReminderConfig.channel, checked.channel),
-          sql`${schedReminderConfig.accountId} is not distinct from ${checked.accountId}`,
-          sql`${schedReminderConfig.stages} is not distinct from ${checked.stages == null ? null : JSON.stringify(checked.stages)}::jsonb`,
-          sql`${schedReminderConfig.channels} is not distinct from ${checked.channels == null ? null : JSON.stringify(checked.channels)}::jsonb`,
-        ),
+        setWhere:
+          checked &&
+          and(
+            eq(schedReminderConfig.enabled, checked.enabled),
+            eq(schedReminderConfig.channel, checked.channel),
+            sql`${schedReminderConfig.accountId} is not distinct from ${checked.accountId}`,
+            sql`${schedReminderConfig.stages} is not distinct from ${checked.stages == null ? null : JSON.stringify(checked.stages)}::jsonb`,
+            sql`${schedReminderConfig.channels} is not distinct from ${checked.channels == null ? null : JSON.stringify(checked.channels)}::jsonb`,
+          ),
         set: {
           ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
           ...(patch.stages !== undefined ? { stages: patch.stages } : {}),
@@ -120,7 +122,8 @@ export async function saveReminderConfig(
           ...(patch.testPhones !== undefined ? { testPhones: patch.testPhones } : {}),
           updatedAt: new Date(),
         },
-      }).returning({ orgId: schedReminderConfig.orgId }),
+      })
+      .returning({ orgId: schedReminderConfig.orgId }),
   );
   return rows.length !== 0;
 }

@@ -190,14 +190,16 @@ export async function updateDoor(
       tx
         .update(crmDoors)
         .set(set)
-        .where(and(
-          eq(crmDoors.id, id),
-          eq(crmDoors.orgId, ctx.tenantId),
-          expected ? eq(crmDoors.active, expected.active) : undefined,
-          expected
-            ? sql`${crmDoors.followUp} is not distinct from ${expected.followUp == null ? null : JSON.stringify(expected.followUp)}::jsonb`
-            : undefined,
-        ))
+        .where(
+          and(
+            eq(crmDoors.id, id),
+            eq(crmDoors.orgId, ctx.tenantId),
+            expected ? eq(crmDoors.active, expected.active) : undefined,
+            expected
+              ? sql`${crmDoors.followUp} is not distinct from ${expected.followUp == null ? null : JSON.stringify(expected.followUp)}::jsonb`
+              : undefined,
+          ),
+        )
         .returning(),
     );
     return d ? toRow(d) : null;

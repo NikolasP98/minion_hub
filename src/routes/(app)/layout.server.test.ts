@@ -1,10 +1,12 @@
 import { inactiveSimulation } from '$lib/role-simulation';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 const telemetry = vi.hoisted(() => ({ capture: vi.fn() }));
-const pluginState = vi.hoisted(() => vi.fn(async () => ({
-  target: { gatewayId: 'gw-1', channel: 'prd' },
-  off: ['whatsapp'],
-})));
+const pluginState = vi.hoisted(() =>
+  vi.fn(async () => ({
+    target: { gatewayId: 'gw-1', channel: 'prd' },
+    off: ['whatsapp'],
+  })),
+);
 vi.mock('$app/environment', () => ({ building: false, dev: false, browser: false }));
 vi.mock('$env/dynamic/public', () => ({ env: { PUBLIC_POSTHOG_KEY: 'synthetic-test-key' } }));
 vi.mock('posthog-node', () => ({

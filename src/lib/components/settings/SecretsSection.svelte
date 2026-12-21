@@ -35,7 +35,9 @@
   let vaultUnavailable = $state(false);
   let editing = $state<EditTarget | null>(null);
 
-  const visibleSecrets = $derived(secrets.filter((secret) => !secret.ownerPlugin || !isPluginOff(secret.ownerPlugin)));
+  const visibleSecrets = $derived(
+    secrets.filter((secret) => !secret.ownerPlugin || !isPluginOff(secret.ownerPlugin)),
+  );
   const statics = $derived(visibleSecrets.filter((s) => s.kind === 'static'));
   const dynamics = $derived(visibleSecrets.filter((s) => s.kind === 'dynamic'));
 

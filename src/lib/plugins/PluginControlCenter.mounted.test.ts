@@ -30,7 +30,11 @@ afterEach(() => {
 it('mounts the plugin iframe with an empty authToken and fetches no token', async () => {
   const fetchSpy = vi.fn(async (_url: RequestInfo | URL) => new Response('{}'));
   vi.stubGlobal('fetch', fetchSpy);
-  const scope = { orgId: 'fixture-org', gatewayId: 'fixture-gateway', buildChannel: 'dev' } as const;
+  const scope = {
+    orgId: 'fixture-org',
+    gatewayId: 'fixture-gateway',
+    buildChannel: 'dev',
+  } as const;
   pluginNavState.scope = scope;
   pluginNavState.off = [];
   const { container } = render(PluginControlCenter, {

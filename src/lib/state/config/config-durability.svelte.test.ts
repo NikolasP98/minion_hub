@@ -17,8 +17,12 @@ beforeEach(() => {
 });
 describe('gateway autosave acknowledgement', () => {
   it('W0-8 drops a staged Off channel before config.patch while saving its sibling edit', async () => {
-    configState.original = { channels: { whatsapp: { label: 'saved' }, telegram: { label: 'saved' } } };
-    configState.current = { channels: { whatsapp: { label: 'new-wa' }, telegram: { label: 'new-tg' } } };
+    configState.original = {
+      channels: { whatsapp: { label: 'saved' }, telegram: { label: 'saved' } },
+    };
+    configState.current = {
+      channels: { whatsapp: { label: 'new-wa' }, telegram: { label: 'new-tg' } },
+    };
     pluginNavState.off = ['whatsapp'];
     mocks.send.mockResolvedValue({ config: { name: 'after' }, hash: 'hash-b', schema: {} });
     await save({ silent: true });

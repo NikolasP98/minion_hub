@@ -85,12 +85,21 @@ export const PUT: RequestHandler = async ({ locals, request }) => {
     ...(b.negationWaitHours !== undefined ? { negationWaitHours: b.negationWaitHours } : {}),
     ...(testPhones !== undefined ? { testPhones } : {}),
   };
-  const previous = patch.enabled === true || patch.channels || patch.stages ||
-    patch.channel !== undefined || patch.accountId !== undefined ? await getReminderConfig(ctx) : undefined;
+  const previous =
+    patch.enabled === true ||
+    patch.channels ||
+    patch.stages ||
+    patch.channel !== undefined ||
+    patch.accountId !== undefined
+      ? await getReminderConfig(ctx)
+      : undefined;
   if (previous) {
-    if (!(await automationChannelsAllowed(ctx, reminderChannelsNewlyArmed(previous, patch)))) return pluginDisabledResponse();
+    if (!(await automationChannelsAllowed(ctx, reminderChannelsNewlyArmed(previous, patch))))
+      return pluginDisabledResponse();
   }
-  const saved = previous ? await saveReminderConfig(ctx, patch, previous) : await saveReminderConfig(ctx, patch);
+  const saved = previous
+    ? await saveReminderConfig(ctx, patch, previous)
+    : await saveReminderConfig(ctx, patch);
   if (saved === false) return json({ code: 'reminder_config_changed' }, { status: 409 });
   return json({ ok: true });
 };

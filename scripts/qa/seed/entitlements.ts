@@ -17,6 +17,9 @@ export async function seed(ctx: SeedContext): Promise<void> {
     on conflict (org_id) do update set plan_key = excluded.plan_key, set_note = excluded.set_note
   `;
   register('entitlements.org.premium', { table: 'org_plans', where: { org_id: ORG_BUSINESS } });
-  register('entitlements.org.plugins-off', { table: 'org_plans', where: { org_id: PLUGINS_OFF_ORG } });
+  register('entitlements.org.plugins-off', {
+    table: 'org_plans',
+    where: { org_id: PLUGINS_OFF_ORG },
+  });
   register('entitlements.org.base', { table: 'org_plans', where: { org_id: ORG_MODULES_OFF } });
 }

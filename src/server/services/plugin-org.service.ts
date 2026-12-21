@@ -7,7 +7,9 @@ import type { GatewayChannel } from './gateway.pg.service';
 import { pluginForChannel } from '$lib/plugins/channel-plugin';
 
 export class PluginDisabledError extends Error {
-  constructor() { super('plugin_disabled'); }
+  constructor() {
+    super('plugin_disabled');
+  }
 }
 
 /**
@@ -44,11 +46,13 @@ export async function listOffPluginIds(
     tx
       .select({ pluginId: pluginOrgDisabled.pluginId })
       .from(pluginOrgDisabled)
-      .where(and(
-        eq(pluginOrgDisabled.orgId, ctx.tenantId),
-        eq(pluginOrgDisabled.gatewayId, gatewayId),
-        eq(pluginOrgDisabled.disabled, true),
-      )),
+      .where(
+        and(
+          eq(pluginOrgDisabled.orgId, ctx.tenantId),
+          eq(pluginOrgDisabled.gatewayId, gatewayId),
+          eq(pluginOrgDisabled.disabled, true),
+        ),
+      ),
   );
   return rows.map(({ pluginId }) => pluginId);
 }
@@ -69,7 +73,7 @@ export async function assertChannelOn(
   gatewayId: string | null,
 ): Promise<void> {
   const pluginId = pluginForChannel(channel);
-  if (gatewayId && pluginId && await isPluginDisabledForOrg(ctx, gatewayId, pluginId)) {
+  if (gatewayId && pluginId && (await isPluginDisabledForOrg(ctx, gatewayId, pluginId))) {
     throw new PluginDisabledError();
   }
 }

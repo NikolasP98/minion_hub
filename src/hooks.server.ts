@@ -652,7 +652,8 @@ const finishApp: Handle = async ({ event, resolve }) => {
   // same guard itself); request classification is defense in depth on top of that.
   // Existing per-route pulse guards stay in place until this hook has soaked
   // (belt-and-suspenders).
-  if (channelActionWithNoOrg(event.locals, path, event.request.method)) return pluginDisabledResponse();
+  if (channelActionWithNoOrg(event.locals, path, event.request.method))
+    return pluginDisabledResponse();
   const guard = await prepareRouteGuard(event);
   await applyModuleAvailabilityGuard(event, guard?.path);
   await applyRouteAccessGuard(event, guard);
@@ -661,14 +662,22 @@ const finishApp: Handle = async ({ event, resolve }) => {
   // Apply its plugin guard here as well so a direct document gets the same status.
   if (!event.isDataRequest && event.request.method === 'GET') {
     const route = event.route.id;
-    if (route === '/(app)/plugins/[id]' || route === '/(app)/channels/[id]' ||
-        route === '/(app)/channels/whatsapp/diagnostics') {
-      if (route !== '/(app)/plugins/[id]' && event.locals.entitlements &&
-          !event.locals.entitlements.features.includes('ai')) throw error(404, 'Not found');
+    if (
+      route === '/(app)/plugins/[id]' ||
+      route === '/(app)/channels/[id]' ||
+      route === '/(app)/channels/whatsapp/diagnostics'
+    ) {
+      if (
+        route !== '/(app)/plugins/[id]' &&
+        event.locals.entitlements &&
+        !event.locals.entitlements.features.includes('ai')
+      )
+        throw error(404, 'Not found');
       await loadPluginControlCenter(event.params.id ?? 'whatsapp', event.locals, event.url.origin);
     } else if (route === '/(app)/channels/whatsapp') {
       const ctx = await getCoreCtx(event.locals);
-      if (ctx && (await resolveOrgPluginState(ctx)).off.includes('whatsapp')) throw error(404, 'Not found');
+      if (ctx && (await resolveOrgPluginState(ctx)).off.includes('whatsapp'))
+        throw error(404, 'Not found');
     }
   }
 

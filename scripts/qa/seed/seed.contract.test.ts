@@ -71,12 +71,14 @@ describe.skipIf(!dbUrl)('QA seed matrix contract', () => {
       where org_id = ${orgB} and ((role_key = 'staff' and module = 'crm')
         or (role_key = 'admin' and module in ('settings', 'users'))
         or (role_key = 'manager' and module = 'crm'))`;
-    expect(grants).toEqual(expect.arrayContaining([
-      expect.objectContaining({ role_key: 'staff', module: 'crm', can_view: false }),
-      expect.objectContaining({ role_key: 'manager', module: 'crm', can_view: true }),
-      expect.objectContaining({ role_key: 'admin', module: 'settings', can_manage: true }),
-      expect.objectContaining({ role_key: 'admin', module: 'users', can_manage: true }),
-    ]));
+    expect(grants).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ role_key: 'staff', module: 'crm', can_view: false }),
+        expect.objectContaining({ role_key: 'manager', module: 'crm', can_view: true }),
+        expect.objectContaining({ role_key: 'admin', module: 'settings', can_manage: true }),
+        expect.objectContaining({ role_key: 'admin', module: 'users', can_manage: true }),
+      ]),
+    );
     const accounts = await sql<{ org_id: string; account_id: string }[]>`
       select distinct org_id, account_id from messages where org_id = any(${orgs}::text[])
         and client_id like 'qa-plugin-off-%' and channel = 'whatsapp'`;

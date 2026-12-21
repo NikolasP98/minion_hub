@@ -25,8 +25,14 @@ export function pluginProofAccount(org: PluginProofOrg, channel: PluginProofChan
   return `qa-plugin-off-${org}-${channel}`;
 }
 
-export function pluginProofChat(org: PluginProofOrg, channel: PluginProofChannel, i: number): string {
+export function pluginProofChat(
+  org: PluginProofOrg,
+  channel: PluginProofChannel,
+  i: number,
+): string {
   const area = org === 'on' ? '202' : '415';
   const line = 100 + i;
-  return channel === 'whatsapp' ? `1${area}555${line.toString().padStart(4, '0')}@s.whatsapp.net` : `9999${area}${line}`;
+  return channel === 'whatsapp'
+    ? `1${area}555${line.toString().padStart(4, '0')}@s.whatsapp.net`
+    : `9999${area}${line}`;
 }

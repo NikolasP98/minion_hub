@@ -2,8 +2,18 @@ import { unflatten } from 'devalue';
 import { ROUTE_DESIGN_BY_PATTERN } from '../../src/lib/routes/route-design-manifest';
 
 const schemas = [
-  'ui-list', 'layout', 'settings-plugins', 'crm-contact', 'crm-dashboard', 'server-channels',
-  'server-channel', 'dev-copies', 'accounts', 'picker', 'follow-up', 'stats',
+  'ui-list',
+  'layout',
+  'settings-plugins',
+  'crm-contact',
+  'crm-dashboard',
+  'server-channels',
+  'server-channel',
+  'dev-copies',
+  'accounts',
+  'picker',
+  'follow-up',
+  'stats',
 ] as const;
 type Schema = (typeof schemas)[number];
 export type Observation = {
@@ -16,7 +26,11 @@ export type Observation = {
 type Identity = Pick<Observation, 'org' | 'profile'>;
 export type PageCell = { path: string; state: 'on' | 'off'; status: number };
 
-const offPages = new Set(['/plugins/whatsapp', '/channels/whatsapp', '/channels/whatsapp/diagnostics']);
+const offPages = new Set([
+  '/plugins/whatsapp',
+  '/channels/whatsapp',
+  '/channels/whatsapp/diagnostics',
+]);
 
 export function validatePageCells(cells: ReadonlyArray<PageCell>) {
   if (!cells.length) throw new Error('No browser page cells');
@@ -50,7 +64,8 @@ function findWhatsApp(value: unknown, path = '', seen = new Set<object>()): stri
   }
   if (!value || typeof value !== 'object' || seen.has(value)) return [];
   const ancestors = new Set(seen).add(value);
-  if (Array.isArray(value)) return value.flatMap((item) => findWhatsApp(item, path + '[]', ancestors));
+  if (Array.isArray(value))
+    return value.flatMap((item) => findWhatsApp(item, path + '[]', ancestors));
   return Object.entries(value).flatMap(([key, item]) => {
     const property = path ? `${path}.${key}` : key;
     return [...(isWhatsApp(key) ? [property] : []), ...findWhatsApp(item, property, ancestors)];
@@ -62,21 +77,27 @@ export function checkPluginOffEvidence(
   tenants: { A: Identity; B: Identity },
   storedDuringOffId: string,
 ) {
-  if (!storedDuringOffId || tenants.A.org === tenants.B.org) throw new Error('Distinct QA fixture identities required');
+  if (!storedDuringOffId || tenants.A.org === tenants.B.org)
+    throw new Error('Distinct QA fixture identities required');
   for (const [side, identity] of Object.entries(tenants)) {
     const off = side === 'B';
     for (const schema of schemas) {
       const fail = (why: string): never => {
         throw new Error(`${schema} for ${identity.org}/${identity.profile}: ${why}`);
       };
-      const matching = records.filter((record) =>
-        record.schema === schema && record.org === identity.org && record.profile === identity.profile);
+      const matching = records.filter(
+        (record) =>
+          record.schema === schema &&
+          record.org === identity.org &&
+          record.profile === identity.profile,
+      );
       if (!matching.length) fail('expected authenticated response was not observed');
       for (const { data, status } of matching) {
         const typedRefusal = off && (schema === 'server-channel' || schema === 'dev-copies');
         if (status !== (typedRefusal ? 404 : 200)) fail(`unexpected HTTP status ${status}`);
         if (typedRefusal) {
-          if (!contains(data, 'code', 'plugin_disabled')) fail('missing typed plugin_disabled refusal');
+          if (!contains(data, 'code', 'plugin_disabled'))
+            fail('missing typed plugin_disabled refusal');
           const forbidden = findWhatsApp(data);
           if (forbidden.length) fail(`unexpected structured value at ${forbidden[0]}`);
           continue;
@@ -111,8 +132,14 @@ export function checkPluginOffEvidence(
           case 'crm-contact':
             need('crm.identities[].channel');
             need('crm.timeline[].channel');
-            if (off && !at(data, ['crm', 'timeline', '[]']).some((row) =>
-              contains(row, 'channel', 'whatsapp') && contains(row, 'source_id', storedDuringOffId))) {
+            if (
+              off &&
+              !at(data, ['crm', 'timeline', '[]']).some(
+                (row) =>
+                  contains(row, 'channel', 'whatsapp') &&
+                  contains(row, 'source_id', storedDuringOffId),
+              )
+            ) {
               fail(`WhatsApp record ${storedDuringOffId} stored during Off is absent`);
             }
             permittedOff = ['crm.identities[].channel', 'crm.timeline[].channel'];
@@ -136,12 +163,14 @@ export function checkPluginOffEvidence(
             requireArray('scope.added');
             requireArray('scope.available');
             need('scope.added[].channel', !off);
-            if (!contains(data, 'scope.added[].channel', 'telegram')) fail('missing Telegram CRM account');
+            if (!contains(data, 'scope.added[].channel', 'telegram'))
+              fail('missing Telegram CRM account');
             break;
           case 'picker':
             requireArray('identities');
             need('identities[].channel', !off);
-            if (!contains(data, 'identities[].channel', 'telegram')) fail('missing Telegram identity');
+            if (!contains(data, 'identities[].channel', 'telegram'))
+              fail('missing Telegram identity');
             break;
           case 'follow-up':
             requireArray('accounts');
@@ -155,8 +184,10 @@ export function checkPluginOffEvidence(
             }
             break;
           case 'stats':
-            if (!at(data, ['persisted']).some((count) => typeof count === 'number' && count > 0) ||
-                !at(data, ['latestPersistedAt']).some((date) => typeof date === 'number' && date > 0)) {
+            if (
+              !at(data, ['persisted']).some((count) => typeof count === 'number' && count > 0) ||
+              !at(data, ['latestPersistedAt']).some((date) => typeof date === 'number' && date > 0)
+            ) {
               fail('missing retained WhatsApp ingest counts');
             }
             break;
@@ -192,16 +223,20 @@ export async function decodePageBranches(input: string | Array<PageNode | null>)
     }
     if (!main || !Array.isArray(main.nodes)) throw new Error('SvelteKit data record absent');
     function decode(data: unknown): unknown {
-      if (!Array.isArray(data) && typeof data !== 'number') throw new Error('Invalid SvelteKit data');
+      if (!Array.isArray(data) && typeof data !== 'number')
+        throw new Error('Invalid SvelteKit data');
       return unflatten(data, {
         Promise: (id: string) => {
           const chunk = chunks.get(id);
-          if (!chunk || 'error' in chunk) throw new Error(`Streamed record ${id} missing or rejected`);
+          if (!chunk || 'error' in chunk)
+            throw new Error(`Streamed record ${id} missing or rejected`);
           return decode(chunk.data);
         },
       });
     }
-    nodes = main.nodes.map((node) => node?.type === 'data' ? { ...node, data: decode(node.data) } : null);
+    nodes = main.nodes.map((node) =>
+      node?.type === 'data' ? { ...node, data: decode(node.data) } : null,
+    );
   } else {
     nodes = input;
   }
@@ -214,5 +249,7 @@ async function settle(input: unknown): Promise<unknown> {
   if (Array.isArray(value)) return Promise.all(value.map(settle));
   if (!value || Object.getPrototypeOf(value) !== Object.prototype) return value;
   const entries = Object.entries(value as Record<string, unknown>);
-  return Object.fromEntries(await Promise.all(entries.map(async ([key, item]) => [key, await settle(item)])));
+  return Object.fromEntries(
+    await Promise.all(entries.map(async ([key, item]) => [key, await settle(item)])),
+  );
 }

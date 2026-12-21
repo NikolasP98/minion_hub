@@ -331,15 +331,25 @@
   }
 
   async function stop(id: string) {
-    await mutateRule('save', `/api/notifications/rules/${id}`, {
-      method: 'PATCH',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ enabled: false }),
-    }, () => { if (editId === id) reset(); });
+    await mutateRule(
+      'save',
+      `/api/notifications/rules/${id}`,
+      {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ enabled: false }),
+      },
+      () => {
+        if (editId === id) reset();
+      },
+    );
   }
 
   $effect.pre(() => {
-    if (formOwnerKey !== null && (isChannelOff(channel) || (!channel && availableChannels.length))) {
+    if (
+      formOwnerKey !== null &&
+      (isChannelOff(channel) || (!channel && availableChannels.length))
+    ) {
       untrack(reset);
     }
   });
@@ -431,8 +441,10 @@
     <label class="row"><input type="checkbox" bind:checked={enabled} /> {m.notif_enabled()}</label>
     {#if err}<p class="err">{err}</p>{/if}
     <div class="actions">
-      <Button onclick={save} disabled={busy || mutationBlocked || !name.trim() || !channel} loading={busy}
-        >{editId ? m.notif_updateRule() : m.notif_createRule()}</Button
+      <Button
+        onclick={save}
+        disabled={busy || mutationBlocked || !name.trim() || !channel}
+        loading={busy}>{editId ? m.notif_updateRule() : m.notif_createRule()}</Button
       >
       {#if editId}<Button variant="ghost" disabled={busy} onclick={() => void cancelEdit()}
           >{m.common_cancel()}</Button
@@ -465,11 +477,19 @@
         {/if}
         <div class="spacer"></div>
         {#if !off}
-          <Button size="sm" variant="ghost" disabled={busy || mutationBlocked}
-            onclick={(event) => loadRule(r, event)}>{m.common_edit()}</Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy || mutationBlocked}
+            onclick={(event) => loadRule(r, event)}>{m.common_edit()}</Button
+          >
         {:else if r.enabled}
-          <Button size="sm" variant="ghost" disabled={busy || mutationBlocked}
-            onclick={() => stop(r.id)}>{m.plugin_stop_sender()}</Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy || mutationBlocked}
+            onclick={() => stop(r.id)}>{m.plugin_stop_sender()}</Button
+          >
         {/if}
         <Button
           size="sm"

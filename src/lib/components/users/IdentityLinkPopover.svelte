@@ -18,7 +18,10 @@
     if (!channels.some((candidate) => candidate === channel)) channel = channels[0] ?? '';
   });
   $effect(() => {
-    if (channel) { requestId = null; code = ''; }
+    if (channel) {
+      requestId = null;
+      code = '';
+    }
   });
   let channelUserId = $state('');
   let displayName = $state('');

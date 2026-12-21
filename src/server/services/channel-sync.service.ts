@@ -116,9 +116,13 @@ export async function importGatewayChannels(ctx: ServerCtx) {
   const config = unwrapConfigSnapshot<GatewayConfig>(snap);
   const eligible = gatewayConfigToChannelRows(config, ctx.tenantId);
   const rows = eligible.filter(({ channel }) => !excluded.has(channel.type));
-  const skipped = eligible.filter(({ channel }) => excluded.has(channel.type)).map(({ channel }) => ({
-    type: channel.type, accountId: channel.accountId, code: 'plugin_disabled' as const,
-  }));
+  const skipped = eligible
+    .filter(({ channel }) => excluded.has(channel.type))
+    .map(({ channel }) => ({
+      type: channel.type,
+      accountId: channel.accountId,
+      code: 'plugin_disabled' as const,
+    }));
 
   if (rows.length) {
     await withOrgCore(ctx, (tx) => writeChannelRows(tx, ctx.tenantId, ctx.gatewayId, rows));

@@ -2,13 +2,21 @@ import { sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { withOrgCore } from '$server/db/with-org-core';
 import type { CoreCtx } from '$server/auth/core-ctx';
-import { findOrgGatewayRpc, resolveOrgGatewayRpc, type OrgGatewayRpc } from '$lib/server/gateway-rpc';
+import {
+  findOrgGatewayRpc,
+  resolveOrgGatewayRpc,
+  type OrgGatewayRpc,
+} from '$lib/server/gateway-rpc';
 import { currentBuildChannel } from '$server/gateway-channel';
 import { parseWhatsAppRecipient } from '$lib/whatsapp/recipient';
 import { insertMessages, listScopedWhatsAppThread, type IngestRow } from './messages.service';
 import { maskAccountId, usableWhatsAppAccounts } from './crm-channels.service';
 import { isPluginDisabledForOrg } from './plugin-org.service';
-import { classifySendResult, type SendCallResult, type SendClassification } from './whatsapp-send-classify';
+import {
+  classifySendResult,
+  type SendCallResult,
+  type SendClassification,
+} from './whatsapp-send-classify';
 import { claimPageSend, finalizePageSend } from './whatsapp-send-ledger';
 
 /** The gateway accepted the message but the timeline (ledger) insert failed: it WAS sent. */
@@ -20,7 +28,9 @@ export class SentNotRecordedError extends Error {
 }
 
 export class SendTargetChangedError extends Error {
-  constructor() { super('gateway_changed'); }
+  constructor() {
+    super('gateway_changed');
+  }
 }
 
 export class InteractiveDispatchError extends Error {
@@ -29,7 +39,10 @@ export class InteractiveDispatchError extends Error {
   }
 }
 
-async function resolveSendGateway(orgId: string, expectedGatewayId?: string | null): Promise<OrgGatewayRpc> {
+async function resolveSendGateway(
+  orgId: string,
+  expectedGatewayId?: string | null,
+): Promise<OrgGatewayRpc> {
   if (expectedGatewayId === undefined) return resolveOrgGatewayRpc(orgId);
   const gateway = await findOrgGatewayRpc(orgId);
   if ((gateway?.gatewayId ?? null) !== expectedGatewayId) throw new SendTargetChangedError();
@@ -159,7 +172,13 @@ export async function sendContactMessage(
  */
 export async function sendConversationMessage(
   ctx: CoreCtx,
-  args: { channel: string; chatId: string; text: string; clientId?: string; expectedGatewayId?: string | null },
+  args: {
+    channel: string;
+    chatId: string;
+    text: string;
+    clientId?: string;
+    expectedGatewayId?: string | null;
+  },
 ): Promise<{ ok: true }> {
   const body = args.text.trim();
   if (!body) throw new Error('Message text is required');

@@ -27,9 +27,13 @@ export const load: LayoutServerLoad = async ({ locals }) => {
   try {
     const inventory = await orgPluginEntries(locals);
     all = inventory.entries;
-    pluginInventoryScope = inventory.orgId ? {
-      orgId: inventory.orgId, gatewayId: inventory.gatewayId, buildChannel: inventory.buildChannel,
-    } : null;
+    pluginInventoryScope = inventory.orgId
+      ? {
+          orgId: inventory.orgId,
+          gatewayId: inventory.gatewayId,
+          buildChannel: inventory.buildChannel,
+        }
+      : null;
     gatewayUnavailable = Boolean(inventory.error);
   } catch (e) {
     gatewayUnavailable = true;

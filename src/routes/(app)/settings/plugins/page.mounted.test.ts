@@ -12,12 +12,18 @@ const nav = vi.hoisted(() => ({
   invalidateAll: vi.fn(async () => {}),
 }));
 vi.mock('$app/navigation', () => nav);
-vi.mock('$lib/plugins/PluginIframe.svelte', () => import('../../../../../tests/fixtures/plugin-off/PluginFrameStub.svelte'));
+vi.mock(
+  '$lib/plugins/PluginIframe.svelte',
+  () => import('../../../../../tests/fixtures/plugin-off/PluginFrameStub.svelte'),
+);
 vi.mock('$lib/services/gateway/platform-admin-methods', async (original) => ({
-  ...await original<typeof import('$lib/services/gateway/platform-admin-methods')>(),
+  ...(await original<typeof import('$lib/services/gateway/platform-admin-methods')>()),
   gatewayMethodAllowed: () => true,
 }));
-const navStore = vi.hoisted(() => ({ setPluginEnabled: vi.fn(), refreshPluginNav: vi.fn(async () => {}) }));
+const navStore = vi.hoisted(() => ({
+  setPluginEnabled: vi.fn(),
+  refreshPluginNav: vi.fn(async () => {}),
+}));
 vi.mock('$lib/state/plugin-nav.svelte', async (load) => ({
   ...(await load<typeof import('$lib/state/plugin-nav.svelte')>()),
   setPluginEnabled: navStore.setPluginEnabled,
@@ -102,7 +108,12 @@ describe('Settings → Plugins toggle (spec 208)', () => {
 
   it('shows a retained Meta enable switch with the dev gateway label while Meta is off', async () => {
     pluginNavState.off = ['meta-graph'];
-    const off = { pluginId: 'meta-graph', title: 'Meta', description: 'Meta settings', orgEnabled: false };
+    const off = {
+      pluginId: 'meta-graph',
+      title: 'Meta',
+      description: 'Meta settings',
+      orgEnabled: false,
+    };
     render(PluginsPage, { props: { data: { ...data([]), offEntries: [off] } as never } });
     await settle();
     expect(screen.getByLabelText(`${m.pluginsPage_enable()} Meta`)).toBeEnabled();
@@ -117,12 +128,19 @@ describe('Settings → Plugins toggle (spec 208)', () => {
     await settle();
     const initialFrame = view.container.querySelector('[data-fixture-frame="meta-graph"]');
     expect(initialFrame).not.toBeNull();
-    await view.rerender({ data: { ...first, entries: [], error: 'plugin_inventory_unavailable' } as never });
+    await view.rerender({
+      data: { ...first, entries: [], error: 'plugin_inventory_unavailable' } as never,
+    });
     await settle();
     expect(view.container.querySelector('[data-fixture-frame="meta-graph"]')).toBe(initialFrame);
-    await view.rerender({ data: {
-      ...first, gatewayId: 'gw-replacement', entries: [], error: 'plugin_inventory_unavailable',
-    } as never });
+    await view.rerender({
+      data: {
+        ...first,
+        gatewayId: 'gw-replacement',
+        entries: [],
+        error: 'plugin_inventory_unavailable',
+      } as never,
+    });
     await settle();
     expect(view.container.querySelector('[data-fixture-frame="meta-graph"]')).toBeNull();
     expect(initialFrame?.isConnected).toBe(false);
@@ -132,9 +150,11 @@ describe('Settings → Plugins toggle (spec 208)', () => {
     pluginNavState.scope = { orgId: 'org-a', gatewayId: 'gw-a', buildChannel: 'dev' };
     pluginNavState.off = ['whatsapp'];
     pluginNavState.moduleFlags = { ads: false };
-    const view = render(PluginsPage, { props: {
-      data: data([entry('meta-graph', 'Meta'), entry('whatsapp', 'WhatsApp')]) as never,
-    } });
+    const view = render(PluginsPage, {
+      props: {
+        data: data([entry('meta-graph', 'Meta'), entry('whatsapp', 'WhatsApp')]) as never,
+      },
+    });
     await settle();
     expect(view.container.querySelector('[data-fixture-frame="meta-graph"]')).not.toBeNull();
     expect(view.container.querySelector('[data-fixture-frame="whatsapp"]')).toBeNull();
@@ -144,21 +164,28 @@ describe('Settings → Plugins toggle (spec 208)', () => {
     pluginNavState.off = ['whatsapp'];
     const off = { pluginId: 'whatsapp', title: 'WhatsApp', description: '', orgEnabled: false };
     const seed = { ...data([]), offEntries: [off] };
-    const view = render(PluginsPage, { props: {
-      data: { ...seed, offSenderSummary: [{ confirmed: 0, flowsMaySend: true }] } as never,
-    } });
+    const view = render(PluginsPage, {
+      props: {
+        data: { ...seed, offSenderSummary: [{ confirmed: 0, flowsMaySend: true }] } as never,
+      },
+    });
     expect(screen.queryByText(/Existing automations still sending/)).toBeNull();
     expect(screen.getByText('Existing flows may still send on this channel.')).toBeTruthy();
-    await view.rerender({ data: {
-      ...seed, offSenderSummary: [{ confirmed: 3, flowsMaySend: false }],
-    } as never });
+    await view.rerender({
+      data: {
+        ...seed,
+        offSenderSummary: [{ confirmed: 3, flowsMaySend: false }],
+      } as never,
+    });
     await settle();
     expect(screen.getByText('Existing automations still sending: 3')).toBeTruthy();
     expect(screen.queryByText(/Existing flows may still send/)).toBeNull();
   });
 
   it('W0-8 removes the previous organization’s frame as soon as the inventory scope retires', async () => {
-    const view = render(PluginsPage, { props: { data: data([entry('whatsapp', 'WhatsApp')]) as never } });
+    const view = render(PluginsPage, {
+      props: { data: data([entry('whatsapp', 'WhatsApp')]) as never },
+    });
     await settle();
     const frame = view.container.querySelector('[data-fixture-frame="whatsapp"]');
     expect(frame).not.toBeNull();

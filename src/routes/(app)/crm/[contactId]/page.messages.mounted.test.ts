@@ -106,37 +106,59 @@ it('reloads the authorized CRM timeline and paints one WhatsApp bubble per commi
 it('keeps authorized WhatsApp history while withdrawing the composer and settling a held send', async () => {
   pluginNavState.off = [];
   let release!: (response: Response) => void;
-  const held = new Promise<Response>((resolve) => { release = resolve; });
-  const fetch = vi.fn(async (url: string) => url.endsWith('/message') ? held : Response.json({}));
+  const held = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  const fetch = vi.fn(async (url: string) => (url.endsWith('/message') ? held : Response.json({})));
   vi.stubGlobal('fetch', fetch);
   const before = 'Read-only synthetic history';
-  const timeline = [{
-    kind: 'message', channel: 'whatsapp', direction: 'in', body: before,
-    source_id: 'fixture-history', occurred_at: '2026-12-08T13:00:00.000Z',
-  }, ...contactData.timeline];
+  const timeline = [
+    {
+      kind: 'message',
+      channel: 'whatsapp',
+      direction: 'in',
+      body: before,
+      source_id: 'fixture-history',
+      occurred_at: '2026-12-08T13:00:00.000Z',
+    },
+    ...contactData.timeline,
+  ];
   const view = render(PageBody, { data: { ...contactData, timeline } });
-  await fireEvent.input(screen.getByPlaceholderText(m.crm_message_placeholder()), { target: { value: 'held reply' } });
+  await fireEvent.input(screen.getByPlaceholderText(m.crm_message_placeholder()), {
+    target: { value: 'held reply' },
+  });
   await fireEvent.click(screen.getByRole('button', { name: m.crm_send() }));
   expect(fetch.mock.calls.some(([input]) => input.endsWith('/message'))).toBe(true);
   pluginNavState.off = ['whatsapp'];
   await tick();
   expect(screen.queryByPlaceholderText(m.crm_message_placeholder())).toBeNull();
-  expect(view.container.querySelector('[data-plugin-record="message-history"]')?.textContent).toContain(before);
+  expect(
+    view.container.querySelector('[data-plugin-record="message-history"]')?.textContent,
+  ).toContain(before);
   release(Response.json({ outcome: 'unknown' }, { status: 202 }));
-  await waitFor(() => expect(screen.getAllByText('Unknown: check the conversation later')).toHaveLength(1));
+  await waitFor(() =>
+    expect(screen.getAllByText('Unknown: check the conversation later')).toHaveLength(1),
+  );
   pluginNavState.off = [];
 });
 
 it('withdraws a WhatsApp identity from Details while keeping the Identities record', async () => {
   const address = '12025550100@s.whatsapp.net';
-  const identities = contactData.identities.map((identity) => ({ ...identity, externalId: address }));
-  vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
+  const identities = contactData.identities.map((identity) => ({
+    ...identity,
+    externalId: address,
+  }));
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json({})),
+  );
   pluginNavState.off = [];
   try {
     render(PageBody, { data: { ...contactData, identities } });
-    const detailsValue = () => screen.queryAllByText(address, { exact: true }).find(
-      (node) => !node.closest('[data-plugin-record="contact-identities"]'),
-    );
+    const detailsValue = () =>
+      screen
+        .queryAllByText(address, { exact: true })
+        .find((node) => !node.closest('[data-plugin-record="contact-identities"]'));
     expect(detailsValue()).toBeTruthy();
     pluginNavState.off = ['whatsapp'];
     await tick();
@@ -148,25 +170,36 @@ it('withdraws a WhatsApp identity from Details while keeping the Identities reco
 
 it('shows the admitted CRM receipt once when a separate send returns Off before the hint', async () => {
   page.data.activeOrgId = 'org-a';
-  seedPluginNav({ orgId: 'org-a', gatewayId: 'fixture-dev', buildChannel: 'dev' }, [],
-    { crmView: true, simulation: false });
+  seedPluginNav({ orgId: 'org-a', gatewayId: 'fixture-dev', buildChannel: 'dev' }, [], {
+    crmView: true,
+    simulation: false,
+  });
   let finish!: (response: Response) => void;
-  const held = new Promise<Response>((resolve) => { finish = resolve; });
+  const held = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
   let posts = 0;
   const fetch = vi.fn(async (url: string) => {
     if (url.endsWith('/message')) {
       if (++posts === 1) return held;
       return Response.json({ code: 'plugin_disabled' }, { status: 404 });
     }
-    if (url === '/api/plugins/ui-list') return Response.json({
-      orgId: 'org-a', gatewayId: 'fixture-dev', buildChannel: 'dev', off: ['whatsapp'], entries: [],
-    });
+    if (url === '/api/plugins/ui-list')
+      return Response.json({
+        orgId: 'org-a',
+        gatewayId: 'fixture-dev',
+        buildChannel: 'dev',
+        off: ['whatsapp'],
+        entries: [],
+      });
     return Response.json({});
   });
   vi.stubGlobal('fetch', fetch);
   render(PageBody, { data: contactData });
   for (const text of ['Synthetic admitted send', 'Synthetic unadmitted send']) {
-    await fireEvent.input(screen.getByPlaceholderText(m.crm_message_placeholder()), { target: { value: text } });
+    await fireEvent.input(screen.getByPlaceholderText(m.crm_message_placeholder()), {
+      target: { value: text },
+    });
     await fireEvent.click(screen.getByRole('button', { name: m.crm_send() }));
   }
   await waitFor(() => expect(pluginNavState.off).toEqual(['whatsapp']));

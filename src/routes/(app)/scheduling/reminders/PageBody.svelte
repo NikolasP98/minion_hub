@@ -170,16 +170,25 @@
 
   const counts = $derived(data.activity?.counts ?? { sent: 0, failed: 0, skipped: 0 });
   const recent = $derived(data.activity?.recent ?? []);
-  const catalog = $derived((data.channels ?? []).filter((account) => !isChannelOff(account.channel)));
-  const offSenders = $derived(channels.filter((sender) =>
-    pluginNavState.off?.includes(pluginForChannel(sender.channel) ?? '')));
-  const stillSending = $derived(reminderKeepsSending({
-    enabled: data.config?.enabled ?? false,
-    stages: data.config?.stages,
-  }));
+  const catalog = $derived(
+    (data.channels ?? []).filter((account) => !isChannelOff(account.channel)),
+  );
+  const offSenders = $derived(
+    channels.filter((sender) =>
+      pluginNavState.off?.includes(pluginForChannel(sender.channel) ?? ''),
+    ),
+  );
+  const stillSending = $derived(
+    reminderKeepsSending({
+      enabled: data.config?.enabled ?? false,
+      stages: data.config?.stages,
+    }),
+  );
 
   // `channelsChecked === null` means the viewer has no channels access.
-  const chosenWhatsApp = $derived(channels.filter((c) => c.channel === 'whatsapp' && !isChannelOff(c.channel)));
+  const chosenWhatsApp = $derived(
+    channels.filter((c) => c.channel === 'whatsapp' && !isChannelOff(c.channel)),
+  );
   const unlinkedNames = $derived(
     chosenWhatsApp
       .map((c) => catalog.find((a) => a.channel === c.channel && a.accountId === c.accountId))
@@ -229,10 +238,13 @@
 
   function removeSender(sender: Chan) {
     channels = channels.filter((item) => chanKey(item) !== chanKey(sender));
-    const patch = data.config?.channel === sender.channel && data.config?.accountId === sender.accountId
-      ? { channel: '', accountId: null }
-      : {};
-    void saveStatus.run(() => put({ ...patch, channels: $state.snapshot(channels) })).catch(() => {});
+    const patch =
+      data.config?.channel === sender.channel && data.config?.accountId === sender.accountId
+        ? { channel: '', accountId: null }
+        : {};
+    void saveStatus
+      .run(() => put({ ...patch, channels: $state.snapshot(channels) }))
+      .catch(() => {});
   }
 
   function addStage() {
@@ -372,7 +384,9 @@
               ? m.plugin_sender_still_sends({ channel: channelPluginDisplayName(sender.channel) })
               : m.plugin_sender_off()}
           </span>
-          <Button variant="ghost" size="sm" onclick={() => removeSender(sender)}>{m.plugin_remove_sender()}</Button>
+          <Button variant="ghost" size="sm" onclick={() => removeSender(sender)}
+            >{m.plugin_remove_sender()}</Button
+          >
         </div>
       {/each}
       {#if savedSenderMissing}

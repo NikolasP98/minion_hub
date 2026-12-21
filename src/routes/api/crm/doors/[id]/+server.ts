@@ -43,14 +43,20 @@ export const PATCH: RequestHandler = async ({ locals, params, request }) => {
     const current = patch.active === true ? await getDoor(ctx, id) : undefined;
     if (current === null) throw error(404, 'Not found');
     if (current) {
-      if (!current.active && doorFollowUpKeepsSending({ ...current, active: true }) &&
-        !(await automationChannelsAllowed(ctx, ['whatsapp']))) return pluginDisabledResponse();
+      if (
+        !current.active &&
+        doorFollowUpKeepsSending({ ...current, active: true }) &&
+        !(await automationChannelsAllowed(ctx, ['whatsapp']))
+      )
+        return pluginDisabledResponse();
     }
     const change = {
       ...patch,
       description: patch.description === '' ? null : patch.description,
     };
-    const door = current ? await updateDoor(ctx, id, change, current) : await updateDoor(ctx, id, change);
+    const door = current
+      ? await updateDoor(ctx, id, change, current)
+      : await updateDoor(ctx, id, change);
     if (!door && current) return json({ code: 'door_changed' }, { status: 409 });
     if (!door) throw error(404, 'Not found');
     return json({ door: await projectDoorFollowUp(ctx, door) });

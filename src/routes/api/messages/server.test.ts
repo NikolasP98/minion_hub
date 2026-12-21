@@ -247,22 +247,31 @@ describe('GET /api/messages, WhatsApp page views (spec 168 contract 1)', () => {
 });
 
 describe('GET /api/messages, existing views unchanged', () => {
-  it.each(['channel=whatsapp', 'view=thread&channel=whatsapp&chatId=fixture'])('refuses an Off %s read without loading the ledger', async (query) => {
-    resolveOrgPluginState.mockResolvedValue({ target: rpc, off: ['whatsapp'] });
-    const response = await invoke(query);
-    expect(response.status).toBe(404);
-    expect(await response.json()).toEqual({ code: 'plugin_disabled' });
-    expect(listMessages).not.toHaveBeenCalled();
-    expect(listThreadMessages).not.toHaveBeenCalled();
-  });
+  it.each(['channel=whatsapp', 'view=thread&channel=whatsapp&chatId=fixture'])(
+    'refuses an Off %s read without loading the ledger',
+    async (query) => {
+      resolveOrgPluginState.mockResolvedValue({ target: rpc, off: ['whatsapp'] });
+      const response = await invoke(query);
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({ code: 'plugin_disabled' });
+      expect(listMessages).not.toHaveBeenCalled();
+      expect(listThreadMessages).not.toHaveBeenCalled();
+    },
+  );
 
   it('pushes Off exclusions to the mixed conversation and plain reads before pagination', async () => {
     resolveOrgPluginState.mockResolvedValue({ target: rpc, off: ['whatsapp', 'meta-graph'] });
     const excludeChannels = ['whatsapp', 'whatsapp-cloud', 'messenger', 'instagram'];
     await invoke('view=conversations&offset=25');
-    expect(listRecentConversations).toHaveBeenCalledWith('org-1', 25, 25, { fresh: false, excludeChannels });
+    expect(listRecentConversations).toHaveBeenCalledWith('org-1', 25, 25, {
+      fresh: false,
+      excludeChannels,
+    });
     await invoke('offset=25');
-    expect(listMessages).toHaveBeenCalledWith('org-1', expect.objectContaining({ offset: 25, excludeChannels }));
+    expect(listMessages).toHaveBeenCalledWith(
+      'org-1',
+      expect.objectContaining({ offset: 25, excludeChannels }),
+    );
     expect((await invoke('view=thread&channel=telegram&chatId=fixture')).status).toBe(200);
   });
   it('the dock list, dock thread and plain list read as before, without the page path', async () => {

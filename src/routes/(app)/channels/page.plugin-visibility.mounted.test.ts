@@ -8,7 +8,9 @@ import { pluginNavState, resetPluginNav, seedPluginNav } from '$lib/state/plugin
 vi.mock('$app/environment', () => ({ browser: true, dev: false, building: false }));
 vi.mock('$lib/access/premium', () => ({ hasFeature: () => true }));
 vi.mock('$lib/access/can.svelte', () => ({ canViewPath: () => true }));
-vi.mock('$lib/services/gateway/platform-admin-methods', () => ({ adminOnlyPageHidden: () => false }));
+vi.mock('$lib/services/gateway/platform-admin-methods', () => ({
+  adminOnlyPageHidden: () => false,
+}));
 
 import ChannelsPage from './+page.svelte';
 
@@ -20,12 +22,17 @@ const cards = [
   { pluginId: 'gmail', title: 'Gmail', description: '' },
 ];
 
-afterEach(() => { cleanup(); resetPluginNav(); });
+afterEach(() => {
+  cleanup();
+  resetPluginNav();
+});
 
 describe('live channel cards (Spec 208 W0-8)', () => {
   it('withdraws and restores an already-mounted WhatsApp card, preserving Telegram and Gmail', async () => {
     seedPluginNav(scope, [], audience);
-    render(ChannelsPage, { props: { data: { channels: cards, pluginInventoryScope: scope } as never } });
+    render(ChannelsPage, {
+      props: { data: { channels: cards, pluginInventoryScope: scope } as never },
+    });
     expect(screen.getByRole('link', { name: /WhatsApp/ })).toBeVisible();
     pluginNavState.off = ['whatsapp'];
     await tick();

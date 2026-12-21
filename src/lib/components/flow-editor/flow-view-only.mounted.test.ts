@@ -126,9 +126,18 @@ it('keeps the real editor controls and manual save for edit-capable members', as
 it('disables Test Run for an Off send node without invoking the browser gateway', async () => {
   auth.edit = true;
   await loadFlow('fixture-flow');
-  setNodes([{ id: 'fixture-send', type: 'channel', position: { x: 0, y: 0 }, data: {
-    channel: 'whatsapp', label: 'Synthetic send', destinations: [],
-  } }]);
+  setNodes([
+    {
+      id: 'fixture-send',
+      type: 'channel',
+      position: { x: 0, y: 0 },
+      data: {
+        channel: 'whatsapp',
+        label: 'Synthetic send',
+        destinations: [],
+      },
+    },
+  ]);
   pluginNavState.off = ['whatsapp'];
   const view = render(FlowActionIsland);
   const testRun = view.getByRole('button', { name: 'Test Run' });

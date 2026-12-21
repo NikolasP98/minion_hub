@@ -43,12 +43,19 @@
   let draft = $state<Draft>({ ...DEFAULTS });
   let saving = $state(false);
   let saveError = $state<string | null>(null);
-  const off = $derived(pluginNavState.off?.includes('whatsapp') ??
-    Boolean(view?.pluginOffFollowUp ?? door.pluginOffFollowUp));
-  const offStatus = $derived(view?.pluginOffFollowUp ?? (view?.followUp ? {
-    enabled: view.followUp.enabled,
-    stillSends: door.active && view.followUp.enabled,
-  } : door.pluginOffFollowUp));
+  const off = $derived(
+    pluginNavState.off?.includes('whatsapp') ??
+      Boolean(view?.pluginOffFollowUp ?? door.pluginOffFollowUp),
+  );
+  const offStatus = $derived(
+    view?.pluginOffFollowUp ??
+      (view?.followUp
+        ? {
+            enabled: view.followUp.enabled,
+            stillSends: door.active && view.followUp.enabled,
+          }
+        : door.pluginOffFollowUp),
+  );
   let loadResult = 0;
 
   async function load() {
@@ -79,7 +86,9 @@
   $effect(() => {
     void pluginNavState.off;
     if (canManage && door.id) void load();
-    return () => { loadResult++; };
+    return () => {
+      loadResult++;
+    };
   });
 
   const accountOptions = $derived([
@@ -123,7 +132,9 @@
       const res = await fetch(`/api/crm/doors/${encodeURIComponent(door.id)}/follow-up`, {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(stop ? { enabled: false } : { ...draft, delayMinutes: Number(draft.delayMinutes) }),
+        body: JSON.stringify(
+          stop ? { enabled: false } : { ...draft, delayMinutes: Number(draft.delayMinutes) },
+        ),
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { error?: string };
@@ -174,60 +185,60 @@
         {#if saveError}<p class="save-error" role="alert">{saveError}</p>{/if}
       </div>
     {:else}
-    <div class="fields">
-      <p class="t-caption muted">{m.doors_followup_desc()}</p>
-      <Toggle
-        checked={draft.enabled}
-        disabled={saving}
-        label={m.doors_followup_enabled()}
-        onchange={(checked) => (draft.enabled = checked)}
-      />
-      <FormField
-        label={m.doors_followup_delay()}
-        helper={m.doors_followup_delay_hint()}
-        required
-        disabled={saving}
-      >
-        {#snippet children(p)}<Input
-            {...p}
-            type="number"
-            min={15}
-            max={10080}
-            bind:value={draft.delayMinutes}
-          />{/snippet}
-      </FormField>
-      <Select
-        label={m.doors_followup_account()}
-        helper={view.accounts === null
-          ? m.doors_followup_unreachable()
-          : view.accounts.length === 0
-            ? m.doors_followup_account_none()
-            : undefined}
-        value={draft.accountId}
-        options={accountOptions}
-        disabled={saving || !view.accounts?.length}
-        onchange={(v) => (draft.accountId = String(v ?? ''))}
-      />
-      <FormField
-        label={m.doors_followup_template()}
-        helper={m.doors_followup_template_hint({ token: '{nombre}' })}
-        required
-        disabled={saving}
-      >
-        {#snippet children(p)}<textarea
-            {...p}
-            class="ta"
-            rows="3"
-            maxlength={1000}
-            bind:value={draft.template}></textarea>{/snippet}
-      </FormField>
-      {#if saveError}
-        <p class="save-error" role="alert">{saveError}</p>
-      {/if}
-      <div class="actions">
-        <Button size="sm" onclick={() => save()} loading={saving}>{m.doors_save()}</Button>
+      <div class="fields">
+        <p class="t-caption muted">{m.doors_followup_desc()}</p>
+        <Toggle
+          checked={draft.enabled}
+          disabled={saving}
+          label={m.doors_followup_enabled()}
+          onchange={(checked) => (draft.enabled = checked)}
+        />
+        <FormField
+          label={m.doors_followup_delay()}
+          helper={m.doors_followup_delay_hint()}
+          required
+          disabled={saving}
+        >
+          {#snippet children(p)}<Input
+              {...p}
+              type="number"
+              min={15}
+              max={10080}
+              bind:value={draft.delayMinutes}
+            />{/snippet}
+        </FormField>
+        <Select
+          label={m.doors_followup_account()}
+          helper={view.accounts === null
+            ? m.doors_followup_unreachable()
+            : view.accounts.length === 0
+              ? m.doors_followup_account_none()
+              : undefined}
+          value={draft.accountId}
+          options={accountOptions}
+          disabled={saving || !view.accounts?.length}
+          onchange={(v) => (draft.accountId = String(v ?? ''))}
+        />
+        <FormField
+          label={m.doors_followup_template()}
+          helper={m.doors_followup_template_hint({ token: '{nombre}' })}
+          required
+          disabled={saving}
+        >
+          {#snippet children(p)}<textarea
+              {...p}
+              class="ta"
+              rows="3"
+              maxlength={1000}
+              bind:value={draft.template}></textarea>{/snippet}
+        </FormField>
+        {#if saveError}
+          <p class="save-error" role="alert">{saveError}</p>
+        {/if}
+        <div class="actions">
+          <Button size="sm" onclick={() => save()} loading={saving}>{m.doors_save()}</Button>
+        </div>
       </div>
-    </div>
     {/if}
 
     <div class="counts">

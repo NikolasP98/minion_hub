@@ -114,10 +114,21 @@ it('a 403 from the route says "your role can\'t"', async () => {
 
 it('withdraws a linked Off channel from personal agent settings and keeps Telegram', async () => {
   page.data = {
-    ...data, user: { role: 'user' },
+    ...data,
+    user: { role: 'user' },
     channelIdentities: [
-      { id: 'wa', channel: 'whatsapp', channelUserId: '12025550101', displayName: 'Synthetic WA identity' },
-      { id: 'tg', channel: 'telegram', channelUserId: '99101', displayName: 'Synthetic Telegram identity' },
+      {
+        id: 'wa',
+        channel: 'whatsapp',
+        channelUserId: '12025550101',
+        displayName: 'Synthetic WA identity',
+      },
+      {
+        id: 'tg',
+        channel: 'telegram',
+        channelUserId: '99101',
+        displayName: 'Synthetic Telegram identity',
+      },
     ],
   };
   pluginNavState.off = [];

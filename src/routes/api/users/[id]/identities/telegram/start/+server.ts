@@ -4,7 +4,10 @@ import { startTelegramDeepLink } from '$server/identity/channel-claim.service';
 import { gatewayCallToInstance } from '$lib/server/gateway-rpc';
 import { getCoreCtx } from '$server/auth/core-ctx';
 import { rejectSimulatedDelegation } from '$server/auth/effective-authority';
-import { pluginDisabledResponse, resolveCheckedChannelTarget } from '$lib/server/plugin-route-access';
+import {
+  pluginDisabledResponse,
+  resolveCheckedChannelTarget,
+} from '$lib/server/plugin-route-access';
 import { PluginDisabledError } from '$server/services/plugin-org.service';
 
 /**
@@ -39,11 +42,19 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
 
   let botUsername: string;
   try {
-    const armed = await gatewayCallToInstance<{ botUsername?: string }>(target.url, target.token, 'telegram.claimArm', { token: res.token });
+    const armed = await gatewayCallToInstance<{ botUsername?: string }>(
+      target.url,
+      target.token,
+      'telegram.claimArm',
+      { token: res.token },
+    );
     if (!armed?.botUsername) throw new Error('gateway returned no bot username');
     botUsername = armed.botUsername.replace(/^@/, '');
   } catch (e) {
-    throw error(502, `telegram is not available on this gateway: ${e instanceof Error ? e.message : String(e)}`);
+    throw error(
+      502,
+      `telegram is not available on this gateway: ${e instanceof Error ? e.message : String(e)}`,
+    );
   }
 
   const deepLink = `https://t.me/${botUsername}?start=${res.token}`;

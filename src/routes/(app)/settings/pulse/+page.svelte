@@ -38,8 +38,9 @@
   let err = $state('');
   let busy = $state(false);
   const visibleChoice = $derived(
-    [pickedChannel, ...data.settings.channels].find((item) => item && !isChannelOff(item))
-      ?? availableChannels[0]?.value ?? '',
+    [pickedChannel, ...data.settings.channels].find((item) => item && !isChannelOff(item)) ??
+      availableChannels[0]?.value ??
+      '',
   );
 
   async function save() {
@@ -55,9 +56,14 @@
             enabled,
             briefingTime,
             locale,
-            channels: pickedChannel && !isChannelOff(pickedChannel)
-              ? [...new Set([pickedChannel, ...data.settings.channels.filter(isChannelOff)])]
-              : data.settings.channels.length ? data.settings.channels : visibleChoice ? [visibleChoice] : [],
+            channels:
+              pickedChannel && !isChannelOff(pickedChannel)
+                ? [...new Set([pickedChannel, ...data.settings.channels.filter(isChannelOff)])]
+                : data.settings.channels.length
+                  ? data.settings.channels
+                  : visibleChoice
+                    ? [visibleChoice]
+                    : [],
             watch: {
               email: watchEmail,
               whatsapp: isChannelOff('whatsapp') ? data.settings.watch.whatsapp : watchWhatsapp,
@@ -103,8 +109,15 @@
       </label>
       <label class="field">
         <span class="field-label">{m.pulse_channel()}</span>
-        <Select ariaLabel={m.pulse_channel()} size="sm" value={visibleChoice} options={availableChannels}
-          onchange={(value) => { if (typeof value === 'string') pickedChannel = value; }} />
+        <Select
+          ariaLabel={m.pulse_channel()}
+          size="sm"
+          value={visibleChoice}
+          options={availableChannels}
+          onchange={(value) => {
+            if (typeof value === 'string') pickedChannel = value;
+          }}
+        />
       </label>
     </div>
 

@@ -5,7 +5,11 @@
 </script>
 
 {#each lines as line (line.id)}
-  <p class="t-caption px-3 py-2 text-muted-foreground" data-send-receipt={line.status} role="status">
+  <p
+    class="t-caption px-3 py-2 text-muted-foreground"
+    data-send-receipt={line.status}
+    role="status"
+  >
     {#if line.status === 'sent'}{m.plugin_send_sent()}
     {:else if line.status === 'unknown'}{m.plugin_send_unknown()}
     {:else if line.reason}{m.plugin_send_not_sent_reason({ reason: line.reason })}

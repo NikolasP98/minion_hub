@@ -19,7 +19,11 @@ import { PgDialect } from 'drizzle-orm/pg-core';
 import { runWithBuildChannel } from '$server/gateway-channel';
 import { runWithEffectiveAuthority } from '$server/auth/effective-authority';
 import { buildCapabilities } from '$server/services/rbac.service';
-import { isPluginDisabledForOrg, listOffPluginIds, resolveOrgPluginState } from './plugin-org.service';
+import {
+  isPluginDisabledForOrg,
+  listOffPluginIds,
+  resolveOrgPluginState,
+} from './plugin-org.service';
 
 const ctx = { db: {} as never, tenantId: 'org-1' };
 
@@ -72,13 +76,18 @@ describe('org plugin state (spec 208 D1)', () => {
       off: ['meta-graph'],
     });
     expect(h.target).toHaveBeenCalledExactlyOnceWith('org-1', 'dev');
-    expect(new PgDialect().sqlToQuery(h.where.mock.calls[0][0]).params).toEqual(['org-1', 'gw-dev', true]);
+    expect(new PgDialect().sqlToQuery(h.where.mock.calls[0][0]).params).toEqual([
+      'org-1',
+      'gw-dev',
+      true,
+    ]);
   });
 
   it('returns a known empty list without a target and honors an explicit channel', async () => {
     h.target.mockResolvedValue(null);
-    await expect(runWithBuildChannel('dev', () => resolveOrgPluginState(ctx, { buildChannel: 'prd' })))
-      .resolves.toEqual({ target: null, off: [] });
+    await expect(
+      runWithBuildChannel('dev', () => resolveOrgPluginState(ctx, { buildChannel: 'prd' })),
+    ).resolves.toEqual({ target: null, off: [] });
     expect(h.target).toHaveBeenCalledExactlyOnceWith('org-1', 'prd');
     expect(h.where).not.toHaveBeenCalled();
   });
@@ -92,11 +101,22 @@ describe('org plugin state (spec 208 D1)', () => {
   it('reads the real org switch under simulated authority without delegating to a gateway', async () => {
     h.target.mockResolvedValue({ gatewayId: 'gw-dev', channel: 'dev' });
     h.where.mockImplementationOnce(async () => [{ pluginId: 'whatsapp' }]);
-    await expect(runWithEffectiveAuthority({
-      profileId: 'synthetic-profile', orgId: ctx.tenantId, roleKey: 'staff', generation: 'fixture',
-      rank: 1, invalid: false, capabilities: buildCapabilities([], []),
-    }, () => runWithBuildChannel('dev', () => resolveOrgPluginState(ctx)))).resolves.toEqual({
-      target: { gatewayId: 'gw-dev', channel: 'dev' }, off: ['whatsapp'],
+    await expect(
+      runWithEffectiveAuthority(
+        {
+          profileId: 'synthetic-profile',
+          orgId: ctx.tenantId,
+          roleKey: 'staff',
+          generation: 'fixture',
+          rank: 1,
+          invalid: false,
+          capabilities: buildCapabilities([], []),
+        },
+        () => runWithBuildChannel('dev', () => resolveOrgPluginState(ctx)),
+      ),
+    ).resolves.toEqual({
+      target: { gatewayId: 'gw-dev', channel: 'dev' },
+      off: ['whatsapp'],
     });
     expect(h.target).toHaveBeenCalledWith(ctx.tenantId, 'dev');
   });

@@ -8,7 +8,10 @@ import {
 } from '$server/identity/channel-claim.service';
 import { gatewayCallToInstance } from '$lib/server/gateway-rpc';
 import { getCoreCtx } from '$server/auth/core-ctx';
-import { pluginDisabledResponse, resolveCheckedChannelTarget } from '$lib/server/plugin-route-access';
+import {
+  pluginDisabledResponse,
+  resolveCheckedChannelTarget,
+} from '$lib/server/plugin-route-access';
 import { PluginDisabledError } from '$server/services/plugin-org.service';
 
 /**
@@ -43,8 +46,7 @@ export const GET: RequestHandler = async ({ locals, params }) => {
       channelUserId: claim.channelUserId,
       displayName: claim.displayName,
     });
-    if (!attached.ok)
-      return json({ status: attached.reason === 'taken' ? 'taken' : 'error' });
+    if (!attached.ok) return json({ status: attached.reason === 'taken' ? 'taken' : 'error' });
     return json({ status: 'done', channel: claim.channel, channelUserId: claim.channelUserId });
   }
 
@@ -53,11 +55,14 @@ export const GET: RequestHandler = async ({ locals, params }) => {
 
   let resolved: { status?: string; telegramUserId?: string; name?: string } | null = null;
   try {
-    resolved = await gatewayCallToInstance(target.url, target.token, 'telegram.claimPoll', { token: claim.token });
+    resolved = await gatewayCallToInstance(target.url, target.token, 'telegram.claimPoll', {
+      token: claim.token,
+    });
   } catch {
     return json({ status: 'pending' }); // gateway hiccup — keep polling
   }
-  if (resolved?.status !== 'resolved' || !resolved.telegramUserId) return json({ status: 'pending' });
+  if (resolved?.status !== 'resolved' || !resolved.telegramUserId)
+    return json({ status: 'pending' });
 
   const bound = await resolveTelegramDeepLink({
     requestId: params.requestId,

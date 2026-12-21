@@ -157,9 +157,14 @@ describe('/api/crm/doors/[id]', () => {
       request: req({ active: true }),
     } as never);
     expect(res.status).toBe(200);
-    expect(mocks.updateDoor).toHaveBeenCalledWith(expect.anything(), ID, {
-      active: true,
-      description: undefined,
-    }, current);
+    expect(mocks.updateDoor).toHaveBeenCalledWith(
+      expect.anything(),
+      ID,
+      {
+        active: true,
+        description: undefined,
+      },
+      current,
+    );
   });
 });

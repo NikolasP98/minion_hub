@@ -203,7 +203,9 @@ describe('dock reads are unchanged by spec 168 (SC-02b)', () => {
     await listRecentConversations('org-1', 25, 25, { excludeChannels: ['whatsapp'] });
     await listRecentConversations('org-1', 25, 25, { excludeChannels: ['instagram', 'whatsapp'] });
     await listRecentConversations('org-1', 25, 25, { excludeChannels: ['whatsapp', 'instagram'] });
-    expect(capture.queries.every((query) => /channel not in.*group by.*limit/.test(query))).toBe(true);
+    expect(capture.queries.every((query) => /channel not in.*group by.*limit/.test(query))).toBe(
+      true,
+    );
     expect(capture.keys[0]).not.toEqual(capture.keys[1]);
     expect(capture.keys[1]).toEqual(capture.keys[2]);
   });

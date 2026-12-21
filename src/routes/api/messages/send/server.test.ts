@@ -7,11 +7,12 @@ const ctx = { db: {}, tenantId: 'org-1', profileId: 'prof-1' };
 
 vi.mock('$server/auth/core-ctx', () => ({ getCoreCtx: async () => ctx }));
 vi.mock('$server/services/crm-send.service', async (original) => ({
-  ...await original<typeof import('$server/services/crm-send.service')>(),
-  sendConversationMessage, sendFromPage,
+  ...(await original<typeof import('$server/services/crm-send.service')>()),
+  sendConversationMessage,
+  sendFromPage,
 }));
 vi.mock('$server/services/plugin-org.service', async (original) => ({
-  ...await original<typeof import('$server/services/plugin-org.service')>(),
+  ...(await original<typeof import('$server/services/plugin-org.service')>()),
   resolveOrgPluginState: async () => ({ target: { gatewayId: 'gw-uuid' }, off: [] }),
 }));
 vi.mock('$server/services/whatsapp-send-ledger', () => ({ claimPageSend }));

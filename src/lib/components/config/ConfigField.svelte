@@ -4,7 +4,12 @@
   import { REDACTED_SENTINEL } from '$lib/types/config';
   import { resolveFieldType } from '$lib/utils/config-schema';
   import { hasConfiguredValues } from '$lib/utils/config-schema';
-  import { setField, getOriginalField, configState, configFieldIsOff } from '$lib/state/config/config.svelte';
+  import {
+    setField,
+    getOriginalField,
+    configState,
+    configFieldIsOff,
+  } from '$lib/state/config/config.svelte';
   import ConfigJsonEditor from './ConfigJsonEditor.svelte';
   import ConfigField from './ConfigField.svelte';
   import ToggleSwitch from './ToggleSwitch.svelte';

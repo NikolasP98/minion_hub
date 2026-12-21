@@ -1,7 +1,11 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import { json } from '@sveltejs/kit';
 import { z } from 'zod';
-import { checkedChannelTarget, interactiveSendContext, pluginDisabledResponse } from '$lib/server/plugin-route-access';
+import {
+  checkedChannelTarget,
+  interactiveSendContext,
+  pluginDisabledResponse,
+} from '$lib/server/plugin-route-access';
 import { interactiveSendFailure } from '$lib/server/interactive-send-response';
 import { parseBody } from '$server/api/validate';
 import { sendConversationMessage, sendFromPage } from '$server/services/crm-send.service';
@@ -52,12 +56,12 @@ export const POST: RequestHandler = async ({ locals, request }) => {
     const channel = body.channel.trim();
     const expectedGatewayId = await checkedChannelTarget(ctx, channel);
     const result = await sendConversationMessage(ctx, {
-        channel,
-        chatId: body.chatId.trim(),
-        text: body.text,
-        clientId: body.clientId?.trim() || undefined,
-        expectedGatewayId,
-      });
+      channel,
+      chatId: body.chatId.trim(),
+      text: body.text,
+      clientId: body.clientId?.trim() || undefined,
+      expectedGatewayId,
+    });
     return json({ ...result, outcome: 'accepted' });
   } catch (e) {
     return interactiveSendFailure(e);

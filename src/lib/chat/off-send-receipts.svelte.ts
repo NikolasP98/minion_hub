@@ -1,7 +1,5 @@
 export type SendReceiptOutcome =
-  | { status: 'sent' }
-  | { status: 'not_sent'; reason?: string }
-  | { status: 'unknown' };
+  { status: 'sent' } | { status: 'not_sent'; reason?: string } | { status: 'unknown' };
 
 export type SendReceipt = SendReceiptOutcome & { id: string };
 type InteractionResult = SendReceiptOutcome | { status: 'plugin_disabled' };
@@ -38,7 +36,10 @@ export class OffSendReceipts {
   }
 }
 
-export async function postInteractiveMessage(url: string, payload: object): Promise<InteractionResult> {
+export async function postInteractiveMessage(
+  url: string,
+  payload: object,
+): Promise<InteractionResult> {
   const unknown = { status: 'unknown' } as const;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -48,12 +49,13 @@ export async function postInteractiveMessage(url: string, payload: object): Prom
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const body = await response.json().catch(() => null) as {
+      const body = (await response.json().catch(() => null)) as {
         outcome?: string;
         code?: string;
         reason?: string;
       } | null;
-      if (response.status === 404 && body?.code === 'plugin_disabled') return { status: 'plugin_disabled' };
+      if (response.status === 404 && body?.code === 'plugin_disabled')
+        return { status: 'plugin_disabled' };
       if (response.status === 200 && body?.outcome === 'accepted') return { status: 'sent' };
       if (response.status === 202 || (response.status >= 500 && !body?.code)) return unknown;
       return { status: 'not_sent', reason: body?.reason ?? body?.code };
@@ -61,7 +63,9 @@ export async function postInteractiveMessage(url: string, payload: object): Prom
     // A UI deadline is not a cancellation signal for the admitted operation.
     return await Promise.race([
       send(),
-      new Promise<InteractionResult>((resolve) => { timer = setTimeout(() => resolve(unknown), 30_000); }),
+      new Promise<InteractionResult>((resolve) => {
+        timer = setTimeout(() => resolve(unknown), 30_000);
+      }),
     ]);
   } catch {
     return unknown;

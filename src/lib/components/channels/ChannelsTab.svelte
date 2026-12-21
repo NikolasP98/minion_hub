@@ -30,10 +30,14 @@
   let heartbeatChannels = $state<Channel[]>([]);
   let expandedChannelId = $state<string | null>(null);
   let importing = $state(false);
-  const channelTypes = $derived((['telegram', 'whatsapp', 'discord'] as const).filter((type) => !isChannelOff(type)));
-  const subtitle = $derived(channelTypes.length === 3
-    ? m.channel_accountsSubtitle()
-    : m.channel_accountsSubtitleAvailable());
+  const channelTypes = $derived(
+    (['telegram', 'whatsapp', 'discord'] as const).filter((type) => !isChannelOff(type)),
+  );
+  const subtitle = $derived(
+    channelTypes.length === 3
+      ? m.channel_accountsSubtitle()
+      : m.channel_accountsSubtitleAvailable(),
+  );
 
   $effect(() => {
     if (wizardType && isChannelOff(wizardType)) wizardType = null;
@@ -167,8 +171,8 @@
 
   /** Use live WS channels if available, otherwise fall back to heartbeat */
   const gatewayChannels = $derived(
-    (liveChannels.length > 0 ? liveChannels : heartbeatChannels).filter((account) =>
-      !isChannelOff(account.id.split(':', 3)[1] ?? account.type),
+    (liveChannels.length > 0 ? liveChannels : heartbeatChannels).filter(
+      (account) => !isChannelOff(account.id.split(':', 3)[1] ?? account.type),
     ),
   );
 

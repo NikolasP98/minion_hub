@@ -5,7 +5,10 @@ import { requestOtpClaim } from '$server/identity/channel-claim.service';
 import { gatewayCallToInstance } from '$lib/server/gateway-rpc';
 import { getCoreCtx } from '$server/auth/core-ctx';
 import { rejectSimulatedDelegation } from '$server/auth/effective-authority';
-import { pluginDisabledResponse, resolveCheckedChannelTarget } from '$lib/server/plugin-route-access';
+import {
+  pluginDisabledResponse,
+  resolveCheckedChannelTarget,
+} from '$lib/server/plugin-route-access';
 import { PluginDisabledError } from '$server/services/plugin-org.service';
 
 /**
@@ -21,7 +24,11 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
   const ctx = await getCoreCtx(locals);
   if (!ctx) return pluginDisabledResponse();
 
-  const b = (await request.json()) as { channel?: string; channelUserId?: string; displayName?: string };
+  const b = (await request.json()) as {
+    channel?: string;
+    channelUserId?: string;
+    displayName?: string;
+  };
   if (!b.channel || !b.channelUserId) throw error(400, 'channel + channelUserId required');
   const target = await resolveCheckedChannelTarget(ctx, b.channel).catch((cause: unknown) => {
     if (cause instanceof PluginDisabledError) return false as const;

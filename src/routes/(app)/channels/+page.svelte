@@ -16,8 +16,11 @@
   // Plugin channel pages are admin-only after the pass switch (spec 045 T038): no card into a blank page.
   const href = (pluginId: string) =>
     channelHref(pluginId, hasFeature('ai'), canViewPath('/channels/whatsapp'));
-  const channels = $derived(channelCards(data.channels, data.pluginInventoryScope)
-    .filter((e) => !adminOnlyPageHidden(href(e.pluginId))));
+  const channels = $derived(
+    channelCards(data.channels, data.pluginInventoryScope).filter(
+      (e) => !adminOnlyPageHidden(href(e.pluginId)),
+    ),
+  );
   // Set when the gateway couldn't be reached — the page still renders (hub-native
   // cards like Gmail stay usable) but must not imply "no channels are enabled".
   // Boolean by design: the underlying RPC error can name internal hosts, so it

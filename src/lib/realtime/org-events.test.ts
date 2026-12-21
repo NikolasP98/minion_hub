@@ -150,10 +150,22 @@ describe('org realtime channel', () => {
     subscribePluginsChanged('org-1', 'profile-1', changed, vi.fn());
     await Promise.resolve();
     const deliver = mocks.getBroadcastHandler()!;
-    deliver({ event: 'plugins.changed', meta: { id: 'db-broadcast' }, payload: { version: 1, id: 'unrelated' } });
-    deliver({ event: 'plugins.changed', meta: { id: 'db-broadcast' }, payload: { version: 1, id: 'db-broadcast', org: 'org-2' } });
+    deliver({
+      event: 'plugins.changed',
+      meta: { id: 'db-broadcast' },
+      payload: { version: 1, id: 'unrelated' },
+    });
+    deliver({
+      event: 'plugins.changed',
+      meta: { id: 'db-broadcast' },
+      payload: { version: 1, id: 'db-broadcast', org: 'org-2' },
+    });
     expect(changed).not.toHaveBeenCalled();
-    deliver({ event: 'plugins.changed', meta: { id: 'db-broadcast' }, payload: { version: 1, id: 'db-broadcast' } });
+    deliver({
+      event: 'plugins.changed',
+      meta: { id: 'db-broadcast' },
+      payload: { version: 1, id: 'db-broadcast' },
+    });
     expect(changed).toHaveBeenCalledOnce();
   });
 
