@@ -206,9 +206,12 @@ function resolve(
     initial.needs.set(root.packageId, ranges);
   }
   if (!initial.needs.has('core.rbac')) initial.needs.set('core.rbac', ['*']);
+  const priorRoots = new Set(env.prior.roots.map((root) => root.packageId));
+  // Withdrawing a parent never implicitly uninstalls its previously shared dependencies.
+  // Retention is not an exact-version constraint: an active dependant may need a compatible upgrade.
   for (const pin of env.prior.packages)
-    if (pin.optional && !initial.needs.has(pin.packageId))
-      initial.needs.set(pin.packageId, [pin.version]);
+    if ((pin.optional || !priorRoots.has(pin.packageId)) && !initial.needs.has(pin.packageId))
+      initial.needs.set(pin.packageId, ['*']);
   // A frame holds one immutable decision state and a cursor. No recursive search or path explosion.
   type Frame = {
     state: SearchState;

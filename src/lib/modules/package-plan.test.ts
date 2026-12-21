@@ -272,6 +272,22 @@ describe('offline package planning', () => {
     input.envelope.contracts.hostAbi = '2.0.0';
     expect(planPackages(input)).toEqual({ ok: false, code: 'unsupported_host_binding' });
   });
+  it('retains a formerly required dependency when both parent roots are withdrawn', () => {
+    const input = sharedInput();
+    const first = planPackages(input);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    input.envelope.prior = structuredClone(first.candidate);
+    input.envelope.expectedRevision = first.candidate.revision;
+    input.envelope.expectedGeneration = first.candidate.generation;
+    input.envelope.roots = [];
+    const result = planPackages(input);
+    expect(result.ok && result.candidate.packages.map((p) => p.packageId)).toEqual([
+      'core.notifications',
+      'core.rbac',
+    ]);
+    expect(result.ok && result.impact.removed).toEqual(['business.agenda', 'comms.whatsapp']);
+  });
   it('refuses disabling a required dependency', () => {
     const input = sharedInput();
     input.envelope.disabled = ['core.notifications'];
