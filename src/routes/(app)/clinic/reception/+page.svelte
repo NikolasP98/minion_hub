@@ -7,7 +7,7 @@
   import * as m from '$lib/paraglide/messages';
   import type { ActionData, PageData } from './$types';
 
-  let { data, form }: { data: PageData; form: ActionData } = $props();
+  let { data, form }: { data: Pick<PageData, 'arrivals'>; form: ActionData } = $props();
   type Arrival = PageData['arrivals'][number];
   const columns: DataColumn<Arrival>[] = [
     { key: 'name', label: m.clinic_reception_patient(), fill: true },

@@ -77,6 +77,10 @@ do $$ declare n text; begin
     execute format('alter table public.%I force row level security',n);
     execute format('revoke all on public.%I from public, anon, authenticated, service_role, app_ledger',n);
     execute format('grant select on public.%I to app_ledger',n);
+    execute format($policy$create policy clinic_workflow_org_fence on public.%I
+      as restrictive for all to app_ledger
+      using (org_id::text=current_setting('app.current_org_id',true))
+      with check (org_id::text=current_setting('app.current_org_id',true))$policy$,n);
   end loop;
 end $$;
 

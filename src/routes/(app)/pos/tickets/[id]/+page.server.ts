@@ -25,7 +25,7 @@ export const load: PageServerLoad = async ({ locals, params, depends }) => {
     metadata && typeof metadata === 'object' && 'import' in metadata ? metadata.import : null;
   const clinicAllocations =
     origin && typeof origin === 'object' && 'source' in origin && origin.source === 'bp'
-      ? await listClinicAllocations(ctx, params.id)
+      ? Array.from(await listClinicAllocations(ctx, params.id))
       : [];
   // The tender-correction dialog's choices (spec 2026-10-15 S1): enabled
   // methods only — a method retired from settings stays readable, not pickable.

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { centsInputValue, clinicLocalIso } from '$lib/clinic/values';
   import { Card, Badge, Button } from '$lib/components/ui';
   import { Checkbox, Select } from '@minion-stack/ui';
   import { formatMoney } from '$lib/utils/format';
@@ -30,9 +31,8 @@
   } = $props();
   const args = $derived({ caseId: selected.id, revision: selected.revision, requestId, rowId });
   const body = $derived(selected.body);
-  const localNow = $derived(new Date(Date.parse(now) - 5 * 3600000).toISOString().slice(0, 16));
+  const localNow = $derived(clinicLocalIso(now).slice(0, 16));
   const money = (cents: number) => formatMoney(cents / 100, 'PEN');
-  const decimal = (cents: number) => (cents / 100).toFixed(2);
   const sellers = $derived(
     ['doctor', 'closer', 'commercial', 'clinic-admin', 'administrative-assistant'].includes(role),
   );
@@ -178,7 +178,7 @@
               <legend>{offer.price?.label}</legend>
               <input type="hidden" name="line" value={offer.id} />
               <input type="hidden" name="product" value={offer.product} />
-              <input type="hidden" name="quoted" value={decimal(offer.price?.unit ?? 0)} />
+              <input type="hidden" name="quoted" value={centsInputValue(offer.price?.unit ?? 0)} />
               <Fields
                 fields={[
                   {
@@ -190,7 +190,7 @@
                   {
                     name: 'discount',
                     label: m.clinic_flow_discount(),
-                    value: decimal(body.lines.find((l) => l.id === offer.id)?.discount ?? 0),
+                    value: centsInputValue(body.lines.find((l) => l.id === offer.id)?.discount ?? 0),
                   },
                   { name: 'discountKey', label: m.clinic_flow_discount_type(), options: discounts },
                 ]}

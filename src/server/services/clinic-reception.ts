@@ -36,7 +36,7 @@ export function loadReception(ctx: ReceptionScope, query: string) {
       where org_id=${ctx.tenantId} and deleted_at is null and (not ${ctx.ownerOnly} or owner_id=${ctx.profileId}::uuid)
         and strpos(lower(display_name),lower(${query})) > 0 order by display_name,id limit 15
     `);
-    return { arrivals, contacts };
+    return { arrivals: Array.from(arrivals), contacts: Array.from(contacts) };
   });
 }
 

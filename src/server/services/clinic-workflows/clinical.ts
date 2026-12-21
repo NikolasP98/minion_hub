@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { clinicLocalIso } from '$lib/clinic/values';
 import { examSchema } from './exam';
 
 export const clinicRole = z.enum([
@@ -23,13 +24,7 @@ export type ClinicalActor = {
 export const key = z.string().min(1).max(80);
 export const text = z.string().trim().max(4000);
 export const annotation = text.min(1);
-const limaDay = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'America/Lima',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-});
-export const limaCalendarDate = (date: string) => limaDay.format(new Date(date));
+export const limaCalendarDate = (date: string) => clinicLocalIso(date).slice(0, 10);
 export const instant = z.iso.datetime({ offset: true });
 const noteSchema = z.object({
   at: instant,

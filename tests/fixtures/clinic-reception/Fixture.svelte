@@ -18,7 +18,11 @@
     if (action === '?/search') {
       form = {
         matches: [
-          { id: 'fixture-contact', requestId: 'fixture-request', name: 'Synthetic Patient' },
+          {
+            id: 'fixture-contact',
+            requestId: '3b80c1fa-b42d-4cb9-8d7e-98d36b6b8439',
+            name: 'Synthetic Patient',
+          },
         ],
       };
     }

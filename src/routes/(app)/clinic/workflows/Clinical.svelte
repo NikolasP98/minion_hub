@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { clinicLocalIso } from '$lib/clinic/values';
   import { Button, Badge, Card } from '$lib/components/ui';
   import * as m from '$lib/paraglide/messages';
   import { clinicDate } from './dates';
@@ -26,10 +27,10 @@
     now: string;
   } = $props();
   let step = $state(0);
-  const localNow = $derived(new Date(Date.parse(now) - 5 * 3600000).toISOString().slice(0, 16));
+  const localNow = $derived(clinicLocalIso(now).slice(0, 16));
   const visit = $derived(selected.body.consultation);
   const localVisit = $derived(
-    visit ? new Date(Date.parse(visit.at) - 5 * 3600000).toISOString().slice(0, 16) : localNow,
+    visit ? clinicLocalIso(visit.at).slice(0, 16) : localNow,
   );
   const args = $derived({ caseId: selected.id, revision: selected.revision, requestId, rowId });
   const mayStart = $derived(

@@ -35,10 +35,10 @@ alter table public.clinic_arrivals force row level security;
 revoke all on public.clinic_arrivals from public, anon, authenticated, service_role, app_ledger;
 grant select, insert, update(status,closed_at,closed_by) on public.clinic_arrivals to app_ledger;
 create policy clinic_arrivals_reception_read on public.clinic_arrivals for select to app_ledger using (
-  exists(select 1 from public.clinic_reception_staff staff where staff.org_id=clinic_arrivals.org_id)
+  org_id::text=current_setting('app.current_org_id',true) and exists(select 1 from public.clinic_reception_staff staff where staff.org_id=clinic_arrivals.org_id)
 );
 create policy clinic_arrivals_reception_insert on public.clinic_arrivals for insert to app_ledger with check (
-  exists(select 1 from public.clinic_reception_staff staff where staff.org_id=clinic_arrivals.org_id)
+  org_id::text=current_setting('app.current_org_id',true) and exists(select 1 from public.clinic_reception_staff staff where staff.org_id=clinic_arrivals.org_id)
   and exists(select 1 from public.crm_contacts c where c.id=clinic_arrivals.contact_id and c.org_id=clinic_arrivals.org_id::text and c.deleted_at is null)
   and status='waiting' and arrived_by::text=current_setting('app.current_profile_id',true)
 );

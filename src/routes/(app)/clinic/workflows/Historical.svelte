@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { centsInputValue, clinicLocalIso } from '$lib/clinic/values';
   import { Button, Card } from '$lib/components/ui';
   import { formatMoney } from '$lib/utils/format';
   import * as m from '$lib/paraglide/messages';
@@ -22,7 +23,7 @@
   const args = $derived({ caseId: selected.id, revision: selected.revision, requestId, rowId });
   const localAt = $derived(
     record?.occurredAt
-      ? new Date(Date.parse(record.occurredAt) - 5 * 3600000).toISOString().slice(0, 16)
+      ? clinicLocalIso(record.occurredAt).slice(0, 16)
       : '',
   );
 </script>
@@ -106,13 +107,13 @@
         {
           name: 'stated',
           label: m.clinic_flow_stated(),
-          value: record ? (record.stated / 100).toFixed(2) : '0.00',
+          value: record ? centsInputValue(record.stated) : '0.00',
           required: true,
         },
         {
           name: 'computed',
           label: m.clinic_flow_computed(),
-          value: record ? (record.computed / 100).toFixed(2) : '0.00',
+          value: record ? centsInputValue(record.computed) : '0.00',
           required: true,
         },
       ]}

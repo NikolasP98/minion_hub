@@ -66,6 +66,19 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
   });
   afterAll(() => db.end());
 
+  it('registers an explicit tenant fence for every workflow table with forced RLS', async () => {
+    const tables = await db`
+      select c.relname as name, c.relrowsecurity and c.relforcerowsecurity as forced, exists (
+        select 1 from pg_policies p where p.schemaname='public' and p.tablename=c.relname
+          and p.qual like '%current_org_id%'
+      ) as scoped
+      from pg_class c join pg_namespace n on n.oid=c.relnamespace
+      where n.nspname='public' and c.relkind='r' and c.relname like 'clinic_workflow_%'
+    `;
+    expect(tables).toHaveLength(6);
+    expect(tables.every((row) => row.forced && row.scoped)).toBe(true);
+  });
+
   it('completes a clinical-to-cashier-to-control sequence with replay protection and restricted proof', async () => {
     const at = new Date(Date.now() - 3600_000).toISOString();
     await createWorkflow(scope(doctor), visit, 'clinical', patient);
