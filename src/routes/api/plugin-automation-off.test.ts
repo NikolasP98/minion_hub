@@ -363,6 +363,86 @@ it('R3 keeps harmless active saves and atomic disable-and-clear independent of a
 });
 
 it.each([
+  ['request Off', ['whatsapp'], [], 404],
+  ['PRD Off', [], ['whatsapp'], 404],
+  ['missing PRD', [], null, 404],
+  ['both On', [], [], 200],
+] as const)(
+  'R4 admits effective sender selections in the unchecked edit form with %s',
+  async (_name, dev, prd, status) => {
+    switches([...dev], prd && [...prd]);
+    for (const [channel, previousAccount, nextAccount] of [
+      ['telegram', 'fixture-tg', sender.accountId],
+      ['telegram', 'fixture-tg', null],
+      ['telegram', 'fixture-tg', ''],
+      ['whatsapp', sender.accountId, 'fixture-other-wa'],
+      ['whatsapp', sender.accountId, null],
+      ['whatsapp', sender.accountId, ''],
+      ['whatsapp', null, sender.accountId],
+    ] as const) {
+      h.findRule.mockResolvedValue({ ...rule, channel, accountId: previousAccount });
+      h.update.mockClear();
+      // Settings/Notifications always serializes the unchecked checkbox and
+      // the selected channel/account, even when enabled was already false.
+      const payload = {
+        ...rule,
+        name: 'Edited disabled rule',
+        channel: 'whatsapp',
+        accountId: nextAccount,
+        condition: [],
+        recipients: [],
+      };
+      const response = await send(updateRule, payload, 'PATCH');
+      const label = `${channel}/${previousAccount} to whatsapp/${nextAccount}`;
+      expect.soft(response.status, label).toBe(status);
+      if (status === 404) {
+        expect.soft(await response.json(), label).toEqual({ code: 'plugin_disabled' });
+        expect.soft(h.update, label).not.toHaveBeenCalled();
+      } else {
+        expect.soft(h.update, label).toHaveBeenCalledOnce();
+      }
+    }
+  },
+);
+
+it('R4 leaves unchanged disabled forms, unrelated edits and actual stops independent of admission', async () => {
+  h.switches.mockRejectedValue(new Error('admission must not run'));
+  for (const [enabled, accountId, patch] of [
+    [false, sender.accountId, { ...rule, accountId: sender.accountId }],
+    [false, null, { ...rule, accountId: '' }],
+    [false, '', { ...rule, accountId: null }],
+    [false, sender.accountId, { enabled: false, name: 'Only a name edit' }],
+    [true, sender.accountId, { enabled: false, accountId: null }],
+    [true, sender.accountId, { enabled: false, accountId: '' }],
+  ] as const) {
+    h.findRule.mockResolvedValue({ ...rule, enabled, accountId });
+    h.update.mockClear();
+    expect((await send(updateRule, patch, 'PATCH')).status).toBe(200);
+    expect(h.update).toHaveBeenCalledOnce();
+  }
+  expect(h.switches).not.toHaveBeenCalled();
+});
+
+it('R4 permits Telegram selection when only WhatsApp is Off and unmapped email without a PRD target', async () => {
+  switches(['whatsapp'], ['whatsapp']);
+  h.findRule.mockResolvedValue({ ...rule, channel: 'whatsapp', accountId: sender.accountId });
+  expect(
+    (
+      await send(
+        updateRule,
+        { enabled: false, channel: 'telegram', accountId: 'fixture-tg' },
+        'PATCH',
+      )
+    ).status,
+  ).toBe(200);
+  switches(['whatsapp'], null);
+  expect(
+    (await send(updateRule, { enabled: false, channel: 'email', accountId: null }, 'PATCH')).status,
+  ).toBe(200);
+  expect(h.update).toHaveBeenCalledTimes(2);
+});
+
+it.each([
   ['PRD Off', ['whatsapp']],
   ['missing PRD', null],
 ] as const)(

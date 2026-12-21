@@ -2,7 +2,7 @@
 /** Spec 139 S3: the wait-time field and the two notices on the reminders settings page. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
-import type { ComponentProps } from 'svelte';
+import { tick, type ComponentProps } from 'svelte';
 import * as m from '$lib/paraglide/messages';
 import { pluginNavState } from '$lib/state/plugin-nav.svelte';
 import PageBody from './PageBody.svelte';
@@ -15,7 +15,8 @@ vi.mock('$app/environment', async (importOriginal) => ({
 vi.mock('@sentry/sveltekit', () => ({ captureException: vi.fn(), captureMessage: vi.fn() }));
 vi.mock('$app/navigation', () => ({ invalidate: vi.fn(), goto: vi.fn(), afterNavigate: vi.fn() }));
 vi.mock('$lib/access/can.svelte', () => ({ canAct: () => true, canViewPath: () => true }));
-vi.mock('$lib/access/premium', () => ({ hasFeature: () => false }));
+const features = vi.hoisted(() => ({ aiProactive: false }));
+vi.mock('$lib/access/premium', () => ({ hasFeature: () => features.aiProactive }));
 
 type Data = ComponentProps<typeof PageBody>['data'];
 const account = (over: Record<string, unknown> = {}) => ({
@@ -50,6 +51,7 @@ const data = (over: Record<string, unknown> = {}, cfg: Record<string, unknown> =
 let puts: Array<Record<string, unknown>>;
 let putStatus = 200;
 beforeEach(() => {
+  features.aiProactive = false;
   pluginNavState.off = [];
   puts = [];
   putStatus = 200;
@@ -69,6 +71,40 @@ afterEach(() => {
   pluginNavState.off = null;
   vi.unstubAllGlobals();
 });
+
+it.each(['refused', 'empty', 'network error'] as const)(
+  'does not automatically retry a %s preview, while explicit Regenerate can retry',
+  async (outcome) => {
+    features.aiProactive = true;
+    const pending: Array<{ resolve: (value: Response) => void; reject: (reason: Error) => void }> =
+      [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url !== '/api/scheduling/reminders/preview') return Promise.resolve(Response.json({}));
+        return new Promise<Response>((resolve, reject) => pending.push({ resolve, reject }));
+      }),
+    );
+    const view = render(PageBody, { data: data({}, { personalize: true }) });
+    await waitFor(() => expect(pending).toHaveLength(1));
+    if (outcome === 'network error') pending[0].reject(new Error('Synthetic preview unavailable'));
+    else pending[0].resolve(Response.json({}, { status: outcome === 'refused' ? 403 : 200 }));
+    for (let turn = 0; turn < 4; turn++) {
+      await Promise.resolve();
+      await tick();
+    }
+    expect(pending, 'one initial preview attempt after its result settles').toHaveLength(1);
+    const regenerate = view.getByRole('button', { name: m.sched_rem_regenerate() });
+    expect(regenerate.getAttribute('aria-busy')).not.toBe('true');
+    await fireEvent.click(regenerate);
+    await waitFor(() => expect(pending).toHaveLength(2));
+    pending[1].resolve(Response.json({ text: 'Synthetic manually regenerated preview' }));
+    await waitFor(() =>
+      expect(view.getByText('Synthetic manually regenerated preview')).toBeTruthy(),
+    );
+    expect(pending).toHaveLength(2);
+  },
+);
 
 describe('reminders settings notices', () => {
   it('shows none when everything is fine', () => {

@@ -633,9 +633,31 @@ async function visitCell(options: Options, persona: Persona, cell: Cell, result:
     cell.path.replace(/[^a-z0-9]+/g, '-');
   const pending = new Map<Request, string>();
   const clientErrors: string[] = [];
+  const consoleErrors: string[] = [];
+  const reads = new Map<string, { count: number; statuses: Record<string, number> }>();
+  const readKey = (request: Request) => {
+    const url = new URL(request.url());
+    return request.method() + ' ' + url.pathname + url.search;
+  };
   page.on('request', (request) => {
     const url = new URL(request.url());
-    if (url.origin === base) pending.set(request, url.pathname);
+    if (url.origin === base) {
+      pending.set(request, url.pathname + url.search);
+      if (url.pathname.startsWith('/api/') || url.pathname.endsWith('/__data.json')) {
+        const key = readKey(request);
+        const value = reads.get(key) ?? { count: 0, statuses: {} };
+        value.count++;
+        reads.set(key, value);
+      }
+    }
+  });
+  page.on('response', (response) => {
+    const value = reads.get(readKey(response.request()));
+    if (value) value.statuses[response.status()] = (value.statuses[response.status()] ?? 0) + 1;
+  });
+  page.on('console', (message) => {
+    if (message.type() === 'error' && consoleErrors.length < 12)
+      consoleErrors.push(message.text().slice(0, 400));
   });
   page.on('requestfinished', (request) => pending.delete(request));
   page.on('requestfailed', (request) => pending.delete(request));
@@ -737,6 +759,8 @@ async function visitCell(options: Options, persona: Persona, cell: Cell, result:
       location: actual.origin === base ? actual.pathname : actual.origin,
       pending: requests,
       pageErrors: clientErrors.slice(0, 4),
+      consoleErrors,
+      reads: Object.fromEntries(reads),
       busy: await page
         .locator('[aria-busy="true"]')
         .evaluateAll((elements) =>

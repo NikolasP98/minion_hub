@@ -38,6 +38,7 @@ import {
 } from './plugin-off-proof';
 import { startPluginProofTransport } from './plugin-off-transport';
 import { startPluginProofWorkforce } from './plugin-off-workforce';
+import { idlePluginProofFinance } from './plugin-off-finance';
 import { qualifySendMatrix } from './plugin-off-send-matrix';
 import { scanWhatsAppOff } from './plugin-off-visible-labels';
 
@@ -172,11 +173,11 @@ async function startBrowserDenyProxy(allowedOrigins: string[]) {
 async function main() {
   const selectedMatrix = process.argv[2] ?? 'all';
   assert(
-    ['all', 'send', 'pages'].includes(selectedMatrix),
+    ['all', 'send', 'pages', 'compare'].includes(selectedMatrix),
     'Select the send or pages matrix, or run both',
   );
   assert(
-    !pagePersonas || selectedMatrix === 'pages',
+    !pagePersonas || selectedMatrix === 'pages' || selectedMatrix === 'compare',
     'Persona selection is for the page inventory',
   );
   const sourceReceipt = () => {
@@ -230,12 +231,14 @@ async function main() {
   const contexts: BrowserContext[] = [];
   let child: ChildProcess | undefined;
   let catalogScratch: string | undefined;
+  let finance: Awaited<ReturnType<typeof idlePluginProofFinance>> | undefined;
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   let browserDenyProxy: Awaited<ReturnType<typeof startBrowserDenyProxy>> | undefined;
   let witness: Page | undefined;
   let focusedChecksPassed = false;
   let matricesPassed = false;
   let stage = 'synthetic gateway registration';
+  let comparisonCells: Array<{ persona: string; path: string }> | undefined;
   const lateId = randomUUID();
   const sendId = randomUUID();
   const cleanup = async (name: string, operation: () => Promise<unknown>) => {
@@ -269,6 +272,7 @@ async function main() {
     togglePlugin(context, tenant, 'whatsapp', enabled);
 
   try {
+    if (selectedMatrix !== 'send') finance = await idlePluginProofFinance(sql);
     for (const tenant of tenants) {
       const id = gatewayId(tenant);
       const serverId = legacyServerIdFor(tenant.orgId, tenant.side === 'on');
@@ -422,8 +426,10 @@ async function main() {
       actorIds.set(context, actor.id);
       const ui = await context.request.get(base + '/api/plugins/ui-list');
       const data = await ui.json();
-      assert.equal(data.orgId, tenant.orgId, 'Signed-in active org');
-      assert.equal(data.gatewayId, gatewayId(tenant), 'Signed-in DEV gateway lease');
+      if (selectedMatrix !== 'compare') {
+        assert.equal(data.orgId, tenant.orgId, 'Signed-in active org');
+        assert.equal(data.gatewayId, gatewayId(tenant), 'Signed-in DEV gateway lease');
+      }
       return context;
     }
 
@@ -440,6 +446,69 @@ async function main() {
     switches.push({ context: bAdmin, tenant: b }, { context: aAdmin, tenant: a });
     await setWhatsApp(aAdmin, a, true);
     await setWhatsApp(bAdmin, b, true);
+    if (selectedMatrix === 'compare') {
+      stage = 'like-for-like readiness comparison';
+      assert(process.argv[3], 'Comparison requires a JSON file of exact persona/path cells');
+      const selection = JSON.parse(await readFile(process.argv[3], 'utf8')) as Array<{
+        persona: string;
+        path: string;
+      }>;
+      assert(selection.length > 0, 'Explicit comparison cells');
+      comparisonCells = selection;
+      const comparison = new Map<string, Set<string>>();
+      for (const { persona, path } of selection) {
+        assert(path.startsWith('/') && !path.includes('?'), 'Parameter-free comparison path');
+        const paths = comparison.get(persona) ?? new Set<string>();
+        paths.add('manifest:' + path);
+        comparison.set(persona, paths);
+      }
+      await setWhatsApp(bAdmin, b, false);
+      const { qualifyPageMatrix } = await import('./plugin-off-page-matrix');
+      await qualifyPageMatrix(
+        {
+          base,
+          scan: async () => {}, // Comparison is readiness only, never Off qualification.
+          screenshot,
+          report: (check, detail) => {
+            if (check !== 'W0 browser page cell') receipts.push({ check, detail });
+            appendFileSync(routeReceipt, JSON.stringify({ check, detail }) + '\n');
+          },
+          personas: [
+            {
+              state: 'on',
+              role: 'admin',
+              context: aAdmin,
+              orgId: a.orgId,
+              profileId: actorIds.get(aAdmin)!,
+            },
+            {
+              state: 'off',
+              role: 'admin',
+              context: bAdmin,
+              orgId: b.orgId,
+              profileId: actorIds.get(bAdmin)!,
+            },
+            {
+              state: 'off',
+              role: 'member',
+              context: bMember,
+              orgId: b.orgId,
+              profileId: actorIds.get(bMember)!,
+            },
+            {
+              state: 'off',
+              role: 'staff',
+              context: staff,
+              orgId: b.orgId,
+              profileId: actorIds.get(staff)!,
+            },
+          ],
+        },
+        comparison,
+      );
+      matricesPassed = true;
+      return;
+    }
     const staffTab = await staff.newPage();
     witness = staffTab;
     let staffTopicJoins = 0;
@@ -1058,6 +1127,7 @@ async function main() {
       );
     if (catalogScratch)
       await cleanup('synthetic catalog', () => rm(catalogScratch!, { recursive: true }));
+    if (finance) await cleanup('finance fixture restoration', finance.restore);
     await cleanup('SQL connection', () => sql.end({ timeout: 5 }));
     await cleanup('offline transport', () => transport.close());
     await cleanup('synthetic Workforce', workforce.close);
@@ -1077,6 +1147,9 @@ async function main() {
           focusedChecksPassed,
           matricesPassed,
           selectedMatrix,
+          comparisonOnly: selectedMatrix === 'compare',
+          comparisonCells,
+          financeFixture: finance?.receipt,
           stage,
           workforceRequests: workforce.requests,
           receipts,
