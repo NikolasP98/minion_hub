@@ -236,7 +236,7 @@ async function expectBUnchanged() {
 async function expectBothReads(
   input: ReturnType<typeof certificate>,
   status: string,
-  context = host,
+  context: object = host,
   idStatus = status,
 ) {
   const before = await counts();
@@ -336,7 +336,7 @@ function expectedReceipt(
     provenance: input.provenance,
   };
 }
-async function refuse(input: ReturnType<typeof certificate>, code: string, context = host) {
+async function refuse(input: ReturnType<typeof certificate>, code: string, context: object = host) {
   const before = await counts();
   expect(await certifySession(context, input, deps)).toEqual({ status: 'refused', code });
   expect(await counts()).toEqual(before);
