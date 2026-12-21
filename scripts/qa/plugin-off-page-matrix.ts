@@ -523,11 +523,12 @@ function namedCells(persona: Persona): Cell[] {
 // Background shell polling and reminder preview requests can stay active after
 // these screens have rendered. Wait for their own usable controls.
 function manifestControls(path: string, persona: Persona): Pick<Cell, 'prepare' | 'verify'> {
+  const timeout = 25_000;
   switch (path) {
     case '/socials/settings':
       return {
         prepare: (page) =>
-          expect(page.getByRole('heading', { name: 'Ads Settings' })).toBeVisible(),
+          expect(page.getByRole('heading', { name: 'Ads Settings' })).toBeVisible({ timeout }),
         verify: async (page) => {
           await expect(
             page.getByRole('main').getByRole('link', { name: 'Connect Instagram' }),
@@ -539,7 +540,7 @@ function manifestControls(path: string, persona: Persona): Pick<Cell, 'prepare' 
         prepare: async (page) => {
           await expect(
             page.getByRole('heading', { name: 'Notifications', exact: true }),
-          ).toBeVisible();
+          ).toBeVisible({ timeout });
           await expect(button(page, 'Add reminder')).toBeVisible();
         },
         verify: async (page) => {
@@ -555,8 +556,8 @@ function manifestControls(path: string, persona: Persona): Pick<Cell, 'prepare' 
     case '/channels/whatsapp':
       return persona.state === 'on'
         ? {
-            prepare: (page) => expect(page.locator('#wa-chat-title')).toBeVisible(),
-            verify: (page) => expect(button(page, 'New chat')).toBeVisible(),
+            prepare: (page) => expect(page.locator('#wa-chat-title')).toBeVisible({ timeout }),
+            verify: (page) => expect(button(page, 'New chat')).toBeVisible({ timeout }),
           }
         : {};
     default:
@@ -729,15 +730,17 @@ export async function qualifyPageMatrix(
     for (const cell of cells) {
       const result: CellResult = { persona: personaName, label: cell.label, path: cell.path };
       await visitCell(options, persona, cell, result);
-      // Warm dependency transforms can complete after a cold document times out.
-      // Preserve the first result and repeat the general route in a fresh document.
-      if (
+      // A cold Vite transform can leave the document blank until its module graph
+      // is warm. Retry readiness in a fresh document and keep the first receipt.
+      const retryManifestReadiness =
+        cell.label === 'manifest' && cell.prepare && result.phase === 'readiness';
+      const retryNavigationTimeout =
         !cell.prepare &&
         result.issue?.includes('Timeout') &&
         (result.phase === 'navigation' ||
           result.phase === 'redirect' ||
-          result.phase === 'readiness')
-      ) {
+          result.phase === 'readiness');
+      if (result.issue && (retryManifestReadiness || retryNavigationTimeout)) {
         const first = { issue: result.issue, phase: result.phase, detail: result.detail };
         const retry: CellResult = { persona: personaName, label: cell.label, path: cell.path };
         await visitCell(options, persona, cell, retry);
