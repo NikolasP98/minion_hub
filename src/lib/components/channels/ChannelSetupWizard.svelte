@@ -87,7 +87,9 @@
     verifying = true;
     verifyError = null;
     try {
-      const res = (await sendRequest('channels.telegram.validateToken', { token: verifiedToken })) as
+      const res = (await sendRequest('channels.telegram.validateToken', {
+        token: verifiedToken,
+      })) as
         | { ok: boolean; bot?: { id: number; username: string; firstName: string }; error?: string }
         | undefined;
       if (!res?.ok || !res.bot) {
@@ -108,7 +110,9 @@
     verifying = true;
     verifyError = null;
     try {
-      const res = (await sendRequest('channels.discord.validateToken', { token: verifiedToken })) as
+      const res = (await sendRequest('channels.discord.validateToken', {
+        token: verifiedToken,
+      })) as
         | {
             ok: boolean;
             bot?: { id: string; username: string };
