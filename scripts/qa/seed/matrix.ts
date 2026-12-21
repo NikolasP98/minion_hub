@@ -49,7 +49,7 @@ export const GATEWAY_SESSION_AUTHORITY_MATRIX: readonly MatrixEntry[] = ['a', 'b
   (tenant) => ({
     id: `gateway.session-authority.${tenant}`,
     domain: 'gateway',
-    why: `Disposable tenant ${tenant.toUpperCase()} with exact key/ID bindings; no shipping authority`,
+    why: `Disposable tenant ${tenant.toUpperCase()} with owner/read-only personas and distinct key/ID/incarnation bindings; fixture-only held/definition controls, no shipping authority`,
   }),
 );
 

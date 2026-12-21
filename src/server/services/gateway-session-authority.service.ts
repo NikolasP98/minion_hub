@@ -96,7 +96,8 @@ const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-
 const generation = z
   .string()
   .regex(/^(0|[1-9][0-9]*)$/)
-  .refine((v) => BigInt(v) <= 9223372036854775807n);
+  .max(19)
+  .pipe(z.string().refine((v) => BigInt(v) <= 9223372036854775807n));
 const provenance = z.array(bytes(512)).min(1).max(32);
 const scope = { gatewayId: uuid, environment: z.enum(['dev', 'prd']), ownerOrgId: uuid };
 const key = { ...scope, canonicalKey: bytes(512) };
