@@ -65,6 +65,20 @@ describe('bounded package admission', () => {
     input.catalog.push(duplicate);
     expect(admitPackageInput(input)).toEqual({ ok: false, code: 'descriptor_conflict' });
   });
+  it('bounds opaque bindings and gates oversized transport before inspecting a malformed record', () => {
+    const input = inputFor([manifestFor('core.rbac')]);
+    input.catalog[0].provenance = 'a'.repeat(257);
+    expect(admitPackageInput(input)).toMatchObject({
+      code: 'limit_exceeded',
+      limit: 'string_bytes',
+      observed: 257,
+    });
+    expect(admitPackageInput({ catalog: [null], envelope: ' '.repeat(1_048_577) })).toMatchObject({
+      code: 'limit_exceeded',
+      limit: 'catalog_bytes',
+      observed: 1_048_577,
+    });
+  });
   it('counts UTF-8 bytes, raw repeated roots and implementation identities at their own bounds', () => {
     const m = manifestFor('core.rbac');
     m.localizationKey = 'é'.repeat(128);

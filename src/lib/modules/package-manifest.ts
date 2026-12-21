@@ -177,6 +177,7 @@ function admit(input: unknown, budget?: ResolutionBudget): PackageAdmission {
   const envelopeRaw =
     typeof envelopeInput === 'string' ? envelopeInput : encodeBounded(envelopeInput);
   let total = byteLength(envelopeRaw);
+  checkLimit('catalog_bytes', total);
   const records: z.infer<typeof rawRecord>[] = [];
   const flags: StructuralFlags = {};
   let recordBytes = 0;
@@ -189,6 +190,10 @@ function admit(input: unknown, budget?: ResolutionBudget): PackageAdmission {
     const bytes = byteLength(raw.bytes);
     total += Math.max(1, bytes) + byteLength(raw.artifact) + byteLength(raw.provenance);
     checkLimit('catalog_bytes', total);
+    for (const binding of [raw.artifact, raw.provenance]) {
+      const length = byteLength(binding, PACKAGE_LIMITS.string_bytes);
+      if (length > PACKAGE_LIMITS.string_bytes) flags.string_bytes = length;
+    }
     recordBytes = Math.max(recordBytes, bytes);
     if (records.length <= PACKAGE_LIMITS.raw_records) records.push(raw);
   }
