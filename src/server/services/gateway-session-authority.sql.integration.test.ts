@@ -275,6 +275,18 @@ describe('gateway session authority', () => {
       deps,
     );
     expect(key).toEqual(id);
+    expect(
+      await readCertifiedSessionById(
+        host,
+        {
+          gatewayId: f.gateway,
+          environment: 'dev',
+          ownerOrgId: f.orgA,
+          sessionId: input.canonicalKey,
+        },
+        deps,
+      ),
+    ).toEqual({ status: 'unavailable' });
     expect(key).toMatchObject({
       status: 'certified',
       record: {
