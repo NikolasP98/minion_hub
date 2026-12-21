@@ -110,7 +110,7 @@ function version(v: string): boolean {
     /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(v) &&
     v
       .split('.')
-      .every((s) => Number.isSafeInteger(Number(s)) && Number(s) < Number.MAX_SAFE_INTEGER)
+      .every((s) => Number.isSafeInteger(Number(s)) && Number(s) <= Number.MAX_SAFE_INTEGER)
   );
 }
 export function assertVersion(v: string): void {
@@ -123,14 +123,18 @@ function comparators(range: string): readonly { op: string; value: string }[] {
     const v = shorthand[2];
     assertVersion(v);
     const [major, minor, patch] = v.split('.').map(Number);
+    const increment = (component: number): number => {
+      if (component === Number.MAX_SAFE_INTEGER) refuse('unsupported_manifest');
+      return component + 1;
+    };
     const upper =
       shorthand[1] === '~'
-        ? `${major}.${minor + 1}.0`
+        ? `${major}.${increment(minor)}.0`
         : major > 0
-          ? `${major + 1}.0.0`
+          ? `${increment(major)}.0.0`
           : minor > 0
-            ? `0.${minor + 1}.0`
-            : `0.0.${patch + 1}`;
+            ? `0.${increment(minor)}.0`
+            : `0.0.${increment(patch)}`;
     assertVersion(upper);
     return [
       { op: '>=', value: v },
@@ -188,19 +192,48 @@ function admit(input: unknown, budget?: ResolutionBudget): PackageAdmission {
   const catalogInput: unknown = catalogProperty.value;
   const envelopeInput: unknown = envelopeProperty.value;
   if (!Array.isArray(catalogInput)) refuse('invalid_manifest');
+  const flags: StructuralFlags = {};
   const envelopeRaw =
-    typeof envelopeInput === 'string' ? envelopeInput : encodeBounded(envelopeInput);
+    typeof envelopeInput === 'string' ? envelopeInput : encodeBounded(envelopeInput, flags);
   let total = byteLength(envelopeRaw);
   checkLimit('catalog_bytes', total);
   const records: z.infer<typeof rawRecord>[] = [];
-  const flags: StructuralFlags = {};
   let recordBytes = 0;
-  for (let index = 0; index < catalogInput.length; index++) {
+  const readRecord = (index: number): z.infer<typeof rawRecord> => {
     const property = Object.getOwnPropertyDescriptor(catalogInput, String(index));
-    if (!property || !('value' in property)) refuse('invalid_manifest');
-    const entry: unknown = property.value;
-    // The transport budget bounds even duplicate/invalid records, independently of resolution.
-    const raw = parse(rawRecord, JSON.parse(encodeBounded(entry)));
+    const entry: unknown = property && 'value' in property ? property.value : undefined;
+    const result = { bytes: '', artifact: '', provenance: '' };
+    if (
+      !entry ||
+      typeof entry !== 'object' ||
+      Array.isArray(entry) ||
+      (Object.getPrototypeOf(entry) !== Object.prototype && Object.getPrototypeOf(entry) !== null)
+    ) {
+      flags.invalid_manifest = 1;
+      return result;
+    }
+    for (const key in entry) {
+      if (!Object.hasOwn(entry, key) || !Object.hasOwn(result, key)) {
+        flags.invalid_manifest = 1;
+        // Unknown data still consumes transport budget, without calling getters.
+        const extra = Object.getOwnPropertyDescriptor(entry, key);
+        if (extra && 'value' in extra) {
+          total += byteLength(encodeBounded(extra.value, flags));
+          checkLimit('catalog_bytes', total);
+        }
+      }
+    }
+    for (const key of ['bytes', 'artifact', 'provenance'] as const) {
+      const field = Object.getOwnPropertyDescriptor(entry, key);
+      if (field && 'value' in field && typeof field.value === 'string') result[key] = field.value;
+      else flags.invalid_manifest = 1;
+      if (!result[key]) flags.invalid_manifest = 1;
+    }
+    return result;
+  };
+  // First complete total-byte accounting, including malformed records. Schema errors wait.
+  for (let index = 0; index < catalogInput.length; index++) {
+    const raw = readRecord(index);
     const bytes = byteLength(raw.bytes);
     total += Math.max(1, bytes) + byteLength(raw.artifact) + byteLength(raw.provenance);
     checkLimit('catalog_bytes', total);
@@ -211,22 +244,23 @@ function admit(input: unknown, budget?: ResolutionBudget): PackageAdmission {
     recordBytes = Math.max(recordBytes, bytes);
     if (records.length <= PACKAGE_LIMITS.raw_records) records.push(raw);
   }
-  checkLimit('catalog_bytes', total);
   checkLimit('descriptor_bytes', recordBytes);
   const rawValues: unknown[] = [];
   const ids = new Set<string>();
-  // Continue the bounded structural/header scan after the raw-record flag saturates.
-  // Otherwise reversing a duplicate-heavy catalog could change package_ids vs raw_records priority.
+  const scan = (raw: string): unknown => {
+    try {
+      return scanJson(raw, flags, nativeIdentities, nativeMaximum);
+    } catch (error) {
+      if (!(error instanceof PackageRejection) || error.refusal.code !== 'invalid_manifest')
+        throw error;
+      flags.invalid_manifest = 1;
+      return null;
+    }
+  };
+  // Scan all bounded headers even when raw_records has saturated, preserving table priority.
   for (let index = 0; index < catalogInput.length; index++) {
-    const raw =
-      records[index] ??
-      parse(
-        rawRecord,
-        JSON.parse(
-          encodeBounded(Object.getOwnPropertyDescriptor(catalogInput, String(index))?.value),
-        ),
-      );
-    const value = scanJson(raw.bytes, flags, nativeIdentities, nativeMaximum);
+    const raw = records[index] ?? readRecord(index);
+    const value = scan(raw.bytes);
     if (rawValues.length <= PACKAGE_LIMITS.raw_records) rawValues.push(value);
     if (
       value &&
@@ -237,13 +271,13 @@ function admit(input: unknown, budget?: ResolutionBudget): PackageAdmission {
     )
       ids.add(value.packageId);
   }
-  const envValue = scanJson(envelopeRaw, flags, nativeIdentities, nativeMaximum);
+  const envValue = scan(envelopeRaw);
   for (const limit of ['json_depth', 'identifier_bytes', 'string_bytes'] as const)
     checkLimit(limit, flags[limit] ?? 0);
-  if (flags.invalid_manifest) refuse('invalid_manifest');
-  const env = parse(envelope, envValue);
   checkLimit('package_ids', ids.size);
   checkLimit('raw_records', catalogInput.length);
+  if (flags.invalid_manifest) refuse('invalid_manifest');
+  const env = parse(envelope, envValue);
   const parsed = rawValues.map((value) => {
     budget?.step();
     if (

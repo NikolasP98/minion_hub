@@ -25,6 +25,7 @@ const SUPPORTED = new Set([
   'search',
 ]);
 const CONTRIBUTIONS = new Set(['page', 'panel', 'widget', 'nav', 'search']);
+export const isRemovableContribution = (namespace: string): boolean => CONTRIBUTIONS.has(namespace);
 const identity = (namespace: string, key: string) => `${namespace}:${key}`;
 const native = new Map(inventory.records.map((r) => [identity(r.namespace, r.key), r]));
 const aliases = new Map(
@@ -160,7 +161,21 @@ export function stageRegistry(
   if (nativeOwnershipConflict) refuse('ownership_conflict');
   if (errors.has('dispatch_collision')) refuse('dispatch_collision');
   for (const code of priority) if (errors.has(code)) refuse(code);
-  const records = [...staged.values()];
+  const prior = new Map(env.prior.registry.map((r) => [identity(r.namespace, r.key), r]));
+  const records = [...staged.values()].map((record) => {
+    budget.step();
+    const old = prior.get(identity(record.namespace, record.key));
+    return old &&
+      old.owner === record.owner &&
+      old.implementation === record.implementation &&
+      old.slot === record.slot &&
+      old.alias === record.alias &&
+      old.version === record.version &&
+      old.artifact === record.artifact &&
+      old.provenance === record.provenance
+      ? { ...old }
+      : record;
+  });
   for (let i = 0; i < records.length; i++) {
     const a = records[i];
     if (a.namespace !== 'route') continue;
@@ -188,7 +203,17 @@ export function stageRegistry(
       (r) => r.owner === removal.owner && r.key === key && CONTRIBUTIONS.has(r.namespace),
     );
     if (!old.length) refuse('incomplete_snapshot');
-    if (old.some((r) => r.generation !== removal.generation)) refuse('stale_generation');
+    if (
+      old.some((r) => r.generation !== removal.generation) ||
+      records.some(
+        (r) =>
+          r.owner === removal.owner &&
+          r.key === key &&
+          isRemovableContribution(r.namespace) &&
+          r.generation !== removal.generation,
+      )
+    )
+      refuse('stale_generation');
     for (let i = records.length - 1; i >= 0; i--) {
       budget.step();
       if (
@@ -199,19 +224,5 @@ export function stageRegistry(
         records.splice(i, 1);
     }
   }
-  const prior = new Map(env.prior.registry.map((r) => [identity(r.namespace, r.key), r]));
-  return records.map((record) => {
-    budget.step();
-    const old = prior.get(identity(record.namespace, record.key));
-    return old &&
-      old.owner === record.owner &&
-      old.implementation === record.implementation &&
-      old.slot === record.slot &&
-      old.alias === record.alias &&
-      old.version === record.version &&
-      old.artifact === record.artifact &&
-      old.provenance === record.provenance
-      ? { ...old }
-      : record;
-  });
+  return records;
 }

@@ -86,8 +86,8 @@ export function byteLength(text: string, maximum: number = PACKAGE_LIMITS.catalo
   return bytes;
 }
 
-/** Encode plain SDK data with bounded depth/bytes, rejecting cycles, getters and non-JSON values. */
-export function encodeBounded(value: unknown): string {
+/** Account SDK bytes before reporting structural errors; never recurse or invoke accessors. */
+export function encodeBounded(value: unknown, flags: StructuralFlags = {}): string {
   const chunks: string[] = [];
   const ancestors = new Set<object>();
   let size = 0;
@@ -96,48 +96,83 @@ export function encodeBounded(value: unknown): string {
     checkLimit('catalog_bytes', size);
     chunks.push(s);
   };
-  function visit(v: unknown, depth: number): void {
-    if (typeof v === 'string') {
-      checkLimit('catalog_bytes', byteLength(v));
+  const string = (v: string) => {
+    // Measure escaped size before allocating JSON's encoded string buffer.
+    let encoded = 2;
+    for (const c of v) {
+      const cp = c.codePointAt(0)!;
+      encoded +=
+        cp >= 0xd800 && cp <= 0xdfff
+          ? 6
+          : ['\b', '\t', '\n', '\f', '\r', '"', '\\'].includes(c)
+            ? 2
+            : cp < 32
+              ? 6
+              : byteLength(c);
+      checkLimit('catalog_bytes', size + encoded);
+    }
+    append(JSON.stringify(v));
+  };
+  function* keys(v: object): Generator<string> {
+    for (const key in v) yield key;
+  }
+  type Frame = { value: object; keys: Generator<string>; array: boolean; count: number };
+  const stack: Frame[] = [];
+  const visit = (v: unknown): void => {
+    if (typeof v === 'string') string(v);
+    else if (v === null || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v)))
       append(JSON.stringify(v));
-    } else if (
-      v === null ||
-      typeof v === 'boolean' ||
-      (typeof v === 'number' && Number.isFinite(v))
-    ) {
-      append(JSON.stringify(v));
-    } else if (typeof v === 'object') {
-      checkLimit('json_depth', depth);
-      if (ancestors.has(v)) refuse('invalid_manifest');
+    else if (typeof v === 'object') {
       const array = Array.isArray(v);
       if (
-        !array &&
-        Object.getPrototypeOf(v) !== Object.prototype &&
-        Object.getPrototypeOf(v) !== null
-      )
-        refuse('invalid_manifest');
+        ancestors.has(v) ||
+        (!array &&
+          Object.getPrototypeOf(v) !== Object.prototype &&
+          Object.getPrototypeOf(v) !== null)
+      ) {
+        flags.invalid_manifest = 1;
+        append('null');
+        return;
+      }
+      if (stack.length + 1 > PACKAGE_LIMITS.json_depth)
+        flags.json_depth = PACKAGE_LIMITS.json_depth + 1;
       ancestors.add(v);
       append(array ? '[' : '{');
-      let count = 0;
-      for (const key in v) {
-        if (!Object.hasOwn(v, key)) refuse('invalid_manifest');
-        const property = Object.getOwnPropertyDescriptor(v, key);
-        if (!property || !('value' in property)) refuse('invalid_manifest');
-        if (array && key !== String(count)) refuse('invalid_manifest');
-        if (count++) append(',');
-        if (!array) {
-          checkLimit('catalog_bytes', byteLength(key));
-          append(JSON.stringify(key));
-          append(':');
-        }
-        visit(property.value, depth + 1);
-      }
-      if (Array.isArray(v) && count !== v.length) refuse('invalid_manifest');
-      append(array ? ']' : '}');
-      ancestors.delete(v);
-    } else refuse('invalid_manifest');
+      stack.push({ value: v, keys: keys(v), array, count: 0 });
+    } else {
+      flags.invalid_manifest = 1;
+      append('null');
+    }
+  };
+  visit(value);
+  while (stack.length) {
+    const frame = stack[stack.length - 1];
+    const next = frame.keys.next();
+    if (next.done) {
+      if (Array.isArray(frame.value) && frame.count !== frame.value.length)
+        flags.invalid_manifest = 1;
+      append(frame.array ? ']' : '}');
+      ancestors.delete(frame.value);
+      stack.pop();
+      continue;
+    }
+    const key = next.value;
+    if (!Object.hasOwn(frame.value, key)) {
+      flags.invalid_manifest = 1;
+      continue;
+    }
+    const property = Object.getOwnPropertyDescriptor(frame.value, key);
+    if (frame.array && key !== String(frame.count)) flags.invalid_manifest = 1;
+    if (frame.count++) append(',');
+    if (!frame.array) {
+      string(key);
+      append(':');
+    }
+    if (!property || !('value' in property)) {
+      flags.invalid_manifest = 1;
+      append('null');
+    } else visit(property.value);
   }
-  visit(value, 1);
   return chunks.join('');
 }
 
@@ -164,6 +199,7 @@ const ARRAY_LIMITS: Readonly<Record<string, { maximum: number; flag: keyof Struc
   disabled: { maximum: PACKAGE_LIMITS.selected_packages, flag: 'incomplete_snapshot' },
 };
 const ID_FIELDS = new Set([
+  'disabled',
   'packageId',
   'key',
   'slot',
@@ -254,7 +290,7 @@ export function scanJson(
           ws();
           if (raw[i++] !== ':') refuse('invalid_manifest');
         }
-        const child = value(depth + 1, key);
+        const child = value(depth + 1, object ? key : field);
         if (flags.json_depth) return null;
         count++;
         if (object) {

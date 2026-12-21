@@ -16,7 +16,7 @@ import {
   type PackageRefusal,
   type RefusalCode,
 } from './package-limits';
-import { stageRegistry } from './package-registry';
+import { isRemovableContribution, stageRegistry } from './package-registry';
 
 type Edge = PackageSnapshot['edges'][number];
 type Selection = Map<string, CatalogDescriptor>;
@@ -130,6 +130,18 @@ function verifySnapshot(
     )
       refuse('incomplete_snapshot');
     registryKeys.add(key);
+  }
+  // Contributions may have been explicitly withdrawn. Installed infrastructure cannot be absent.
+  for (const pin of prior.packages) {
+    const descriptor = descriptors.get(`${pin.packageId}@${pin.version}`)!;
+    for (const claim of descriptor.manifest.claims) {
+      budget.step();
+      if (
+        !isRemovableContribution(claim.namespace) &&
+        !registryKeys.has(`${claim.namespace}:${claim.key}`)
+      )
+        refuse('incomplete_snapshot');
+    }
   }
 }
 
