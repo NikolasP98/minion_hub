@@ -20,7 +20,7 @@ type ConnectionsData = ComponentProps<typeof Connections>['data'];
 const hiddenAddress = 'hidden-inbox@example.test';
 const hiddenName = 'Hidden inbox fixture';
 
-it('mounts Account Connections with revoke-only paused access, plus separate login and non-Google controls', async () => {
+it('mounts Account Connections with revoke-only unavailable access, plus separate login and non-Google controls', async () => {
   const fetch = vi.fn(async (_path: string, _options?: RequestInit) => Response.json({}));
   vi.stubGlobal('fetch', fetch);
   const revokeOnly = {
@@ -47,7 +47,7 @@ it('mounts Account Connections with revoke-only paused access, plus separate log
   };
   // Only the page is mounted, so the fixture supplies the data it consumes.
   const view = render(Connections, { props: { data: data as ConnectionsData } });
-  expect(view.getByText('Paused inbox access')).toBeTruthy();
+  expect(view.getByText('Inbox access unavailable')).toBeTruthy();
   expect(view.getByText('login@example.test')).toBeTruthy();
   expect(view.queryByText(hiddenAddress)).toBeNull();
   expect(view.queryByText(hiddenName)).toBeNull();
@@ -66,7 +66,7 @@ it('mounts Account Connections with revoke-only paused access, plus separate log
     data: {
       ...(data as ConnectionsData),
       sharedIdentities: [
-        revokeOnly,
+        { ...revokeOnly, identityId: 'stale' },
         {
           identityId: 'other',
           provider: 'outlook',
@@ -81,6 +81,9 @@ it('mounts Account Connections with revoke-only paused access, plus separate log
     },
   });
   expect(view.getByText('Other inbox')).toBeTruthy();
+  expect(view.queryByText(hiddenAddress)).toBeNull();
+  await fireEvent.click(view.getByRole('button', { name: 'Remove from feed' }));
+  expect(fetch).toHaveBeenLastCalledWith('/api/shared-identities/stale', { method: 'DELETE' });
   await fireEvent.click(view.getByRole('button', { name: 'Add to feed' }));
   expect(fetch).toHaveBeenLastCalledWith(
     '/api/shared-identities',
@@ -88,7 +91,8 @@ it('mounts Account Connections with revoke-only paused access, plus separate log
   );
 });
 
-it('renders an admin unshare control without a paused mailbox label or share-enable checkbox', async () => {
+it('keeps the opaque admin unshare control retryable after cleanup fails', async () => {
+  let cleanupAttempts = 0;
   const fetch = vi.fn(async (path: string, options?: RequestInit) => {
     if (path === '/api/users') {
       return Response.json({
@@ -117,20 +121,30 @@ it('renders an admin unshare control without a paused mailbox label or share-ena
       });
     }
     if (path === '/api/shared-identities/manage' && options?.method === 'POST') {
-      return Response.json({});
+      cleanupAttempts += 1;
+      return cleanupAttempts === 1
+        ? Response.json({ message: 'Sharing update failed' }, { status: 400 })
+        : Response.json({});
     }
     throw new Error(`Unexpected fixture request to ${path}`);
   });
   vi.stubGlobal('fetch', fetch);
   const view = render(SharedAccountsPanel);
   await fireEvent.click(await view.findByRole('button', { name: 'Manage shared identities' }));
-  expect(await view.findByText('Paused inbox access')).toBeTruthy();
+  expect(await view.findByText('Inbox access unavailable')).toBeTruthy();
   expect(view.queryByText(hiddenAddress)).toBeNull();
   expect(view.queryByText(hiddenName)).toBeNull();
   expect(view.getAllByRole('checkbox')).toHaveLength(1);
   expect(view.getByRole('checkbox', { name: 'outlook other@example.test' })).toBeTruthy();
 
-  await fireEvent.click(view.getByRole('button', { name: 'Revoke sharing' }));
+  const revoke = view.getByRole('button', { name: 'Revoke sharing' });
+  await fireEvent.click(revoke);
+  await waitFor(() => {
+    expect(cleanupAttempts).toBe(1);
+    expect(revoke.hasAttribute('disabled')).toBe(false);
+  });
+  expect(view.getByText('Inbox access unavailable')).toBeTruthy();
+  await fireEvent.click(revoke);
   expect(fetch).toHaveBeenLastCalledWith(
     '/api/shared-identities/manage',
     expect.objectContaining({
@@ -138,5 +152,5 @@ it('renders an admin unshare control without a paused mailbox label or share-ena
       body: JSON.stringify({ kind: 'shareable', identityId: 'paused', shareable: false }),
     }),
   );
-  await waitFor(() => expect(view.queryByText('Paused inbox access')).toBeNull());
+  await waitFor(() => expect(view.queryByText('Inbox access unavailable')).toBeNull());
 });
