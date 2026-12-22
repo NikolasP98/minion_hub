@@ -8,10 +8,11 @@ do $$ declare fixture_role text; begin
   end loop;
 end $$;
 create table public.organizations (id uuid primary key, kind text not null, status text not null);
-create table public.profiles (id uuid primary key);
+create table public.profiles (id uuid primary key, role text not null default 'user');
 create table public.organization_members (
   organization_id uuid references public.organizations,
   profile_id uuid references public.profiles,
+  role text not null default 'staff',
   primary key(organization_id,profile_id)
 );
 create table public.crm_contacts (
@@ -54,3 +55,13 @@ create table public.sched_event_types (id uuid primary key, org_id text);
 create table public.stk_items (id uuid primary key, org_id text);
 create table public.stk_entries (id uuid primary key, org_id text);
 create table public.fin_invoices (id uuid primary key, org_id text);
+
+-- Only the authority rows read by the real download route are needed here.
+create table public.member_roles (org_id uuid, profile_id uuid, role_key text);
+create table public.org_roles (org_id text, key text);
+create table public.permission_rules (
+  org_id uuid, role_key text, module text, can_view boolean, can_create boolean,
+  can_edit boolean, can_delete boolean, can_export boolean, can_manage boolean,
+  if_owner boolean, field_level integer,
+  primary key(org_id,role_key,module)
+);

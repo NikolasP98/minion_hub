@@ -1,9 +1,10 @@
-import { AttachmentError, type AttachmentAccess } from './attachment-access';
+import { AttachmentError, requireAccessIdentity, type AttachmentAccess } from './attachment-access';
 import {
   withLockedAttachmentFile,
   isManagedAttachment,
   requireReadableAttachmentFile,
   canReadAttachmentFile,
+  canReadClinicalAttachment,
   LEGACY_CLINICAL_FILE_ORG,
   deleteManagedAttachment,
 } from './attachment-lifecycle';
@@ -11,7 +12,8 @@ import { eq, and, desc, sql } from 'drizzle-orm';
 import { files } from '@minion-stack/db/pg';
 import { cached, invalidateTags, keys, tags } from '@minion-stack/cache';
 import { newId } from '$server/db/utils';
-import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
+import { withOrgCore, withOrgCoreTransaction, type CoreTx } from '$server/db/with-org-core';
+import { resolveCommittedBrowserCapabilities } from './rbac.service';
 import { getStorage } from '$server/storage/blob';
 import { scopeData } from './base';
 import type { CoreCtx } from '$server/auth/core-ctx';
@@ -209,7 +211,7 @@ export async function streamClinicalFile(
   ctx: CoreCtx,
   id: string,
   key: string,
-  getAccess: () => Promise<AttachmentAccess>,
+  admitted: AttachmentAccess,
   requestFetch: typeof fetch,
 ) {
   let upstream: Response;
@@ -226,18 +228,58 @@ export async function streamClinicalFile(
     await upstream.body?.cancel().catch(() => {});
     throw new AttachmentError('not_found', 'file not found');
   }
-  // The storage fetch can outlast a grant. Reauthorize against a fresh
-  // database read before leaking any bytes or response headers.
+  // Admit delivery using one newly opened committed snapshot after the
+  // upstream fetch. The request's initial CRM scope remains a ceiling.
   try {
-    const access = await getAccess();
-    await withLockedAttachmentFile(ctx, id, [], async (tx, locked) => {
-      if (!locked.clinical || locked.file.b2FileKey !== key)
-        throw new AttachmentError('not_found', 'file not found');
-      await requireReadableAttachmentFile(tx, ctx, access, locked);
-    });
-  } catch (cause) {
+    requireAccessIdentity(ctx, admitted);
+    const allowed = await ctx.db.transaction(
+      async (tx) => {
+        const fresh = await resolveCommittedBrowserCapabilities(
+          tx,
+          ctx.tenantId,
+          admitted.profileId,
+        );
+        const initial = admitted.modules.crm;
+        if (
+          !initial.view ||
+          !fresh ||
+          !(fresh.platformAdmin || fresh.capabilities.can('crm', 'view'))
+        )
+          return false;
+        const ownerId =
+          initial.ownerId ??
+          (!fresh.platformAdmin && fresh.capabilities.ownerScoped('crm')
+            ? admitted.profileId
+            : undefined);
+        return withOrgCoreTransaction(ctx, tx, async (scoped) => {
+          const [file] = await scoped.execute<{ readable: boolean }>(sql`
+          select exists(select from public.files f
+            where f.tenant_id=${ctx.tenantId}::uuid and f.id=${id} and f.b2_file_key=${key}
+              and public.is_legacy_clinical_file(f.tenant_id::text,f.id)
+              and not exists(select from public.attachment_file_state s
+                where s.org_id=f.tenant_id::text and s.file_id=f.id
+                  and (s.state='deleting' or s.file_key<>f.b2_file_key))) readable
+        `);
+          return (
+            file?.readable === true &&
+            canReadClinicalAttachment(
+              scoped,
+              ctx,
+              {
+                ...admitted,
+                modules: { ...admitted.modules, crm: { view: true, edit: false, ownerId } },
+              },
+              id,
+            )
+          );
+        });
+      },
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
+    if (!allowed) throw new AttachmentError('not_found', 'file not found');
+  } catch {
     await upstream.body.cancel().catch(() => {});
-    throw cause;
+    throw new AttachmentError('not_found', 'file not found');
   }
   return new Response(upstream.body, {
     headers: {
