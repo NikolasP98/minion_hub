@@ -4,7 +4,7 @@ import { spawn, spawnSync, execFileSync, type ChildProcess } from 'node:child_pr
 import { randomBytes, randomUUID } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -277,6 +277,50 @@ async function main() {
     togglePlugin(context, tenant, 'whatsapp', enabled);
 
   try {
+    // Keep restoration inputs outside the final proof receipt: an interrupted driver
+    // cannot reach finally. This file contains sealed QA tokens and must stay private.
+    const orgIds = tenants.map(({ orgId }) => orgId);
+    const fixtureOrgs = await sql`select id, name from organizations
+      where id::text = any(${orgIds}::text[]) order by id`;
+    assert.equal(fixtureOrgs.length, 2, 'Two isolated fixture organizations');
+    assert(
+      fixtureOrgs.every((org) => org.name.startsWith('QA ')),
+      'Synthetic organizations only',
+    );
+    const snapshot = {
+      at: new Date().toISOString(),
+      sourceAtStart,
+      temporaryGatewayOrigin: wsOrigin,
+      orgIds,
+      gatewayIds: tenants.map(gatewayId),
+      inboundMessageId: lateId,
+      gateways: await sql`select to_jsonb(g) as row from gateway g
+        where org_id::text = any(${orgIds}::text[]) order by id`,
+      channels: await sql`select to_jsonb(c) as row from channels c
+        where tenant_id::text = any(${orgIds}::text[]) order by id`,
+      gatewayLinks: await sql`select to_jsonb(u) as row from user_gateway u
+        join gateway g on g.id = u.gateway_id
+        where g.org_id::text = any(${orgIds}::text[]) order by u.profile_id, u.gateway_id`,
+      memberships: await sql`select to_jsonb(m) as row from organization_members m
+        where organization_id::text = any(${orgIds}::text[]) order by profile_id, organization_id`,
+      switches: await sql`select to_jsonb(p) as row from plugin_org_disabled p
+        where org_id::text = any(${orgIds}::text[]) order by org_id, gateway_id, plugin_id`,
+      finance: await sql`select to_jsonb(j) as row from fin_sync_jobs j
+        where id = ${matrixUuid('fin.sync.stuck-running')} and org_id = ${ORG_BUSINESS}`,
+      messageIds: await sql`select id from messages
+        where org_id::text = any(${orgIds}::text[]) order by id`,
+    };
+    const rollback = await open(join(out, 'fixture-rollback.private.json'), 'wx', 0o600);
+    try {
+      await rollback.writeFile(JSON.stringify(snapshot, null, 2) + '\n');
+      await rollback.sync();
+    } finally {
+      await rollback.close();
+    }
+    await writeFile(
+      join(out, 'source-at-start.json'),
+      JSON.stringify(sourceAtStart, null, 2) + '\n',
+    );
     if (selectedMatrix !== 'send') finance = await idlePluginProofFinance(sql);
     for (const tenant of tenants) {
       const id = gatewayId(tenant);
