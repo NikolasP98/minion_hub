@@ -578,7 +578,17 @@ function manifestControls(path: string, persona: Persona): Pick<Cell, 'prepare' 
     case '/channels/whatsapp':
       return persona.state === 'on'
         ? {
-            prepare: (page) => expect(page.locator('#wa-chat-title')).toBeVisible({ timeout }),
+            prepare: async (page) => {
+              await expect(page.locator('#wa-chat-title')).toBeVisible({ timeout });
+              // Observe the default all-account list; do not select an account/chat.
+              await expect(
+                page
+                  .getByRole('navigation', { name: 'Chats', exact: true })
+                  .locator('.wa-row-name')
+                  .filter({ hasText: /^QA-ON-WA-PEER-/ })
+                  .first(),
+              ).toBeVisible({ timeout });
+            },
             verify: (page) => expect(button(page, 'New chat')).toBeVisible({ timeout }),
           }
         : {};
@@ -646,6 +656,56 @@ async function visitCell(options: Options, persona: Persona, cell: Cell, result:
   };
   if (options.diagnostics) {
     await page.addInitScript(() => {
+      const nativeReads: Array<{
+        url: string;
+        at: number;
+        stack: string;
+        headersAt?: number;
+        status?: number;
+        contentLength?: string | null;
+        consumerAt?: number;
+        completedAt?: number;
+        error?: string;
+        response?: Response;
+      }> = [];
+      Object.assign(window, {
+        pluginProofNativeReads: () =>
+          nativeReads.map(({ response, ...entry }) => ({ ...entry, bodyUsed: response?.bodyUsed })),
+      });
+      const nativeFetch = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+        if (
+          url.pathname !== '/api/messages' ||
+          url.searchParams.get('view') !== 'conversations' ||
+          url.searchParams.get('scope') !== 'whatsapp'
+        )
+          return nativeFetch(input, init);
+        const entry: (typeof nativeReads)[number] = {
+          url: url.pathname + url.search,
+          at: Date.now(),
+          stack: new Error('native read').stack?.slice(0, 1800) ?? '',
+        };
+        if (nativeReads.length < 12) nativeReads.push(entry);
+        const response = await nativeFetch(input, init);
+        entry.response = response;
+        entry.headersAt = Date.now();
+        entry.status = response.status;
+        entry.contentLength = response.headers.get('content-length');
+        const json = response.json.bind(response);
+        response.json = async () => {
+          entry.consumerAt = Date.now();
+          try {
+            const value: unknown = await json();
+            entry.completedAt = Date.now();
+            return value;
+          } catch (error) {
+            entry.error = error instanceof Error ? error.name : 'read error';
+            throw error;
+          }
+        };
+        return response;
+      };
       const trace: Array<{ method: string; url: string; stack: string }> = [];
       Object.assign(window, { pluginProofHistory: trace });
       for (const method of ['pushState', 'replaceState'] as const) {
@@ -828,6 +888,13 @@ async function visitCell(options: Options, persona: Persona, cell: Cell, result:
             pending: [...pendingAll.values()],
             recent,
             dataPackets,
+            nativeReads: await page
+              .evaluate(() =>
+                (
+                  window as Window & { pluginProofNativeReads?: () => unknown }
+                ).pluginProofNativeReads?.(),
+              )
+              .catch(() => []),
             history: await page
               .evaluate(
                 () => (window as Window & { pluginProofHistory?: unknown[] }).pluginProofHistory,
@@ -855,6 +922,20 @@ async function visitCell(options: Options, persona: Persona, cell: Cell, result:
     if (phase !== 'preflight')
       await screenshot(page, 'failed-' + screenshotName).catch(() => undefined);
   } finally {
+    if (options.diagnostics && !result.issue)
+      result.detail = JSON.stringify({
+        diagnostics: {
+          nativeReads: await page
+            .evaluate(() =>
+              (
+                window as Window & { pluginProofNativeReads?: () => unknown }
+              ).pluginProofNativeReads?.(),
+            )
+            .catch(() => []),
+          pending: [...pendingAll.values()],
+          recent,
+        },
+      });
     await page.close();
   }
 }
