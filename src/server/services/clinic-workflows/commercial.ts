@@ -11,6 +11,7 @@ const offerSchema = z.object({
   status: z.enum(['available', 'rejected']),
   evaluated: z.boolean(),
   evaluatedAt: instant.optional(),
+  evaluationEvents: z.array(z.object({ at: instant, approved: z.boolean() })).default([]),
 });
 const quotedLine = z.object({
   id: key,
@@ -25,6 +26,8 @@ const lineSchema = quotedLine.extend({
   active: z.boolean(),
   requiresEvaluation: z.boolean(),
   performable: z.boolean().default(false),
+  pricedAt: instant.optional(),
+  approvedFree: z.boolean().default(false),
 });
 const allocations = z
   .array(z.object({ id: key, line: key, amount: positive }))
@@ -92,9 +95,10 @@ export type CommercialPolicy = {
     requiresEvaluation: boolean;
     performable?: boolean;
   }>;
-  discountKeys: string[];
+  discountRules?: { key: string; maximumCents: number; maximumBasisPoints: number }[];
   methods: string[];
   evaluatedProducts: string[];
+  handleCash?: boolean;
 };
 
 export const newCommercial = (): Commercial => ({
@@ -105,9 +109,9 @@ export const newCommercial = (): Commercial => ({
   followUps: [],
   closedLines: [],
 });
-const sellers = ['closer', 'commercial', 'doctor', 'clinic-admin', 'administrative-assistant'];
-const cashiers = ['cashier', 'commercial', 'clinic-admin', 'administrative-assistant'];
-const followUpRoles = ['closer', 'commercial', 'clinic-admin', 'administrative-assistant'];
+const sellers = ['closer', 'commercial', 'doctor'];
+const cashiers = ['cashier', 'commercial'];
+const followUpRoles = ['closer', 'commercial'];
 const lineNet = (line: z.infer<typeof lineSchema>) => line.qty * line.quoted - line.discount;
 
 export function paymentAllocations(state: Commercial) {
@@ -155,11 +159,13 @@ export function balances(state: Commercial) {
         ? 'draft'
         : active.length === 0
           ? 'void'
-          : total === paid
-            ? 'paid'
-            : paid > 0
-              ? 'partial'
-              : 'pending',
+          : total === 0 && active.some((line) => lineNet(line) > 0)
+            ? 'refunded'
+            : total === paid
+              ? 'paid'
+              : paid > 0
+                ? 'partial'
+                : 'pending',
   };
 }
 
@@ -186,12 +192,14 @@ export function evolveCommercial(
       at: now,
       status: 'available',
       evaluated: false,
+      evaluationEvents: [],
     });
   } else if (command.type === 'evaluate') {
     if (role !== 'doctor' || !offer || !policy.evaluatedProducts.includes(offer.product))
       return reject('evaluate');
     offer.evaluated = command.approved;
     offer.evaluatedAt = now;
+    offer.evaluationEvents.push({ at: now, approved: command.approved });
   } else if (command.type === 'decline') {
     if (
       !offer ||
@@ -210,12 +218,17 @@ export function evolveCommercial(
       const offered = state.offers.find(
         (row) => row.id === line.id && row.product === line.product && row.status === 'available',
       );
+      const discount = policy.discountRules?.find((rule) => rule.key === line.discountKey);
       if (
         !offered ||
         !price ||
         price.unit !== line.quoted ||
+        line.qty * price.unit > 999_999_999 ||
         line.discount > line.qty * price.unit ||
-        (line.discount > 0 && !policy.discountKeys.includes(line.discountKey))
+        (line.discount > 0 &&
+          (!discount ||
+            line.discount > discount.maximumCents ||
+            line.discount * 10000 > line.qty * price.unit * discount.maximumBasisPoints))
       )
         return reject('sale-price');
       return {
@@ -224,6 +237,9 @@ export function evolveCommercial(
         active: true,
         requiresEvaluation: price.requiresEvaluation,
         performable: price.performable === true,
+        pricedAt: now,
+        approvedFree:
+          price.unit === 0 || (Boolean(discount) && line.discount === line.qty * price.unit),
       };
     });
     if (state.lines.reduce((sum, line) => sum + line.qty * line.quoted, 0) > 999_999_999)
@@ -266,7 +282,7 @@ export function evolveCommercial(
         pending.status = 'cancelled';
     }
   } else {
-    if (!cashiers.includes(role)) return reject('cashier');
+    if (!policy.handleCash || !cashiers.includes(role)) return reject('cashier');
     const allocations = paymentAllocations(state);
     const summary = balances(state);
     switch (command.type) {

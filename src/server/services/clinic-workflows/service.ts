@@ -29,6 +29,8 @@ const actorSchema = z.object({
   profile: z.uuid(),
   initialCosmetology: z.boolean(),
   printDocuments: z.boolean(),
+  reconcilePaper: z.boolean(),
+  handleCash: z.boolean(),
   cosmetologyProducts: z.array(z.uuid()),
 });
 const contents = z.discriminatedUnion('domain', [
@@ -51,7 +53,7 @@ type CaseRow = {
 async function actorFor(tx: CoreTx, ctx: WorkflowScope) {
   if (!ctx.profileId) throw error(404, 'Not found');
   const [raw] =
-    await tx.execute(sql`select role,profile_id::text profile,initial_cosmetology "initialCosmetology", print_documents "printDocuments",
+    await tx.execute(sql`select role,profile_id::text profile,initial_cosmetology "initialCosmetology", print_documents "printDocuments", reconcile_paper "reconcilePaper", handle_cash "handleCash",
     to_jsonb(cosmetology_products) "cosmetologyProducts" from public.clinic_workflow_staff
     where org_id=${ctx.tenantId}::uuid and profile_id=${ctx.profileId}::uuid`);
   if (!raw) throw error(404, 'Not found');
@@ -92,12 +94,18 @@ async function catalog(tx: CoreTx, ctx: WorkflowScope) {
     kind: string;
     key: string;
     label: string;
-  }>(sql`select kind,key,label from public.clinic_workflow_options
+    maximumCents: number | null;
+    maximumBasisPoints: number | null;
+  }>(sql`select kind,key,label,max_discount_cents "maximumCents",max_discount_basis_points "maximumBasisPoints" from public.clinic_workflow_options
     where org_id=${ctx.tenantId}::uuid order by label,key`);
   return {
     prices: priceSchema.array().parse(Array.from(listed)),
     options: Array.from(options),
-    discountKeys: options.filter((o) => o.kind === 'discount').map((o) => o.key),
+    discountRules: options.flatMap((o) =>
+      o.kind === 'discount' && o.maximumCents !== null && o.maximumBasisPoints !== null
+        ? [{ key: o.key, maximumCents: o.maximumCents, maximumBasisPoints: o.maximumBasisPoints }]
+        : [],
+    ),
     methods: options.filter((o) => o.kind === 'payment').map((o) => o.key),
   };
 }
@@ -106,48 +114,79 @@ async function catalog(tx: CoreTx, ctx: WorkflowScope) {
 // Keep operational writes isolated until the case and financial handoffs in
 // minion-meta/proposals/2026-12-21-clinic-cutover-parity.md are resolved.
 export function loadClinicWorkflows(ctx: WorkflowScope, id: string | null) {
-  return withOrgCore(ctx, async (tx) => {
-    const actor = await actorFor(tx, ctx);
-    const list = await tx.execute<{
-      id: string;
-      domain: WorkflowDomain;
-      name: string | null;
-      revision: number;
-    }>(sql`
+  return withOrgCore(ctx, (tx) => readClinicWork(tx, ctx, id));
+}
+
+async function readClinicWork(tx: CoreTx, ctx: WorkflowScope, id: string | null) {
+  const actor = await actorFor(tx, ctx);
+  const list = await tx.execute<{
+    id: string;
+    domain: WorkflowDomain;
+    name: string | null;
+    revision: number;
+  }>(sql`
       select w.id,w.domain,c.display_name name,w.revision from public.clinic_workflow_cases w join public.crm_contacts c
         on c.id=w.contact_id and c.org_id=w.org_id::text where w.org_id=${ctx.tenantId}::uuid and c.deleted_at is null
         and (${ctx.ownerFilter ?? null}::uuid is null or c.owner_id=${ctx.ownerFilter ?? null}::uuid)
       order by w.updated_at desc,w.id limit 100`);
-    const selected = id ? await readCase(tx, ctx, id) : null;
-    // Cash staff can reconcile the paper totals via an explicit case assignment.
-    // The HTTP response only needs the document reference, date and totals.
-    if (selected?.domain === 'historical' && !['doctor', 'digitizer'].includes(actor.role)) {
-      if (selected.body.record) {
-        selected.body.record.summary = '';
-        selected.body.record.measures = undefined;
+  const paperChoices = actor.reconcilePaper
+    ? await tx.execute<{
+        id: string;
+        contact_id: string;
+        name: string | null;
+        revision: number;
+        record: unknown;
+        reconciliation: string;
+      }>(sql`
+          select * from public.clinic_paper_finance_cases(${id}::uuid,${ctx.ownerFilter ?? null}::uuid)
+        `)
+    : [];
+  const finance = paperChoices.find((paper) => paper.id === id);
+  const selected = finance
+    ? {
+        id: finance.id,
+        contactId: finance.contact_id,
+        name: finance.name,
+        creator: actor.profile,
+        origin: null,
+        revision: finance.revision,
+        domain: 'historical' as const,
+        body: historyState.parse({
+          record: finance.record,
+          reconciliation: finance.reconciliation,
+          corrections: [],
+        }),
       }
-      selected.body.corrections = [];
-    }
-    const available =
-      selected?.domain === 'commercial' ? await catalog(tx, ctx) : { prices: [], options: [] };
-    const purchases =
-      selected?.domain === 'clinical' && selected.body.consultation?.finalized
-        ? Array.from(
-            await tx.execute<{ sale_id: string; line_id: string; label: string }>(sql`
+    : id
+      ? await readCase(tx, ctx, id)
+      : null;
+  const available =
+    selected?.domain === 'commercial' ? await catalog(tx, ctx) : { prices: [], options: [] };
+  const purchases =
+    selected?.domain === 'clinical' && selected.body.consultation?.finalized
+      ? Array.from(
+          await tx.execute<{ sale_id: string; line_id: string; label: string }>(sql`
           select sale_id,line_id,label from public.clinic_workflow_purchase_choices(${selected.id}::uuid)
         `),
-          )
-        : [];
-    return {
-      actor,
-      list: Array.from(list),
-      selected,
-      prices: available.prices,
-      purchases,
-      options: available.options,
-      summary: selected?.domain === 'commercial' ? balances(selected.body) : null,
-    };
-  });
+        )
+      : [];
+  return {
+    actor,
+    list: [
+      ...list,
+      ...paperChoices.map((paper) => ({
+        id: paper.id,
+        name: paper.name,
+        revision: paper.revision,
+        domain: 'historical' as const,
+      })),
+    ],
+    selected,
+    prices: available.prices,
+    purchases,
+    options: available.options,
+    summary: selected?.domain === 'commercial' ? balances(selected.body) : null,
+  };
 }
 
 export function mayPrintClinicWorkflow(work: Awaited<ReturnType<typeof loadClinicWorkflows>>) {
@@ -161,6 +200,50 @@ export function mayPrintClinicWorkflow(work: Awaited<ReturnType<typeof loadClini
         ? selected.body.record?.submit
         : selected.body.offers.length),
   );
+}
+
+export const printSelection = z.object({
+  variant: z.enum(['case', 'payment', 'movement']),
+  entry: z.number().int().min(0).max(9999),
+});
+
+export function hasPrintSelection(
+  work: Awaited<ReturnType<typeof loadClinicWorkflows>>,
+  choice: z.infer<typeof printSelection>,
+) {
+  if (!mayPrintClinicWorkflow(work)) return false;
+  if (choice.variant === 'case') return choice.entry === 0;
+  const selected = work.selected;
+  return (
+    selected?.domain === 'commercial' &&
+    Boolean(
+      (choice.variant === 'payment' ? selected.body.payments : selected.body.movements)[
+        choice.entry
+      ],
+    )
+  );
+}
+
+export async function recordClinicPrint(
+  ctx: WorkflowScope,
+  id: string,
+  revision: number,
+  requestId: string,
+  choice: z.infer<typeof printSelection>,
+) {
+  return withOrgCore(ctx, async (tx) => {
+    const work = await readClinicWork(tx, ctx, id);
+    if (!hasPrintSelection(work, choice)) throw error(404, 'Not found');
+    if (work.selected?.revision !== revision) return reject('stale-revision');
+    await tx.execute(sql`insert into public.clinic_print_requests(org_id,case_id,request_id,actor,revision,variant,entry_number)
+      values(${ctx.tenantId}::uuid,${id}::uuid,${requestId}::uuid,${work.actor.profile}::uuid,${revision},${choice.variant},${choice.entry})
+      on conflict do nothing`);
+    const [match] = await tx.execute<{ matches: boolean }>(sql`select
+      case_id=${id}::uuid and revision=${revision} and variant=${choice.variant} and entry_number=${choice.entry} matches
+      from public.clinic_print_requests where org_id=${ctx.tenantId}::uuid and actor=${work.actor.profile}::uuid and request_id=${requestId}::uuid`);
+    if (!match?.matches) return reject('request-conflict');
+    return { printable: true };
+  });
 }
 
 export function findWorkflowContacts(ctx: WorkflowScope, query: string) {
@@ -271,11 +354,13 @@ async function applyCommand(
     return evolveCommercial(selected.body, command, actor.role, now, {
       ...available,
       evaluatedProducts,
+      handleCash: actor.handleCash,
     });
   }
   const command = clinicalCommand.parse(input);
   if (command.type !== 'procedure') return evolveClinical(selected.body, command, actor, now);
   if (!command.saleId) return reject('procedure-sale');
+  const occurredAt = command.at === 'now' ? now : command.at;
   const [item] = await tx.execute<{
     product: string;
     quantity: number;
@@ -283,13 +368,14 @@ async function applyCommand(
     needs_evaluation: boolean;
     approved: boolean;
   }>(sql`
-    select * from public.clinic_workflow_purchase_proof(${selected.id}::uuid,${command.saleId}::uuid,${command.reference},${command.at}::timestamptz)`);
+    select * from public.clinic_workflow_purchase_proof(${selected.id}::uuid,${command.saleId}::uuid,${command.reference},${occurredAt}::timestamptz)`);
   if (!item) return reject('procedure-sale');
   const reference = `${command.saleId}/${command.reference}`;
   const already = [
     ...selected.body.initialProcedures,
     ...selected.body.controls.flatMap((control) => control.procedures),
   ].filter((procedure) => procedure.reference === reference);
+  if (!item.fully_paid) return reject('procedure-eligibility');
   if (already.length >= item.quantity) return reject('procedure-quantity');
   const proof = {
     product: item.product,
@@ -297,9 +383,18 @@ async function applyCommand(
     used: already.length,
     evaluationRequired: item.needs_evaluation,
     evaluationApproved: item.approved,
-    doctorFirst: already.some((procedure) => procedure.role === 'doctor'),
+    doctorFirst: already.some(
+      (procedure) =>
+        procedure.role === 'doctor' && Date.parse(procedure.at) < Date.parse(occurredAt),
+    ),
   };
-  return evolveClinical(selected.body, { ...command, reference }, actor, now, proof);
+  return evolveClinical(
+    selected.body,
+    { ...command, at: occurredAt, reference },
+    actor,
+    now,
+    proof,
+  );
 }
 
 export function runWorkflow(
@@ -308,6 +403,17 @@ export function runWorkflow(
 ) {
   return withOrgCore(ctx, async (tx) => {
     const actor = await actorFor(tx, ctx);
+    const paper = historyCommand.safeParse(request.command);
+    if (paper.success && paper.data.type === 'reconcile') {
+      if (!actor.reconcilePaper) return reject('historical-reconciliation');
+      const [row] = await tx.execute<{ outcome: string }>(sql`
+        select public.clinic_reconcile_paper(${request.caseId}::uuid,${ctx.ownerFilter ?? null}::uuid,
+          ${request.revision},${request.requestId}::uuid,${paper.data.reason}) outcome
+      `);
+      if (!row || row.outcome === 'denied') throw error(404, 'Not found');
+      if (!['saved', 'replayed'].includes(row.outcome)) return reject(row.outcome);
+      return { replayed: row.outcome === 'replayed' };
+    }
     const selected = await readCase(tx, ctx, request.caseId, true);
     // The key belongs to a case and its authenticated actor. Reusing the key
     // with different content gives a conflict instead of re-running a command.

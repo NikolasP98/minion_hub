@@ -134,7 +134,8 @@ it('requires an unchanged quoted price, exact allocation splits, and bounded ref
   ];
   const policy = {
     prices: catalog,
-    discountKeys: ['fixture'],
+    handleCash: true,
+    discountRules: [{ key: 'fixture', maximumCents: 100, maximumBasisPoints: 1000 }],
     methods: ['cash'],
     evaluatedProducts: [],
   };
@@ -235,7 +236,7 @@ it('keeps paper dates distinct from actual times and signed corrections separate
     occurredAt: '',
     summary: 'Synthetic historic note',
     stated: 100,
-    computed: 90,
+    entries: [{ kind: 'purchase' as const, reference: 'Paper charge', date: '', amount: 90 }],
     submit: true,
   };
   expect(() => evolveHistory(newHistory(), paper, 'doctor', true)).toThrow();
@@ -245,16 +246,17 @@ it('keeps paper dates distinct from actual times and signed corrections separate
   expect(() =>
     evolveHistory(capture, { type: 'reconcile', reason: 'Checked paper' }, 'digitizer'),
   ).toThrow();
-  const checked = evolveHistory(capture, { type: 'reconcile', reason: 'Checked paper' }, 'cashier');
-  expect(checked.reconciliation).toBe('Checked paper');
+  expect(() =>
+    evolveHistory(capture, { type: 'reconcile', reason: 'Checked paper' }, 'cashier'),
+  ).toThrow();
   const correction = {
     ...paper,
     type: 'correct-paper' as const,
     correction: 'Checked source page',
     summary: 'Corrected fixture',
   };
-  expect(() => evolveHistory(checked, correction, 'digitizer')).toThrow();
-  const corrected = evolveHistory(checked, correction, 'doctor');
+  expect(() => evolveHistory(capture, correction, 'digitizer')).toThrow();
+  const corrected = evolveHistory(capture, correction, 'doctor');
   expect(corrected.corrections[0]?.previous.summary).toBe(paper.summary);
   expect(corrected.reconciliation).toBe('');
 });
@@ -262,7 +264,6 @@ it('keeps paper dates distinct from actual times and signed corrections separate
 it('uses the latest follow-up outcome and cancels future plans on do-not-contact', () => {
   const policy = {
     prices: [{ product: 'a', label: 'Test', unit: 1000, requiresEvaluation: false }],
-    discountKeys: [],
     methods: [],
     evaluatedProducts: [],
   };

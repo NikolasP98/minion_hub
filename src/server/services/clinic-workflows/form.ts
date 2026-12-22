@@ -8,7 +8,9 @@ export function workflowForm(fields: FormData) {
   const list = (key: string) => fields.getAll(key).map((v) => String(v).trim());
   const when = (key: string) => {
     const raw = value(key);
-    return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(raw) ? `${raw}:00-05:00` : raw;
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(raw)) return `${raw}:00-05:00`;
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(raw)) return `${raw}-05:00`;
+    return raw;
   };
   const money = (raw: string) => {
     if (!/^\d{1,7}([.,]\d{1,2})?$/.test(raw)) return reject('money');
@@ -61,7 +63,7 @@ export function workflowForm(fields: FormData) {
       return { type, id, reason, status: value('status') };
     case 'procedure': {
       const [saleId, reference] = value('purchase').split('/');
-      return { type, id, at, saleId, reference };
+      return { type, id, at: at || 'now', saleId, reference };
     }
     case 'transcribe':
     case 'correct-paper':
@@ -74,7 +76,14 @@ export function workflowForm(fields: FormData) {
         summary: value('summary'),
         measures,
         stated: money(value('stated')),
-        computed: money(value('computed')),
+        documentType: value('documentType'),
+        folderReference: value('folderReference'),
+        entries: list('paperKind').map((kind, index) => ({
+          kind,
+          reference: list('paperReference')[index],
+          date: list('paperDate')[index],
+          amount: money(list('paperAmount')[index] || '0'),
+        })),
         submit: type === 'correct-paper' || value('finish') === 'true',
       };
     case 'reconcile':

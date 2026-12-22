@@ -68,6 +68,9 @@ const controlSchema = z.object({
 });
 export const clinicalState = z.object({
   consultation: consultationSchema.nullable(),
+  carriedDraft: z
+    .object({ sourceVersion: key, reason: text, history: text, examination: text, diagnosis: text })
+    .optional(),
   initialProcedures: z.array(procedureSchema).default([]),
   controls: z.array(controlSchema),
   corrections: z.array(
@@ -105,7 +108,7 @@ export const clinicalCommand = z.discriminatedUnion('type', [
     type: z.literal('procedure'),
     id: key,
     reference: key,
-    at: instant,
+    at: z.union([instant, z.literal('now')]),
     saleId: z.uuid().optional(),
   }),
 ]);
@@ -194,13 +197,13 @@ export function evolveClinical(
     return state;
   }
   if (command.type === 'procedure') {
+    const at = command.at === 'now' ? now : command.at;
     const initial = command.id === 'initial';
     if (initial && (actor.role !== 'doctor' || actor.profile !== state.consultation.profile))
       return reject('procedure-initial-doctor');
     if (
       initial &&
-      ((proof?.used ?? 0) > 0 ||
-        limaCalendarDate(command.at) !== limaCalendarDate(state.consultation.at))
+      ((proof?.used ?? 0) > 0 || limaCalendarDate(at) !== limaCalendarDate(state.consultation.at))
     )
       return reject('procedure-initial-day');
     const encounter = initial
@@ -210,8 +213,8 @@ export function evolveClinical(
         : null;
     if (!encounter) return reject('control-required');
     if (
-      earlier(command.at, encounter.at) ||
-      earlier(now, command.at) ||
+      earlier(at, encounter.at) ||
+      earlier(now, at) ||
       !proof?.fullyPaid ||
       (proof.evaluationRequired && !proof.evaluationApproved)
     )
@@ -227,7 +230,7 @@ export function evolveClinical(
     encounter.procedures.push({
       reference: command.reference,
       product: proof.product,
-      at: command.at,
+      at,
       profile: actor.profile,
       role: actor.role,
     });
