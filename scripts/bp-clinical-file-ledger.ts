@@ -17,6 +17,22 @@ export async function requireClinicalFileLedger(tx: TransactionSql, lock: boolea
     await tx`select pg_advisory_xact_lock(hashtextextended(${'clinic-file-inventory:' + ORG},0))`;
 }
 
+/** Keep the active seats stable during a write. FOR SHARE conflicts with a
+ * retirement's non-key UPDATE as well as a contact deletion. */
+export async function assertActiveClinicalContacts(
+  tx: TransactionSql,
+  records: readonly Pick<ClinicalPdf, 'contactId'>[],
+  lock: boolean,
+) {
+  const ids = [...new Set(records.map((record) => record.contactId))];
+  if (!ids.length) return;
+  const active = await tx`select id from public.crm_contacts
+    where org_id=${ORG} and id=any(${tx.array(ids)}::uuid[]) and deleted_at is null
+    order by id ${lock ? tx`for share` : tx``}`;
+  if (active.length !== ids.length)
+    throw new Error('An expected clinical contact is absent or retired');
+}
+
 export async function assertClinicalPdfReadback(
   tx: TransactionSql,
   records: readonly ClinicalPdf[],
@@ -35,6 +51,8 @@ export async function assertClinicalPdfReadback(
       and f.content_type='application/pdf' and f.category='attachment'
     join clinic_cutover.legacy_clinical_files classified on classified.org_id=f.tenant_id
       and classified.file_id=f.id and classified.contact_id=wanted."contactId"
+    join public.crm_contacts c on c.org_id=f.tenant_id::text and c.id=classified.contact_id
+      and c.deleted_at is null
     join public.attachment_file_state s on s.org_id=f.tenant_id::text and s.file_id=f.id
       and s.file_key=f.b2_file_key and s.state='active' and 'crm'=any(s.access_modules)
     join public.attachment_links l on l.org_id=f.tenant_id::text and l.file_id=f.id
@@ -49,6 +67,7 @@ export async function recordImportedClinicalPdfs(
   snapshot: string,
   actor: string,
 ) {
+  await assertActiveClinicalContacts(tx, records, true);
   const actorName = `Importación app clínica BP (copia ${snapshot.split('-').reverse().join('/')})`;
   for (const record of records) {
     const { fileId, contactId, sizeBytes } = record;

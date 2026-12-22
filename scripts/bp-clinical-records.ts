@@ -22,18 +22,18 @@
 import postgres from 'postgres';
 import { readFileSync, writeFileSync, mkdirSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { ORG, uuid5 } from './bp-import';
-import { s3Driver, resolveS3Config } from '../src/server/storage/drivers/s3';
+import { s3Driver } from '../src/server/storage/drivers/s3';
 import { validateAttachment, ATTACHMENT_LIMITS } from '../src/lib/attachments/limits';
 
 import {
   assertClinicalPdfReadback,
-  clinicalPdfKey,
+  assertActiveClinicalContacts,
   fileNameFor,
-  recordImportedClinicalPdfs,
   requireClinicalFileLedger,
 } from './bp-clinical-file-ledger';
+
+import { importClinicalPdfBatch } from './bp-clinical-file-storage';
 
 export { fileNameFor } from './bp-clinical-file-ledger';
 
@@ -1023,13 +1023,7 @@ async function main() {
       const [org] = await tx`select slug from organizations where id = ${ORG}`;
       if (org?.slug !== ORG_SLUG) throw new Error('Wrong target organization');
       if (apply) await requireClinicalFileLedger(tx, true);
-      const contacts = new Set(
-        (
-          await tx`select id::text from crm_contacts where org_id = ${ORG} and id = any(${files.map((f) => f.contactId)}::uuid[])`
-        ).map((r) => r.id),
-      );
-      const missing = files.filter((f) => !contacts.has(f.contactId));
-      if (missing.length) throw new Error('An expected source contact is absent');
+      await assertActiveClinicalContacts(tx, files, false);
       const present = new Set(
         (
           await tx`select id from files where tenant_id = ${ORG} and id = any(${files.map((f) => f.fileId)})`
@@ -1056,33 +1050,7 @@ async function main() {
       console.log(`files to upload: ${todo.length}`);
       if (!apply || !todo.length) return;
 
-      // Verify storage privacy using a harmless object before uploading
-      // any clinical bytes. Keep the probe independent of patient file IDs.
-      const probe = `${ORG}/clinic-import-probe/${randomUUID()}`;
-      const cfg = resolveS3Config();
-      try {
-        await s3Driver.put(probe, new Uint8Array([0]), 'application/octet-stream');
-        const anonymous = await fetch(`${cfg.endpoint}/${cfg.bucket}/${encodeURI(probe)}`, {
-          method: 'HEAD',
-          redirect: 'error',
-          cache: 'no-store',
-        });
-        if (anonymous.status !== 401 && anonymous.status !== 403)
-          throw new Error('Clinical storage did not deny anonymous access');
-      } finally {
-        await s3Driver.delete(probe);
-      }
-
-      // Idempotent PUTs on fixed keys. SQL rollback can leave private blobs
-      // without attachment rows. A corrected run uses the same keys.
-      const keyOf = (f: (typeof files)[number]) => clinicalPdfKey(f.fileId, snapshot);
-      for (const f of todo) await s3Driver.put(keyOf(f), f.bytes, 'application/pdf');
-      await recordImportedClinicalPdfs(tx, todo, snapshot, actor);
-      for (const f of todo) {
-        const head = await s3Driver.head(keyOf(f));
-        if (!head || head.size !== f.bytes.byteLength)
-          throw new Error('Clinical PDF storage verification failed');
-      }
+      await importClinicalPdfBatch(tx, todo, snapshot, actor, s3Driver, fetch);
       console.log(`read-back: ${todo.length} classified, linked files verified in storage`);
       committed = true;
     });
