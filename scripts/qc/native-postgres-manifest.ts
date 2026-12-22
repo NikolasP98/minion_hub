@@ -61,6 +61,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'clinic workflow runtime and isolation registers an explicit tenant fence for every workflow table with forced RLS',
         'clinic workflow runtime and isolation completes a clinical-to-cashier-to-control sequence with replay protection and restricted proof',
         'clinic workflow runtime and isolation checks price, settled value, and dated medical decisions at the procedure time',
+        'clinic workflow runtime and isolation retains an explicit free quote as of treatment when the sale is repriced or the line is removed',
         'clinic workflow runtime and isolation keeps case grants, transcriber custody and clinical paper detail separate',
         'clinic workflow runtime and isolation denies a direct case mutation in the route for an unrelated cashier',
         'clinic workflow runtime and isolation resumes a verified draft once and leaves ambiguous and patientless drafts in the archive',

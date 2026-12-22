@@ -63,12 +63,12 @@ async function actorFor(tx: CoreTx, ctx: WorkflowScope) {
 async function readCase(tx: CoreTx, ctx: WorkflowScope, id: string, lock = false) {
   const [row] =
     await tx.execute<CaseRow>(sql`select w.id,w.contact_id "contactId",c.display_name name,
-    w.clinical_origin origin,w.creator,w.revision,w.domain,w.body
+    w.clinical_origin origin,w.creator,w.revision,w.domain,public.clinic_workflow_case_body(w.id) body
     from public.clinic_workflow_cases w join public.crm_contacts c on c.id=w.contact_id and c.org_id=w.org_id::text
     where w.org_id=${ctx.tenantId}::uuid and w.id=${id}::uuid and c.deleted_at is null
       and (${ctx.ownerFilter ?? null}::uuid is null or c.owner_id=${ctx.ownerFilter ?? null}::uuid)
     ${lock ? sql`for update of w` : sql``}`);
-  if (!row) throw error(404, 'Not found');
+  if (!row || row.body == null) throw error(404, 'Not found');
   return { ...row, ...contents.parse(row) };
 }
 
@@ -79,7 +79,23 @@ const priceSchema = z.object({
   requiresEvaluation: z.boolean(),
   performable: z.boolean(),
 });
-async function catalog(tx: CoreTx, ctx: WorkflowScope) {
+function canReadCash(actor: z.infer<typeof actorSchema>) {
+  return actor.handleCash && (actor.role === 'cashier' || actor.role === 'commercial');
+}
+
+async function catalog(tx: CoreTx, ctx: WorkflowScope, role: z.infer<typeof clinicRole>) {
+  if (role === 'doctor') {
+    const prices = await tx.execute<{ product: string; label: string }>(
+      sql`select product,label from public.clinic_workflow_clinical_catalogue()`,
+    );
+    return {
+      // A recommendation uses a product and label only. No amounts reach this role.
+      prices: Array.from(prices).map((price) => ({ ...price, unit: null })),
+      options: [],
+      discountRules: [],
+      methods: [],
+    };
+  }
   const listed =
     await tx.execute(sql`select p.product_id product,f.name label,p.unit_cents unit,p.requires_evaluation "requiresEvaluation",p.performable
     from public.clinic_workflow_prices p join public.fin_products f on f.id=p.product_id and f.org_id=p.org_id::text
@@ -161,7 +177,9 @@ async function readClinicWork(tx: CoreTx, ctx: WorkflowScope, id: string | null)
       ? await readCase(tx, ctx, id)
       : null;
   const available =
-    selected?.domain === 'commercial' ? await catalog(tx, ctx) : { prices: [], options: [] };
+    selected?.domain === 'commercial'
+      ? await catalog(tx, ctx, actor.role)
+      : { prices: [], options: [] };
   const purchases =
     selected?.domain === 'clinical' && selected.body.consultation?.finalized
       ? Array.from(
@@ -185,7 +203,8 @@ async function readClinicWork(tx: CoreTx, ctx: WorkflowScope, id: string | null)
     prices: available.prices,
     purchases,
     options: available.options,
-    summary: selected?.domain === 'commercial' ? balances(selected.body) : null,
+    summary:
+      selected?.domain === 'commercial' && canReadCash(actor) ? balances(selected.body) : null,
   };
 }
 
@@ -198,7 +217,7 @@ export function mayPrintClinicWorkflow(work: Awaited<ReturnType<typeof loadClini
       ? selected.body.consultation?.finalized
       : selected.domain === 'historical'
         ? selected.body.record?.submit
-        : selected.body.offers.length),
+        : canReadCash(actor) && selected.body.offers.length),
   );
 }
 
@@ -295,7 +314,8 @@ export function createWorkflow(
       if (
         linked.domain !== 'clinical' ||
         linked.contactId !== contactId ||
-        !linked.body.consultation?.finalized
+        !linked.body.consultation?.finalized ||
+        linked.body.consultation.profile !== actor.profile
       )
         return reject('commercial-origin');
     } else if (origin) return reject('commercial-origin');
@@ -303,7 +323,7 @@ export function createWorkflow(
       domain === 'clinical'
         ? newClinical()
         : domain === 'commercial'
-          ? newCommercial()
+          ? { ...newCommercial(), priceEvents: [] }
           : newHistory();
     await tx.execute(sql`insert into public.clinic_workflow_cases(org_id,id,domain,contact_id,creator,clinical_origin,body,revision)
       values (${ctx.tenantId}::uuid,${id}::uuid,${domain},${contactId}::uuid,${actor.profile}::uuid,${origin ?? null}::uuid,
@@ -337,7 +357,7 @@ async function applyCommand(
     );
   if (selected.domain === 'commercial') {
     const command = commercialCommand.parse(input);
-    const available = await catalog(tx, ctx);
+    const available = await catalog(tx, ctx, actor.role);
     let evaluatedProducts: string[] = [];
     if (command.type === 'evaluate' || (command.type === 'offer' && command.kind === 'medical')) {
       const visit = selected.origin && (await readCase(tx, ctx, selected.origin));
@@ -353,6 +373,8 @@ async function applyCommand(
     }
     return evolveCommercial(selected.body, command, actor.role, now, {
       ...available,
+      catalogue: available.prices.map((price) => price.product),
+      prices: available.prices.flatMap((price) => (price.unit === null ? [] : [price])),
       evaluatedProducts,
       handleCash: actor.handleCash,
     });
@@ -445,7 +467,21 @@ export function runWorkflow(
       new Date(time.now).toISOString(),
       actor,
     );
-    const body = JSON.stringify(state);
+    let changes: unknown = state;
+    if (selected.domain === 'commercial') {
+      const {
+        payments,
+        movements,
+        closedLines,
+        pricingLocked: _pricingLocked,
+        ...deal
+      } = commercialState.parse(state);
+      changes = {
+        ...(actor.role === 'doctor' ? { offers: deal.offers } : deal),
+        ...(canReadCash(actor) ? { payments, movements, closedLines } : {}),
+      };
+    }
+    const body = JSON.stringify(changes);
     const [saved] = await tx.execute<{
       revision: number;
     }>(sql`update public.clinic_workflow_cases set revision=revision+1,

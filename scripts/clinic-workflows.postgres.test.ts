@@ -26,13 +26,18 @@ if (
 }
 
 describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
-  const db = postgres(url ?? 'postgres://localhost/unused', { max: 4, prepare: false });
+  const db = postgres(url ?? 'postgres://localhost/unused', {
+    max: 4,
+    prepare: false,
+    onnotice: () => {},
+  });
   const client = drizzle(db, { schema: pgSchema });
   const org = randomUUID();
   const other = randomUUID();
   const patient = randomUUID();
   const doctor = randomUUID();
   const cashier = randomUUID();
+  const seller = randomUUID();
   const cosmetic = randomUUID();
   const outside = randomUUID();
   const assistant = randomUUID();
@@ -66,10 +71,10 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
     }
     await db`insert into organizations values (${org},'business','active'),(${other},'business','active')`;
     await db`insert into clinic_cutover.runtime_enablement values (${org},true,true,'synthetic'),(${other},true,true,'synthetic')`;
-    await db`insert into profiles values (${doctor}),(${cashier}),(${cosmetic}),(${outside}),(${assistant}),(${digitizer})`;
-    await db`insert into organization_members values (${org},${doctor}),(${org},${cashier}),(${org},${cosmetic}),(${org},${assistant}),(${org},${digitizer}),(${other},${outside})`;
+    await db`insert into profiles values (${doctor}),(${cashier}),(${seller}),(${cosmetic}),(${outside}),(${assistant}),(${digitizer})`;
+    await db`insert into organization_members values (${org},${doctor}),(${org},${cashier}),(${org},${seller}),(${org},${cosmetic}),(${org},${assistant}),(${org},${digitizer}),(${other},${outside})`;
     await db`insert into clinic_workflow_staff(org_id,profile_id,role,cosmetology_products) values
-      (${org},${doctor},'doctor','{}'),(${org},${cashier},'cashier','{}'),
+      (${org},${doctor},'doctor','{}'),(${org},${cashier},'cashier','{}'),(${org},${seller},'commercial','{}'),
       (${org},${cosmetic},'cosmetologist',array[${product}::uuid]),(${other},${outside},'doctor','{}'),
       (${org},${assistant},'administrative-assistant','{}'),(${org},${digitizer},'digitizer','{}')`;
     await db`update clinic_workflow_staff set reconcile_paper=true,handle_cash=true where org_id=${org} and profile_id=${cashier}`;
@@ -148,9 +153,9 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
     });
 
     await createWorkflow(scope(doctor), sale, 'commercial', patient, visit);
-    await db`insert into clinic_workflow_case_access values (${org},${sale},${cashier}),(${org},${visit},${cosmetic})`;
+    await db`insert into clinic_workflow_case_access values (${org},${sale},${cashier}),(${org},${sale},${seller}),(${org},${visit},${cosmetic})`;
     await submit(doctor, sale, 0, { type: 'offer', id: offer, product, kind: 'medical' });
-    await submit(doctor, sale, 1, {
+    await submit(seller, sale, 1, {
       type: 'sale',
       lines: [{ id: offer, product, qty: 1, quoted: 1000, discount: 0, discountKey: '' }],
     });
@@ -167,6 +172,69 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
       paid: 1000,
       open: 0,
     });
+
+    const clinical = await loadClinicWorkflows(scope(doctor), sale);
+    const deal = await loadClinicWorkflows(scope(seller), sale);
+    expect(clinical.selected?.body).toMatchObject({
+      lines: [],
+      payments: [],
+      movements: [],
+      closedLines: [],
+    });
+    expect(clinical.prices[0]).toMatchObject({ unit: null });
+    expect(clinical.summary).toBeNull();
+    expect(deal.selected?.body).toMatchObject({
+      lines: [{ quoted: 1000 }],
+      pricingLocked: true,
+      payments: [],
+    });
+    expect(deal.options).toEqual([]);
+    expect(deal.summary).toBeNull();
+    await db`update clinic_workflow_staff set print_documents=true where org_id=${org} and profile_id in (${doctor},${seller})`;
+    await expect(
+      recordClinicPrint(scope(doctor), sale, 4, randomUUID(), { variant: 'payment', entry: 0 }),
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(
+      recordClinicPrint(scope(seller), sale, 4, randomUUID(), { variant: 'case', entry: 0 }),
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(
+      db.begin(async (tx) => {
+        await tx`set local role app_ledger`;
+        await tx`select set_config('app.current_org_id',${org},true),set_config('app.current_profile_id',${doctor},true)`;
+        await tx`select body from public.clinic_workflow_cases where id=${sale}`;
+      }),
+    ).rejects.toMatchObject({ code: '42501' });
+    await expect(
+      db.begin(async (tx) => {
+        await tx`set local role app_ledger`;
+        await tx`select set_config('app.current_org_id',${org},true),set_config('app.current_profile_id',${doctor},true)`;
+        await tx`update public.clinic_workflow_cases set body='{"payments":[]}' where id=${sale}`;
+      }),
+    ).rejects.toMatchObject({ code: '42501' });
+    await expect(
+      db.begin(async (tx) => {
+        await tx`set local role app_ledger`;
+        await tx`select set_config('app.current_org_id',${org},true),set_config('app.current_profile_id',${seller},true)`;
+        await tx`update public.clinic_workflow_cases set body='{"offers":[]}' where id=${sale}`;
+      }),
+    ).rejects.toMatchObject({ code: '42501' });
+    await db`update clinic_workflow_staff set print_documents=true where org_id=${org} and profile_id=${cashier}`;
+    expect(
+      await recordClinicPrint(scope(cashier), sale, 4, randomUUID(), {
+        variant: 'payment',
+        entry: 0,
+      }),
+    ).toEqual({ printable: true });
+
+    await expect(
+      submit(doctor, sale, 4, {
+        type: 'sale',
+        lines: [{ id: offer, product, qty: 1, quoted: 1000, discount: 0, discountKey: '' }],
+      }),
+    ).rejects.toThrow('sale-locked');
+    await db`update clinic_workflow_staff set handle_cash=false where org_id=${org} and profile_id=${cashier}`;
+    await expect(loadClinicWorkflows(scope(cashier), sale)).rejects.toMatchObject({ status: 404 });
+    await db`update clinic_workflow_staff set handle_cash=true where org_id=${org} and profile_id=${cashier}`;
 
     await submit(doctor, visit, 1, {
       type: 'schedule',
@@ -344,6 +412,70 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
     });
   });
 
+  it('retains an explicit free quote as of treatment when the sale is repriced or the line is removed', async () => {
+    const date = new Date(Date.now() - 3600_000).toISOString();
+    const appointment = randomUUID();
+    const deal = randomUUID();
+    const serviceItem = randomUUID();
+    const replacement = randomUUID();
+    await createWorkflow(scope(doctor), appointment, 'clinical', patient);
+    await submit(doctor, appointment, 0, {
+      type: 'consultation',
+      finish: true,
+      note: {
+        at: date,
+        reason: 'Fixture',
+        history: '',
+        retireHistory: false,
+        examination: 'Fixture',
+        diagnosis: 'Fixture',
+        treatmentPlan: '',
+      },
+    });
+    await db`insert into fin_products values (${serviceItem},${org},'Fixture service',true)`;
+    await db`insert into clinic_workflow_prices values (${org},${serviceItem},'2026-01-01',null,0,false,true)`;
+    await createWorkflow(scope(doctor), deal, 'commercial', patient, appointment);
+    await db`insert into clinic_workflow_case_access values (${org},${deal},${seller})`;
+    await submit(doctor, deal, 0, {
+      type: 'offer',
+      id: 'free',
+      product: serviceItem,
+      kind: 'medical',
+    });
+    const quote = {
+      id: 'free',
+      product: serviceItem,
+      qty: 1,
+      quoted: 0,
+      discount: 0,
+      discountKey: '',
+    };
+    await submit(seller, deal, 1, { type: 'sale', lines: [quote] });
+    const timestamp = async () => (await db<{ at: string }[]>`select now()::text at`)[0]!.at;
+    const freeAt = await timestamp();
+    await db`update clinic_workflow_prices set unit_cents=250 where org_id=${org} and product_id=${serviceItem}`;
+    await submit(seller, deal, 2, { type: 'sale', lines: [{ ...quote, quoted: 250 }] });
+    const paidRateAt = await timestamp();
+    await submit(seller, deal, 3, { type: 'offer', id: replacement, product, kind: 'catalogue' });
+    await submit(seller, deal, 4, {
+      type: 'sale',
+      lines: [{ ...quote, id: replacement, product, quoted: 1000 }],
+    });
+    const removedAt = await timestamp();
+    await db.begin(async (tx) => {
+      await tx`set local role app_ledger`;
+      await tx`select set_config('app.current_org_id',${org},true),set_config('app.current_profile_id',${doctor},true)`;
+      const proof = (at: string) => tx`select fully_paid,quantity
+        from public.clinic_workflow_purchase_proof(${appointment},${deal},'free',${at})`;
+      expect(await proof(freeAt)).toEqual([{ fully_paid: true, quantity: 1 }]);
+      expect(await proof(paidRateAt)).toEqual([{ fully_paid: false, quantity: 0 }]);
+      expect(await proof(removedAt)).toEqual([]);
+      expect(
+        await tx`select line_id from public.clinic_workflow_purchase_choices(${appointment})`,
+      ).toContainEqual({ line_id: 'free' });
+    });
+  });
+
   it('keeps case grants, transcriber custody and clinical paper detail separate', async () => {
     const id = randomUUID();
     await expect(createWorkflow(scope(doctor), id, 'historical', patient)).rejects.toThrow('role');
@@ -364,7 +496,9 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
     await db.begin(async (tx) => {
       await tx`set local role app_ledger`;
       await tx`select set_config('app.current_org_id',${org},true),set_config('app.current_profile_id',${cashier},true)`;
-      expect(await tx`select body from clinic_workflow_cases where id=${id}`).toHaveLength(0);
+      expect(await tx`select public.clinic_workflow_case_body(${id}) as body`).toEqual([
+        { body: null },
+      ]);
       expect(
         await tx`update clinic_workflow_cases set body='{}' where id=${id} returning id`,
       ).toHaveLength(0);

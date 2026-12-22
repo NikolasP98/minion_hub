@@ -35,7 +35,7 @@
   const body = $derived(selected.body);
   const localNow = $derived(clinicLocalIso(now).slice(0, 16));
   const money = (cents: number) => formatMoney(cents / 100, 'PEN');
-  const sellers = $derived(['doctor', 'closer', 'commercial'].includes(role));
+  const sellers = $derived(['closer', 'commercial'].includes(role));
   const cashiers = $derived(handleCash && ['cashier', 'commercial'].includes(role));
   const followUp = $derived(['closer', 'commercial'].includes(role));
   const methods = $derived(
@@ -84,7 +84,9 @@
 </script>
 
 <Card>
-  <h2 class="t-title">{m.clinic_flow_sale()}</h2>
+  <h2 class="t-title">
+    {role === 'doctor' ? m.clinic_flow_medical_recommendation() : m.clinic_flow_sale()}
+  </h2>
   {#if summary}
     <Badge>{m.clinic_flow_status_label({ status: summary.status })}</Badge>
     <p>
@@ -120,7 +122,7 @@
   {/each}
 </Card>
 
-{#if sellers && prices.length}
+{#if (sellers || role === 'doctor') && prices.length}
   <Card>
     <h2 class="t-title">{m.clinic_flow_proposal()}</h2>
     <Command
@@ -133,14 +135,30 @@
           label: m.clinic_flow_catalogue_item(),
           options: prices.map((p) => ({ value: p.product, label: p.label })),
         },
+      ]}
+    >
+      <input type="hidden" name="kind" value={role === 'doctor' ? 'medical' : 'catalogue'} />
+    </Command>
+  </Card>
+{/if}
+{#if role === 'doctor' && offers.length}
+  <Card>
+    <Command
+      {...args}
+      action="evaluate"
+      label={m.clinic_flow_evaluate()}
+      fields={[
         {
-          name: 'kind',
-          label: m.clinic_flow_proposal_kind(),
+          name: 'rowId',
+          label: m.clinic_flow_proposal(),
+          options: offers.map((o) => ({ value: o.id, label: o.price?.label ?? o.id })),
+        },
+        {
+          name: 'approved',
+          label: m.clinic_flow_evaluate(),
           options: [
-            { value: 'catalogue', label: m.clinic_flow_catalogue_item() },
-            ...(role === 'doctor'
-              ? [{ value: 'medical', label: m.clinic_flow_medical_recommendation() }]
-              : []),
+            { value: 'true', label: m.clinic_flow_approved() },
+            { value: 'false', label: m.clinic_flow_not_approved() },
           ],
         },
       ]}
@@ -150,7 +168,7 @@
 {#if sellers && offers.length}
   <Card>
     <h2 class="t-title">{m.clinic_flow_prepare_sale()}</h2>
-    {#if !body.payments.length && !body.closedLines.length}
+    {#if !body.pricingLocked && !body.payments.length && !body.closedLines.length}
       <div class="flex flex-wrap gap-2" role="group" aria-label={m.clinic_flow_choose_offers()}>
         {#each offers as offer (offer.id)}
           <Button
@@ -197,28 +215,7 @@
         </Command>
       {/if}
     {/if}
-    {#if role === 'doctor'}
-      <Command
-        {...args}
-        action="evaluate"
-        label={m.clinic_flow_evaluate()}
-        fields={[
-          {
-            name: 'rowId',
-            label: m.clinic_flow_proposal(),
-            options: offers.map((o) => ({ value: o.id, label: o.price?.label ?? o.id })),
-          },
-          {
-            name: 'approved',
-            label: m.clinic_flow_evaluate(),
-            options: [
-              { value: 'true', label: m.clinic_flow_approved() },
-              { value: 'false', label: m.clinic_flow_not_approved() },
-            ],
-          },
-        ]}
-      />
-    {/if}
+
     <Command
       {...args}
       action="decline"

@@ -61,11 +61,12 @@ const followUpSchema = z.object({
 
 export const commercialState = z.object({
   offers: z.array(offerSchema),
-  lines: z.array(lineSchema),
-  payments: z.array(paymentSchema),
-  movements: z.array(movementSchema),
-  followUps: z.array(followUpSchema),
-  closedLines: z.array(z.object({ id: key, reason: annotation, at: instant })),
+  lines: z.array(lineSchema).default([]),
+  payments: z.array(paymentSchema).default([]),
+  movements: z.array(movementSchema).default([]),
+  followUps: z.array(followUpSchema).default([]),
+  closedLines: z.array(z.object({ id: key, reason: annotation, at: instant })).default([]),
+  pricingLocked: z.boolean().optional(),
 });
 type Commercial = z.infer<typeof commercialState>;
 
@@ -88,6 +89,7 @@ export const commercialCommand = z.discriminatedUnion('type', [
 ]);
 
 export type CommercialPolicy = {
+  catalogue?: string[];
   prices: Array<{
     product: string;
     label: string;
@@ -109,7 +111,7 @@ export const newCommercial = (): Commercial => ({
   followUps: [],
   closedLines: [],
 });
-const sellers = ['closer', 'commercial', 'doctor'];
+const sellers = ['closer', 'commercial'];
 const cashiers = ['cashier', 'commercial'];
 const followUpRoles = ['closer', 'commercial'];
 const lineNet = (line: z.infer<typeof lineSchema>) => line.qty * line.quoted - line.discount;
@@ -181,7 +183,10 @@ export function evolveCommercial(
   if (command.type === 'offer') {
     if (
       offer ||
-      !policy.prices.some((price) => price.product === command.product) ||
+      !(
+        policy.catalogue?.includes(command.product) ??
+        policy.prices.some((price) => price.product === command.product)
+      ) ||
       !(command.kind === 'medical' ? role === 'doctor' : sellers.includes(role))
     )
       return reject('offer');
@@ -209,7 +214,12 @@ export function evolveCommercial(
       return reject('decline');
     offer.status = 'rejected';
   } else if (command.type === 'sale') {
-    if (!sellers.includes(role) || state.payments.length || state.closedLines.length)
+    if (
+      !sellers.includes(role) ||
+      state.pricingLocked ||
+      state.payments.length ||
+      state.closedLines.length
+    )
       return reject('sale-locked');
     if (new Set(command.lines.map((line) => line.id)).size !== command.lines.length)
       return reject('sale-duplicate');
