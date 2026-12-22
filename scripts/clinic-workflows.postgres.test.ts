@@ -25,7 +25,12 @@ import * as datasets from '../src/server/auth/dataset-ctx';
 import * as permissions from '../src/server/services/rbac.service';
 import { actions as clinicActions } from '../src/routes/(app)/clinic/workflows/+page.server';
 
-import { requireClinicalFileLedger } from './bp-clinical-file-ledger';
+import {
+  assertClinicalPdfReadback,
+  clinicalPdfKey,
+  recordImportedClinicalPdfs,
+  requireClinicalFileLedger,
+} from './bp-clinical-file-ledger';
 import {
   inspectClinicFileInventory,
   reconcileClinicFileInventory,
@@ -818,6 +823,30 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
       filter.mockRestore();
       sign.mockRestore();
     }
+  });
+
+  it('verifies new PDF classification, original attachment and readback in the import transaction', async () => {
+    const file = { fileId: randomUUID(), contactId: legacyContact, sizeBytes: 10 };
+    const snapshot = '2026-01-03';
+    await db.begin(async (tx) => {
+      await requireClinicalFileLedger(tx, true);
+      await recordImportedClinicalPdfs(tx, [file], snapshot, doctor);
+    });
+    await db.begin('read only', (tx) => assertClinicalPdfReadback(tx, [file], snapshot));
+    expect(await db`select b2_file_key from public.files where id=${file.fileId}`).toEqual([
+      { b2_file_key: clinicalPdfKey(file.fileId, snapshot) },
+    ]);
+    const invalid = { ...file, fileId: randomUUID() };
+    await expect(
+      db.begin((tx) => recordImportedClinicalPdfs(tx, [invalid], 'invalid-snapshot', doctor)),
+    ).rejects.toThrow('classification or original attachment readback failed');
+    expect(await db`select id from public.files where id=${invalid.fileId}`).toEqual([]);
+    expect(
+      await db`select file_id from public.attachment_links where file_id=${invalid.fileId}`,
+    ).toEqual([]);
+    expect(
+      await db`select file_id from clinic_cutover.legacy_clinical_files where file_id=${invalid.fileId}`,
+    ).toEqual([]);
   });
 
   it('keeps case grants, transcriber custody and clinical paper detail separate', async () => {
