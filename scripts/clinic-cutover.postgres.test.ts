@@ -1,11 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import postgres from 'postgres';
+import { drizzle } from 'drizzle-orm/postgres-js';
+import * as pgSchema from '@minion-stack/db/pg';
+import { closeArrival, registerArrival } from '../src/server/services/clinic-reception';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { archiveClinicSnapshot } from './bp-cutover-archive';
+import { changeClinicAllocationRelease } from './bp-cutover-release';
 import { ORG, uuid5 } from './bp-import';
 
 const url = process.env.BP_CUTOVER_QA_DB_URL;
+if (!url && process.env.BP_CLINIC_REQUIRED_QA === '1')
+  throw new Error('clinic PostgreSQL fixture URL is required');
 if (url && (new URL(url).hostname !== '127.0.0.1' || new URL(url).pathname !== '/clinic_qa')) {
   throw new Error('clinic integration tests require their isolated loopback database');
 }
@@ -78,11 +84,13 @@ describe.skipIf(!url)('clinic cutover migrations on disposable PostgreSQL', () =
     for (const path of [
       'scripts/qa/seed/clinic-cutover-fixture.sql',
       'supabase/migrations/20261221180000_clinic_cutover_archive.sql',
+      'supabase/migrations/20261221180050_clinic_runtime_enablement.sql',
       'supabase/migrations/20261221180100_clinic_reception_queue.sql',
       'supabase/migrations/20261221180200_clinic_draft_review.sql',
     ])
       await db.unsafe(readFileSync(path, 'utf8')).simple();
     await db`insert into public.organizations values (${ORG},'business','active'),(${other},'business','active')`;
+    await db`insert into clinic_cutover.runtime_enablement values (${ORG},true,true,'synthetic')`;
     await db`insert into public.profiles values (${authorized}),(${denied})`;
     await db`insert into public.organization_members values (${ORG},${authorized}),(${other},${denied})`;
     await db`insert into public.crm_contacts(id,org_id,display_name) values
@@ -114,8 +122,26 @@ describe.skipIf(!url)('clinic cutover migrations on disposable PostgreSQL', () =
       allocatable: 2,
     });
     expect(await db`select id from clinic_cutover.snapshots`).toHaveLength(0);
+    await db`update public.pos_payments set amount=4.25 where id=${payId}`;
     expect(await archiveClinicSnapshot(db, source, cutoff, true)).toMatchObject({
       applied: true,
+      allocationProjectionEligible: false,
+      projectedRows: 0,
+    });
+    expect(await db`select source_key from public.clinic_payment_allocations`).toHaveLength(0);
+    await expect(
+      changeClinicAllocationRelease(db, {
+        action: 'publish',
+        requestId: randomUUID(),
+        snapshot,
+        projectionDigest: '0'.repeat(64),
+      }),
+    ).rejects.toThrow('verified projection receipt required');
+    await db`update public.pos_payments set amount=4.5 where id=${payId}`;
+    expect(await archiveClinicSnapshot(db, source, cutoff, true)).toMatchObject({
+      applied: true,
+      projectedRows: 2,
+      alreadyArchived: true,
       allocatable: 2,
     });
     expect(await archiveClinicSnapshot(db, source, cutoff, true)).toMatchObject({
@@ -151,7 +177,20 @@ describe.skipIf(!url)('clinic cutover migrations on disposable PostgreSQL', () =
         (tx) => tx`select source_line from public.clinic_payment_allocations`,
       ),
     ).toHaveLength(0);
-    await db`insert into public.clinic_allocation_releases values (${ORG},${snapshot})`;
+    const state = await archiveClinicSnapshot(db, source, cutoff, false);
+    const publish = {
+      action: 'publish' as const,
+      requestId: randomUUID(),
+      snapshot,
+      projectionDigest: state.projectionDigest ?? '',
+    };
+    await db`update public.pos_payments set amount=4.25 where id=${payId}`;
+    await expect(changeClinicAllocationRelease(db, publish)).rejects.toThrow(
+      'destination changed after projection',
+    );
+    await db`update public.pos_payments set amount=4.5 where id=${payId}`;
+    expect(await changeClinicAllocationRelease(db, publish)).toMatchObject({ replayed: false });
+    expect(await changeClinicAllocationRelease(db, publish)).toMatchObject({ replayed: true });
     expect(
       await asUser(
         ORG,
@@ -187,11 +226,24 @@ describe.skipIf(!url)('clinic cutover migrations on disposable PostgreSQL', () =
     expect(
       await asUser(other, authorized, (tx) => tx`select * from public.clinic_assigned_drafts()`),
     ).toHaveLength(0);
-    await db.begin(async (tx) => {
-      await tx`delete from public.clinic_allocation_releases where org_id=${ORG}`;
-      await tx`delete from clinic_cutover.snapshots where org_id=${ORG} and id=${snapshot}`;
+    await changeClinicAllocationRelease(db, {
+      ...publish,
+      requestId: randomUUID(),
+      action: 'withdraw',
     });
-    expect(await db`select source_key from clinic_cutover.records`).toHaveLength(0);
+    expect(await db`select action from clinic_cutover.release_events order by recorded_at`).toEqual(
+      [{ action: 'publish' }, { action: 'withdraw' }],
+    );
+    expect(await db`select source_key from clinic_cutover.records`).toHaveLength(
+      source.records.length,
+    );
+    expect(
+      await asUser(
+        ORG,
+        authorized,
+        (tx) => tx`select source_line from public.clinic_payment_allocations`,
+      ),
+    ).toHaveLength(0);
     expect(await db`select id from public.pos_payments`).toHaveLength(2);
   });
 
@@ -231,5 +283,26 @@ describe.skipIf(!url)('clinic cutover migrations on disposable PostgreSQL', () =
       set status='withdrawn',closed_by=${authorized},closed_at=now() where id=${arrival} returning id`,
       ),
     ).toHaveLength(0);
+  });
+  it('binds a duplicate arrival key to its acknowledged visit even after closure', async () => {
+    const scope = {
+      db: drizzle(db, { schema: pgSchema }),
+      tenantId: ORG,
+      profileId: authorized,
+      ownerOnly: false,
+    };
+    const first = randomUUID();
+    const duplicate = randomUUID();
+    expect(await registerArrival(scope, first, contact)).toBe(true);
+    expect(await registerArrival(scope, duplicate, contact)).toBe(true);
+    expect(await closeArrival(scope, first, 'attended')).toBe(true);
+    expect(await registerArrival(scope, duplicate, contact)).toBe(true);
+    expect(await registerArrival(scope, duplicate, otherContact)).toBe(false);
+    expect(
+      await db`select id from clinic_arrivals where org_id=${ORG} and status='waiting'`,
+    ).toHaveLength(0);
+    expect(
+      await db`select request_id from clinic_arrival_requests where arrival_id=${first}`,
+    ).toHaveLength(2);
   });
 });
