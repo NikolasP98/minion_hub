@@ -4,6 +4,7 @@ import {
   isManagedAttachment,
   requireReadableAttachmentFile,
   canReadAttachmentFile,
+  LEGACY_CLINICAL_FILE_ORG,
   deleteManagedAttachment,
 } from './attachment-lifecycle';
 import { eq, and, desc, sql } from 'drizzle-orm';
@@ -93,7 +94,7 @@ export async function getFileUrl(ctx: CoreCtx, id: string, expiresIn?: number) {
     tx
       .select()
       .from(files)
-      .where(and(eq(files.id, id), eq(files.tenantId, ctx.tenantId))),
+      .where(and(eq(files.id, id), eq(files.tenantId, ctx.tenantId), ordinaryFileOnly(ctx))),
   );
 
   const file = rows[0];
@@ -108,7 +109,7 @@ export async function deleteFile(ctx: CoreCtx, id: string) {
     const rows = await tx
       .select({ b2FileKey: files.b2FileKey })
       .from(files)
-      .where(and(eq(files.id, id), eq(files.tenantId, ctx.tenantId)));
+      .where(and(eq(files.id, id), eq(files.tenantId, ctx.tenantId), ordinaryFileOnly(ctx)));
 
     const found = rows[0];
     if (!found) return null;
@@ -122,29 +123,35 @@ export async function deleteFile(ctx: CoreCtx, id: string) {
   await invalidateTags([...tags.tenantDomain(ctx.tenantId, 'files'), ...tags.entity('file', id)]);
 }
 
+function ordinaryFileOnly(ctx: CoreCtx) {
+  return ctx.tenantId === LEGACY_CLINICAL_FILE_ORG
+    ? sql`not public.is_legacy_clinical_file(${files.tenantId}::text,${files.id})`
+    : undefined;
+}
+
+function fileCandidates(ctx: CoreCtx, category: string | undefined, includeClinical: boolean) {
+  return withOrgCore(ctx, (tx) =>
+    tx
+      .select()
+      .from(files)
+      .where(
+        and(
+          eq(files.tenantId, ctx.tenantId),
+          category ? eq(files.category, category) : undefined,
+          includeClinical ? undefined : ordinaryFileOnly(ctx),
+        ),
+      )
+      .orderBy(desc(files.createdAt))
+      .limit(200),
+  );
+}
+
 export async function listFiles(ctx: CoreCtx, category?: string) {
+  if (ctx.tenantId === LEGACY_CLINICAL_FILE_ORG) return fileCandidates(ctx, category, false);
   return cached(
     keys.hub('files', { t: ctx.tenantId, d: scopeData({ category }) }),
-    {
-      ttl: '5m',
-      swr: '30s',
-      tags: tags.tenantDomain(ctx.tenantId, 'files'),
-    },
-    async () =>
-      withOrgCore(ctx, (tx) => {
-        let query = tx
-          .select()
-          .from(files)
-          .where(eq(files.tenantId, ctx.tenantId))
-          .orderBy(desc(files.createdAt))
-          .$dynamic();
-
-        if (category) {
-          query = query.where(and(eq(files.tenantId, ctx.tenantId), eq(files.category, category)));
-        }
-
-        return query.limit(200);
-      }),
+    { ttl: '5m', swr: '30s', tags: tags.tenantDomain(ctx.tenantId, 'files') },
+    () => fileCandidates(ctx, category, false),
   );
 }
 
@@ -160,20 +167,49 @@ export async function getAuthorizedFileUrl(
   const result = await withLockedAttachmentFile(ctx, id, [], async (tx, locked) => {
     const attachmentManaged = isManagedAttachment(locked);
     if (attachmentManaged) await requireReadableAttachmentFile(tx, ctx, access, locked);
-    return { ...locked.file, attachmentManaged };
+    return { ...locked.file, attachmentManaged, clinical: !!locked.clinicalContact };
   });
-  const url = await getStorage().getSignedUrl(
-    result.b2FileKey,
-    result.attachmentManaged ? 900 : expiresIn,
-  );
+  const url = result.clinical
+    ? clinicalFileUrl(id)
+    : await getStorage().getSignedUrl(result.b2FileKey, result.attachmentManaged ? 900 : expiresIn);
   return { ...result, url };
 }
+export const clinicalFileUrl = (id: string) => `/api/files/${encodeURIComponent(id)}/raw`;
+
+export async function streamClinicalFile(key: string, requestFetch: typeof fetch) {
+  let upstream: Response;
+  try {
+    upstream = await requestFetch(await getStorage().getSignedUrl(key, 60), {
+      credentials: 'omit',
+      redirect: 'error',
+      cache: 'no-store',
+    });
+  } catch {
+    throw new AttachmentError('not_found', 'file not found');
+  }
+  if (!upstream.ok || !upstream.body) throw new AttachmentError('not_found', 'file not found');
+  return new Response(upstream.body, {
+    headers: {
+      'Content-Type': 'application/pdf',
+      'Cache-Control': 'private, no-store',
+      'Referrer-Policy': 'no-referrer',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': 'sandbox',
+    },
+  });
+}
+
 export async function listAuthorizedFiles(
   ctx: CoreCtx,
   category: string | undefined,
   access: AttachmentAccess,
 ) {
-  const candidates = await listFiles(ctx, category);
+  // This tenant can have file-and-profile grants. Resolve those under the
+  // current identity instead of sharing their candidate list in the tenant cache.
+  const candidates =
+    ctx.tenantId === LEGACY_CLINICAL_FILE_ORG
+      ? await fileCandidates(ctx, category, true)
+      : await listFiles(ctx, category);
   const result: typeof candidates = [];
   for (const candidate of candidates) {
     try {

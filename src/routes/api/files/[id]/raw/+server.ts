@@ -1,6 +1,6 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import { error } from '@sveltejs/kit';
-import { getAuthorizedFileUrl } from '$server/services/file.service';
+import { getAuthorizedFileUrl, streamClinicalFile } from '$server/services/file.service';
 import { resolveAttachmentAccess } from '$server/services/attachment-access';
 import { handleAttachmentError } from '../../../attachments/_errors';
 import { getCoreCtx } from '$server/auth/core-ctx';
@@ -21,13 +21,14 @@ import { getCoreCtx } from '$server/auth/core-ctx';
  * at an already-expired signed URL. See
  * specs/2026-07-05-meta-post-thumbnail-mirroring.md §7 (caching layers).
  */
-export const GET: RequestHandler = async ({ locals, params }) => {
+export const GET: RequestHandler = async ({ locals, params, fetch }) => {
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401);
   const access = await resolveAttachmentAccess(locals, ctx);
   try {
     const file = await getAuthorizedFileUrl(ctx, params.id!, access, 86_400);
     if (!file?.url) throw error(404);
+    if (file.clinical) return await streamClinicalFile(file.b2FileKey, fetch);
     return new Response(null, {
       status: 302,
       headers: {
@@ -36,6 +37,8 @@ export const GET: RequestHandler = async ({ locals, params }) => {
       },
     });
   } catch (e) {
-    return handleAttachmentError(e);
+    const response = handleAttachmentError(e);
+    response.headers.set('Cache-Control', 'private, no-store');
+    return response;
   }
 };
