@@ -296,7 +296,7 @@ describe.skipIf(!url)('clinic cutover migrations on disposable PostgreSQL', () =
     const nativeTicket = uuid5('ticket:pago:7');
     await db`insert into public.pos_tickets values (${nativeTicket},${ORG},'{"import":{"source":"bp","venta":"4"}}',2.5)`;
     await db`insert into public.pos_payments values (${nativePayment},${ORG},${nativeTicket},2.5,'{"import":{"source":"bp","id":"7"}}')`;
-    const nextSource = {
+    const nextSource: Parameters<typeof archiveClinicSnapshot>[1] = {
       ...source,
       records: [
         ...source.records,

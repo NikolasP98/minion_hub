@@ -578,7 +578,7 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
         locals,
         params: { id: legacyFile },
         fetch: fetchBlob,
-      } as Parameters<typeof rawFile>[0]);
+      } as unknown as Parameters<typeof rawFile>[0]);
     try {
       const treating = select(doctor);
       expect(await list(treating)).toEqual([ordinaryFile]);
