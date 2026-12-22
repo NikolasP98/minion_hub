@@ -666,11 +666,14 @@ async function visitCell(options: Options, persona: Persona, cell: Cell, result:
         consumerAt?: number;
         completedAt?: number;
         error?: string;
-        response?: Response;
+        response?: WeakRef<Response>;
       }> = [];
       Object.assign(window, {
         pluginProofNativeReads: () =>
-          nativeReads.map(({ response, ...entry }) => ({ ...entry, bodyUsed: response?.bodyUsed })),
+          nativeReads.map(({ response, ...entry }) => {
+            const live = response?.deref();
+            return { ...entry, bodyUsed: live?.bodyUsed, responseCollected: !!response && !live };
+          }),
       });
       const nativeFetch = window.fetch.bind(window);
       window.fetch = async (input, init) => {
@@ -688,7 +691,8 @@ async function visitCell(options: Options, persona: Persona, cell: Cell, result:
         };
         if (nativeReads.length < 12) nativeReads.push(entry);
         const response = await nativeFetch(input, init);
-        entry.response = response;
+        // Observing consumption must not keep an otherwise discarded response alive.
+        entry.response = new WeakRef(response);
         entry.headersAt = Date.now();
         entry.status = response.status;
         entry.contentLength = response.headers.get('content-length');
