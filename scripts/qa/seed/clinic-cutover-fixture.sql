@@ -45,7 +45,7 @@ create policy files_fixture_org on public.files for all to app_ledger,authentica
 grant update on public.crm_contacts to app_ledger;
 create table public.doc_audit_log (
   org_id text not null,ref_type text not null,ref_id uuid not null,op text not null,
-  changes jsonb not null, actor_name text
+  changes jsonb not null, actor_name text, actor_id uuid
 );
 
 -- Only table identity is needed by the existing attachment lifecycle triggers.

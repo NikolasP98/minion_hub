@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as pgSchema from '@minion-stack/db/pg';
 import { drizzle } from 'drizzle-orm/postgres-js';
@@ -25,6 +25,12 @@ import * as datasets from '../src/server/auth/dataset-ctx';
 import * as permissions from '../src/server/services/rbac.service';
 import { actions as clinicActions } from '../src/routes/(app)/clinic/workflows/+page.server';
 
+import { requireClinicalFileLedger } from './bp-clinical-file-ledger';
+import {
+  inspectClinicFileInventory,
+  reconcileClinicFileInventory,
+} from './bp-clinical-file-reconcile';
+
 const url = process.env.BP_WORKFLOW_QA_DB_URL;
 if (!url && process.env.BP_CLINIC_REQUIRED_QA === '1')
   throw new Error('clinic PostgreSQL fixture URL is required');
@@ -47,6 +53,11 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
   const legacyContact = randomUUID();
   const legacyFile = randomUUID();
   const ordinaryFile = randomUUID();
+  const ambiguousFile = randomUUID();
+  const legacyNames = {
+    imported: 'Historia clínica - copia app BP 2026-01-02.pdf',
+    ambiguous: 'Synthetic prior PDF.pdf',
+  };
   const outsideFile = randomUUID();
   const alternateContact = randomUUID();
   const other = randomUUID();
@@ -109,7 +120,7 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
     await db`insert into crm_contacts(id,org_id,display_name,owner_id) values
       (${legacyContact},${legacyOrg},'Synthetic original contact',${doctor}),
       (${alternateContact},${legacyOrg},'Synthetic alternate contact',${cashier})`;
-    const name = 'Historia clínica - copia app BP 2026-01-02.pdf';
+    const name = legacyNames.imported;
     for (const [tenant, file] of [
       [legacyOrg, legacyFile],
       [legacyOrg, ordinaryFile],
@@ -122,14 +133,31 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
       (${legacyOrg},${legacyFile},'crm_contact',${legacyContact}),
       (${legacyOrg},${legacyFile},'crm_contact',${alternateContact}),
       (${legacyOrg},${ordinaryFile},'crm_contact',${legacyContact})`;
+    await db`insert into attachment_file_state(org_id,file_id,file_key,access_modules)
+      values (${legacyOrg},${legacyFile},${legacyOrg + '/attachments/' + legacyFile + '/' + name},array['crm'])`;
     await db`insert into doc_audit_log values (${legacyOrg},'crm_contact',${legacyContact},'attachment.link',
       ${JSON.stringify([{ field: 'fileId', label: 'Attachment', old: null, new: legacyFile }])}::jsonb,
       'Importación app clínica BP (copia 02/01/2026)')`;
-    await db
-      .unsafe(
-        readFileSync('supabase/migrations/20261221180700_clinic_legacy_file_access.sql', 'utf8'),
-      )
-      .simple();
+    const key = `${legacyOrg}/attachments/${ambiguousFile}/${legacyNames.ambiguous}`;
+    await db`insert into files(id,tenant_id,file_name,b2_file_key,content_type,size_bytes,category)
+      values (${ambiguousFile},${legacyOrg},${legacyNames.ambiguous},${key},'application/pdf',10,'attachment')`;
+    await db`insert into attachment_links(org_id,file_id,object_type,object_id)
+      values (${legacyOrg},${ambiguousFile},'crm_contact',${legacyContact})`;
+    await db`insert into attachment_file_state(org_id,file_id,file_key,access_modules)
+      values (${legacyOrg},${ambiguousFile},${key},array['crm'])`;
+    await db`insert into doc_audit_log(org_id,ref_type,ref_id,op,changes,actor_name)
+      values (${legacyOrg},'crm_contact',${legacyContact},'attachment.link',
+        ${JSON.stringify([{ field: 'fileId', old: null, new: ambiguousFile }])}::jsonb,
+        'Importación app clínica BP (copia 02/01/2026)')`;
+    await expect(
+      db.begin('read only', (tx) => requireClinicalFileLedger(tx, false)),
+    ).rejects.toThrow('classification migrations required');
+    for (const file of [
+      'supabase/migrations/20261221180700_clinic_legacy_file_access.sql',
+      'supabase/migrations/20261221180800_clinic_legacy_file_inventory.sql',
+    ]) {
+      await db.unsafe(readFileSync(file, 'utf8')).simple();
+    }
   });
   afterAll(() => db.end());
 
@@ -546,6 +574,86 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
     });
   });
 
+  it('requires audited dispositions for held and ambiguous file inventory before activation', async () => {
+    const admitted = () =>
+      db.begin(async (tx) => {
+        await tx`set local role app_ledger`;
+        await tx`select set_config('app.current_org_id',${legacyOrg},true),
+        set_config('app.current_profile_id',${doctor},true)`;
+        return tx`select public.clinic_runtime_admitted(${legacyOrg}) admitted`;
+      });
+    expect(await admitted()).toEqual([{ admitted: false }]);
+    await db.begin(async (tx) => {
+      await tx`set local role authenticated`;
+      await tx`select set_config('app.current_org_id',${legacyOrg},true)`;
+      expect(await tx`select id from public.files order by id`).toEqual([{ id: ordinaryFile }]);
+    });
+    const inventory = await db.begin('read only', inspectClinicFileInventory);
+    expect(inventory.map((file) => [file.fileId, file.classified, file.held])).toEqual(
+      [
+        [ambiguousFile, false, true],
+        [legacyFile, true, false],
+        [ordinaryFile, false, false],
+      ].sort(([a], [b]) => String(a).localeCompare(String(b))),
+    );
+    const manifest = {
+      orgId: legacyOrg,
+      operatorId: doctor,
+      inventoryRef: 'sealed inventory fixture',
+      approvalRef: 'fixture approval',
+      files: inventory.map((file) => ({
+        fileId: file.fileId,
+        storageKey: file.storageKey,
+        sizeBytes: Number(file.sizeBytes),
+        evidenceRef: 'fixture source receipt',
+        ...(file.fileId === ordinaryFile
+          ? { decision: 'ordinary' }
+          : { decision: 'clinical', contactId: legacyContact }),
+      })),
+    };
+    const sealed = JSON.stringify(manifest);
+    const digest = (source: string) => createHash('sha256').update(source).digest('hex');
+    await expect(reconcileClinicFileInventory(db, sealed, '0'.repeat(64))).rejects.toThrow(
+      'approval mismatch',
+    );
+    await expect(
+      reconcileClinicFileInventory(
+        db,
+        JSON.stringify({
+          ...manifest,
+          files: manifest.files.filter((file) => file.fileId !== ordinaryFile),
+        }),
+      ),
+    ).rejects.toThrow('missing reviewed decisions');
+    const conflicting = JSON.stringify({
+      ...manifest,
+      files: manifest.files.map((file) =>
+        file.fileId === ambiguousFile ? { ...file, contactId: alternateContact } : file,
+      ),
+    });
+    await expect(
+      reconcileClinicFileInventory(db, conflicting, digest(conflicting)),
+    ).rejects.toThrow('verified original attachment');
+    expect(await reconcileClinicFileInventory(db, sealed)).toEqual({
+      files: 3,
+      clinical: 2,
+      ordinary: 1,
+      applied: false,
+    });
+    expect(await admitted()).toEqual([{ admitted: false }]);
+
+    expect(await reconcileClinicFileInventory(db, sealed, digest(sealed))).toMatchObject({
+      applied: true,
+    });
+    await reconcileClinicFileInventory(db, sealed, digest(sealed));
+    expect(
+      await db`select count(*)::int count from clinic_cutover.legacy_file_inventory_receipts`,
+    ).toEqual([{ count: 1 }]);
+    expect(await db`select file_id from clinic_cutover.legacy_file_holds`).toEqual([]);
+    expect(await db`select file_id from clinic_cutover.legacy_file_grants`).toEqual([]);
+    expect(await admitted()).toEqual([{ admitted: true }]);
+  });
+
   it('gates legacy clinical PDF lists and every fresh download without affecting unrelated attachments', async () => {
     const ctx = vi.spyOn(coreContext, 'getCoreCtx');
     const cap = vi
@@ -675,8 +783,8 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
         await tx`select set_config('app.current_org_id',${legacyOrg},true),
           set_config('app.current_profile_id',${doctor},true)`;
         expect(
-          await tx`select public.clinic_file_upload_fits(${legacyOrg},1,20) denied,
-          public.clinic_file_upload_fits(${legacyOrg},1,21) allowed,
+          await tx`select public.clinic_file_upload_fits(${legacyOrg},1,30) denied,
+          public.clinic_file_upload_fits(${legacyOrg},1,31) allowed,
           public.clinic_file_upload_fits(${other},0,100) wrong_tenant`,
         ).toEqual([{ denied: false, allowed: true, wrong_tenant: false }]);
       });
@@ -698,9 +806,9 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
       }
       expect(await fromBrowser(legacyOrg)).toEqual([{ id: ordinaryFile }]);
       expect(await fromBrowser(other)).toEqual([{ id: outsideFile }]);
-      expect(await db`select file_id from clinic_cutover.legacy_clinical_files`).toEqual([
-        { file_id: legacyFile },
-      ]);
+      expect(
+        await db`select file_id from clinic_cutover.legacy_clinical_files order by file_id`,
+      ).toEqual([ambiguousFile, legacyFile].sort().map((file_id) => ({ file_id })));
       expect(
         await db`select file_id from public.attachment_links where file_id=${legacyFile}`,
       ).toHaveLength(2);
