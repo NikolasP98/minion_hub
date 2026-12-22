@@ -421,17 +421,20 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
         ['linked', 'synthetic'],
         ['ambiguous', 'repeated'],
         ['blank', ''],
-      ].map(([key, doc]) => [
-        'public.consulta_borrador',
-        key,
-        {
-          version_borrador: 7,
-          contenido: {
-            paciente: { tipo_documento: 'DNI', numero_documento: doc },
-            consulta_clinica: { motivo_consulta: 'Synthetic continuation' },
-          },
-        },
-      ]),
+      ].map(
+        ([key, doc]) =>
+          [
+            'public.consulta_borrador',
+            key,
+            {
+              version_borrador: 7,
+              contenido: {
+                paciente: { tipo_documento: 'DNI', numero_documento: doc },
+                consulta_clinica: { motivo_consulta: 'Synthetic continuation' },
+              },
+            },
+          ] as const,
+      ),
     ] as const;
     for (const [table, key, payload] of source)
       await db`
