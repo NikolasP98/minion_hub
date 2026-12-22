@@ -5,6 +5,7 @@
   import * as m from '$lib/paraglide/messages';
   import type { PageData } from './$types';
   import Command from './Command.svelte';
+  import PaperEntries from './PaperEntries.svelte';
 
   type Selected = Extract<NonNullable<PageData['selected']>, { domain: 'historical' }>;
   import ExamFields from './ExamFields.svelte';
@@ -22,9 +23,7 @@
   let correcting = $state(false);
   const args = $derived({ caseId: selected.id, revision: selected.revision, requestId, rowId });
   const localAt = $derived(
-    record?.occurredAt
-      ? clinicLocalIso(record.occurredAt).slice(0, 16)
-      : '',
+    record?.occurredAt ? clinicLocalIso(record.occurredAt).slice(0, 16) : '',
   );
 </script>
 
@@ -36,15 +35,20 @@
       {record.occurredAt ? `· ${localAt.slice(11)}` : ''}
     </p>
     <p>{record.summary}</p>
+    {#if record.entries.length}<PaperEntries entries={record.entries} readonly />{/if}
     <ExamFields measures={record.measures} readonly />
     <p>{m.clinic_flow_stated()}: {formatMoney(record.stated / 100, 'PEN')}</p>
-    <p>{m.clinic_flow_computed()}: {formatMoney(record.computed / 100, 'PEN')}</p>
+    <p>
+      {m.clinic_flow_computed()}: {record.computedEvidence
+        ? formatMoney(record.computed / 100, 'PEN')
+        : m.clinic_flow_paper_no_breakdown()}
+    </p>
     {#each selected.body.corrections as correction}<p>
         {m.clinic_flow_correct()} · {correction.reason}
       </p>{/each}
     {#if selected.body.reconciliation}<p>{selected.body.reconciliation}</p>{/if}
   </Card>
-  {#if !selected.body.reconciliation && role !== 'digitizer'}
+  {#if !selected.body.reconciliation && actor.reconcilePaper && record.computedEvidence}
     <Card
       ><Command
         {...args}
@@ -110,15 +114,16 @@
           value: record ? centsInputValue(record.stated) : '0.00',
           required: true,
         },
+        { name: 'documentType', label: m.clinic_flow_paper_type(), value: record?.documentType },
         {
-          name: 'computed',
-          label: m.clinic_flow_computed(),
-          value: record ? centsInputValue(record.computed) : '0.00',
-          required: true,
+          name: 'folderReference',
+          label: m.clinic_flow_paper_folder(),
+          value: record?.folderReference,
         },
       ]}
     >
       <ExamFields measures={record?.measures} />
+      <PaperEntries entries={record?.entries} />
       <div class="flex flex-wrap gap-2">
         {#if record?.submit}
           <Button type="submit" variant="primary">{m.clinic_flow_correct()}</Button>

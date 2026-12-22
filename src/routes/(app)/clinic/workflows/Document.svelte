@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import { Button, Badge } from '$lib/components/ui';
   import DataTable, { type DataColumn } from '$lib/components/data-table/DataTable.svelte';
   import { formatMoney } from '$lib/utils/format';
@@ -7,11 +8,19 @@
   import type { PageData } from './$types';
 
   import ExamFields from './ExamFields.svelte';
+  import PaperEntries from './PaperEntries.svelte';
 
   let {
     selected,
     summary,
-  }: { selected: NonNullable<PageData['selected']>; summary: PageData['summary'] } = $props();
+    printControl,
+    choice = { variant: 'case', entry: 0 },
+  }: {
+    selected: NonNullable<PageData['selected']>;
+    summary: PageData['summary'];
+    printControl?: Snippet;
+    choice?: PageData['printChoice'];
+  } = $props();
   const title = $derived(
     selected.domain === 'clinical'
       ? m.clinic_flow_print_clinical()
@@ -38,9 +47,11 @@
     </p>
     <Badge>{m.clinic_flow_internal_document()}</Badge>
     <div class="clinic-print-control">
-      <Button type="button" variant="secondary" onclick={() => window.print()}
-        >{m.clinic_flow_print()}</Button
-      >
+      {#if printControl}{@render printControl()}{:else}<Button
+          type="button"
+          variant="secondary"
+          onclick={() => window.print()}>{m.clinic_flow_print()}</Button
+        >{/if}
     </div>
   </header>
   {#if selected.domain === 'clinical' && selected.body.consultation}
@@ -86,41 +97,52 @@
       {record.occurredAt ? `· ${clinicDate(record.occurredAt)}` : ''}
     </p>
     <p>{record.summary}</p>
+    {#if record.documentType}<p>{m.clinic_flow_paper_type()} · {record.documentType}</p>{/if}
+    {#if record.folderReference}<p>
+        {m.clinic_flow_paper_folder()} · {record.folderReference}
+      </p>{/if}
+    {#if record.entries.length}<PaperEntries entries={record.entries} readonly />{/if}
     <ExamFields measures={record.measures} readonly />
     <p>{m.clinic_flow_stated()} · {money(record.stated)}</p>
-    <p>{m.clinic_flow_computed()} · {money(record.computed)}</p>
+    <p>
+      {m.clinic_flow_computed()} · {record.computedEvidence
+        ? money(record.computed)
+        : m.clinic_flow_paper_no_breakdown()}
+    </p>
     <p>{m.clinic_flow_reconcile()} · {selected.body.reconciliation || m.clinic_flow_none()}</p>
     {#each selected.body.corrections as correction}<p>
         {m.clinic_flow_correct()} · {correction.reason}
       </p>{/each}
   {:else if selected.domain === 'commercial' && summary}
-    <DataTable
-      ariaLabel={title}
-      variant="plain"
-      data={selected.body.lines.map((line) => ({
-        id: line.id,
-        qty: line.qty,
-        label: line.label,
-        amount: line.active
-          ? money(summary.lines.find((row) => row.id === line.id)?.total ?? 0)
-          : m.clinic_flow_voided(),
-      }))}
-      {columns}
-      getRowId={(line) => line.id}
-    />
-    <p>
-      {m.clinic_flow_total()}: {money(summary.total)} · {m.clinic_flow_paid()}: {money(
-        summary.paid,
-      )} · {m.clinic_flow_balance()}: {money(summary.open)}
-    </p>
-    {#each selected.body.payments as payment (payment.id)}
+    {#if choice.variant === 'case'}
+      <DataTable
+        ariaLabel={title}
+        variant="plain"
+        data={selected.body.lines.map((line) => ({
+          id: line.id,
+          qty: line.qty,
+          label: line.label,
+          amount: line.active
+            ? money(summary.lines.find((row) => row.id === line.id)?.total ?? 0)
+            : m.clinic_flow_voided(),
+        }))}
+        {columns}
+        getRowId={(line) => line.id}
+      />
+      <p>
+        {m.clinic_flow_total()}: {money(summary.total)} · {m.clinic_flow_paid()}: {money(
+          summary.paid,
+        )} · {m.clinic_flow_balance()}: {money(summary.open)}
+      </p>
+    {/if}
+    {#each choice.variant === 'case' ? selected.body.payments : choice.variant === 'payment' ? selected.body.payments.slice(choice.entry, choice.entry + 1) : [] as payment (payment.id)}
       <p>{clinicDate(payment.at)} · {payment.method} · {money(payment.received)}</p>
       {#each payment.allocations as part (part.id)}<p>
           {m.clinic_flow_sale_line()}
           {part.line} · {money(part.amount)}
         </p>{/each}
     {/each}
-    {#each selected.body.movements as movement}
+    {#each choice.variant === 'case' ? selected.body.movements : choice.variant === 'movement' ? selected.body.movements.slice(choice.entry, choice.entry + 1) : [] as movement}
       <p>
         {clinicDate(movement.at)} · {movement.mode === 'refund'
           ? m.clinic_flow_refund()
@@ -128,12 +150,14 @@
       </p>
       {#each movement.allocations as part}<p>{part.allocation} · {money(part.amount)}</p>{/each}
     {/each}
-    {#each selected.body.closedLines as line}<p>
-        {m.clinic_flow_voided()} · {line.id} · {line.reason}
-      </p>{/each}
-    {#each selected.body.followUps as followUp}<p>
-        {m.clinic_flow_follow_up()} · {clinicDate(followUp.at)} · {followUp.status} · {followUp.result}
-      </p>{/each}
+    {#if choice.variant === 'case'}
+      {#each selected.body.closedLines as line}<p>
+          {m.clinic_flow_voided()} · {line.id} · {line.reason}
+        </p>{/each}
+      {#each selected.body.followUps as followUp}<p>
+          {m.clinic_flow_follow_up()} · {clinicDate(followUp.at)} · {followUp.status} · {followUp.result}
+        </p>{/each}
+    {/if}
   {/if}
 </article>
 

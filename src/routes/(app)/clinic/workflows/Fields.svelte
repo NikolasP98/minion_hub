@@ -5,6 +5,7 @@
     value?: string;
     type?: 'date' | 'datetime-local' | 'text' | 'long';
     required?: boolean;
+    seconds?: boolean;
     options?: Array<{ value: string; label: string }>;
   };
 </script>
@@ -29,7 +30,13 @@
       {:else if field.type === 'long'}
         <Textarea {...control} name={field.name} value={field.value ?? ''} maxlength={4000} />
       {:else if field.type === 'date' || field.type === 'datetime-local'}
-        <DateInput {...control} name={field.name} kind={field.type} value={field.value ?? ''} />
+        <DateInput
+          {...control}
+          name={field.name}
+          kind={field.type}
+          step={field.seconds ? 1 : undefined}
+          value={field.value ?? ''}
+        />
       {:else}
         <Input
           {...control}

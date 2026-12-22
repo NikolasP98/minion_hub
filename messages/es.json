@@ -8435,5 +8435,17 @@
   "clinic_flow_prolactin": "Prolactina",
   "clinic_flow_ferritin": "Ferritina",
   "clinic_flow_vitamin_d": "Vitamina D",
-  "clinic_flow_confirm_refund": "Confirme que devolvió el dinero"
+  "clinic_flow_confirm_refund": "Confirme que devolvió el dinero",
+  "clinic_flow_paper_type": "Tipo del documento original",
+  "clinic_flow_paper_folder": "Referencia de la carpeta original",
+  "clinic_flow_paper_no_breakdown": "Sin desglose documentado",
+  "clinic_flow_paper_entry": "Partida del documento",
+  "clinic_flow_paper_entry_type": "Categoría de partida",
+  "clinic_flow_paper_remove": "Quitar partida",
+  "clinic_flow_paper_add": "Agregar partida",
+  "clinic_flow_procedure_time": "Hora del procedimiento (en blanco usa la hora del servidor)",
+  "clinic_flow_resume_draft": "Continuar borrador asignado",
+  "clinic_flow_print_payment": "Constancia de cobro {number}",
+  "clinic_flow_print_movement": "Constancia de ajuste {number}",
+  "clinic_flow_compare_correction": "Comparar los valores anteriores y nuevos"
 }
