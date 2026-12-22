@@ -238,6 +238,10 @@ export async function archiveClinicSnapshot(
       // Use existing imported payment/plan/ticket IDs only. Require full payment
       // coverage and exact sums for each referenced payment before storing any
       // allocation projection. The raw archive remains complete on conflicts.
+      const sourceMoneyRecords = source.records.filter(
+        (record) =>
+          record.source_table === 'public.venta' || record.source_table === 'public.detalle_venta',
+      );
       const mapped = await tx<
         {
           source_key: string;
@@ -255,19 +259,35 @@ export async function archiveClinicSnapshot(
       select * from jsonb_to_recordset(${JSON.stringify(source.useAllocationArchiveOnly ? [] : source.allocations)}::text::jsonb)
       as r(source_key text,sale text,line text,amount numeric,origin text,recorded timestamptz,payment_id uuid,
         direct_line uuid,plan uuid,installment_line uuid,source_payment text)
-    ), totals as (select payment_id,sum(amount) amount from source group by payment_id)
+    ), totals as (select payment_id,sum(amount) amount from source group by payment_id),
+      line_totals as (select sale,line,sum(amount) amount from source group by sale,line),
+      sale_totals as (select sale,sum(amount) amount from source group by sale),
+      archived as (
+        select source_table,source_key,payload::jsonb payload from
+          jsonb_to_recordset(${JSON.stringify(sourceMoneyRecords)}::text::jsonb)
+            as record(source_table text,source_key text,payload text)
+      )
     select s.source_key,s.sale,s.line,s.amount::text,s.origin,s.recorded::text,s.payment_id,
       direct.id ticket_line_id,case when direct.id is null then installment.plan_id end plan_id,
-      (p.id is not null and t.id is not null and (direct.id is not null or installment.id is not null)) as reconciled
+      (p.id is not null and t.id is not null and (direct.id is not null or installment.id is not null)
+        and coalesce(limits.amount<= (source_line.payload->>'precio_final')::numeric,false)
+        and coalesce(sale_limits.amount<= (source_sale.payload->>'total_final')::numeric,false)) as reconciled
     from source s join totals using(payment_id)
+    join line_totals limits using(sale,line)
+    join sale_totals sale_limits using(sale)
+    left join archived source_sale on source_sale.source_table='public.venta' and source_sale.source_key=s.sale
+    left join archived source_line on source_line.source_table='public.detalle_venta' and source_line.source_key=s.line
+      and source_line.payload->>'id_venta'=s.sale and source_line.payload->>'estado_vinculo'='ACTIVO'
     left join public.pos_payments p on p.org_id=${ORG} and p.id=s.payment_id and p.amount=totals.amount
       and p.metadata->'import'->>'source'='bp' and p.metadata->'import'->>'id'=s.source_payment
     left join public.pos_tickets t on t.org_id=${ORG} and t.id=p.ticket_id
       and t.metadata->'import'->>'source'='bp' and t.metadata->'import'->>'venta'=s.sale
     left join public.pos_ticket_lines direct on direct.org_id=${ORG} and direct.ticket_id=t.id and direct.id=s.direct_line
+      and direct.total=(source_line.payload->>'precio_final')::numeric and t.total=(source_sale.payload->>'total_final')::numeric
     left join public.pos_payment_plans plan on plan.org_id=${ORG} and plan.id=s.plan
+      and plan.total_amount=(source_sale.payload->>'total_final')::numeric
     left join public.pos_ticket_lines installment on installment.org_id=${ORG} and installment.ticket_id=t.id
-      and installment.id=s.installment_line and installment.plan_id=plan.id`;
+      and installment.id=s.installment_line and installment.plan_id=plan.id and installment.total=totals.amount and t.total=totals.amount`;
       const projectable = !source.useAllocationArchiveOnly && mapped.every((row) => row.reconciled);
       const projectionDigest = createHash('sha256')
         .update(
