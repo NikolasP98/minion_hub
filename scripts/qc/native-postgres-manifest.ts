@@ -43,7 +43,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
   'clinic-postgres': [
     {
       file: 'scripts/clinic-cutover.postgres.test.ts',
-      minimumAssertions: 4,
+      minimumAssertions: 5,
       exactAssertions: true,
       requiredBehaviors: [
         'clinic cutover migrations on disposable PostgreSQL preserves a patientless draft and immutable allocation lines without touching POS',
@@ -55,7 +55,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'scripts/clinic-workflows.postgres.test.ts',
-      minimumAssertions: 6,
+      minimumAssertions: 8,
       exactAssertions: true,
       requiredBehaviors: [
         'clinic workflow runtime and isolation registers an explicit tenant fence for every workflow table with forced RLS',

@@ -578,7 +578,7 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
         locals,
         params: { id: legacyFile },
         fetch: fetchBlob,
-      } as Parameters<typeof rawFile>[0]);
+      } as unknown as Parameters<typeof rawFile>[0]);
     try {
       const treating = select(doctor);
       expect(await list(treating)).toEqual([ordinaryFile]);
@@ -624,6 +624,16 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
           await tx`select set_config('app.current_org_id',${tenant},true)`;
           return tx`select id from public.files order by id`;
         });
+      await db.begin(async (tx) => {
+        await tx`set local role app_ledger`;
+        await tx`select set_config('app.current_org_id',${legacyOrg},true),
+          set_config('app.current_profile_id',${doctor},true)`;
+        expect(
+          await tx`select public.clinic_file_upload_fits(${legacyOrg},1,20) denied,
+          public.clinic_file_upload_fits(${legacyOrg},1,21) allowed,
+          public.clinic_file_upload_fits(${other},0,100) wrong_tenant`,
+        ).toEqual([{ denied: false, allowed: true, wrong_tenant: false }]);
+      });
       expect(await fromBrowser(legacyOrg)).toEqual([{ id: ordinaryFile }]);
       expect(await fromBrowser(other)).toEqual([{ id: outsideFile }]);
       expect(await db`select file_id from clinic_cutover.legacy_clinical_files`).toEqual([
