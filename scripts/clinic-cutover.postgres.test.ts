@@ -6,7 +6,7 @@ import * as pgSchema from '@minion-stack/db/pg';
 import { closeArrival, registerArrival } from '../src/server/services/clinic-reception';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { archiveClinicSnapshot } from './bp-cutover-archive';
-import { changeClinicAllocationRelease } from './bp-cutover-release';
+import { allocationTargetWitness, changeClinicAllocationRelease } from './bp-cutover-release';
 import { ORG, uuid5 } from './bp-import';
 
 const url = process.env.BP_CUTOVER_QA_DB_URL;
@@ -54,6 +54,16 @@ describe.skipIf(!url)('clinic cutover migrations on disposable PostgreSQL', () =
         payload: '{"id_venta":4,"precio_final":5,"estado_vinculo":"ACTIVO"}',
       },
 
+      {
+        source_table: 'public.pago',
+        source_key: '1',
+        payload: '{"estado":"CONFIRMADO","id_venta":3,"monto":4.5}',
+      },
+      {
+        source_table: 'public.pago',
+        source_key: '5',
+        payload: '{"estado":"CONFIRMADO","id_venta":4,"monto":2.5}',
+      },
       { source_table: 'public.consulta_borrador', source_key: 'source-draft', payload: draft },
       {
         source_table: 'public.solicitud_comercial',
@@ -207,6 +217,21 @@ describe.skipIf(!url)('clinic cutover migrations on disposable PostgreSQL', () =
       'destination changed after projection',
     );
     await db`update public.pos_payments set amount=4.5 where id=${payId}`;
+    await db`update public.pos_ticket_lines set total=2.25 where id=${installmentLine}`;
+    await expect(changeClinicAllocationRelease(db, publish)).rejects.toThrow(
+      'destination changed after projection',
+    );
+    await db`update public.pos_ticket_lines set total=2.5 where id=${installmentLine}`;
+    const competing = postgres(url!, { prepare: false, max: 1 });
+    try {
+      await db.begin(async (tx) => {
+        expect((await allocationTargetWitness(tx, snapshot)).rows).toBe(2);
+        await expect(competing`select id from public.pos_ticket_lines where id=${installmentLine}
+          for update nowait`).rejects.toMatchObject({ code: '55P03' });
+      });
+    } finally {
+      await competing.end();
+    }
     expect(await changeClinicAllocationRelease(db, publish)).toMatchObject({ replayed: false });
     expect(await changeClinicAllocationRelease(db, publish)).toMatchObject({ replayed: true });
     expect(
@@ -263,6 +288,40 @@ describe.skipIf(!url)('clinic cutover migrations on disposable PostgreSQL', () =
       ),
     ).toHaveLength(0);
     expect(await db`select id from public.pos_payments`).toHaveLength(2);
+  });
+
+  it('archives a confirmed payment with a missing allocation and refuses publication', async () => {
+    const next = '2026-01-01T13:00:00Z';
+    const nativePayment = uuid5('payment:pago:7');
+    const nativeTicket = uuid5('ticket:pago:7');
+    await db`insert into public.pos_tickets values (${nativeTicket},${ORG},'{"import":{"source":"bp","venta":"4"}}',2.5)`;
+    await db`insert into public.pos_payments values (${nativePayment},${ORG},${nativeTicket},2.5,'{"import":{"source":"bp","id":"7"}}')`;
+    const nextSource = {
+      ...source,
+      records: [
+        ...source.records,
+        {
+          source_table: 'public.pago',
+          source_key: '7',
+          payload: '{"estado":"CONFIRMADO","id_venta":4,"monto":2.5}',
+        },
+      ],
+    };
+    const result = await archiveClinicSnapshot(db, nextSource, next, true);
+    const id = uuid5(`archive:${new Date(next).toISOString()}`);
+    expect(result.projectionDigest).toBeNull();
+    expect(
+      await db`select source_payment,disposition from clinic_cutover.payment_dispositions
+      where snapshot_id=${id} and source_payment='7'`,
+    ).toEqual([{ source_payment: '7', disposition: 'missing' }]);
+    await expect(
+      changeClinicAllocationRelease(db, {
+        action: 'publish',
+        requestId: randomUUID(),
+        snapshot: id,
+        projectionDigest: '',
+      }),
+    ).rejects.toThrow('verified projection receipt required');
   });
 
   it('isolates arrival records and permits only one terminal transition', async () => {

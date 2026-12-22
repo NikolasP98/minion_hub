@@ -122,3 +122,62 @@ create policy clinic_payment_allocations_org on public.clinic_payment_allocation
     select 1 from public.clinic_allocation_releases r
     where r.org_id = clinic_payment_allocations.org_id and r.snapshot_id = clinic_payment_allocations.snapshot_id
   ));
+
+-- The public allocation projection preserves the original source line. The
+-- receipt tracks the actual destination line and the source payment separately.
+create table clinic_cutover.allocation_witness_lines (
+  org_id uuid not null,
+  snapshot_id uuid not null,
+  source_key text not null,
+  source_payment text not null,
+  target_line_id uuid not null,
+  primary key (org_id,snapshot_id,source_key),
+  foreign key(org_id,snapshot_id,source_key)
+    references public.clinic_payment_allocations(org_id,snapshot_id,source_key) on delete cascade
+);
+
+create table clinic_cutover.payment_dispositions (
+  org_id uuid not null,
+  snapshot_id uuid not null,
+  source_payment text not null,
+  expected_amount numeric,
+  allocated_amount numeric not null,
+  disposition text not null check(disposition in ('covered','zero','missing','mismatch','unexpected')),
+  primary key(org_id,snapshot_id,source_payment),
+  foreign key(org_id,snapshot_id) references clinic_cutover.snapshots(org_id,id) on delete cascade
+);
+
+alter table clinic_cutover.allocation_witness_lines enable row level security;
+alter table clinic_cutover.allocation_witness_lines force row level security;
+alter table clinic_cutover.payment_dispositions enable row level security;
+alter table clinic_cutover.payment_dispositions force row level security;
+revoke all on clinic_cutover.allocation_witness_lines,clinic_cutover.payment_dispositions
+  from public,anon,authenticated,service_role,app_ledger;
+
+-- The expected set comes from confirmed source payments, not from whichever
+-- allocations happened to resolve on the destination.
+create function clinic_cutover.payment_coverage(records jsonb, stream jsonb)
+returns table(source_payment text, expected_amount numeric, allocated_amount numeric, disposition text)
+language sql immutable set search_path=pg_catalog as $$
+  with payments as (
+    select source_key id,(payload::jsonb)->>'id_venta' sale,
+      case when (payload::jsonb)->>'monto' ~ '^[0-9]+(\.[0-9]{1,2})?$'
+        then ((payload::jsonb)->>'monto')::numeric end amount
+    from jsonb_to_recordset(records) as row(source_key text,payload text)
+    where (payload::jsonb)->>'estado'='CONFIRMADO'
+  ), allocations as (
+    select source_payment id,sum(amount) amount,count(distinct sale) sale_count,min(sale) sale,
+      bool_and(amount>0 and sale is not null) valid
+    from jsonb_to_recordset(stream) as row(source_payment text,sale text,amount numeric)
+    group by source_payment
+  )
+  select coalesce(p.id,a.id),p.amount,coalesce(a.amount,0),
+    case when p.id is null then 'unexpected'
+         when p.amount=0 and a.id is null then 'zero'
+         when a.id is null then 'missing'
+         when a.valid and p.amount=a.amount and p.sale=a.sale and a.sale_count=1 then 'covered'
+         else 'mismatch' end
+  from payments p full outer join allocations a on a.id=p.id
+  order by coalesce(p.id,a.id)
+$$;
+revoke all on function clinic_cutover.payment_coverage(jsonb,jsonb) from public,anon,authenticated,service_role,app_ledger;
