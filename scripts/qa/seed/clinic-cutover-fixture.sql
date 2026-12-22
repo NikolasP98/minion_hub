@@ -1,0 +1,31 @@
+-- Minimal synthetic fixture for the disposable clinic cutover PostgreSQL test.
+-- Never apply this file to a shared database or use it as a migration baseline.
+do $$ declare fixture_role text; begin
+  foreach fixture_role in array array['anon','authenticated','service_role','app_ledger'] loop
+    if not exists(select from pg_roles where rolname=fixture_role) then
+      execute format('create role %I',fixture_role);
+    end if;
+  end loop;
+end $$;
+create table public.organizations (id uuid primary key, kind text not null, status text not null);
+create table public.profiles (id uuid primary key);
+create table public.organization_members (
+  organization_id uuid references public.organizations,
+  profile_id uuid references public.profiles,
+  primary key(organization_id,profile_id)
+);
+create table public.crm_contacts (
+  id uuid primary key,org_id text not null,display_name text,owner_id uuid,deleted_at timestamptz
+);
+create table public.pos_tickets (id uuid primary key,org_id text not null,metadata jsonb not null);
+create table public.pos_payments (
+  id uuid primary key,org_id text not null,ticket_id uuid not null references public.pos_tickets,amount numeric not null,metadata jsonb not null
+);
+create table public.pos_payment_plans (id uuid primary key,org_id text not null);
+create table public.pos_ticket_lines (
+  id uuid primary key,org_id text not null,ticket_id uuid not null references public.pos_tickets,
+  plan_id uuid references public.pos_payment_plans
+);
+grant select on public.crm_contacts to app_ledger;
+create table public.fin_products (id uuid primary key, org_id text not null, name text not null, active boolean not null);
+grant select on public.fin_products to app_ledger;
