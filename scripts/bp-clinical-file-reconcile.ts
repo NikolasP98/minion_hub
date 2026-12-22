@@ -85,7 +85,7 @@ export async function reconcileClinicFileInventory(
           where l.org_id=f.tenant_id::text and l.file_id=f.id and l.object_type='crm_contact'
             and l.object_id=wanted."contactId"
         ) linked
-      from jsonb_to_recordset(${JSON.stringify(manifest.files)}::jsonb) wanted("fileId" text,"contactId" uuid)
+      from jsonb_to_recordset(${JSON.stringify(manifest.files)}::text::jsonb) wanted("fileId" text,"contactId" uuid)
       join public.files f on f.tenant_id=${ORG} and f.id=wanted."fileId"
       left join clinic_cutover.legacy_clinical_files registered on registered.org_id=f.tenant_id and registered.file_id=f.id
       order by f.id ${apply ? tx`for update of f` : tx``}`;
@@ -110,7 +110,7 @@ export async function reconcileClinicFileInventory(
     const clinical = manifest.files.filter((entry) => entry.decision === 'clinical');
     if (apply) {
       await tx`insert into clinic_cutover.legacy_clinical_files(org_id,file_id,contact_id)
-        select ${ORG}::uuid,r."fileId",r."contactId" from jsonb_to_recordset(${JSON.stringify(clinical)}::jsonb)
+        select ${ORG}::uuid,r."fileId",r."contactId" from jsonb_to_recordset(${JSON.stringify(clinical)}::text::jsonb)
           r("fileId" text,"contactId" uuid) on conflict do nothing`;
       await tx`delete from clinic_cutover.legacy_file_holds where org_id=${ORG}
         and file_id=any(${tx.array([...requested.keys()])}::text[])`;
@@ -128,11 +128,11 @@ export async function reconcileClinicFileInventory(
       await tx`insert into clinic_cutover.legacy_file_inventory_receipts
           (org_id,manifest_digest,operator_id,approval_ref,inventory_ref,decisions)
         values (${ORG},${digest},${manifest.operatorId},${manifest.approvalRef},${manifest.inventoryRef},
-          ${JSON.stringify(manifest.files)}::jsonb) on conflict do nothing`;
+          ${JSON.stringify(manifest.files)}::text::jsonb) on conflict do nothing`;
       const [receipt] = await tx`select 1 from clinic_cutover.legacy_file_inventory_receipts
         where org_id=${ORG} and manifest_digest=${digest} and operator_id=${manifest.operatorId}
           and approval_ref=${manifest.approvalRef} and inventory_ref=${manifest.inventoryRef}
-          and decisions=${JSON.stringify(manifest.files)}::jsonb`;
+          and decisions=${JSON.stringify(manifest.files)}::text::jsonb`;
       if (!receipt) throw new InventoryBlocked('Clinical file inventory receipt readback mismatch');
     }
     return {

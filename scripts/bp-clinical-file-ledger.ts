@@ -28,7 +28,7 @@ export async function assertClinicalPdfReadback(
     storageKey: clinicalPdfKey(record.fileId, snapshot),
   }));
   const [result] = await tx`select count(*)::int as verified
-    from jsonb_to_recordset(${JSON.stringify(expected)}::jsonb)
+    from jsonb_to_recordset(${JSON.stringify(expected)}::text::jsonb)
       wanted("fileId" text,"contactId" uuid,"sizeBytes" bigint,"storageKey" text)
     join public.files f on f.tenant_id=${ORG} and f.id=wanted."fileId"
       and f.size_bytes=wanted."sizeBytes" and f.b2_file_key=wanted."storageKey"

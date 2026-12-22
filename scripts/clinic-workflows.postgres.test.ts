@@ -1,5 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import * as pgSchema from '@minion-stack/db/pg';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
@@ -639,6 +642,31 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
     await expect(
       reconcileClinicFileInventory(db, conflicting, digest(conflicting)),
     ).rejects.toThrow('verified original attachment');
+    // The operator runs this entry point under Bun. Exercise the real CLI
+    // and its JSON bindings as well as the transaction helper under Node.
+    const workspace = mkdtempSync(join(tmpdir(), 'clinic-file-cli-'));
+    try {
+      const manifestPath = join(workspace, 'manifest.json');
+      const envPath = join(workspace, 'operator.env');
+      writeFileSync(manifestPath, sealed, { mode: 0o600 });
+      writeFileSync(
+        envPath,
+        `SUPABASE_DB_URL=${url}\nBP_CLINICAL_FILE_MANIFEST=${manifestPath}\n`,
+        { mode: 0o600 },
+      );
+      const cli = execFileSync(
+        'bun',
+        [`--env-file=${envPath}`, 'scripts/bp-clinical-file-reconcile.ts'],
+        {
+          encoding: 'utf8',
+          env: { PATH: process.env.PATH },
+          timeout: 5000,
+        },
+      );
+      expect(JSON.parse(cli)).toEqual({ files: 3, clinical: 2, ordinary: 1, applied: false });
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
     expect(await reconcileClinicFileInventory(db, sealed)).toEqual({
       files: 3,
       clinical: 2,
