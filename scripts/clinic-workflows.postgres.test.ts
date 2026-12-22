@@ -237,6 +237,16 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
               requiresEvaluation: true,
             },
             {
+              id: 'reversed',
+              product,
+              qty: 1,
+              quoted: 500,
+              discount: 0,
+              performable: true,
+              pricedAt: '2026-01-01T12:00:10Z',
+              requiresEvaluation: false,
+            },
+            {
               id: 'free',
               product,
               qty: 1,
@@ -257,13 +267,24 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
             },
           ],
           payments: [
-            { at: '2026-01-01T12:00:25Z', allocations: [{ id: 'a', line: 'paid', amount: 1000 }] },
+            {
+              at: '2026-01-01T12:00:25Z',
+              allocations: [
+                { id: 'a', line: 'paid', amount: 1000 },
+                { id: 'b', line: 'reversed', amount: 500 },
+              ],
+            },
           ],
           movements: [
             {
               mode: 'refund',
               at: '2026-01-01T12:00:34Z',
               allocations: [{ allocation: 'a', amount: 200 }],
+            },
+            {
+              mode: 'reverse',
+              at: '2026-01-01T12:00:40Z',
+              allocations: [{ allocation: 'b', amount: 50 }],
             },
             {
               mode: 'refund',
@@ -304,6 +325,14 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
         approved: false,
       });
       expect(await proof('paid', '2026-01-01T12:00:55Z')).toMatchObject({
+        quantity: 0,
+        fully_paid: false,
+      });
+      expect(await proof('reversed', '2026-01-01T12:00:35Z')).toMatchObject({
+        quantity: 1,
+        fully_paid: true,
+      });
+      expect(await proof('reversed', '2026-01-01T12:00:45Z')).toMatchObject({
         quantity: 0,
         fully_paid: false,
       });

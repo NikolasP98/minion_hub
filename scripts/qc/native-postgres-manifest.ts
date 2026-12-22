@@ -43,18 +43,26 @@ export const NATIVE_POSTGRES_MANIFEST = {
   'clinic-postgres': [
     {
       file: 'scripts/clinic-cutover.postgres.test.ts',
-      minimumAssertions: 3,
+      minimumAssertions: 4,
+      exactAssertions: true,
       requiredBehaviors: [
         'clinic cutover migrations on disposable PostgreSQL preserves a patientless draft and immutable allocation lines without touching POS',
         'clinic cutover migrations on disposable PostgreSQL exposes only released allocations to the correct tenant and never exposes the archived draft to app roles',
+        'clinic cutover migrations on disposable PostgreSQL isolates arrival records and permits only one terminal transition',
+        'clinic cutover migrations on disposable PostgreSQL binds a duplicate arrival key to its acknowledged visit even after closure',
       ],
     },
     {
       file: 'scripts/clinic-workflows.postgres.test.ts',
-      minimumAssertions: 4,
+      minimumAssertions: 6,
+      exactAssertions: true,
       requiredBehaviors: [
+        'clinic workflow runtime and isolation registers an explicit tenant fence for every workflow table with forced RLS',
+        'clinic workflow runtime and isolation completes a clinical-to-cashier-to-control sequence with replay protection and restricted proof',
         'clinic workflow runtime and isolation checks price, settled value, and dated medical decisions at the procedure time',
         'clinic workflow runtime and isolation keeps case grants, transcriber custody and clinical paper detail separate',
+        'clinic workflow runtime and isolation denies a direct case mutation in the route for an unrelated cashier',
+        'clinic workflow runtime and isolation resumes a verified draft once and leaves ambiguous and patientless drafts in the archive',
       ],
     },
   ],
