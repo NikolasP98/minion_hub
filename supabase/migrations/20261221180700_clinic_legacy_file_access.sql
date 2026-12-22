@@ -26,7 +26,7 @@ create function clinic_cutover.classify_legacy_clinical_file(
   insert into clinic_cutover.legacy_clinical_files(org_id,file_id,contact_id)
   select f.tenant_id,f.id,c.id
   from public.files f
-  join public.crm_contacts c on c.org_id=org and c.id=contact
+  join public.crm_contacts c on c.org_id=org and c.id=contact and c.deleted_at is null
   join lateral jsonb_array_elements(case when jsonb_typeof(changes)='array'
     then changes else '[]' end) entry on entry->>'new'=f.id and entry->>'field'='fileId'
   cross join lateral regexp_match(f.file_name,
@@ -38,6 +38,7 @@ create function clinic_cutover.classify_legacy_clinical_file(
     and actor='Importación app clínica BP (copia '||stamp[3]||'/'||stamp[2]||'/'||stamp[1]||')'
     and exists(select from public.attachment_links l where l.org_id=org and l.file_id=f.id
       and l.object_type='crm_contact' and l.object_id=contact)
+  for share of c
   on conflict do nothing
 $$;
 revoke all on function clinic_cutover.classify_legacy_clinical_file(text,text,uuid,text,jsonb,text)

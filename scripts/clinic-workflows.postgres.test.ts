@@ -30,11 +30,13 @@ import * as permissions from '../src/server/services/rbac.service';
 import { actions as clinicActions } from '../src/routes/(app)/clinic/workflows/+page.server';
 
 import {
+  assertActiveClinicalContacts,
   assertClinicalPdfReadback,
   clinicalPdfKey,
   recordImportedClinicalPdfs,
   requireClinicalFileLedger,
 } from './bp-clinical-file-ledger';
+import { importClinicalPdfBatch } from './bp-clinical-file-storage';
 import {
   inspectClinicFileInventory,
   reconcileClinicFileInventory,
@@ -966,6 +968,163 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
     expect(
       await db`select file_id from clinic_cutover.legacy_clinical_files where file_id=${invalid.fileId}`,
     ).toEqual([]);
+  });
+
+  it('rejects retired clinical contacts before upload and serializes retirement with classification', async () => {
+    const contactId = randomUUID();
+    const fileId = randomUUID();
+    const snapshot = '2026-01-04';
+    const file = { fileId, contactId, sizeBytes: 1 };
+    const batch = [{ ...file, bytes: new Uint8Array([0]) }];
+    await db`insert into public.crm_contacts(id,org_id,deleted_at)
+      values (${contactId},${legacyOrg},now())`;
+    const restore = () => db`update public.crm_contacts set deleted_at=null where id=${contactId}`;
+    const storage = {
+      put: vi.fn(async (_key: string, bytes: Uint8Array, _type: string) => {
+        probeSize = bytes.byteLength;
+      }),
+      head: vi.fn(async () => ({ size: probeSize, contentType: 'application/pdf' })),
+      delete: vi.fn(async () => {}),
+      getSignedUrl: vi.fn(
+        async (key: string) => 'https://objects.invalid/' + key + '?signature=fixture',
+      ),
+    };
+    let probeSize = 0;
+    const request = vi.fn<typeof fetch>();
+    await expect(
+      db.begin((tx) => importClinicalPdfBatch(tx, batch, snapshot, doctor, storage, request)),
+    ).rejects.toThrow('clinical contact is absent or retired');
+    expect(storage.put).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+
+    await restore();
+    request.mockImplementationOnce(async () => {
+      await db`update public.crm_contacts set deleted_at=now() where id=${contactId}`;
+      return new Response(null, { status: 403 });
+    });
+    await expect(
+      db.begin((tx) => importClinicalPdfBatch(tx, batch, snapshot, doctor, storage, request)),
+    ).rejects.toThrow('clinical contact is absent or retired');
+    expect(storage.put).toHaveBeenCalledOnce();
+    expect(storage.put.mock.calls[0]![0]).not.toBe(clinicalPdfKey(fileId, snapshot));
+    expect(storage.delete).toHaveBeenCalledWith(storage.put.mock.calls[0]![0]);
+
+    await restore();
+    const raced = await db.begin(async (retire) => {
+      await retire`update public.crm_contacts set deleted_at=now() where id=${contactId}`;
+      // Classification begins while retirement is uncommitted.
+      const record = db
+        .begin((tx) => recordImportedClinicalPdfs(tx, [file], snapshot, doctor))
+        .then(
+          () => 'unexpected success',
+          (e: Error) => e.message,
+        );
+      const start = Date.now();
+      while (
+        !(
+          await retire`select 1 from pg_stat_activity
+        where pg_backend_pid()=any(pg_blocking_pids(pid)) and query like '%public.crm_contacts%'`
+        ).length
+      ) {
+        if (Date.now() - start > 3000)
+          throw new Error('Classification did not wait for retirement');
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      return { record };
+    });
+    expect(await raced.record).toContain('clinical contact is absent or retired');
+    expect(await db`select id from public.files where id=${fileId}`).toEqual([]);
+    expect(
+      await db`select file_id from clinic_cutover.legacy_clinical_files where file_id=${fileId}`,
+    ).toEqual([]);
+
+    await restore();
+    await db.begin(async (writer) => {
+      await assertActiveClinicalContacts(writer, [file], true);
+      await expect(
+        db.begin(async (retire) => {
+          await retire`set local lock_timeout='150ms'`;
+          await retire`update public.crm_contacts set deleted_at=now() where id=${contactId}`;
+        }),
+      ).rejects.toMatchObject({ code: '55P03' });
+      await recordImportedClinicalPdfs(writer, [file], snapshot, doctor);
+    });
+    await db`update public.crm_contacts set deleted_at=now() where id=${contactId}`;
+    await expect(
+      db.begin('read only', (tx) => assertClinicalPdfReadback(tx, [file], snapshot)),
+    ).rejects.toThrow('readback failed');
+
+    // A prior incomplete upload can already have a link to a retired
+    // contact. Calling the classifier directly must still refuse it.
+    const staged = randomUUID();
+    await db`insert into public.files(id,tenant_id,file_name,b2_file_key,content_type,size_bytes,category)
+      values (${staged},${legacyOrg},${'Historia clínica - copia app BP ' + snapshot + '.pdf'},
+        ${clinicalPdfKey(staged, snapshot)},'application/pdf',1,'attachment')`;
+    await db`insert into public.attachment_links(org_id,file_id,object_type,object_id)
+      values (${legacyOrg},${staged},'crm_contact',${contactId})`;
+    const receipt = JSON.stringify([{ field: 'fileId', old: null, new: staged }]);
+    await db`select clinic_cutover.classify_legacy_clinical_file(${legacyOrg},'crm_contact',${contactId}::uuid,
+      'attachment.link',${receipt}::text::jsonb,'Importación app clínica BP (copia 04/01/2026)')`;
+    expect(
+      await db`select file_id from clinic_cutover.legacy_clinical_files where file_id=${staged}`,
+    ).toEqual([]);
+  }, 20_000);
+
+  it('qualifies anonymous storage on the clinical attachment path before PDF uploads', async () => {
+    const snapshot = '2026-01-05';
+    const file = {
+      fileId: randomUUID(),
+      contactId: legacyContact,
+      sizeBytes: 1,
+      bytes: new Uint8Array([0]),
+    };
+    const actualKey = clinicalPdfKey(file.fileId, snapshot);
+    const objects = new Map<string, number>();
+    const storage = {
+      put: vi.fn(async (key: string, bytes: Uint8Array, _type: string) => {
+        objects.set(key, bytes.byteLength);
+      }),
+      head: vi.fn(async (key: string) => ({
+        size: objects.get(key) ?? 0,
+        contentType: 'application/pdf',
+      })),
+      delete: vi.fn(async (key: string) => {
+        objects.delete(key);
+      }),
+      getSignedUrl: vi.fn(
+        async (key: string) =>
+          'https://bucket.storage.invalid/' +
+          key.split('/').map(encodeURIComponent).join('/') +
+          '?X-Amz-Signature=fixture',
+      ),
+    };
+    const request = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+      const url = new URL(String(input));
+      const probe = decodeURIComponent(url.pathname.slice(1));
+      expect(url.hostname).toBe('bucket.storage.invalid');
+      expect(url.search).toBe('');
+      expect(init).toMatchObject({ method: 'GET', credentials: 'omit', redirect: 'error' });
+      expect(probe).toMatch(new RegExp('^' + legacyOrg + '/attachments/[^/]+/'));
+      expect(probe.split('/').at(-1)).toBe(actualKey.split('/').at(-1));
+      expect(probe).not.toBe(actualKey);
+      expect(objects.has(probe)).toBe(true);
+      return new Response(null, { status: 200 });
+    });
+    await expect(
+      db.begin((tx) => importClinicalPdfBatch(tx, [file], snapshot, doctor, storage, request)),
+    ).rejects.toThrow('did not deny anonymous access');
+    expect(storage.put).toHaveBeenCalledOnce();
+    expect(storage.delete).toHaveBeenCalledWith(storage.put.mock.calls[0]![0]);
+    expect(await db`select id from public.files where id=${file.fileId}`).toEqual([]);
+
+    request.mockClear().mockResolvedValueOnce(new Response(null, { status: 403 }));
+    storage.put.mockClear();
+    await db.begin((tx) => importClinicalPdfBatch(tx, [file], snapshot, doctor, storage, request));
+    expect(storage.put.mock.calls.map(([key, _bytes, mime]) => [key === actualKey, mime])).toEqual([
+      [false, 'application/pdf'],
+      [true, 'application/pdf'],
+    ]);
+    expect([...objects.keys()]).toEqual([actualKey]);
   });
 
   it('keeps case grants, transcriber custody and clinical paper detail separate', async () => {
