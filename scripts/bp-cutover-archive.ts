@@ -213,6 +213,22 @@ export async function archiveClinicSnapshot(
         { id: string }[]
       >`select id from clinic_cutover.snapshots where org_id=${ORG} and digest=${digest}`;
       const snapshot = identical?.id ?? candidate;
+      const expectedPayments = source.records.filter(
+        (record) => record.source_table === 'public.pago',
+      );
+      const coverage = await tx<
+        {
+          source_payment: string;
+          expected_amount: string | null;
+          allocated_amount: string;
+          disposition: string;
+        }[]
+      >`select source_payment,expected_amount::text,allocated_amount::text,disposition
+        from clinic_cutover.payment_coverage(${JSON.stringify(expectedPayments)}::text::jsonb,
+          ${JSON.stringify(source.allocations)}::text::jsonb)`;
+      const blockedPayments = coverage.filter(
+        (row) => row.disposition !== 'covered' && row.disposition !== 'zero',
+      ).length;
       const [durable] = await tx<{ projected_rows: number; projection_digest: string }[]>`
         select projected_rows, projection_digest from clinic_cutover.projection_receipts where org_id=${ORG} and snapshot_id=${snapshot}`;
       const [durableCount] = await tx<{ count: number }[]>`
@@ -252,6 +268,8 @@ export async function archiveClinicSnapshot(
           recorded: string;
           payment_id: string;
           ticket_line_id: string | null;
+          target_line_id: string | null;
+          source_payment: string;
           plan_id: string | null;
           reconciled: boolean;
         }[]
@@ -269,6 +287,7 @@ export async function archiveClinicSnapshot(
       )
     select s.source_key,s.sale,s.line,s.amount::text,s.origin,s.recorded::text,s.payment_id,
       direct.id ticket_line_id,case when direct.id is null then installment.plan_id end plan_id,
+      coalesce(direct.id,installment.id) target_line_id,s.source_payment,
       (p.id is not null and t.id is not null and (direct.id is not null or installment.id is not null)
         and coalesce(limits.amount<= (source_line.payload->>'precio_final')::numeric,false)
         and coalesce(sale_limits.amount<= (source_sale.payload->>'total_final')::numeric,false)) as reconciled
@@ -288,7 +307,10 @@ export async function archiveClinicSnapshot(
       and plan.total_amount=(source_sale.payload->>'total_final')::numeric
     left join public.pos_ticket_lines installment on installment.org_id=${ORG} and installment.ticket_id=t.id
       and installment.id=s.installment_line and installment.plan_id=plan.id and installment.total=totals.amount and t.total=totals.amount`;
-      const projectable = !source.useAllocationArchiveOnly && mapped.every((row) => row.reconciled);
+      const projectable =
+        blockedPayments === 0 &&
+        !source.useAllocationArchiveOnly &&
+        mapped.every((row) => row.reconciled);
       const projectionDigest = createHash('sha256')
         .update(
           JSON.stringify([...mapped].sort((a, b) => a.source_key.localeCompare(b.source_key))),
@@ -309,6 +331,10 @@ export async function archiveClinicSnapshot(
           (row) => row.source_table === 'public.consulta_borrador',
         ).length,
         excludedSessions: source.excludedSessions,
+        confirmedPaymentRows: coverage.filter((row) => row.disposition !== 'unexpected').length,
+        unexpectedAllocationPayments: coverage.filter((row) => row.disposition === 'unexpected')
+          .length,
+        blockedPayments,
         allocations: source.allocations.length,
         allocationProjectionEligible: projectable,
         allocatable: projectable ? mapped.length : 0,
@@ -321,12 +347,21 @@ export async function archiveClinicSnapshot(
         await tx`insert into clinic_cutover.records(org_id,snapshot_id,source_table,source_key,payload)
       select ${ORG}::uuid,${snapshot}::uuid,r.source_table,r.source_key,r.payload::jsonb
       from jsonb_to_recordset(${JSON.stringify(source.records)}::text::jsonb) as r(source_table text,source_key text,payload text)`;
+        await tx`insert into clinic_cutover.payment_dispositions(
+          org_id,snapshot_id,source_payment,expected_amount,allocated_amount,disposition)
+          select ${ORG}::uuid,${snapshot}::uuid,d.source_payment,d.expected_amount,d.allocated_amount,d.disposition
+          from jsonb_to_recordset(${JSON.stringify(coverage)}::text::jsonb)
+          as d(source_payment text,expected_amount numeric,allocated_amount numeric,disposition text)`;
       }
       if (writeProjection) {
         await tx`insert into public.clinic_payment_allocations(org_id,snapshot_id,source_key,source_sale,source_line,payment_id,ticket_line_id,plan_id,amount,origin,recorded_at)
         select ${ORG}::uuid,${snapshot}::uuid,r.source_key,r.sale,r.line,r.payment_id,r.ticket_line_id,r.plan_id,r.amount,r.origin,r.recorded
         from jsonb_to_recordset(${JSON.stringify(mapped)}::text::jsonb) as r(source_key text,sale text,line text,
           payment_id uuid,ticket_line_id uuid,plan_id uuid,amount numeric,origin text,recorded timestamptz)`;
+        await tx`insert into clinic_cutover.allocation_witness_lines(org_id,snapshot_id,source_key,source_payment,target_line_id)
+          select ${ORG}::uuid,${snapshot}::uuid,w.source_key,w.source_payment,w.target_line_id
+          from jsonb_to_recordset(${JSON.stringify(mapped)}::text::jsonb)
+            as w(source_key text,source_payment text,target_line_id uuid)`;
         const witness = await allocationTargetWitness(tx, snapshot);
         if (witness.rows !== mapped.length) throw new Error('destination receipt mismatch');
         await tx`insert into clinic_cutover.projection_receipts(org_id,snapshot_id,projection_digest,target_digest,projected_rows)
