@@ -33,7 +33,12 @@ import type { Classified, ReminderContext, ReplyVerdict } from './reminder-compo
 import { CONFIDENCE_MIN, acted } from '$server/scheduling/reconfirm';
 import { agedUnclearVerdicts, lastInboundAt, logVerdict, openCase } from './reconfirm.service';
 import { BookingTransitionError, setBookingStatus } from './scheduling-bookings.service';
-import { ReminderWithheldError, sendReminderMessage, testListAllows } from './reminder-egress';
+import {
+  ReminderWithheldError,
+  sendReminderMessage,
+  testListAllows,
+  reminderTestPhoneSuffix,
+} from './reminder-egress';
 import { insertMessages } from './messages.service';
 import { dateKeyAddDays, instantDateKey } from '$lib/time/zoned';
 
@@ -114,6 +119,31 @@ export async function processOrgReminders(
   const channels = effectiveChannels(config);
   if (!channels.length) return result;
 
+  const wanted = stages.flatMap((stage) =>
+    channels.flatMap((channel) =>
+      expandRoles(stage.recipients).map((role) => ({
+        stage: stage.key,
+        minutes_before: stage.minutesBefore ?? null,
+        channel: channel.channel,
+        role,
+      })),
+    ),
+  );
+  const boundary = now.toISOString();
+  const suffixes = (config.testPhones ?? []).map(reminderTestPhoneSuffix);
+  // Match the egress test-list gate before the page limit, otherwise unlisted
+  // recipients would indefinitely occupy the page without recording a claim.
+  const recipientSuffix = sql`right(regexp_replace(coalesce(case
+    when w.role = 'client' then case when w.channel = 'email' then b.attendee_email else b.attendee_phone end
+    else case when w.channel = 'email' then r.email else null end
+    end, ''), '[^0-9]', '', 'g'), 9)`;
+  const testListFilter = suffixes.length
+    ? sql`and length(${recipientSuffix}) >= 8 and ${recipientSuffix} in (${sql.join(
+        suffixes.map((suffix) => sql`${suffix}`),
+        sql`, `,
+      )})`
+    : sql``;
+
   // Candidate = active future bookings within a 60-day horizon. The horizon must
   // exceed the widest lead window AND cover the confirmation stage, which fires
   // as soon as a booking exists regardless of how far out it is.
@@ -128,13 +158,33 @@ export async function processOrgReminders(
       join sched_resources r on r.id = b.resource_id and r.org_id = b.org_id
       left join crm_contacts c on c.id = b.crm_contact_id
       where b.org_id = ${ctx.tenantId} and b.status in ('accepted','pending')
-        and b.start_time > now() and b.start_time <= now() + interval '60 days'
-      order by b.start_time asc
+        and b.start_time > ${boundary}::timestamptz
+        and b.start_time <= ${boundary}::timestamptz + interval '60 days'
+        and exists (
+          select 1
+          from jsonb_to_recordset(${JSON.stringify(wanted)}::jsonb)
+            as w(stage text, minutes_before double precision, channel text, role text)
+          where (
+            (w.minutes_before is null and b.created_at <= ${boundary}::timestamptz)
+            or (w.minutes_before is not null
+              and b.start_time <= ${boundary}::timestamptz + w.minutes_before * interval '1 minute')
+          )
+          ${testListFilter}
+          and not exists (
+            select 1 from sched_reminders handled
+            where handled.org_id = b.org_id and handled.booking_id = b.id
+              and handled.stage = w.stage and handled.channel = w.channel
+              and handled.recipient_role = w.role
+          )
+        )
+      order by b.start_time asc, b.id asc
       limit 200
     `),
   )) as unknown as CandidateRow[];
   if (!candidates.length) return result;
 
+  // Recorded combinations are the durable continuation between ticks: once a
+  // page is handled it leaves the due selection, without an in-memory cursor.
   // Already-recorded (stage, channel, role) combos per booking (dedup). With
   // multi-channel/multi-audience fan-out the key spans all three.
   const ids = candidates.map((c) => c.id);
