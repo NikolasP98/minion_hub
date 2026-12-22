@@ -196,19 +196,16 @@ export async function canReadAttachmentFile(
   requireAccessIdentity(ctx, access);
   if (locked.state?.state === 'deleting') return false;
   if (locked.clinical) {
-    const [grant] = await tx.execute<{ contact: string | null }>(
-      sql`select public.legacy_clinical_file_contact(${ctx.tenantId},${locked.file.id}) contact`,
-    );
-    return (
-      !!grant?.contact &&
-      canAccessAttachmentObject(
-        tx,
-        ctx,
-        access,
-        { objectType: 'crm_contact', objectId: grant.contact },
-        'view',
-      )
-    );
+    const crm = access.modules.crm;
+    if (!crm?.view) return false;
+    // Check the current file grant and CRM owner visibility in one snapshot.
+    const [decision] = await tx.execute<{ allowed: boolean }>(sql`
+      select exists(select from public.crm_contacts c where c.org_id=${ctx.tenantId}
+        and c.id=public.legacy_clinical_file_contact(${ctx.tenantId},${locked.file.id})
+        and c.deleted_at is null
+        and (${crm.ownerId ?? null}::uuid is null or c.owner_id=${crm.ownerId ?? null}::uuid)) allowed
+    `);
+    return decision?.allowed === true;
   }
   if (!locked.refs.length) {
     if (!locked.state && isManagedAttachment(locked)) return false;

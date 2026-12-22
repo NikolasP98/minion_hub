@@ -11,7 +11,7 @@ import { eq, and, desc, sql } from 'drizzle-orm';
 import { files } from '@minion-stack/db/pg';
 import { cached, invalidateTags, keys, tags } from '@minion-stack/cache';
 import { newId } from '$server/db/utils';
-import { withOrgCore } from '$server/db/with-org-core';
+import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { getStorage } from '$server/storage/blob';
 import { scopeData } from './base';
 import type { CoreCtx } from '$server/auth/core-ctx';
@@ -126,19 +126,26 @@ export async function getFileUrl(ctx: CoreCtx, id: string, expiresIn?: number) {
 }
 
 export async function deleteFile(ctx: CoreCtx, id: string) {
-  const file = await withOrgCore(ctx, async (tx) => {
-    const rows = await tx
-      .select({ b2FileKey: files.b2FileKey })
-      .from(files)
-      .where(and(eq(files.id, id), eq(files.tenantId, ctx.tenantId), ordinaryFileOnly(ctx)));
-
-    const found = rows[0];
-    if (!found) return null;
-
-    await getStorage().delete(found.b2FileKey);
-    await tx.delete(files).where(eq(files.id, id));
-    return found;
-  });
+  const deleteInTx = async (tx: CoreTx, key: string) => {
+    await getStorage().delete(key);
+    await tx.delete(files).where(and(eq(files.id, id), eq(files.tenantId, ctx.tenantId)));
+    return true;
+  };
+  const file =
+    ctx.tenantId === LEGACY_CLINICAL_FILE_ORG
+      ? await withLockedAttachmentFile(ctx, id, [], (tx, locked) =>
+          locked.clinical ? Promise.resolve(false) : deleteInTx(tx, locked.file.b2FileKey),
+        ).catch((cause: unknown) => {
+          if (cause instanceof AttachmentError && cause.code === 'not_found') return false;
+          throw cause;
+        })
+      : await withOrgCore(ctx, async (tx) => {
+          const [found] = await tx
+            .select({ b2FileKey: files.b2FileKey })
+            .from(files)
+            .where(and(eq(files.id, id), eq(files.tenantId, ctx.tenantId)));
+          return found ? deleteInTx(tx, found.b2FileKey) : false;
+        });
   if (!file) return;
 
   await invalidateTags([...tags.tenantDomain(ctx.tenantId, 'files'), ...tags.entity('file', id)]);
