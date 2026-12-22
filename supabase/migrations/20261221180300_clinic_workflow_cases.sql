@@ -6,6 +6,8 @@ create table public.clinic_workflow_staff (
   role text not null check (role in ('doctor','cosmetologist','obstetrician','digitizer','closer','commercial','cashier','clinic-admin','administrative-assistant')),
   initial_cosmetology boolean not null default false,
   print_documents boolean not null default false,
+  reconcile_paper boolean not null default false,
+  handle_cash boolean not null default false,
   cosmetology_products uuid[] not null default array[]::uuid[],
   primary key (org_id,profile_id),
   foreign key (org_id,profile_id) references public.organization_members(organization_id,profile_id) on delete cascade
@@ -27,6 +29,9 @@ create table public.clinic_workflow_options (
   kind text not null check (kind in ('payment','discount')),
   key text not null,
   label text not null,
+  max_discount_cents integer check(max_discount_cents between 0 and 999999999),
+  max_discount_basis_points integer check(max_discount_basis_points between 0 and 10000),
+  check ((kind='discount')=(max_discount_cents is not null and max_discount_basis_points is not null)),
   primary key (org_id,kind,key)
 );
 
@@ -84,13 +89,14 @@ do $$ declare n text; begin
   end loop;
 end $$;
 
-grant insert, update(revision,body,updated_at) on public.clinic_workflow_cases to app_ledger;
+grant insert(org_id,id,domain,contact_id,creator,clinical_origin,revision,body),
+  update(revision,body,updated_at) on public.clinic_workflow_cases to app_ledger;
 revoke select on public.clinic_workflow_revisions from app_ledger;
 grant select(org_id,case_id,revision,request_id,actor,fingerprint), insert on public.clinic_workflow_revisions to app_ledger;
 
 create policy clinic_workflow_staff_self on public.clinic_workflow_staff for select to app_ledger using (
   org_id::text=current_setting('app.current_org_id',true) and profile_id::text=current_setting('app.current_profile_id',true)
-  and nullif(current_setting('app.simulation_role_key',true),'') is null
+  and public.clinic_runtime_admitted(org_id)
 );
 create policy clinic_workflow_prices_member on public.clinic_workflow_prices for select to app_ledger using (
   exists(select 1 from public.clinic_workflow_staff s where s.org_id=clinic_workflow_prices.org_id)
@@ -109,8 +115,8 @@ create policy clinic_workflow_case_member on public.clinic_workflow_cases for se
     select 1 from public.clinic_workflow_case_access a where a.org_id=clinic_workflow_cases.org_id and a.case_id=clinic_workflow_cases.id))
   and exists(select 1 from public.clinic_workflow_staff s where s.org_id=clinic_workflow_cases.org_id and (
     (domain='clinical' and s.role in ('doctor','cosmetologist','obstetrician')) or
-    (domain='historical' and s.role in ('doctor','digitizer','cashier','commercial','clinic-admin','administrative-assistant')) or
-    (domain='commercial' and s.role in ('doctor','closer','commercial','cashier','clinic-admin','administrative-assistant'))
+    (domain='historical' and s.role in ('doctor','digitizer')) or
+    (domain='commercial' and (s.role in ('doctor','closer','commercial') or s.handle_cash))
   ))
 );
 create policy clinic_workflow_case_create on public.clinic_workflow_cases for insert to app_ledger with check (
@@ -128,16 +134,16 @@ create policy clinic_workflow_case_revision on public.clinic_workflow_cases for 
     select 1 from public.clinic_workflow_case_access a where a.org_id=clinic_workflow_cases.org_id and a.case_id=clinic_workflow_cases.id))
   and exists(select 1 from public.clinic_workflow_staff s where s.org_id=clinic_workflow_cases.org_id and (
     (domain='clinical' and s.role in ('doctor','cosmetologist','obstetrician')) or
-    (domain='historical' and s.role in ('doctor','digitizer','cashier','commercial','clinic-admin','administrative-assistant')) or
-    (domain='commercial' and s.role in ('doctor','closer','commercial','cashier','clinic-admin','administrative-assistant'))
+    (domain='historical' and s.role in ('doctor','digitizer')) or
+    (domain='commercial' and (s.role in ('doctor','closer','commercial') or s.handle_cash))
   ))
 ) with check (
   (creator::text=current_setting('app.current_profile_id',true) or exists(
     select 1 from public.clinic_workflow_case_access a where a.org_id=clinic_workflow_cases.org_id and a.case_id=clinic_workflow_cases.id))
   and exists(select 1 from public.clinic_workflow_staff s where s.org_id=clinic_workflow_cases.org_id and (
     (domain='clinical' and s.role in ('doctor','cosmetologist','obstetrician')) or
-    (domain='historical' and s.role in ('doctor','digitizer','cashier','commercial','clinic-admin','administrative-assistant')) or
-    (domain='commercial' and s.role in ('doctor','closer','commercial','cashier','clinic-admin','administrative-assistant'))
+    (domain='historical' and s.role in ('doctor','digitizer')) or
+    (domain='commercial' and (s.role in ('doctor','closer','commercial') or s.handle_cash))
   ))
 );
 
@@ -157,7 +163,7 @@ language sql stable set search_path=pg_catalog,public as $$
     and s.profile_id::text=current_setting('app.current_profile_id',true)
     and s.role in ('doctor','cosmetologist','obstetrician')
   where c.org_id::text=current_setting('app.current_org_id',true) and c.id=visit and c.domain='clinical'
-    and nullif(current_setting('app.simulation_role_key',true),'') is null
+    and public.clinic_runtime_admitted(c.org_id)
     and (c.creator=s.profile_id or exists(select 1 from public.clinic_workflow_case_access a
       where a.org_id=c.org_id and a.case_id=c.id and a.profile_id=s.profile_id))
 $$;
@@ -188,23 +194,48 @@ language sql volatile security definer set search_path=pg_catalog,public as $$
       and commercial.domain='commercial' and commercial.clinical_origin=c.id and commercial.contact_id=c.contact_id
     for share of commercial
   )
-  select item->>'product', (item->>'qty')::int,
-    (item->>'qty')::numeric * (item->>'quoted')::numeric - (item->>'discount')::numeric = coalesce((
-      select sum((part->>'amount')::numeric - coalesce((
-        select sum((adjustment->>'amount')::numeric)
-        from jsonb_array_elements(chosen.body->'movements') m,
-             jsonb_array_elements(m->'allocations') adjustment
-        where adjustment->>'allocation'=part->>'id' and m->>'mode'='reverse'
-          and (m->>'at')::timestamptz<=performed_at
-      ),0)) from jsonb_array_elements(chosen.body->'payments') p,
-         jsonb_array_elements(p->'allocations') part where part->>'line'=line_key
-           and (p->>'at')::timestamptz<=performed_at
-    ),0), (item->>'requiresEvaluation')::boolean,
-    exists(select from jsonb_array_elements(chosen.body->'offers') offer
-      where offer->>'id'=line_key and offer->>'evaluated'='true'
-        and (offer->>'evaluatedAt')::timestamptz<=performed_at)
-  from chosen cross join lateral jsonb_array_elements(chosen.body->'lines') item
-  where item->>'id'=line_key and item->>'active'='true' and item->>'performable'='true'
+  select item->>'product',
+    case when eligible.ok then (item->>'qty')::int else 0 end,
+    eligible.ok, (item->>'requiresEvaluation')::boolean,
+    coalesce(evaluation.approved,false)
+  from chosen
+  cross join lateral jsonb_array_elements(chosen.body->'lines') item
+  cross join lateral (
+    select (item->>'qty')::numeric * (item->>'quoted')::numeric - (item->>'discount')::numeric original
+  ) price
+  cross join lateral (
+    select coalesce(sum((part->>'amount')::numeric),0) collected,
+      coalesce(sum(adjustments.refunded),0) refunded, coalesce(sum(adjustments.reversed),0) reversed
+    from jsonb_array_elements(chosen.body->'payments') p
+    cross join lateral jsonb_array_elements(p->'allocations') part
+    cross join lateral (
+      select sum((a->>'amount')::numeric) filter(where m->>'mode'='refund') refunded,
+        sum((a->>'amount')::numeric) filter(where m->>'mode'='reverse') reversed
+      from jsonb_array_elements(chosen.body->'movements') m,
+           jsonb_array_elements(m->'allocations') a
+      where a->>'allocation'=part->>'id' and (m->>'at')::timestamptz<=performed_at
+    ) adjustments
+    where part->>'line'=line_key and (p->>'at')::timestamptz<=performed_at
+  ) amounts
+  cross join lateral (
+    select (price.original - amounts.refunded > 0 and
+            amounts.collected - amounts.refunded - amounts.reversed = price.original - amounts.refunded)
+           or (price.original=0 and item->>'approvedFree'='true') ok
+  ) eligible
+  left join lateral (
+    select (event->>'approved')::boolean approved from jsonb_array_elements(chosen.body->'offers') offer
+    cross join lateral jsonb_array_elements(
+      case when jsonb_array_length(coalesce(offer->'evaluationEvents','[]'))=0 and offer ? 'evaluatedAt'
+           then jsonb_build_array(jsonb_build_object('at',offer->>'evaluatedAt','approved',offer->>'evaluated'))
+           else coalesce(offer->'evaluationEvents','[]') end
+    ) with ordinality decisions(event,position)
+    where offer->>'id'=line_key and (event->>'at')::timestamptz<=performed_at
+    order by (event->>'at')::timestamptz desc,position desc limit 1
+  ) evaluation on true
+  where item->>'id'=line_key and item->>'performable'='true'
+    and (item->>'pricedAt')::timestamptz<=performed_at
+    and not exists(select from jsonb_array_elements(chosen.body->'closedLines') closed
+      where closed->>'id'=line_key and (closed->>'at')::timestamptz<=performed_at)
 $$;
 revoke all on function public.clinic_workflow_purchase_proof(uuid,uuid,text,timestamptz) from public,anon,authenticated,service_role,app_ledger;
 grant execute on function public.clinic_workflow_purchase_proof(uuid,uuid,text,timestamptz) to app_ledger;
