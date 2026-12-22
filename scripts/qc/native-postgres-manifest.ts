@@ -4,6 +4,8 @@ export const NATIVE_POSTGRES_EXCLUDES = [
   'src/server/services/pulse-feedback.test.ts',
   'src/server/services/pulse-digest.collection.test.ts',
   '**/*.sql.integration.test.ts',
+  'scripts/clinic-cutover.postgres.test.ts',
+  'scripts/clinic-workflows.postgres.test.ts',
   'src/server/services/pulse-dispatch.store.test.ts',
   'src/server/services/bg-runtime.selection.test.ts',
   'src/server/services/pulse-dispatch.worker.test.ts',
@@ -14,6 +16,7 @@ export const NATIVE_POSTGRES_EXCLUDES = [
 ] as const;
 
 export type NativePostgresLane =
+  | 'clinic-postgres'
   | 'crm-deposit'
   | 'crm-pagination'
   | 'crm-concurrent'
@@ -37,6 +40,24 @@ export type NativePostgresAdmission = {
  * Every current semantic test name is required; the count is a supplementary ratchet.
  */
 export const NATIVE_POSTGRES_MANIFEST = {
+  'clinic-postgres': [
+    {
+      file: 'scripts/clinic-cutover.postgres.test.ts',
+      minimumAssertions: 3,
+      requiredBehaviors: [
+        'clinic cutover migrations on disposable PostgreSQL preserves a patientless draft and immutable allocation lines without touching POS',
+        'clinic cutover migrations on disposable PostgreSQL exposes only released allocations to the correct tenant and never exposes the archived draft to app roles',
+      ],
+    },
+    {
+      file: 'scripts/clinic-workflows.postgres.test.ts',
+      minimumAssertions: 4,
+      requiredBehaviors: [
+        'clinic workflow runtime and isolation checks price, settled value, and dated medical decisions at the procedure time',
+        'clinic workflow runtime and isolation keeps case grants, transcriber custody and clinical paper detail separate',
+      ],
+    },
+  ],
   'crm-deposit': [
     {
       file: 'src/server/services/crm-deposit-rule.sql.integration.test.ts',
@@ -1521,20 +1542,7 @@ export function nativePostgresFiles(lane: NativePostgresLane) {
 
 export function isOrdinaryVitestNativeExclusion(file: string) {
   const normalized = file.replaceAll('\\', '/');
-  return (
-    [
-      'src/server/services/pulse-digest.admission.test.ts',
-      'src/server/services/pulse-digest.publication.test.ts',
-      'src/server/services/pulse-feedback.test.ts',
-      'src/server/services/pulse-digest.collection.test.ts',
-      'src/server/services/pulse-dispatch.store.test.ts',
-      'src/server/services/bg-runtime.selection.test.ts',
-      'src/server/services/pulse-dispatch.worker.test.ts',
-      'src/routes/api/pulse/proposals/pulse-approval.test.ts',
-      'src/routes/(app)/notifications/notifications-page.server.test.ts',
-    ].includes(normalized) ||
-    normalized.endsWith('.sql.integration.test.ts') ||
-    normalized === 'src/server/services/brain-business-persistence.service.test.ts' ||
-    normalized === 'src/server/services/crm-funnel.concurrent.integration.test.ts'
+  return NATIVE_POSTGRES_EXCLUDES.some((entry) =>
+    entry.startsWith('**/*') ? normalized.endsWith(entry.slice(4)) : normalized === entry,
   );
 }
