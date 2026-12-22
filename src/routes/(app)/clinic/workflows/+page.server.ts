@@ -11,6 +11,9 @@ import {
   findWorkflowContacts,
   loadClinicWorkflows,
   mayPrintClinicWorkflow,
+  hasPrintSelection,
+  printSelection,
+  recordClinicPrint,
   runWorkflow,
   workflowDomain,
 } from '$server/services/clinic-workflows/service';
@@ -53,7 +56,12 @@ export const load: PageServerLoad = async ({ locals, url, request, setHeaders })
   );
   const print = url.searchParams.get('view') === 'print';
   const mayPrint = mayPrintClinicWorkflow(work);
-  if (print && !mayPrint) throw error(404, 'Not found');
+  const choice = printSelection.safeParse({
+    variant: url.searchParams.get('document') ?? 'case',
+    entry: Number(url.searchParams.get('entry') ?? 0),
+  });
+  if (print && (!choice.success || !hasPrintSelection(work, choice.data)))
+    throw error(404, 'Not found');
   return {
     ...work,
     requestId: randomUUID(),
@@ -61,10 +69,28 @@ export const load: PageServerLoad = async ({ locals, url, request, setHeaders })
     now: new Date().toISOString(),
     print,
     mayPrint,
+    printChoice: choice.success ? choice.data : { variant: 'case' as const, entry: 0 },
   };
 };
 
 export const actions = {
+  authorizePrint: async (event) => {
+    const { ctx, fields } = await input(event);
+    try {
+      return await recordClinicPrint(
+        ctx,
+        z.uuid().parse(fields.get('id')),
+        z.coerce.number().int().min(0).max(2147483646).parse(fields.get('revision')),
+        z.uuid().parse(fields.get('requestId')),
+        printSelection.parse({
+          variant: fields.get('variant'),
+          entry: Number(fields.get('entry')),
+        }),
+      );
+    } catch (cause) {
+      return safeFailure(cause);
+    }
+  },
   search: async (event) => {
     const { ctx, fields } = await input(event);
     const query = z.string().trim().min(2).max(100).safeParse(fields.get('query'));

@@ -13,6 +13,7 @@
   let {
     selected,
     role,
+    handleCash,
     prices,
     options,
     summary,
@@ -22,6 +23,7 @@
   }: {
     selected: Selected;
     role: PageData['actor']['role'];
+    handleCash: boolean;
     prices: PageData['prices'];
     options: PageData['options'];
     summary: PageData['summary'];
@@ -33,15 +35,9 @@
   const body = $derived(selected.body);
   const localNow = $derived(clinicLocalIso(now).slice(0, 16));
   const money = (cents: number) => formatMoney(cents / 100, 'PEN');
-  const sellers = $derived(
-    ['doctor', 'closer', 'commercial', 'clinic-admin', 'administrative-assistant'].includes(role),
-  );
-  const cashiers = $derived(
-    ['cashier', 'commercial', 'clinic-admin', 'administrative-assistant'].includes(role),
-  );
-  const followUp = $derived(
-    ['closer', 'commercial', 'clinic-admin', 'administrative-assistant'].includes(role),
-  );
+  const sellers = $derived(['doctor', 'closer', 'commercial'].includes(role));
+  const cashiers = $derived(handleCash && ['cashier', 'commercial'].includes(role));
+  const followUp = $derived(['closer', 'commercial'].includes(role));
   const methods = $derived(
     options.filter((o) => o.kind === 'payment').map((o) => ({ value: o.key, label: o.label })),
   );
@@ -190,7 +186,9 @@
                   {
                     name: 'discount',
                     label: m.clinic_flow_discount(),
-                    value: centsInputValue(body.lines.find((l) => l.id === offer.id)?.discount ?? 0),
+                    value: centsInputValue(
+                      body.lines.find((l) => l.id === offer.id)?.discount ?? 0,
+                    ),
                   },
                   { name: 'discountKey', label: m.clinic_flow_discount_type(), options: discounts },
                 ]}

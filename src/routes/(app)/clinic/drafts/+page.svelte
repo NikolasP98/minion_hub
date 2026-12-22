@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Badge, PageHeader } from '$lib/components/ui';
+  import { Badge, Button, PageHeader } from '$lib/components/ui';
   import { PageBody, PageShell } from '$lib/components/ui/foundations';
   import DataTable, { type DataColumn } from '$lib/components/data-table/DataTable.svelte';
   import { formatDate } from '$lib/utils/format';
@@ -34,6 +34,17 @@
           <Badge size="sm"
             >{row.matchedPatient ? m.clinic_drafts_matched() : m.clinic_drafts_unlinked()}</Badge
           >
+          {#if row.canResume}
+            <form method="POST" action="?/resume">
+              <input type="hidden" name="draftRef" value={row.draftRef} />
+              <input
+                type="hidden"
+                name="snapshotAt"
+                value={new Date(row.snapshotAt).toISOString()}
+              />
+              <Button type="submit" variant="secondary">{m.clinic_flow_resume_draft()}</Button>
+            </form>
+          {/if}
         {/if}
       {/snippet}
     </DataTable>

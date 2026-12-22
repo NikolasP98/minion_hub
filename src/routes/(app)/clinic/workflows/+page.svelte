@@ -35,7 +35,49 @@
   <PageHeader title={m.clinic_flow_workspace()} />
   <PageBody>
     {#if data.print && selected}
-      <Document {selected} summary={data.summary} />
+      <Document {selected} summary={data.summary} choice={data.printChoice}>
+        {#snippet printControl()}
+          <form
+            method="POST"
+            action="?/authorizePrint"
+            use:enhance={() =>
+              async ({ result, update }) => {
+                if (result.type === 'success' && result.data?.printable) window.print();
+                else await update();
+              }}
+          >
+            <input type="hidden" name="id" value={selected.id} />
+            <input type="hidden" name="revision" value={selected.revision} />
+            <input type="hidden" name="requestId" value={data.requestId} />
+            <input type="hidden" name="variant" value={data.printChoice.variant} />
+            <input type="hidden" name="entry" value={data.printChoice.entry} />
+            <Button type="submit" variant="secondary">{m.clinic_flow_print()}</Button>
+            {#if form?.rejected}<p role="alert">
+                {m.clinic_flow_rejected({ reason: form.rejected })}
+              </p>{/if}
+          </form>
+        {/snippet}
+      </Document>
+      {#if selected.domain === 'commercial'}
+        <div class="flex flex-wrap gap-2">
+          {#each selected.body.payments as payment, index (payment.id)}
+            <Button
+              href={`/clinic/workflows?case=${selected.id}&view=print&document=payment&entry=${index}`}
+              variant="secondary"
+            >
+              {m.clinic_flow_print_payment({ number: String(index + 1) })}
+            </Button>
+          {/each}
+          {#each selected.body.movements as _, index}
+            <Button
+              href={`/clinic/workflows?case=${selected.id}&view=print&document=movement&entry=${index}`}
+              variant="secondary"
+            >
+              {m.clinic_flow_print_movement({ number: String(index + 1) })}
+            </Button>
+          {/each}
+        </div>
+      {/if}
       <Button variant="secondary" href={`/clinic/workflows?case=${selected.id}`}
         >{m.clinic_flow_back()}</Button
       >
@@ -70,6 +112,7 @@
           <Commercial
             {selected}
             role={data.actor.role}
+            handleCash={data.actor.handleCash}
             prices={data.prices}
             options={data.options}
             summary={data.summary}

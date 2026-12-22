@@ -8435,5 +8435,17 @@
   "clinic_flow_prolactin": "Prolactin",
   "clinic_flow_ferritin": "Ferritin",
   "clinic_flow_vitamin_d": "Vitamin D",
-  "clinic_flow_confirm_refund": "Confirm the money was returned"
+  "clinic_flow_confirm_refund": "Confirm the money was returned",
+  "clinic_flow_paper_type": "Original document type",
+  "clinic_flow_paper_folder": "Original folder reference",
+  "clinic_flow_paper_no_breakdown": "No documentary breakdown",
+  "clinic_flow_paper_entry": "Document entry",
+  "clinic_flow_paper_entry_type": "Entry category",
+  "clinic_flow_paper_remove": "Remove entry",
+  "clinic_flow_paper_add": "Add entry",
+  "clinic_flow_procedure_time": "Procedure time (blank uses server time)",
+  "clinic_flow_resume_draft": "Continue assigned draft",
+  "clinic_flow_print_payment": "Payment receipt {number}",
+  "clinic_flow_print_movement": "Adjustment receipt {number}",
+  "clinic_flow_compare_correction": "Compare values before and after"
 }

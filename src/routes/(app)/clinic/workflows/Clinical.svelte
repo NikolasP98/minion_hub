@@ -29,8 +29,9 @@
   let step = $state(0);
   const localNow = $derived(clinicLocalIso(now).slice(0, 16));
   const visit = $derived(selected.body.consultation);
+  const carried = $derived(selected.body.carriedDraft);
   const localVisit = $derived(
-    visit ? clinicLocalIso(visit.at).slice(0, 16) : localNow,
+    visit ? clinicLocalIso(visit.at).slice(0, 16) : carried ? '' : localNow,
   );
   const args = $derived({ caseId: selected.id, revision: selected.revision, requestId, rowId });
   const mayStart = $derived(
@@ -71,7 +72,11 @@
         <Fields
           fields={[
             { name: 'at', label: m.clinic_flow_date(), type: 'datetime-local', value: localVisit },
-            { name: 'visitReason', label: m.clinic_drafts_reason(), value: visit?.reason },
+            {
+              name: 'visitReason',
+              label: m.clinic_drafts_reason(),
+              value: visit?.reason ?? carried?.reason,
+            },
           ]}
         />
       </div>
@@ -82,7 +87,7 @@
               name: 'history',
               label: m.clinic_flow_antecedents(),
               type: 'long',
-              value: visit?.history,
+              value: visit?.history ?? carried?.history,
             },
           ]}
         />
@@ -95,7 +100,7 @@
               name: 'examination',
               label: m.clinic_flow_exam(),
               type: 'long',
-              value: visit?.examination,
+              value: visit?.examination ?? carried?.examination,
             },
           ]}
         />
@@ -108,7 +113,7 @@
               name: 'diagnosis',
               label: m.clinic_flow_diagnosis(),
               type: 'long',
-              value: visit?.diagnosis,
+              value: visit?.diagnosis ?? carried?.diagnosis,
             },
             {
               name: 'treatmentPlan',
@@ -146,6 +151,17 @@
     <ExamFields measures={visit.measures} readonly />
     {#each selected.body.corrections as correction}
       <p>{clinicDate(correction.at)} · {correction.reason}</p>
+      <details>
+        <summary class="t-label">{m.clinic_flow_compare_correction()}</summary>
+        <dl class="grid gap-2">
+          {#each [{ label: m.clinic_drafts_reason(), before: correction.previous.reason, after: correction.next.reason }, { label: m.clinic_flow_antecedents(), before: correction.previous.history, after: correction.next.history }, { label: m.clinic_flow_exam(), before: correction.previous.examination, after: correction.next.examination }, { label: m.clinic_flow_diagnosis(), before: correction.previous.diagnosis, after: correction.next.diagnosis }, { label: m.clinic_flow_plan(), before: correction.previous.treatmentPlan, after: correction.next.treatmentPlan }] as change (change.label)}
+            {#if change.before !== change.after}
+              <dt>{change.label}</dt>
+              <dd><del>{change.before}</del> → <ins>{change.after}</ins></dd>
+            {/if}
+          {/each}
+        </dl>
+      </details>
     {/each}
   </Card>
   {#if actor.role === 'doctor'}
@@ -294,10 +310,10 @@
           },
           {
             name: 'at',
-            label: m.clinic_flow_date(),
+            label: m.clinic_flow_procedure_time(),
             type: 'datetime-local',
-            value: localNow,
-            required: true,
+            value: '',
+            seconds: true,
           },
         ]}
       />
