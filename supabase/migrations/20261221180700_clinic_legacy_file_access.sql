@@ -36,14 +36,28 @@ create function clinic_cutover.classify_legacy_clinical_file(
     and f.category='attachment' and f.content_type='application/pdf'
     and f.b2_file_key=org||'/attachments/'||f.id||'/'||f.file_name
     and actor='Importación app clínica BP (copia '||stamp[3]||'/'||stamp[2]||'/'||stamp[1]||')'
+    and exists(select from public.attachment_links l where l.org_id=org and l.file_id=f.id
+      and l.object_type='crm_contact' and l.object_id=contact)
   on conflict do nothing
 $$;
 revoke all on function clinic_cutover.classify_legacy_clinical_file(text,text,uuid,text,jsonb,text)
   from public,anon,authenticated,service_role,app_ledger;
 
-select clinic_cutover.classify_legacy_clinical_file(org_id::text,ref_type,ref_id,op,changes,actor_name)
-from public.doc_audit_log where org_id::text='613e6475-7c2f-4382-8fe1-b4586f9ee44f'
-  and ref_type='crm_contact' and op='attachment.link' and actor_name like 'Importación app clínica BP (copia %';
+with importer_receipts as (
+  select a.org_id::text org,a.ref_id contact,a.actor_name actor,entry
+  from public.doc_audit_log a
+  cross join lateral jsonb_array_elements(case when jsonb_typeof(a.changes)='array'
+    then a.changes else '[]' end) entry
+  where a.org_id::text='613e6475-7c2f-4382-8fe1-b4586f9ee44f'
+    and a.ref_type='crm_contact' and a.op='attachment.link'
+    and a.actor_name like 'Importación app clínica BP (copia %'
+    and entry->>'field'='fileId'
+)
+select clinic_cutover.classify_legacy_clinical_file(org,'crm_contact',contact,'attachment.link',
+  jsonb_build_array(entry),actor)
+from importer_receipts r
+where not exists(select from importer_receipts conflict
+  where conflict.entry->>'new'=r.entry->>'new' and conflict.contact<>r.contact);
 
 create function clinic_cutover.is_legacy_clinical_file(org text, file_key text)
 returns boolean language sql stable security definer set search_path=pg_catalog,public as $$
