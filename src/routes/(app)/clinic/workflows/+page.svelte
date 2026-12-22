@@ -109,17 +109,19 @@
             now={data.now}
           />
         {:else if selected.domain === 'commercial'}
-          <Commercial
-            {selected}
-            role={data.actor.role}
-            handleCash={data.actor.handleCash}
-            prices={data.prices}
-            options={data.options}
-            summary={data.summary}
-            requestId={data.requestId}
-            rowId={data.rowId}
-            now={data.now}
-          />
+          {#key selected.id}
+            <Commercial
+              {selected}
+              role={data.actor.role}
+              handleCash={data.actor.handleCash}
+              prices={data.prices}
+              options={data.options}
+              summary={data.summary}
+              requestId={data.requestId}
+              rowId={data.rowId}
+              now={data.now}
+            />
+          {/key}
         {:else}
           <Historical {selected} actor={data.actor} requestId={data.requestId} rowId={data.rowId} />
         {/if}
