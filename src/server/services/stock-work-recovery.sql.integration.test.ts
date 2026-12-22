@@ -287,9 +287,20 @@ describe.skipIf(Boolean(childDatabase))('prospective stock recovery', () => {
     await owner`insert into auth.users(id,email) values(${actor},'native-seed@example.test') on conflict(id) do nothing`;
     await owner`insert into profiles(id,email) values(${actor},'native-seed@example.test') on conflict(id) do nothing`;
     if (!child) throw new Error('Expected owned native fixture');
+    // Drizzle customizes the owner's JSON serializers. The real QA seeder
+    // uses a plain postgres client, so qualify both native modes separately.
+    const unprepared = child.connect({ prepare: false });
     const prepared = child.connect({ prepare: true });
-    connections.push(prepared);
-    for (const driver of [owner, prepared]) {
+    connections.push(unprepared, prepared);
+    for (const driver of [unprepared, prepared]) {
+      expect(
+        await driver`select jsonb_typeof(${driver.json(JSON.stringify({ kind: 'booking_release' }))}::jsonb) as type`,
+      ).toEqual([{ type: 'string' }]);
+      const constraints = await driver`select pg_get_constraintdef(oid) as definition
+        from pg_constraint where conrelid='public.stock_work_intents'::regclass and contype='c'`;
+      expect(
+        constraints.some((row) => String(row.definition).includes('jsonb_typeof(payload)')),
+      ).toBe(true);
       await expect(driver`insert into stock_work_intents(org_id,source,source_id,revision,job_id,payload)
         values(${ORG_BUSINESS},'booking',${randomUUID()},${randomUUID()},'invalid-fixture',
           ${driver.json(JSON.stringify({ kind: 'booking_release' }))})`).rejects.toMatchObject({
