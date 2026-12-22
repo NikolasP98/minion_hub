@@ -89,6 +89,12 @@ do $$ declare n text; begin
   end loop;
 end $$;
 
+-- Only the role-shaped RPC may return a case body. Even a commercial case
+-- creator cannot read raw JSON, including with RETURNING on a write.
+revoke select on public.clinic_workflow_cases from app_ledger;
+grant select(org_id,id,domain,contact_id,creator,clinical_origin,revision,updated_at)
+  on public.clinic_workflow_cases to app_ledger;
+
 grant insert(org_id,id,domain,contact_id,creator,clinical_origin,revision,body),
   update(revision,body,updated_at) on public.clinic_workflow_cases to app_ledger;
 revoke select on public.clinic_workflow_revisions from app_ledger;
@@ -99,10 +105,13 @@ create policy clinic_workflow_staff_self on public.clinic_workflow_staff for sel
   and public.clinic_runtime_admitted(org_id)
 );
 create policy clinic_workflow_prices_member on public.clinic_workflow_prices for select to app_ledger using (
-  exists(select 1 from public.clinic_workflow_staff s where s.org_id=clinic_workflow_prices.org_id)
+  exists(select 1 from public.clinic_workflow_staff s where s.org_id=clinic_workflow_prices.org_id
+    and s.role in ('closer','commercial','cashier'))
 );
 create policy clinic_workflow_options_member on public.clinic_workflow_options for select to app_ledger using (
-  exists(select 1 from public.clinic_workflow_staff s where s.org_id=clinic_workflow_options.org_id)
+  exists(select 1 from public.clinic_workflow_staff s where s.org_id=clinic_workflow_options.org_id
+    and ((kind='discount' and s.role in ('closer','commercial'))
+      or (kind='payment' and s.role in ('cashier','commercial') and s.handle_cash)))
 );
 create policy clinic_workflow_case_access_self on public.clinic_workflow_case_access for select to app_ledger using (
   org_id::text=current_setting('app.current_org_id',true) and profile_id::text=current_setting('app.current_profile_id',true)
@@ -116,7 +125,7 @@ create policy clinic_workflow_case_member on public.clinic_workflow_cases for se
   and exists(select 1 from public.clinic_workflow_staff s where s.org_id=clinic_workflow_cases.org_id and (
     (domain='clinical' and s.role in ('doctor','cosmetologist','obstetrician')) or
     (domain='historical' and s.role in ('doctor','digitizer')) or
-    (domain='commercial' and (s.role in ('doctor','closer','commercial') or s.handle_cash))
+    (domain='commercial' and (s.role in ('doctor','closer','commercial') or (s.role='cashier' and s.handle_cash)))
   ))
 );
 create policy clinic_workflow_case_create on public.clinic_workflow_cases for insert to app_ledger with check (
@@ -135,7 +144,7 @@ create policy clinic_workflow_case_revision on public.clinic_workflow_cases for 
   and exists(select 1 from public.clinic_workflow_staff s where s.org_id=clinic_workflow_cases.org_id and (
     (domain='clinical' and s.role in ('doctor','cosmetologist','obstetrician')) or
     (domain='historical' and s.role in ('doctor','digitizer')) or
-    (domain='commercial' and (s.role in ('doctor','closer','commercial') or s.handle_cash))
+    (domain='commercial' and (s.role in ('doctor','closer','commercial') or (s.role='cashier' and s.handle_cash)))
   ))
 ) with check (
   (creator::text=current_setting('app.current_profile_id',true) or exists(
@@ -143,7 +152,7 @@ create policy clinic_workflow_case_revision on public.clinic_workflow_cases for 
   and exists(select 1 from public.clinic_workflow_staff s where s.org_id=clinic_workflow_cases.org_id and (
     (domain='clinical' and s.role in ('doctor','cosmetologist','obstetrician')) or
     (domain='historical' and s.role in ('doctor','digitizer')) or
-    (domain='commercial' and (s.role in ('doctor','closer','commercial') or s.handle_cash))
+    (domain='commercial' and (s.role in ('doctor','closer','commercial') or (s.role='cashier' and s.handle_cash)))
   ))
 );
 
@@ -154,6 +163,47 @@ create policy clinic_workflow_revision_insert on public.clinic_workflow_revision
   actor::text=current_setting('app.current_profile_id',true) and exists(
     select 1 from public.clinic_workflow_cases c where c.org_id=clinic_workflow_revisions.org_id and c.id=clinic_workflow_revisions.case_id and c.revision=clinic_workflow_revisions.revision)
 );
+
+create function public.clinic_workflow_case_body(case_key uuid)
+returns jsonb language sql stable security definer set search_path=pg_catalog,public as $$
+  select case
+    when c.domain <> 'commercial' then c.body
+    when s.role in ('cashier','commercial') and s.handle_cash then c.body - 'priceEvents'
+    when s.role='doctor' then jsonb_build_object('offers',c.body->'offers')
+    else (c.body - array['payments','movements','closedLines','priceEvents'])
+      || jsonb_build_object('pricingLocked', jsonb_array_length(c.body->'payments')>0
+        or jsonb_array_length(c.body->'closedLines')>0)
+  end
+  from public.clinic_workflow_cases c
+  join public.clinic_workflow_staff s on s.org_id=c.org_id
+    and s.profile_id::text=current_setting('app.current_profile_id',true)
+  join public.crm_contacts contact on contact.org_id=c.org_id::text and contact.id=c.contact_id
+  where c.id=case_key and c.org_id::text=current_setting('app.current_org_id',true)
+    and contact.deleted_at is null and public.clinic_runtime_admitted(c.org_id)
+    and (c.creator=s.profile_id or exists(select from public.clinic_workflow_case_access a
+      where a.org_id=c.org_id and a.case_id=c.id and a.profile_id=s.profile_id))
+    and ((c.domain='clinical' and s.role in ('doctor','cosmetologist','obstetrician'))
+      or (c.domain='historical' and s.role in ('doctor','digitizer'))
+      or (c.domain='commercial' and (s.role in ('doctor','closer','commercial')
+        or (s.role='cashier' and s.handle_cash))))
+$$;
+revoke all on function public.clinic_workflow_case_body(uuid) from public,anon,authenticated,service_role;
+grant execute on function public.clinic_workflow_case_body(uuid) to app_ledger;
+
+create function public.clinic_workflow_clinical_catalogue()
+returns table(product uuid,label text)
+language sql stable security definer set search_path=pg_catalog,public as $$
+  select distinct f.id,f.name from public.fin_products f
+  join public.clinic_workflow_prices p on p.product_id=f.id and p.org_id::text=f.org_id
+  join public.clinic_workflow_staff s on s.org_id=p.org_id and s.role='doctor'
+    and s.profile_id::text=current_setting('app.current_profile_id',true)
+  where f.org_id=current_setting('app.current_org_id',true) and public.clinic_runtime_admitted(p.org_id)
+    and f.active and p.starts_on<=(now() at time zone 'America/Lima')::date
+    and (p.ends_before is null or p.ends_before>(now() at time zone 'America/Lima')::date)
+  order by f.name,f.id
+$$;
+revoke all on function public.clinic_workflow_clinical_catalogue() from public,anon,authenticated,service_role;
+grant execute on function public.clinic_workflow_clinical_catalogue() to app_ledger;
 
 create function public.clinic_workflow_clinical_scope(visit uuid)
 returns table(org_id uuid, id uuid, contact_id uuid)
@@ -172,12 +222,17 @@ revoke all on function public.clinic_workflow_clinical_scope(uuid) from public,a
 create function public.clinic_workflow_purchase_choices(visit uuid)
 returns table(sale_id uuid, line_id text, label text)
 language sql stable security definer set search_path=pg_catalog,public as $$
-  select sale.id, item->>'id', item->>'label' from public.clinic_workflow_clinical_scope(visit) c
+  select distinct sale.id, item->>'id', item->>'label' from public.clinic_workflow_clinical_scope(visit) c
   join public.clinic_workflow_cases sale on sale.org_id=c.org_id
     and sale.domain='commercial' and sale.clinical_origin=c.id and sale.contact_id=c.contact_id
-  cross join lateral jsonb_array_elements(sale.body->'lines') item
-  where item->>'active'='true' and item->>'performable'='true'
-  order by sale.updated_at desc, sale.id, item->>'id'
+  cross join lateral (
+    select value item from jsonb_array_elements(sale.body->'lines')
+    union
+    select line from jsonb_array_elements(sale.body->'priceEvents') event
+      cross join lateral jsonb_array_elements(event->'lines') line
+  ) chosen
+  where item->>'performable'='true'
+  order by sale.id, item->>'id', item->>'label'
   limit 100
 $$;
 revoke all on function public.clinic_workflow_purchase_choices(uuid) from public,anon,authenticated,service_role,app_ledger;
@@ -199,7 +254,15 @@ language sql volatile security definer set search_path=pg_catalog,public as $$
     eligible.ok, (item->>'requiresEvaluation')::boolean,
     coalesce(evaluation.approved,false)
   from chosen
-  cross join lateral jsonb_array_elements(chosen.body->'lines') item
+  left join lateral (
+    select event->'lines' lines from jsonb_array_elements(chosen.body->'priceEvents')
+      with ordinality as history(event,position)
+    where (event->>'at')::timestamptz<=performed_at
+    order by (event->>'at')::timestamptz desc, position desc limit 1
+  ) history on true
+  cross join lateral jsonb_array_elements(coalesce(history.lines,
+    case when coalesce(jsonb_array_length(chosen.body->'priceEvents'),0)=0 then chosen.body->'lines' end
+  )) item
   cross join lateral (
     select (item->>'qty')::numeric * (item->>'quoted')::numeric - (item->>'discount')::numeric original
   ) price
