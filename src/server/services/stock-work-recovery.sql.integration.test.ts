@@ -286,29 +286,43 @@ describe.skipIf(Boolean(childDatabase))('prospective stock recovery', () => {
     await owner`insert into organizations(id,name) values(${ORG_BUSINESS},'Native seed fixture') on conflict(id) do nothing`;
     await owner`insert into auth.users(id,email) values(${actor},'native-seed@example.test') on conflict(id) do nothing`;
     await owner`insert into profiles(id,email) values(${actor},'native-seed@example.test') on conflict(id) do nothing`;
-    await expect(owner`insert into stock_work_intents(org_id,source,source_id,revision,job_id,payload)
-      values(${ORG_BUSINESS},'booking',${randomUUID()},${randomUUID()},'invalid-fixture',
-        ${JSON.stringify({ kind: 'booking_release' })}::jsonb)`).rejects.toMatchObject({
-      code: '23514',
-    });
-    for (let pass = 0; pass < 2; pass++) {
-      const registered = new Map<string, RowRef>();
-      await seedStockWorkReceipt({
-        sql: owner,
-        now: new Date('2030-01-01T00:00:00Z'),
-        register: (id, row) => {
-          expect(registered.has(id)).toBe(false);
-          registered.set(id, row);
-        },
+    if (!child) throw new Error('Expected owned native fixture');
+    const prepared = child.connect({ prepare: true });
+    connections.push(prepared);
+    for (const driver of [owner, prepared]) {
+      await expect(driver`insert into stock_work_intents(org_id,source,source_id,revision,job_id,payload)
+        values(${ORG_BUSINESS},'booking',${randomUUID()},${randomUUID()},'invalid-fixture',
+          ${driver.json(JSON.stringify({ kind: 'booking_release' }))})`).rejects.toMatchObject({
+        code: '23514',
       });
-      expect(registered.size).toBe(2);
-      expect(
-        await owner`select jsonb_typeof(payload) as type,payload->>'kind' as kind,state
+      if (driver === prepared) {
+        // An inferred jsonb parameter encodes this string again in the QA
+        // prepared-statement path, even with an explicit SQL cast.
+        await expect(driver`insert into stock_work_intents(org_id,source,source_id,revision,job_id,payload)
+          values(${ORG_BUSINESS},'booking',${randomUUID()},${randomUUID()},'invalid-fixture',
+            ${JSON.stringify({ kind: 'booking_release' })}::jsonb)`).rejects.toMatchObject({
+          code: '23514',
+        });
+      }
+      for (let pass = 0; pass < 2; pass++) {
+        const registered = new Map<string, RowRef>();
+        await seedStockWorkReceipt({
+          sql: driver,
+          now: new Date('2030-01-01T00:00:00Z'),
+          register: (id, row) => {
+            expect(registered.has(id)).toBe(false);
+            registered.set(id, row);
+          },
+        });
+        expect(registered.size).toBe(2);
+        expect(
+          await driver`select jsonb_typeof(payload) as type,payload->>'kind' as kind,state
         from stock_work_intents where org_id=${ORG_BUSINESS}`,
-      ).toEqual([{ type: 'object', kind: 'booking_release', state: 'settled' }]);
-      expect(await owner`select id,status from bg_jobs where tenant_id=${ORG_BUSINESS}`).toEqual([
-        { id: matrixUuid('stock.work.job.done'), status: 'done' },
-      ]);
+        ).toEqual([{ type: 'object', kind: 'booking_release', state: 'settled' }]);
+        expect(await driver`select id,status from bg_jobs where tenant_id=${ORG_BUSINESS}`).toEqual(
+          [{ id: matrixUuid('stock.work.job.done'), status: 'done' }],
+        );
+      }
     }
   });
 
