@@ -62,19 +62,18 @@
     offers.find((offer) => offer.id === id)?.price?.label ??
     id;
   const adjustments = $derived(
-    body.payments
-      .flatMap((p) =>
-        p.allocations.map((a) => ({
-          ...a,
-          remaining:
-            a.amount -
-            body.movements
-              .flatMap((movement) => movement.allocations)
-              .filter((entry) => entry.allocation === a.id)
-              .reduce((sum, entry) => sum + entry.amount, 0),
-        })),
-      )
-      .filter((a) => a.remaining > 0),
+    body.payments.flatMap((p) =>
+      p.allocations.map((a) => ({
+        ...a,
+        paymentId: p.id,
+        remaining:
+          a.amount -
+          body.movements
+            .flatMap((movement) => movement.allocations)
+            .filter((entry) => entry.allocation === a.id)
+            .reduce((sum, entry) => sum + entry.amount, 0),
+      })),
+    ),
   );
   const scheduled = $derived(body.followUps.filter((row) => row.status === 'scheduled'));
   const recommended = $derived(
@@ -255,35 +254,53 @@
     </Command>
   </Card>
 {/if}
-{#if cashiers && adjustments.length && methods.length}
+{#if cashiers && methods.length && adjustments.some((part) => part.remaining > 0)}
   <Card>
     <h2 class="t-title">{m.clinic_flow_adjustments()}</h2>
-    <Command
-      {...args}
-      action="adjust"
-      label={m.clinic_flow_adjustments()}
-      fields={[
-        {
-          name: 'mode',
-          label: m.clinic_flow_adjustments(),
-          options: [
-            { value: 'refund', label: m.clinic_flow_refund() },
-            { value: 'reverse', label: m.clinic_flow_reverse() },
-          ],
-        },
-        {
-          name: 'allocation',
-          label: m.pos_clinic_allocations(),
-          options: adjustments.map((a) => ({
-            value: a.id,
-            label: `${labelFor(a.line)} · ${money(a.remaining)}`,
-          })),
-        },
-        { name: 'amount', label: m.pos_clinic_allocation_amount(), required: true },
-        { name: 'method', label: m.pos_clinic_allocation_method(), options: methods },
-        { name: 'reason', label: m.clinic_flow_change_reason(), required: true },
-      ]}><Checkbox name="confirmed" label={m.clinic_flow_confirm_refund()} /></Command
-    >
+    {#each body.payments as payment, index (payment.id)}
+      {@const available = adjustments.filter(
+        (part) => part.paymentId === payment.id && part.remaining > 0,
+      )}
+      {#if available.length}
+        <details>
+          <summary class="t-label"
+            >{m.clinic_flow_print_payment({ number: String(index + 1) })} · {clinicDate(
+              payment.at,
+            )}</summary
+          >
+          <Command
+            {...args}
+            action="adjust"
+            label={m.clinic_flow_adjustments()}
+            fields={[
+              {
+                name: 'mode',
+                label: m.clinic_flow_adjustments(),
+                options: [
+                  { value: 'refund', label: m.clinic_flow_refund() },
+                  { value: 'reverse', label: m.clinic_flow_reverse() },
+                ],
+              },
+              { name: 'method', label: m.pos_clinic_allocation_method(), options: methods },
+              { name: 'reason', label: m.clinic_flow_change_reason(), required: true },
+            ]}
+          >
+            {#each available as part (part.id)}
+              <input type="hidden" name="adjustmentAllocation" value={part.id} />
+              <Fields
+                fields={[
+                  {
+                    name: 'adjustmentAmount',
+                    label: `${labelFor(part.line)} · ${money(part.remaining)}`,
+                  },
+                ]}
+              />
+            {/each}
+            <Checkbox name="confirmed" label={m.clinic_flow_confirm_refund()} />
+          </Command>
+        </details>
+      {/if}
+    {/each}
   </Card>
 {/if}
 {#if cashiers && summary?.lines.some((line) => line.paid === 0)}

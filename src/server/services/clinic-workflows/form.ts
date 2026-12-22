@@ -125,15 +125,19 @@ export function workflowForm(fields: FormData) {
         ),
       };
     }
-    case 'adjust':
+    case 'adjust': {
+      const amounts = list('adjustmentAmount');
       return {
         type,
         mode: value('mode'),
         confirmed: value('confirmed') === 'on',
         reason,
         method: value('method'),
-        allocations: [{ allocation: value('allocation'), amount: money(value('amount')) }],
+        allocations: list('adjustmentAllocation').flatMap((allocation, index) =>
+          amounts[index] ? [{ allocation, amount: money(amounts[index]) }] : [],
+        ),
       };
+    }
     case 'void':
       return { type, reason, lines: list('line') };
     case 'follow-up':
