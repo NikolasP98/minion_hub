@@ -1,6 +1,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { sql } from 'drizzle-orm';
@@ -91,6 +94,10 @@ import { previewCompletion, completeBooking } from './booking-completion.service
 import { withOrgCore } from '$server/db/with-org-core';
 import { admitStockWorkInTx } from './stock-work-intents.service';
 import { validateDisposableDatabaseUrl } from '../../../scripts/qc/disposable-postgres';
+import { seedStockWorkReceipt } from '../../../scripts/qa/seed/stock';
+import { ORG_BUSINESS, userId } from '../../../scripts/qa/seed/tenancy';
+import { matrixUuid } from '../../../scripts/qa/seed/ids';
+import type { RowRef } from '../../../scripts/qa/seed/db';
 
 type Db = CoreCtx['db'];
 const active = new AsyncLocalStorage<Db>();
@@ -238,14 +245,32 @@ describe.skipIf(Boolean(childDatabase))('prospective stock recovery', () => {
           MINION_QC_STOCK_CHILD_JOB: id,
         },
         stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 90_000,
+        killSignal: 'SIGTERM',
       },
     );
-    process.stdout.resume();
-    process.stderr.resume();
+    let diagnostic = '';
+    const capture = (chunk: Buffer) => {
+      diagnostic = (diagnostic + chunk.toString()).slice(-64_000);
+    };
+    process.stdout.on('data', capture);
+    process.stderr.on('data', capture);
     const code = await new Promise<number | null>((resolve, reject) => {
       process.on('error', reject);
-      process.on('exit', resolve);
+      process.on('close', resolve);
     });
+    if (code !== 0) {
+      const file = join(tmpdir(), `minion-stock-child-${id}.log`);
+      writeFileSync(
+        file,
+        diagnostic.replace(
+          /(?:https?|postgres(?:ql)?):\/\/[^\s"<>]+/g,
+          '[fixture endpoint omitted]',
+        ),
+        { mode: 0o600 },
+      );
+      throw new Error(`Owned recovery child failed; diagnostic: ${file}`);
+    }
     expect(code).toBe(0);
     expect(
       await owner`select qty from stk_accruals where org_id=${w.org} and source_id=${row.id}`,
@@ -254,6 +279,37 @@ describe.skipIf(Boolean(childDatabase))('prospective stock recovery', () => {
     expect(
       await owner`select qty from stk_accruals where org_id=${w.org} and source_id=${row.id}`,
     ).toHaveLength(1);
+  }, 120_000);
+
+  it('QA stock receipt seeds twice with native JSON object typing and no runnable job', async () => {
+    const actor = userId('tenancy.user.owner');
+    await owner`insert into organizations(id,name) values(${ORG_BUSINESS},'Native seed fixture') on conflict(id) do nothing`;
+    await owner`insert into auth.users(id,email) values(${actor},'native-seed@example.test') on conflict(id) do nothing`;
+    await owner`insert into profiles(id,email) values(${actor},'native-seed@example.test') on conflict(id) do nothing`;
+    await expect(owner`insert into stock_work_intents(org_id,source,source_id,revision,job_id,payload)
+      values(${ORG_BUSINESS},'booking',${randomUUID()},${randomUUID()},'invalid-fixture',
+        ${JSON.stringify({ kind: 'booking_release' })}::jsonb)`).rejects.toMatchObject({
+      code: '23514',
+    });
+    for (let pass = 0; pass < 2; pass++) {
+      const registered = new Map<string, RowRef>();
+      await seedStockWorkReceipt({
+        sql: owner,
+        now: new Date('2030-01-01T00:00:00Z'),
+        register: (id, row) => {
+          expect(registered.has(id)).toBe(false);
+          registered.set(id, row);
+        },
+      });
+      expect(registered.size).toBe(2);
+      expect(
+        await owner`select jsonb_typeof(payload) as type,payload->>'kind' as kind,state
+        from stock_work_intents where org_id=${ORG_BUSINESS}`,
+      ).toEqual([{ type: 'object', kind: 'booking_release', state: 'settled' }]);
+      expect(await owner`select id,status from bg_jobs where tenant_id=${ORG_BUSINESS}`).toEqual([
+        { id: matrixUuid('stock.work.job.done'), status: 'done' },
+      ]);
+    }
   });
 
   it('cancellation durably releases an existing reservation', async () => {

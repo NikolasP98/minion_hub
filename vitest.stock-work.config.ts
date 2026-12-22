@@ -8,10 +8,12 @@ export default defineConfig({
   ...base,
   test: {
     ...base.test,
-    include: [
-      'src/server/services/stock-work-recovery.sql.integration.test.ts',
-      'src/server/services/booking-completion.sql.integration.test.ts',
-    ],
+    include: process.env.MINION_QC_STOCK_CHILD_DATABASE
+      ? ['src/server/services/stock-work-recovery.sql.integration.test.ts']
+      : [
+          'src/server/services/stock-work-recovery.sql.integration.test.ts',
+          'src/server/services/booking-completion.sql.integration.test.ts',
+        ],
     exclude: [],
     maxWorkers: 1,
     fileParallelism: false,

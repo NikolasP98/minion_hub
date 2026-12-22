@@ -326,24 +326,7 @@ export async function seed(ctx: SeedContext): Promise<void> {
   register('stock.accrual.realized', { table: 'stk_accruals', where: { id: accrualRealized } });
   register('stock.accrual.released', { table: 'stk_accruals', where: { id: accrualReleased } });
 
-  // Prospective recovery receipt paired with an already-released fixture.
-  // Terminal queue state keeps QA seeding from scheduling background effects.
-  const stockJob = matrixUuid('stock.work.job.done');
-  const stockRevision = matrixUuid('stock.work.settled');
-  await sql`insert into bg_jobs(id,tenant_id,user_id,type,ref_id,status,cursor,created_at,updated_at,finished_at)
-    values(${stockJob},${ORG_BUSINESS},${createdBy},'booking_stock',${bookingReleased},'done',
-      ${JSON.stringify({ source: 'booking', sourceId: bookingReleased, revision: stockRevision })},
-      ${now.getTime()},${now.getTime()},${now.getTime()})
-    on conflict(id) do nothing`;
-  await sql`insert into stock_work_intents(org_id,source,source_id,revision,job_id,payload,state)
-    values(${ORG_BUSINESS},'booking',${bookingReleased},${stockRevision},${stockJob},
-      ${JSON.stringify({ kind: 'booking_release' })}::jsonb,'settled')
-    on conflict(org_id,source,source_id) do update set state='settled',job_id=excluded.job_id,revision=excluded.revision`;
-  register('stock.work.job.done', { table: 'bg_jobs', where: { id: stockJob } });
-  register('stock.work.settled', {
-    table: 'stock_work_intents',
-    where: { org_id: ORG_BUSINESS, source: 'booking', source_id: bookingReleased },
-  });
+  await seedStockWorkReceipt(ctx);
 
   await sql`
     insert into stk_consumption (org_id, fin_product_id, item_id, qty_per_unit)
@@ -362,5 +345,28 @@ export async function seed(ctx: SeedContext): Promise<void> {
       fin_product_id: PRODUCT_CONSUMPTION_2_ITEMS,
       item_id: ITEM_CONSUMPTION_A,
     },
+  });
+}
+
+/** Terminal prospective receipt, separately callable by the native seed smoke. */
+export async function seedStockWorkReceipt(ctx: Pick<SeedContext, 'sql' | 'register' | 'now'>) {
+  const { sql, register, now } = ctx;
+  const createdBy = userId('tenancy.user.owner');
+  const bookingReleased = matrixUuid('sched.booking.cancelled');
+  const stockJob = matrixUuid('stock.work.job.done');
+  const stockRevision = matrixUuid('stock.work.settled');
+  await sql`insert into bg_jobs(id,tenant_id,user_id,type,ref_id,status,cursor,created_at,updated_at,finished_at)
+    values(${stockJob},${ORG_BUSINESS},${createdBy},'booking_stock',${bookingReleased},'done',
+      ${JSON.stringify({ source: 'booking', sourceId: bookingReleased, revision: stockRevision })},
+      ${now.getTime()},${now.getTime()},${now.getTime()})
+    on conflict(id) do nothing`;
+  await sql`insert into stock_work_intents(org_id,source,source_id,revision,job_id,payload,state)
+    values(${ORG_BUSINESS},'booking',${bookingReleased},${stockRevision},${stockJob},
+      ${sql.json({ kind: 'booking_release' })},'settled')
+    on conflict(org_id,source,source_id) do update set state='settled',job_id=excluded.job_id,revision=excluded.revision`;
+  register('stock.work.job.done', { table: 'bg_jobs', where: { id: stockJob } });
+  register('stock.work.settled', {
+    table: 'stock_work_intents',
+    where: { org_id: ORG_BUSINESS, source: 'booking', source_id: bookingReleased },
   });
 }

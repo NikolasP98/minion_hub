@@ -11,7 +11,9 @@ const { getGrant, getPlan, captureException } = vi.hoisted(() => ({
 vi.mock('./pos-packages.service', () => ({ getGrant }));
 vi.mock('./pos-accounts.service', () => ({ getPlan }));
 vi.mock('./stock-accruals.service', () => ({
-  planBookingAccrualSnapshotInTx: async () => [], accrualSummaryForSources: async () => [] }));
+  planBookingAccrualSnapshotInTx: async () => [],
+  accrualSummaryForSources: async () => [],
+}));
 vi.mock('./tag-links.service', () => ({
   getTagLinks: async () => new Map(),
   getContactTagsBulk: async () => new Map(),

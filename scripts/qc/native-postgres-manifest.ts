@@ -792,9 +792,10 @@ export const NATIVE_POSTGRES_MANIFEST = {
   'qa-native': [
     {
       file: 'src/server/services/stock-work-recovery.sql.integration.test.ts',
-      minimumAssertions: 21,
+      minimumAssertions: 22,
       requiredBehaviors: [
         'prospective stock recovery committed booking intent recovers from a fresh process without a user retry',
+        'prospective stock recovery QA stock receipt seeds twice with native JSON object typing and no runnable job',
         'prospective stock recovery cancellation durably releases an existing reservation',
         'prospective stock recovery cancellation before creation recovery prevents the older job from reserving stock',
         'prospective stock recovery operations accepted with stock disabled do not become work when stock is enabled later',
