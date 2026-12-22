@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { workflowForm } from './form';
 import { examSchema } from './exam';
 import { evolveClinical, newClinical } from './clinical';
 import { evolveCommercial, balances, newCommercial } from './commercial';
@@ -310,4 +311,28 @@ it('records source measurements with paired blood pressure, bounded units and te
       hdl: 'Pending confirmation',
     }),
   ).toEqual({ systolic: '100', diastolic: '65', weight: '81.25', hdl: 'Pending confirmation' });
+});
+
+it('reads the selected adjustment amounts from one payment without prorating lines', () => {
+  const fields = new FormData();
+  fields.set('command', 'adjust');
+  fields.set('mode', 'refund');
+  fields.set('reason', 'Confirmed return');
+  fields.set('method', 'cash');
+  fields.set('confirmed', 'on');
+  for (const [allocation, amount] of [
+    ['one', '10.05'],
+    ['two', ''],
+    ['three', '4,50'],
+  ]) {
+    fields.append('adjustmentAllocation', allocation);
+    fields.append('adjustmentAmount', amount);
+  }
+  expect(workflowForm(fields)).toMatchObject({
+    confirmed: true,
+    allocations: [
+      { allocation: 'one', amount: 1005 },
+      { allocation: 'three', amount: 450 },
+    ],
+  });
 });

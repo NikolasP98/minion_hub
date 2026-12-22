@@ -41,6 +41,19 @@ describe.skipIf(!url)('clinic cutover migrations on disposable PostgreSQL', () =
   });
   const source: Parameters<typeof archiveClinicSnapshot>[1] = {
     records: [
+      { source_table: 'public.venta', source_key: '3', payload: '{"total_final":4.5}' },
+      { source_table: 'public.venta', source_key: '4', payload: '{"total_final":5}' },
+      {
+        source_table: 'public.detalle_venta',
+        source_key: '2',
+        payload: '{"id_venta":3,"precio_final":4.5,"estado_vinculo":"ACTIVO"}',
+      },
+      {
+        source_table: 'public.detalle_venta',
+        source_key: '6',
+        payload: '{"id_venta":4,"precio_final":5,"estado_vinculo":"ACTIVO"}',
+      },
+
       { source_table: 'public.consulta_borrador', source_key: 'source-draft', payload: draft },
       {
         source_table: 'public.solicitud_comercial',
@@ -96,12 +109,12 @@ describe.skipIf(!url)('clinic cutover migrations on disposable PostgreSQL', () =
     await db`insert into public.crm_contacts(id,org_id,display_name) values
       (${contact},${ORG},'Fixture Patient'),(${otherContact},${other},'Other Tenant Fixture')`;
     await db`insert into public.clinic_reception_staff values (${ORG},${authorized})`;
-    await db`insert into public.pos_tickets values (${ticket},${ORG},'{"import":{"source":"bp","venta":3}}'),
-      (${installment},${ORG},'{"import":{"source":"bp","venta":4}}')`;
-    await db`insert into public.pos_payment_plans values (${plan},${ORG})`;
+    await db`insert into public.pos_tickets values (${ticket},${ORG},'{"import":{"source":"bp","venta":3}}',4.5),
+      (${installment},${ORG},'{"import":{"source":"bp","venta":4}}',2.5)`;
+    await db`insert into public.pos_payment_plans values (${plan},${ORG},5)`;
     await db`insert into public.pos_payments values (${payId},${ORG},${ticket},4.5,'{"import":{"source":"bp","id":1}}'),
       (${paymentTwo},${ORG},${installment},2.5,'{"import":{"source":"bp","id":5}}')`;
-    await db`insert into public.pos_ticket_lines values (${line},${ORG},${ticket},null),(${installmentLine},${ORG},${installment},${plan})`;
+    await db`insert into public.pos_ticket_lines values (${line},${ORG},${ticket},null,4.5),(${installmentLine},${ORG},${installment},${plan},2.5)`;
   });
   afterAll(() => db.end());
 
@@ -122,6 +135,11 @@ describe.skipIf(!url)('clinic cutover migrations on disposable PostgreSQL', () =
       allocatable: 2,
     });
     expect(await db`select id from clinic_cutover.snapshots`).toHaveLength(0);
+    await db`update public.pos_ticket_lines set total=4.25 where id=${line}`;
+    expect(await archiveClinicSnapshot(db, source, cutoff, false)).toMatchObject({
+      allocationProjectionEligible: false,
+    });
+    await db`update public.pos_ticket_lines set total=4.5 where id=${line}`;
     await db`update public.pos_payments set amount=4.25 where id=${payId}`;
     expect(await archiveClinicSnapshot(db, source, cutoff, true)).toMatchObject({
       applied: true,
