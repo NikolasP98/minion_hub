@@ -1069,15 +1069,25 @@ async function main() {
           `bucket answers anonymous reads (${anon.status}): objects deleted, nothing linked`,
         );
       }
+      const [acl] = await tx`select to_regprocedure(
+        'clinic_cutover.classify_legacy_clinical_file(text,text,uuid,text,jsonb,text)'
+      ) is not null as installed`;
       for (const f of todo) {
         const name = fileNameFor(snapshot);
+        const changes = tx.json([
+          { field: 'fileId', label: 'Attachment', old: null, new: f.fileId },
+        ]);
         await tx`insert into files ${tx({ id: f.fileId, tenant_id: ORG, uploaded_by: actor, b2_file_key: keyOf(f), file_name: name, content_type: 'application/pdf', size_bytes: f.bytes.byteLength, category: 'attachment' })}`;
         await tx`insert into attachment_file_state (file_id, org_id, file_key, access_modules) values (${f.fileId}, ${ORG}, ${keyOf(f)}, ${[CRM_MODULE]})`;
         await tx`insert into attachment_links (org_id, file_id, object_type, object_id, linked_by)
           values (${ORG}, ${f.fileId}, 'crm_contact', ${f.contactId}, null) on conflict do nothing`;
         await tx`insert into doc_audit_log (org_id, ref_type, ref_id, op, changes, actor_id, actor_name)
           values (${ORG}, 'crm_contact', ${f.contactId}, 'attachment.link',
-            ${tx.json([{ field: 'fileId', label: 'Attachment', old: null, new: f.fileId }])}, ${actor}, ${AUDIT_ACTOR_NAME(snapshot)})`;
+            ${changes}, ${actor}, ${AUDIT_ACTOR_NAME(snapshot)})`;
+        if (acl?.installed)
+          await tx`select clinic_cutover.classify_legacy_clinical_file(
+          ${ORG}, 'crm_contact', ${f.contactId}::uuid, 'attachment.link', ${changes}::jsonb, ${AUDIT_ACTOR_NAME(snapshot)}
+        )`;
       }
       const back =
         await tx`select f.id, f.size_bytes::int as size, l.object_id::text as contact, s.access_modules

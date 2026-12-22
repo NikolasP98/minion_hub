@@ -11,6 +11,15 @@ import {
   recordClinicPrint,
   runWorkflow,
 } from '../src/server/services/clinic-workflows/service';
+import * as coreContext from '../src/server/auth/core-ctx';
+import { s3Driver } from '../src/server/storage/drivers/s3';
+import { GET as rawFile } from '../src/routes/api/files/[id]/raw/+server';
+import { GET as listFilesRoute } from '../src/routes/api/files/+server';
+import {
+  getAttachmentDownloadUrl,
+  listAttachmentsFor,
+} from '../src/server/services/attachments.service';
+import { resolveAttachmentAccess } from '../src/server/services/attachment-access';
 import * as datasets from '../src/server/auth/dataset-ctx';
 import * as permissions from '../src/server/services/rbac.service';
 import { actions as clinicActions } from '../src/routes/(app)/clinic/workflows/+page.server';
@@ -33,6 +42,12 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
   });
   const client = drizzle(db, { schema: pgSchema });
   const org = randomUUID();
+  const legacyOrg = '613e6475-7c2f-4382-8fe1-b4586f9ee44f';
+  const legacyContact = randomUUID();
+  const legacyFile = randomUUID();
+  const ordinaryFile = randomUUID();
+  const outsideFile = randomUUID();
+  const alternateContact = randomUUID();
   const other = randomUUID();
   const patient = randomUUID();
   const doctor = randomUUID();
@@ -59,6 +74,9 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
   beforeAll(async () => {
     for (const file of [
       'scripts/qa/seed/clinic-cutover-fixture.sql',
+      'supabase/migrations/20260912090100_attachment_links.sql',
+      'supabase/migrations/20260913020000_attachment_file_state.sql',
+      'supabase/migrations/20260913030000_attachment_trash.sql',
       'supabase/migrations/20261221180000_clinic_cutover_archive.sql',
       'supabase/migrations/20261221180050_clinic_runtime_enablement.sql',
       'supabase/migrations/20261221180200_clinic_draft_review.sql',
@@ -82,6 +100,35 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
     await db`insert into fin_products values (${product},${org},'Synthetic product',true)`;
     await db`insert into clinic_workflow_prices values (${org},${product},'2020-01-01',null,1000,true,true)`;
     await db`insert into clinic_workflow_options(org_id,kind,key,label) values (${org},'payment','cash','Cash')`;
+    await db`insert into organizations values (${legacyOrg},'business','active')`;
+    await db`insert into clinic_cutover.runtime_enablement values (${legacyOrg},true,true,'synthetic')`;
+    await db`insert into organization_members values (${legacyOrg},${doctor}),(${legacyOrg},${cashier})`;
+    await db`insert into clinic_workflow_staff(org_id,profile_id,role)
+      values (${legacyOrg},${doctor},'doctor'),(${legacyOrg},${cashier},'cashier')`;
+    await db`insert into crm_contacts(id,org_id,display_name,owner_id) values
+      (${legacyContact},${legacyOrg},'Synthetic original contact',${doctor}),
+      (${alternateContact},${legacyOrg},'Synthetic alternate contact',${cashier})`;
+    const name = 'Historia clínica - copia app BP 2026-01-02.pdf';
+    for (const [tenant, file] of [
+      [legacyOrg, legacyFile],
+      [legacyOrg, ordinaryFile],
+      [other, outsideFile],
+    ]) {
+      await db`insert into files(id,tenant_id,file_name,b2_file_key,content_type,size_bytes,category)
+        values (${file!},${tenant!},${name},${tenant + '/attachments/' + file + '/' + name},'application/pdf',10,'attachment')`;
+    }
+    await db`insert into attachment_links(org_id,file_id,object_type,object_id) values
+      (${legacyOrg},${legacyFile},'crm_contact',${legacyContact}),
+      (${legacyOrg},${legacyFile},'crm_contact',${alternateContact}),
+      (${legacyOrg},${ordinaryFile},'crm_contact',${legacyContact})`;
+    await db`insert into doc_audit_log values (${legacyOrg},'crm_contact',${legacyContact},'attachment.link',
+      ${JSON.stringify([{ field: 'fileId', label: 'Attachment', old: null, new: legacyFile }])}::jsonb,
+      'Importación app clínica BP (copia 02/01/2026)')`;
+    await db
+      .unsafe(
+        readFileSync('supabase/migrations/20261221180700_clinic_legacy_file_access.sql', 'utf8'),
+      )
+      .simple();
   });
   afterAll(() => db.end());
 
@@ -474,6 +521,100 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
         await tx`select line_id from public.clinic_workflow_purchase_choices(${appointment})`,
       ).toContainEqual({ line_id: 'free' });
     });
+  });
+
+  it('gates legacy clinical PDF lists and every fresh download without affecting unrelated attachments', async () => {
+    const ctx = vi.spyOn(coreContext, 'getCoreCtx');
+    const cap = vi
+      .spyOn(permissions, 'hasOrgCapability')
+      .mockImplementation(async (_locals, module) => module === 'crm');
+    const filter = vi.spyOn(permissions, 'ownerFilter').mockResolvedValue(undefined);
+    const sign = vi
+      .spyOn(s3Driver, 'getSignedUrl')
+      .mockResolvedValue('https://storage.invalid/fixture');
+    const fetchBlob = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('synthetic PDF bytes'));
+    const select = (profile: string) => {
+      ctx.mockResolvedValue(scope(profile, legacyOrg));
+      return { user: { supabaseId: profile } } as App.Locals;
+    };
+    const list = async (locals: App.Locals) =>
+      (
+        (await (
+          await listFilesRoute({
+            locals,
+            url: new URL('https://hub.invalid/api/files'),
+          } as Parameters<typeof listFilesRoute>[0])
+        ).json()) as { files: { id: string }[] }
+      ).files
+        .map((file) => file.id)
+        .sort();
+    const raw = (locals: App.Locals) =>
+      rawFile({
+        locals,
+        params: { id: legacyFile },
+        fetch: fetchBlob,
+      } as Parameters<typeof rawFile>[0]);
+    try {
+      const treating = select(doctor);
+      expect(await list(treating)).toEqual([ordinaryFile]);
+      expect((await raw(treating)).status).toBe(404);
+      await db`insert into clinic_cutover.legacy_file_grants values (${legacyOrg},${legacyFile},${doctor}),(${legacyOrg},${legacyFile},${cashier})`;
+      expect(await list(treating)).toEqual([legacyFile, ordinaryFile].sort());
+      const access = await resolveAttachmentAccess(treating, scope(doctor, legacyOrg));
+      expect(await getAttachmentDownloadUrl(scope(doctor, legacyOrg), legacyFile, access)).toEqual({
+        url: '/api/files/' + legacyFile + '/raw',
+      });
+      expect(sign).not.toHaveBeenCalled();
+      expect(
+        await listAttachmentsFor(scope(doctor, legacyOrg), 'crm_contact', alternateContact, access),
+      ).toEqual([]);
+      const allowed = await raw(treating);
+      expect(allowed.status).toBe(200);
+      expect(allowed.headers.get('location')).toBeNull();
+      expect(allowed.headers.get('cache-control')).toBe('private, no-store');
+      expect(await allowed.text()).toBe('synthetic PDF bytes');
+
+      const finance = select(cashier);
+      expect(await list(finance)).toEqual([ordinaryFile]);
+      expect((await raw(finance)).status).toBe(404);
+      select(doctor);
+      filter.mockResolvedValue(cashier);
+      expect(await list(treating)).toEqual([]);
+      expect((await raw(treating)).status).toBe(404);
+      filter.mockResolvedValue(undefined);
+
+      await db`update clinic_cutover.runtime_enablement set enabled=false where org_id=${legacyOrg}`;
+      expect(await list(treating)).toEqual([ordinaryFile]);
+      expect((await raw(treating)).status).toBe(404);
+      await db`update clinic_cutover.runtime_enablement set enabled=true where org_id=${legacyOrg}`;
+      await db`delete from clinic_cutover.legacy_file_grants where file_id=${legacyFile} and profile_id=${doctor}`;
+      expect(await list(treating)).toEqual([ordinaryFile]);
+      expect((await raw(treating)).status).toBe(404);
+      expect(fetchBlob).toHaveBeenCalledTimes(1);
+      expect(sign).toHaveBeenCalledTimes(1);
+
+      const fromBrowser = (tenant: string) =>
+        db.begin(async (tx) => {
+          await tx`set local role authenticated`;
+          await tx`select set_config('app.current_org_id',${tenant},true)`;
+          return tx`select id from public.files order by id`;
+        });
+      expect(await fromBrowser(legacyOrg)).toEqual([{ id: ordinaryFile }]);
+      expect(await fromBrowser(other)).toEqual([{ id: outsideFile }]);
+      expect(await db`select file_id from clinic_cutover.legacy_clinical_files`).toEqual([
+        { file_id: legacyFile },
+      ]);
+      expect(
+        await db`select file_id from public.attachment_links where file_id=${legacyFile}`,
+      ).toHaveLength(2);
+    } finally {
+      ctx.mockRestore();
+      cap.mockRestore();
+      filter.mockRestore();
+      sign.mockRestore();
+    }
   });
 
   it('keeps case grants, transcriber custody and clinical paper detail separate', async () => {

@@ -29,3 +29,28 @@ create table public.pos_ticket_lines (
 grant select on public.crm_contacts to app_ledger;
 create table public.fin_products (id uuid primary key, org_id text not null, name text not null, active boolean not null);
 grant select on public.fin_products to app_ledger;
+
+create table public.files (
+  id text primary key, tenant_id uuid not null, uploaded_by uuid, b2_file_key text not null,
+  file_name text not null, content_type text not null, size_bytes bigint not null,
+  category text not null, created_at timestamptz not null default now()
+);
+grant select,update on public.files to app_ledger;
+grant select on public.files to authenticated;
+alter table public.files enable row level security;
+create policy files_fixture_org on public.files for all to app_ledger,authenticated
+  using (tenant_id::text=current_setting('app.current_org_id',true));
+-- Row locks in the attachment service need UPDATE privilege. The fixture
+-- only grants it on this disposable table.
+grant update on public.crm_contacts to app_ledger;
+create table public.doc_audit_log (
+  org_id text not null,ref_type text not null,ref_id uuid not null,op text not null,
+  changes jsonb not null, actor_name text
+);
+
+-- Only table identity is needed by the existing attachment lifecycle triggers.
+create table public.sched_bookings (id uuid primary key, org_id text);
+create table public.sched_event_types (id uuid primary key, org_id text);
+create table public.stk_items (id uuid primary key, org_id text);
+create table public.stk_entries (id uuid primary key, org_id text);
+create table public.fin_invoices (id uuid primary key, org_id text);

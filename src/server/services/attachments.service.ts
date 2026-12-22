@@ -5,7 +5,12 @@ import { newId } from '$server/db/utils';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { getStorage } from '$server/storage/blob';
 import { recordAuditInTx } from './activity.service';
-import { ATTACHMENT_LIMITS, validateAttachment, assertOrgQuota } from './file.service';
+import {
+  ATTACHMENT_LIMITS,
+  validateAttachment,
+  assertOrgQuota,
+  clinicalFileUrl,
+} from './file.service';
 import {
   attachmentLinks,
   attachmentTrash,
@@ -493,11 +498,13 @@ export async function getAttachmentDownloadUrl(
   fileId: string,
   access: AttachmentAccess,
 ) {
-  const key = await withLockedAttachmentFile(ctx, fileId, [], async (tx, locked) => {
+  const { key, clinical } = await withLockedAttachmentFile(ctx, fileId, [], async (tx, locked) => {
     await requireReadableAttachmentFile(tx, ctx, access, locked);
-    return locked.file.b2FileKey;
+    return { key: locked.file.b2FileKey, clinical: !!locked.clinicalContact };
   });
-  return { url: await getStorage().getSignedUrl(key) };
+  return {
+    url: clinical ? clinicalFileUrl(fileId) : await getStorage().getSignedUrl(key),
+  };
 }
 
 export interface SweepAbandonedUploadsOptions {
