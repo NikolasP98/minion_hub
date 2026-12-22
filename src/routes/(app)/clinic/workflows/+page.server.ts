@@ -10,6 +10,7 @@ import {
   createWorkflow,
   findWorkflowContacts,
   loadClinicWorkflows,
+  lookupCommercialWorkflowRequest,
   mayPrintClinicWorkflow,
   hasPrintSelection,
   printSelection,
@@ -74,6 +75,18 @@ export const load: PageServerLoad = async ({ locals, url, request, setHeaders })
 };
 
 export const actions = {
+  commercialReceipt: async (event) => {
+    const { ctx, fields } = await input(event);
+    try {
+      return await lookupCommercialWorkflowRequest(
+        ctx,
+        z.uuid().parse(fields.get('caseId')),
+        z.uuid().parse(fields.get('requestId')),
+      );
+    } catch (cause) {
+      return safeFailure(cause);
+    }
+  },
   authorizePrint: async (event) => {
     const { ctx, fields } = await input(event);
     try {

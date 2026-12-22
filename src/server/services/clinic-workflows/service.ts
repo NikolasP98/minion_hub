@@ -419,6 +419,25 @@ async function applyCommand(
   );
 }
 
+/** Recover the caller's own acknowledged commercial operation without rerunning it. */
+export function lookupCommercialWorkflowRequest(
+  ctx: WorkflowScope,
+  caseId: string,
+  requestId: string,
+) {
+  return withOrgCore(ctx, async (tx) => {
+    const actor = await actorFor(tx, ctx);
+    const selected = await readCase(tx, ctx, caseId);
+    if (selected.domain !== 'commercial') throw error(404, 'Not found');
+    const [result] = await tx.execute<{ committed: boolean }>(sql`
+      select exists(select from public.clinic_workflow_revisions
+        where org_id=${ctx.tenantId}::uuid and case_id=${caseId}::uuid
+          and request_id=${requestId}::uuid and actor=${actor.profile}::uuid) committed
+    `);
+    return { committed: result?.committed === true };
+  });
+}
+
 export function runWorkflow(
   ctx: WorkflowScope,
   request: { caseId: string; requestId: string; revision: number; command: unknown },

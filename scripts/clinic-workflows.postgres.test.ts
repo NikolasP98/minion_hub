@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   createWorkflow,
   loadClinicWorkflows,
+  lookupCommercialWorkflowRequest,
   mayPrintClinicWorkflow,
   recordClinicPrint,
   runWorkflow,
@@ -206,13 +207,32 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
       type: 'sale',
       lines: [{ id: offer, product, qty: 1, quoted: 1000, discount: 0, discountKey: '' }],
     });
-    await submit(cashier, sale, 2, {
-      type: 'payment',
-      id: randomUUID(),
-      method: 'cash',
-      received: 1000,
-      allocations: [{ id: randomUUID(), line: offer, amount: 1000 }],
+    const paymentRequest = randomUUID();
+    await submit(
+      cashier,
+      sale,
+      2,
+      {
+        type: 'payment',
+        id: randomUUID(),
+        method: 'cash',
+        received: 1000,
+        allocations: [{ id: randomUUID(), line: offer, amount: 1000 }],
+      },
+      paymentRequest,
+    );
+    expect(await lookupCommercialWorkflowRequest(scope(cashier), sale, paymentRequest)).toEqual({
+      committed: true,
     });
+    expect(await lookupCommercialWorkflowRequest(scope(seller), sale, paymentRequest)).toEqual({
+      committed: false,
+    });
+    expect(await lookupCommercialWorkflowRequest(scope(cashier), sale, randomUUID())).toEqual({
+      committed: false,
+    });
+    await expect(
+      lookupCommercialWorkflowRequest(scope(outside, other), sale, paymentRequest),
+    ).rejects.toMatchObject({ status: 404 });
     await submit(doctor, sale, 3, { type: 'evaluate', id: offer, approved: true });
     expect((await loadClinicWorkflows(scope(cashier), sale)).summary).toMatchObject({
       total: 1000,
@@ -281,6 +301,9 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
     ).rejects.toThrow('sale-locked');
     await db`update clinic_workflow_staff set handle_cash=false where org_id=${org} and profile_id=${cashier}`;
     await expect(loadClinicWorkflows(scope(cashier), sale)).rejects.toMatchObject({ status: 404 });
+    await expect(
+      lookupCommercialWorkflowRequest(scope(cashier), sale, paymentRequest),
+    ).rejects.toMatchObject({ status: 404 });
     await db`update clinic_workflow_staff set handle_cash=true where org_id=${org} and profile_id=${cashier}`;
 
     await submit(doctor, visit, 1, {

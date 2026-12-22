@@ -31,7 +31,13 @@
     rowId: string;
     now: string;
   } = $props();
-  const args = $derived({ caseId: selected.id, revision: selected.revision, requestId, rowId });
+  const args = $derived({
+    caseId: selected.id,
+    revision: selected.revision,
+    requestId,
+    rowId,
+    recoverReceipt: true,
+  });
   const body = $derived(selected.body);
   const localNow = $derived(clinicLocalIso(now).slice(0, 16));
   const money = (cents: number) => formatMoney(cents / 100, 'PEN');

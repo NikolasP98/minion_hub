@@ -15,3 +15,6 @@ export function enhance(node: HTMLFormElement) {
   node.addEventListener('submit', submit);
   return { destroy: () => node.removeEventListener('submit', submit) };
 }
+
+/** The fixture serializes no application records or framework-specific types. */
+export const deserialize = (text: string) => JSON.parse(text);
