@@ -102,3 +102,13 @@ create policy legacy_clinical_state_browser_api on public.attachment_file_state 
 create policy legacy_clinical_trash_browser_api on public.attachment_trash as restrictive for all to anon,authenticated
   using (not public.is_legacy_clinical_file(org_id,file_id))
   with check (not public.is_legacy_clinical_file(org_id,file_id));
+
+-- Quota counts stored bytes independently of a profile's document grants.
+create function public.clinic_file_upload_fits(org uuid, incoming bigint, ceiling bigint)
+returns boolean language sql stable security definer set search_path=pg_catalog,public as $$
+  select org::text='613e6475-7c2f-4382-8fe1-b4586f9ee44f' and org::text=current_setting('app.current_org_id',true)
+    and incoming>=0 and ceiling>=0
+    and (select coalesce(sum(f.size_bytes),0) from public.files f where f.tenant_id=org)+incoming<=ceiling
+$$;
+revoke all on function public.clinic_file_upload_fits(uuid,bigint,bigint) from public,anon,authenticated,service_role;
+grant execute on function public.clinic_file_upload_fits(uuid,bigint,bigint) to app_ledger;

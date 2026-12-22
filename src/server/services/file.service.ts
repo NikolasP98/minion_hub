@@ -36,14 +36,21 @@ export async function assertOrgQuota(
   ctx: CoreCtx,
   additionalBytes: number,
 ): Promise<AttachmentValidationResult> {
-  const used = await withOrgCore(ctx, async (tx) => {
+  const fits = await withOrgCore(ctx, async (tx) => {
+    if (ctx.tenantId === LEGACY_CLINICAL_FILE_ORG) {
+      const [result] = await tx.execute<{ fits: boolean }>(sql`
+        select public.clinic_file_upload_fits(${ctx.tenantId}::uuid,
+          ${additionalBytes}::bigint,${ATTACHMENT_LIMITS.orgQuotaBytes}::bigint) fits
+      `);
+      return result?.fits === true;
+    }
     const rows = await tx
       .select({ total: sql<number>`coalesce(sum(${files.sizeBytes}), 0)` })
       .from(files)
       .where(eq(files.tenantId, ctx.tenantId));
-    return Number(rows[0]?.total ?? 0);
+    return Number(rows[0]?.total ?? 0) + additionalBytes <= ATTACHMENT_LIMITS.orgQuotaBytes;
   });
-  if (used + additionalBytes > ATTACHMENT_LIMITS.orgQuotaBytes) {
+  if (!fits) {
     return {
       ok: false,
       code: 'quota_exceeded',
