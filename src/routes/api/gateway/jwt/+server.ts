@@ -70,7 +70,14 @@ export const GET: RequestHandler = async ({ locals, url }) => {
       audience = gatewayAudience(gatewayUrl);
     }
     const entitlements = await entitlementClaims(ctx.tenantId);
-    return json(await issueGatewayJwt(ctx, authUser.id, { audience, entitlements }), { headers });
+    return json(
+      await issueGatewayJwt(ctx, authUser.id, {
+        audience,
+        gatewayId: gatewayId ?? undefined,
+        entitlements,
+      }),
+      { headers },
+    );
   } catch (e) {
     if (isHttpError(e)) return json(e.body, { status: e.status, headers });
     if (e instanceof GatewayJwtAccessDenied) {

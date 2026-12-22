@@ -103,3 +103,20 @@ export async function hasCanonicalMembership(profileId: string, orgId?: string):
       `;
   return rows.length > 0;
 }
+
+/** Read the built-in role in exactly this organization, without a membership cache. */
+export async function loadCanonicalMembershipRole(
+  profileId: string,
+  orgId: string,
+): Promise<string | null> {
+  const rows = await getPgClient()<Array<{ role: string }>>`
+    select role from public.organization_members
+    where profile_id = ${profileId}::uuid and organization_id = ${orgId}::uuid
+    limit 1
+  `;
+  return rows[0]?.role ?? null;
+}
+
+export function canAuditOrganizationChats(role: string | null): boolean {
+  return role === 'owner' || role === 'admin';
+}
