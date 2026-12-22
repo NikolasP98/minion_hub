@@ -498,13 +498,14 @@ export async function getAttachmentDownloadUrl(
   fileId: string,
   access: AttachmentAccess,
 ) {
-  const { key, clinical } = await withLockedAttachmentFile(ctx, fileId, [], async (tx, locked) => {
+  return withLockedAttachmentFile(ctx, fileId, [], async (tx, locked) => {
     await requireReadableAttachmentFile(tx, ctx, access, locked);
-    return { key: locked.file.b2FileKey, clinical: !!locked.clinicalContact };
+    return {
+      url: locked.clinical
+        ? clinicalFileUrl(fileId)
+        : await getStorage().getSignedUrl(locked.file.b2FileKey),
+    };
   });
-  return {
-    url: clinical ? clinicalFileUrl(fileId) : await getStorage().getSignedUrl(key),
-  };
 }
 
 export interface SweepAbandonedUploadsOptions {

@@ -28,7 +28,15 @@ export const GET: RequestHandler = async ({ locals, params, fetch }) => {
   try {
     const file = await getAuthorizedFileUrl(ctx, params.id!, access, 86_400);
     if (!file?.url) throw error(404);
-    if (file.clinical) return await streamClinicalFile(file.b2FileKey, fetch);
+    if (file.clinical) {
+      return await streamClinicalFile(
+        ctx,
+        file.id,
+        file.b2FileKey,
+        () => resolveAttachmentAccess(locals, ctx),
+        fetch,
+      );
+    }
     return new Response(null, {
       status: 302,
       headers: {

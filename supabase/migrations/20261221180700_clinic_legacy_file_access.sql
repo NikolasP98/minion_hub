@@ -45,11 +45,22 @@ select clinic_cutover.classify_legacy_clinical_file(org_id::text,ref_type,ref_id
 from public.doc_audit_log where org_id::text='613e6475-7c2f-4382-8fe1-b4586f9ee44f'
   and ref_type='crm_contact' and op='attachment.link' and actor_name like 'Importación app clínica BP (copia %';
 
-create function public.is_legacy_clinical_file(org text, file_key text)
+create function clinic_cutover.is_legacy_clinical_file(org text, file_key text)
 returns boolean language sql stable security definer set search_path=pg_catalog,public as $$
   select org='613e6475-7c2f-4382-8fe1-b4586f9ee44f'
     and exists(select from clinic_cutover.legacy_clinical_files f where f.org_id::text=org and f.file_id=file_key)
 $$;
+-- Stored policies resolve the private helper by OID. Browser roles have
+-- EXECUTE for RLS evaluation but have no schema USAGE to call it directly.
+revoke all on function clinic_cutover.is_legacy_clinical_file(text,text) from public,service_role;
+grant execute on function clinic_cutover.is_legacy_clinical_file(text,text) to app_ledger,anon,authenticated;
+
+create function public.is_legacy_clinical_file(org text, file_key text)
+returns boolean language sql stable security definer set search_path=pg_catalog,public as $$
+  select org=current_setting('app.current_org_id',true)
+    and clinic_cutover.is_legacy_clinical_file(org,file_key)
+$$;
+
 create function public.legacy_clinical_file_contact(org text, file_key text)
 returns uuid language sql stable security definer set search_path=pg_catalog,public as $$
   select f.contact_id from clinic_cutover.legacy_clinical_files f
@@ -67,41 +78,40 @@ revoke all on function public.is_legacy_clinical_file(text,text),public.legacy_c
   from public,anon,authenticated,service_role;
 grant execute on function public.is_legacy_clinical_file(text,text),public.legacy_clinical_file_contact(text,text)
   to app_ledger;
-grant execute on function public.is_legacy_clinical_file(text,text) to anon,authenticated;
 
 create policy legacy_clinical_file_read on public.files as restrictive for select to app_ledger
-  using (not public.is_legacy_clinical_file(tenant_id::text,id)
+  using (not clinic_cutover.is_legacy_clinical_file(tenant_id::text,id)
     or public.legacy_clinical_file_contact(tenant_id::text,id) is not null);
 create policy legacy_clinical_file_delete on public.files as restrictive for delete to app_ledger
-  using (not public.is_legacy_clinical_file(tenant_id::text,id));
+  using (not clinic_cutover.is_legacy_clinical_file(tenant_id::text,id));
 create policy legacy_clinical_link_read on public.attachment_links as restrictive for select to app_ledger
-  using (not public.is_legacy_clinical_file(org_id,file_id)
+  using (not clinic_cutover.is_legacy_clinical_file(org_id,file_id)
     or (object_type='crm_contact' and object_id=public.legacy_clinical_file_contact(org_id,file_id)));
 create policy legacy_clinical_link_create on public.attachment_links as restrictive for insert to app_ledger
-  with check (not public.is_legacy_clinical_file(org_id,file_id));
+  with check (not clinic_cutover.is_legacy_clinical_file(org_id,file_id));
 create policy legacy_clinical_link_delete on public.attachment_links as restrictive for delete to app_ledger
-  using (not public.is_legacy_clinical_file(org_id,file_id));
+  using (not clinic_cutover.is_legacy_clinical_file(org_id,file_id));
 create policy legacy_clinical_link_update on public.attachment_links as restrictive for update to app_ledger
-  using (not public.is_legacy_clinical_file(org_id,file_id))
-  with check (not public.is_legacy_clinical_file(org_id,file_id));
+  using (not clinic_cutover.is_legacy_clinical_file(org_id,file_id))
+  with check (not clinic_cutover.is_legacy_clinical_file(org_id,file_id));
 create policy legacy_clinical_trash_read on public.attachment_trash as restrictive for select to app_ledger
-  using (not public.is_legacy_clinical_file(org_id,file_id));
+  using (not clinic_cutover.is_legacy_clinical_file(org_id,file_id));
 create policy legacy_clinical_state_read on public.attachment_file_state as restrictive for select to app_ledger
-  using (not public.is_legacy_clinical_file(org_id,file_id)
+  using (not clinic_cutover.is_legacy_clinical_file(org_id,file_id)
     or public.legacy_clinical_file_contact(org_id,file_id) is not null);
 
 create policy legacy_clinical_file_browser_api on public.files as restrictive for all to anon,authenticated
-  using (not public.is_legacy_clinical_file(tenant_id::text,id))
-  with check (not public.is_legacy_clinical_file(tenant_id::text,id));
+  using (not clinic_cutover.is_legacy_clinical_file(tenant_id::text,id))
+  with check (not clinic_cutover.is_legacy_clinical_file(tenant_id::text,id));
 create policy legacy_clinical_link_browser_api on public.attachment_links as restrictive for all to anon,authenticated
-  using (not public.is_legacy_clinical_file(org_id,file_id))
-  with check (not public.is_legacy_clinical_file(org_id,file_id));
+  using (not clinic_cutover.is_legacy_clinical_file(org_id,file_id))
+  with check (not clinic_cutover.is_legacy_clinical_file(org_id,file_id));
 create policy legacy_clinical_state_browser_api on public.attachment_file_state as restrictive for all to anon,authenticated
-  using (not public.is_legacy_clinical_file(org_id,file_id))
-  with check (not public.is_legacy_clinical_file(org_id,file_id));
+  using (not clinic_cutover.is_legacy_clinical_file(org_id,file_id))
+  with check (not clinic_cutover.is_legacy_clinical_file(org_id,file_id));
 create policy legacy_clinical_trash_browser_api on public.attachment_trash as restrictive for all to anon,authenticated
-  using (not public.is_legacy_clinical_file(org_id,file_id))
-  with check (not public.is_legacy_clinical_file(org_id,file_id));
+  using (not clinic_cutover.is_legacy_clinical_file(org_id,file_id))
+  with check (not clinic_cutover.is_legacy_clinical_file(org_id,file_id));
 
 -- Quota counts stored bytes independently of a profile's document grants.
 create function public.clinic_file_upload_fits(org uuid, incoming bigint, ceiling bigint)
