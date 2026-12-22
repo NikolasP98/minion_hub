@@ -42,17 +42,28 @@ export function loadReception(ctx: ReceptionScope, query: string) {
 
 export function registerArrival(ctx: ReceptionScope, id: string, contactId: string) {
   return withReception(ctx, async (tx) => {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${ctx.tenantId + ':arrival:' + id},0))`,
+    );
+    const [previous] = await tx.execute<{ matches: boolean }>(sql`select
+      actor=${ctx.profileId}::uuid and contact_id=${contactId}::uuid and operation='arrive' matches
+      from public.clinic_arrival_requests where org_id=${ctx.tenantId}::uuid and request_id=${id}::uuid`);
+    if (previous) return previous.matches;
     await tx.execute(sql`insert into public.clinic_arrivals(org_id,id,contact_id,clinic_day,arrived_by)
       select ${ctx.tenantId}::uuid,${id}::uuid,c.id,${today},${ctx.profileId}::uuid
       from public.crm_contacts c where c.org_id=${ctx.tenantId} and c.id=${contactId}::uuid and c.deleted_at is null
         and (not ${ctx.ownerOnly} or c.owner_id=${ctx.profileId}::uuid)
       on conflict do nothing`);
-    const [arrived] = await tx.execute(sql`select 1 from public.clinic_arrivals a
+    const [arrived] = await tx.execute<{ id: string }>(sql`select a.id from public.clinic_arrivals a
       join public.crm_contacts c on c.id=a.contact_id and c.org_id=a.org_id::text
       where a.org_id=${ctx.tenantId}::uuid and a.contact_id=${contactId}::uuid and c.deleted_at is null
         and (not ${ctx.ownerOnly} or c.owner_id=${ctx.profileId}::uuid)
-        and (a.id=${id}::uuid or (a.clinic_day=${today} and a.status='waiting'))`);
-    return Boolean(arrived);
+        and (a.id=${id}::uuid or (a.clinic_day=${today} and a.status='waiting'))
+      order by (a.id=${id}::uuid) desc limit 1`);
+    if (!arrived) return false;
+    await tx.execute(sql`insert into public.clinic_arrival_requests(org_id,request_id,arrival_id,actor,contact_id,operation)
+      values (${ctx.tenantId}::uuid,${id}::uuid,${arrived.id}::uuid,${ctx.profileId}::uuid,${contactId}::uuid,'arrive')`);
+    return true;
   });
 }
 

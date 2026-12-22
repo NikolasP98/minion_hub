@@ -31,6 +31,7 @@ language sql stable security definer set search_path = pg_catalog, public as $$
   join clinic_cutover.records r on r.org_id=g.org_id and r.snapshot_id=g.snapshot_id and r.source_table=g.source_table and r.source_key=g.source_key
   join clinic_cutover.draft_index d on d.org_id=g.org_id and d.snapshot_id=g.snapshot_id and d.source_key=g.source_key
   where g.org_id::text=current_setting('app.current_org_id',true)
+    and public.clinic_runtime_admitted(g.org_id)
     and g.profile_id::text=current_setting('app.current_profile_id',true)
   order by s.source_cutoff desc,d.source_key
   limit 100

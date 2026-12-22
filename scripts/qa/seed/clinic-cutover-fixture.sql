@@ -15,7 +15,7 @@ create table public.organization_members (
   primary key(organization_id,profile_id)
 );
 create table public.crm_contacts (
-  id uuid primary key,org_id text not null,display_name text,owner_id uuid,deleted_at timestamptz
+  id uuid primary key,org_id text not null,display_name text,owner_id uuid,deleted_at timestamptz,custom_fields jsonb default '{}'::jsonb
 );
 create table public.pos_tickets (id uuid primary key,org_id text not null,metadata jsonb not null);
 create table public.pos_payments (

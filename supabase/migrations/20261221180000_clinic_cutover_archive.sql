@@ -45,7 +45,9 @@ left join lateral (
   from clinic_cutover.records p
   where p.org_id=d.org_id and p.snapshot_id=d.snapshot_id and p.source_table='public.paciente'
     and p.payload->>'tipo_documento'=d.payload->'contenido'->'paciente'->>'tipo_documento'
-    and p.payload->>'numero_documento'=nullif(d.payload->'contenido'->'paciente'->>'numero_documento','')
+    and p.payload->>'numero_documento'=d.payload->'contenido'->'paciente'->>'numero_documento'
+    and nullif(btrim(d.payload->'contenido'->'paciente'->>'numero_documento'),'') is not null
+    and nullif(btrim(d.payload->'contenido'->'paciente'->>'tipo_documento'),'') is not null
 ) matched on true
 where d.source_table='public.consulta_borrador';
 revoke all on clinic_cutover.draft_index from public, anon, authenticated, service_role, app_ledger;
@@ -74,12 +76,39 @@ alter table public.clinic_payment_allocations enable row level security;
 alter table public.clinic_payment_allocations force row level security;
 revoke all on public.clinic_payment_allocations from public, anon, authenticated, service_role, app_ledger;
 
+create table clinic_cutover.projection_receipts (
+  org_id uuid not null,
+  snapshot_id uuid not null,
+  projection_digest text not null check (projection_digest ~ '^[0-9a-f]{64}$'),
+  target_digest text not null check (target_digest ~ '^[0-9a-f]{64}$'),
+  projected_rows integer not null check (projected_rows >= 0),
+  verified_at timestamptz not null default now(),
+  primary key(org_id,snapshot_id),
+  foreign key(org_id,snapshot_id) references clinic_cutover.snapshots(org_id,id)
+);
+create table clinic_cutover.release_events (
+  org_id uuid not null,
+  request_id uuid not null,
+  snapshot_id uuid not null,
+  action text not null check(action in ('publish','withdraw')),
+  projection_digest text not null,
+  recorded_at timestamptz not null default now(),
+  primary key(org_id,request_id),
+  foreign key(org_id,snapshot_id) references clinic_cutover.projection_receipts(org_id,snapshot_id)
+);
+alter table clinic_cutover.projection_receipts enable row level security;
+alter table clinic_cutover.projection_receipts force row level security;
+alter table clinic_cutover.release_events enable row level security;
+alter table clinic_cutover.release_events force row level security;
+revoke all on clinic_cutover.projection_receipts,clinic_cutover.release_events
+  from public,anon,authenticated,service_role,app_ledger;
+
 -- This pointer is deliberately independent of ingest. An old restore can be
 -- rehearsed or archived without making it the live allocation read model.
 create table public.clinic_allocation_releases (
   org_id uuid primary key,
   snapshot_id uuid not null,
-  foreign key (org_id,snapshot_id) references clinic_cutover.snapshots(org_id,id)
+  foreign key (org_id,snapshot_id) references clinic_cutover.projection_receipts(org_id,snapshot_id)
 );
 alter table public.clinic_allocation_releases enable row level security;
 alter table public.clinic_allocation_releases force row level security;

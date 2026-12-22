@@ -177,9 +177,11 @@ async function main() {
           'sameSale',coalesce(p.id_venta=d.id_venta,false))), '[]') from public.asignacion_pago a
           left join public.pago p using(id_pago) left join public.detalle_venta d using(id_detalle_venta)),
         'drafts', (select jsonb_build_object('count', count(*),
-          'byDocument', count(*) filter (where exists (select 1 from public.paciente p where
+          'byDocument', count(*) filter (where (select count(*) from public.paciente p where
             p.numero_documento=b.contenido->'paciente'->>'numero_documento' and
-            p.tipo_documento=b.contenido->'paciente'->>'tipo_documento')))
+            nullif(btrim(b.contenido->'paciente'->>'numero_documento'),'') is not null and
+            p.tipo_documento=b.contenido->'paciente'->>'tipo_documento' and
+            nullif(btrim(b.contenido->'paciente'->>'tipo_documento'),'') is not null)=1))
           from public.consulta_borrador b),
         'journalRows', (select count(*) from public.solicitud_comercial),
         'otherAllocations', jsonb_build_object(
