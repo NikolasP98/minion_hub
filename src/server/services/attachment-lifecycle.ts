@@ -187,6 +187,24 @@ export async function registerAttachmentInTx(
       },
     });
 }
+export async function canReadClinicalAttachment(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  access: AttachmentAccess,
+  fileId: string,
+) {
+  requireAccessIdentity(ctx, access);
+  const crm = access.modules.crm;
+  if (!crm?.view) return false;
+  const [decision] = await tx.execute<{ allowed: boolean }>(sql`
+    select exists(select from public.crm_contacts c where c.org_id=${ctx.tenantId}
+      and c.id=public.legacy_clinical_file_contact(${ctx.tenantId},${fileId})
+      and c.deleted_at is null
+      and (${crm.ownerId ?? null}::uuid is null or c.owner_id=${crm.ownerId ?? null}::uuid)) allowed
+  `);
+  return decision?.allowed === true;
+}
+
 export async function canReadAttachmentFile(
   tx: CoreTx,
   ctx: CoreCtx,
@@ -195,18 +213,7 @@ export async function canReadAttachmentFile(
 ) {
   requireAccessIdentity(ctx, access);
   if (locked.state?.state === 'deleting') return false;
-  if (locked.clinical) {
-    const crm = access.modules.crm;
-    if (!crm?.view) return false;
-    // Check the current file grant and CRM owner visibility in one snapshot.
-    const [decision] = await tx.execute<{ allowed: boolean }>(sql`
-      select exists(select from public.crm_contacts c where c.org_id=${ctx.tenantId}
-        and c.id=public.legacy_clinical_file_contact(${ctx.tenantId},${locked.file.id})
-        and c.deleted_at is null
-        and (${crm.ownerId ?? null}::uuid is null or c.owner_id=${crm.ownerId ?? null}::uuid)) allowed
-    `);
-    return decision?.allowed === true;
-  }
+  if (locked.clinical) return canReadClinicalAttachment(tx, ctx, access, locked.file.id);
   if (!locked.refs.length) {
     if (!locked.state && isManagedAttachment(locked)) return false;
     const modules = locked.state?.accessModules;

@@ -16,6 +16,7 @@ import {
   runWorkflow,
 } from '../src/server/services/clinic-workflows/service';
 import * as coreContext from '../src/server/auth/core-ctx';
+import { runWithRequestCapabilities } from '../src/server/auth/effective-authority';
 import { s3Driver } from '../src/server/storage/drivers/s3';
 import { GET as rawFile } from '../src/routes/api/files/[id]/raw/+server';
 import { GET as listFilesRoute } from '../src/routes/api/files/+server';
@@ -123,6 +124,10 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
     await db`insert into organizations values (${legacyOrg},'business','active')`;
     await db`insert into clinic_cutover.runtime_enablement values (${legacyOrg},true,true,'synthetic')`;
     await db`insert into organization_members values (${legacyOrg},${doctor}),(${legacyOrg},${cashier})`;
+    await db`insert into public.member_roles(org_id,profile_id,role_key) values
+      (${legacyOrg},${doctor},'staff'),(${legacyOrg},${cashier},'staff')`;
+    await db`insert into public.permission_rules(org_id,role_key,module,can_view,if_owner)
+      values (${legacyOrg},'staff','crm',true,false)`;
     await db`insert into clinic_workflow_staff(org_id,profile_id,role)
       values (${legacyOrg},${doctor},'doctor'),(${legacyOrg},${cashier},'cashier')`;
     await db`insert into crm_contacts(id,org_id,display_name,owner_id) values
@@ -851,7 +856,93 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
       filter.mockRestore();
       sign.mockRestore();
     }
-  });
+  }, 20_000);
+
+  it('rechecks committed CRM authority at delivery and retains the request ceiling', async () => {
+    const auth = vi.spyOn(coreContext, 'getCoreCtx').mockResolvedValue(scope(doctor, legacyOrg));
+    const sign = vi
+      .spyOn(s3Driver, 'getSignedUrl')
+      .mockResolvedValue('https://storage.invalid/fixture');
+    const { resolveCommittedBrowserCapabilities } =
+      await import('../src/server/services/rbac.service');
+    const update = (view: boolean, ownerOnly: boolean) => db`
+      update public.permission_rules set can_view=${view},if_owner=${ownerOnly}
+      where org_id=${legacyOrg} and role_key='staff' and module='crm'`;
+    const setOwner = (owner: string) =>
+      db`update public.crm_contacts set owner_id=${owner} where id=${legacyContact}`;
+    const locals = {
+      user: { supabaseId: doctor, role: 'user' },
+      tenantCtx: { tenantId: legacyOrg },
+    } as unknown as App.Locals;
+    await db`insert into clinic_cutover.legacy_file_grants values (${legacyOrg},${legacyFile},${doctor})`;
+    try {
+      for (const scenario of [
+        {
+          name: 'revoked CRM view',
+          before: false,
+          owner: cashier,
+          after: () => update(false, false),
+        },
+        {
+          name: 'tightened CRM owner scope',
+          before: false,
+          owner: cashier,
+          after: () => update(true, true),
+        },
+        {
+          name: 'admitted owner scope survives a later broader role',
+          before: true,
+          owner: doctor,
+          after: async () => {
+            await update(true, false);
+            await setOwner(cashier);
+          },
+        },
+      ]) {
+        await update(true, scenario.before);
+        await setOwner(scenario.owner);
+        const admitted = await client.transaction(
+          (tx) => resolveCommittedBrowserCapabilities(tx, legacyOrg, doctor),
+          { isolationLevel: 'repeatable read', accessMode: 'read only' },
+        );
+        expect(admitted?.capabilities.can('crm', 'view')).toBe(true);
+        const cancel = vi.fn();
+        const fetchBlob = vi.fn<typeof fetch>().mockImplementationOnce(async () => {
+          await scenario.after();
+          return new Response(new ReadableStream({ cancel }));
+        });
+        const response = await runWithRequestCapabilities(
+          {
+            orgId: legacyOrg,
+            profileId: doctor,
+            capabilities: admitted!.capabilities,
+          },
+          () =>
+            rawFile({
+              locals,
+              params: { id: legacyFile },
+              fetch: fetchBlob,
+            } as unknown as Parameters<typeof rawFile>[0]),
+        );
+        expect(response.status, scenario.name).toBe(404);
+        expect(response.headers.has('location')).toBe(false);
+        expect(fetchBlob).toHaveBeenCalledOnce();
+        expect(cancel).toHaveBeenCalledOnce();
+        expect(
+          await db`select 1 from clinic_cutover.legacy_file_grants
+          where org_id=${legacyOrg} and file_id=${legacyFile} and profile_id=${doctor}`,
+        ).toHaveLength(1);
+      }
+      expect(sign.mock.calls.map(([, ttl]) => ttl)).toEqual([60, 60, 60]);
+    } finally {
+      await update(true, false);
+      await setOwner(doctor);
+      await db`delete from clinic_cutover.legacy_file_grants
+        where org_id=${legacyOrg} and file_id=${legacyFile} and profile_id=${doctor}`;
+      auth.mockRestore();
+      sign.mockRestore();
+    }
+  }, 20_000);
 
   it('verifies new PDF classification, original attachment and readback in the import transaction', async () => {
     const file = { fileId: randomUUID(), contactId: legacyContact, sizeBytes: 10 };
