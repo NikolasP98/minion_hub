@@ -16,6 +16,7 @@
  */
 import { createHash } from 'node:crypto';
 import { and, asc, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
+import { pendingBookingStockBasisInTx, settleStockWorkInTx } from './stock-work-intents.service';
 import {
   bookingDayCutoff,
   CLOCK_SOURCE_STATUSES,
@@ -118,7 +119,7 @@ async function completionFactsInTx(tx: CoreTx, ctx: CoreCtx, bookingId: string, 
     .limit(1);
   const [booking] = await (lock ? bookingQuery.for('update') : bookingQuery);
   if (!booking) return null;
-  const open = await tx
+  let open = await tx
     .select({
       id: stkAccruals.id,
       itemId: stkAccruals.itemId,
@@ -157,6 +158,45 @@ async function completionFactsInTx(tx: CoreTx, ctx: CoreCtx, bookingId: string, 
         .orderBy(asc(stkConsumption.itemId))
     : [];
   const entry = await findEntryBySourceInTx(tx, ctx, 'booking', booking.id);
+  let pendingBasis = false;
+  if (!open.length && !entry && isLiveBookingStatus(booking.status)) {
+    const [previous] = await tx
+      .select({ id: stkAccruals.id })
+      .from(stkAccruals)
+      .where(
+        and(
+          eq(stkAccruals.orgId, orgId),
+          eq(stkAccruals.source, 'booking'),
+          eq(stkAccruals.sourceId, booking.id),
+        ),
+      )
+      .limit(1);
+    const basis = !previous ? await pendingBookingStockBasisInTx(tx, ctx, booking) : null;
+    if (basis?.rows.length) {
+      const display = await tx
+        .select({ id: stkItems.id, ...itemDisplay })
+        .from(stkItems)
+        .where(
+          and(
+            eq(stkItems.orgId, orgId),
+            inArray(
+              stkItems.id,
+              basis.rows.map((row) => row.itemId),
+            ),
+          ),
+        );
+      const items = new Map(display.map((item) => [item.id, item]));
+      if (basis.rows.every((row) => items.has(row.itemId))) {
+        open = basis.rows.map((row, index) => ({
+          ...items.get(row.itemId)!,
+          ...row,
+          id: `pending:${basis.revision}:${index}`,
+          updatedAt: basis.updatedAt,
+        }));
+        pendingBasis = true;
+      }
+    }
+  }
   const saleMark = await liveSaleMarkInTx(tx, orgId, booking.id);
   const warehouseId = open[0]?.warehouseId ?? (await defaultWarehouseInTx(tx, orgId));
   const checkpoints =
@@ -196,7 +236,7 @@ async function completionFactsInTx(tx: CoreTx, ctx: CoreCtx, bookingId: string, 
       : null,
   ]);
   const revision = `${REVISION_VERSION}.${createHash('sha256').update(canonical).digest('hex')}`;
-  return { booking, open, defaults, saleMark, warehouseId, checkpoints, revision };
+  return { booking, open, defaults, saleMark, warehouseId, checkpoints, revision, pendingBasis };
 }
 
 /** One owned REPEATABLE READ READ ONLY transaction (same pattern as `withMovementSnapshot`). */
@@ -309,10 +349,18 @@ export function completeBooking(
     const { booking } = f;
     if (booking.status !== 'completed')
       await setBookingStatusInTx(tx, ctx, booking.id, 'completed', { actor: input.actor });
-    return realizeAccrualsInTx(tx, ctx, guard, {
+    const result = await realizeAccrualsInTx(tx, ctx, guard, {
       source: 'booking',
       sourceId: booking.id,
-      lines: input.lines ?? null,
+      lines:
+        input.lines ??
+        (f.pendingBasis
+          ? f.open.map((row) => ({
+              itemId: row.itemId,
+              qty: Number(row.qty),
+              qtyConsumption: Number(row.qtyConsumption),
+            }))
+          : null),
       ...(input.expectedCheckpointItems
         ? { expectedCheckpointItems: input.expectedCheckpointItems }
         : {}),
@@ -322,6 +370,16 @@ export function completeBooking(
       note: `Booking: ${booking.title}`,
       actor: input.actor,
     });
+    await settleStockWorkInTx(
+      tx,
+      ctx,
+      'booking',
+      booking.id,
+      result.stockWarning ? 'blocked' : 'settled',
+      result.stockWarning?.code ?? null,
+      'booking_accrue',
+    );
+    return result;
   });
 }
 
@@ -355,6 +413,15 @@ export function completeBookingByStatus(
       note: `Booking: ${booking.title}`,
       actor: input.actor,
     });
+    await settleStockWorkInTx(
+      tx,
+      ctx,
+      'booking',
+      booking.id,
+      r.stockWarning ? 'blocked' : 'settled',
+      r.stockWarning?.code ?? null,
+      'booking_accrue',
+    );
     return { booking, stockWarning: r.stockWarning };
   });
 }

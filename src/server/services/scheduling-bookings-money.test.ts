@@ -1,3 +1,4 @@
+import '$server/test-utils/stock-work-unit-boundary';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockDb } from '$server/test-utils/mock-db';
 import { PosError } from './pos/errors';
@@ -9,7 +10,8 @@ const { getGrant, getPlan, captureException } = vi.hoisted(() => ({
 }));
 vi.mock('./pos-packages.service', () => ({ getGrant }));
 vi.mock('./pos-accounts.service', () => ({ getPlan }));
-vi.mock('./stock-accruals.service', () => ({ accrualSummaryForSources: async () => [] }));
+vi.mock('./stock-accruals.service', () => ({
+  planBookingAccrualSnapshotInTx: async () => [], accrualSummaryForSources: async () => [] }));
 vi.mock('./tag-links.service', () => ({
   getTagLinks: async () => new Map(),
   getContactTagsBulk: async () => new Map(),

@@ -91,6 +91,12 @@ export async function openCompletionNativeChild(): Promise<CompletionNativeChild
       alter table public.profiles add column if not exists deletion_pending boolean not null default false`);
     await assertOperatorNativeAuthFixture(owner, identity);
     await applyMigrationsAfterBaseline(owner);
+    // The queue is exercised by prospective stock admission. Its existing
+    // 20261023010000 runtime column postdates this schema-only baseline;
+    // unrelated Pulse tables/providers are outside this native fixture.
+    await owner.unsafe(
+      'alter table public.bg_jobs add column if not exists next_attempt_at bigint',
+    );
     await owner.unsafe(`alter table public.doc_audit_log
       add column if not exists simulation_role_key text,
       add column if not exists simulation_generation uuid`);
