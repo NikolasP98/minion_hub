@@ -92,11 +92,11 @@ export interface LockedAttachmentFile {
   file: AttachmentFile;
   refs: AttachmentObjectRef[];
   state?: AttachmentState;
-  clinicalContact?: string;
+  clinical: boolean;
 }
 /** One order for all writers/readers: object rows, file rows, state/links.
  * Snapshot changes while acquiring the file lock restart the entire transaction.
- * Storage calls are deliberately outside this callback. */
+ * Perform storage network requests outside this callback. */
 export async function withLockedAttachmentFile<T>(
   ctx: CoreCtx,
   fileId: string,
@@ -129,11 +129,16 @@ export async function withLockedAttachmentFile<T>(
           throw new AttachmentError('not_found', 'file identity mismatch');
         const [classification] =
           ctx.tenantId === LEGACY_CLINICAL_FILE_ORG
-            ? await tx.execute<{ contact: string | null }>(
-                sql`select public.legacy_clinical_file_contact(${ctx.tenantId},${fileId}) contact`,
+            ? await tx.execute<{ clinical: boolean }>(
+                sql`select public.is_legacy_clinical_file(${ctx.tenantId},${fileId}) clinical`,
               )
             : [];
-        return fn(tx, { file, refs, state, clinicalContact: classification?.contact ?? undefined });
+        return fn(tx, {
+          file,
+          refs,
+          state,
+          clinical: ctx.tenantId === LEGACY_CLINICAL_FILE_ORG && classification?.clinical !== false,
+        });
       });
     } catch (error) {
       if (!(error instanceof ChangedLinks)) throw error;
@@ -141,8 +146,9 @@ export async function withLockedAttachmentFile<T>(
   }
   throw new AttachmentError('busy', 'attachment links changed; retry the request');
 }
-export function isManagedAttachment({ file, refs, state }: LockedAttachmentFile) {
+export function isManagedAttachment({ file, refs, state, clinical }: LockedAttachmentFile) {
   return (
+    clinical ||
     !!state ||
     refs.length > 0 ||
     file.category === 'attachment' ||
@@ -159,7 +165,7 @@ export async function registerAttachmentInTx(
   refs: readonly AttachmentObjectRef[] = locked.refs,
 ) {
   requireActiveFile(locked);
-  if (locked.clinicalContact) throw new AttachmentError('not_found', 'file not found');
+  if (locked.clinical) throw new AttachmentError('not_found', 'file not found');
   const accessModules = refs.length
     ? [...new Set(refs.map((ref) => ATTACHMENT_OBJECT_MODULE[ref.objectType]))]
     : (locked.state?.accessModules ?? []);
@@ -189,17 +195,21 @@ export async function canReadAttachmentFile(
 ) {
   requireAccessIdentity(ctx, access);
   if (locked.state?.state === 'deleting') return false;
-  if (locked.clinicalContact)
-    return canAccessAttachmentObject(
-      tx,
-      ctx,
-      access,
-      {
-        objectType: 'crm_contact',
-        objectId: locked.clinicalContact,
-      },
-      'view',
+  if (locked.clinical) {
+    const [grant] = await tx.execute<{ contact: string | null }>(
+      sql`select public.legacy_clinical_file_contact(${ctx.tenantId},${locked.file.id}) contact`,
     );
+    return (
+      !!grant?.contact &&
+      canAccessAttachmentObject(
+        tx,
+        ctx,
+        access,
+        { objectType: 'crm_contact', objectId: grant.contact },
+        'view',
+      )
+    );
+  }
   if (!locked.refs.length) {
     if (!locked.state && isManagedAttachment(locked)) return false;
     const modules = locked.state?.accessModules;
@@ -394,7 +404,7 @@ export async function deleteManagedAttachment(
   requireAccessIdentity(ctx, access);
   requireAnyAttachmentCapability(access, 'edit');
   const key = await withLockedAttachmentFile(ctx, fileId, [], async (tx, locked) => {
-    if (locked.clinicalContact) throw new AttachmentError('not_found', 'file not found');
+    if (locked.clinical) throw new AttachmentError('not_found', 'file not found');
     if (locked.state?.state === 'deleting') {
       if (locked.state.deleteRequestedBy !== access.profileId)
         throw new AttachmentError('not_found', 'file not found');

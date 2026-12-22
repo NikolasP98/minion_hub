@@ -618,6 +618,52 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
       expect(fetchBlob).toHaveBeenCalledTimes(1);
       expect(sign).toHaveBeenCalledTimes(1);
 
+      // Stop the actual route after it has loaded the file and links but before
+      // it reads the current grant. Revocation must never select the redirect.
+      const grantDoctor = () => db`insert into clinic_cutover.legacy_file_grants
+        values (${legacyOrg},${legacyFile},${doctor})`;
+      const revokeDoctor = () => db`delete from clinic_cutover.legacy_file_grants
+        where org_id=${legacyOrg} and file_id=${legacyFile} and profile_id=${doctor}`;
+      await grantDoctor();
+      const blockedRequest = await db.begin(async (tx) => {
+        await tx`lock public.attachment_file_state in access exclusive mode`;
+        const response = Promise.resolve(raw(treating));
+        const start = Date.now();
+        while (
+          !(
+            await tx`select 1 from pg_locks
+          where relation='public.attachment_file_state'::regclass and not granted`
+          ).length
+        ) {
+          if (Date.now() - start > 3000)
+            throw new Error('Download did not reach the fixture barrier');
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        await tx`delete from clinic_cutover.legacy_file_grants
+          where org_id=${legacyOrg} and file_id=${legacyFile} and profile_id=${doctor}`;
+        return { response };
+      });
+      const denied = await blockedRequest.response;
+      expect(denied.status).toBe(404);
+      expect(denied.headers.has('location')).toBe(false);
+      expect(sign).toHaveBeenCalledTimes(1);
+      expect(fetchBlob).toHaveBeenCalledTimes(1);
+
+      // A later revocation can occur after the server-only fetch has begun.
+      // It must cancel the body and keep it behind the authenticated route.
+      await grantDoctor();
+      const cancel = vi.fn();
+      fetchBlob.mockImplementationOnce(async () => {
+        await revokeDoctor();
+        return new Response(new ReadableStream({ cancel }));
+      });
+      const revokedBeforeDelivery = await raw(treating);
+      expect(revokedBeforeDelivery.status).toBe(404);
+      expect(revokedBeforeDelivery.headers.has('location')).toBe(false);
+      expect(await revokedBeforeDelivery.text()).not.toContain('synthetic PDF bytes');
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(sign.mock.calls.map(([, ttl]) => ttl)).toEqual([60, 60]);
+
       const fromBrowser = (tenant: string) =>
         db.begin(async (tx) => {
           await tx`set local role authenticated`;
@@ -634,6 +680,22 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
           public.clinic_file_upload_fits(${other},0,100) wrong_tenant`,
         ).toEqual([{ denied: false, allowed: true, wrong_tenant: false }]);
       });
+      // RLS must still evaluate for browser roles, without admitting either
+      // the private helper or the app-only wrapper as a browser RPC.
+      for (const role of ['anon', 'authenticated']) {
+        expect(
+          await db`select has_schema_privilege(${role},'clinic_cutover','USAGE') private_usage,
+          has_function_privilege(${role},'public.is_legacy_clinical_file(text,text)','EXECUTE') exposed_rpc`,
+        ).toEqual([{ private_usage: false, exposed_rpc: false }]);
+        for (const schema of ['clinic_cutover', 'public']) {
+          await expect(
+            db.begin(async (tx) => {
+              await tx`set local role ${tx(role)}`;
+              await tx`select ${tx(schema)}.is_legacy_clinical_file(${legacyOrg},${legacyFile})`;
+            }),
+          ).rejects.toMatchObject({ code: '42501' });
+        }
+      }
       expect(await fromBrowser(legacyOrg)).toEqual([{ id: ordinaryFile }]);
       expect(await fromBrowser(other)).toEqual([{ id: outsideFile }]);
       expect(await db`select file_id from clinic_cutover.legacy_clinical_files`).toEqual([

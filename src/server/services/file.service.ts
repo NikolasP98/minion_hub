@@ -97,6 +97,20 @@ export async function uploadFile(ctx: CoreCtx, input: FileUploadInput) {
 }
 
 export async function getFileUrl(ctx: CoreCtx, id: string, expiresIn?: number) {
+  if (ctx.tenantId === LEGACY_CLINICAL_FILE_ORG) {
+    try {
+      return await withLockedAttachmentFile(ctx, id, [], async (_tx, locked) => {
+        if (locked.clinical) return null;
+        return {
+          ...locked.file,
+          url: await getStorage().getSignedUrl(locked.file.b2FileKey, expiresIn),
+        };
+      });
+    } catch (cause) {
+      if (cause instanceof AttachmentError && cause.code === 'not_found') return null;
+      throw cause;
+    }
+  }
   const rows = await withOrgCore(ctx, (tx) =>
     tx
       .select()
@@ -171,19 +185,26 @@ export async function getAuthorizedFileUrl(
   access: AttachmentAccess,
   expiresIn?: number,
 ) {
-  const result = await withLockedAttachmentFile(ctx, id, [], async (tx, locked) => {
+  return withLockedAttachmentFile(ctx, id, [], async (tx, locked) => {
     const attachmentManaged = isManagedAttachment(locked);
     if (attachmentManaged) await requireReadableAttachmentFile(tx, ctx, access, locked);
-    return { ...locked.file, attachmentManaged, clinical: !!locked.clinicalContact };
+    // Keep the file locked while signing an ordinary URL. Classification
+    // writers take the same lock and cannot change modes before admission.
+    const url = locked.clinical
+      ? clinicalFileUrl(id)
+      : await getStorage().getSignedUrl(locked.file.b2FileKey, attachmentManaged ? 900 : expiresIn);
+    return { ...locked.file, attachmentManaged, clinical: locked.clinical, url };
   });
-  const url = result.clinical
-    ? clinicalFileUrl(id)
-    : await getStorage().getSignedUrl(result.b2FileKey, result.attachmentManaged ? 900 : expiresIn);
-  return { ...result, url };
 }
 export const clinicalFileUrl = (id: string) => `/api/files/${encodeURIComponent(id)}/raw`;
 
-export async function streamClinicalFile(key: string, requestFetch: typeof fetch) {
+export async function streamClinicalFile(
+  ctx: CoreCtx,
+  id: string,
+  key: string,
+  getAccess: () => Promise<AttachmentAccess>,
+  requestFetch: typeof fetch,
+) {
   let upstream: Response;
   try {
     upstream = await requestFetch(await getStorage().getSignedUrl(key, 60), {
@@ -194,7 +215,23 @@ export async function streamClinicalFile(key: string, requestFetch: typeof fetch
   } catch {
     throw new AttachmentError('not_found', 'file not found');
   }
-  if (!upstream.ok || !upstream.body) throw new AttachmentError('not_found', 'file not found');
+  if (!upstream.ok || !upstream.body) {
+    await upstream.body?.cancel().catch(() => {});
+    throw new AttachmentError('not_found', 'file not found');
+  }
+  // The storage fetch can outlast a grant. Reauthorize against a fresh
+  // database read before leaking any bytes or response headers.
+  try {
+    const access = await getAccess();
+    await withLockedAttachmentFile(ctx, id, [], async (tx, locked) => {
+      if (!locked.clinical || locked.file.b2FileKey !== key)
+        throw new AttachmentError('not_found', 'file not found');
+      await requireReadableAttachmentFile(tx, ctx, access, locked);
+    });
+  } catch (cause) {
+    await upstream.body.cancel().catch(() => {});
+    throw cause;
+  }
   return new Response(upstream.body, {
     headers: {
       'Content-Type': 'application/pdf',
