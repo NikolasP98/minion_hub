@@ -19,6 +19,13 @@ vi.mock('$server/auth/core-ctx', () => ({
 vi.mock('$server/auth/scheduling-read', () => ({
   requireSchedulingRead: async (locals: { ctx: unknown }) => locals.ctx,
 }));
+vi.mock('../../routes/api/gateway/_shared/action-auth', () => ({
+  requireAssistantCapability: async (locals: { ctx: { profileId: string } }) => ({
+    ctx: locals.ctx,
+    principalId: locals.ctx.profileId,
+  }),
+  agentActor: async (id: string) => ({ id, name: 'Agent' }),
+}));
 vi.mock('$server/services/modules.service', () => ({ isModuleEnabled: async () => true }));
 vi.mock('$server/services/rbac.service', () => ({
   hasOrgCapability: async () => true,
@@ -30,6 +37,7 @@ import { createEntry, submitEntry } from './stock.service';
 import { accrueConsumption } from './stock-accruals.service';
 import * as scheduling from '../../routes/api/scheduling/bookings/[id]/complete/+server';
 import * as pos from '../../routes/api/pos/appointments/[id]/complete/+server';
+import * as gateway from '../../routes/api/gateway/actions/booking-complete/+server';
 import * as bookingRoute from '../../routes/api/scheduling/bookings/[id]/+server';
 import {
   openCompletionNativeChild,
@@ -166,7 +174,8 @@ async function preview(w: World, route: Route = scheduling as Route) {
     completionRevision: string;
     productId: string;
     noRecipe: boolean;
-    accruals: { itemId: string; qtyConsumption: number }[];
+    accruals: { itemId: string; qty: number; qtyConsumption: number }[];
+    sold: { units: number; usedElsewhere: Record<string, number> } | null;
   };
 }
 
@@ -425,7 +434,7 @@ const binQty = async (w: World) =>
   );
 
 /** A submitted sale whose service line charges the booking (`linked` false: a bundle line). */
-async function chargeOnSale(w: World, linked = true) {
+async function chargeOnSale(w: World, linked = true, qty = 1) {
   const [shift] =
     await owner`insert into public.pos_shifts(org_id,status,opened_by) values (${w.org},'open',${w.boss}) returning id`;
   const [ticket] =
@@ -433,7 +442,7 @@ async function chargeOnSale(w: World, linked = true) {
       values (${w.org}, 'POS-U-1', ${shift!.id}, 1150, 1150, ${w.boss}) returning id, human_id`;
   const [line] =
     await owner`insert into public.pos_ticket_lines(org_id,ticket_id,kind,fin_product_id,booking_id,description,qty,unit_price,total)
-      values (${w.org}, ${ticket!.id}, 'service', ${w.PA}, ${linked ? w.booking : null}, 'Lips A', 1, 1150, 1150) returning id`;
+      values (${w.org}, ${ticket!.id}, 'service', ${w.PA}, ${linked ? w.booking : null}, 'Lips A', ${qty}, 1150, ${1150 * qty}) returning id`;
   return {
     ticketId: String(ticket!.id),
     humanId: String(ticket!.human_id),
@@ -590,5 +599,157 @@ describe('undo a completion against PostgreSQL', () => {
     expect(((await res.json()) as { error: string }).error).toBe('issued_at_sale');
     expect(await facts(w)).toEqual(before);
     expect(await binQty(w)).toBe(4);
+  });
+});
+
+describe('a completion proposes the quantity sold against PostgreSQL', () => {
+  /** Another appointment of the same client for the same service, optionally tied to a sale line. */
+  async function sibling(w: World, lineId: string | null): Promise<World> {
+    const [b] =
+      await owner`insert into public.sched_bookings(org_id,uid,event_type_id,resource_id,start_time,end_time,status,title,product_id,metadata)
+        select org_id, ${randomUUID()}, event_type_id, resource_id, now() + interval '1 day', now() + interval '25 hours', 'accepted', 'Lips A again', product_id,
+          ${owner.json(lineId ? { followUpOf: { lineId } } : {})}
+        from public.sched_bookings where id = ${w.booking} returning id`;
+    const booking = String(b!.id);
+    await accrueConsumption(w.ctx, { source: 'booking', sourceId: booking, finProductId: w.PA });
+    return { ...w, booking };
+  }
+  const proposed = async (w: World, route?: Route) => {
+    const p = await preview(w, route);
+    return { n: p?.accruals.map((a) => a.qtyConsumption), sold: p?.sold };
+  };
+  const confirmAs = async (w: World, qty: number) => {
+    const p = await preview(w);
+    const lines = qty > 0 ? [{ itemId: w.A, qty, qtyConsumption: qty }] : [];
+    const res = await scheduling.POST(
+      event(w, 'POST', { completionRevision: p?.completionRevision, lines }),
+    );
+    expect(res.status).toBe(200);
+  };
+  const askGateway = (w: World, body: object) =>
+    gateway.POST({
+      ...(event(w, 'POST', { bookingId: w.booking, ...body }) as object),
+      url: new URL('http://hub.test/api/gateway/actions/booking-complete'),
+    } as never);
+
+  it('created, charged with quantity 2, completed: every entry point proposes 2 and issues 2 once', async () => {
+    const w = await world();
+    expect(await proposed(w)).toEqual({ n: [1], sold: null }); // never charged: as before
+    const before = await preview(w);
+    await chargeOnSale(w, true, 2);
+    const want = { n: [2], sold: { units: 2, usedElsewhere: {} } };
+    expect(await proposed(w)).toEqual(want);
+    expect(await proposed(w, pos as Route)).toEqual(want);
+    // The window opened before the charge showed 1: it cannot complete on that.
+    const old = await scheduling.POST(
+      event(w, 'POST', { completionRevision: before?.completionRevision, lines: null }),
+    );
+    expect(old.status).toBe(409);
+    // The agent confirms without lines: "as proposed".
+    const asked = (await (await askGateway(w, { confirm: false })).json()) as {
+      preview: { completionRevision: string; accruals: { qtyConsumption: number }[] };
+    };
+    expect(asked.preview.accruals.map((a) => a.qtyConsumption)).toEqual([2]);
+    const done = await askGateway(w, {
+      confirm: true,
+      completionRevision: asked.preview.completionRevision,
+    });
+    expect(done.status).toBe(200);
+    expect(await facts(w)).toMatchObject({ entries: ['submitted'], ledger: [[w.A, -2]] });
+    expect(await binQty(w)).toBe(3);
+  });
+
+  it('two sold, one used per visit: the follow-up of that sale proposes only what is left', async () => {
+    const w = await world();
+    const sale = await chargeOnSale(w, true, 2);
+    const again = await sibling(w, sale.lineId);
+    expect((await proposed(again)).n).toEqual([2]); // both still unused
+    await confirmAs(w, 1); // staff correct the first visit to the one syringe used
+    expect(await proposed(again)).toEqual({
+      n: [1],
+      sold: { units: 2, usedElsewhere: { [w.A]: 1 } },
+    });
+    await confirmAs(again, 1);
+    expect(await binQty(w)).toBe(3);
+    const third = await sibling(w, sale.lineId);
+    expect((await proposed(third)).n).toEqual([0]);
+    // Confirming "as proposed" issues nothing more.
+    const p = await preview(third);
+    await scheduling.POST(event(third, 'POST', { completionRevision: p?.completionRevision }));
+    expect((await facts(third)).entries).toEqual([]);
+    expect(await binQty(w)).toBe(3);
+  });
+
+  it('a follow-up of a sale whose supplies left with it proposes nothing more', async () => {
+    const w = await world();
+    // A bundle charged without an appointment issues at the sale (spec 133).
+    await owner`insert into public.fin_product_components(org_id,bundle_product_id,child_product_id,qty)
+      values (${w.org}, ${w.PA}, ${w.PB}, 1)`;
+    const sale = await chargeOnSale(w, false, 2);
+    const e = await createEntry(
+      w.ctx,
+      { type: 'issue', lines: [{ itemId: w.A, qty: 2, fromWarehouseId: w.wh }] },
+      actor(w.boss),
+    );
+    await submitEntry(w.ctx, e.id, actor(w.boss));
+    await owner`update public.pos_tickets set stock_entry_id = ${e.id} where id = ${sale.ticketId}`;
+    expect(await proposed(await sibling(w, sale.lineId))).toEqual({
+      n: [0],
+      sold: { units: 2, usedElsewhere: { [w.A]: 2 } },
+    });
+  });
+
+  it('undoing the other visit gives its units back to the proposal', async () => {
+    const w = await world();
+    const sale = await chargeOnSale(w, true, 2);
+    const again = await sibling(w, sale.lineId);
+    await confirmAs(again, 1);
+    expect((await proposed(w)).n).toEqual([1]);
+    expect((await scheduling.DELETE(event(again, 'DELETE'))).status).toBe(200);
+    expect((await proposed(w)).n).toEqual([2]);
+  });
+
+  it('an edited sale is followed; a void sale, another service, an instalment or a package session is not', async () => {
+    const w = await world();
+    const { ticketId, lineId } = await chargeOnSale(w, true, 2);
+    const set = (patch: postgres.Row) =>
+      owner`update public.pos_ticket_lines set ${owner(patch)} where id = ${lineId}`;
+    const today = { n: [1], sold: null };
+    await set({ qty: 3 });
+    expect((await proposed(w)).n).toEqual([3]);
+    await set({ qty: 1 });
+    expect(await proposed(w)).toEqual(today);
+    await set({ qty: 2, fin_product_id: w.PB });
+    expect(await proposed(w)).toEqual(today);
+    await set({ fin_product_id: w.PA, plan_id: randomUUID() });
+    expect(await proposed(w)).toEqual(today);
+    await set({ plan_id: null, redemption_id: randomUUID() });
+    expect(await proposed(w)).toEqual(today);
+    await set({ redemption_id: null });
+    expect((await proposed(w)).n).toEqual([2]);
+    await owner`update public.pos_tickets set status = 'void' where id = ${ticketId}`;
+    expect(await proposed(w)).toEqual(today);
+  });
+
+  it('a reservation already at the sold quantity, or set by hand, is not multiplied', async () => {
+    const w = await world();
+    const reserve = (qtyConsumption: number) =>
+      accrueConsumption(w.ctx, {
+        source: 'booking',
+        sourceId: w.booking,
+        finProductId: w.PA,
+        lines: [{ itemId: w.A, qtyConsumption }],
+      });
+    await chargeOnSale(w, true, 2);
+    await reserve(2); // what scheduling a sold line already reserves
+    expect((await proposed(w)).n).toEqual([2]);
+    await reserve(0.5);
+    expect(await proposed(w)).toEqual({ n: [0.5], sold: { units: 2, usedElsewhere: {} } });
+  });
+
+  it('an untied second appointment keeps its own default', async () => {
+    const w = await world();
+    await chargeOnSale(w, true, 2);
+    expect(await proposed(await sibling(w, null))).toEqual({ n: [1], sold: null });
   });
 });

@@ -26,6 +26,10 @@
    * sale that charges it (`issuedAtSale`) shows one line naming that sale in
    * place of its rows and posts none of them; the server issues nothing for it.
    *
+   * A member charged with more than one unit (`sold`) already comes with its
+   * quantities following the sale; the dialog says so ("Sold: 2") and shows
+   * what that sale already issued for another appointment.
+   *
    * A member the server reports as `noRecipe` (stock visible, nothing reserved,
    * no recipe on its service) is named with a link to its catalog entry:
    * completing it deducts nothing, and saying so beats a silent zero (FACES
@@ -86,6 +90,9 @@
   const anySold = $derived(Object.keys(soldWith).length > 0);
   /** bookingId → its service's product (null when unlinked) for members with nothing to deduct. */
   let noRecipe = $state<Record<string, string | null>>({});
+  type Sold = { units: number; usedElsewhere: Record<string, number> };
+  /** bookingId → the sale quantity its proposed rows follow. */
+  let sold = $state<Record<string, Sold>>({});
   const anyNoRecipe = $derived(Object.keys(noRecipe).length > 0);
   let loading = $state(false);
   let busy = $state(false);
@@ -111,6 +118,7 @@
     completionRevision: string;
     productId?: string | null;
     noRecipe?: boolean;
+    sold?: Sold | null;
     issuedAtSale: { humanId: string } | null;
     accruals: (PreviewRow & { qtyConsumption: number })[];
     defaults: (PreviewRow & { qtyPerUnit: number })[];
@@ -137,6 +145,7 @@
     soldWith: string | null;
     revision: string;
     noRecipe?: { productId: string | null };
+    sold?: Sold | null;
   }> {
     const res = await fetcher(`${apiBase}/${id}/complete`);
     if (!res.ok) throw new Error(String(res.status));
@@ -156,7 +165,7 @@
       p.accruals.map((a) => row(a, a.qtyConsumption)),
       p.defaults.map((d) => row(d, d.qtyPerUnit)),
     ).map((r) => ({ ...r, checkpoint: covered?.[r.itemId] }));
-    return { rows: merged, soldWith: null, revision: p.completionRevision };
+    return { rows: merged, soldWith: null, revision: p.completionRevision, sold: p.sold };
   }
 
   let gen = 0;
@@ -180,11 +189,15 @@
         noRecipe = Object.fromEntries(
           loaded.flatMap((l) => (l.noRecipe ? [[l.mb.bookingId, l.noRecipe.productId]] : [])),
         );
+        sold = Object.fromEntries(
+          loaded.flatMap((l) => (l.sold ? [[l.mb.bookingId, l.sold]] : [])),
+        );
       } catch {
         if (token !== gen) return;
         rows = [];
         soldWith = {};
         noRecipe = {};
+        sold = {};
         revisions = {};
         loadError = true;
       } finally {
@@ -199,6 +212,7 @@
       rows = [];
       soldWith = {};
       noRecipe = {};
+      sold = {};
       revisions = {};
       err = null;
       loadError = false;
@@ -287,6 +301,7 @@
       {#if rows.length > 0}<p class="t-caption">{m.sched_complete_hint()}</p>{/if}
       {#each members as mb (mb.bookingId)}
         {@const memberRows = rows.filter((r) => r.bookingId === mb.bookingId)}
+        {@const memberSold = sold[mb.bookingId]}
         {#if soldWith[mb.bookingId]}
           {#if members.length > 1 && mb.title}
             <p class="t-label member-heading">{mb.title}</p>
@@ -300,14 +315,23 @@
           {#if members.length > 1 && mb.title}
             <p class="t-label member-heading">{mb.title}</p>
           {/if}
+          {#if memberSold}
+            <p class="t-caption">{m.sched_complete_sold({ qty: memberSold.units })}</p>
+          {/if}
           {#each memberRows as r (r.itemId)}
             {@const gMax = maxOf(r)}
+            {@const issued = memberSold?.usedElsewhere[r.itemId]}
             <div class="line">
               <div class="line-text">
                 <span class="line-name">{r.itemName}</span>
                 <span class="t-caption"
                   >{m.sched_complete_expected({ qty: r.expected, unit: unitOf(r) })}</span
                 >
+                {#if issued}
+                  <span class="t-caption"
+                    >{m.sched_complete_sold_issued({ qty: issued, unit: unitOf(r) })}</span
+                  >
+                {/if}
               </div>
               {#if r.checkpoint}
                 <CheckpointNote

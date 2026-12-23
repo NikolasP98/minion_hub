@@ -32,7 +32,8 @@ const bodySchema = z.object({
  * POST /api/gateway/actions/booking-complete?agentId=personal-<uuid>[&orgId=]
  * body: { confirm, bookingId, completionRevision?, lines?, warehouseId? }
  *
- * confirm:false — returns the booking's open accrued consumption and the
+ * confirm:false — returns the booking's proposed consumption (following the
+ * quantity sold, `sold` says why) and the
  * `completionRevision` that binds it, for the agent to relay.
  * confirm:true — must echo that revision: `completeBooking` refuses a missing
  * or stale one (409 `completion_stale`, nothing written; preview again), then
@@ -54,6 +55,7 @@ export const POST: RequestHandler = async ({ locals, url, request }) => {
         status: preview.status,
         completionRevision: preview.completionRevision,
         accruals: preview.accruals,
+        sold: preview.sold,
       },
     });
   }

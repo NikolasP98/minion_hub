@@ -792,7 +792,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
   'qa-native': [
     {
       file: 'src/server/services/booking-completion.sql.integration.test.ts',
-      minimumAssertions: 16,
+      minimumAssertions: 23,
       exactAssertions: true,
       requiredBehaviors: [
         'booking completion freshness against PostgreSQL old dialog after a service correction: 409 completion_stale, no status, log, draft, release or ledger',
@@ -811,6 +811,13 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'undo a completion against PostgreSQL no status history and nothing issued: back to pending, and no stock is claimed back',
         'undo a completion against PostgreSQL a visit closed by the clock gets to_close back only while its day has passed',
         'undo a completion against PostgreSQL refuses without writing: not completed, or the supplies left with the sale',
+        'a completion proposes the quantity sold against PostgreSQL created, charged with quantity 2, completed: every entry point proposes 2 and issues 2 once',
+        'a completion proposes the quantity sold against PostgreSQL two sold, one used per visit: the follow-up of that sale proposes only what is left',
+        'a completion proposes the quantity sold against PostgreSQL a follow-up of a sale whose supplies left with it proposes nothing more',
+        'a completion proposes the quantity sold against PostgreSQL undoing the other visit gives its units back to the proposal',
+        'a completion proposes the quantity sold against PostgreSQL an edited sale is followed; a void sale, another service, an instalment or a package session is not',
+        'a completion proposes the quantity sold against PostgreSQL a reservation already at the sold quantity, or set by hand, is not multiplied',
+        'a completion proposes the quantity sold against PostgreSQL an untied second appointment keeps its own default',
       ],
     },
     {

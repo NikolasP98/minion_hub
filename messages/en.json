@@ -6595,6 +6595,8 @@
   "cal_field_time": "Time",
   "cal_block_fields": "Event block",
   "sched_complete_expected": "Default {qty} {unit}",
+  "sched_complete_sold": "Sold: {qty}",
+  "sched_complete_sold_issued": "Already issued for this sale: {qty} {unit}",
   "sched_complete_reset": "Reset to default",
   "sched_complete_no_defaults": "This service has no supplies recipe: completing it deducts no stock.",
   "appt_kind_label": "Appointment type",

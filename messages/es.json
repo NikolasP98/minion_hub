@@ -6595,6 +6595,8 @@
   "cal_field_time": "Hora",
   "cal_block_fields": "Bloque del evento",
   "sched_complete_expected": "Predeterminado {qty} {unit}",
+  "sched_complete_sold": "Vendido: {qty}",
+  "sched_complete_sold_issued": "Ya salió con esta venta: {qty} {unit}",
   "sched_complete_reset": "Restaurar predeterminado",
   "sched_complete_no_defaults": "Este servicio no tiene insumos en su receta: completarlo no descuenta stock.",
   "appt_kind_label": "Tipo de cita",
