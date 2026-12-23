@@ -170,6 +170,10 @@
       label: m.stock_col_on_hand(),
       align: 'right',
       custom: true,
+      // Room for "50 + 1 in <warehouse>" only when some item needs it.
+      get width() {
+        return items.some((it) => it.qtyElsewhere.length) ? 220 : undefined;
+      },
       accessor: (it) => it.qtyOnHand,
     },
     {
