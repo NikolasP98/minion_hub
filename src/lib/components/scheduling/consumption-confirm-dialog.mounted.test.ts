@@ -324,3 +324,33 @@ describe('ConsumptionConfirmDialog: completion freshness', () => {
     ]);
   });
 });
+
+describe('a sale of more than one unit', () => {
+  it('starts at the proposed quantity, says why, and stays editable', async () => {
+    const fetcher = vi.fn<typeof fetch>(async (_url, init) =>
+      isPost(init)
+        ? Response.json({ ok: true, entryId: 'e', stockWarning: null })
+        : preview({
+            accruals: [row('i1', 'Filler', { qtyConsumption: 1 })],
+            sold: { units: 2, usedElsewhere: { i1: 1 } },
+          }),
+    );
+    const view = render(ConsumptionConfirmDialog, {
+      bookingId: 'b1',
+      onclose: () => {},
+      oncompleted: () => {},
+      fetcher,
+    });
+    await view.findByText('Sold: 2');
+    view.getByText('Already issued for this sale: 1 unit');
+    const qty = view.getByRole('spinbutton', { name: 'Filler' }) as HTMLInputElement;
+    expect(qty.value).toBe('1');
+    await fireEvent.input(qty, { target: { value: '2' } });
+    await fireEvent.click(view.getByRole('button', { name: 'Complete & post stock' }));
+    await waitFor(() => expect(fetcher.mock.calls.some(([, i]) => isPost(i))).toBe(true));
+    const [, post] = fetcher.mock.calls.find(([, i]) => isPost(i))!;
+    expect(JSON.parse(String(post!.body)).lines).toEqual([
+      { itemId: 'i1', qty: 2, qtyConsumption: 2 },
+    ]);
+  });
+});

@@ -41,6 +41,7 @@ import {
 } from '$server/db/pg-schema/stock';
 import { withOrgCore, withOrgCoreTransaction, type CoreTx } from '$server/db/with-org-core';
 import { recordAuditInTx } from './activity.service';
+import { proposeSoldUnitsInTx } from './booking-sold-units';
 import { chargingSaleInTx, liveSaleMarkInTx } from './pos/sale-appointments';
 import {
   patchBookingInTx,
@@ -163,6 +164,10 @@ async function completionFactsInTx(tx: CoreTx, ctx: CoreCtx, bookingId: string, 
     !saleMark && stockCheckpointsEnabled(orgId)
       ? await bookingStockCheckpointsInTx(tx, orgId, booking.id, open)
       : null;
+  // Rewrites the row quantities, so the revision below binds the proposal to the live sale.
+  const sold = saleMark
+    ? null
+    : await proposeSoldUnitsInTx(tx, ctx, booking, warehouseId, open, defaults);
   const canonical = JSON.stringify([
     REVISION_VERSION,
     orgId,
@@ -196,7 +201,7 @@ async function completionFactsInTx(tx: CoreTx, ctx: CoreCtx, bookingId: string, 
       : null,
   ]);
   const revision = `${REVISION_VERSION}.${createHash('sha256').update(canonical).digest('hex')}`;
-  return { booking, open, defaults, saleMark, warehouseId, checkpoints, revision };
+  return { booking, open, defaults, saleMark, warehouseId, checkpoints, revision, sold };
 }
 
 /** One owned REPEATABLE READ READ ONLY transaction (same pattern as `withMovementSnapshot`). */
@@ -268,6 +273,8 @@ export function previewCompletion(ctx: CoreCtx, bookingId: string, opts: { stock
         show && !f.saleMark
           ? f.defaults.map((d) => ({ ...displayRow(d), qtyPerUnit: Number(d.qtyPerUnit) }))
           : [],
+      /** Set when the sale changed the proposed quantities: units sold, and what it already issued. */
+      sold: show ? f.sold : null,
       ...(show && f.checkpoints ? { checkpoints: f.checkpoints } : {}),
       /** Stock is visible and this service has nothing to deduct: no reservation and no recipe. */
       noRecipe: show && !f.saleMark && !f.open.length && !f.defaults.length,
@@ -306,6 +313,18 @@ export function completeBooking(
       throw new CompletionStaleError('a confirmed row is not part of this appointment: reload');
     if (input.warehouseId && input.warehouseId !== f.warehouseId)
       throw new CompletionStaleError('the warehouse changed: reload and confirm again');
+    // "As proposed" (an agent, or a caller who cannot see stock) means the same rows the preview shows.
+    if (f.sold && !input.lines && f.open.length)
+      input = {
+        ...input,
+        lines: f.open
+          .map((r) => ({
+            itemId: r.itemId,
+            qty: Number(r.qty),
+            qtyConsumption: Number(r.qtyConsumption),
+          }))
+          .filter((l) => l.qty > 0),
+      };
     const { booking } = f;
     if (booking.status !== 'completed')
       await setBookingStatusInTx(tx, ctx, booking.id, 'completed', { actor: input.actor });

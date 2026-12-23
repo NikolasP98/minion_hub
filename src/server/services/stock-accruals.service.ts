@@ -182,7 +182,8 @@ type PlannedAccrual = Pick<
   | 'estValue'
 >;
 
-async function planAccrualRows(
+/** Read-only: the reservation `input` would write. */
+export async function planAccrualRows(
   tx: CoreTx,
   orgId: string,
   input: AccrueInput,

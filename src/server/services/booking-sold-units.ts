@@ -1,0 +1,174 @@
+/**
+ * How many units of its service a sale charged to an appointment, and how much
+ * of their supplies another appointment of the same sale already used.
+ *
+ * Supplies are reserved when the appointment is created (one unit); charging it
+ * with quantity 2 does not touch that reservation, so completion derives the
+ * number from the live sale each time it is asked. Nothing here is stored.
+ *
+ * Appointments of one sale line: the one the line charges (`booking_id`) and
+ * follow-ups that name it (`metadata.followUpOf.lineId`). A second appointment
+ * with neither link cannot be told apart from an unrelated one.
+ */
+import { and, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
+import type { CoreCtx } from '$server/auth/core-ctx';
+import type { CoreTx } from '$server/db/with-org-core';
+import { posTicketLines, posTickets } from '$server/db/pg-pos-schema';
+import { stkEntries, stkEntryLines, stkItems } from '$server/db/pg-schema/stock';
+import { schedBookings } from '$server/db/pg-scheduling-schema';
+import { lineIssuedAtSaleInTx } from './pos.service';
+import { planAccrualRows } from './stock-accruals.service';
+import { consumptionToStockQty, round4 } from './stock.logic';
+
+export interface SoldUnits {
+  units: number;
+  /** itemId → consumption quantity already issued for this sale: by its other
+   *  appointments, or with the sale itself. */
+  usedElsewhere: Record<string, number>;
+}
+
+const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+const followedLine = sql<string | null>`${schedBookings.metadata} -> 'followUpOf' ->> 'lineId'`;
+
+/** Null when no live sale says more than the default single unit. */
+async function soldUnitsInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  booking: { id: string; productId: string },
+): Promise<(SoldUnits & { issuedAtSale: boolean }) | null> {
+  const orgId = ctx.tenantId;
+  const [own] = await tx
+    .select({ lineId: followedLine })
+    .from(schedBookings)
+    .where(and(eq(schedBookings.orgId, orgId), eq(schedBookings.id, booking.id)))
+    .limit(1);
+  const followed = own?.lineId && UUID.test(own.lineId) ? own.lineId : null;
+  // Instalments pay a plan and a package session is one unit by definition: both keep the default.
+  const sold = await tx
+    .select({ line: posTicketLines, stockEntryId: posTickets.stockEntryId })
+    .from(posTicketLines)
+    .innerJoin(
+      posTickets,
+      and(eq(posTickets.id, posTicketLines.ticketId), eq(posTickets.orgId, orgId)),
+    )
+    .where(
+      and(
+        eq(posTicketLines.orgId, orgId),
+        eq(posTicketLines.kind, 'service'),
+        eq(posTicketLines.finProductId, booking.productId),
+        isNull(posTicketLines.planId),
+        isNull(posTicketLines.redemptionId),
+        eq(posTickets.status, 'submitted'),
+        or(
+          eq(posTicketLines.bookingId, booking.id),
+          followed ? eq(posTicketLines.id, followed) : undefined,
+        ),
+      ),
+    );
+  const charging = sold.filter((s) => s.line.bookingId === booking.id);
+  const lines = charging.length ? charging : sold;
+  const units = lines.reduce((n, s) => n + Number(s.line.qty), 0);
+  if (!(units > 0)) return null;
+
+  const others = lines.flatMap((s) => (s.line.bookingId ? [s.line.bookingId] : []));
+  const used = await tx
+    .select({
+      itemId: stkEntryLines.itemId,
+      qty: sql<number>`sum(${stkEntryLines.qty} * coalesce(nullif(${stkItems.unitsPerStockUom}, 0), 1))::float8`,
+    })
+    .from(schedBookings)
+    .innerJoin(
+      stkEntries,
+      and(
+        eq(stkEntries.orgId, orgId),
+        eq(stkEntries.status, 'submitted'),
+        sql`${stkEntries.metadata} ->> 'source' = 'booking'`,
+        sql`${stkEntries.metadata} ->> 'sourceId' = ${schedBookings.id}::text`,
+      ),
+    )
+    .innerJoin(
+      stkEntryLines,
+      and(eq(stkEntryLines.entryId, stkEntries.id), eq(stkEntryLines.orgId, orgId)),
+    )
+    .innerJoin(stkItems, and(eq(stkItems.id, stkEntryLines.itemId), eq(stkItems.orgId, orgId)))
+    .where(
+      and(
+        eq(schedBookings.orgId, orgId),
+        ne(schedBookings.id, booking.id),
+        eq(schedBookings.productId, booking.productId),
+        or(
+          others.length ? inArray(schedBookings.id, others) : undefined,
+          inArray(
+            followedLine,
+            lines.map((s) => s.line.id),
+          ),
+        ),
+      ),
+    )
+    .groupBy(stkEntryLines.itemId);
+  // The charged appointment carries its own mark (spec 133); a follow-up of a bundle does not.
+  const issuedAtSale =
+    !charging.length &&
+    (await Promise.all(lines.map((s) => lineIssuedAtSaleInTx(tx, ctx, s, s.line)))).some(Boolean);
+  if (units === 1 && !used.length && !issuedAtSale) return null;
+  return {
+    units,
+    issuedAtSale,
+    // Two decimals: the stored stock quantity is rounded, so ⅓ of a box of 3 reads back as 0.9999.
+    usedElsewhere: Object.fromEntries(
+      used.map((u) => [u.itemId, Math.round(Number(u.qty) * 100) / 100]),
+    ),
+  };
+}
+
+const same = (a: number, b: number) => Math.abs(a - b) < 0.0001;
+
+/**
+ * Rewrites the quantities of a completion's rows (just read, never saved) to
+ * recipe × units sold − used elsewhere. A reservation that is neither the
+ * one-unit nor the sold-units default was set by a person: it stays.
+ */
+export async function proposeSoldUnitsInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  booking: { id: string; productId: string | null },
+  warehouseId: string | null,
+  open: { itemId: string; qty: string; qtyConsumption: string; unitsPerStockUom: string | null }[],
+  defaults: { itemId: string; qtyPerUnit: string }[],
+): Promise<SoldUnits | null> {
+  if (!booking.productId || !(open.length || defaults.length)) return null;
+  const sold = await soldUnitsInTx(tx, ctx, { id: booking.id, productId: booking.productId });
+  if (!sold) return null;
+  const recipe = new Map(
+    (
+      await planAccrualRows(
+        tx,
+        ctx.tenantId,
+        { source: 'booking', sourceId: booking.id, finProductId: booking.productId, warehouseId },
+        false,
+      )
+    ).map((r) => [r.itemId, Number(r.qtyConsumption)]),
+  );
+  const { units, issuedAtSale, usedElsewhere } = sold;
+  if (issuedAtSale)
+    for (const [itemId, perUnit] of recipe) usedElsewhere[itemId] = round4(perUnit * units);
+  const left = (itemId: string, perUnit: number) =>
+    round4(Math.max(0, perUnit * units - (usedElsewhere[itemId] ?? 0)));
+  for (const row of open) {
+    const perUnit = recipe.get(row.itemId);
+    const reserved = Number(row.qtyConsumption);
+    if (perUnit == null || !(same(reserved, perUnit) || same(reserved, perUnit * units))) continue;
+    const n = left(row.itemId, perUnit);
+    row.qtyConsumption = String(n);
+    row.qty = String(
+      round4(
+        consumptionToStockQty(
+          { unitsPerStockUom: row.unitsPerStockUom == null ? null : Number(row.unitsPerStockUom) },
+          n,
+        ),
+      ),
+    );
+  }
+  for (const row of defaults) row.qtyPerUnit = String(left(row.itemId, Number(row.qtyPerUnit)));
+  return { units, usedElsewhere };
+}
