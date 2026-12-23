@@ -1423,7 +1423,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/stock-corrections.sql.integration.test.ts',
-      minimumAssertions: 20,
+      minimumAssertions: 21,
       exactAssertions: true,
       requiredBehaviors: [
         'stock corrections against PostgreSQL serializes spec 149 in-place and adoption under independent app transactions',
@@ -1446,6 +1446,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'stock corrections against PostgreSQL absent permission deny insertion serializes with correction in both authority lock orders',
         'stock corrections against PostgreSQL serializes warehouse timezone and bundle eligibility writers in both arrival orders',
         'stock corrections against PostgreSQL rejects deleting principals and inactive organizations before correction admission',
+        'stock corrections against PostgreSQL the on-hand total names stock outside the default warehouse, one row per item',
       ],
     },
     {
