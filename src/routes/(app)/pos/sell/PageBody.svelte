@@ -27,6 +27,7 @@
   import GroupByPicker from '$lib/components/data-table/GroupByPicker.svelte';
   import DataView from '$lib/components/data-view/DataView.svelte';
   import { createCardFields } from '$lib/components/data-view/card-fields.svelte';
+  import SaleVoidDialog from '$lib/components/pos/SaleVoidDialog.svelte';
   import SellableCard from '$lib/components/pos/SellableCard.svelte';
   import CardFieldsMenu from '$lib/components/pos/CardFieldsMenu.svelte';
   import { cardFieldCatalog, stockTone } from '$lib/pos/sellable-card-fields';
@@ -82,7 +83,6 @@
   import { decimalToNumber } from '$lib/money/decimal';
   import PaymentStep from '$lib/components/pos/PaymentStep.svelte';
   import PlanScheduleWarning from '$lib/components/pos/PlanScheduleWarning.svelte';
-  import SaleVoidDialog from '$lib/components/pos/SaleVoidDialog.svelte';
   import ScheduleStep from '$lib/components/pos/ScheduleStep.svelte';
   import CustomerPicker from '$lib/components/pos/CustomerPicker.svelte';
   import DataTable, { type DataColumn } from '$lib/components/data-table/DataTable.svelte';
