@@ -551,18 +551,15 @@
                     >
                   {/if}
                   {#if meta(row)?.neverArrived}
-                    {@const mark = meta(row)!.neverArrived!}
                     <Badge variant="semantic" value="warning" size="sm"
                       >{m.pos_never_arrived_badge()}</Badge
                     >
-                    <span class="t-caption"
-                      >{[mark.byName, stamp(mark.at), mark.reason]
-                        .filter(Boolean)
-                        .join(' · ')}</span
-                    >
                   {:else if canMarkMissing(row)}
-                    <Button variant="ghost" size="xs" type="button" onclick={() => openMissing(row)}
-                      >{m.pos_never_arrived_action()}</Button
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      type="button"
+                      onclick={() => openMissing(row)}>{m.pos_never_arrived_action()}</Button
                     >
                   {/if}
                 </span>
@@ -575,6 +572,22 @@
               {/if}
             {/snippet}
           </DataTable>
+          {#each data.payments as p (p.id)}
+            {@const mark = meta(p)?.neverArrived}
+            {#if mark}
+              <p class="t-caption">
+                {[
+                  `${methodLabel(p.method)} ${money(p.amount)}`,
+                  m.pos_never_arrived_badge(),
+                  mark.byName,
+                  stamp(mark.at),
+                  mark.reason,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </p>
+            {/if}
+          {/each}
         </section>
       {/if}
 

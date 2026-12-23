@@ -98,11 +98,13 @@
       {#if exp != null && neverArrivedAfterClose[method]}
         <tr class="later">
           <td colspan={5}>
-            {m.pos_never_arrived_after_close({
-              closing: formatMoney(exp),
-              missing: formatMoney(neverArrivedAfterClose[method]),
-              now: formatMoney(exp - neverArrivedAfterClose[method]),
-            })}
+            <span>
+              {m.pos_never_arrived_after_close({
+                closing: formatMoney(exp),
+                missing: formatMoney(neverArrivedAfterClose[method]),
+                now: formatMoney(exp - neverArrivedAfterClose[method]),
+              })}
+            </span>
           </td>
         </tr>
       {/if}
@@ -141,6 +143,13 @@
   .pay-summary .later td {
     padding-top: 0;
     color: var(--color-warning-fg);
+  }
+  /* The table scrolls sideways on a phone; this sentence has to stay readable. */
+  .pay-summary .later span {
+    position: sticky;
+    left: var(--space-3);
+    display: inline-block;
+    max-width: 75vw;
   }
   .pay-summary .total-row {
     font-weight: var(--font-weight-medium);
