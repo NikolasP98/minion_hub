@@ -631,8 +631,9 @@
   // sale opens the shift itself, so there is nothing to block on.
   const shiftOpen = $derived(!!page.data.openShift || posSettings.shiftMode === 'auto');
   let reservationWarning = $state<ReturnType<typeof ReservationWarning>>();
+  // Not part of `submitting`: a disabled button could not take focus back from the dialog.
   let checkingReservation = $state(false);
-  const submitting = $derived(paymentPolicyRecovery.submitting || checkingReservation);
+  const submitting = $derived(paymentPolicyRecovery.submitting);
   // First unmet precondition, in fix-order — shown ON the step's own button so
   // a disabled button is never silent (one blocker at a time, not a checklist).
   // Split by step: the cart step can only be blocked by cart-side problems.
@@ -702,7 +703,8 @@
     'Enter',
     () => void charge(),
     () => ({
-      enabled: step === 'pay' && !chargeDisabled,
+      // Off while the reservation warning is open: Enter belongs to its buttons.
+      enabled: step === 'pay' && !chargeDisabled && !checkingReservation,
       ignoreInputs: false,
       meta: { name: m.pos_pay_finish() },
     }),
@@ -863,7 +865,7 @@
     // — the ticket id lives in page memory only, so a reload after a lost reply
     // loses it and the next charge can still duplicate. Remaining fix: a durable
     // draft across reload, as plans do in `plan-open-persistence.ts`.
-    if (chargeDisabled) return;
+    if (chargeDisabled || checkingReservation) return;
     checkingReservation = true;
     const goOn = await reservationWarning?.passes({
       partyId,
