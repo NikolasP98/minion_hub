@@ -1497,6 +1497,7 @@ function onChatEvent(payload: ChatEvent) {
       // the "reconnecting" status line its lost ack left behind.
       chat.lastError = null;
     }
+    chat.stoppedWithoutAnswer = false;
     chat.runId = null;
     finishStreamMessage(agentId, finalMsg, (committed) => {
       if (binding) associateRunMessage(committed, binding);
@@ -1533,6 +1534,9 @@ function onChatEvent(payload: ChatEvent) {
         content: [{ type: 'text', text: chat.stream }],
         timestamp: Date.now(),
       } as never);
+    } else if (sk === chat.sessionKey) {
+      // Nothing to keep: say so, or a stopped run looks like a lost one.
+      chat.stoppedWithoutAnswer = true;
     }
     chat.stream = null;
     chat.streamMessage = null;
