@@ -212,7 +212,7 @@
 
   // Rounded: subtracting decimal quantities leaves float noise (0.3 - 0.1).
   const defaultQty = (it: Row) =>
-    Number((it.qtyOnHand - it.qtyElsewhere.reduce((sum, o) => sum + o.qty, 0)).toFixed(4));
+    Math.round((it.qtyOnHand - it.qtyElsewhere.reduce((sum, o) => sum + o.qty, 0)) * 1e4) / 1e4;
 
   // ── Create ───────────────────────────────────────────────────────────────
   // svelte-ignore state_referenced_locally
