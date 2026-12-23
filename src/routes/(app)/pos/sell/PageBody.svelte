@@ -82,6 +82,7 @@
   import { decimalToNumber } from '$lib/money/decimal';
   import PaymentStep from '$lib/components/pos/PaymentStep.svelte';
   import PlanScheduleWarning from '$lib/components/pos/PlanScheduleWarning.svelte';
+  import ReservationWarning from '$lib/components/pos/ReservationWarning.svelte';
   import ScheduleStep from '$lib/components/pos/ScheduleStep.svelte';
   import CustomerPicker from '$lib/components/pos/CustomerPicker.svelte';
   import DataTable, { type DataColumn } from '$lib/components/data-table/DataTable.svelte';
@@ -629,7 +630,9 @@
   // in the UI so the cashier can't even try. "Caja automática" (spec 148): the
   // sale opens the shift itself, so there is nothing to block on.
   const shiftOpen = $derived(!!page.data.openShift || posSettings.shiftMode === 'auto');
-  const submitting = $derived(paymentPolicyRecovery.submitting);
+  let reservationWarning = $state<ReturnType<typeof ReservationWarning>>();
+  let checkingReservation = $state(false);
+  const submitting = $derived(paymentPolicyRecovery.submitting || checkingReservation);
   // First unmet precondition, in fix-order — shown ON the step's own button so
   // a disabled button is never silent (one blocker at a time, not a checklist).
   // Split by step: the cart step can only be blocked by cart-side problems.
@@ -861,6 +864,15 @@
     // loses it and the next charge can still duplicate. Remaining fix: a durable
     // draft across reload, as plans do in `plan-open-persistence.ts`.
     if (chargeDisabled) return;
+    checkingReservation = true;
+    const goOn = await reservationWarning?.passes({
+      partyId,
+      lines,
+      exceptTicketId: ticketAttempt?.id,
+    });
+    checkingReservation = false;
+    // The cart stayed editable meanwhile, so the charge is judged again.
+    if (goOn === false || chargeDisabled) return;
     const checkedCart = cartMoneyState(lines);
     const checkedPayments = paymentRowsState(payments);
     if (!checkedCart.ok || !checkedPayments.ok) return;
@@ -1049,6 +1061,8 @@
     ].sort((a, b) => b.at.getTime() - a.at.getTime());
   }
 </script>
+
+<ReservationWarning bind:this={reservationWarning} timeZone={data.orgTz} />
 
 <svelte:head><title>{m.pos_nav_sell()} — {m.nav_pos()}</title></svelte:head>
 
