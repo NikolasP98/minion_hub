@@ -106,6 +106,7 @@ import { isUniqueViolation } from './pos/db-errors';
 import { checkedTicket, checkedPayment } from './pos/read-money';
 import { storedMoneyMinor, storedMinorNumber, requirePosCurrency } from './pos/money';
 import { getPosCurrencyInTx } from './pos/settings';
+import { paymentArrived } from './pos/never-arrived';
 import { minorToDecimal } from '$lib/money/decimal';
 import { reportStoredMoneyFailure } from './pos/telemetry';
 import { recordAuditInTx, type FieldChange } from './activity.service';
@@ -4193,7 +4194,13 @@ async function ticketRefsForBookings(ctx: CoreCtx, ids: string[]): Promise<Booki
           tendered: posPayments.tendered,
         })
         .from(posPayments)
-        .where(and(eq(posPayments.orgId, ctx.tenantId), inArray(posPayments.ticketId, ticketIds)))
+        .where(
+          and(
+            eq(posPayments.orgId, ctx.tenantId),
+            inArray(posPayments.ticketId, ticketIds),
+            paymentArrived,
+          ),
+        )
         .orderBy(asc(posPayments.paidAt)),
       tx
         .select({

@@ -72,13 +72,14 @@ export const load: PageServerLoad = async ({ locals, depends, url }) => {
     listPeriodLocks(ctx),
     isDenied(fin) ? Promise.resolve(null) : getFinSettings(fin),
   ]);
-  const { byTicket, methodTotals } = foldPayments(payments);
+  const { byTicket, methodTotals, neverArrivedAfterClose } = foldPayments(payments);
   return {
     pos: {
       orgTz,
       view,
       day,
       methodTotals,
+      neverArrivedAfterClose,
       emissionMode: settings.emission.mode,
       // Accountant locks (spec 2026-10-15 T4): months in the ACCOUNTING timezone,
       // so the lock icon on a shift row agrees with what the mutators refuse.

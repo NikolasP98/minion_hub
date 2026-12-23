@@ -9,6 +9,7 @@
     methodTotals,
     expected = null,
     counted = null,
+    neverArrivedAfterClose = {},
   }: {
     /** Net total — the emphasised first row. */
     total: number;
@@ -19,6 +20,9 @@
      *  Esperado/Contado/Diferencia cell stays blank. */
     expected?: Record<string, number> | null;
     counted?: Record<string, number> | null;
+    /** Method → what was marked as never received after the close. The saved
+     *  figures stay as they were; a line under the method says what changed. */
+    neverArrivedAfterClose?: Record<string, number>;
   } = $props();
 
   function shiftDifference(
@@ -34,7 +38,13 @@
       : { value: null, balanced: false };
   }
 
-  const methodEntries = $derived(Object.entries(methodTotals));
+  // A method whose only payment never arrived has no total left, but its saved
+  // closing figures must stay on the page.
+  const methodEntries = $derived(
+    [...new Set([...Object.keys(methodTotals), ...Object.keys(neverArrivedAfterClose)])].map(
+      (method) => [method, methodTotals[method] ?? 0] as const,
+    ),
+  );
 </script>
 
 <table class="pay-summary">
@@ -85,6 +95,17 @@
           {/if}
         </td>
       </tr>
+      {#if exp != null && neverArrivedAfterClose[method]}
+        <tr class="later">
+          <td colspan={5}>
+            {m.pos_never_arrived_after_close({
+              closing: formatMoney(exp),
+              missing: formatMoney(neverArrivedAfterClose[method]),
+              now: formatMoney(exp - neverArrivedAfterClose[method]),
+            })}
+          </td>
+        </tr>
+      {/if}
     {/each}
   </tbody>
 </table>
@@ -116,6 +137,10 @@
   }
   .pay-summary tbody tr:hover {
     background: var(--color-surface-2);
+  }
+  .pay-summary .later td {
+    padding-top: 0;
+    color: var(--color-warning-fg);
   }
   .pay-summary .total-row {
     font-weight: var(--font-weight-medium);

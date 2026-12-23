@@ -10,10 +10,19 @@
    */
   import type { PageData as LoadedPageData } from './$types';
   import type { Granted } from '$lib/permissions';
-  import { PageHeader, Button, Badge, Modal, Select, Spinner, iconSizes } from '$lib/components/ui';
+  import {
+    PageHeader,
+    Button,
+    Badge,
+    Input,
+    Modal,
+    Select,
+    Spinner,
+    iconSizes,
+  } from '$lib/components/ui';
   import { invalidate } from '$app/navigation';
   import { canAct } from '$lib/access/can.svelte';
-  import { PageBody, PageShell } from '$lib/components/ui/foundations';
+  import { ConfirmDialog, PageBody, PageShell } from '$lib/components/ui/foundations';
   import DataTable, { type DataColumn } from '$lib/components/data-table/DataTable.svelte';
   import OverviewCard, { type OverviewFact } from '$lib/records/OverviewCard.svelte';
   import { ArrowLeft } from 'lucide-svelte';
@@ -27,10 +36,11 @@
   import {
     createSellChargeHandoff,
     dispatchSellChargeHandoff,
+    type SellChargeHandoffInput,
+    type SellChargeIdentity,
   } from '$lib/components/pos/sell-charge-handoff';
-  import VoidRefundChoice, { type RefundChoice } from '$lib/components/pos/VoidRefundChoice.svelte';
+  import SaleVoidDialog, { type VoidedSale } from '$lib/components/pos/SaleVoidDialog.svelte';
   import CorrectionFlow from '$lib/components/stock/CorrectionFlow.svelte';
-  import { voidRefusalKey } from '$lib/components/scheduling/calendar-context-menu';
   import { bookingHref } from '$lib/components/scheduling/kit/booking-href';
 
   type PageData = Granted<LoadedPageData['pos']>;
@@ -60,7 +70,12 @@
   // Open selling shift: `pos:edit` fixes the row in place with a preset reason.
   // Closed: `pos:manage` with a typed reason; the money moves as a zero-net
   // pair on the manager's open shift and this page shows that pair.
-  type PayMeta = { kind?: string; changedFrom?: string; reason?: string } | null;
+  type PayMeta = {
+    kind?: string;
+    changedFrom?: string;
+    reason?: string;
+    neverArrived?: { at: string; byName: string | null; reason?: string };
+  } | null;
   const meta = (p: Payment) => (p.metadata ?? null) as PayMeta;
   const shiftOpen = $derived(data.shiftStatus === 'open');
   const canCorrect = $derived(
@@ -152,7 +167,6 @@
   let swapping = $state<Line | null>(null);
   let swapChoices = $state<SwapCandidate[] | null>(null);
   let swapTo = $state('');
-  let swapBusy = $state(false);
   let swapErr = $state<string | null>(null);
   const SWAP_ERR: Record<string, () => string> = {
     price_differs: m.pos_swap_err_rering,
@@ -173,7 +187,6 @@
     swapErr = null;
     offerRering = false;
     rering = false;
-    refund = 'cash';
     reringTo = '';
     const res = await fetch('/api/pos/sellables');
     if (swapping?.id !== line.id) return; // closed or another line opened meanwhile
@@ -213,7 +226,6 @@
   const RERING = new Set(['price_differs', 'stock_drift', 'no_stock_entry', 'emitted']);
   let offerRering = $state(false);
   let rering = $state(false);
-  let refund = $state<RefundChoice>('cash');
   /** The product the wrong line becomes at the till; '' = the user picks it there. */
   let reringTo = $state('');
   let sellables = $state<SwapCandidate[]>([]);
@@ -222,14 +234,6 @@
   const canRering = $derived(
     !readOnlyReview && data.lines.every((l) => !l.planId && !l.redemptionId),
   );
-  const VOID_ERR: Record<string, () => string> = {
-    no_open_shift: m.pos_appt_cancel_paid_no_shift,
-    period_locked: m.pos_swap_err_period,
-    reconciled: m.pos_swap_err_reconciled,
-    no_party: m.pos_rering_err_no_party,
-    package_in_use: m.pos_rering_err_package,
-    already_void: m.pos_rering_err_already_void,
-  };
   /** The sale is void (or the flow cannot go on): leave only the message. */
   function endRering(message: string) {
     swapErr = message;
@@ -238,8 +242,10 @@
     swapTo = '';
     void invalidate('pos:ticket');
   }
-  async function voidAndRecharge() {
-    if (swapBusy || !swapping) return;
+  let voidOpen = $state(false);
+  let staged: { identity: SellChargeIdentity; input: SellChargeHandoffInput } | null = null;
+  function askVoid() {
+    if (voidOpen || !swapping) return;
     const wrong = swapping;
     const replacement = sellables.find((p) => p.productId === reringTo);
     const identity = { actorId: page.data.user.id, orgId: page.data.activeOrgId ?? '' };
@@ -273,40 +279,57 @@
       swapErr = m.pos_rering_err_prepare();
       return;
     }
-    swapBusy = true;
     swapErr = null;
-    try {
-      const res = await fetch(`/api/pos/tickets/${t.id}/void`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ refund }),
-      });
-      const body = (await res.json().catch(() => ({}))) as {
-        code?: string;
-        error?: string;
-        ticket?: { stockWarning?: unknown };
-      };
-      if (!res.ok) {
-        const message =
-          voidRefusalKey(res.status, body) === 'forbidden'
-            ? m.pos_appt_cancel_paid_forbidden()
-            : (VOID_ERR[body.code ?? '']?.() ?? m.pos_rering_err_void());
-        if (body.code === 'already_void') endRering(message);
-        else swapErr = message;
-        return;
-      }
-      // The old stock movement is still live: charging again would deduct twice.
-      if (body.ticket?.stockWarning) return endRering(m.pos_rering_err_stock());
-      dispatchSellChargeHandoff({
-        storage: () => localStorage,
-        identity,
-        input,
-        navigate: () => void goto('/pos/sell'),
-        onStorageFailure: () => endRering(m.pos_rering_err_storage()),
-      });
-    } finally {
-      swapBusy = false;
+    staged = { identity, input };
+    voidOpen = true;
+  }
+  function rechargeVoided([voided]: VoidedSale[]) {
+    if (!staged) return;
+    // Someone else voided it: what they did with the money is not ours to repeat.
+    if (!voided) return endRering(m.pos_rering_err_already_void());
+    // The old stock movement is still live: charging again would deduct twice.
+    if (voided.stockWarning) return endRering(m.pos_rering_err_stock());
+    dispatchSellChargeHandoff({
+      storage: () => localStorage,
+      ...staged,
+      navigate: () => void goto('/pos/sell'),
+      onStorageFailure: () => endRering(m.pos_rering_err_storage()),
+    });
+  }
+
+  // ── A payment that never arrived, found after the sale was voided ──
+  // The void kept its money counting; a manager marks it, the row stays.
+  const canMarkMissing = (p: Payment) =>
+    t.status === 'void' &&
+    !readOnlyReview &&
+    !data.moneyReturned &&
+    !data.periodLocked &&
+    !meta(p)?.kind &&
+    !meta(p)?.neverArrived &&
+    !data.storedValueMethods.includes(p.method) &&
+    canAct('pos', 'manage');
+  let missing = $state<Payment | null>(null);
+  let missingOpen = $state(false);
+  let missingReason = $state('');
+  let missingErr = $state('');
+  function openMissing(p: Payment) {
+    missing = p;
+    missingReason = '';
+    missingOpen = true;
+  }
+  async function markMissing() {
+    missingErr = m.pos_never_arrived_err();
+    const res = await fetch(`/api/pos/tickets/${t.id}/payments/never-arrived`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ paymentIds: [missing?.id], reason: missingReason.trim() }),
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { code?: string };
+      if (body.code === 'period_locked') missingErr = m.pos_swap_err_period();
+      throw new Error(missingErr);
     }
+    await invalidate('pos:ticket');
   }
 
   const lineColumns: DataColumn<Line>[] = [
@@ -527,6 +550,21 @@
                       onclick={() => openCorrection(row)}>{m.pos_tender_change()}</Button
                     >
                   {/if}
+                  {#if meta(row)?.neverArrived}
+                    {@const mark = meta(row)!.neverArrived!}
+                    <Badge variant="semantic" value="warning" size="sm"
+                      >{m.pos_never_arrived_badge()}</Badge
+                    >
+                    <span class="t-caption"
+                      >{[mark.byName, stamp(mark.at), mark.reason]
+                        .filter(Boolean)
+                        .join(' · ')}</span
+                    >
+                  {:else if canMarkMissing(row)}
+                    <Button variant="ghost" size="xs" type="button" onclick={() => openMissing(row)}
+                      >{m.pos_never_arrived_action()}</Button
+                    >
+                  {/if}
                 </span>
               {:else if col.key === 'amount'}
                 {money(row.amount)}
@@ -696,7 +734,6 @@
               .map((p) => ({ value: p.productId, label: p.name })),
           ]}
         />
-        <VoidRefundChoice bind:value={refund} />
       {:else if swapChoices === null}
         <Spinner size="sm" />
       {:else if swapChoices.length}
@@ -760,13 +797,7 @@
   {/if}
   {#snippet footer()}
     {#if rering}
-      <Button
-        type="button"
-        variant="primary"
-        loading={swapBusy}
-        disabled={swapBusy}
-        onclick={voidAndRecharge}>{m.pos_rering_action()}</Button
-      >
+      <Button type="button" variant="primary" onclick={askVoid}>{m.pos_rering_action()}</Button>
     {:else if offerRering && canRering && canAct('pos', 'manage')}
       <Button
         type="button"
@@ -783,6 +814,31 @@
     {/if}
   {/snippet}
 </Modal>
+
+<SaleVoidDialog
+  bind:open={voidOpen}
+  tickets={[{ id: t.id }]}
+  confirmLabel={m.pos_rering_action()}
+  onvoided={rechargeVoided}
+/>
+
+<ConfirmDialog
+  bind:open={missingOpen}
+  tone="danger"
+  title={m.pos_never_arrived_title()}
+  message={missing
+    ? m.pos_never_arrived_message({
+        payment: `${methodLabel(missing.method)} ${money(missing.amount)}`,
+      })
+    : ''}
+  confirmLabel={m.pos_never_arrived_confirm()}
+  failureMessage={missingErr}
+  onconfirm={markMissing}
+>
+  {#snippet details()}
+    <Input label={m.pos_void_reason()} bind:value={missingReason} maxlength={200} />
+  {/snippet}
+</ConfirmDialog>
 
 <style>
   .card {

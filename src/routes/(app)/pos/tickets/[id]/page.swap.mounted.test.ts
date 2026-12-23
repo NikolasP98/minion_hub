@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import type { ComponentProps } from 'svelte';
 import Ticket from './PageBody.svelte';
 import * as m from '$lib/paraglide/messages';
@@ -73,6 +73,8 @@ const data = {
   methods: [],
   shiftStatus: 'open',
   periodLocked: false,
+  moneyReturned: false,
+  storedValueMethods: [],
   emissionMode: 'off',
   createdByName: null,
   invoiceId: null,
@@ -94,15 +96,26 @@ const PREVIEW = {
   quantityEffects: [{ itemId: 'i1', before: '-1', after: '0' }],
   cost: null,
 };
+/** What the void dialog loads: the sale was paid with one transfer. */
+const paidSale = {
+  ticket: { id: 't1', humanId: 'POS-1', currency: 'PEN', status: 'submitted', partyId: 'party-1' },
+  payments: [
+    { id: 'p1', method: 'plin', amount: '240.00', paidAt: '2026-11-14T15:00:00Z', metadata: {} },
+  ],
+  emissions: [],
+  methods: [{ id: 'plin', label: 'Plin', storedValue: false }],
+};
 let swap: (body: Record<string, unknown>) => Response;
 let preview: () => Response;
 const defaultFetch = async (url: string, init?: RequestInit) =>
   init?.method !== 'POST'
     ? String(url).startsWith('/api/stock/corrections')
       ? Response.json({ outcome: 'not_found' })
-      : Response.json({ sellables })
+      : url === '/api/pos/tickets/t1'
+        ? Response.json(paidSale)
+        : Response.json({ sellables })
     : url.endsWith('/void')
-      ? Response.json({ ok: true })
+      ? Response.json({ ok: true, ticket: { id: 't1' } })
       : url.endsWith('/swap/preview')
         ? preview()
         : swap(JSON.parse(String(init.body)));
@@ -132,6 +145,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
+
+/** The void dialog: say what happened to the money, then confirm. */
+const confirmVoid = async (choice: string) => {
+  await fireEvent.click(await screen.findByLabelText(new RegExp(choice)));
+  const dialog = screen.getByRole('alertdialog');
+  await fireEvent.click(within(dialog).getByRole('button', { name: m.pos_rering_action() }));
+};
 
 /** Reason -> review -> confirm: the only way a swap is sent. */
 const confirmSwap = async (reason = 'wrong size') => {
@@ -207,8 +227,9 @@ it('when a swap is not enough, voids the sale and opens the till at the charged 
   await waitFor(() => screen.getByRole('button', { name: m.pos_rering_action() }));
   await fireEvent.click(screen.getByRole('button', { name: m.pos_rering_action() }));
   await waitFor(() => expect(screen.getByText(m.pos_rering_explain())).toBeTruthy());
-  expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/void'))).toBe(false);
   await fireEvent.click(screen.getByRole('button', { name: m.pos_rering_action() }));
+  expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/void'))).toBe(false);
+  await confirmVoid(m.pos_void_returned());
   await waitFor(() => expect(goto).toHaveBeenCalledWith('/pos/sell'));
 
   const [, init] = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/void'))!;
@@ -255,6 +276,7 @@ it('a product of another price: the till opens with it at its catalogue price', 
     target: { value: 'faja-xl' },
   });
   await fireEvent.click(screen.getByRole('button', { name: m.pos_rering_action() }));
+  await confirmVoid(m.pos_void_never_arrived());
   await waitFor(() => expect(goto).toHaveBeenCalledWith('/pos/sell'));
   const staged = JSON.parse(localStorage.getItem(`pos-charge:actor-a:${ORG}`)!);
   expect(staged.lines[0]).toEqual({
@@ -312,14 +334,15 @@ it('refuses BEFORE the void when an item can no longer be put in the till', asyn
 it('a void refusal names its own next step', async () => {
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
     init?.method !== 'POST'
-      ? Response.json({ sellables })
-      : Response.json({ code: 'no_party', error: 'x' }, { status: 409 }),
+      ? defaultFetch(url, init)
+      : Response.json({ code: 'package_in_use', error: 'x' }, { status: 409 }),
   );
   await openSwap();
   await fireEvent.click(screen.getByRole('button', { name: m.pos_rering_other_price() }));
   await fireEvent.click(screen.getByRole('button', { name: m.pos_rering_action() }));
+  await confirmVoid(m.pos_void_kept());
   await waitFor(() =>
-    expect(screen.getByRole('alert').textContent).toBe(m.pos_rering_err_no_party()),
+    expect(screen.getByRole('alert').textContent).toBe(m.pos_rering_err_package()),
   );
   expect(goto).not.toHaveBeenCalled();
 });
@@ -433,4 +456,49 @@ it('a preview blocker explains itself and cannot be confirmed', async () => {
   expect(
     (screen.getByRole('button', { name: m.stock_corr_confirm() }) as HTMLButtonElement).disabled,
   ).toBe(true);
+});
+
+const voidSale = (over: Record<string, unknown> = {}, payment: Record<string, unknown> = {}) =>
+  ({
+    ...data,
+    ticket: { ...data.ticket, status: 'void' },
+    payments: [
+      {
+        id: 'p1',
+        method: 'plin',
+        amount: '240.00',
+        tendered: null,
+        paidAt: new Date('2026-11-14T15:00:00Z'),
+        metadata: {},
+        ...payment,
+      },
+    ],
+    methods: [{ id: 'plin', label: 'Plin' }],
+    ...over,
+  }) as typeof data;
+
+it('a sale already voided without a refund: its payment can be marked as never received', async () => {
+  fetchMock.mockImplementation(async () => Response.json({ ok: true }));
+  render(Ticket, { data: voidSale() });
+  await fireEvent.click(screen.getByRole('button', { name: m.pos_never_arrived_action() }));
+  await fireEvent.click(await screen.findByRole('button', { name: m.pos_never_arrived_confirm() }));
+  await waitFor(() => expect(invalidate).toHaveBeenCalledWith('pos:ticket'));
+  const [url, init] = fetchMock.mock.calls.at(-1)!;
+  expect(url).toBe('/api/pos/tickets/t1/payments/never-arrived');
+  expect(JSON.parse(String(init!.body))).toEqual({ paymentIds: ['p1'], reason: '' });
+});
+
+it('does not offer the mark when the money was returned, and shows who marked it before', () => {
+  render(Ticket, { data: voidSale({ moneyReturned: true }) });
+  expect(screen.queryByRole('button', { name: m.pos_never_arrived_action() })).toBeNull();
+  cleanup();
+  const neverArrived = {
+    at: '2026-11-15T15:00:00Z',
+    byName: 'A manager',
+    reason: 'not in the bank',
+  };
+  render(Ticket, { data: voidSale({}, { metadata: { neverArrived } }) });
+  expect(screen.getByText(m.pos_never_arrived_badge())).toBeTruthy();
+  expect(screen.getByText(/A manager.*not in the bank/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: m.pos_never_arrived_action() })).toBeNull();
 });

@@ -1164,6 +1164,7 @@ const CUSTOM_BUSINESS_TABLE_QUERIES: Readonly<Record<string, string>> = {
             'tendered', payment.tendered, 'paid_at', payment.paid_at
           ) order by payment.paid_at, payment.id)
           from pos_payments payment where payment.org_id = r.org_id and payment.ticket_id = r.id
+            and payment.metadata->'neverArrived' is null
         ), '[]'::jsonb)
       ) as payload,
       r.submitted_at::timestamptz as occurred_at,
@@ -1322,7 +1323,16 @@ const CUSTOM_QUERY_REQUIRED_COLUMNS: Readonly<
       'line_no',
       'modifiers',
     ],
-    pos_payments: ['id', 'org_id', 'ticket_id', 'method', 'amount', 'tendered', 'paid_at'],
+    pos_payments: [
+      'id',
+      'org_id',
+      'ticket_id',
+      'method',
+      'amount',
+      'tendered',
+      'paid_at',
+      'metadata',
+    ],
   },
 };
 

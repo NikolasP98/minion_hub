@@ -49,6 +49,17 @@ describe('POST /api/pos/tickets/:id/void', () => {
     expect(mocks.voidTicket.mock.calls[0]![3]).toEqual({});
   });
 
+  it('passes the payments that never arrived and the reason', async () => {
+    const body = {
+      refund: 'none',
+      neverArrived: ['11111111-1111-4111-8111-111111111111'],
+      reason: 'not in the bank',
+    };
+    expect((await POST(post(body))).status).toBe(200);
+    expect(mocks.voidTicket.mock.calls[0]![3]).toEqual(body);
+    await expect(POST(post({ neverArrived: ['plin'] }))).rejects.toMatchObject({ status: 400 });
+  });
+
   it('400s on an unknown refund kind', async () => {
     await expect(POST(post({ refund: 'cheque' }))).rejects.toMatchObject({ status: 400 });
     expect(mocks.voidTicket).not.toHaveBeenCalled();
