@@ -316,7 +316,7 @@
             <p class="t-label member-heading">{mb.title}</p>
           {/if}
           {#if memberSold}
-            <p class="t-label">{m.sched_complete_sold({ qty: memberSold.units })}</p>
+            <p class="t-caption">{m.sched_complete_sold({ qty: memberSold.units })}</p>
           {/if}
           {#each memberRows as r (r.itemId)}
             {@const gMax = maxOf(r)}
