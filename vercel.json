@@ -25,5 +25,10 @@
       "schedule": "0 9 * * *"
     }
   ],
+  "git": {
+    "deploymentEnabled": {
+      "spec/203-s1-hub": false
+    }
+  },
   "ignoreCommand": "bash scripts/vercel-ignore-build.sh"
 }

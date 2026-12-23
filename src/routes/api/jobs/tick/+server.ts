@@ -71,11 +71,21 @@ export const GET: RequestHandler = async ({ request }) => {
     staleSends = { error: 'stale_sends_failed' };
   }
   const bookingLifecycle = await runBookingLifecycleClock();
+  let whatsappRepair: { moved: number } | { error: string } | undefined;
+  if (env.WHATSAPP_S1_WORKER_BUILD_REF && new URL(request.url).searchParams.get('jobs') === '1') {
+    try {
+      const { runWhatsAppS1RepairTick } = await import('$server/services/whatsapp-s1-repair');
+      whatsappRepair = { moved: await runWhatsAppS1RepairTick(env.WHATSAPP_S1_WORKER_BUILD_REF) };
+    } catch {
+      whatsappRepair = { error: 'whatsapp_s1_repair_failed' };
+    }
+  }
   const body = {
     ...res,
     inbox,
     followUps,
     staleSends,
+    ...(whatsappRepair ? { whatsappRepair } : {}),
     ...(bookingLifecycle.length ? { bookingLifecycle } : {}),
   };
   if (!hasError(body)) await pingHeartbeat();

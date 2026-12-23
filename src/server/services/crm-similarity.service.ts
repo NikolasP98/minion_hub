@@ -108,7 +108,7 @@ async function conversationText(
     const rows = (await tx.execute(sql`
       select m.direction, m.content
       from crm_contact_identities ci
-      join messages m on m.org_id = ci.org_id and m.channel = ci.channel and m.chat_id = ci.external_id
+      join messages_for_actions m on m.org_id = ci.org_id and m.channel = ci.channel and m.chat_id = ci.external_id
       where ci.org_id = current_setting('app.current_org_id', true) and ci.contact_id = ${contactId}
         and m.is_bot is not true
       order by coalesce(m.occurred_at, m.created_at) asc
@@ -164,7 +164,7 @@ export async function buildWinIndex(ctx: CoreCtx): Promise<{ indexed: number }> 
       select ci.contact_id::text contact_id, m.direction, m.content,
              coalesce(m.occurred_at, m.created_at) as at
       from crm_contact_identities ci
-      join messages m on m.org_id = ci.org_id and m.channel = ci.channel and m.chat_id = ci.external_id
+      join messages_for_actions m on m.org_id = ci.org_id and m.channel = ci.channel and m.chat_id = ci.external_id
       where ci.org_id = current_setting('app.current_org_id', true) and ci.contact_id = any(${uuidArray(buyerIds)})
         and m.is_bot is not true
       order by ci.contact_id, coalesce(m.occurred_at, m.created_at) asc

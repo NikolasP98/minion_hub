@@ -66,7 +66,8 @@ const hubSchema = `
       chat_id text, is_group boolean, sender_id text, sender_name text, sender_handle text,
       is_bot boolean, content text, message_id text, agent_id text, session_key text,
       success boolean, error text, occurred_at timestamptz, created_at timestamptz default now(),
-      metadata jsonb default '{}'::jsonb, unique (org_id, client_id)
+      metadata jsonb default '{}'::jsonb, whatsapp_s1_capture boolean not null default false,
+      unique (org_id, client_id)
     );
 `;
 

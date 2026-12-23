@@ -21,6 +21,10 @@ import { decryptToken } from '$server/auth/crypto';
 import { resolveSupabaseUser, resolveSupabaseTenant } from '$server/auth/supabase-bridge.runtime';
 import { supabaseServer } from '$server/supabase';
 import { env } from '$env/dynamic/private';
+import {
+  WHATSAPP_S1_PROTOCOL,
+  WHATSAPP_S1_PROTOCOL_HEADER,
+} from '$server/services/whatsapp-s1-ingest-contract';
 
 export { resolveUserTenant } from '$server/auth/tenant';
 
@@ -318,6 +322,15 @@ export async function resolveIdentity(event: RequestEvent): Promise<IdentityReso
   // This exact read-only endpoint verifies a current machine credential AND a
   // forwarded signed user credential itself; browser sessions cannot substitute.
   if (/^\/api\/internal\/workshop\/saves\/[^/]+\/authority$/.test(path)) {
+    return { locals: {}, bypassGate: true };
+  }
+
+  // S1 has its own account-bound bearer. It never populates the legacy server
+  // principal or reaches the ordinary ingest branch.
+  if (
+    path === '/api/messages/ingest' &&
+    event.request.headers.get(WHATSAPP_S1_PROTOCOL_HEADER) === WHATSAPP_S1_PROTOCOL
+  ) {
     return { locals: {}, bypassGate: true };
   }
 

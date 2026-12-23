@@ -2,19 +2,27 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const insertMessagesDetailed = vi.fn();
 const applyRoutingPatches = vi.fn();
+const bustMessageCaches = vi.fn();
+const bustCrmList = vi.fn();
 const advanceBrainCorpusJobNow = vi.fn();
 const waitUntil = vi.fn();
 const handleInboundForReminders = vi.fn();
+const withWhatsAppS1IngressScope = vi.fn();
+const acceptWhatsAppS1Capture = vi.fn();
 
 vi.mock('$server/services/messages.service', () => ({
   insertMessagesDetailed,
   applyRoutingPatches,
+  bustMessageCaches,
 }));
 vi.mock('$server/services/brain-corpus-jobs.service', () => ({ advanceBrainCorpusJobNow }));
+vi.mock('$server/services/crm-contacts.service', () => ({ bustCrmList }));
 vi.mock('@vercel/functions', () => ({ waitUntil }));
 const CTX = { db: {}, tenantId: 'org-1' };
 vi.mock('$server/auth/core-ctx', () => ({ getCoreCtx: async () => CTX }));
 vi.mock('$server/services/reminder-reply-trigger.service', () => ({ handleInboundForReminders }));
+vi.mock('$server/services/whatsapp-s1-ingress-scope', () => ({ withWhatsAppS1IngressScope }));
+vi.mock('$server/services/whatsapp-s1-capture', () => ({ acceptWhatsAppS1Capture }));
 const custodyLedgerFence = vi.fn();
 vi.mock('$server/services/custody-ledger-fence', () => ({ custodyLedgerFence }));
 const admitRows = vi.fn();
@@ -35,6 +43,7 @@ beforeEach(() => {
   handleInboundForReminders.mockResolvedValue(undefined);
   delete process.env.VERCEL;
   custodyLedgerFence.mockReturnValue(noFence);
+  withWhatsAppS1IngressScope.mockResolvedValue(null);
 });
 
 describe('POST /api/messages/ingest', () => {
@@ -64,6 +73,125 @@ describe('POST /api/messages/ingest', () => {
     expect(insertMessagesDetailed).toHaveBeenCalledWith('org-1', 'gateway-1', rows, undefined);
     expect(applyRoutingPatches).toHaveBeenCalledWith('org-1', patches, undefined);
     expect(advanceBrainCorpusJobNow).not.toHaveBeenCalled();
+  });
+
+  it('keeps the ordinary acknowledgement and write separate from an S1 extension', async () => {
+    const rows = [{ clientId: 'client-1', messageId: 'ordinary-provider-id' }];
+    const patches = [{ clientId: 'patch-1' }];
+    const response = (await POST!({
+      locals: {
+        tenantCtx: { tenantId: 'org-1' },
+        serverId: 'gateway-1',
+      },
+      request: new Request('http://localhost/api/messages/ingest', {
+        method: 'POST',
+        body: JSON.stringify({
+          rows,
+          patches,
+          s1: {
+            version: 1,
+            capture: [{ operationId: 'capture-operation', messageId: 'ordinary-provider-id' }],
+            mapping: [{ operationId: 'mapping-operation', messageId: 'ordinary-provider-id' }],
+          },
+        }),
+      }),
+    } as never)) as Response;
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      ok: true,
+      accepted: 1,
+      acceptedClientIds: ['client-1'],
+      patched: 1,
+      patchedClientIds: ['patch-1'],
+    });
+    expect(insertMessagesDetailed).toHaveBeenCalledExactlyOnceWith(
+      'org-1',
+      'gateway-1',
+      rows,
+      undefined,
+    );
+    expect(applyRoutingPatches).toHaveBeenCalledExactlyOnceWith('org-1', patches, undefined);
+  });
+
+  describe('scoped WhatsApp S1 transport', () => {
+    const scope = {
+      orgId: '00000203-0000-4000-8000-000000000001',
+      gatewayId: '00000203-0000-4000-8000-000000000002',
+      bindingId: '00000203-0000-4000-8000-000000000003',
+      attemptRevision: '1',
+      accountId: 'fixture-wa-account',
+    };
+    const capture = {
+      operationId: 'capture-one',
+      messageId: 'provider-one',
+      clientId: 'ordinary-client-key',
+      chatId: '+19995550101',
+      senderId: '+19995550101',
+      senderName: null,
+      content: 'Synthetic message',
+      occurredAt: null,
+    };
+    const fixtureBody = { s1: { version: 1, scope, capture: [capture] } };
+    const postS1 = (body: unknown) =>
+      POST!({
+        locals: {},
+        request: new Request('http://localhost/api/messages/ingest', {
+          method: 'POST',
+          headers: {
+            authorization: 'Bearer fixture-only-credential-not-live',
+            'x-minion-ledger-protocol': 'whatsapp-s1',
+          },
+          body: JSON.stringify(body),
+        }),
+      } as never) as Promise<Response>;
+
+    it('returns exact scoped receipts independently of the ordinary writer', async () => {
+      const receipt = {
+        ...scope,
+        version: 1,
+        channel: 'whatsapp',
+        kind: 'capture',
+        operationId: capture.operationId,
+        messageId: capture.messageId,
+        result: 'stored',
+      };
+      const transaction = {};
+      const boundScope = { ...scope, admitNew: true, memberMode: false, legacyGatewayId: null };
+      withWhatsAppS1IngressScope.mockImplementation(async (_credential, _expected, callback) =>
+        callback(transaction, boundScope),
+      );
+      acceptWhatsAppS1Capture.mockResolvedValue(receipt);
+
+      const response = await postS1(fixtureBody);
+
+      expect(await response.json()).toEqual({ ok: true, s1Receipts: [receipt] });
+      expect(withWhatsAppS1IngressScope).toHaveBeenCalledExactlyOnceWith(
+        'fixture-only-credential-not-live',
+        scope,
+        expect.any(Function),
+        process.env.VERCEL_GIT_COMMIT_SHA,
+      );
+      expect(acceptWhatsAppS1Capture).toHaveBeenCalledExactlyOnceWith(
+        transaction,
+        boundScope,
+        capture,
+      );
+      expect(insertMessagesDetailed).not.toHaveBeenCalled();
+      expect(applyRoutingPatches).not.toHaveBeenCalled();
+      expect(handleInboundForReminders).not.toHaveBeenCalled();
+      expect(advanceBrainCorpusJobNow).not.toHaveBeenCalled();
+    });
+
+    it('refuses an unbound S1 caller and an envelope containing ordinary writes', async () => {
+      await expect(postS1(fixtureBody)).rejects.toMatchObject({ status: 401 });
+      await expect(
+        postS1({ ...fixtureBody, rows: [{ clientId: 'ordinary-client-key' }] }),
+      ).rejects.toMatchObject({ status: 400 });
+      expect(acceptWhatsAppS1Capture).not.toHaveBeenCalled();
+      expect(insertMessagesDetailed).not.toHaveBeenCalled();
+      expect(applyRoutingPatches).not.toHaveBeenCalled();
+    });
   });
 
   it('rejects a session-only caller (tenantCtx without serverId) with 401', async () => {

@@ -110,7 +110,7 @@ export async function scoreSentimentBatch(
     return (await tx.execute(sql`
       with pending_days as (
         select m.chat_id, date_trunc('day', coalesce(m.occurred_at, m.created_at)) as day
-        from messages m
+        from messages_for_actions m
         where m.org_id = current_setting('app.current_org_id', true)
           and m.direction = 'inbound' and m.is_bot is not true
           and m.content is not null and length(trim(m.content)) > 0
@@ -125,7 +125,7 @@ export async function scoreSentimentBatch(
       )
       select m.id::text as id, m.chat_id, to_char(p.day, 'YYYY-MM-DD') as day, m.content
       from pending_days p
-      join messages m on m.org_id = current_setting('app.current_org_id', true)
+      join messages_for_actions m on m.org_id = current_setting('app.current_org_id', true)
         and m.chat_id = p.chat_id
         -- Redundant with the day match (every p.day is inside the window), but it
         -- lets the planner range-scan instead of reading every eligible message.
