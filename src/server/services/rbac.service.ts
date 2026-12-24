@@ -901,6 +901,7 @@ const API_WRITE_PREFIXES: ReadonlyArray<readonly [string, Module]> = [
   // prefix is the central belt-and-suspenders if that is ever relaxed
   // (spec 010 D6 — a dedicated `sandbox` module comes with the non-POC slice).
   ['/api/sandbox', 'settings'],
+  ['/api/custom-pages', 'settings'],
   // Join links/requests are team-membership actions (the same capability that
   // gates /settings/team, /users/join-requests and the member-role endpoints
   // below) — not a workspace/org-config write, so 'users' fits better than

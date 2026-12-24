@@ -77,6 +77,7 @@ export const SECTION_META: Record<
 export const SECTION_ORDER: SectionId[] = ['organization', 'agents'];
 
 const startsWith = (prefix: string) => (p: string) => p.startsWith(prefix);
+const customPages = (p: string) => p === '/home/pages' || p.startsWith('/home/pages/');
 
 export const ROUTES: RouteMeta[] = [
   {
@@ -95,7 +96,7 @@ export const ROUTES: RouteMeta[] = [
     path: '/home',
     title: () => m.nav_home(),
     icon: Home,
-    matcher: (p) => p === '/home' || p.startsWith('/home/'),
+    matcher: (p) => (p === '/home' || p.startsWith('/home/')) && !customPages(p),
     section: 'organization',
     inNav: true,
     inPalette: true,
@@ -133,6 +134,17 @@ export const ROUTES: RouteMeta[] = [
     inNav: true,
     inPalette: true,
     keywords: 'sandbox custom charts visuals',
+    paletteIcon: 'layout-dashboard',
+  },
+  {
+    path: '/home/pages',
+    title: () => m.custom_pages_title(),
+    icon: LayoutDashboard,
+    matcher: customPages,
+    section: 'organization',
+    inNav: true,
+    inPalette: true,
+    keywords: 'custom pages agent visuals filters',
     paletteIcon: 'layout-dashboard',
   },
 

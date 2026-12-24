@@ -812,6 +812,10 @@ jobs:
       # the dev-server fallback). `--strictPort` makes a stuck previous
       # process fail loud instead of silently shifting ports.
       - name: Start the app (vite dev) for the smoke test
+        env:
+          # Only this disposable dev server opts into the draft for capture.
+          # The earlier build/preview and every deployed flag stay unchanged.
+          PUBLIC_CUSTOM_PAGES_ENABLED: 'true'
         run: |
           NODE_OPTIONS=--max-old-space-size=2048 \
             bun run dev -- --host 127.0.0.1 --port 5199 --strictPort \
@@ -911,6 +915,7 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/qa-playwright-browsers
           E2E_BASE_URL: http://127.0.0.1:5199
+          MINION_QA_CUSTOM_PAGES_CAPTURE: '1'
         # Spec 137: `bun run a11y --only pages` runs this same sweep once and also judges the axe
         # counts each page recorded against tests/ui-audit/a11y-ledger.json (decrease-only).
         run: bun run a11y --only pages --ci

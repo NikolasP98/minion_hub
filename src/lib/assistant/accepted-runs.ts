@@ -424,13 +424,20 @@ interface Invocation {
   published: number | null;
 }
 const invocations = new Map<InvocationCapability, Invocation>();
-const ENROLLED = new Set(['sandbox.upsert_element', 'sandbox.remove_element', 'sandbox.arrange']);
+const ENROLLED = new Map([
+  ['sandbox.upsert_element', { latestPrompt: false }],
+  ['sandbox.remove_element', { latestPrompt: false }],
+  ['sandbox.arrange', { latestPrompt: false }],
+  ['custom_pages.inspect', { latestPrompt: true }],
+  ['custom_pages.stage', { latestPrompt: true }],
+]);
 function canPublish(invocation: Invocation, publishing = false): boolean {
   return (
     invocation.open &&
     invocation.published === null &&
     Date.now() < invocation.deadline &&
     isRunCurrent(invocation.binding, !publishing) &&
+    (!ENROLLED.get(invocation.tool)?.latestPrompt || !isSuperseded(invocation.binding)) &&
     invocation.binding.pageContextRevision === invocation.prior &&
     getPageContextRevision() === invocation.prior + (publishing ? 1 : 0) &&
     getPageContextLease() === invocation.lease &&

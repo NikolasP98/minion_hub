@@ -9,6 +9,7 @@ import {
 } from '$lib/modules/availability';
 import { isModuleVisibleForKind, type OrgKind } from '$lib/org-kind';
 import { canonicalPath } from '$lib/canonical-path';
+import { customPagesEnabled, isCustomPagePath } from '$lib/custom-pages/availability';
 import { instanceAllowed, resolveNavInstance } from '$lib/nav/custom-sections';
 import { navConfig } from '$lib/nav/nav-config.svelte';
 import { adminOnlyPageHidden } from '$lib/services/gateway/platform-admin-methods';
@@ -96,9 +97,11 @@ export function canViewPath(path: string): boolean {
   // page grant AND the module floor (same `instanceAllowed` resolve + guards use),
   // so the sidebar never offers a link that would 403.
   const canonical = canonicalPath(path.split(/[?#]/, 1)[0] || '/');
+  if (isCustomPagePath(canonical) && !customPagesEnabled()) return false;
   if (!planGrantsPath(canonical)) return false;
   const hit = resolveNavInstance(navConfig(), canonical);
   if (hit) {
+    if (isCustomPagePath(hit.target + hit.rest) && !customPagesEnabled()) return false;
     if (!planGrantsPath(hit.target)) return false;
     const m = resolveModuleForPath(hit.target);
     if (

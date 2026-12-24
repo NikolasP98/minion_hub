@@ -3,6 +3,10 @@ import { describe, test, expect, vi, beforeAll, beforeEach } from 'vitest';
 // Mutable so kind-gating tests below can flip `activeOrgKind` per test without
 // re-mocking the module — `page.data` is read fresh at each canViewPath() call.
 const enforced = vi.hoisted(() => ({ list: [] as string[] }));
+vi.mock('$env/dynamic/public', async (orig) => {
+  const actual = await orig<typeof import('$env/dynamic/public')>();
+  return { ...actual, env: { ...actual.env, PUBLIC_CUSTOM_PAGES_ENABLED: undefined } };
+});
 vi.mock('$lib/permissions', async (orig) => ({
   ...(await orig<typeof import('$lib/permissions')>()),
   get DATASET_ENFORCED() {
@@ -101,6 +105,22 @@ describe('canClient', () => {
 });
 
 describe('canViewPath — section subpage gating', () => {
+  test('does not offer a custom page without the schema switch, even with an explicit grant', async () => {
+    const { canViewPath } = await import('./can.svelte');
+    const saved = pageData.permissions;
+    pageData.permissions = {
+      permissions: [...saved.permissions, 'settings:manage'],
+      pageRules: { '/home/pages': true, '/sandbox': true },
+    };
+    try {
+      expect(canViewPath('/home/pages')).toBe(false);
+      expect(canViewPath('/es/home/pages')).toBe(false);
+      expect(canViewPath('/sandbox')).toBe(true);
+    } finally {
+      pageData.permissions = saved;
+    }
+  });
+
   test('ungated paths always show; subpage hidden when its sub view perm is absent', async () => {
     const { canViewPath } = await import('./can.svelte');
     expect(canViewPath('/overview')).toBe(true); // ungated
