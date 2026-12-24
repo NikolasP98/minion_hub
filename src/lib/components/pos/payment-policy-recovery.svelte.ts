@@ -52,14 +52,17 @@ export function createPaymentPolicyRecovery(
   let state = $state<PaymentPolicyRecoveryState>('idle');
   let rejectedRevision = $state<string | null>(null);
   let nextRequestId = 0;
-  let observedOwner = ownerKey(options.owner());
+  // A page refresh replaces the object the owner is read from. Comparing the key
+  // keeps that from retiring the attempt whose own refresh is still running.
+  const liveOwner = $derived(ownerKey(options.owner()));
+  let observedOwner = untrack(() => liveOwner);
   let ownerGeneration = 0;
   // Identity is the ownership token. Keep it raw so Svelte does not wrap it in
   // a proxy whose identity differs from the token held by the async caller.
   let activeAttempt = $state.raw<PaymentPolicyAttemptOwner | null>(null);
 
   $effect(() => {
-    const currentOwner = ownerKey(options.owner());
+    const currentOwner = liveOwner;
     if (currentOwner !== observedOwner) {
       untrack(() => {
         observedOwner = currentOwner;
@@ -81,7 +84,7 @@ export function createPaymentPolicyRecovery(
 
   function captureAttempt(): PaymentPolicyAttemptOwner {
     const attempt = Object.freeze({
-      ownerKey: ownerKey(options.owner()),
+      ownerKey: liveOwner,
       generation: ownerGeneration,
     });
     activeAttempt = attempt;
@@ -89,7 +92,7 @@ export function createPaymentPolicyRecovery(
   }
 
   function isAttemptCurrent(attempt: PaymentPolicyAttemptOwner): boolean {
-    return attempt.generation === ownerGeneration && attempt.ownerKey === ownerKey(options.owner());
+    return attempt.generation === ownerGeneration && attempt.ownerKey === liveOwner;
   }
 
   function isRefreshCurrent(requestId: number, attempt: PaymentPolicyAttemptOwner): boolean {
@@ -219,33 +222,31 @@ export async function runPaymentPolicyTicketAttempt<T>(options: {
 }
 
 /**
- * Repair projections after a known committed ticket without ever replaying it.
- * Each read and the final navigation belong to the ticket attempt's immutable
- * owner; a scope change makes every later callback inert. A current read failure
- * is explicitly committed-refreshing rather than a failed sale.
+ * Move on from a known committed ticket, then re-read what it changed, without
+ * ever replaying it. The next step opens first: it needs nothing from the read,
+ * and SvelteKit drops a navigation when a reload starts during it. Both belong
+ * to the ticket attempt's immutable owner; a scope change makes the rest inert.
+ * A current read failure is explicitly committed-refreshing, not a failed sale.
  */
 export async function repairCommittedTicketView(options: {
   owner: PaymentPolicyCommittedOwner;
-  refreshes: readonly (() => Promise<void>)[];
+  open: () => Promise<void>;
+  refresh: () => Promise<void>;
   onCommittedRefreshFailure: (error: unknown) => void;
-  onReady: () => void;
 }): Promise<PaymentPolicyCommittedRepair> {
-  for (const refresh of options.refreshes) {
+  if (!options.owner.current()) return { status: 'stale' };
+  await options.open();
+  if (!options.owner.current()) return { status: 'stale' };
+  try {
+    await options.refresh();
+  } catch (error) {
     if (!options.owner.current()) return { status: 'stale' };
     try {
-      await refresh();
-    } catch (error) {
-      if (!options.owner.current()) return { status: 'stale' };
-      try {
-        options.onCommittedRefreshFailure(error);
-      } catch {
-        // A reporting failure cannot turn a committed sale into a rejected one.
-      }
-      return { status: 'committed-refreshing', error };
+      options.onCommittedRefreshFailure(error);
+    } catch {
+      // A reporting failure cannot turn a committed sale into a rejected one.
     }
-    if (!options.owner.current()) return { status: 'stale' };
+    return { status: 'committed-refreshing', error };
   }
-  if (!options.owner.current()) return { status: 'stale' };
-  options.onReady();
-  return { status: 'current' };
+  return { status: options.owner.current() ? 'current' : 'stale' };
 }

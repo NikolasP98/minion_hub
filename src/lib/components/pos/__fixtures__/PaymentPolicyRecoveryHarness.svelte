@@ -13,16 +13,19 @@
     revision,
     reload,
     fetcher,
-    postCommitRefreshes = [],
-    onPostCommitReady = () => undefined,
+    pageData = {},
+    postCommitRefresh = () => Promise.resolve(),
+    onPostCommitOpen = () => Promise.resolve(),
   }: {
     actorId: string;
     orgId: string;
     revision: string;
     reload: () => Promise<void>;
     fetcher: typeof fetch;
-    postCommitRefreshes?: readonly (() => Promise<void>)[];
-    onPostCommitReady?: () => void;
+    /** Stands in for `page.data`: a refresh replaces the object, not the owner in it. */
+    pageData?: object;
+    postCommitRefresh?: () => Promise<void>;
+    onPostCommitOpen?: () => Promise<void>;
   } = $props();
 
   let cart = $state('Service A');
@@ -34,7 +37,7 @@
   let refreshFailed = $state(false);
 
   const recovery = createPaymentPolicyRecovery({
-    owner: () => ({ actorId, orgId }),
+    owner: () => (void pageData, { actorId, orgId }),
     revision: () => revision,
     reload: () => reload(),
   });
@@ -76,9 +79,9 @@
       committedReceipt = result.value.ticket.id;
       const repair = await repairCommittedTicketView({
         owner: result.owner,
-        refreshes: postCommitRefreshes,
+        open: onPostCommitOpen,
+        refresh: postCommitRefresh,
         onCommittedRefreshFailure: () => (refreshFailed = true),
-        onReady: onPostCommitReady,
       });
       repairStatus = repair.status;
     } else if (result.status === 'committed-stale') {

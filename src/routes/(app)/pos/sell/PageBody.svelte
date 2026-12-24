@@ -218,7 +218,7 @@
     if (next === 'cart') url.searchParams.delete('step');
     else url.searchParams.set('step', next);
     if (next === 'schedule' && opts.ticketId) url.searchParams.set('ticket', opts.ticketId);
-    void goto(`${url.pathname}${url.search}`, {
+    return goto(`${url.pathname}${url.search}`, {
       replaceState: opts.replaceState ?? false,
       keepFocus: true,
       noScroll: true,
@@ -228,8 +228,10 @@
   // cart emptied by a completed sale) falls back to the cart step. This one
   // REPLACES: it is a correction, not a step the cashier took, so Back must
   // not bounce off an unreachable pay step. Same for a ticket-less ?step=schedule.
+  // A completed sale opens its own next step, which this must not cancel.
+  let openingNextStep = $state(false);
   $effect(() => {
-    if (step === 'pay' && lines.length === 0 && !cartProjectionPending)
+    if (step === 'pay' && lines.length === 0 && !cartProjectionPending && !openingNextStep)
       goStep('cart', { replaceState: true });
     if (step === 'schedule' && !scheduleTicketId) goStep('cart', { replaceState: true });
   });
@@ -934,6 +936,7 @@
     // at booking time) is already scheduled and never re-asks.
     const needsSchedule =
       data.schedulingEnabled && lines.some((l) => l.sellable.kind !== 'product' && !l.bookingId);
+    openingNextStep = true;
     lines = [];
     payments = [];
     partyId = null;
@@ -942,24 +945,22 @@
     customerDocNumber = null;
     await repairCommittedTicketView({
       owner: attempt.owner,
-      refreshes: [
-        () =>
-          checkedRefresh(
-            () => invalidate('pos:shift'),
-            () => page,
-          ),
-        () =>
-          checkedRefresh(
-            () => invalidate('pos:sell'),
-            () => page,
-          ),
-      ],
+      // REPLACES the pay step: Back from scheduling must reach the fresh cart,
+      // never a settled ticket's tender screen.
+      open: () =>
+        goStep(needsSchedule ? 'schedule' : 'cart', {
+          replaceState: true,
+          ticketId: result.ticket.id,
+        }).finally(() => (openingNextStep = false)),
+      // Same tick = one request for both.
+      refresh: () =>
+        checkedRefresh(
+          async () => {
+            await Promise.all([invalidate('pos:shift'), invalidate('pos:sell')]);
+          },
+          () => page,
+        ),
       onCommittedRefreshFailure: () => toastWarning(m.pos_sale_created_refresh_failed()),
-      onReady: () => {
-        // REPLACES the pay step: Back from scheduling must reach the fresh cart,
-        // never a settled ticket's tender screen.
-        if (needsSchedule) goStep('schedule', { replaceState: true, ticketId: result.ticket.id });
-      },
     });
   }
 
