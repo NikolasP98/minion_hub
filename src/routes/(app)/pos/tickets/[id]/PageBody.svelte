@@ -78,7 +78,7 @@
   let err = $state<string | null>(null);
   function openCorrection(p: Payment) {
     editing = p;
-    newMethod = data.methods.find((x) => x.id !== p.method)?.id ?? '';
+    newMethod = data.methods.find((x) => x.id !== p.method && !x.storeCredit)?.id ?? '';
     reason = shiftOpen ? m.pos_tender_reason_preset() : '';
     err = null;
   }
@@ -87,6 +87,7 @@
     period_locked: m.pos_tender_err_period_locked,
     emitted: m.pos_tender_err_emitted,
     manage_required: m.pos_tender_err_manage,
+    store_credit_change: m.pos_tender_store_credit,
   };
   // "Emitir ahora" (spec 2026-10-15 T2): the shift close is the normal commit
   // point; this is for the customer who needs the comprobante on the spot.
@@ -519,7 +520,7 @@
                       >
                     </span>
                   {/if}
-                  {#if canCorrect && meta(row)?.kind !== 'correction' && meta(row)?.kind !== 'refund'}
+                  {#if canCorrect && !data.creditPaymentIds.includes(row.id) && meta(row)?.kind !== 'correction' && meta(row)?.kind !== 'refund'}
                     <Button
                       variant="ghost"
                       size="xs"
@@ -537,6 +538,9 @@
               {/if}
             {/snippet}
           </DataTable>
+          {#if canCorrect && data.creditPaymentIds.length > 0}
+            <p class="t-caption">{m.pos_tender_store_credit()}</p>
+          {/if}
         </section>
       {/if}
 
@@ -653,9 +657,12 @@
           bind:value={newMethod}
           options={data.methods
             .filter((x) => x.id !== editing?.method)
-            .map((x) => ({ value: x.id, label: x.label }))}
+            .map((x) => ({ value: x.id, label: x.label, disabled: x.storeCredit }))}
         />
       </label>
+      {#if data.methods.some((x) => x.storeCredit)}
+        <p class="t-caption">{m.pos_tender_store_credit()}</p>
+      {/if}
       <label class="field">
         <span class="lbl">{m.pos_tender_reason()}</span>
         <textarea bind:value={reason} rows="2" required></textarea>

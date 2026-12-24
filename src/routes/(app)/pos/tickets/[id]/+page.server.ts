@@ -2,6 +2,7 @@ import { error } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 import { datasetCtx, isDenied } from '$server/auth/dataset-ctx';
 import { getPosSettings, getTicket } from '$server/services/pos.service';
+import { creditPaymentIds, creditSpent } from '$server/services/pos/credit-payments';
 import { uuidParamOr404 } from '$server/utils/uuid-param';
 
 /**
@@ -17,12 +18,28 @@ export const load: PageServerLoad = async ({ locals, params, depends }) => {
   if (isDenied(ctx)) return { pos: ctx }; // rendered by DataSource in +page.svelte (spec 039)
   depends('pos:ticket');
 
-  const [ticket, settings] = await Promise.all([getTicket(ctx, params.id), getPosSettings(ctx)]);
+  const [ticket, settings, spent] = await Promise.all([
+    getTicket(ctx, params.id),
+    getPosSettings(ctx),
+    creditSpent(ctx, params.id),
+  ]);
   if (!ticket) throw error(404, 'Ticket not found');
   // The tender-correction dialog's choices (spec 2026-10-15 S1): enabled
   // methods only — a method retired from settings stays readable, not pickable.
   const methods = settings.methods
     .filter((method) => method.enabled)
-    .map((method) => ({ id: method.id, label: method.label }));
-  return { pos: { ...ticket, methods, emissionMode: settings.emission.mode } };
+    .map((method) => ({
+      id: method.id,
+      label: method.label,
+      storeCredit: method.drawsOnCredit !== false,
+    }));
+  return {
+    pos: {
+      ...ticket,
+      methods,
+      // Their method cannot change: the server refuses it (`store_credit_change`).
+      creditPaymentIds: creditPaymentIds(ticket.payments, spent, settings.methods),
+      emissionMode: settings.emission.mode,
+    },
+  };
 };

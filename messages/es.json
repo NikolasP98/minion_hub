@@ -8292,5 +8292,6 @@
   "sched_undo_complete_counted": "Un conteo de stock ya había absorbido este uso, así que no se puede revertir aquí.",
   "sched_undo_complete_stock_refused": "No se pudo devolver el stock: {reason}",
   "app_new_version": "Hay una nueva versión.",
-  "app_new_version_reload": "Recargar"
+  "app_new_version_reload": "Recargar",
+  "pos_tender_store_credit": "Un pago no se puede cambiar a saldo a favor ni al revés. Anula la venta y vuelve a cobrarla."
 }

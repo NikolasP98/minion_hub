@@ -69,6 +69,7 @@ const data = {
     },
   ],
   payments: [],
+  creditPaymentIds: [],
   emissions: [],
   methods: [],
   shiftStatus: 'open',
