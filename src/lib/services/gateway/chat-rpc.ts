@@ -32,6 +32,7 @@ export function loadChatHistory(
 ): Promise<void> {
   const chat = ensureAgentChat(agentId);
   const targetSessionKey = sessionKey ?? chat.sessionKey ?? `agent:${agentId}:main`;
+  if (chat.sessionKey !== targetSessionKey) chat.stoppedWithoutAnswer = false;
   chat.sessionKey = targetSessionKey;
   const isInitialLoad = chat.messages.length === 0;
   if (isInitialLoad) chat.loading = true;
@@ -95,6 +96,7 @@ export async function resetChat(agentId: string): Promise<void> {
   chat.streamMessage = null;
   chat.streamDisplay = '';
   chat.lastError = null;
+  chat.stoppedWithoutAnswer = false;
   chat.liveTools = [];
   chat.liveActivity = null;
 }
@@ -133,6 +135,7 @@ export function sendChatMsg(agentId: string) {
   chat.runId = runId;
   chat.stream = '';
   chat.lastError = null;
+  chat.stoppedWithoutAnswer = false;
   chat.liveTools = [];
   chat.liveActivity = null;
 
@@ -376,6 +379,7 @@ export function sendAssistantTurn(
   chat.runId = runId;
   chat.stream = '';
   chat.lastError = null;
+  chat.stoppedWithoutAnswer = false;
   chat.liveTools = [];
   chat.liveActivity = null;
 
@@ -457,6 +461,7 @@ export function sendVoiceTurn(agentId: string, transcript: string) {
   chat.runId = runId;
   chat.stream = '';
   chat.lastError = null;
+  chat.stoppedWithoutAnswer = false;
   chat.liveTools = [];
   chat.liveActivity = null;
 

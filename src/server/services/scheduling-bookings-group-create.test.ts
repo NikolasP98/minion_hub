@@ -1,3 +1,4 @@
+import '$server/test-utils/stock-work-unit-boundary';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createMockDb } from '$server/test-utils/mock-db';
 
@@ -15,6 +16,7 @@ vi.mock('./scheduling-slots.service', () => ({ serviceRulesOf: () => undefined }
 vi.mock('$server/events/emit', () => ({ emitHubEvent: async () => {} }));
 const accrueMock = vi.fn(async () => 0);
 vi.mock('./stock-accruals.service', () => ({
+  planBookingAccrualSnapshotInTx: async () => [],
   accrueConsumption: async () => accrueMock(),
   releaseAccruals: async () => 0,
 }));

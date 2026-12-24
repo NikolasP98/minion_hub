@@ -791,6 +791,34 @@ export const NATIVE_POSTGRES_MANIFEST = {
   ],
   'qa-native': [
     {
+      file: 'src/server/services/stock-work-recovery.sql.integration.test.ts',
+      minimumAssertions: 22,
+      requiredBehaviors: [
+        'prospective stock recovery committed booking intent recovers from a fresh process without a user retry',
+        'prospective stock recovery QA stock receipt seeds twice with native JSON object typing and no runnable job',
+        'prospective stock recovery cancellation durably releases an existing reservation',
+        'prospective stock recovery cancellation before creation recovery prevents the older job from reserving stock',
+        'prospective stock recovery operations accepted with stock disabled do not become work when stock is enabled later',
+        'prospective stock recovery owning transaction failure commits neither booking nor intent nor job',
+        'prospective stock recovery intent insertion failure rolls back booking and its already-enqueued job together',
+        'prospective stock recovery transient worker failure is reclaimed by a later tick without a user replay',
+        'prospective stock recovery completion before recovery uses the frozen creation basis and cannot resurrect it',
+        'prospective stock recovery explicit zero completion settles pending creation without a later reservation or issue',
+        'prospective stock recovery tenant scope cannot read or admit another organization intent and restores the caller role',
+        'prospective stock recovery two workers and a repeated handled input produce one reservation',
+        'prospective stock recovery a previously handled booking without prospective intent is replayed without new work',
+        'prospective stock recovery a stale worker cannot publish after a newer lease completes',
+        'prospective stock recovery POS ticket and payment commit once and stock recovers without a customer retry',
+        'prospective stock recovery failed combined PATCH retains primary state and creates no release intent',
+        'prospective stock recovery POS intent admission refusal rolls back ticket lines and payment acceptance together',
+        'prospective stock recovery a stock business warning retains its draft until an explicit retry',
+        'prospective stock recovery reclaim after a committed effect and interrupted job receipt does not repeat stock',
+        'prospective stock recovery malformed persisted work fails closed without stock effects',
+        'prospective stock recovery an authorized empty reservation adjustment supersedes delayed creation',
+        'prospective stock recovery the immediate post-commit path uses the frozen basis after a recipe edit',
+      ],
+    },
+    {
       file: 'src/server/services/booking-completion.sql.integration.test.ts',
       minimumAssertions: 16,
       exactAssertions: true,
@@ -1423,7 +1451,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/stock-corrections.sql.integration.test.ts',
-      minimumAssertions: 20,
+      minimumAssertions: 21,
       exactAssertions: true,
       requiredBehaviors: [
         'stock corrections against PostgreSQL serializes spec 149 in-place and adoption under independent app transactions',
@@ -1446,6 +1474,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'stock corrections against PostgreSQL absent permission deny insertion serializes with correction in both authority lock orders',
         'stock corrections against PostgreSQL serializes warehouse timezone and bundle eligibility writers in both arrival orders',
         'stock corrections against PostgreSQL rejects deleting principals and inactive organizations before correction admission',
+        'stock corrections against PostgreSQL the on-hand total names stock outside the default warehouse, one row per item',
       ],
     },
     {

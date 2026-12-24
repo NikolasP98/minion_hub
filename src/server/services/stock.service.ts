@@ -383,6 +383,8 @@ export interface ItemOnHandInfo {
   qtyOnHand: number;
   /** Σ(bin.qty × bin.valuationRate) across warehouses — what's on hand is worth. */
   value: number;
+  /** The part of `qtyOnHand` outside the default warehouse, named per warehouse. */
+  elsewhere: { warehouse: string; qty: number }[];
 }
 
 /**
@@ -390,21 +392,34 @@ export interface ItemOnHandInfo {
  * (already in the item's stock uom — `stk_bins.qty` is never a
  * consumption-uom value) in one query. Feeds the items list's On-hand /
  * Value columns and low-stock indicator; kept out of `listItems` for the
- * same reason as `itemSupplyInfo` above.
+ * same reason as `itemSupplyInfo` above. `elsewhere` stays empty without a
+ * `defaultWarehouseId`.
  */
-export function itemOnHandInfo(ctx: CoreCtx): Promise<Map<string, ItemOnHandInfo>> {
+export function itemOnHandInfo(
+  ctx: CoreCtx,
+  defaultWarehouseId: string | null = null,
+): Promise<Map<string, ItemOnHandInfo>> {
   return withOrgCore(ctx, async (tx) => {
     const rows = await tx
       .select({
         itemId: stkBins.itemId,
         onHand: sql<string>`coalesce(sum(${stkBins.qty}), 0)`,
         value: sql<string>`coalesce(sum(${stkBins.qty} * ${stkBins.valuationRate}), 0)`,
+        elsewhere: sql<ItemOnHandInfo['elsewhere']>`coalesce(
+          jsonb_agg(jsonb_build_object('warehouse', ${stkWarehouses.name}, 'qty', ${stkBins.qty})
+            order by ${stkWarehouses.name})
+          filter (where ${stkBins.qty} <> 0 and ${stkBins.warehouseId} <> ${defaultWarehouseId}::uuid),
+          '[]'::jsonb)`,
       })
       .from(stkBins)
+      .innerJoin(stkWarehouses, eq(stkWarehouses.id, stkBins.warehouseId))
       .where(eq(stkBins.orgId, ctx.tenantId))
       .groupBy(stkBins.itemId);
     return new Map(
-      rows.map((r) => [r.itemId, { qtyOnHand: Number(r.onHand), value: Number(r.value) }]),
+      rows.map((r) => [
+        r.itemId,
+        { qtyOnHand: Number(r.onHand), value: Number(r.value), elsewhere: r.elsewhere },
+      ]),
     );
   });
 }
