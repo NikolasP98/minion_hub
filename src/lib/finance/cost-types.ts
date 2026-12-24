@@ -8,6 +8,9 @@ export interface CostType {
   enabled: boolean;
 }
 
+/** The most one cost can be. */
+export const MAX_COST_AMOUNT = 999_999_999.99;
+
 export const OTHER_COST_TYPE = 'other';
 
 export const DEFAULT_COST_TYPES: readonly Readonly<CostType>[] = [

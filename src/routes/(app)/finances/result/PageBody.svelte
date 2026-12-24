@@ -21,6 +21,7 @@
   import { Badge, Button, EmptyState, iconSizes, PageHeader, Toggle } from '$lib/components/ui';
   import { ConfirmDialog, PageBody, PageShell } from '$lib/components/ui/foundations';
   import { monthOf, monthRange } from '$lib/finance/cost-allocation';
+  import { costErrorText } from '$lib/finance/cost-errors';
   import { costTypeName, dayLabel, monthLabel } from '$lib/finance/cost-labels';
   import { goto, invalidate } from '$lib/navigation';
   import * as m from '$lib/paraglide/messages';
@@ -31,6 +32,8 @@
   let { result }: { result: FinanceResult } = $props();
 
   const money = (amount: number) => formatMoney(amount, result.currency);
+  /** An amount that is taken off; zero stays without a sign. */
+  const minus = (amount: number) => money(amount === 0 ? 0 : -amount);
   const typeName = (id: string) =>
     costTypeName(result.types.find((type) => type.id === id) ?? { id, label: '' });
 
@@ -122,9 +125,21 @@
   let historyOf = $state<CostView | null>(null);
   let removing = $state<CostView | null>(null);
 
-  const refresh = () => void invalidate('finances:result');
+  let removeFailure = $state('');
+
+  /** Offline, a reload would replace the page with an error, so it waits for the connection. */
+  function refresh() {
+    if (navigator.onLine) void invalidate('finances:result');
+    else addEventListener('online', refresh, { once: true });
+  }
   async function remove() {
-    await fetchJson(`/api/finances/costs/${removing!.id}`, { method: 'DELETE' });
+    removeFailure = '';
+    try {
+      await fetchJson(`/api/finances/costs/${removing!.id}`, { method: 'DELETE' });
+    } catch (e) {
+      removeFailure = costErrorText(e).text;
+      throw e;
+    }
   }
 </script>
 
@@ -181,7 +196,10 @@
       size="xs"
       shape="icon"
       aria-label={m.common_remove()}
-      onclick={() => (removing = cost)}
+      onclick={() => {
+        removeFailure = '';
+        removing = cost;
+      }}
     >
       {#snippet icon()}<Trash2 size={iconSizes.sm} />{/snippet}
     </Button>
@@ -277,7 +295,7 @@
               </div>
               <div class="line">
                 <dt>{m.fin_result_tax()}</dt>
-                <dd>{money(-result.tax)}</dd>
+                <dd>{minus(result.tax)}</dd>
               </div>
               <div class="line">
                 <dt>
@@ -287,20 +305,18 @@
                   {/if}
                 </dt>
                 <dd class:muted={result.materials === null}>
-                  {result.materials === null
-                    ? m.fin_result_not_counted()
-                    : money(-result.materials)}
+                  {result.materials === null ? m.fin_result_not_counted() : minus(result.materials)}
                 </dd>
               </div>
               {#each [{ kind: 'fixed', label: m.fin_result_fixed(), amount: result.fixed }, { kind: 'variable', label: m.fin_result_variable(), amount: result.variable }] as group (group.kind)}
                 <div class="line">
                   <dt>{group.label}</dt>
-                  <dd>{money(-group.amount)}</dd>
+                  <dd>{minus(group.amount)}</dd>
                 </div>
                 {#each result.byType.filter((type) => type.kind === group.kind) as type (type.id)}
                   <div class="line part t-caption">
                     <dt>{costTypeName(type)}</dt>
-                    <dd>{money(-type.amount)}</dd>
+                    <dd>{minus(type.amount)}</dd>
                   </div>
                 {/each}
               {/each}
@@ -403,14 +419,17 @@
       title={m.fin_costs_remove_title()}
       message={m.fin_costs_remove_text()}
       confirmLabel={m.common_remove()}
-      failureMessage={m.fin_costs_remove_failed()}
+      failureMessage={removeFailure}
       tone="danger"
       onconfirm={remove}
       onconfirmed={() => {
         removing = null;
         refresh();
       }}
-      onclose={() => (removing = null)}
+      onclose={() => {
+        removing = null;
+        if (removeFailure) refresh();
+      }}
     >
       {#snippet details()}
         {#if removing}

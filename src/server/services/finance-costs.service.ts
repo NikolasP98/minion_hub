@@ -23,6 +23,7 @@ import {
 import {
   DEFAULT_COST_TYPES,
   isBuiltInCostType,
+  MAX_COST_AMOUNT,
   OTHER_COST_TYPE,
   type CostType,
 } from '$lib/finance/cost-types';
@@ -77,7 +78,6 @@ export interface CostActor {
   name: string | null;
 }
 
-const MAX_AMOUNT = 999_999_999.99;
 const TRACKED = ['typeId', 'cadence', 'amount', 'coversFrom', 'coversTo', 'note'].map((field) => ({
   field,
   label: field,
@@ -90,7 +90,7 @@ const money = (value: number) => value / 100;
 function checkCost(input: CostInput): CostInput {
   const invalid = (message: string) => new CostError(message, 'invalid_cost');
   const { cadence, amount, coversFrom, coversTo } = input;
-  if (!Number.isFinite(amount) || amount < 0.01 || amount > MAX_AMOUNT)
+  if (!Number.isFinite(amount) || amount < 0.01 || amount > MAX_COST_AMOUNT)
     throw invalid('amount must be above 0');
   if (Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-4)
     throw invalid('amount has more than two decimals');
@@ -119,9 +119,16 @@ async function readTypes(tx: CoreTx, orgId: string): Promise<CostType[]> {
     .where(eq(finCostTypeSettings.orgId, orgId))
     .limit(1);
   const stored = (row?.costTypes as CostType[] | null) ?? DEFAULT_COST_TYPES;
-  // jsonb reorders keys; one fixed order keeps the "nothing changed" comparison honest.
-  return stored.map(({ id, label, kind, enabled }) => ({ id, label, kind, enabled }));
+  return stored.map(inOrder);
 }
+
+/** jsonb reorders keys; one fixed order keeps comparing two lists as text honest. */
+const inOrder = ({ id, label, kind, enabled }: CostType): CostType => ({
+  id,
+  label,
+  kind,
+  enabled,
+});
 
 async function closedMonths(tx: CoreTx, orgId: string): Promise<string[]> {
   const rows = await tx
@@ -312,15 +319,18 @@ export async function costHistory(ctx: CoreCtx, id: string) {
 
 export type CostTypeInput = Omit<CostType, 'id'> & { id?: string };
 
-/** Replaces the whole list. A type with costs, removed ones included, can only be switched off. */
+/** Replaces the whole list, if it is still the `loaded` one. A type with costs, removed ones included, can only be switched off. */
 export async function saveCostTypes(
   ctx: CoreCtx,
+  loaded: readonly CostType[],
   input: readonly CostTypeInput[],
   actor: CostActor,
 ): Promise<CostType[]> {
   return withOrgCore(ctx, async (tx) => {
     await lockStockWrite(tx, ctx);
     const before = await readTypes(tx, ctx.tenantId);
+    if (JSON.stringify(before) !== JSON.stringify(loaded.map(inOrder)))
+      throw new CostError('the cost types changed in the meantime', 'stale');
     const known = new Set([...before, ...DEFAULT_COST_TYPES].map((type) => type.id));
     const next = input.map(({ id, label, kind, enabled }): CostType => {
       if (id !== undefined && !known.has(id))

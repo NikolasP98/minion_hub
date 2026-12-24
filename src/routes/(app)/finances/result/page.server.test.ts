@@ -93,7 +93,7 @@ const doors: [string, () => unknown][] = [
   ],
   ['remove', () => call(cost.DELETE as Handler, 'DELETE')],
   ['history', () => call(history.GET as Handler, 'GET')],
-  ['types', () => call(types.PUT as Handler, 'PUT', { types: [] })],
+  ['types', () => call(types.PUT as Handler, 'PUT', { loaded: [], types: [] })],
 ];
 const as = (role: string, work: () => unknown, rules: CapabilityOverrideRow[] = []) =>
   runWithRequestCapabilities(

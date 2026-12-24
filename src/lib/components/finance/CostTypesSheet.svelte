@@ -2,11 +2,13 @@
   import { untrack } from 'svelte';
   import { Plus } from 'lucide-svelte';
   import { fetchJson } from '$lib/api/fetch-json';
-  import { Banner, Button, iconSizes, Input, SegmentedControl, Toggle } from '$lib/components/ui';
+  import { Button, iconSizes, Input, SegmentedControl, Toggle } from '$lib/components/ui';
   import { Sheet } from '$lib/components/ui/foundations';
+  import CostFailure from './CostFailure.svelte';
   import { costErrorText } from '$lib/finance/cost-errors';
   import { costTypeName } from '$lib/finance/cost-labels';
   import { isBuiltInCostType, type CostType } from '$lib/finance/cost-types';
+  import { reserveCorner } from '$lib/state/ui/corner-reserve.svelte';
   import * as m from '$lib/paraglide/messages';
 
   // Mounted per opening, so the rows seed once.
@@ -14,7 +16,8 @@
     $props();
 
   type Row = Omit<CostType, 'id'> & { id?: string };
-  let rows = $state<Row[]>(untrack(() => types.map((type) => ({ ...type }))));
+  const loaded = untrack(() => types);
+  let rows = $state<Row[]>(loaded.map((type) => ({ ...type })));
   let saving = $state(false);
   let failure = $state('');
 
@@ -29,7 +32,7 @@
       await fetchJson('/api/finances/costs/types', {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ types: rows }),
+        body: JSON.stringify({ loaded, types: rows }),
       });
     } catch (e) {
       failure = costErrorText(e).text;
@@ -40,9 +43,26 @@
     onclose();
     onsaved();
   }
+
+  /** After a failure the list may differ from what this form was opened with. */
+  function close() {
+    onclose();
+    if (failure) onsaved();
+  }
+
+  // Keeps the floating assistant off this sheet's Save button.
+  $effect(() => reserveCorner(56 + 12));
 </script>
 
-<Sheet open title={m.fin_costs_types()} description={m.fin_costs_types_hint()} size="md" {onclose}>
+<Sheet
+  open
+  title={m.fin_costs_types()}
+  description={m.fin_costs_types_hint()}
+  size="md"
+  dismissible={!saving}
+  hideClose={saving}
+  onclose={close}
+>
   <ul class="types">
     {#each rows as row, i (i)}
       <li>
@@ -77,11 +97,9 @@
     {#snippet icon()}<Plus size={iconSizes.sm} />{/snippet}
     {m.fin_costs_type_add()}
   </Button>
-  {#if failure}
-    <Banner tone="danger" urgent ariaLabel={m.common_error()} class="mt-4">{failure}</Banner>
-  {/if}
+  {#if failure}<div class="mt-4"><CostFailure text={failure} /></div>{/if}
   {#snippet footer()}
-    <Button variant="ghost" disabled={saving} onclick={onclose}>{m.common_cancel()}</Button>
+    <Button variant="ghost" disabled={saving} onclick={close}>{m.common_cancel()}</Button>
     <Button variant="primary" disabled={!canSave} loading={saving} onclick={save}>
       {m.common_save()}
     </Button>

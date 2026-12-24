@@ -1,13 +1,16 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { fetchJson } from '$lib/api/fetch-json';
-  import { Banner, Button, DateInput, Input, SegmentedControl, Select } from '$lib/components/ui';
+  import { Button, DateInput, Input, SegmentedControl, Select } from '$lib/components/ui';
   import { FormField, Sheet } from '$lib/components/ui/foundations';
+  import CostFailure from './CostFailure.svelte';
   import { isDay, monthRange, type CostCadence, type DayRange } from '$lib/finance/cost-allocation';
   import { costErrorText } from '$lib/finance/cost-errors';
   import { costTypeName } from '$lib/finance/cost-labels';
-  import type { CostType } from '$lib/finance/cost-types';
+  import { MAX_COST_AMOUNT, type CostType } from '$lib/finance/cost-types';
+  import { reserveCorner } from '$lib/state/ui/corner-reserve.svelte';
   import * as m from '$lib/paraglide/messages';
+  import { formatMoney } from '$lib/utils/format';
   import type { CostView } from '$server/services/finance-costs.service';
 
   // Mounted per opening, so the fields seed once. Not registered with the assistant on purpose:
@@ -26,7 +29,7 @@
     currency: string;
     period: DayRange;
     stockOn: boolean;
-    /** Refreshes the page data; the write itself is done. */
+    /** Refreshes the page data, once the form is closed. */
     onsaved: () => void;
     onclose: () => void;
   } = $props();
@@ -77,7 +80,10 @@
     };
   });
   // After an unconfirmed answer a second click could record the same cost twice.
-  const canSave = $derived(!!typeId && Number(amount) > 0 && days !== null && !failure?.unknown);
+  const tooLarge = $derived(Number(amount) > MAX_COST_AMOUNT);
+  const canSave = $derived(
+    !!typeId && Number(amount) > 0 && !tooLarge && days !== null && !failure?.unknown,
+  );
 
   async function save() {
     if (!canSave || saving || !days) return;
@@ -92,7 +98,6 @@
       });
     } catch (e) {
       failure = costErrorText(e);
-      if (failure.unknown) onsaved();
       return;
     } finally {
       saving = false;
@@ -100,9 +105,25 @@
     onclose();
     onsaved();
   }
+
+  /** After a failure the list may differ from what this form was opened with. */
+  function close() {
+    onclose();
+    if (failure) onsaved();
+  }
+
+  // Keeps the floating assistant off this sheet's Save button.
+  $effect(() => reserveCorner(56 + 12));
 </script>
 
-<Sheet open title={cost ? m.fin_costs_edit() : m.fin_costs_add()} size="sm" {onclose}>
+<Sheet
+  open
+  title={cost ? m.fin_costs_edit() : m.fin_costs_add()}
+  size="sm"
+  dismissible={!saving}
+  hideClose={saving}
+  onclose={close}
+>
   <div class="cost-form">
     <Select
       label={m.fin_costs_field_type()}
@@ -131,6 +152,11 @@
       min="0.01"
       step="0.01"
       helper={m.fin_costs_amount_hint()}
+      error={tooLarge
+        ? m.fin_costs_error_too_large({
+            amount: formatMoney(MAX_COST_AMOUNT, cost?.currency ?? currency),
+          })
+        : undefined}
       autocomplete="off"
       bind:value={amount}
     />
@@ -168,12 +194,10 @@
       <li>{m.fin_costs_hint_materials()}</li>
       {#if stockOn}<li>{m.fin_costs_hint_stock()}</li>{/if}
     </ul>
-    {#if failure}
-      <Banner tone="danger" urgent ariaLabel={m.common_error()}>{failure.text}</Banner>
-    {/if}
+    {#if failure}<CostFailure text={failure.text} />{/if}
   </div>
   {#snippet footer()}
-    <Button variant="ghost" disabled={saving} onclick={onclose}>{m.common_cancel()}</Button>
+    <Button variant="ghost" disabled={saving} onclick={close}>{m.common_cancel()}</Button>
     <Button variant="primary" disabled={!canSave} loading={saving} onclick={save}>
       {m.common_save()}
     </Button>

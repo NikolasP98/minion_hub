@@ -61,11 +61,13 @@
           </span>
           {#if item.kind !== 'void'}
             <dl>
-              {#each item.changes ?? [] as change (change.field)}
+              {#each (item.changes ?? []).filter((c) => c.old || c.new) as change (change.field)}
                 <dt>{FIELD[change.field]?.() ?? change.field}</dt>
                 <dd>
-                  {#if item.kind === 'update'}{value(change.field, change.old)} →
-                  {/if}{value(change.field, change.new)}
+                  {#if item.kind === 'update'}{value(change.field, change.old)} →&nbsp;{/if}{value(
+                    change.field,
+                    change.new,
+                  )}
                 </dd>
               {/each}
             </dl>

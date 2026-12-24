@@ -267,7 +267,9 @@ describe('closed months', () => {
     const flipped = DEFAULT_COST_TYPES.map((type) =>
       type.id === 'rent' ? { ...type, kind: 'variable' as const } : type,
     );
-    await expect(saveCostTypes(ctx, flipped, actor)).rejects.toMatchObject(locked);
+    await expect(saveCostTypes(ctx, DEFAULT_COST_TYPES, flipped, actor)).rejects.toMatchObject(
+      locked,
+    );
   });
 });
 
@@ -276,6 +278,7 @@ describe('cost types', () => {
     await add(rent);
     const saved = await saveCostTypes(
       ctx,
+      DEFAULT_COST_TYPES,
       [
         ...DEFAULT_COST_TYPES.map((type) => ({ ...type, enabled: type.id !== 'rent' })),
         { label: ' Internet ', kind: 'fixed', enabled: true },
@@ -292,10 +295,25 @@ describe('cost types', () => {
       `select ref_id from doc_audit_log where ref_type = 'fin_cost_types'`,
     );
     expect(log.rows).toEqual([{ ref_id: ORG }]);
-    await saveCostTypes(ctx, saved, actor);
+    await saveCostTypes(ctx, saved, saved, actor);
     expect(
       (await db.query(`select 1 from doc_audit_log where ref_type = 'fin_cost_types'`)).rows,
     ).toHaveLength(1);
+  });
+
+  it('refuses a list that someone else changed after it was opened', async () => {
+    const internet = { label: 'Internet', kind: 'fixed' as const, enabled: true };
+    const saved = await saveCostTypes(
+      ctx,
+      DEFAULT_COST_TYPES,
+      [...DEFAULT_COST_TYPES, internet],
+      actor,
+    );
+    await expect(
+      saveCostTypes(ctx, DEFAULT_COST_TYPES, DEFAULT_COST_TYPES, actor),
+    ).rejects.toMatchObject({ code: 'stale' });
+    // Internet is still there, so a save from the current list goes through.
+    await expect(saveCostTypes(ctx, saved, saved, actor)).resolves.toEqual(saved);
   });
 
   it('refuses to remove a type in use, even when its only cost was removed', async () => {
@@ -304,6 +322,7 @@ describe('cost types', () => {
     await expect(
       saveCostTypes(
         ctx,
+        DEFAULT_COST_TYPES,
         DEFAULT_COST_TYPES.filter((type) => type.id !== 'rent'),
         actor,
       ),
@@ -316,7 +335,9 @@ describe('cost types', () => {
     ['an unknown id', [{ id: 'x', label: 'X', kind: 'fixed' as const, enabled: true }]],
     ['the same type twice', [DEFAULT_COST_TYPES[0], DEFAULT_COST_TYPES[0]]],
   ])('refuses %s', async (_name, types) => {
-    await expect(saveCostTypes(ctx, types, actor)).rejects.toMatchObject({ code: 'invalid_types' });
+    await expect(saveCostTypes(ctx, DEFAULT_COST_TYPES, types, actor)).rejects.toMatchObject({
+      code: 'invalid_types',
+    });
   });
 });
 
