@@ -511,6 +511,15 @@ async function main() {
       await warm.waitForLoadState('networkidle', { timeout: 120_000 }).catch(() => {});
     }
     await warm.close();
+    // An empty body is refused before any dispatch; it only compiles the send routes.
+    for (const path of [
+      '/api/messages/send',
+      `/api${contactPath(a).replace('/crm/', '/crm/contacts/')}/message`,
+    ]) {
+      const refusal = await aAdmin.request.post(base + path, { data: {}, timeout: 120_000 });
+      assert.equal(refusal.status(), 400, `${path} refuses an empty send`);
+    }
+    assert.equal(transport.dispatches.length, 0);
     if (selectedMatrix === 'compare') {
       stage = 'like-for-like readiness comparison';
       assert(process.argv[3], 'Comparison requires a JSON file of exact persona/path cells');
@@ -806,7 +815,7 @@ async function main() {
       new Promise<never>((_, reject) =>
         setTimeout(
           () => reject(new Error('Real Hub send never reached the transport barrier')),
-          12_000,
+          30_000,
         ),
       ),
     ]);
