@@ -1,91 +1,10 @@
-<script lang="ts">
-  import { page } from '$app/state';
-  /**
-   * Booking detail drawer (spec `2026-09-13-pos-scheduling-packages-payment-plans`
-   * §4.1) — the scheduling module's first event-detail surface. Opened from the
-   * calendar grid and from `BookingsView` rows; reads
-   * `GET /api/scheduling/bookings/[id]` (the S3 `getBookingDetail` payload) and
-   * writes through `PATCH …/[id]` (status) and `PUT …/[id]/notes`.
-   *
-   * Built on the `Sheet` foundation (native `<dialog showModal>`): backdrop
-   * pointerdown + Escape dismissal come from the primitive, never hand-rolled.
-   */
-  import {
-    ArrowRight,
-    Ban,
-    Check,
-    Pencil,
-    Plus,
-    ShoppingCart,
-    Trash2,
-    UserX,
-    X,
-  } from 'lucide-svelte';
-  import {
-    Badge,
-    Button,
-    EmptyState,
-    Picker,
-    SegmentedControl,
-    Select,
-    Spinner,
-    Tooltip,
-    iconSizes,
-    DateInput,
-    TimeInput,
-  } from '$lib/components/ui';
-  import { ConfirmDialog, Sheet } from '$lib/components/ui/foundations';
-  import { untrack } from 'svelte';
-  import * as m from '$lib/paraglide/messages';
-  import { formatDate, formatMoney, formatTime } from '$lib/utils/format';
-  import { instantParts } from '$lib/time/zoned';
-  import { resolveCalendarInstant } from './calendar-time';
-  import { canAct } from '$lib/access/can.svelte';
-  import ConsumptionConfirmDialog from './ConsumptionConfirmDialog.svelte';
-  import TagsField from '$lib/components/tags/TagsField.svelte';
-  import TagChip from '$lib/components/tags/TagChip.svelte';
-  import type { CalTag } from '$lib/components/scheduling/calendar/types';
-  import PlanScheduleWarning from '$lib/components/pos/PlanScheduleWarning.svelte';
-  import BookingCustomFields from './BookingCustomFields.svelte';
-  import BookingServiceActions from './BookingServiceActions.svelte';
-  import BookingServiceCorrectionSheet, {
-    type BookingCorrectionReceipt,
-    type CorrectionHint,
-    type CorrectionRequest,
-  } from './BookingServiceCorrectionSheet.svelte';
-  import ReconfirmSection from './ReconfirmSection.svelte';
-  import type { ReconfirmCase } from './ReconfirmSection.svelte';
-  import type { BookingCustomValues } from './kit/booking-custom-values.svelte';
-  import { isInactiveMemberStatus } from './booking-groups';
-  import { createAutosave } from '$lib/records/autosave.svelte';
-  import { createSaveStatus } from '$lib/records/save-status.svelte';
-  import { fetchJson } from '$lib/api/fetch-json';
-  import SaveIndicator from '$lib/records/SaveIndicator.svelte';
-  import {
-    canRemoveService,
-    chargeableRows,
-    nextOrder,
-    payableEventFrom,
-    visitAnchorId,
-    visitHeaderStatus,
-    visitHeaderTitle,
-    visitRows,
-    visitSummary,
-    type BookingVisit,
-    type PayableEvent,
-    type VisitRow,
-    type VisitProductLine,
-  } from './visit';
-  import { serviceColumns } from './service-picker-columns';
-  import { track } from '$lib/analytics/track';
-  import { refusalBody, refusalMessage } from './kit/write-refusal';
-
+<script lang="ts" module>
   /**
    * The serialized shape of `BookingDetail` — a client component must not import
    * from `$server`, and `json()` turns every Date into an ISO string. Narrowed to
    * what this surface actually renders.
    */
-  type Detail = {
+  export type BookingDetailPayload = {
     serviceCorrectionHint?: CorrectionHint | null;
     booking: {
       id: string;
@@ -192,6 +111,94 @@
     reconfirm?: ReconfirmCase | null;
   };
 
+  /** Parts a host may leave out because it shows them itself (the journey page's steps). */
+  export type BookingDetailPart = 'payment' | 'stock' | 'complete';
+</script>
+
+<script lang="ts">
+  import { page } from '$app/state';
+  /**
+   * Booking detail drawer (spec `2026-09-13-pos-scheduling-packages-payment-plans`
+   * §4.1) — the scheduling module's first event-detail surface. Opened from the
+   * calendar grid and from `BookingsView` rows; reads
+   * `GET /api/scheduling/bookings/[id]` (the S3 `getBookingDetail` payload) and
+   * writes through `PATCH …/[id]` (status) and `PUT …/[id]/notes`.
+   *
+   * Built on the `Sheet` foundation (native `<dialog showModal>`): backdrop
+   * pointerdown + Escape dismissal come from the primitive, never hand-rolled.
+   */
+  import {
+    ArrowRight,
+    Ban,
+    Check,
+    Pencil,
+    Plus,
+    ShoppingCart,
+    Trash2,
+    UserX,
+    X,
+  } from 'lucide-svelte';
+  import {
+    Badge,
+    Button,
+    EmptyState,
+    Picker,
+    SegmentedControl,
+    Select,
+    Spinner,
+    Tooltip,
+    iconSizes,
+    DateInput,
+    TimeInput,
+  } from '$lib/components/ui';
+  import { ConfirmDialog, Sheet } from '$lib/components/ui/foundations';
+  import { untrack, type Snippet } from 'svelte';
+  import * as m from '$lib/paraglide/messages';
+  import { formatDate, formatMoney, formatTime } from '$lib/utils/format';
+  import { instantParts } from '$lib/time/zoned';
+  import { resolveCalendarInstant } from './calendar-time';
+  import { canAct } from '$lib/access/can.svelte';
+  import ConsumptionConfirmDialog from './ConsumptionConfirmDialog.svelte';
+  import TagsField from '$lib/components/tags/TagsField.svelte';
+  import TagChip from '$lib/components/tags/TagChip.svelte';
+  import type { CalTag } from '$lib/components/scheduling/calendar/types';
+  import PlanScheduleWarning from '$lib/components/pos/PlanScheduleWarning.svelte';
+  import BookingCustomFields from './BookingCustomFields.svelte';
+  import BookingServiceActions from './BookingServiceActions.svelte';
+  import BookingServiceCorrectionSheet, {
+    type BookingCorrectionReceipt,
+    type CorrectionHint,
+    type CorrectionRequest,
+  } from './BookingServiceCorrectionSheet.svelte';
+  import ReconfirmSection from './ReconfirmSection.svelte';
+  import type { ReconfirmCase } from './ReconfirmSection.svelte';
+  import type { BookingCustomValues } from './kit/booking-custom-values.svelte';
+  import { isInactiveMemberStatus } from './booking-groups';
+  import { createAutosave } from '$lib/records/autosave.svelte';
+  import { createSaveStatus } from '$lib/records/save-status.svelte';
+  import { fetchJson } from '$lib/api/fetch-json';
+  import SaveIndicator from '$lib/records/SaveIndicator.svelte';
+  import {
+    canRemoveService,
+    chargeableRows,
+    nextOrder,
+    payableEventFrom,
+    visitAnchorId,
+    visitHeaderStatus,
+    visitHeaderTitle,
+    visitRows,
+    visitSummary,
+    type BookingVisit,
+    type PayableEvent,
+    type VisitRow,
+    type VisitProductLine,
+  } from './visit';
+  import { serviceColumns } from './service-picker-columns';
+  import { track } from '$lib/analytics/track';
+  import { refusalBody, refusalMessage } from './kit/write-refusal';
+
+  type Detail = BookingDetailPayload;
+
   import { bookingStatusLabel } from './booking-status';
   import {
     BOOKING_MIDNIGHT_REASON,
@@ -240,6 +247,13 @@
     /** Open straight into the time editor once the detail has loaded (the
      *  calendar's "Mover a…"). Read once per open, never on a later reload. */
     startInReschedule?: boolean;
+    /** Where the detail is drawn. Omit for the right-hand `Sheet`; pass it to put the
+     *  same body and actions inside a page. Dialogs stay on top either way. */
+    frame?: Snippet<[{ body: Snippet; footer: Snippet; title: string }]>;
+    /** Parts the host renders itself; everything else stays. */
+    omit?: readonly BookingDetailPart[];
+    /** The loaded detail and its service rows; `null` while it loads or on a miss. */
+    ondetail?: (detail: BookingDetailPayload | null, rows: VisitRow[]) => void;
   };
 
   let {
@@ -258,6 +272,9 @@
     mutationScope,
     customValues,
     startInReschedule = false,
+    frame,
+    omit = [],
+    ondetail,
   }: Props = $props();
 
   let detail = $state<Detail | null>(null);
@@ -373,7 +390,9 @@
     undoDone = null;
     void (async () => {
       try {
-        const d = await loadDetail(id);
+        // Untracked: the app's `fetch` reads `page.data` (role simulation), so a tracked call
+        // re-ran this on every page refresh, closing open editors and blanking the detail.
+        const d = await untrack(() => loadDetail(id));
         if (token !== gen) return; // a newer open superseded this fetch
         detail = d;
         if (wantEdit) openEdit();
@@ -512,7 +531,7 @@
 
   /** Re-read after any mutation: status history, the grant's sessionsRemaining
    *  and the accrual rollup all move server-side on a status change. */
-  async function reloadDetail() {
+  export async function reloadDetail() {
     const id = anchorId;
     if (!id) return;
     // `gen` moves only when the selection changes: a reload of the previous
@@ -530,7 +549,7 @@
    * ungrouped booking keeps the plain PATCH — the only shape that carries a
    * series `scope`.
    */
-  async function patchStatus(status: string, extra: Record<string, unknown> = {}) {
+  export async function patchStatus(status: string, extra: Record<string, unknown> = {}) {
     const id = anchorId;
     if (!id || !detailIsCurrent) return;
     busy = true;
@@ -667,6 +686,11 @@
         })
       : [],
   );
+  $effect(() => {
+    const current = detailIsCurrent ? detail : null;
+    const rows = current ? svcRows : [];
+    untrack(() => ondetail?.(current, rows));
+  });
   const svcSummary = $derived(visitSummary(svcRows));
   const canCorrectService = $derived(canCorrectProp ?? canAct('scheduling', 'edit'));
   const canUndoComplete = $derived(canUndoCompleteProp ?? canAct('scheduling', 'delete'));
@@ -1146,14 +1170,7 @@
   </div>
 {/snippet}
 
-<Sheet
-  dirty={notesStatus.status !== 'idle' && notesStatus.status !== 'saved'}
-  open={bookingId !== null}
-  title={m.sched_detail_title()}
-  size="lg"
-  placement="right"
-  {onclose}
->
+{#snippet body()}
   {#if loading || (detail && !detailIsCurrent)}
     <div class="center"><Spinner /></div>
   {:else if !detail}
@@ -1539,152 +1556,154 @@
            charged this booking, the package it draws on, the instalment plan it
            pays off — and the single verb, which hands off to the till. Direct vs
            in parts is chosen there (`/pos/sell?step=pay`), not here. -->
-      <section class="blk">
-        <h4 class="t-label">{m.sched_detail_payment()}</h4>
-        {#if d.tickets.length > 0}
-          <div class="row wrap">
-            {#each d.tickets as t (t.ticketId)}
-              <Tooltip
-                asChild
-                interactive
-                bare
-                placement="top"
-                openDelay={180}
-                closeDelay={320}
-                id="tk-{t.ticketId}"
-              >
-                {#snippet content()}
-                  {@render ticketCard(t)}
-                {/snippet}
-                {#snippet children(trigger)}
-                  <a {...trigger ?? {}} class="ticket-link" href={`/pos/tickets/${t.ticketId}`}>
-                    <Badge variant="semantic" value={t.status === 'voided' ? 'error' : 'success'}>
-                      {t.status === 'voided'
-                        ? m.sched_detail_ticket_voided()
-                        : m.sched_detail_paid({ value: formatMoney(t.lineTotal, t.currency) })}
-                    </Badge>
-                    <span class="t-caption">
-                      #{t.humanId ?? t.ticketId.slice(0, 8)}{t.submittedAt
-                        ? ` · ${fmtDateTime(t.submittedAt)}`
-                        : ''}
-                    </span>
-                  </a>
-                {/snippet}
-              </Tooltip>
-            {/each}
-          </div>
-        {/if}
-        {#if d.grant}
-          <div class="row wrap">
-            <span class="t-caption">{m.sched_detail_covered_package()}</span>
-            {#if d.grant.packageName}<span>{d.grant.packageName}</span>{/if}
-            <Badge variant="semantic" value={d.grant.sessionsRemaining > 0 ? 'info' : 'warning'}>
-              {m.sched_detail_package_sessions({
-                remaining: String(d.grant.sessionsRemaining),
-                total: String(d.grant.grant.sessionsTotal),
-              })}
-            </Badge>
-            <span class="t-caption">
-              {d.grant.grant.expiresAt
-                ? m.sched_detail_package_expires({ date: d.grant.grant.expiresAt })
-                : m.sched_detail_package_no_expiry()}
-            </span>
-            <span class="t-caption">
-              {m.sched_detail_package_unit_value({
-                value: formatMoney(d.grant.grant.unitValue),
-              })}
-            </span>
-          </div>
-        {:else if d.plan}
-          <div class="row wrap">
-            <span>{d.plan.plan.title}</span>
-            <Badge variant="semantic" value={d.plan.isPaid ? 'success' : 'warning'}>
-              {m.sched_detail_plan_paid({
-                paid: formatMoney(d.plan.paidToDate, d.plan.plan.currency),
-                total: formatMoney(d.plan.plan.totalAmount, d.plan.plan.currency),
-              })}
-            </Badge>
-            <span class="t-caption">
-              {m.sched_detail_plan_remaining({
-                value: formatMoney(d.plan.remaining, d.plan.plan.currency),
-              })}
-            </span>
-            {#if d.plan.nextDue}
+      {#if !omit.includes('payment')}
+        <section class="blk">
+          <h4 class="t-label">{m.sched_detail_payment()}</h4>
+          {#if d.tickets.length > 0}
+            <div class="row wrap">
+              {#each d.tickets as t (t.ticketId)}
+                <Tooltip
+                  asChild
+                  interactive
+                  bare
+                  placement="top"
+                  openDelay={180}
+                  closeDelay={320}
+                  id="tk-{t.ticketId}"
+                >
+                  {#snippet content()}
+                    {@render ticketCard(t)}
+                  {/snippet}
+                  {#snippet children(trigger)}
+                    <a {...trigger ?? {}} class="ticket-link" href={`/pos/tickets/${t.ticketId}`}>
+                      <Badge variant="semantic" value={t.status === 'voided' ? 'error' : 'success'}>
+                        {t.status === 'voided'
+                          ? m.sched_detail_ticket_voided()
+                          : m.sched_detail_paid({ value: formatMoney(t.lineTotal, t.currency) })}
+                      </Badge>
+                      <span class="t-caption">
+                        #{t.humanId ?? t.ticketId.slice(0, 8)}{t.submittedAt
+                          ? ` · ${fmtDateTime(t.submittedAt)}`
+                          : ''}
+                      </span>
+                    </a>
+                  {/snippet}
+                </Tooltip>
+              {/each}
+            </div>
+          {/if}
+          {#if d.grant}
+            <div class="row wrap">
+              <span class="t-caption">{m.sched_detail_covered_package()}</span>
+              {#if d.grant.packageName}<span>{d.grant.packageName}</span>{/if}
+              <Badge variant="semantic" value={d.grant.sessionsRemaining > 0 ? 'info' : 'warning'}>
+                {m.sched_detail_package_sessions({
+                  remaining: String(d.grant.sessionsRemaining),
+                  total: String(d.grant.grant.sessionsTotal),
+                })}
+              </Badge>
               <span class="t-caption">
-                {m.sched_detail_plan_next_due({
-                  date: d.plan.nextDue.dueOn,
-                  value: formatMoney(d.plan.nextDue.amount, d.plan.plan.currency),
+                {d.grant.grant.expiresAt
+                  ? m.sched_detail_package_expires({ date: d.grant.grant.expiresAt })
+                  : m.sched_detail_package_no_expiry()}
+              </span>
+              <span class="t-caption">
+                {m.sched_detail_package_unit_value({
+                  value: formatMoney(d.grant.grant.unitValue),
                 })}
               </span>
-            {/if}
-            <PlanScheduleWarning issue={d.plan.scheduleIssue} />
-          </div>
-        {/if}
-        <!-- The EVENT's money, not the lead service's: what the till took, what
+            </div>
+          {:else if d.plan}
+            <div class="row wrap">
+              <span>{d.plan.plan.title}</span>
+              <Badge variant="semantic" value={d.plan.isPaid ? 'success' : 'warning'}>
+                {m.sched_detail_plan_paid({
+                  paid: formatMoney(d.plan.paidToDate, d.plan.plan.currency),
+                  total: formatMoney(d.plan.plan.totalAmount, d.plan.plan.currency),
+                })}
+              </Badge>
+              <span class="t-caption">
+                {m.sched_detail_plan_remaining({
+                  value: formatMoney(d.plan.remaining, d.plan.plan.currency),
+                })}
+              </span>
+              {#if d.plan.nextDue}
+                <span class="t-caption">
+                  {m.sched_detail_plan_next_due({
+                    date: d.plan.nextDue.dueOn,
+                    value: formatMoney(d.plan.nextDue.amount, d.plan.plan.currency),
+                  })}
+                </span>
+              {/if}
+              <PlanScheduleWarning issue={d.plan.scheduleIssue} />
+            </div>
+          {/if}
+          <!-- The EVENT's money, not the lead service's: what the till took, what
              it still owes, and how many services are behind each. A grant or
              plan facet above describes the anchor service only (it is per-row
              data), so it no longer suppresses this line. -->
-        {#if d.visit}
-          <p class="t-caption svc-summary">
-            {#if svcSummary.currency}
-              {m.sched_detail_payment_summary({
-                paid: formatMoney(svcSummary.paidTotal, svcSummary.currency),
-                pending: formatMoney(svcSummary.pendingTotal, svcSummary.currency),
-                n: String(svcSummary.n),
-                unpaid: String(svcSummary.unpaid),
-              })}
-              {#if svcSummary.pendingUnknown > 0}
-                · {m.sched_detail_payment_pending_unknown({
-                  k: String(svcSummary.pendingUnknown),
+          {#if d.visit}
+            <p class="t-caption svc-summary">
+              {#if svcSummary.currency}
+                {m.sched_detail_payment_summary({
+                  paid: formatMoney(svcSummary.paidTotal, svcSummary.currency),
+                  pending: formatMoney(svcSummary.pendingTotal, svcSummary.currency),
+                  n: String(svcSummary.n),
+                  unpaid: String(svcSummary.unpaid),
+                })}
+                {#if svcSummary.pendingUnknown > 0}
+                  · {m.sched_detail_payment_pending_unknown({
+                    k: String(svcSummary.pendingUnknown),
+                  })}
+                {/if}
+              {:else}
+                <!-- Services priced in different currencies: counts only, never a
+                   nominal sum of two currencies. -->
+                {m.sched_detail_services_summary({
+                  n: String(svcSummary.n),
+                  paid: String(svcSummary.paid),
+                  unpaid: String(svcSummary.unpaid),
                 })}
               {/if}
-            {:else}
-              <!-- Services priced in different currencies: counts only, never a
-                   nominal sum of two currencies. -->
-              {m.sched_detail_services_summary({
-                n: String(svcSummary.n),
-                paid: String(svcSummary.paid),
-                unpaid: String(svcSummary.unpaid),
-              })}
-            {/if}
-          </p>
-        {:else if !d.grant && !d.plan && d.tickets.length === 0}
-          <span class="t-caption">{m.sched_detail_unpaid()}</span>
-        {/if}
-        {#if onpay && payOfferable}
-          <div class="row">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy || !canAct('pos', 'create')}
-              loading={busy}
-              title={canAct('pos', 'create') ? undefined : m.no_permission()}
-              onclick={() =>
-                detailIsCurrent &&
-                onpay(
-                  payableEventFrom({
-                    booking: d.booking,
-                    contactPartyId: d.contact?.partyId ?? null,
-                    // `anchorId` is only null when `bookingId` (the prop) is —
-                    // unreachable here, the drawer is open on a loaded `d`.
-                    // `d.booking.id` is the honest fallback.
-                    anchorId: anchorId ?? d.booking.id,
-                    rows: svcRows,
-                    products: d.products,
-                  }),
-                  d.plan?.plan.id ?? null,
-                )}
-            >
-              <ShoppingCart size={iconSizes.sm} />{instalmentOnly
-                ? m.sched_detail_take_instalment()
-                : m.sched_detail_take_payment()}
-            </Button>
-          </div>
-        {/if}
-      </section>
+            </p>
+          {:else if !d.grant && !d.plan && d.tickets.length === 0}
+            <span class="t-caption">{m.sched_detail_unpaid()}</span>
+          {/if}
+          {#if onpay && payOfferable}
+            <div class="row">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy || !canAct('pos', 'create')}
+                loading={busy}
+                title={canAct('pos', 'create') ? undefined : m.no_permission()}
+                onclick={() =>
+                  detailIsCurrent &&
+                  onpay(
+                    payableEventFrom({
+                      booking: d.booking,
+                      contactPartyId: d.contact?.partyId ?? null,
+                      // `anchorId` is only null when `bookingId` (the prop) is —
+                      // unreachable here, the drawer is open on a loaded `d`.
+                      // `d.booking.id` is the honest fallback.
+                      anchorId: anchorId ?? d.booking.id,
+                      rows: svcRows,
+                      products: d.products,
+                    }),
+                    d.plan?.plan.id ?? null,
+                  )}
+              >
+                <ShoppingCart size={iconSizes.sm} />{instalmentOnly
+                  ? m.sched_detail_take_instalment()
+                  : m.sched_detail_take_payment()}
+              </Button>
+            </div>
+          {/if}
+        </section>
+      {/if}
 
       <!-- Stock accrual rollup -->
-      {#if d.accrual && (d.accrual.open || d.accrual.realized || d.accrual.released)}
+      {#if !omit.includes('stock') && d.accrual && (d.accrual.open || d.accrual.realized || d.accrual.released)}
         <section class="blk">
           <h4 class="t-label">{m.sched_detail_stock()}</h4>
           <div class="row">
@@ -1846,52 +1865,54 @@
       {#if err}<p class="t-caption bad">{err}</p>{/if}
     </div>
   {/if}
+{/snippet}
 
-  {#snippet footer()}
-    {#if detail && detailIsCurrent && isLive}
-      <!-- The wrapper only exists to be the query container: an element cannot
-           query its own inline size, and the Sheet owns the footer root. -->
-      <div class="acts-wrap">
-        <div class="acts">
-          {#if cancelOpen}
-            <div class="cancel-box">
-              <label class="fld">
-                <span class="t-caption">{m.sched_detail_cancel_reason()}</span>
-                <textarea class="txt" rows="2" bind:value={cancelReason}></textarea>
-              </label>
-              <!-- A visit is ONE occurrence: a series scope would be a lie. -->
-              {#if detail.series && !detail.visit}
-                <SegmentedControl
-                  aria-label={m.sched_detail_cancel_scope()}
-                  bind:value={cancelScope}
-                  items={[
-                    { value: 'one', label: m.sched_detail_cancel_scope_one() },
-                    { value: 'following', label: m.sched_detail_cancel_scope_following() },
-                  ]}
-                />
-              {/if}
-              <div class="row">
-                <Button
-                  size="sm"
-                  variant="danger"
-                  disabled={busy}
-                  loading={busy}
-                  onclick={() =>
-                    patchStatus('cancelled', {
-                      scope: detail?.series && !detail?.visit ? cancelScope : 'one',
-                      reason: cancelReason || null,
-                    })}>{m.sched_detail_cancel_confirm()}</Button
-                >
-                <Button size="sm" variant="ghost" onclick={() => (cancelOpen = false)}
-                  >{m.sched_cancel()}</Button
-                >
-              </div>
+{#snippet footer()}
+  {#if detail && detailIsCurrent && isLive}
+    <!-- The wrapper only exists to be the query container: an element cannot
+         query its own inline size, and the Sheet owns the footer root. -->
+    <div class="acts-wrap">
+      <div class="acts">
+        {#if cancelOpen}
+          <div class="cancel-box">
+            <label class="fld">
+              <span class="t-caption">{m.sched_detail_cancel_reason()}</span>
+              <textarea class="txt" rows="2" bind:value={cancelReason}></textarea>
+            </label>
+            <!-- A visit is ONE occurrence: a series scope would be a lie. -->
+            {#if detail.series && !detail.visit}
+              <SegmentedControl
+                aria-label={m.sched_detail_cancel_scope()}
+                bind:value={cancelScope}
+                items={[
+                  { value: 'one', label: m.sched_detail_cancel_scope_one() },
+                  { value: 'following', label: m.sched_detail_cancel_scope_following() },
+                ]}
+              />
+            {/if}
+            <div class="row">
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={busy}
+                loading={busy}
+                onclick={() =>
+                  patchStatus('cancelled', {
+                    scope: detail?.series && !detail?.visit ? cancelScope : 'one',
+                    reason: cancelReason || null,
+                  })}>{m.sched_detail_cancel_confirm()}</Button
+              >
+              <Button size="sm" variant="ghost" onclick={() => (cancelOpen = false)}
+                >{m.sched_cancel()}</Button
+              >
             </div>
-          {:else}
-            <!-- One footer shape: the forward verbs on the left as real buttons,
-               the exits (reject / no-show / cancel) on the right as quiet text
-               actions. Every button is the same height; nothing wraps into a
-               second uneven row on the drawer's width. -->
+          </div>
+        {:else}
+          <!-- One footer shape: the forward verbs on the left as real buttons,
+             the exits (reject / no-show / cancel) on the right as quiet text
+             actions. Every button is the same height; nothing wraps into a
+             second uneven row on the drawer's width. -->
+          {#if !omit.includes('complete')}
             <div class="acts-main">
               {#if headStatus === 'pending'}
                 <Button
@@ -1916,52 +1937,67 @@
                 <Check size={iconSizes.sm} />{m.sched_mark_complete()}
               </Button>
             </div>
-            <div class="acts-exit">
-              {#if headStatus === 'pending'}
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  class="exit-btn danger"
-                  disabled={busy || !canEdit}
-                  loading={busy}
-                  title={canEdit ? undefined : m.no_permission()}
-                  onclick={() => patchStatus('rejected')}
-                >
-                  <Ban size={iconSizes.sm} />{m.sched_reject_booking()}
-                </Button>
-              {/if}
-              <Button
-                size="sm"
-                variant="ghost"
-                class="exit-btn"
-                disabled={busy || !canEdit}
-                loading={busy}
-                title={canEdit ? undefined : m.no_permission()}
-                onclick={() => patchStatus('no_show')}
-              >
-                <UserX size={iconSizes.sm} />{m.sched_mark_noShow()}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                class="exit-btn"
-                disabled={busy || !canEdit}
-                loading={busy}
-                title={canEdit ? undefined : m.no_permission()}
-                onclick={() => {
-                  cancelOpen = true;
-                  cancelScope = 'one';
-                }}
-              >
-                <X size={iconSizes.sm} />{m.sched_cancel_booking()}
-              </Button>
-            </div>
           {/if}
-        </div>
+          <div class="acts-exit">
+            {#if headStatus === 'pending'}
+              <Button
+                size="sm"
+                variant="ghost"
+                class="exit-btn danger"
+                disabled={busy || !canEdit}
+                loading={busy}
+                title={canEdit ? undefined : m.no_permission()}
+                onclick={() => patchStatus('rejected')}
+              >
+                <Ban size={iconSizes.sm} />{m.sched_reject_booking()}
+              </Button>
+            {/if}
+            <Button
+              size="sm"
+              variant="ghost"
+              class="exit-btn"
+              disabled={busy || !canEdit}
+              loading={busy}
+              title={canEdit ? undefined : m.no_permission()}
+              onclick={() => patchStatus('no_show')}
+            >
+              <UserX size={iconSizes.sm} />{m.sched_mark_noShow()}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              class="exit-btn"
+              disabled={busy || !canEdit}
+              loading={busy}
+              title={canEdit ? undefined : m.no_permission()}
+              onclick={() => {
+                cancelOpen = true;
+                cancelScope = 'one';
+              }}
+            >
+              <X size={iconSizes.sm} />{m.sched_cancel_booking()}
+            </Button>
+          </div>
+        {/if}
       </div>
-    {/if}
-  {/snippet}
-</Sheet>
+    </div>
+  {/if}
+{/snippet}
+
+{#if frame}
+  {@render frame({ body, footer, title: m.sched_detail_title() })}
+{:else}
+  <Sheet
+    dirty={notesStatus.status !== 'idle' && notesStatus.status !== 'saved'}
+    open={bookingId !== null}
+    title={m.sched_detail_title()}
+    size="lg"
+    placement="right"
+    {onclose}
+    children={body}
+    {footer}
+  />
+{/if}
 
 <!-- Sibling of the Sheet, never a child: a second native dialog stacks above
      it in the top layer, while nesting it inside the drawer's <dialog> would

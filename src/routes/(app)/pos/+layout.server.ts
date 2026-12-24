@@ -8,6 +8,7 @@ import {
 } from '$server/services/pos.service';
 import { getUserNames } from '$server/services/user.service';
 import { countPosPendingWork } from '$server/services/pos-accounts.service';
+import { appointmentJourneyEnabled } from '$server/services/appointment-journey-config';
 import { hasOrgCapability } from '$server/services/rbac.service';
 
 /** Auth guard for the whole /pos subtree; feed shift + settings state to
@@ -29,11 +30,13 @@ export const load: LayoutServerLoad = async ({ locals, depends }) => {
 
   const stockEnabled = locals.moduleStates?.stock ?? true;
   const schedulingEnabled = locals.moduleStates?.scheduling ?? true;
+  const appointmentJourney = !isDenied(ctx) && appointmentJourneyEnabled(ctx.tenantId);
   // Denied role: every POS slot carries the marker (the banner/nav render it), no service runs.
   if (isDenied(ctx)) {
     return {
       stockEnabled,
       schedulingEnabled,
+      appointmentJourney,
       posSettings: ctx,
       openShift: ctx,
       openerName: null,
@@ -73,6 +76,7 @@ export const load: LayoutServerLoad = async ({ locals, depends }) => {
   return {
     stockEnabled,
     schedulingEnabled,
+    appointmentJourney,
     posSettings,
     openShift,
     openerName,

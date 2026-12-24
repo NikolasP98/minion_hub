@@ -449,6 +449,9 @@ async function prepareOccurrenceInTx(
       );
       applyDayOffOverrides(availability, dayOff);
     }
+    // TODO(handoff): this reads fewer visits than `getSlotsForEventType`, whose times count on from the
+    // end of the previous visit, so a listed free time can be refused here. Hub issue #1681; minion-meta
+    // proposals/2026-11-23-hub-agenda-closures-and-stock-count-followups.md.
     const pad = (Math.max(et.beforeBuffer, et.afterBuffer) + fitLength) * MS_PER_MIN;
     const busy = await loadBusyInTx(
       tx,

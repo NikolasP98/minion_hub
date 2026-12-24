@@ -34,6 +34,8 @@ export type ConsumptionRow = {
   /** What the user confirms was consumed, in the consumption UOM. */
   actual: number;
   checkpoint?: ConsumptionCheckpoint;
+  /** The warehouse the completion takes it from (null when the server did not say). */
+  warehouseId?: string | null;
 };
 
 export type CompletionLine = { itemId: string; qty: number; qtyConsumption: number };

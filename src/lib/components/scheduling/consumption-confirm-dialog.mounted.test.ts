@@ -324,3 +324,17 @@ describe('ConsumptionConfirmDialog: completion freshness', () => {
     ]);
   });
 });
+
+describe('ConsumptionConfirmDialog drawn inside a page', () => {
+  it('has no dialog and no Cancel, and adds the host line under a row', async () => {
+    const fetcher = vi.fn<typeof fetch>(async () =>
+      preview({ warehouseId: 'w1', defaults: [row('i1', 'Syringe', { qtyPerUnit: 1 })] }),
+    );
+    const { default: Frame } = await import('./__fixtures__/ConsumptionFrame.svelte');
+    const view = render(Frame, { fetcher });
+    expect(await view.findByText('Syringe at w1')).toBeTruthy();
+    expect(view.queryByRole('dialog')).toBeNull();
+    expect(view.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    expect(view.getByRole('button', { name: 'Complete & post stock' })).toBeTruthy();
+  });
+});

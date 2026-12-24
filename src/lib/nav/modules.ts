@@ -24,6 +24,7 @@ import {
   ClipboardList,
   Cloud,
   CalendarDays,
+  Route,
   FileText,
   FolderKanban,
   Image,
@@ -96,6 +97,8 @@ export type ModuleDef = {
 /** Page data bits a module's item list may depend on (toggles, org kind, plugins). */
 export type ModuleNavData = {
   schedulingEnabled?: boolean;
+  /** The appointment journey test page is switched on for this org (POS layout data). */
+  appointmentJourney?: boolean;
   /** Pending POS backlog: paid-not-scheduled + scheduled-not-charged (POS layout data). */
   posPendingWork?: number;
   orgKind?: 'business' | 'personal';
@@ -146,6 +149,19 @@ function areaItems(area: AreaId, data: ModuleNavData): ModuleNavItem[] {
                 matcher: own('/pos/appointments'),
                 group: m.pos_nav_group_flows(),
                 hint: m.pos_nav_appointments_hint(),
+              },
+            ]
+          : []),
+        ...(data.schedulingEnabled && data.appointmentJourney
+          ? [
+              {
+                id: 'journey',
+                href: '/pos/journey',
+                label: m.journey_nav(),
+                icon: Route,
+                matcher: own('/pos/journey'),
+                group: m.pos_nav_group_flows(),
+                hint: m.journey_nav_hint(),
               },
             ]
           : []),

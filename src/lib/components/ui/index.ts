@@ -85,6 +85,12 @@ export type {
 export type { ChipStatus } from './Chip.svelte';
 export type { AvatarSize } from './Avatar.svelte';
 
+export { default as SelectableList } from './SelectableList.svelte';
+export type { SelectableListProps } from './SelectableList.svelte';
+export { default as MorphPanel } from './MorphPanel.svelte';
+export type { MorphPanelProps } from './MorphPanel.svelte';
+export { default as StepTrail } from './StepTrail.svelte';
+export type { StepTrailItem, StepTrailProps, StepTrailState } from './StepTrail.svelte';
 export { default as Stepper } from './Stepper.svelte';
 export type { StepperApi, StepperProps } from './Stepper.svelte';
 

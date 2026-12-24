@@ -37,6 +37,15 @@ vi.mock('$server/services/pos-accounts.service', () => ({
   countPosPendingWork: () => Promise.resolve(3),
 }));
 
+const journeyOrgs = vi.hoisted(() => ({ value: '' }));
+vi.mock('$env/dynamic/private', () => ({
+  env: {
+    get HUB_APPOINTMENT_JOURNEY_ORG_IDS() {
+      return journeyOrgs.value;
+    },
+  },
+}));
+
 async function call(dependsSpy: (key: string) => void) {
   const { load } = await import('./+layout.server');
   return load({
@@ -59,6 +68,20 @@ describe('/pos +layout.server load', () => {
     const data = await call((k) => keys.push(k));
     expect(keys).toContain('pos:pending');
     expect(data).toMatchObject({ posPendingWork: 3 });
+  });
+
+  it('the appointment test page shows only in a listed organization, and never to a denied role', async () => {
+    const flag = async () => ((await call(() => {})) as Record<string, unknown>).appointmentJourney;
+    expect(await flag()).toBe(false);
+    journeyOrgs.value = 'org-1';
+    expect(await flag()).toBe(true);
+    denied.value = true;
+    try {
+      expect(await flag()).toBe(false);
+    } finally {
+      denied.value = false;
+      journeyOrgs.value = '';
+    }
   });
 
   it('a role without pos:view gets the marker in every POS slot and no service runs', async () => {
