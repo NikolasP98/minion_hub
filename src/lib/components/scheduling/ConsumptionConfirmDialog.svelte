@@ -21,7 +21,8 @@
    * If an appointment changed since (a service correction, a new reservation),
    * it answers 409 `completion_stale` and writes nothing: the dialog asks for a
    * reload and a new confirmation, never re-sending the old rows. Any other
-   * refusal of a visit names the service that caused it.
+   * refusal of a visit names the service that caused it. A shortage refuses
+   * nothing: the visit completes and the warning names each short service.
    *
    * Spec 133 (coordinator C1): a member whose supplies already left with the
    * sale that charges it (`issuedAtSale`) shows one line naming that sale in
@@ -225,22 +226,23 @@
         })
       : 0;
 
-  /** Why the server refused the visit, in the unit the row is edited in. */
-  function refusalText(body: CompleteRefusal): string {
-    if (body.error === 'invalid_transition') return m.sched_complete_service_closed();
-    const d = body.detail;
-    if (body.reason !== 'negative_stock') return body.message ?? m.common_error();
-    if (d?.item === undefined || d.onHand === undefined || d.requested === undefined)
-      return m.sched_complete_service_short();
-    const r = rows.find((row) => row.bookingId === body.bookingId && row.itemId === d.itemId);
-    const qty = (stock: number) =>
-      formatNumber(stock * (r?.unitsPerStockUom || 1), { maximumFractionDigits: 2 });
-    return m.sched_complete_service_short_item({
-      item: d.item,
-      needed: qty(d.requested),
-      left: qty(d.onHand),
-      unit: r ? unitOf(r) : '',
-    });
+  /** One visit service's stock warning, a shortage in the unit the row is edited in. */
+  function warningText(w: NonNullable<CompleteResult['stockWarnings']>[number]): string {
+    const title = members.find((mb) => mb.bookingId === w.bookingId)?.title;
+    const d = w.detail;
+    let text = w.message;
+    if (d?.item !== undefined && d.onHand !== undefined && d.requested !== undefined) {
+      const r = rows.find((row) => row.bookingId === w.bookingId && row.itemId === d.itemId);
+      const qty = (stock: number) =>
+        formatNumber(stock * (r?.unitsPerStockUom || 1), { maximumFractionDigits: 2 });
+      text = m.sched_complete_service_short_item({
+        item: d.item,
+        needed: qty(d.requested),
+        left: qty(d.onHand),
+        unit: r ? unitOf(r) : '',
+      });
+    }
+    return title ? `${title}: ${text}` : text;
   }
 
   async function confirm() {
@@ -276,15 +278,22 @@
           return;
         }
         if (body && refused) {
-          err = `${refusalText(body)} ${m.sched_complete_nothing_done()}`;
+          const why =
+            body.error === 'invalid_transition'
+              ? m.sched_complete_service_closed()
+              : (body.message ?? m.common_error());
+          err = `${why} ${m.sched_complete_nothing_done()}`;
           return;
         }
       }
       if (!res.ok) throw new Error(String(res.status));
+      const result = (await res.json()) as CompleteResult;
+      if (members.length > 1 && result.stockWarning && result.stockWarnings)
+        result.stockWarning.message = result.stockWarnings.map(warningText).join(' ');
       // Host first, close second: the host's handler still needs to know WHICH
       // booking completed (it reads the same state that drives `bookingId`),
       // and closing on refreshed data beats a flash of the stale calendar.
-      await oncompleted((await res.json()) as CompleteResult);
+      await oncompleted(result);
       onclose();
     } catch (e) {
       err = e instanceof Error ? e.message : 'error';

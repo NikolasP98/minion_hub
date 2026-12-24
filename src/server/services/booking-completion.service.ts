@@ -356,9 +356,10 @@ export async function completeBooking(
  * `completeBooking` for a visit's services, in one transaction: every service is
  * locked and checked before the first write, then all complete or none does
  * (`VisitRefusedError` names the one that refused). Each issue reads the bins the
- * previous one left, so services sharing an item are counted together. Alone, a
- * booking keeps its draft + `stockWarning` on a shortage; in a visit a shortage
- * refuses, unless that service was already completed and only retries its draft.
+ * previous one left, so services sharing an item are counted together. A shortage
+ * completes the service with a draft + `stockWarning`, alone or in a visit (owner,
+ * 2026-12-24); in a visit any other stock error refuses, unless that service was
+ * already completed and only retries its draft.
  */
 export function completeBookings(
   ctx: CoreCtx,

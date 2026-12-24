@@ -143,22 +143,37 @@ describe('POST /api/scheduling/bookings/[id]/complete', () => {
     expect(h.completeBookings).not.toHaveBeenCalled();
   });
 
-  it('a shortage names the service, with stock figures only for a stock reader', async () => {
-    const details = { itemId: 'i1', item: 'Syringe', onHand: 2, requested: 3 };
+  it('a completed visit names each short service', async () => {
+    const short = { code: 'negative_stock', message: 'insufficient stock', detail: { item: 'S' } };
+    const ok = { entry: null, realized: 0, stockWarning: null };
+    h.completeBookings.mockResolvedValue([ok, { ...ok, stockWarning: short }]);
+    const res = await visit(ids.map((bookingId) => ({ bookingId, completionRevision: 'c1.x' })));
+    const warning = { ...short, bookingId: ids[1] };
+    expect(await res.json()).toMatchObject({
+      ok: true,
+      stockWarning: warning,
+      stockWarnings: [warning],
+    });
+  });
+
+  it('a blocked visit names the service, with the stock reason only for a stock reader', async () => {
     h.completeBookings.mockRejectedValue(
       new FakeVisitRefusedError(
         ids[1]!,
-        new StockError('insufficient stock: 2 available', 'negative_stock', details),
+        new StockError('the warehouse is archived', 'warehouse_archived'),
       ),
     );
     const services = ids.map((bookingId) => ({ bookingId, completionRevision: 'c1.x' }));
-    const refusal = { error: 'completion_blocked', bookingId: ids[1], reason: 'negative_stock' };
+    const refusal = {
+      error: 'completion_blocked',
+      bookingId: ids[1],
+      reason: 'warehouse_archived',
+    };
     const shown = await visit(services);
     expect(shown.status).toBe(409);
     expect(await shown.json()).toEqual({
       ...refusal,
-      message: 'insufficient stock: 2 available',
-      detail: details,
+      message: 'the warehouse is archived',
     });
     h.stockView = false;
     expect(await (await visit(services)).json()).toEqual(refusal);

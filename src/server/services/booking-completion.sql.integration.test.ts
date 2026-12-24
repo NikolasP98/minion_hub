@@ -683,23 +683,72 @@ describe('complete a whole visit against PostgreSQL', () => {
     expect((await postVisit(w, services)).status).toBe(200);
   });
 
-  it('two services sharing an item are counted together: the visit is refused and names the service', async () => {
+  it('a short service completes with the visit, exactly as it would alone, and is named', async () => {
     const w = await visitWorld();
-    const before = await visitFacts(w);
     const [a, b, again] = (await servicesOf(w)) as [Service, Service, Service];
     // 5 on hand: 3 + 3 fits neither together, though each fits alone.
-    const { status, body } = await refusal(await postVisit(w, [using(a, 3), b, using(again, 3)]));
-    expect(status).toBe(409);
-    expect(body).toMatchObject({
-      error: 'completion_blocked',
-      bookingId: w.ids[2],
-      reason: 'negative_stock',
-      detail: { item: 'A', onHand: 2, requested: 3 },
+    const services = [using(a, 3), b, using(again, 3)];
+    const res = await postVisit(w, services);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      ok: true,
+      stockWarning: { code: 'negative_stock' },
+      stockWarnings: [
+        {
+          bookingId: w.ids[2],
+          code: 'negative_stock',
+          detail: { item: 'A', onHand: 2, requested: 3 },
+        },
+      ],
+    });
+    const [first, second, third] = await visitFacts(w);
+    expect([first, second].map((f) => [f!.status, f!.entries])).toEqual([
+      ['completed', ['submitted']],
+      ['completed', ['submitted']],
+    ]);
+    expect(await binQty(w)).toBe(2);
+
+    // The same shortage on a single appointment leaves the same facts.
+    const alone = await world();
+    const p = await preview(alone);
+    const single = await scheduling.POST(
+      event(alone, 'POST', {
+        completionRevision: p?.completionRevision,
+        lines: linesFrom(p, alone.A).map((l) => ({ ...l, qty: 8, qtyConsumption: 8 })),
+      }),
+    );
+    expect(single.status).toBe(200);
+    const lone = await facts(alone);
+    expect(lone).toMatchObject({ status: 'completed', completedLogs: 1, entries: ['draft'] });
+    expect({ ...third, productId: null, openItems: third!.openItems.length }).toEqual({
+      ...lone,
+      productId: null,
+      openItems: lone.openItems.length,
+    });
+
+    // The same request again is refused; reloaded and confirmed again, only the draft is retried.
+    expect((await postVisit(w, services)).status).toBe(409);
+    const retry = await postVisit(w, await servicesOf(w));
+    expect(await retry.json()).toMatchObject({ stockWarnings: [{ bookingId: w.ids[2] }] });
+    expect(await visitFacts(w)).toEqual([first, second, third]);
+    expect(await binQty(w)).toBe(2);
+  });
+
+  it('any other stock error refuses the whole visit', async () => {
+    const w = await visitWorld();
+    const before = await visitFacts(w);
+    const services = await servicesOf(w);
+    await owner`update public.stk_warehouses set archived_at = now() where org_id = ${w.org}`;
+    expect(await refusal(await postVisit(w, services))).toMatchObject({
+      status: 409,
+      body: {
+        error: 'completion_blocked',
+        bookingId: w.ids[0],
+        reason: 'warehouse_archived',
+      },
     });
     expect(await visitFacts(w)).toEqual(before);
     expect(await binQty(w)).toBe(5);
-    expect((await postVisit(w, [using(a, 3), b, using(again, 2)])).status).toBe(200);
-    expect(await binQty(w)).toBe(0);
   });
 
   it('a service that changed, was cancelled or belongs elsewhere refuses the whole visit', async () => {

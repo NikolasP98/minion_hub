@@ -820,7 +820,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/booking-completion.sql.integration.test.ts',
-      minimumAssertions: 22,
+      minimumAssertions: 23,
       exactAssertions: true,
       requiredBehaviors: [
         'booking completion freshness against PostgreSQL old dialog after a service correction: 409 completion_stale, no status, log, draft, release or ledger',
@@ -841,7 +841,8 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'undo a completion against PostgreSQL refuses without writing: not completed, or the supplies left with the sale',
         'complete a whole visit against PostgreSQL one request completes every service: one status log and one issue each',
         'complete a whole visit against PostgreSQL a failure in the middle changes nothing',
-        'complete a whole visit against PostgreSQL two services sharing an item are counted together: the visit is refused and names the service',
+        'complete a whole visit against PostgreSQL a short service completes with the visit, exactly as it would alone, and is named',
+        'complete a whole visit against PostgreSQL any other stock error refuses the whole visit',
         'complete a whole visit against PostgreSQL a service that changed, was cancelled or belongs elsewhere refuses the whole visit',
         'complete a whole visit against PostgreSQL a double click and a late retry complete and deduct once',
         'complete a whole visit against PostgreSQL a service completed before keeps its own issue or draft, and undo works for one service',

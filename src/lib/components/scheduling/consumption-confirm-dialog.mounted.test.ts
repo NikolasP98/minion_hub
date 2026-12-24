@@ -334,22 +334,35 @@ describe('ConsumptionConfirmDialog: completion freshness', () => {
     expect(v.onclose).toHaveBeenCalledOnce();
   });
 
-  it('a refused visit names the service and the reason, and stays open to correct it', async () => {
+  it('a short service completes with the visit and the warning names it and its supply', async () => {
+    const short = {
+      bookingId: 'm2',
+      code: 'negative_stock',
+      message: 'insufficient stock',
+      detail: { itemId: 'item-m2', item: 'Item m2', onHand: 0.05, requested: 0.2 },
+    };
+    const v = visit(() =>
+      Response.json({ ok: true, entryId: 'e1', stockWarning: short, stockWarnings: [short] }),
+    );
+    await v.post();
+    await waitFor(() => expect(v.oncompleted).toHaveBeenCalledOnce());
+    expect(v.oncompleted.mock.calls[0]![0].stockWarning.message).toBe(
+      'Lips: not enough Item m2. It needs 20 ml and 5 ml were left. It was completed, but its supplies did not leave stock: its stock entry is a draft.',
+    );
+    expect(v.onclose).toHaveBeenCalledOnce();
+  });
+
+  it('a refused visit names the service and the reason, and stays open', async () => {
     const v = visit(() =>
       Response.json(
-        {
-          error: 'completion_blocked',
-          bookingId: 'm2',
-          reason: 'negative_stock',
-          detail: { itemId: 'item-m2', item: 'Item m2', onHand: 0.05, requested: 0.2 },
-        },
+        { error: 'completion_blocked', bookingId: 'm2', message: 'the warehouse is archived.' },
         { status: 409 },
       ),
     );
     await v.post();
     const alert = await v.view.findByRole('alert');
     expect(alert.textContent?.replace(/\s+/g, ' ').trim()).toBe(
-      'Lips: not enough Item m2. It needs 20 ml and 5 ml are left after the other services. No service was completed and no stock was used.',
+      'Lips: the warehouse is archived. No service was completed and no stock was used.',
     );
     expect(v.oncompleted).not.toHaveBeenCalled();
     expect(v.onclose).not.toHaveBeenCalled();

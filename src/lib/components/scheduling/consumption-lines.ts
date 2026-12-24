@@ -43,6 +43,13 @@ export type CompleteResult = {
   ok: boolean;
   entryId: string | null;
   stockWarning: { code: string; message: string } | null;
+  /** Every service whose supplies could not leave; `stockWarning` is the first. */
+  stockWarnings?: {
+    bookingId: string;
+    code: string;
+    message: string;
+    detail?: { itemId?: string; item?: string; onHand?: number; requested?: number };
+  }[];
 };
 
 /** Consumption UOM → stock UOM (10 ml out of a 50 ml bottle = 0.2 bottles). */
@@ -99,7 +106,5 @@ export function completionLinesFor(
 export type CompleteRefusal = {
   error?: string;
   bookingId?: string;
-  reason?: string;
   message?: string;
-  detail?: { itemId?: string; item?: string; onHand?: number; requested?: number };
 };

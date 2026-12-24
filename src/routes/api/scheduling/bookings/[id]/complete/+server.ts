@@ -65,8 +65,8 @@ export const GET: RequestHandler = async ({ locals, params }) =>
  * fresh preview retries that exact draft. An unexpected failure rolls back all.
  *
  * `{ services: [{ bookingId, …same fields }] }` completes a visit in that one
- * transaction (`completeBookings`): all or none, a shortage included. The 409
- * then carries the `bookingId` that refused.
+ * transaction (`completeBookings`): all or none. The 409 then carries the
+ * `bookingId` that refused, and `stockWarnings` the short services by `bookingId`.
  */
 export const POST: RequestHandler = async ({ locals, request, params }) => {
   requireAuth(locals); // capability gate is central: /api/scheduling → scheduling:edit
@@ -105,21 +105,26 @@ export const POST: RequestHandler = async ({ locals, request, params }) => {
   }
   const done = results.filter((r) => r !== null);
   if (!done.length) throw error(404, 'booking not found');
-  const warning = done.find((r) => r.stockWarning)?.stockWarning ?? null;
-  const stockWarning =
-    warning?.code === 'checkpoint_changed'
-      ? { ...warning, message: m.sched_complete_checkpoint_changed() }
-      : warning?.code === 'booking_date_required'
-        ? { ...warning, message: m.sched_complete_booking_date_required() }
-        : warning;
+  const stockWarnings = results.flatMap((r, i) => {
+    const warning = r?.stockWarning;
+    if (!warning) return [];
+    const message =
+      warning.code === 'checkpoint_changed'
+        ? m.sched_complete_checkpoint_changed()
+        : warning.code === 'booking_date_required'
+          ? m.sched_complete_booking_date_required()
+          : warning.message;
+    return [{ ...warning, message, bookingId: b.services?.[i]?.bookingId ?? id }];
+  });
   return json({
     ok: true,
     entryId: done.find((r) => r.entry)?.entry?.id ?? null,
-    stockWarning,
+    stockWarning: stockWarnings[0] ?? null,
+    stockWarnings,
   });
 };
 
-/** Which service refused the visit and why; stock figures only for callers who can read stock. */
+/** Which service refused the visit and why; the stock reason only for callers who can read stock. */
 async function visitRefusal(locals: App.Locals, { bookingId, cause }: VisitRefusedError) {
   // A count posted since the dialog opened: the person must look again, like any other change.
   if (cause.code === 'checkpoint_changed')
@@ -132,7 +137,7 @@ async function visitRefusal(locals: App.Locals, { bookingId, cause }: VisitRefus
       error: 'completion_blocked',
       bookingId,
       reason: cause.code,
-      ...(show ? { message: cause.message, detail: cause.details } : {}),
+      ...(show ? { message: cause.message } : {}),
     },
     { status: 409 },
   );

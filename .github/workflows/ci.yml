@@ -933,6 +933,14 @@ jobs:
             test-results/ui-audit/home-crm-dock/*.png
           if-no-files-found: error
 
+      # Adds its own appointments and stock, so it runs after the page sweep.
+      - name: Complete a three-service visit in one request
+        timeout-minutes: 5
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/qa-playwright-browsers
+          E2E_BASE_URL: http://127.0.0.1:5199
+        run: bun scripts/qa/complete-visit-smoke.ts
+
       - name: Retain the conformance run artifacts, summary and failing screenshots
         if: always()
         uses: actions/upload-artifact@v4
@@ -944,6 +952,7 @@ jobs:
             test-results/ui-audit/summary.html
             test-results/ui-audit/failing/*.png
             test-results/ui-audit/settings-navigation/**
+            test-results/ui-audit/complete-visit/**
             test-results/a11y/report.json
           if-no-files-found: ignore
 
