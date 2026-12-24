@@ -36,6 +36,7 @@ vi.mock('./custom-properties.service', () => ({ putCustomPropertyValueInTx: vi.f
 const effects = vi.hoisted(() => ({ emit: vi.fn(), accrue: vi.fn(), release: vi.fn() }));
 vi.mock('$server/events/emit', () => ({ emitHubEvent: effects.emit }));
 vi.mock('./stock-accruals.service', () => ({
+  planBookingAccrualSnapshotInTx: async () => [],
   accrueConsumption: effects.accrue,
   accrualSummaryForSources: vi.fn(),
   releaseAccruals: effects.release,

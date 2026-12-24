@@ -1,3 +1,4 @@
+import '$server/test-utils/stock-work-unit-boundary';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createMockDb } from '$server/test-utils/mock-db';
 import { crmContacts } from '$server/db/pg-crm-schema';
@@ -35,6 +36,7 @@ vi.mock('$server/events/emit', () => ({ emitHubEvent: async () => {} }));
 
 const accrueMock = vi.fn<(ctx: unknown, input: unknown) => Promise<number>>(async () => 1);
 vi.mock('./stock-accruals.service', () => ({
+  planBookingAccrualSnapshotInTx: async () => [],
   accrueConsumption: (ctx: unknown, input: unknown) => accrueMock(ctx, input),
   releaseAccruals: async () => 1,
   accrualSummaryForSources: async () => [],

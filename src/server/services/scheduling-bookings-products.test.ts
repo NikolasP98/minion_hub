@@ -1,3 +1,4 @@
+import '$server/test-utils/stock-work-unit-boundary';
 /**
  * Products on an event (spec 2026-10-10-hub-catalog-service-unification
  * §Slice 4): `addProductToVisit`, `removeProductFromVisit`, `setVisitProductQty`
@@ -10,6 +11,7 @@ import { createMockDb } from '$server/test-utils/mock-db';
 vi.mock('./scheduling-slots.service', () => ({ serviceRulesOf: () => undefined }));
 vi.mock('$server/events/emit', () => ({ emitHubEvent: async () => {} }));
 vi.mock('./stock-accruals.service', () => ({
+  planBookingAccrualSnapshotInTx: async () => [],
   accrueConsumption: async () => 0,
   accrualSummaryForSources: async () => [],
   releaseAccruals: async () => 0,
