@@ -7,7 +7,7 @@
     type AppointmentChargeLine,
   } from '$lib/components/pos/AppointmentCharge.svelte';
   import * as m from '$lib/paraglide/messages';
-  import { formatMoney } from '$lib/utils/format';
+  import { formatMoney, formatNumber } from '$lib/utils/format';
   import type { PosSettingsRead } from '$server/services/pos.service';
   import type { AppointmentEventType } from '../AppointmentForm.svelte';
   import type { BookingDetailPayload } from '../BookingDetailDrawer.svelte';
@@ -197,7 +197,8 @@
       .catch(() => {});
     return () => (stale = true);
   });
-  const amount = (n: number, uom: string) => `${Number(n.toFixed(2))} ${uom}`;
+  const qty = (n: number) => formatNumber(n, { maximumFractionDigits: 2 });
+  const amount = (n: number, uom: string) => `${qty(n)} ${uom}`;
 </script>
 
 {#snippet stockNote(row: ConsumptionRow)}
@@ -211,7 +212,7 @@
     {:else}
       <span class="t-caption" data-part="stock-after"
         >{m.journey_stock_after({
-          before: String(Number(before.toFixed(2))),
+          before: qty(before),
           after: amount(after, row.uom),
         })}</span
       >

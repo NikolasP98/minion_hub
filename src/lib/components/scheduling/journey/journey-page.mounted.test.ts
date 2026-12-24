@@ -104,6 +104,8 @@ const detailOf = (id: string) => {
     tags: { own: [], contact: [], service: [] },
     visit: null,
     products: [],
+    unitPrice: 850,
+    currency: 'PEN',
   };
 };
 const posSettings = { methods: [], paymentPolicyRevision: 'a'.repeat(64), shiftMode: 'manual' };

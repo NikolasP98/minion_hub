@@ -649,6 +649,7 @@ jobs:
           PUBLIC_POSTHOG_HOST=https://posthog.invalid
           PUBLIC_POSTHOG_KEY=ci
           PUBLIC_DEFAULT_ORG_SLUG=faces-sculptors
+          HUB_APPOINTMENT_JOURNEY_ORG_IDS=76bbbc27-7770-5786-9e6f-372543b3405b,00000000-0000-4000-8000-000000000100
           EOF
 
       - name: Apply libsql (drizzle) migrations for the app's SQLite-family DB

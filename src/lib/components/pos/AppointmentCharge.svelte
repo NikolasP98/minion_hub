@@ -23,6 +23,7 @@
   import { invalidate } from '$lib/navigation';
   import { Button } from '$lib/components/ui';
   import * as m from '$lib/paraglide/messages';
+  import { toastError } from '$lib/state/ui/toast.svelte';
   import { formatMoney } from '$lib/utils/format';
   import type { PosSettingsRead } from '$server/services/pos.service';
   import PaymentPanel, { type PaymentRow } from './PaymentPanel.svelte';
@@ -49,8 +50,8 @@
     customerName: string | null;
     currency: string;
     posSettings: PosSettingsRead;
-    /** The sale is recorded, or (null) its answer was lost: the host re-reads the appointment,
-     *  which shows it paid if the sale did go through. */
+    /** The sale is recorded, or (null) its answer was lost or someone else charged it first: the
+     *  host re-reads the appointment, which shows it paid if a sale did go through. */
     oncharged: (result: PosTicketResult | null) => void | Promise<void>;
     /** Hand the same lines to the till. */
     ontill: () => void;
@@ -124,7 +125,15 @@
       payments = [];
       failure = m.journey_charge_changed();
     } else if (attempt.status === 'rejected') {
-      if (attempt.error instanceof PosTicketRejected) {
+      if (
+        attempt.error instanceof PosTicketRejected &&
+        attempt.error.code === 'booking_already_charged'
+      ) {
+        // Someone else charged it meanwhile: the re-read shows that sale's receipt here.
+        const sale = attempt.error.message.match(/POS-[\w.-]+/)?.[0] ?? '';
+        toastError(m.pos_sell_appt_charged({ sale }));
+        await oncharged(null);
+      } else if (attempt.error instanceof PosTicketRejected) {
         failure = ticketFailureMessage(attempt.error.code) ?? attempt.error.message;
       } else {
         failure = m.journey_charge_unknown();

@@ -4,6 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { page } from '$app/state';
 import AppointmentCharge from './AppointmentCharge.svelte';
+import { toastError } from '$lib/state/ui/toast.svelte';
+
+vi.mock('$lib/state/ui/toast.svelte', () => ({ toastError: vi.fn() }));
 
 const method = (id: string, over: Record<string, unknown> = {}) => ({
   id,
@@ -11,7 +14,7 @@ const method = (id: string, over: Record<string, unknown> = {}) => ({
   takesTendered: id === 'cash',
   drawsOnCredit: false,
   requiresCreditDecision: false,
-  active: true,
+  enabled: true,
   ...over,
 });
 const posSettings = {
@@ -117,6 +120,25 @@ describe('AppointmentCharge', () => {
     await waitFor(() => expect(screen.getByRole('alert').textContent).toBeTruthy());
     expect(screen.getByRole('alert').textContent).not.toBe('x');
     expect(p.oncharged).not.toHaveBeenCalled();
+  });
+
+  it('charged by someone else meanwhile: names that sale and re-reads the appointment', async () => {
+    answers = [
+      () =>
+        Response.json(
+          {
+            error: 'appointment already charged on POS-2026-00007',
+            code: 'booking_already_charged',
+          },
+          { status: 409 },
+        ),
+    ];
+    const p = props();
+    render(AppointmentCharge, p);
+    await payWith(/^yape/);
+    await waitFor(() => expect(p.oncharged).toHaveBeenCalledWith(null));
+    expect(toastError).toHaveBeenCalledWith(expect.stringContaining('POS-2026-00007'));
+    expect(sent).toHaveLength(1);
   });
 
   it('without an open shift there is nothing to charge with', () => {

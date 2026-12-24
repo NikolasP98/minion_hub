@@ -314,8 +314,6 @@
   const steps = $derived(bookingId !== null && detail !== null);
 </script>
 
-<svelte:head><title>{m.journey_nav()} · {m.nav_pos()}</title></svelte:head>
-
 <PageShell archetype="workspace" scroll="region">
   <PageHeader title={m.journey_nav()} subtitle={m.journey_subtitle()}>
     {#snippet secondaryActions()}
