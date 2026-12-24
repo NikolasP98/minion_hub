@@ -1527,10 +1527,11 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/pos/sale-appointments.sql.integration.test.ts',
-      minimumAssertions: 1,
+      minimumAssertions: 2,
       exactAssertions: true,
       requiredBehaviors: [
         'POS client account appointments on postgres.js lists the client appointment within the date window instead of failing on Date params',
+        'POS client account appointments on postgres.js names a paid reservation only while it is unused, for the same client, service and organization',
       ],
     },
   ],
