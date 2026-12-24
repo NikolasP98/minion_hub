@@ -68,6 +68,7 @@ const STATUS_BY_CODE: Record<string, number> = {
   period_locked: 423,
   emitted: 409,
   same_method: 409,
+  store_credit_change: 409,
   invalid_method: 400,
   // a closed-shift correction needs `pos:manage`; the route passes what it holds
   manage_required: 403,

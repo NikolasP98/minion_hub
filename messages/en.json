@@ -8292,5 +8292,6 @@
   "sched_undo_complete_counted": "A stock count had already absorbed this usage, so it cannot be reversed here.",
   "sched_undo_complete_stock_refused": "The stock could not be reversed: {reason}",
   "app_new_version": "A new version is available.",
-  "app_new_version_reload": "Reload"
+  "app_new_version_reload": "Reload",
+  "pos_tender_store_credit": "A payment cannot be changed to or from store credit. Void the sale and charge it again."
 }
