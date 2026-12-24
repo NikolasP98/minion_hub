@@ -81,7 +81,13 @@ import {
 import { createBooking, patchBooking, setBookingStatus } from './scheduling-bookings.service';
 import { createEntry, submitEntry, lockStockWrite } from './stock.service';
 import { accrueConsumption, replaceOpenBookingReservationInTx } from './stock-accruals.service';
-import { submitTicket, openShift, getPosSettings } from './pos.service';
+import {
+  submitTicket,
+  openShift,
+  getPosSettings,
+  postTicketStock,
+  voidTicket,
+} from './pos.service';
 import {
   advanceJob,
   registerJobHandler,
@@ -810,6 +816,160 @@ describe.skipIf(Boolean(childDatabase))('prospective stock recovery', () => {
     expect(await owner`select state from stock_work_intents where org_id=${w.org}`).toEqual([
       { state: 'superseded' },
     ]);
+  });
+});
+
+/** "Charge anyway" (owner decision 24 Dec 2026): what is on the shelf leaves, the rest stays flagged. */
+describe.skipIf(Boolean(childDatabase))('sale short of stock', () => {
+  type World = Awaited<ReturnType<typeof world>>;
+  const actorOf = (w: World) => ({ id: w.profile, name: null });
+  async function receive(w: World, qty: number, itemId = w.item) {
+    const receipt = await createEntry(
+      w.ctx,
+      { type: 'receipt', lines: [{ itemId, qty, rate: 1, toWarehouseId: w.wh }] },
+      actorOf(w),
+    );
+    await submitEntry(w.ctx, receipt.id, actorOf(w));
+  }
+  /** A till whose shelf holds exactly `qty` of the fixture supply. */
+  async function till(qty: number) {
+    const w = await world();
+    const out = await createEntry(
+      w.ctx,
+      { type: 'issue', lines: [{ itemId: w.item, qty: 20 - qty, fromWarehouseId: w.wh }] },
+      actorOf(w),
+    );
+    await submitEntry(w.ctx, out.id, actorOf(w));
+    await openShift(w.ctx, { openingFloat: {}, actor: actorOf(w) });
+    return w;
+  }
+  async function cart(w: World, lines: { product?: string; qty: number }[], force = true) {
+    const total = lines.reduce((sum, line) => sum + line.qty, 0);
+    return {
+      ticketId: randomUUID(),
+      paymentPolicyRevision: (await getPosSettings(w.ctx)).paymentPolicyRevision,
+      lines: lines.map((line) => ({
+        kind: 'product' as const,
+        finProductId: line.product ?? w.product,
+        description: 'Fixture',
+        qty: line.qty,
+        unitPrice: 1,
+      })),
+      payments: [{ method: 'cash', amount: total, tendered: total }],
+      actor: actorOf(w),
+      allowNegativeStock: force,
+    };
+  }
+  const onHand = async (w: World) =>
+    Number(
+      (await owner`select qty from stk_bins where org_id=${w.org} and item_id=${w.item}`)[0]!.qty,
+    );
+  /** Every ledger row this sale ever wrote: quantity and value. */
+  const moved = async (w: World, ticketId: string) =>
+    (
+      await owner`select l.qty_delta, l.value_delta from stk_ledger l join stk_entries e on e.id=l.entry_id
+        where e.org_id=${w.org} and e.metadata->>'sourceId'=${ticketId} order by l.posted_at, l.qty_delta`
+    ).map((row) => [Number(row.qty_delta), Number(row.value_delta)]);
+  const flag = async (ticketId: string) =>
+    (await owner`select stock_warning from pos_tickets where id=${ticketId}`)[0]!.stock_warning;
+
+  it('takes the 2 on the shelf, flags 1 missing, and no repeat deducts again or drops the flag', async () => {
+    const w = await till(2);
+    const input = await cart(w, [{ qty: 3 }]);
+    const sold = await submitTicket(w.ctx, input);
+    const short = {
+      code: 'negative_stock',
+      items: [{ itemId: w.item, requested: 3, available: 2, deducted: 2 }],
+    };
+    expect(sold.stockWarning).toMatchObject(short);
+    expect(sold.stockWarning?.entryId).toBeTruthy();
+    expect(await onHand(w)).toBe(0);
+    // Cost follows what left: 2 units at 1.
+    expect(await moved(w, input.ticketId)).toEqual([[-2, -2]]);
+
+    await receive(w, 5);
+    const posted = await postTicketStock(w.ctx, input.ticketId, input.actor);
+    expect(posted.stockWarning).toMatchObject(short);
+    expect((await submitTicket(w.ctx, input)).stockWarning).toMatchObject(short);
+    await recover(await currentJob(w.org, input.ticketId));
+    expect(await flag(input.ticketId)).toMatchObject(short);
+    expect(await onHand(w)).toBe(5);
+
+    await voidTicket(w.ctx, input.ticketId, input.actor);
+    expect(await onHand(w)).toBe(7);
+    expect(await moved(w, input.ticketId)).toEqual([
+      [-2, -2],
+      [2, 2],
+    ]);
+    expect(await flag(input.ticketId)).toBeNull();
+  });
+
+  it('takes nothing when none is available, and only a person posts it after restocking', async () => {
+    const w = await till(0);
+    const input = await cart(w, [{ qty: 3 }]);
+    const sold = await submitTicket(w.ctx, input);
+    expect(sold.stockWarning?.items).toMatchObject([{ requested: 3, available: 0, deducted: 0 }]);
+    expect(sold.stockWarning?.entryId).toBeUndefined();
+    expect(await moved(w, input.ticketId)).toEqual([]);
+
+    await receive(w, 5);
+    await recover(await currentJob(w.org, input.ticketId));
+    expect(await onHand(w)).toBe(5);
+    expect(await flag(input.ticketId)).toMatchObject({ code: 'negative_stock' });
+    expect(await postTicketStock(w.ctx, input.ticketId, input.actor)).toMatchObject({
+      stockWarning: null,
+    });
+    expect(await onHand(w)).toBe(2);
+  });
+
+  it('shares one available amount between lines, recipes and components, with fractions', async () => {
+    const w = await till(1.75);
+    // 10 consumption units per stock unit; the fixture product uses 5 of them (0.5).
+    await owner`update stk_items set units_per_stock_uom=10 where id=${w.item}`;
+    await owner`update stk_consumption set qty_per_unit=5 where org_id=${w.org} and item_id=${w.item}`;
+    // A kit whose component is one whole stock unit of the same supply.
+    const [kit] =
+      await owner`insert into stk_items(org_id,code,name,is_stock_item) values (${w.org},'KIT','Fixture kit',false) returning id`;
+    await owner`insert into stk_item_components(org_id,parent_item_id,child_item_id,qty) values (${w.org},${kit!.id},${w.item},10)`;
+    const [product] =
+      await owner`insert into fin_products(org_id,code,name,unit_price,kind) values (${w.org},'KIT','Fixture kit',1,'product') returning id`;
+    await owner`insert into stk_consumption(org_id,fin_product_id,item_id,qty_per_unit) values (${w.org},${product!.id},${kit!.id},1)`;
+    // 1 + 1 (two lines of 0.5 × 2) — each half fits in 1.75, the sum does not.
+    const lines = [{ qty: 1 }, { qty: 1 }, { product: String(product!.id), qty: 1 }];
+
+    await expect(submitTicket(w.ctx, await cart(w, lines, false))).rejects.toMatchObject({
+      code: 'insufficient_stock',
+      items: [{ requested: 2, available: 1.75 }],
+    });
+    const input = await cart(w, lines);
+    const sold = await submitTicket(w.ctx, input);
+    expect(sold.stockWarning?.items).toMatchObject([
+      { requested: 2, available: 1.75, deducted: 1.75 },
+    ]);
+    expect((await moved(w, input.ticketId)).map(([qty]) => qty)).toEqual([-1.75]);
+    expect(await onHand(w)).toBe(0);
+  });
+
+  it('gives a sale that went short after its check the same partial deduction, once', async () => {
+    const w = await till(4);
+    const late = await cart(w, [{ qty: 3 }], false);
+    boundary.interrupt = true;
+    await submitTicket(w.ctx, late);
+    boundary.interrupt = false;
+    boundary.rejectStock = false;
+    expect((await submitTicket(w.ctx, await cart(w, [{ qty: 3 }], false))).stockWarning).toBeNull();
+    expect(await onHand(w)).toBe(1);
+
+    const id = await currentJob(w.org, late.ticketId);
+    await Promise.all([
+      recover(id, context(w.org, w.profile)),
+      postTicketStock(context(w.org, w.profile), late.ticketId, late.actor),
+    ]);
+    expect(await onHand(w)).toBe(0);
+    expect(await moved(w, late.ticketId)).toEqual([[-1, -1]]);
+    expect(await flag(late.ticketId)).toMatchObject({
+      items: [{ requested: 3, available: 1, deducted: 1 }],
+    });
   });
 });
 

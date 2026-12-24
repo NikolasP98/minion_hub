@@ -792,7 +792,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
   'qa-native': [
     {
       file: 'src/server/services/stock-work-recovery.sql.integration.test.ts',
-      minimumAssertions: 22,
+      minimumAssertions: 26,
       requiredBehaviors: [
         'prospective stock recovery committed booking intent recovers from a fresh process without a user retry',
         'prospective stock recovery QA stock receipt seeds twice with native JSON object typing and no runnable job',
@@ -816,6 +816,10 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'prospective stock recovery malformed persisted work fails closed without stock effects',
         'prospective stock recovery an authorized empty reservation adjustment supersedes delayed creation',
         'prospective stock recovery the immediate post-commit path uses the frozen basis after a recipe edit',
+        'sale short of stock takes the 2 on the shelf, flags 1 missing, and no repeat deducts again or drops the flag',
+        'sale short of stock takes nothing when none is available, and only a person posts it after restocking',
+        'sale short of stock shares one available amount between lines, recipes and components, with fractions',
+        'sale short of stock gives a sale that went short after its check the same partial deduction, once',
       ],
     },
     {

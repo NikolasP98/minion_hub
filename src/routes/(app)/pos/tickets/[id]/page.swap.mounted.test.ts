@@ -152,6 +152,19 @@ const openSwap = async () => {
   await waitFor(() => expect(screen.getByText(m.pos_swap_note())).toBeTruthy());
 };
 
+it('names what a short sale is missing', () => {
+  const stockWarning = {
+    code: 'negative_stock',
+    message: '',
+    entryId: 'entry-1',
+    items: [{ itemId: 'i', itemName: 'Widget', requested: 3, available: 2, deducted: 2 }],
+  };
+  render(Ticket, { data: { ...data, ticket: { ...data.ticket, stockWarning } } as typeof data });
+  const items = m.pos_stock_short_item({ name: 'Widget', sold: 3, deducted: 2, missing: 1 });
+  expect(screen.getByText(m.pos_stock_short({ items }))).toBeTruthy();
+  expect(screen.queryByText(m.pos_ticket_stock_warning())).toBeNull();
+});
+
 it('links the sale to its stock movement', () => {
   render(Ticket, { data });
   expect(screen.getByText(m.pos_ticket_stock_link()).getAttribute('href')).toBe(
