@@ -905,6 +905,13 @@ jobs:
           E2E_BASE_URL: http://127.0.0.1:5199
         run: bun scripts/qa/settings-navigation-smoke.ts
 
+      - name: CRM business description — save, organization switch, read-only role
+        timeout-minutes: 6
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/qa-playwright-browsers
+          E2E_BASE_URL: http://127.0.0.1:5199
+        run: bun scripts/qa/crm-business-description-smoke.ts
+
       - name: Page conformance sweep — bounded matrix + ledger compare
         # Budget per spec 014 FR-009; the matrix is sized by T012 against this cap.
         timeout-minutes: 15
@@ -944,6 +951,7 @@ jobs:
             test-results/ui-audit/summary.html
             test-results/ui-audit/failing/*.png
             test-results/ui-audit/settings-navigation/**
+            test-results/ui-audit/crm-business-description/**
             test-results/a11y/report.json
           if-no-files-found: ignore
 
