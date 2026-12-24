@@ -1,3 +1,4 @@
+import '$server/test-utils/stock-work-unit-boundary';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import type { SQL } from 'drizzle-orm';

@@ -45,6 +45,12 @@ import { memoRequest } from '$server/db/request-memo';
 import { isLiveBookingStatus } from '$lib/components/scheduling/booking-lifecycle';
 import { liveSaleMarkInTx, type SaleStockMark } from './pos/sale-appointments';
 import {
+  readBookingStockWorkInTx,
+  settleStockWorkInTx,
+  stockWorkPayloadSchema,
+  stockWorkEnabledInTx,
+} from './stock-work-intents.service';
+import {
   assertStockWriteGuard,
   buildServiceIssuePreview,
   createServiceIssueInTx,
@@ -120,6 +126,7 @@ export async function accrueConsumption(ctx: CoreCtx, input: AccrueInput): Promi
   return withOrgCore(ctx, async (tx) => {
     await lockStockWrite(tx, ctx);
     const orgId = ctx.tenantId;
+    let creationRows: PlannedAccrual[] | undefined;
     if (input.source === 'booking' && input.expectedBookingEventTypeId !== undefined) {
       const [booking] = await tx
         .select({
@@ -137,6 +144,45 @@ export async function accrueConsumption(ctx: CoreCtx, input: AccrueInput): Promi
         booking.eventTypeId !== input.expectedBookingEventTypeId
       )
         return 0;
+      const intent = await readBookingStockWorkInTx(tx, ctx, input.sourceId);
+      if (intent) {
+        if (intent.state !== 'pending') return 0;
+        const parsed = stockWorkPayloadSchema.safeParse(intent.payload);
+        if (
+          !parsed.success ||
+          parsed.data.kind !== 'booking_accrue' ||
+          parsed.data.eventTypeId !== booking.eventTypeId ||
+          parsed.data.productId !== booking.productId ||
+          parsed.data.rows.some(
+            (row) =>
+              row.orgId !== orgId ||
+              row.sourceId !== input.sourceId ||
+              row.finProductId !== booking.productId,
+          )
+        ) {
+          await settleStockWorkInTx(
+            tx,
+            ctx,
+            input.source,
+            input.sourceId,
+            'blocked',
+            'invalid_stock_intent',
+          );
+          return 0;
+        }
+        if (parsed.data.resolutionFailed) {
+          await settleStockWorkInTx(
+            tx,
+            ctx,
+            input.source,
+            input.sourceId,
+            'blocked',
+            'recipe_resolution_failed',
+          );
+          return 0;
+        }
+        creationRows = parsed.data.rows;
+      }
     }
     const existing = await tx
       .select({ id: stkAccruals.id, status: stkAccruals.status })
@@ -148,10 +194,48 @@ export async function accrueConsumption(ctx: CoreCtx, input: AccrueInput): Promi
           eq(stkAccruals.sourceId, input.sourceId),
         ),
       );
-    if (existing.some((r) => r.status !== 'open')) return 0; // settled — never resurrect
+    if (existing.some((r) => r.status !== 'open')) {
+      await settleStockWorkInTx(
+        tx,
+        ctx,
+        input.source,
+        input.sourceId,
+        'settled',
+        null,
+        'booking_accrue',
+      );
+      return 0; // settled — never resurrect
+    }
 
-    const rows = await planAccrualRows(tx, orgId, input, false);
-    if (!rows.length) return 0; // all lines unknown → treat as malformed input, do NOT wipe the open set
+    if (
+      creationRows !== undefined &&
+      (existing.length || (await findEntryBySourceInTx(tx, ctx, input.source, input.sourceId)))
+    ) {
+      await settleStockWorkInTx(
+        tx,
+        ctx,
+        input.source,
+        input.sourceId,
+        'settled',
+        null,
+        'booking_accrue',
+      );
+      return 0;
+    }
+
+    const rows = creationRows ?? (await planAccrualRows(tx, orgId, input, false));
+    if (!rows.length) {
+      await settleStockWorkInTx(
+        tx,
+        ctx,
+        input.source,
+        input.sourceId,
+        'settled',
+        null,
+        'booking_accrue',
+      );
+      return 0; // all lines unknown → treat as malformed input, do NOT wipe the open set
+    }
 
     await tx
       .delete(stkAccruals)
@@ -164,11 +248,20 @@ export async function accrueConsumption(ctx: CoreCtx, input: AccrueInput): Promi
         ),
       );
     await tx.insert(stkAccruals).values(rows);
+    await settleStockWorkInTx(
+      tx,
+      ctx,
+      input.source,
+      input.sourceId,
+      'settled',
+      null,
+      'booking_accrue',
+    );
     return rows.length;
   });
 }
 
-type PlannedAccrual = Pick<
+export type PlannedAccrual = Pick<
   StkAccrual,
   | 'orgId'
   | 'source'
@@ -181,6 +274,16 @@ type PlannedAccrual = Pick<
   | 'estUnitCost'
   | 'estValue'
 >;
+
+/** Read-only creation basis, stored by the owning booking transaction. */
+export async function planBookingAccrualSnapshotInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  input: AccrueInput,
+): Promise<PlannedAccrual[]> {
+  if (!(await stockWorkEnabledInTx(tx, ctx))) return [];
+  return planAccrualRows(tx, ctx.tenantId, input, false);
+}
 
 async function planAccrualRows(
   tx: CoreTx,
@@ -475,6 +578,7 @@ export async function replaceOpenBookingReservationInTx(
           .returning()
       : [];
   if (rows.length) await tx.insert(stkAccruals).values(rows);
+  await settleStockWorkInTx(tx, ctx, 'booking', bookingId, 'superseded', null, 'booking_accrue');
   return archived;
 }
 
@@ -482,7 +586,9 @@ export async function replaceOpenBookingReservationInTx(
 export function releaseAccruals(ctx: CoreCtx, source: string, sourceId: string): Promise<number> {
   return withOrgCore(ctx, async (tx) => {
     await lockStockWrite(tx, ctx);
-    return releaseAccrualsInTx(tx, ctx, source, sourceId);
+    const released = await releaseAccrualsInTx(tx, ctx, source, sourceId);
+    await settleStockWorkInTx(tx, ctx, source, sourceId, 'settled', null, 'booking_release');
+    return released;
   });
 }
 

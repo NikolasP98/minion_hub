@@ -13,6 +13,7 @@ import {
   sql,
 } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
+import { admitStockWorkInTx, settleStockWorkInTx } from './stock-work-intents.service';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { versionedRead } from './org-data-version';
 import type { CoreCtx } from '$server/auth/core-ctx';
@@ -1460,6 +1461,25 @@ export async function postTicketStockInTx(
   ticketId: string,
   actor: Actor,
 ): Promise<{ entryId: string | null; stockWarning: StockWarning | null }> {
+  const result = await postTicketStockBodyInTx(tx, ctx, guard, ticketId, actor);
+  await settleStockWorkInTx(
+    tx,
+    ctx,
+    'pos',
+    ticketId,
+    result.stockWarning ? 'blocked' : 'settled',
+    result.stockWarning?.code ?? null,
+  );
+  return result;
+}
+
+async function postTicketStockBodyInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  guard: StockWriteGuard,
+  ticketId: string,
+  actor: Actor,
+): Promise<{ entryId: string | null; stockWarning: StockWarning | null }> {
   assertStockWriteGuard(tx, ctx, guard);
   // TODO(handoff): no two-backend native test of poster-vs-void (job-stock fixture has no POS tables);
   // see meta proposals/2026-11-14-hub-till-corrections-followups.md.
@@ -2465,10 +2485,10 @@ async function validateCustomerAdmissionInTx(
 }
 
 /**
- * Submit a ticket: money commits first (one tx — ticket + lines + payments +
- * humanId + event), stock is post-commit and fail-soft (mirrors the accrual
- * hook in scheduling-bookings.service.ts:299) — a stock hiccup degrades to a
- * stockWarning on the returned ticket, it never fails the sale.
+ * Submit a ticket: ticket, lines, payments, humanId, event and prospective
+ * stock intent commit together. Stock posting remains post-commit and
+ * fail-soft: a posting hiccup returns stockWarning and leaves durable recovery,
+ * while a domain refusal retains its explicit retry policy.
  */
 export async function submitTicket(
   ctx: CoreCtx,
@@ -2751,6 +2771,15 @@ export async function submitTicket(
       ticketId: row.id,
       total: minorToDecimal(moneyMinor(lockedMoney.total)),
     } as unknown as Parameters<typeof emitHubEvent>[1]);
+    await admitStockWorkInTx(
+      tx,
+      ctx,
+      { source: 'pos', sourceId: row.id },
+      {
+        kind: 'pos_post',
+        actorId: input.actor.id ?? ctx.profileId ?? null,
+      },
+    );
     return row;
   }).catch((e: unknown) => {
     // Unique violation on the client id: a concurrent first attempt won.
