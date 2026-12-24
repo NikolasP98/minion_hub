@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { instantMonthKey } from '$lib/time/zoned';
 import { stockDecimal } from './stock-exact-decimal';
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -280,12 +281,7 @@ export function validateDraftCommand(cmd: DraftCommand) {
 function month(value: string, tz: string): string {
   const d = new Date(value);
   assert(Number.isFinite(+d));
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: tz,
-    year: 'numeric',
-    month: '2-digit',
-  }).formatToParts(d);
-  return `${parts.find((p) => p.type === 'year')?.value}-${parts.find((p) => p.type === 'month')?.value}`;
+  return instantMonthKey(d, tz);
 }
 
 export function verifyDraftBasis(
