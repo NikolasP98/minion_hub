@@ -8371,5 +8371,6 @@
   "fin_costs_type_salaries": "Sueldos",
   "fin_costs_type_electricity": "Electricidad",
   "fin_costs_type_water": "Agua",
-  "fin_costs_type_other": "Otro"
+  "fin_costs_type_other": "Otro",
+  "fin_result_check_done": "Registrado"
 }

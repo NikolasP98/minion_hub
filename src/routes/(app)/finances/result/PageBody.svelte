@@ -10,6 +10,7 @@
     Scale,
     Trash2,
   } from 'lucide-svelte';
+  import { MediaQuery } from 'svelte/reactivity';
   import { canAct, canViewPath } from '$lib/access/can.svelte';
   import { fetchJson } from '$lib/api/fetch-json';
   import DateRangeControls from '$lib/components/dashboard/DateRangeControls.svelte';
@@ -73,7 +74,9 @@
     ].filter((note) => note !== false),
   );
 
-  const columns = $derived<DataColumn<CostView>[]>([
+  // On a phone the amounts sit under the cost's name: three columns and the actions do not fit.
+  const narrow = new MediaQuery('(max-width: 767.98px)');
+  const allColumns = $derived<DataColumn<CostView>[]>([
     {
       key: 'cost',
       label: m.fin_costs_col_cost(),
@@ -93,11 +96,12 @@
       key: 'counted',
       label: m.fin_costs_col_counted(),
       align: 'right',
-      width: 130,
+      width: 170,
       money: result.currency,
       cellClass: 'tabular-nums',
     },
   ]);
+  const columns = $derived(narrow.current ? allColumns.slice(0, 1) : allColumns);
 
   function covers(cost: CostView): string {
     if (cost.cadence === 'once')
@@ -136,7 +140,13 @@
         </Badge>
       {/if}
     </span>
+    {#if narrow.current}
+      <span class="tabular-nums">{formatMoney(cost.amount, cost.currency)}</span>
+    {/if}
     <span class="t-caption muted">{covers(cost)}</span>
+    {#if narrow.current && !cost.voidedAt && cost.currency === result.currency && cost.counted !== cost.amount}
+      <span class="t-caption muted">{m.fin_costs_col_counted()}: {money(cost.counted)}</span>
+    {/if}
     {#if cost.note}<span class="t-caption muted">{cost.note}</span>{/if}
   </span>
 {/snippet}
@@ -260,7 +270,7 @@
               description={m.fin_result_no_sales_text()}
             />
           {:else}
-            <dl>
+            <dl class="t-body">
               <div class="line">
                 <dt>{m.fin_result_sales()}</dt>
                 <dd>{money(result.sales)}</dd>
@@ -294,7 +304,7 @@
                   </div>
                 {/each}
               {/each}
-              <div class="line total t-title" class:loss={result.result < 0}>
+              <div class="line total t-heading" class:loss={result.result < 0}>
                 <dt>{result.result < 0 ? m.fin_result_loss() : m.fin_result_result()}</dt>
                 <dd>{money(result.result)}</dd>
               </div>
@@ -311,11 +321,15 @@
           {#if result.coverage.length > 0}
             <section class="card" aria-labelledby="result-check">
               <h3 id="result-check" class="card-h">{m.fin_result_check_title()}</h3>
-              <dl>
+              <dl class="t-body">
                 {#each result.coverage as type (type.id)}
                   <div class="line" class:missing={type.days < result.days}>
                     <dt>{costTypeName(type)}</dt>
-                    <dd>{m.fin_result_check_days({ days: type.days, total: result.days })}</dd>
+                    <dd>
+                      {type.days < result.days
+                        ? m.fin_result_check_days({ days: type.days, total: result.days })
+                        : m.fin_result_check_done()}
+                    </dd>
                   </div>
                 {/each}
               </dl>

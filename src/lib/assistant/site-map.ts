@@ -62,7 +62,7 @@ export const PAGE_KEYWORDS: Record<string, string> = {
   '/finances/purchases':
     'purchases compras compra facturas factura de compra proveedor proveedores supplier invoice bills ~expenses ~gastos ~egresos',
   '/finances/result':
-    'resultado result profit ganancia utilidad perdida loss costos costs gastos expenses alquiler rent sueldos salaries luz agua',
+    'resultado result profit ganancia utilidad perdida loss costos costs alquiler rent sueldos salaries luz agua',
   '/sales': 'ventas orders pedidos historial',
   '/pos/sell': 'pos sale venta vender cobrar caja checkout ticket customer cliente',
   '/pos/catalog':

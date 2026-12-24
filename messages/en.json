@@ -8371,5 +8371,6 @@
   "fin_costs_type_salaries": "Salaries",
   "fin_costs_type_electricity": "Electricity",
   "fin_costs_type_water": "Water",
-  "fin_costs_type_other": "Other"
+  "fin_costs_type_other": "Other",
+  "fin_result_check_done": "Recorded"
 }
