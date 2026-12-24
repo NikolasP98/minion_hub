@@ -1,3 +1,4 @@
+import '$server/test-utils/stock-work-unit-boundary';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';

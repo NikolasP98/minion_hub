@@ -1,3 +1,4 @@
+import '$server/test-utils/stock-work-unit-boundary';
 /**
  * Spec 116 slice 5 — a closed appointment stays closed (FR-009 to FR-012).
  * `setBookingStatusInTx` is the one status owner: it refuses any change out of
@@ -16,6 +17,7 @@ import { schedBookings } from '$server/db/pg-scheduling-schema';
 vi.mock('./scheduling-slots.service', () => ({ serviceRulesOf: () => undefined }));
 vi.mock('$server/events/emit', () => ({ emitHubEvent: async () => {} }));
 vi.mock('./stock-accruals.service', () => ({
+  planBookingAccrualSnapshotInTx: async () => [],
   accrueConsumption: async () => 0,
   accrualSummaryForSources: async () => [],
   releaseAccruals: async () => 0,

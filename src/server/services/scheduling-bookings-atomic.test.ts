@@ -1,3 +1,4 @@
+import '$server/test-utils/stock-work-unit-boundary';
 import { beforeAll, afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
@@ -27,6 +28,7 @@ vi.mock('$server/db/with-org-core', () => ({
 vi.mock('./scheduling-slots.service', () => ({ serviceRulesOf: () => undefined }));
 vi.mock('$server/events/emit', () => ({ emitHubEvent: async () => {} }));
 vi.mock('./stock-accruals.service', () => ({
+  planBookingAccrualSnapshotInTx: async () => [],
   accrueConsumption: vi.fn(),
   planBookingReservationInTx: effects.plan,
   replaceOpenBookingReservationInTx: effects.replace,
