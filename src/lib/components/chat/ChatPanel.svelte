@@ -7,6 +7,7 @@
   import { conn } from '$lib/state/gateway/connection.svelte';
   import * as m from '$lib/paraglide/messages';
   import { iconSizes } from '$lib/components/ui';
+  import StoppedReplyNote from '$lib/components/assistant/StoppedReplyNote.svelte';
   import ThinkingShader from '$lib/components/assistant/ThinkingShader.svelte';
 
   let { agentId, readonly = false }: { agentId: string; readonly?: boolean } = $props();
@@ -65,6 +66,8 @@
               />
             {/if}
           {/if}
+
+          <StoppedReplyNote stopped={chat.stoppedWithoutAnswer} />
 
           {#if chat.lastError}
             <ChatMessage

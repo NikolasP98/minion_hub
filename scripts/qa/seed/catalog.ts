@@ -5,6 +5,7 @@
  * task brief (parties → crm → catalog → stock items/warehouses/consumption).
  */
 import { matrixUuid, humanId } from './ids';
+import type { JSONValue } from 'postgres';
 import { ORG_BUSINESS } from './tenancy';
 import type { SeedContext } from './db';
 
@@ -30,7 +31,7 @@ interface ProductRow {
   category: string;
   unitPrice: string;
   active: boolean;
-  metadata: Record<string, unknown>;
+  metadata: Record<string, JSONValue>;
   /** Stored catalog kind (migration 20261010120000); default service. */
   kind?: 'service' | 'product';
 }

@@ -768,6 +768,16 @@ export const MATRIX: readonly MatrixEntry[] = [
   },
   { id: 'stock.accrual.released', domain: 'stock', why: "status='released'" },
   {
+    id: 'stock.work.job.done',
+    domain: 'stock',
+    why: 'Terminal stock recovery job never schedules fixture effects',
+  },
+  {
+    id: 'stock.work.settled',
+    domain: 'stock',
+    why: 'Prospective release receipt linked to a done job and released reservation',
+  },
+  {
     id: 'stock.consumption.two-items',
     domain: 'stock',
     why: 'stk_consumption for catalog.product.consumption-2-items',

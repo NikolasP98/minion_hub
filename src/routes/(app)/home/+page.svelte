@@ -28,6 +28,7 @@
     type MessageAction,
   } from '$lib/components/my-agent/MessageActions.svelte';
   import MarkdownMessage from '$lib/components/chat/MarkdownMessage.svelte';
+  import StoppedReplyNote from '$lib/components/assistant/StoppedReplyNote.svelte';
   import ThinkingShader from '$lib/components/assistant/ThinkingShader.svelte';
   import InterruptedEffectsNotice from '$lib/components/assistant/InterruptedEffectsNotice.svelte';
   import { getActiveHost } from '$lib/state/features/hosts.svelte';
@@ -1335,6 +1336,8 @@
                     {streamActivity ?? `${m.ai_thinking()}…`}
                   </div>
                 {/if}
+
+                <StoppedReplyNote stopped={!!chat?.stoppedWithoutAnswer} />
 
                 {#if chat?.lastError}
                   <p class="state-note error">{chat.lastError}</p>

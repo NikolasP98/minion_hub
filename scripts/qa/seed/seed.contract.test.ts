@@ -86,6 +86,14 @@ describe.skipIf(!dbUrl)('QA seed matrix contract', () => {
     expect(new Set(accounts.map((row) => row.account_id)).size).toBe(2);
   });
 
+  it('stock recovery seed is terminal and agrees with the released reservation', async () => {
+    const rows = await sql`select i.state,j.status,a.status as accrual_status
+      from stock_work_intents i join bg_jobs j on j.id=i.job_id
+      join stk_accruals a on a.org_id=i.org_id and a.source=i.source and a.source_id::text=i.source_id
+      where i.org_id=${ORG_BUSINESS} and i.source='booking' and i.source_id=${matrixUuid('sched.booking.cancelled')}`;
+    expect(rows).toEqual([{ state: 'settled', status: 'done', accrual_status: 'released' }]);
+  });
+
   it('branding fixtures preserve null automatic modes, explicit defaults and independent authorized actors', async () => {
     for (const [key, expected, source, hubName] of [
       ['short', 'Faces', 'organization', null],
