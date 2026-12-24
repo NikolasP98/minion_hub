@@ -11,7 +11,7 @@ import { buildConversationText, isThin } from '$lib/components/crm/crm-similarit
 import { getOpenRouterModel } from '$server/llm';
 import { DEFAULT_AI_MODEL } from '$server/default-ai-model';
 import { notDepositMatchSql, type DepositRule } from './crm-deposit-rule';
-import { resolveDepositRule } from './crm-settings.service';
+import { resolveBusinessContext, resolveDepositRule } from './crm-settings.service';
 
 const winAnalysisResultSchema = z.object({
   wins: z
@@ -361,14 +361,17 @@ async function analyzeWins(
   const evidenceInstruction = fromCorpus
     ? `Each excerpt has an id like [c3]. For every "win", include "evidence": the ids of the excerpts (1-3) that best justify it — only ids from the list, prefer the most recent.`
     : '';
-  const prompt = `You analyze WON sales conversations from a Peruvian aesthetics clinic (mostly Spanish): in each, the customer ended up purchasing a procedure. Across these winning conversations, identify the patterns that led to the sale.
+  // TODO(handoff): the answer language is fixed to Spanish for every organization; it needs its own
+  // setting, because saved results are grouped by their text (NikolasP98/minion-meta#1911).
+  const business = await resolveBusinessContext(ctx);
+  const prompt = `You analyze WON sales conversations from ${business}. In each, the customer ended up buying. Across these winning conversations, identify the patterns that led to the sale.
 
 Return ONLY a JSON object (no prose, no markdown fences):
 {
-  "wins": [{ "point": "what the clinic did well that drove the sale", "repeat": "how to repeat this with other customers", "evidence": ["c1"] }],
+  "wins": [{ "point": "what the business did well that drove the sale", "repeat": "how to repeat this with other customers", "evidence": ["c1"] }],
   "improvements": [{ "area": "what could be better", "suggestions": ["concrete suggestion", "..."] }]
 }
-Give 3-5 "wins" and 2-4 "improvements" (each with 2-3 suggestions). Be specific and actionable. ${evidenceInstruction} Write the content in Spanish (the clinic operates in Spanish).
+Give 3-5 "wins" and 2-4 "improvements" (each with 2-3 suggestions). Be specific and actionable. ${evidenceInstruction} Write the content in Spanish.
 
 Winning conversations:
 ${sample}`;

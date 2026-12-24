@@ -16,11 +16,13 @@
     Check,
     Wand2,
     Sparkles,
+    Store,
   } from 'lucide-svelte';
   import { iconSizes, PageHeader, Button, Select, Skeleton } from '$lib/components/ui';
   import { PageBody, PageShell } from '$lib/components/ui/foundations';
   import ChannelBrandIcon from '$lib/components/channels/ChannelBrandIcon.svelte';
   import CrmHygiene from '$lib/components/crm/CrmHygiene.svelte';
+  import CrmBusinessDescription from '$lib/components/crm/CrmBusinessDescription.svelte';
   import { CRM_TAG_COLORS } from '$lib/components/crm/tag-colors';
   import { hasFeature, isPremiumResponse } from '$lib/access/premium';
   import { formatPhoneLike, relativeTime } from '$lib/components/crm/crm-format';
@@ -47,9 +49,11 @@
   // Active tab is URL-driven (`?tab=`) so the CRM sidebar and the legacy
   // /crm/cleanup redirect can deep-link straight to a section. The load doesn't
   // read `url`, so switching tabs changes only the query string — no refetch.
-  type Tab = 'tags' | 'channels' | 'hygiene';
+  type Tab = 'tags' | 'channels' | 'hygiene' | 'business';
   const tab = $derived<Tab>(
-    ((t) => (t === 'channels' || t === 'hygiene' ? t : 'tags'))(page.url.searchParams.get('tab')),
+    ((t) => (t === 'channels' || t === 'hygiene' || t === 'business' ? t : 'tags'))(
+      page.url.searchParams.get('tab'),
+    ),
   );
 
   // ── Tag manager ──────────────────────────────────────────────────────────
@@ -289,10 +293,25 @@
       <Wand2 size={iconSizes.sm} />
       {m.crm_tab_hygiene()}
     </a>
+    <a class="tab" class:active={tab === 'business'} href="/crm/settings?tab=business">
+      <Store size={iconSizes.sm} />
+      {m.crm_tab_business()}
+    </a>
   </div>
 
   <PageBody padding="compact" scroll="region">
-    {#if tab === 'tags'}
+    {#if tab === 'business'}
+      {#if data.businessDescription === null}
+        <p class="err" role="alert">{m.crm_business_load_failed()}</p>
+        <Button variant="secondary" size="sm" onclick={() => invalidate('crm:settings')}>
+          {m.common_retry()}
+        </Button>
+      {:else}
+        {#key page.data.activeOrgId}
+          <CrmBusinessDescription description={data.businessDescription} />
+        {/key}
+      {/if}
+    {:else if tab === 'tags'}
       <div class="grid gap-4 lg:grid-cols-[1fr_1.2fr] max-w-4xl">
         <!-- Create -->
         <section class="card">

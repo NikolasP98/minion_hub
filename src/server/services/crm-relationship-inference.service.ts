@@ -206,9 +206,9 @@ export function buildRelationshipPrompt(
           .join('\n\n')
           .slice(0, CORROBORATION_CHAR_BUDGET)
       : '(none)';
-  return `You infer the REAL personal relationship between a business's contact "${contactName}" and the business owner, from WhatsApp/Instagram/Telegram conversation evidence (Peruvian, mostly Spanish). Examples: mom, dad, sister, friend, friend from work, acquaintance from tennis, service provider, etc. This is NOT a customer-lifecycle stage — it is who this person actually IS to the owner.
+  return `You infer the REAL personal relationship between a business's contact "${contactName}" and the business owner, from WhatsApp/Instagram/Telegram conversation evidence. Examples: mom, dad, sister, friend, friend from work, acquaintance from tennis, service provider, etc. This is NOT a customer-lifecycle stage — it is who this person actually IS to the owner.
 
-Eres un clasificador de relaciones personales REALES (no de etapa de cliente) entre un contacto y el dueño del negocio, a partir de evidencia de conversaciones de WhatsApp/Instagram/Telegram (mayormente en español).
+Eres un clasificador de relaciones personales REALES (no de etapa de cliente) entre un contacto y el dueño del negocio, a partir de evidencia de conversaciones de WhatsApp/Instagram/Telegram.
 
 Return ONLY a JSON object (no prose, no markdown fences):
 {

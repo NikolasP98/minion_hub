@@ -6,6 +6,7 @@ import { withOrgCore } from '$server/db/with-org-core';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { cached, keys, tags } from '@minion-stack/cache';
 import { scopeData } from './base';
+import { resolveBusinessContext } from './crm-settings.service';
 import { isStopword, isWordlike, scoreToLabel } from '$lib/components/crm/crm-insights';
 import { getOpenRouterModel } from '$server/llm';
 
@@ -156,7 +157,8 @@ export async function scoreSentimentBatch(
   const transcript = groups
     .map((g, i) => `${i + 1}. ${g.texts.join(' | ').slice(0, 900)}`)
     .join('\n');
-  const prompt = `You score the SENTIMENT of customer conversations with a Peruvian aesthetics clinic (mostly Spanish). Each numbered item is ONE customer's messages from ONE day, in order, separated by " | ". Return a single overall score in [-1, 1] per item: -1 very negative/upset, 0 neutral/informational, 1 very positive/enthusiastic.
+  const business = await resolveBusinessContext(ctx);
+  const prompt = `You score the SENTIMENT of customer conversations with ${business}. Each numbered item is ONE customer's messages from ONE day, in order, separated by " | ". Return a single overall score in [-1, 1] per item: -1 very negative/upset, 0 neutral/informational, 1 very positive/enthusiastic.
 
 Return ONLY a JSON array of objects in the same order: [{"i":1,"score":0.0}, ...]. No prose.
 
