@@ -2,6 +2,7 @@
 // submit carries the outgoing value into the incoming lines in one
 // transaction, a shortage refuses with the facts and moves nothing, cancel
 // reverses both sides, and finance never counts it as consumption.
+import { emptyStockCostProjectionSql } from '$server/test-utils/stock-cost-empty-projection';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -108,6 +109,7 @@ beforeAll(async () => {
     CREATE TABLE fin_settings (org_id text PRIMARY KEY, timezone text);
     CREATE TABLE pos_period_locks (org_id text NOT NULL, period text NOT NULL);
     CREATE TABLE stk_corrections (org_id text, kind text, source_entry_id uuid, replacement_entry_id uuid);
+    ${emptyStockCostProjectionSql}
     GRANT USAGE ON SCHEMA public TO app_ledger;
     GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_ledger;
     REVOKE UPDATE, DELETE ON stk_ledger FROM app_ledger;

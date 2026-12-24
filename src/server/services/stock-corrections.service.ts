@@ -417,6 +417,18 @@ async function plan(
     .limit(1);
   if (prior.length) throw new CorrectionError('receipt was already corrected', 'dependent_history');
 
+  // TODO(handoff): qualify receipt replacement over active historical cost overlays before allowing composition.
+  // See minion-meta proposals/2026-12-07-hub-audited-historical-stock-cost-restatement.md.
+  const [restated] = await tx.execute(sql`
+    select 1 from public.stk_cost_active_items a
+    join public.stk_entry_lines l on l.org_id=a.org_id and l.item_id=a.item_id
+    where a.org_id=${ctx.tenantId} and l.entry_id=${original.id}::uuid limit 1`);
+  if (restated)
+    throw new CorrectionError(
+      'receipt has an active historical cost restatement',
+      'dependent_history',
+    );
+
   // A line stored without a UOM is in its item's stock UOM (no implicit conversion exists).
   const itemUoms = new Map(
     (

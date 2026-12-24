@@ -22,7 +22,6 @@ import {
   stkConsumption,
   stkItemComponents,
   stkItems,
-  stkLedger,
   stkWarehouses,
   type StkAccrual,
   type StkEntry,
@@ -41,6 +40,7 @@ import {
   stockCheckpointTimeZone,
 } from './stock-checkpoints';
 import { settleCheckpointBookingAccruals } from './stock-booking-settlement';
+import { operationalIssueValues, totalOperationalIssue } from './stock-cost-operational';
 import { memoRequest } from '$server/db/request-memo';
 import { isLiveBookingStatus } from '$lib/components/scheduling/booking-lifecycle';
 import { liveSaleMarkInTx, type SaleStockMark } from './pos/sale-appointments';
@@ -906,31 +906,18 @@ export async function realizeAccrualsInTx(
       stockWarning: null,
     };
   const realized = await (async () => {
-    const ledger = await tx
-      .select({
-        itemId: stkLedger.itemId,
-        qtyDelta: stkLedger.qtyDelta,
-        valueDelta: stkLedger.valueDelta,
-      })
-      .from(stkLedger)
-      .where(and(eq(stkLedger.orgId, ctx.tenantId), eq(stkLedger.entryId, entryId)));
-    const qtyByItem = new Map<string, number>();
-    const valByItem = new Map<string, number>();
-    for (const r of ledger) {
-      qtyByItem.set(r.itemId, (qtyByItem.get(r.itemId) ?? 0) - Number(r.qtyDelta));
-      valByItem.set(r.itemId, (valByItem.get(r.itemId) ?? 0) - Number(r.valueDelta));
-    }
+    const ledger = await operationalIssueValues(tx, ctx.tenantId, entryId);
+    const totals = totalOperationalIssue(ledger, (leg) => leg.itemId);
     let n = 0;
     for (const a of open) {
-      const qty = qtyByItem.get(a.itemId);
-      if (qty !== undefined) {
+      const used = totals.get(a.itemId);
+      if (used) {
         await tx
           .update(stkAccruals)
           .set({
             status: 'realized',
             realizedEntryId: entryId,
-            realizedQty: String(round4(qty)),
-            realizedValue: String(round4(valByItem.get(a.itemId) ?? 0)),
+            ...used,
             realizedAt: new Date(),
             updatedAt: new Date(),
           })
@@ -1081,7 +1068,7 @@ export async function availableToPromise(
   });
 }
 
-/** Σ est_value of open accruals — the "potential spend" headline. */
+/** As-posted Σ est_value of open accruals. The operational estimate comparison is explicit. */
 export async function committedSpend(
   ctx: CoreCtx,
   filters: { warehouseId?: string } = {},

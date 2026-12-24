@@ -133,7 +133,7 @@
       warehouseName: b.warehouseName,
       qty: Number(b.qty),
       valuationRate: Number(b.valuationRate),
-      value: Number(b.qty) * Number(b.valuationRate),
+      value: Number(b.carryingValue),
     })),
   );
   // TODO(handoff): qualify historical stock denomination before currency formatting; see proposals/2026-11-16-faces-stock-cash-crm-meeting-followups.md, Existing valuation-display follow-up.

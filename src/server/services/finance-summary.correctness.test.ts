@@ -12,6 +12,8 @@ const fixture = vi.hoisted(() => ({
   queryCount: 0,
 }));
 vi.mock('$server/db/with-org-core', () => ({
+  withOrgCoreTransaction: (_ctx: unknown, tx: unknown, work: (scoped: unknown) => unknown) =>
+    work(tx),
   withOrgCore: async (_ctx: unknown, work: (tx: unknown) => unknown) => {
     const orm = drizzle(db);
     return work({
@@ -50,7 +52,18 @@ import { parseAssistantPeriod } from './assistant-period';
 import { GET } from '../../routes/api/gateway/query/finance/+server';
 
 const db = new PGlite();
-const ctx = { db: {} as never, tenantId: 'finance-summary-fixture' };
+const ctx = {
+  db: {
+    transaction: (work: (tx: unknown) => Promise<unknown>) =>
+      drizzle(db).transaction((pg) =>
+        work({
+          execute: async (statement: Parameters<PgDialect['sqlToQuery']>[0]) =>
+            (await pg.execute(statement)).rows,
+        }),
+      ),
+  } as never,
+  tenantId: 'finance-summary-fixture',
+};
 const period = { from: null, to: null, bucket: 'month' as const };
 
 beforeAll(async () => {
@@ -69,6 +82,7 @@ beforeAll(async () => {
     create table fin_products (id text primary key, org_id text, name text);
     create table fin_clients (id text primary key, org_id text, party_id text);
     create table crm_contacts (id text primary key, party_id text, org_id text, display_name text, deleted_at timestamptz, created_at timestamptz default now());
+    create table stk_cost_activations (org_id text not null);
     create table stk_entries (id text primary key, type text);
     create table stk_ledger (entry_id text, org_id text, value_delta numeric, posted_at timestamptz);
     select set_config('app.current_org_id', 'finance-summary-fixture', false);

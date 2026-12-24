@@ -109,7 +109,7 @@ export const BUSINESS_FIELD_ALLOWLISTS: Readonly<Record<string, readonly string[
     'created_at',
     'updated_at',
   ],
-  stk_bins: ['item_id', 'warehouse_id', 'qty', 'valuation_rate', 'updated_at'],
+  stk_bins: ['item_id', 'warehouse_id', 'qty', 'valuation_rate', 'as_posted_value', 'updated_at'],
   stk_consumption: ['id', 'fin_product_id', 'item_id', 'qty_per_unit', 'note', 'updated_at'],
   stk_accruals: [
     'id',
@@ -1009,6 +1009,10 @@ export const BUSINESS_KNOWLEDGE_EXCLUDED_TABLES: Readonly<Record<string, string>
   pulse_dispatches: 'owner-private immutable admission and remote acceptance evidence',
   stk_ledger:
     'append-only valuation event stream; normalized stock entities and balances are indexed instead',
+  stk_cost_restatement_drafts: 'private reviewed valuation intents, never indexed',
+  stk_cost_activations: 'operator activation receipts and release evidence, never indexed',
+  stk_cost_active_items: 'internal activation roster, never indexed',
+  stk_cost_value_overlays: 'explicit sensitive operational comparison only, never indexed',
   doc_audit_log: 'high-volume field-level audit deltas',
   notif_log: 'notification delivery audit and recipient data',
   sched_reminders: 'notification delivery audit and recipient data',
@@ -1639,6 +1643,15 @@ export function businessTableQueryText(
   const occurredAt = definition.occurredAtExpression ?? 'null::timestamptz';
   const updatedAt = definition.updatedAtExpression ?? occurredAt;
   const fieldSql = fields.map((field) => `'${assertSqlIdentifier(field)}'`).join(', ');
+  const relation = table === 'stk_bins' ? 'public.stk_cost_bins_report_v1' : table;
+  // New carrying fields are decimal text. Cast before the result crosses the
+  // PostgreSQL JSON/JS boundary; do not change legacy qty or rate field types.
+  // TODO(handoff): test the exact PostgreSQL/driver round-trip and corpus refresh.
+  // See minion-meta proposals/2026-12-07-hub-audited-historical-stock-cost-restatement.md.
+  const rowJson =
+    table === 'stk_bins'
+      ? "to_jsonb(r) || jsonb_build_object('as_posted_value',r.as_posted_value::text)"
+      : 'to_jsonb(r)';
   return `
     select '${table}:' || (${idExpression}) as external_id,
       (${cursorExpression}) as cursor_id,
@@ -1646,12 +1659,12 @@ export function businessTableQueryText(
       (${definition.titleExpression})::text as title,
       coalesce((
         select jsonb_object_agg(field.key, field.value)
-        from jsonb_each(to_jsonb(r)) field
+        from jsonb_each(${rowJson}) field
         where field.key = any(array[${fieldSql}]::text[])
       ), '{}'::jsonb) as payload,
       (${occurredAt})::timestamptz as occurred_at,
       (${updatedAt})::timestamptz as source_updated_at
-    from ${table} r
+    from ${relation} r
     where r.${orgColumn}::text = current_setting('app.current_org_id', true)
       ${sharedCorpusPredicate(table)}
       ${cursorPredicate(definition, afterCursor)}

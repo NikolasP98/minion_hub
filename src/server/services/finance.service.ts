@@ -23,6 +23,7 @@ import type { OrgKind } from '$lib/org-kind';
 import { DEFAULT_FINANCE_CURRENCY } from '$lib/finance/defaults';
 import { instantParts } from '$lib/time/zoned';
 import { financeSummaryMetrics } from './finance-summary.logic';
+import { readStockCostEpoch, withStockCostCacheEpoch } from './stock-cost-cache-epoch';
 import { scopeData } from './base';
 
 const numStr = (n: number | null) => (n == null ? null : String(n));
@@ -39,6 +40,14 @@ export function financeCacheTags(orgId: string) {
 }
 export function bustFinanceCache(ctx: CoreCtx) {
   return invalidateTags([...financeCacheTags(ctx.tenantId)]);
+}
+
+/** Invalidate valuation disclosures after the stock-cost activation commits. */
+export function bustStockCostDomainCaches(ctx: CoreCtx) {
+  return invalidateTags([
+    ...financeCacheTags(ctx.tenantId),
+    ...tags.tenantDomain(ctx.tenantId, 'stock'),
+  ]);
 }
 
 /**
@@ -964,10 +973,15 @@ export function financeSummary(
   p: Period,
   kind?: OrgKind | null,
   moduleStates: ModuleStates = {},
+  stockCostEpoch?: string,
 ) {
   const stockEnabled = effectiveModuleEnabled(kind, moduleStates, 'stock');
   return cached(
-    ck(ctx.tenantId, `summary-stock-${Number(stockEnabled)}`, p),
+    ck(
+      ctx.tenantId,
+      `summary-stock-${Number(stockEnabled)}-epoch-${stockCostEpoch ?? 'legacy'}`,
+      p,
+    ),
     { ttl: '2m', swr: '30s', tags: ctags(ctx.tenantId) },
     () =>
       withOrgCore(ctx, async (tx) => {
@@ -1064,9 +1078,9 @@ export function revenueSeries(
   p: Period,
   kind?: OrgKind | null,
   moduleStates: ModuleStates = {},
-  options: { timezone?: string } = {},
+  options: { timezone?: string; stockCostEpoch?: string } = {},
 ) {
-  const { timezone } = options;
+  const { timezone, stockCostEpoch } = options;
   if (timezone !== undefined) instantParts(new Date(0), timezone);
   const issuedAt =
     timezone === undefined ? sql`issued_at` : sql`issued_at at time zone ${timezone}`;
@@ -1074,7 +1088,12 @@ export function revenueSeries(
     timezone === undefined ? sql`l.posted_at` : sql`l.posted_at at time zone ${timezone}`;
   const stockEnabled = effectiveModuleEnabled(kind, moduleStates, 'stock');
   return cached(
-    ck(ctx.tenantId, `series-stock-${Number(stockEnabled)}`, p, timezone),
+    ck(
+      ctx.tenantId,
+      `series-stock-${Number(stockEnabled)}-epoch-${stockCostEpoch ?? 'legacy'}`,
+      p,
+      timezone,
+    ),
     { ttl: '2m', swr: '30s', tags: ctags(ctx.tenantId) },
     () =>
       withOrgCore(ctx, async (tx) => {
@@ -1130,6 +1149,27 @@ export function revenueSeries(
         }));
       }),
   );
+}
+
+/**
+ * Shared by the web dashboard and gateway route. Keep both reports as-posted
+ * and prevent a late cache load from crossing an activation generation.
+ */
+export function financeStockReportBasis(
+  ctx: CoreCtx,
+  p: Period,
+  kind?: OrgKind | null,
+  moduleStates: ModuleStates = {},
+  timezone?: string,
+) {
+  const load = (stockCostEpoch?: string) =>
+    Promise.all([
+      financeSummary(ctx, p, kind, moduleStates, stockCostEpoch),
+      revenueSeries(ctx, p, kind, moduleStates, { timezone, stockCostEpoch }),
+    ]);
+  return effectiveModuleEnabled(kind, moduleStates, 'stock')
+    ? withStockCostCacheEpoch(() => readStockCostEpoch(ctx), load)
+    : load();
 }
 
 export function topProducts(ctx: CoreCtx, p: Period, opts: { limit?: number } = {}) {

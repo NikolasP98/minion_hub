@@ -1450,6 +1450,14 @@ export const NATIVE_POSTGRES_MANIFEST = {
       ],
     },
     {
+      file: 'src/server/services/stock-cost-restatement.sql.integration.test.ts',
+      minimumAssertions: 1,
+      exactAssertions: true,
+      requiredBehaviors: [
+        'keeps the real Hub reports as posted while effective issue, cancellation, rebuild and POS evidence agree',
+      ],
+    },
+    {
       file: 'src/server/services/stock-corrections.sql.integration.test.ts',
       minimumAssertions: 21,
       exactAssertions: true,

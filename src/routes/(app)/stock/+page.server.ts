@@ -50,7 +50,8 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
     }),
   ]);
 
-  const totalValuation = bins.reduce((sum, b) => sum + Number(b.qty) * Number(b.valuationRate), 0);
+  // Dashboard display only. Review/export consumes the original decimal-text amounts.
+  const totalValuation = bins.reduce((sum, b) => sum + Number(b.carryingValue), 0);
 
   // Same source of truth as /stock/items' `lowStock` flag (item-level
   // on-hand, not per-bin) — see stock.logic.ts's buildLowStockRows doc.

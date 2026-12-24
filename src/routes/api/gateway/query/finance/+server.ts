@@ -9,9 +9,8 @@ import {
 } from '$server/services/assistant-product-ranking.service';
 import {
   getFinSettings,
-  financeSummary,
+  financeStockReportBasis,
   maskFinanceSummary,
-  revenueSeries,
   topProducts,
   topClients,
 } from '$server/services/finance.service';
@@ -60,9 +59,8 @@ export const GET: RequestHandler = async ({ locals, url }) => {
   if (!Number.isInteger(limit) || limit < 1 || limit > 100)
     throw error(400, 'limit: expected integer 1..100');
 
-  const [rawSummary, series, products, clients, ranking] = await Promise.all([
-    financeSummary(ctx, period),
-    revenueSeries(ctx, period, undefined, undefined, { timezone }),
+  const [[rawSummary, series], products, clients, ranking] = await Promise.all([
+    financeStockReportBasis(ctx, period, undefined, undefined, timezone),
     topProducts(ctx, period, { limit: 15 }),
     topClients(ctx, period, { limit: 10 }),
     assistantProductRanking(ctx, period, {

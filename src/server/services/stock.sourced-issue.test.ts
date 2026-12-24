@@ -1,4 +1,5 @@
 import '$server/test-utils/stock-work-unit-boundary';
+import { emptyStockCostProjectionSql } from '$server/test-utils/stock-cost-empty-projection';
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
@@ -135,6 +136,7 @@ beforeAll(async () => {
     CREATE TABLE stk_item_components (org_id text NOT NULL, parent_item_id uuid NOT NULL,
       child_item_id uuid NOT NULL, qty numeric NOT NULL, optional boolean not null default false,
       default_included boolean not null default true, choice_group text);
+    ${emptyStockCostProjectionSql}
     GRANT USAGE ON SCHEMA public TO app_ledger;
     GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_ledger;
     REVOKE UPDATE, DELETE ON stk_ledger FROM app_ledger;

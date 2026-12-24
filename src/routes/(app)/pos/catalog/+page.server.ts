@@ -3,7 +3,7 @@ import { datasetCtx, isDenied } from '$server/auth/dataset-ctx';
 import { listSellables, listBundleEdges } from '$server/services/pos.service';
 import { listItems, listAllComponentEdges } from '$server/services/stock.service';
 import { billingForProducts } from '$server/services/finance-products.service';
-import { costForProducts } from '$server/services/item-cost.service';
+import { costForProducts, productCostBasis } from '$server/services/item-cost.service';
 import { aggregateBundles } from './bundle-aggregates';
 import { shouldMaskSensitive } from '$server/services/rbac.service';
 import { getTagLinks, getProductIngredientTags } from '$server/services/tag-links.service';
@@ -91,6 +91,7 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
         marginPct: null,
         costable: false,
         partial: false,
+        costBasis: null,
         costMasked: true,
       };
     }
@@ -112,6 +113,7 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
       cost,
       margin,
       marginPct,
+      costBasis: costable ? productCostBasis : null,
       costable,
       partial,
       costMasked: false,

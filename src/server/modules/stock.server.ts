@@ -14,6 +14,8 @@ export const stockServer = defineServerModule({
       id: 'stock.items',
       module: 'stock',
       meaning: 'Stock items with their current on-hand quantity and valuation across all bins.',
+      // TODO(handoff): valuation reads the operational bin rate, so it would leave the as-posted
+      // basis after a cost restatement. See minion-meta proposals/2026-12-07-hub-audited-historical-stock-cost-restatement.md.
       from: [
         'stk_items t',
         'left join lateral (',
