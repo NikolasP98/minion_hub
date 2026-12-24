@@ -3,6 +3,7 @@
  * imports + transactions, sync jobs, purchases (RCE) + periods.
  */
 import { matrixUuid } from './ids';
+import { WH_DEFAULT } from './stock';
 import { ORG_BUSINESS, ORG_PERSONAL, userId } from './tenancy';
 import type { SeedContext } from './db';
 
@@ -147,4 +148,111 @@ export async function seed(ctx: SeedContext): Promise<void> {
     on conflict (org_id, provider_ref) where provider_ref is not null do update set sync_state = excluded.sync_state
   `;
   register('fin.purchase.diverged', { table: 'fin_purchases', where: { id: divergedPurchaseId } });
+
+  await seedCostsExample(ctx, owner);
+}
+
+/**
+ * Worked example of meta spec 214 (March 2026, round made-up amounts):
+ * sales 29,500 with 4,500 tax, materials 8,000, costs 9,703, result 7,297;
+ * 12 March alone: 1,180 / 180 / 250 / 313 / 437; Sundays have no sales.
+ */
+async function seedCostsExample({ sql, register }: SeedContext, owner: string): Promise<void> {
+  const days = Array.from({ length: 31 }, (_, i) => `2026-03-${String(i + 1).padStart(2, '0')}`)
+    .filter((day) => new Date(`${day}T12:00:00Z`).getUTCDay() !== 0)
+    .map((day) => ({
+      at: `${day}T12:00:00-05:00`,
+      ref: `QA-COST-${day}`,
+      ...(day === '2026-03-12'
+        ? { total: 1180, tax: 180, material: 250 }
+        : { total: 1132.8, tax: 172.8, material: 310 }),
+    }));
+  for (const { at, ref, total, tax } of days) {
+    await sql`
+      insert into fin_invoices (id, org_id, provider, provider_ref, number, issued_at, client_name, currency, subtotal, tax, total, status)
+      values (${matrixUuid('fin.costs.example-month', ref)}, ${ORG_BUSINESS}, 'susii', ${ref}, ${ref}, ${at},
+        'QA Invoice Client', 'PEN', ${total - tax}, ${tax}, ${total}, 'paid')
+      on conflict (org_id, provider, provider_ref) do nothing
+    `;
+  }
+  register('fin.costs.example-month', {
+    table: 'fin_invoices',
+    where: { id: matrixUuid('fin.costs.example-month', 'QA-COST-2026-03-12') },
+  });
+
+  // One unit costs 1.00: received on 1 March, used up day by day. Archived, so no picker offers it.
+  const item = matrixUuid('fin.costs.example-materials', 'item');
+  await sql`
+    insert into stk_items (id, org_id, code, name, uom, archived_at)
+    values (${item}, ${ORG_BUSINESS}, 'QA-CEX', 'QA Cost Example Material', 'unit', '2026-09-01T12:00:00Z')
+    on conflict (org_id, code) do nothing
+  `;
+  let left = days.reduce((sum, day) => sum + day.material, 0);
+  const moves = [
+    { type: 'receipt', ref: 'receipt', at: '2026-03-01T08:00:00-05:00', qty: left, after: left },
+    ...days.map((day) => ({
+      type: 'issue',
+      ref: day.ref,
+      at: day.at,
+      qty: -day.material,
+      after: (left -= day.material),
+    })),
+  ];
+  for (const { type, ref, at, qty, after } of moves) {
+    const entry = matrixUuid('fin.costs.example-materials', ref);
+    await sql`
+      insert into stk_entries (id, org_id, human_id, type, status, note, posted_at, created_by)
+      values (${entry}, ${ORG_BUSINESS}, ${`STE-${ref}`}, ${type}, 'submitted', 'fin.costs.example-materials', ${at}, ${owner})
+      on conflict (id) do nothing
+    `;
+    await sql`
+      insert into stk_ledger (org_id, item_id, warehouse_id, entry_id, qty_delta, qty_after, valuation_rate, value_delta, posted_at)
+      select ${ORG_BUSINESS}, ${item}, ${WH_DEFAULT}, ${entry}, ${qty}, ${after}, 1, ${qty}, ${at}
+      where not exists (select 1 from stk_ledger where entry_id = ${entry})
+    `;
+  }
+  register('fin.costs.example-materials', {
+    table: 'stk_entries',
+    where: { id: matrixUuid('fin.costs.example-materials', 'QA-COST-2026-03-12') },
+  });
+
+  const costs = [
+    { key: 'rent', type: 'rent', amount: 3100, cadence: 'monthly', to: null, removed: null },
+    {
+      key: 'salaries',
+      type: 'salaries',
+      amount: 6200,
+      cadence: 'monthly',
+      to: null,
+      removed: null,
+    },
+    {
+      key: 'electricity',
+      type: 'electricity',
+      amount: 310,
+      cadence: 'once',
+      to: '2026-03-31',
+      removed: null,
+    },
+    { key: 'water', type: 'water', amount: 93, cadence: 'once', to: '2026-03-31', removed: null },
+    {
+      key: 'removed',
+      type: 'water',
+      amount: 930,
+      cadence: 'once',
+      to: '2026-03-31',
+      removed: '2026-04-02T12:00:00-05:00',
+    },
+  ];
+  for (const cost of costs) {
+    const matrixId = `fin.costs.${cost.key}`;
+    const id = matrixUuid(matrixId);
+    await sql`
+      insert into fin_costs (id, org_id, type_id, amount, currency, cadence, covers_from, covers_to, created_by, voided_by, voided_at)
+      values (${id}, ${ORG_BUSINESS}, ${cost.type}, ${cost.amount}, 'PEN', ${cost.cadence}, '2026-03-01', ${cost.to},
+        ${owner}, ${cost.removed ? owner : null}, ${cost.removed})
+      on conflict (id) do nothing
+    `;
+    register(matrixId, { table: 'fin_costs', where: { id } });
+  }
 }

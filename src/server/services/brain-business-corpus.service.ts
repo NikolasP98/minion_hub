@@ -1003,6 +1003,7 @@ export const BUSINESS_KNOWLEDGE_DOMAINS: readonly BusinessKnowledgeDomainDefinit
 export const BUSINESS_KNOWLEDGE_EXCLUDED_TABLES: Readonly<Record<string, string>> = {
   meta_connections: 'contains encrypted access tokens and granted OAuth scopes',
   fin_sources: 'contains connector configuration and secret references',
+  fin_costs: 'salaries and other operating costs; only finance:manage may read them',
   fin_sync_jobs: 'background-job state, cursors, and errors',
   meta_sync_jobs: 'background-job state, cursors, and errors',
   bg_jobs: 'generic background-job infrastructure',
