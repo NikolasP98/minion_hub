@@ -66,12 +66,12 @@ export function validateNativePostgresOwnership(
 
 describe('native PostgreSQL ownership manifest', () => {
   it('matches every file excluded by the ordinary Vitest native policy exactly once', async () => {
-    const discovered = sourceFiles('src')
+    const discovered = [...sourceFiles('src'), ...sourceFiles('scripts')]
       .map((file) => path.relative(process.cwd(), file).replaceAll('\\', '/'))
       .filter(isOrdinaryVitestNativeExclusion);
     validateNativePostgresOwnership(discovered, NATIVE_POSTGRES_MANIFEST, existsSync);
     expect(discovered.length).toBeGreaterThan(0);
-    expect(NATIVE_POSTGRES_LANES).toHaveLength(9);
+    expect(NATIVE_POSTGRES_LANES).toHaveLength(10);
     const audit = NATIVE_POSTGRES_MANIFEST['qa-native'].filter(
       ({ file }) => file === 'src/server/services/pos/accounts/audit.sql.integration.test.ts',
     );

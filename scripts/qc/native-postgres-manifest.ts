@@ -4,6 +4,8 @@ export const NATIVE_POSTGRES_EXCLUDES = [
   'src/server/services/pulse-feedback.test.ts',
   'src/server/services/pulse-digest.collection.test.ts',
   '**/*.sql.integration.test.ts',
+  'scripts/clinic-cutover.postgres.test.ts',
+  'scripts/clinic-workflows.postgres.test.ts',
   'src/server/services/pulse-dispatch.store.test.ts',
   'src/server/services/bg-runtime.selection.test.ts',
   'src/server/services/pulse-dispatch.worker.test.ts',
@@ -14,6 +16,7 @@ export const NATIVE_POSTGRES_EXCLUDES = [
 ] as const;
 
 export type NativePostgresLane =
+  | 'clinic-postgres'
   | 'crm-deposit'
   | 'crm-pagination'
   | 'crm-concurrent'
@@ -37,6 +40,40 @@ export type NativePostgresAdmission = {
  * Every current semantic test name is required; the count is a supplementary ratchet.
  */
 export const NATIVE_POSTGRES_MANIFEST = {
+  'clinic-postgres': [
+    {
+      file: 'scripts/clinic-cutover.postgres.test.ts',
+      minimumAssertions: 5,
+      exactAssertions: true,
+      requiredBehaviors: [
+        'clinic cutover migrations on disposable PostgreSQL preserves a patientless draft and immutable allocation lines without touching POS',
+        'clinic cutover migrations on disposable PostgreSQL exposes only released allocations to the correct tenant and never exposes the archived draft to app roles',
+        'clinic cutover migrations on disposable PostgreSQL archives a confirmed payment with a missing allocation and refuses publication',
+        'clinic cutover migrations on disposable PostgreSQL isolates arrival records and permits only one terminal transition',
+        'clinic cutover migrations on disposable PostgreSQL binds a duplicate arrival key to its acknowledged visit even after closure',
+      ],
+    },
+    {
+      file: 'scripts/clinic-workflows.postgres.test.ts',
+      minimumAssertions: 13,
+      exactAssertions: true,
+      requiredBehaviors: [
+        'clinic workflow runtime and isolation registers an explicit tenant fence for every workflow table with forced RLS',
+        'clinic workflow runtime and isolation completes a clinical-to-cashier-to-control sequence with replay protection and restricted proof',
+        'clinic workflow runtime and isolation checks price, settled value, and dated medical decisions at the procedure time',
+        'clinic workflow runtime and isolation retains an explicit free quote as of treatment when the sale is repriced or the line is removed',
+        'clinic workflow runtime and isolation requires audited dispositions for held and ambiguous file inventory before activation',
+        'clinic workflow runtime and isolation verifies new PDF classification, original attachment and readback in the import transaction',
+        'clinic workflow runtime and isolation rechecks committed CRM authority at delivery and retains the request ceiling',
+        'clinic workflow runtime and isolation gates legacy clinical PDF lists and every fresh download without affecting unrelated attachments',
+        'clinic workflow runtime and isolation rejects retired clinical contacts before upload and serializes retirement with classification',
+        'clinic workflow runtime and isolation qualifies anonymous storage on the clinical attachment path before PDF uploads',
+        'clinic workflow runtime and isolation keeps case grants, transcriber custody and clinical paper detail separate',
+        'clinic workflow runtime and isolation denies a direct case mutation in the route for an unrelated cashier',
+        'clinic workflow runtime and isolation resumes a verified draft once and leaves ambiguous and patientless drafts in the archive',
+      ],
+    },
+  ],
   'crm-deposit': [
     {
       file: 'src/server/services/crm-deposit-rule.sql.integration.test.ts',
@@ -1521,20 +1558,7 @@ export function nativePostgresFiles(lane: NativePostgresLane) {
 
 export function isOrdinaryVitestNativeExclusion(file: string) {
   const normalized = file.replaceAll('\\', '/');
-  return (
-    [
-      'src/server/services/pulse-digest.admission.test.ts',
-      'src/server/services/pulse-digest.publication.test.ts',
-      'src/server/services/pulse-feedback.test.ts',
-      'src/server/services/pulse-digest.collection.test.ts',
-      'src/server/services/pulse-dispatch.store.test.ts',
-      'src/server/services/bg-runtime.selection.test.ts',
-      'src/server/services/pulse-dispatch.worker.test.ts',
-      'src/routes/api/pulse/proposals/pulse-approval.test.ts',
-      'src/routes/(app)/notifications/notifications-page.server.test.ts',
-    ].includes(normalized) ||
-    normalized.endsWith('.sql.integration.test.ts') ||
-    normalized === 'src/server/services/brain-business-persistence.service.test.ts' ||
-    normalized === 'src/server/services/crm-funnel.concurrent.integration.test.ts'
+  return NATIVE_POSTGRES_EXCLUDES.some((entry) =>
+    entry.startsWith('**/*') ? normalized.endsWith(entry.slice(4)) : normalized === entry,
   );
 }

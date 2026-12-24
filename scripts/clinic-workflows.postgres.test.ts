@@ -1,0 +1,1288 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import * as pgSchema from '@minion-stack/db/pg';
+import { drizzle } from 'drizzle-orm/postgres-js';
+import postgres from 'postgres';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import {
+  createWorkflow,
+  loadClinicWorkflows,
+  lookupCommercialWorkflowRequest,
+  mayPrintClinicWorkflow,
+  recordClinicPrint,
+  runWorkflow,
+} from '../src/server/services/clinic-workflows/service';
+import * as coreContext from '../src/server/auth/core-ctx';
+import { runWithRequestCapabilities } from '../src/server/auth/effective-authority';
+import { s3Driver } from '../src/server/storage/drivers/s3';
+import { GET as rawFile } from '../src/routes/api/files/[id]/raw/+server';
+import { GET as listFilesRoute } from '../src/routes/api/files/+server';
+import {
+  getAttachmentDownloadUrl,
+  listAttachmentsFor,
+} from '../src/server/services/attachments.service';
+import { resolveAttachmentAccess } from '../src/server/services/attachment-access';
+import * as datasets from '../src/server/auth/dataset-ctx';
+import * as permissions from '../src/server/services/rbac.service';
+import { actions as clinicActions } from '../src/routes/(app)/clinic/workflows/+page.server';
+
+import {
+  assertActiveClinicalContacts,
+  assertClinicalPdfReadback,
+  clinicalPdfKey,
+  recordImportedClinicalPdfs,
+  requireClinicalFileLedger,
+} from './bp-clinical-file-ledger';
+import { importClinicalPdfBatch } from './bp-clinical-file-storage';
+import {
+  inspectClinicFileInventory,
+  reconcileClinicFileInventory,
+} from './bp-clinical-file-reconcile';
+
+const url = process.env.BP_WORKFLOW_QA_DB_URL;
+if (!url && process.env.BP_CLINIC_REQUIRED_QA === '1')
+  throw new Error('clinic PostgreSQL fixture URL is required');
+if (
+  url &&
+  (new URL(url).hostname !== '127.0.0.1' || new URL(url).pathname !== '/clinic_workflow_qa')
+) {
+  throw new Error('clinic workflow integration requires the disposable loopback database');
+}
+
+describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
+  const db = postgres(url ?? 'postgres://localhost/unused', {
+    max: 4,
+    prepare: false,
+    onnotice: () => {},
+  });
+  const client = drizzle(db, { schema: pgSchema });
+  const org = randomUUID();
+  const legacyOrg = '613e6475-7c2f-4382-8fe1-b4586f9ee44f';
+  const legacyContact = randomUUID();
+  const legacyFile = randomUUID();
+  const ordinaryFile = randomUUID();
+  const ambiguousFile = randomUUID();
+  const legacyNames = {
+    imported: 'Historia clínica - copia app BP 2026-01-02.pdf',
+    ambiguous: 'Synthetic prior PDF.pdf',
+  };
+  const outsideFile = randomUUID();
+  const alternateContact = randomUUID();
+  const other = randomUUID();
+  const patient = randomUUID();
+  const doctor = randomUUID();
+  const cashier = randomUUID();
+  const seller = randomUUID();
+  const cosmetic = randomUUID();
+  const outside = randomUUID();
+  const assistant = randomUUID();
+  const digitizer = randomUUID();
+  const product = randomUUID();
+  const visit = randomUUID();
+  const sale = randomUUID();
+  const offer = randomUUID();
+  const control = randomUUID();
+  const scope = (profileId: string, tenantId = org) => ({ db: client, tenantId, profileId });
+  const submit = (
+    actor: string,
+    caseId: string,
+    revision: number,
+    command: unknown,
+    requestId = randomUUID(),
+  ) => runWorkflow(scope(actor), { caseId, revision, command, requestId });
+
+  beforeAll(async () => {
+    for (const file of [
+      'scripts/qa/seed/clinic-cutover-fixture.sql',
+      'supabase/migrations/20260912090100_attachment_links.sql',
+      'supabase/migrations/20260913020000_attachment_file_state.sql',
+      'supabase/migrations/20260913030000_attachment_trash.sql',
+      'supabase/migrations/20261221180000_clinic_cutover_archive.sql',
+      'supabase/migrations/20261221180050_clinic_runtime_enablement.sql',
+      'supabase/migrations/20261221180200_clinic_draft_review.sql',
+      'supabase/migrations/20261221180300_clinic_workflow_cases.sql',
+      'supabase/migrations/20261221180400_clinic_paper_finance.sql',
+      'supabase/migrations/20261221180500_clinic_draft_continuation.sql',
+      'supabase/migrations/20261221180600_clinic_print_receipts.sql',
+    ]) {
+      await db.unsafe(readFileSync(file, 'utf8')).simple();
+    }
+    await db`insert into organizations values (${org},'business','active'),(${other},'business','active')`;
+    await db`insert into clinic_cutover.runtime_enablement values (${org},true,true,'synthetic'),(${other},true,true,'synthetic')`;
+    await db`insert into profiles values (${doctor}),(${cashier}),(${seller}),(${cosmetic}),(${outside}),(${assistant}),(${digitizer})`;
+    await db`insert into organization_members values (${org},${doctor}),(${org},${cashier}),(${org},${seller}),(${org},${cosmetic}),(${org},${assistant}),(${org},${digitizer}),(${other},${outside})`;
+    await db`insert into clinic_workflow_staff(org_id,profile_id,role,cosmetology_products) values
+      (${org},${doctor},'doctor','{}'),(${org},${cashier},'cashier','{}'),(${org},${seller},'commercial','{}'),
+      (${org},${cosmetic},'cosmetologist',array[${product}::uuid]),(${other},${outside},'doctor','{}'),
+      (${org},${assistant},'administrative-assistant','{}'),(${org},${digitizer},'digitizer','{}')`;
+    await db`update clinic_workflow_staff set reconcile_paper=true,handle_cash=true where org_id=${org} and profile_id=${cashier}`;
+    await db`insert into crm_contacts(id,org_id,display_name) values (${patient},${org},'Synthetic patient')`;
+    await db`insert into fin_products values (${product},${org},'Synthetic product',true)`;
+    await db`insert into clinic_workflow_prices values (${org},${product},'2020-01-01',null,1000,true,true)`;
+    await db`insert into clinic_workflow_options(org_id,kind,key,label) values (${org},'payment','cash','Cash')`;
+    await db`insert into organizations values (${legacyOrg},'business','active')`;
+    await db`insert into clinic_cutover.runtime_enablement values (${legacyOrg},true,true,'synthetic')`;
+    await db`insert into organization_members values (${legacyOrg},${doctor}),(${legacyOrg},${cashier})`;
+    await db`insert into public.member_roles(org_id,profile_id,role_key) values
+      (${legacyOrg},${doctor},'staff'),(${legacyOrg},${cashier},'staff')`;
+    await db`insert into public.permission_rules(org_id,role_key,module,can_view,if_owner)
+      values (${legacyOrg},'staff','crm',true,false)`;
+    await db`insert into clinic_workflow_staff(org_id,profile_id,role)
+      values (${legacyOrg},${doctor},'doctor'),(${legacyOrg},${cashier},'cashier')`;
+    await db`insert into crm_contacts(id,org_id,display_name,owner_id) values
+      (${legacyContact},${legacyOrg},'Synthetic original contact',${doctor}),
+      (${alternateContact},${legacyOrg},'Synthetic alternate contact',${cashier})`;
+    const name = legacyNames.imported;
+    for (const [tenant, file] of [
+      [legacyOrg, legacyFile],
+      [legacyOrg, ordinaryFile],
+      [other, outsideFile],
+    ]) {
+      await db`insert into files(id,tenant_id,file_name,b2_file_key,content_type,size_bytes,category)
+        values (${file!},${tenant!},${name},${tenant + '/attachments/' + file + '/' + name},'application/pdf',10,'attachment')`;
+    }
+    await db`insert into attachment_links(org_id,file_id,object_type,object_id) values
+      (${legacyOrg},${legacyFile},'crm_contact',${legacyContact}),
+      (${legacyOrg},${legacyFile},'crm_contact',${alternateContact}),
+      (${legacyOrg},${ordinaryFile},'crm_contact',${legacyContact})`;
+    await db`insert into attachment_file_state(org_id,file_id,file_key,access_modules)
+      values (${legacyOrg},${legacyFile},${legacyOrg + '/attachments/' + legacyFile + '/' + name},array['crm'])`;
+    await db`insert into doc_audit_log values (${legacyOrg},'crm_contact',${legacyContact},'attachment.link',
+      ${JSON.stringify([{ field: 'fileId', label: 'Attachment', old: null, new: legacyFile }])}::jsonb,
+      'Importación app clínica BP (copia 02/01/2026)')`;
+    const key = `${legacyOrg}/attachments/${ambiguousFile}/${legacyNames.ambiguous}`;
+    await db`insert into files(id,tenant_id,file_name,b2_file_key,content_type,size_bytes,category)
+      values (${ambiguousFile},${legacyOrg},${legacyNames.ambiguous},${key},'application/pdf',10,'attachment')`;
+    await db`insert into attachment_links(org_id,file_id,object_type,object_id)
+      values (${legacyOrg},${ambiguousFile},'crm_contact',${legacyContact})`;
+    await db`insert into attachment_file_state(org_id,file_id,file_key,access_modules)
+      values (${legacyOrg},${ambiguousFile},${key},array['crm'])`;
+    await db`insert into doc_audit_log(org_id,ref_type,ref_id,op,changes,actor_name)
+      values (${legacyOrg},'crm_contact',${legacyContact},'attachment.link',
+        ${JSON.stringify([{ field: 'fileId', old: null, new: ambiguousFile }])}::jsonb,
+        'Importación app clínica BP (copia 02/01/2026)')`;
+    await expect(
+      db.begin('read only', (tx) => requireClinicalFileLedger(tx, false)),
+    ).rejects.toThrow('classification migrations required');
+    for (const file of [
+      'supabase/migrations/20261221180700_clinic_legacy_file_access.sql',
+      'supabase/migrations/20261221180800_clinic_legacy_file_inventory.sql',
+    ]) {
+      await db.unsafe(readFileSync(file, 'utf8')).simple();
+    }
+  });
+  afterAll(() => db.end());
+
+  it('registers an explicit tenant fence for every workflow table with forced RLS', async () => {
+    const tables = await db`
+      select c.relname as name, c.relrowsecurity and c.relforcerowsecurity as forced, exists (
+        select 1 from pg_policies p where p.schemaname='public' and p.tablename=c.relname
+          and p.qual like '%current_org_id%'
+      ) as scoped
+      from pg_class c join pg_namespace n on n.oid=c.relnamespace
+      where n.nspname='public' and c.relkind='r' and c.relname like 'clinic_workflow_%'
+    `;
+    expect(tables).toHaveLength(6);
+    expect(tables.every((row) => row.forced && row.scoped)).toBe(true);
+  });
+
+  it('completes a clinical-to-cashier-to-control sequence with replay protection and restricted proof', async () => {
+    const at = new Date(Date.now() - 3600_000).toISOString();
+    await createWorkflow(scope(doctor), visit, 'clinical', patient);
+    const note = {
+      at,
+      reason: 'Fixture assessment',
+      history: 'Historical notes',
+      retireHistory: false,
+      examination: 'Exam',
+      diagnosis: 'Assessment',
+      treatmentPlan: 'Discuss',
+    };
+    const signed = { type: 'consultation', note, finish: true };
+    const requestId = randomUUID();
+    await submit(doctor, visit, 0, signed, requestId);
+    expect(await submit(doctor, visit, 0, signed, requestId)).toMatchObject({ replayed: true });
+    await expect(
+      submit(
+        doctor,
+        visit,
+        0,
+        { ...signed, note: { ...note, reason: 'Changed payload' } },
+        requestId,
+      ),
+    ).rejects.toThrow('request-conflict');
+    await expect(submit(doctor, visit, 0, signed)).rejects.toThrow('stale-revision');
+    expect(mayPrintClinicWorkflow(await loadClinicWorkflows(scope(doctor), visit))).toBe(false);
+    await db`update clinic_workflow_staff set print_documents=true where org_id=${org} and profile_id=${doctor}`;
+    expect(mayPrintClinicWorkflow(await loadClinicWorkflows(scope(doctor), visit))).toBe(true);
+    const printRequest = randomUUID();
+    await expect(
+      recordClinicPrint(scope(doctor), visit, 0, printRequest, { variant: 'case', entry: 0 }),
+    ).rejects.toThrow('stale-revision');
+    await expect(
+      recordClinicPrint(scope(doctor), visit, 1, printRequest, { variant: 'payment', entry: 0 }),
+    ).rejects.toMatchObject({ status: 404 });
+    expect(
+      await recordClinicPrint(scope(doctor), visit, 1, printRequest, { variant: 'case', entry: 0 }),
+    ).toEqual({ printable: true });
+    expect(
+      await recordClinicPrint(scope(doctor), visit, 1, printRequest, { variant: 'case', entry: 0 }),
+    ).toEqual({ printable: true });
+    expect(await db`select id from clinic_workflow_cases where id=${visit}`).toHaveLength(1);
+    expect(
+      await db`select request_id from clinic_print_requests where case_id=${visit}`,
+    ).toHaveLength(1);
+    await expect(
+      loadClinicWorkflows({ ...scope(doctor), ownerFilter: outside }, visit),
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(loadClinicWorkflows(scope(cashier), visit)).rejects.toMatchObject({ status: 404 });
+    await expect(loadClinicWorkflows(scope(outside, other), visit)).rejects.toMatchObject({
+      status: 404,
+    });
+
+    await createWorkflow(scope(doctor), sale, 'commercial', patient, visit);
+    await db`insert into clinic_workflow_case_access values (${org},${sale},${cashier}),(${org},${sale},${seller}),(${org},${visit},${cosmetic})`;
+    await submit(doctor, sale, 0, { type: 'offer', id: offer, product, kind: 'medical' });
+    await submit(seller, sale, 1, {
+      type: 'sale',
+      lines: [{ id: offer, product, qty: 1, quoted: 1000, discount: 0, discountKey: '' }],
+    });
+    const paymentRequest = randomUUID();
+    await submit(
+      cashier,
+      sale,
+      2,
+      {
+        type: 'payment',
+        id: randomUUID(),
+        method: 'cash',
+        received: 1000,
+        allocations: [{ id: randomUUID(), line: offer, amount: 1000 }],
+      },
+      paymentRequest,
+    );
+    expect(await lookupCommercialWorkflowRequest(scope(cashier), sale, paymentRequest)).toEqual({
+      committed: true,
+    });
+    expect(await lookupCommercialWorkflowRequest(scope(seller), sale, paymentRequest)).toEqual({
+      committed: false,
+    });
+    expect(await lookupCommercialWorkflowRequest(scope(cashier), sale, randomUUID())).toEqual({
+      committed: false,
+    });
+    await expect(
+      lookupCommercialWorkflowRequest(scope(outside, other), sale, paymentRequest),
+    ).rejects.toMatchObject({ status: 404 });
+    await submit(doctor, sale, 3, { type: 'evaluate', id: offer, approved: true });
+    expect((await loadClinicWorkflows(scope(cashier), sale)).summary).toMatchObject({
+      total: 1000,
+      paid: 1000,
+      open: 0,
+    });
+
+    const clinical = await loadClinicWorkflows(scope(doctor), sale);
+    const deal = await loadClinicWorkflows(scope(seller), sale);
+    expect(clinical.selected?.body).toMatchObject({
+      lines: [],
+      payments: [],
+      movements: [],
+      closedLines: [],
+    });
+    expect(clinical.prices[0]).toMatchObject({ unit: null });
+    expect(clinical.summary).toBeNull();
+    expect(deal.selected?.body).toMatchObject({
+      lines: [{ quoted: 1000 }],
+      pricingLocked: true,
+      payments: [],
+    });
+    expect(deal.options).toEqual([]);
+    expect(deal.summary).toBeNull();
+    await db`update clinic_workflow_staff set print_documents=true where org_id=${org} and profile_id in (${doctor},${seller})`;
+    await expect(
+      recordClinicPrint(scope(doctor), sale, 4, randomUUID(), { variant: 'payment', entry: 0 }),
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(
+      recordClinicPrint(scope(seller), sale, 4, randomUUID(), { variant: 'case', entry: 0 }),
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(
+      db.begin(async (tx) => {
+        await tx`set local role app_ledger`;
+        await tx`select set_config('app.current_org_id',${org},true),set_config('app.current_profile_id',${doctor},true)`;
+        await tx`select body from public.clinic_workflow_cases where id=${sale}`;
+      }),
+    ).rejects.toMatchObject({ code: '42501' });
+    await expect(
+      db.begin(async (tx) => {
+        await tx`set local role app_ledger`;
+        await tx`select set_config('app.current_org_id',${org},true),set_config('app.current_profile_id',${doctor},true)`;
+        await tx`update public.clinic_workflow_cases set body='{"payments":[]}' where id=${sale}`;
+      }),
+    ).rejects.toMatchObject({ code: '42501' });
+    await expect(
+      db.begin(async (tx) => {
+        await tx`set local role app_ledger`;
+        await tx`select set_config('app.current_org_id',${org},true),set_config('app.current_profile_id',${seller},true)`;
+        await tx`update public.clinic_workflow_cases set body='{"offers":[]}' where id=${sale}`;
+      }),
+    ).rejects.toMatchObject({ code: '42501' });
+    await db`update clinic_workflow_staff set print_documents=true where org_id=${org} and profile_id=${cashier}`;
+    expect(
+      await recordClinicPrint(scope(cashier), sale, 4, randomUUID(), {
+        variant: 'payment',
+        entry: 0,
+      }),
+    ).toEqual({ printable: true });
+
+    await expect(
+      submit(doctor, sale, 4, {
+        type: 'sale',
+        lines: [{ id: offer, product, qty: 1, quoted: 1000, discount: 0, discountKey: '' }],
+      }),
+    ).rejects.toThrow('sale-locked');
+    await db`update clinic_workflow_staff set handle_cash=false where org_id=${org} and profile_id=${cashier}`;
+    await expect(loadClinicWorkflows(scope(cashier), sale)).rejects.toMatchObject({ status: 404 });
+    await expect(
+      lookupCommercialWorkflowRequest(scope(cashier), sale, paymentRequest),
+    ).rejects.toMatchObject({ status: 404 });
+    await db`update clinic_workflow_staff set handle_cash=true where org_id=${org} and profile_id=${cashier}`;
+
+    await submit(doctor, visit, 1, {
+      type: 'schedule',
+      id: control,
+      at: new Date(Date.now() + 86400_000).toISOString(),
+    });
+    await submit(cosmetic, visit, 2, {
+      type: 'complete',
+      id: control,
+      at: new Date(Date.now() - 5000).toISOString(),
+      evolution: 'Fixture control',
+      examination: '',
+      treatmentPlan: '',
+    });
+    await expect(loadClinicWorkflows(scope(cosmetic), sale)).rejects.toMatchObject({ status: 404 });
+    await expect(
+      submit(cosmetic, visit, 3, {
+        type: 'procedure',
+        id: 'initial',
+        reference: offer,
+        at: new Date().toISOString(),
+        saleId: sale,
+      }),
+    ).rejects.toThrow('procedure-initial-doctor');
+    await expect(
+      submit(doctor, visit, 3, {
+        type: 'procedure',
+        id: 'initial',
+        reference: offer,
+        at,
+        saleId: sale,
+      }),
+    ).rejects.toThrow('procedure-sale');
+    await submit(cosmetic, visit, 3, {
+      type: 'procedure',
+      id: control,
+      reference: offer,
+      at: new Date().toISOString(),
+      saleId: sale,
+    });
+    const result = await loadClinicWorkflows(scope(cosmetic), visit);
+    expect(result.purchases).toEqual([
+      { sale_id: sale, line_id: offer, label: 'Synthetic product' },
+    ]);
+    expect(
+      result.selected?.domain === 'clinical' && result.selected.body.controls[0]?.procedures,
+    ).toHaveLength(1);
+    expect(await db`select id from pos_tickets`).toHaveLength(0);
+    expect(await db`select id from pos_payments`).toHaveLength(0);
+  });
+
+  it('checks price, settled value, and dated medical decisions at the procedure time', async () => {
+    const sourceVisit = randomUUID();
+    const sourceSale = randomUUID();
+    await createWorkflow(scope(doctor), sourceVisit, 'clinical', patient);
+    await db`insert into clinic_workflow_cases(org_id,id,domain,contact_id,creator,clinical_origin,body,revision)
+      values (${org},${sourceSale},'commercial',${patient},${doctor},${sourceVisit},${JSON.stringify(
+        {
+          lines: [
+            {
+              id: 'paid',
+              product,
+              qty: 2,
+              quoted: 500,
+              discount: 0,
+              performable: true,
+              pricedAt: '2026-01-01T12:00:10Z',
+              requiresEvaluation: true,
+            },
+            {
+              id: 'reversed',
+              product,
+              qty: 1,
+              quoted: 500,
+              discount: 0,
+              performable: true,
+              pricedAt: '2026-01-01T12:00:10Z',
+              requiresEvaluation: false,
+            },
+            {
+              id: 'free',
+              product,
+              qty: 1,
+              quoted: 0,
+              discount: 0,
+              performable: true,
+              pricedAt: '2026-01-01T12:00:10Z',
+              approvedFree: true,
+            },
+          ],
+          offers: [
+            {
+              id: 'paid',
+              evaluationEvents: [
+                { at: '2026-01-01T12:00:31Z', approved: true },
+                { at: '2026-01-01T12:00:45Z', approved: false },
+              ],
+            },
+          ],
+          payments: [
+            {
+              at: '2026-01-01T12:00:25Z',
+              allocations: [
+                { id: 'a', line: 'paid', amount: 1000 },
+                { id: 'b', line: 'reversed', amount: 500 },
+              ],
+            },
+          ],
+          movements: [
+            {
+              mode: 'refund',
+              at: '2026-01-01T12:00:34Z',
+              allocations: [{ allocation: 'a', amount: 200 }],
+            },
+            {
+              mode: 'reverse',
+              at: '2026-01-01T12:00:40Z',
+              allocations: [{ allocation: 'b', amount: 50 }],
+            },
+            {
+              mode: 'refund',
+              at: '2026-01-01T12:00:51Z',
+              allocations: [{ allocation: 'a', amount: 800 }],
+            },
+          ],
+          closedLines: [{ id: 'paid', at: '2026-01-01T12:02:00Z' }],
+        },
+      )}::text::jsonb,0)`;
+    await db.begin(async (tx) => {
+      await tx`set local role app_ledger`;
+      await tx`select set_config('app.current_org_id',${org},true),set_config('app.current_profile_id',${doctor},true)`;
+      const proof = async (line: string, time: string) =>
+        (
+          await tx`
+        select quantity,fully_paid,approved from public.clinic_workflow_purchase_proof(${sourceVisit},${sourceSale},${line},${time})
+      `
+        )[0];
+      expect(await proof('paid', '2026-01-01T12:00:00Z')).toBeUndefined();
+      expect(await proof('paid', '2026-01-01T12:00:15Z')).toMatchObject({
+        quantity: 0,
+        fully_paid: false,
+      });
+      expect(await proof('paid', '2026-01-01T12:00:30Z')).toMatchObject({
+        quantity: 2,
+        fully_paid: true,
+        approved: false,
+      });
+      expect(await proof('paid', '2026-01-01T12:00:35Z')).toMatchObject({
+        quantity: 2,
+        fully_paid: true,
+        approved: true,
+      });
+      expect(await proof('paid', '2026-01-01T12:00:46Z')).toMatchObject({
+        quantity: 2,
+        fully_paid: true,
+        approved: false,
+      });
+      expect(await proof('paid', '2026-01-01T12:00:55Z')).toMatchObject({
+        quantity: 0,
+        fully_paid: false,
+      });
+      expect(await proof('reversed', '2026-01-01T12:00:35Z')).toMatchObject({
+        quantity: 1,
+        fully_paid: true,
+      });
+      expect(await proof('reversed', '2026-01-01T12:00:45Z')).toMatchObject({
+        quantity: 0,
+        fully_paid: false,
+      });
+      expect(await proof('free', '2026-01-01T12:00:55Z')).toMatchObject({
+        quantity: 1,
+        fully_paid: true,
+      });
+      expect(await proof('paid', '2026-01-01T12:02:00Z')).toBeUndefined();
+    });
+  });
+
+  it('retains an explicit free quote as of treatment when the sale is repriced or the line is removed', async () => {
+    const date = new Date(Date.now() - 3600_000).toISOString();
+    const appointment = randomUUID();
+    const deal = randomUUID();
+    const serviceItem = randomUUID();
+    const replacement = randomUUID();
+    await createWorkflow(scope(doctor), appointment, 'clinical', patient);
+    await submit(doctor, appointment, 0, {
+      type: 'consultation',
+      finish: true,
+      note: {
+        at: date,
+        reason: 'Fixture',
+        history: '',
+        retireHistory: false,
+        examination: 'Fixture',
+        diagnosis: 'Fixture',
+        treatmentPlan: '',
+      },
+    });
+    await db`insert into fin_products values (${serviceItem},${org},'Fixture service',true)`;
+    await db`insert into clinic_workflow_prices values (${org},${serviceItem},'2026-01-01',null,0,false,true)`;
+    await createWorkflow(scope(doctor), deal, 'commercial', patient, appointment);
+    await db`insert into clinic_workflow_case_access values (${org},${deal},${seller})`;
+    await submit(doctor, deal, 0, {
+      type: 'offer',
+      id: 'free',
+      product: serviceItem,
+      kind: 'medical',
+    });
+    const quote = {
+      id: 'free',
+      product: serviceItem,
+      qty: 1,
+      quoted: 0,
+      discount: 0,
+      discountKey: '',
+    };
+    await submit(seller, deal, 1, { type: 'sale', lines: [quote] });
+    const timestamp = async () => (await db<{ at: string }[]>`select now()::text at`)[0]!.at;
+    const freeAt = await timestamp();
+    await db`update clinic_workflow_prices set unit_cents=250 where org_id=${org} and product_id=${serviceItem}`;
+    await submit(seller, deal, 2, { type: 'sale', lines: [{ ...quote, quoted: 250 }] });
+    const paidRateAt = await timestamp();
+    await submit(seller, deal, 3, { type: 'offer', id: replacement, product, kind: 'catalogue' });
+    await submit(seller, deal, 4, {
+      type: 'sale',
+      lines: [{ ...quote, id: replacement, product, quoted: 1000 }],
+    });
+    const removedAt = await timestamp();
+    await db.begin(async (tx) => {
+      await tx`set local role app_ledger`;
+      await tx`select set_config('app.current_org_id',${org},true),set_config('app.current_profile_id',${doctor},true)`;
+      const proof = (at: string) => tx`select fully_paid,quantity
+        from public.clinic_workflow_purchase_proof(${appointment},${deal},'free',${at})`;
+      expect(await proof(freeAt)).toEqual([{ fully_paid: true, quantity: 1 }]);
+      expect(await proof(paidRateAt)).toEqual([{ fully_paid: false, quantity: 0 }]);
+      expect(await proof(removedAt)).toEqual([]);
+      expect(
+        await tx`select line_id from public.clinic_workflow_purchase_choices(${appointment})`,
+      ).toContainEqual({ line_id: 'free' });
+    });
+  });
+
+  it('requires audited dispositions for held and ambiguous file inventory before activation', async () => {
+    const admitted = () =>
+      db.begin(async (tx) => {
+        await tx`set local role app_ledger`;
+        await tx`select set_config('app.current_org_id',${legacyOrg},true),
+        set_config('app.current_profile_id',${doctor},true)`;
+        return tx`select public.clinic_runtime_admitted(${legacyOrg}) admitted`;
+      });
+    expect(await admitted()).toEqual([{ admitted: false }]);
+    await db.begin(async (tx) => {
+      await tx`set local role authenticated`;
+      await tx`select set_config('app.current_org_id',${legacyOrg},true)`;
+      expect(await tx`select id from public.files order by id`).toEqual([{ id: ordinaryFile }]);
+    });
+    const inventory = await db.begin('read only', inspectClinicFileInventory);
+    expect(inventory.map((file) => [file.fileId, file.classified, file.held])).toEqual(
+      [
+        [ambiguousFile, false, true],
+        [legacyFile, true, false],
+        [ordinaryFile, false, false],
+      ].sort(([a], [b]) => String(a).localeCompare(String(b))),
+    );
+    const manifest = {
+      orgId: legacyOrg,
+      operatorId: doctor,
+      inventoryRef: 'sealed inventory fixture',
+      approvalRef: 'fixture approval',
+      files: inventory.map((file) => ({
+        fileId: file.fileId,
+        storageKey: file.storageKey,
+        sizeBytes: Number(file.sizeBytes),
+        evidenceRef: 'fixture source receipt',
+        ...(file.fileId === ordinaryFile
+          ? { decision: 'ordinary' }
+          : { decision: 'clinical', contactId: legacyContact }),
+      })),
+    };
+    const sealed = JSON.stringify(manifest);
+    const digest = (source: string) => createHash('sha256').update(source).digest('hex');
+    await expect(reconcileClinicFileInventory(db, sealed, '0'.repeat(64))).rejects.toThrow(
+      'approval mismatch',
+    );
+    await expect(
+      reconcileClinicFileInventory(
+        db,
+        JSON.stringify({
+          ...manifest,
+          files: manifest.files.filter((file) => file.fileId !== ordinaryFile),
+        }),
+      ),
+    ).rejects.toThrow('missing reviewed decisions');
+    const conflicting = JSON.stringify({
+      ...manifest,
+      files: manifest.files.map((file) =>
+        file.fileId === ambiguousFile ? { ...file, contactId: alternateContact } : file,
+      ),
+    });
+    await expect(
+      reconcileClinicFileInventory(db, conflicting, digest(conflicting)),
+    ).rejects.toThrow('verified original attachment');
+    // The operator runs this entry point under Bun. Exercise the real CLI
+    // and its JSON bindings as well as the transaction helper under Node.
+    const workspace = mkdtempSync(join(tmpdir(), 'clinic-file-cli-'));
+    try {
+      const manifestPath = join(workspace, 'manifest.json');
+      const envPath = join(workspace, 'operator.env');
+      writeFileSync(manifestPath, sealed, { mode: 0o600 });
+      writeFileSync(
+        envPath,
+        `SUPABASE_DB_URL=${url}\nBP_CLINICAL_FILE_MANIFEST=${manifestPath}\n`,
+        { mode: 0o600 },
+      );
+      const cli = execFileSync(
+        'bun',
+        [`--env-file=${envPath}`, 'scripts/bp-clinical-file-reconcile.ts'],
+        {
+          encoding: 'utf8',
+          env: { PATH: process.env.PATH },
+          timeout: 5000,
+        },
+      );
+      expect(JSON.parse(cli)).toEqual({ files: 3, clinical: 2, ordinary: 1, applied: false });
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+    expect(await reconcileClinicFileInventory(db, sealed)).toEqual({
+      files: 3,
+      clinical: 2,
+      ordinary: 1,
+      applied: false,
+    });
+    expect(await admitted()).toEqual([{ admitted: false }]);
+
+    expect(await reconcileClinicFileInventory(db, sealed, digest(sealed))).toMatchObject({
+      applied: true,
+    });
+    await reconcileClinicFileInventory(db, sealed, digest(sealed));
+    expect(
+      await db`select count(*)::int count from clinic_cutover.legacy_file_inventory_receipts`,
+    ).toEqual([{ count: 1 }]);
+    expect(await db`select file_id from clinic_cutover.legacy_file_holds`).toEqual([]);
+    expect(await db`select file_id from clinic_cutover.legacy_file_grants`).toEqual([]);
+    expect(await admitted()).toEqual([{ admitted: true }]);
+  });
+
+  it('gates legacy clinical PDF lists and every fresh download without affecting unrelated attachments', async () => {
+    const ctx = vi.spyOn(coreContext, 'getCoreCtx');
+    const cap = vi
+      .spyOn(permissions, 'hasOrgCapability')
+      .mockImplementation(async (_locals, module) => module === 'crm');
+    const filter = vi.spyOn(permissions, 'ownerFilter').mockResolvedValue(undefined);
+    const sign = vi
+      .spyOn(s3Driver, 'getSignedUrl')
+      .mockResolvedValue('https://storage.invalid/fixture');
+    const fetchBlob = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('synthetic PDF bytes'));
+    const select = (profile: string) => {
+      ctx.mockResolvedValue(scope(profile, legacyOrg));
+      return { user: { supabaseId: profile } } as App.Locals;
+    };
+    const list = async (locals: App.Locals) =>
+      (
+        (await (
+          await listFilesRoute({
+            locals,
+            url: new URL('https://hub.invalid/api/files'),
+          } as Parameters<typeof listFilesRoute>[0])
+        ).json()) as { files: { id: string }[] }
+      ).files
+        .map((file) => file.id)
+        .sort();
+    const raw = (locals: App.Locals) =>
+      rawFile({
+        locals,
+        params: { id: legacyFile },
+        fetch: fetchBlob,
+      } as unknown as Parameters<typeof rawFile>[0]);
+    try {
+      const treating = select(doctor);
+      expect(await list(treating)).toEqual([ordinaryFile]);
+      expect((await raw(treating)).status).toBe(404);
+      await db`insert into clinic_cutover.legacy_file_grants values (${legacyOrg},${legacyFile},${doctor}),(${legacyOrg},${legacyFile},${cashier})`;
+      expect(await list(treating)).toEqual([legacyFile, ordinaryFile].sort());
+      const access = await resolveAttachmentAccess(treating, scope(doctor, legacyOrg));
+      expect(await getAttachmentDownloadUrl(scope(doctor, legacyOrg), legacyFile, access)).toEqual({
+        url: '/api/files/' + legacyFile + '/raw',
+      });
+      expect(sign).not.toHaveBeenCalled();
+      expect(
+        await listAttachmentsFor(scope(doctor, legacyOrg), 'crm_contact', alternateContact, access),
+      ).toEqual([]);
+      const allowed = await raw(treating);
+      expect(allowed.status).toBe(200);
+      expect(allowed.headers.get('location')).toBeNull();
+      expect(allowed.headers.get('cache-control')).toBe('private, no-store');
+      expect(await allowed.text()).toBe('synthetic PDF bytes');
+
+      const finance = select(cashier);
+      expect(await list(finance)).toEqual([ordinaryFile]);
+      expect((await raw(finance)).status).toBe(404);
+      select(doctor);
+      filter.mockResolvedValue(cashier);
+      expect(await list(treating)).toEqual([]);
+      expect((await raw(treating)).status).toBe(404);
+      filter.mockResolvedValue(undefined);
+
+      await db`update clinic_cutover.runtime_enablement set enabled=false where org_id=${legacyOrg}`;
+      expect(await list(treating)).toEqual([ordinaryFile]);
+      expect((await raw(treating)).status).toBe(404);
+      await db`update clinic_cutover.runtime_enablement set enabled=true where org_id=${legacyOrg}`;
+      await db`delete from clinic_cutover.legacy_file_grants where file_id=${legacyFile} and profile_id=${doctor}`;
+      expect(await list(treating)).toEqual([ordinaryFile]);
+      expect((await raw(treating)).status).toBe(404);
+      expect(fetchBlob).toHaveBeenCalledTimes(1);
+      expect(sign).toHaveBeenCalledTimes(1);
+
+      // Stop the actual route after it has loaded the file and links but before
+      // it reads the current grant. Revocation must never select the redirect.
+      const grantDoctor = () => db`insert into clinic_cutover.legacy_file_grants
+        values (${legacyOrg},${legacyFile},${doctor})`;
+      const revokeDoctor = () => db`delete from clinic_cutover.legacy_file_grants
+        where org_id=${legacyOrg} and file_id=${legacyFile} and profile_id=${doctor}`;
+      await grantDoctor();
+      const blockedRequest = await db.begin(async (tx) => {
+        await tx`lock public.attachment_file_state in access exclusive mode`;
+        const response = Promise.resolve(raw(treating));
+        const start = Date.now();
+        while (
+          !(
+            await tx`select 1 from pg_locks
+          where relation='public.attachment_file_state'::regclass and not granted`
+          ).length
+        ) {
+          if (Date.now() - start > 3000)
+            throw new Error('Download did not reach the fixture barrier');
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        await tx`delete from clinic_cutover.legacy_file_grants
+          where org_id=${legacyOrg} and file_id=${legacyFile} and profile_id=${doctor}`;
+        return { response };
+      });
+      const denied = await blockedRequest.response;
+      expect(denied.status).toBe(404);
+      expect(denied.headers.has('location')).toBe(false);
+      expect(sign).toHaveBeenCalledTimes(1);
+      expect(fetchBlob).toHaveBeenCalledTimes(1);
+
+      // A later revocation can occur after the server-only fetch has begun.
+      // It must cancel the body and keep it behind the authenticated route.
+      await grantDoctor();
+      const cancel = vi.fn();
+      fetchBlob.mockImplementationOnce(async () => {
+        await revokeDoctor();
+        return new Response(new ReadableStream({ cancel }));
+      });
+      const revokedBeforeDelivery = await raw(treating);
+      expect(revokedBeforeDelivery.status).toBe(404);
+      expect(revokedBeforeDelivery.headers.has('location')).toBe(false);
+      expect(await revokedBeforeDelivery.text()).not.toContain('synthetic PDF bytes');
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(sign.mock.calls.map(([, ttl]) => ttl)).toEqual([60, 60]);
+
+      const fromBrowser = (tenant: string) =>
+        db.begin(async (tx) => {
+          await tx`set local role authenticated`;
+          await tx`select set_config('app.current_org_id',${tenant},true)`;
+          return tx`select id from public.files order by id`;
+        });
+      await db.begin(async (tx) => {
+        await tx`set local role app_ledger`;
+        await tx`select set_config('app.current_org_id',${legacyOrg},true),
+          set_config('app.current_profile_id',${doctor},true)`;
+        expect(
+          await tx`select public.clinic_file_upload_fits(${legacyOrg},1,30) denied,
+          public.clinic_file_upload_fits(${legacyOrg},1,31) allowed,
+          public.clinic_file_upload_fits(${other},0,100) wrong_tenant`,
+        ).toEqual([{ denied: false, allowed: true, wrong_tenant: false }]);
+      });
+      // RLS must still evaluate for browser roles, without admitting either
+      // the private helper or the app-only wrapper as a browser RPC.
+      for (const role of ['anon', 'authenticated']) {
+        expect(
+          await db`select has_schema_privilege(${role},'clinic_cutover','USAGE') private_usage,
+          has_function_privilege(${role},'public.is_legacy_clinical_file(text,text)','EXECUTE') exposed_rpc`,
+        ).toEqual([{ private_usage: false, exposed_rpc: false }]);
+        for (const schema of ['clinic_cutover', 'public']) {
+          await expect(
+            db.begin(async (tx) => {
+              await tx`set local role ${tx(role)}`;
+              await tx`select ${tx(schema)}.is_legacy_clinical_file(${legacyOrg},${legacyFile})`;
+            }),
+          ).rejects.toMatchObject({ code: '42501' });
+        }
+      }
+      expect(await fromBrowser(legacyOrg)).toEqual([{ id: ordinaryFile }]);
+      expect(await fromBrowser(other)).toEqual([{ id: outsideFile }]);
+      expect(
+        await db`select file_id from clinic_cutover.legacy_clinical_files order by file_id`,
+      ).toEqual([ambiguousFile, legacyFile].sort().map((file_id) => ({ file_id })));
+      expect(
+        await db`select file_id from public.attachment_links where file_id=${legacyFile}`,
+      ).toHaveLength(2);
+    } finally {
+      ctx.mockRestore();
+      cap.mockRestore();
+      filter.mockRestore();
+      sign.mockRestore();
+    }
+  }, 20_000);
+
+  it('rechecks committed CRM authority at delivery and retains the request ceiling', async () => {
+    const auth = vi.spyOn(coreContext, 'getCoreCtx').mockResolvedValue(scope(doctor, legacyOrg));
+    const sign = vi
+      .spyOn(s3Driver, 'getSignedUrl')
+      .mockResolvedValue('https://storage.invalid/fixture');
+    const { resolveCommittedBrowserCapabilities } =
+      await import('../src/server/services/rbac.service');
+    const update = (view: boolean, ownerOnly: boolean) => db`
+      update public.permission_rules set can_view=${view},if_owner=${ownerOnly}
+      where org_id=${legacyOrg} and role_key='staff' and module='crm'`;
+    const setOwner = (owner: string) =>
+      db`update public.crm_contacts set owner_id=${owner} where id=${legacyContact}`;
+    const locals = {
+      user: { supabaseId: doctor, role: 'user' },
+      tenantCtx: { tenantId: legacyOrg },
+    } as unknown as App.Locals;
+    await db`insert into clinic_cutover.legacy_file_grants values (${legacyOrg},${legacyFile},${doctor})`;
+    try {
+      for (const scenario of [
+        {
+          name: 'revoked CRM view',
+          before: false,
+          owner: cashier,
+          after: () => update(false, false),
+        },
+        {
+          name: 'tightened CRM owner scope',
+          before: false,
+          owner: cashier,
+          after: () => update(true, true),
+        },
+        {
+          name: 'admitted owner scope survives a later broader role',
+          before: true,
+          owner: doctor,
+          after: async () => {
+            await update(true, false);
+            await setOwner(cashier);
+          },
+        },
+      ]) {
+        await update(true, scenario.before);
+        await setOwner(scenario.owner);
+        const admitted = await client.transaction(
+          (tx) => resolveCommittedBrowserCapabilities(tx, legacyOrg, doctor),
+          { isolationLevel: 'repeatable read', accessMode: 'read only' },
+        );
+        expect(admitted?.capabilities.can('crm', 'view')).toBe(true);
+        const cancel = vi.fn();
+        const fetchBlob = vi.fn<typeof fetch>().mockImplementationOnce(async () => {
+          await scenario.after();
+          return new Response(new ReadableStream({ cancel }));
+        });
+        const response = await runWithRequestCapabilities(
+          {
+            orgId: legacyOrg,
+            profileId: doctor,
+            capabilities: admitted!.capabilities,
+          },
+          () =>
+            rawFile({
+              locals,
+              params: { id: legacyFile },
+              fetch: fetchBlob,
+            } as unknown as Parameters<typeof rawFile>[0]),
+        );
+        expect(response.status, scenario.name).toBe(404);
+        expect(response.headers.has('location')).toBe(false);
+        expect(fetchBlob).toHaveBeenCalledOnce();
+        expect(cancel).toHaveBeenCalledOnce();
+        expect(
+          await db`select 1 from clinic_cutover.legacy_file_grants
+          where org_id=${legacyOrg} and file_id=${legacyFile} and profile_id=${doctor}`,
+        ).toHaveLength(1);
+      }
+      expect(sign.mock.calls.map(([, ttl]) => ttl)).toEqual([60, 60, 60]);
+    } finally {
+      await update(true, false);
+      await setOwner(doctor);
+      await db`delete from clinic_cutover.legacy_file_grants
+        where org_id=${legacyOrg} and file_id=${legacyFile} and profile_id=${doctor}`;
+      auth.mockRestore();
+      sign.mockRestore();
+    }
+  }, 20_000);
+
+  it('verifies new PDF classification, original attachment and readback in the import transaction', async () => {
+    const file = { fileId: randomUUID(), contactId: legacyContact, sizeBytes: 10 };
+    const snapshot = '2026-01-03';
+    await db.begin(async (tx) => {
+      await requireClinicalFileLedger(tx, true);
+      await recordImportedClinicalPdfs(tx, [file], snapshot, doctor);
+    });
+    await db.begin('read only', (tx) => assertClinicalPdfReadback(tx, [file], snapshot));
+    expect(await db`select b2_file_key from public.files where id=${file.fileId}`).toEqual([
+      { b2_file_key: clinicalPdfKey(file.fileId, snapshot) },
+    ]);
+    const invalid = { ...file, fileId: randomUUID() };
+    await expect(
+      db.begin((tx) => recordImportedClinicalPdfs(tx, [invalid], 'invalid-snapshot', doctor)),
+    ).rejects.toThrow('classification or original attachment readback failed');
+    expect(await db`select id from public.files where id=${invalid.fileId}`).toEqual([]);
+    expect(
+      await db`select file_id from public.attachment_links where file_id=${invalid.fileId}`,
+    ).toEqual([]);
+    expect(
+      await db`select file_id from clinic_cutover.legacy_clinical_files where file_id=${invalid.fileId}`,
+    ).toEqual([]);
+  });
+
+  it('rejects retired clinical contacts before upload and serializes retirement with classification', async () => {
+    const contactId = randomUUID();
+    const fileId = randomUUID();
+    const snapshot = '2026-01-04';
+    const file = { fileId, contactId, sizeBytes: 1 };
+    const batch = [{ ...file, bytes: new Uint8Array([0]) }];
+    await db`insert into public.crm_contacts(id,org_id,deleted_at)
+      values (${contactId},${legacyOrg},now())`;
+    const restore = () => db`update public.crm_contacts set deleted_at=null where id=${contactId}`;
+    const storage = {
+      put: vi.fn(async (_key: string, bytes: Uint8Array, _type: string) => {
+        probeSize = bytes.byteLength;
+      }),
+      head: vi.fn(async () => ({ size: probeSize, contentType: 'application/pdf' })),
+      delete: vi.fn(async () => {}),
+      getSignedUrl: vi.fn(
+        async (key: string) => 'https://objects.invalid/' + key + '?signature=fixture',
+      ),
+    };
+    let probeSize = 0;
+    const request = vi.fn<typeof fetch>();
+    await expect(
+      db.begin((tx) => importClinicalPdfBatch(tx, batch, snapshot, doctor, storage, request)),
+    ).rejects.toThrow('clinical contact is absent or retired');
+    expect(storage.put).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+
+    await restore();
+    request.mockImplementationOnce(async () => {
+      await db`update public.crm_contacts set deleted_at=now() where id=${contactId}`;
+      return new Response(null, { status: 403 });
+    });
+    await expect(
+      db.begin((tx) => importClinicalPdfBatch(tx, batch, snapshot, doctor, storage, request)),
+    ).rejects.toThrow('clinical contact is absent or retired');
+    expect(storage.put).toHaveBeenCalledOnce();
+    expect(storage.put.mock.calls[0]![0]).not.toBe(clinicalPdfKey(fileId, snapshot));
+    expect(storage.delete).toHaveBeenCalledWith(storage.put.mock.calls[0]![0]);
+
+    await restore();
+    const raced = await db.begin(async (retire) => {
+      await retire`update public.crm_contacts set deleted_at=now() where id=${contactId}`;
+      // Classification begins while retirement is uncommitted.
+      const record = db
+        .begin((tx) => recordImportedClinicalPdfs(tx, [file], snapshot, doctor))
+        .then(
+          () => 'unexpected success',
+          (e: Error) => e.message,
+        );
+      const start = Date.now();
+      while (
+        !(
+          await retire`select 1 from pg_stat_activity
+        where pg_backend_pid()=any(pg_blocking_pids(pid)) and query like '%public.crm_contacts%'`
+        ).length
+      ) {
+        if (Date.now() - start > 3000)
+          throw new Error('Classification did not wait for retirement');
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      return { record };
+    });
+    expect(await raced.record).toContain('clinical contact is absent or retired');
+    expect(await db`select id from public.files where id=${fileId}`).toEqual([]);
+    expect(
+      await db`select file_id from clinic_cutover.legacy_clinical_files where file_id=${fileId}`,
+    ).toEqual([]);
+
+    await restore();
+    await db.begin(async (writer) => {
+      await assertActiveClinicalContacts(writer, [file], true);
+      await expect(
+        db.begin(async (retire) => {
+          await retire`set local lock_timeout='150ms'`;
+          await retire`update public.crm_contacts set deleted_at=now() where id=${contactId}`;
+        }),
+      ).rejects.toMatchObject({ code: '55P03' });
+      await recordImportedClinicalPdfs(writer, [file], snapshot, doctor);
+    });
+    await db`update public.crm_contacts set deleted_at=now() where id=${contactId}`;
+    await expect(
+      db.begin('read only', (tx) => assertClinicalPdfReadback(tx, [file], snapshot)),
+    ).rejects.toThrow('readback failed');
+
+    // A prior incomplete upload can already have a link to a retired
+    // contact. Calling the classifier directly must still refuse it.
+    const staged = randomUUID();
+    await db`insert into public.files(id,tenant_id,file_name,b2_file_key,content_type,size_bytes,category)
+      values (${staged},${legacyOrg},${'Historia clínica - copia app BP ' + snapshot + '.pdf'},
+        ${clinicalPdfKey(staged, snapshot)},'application/pdf',1,'attachment')`;
+    await db`insert into public.attachment_links(org_id,file_id,object_type,object_id)
+      values (${legacyOrg},${staged},'crm_contact',${contactId})`;
+    const receipt = JSON.stringify([{ field: 'fileId', old: null, new: staged }]);
+    await db`select clinic_cutover.classify_legacy_clinical_file(${legacyOrg},'crm_contact',${contactId}::uuid,
+      'attachment.link',${receipt}::text::jsonb,'Importación app clínica BP (copia 04/01/2026)')`;
+    expect(
+      await db`select file_id from clinic_cutover.legacy_clinical_files where file_id=${staged}`,
+    ).toEqual([]);
+  }, 20_000);
+
+  it('qualifies anonymous storage on the clinical attachment path before PDF uploads', async () => {
+    const snapshot = '2026-01-05';
+    const file = {
+      fileId: randomUUID(),
+      contactId: legacyContact,
+      sizeBytes: 1,
+      bytes: new Uint8Array([0]),
+    };
+    const actualKey = clinicalPdfKey(file.fileId, snapshot);
+    const objects = new Map<string, number>();
+    const storage = {
+      put: vi.fn(async (key: string, bytes: Uint8Array, _type: string) => {
+        objects.set(key, bytes.byteLength);
+      }),
+      head: vi.fn(async (key: string) => ({
+        size: objects.get(key) ?? 0,
+        contentType: 'application/pdf',
+      })),
+      delete: vi.fn(async (key: string) => {
+        objects.delete(key);
+      }),
+      getSignedUrl: vi.fn(
+        async (key: string) =>
+          'https://bucket.storage.invalid/' +
+          key.split('/').map(encodeURIComponent).join('/') +
+          '?X-Amz-Signature=fixture',
+      ),
+    };
+    const request = vi.fn<typeof fetch>().mockImplementation(async (input, init) => {
+      const url = new URL(String(input));
+      const probe = decodeURIComponent(url.pathname.slice(1));
+      expect(url.hostname).toBe('bucket.storage.invalid');
+      expect(url.search).toBe('');
+      expect(init).toMatchObject({ method: 'GET', credentials: 'omit', redirect: 'error' });
+      expect(probe).toMatch(new RegExp('^' + legacyOrg + '/attachments/[^/]+/'));
+      expect(probe.split('/').at(-1)).toBe(actualKey.split('/').at(-1));
+      expect(probe).not.toBe(actualKey);
+      expect(objects.has(probe)).toBe(true);
+      return new Response(null, { status: 200 });
+    });
+    await expect(
+      db.begin((tx) => importClinicalPdfBatch(tx, [file], snapshot, doctor, storage, request)),
+    ).rejects.toThrow('did not deny anonymous access');
+    expect(storage.put).toHaveBeenCalledOnce();
+    expect(storage.delete).toHaveBeenCalledWith(storage.put.mock.calls[0]![0]);
+    expect(await db`select id from public.files where id=${file.fileId}`).toEqual([]);
+
+    request.mockClear().mockResolvedValueOnce(new Response(null, { status: 403 }));
+    storage.put.mockClear();
+    await db.begin((tx) => importClinicalPdfBatch(tx, [file], snapshot, doctor, storage, request));
+    expect(storage.put.mock.calls.map(([key, _bytes, mime]) => [key === actualKey, mime])).toEqual([
+      [false, 'application/pdf'],
+      [true, 'application/pdf'],
+    ]);
+    expect([...objects.keys()]).toEqual([actualKey]);
+  });
+
+  it('keeps case grants, transcriber custody and clinical paper detail separate', async () => {
+    const id = randomUUID();
+    await expect(createWorkflow(scope(doctor), id, 'historical', patient)).rejects.toThrow('role');
+    await createWorkflow(scope(digitizer), id, 'historical', patient);
+    const document = {
+      type: 'transcribe',
+      reference: 'Synthetic paper',
+      occurredOn: '2025-06-01',
+      occurredAt: '',
+      summary: 'Clinical fixture detail',
+      stated: 1000,
+      entries: [{ kind: 'purchase', reference: 'Item', date: '', amount: 1200 }],
+      submit: true,
+    };
+    await submit(digitizer, id, 0, document);
+    await expect(loadClinicWorkflows(scope(cashier), id)).rejects.toMatchObject({ status: 404 });
+    await db`insert into clinic_workflow_case_access values (${org},${id},${cashier}),(${org},${id},${doctor})`;
+    await db.begin(async (tx) => {
+      await tx`set local role app_ledger`;
+      await tx`select set_config('app.current_org_id',${org},true),set_config('app.current_profile_id',${cashier},true)`;
+      expect(await tx`select public.clinic_workflow_case_body(${id}) as body`).toEqual([
+        { body: null },
+      ]);
+      expect(
+        await tx`update clinic_workflow_cases set body='{}' where id=${id} returning id`,
+      ).toHaveLength(0);
+    });
+    const finance = await loadClinicWorkflows(scope(cashier), id);
+    expect(finance.selected?.body).toMatchObject({
+      record: { summary: '', occurredAt: '', stated: 1000, computed: 1200 },
+    });
+    await expect(
+      submit(digitizer, id, 1, { type: 'reconcile', reason: 'paper verified' }),
+    ).rejects.toThrow('historical-reconciliation');
+    const key = randomUUID();
+    const reconcile = { type: 'reconcile', reason: 'paper verified' };
+    await submit(cashier, id, 1, reconcile, key);
+    expect(await submit(cashier, id, 1, reconcile, key)).toMatchObject({ replayed: true });
+    await expect(submit(doctor, id, 1, reconcile)).rejects.toThrow('historical-reconciliation');
+    await db`update clinic_workflow_staff set reconcile_paper=false where org_id=${org} and profile_id=${cashier}`;
+    await expect(loadClinicWorkflows(scope(cashier), id)).rejects.toMatchObject({ status: 404 });
+    await submit(doctor, id, 1, {
+      ...document,
+      type: 'correct-paper',
+      correction: 'Review',
+      summary: 'Corrected fixture detail',
+    });
+    const updated = await loadClinicWorkflows(scope(doctor), id);
+    expect(updated.selected?.body).toMatchObject({
+      reconciliation: '',
+      corrections: [{ previous: { summary: document.summary } }],
+    });
+    await db.begin(async (tx) => {
+      await tx`set local role app_ledger`;
+      await tx`select set_config('app.current_org_id',${org},true),set_config('app.current_profile_id',${assistant},true)`;
+      expect(
+        await tx`update clinic_workflow_cases set body='{}' where id=${id} returning id`,
+      ).toHaveLength(0);
+      await tx`select set_config('app.current_profile_id',${doctor},true),set_config('app.simulation_role_key','fixture',true)`;
+      expect(await tx`select id from clinic_workflow_cases where id=${id}`).toHaveLength(0);
+    });
+  });
+  it('denies a direct case mutation in the route for an unrelated cashier', async () => {
+    const auth = vi.spyOn(datasets, 'requireDataset').mockResolvedValue(scope(cashier));
+    const owner = vi.spyOn(permissions, 'ownerFilter').mockResolvedValue(undefined);
+    const target = new URL('https://hub.invalid/clinic/workflows?/save');
+    const fields = new FormData();
+    fields.set('caseId', visit);
+    fields.set('requestId', randomUUID());
+    fields.set('revision', '0');
+    fields.set('command', 'schedule');
+    fields.set('rowId', randomUUID());
+    fields.set('at', '2027-01-01T12:00:00Z');
+    const event = {
+      request: new Request(target, {
+        method: 'POST',
+        headers: { origin: target.origin },
+        body: fields,
+      }),
+      url: target,
+      locals: {},
+      setHeaders: () => {},
+    } as unknown as Parameters<typeof clinicActions.save>[0];
+    try {
+      await expect(clinicActions.save(event)).rejects.toMatchObject({ status: 404 });
+    } finally {
+      auth.mockRestore();
+      owner.mockRestore();
+    }
+  });
+
+  it('resumes a verified draft once and leaves ambiguous and patientless drafts in the archive', async () => {
+    const snapshot = randomUUID();
+    const at = '2026-02-01T12:00:00Z';
+    await db`insert into clinic_cutover.snapshots(org_id,id,source_cutoff,digest) values (${org},${snapshot},${at},repeat('b',64))`;
+    await db`update crm_contacts set custom_fields='{"_import":{"source":"bp","table":"paciente","id":"original-patient"}}' where id=${patient}`;
+    const source = [
+      [
+        'public.paciente',
+        'original-patient',
+        { tipo_documento: 'DNI', numero_documento: 'synthetic' },
+      ],
+      ['public.paciente', 'ambiguous-1', { tipo_documento: 'DNI', numero_documento: 'repeated' }],
+      ['public.paciente', 'ambiguous-2', { tipo_documento: 'DNI', numero_documento: 'repeated' }],
+      ...[
+        ['linked', 'synthetic'],
+        ['ambiguous', 'repeated'],
+        ['blank', ''],
+      ].map(
+        ([key, doc]) =>
+          [
+            'public.consulta_borrador',
+            key,
+            {
+              version_borrador: 7,
+              contenido: {
+                paciente: { tipo_documento: 'DNI', numero_documento: doc },
+                consulta_clinica: { motivo_consulta: 'Synthetic continuation' },
+              },
+            },
+          ] as const,
+      ),
+    ] as const;
+    for (const [table, key, payload] of source)
+      await db`
+      insert into clinic_cutover.records values (${org},${snapshot},${table},${key},${JSON.stringify(payload)}::text::jsonb)`;
+    for (const key of ['linked', 'ambiguous', 'blank'])
+      await db`
+      insert into clinic_cutover.draft_review_grants(org_id,profile_id,snapshot_id,source_key,may_continue)
+      values (${org},${doctor},${snapshot},${key},true)`;
+    const asDoctor = () =>
+      db.begin(async (tx) => {
+        await tx`set local role app_ledger`;
+        await tx`select set_config('app.current_org_id',${org},true),set_config('app.current_profile_id',${doctor},true)`;
+        expect(await tx`select draft_ref from public.clinic_resumable_drafts(null)`).toEqual([
+          { draft_ref: 'linked' },
+        ]);
+        expect(
+          (await tx`select public.clinic_resume_draft('ambiguous',${at},null) id`)[0]?.id,
+        ).toBeNull();
+        expect(
+          (await tx`select public.clinic_resume_draft('blank',${at},null) id`)[0]?.id,
+        ).toBeNull();
+        return (await tx`select public.clinic_resume_draft('linked',${at},null) id`)[0]
+          ?.id as string;
+      });
+    const id = await asDoctor();
+    expect(id).toBeTruthy();
+    expect(await asDoctor()).toBe(id);
+    const resumed = await loadClinicWorkflows(scope(doctor), id);
+    expect(resumed.selected?.body).toMatchObject({
+      consultation: null,
+      carriedDraft: { sourceVersion: '7', reason: 'Synthetic continuation' },
+    });
+    await db`update clinic_cutover.runtime_enablement set enabled=false where org_id=${org}`;
+    await expect(loadClinicWorkflows(scope(doctor), id)).rejects.toMatchObject({ status: 404 });
+    await db`update clinic_cutover.runtime_enablement set enabled=true where org_id=${org}`;
+  });
+});
