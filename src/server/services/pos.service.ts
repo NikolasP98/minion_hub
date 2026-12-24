@@ -643,7 +643,7 @@ export async function recordShiftCashCount(
       .limit(1)
       .for('update');
     if (!shift) throw new PosError('no cash count is owed for this shift', 'not_found');
-    const before = moneyRecord(shift.counted ?? {}, 'stored');
+    const before = moneyRecord(shift.counted ?? {}, 'stored', { signed: true });
     const counted = { ...before };
     for (const id of tendered) if (Object.hasOwn(typed, id)) counted[id] = typed[id];
     const [saved] = await tx
