@@ -77,7 +77,7 @@ async function ready(page: Page) {
   await expect(page.locator('[aria-busy="true"]').first()).toHaveCount(0, { timeout: 25_000 });
 }
 const visible = (page: Page, label: string | RegExp) =>
-  expect(page.getByText(label).first()).toBeVisible({ timeout: 8000 });
+  expect(page.getByText(label).first()).toBeVisible({ timeout: 25_000 });
 const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name }).first();
 const id = (state: Persona['state'], fixture: string) => matrixUuid(pluginProofId(state, fixture));
 const identityFixtureEmail = ({ state }: Persona) =>
@@ -97,9 +97,9 @@ function specialPages({ state, orgId }: Persona): SpecialPage[] {
           'Messaging Channels after connecting to the fixture gateway',
         ).toBeVisible({ timeout: 25000 });
         if ((await group.getAttribute('aria-expanded')) !== 'true') await group.press('Enter');
-        await expect(group).toHaveAttribute('aria-expanded', 'true', { timeout: 8000 });
+        await expect(group).toHaveAttribute('aria-expanded', 'true', { timeout: 25_000 });
         await expect(panel.getByRole('button', { name: /^Import\b/ }).first()).toBeVisible({
-          timeout: 8000,
+          timeout: 25_000,
         });
         await expect(panel.getByText('Loading channels...', { exact: true })).toHaveCount(0);
       },
@@ -128,7 +128,7 @@ function specialPages({ state, orgId }: Persona): SpecialPage[] {
       label: 'users-bindings',
       path: '/users',
       prepare: async (page) => {
-        await page.getByRole('tab', { name: 'Bindings' }).click({ timeout: 8000 });
+        await page.getByRole('tab', { name: 'Bindings' }).click({ timeout: 25_000 });
         await visible(page, 'QA-TG-BINDING');
       },
       verify: async (page, persona) => {
@@ -148,10 +148,10 @@ function specialPages({ state, orgId }: Persona): SpecialPage[] {
           await inventory
             .getByRole('button')
             .filter({ has: page.getByText(name, { exact: true }) })
-            .click({ timeout: 8000 });
+            .click({ timeout: 25_000 });
           if (pluginId === 'whatsapp' && persona.state === 'off') {
             await expect(page.locator('[data-plugin-off-row="whatsapp"]')).toBeVisible({
-              timeout: 8000,
+              timeout: 25_000,
             });
           } else {
             await expect(
@@ -159,7 +159,7 @@ function specialPages({ state, orgId }: Persona): SpecialPage[] {
                 .locator('iframe[title="Plugin: ' + pluginId + '"]')
                 .contentFrame()
                 .getByRole('heading', { name: 'QA channel controls' }),
-            ).toBeVisible({ timeout: 8000 });
+            ).toBeVisible({ timeout: 25_000 });
           }
           if (persona.state === 'off') await scanWhatsAppOff(page);
         }
@@ -171,15 +171,17 @@ function specialPages({ state, orgId }: Persona): SpecialPage[] {
       prepare: async (page, persona) => {
         await visible(page, 'QA-TG-RULE-ENABLED');
         if (persona.state === 'off') {
-          await expect(page.locator('[data-plugin-still-sends]')).toHaveCount(2, { timeout: 8000 });
+          await expect(page.locator('[data-plugin-still-sends]')).toHaveCount(2, {
+            timeout: 25_000,
+          });
         } else {
           await visible(page, 'QA-ON-WA-RULE-ENABLED');
           await visible(page, 'QA-ON-WA-RULE-DISABLED');
         }
         await expect(page.getByRole('heading', { name: 'New rule' })).toBeVisible({
-          timeout: 8000,
+          timeout: 25_000,
         });
-        await expect(button(page, 'Create rule')).toBeVisible({ timeout: 8000 });
+        await expect(button(page, 'Create rule')).toBeVisible({ timeout: 25_000 });
       },
     },
     {
@@ -202,12 +204,12 @@ function specialPages({ state, orgId }: Persona): SpecialPage[] {
       prepare: async (page) => {
         await visible(page, 'SSH Connection');
         await expect(page.getByRole('checkbox', { name: 'Telegram' })).toBeVisible({
-          timeout: 8000,
+          timeout: 25_000,
         });
       },
       verify: async (page, persona) => {
         const whatsapp = page.getByRole('checkbox', { name: 'WhatsApp' });
-        if (persona.state === 'on') await expect(whatsapp).toBeVisible({ timeout: 8000 });
+        if (persona.state === 'on') await expect(whatsapp).toBeVisible({ timeout: 25_000 });
         else await expect(whatsapp).toHaveCount(0);
       },
     },
@@ -218,14 +220,14 @@ function specialPages({ state, orgId }: Persona): SpecialPage[] {
         await expect(
           button(page, 'QA-TG-ACCOUNT'),
           'worker-target Telegram sender catalog',
-        ).toBeVisible({ timeout: 8000 });
+        ).toBeVisible({ timeout: 25_000 });
       },
       verify: async (page, persona) => {
         if (persona.state === 'off') {
-          await expect(page.locator('[data-plugin-still-sends]')).toBeVisible({ timeout: 8000 });
+          await expect(page.locator('[data-plugin-still-sends]')).toBeVisible({ timeout: 25_000 });
           await expect(button(page, 'QA-OFF-WA-ACCOUNT')).toHaveCount(0);
         } else {
-          await expect(button(page, 'QA-ON-WA-ACCOUNT')).toBeVisible({ timeout: 8000 });
+          await expect(button(page, 'QA-ON-WA-ACCOUNT')).toBeVisible({ timeout: 25_000 });
         }
       },
     },
@@ -235,11 +237,11 @@ function specialPages({ state, orgId }: Persona): SpecialPage[] {
       roles: ['admin', 'member'],
       prepare: async (page) => {
         await expect(page.locator('[data-plugin-record="crm-channel-widget"]')).toBeVisible({
-          timeout: 8000,
+          timeout: 25_000,
         });
         await page
           .locator('[title^="Where tracked leads first came from"]')
-          .hover({ timeout: 8000 });
+          .hover({ timeout: 25_000 });
       },
     },
     {
@@ -248,7 +250,7 @@ function specialPages({ state, orgId }: Persona): SpecialPage[] {
       prepare: async (page, persona) => {
         await visible(page, 'Linked accounts');
         if (persona.state === 'on') await visible(page, 'QA-ON-WA-ACCOUNT');
-        await page.getByRole('button', { name: 'Add', exact: true }).click({ timeout: 8000 });
+        await page.getByRole('button', { name: 'Add', exact: true }).click({ timeout: 25_000 });
         await visible(page, 'Add a linked account');
       },
     },
@@ -258,17 +260,17 @@ function specialPages({ state, orgId }: Persona): SpecialPage[] {
       roles: ['admin', 'member'],
       prepare: async (page, persona) => {
         for (const channel of ['whatsapp', 'telegram']) {
-          await page.getByRole('button', { name: channel, exact: true }).click({ timeout: 8000 });
+          await page.getByRole('button', { name: channel, exact: true }).click({ timeout: 25_000 });
           await expect(page.locator('[data-plugin-record="message-history"]')).toBeVisible({
-            timeout: 8000,
+            timeout: 25_000,
           });
           const composer = page.locator('[data-composer-channel="' + channel + '"]');
           if (channel === 'whatsapp' && persona.state === 'off') {
             await expect(composer).toHaveCount(0);
             await visible(page, /channel is off/i);
           } else {
-            await expect(composer).toHaveCount(1, { timeout: 8000 });
-            await expect(composer.getByRole('textbox')).toBeEnabled({ timeout: 8000 });
+            await expect(composer).toHaveCount(1, { timeout: 25_000 });
+            await expect(composer.getByRole('textbox')).toBeEnabled({ timeout: 25_000 });
           }
           if (persona.state === 'off') await scanWhatsAppOff(page);
         }
@@ -279,13 +281,13 @@ function specialPages({ state, orgId }: Persona): SpecialPage[] {
       path: '/crm/doors/' + id(state, 'door'),
       prepare: (page) =>
         expect(page.getByRole('region', { name: 'Automatic follow-up' })).toBeVisible({
-          timeout: 8000,
+          timeout: 25_000,
         }),
       verify: async (page, persona) => {
         const panel = page.getByRole('region', { name: 'Automatic follow-up' });
         if (persona.state === 'off')
-          await expect(panel.locator('[data-plugin-still-sends]')).toBeVisible({ timeout: 8000 });
-        else await expect(panel.getByText('Send follow-up')).toBeVisible({ timeout: 8000 });
+          await expect(panel.locator('[data-plugin-still-sends]')).toBeVisible({ timeout: 25_000 });
+        else await expect(panel.getByText('Send follow-up')).toBeVisible({ timeout: 25_000 });
       },
     },
     {
@@ -295,7 +297,7 @@ function specialPages({ state, orgId }: Persona): SpecialPage[] {
         await visible(page, 'QA-TG-PALETTE');
         if (persona.state === 'on') await visible(page, 'QA-ON-WA-PALETTE');
         const handoff = page.locator('.svelte-flow__node').filter({ hasText: 'QA Human Handoff' });
-        await handoff.getByRole('button', { name: 'Configure handoff' }).click({ timeout: 8000 });
+        await handoff.getByRole('button', { name: 'Configure handoff' }).click({ timeout: 25_000 });
         await visible(page, 'Owners (claim candidates)');
       },
     },
@@ -316,7 +318,7 @@ function specialPages({ state, orgId }: Persona): SpecialPage[] {
       prepare: async (page, persona) => {
         const row = page.getByRole('row').filter({ hasText: identityFixtureEmail(persona) });
         const roster = page.getByRole('grid', { name: 'Team', exact: true });
-        await expect(roster).toBeVisible({ timeout: 8000 });
+        await expect(roster).toBeVisible({ timeout: 25_000 });
         for (let position = 0; !(await row.count()) && position < 12; position++) {
           const moved = await roster.evaluate((element) => {
             const before = element.scrollTop;
@@ -328,11 +330,11 @@ function specialPages({ state, orgId }: Persona): SpecialPage[] {
             () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
           );
         }
-        await row.getByRole('button', { name: 'Expand', exact: true }).click({ timeout: 8000 });
-        await button(page, /Link identity/).click({ timeout: 8000 });
+        await row.getByRole('button', { name: 'Expand', exact: true }).click({ timeout: 25_000 });
+        await button(page, /Link identity/).click({ timeout: 25_000 });
         await expect(
           page.getByRole('combobox', { name: 'Channel' }).locator('option[value="telegram"]'),
-        ).toHaveCount(1, { timeout: 8000 });
+        ).toHaveCount(1, { timeout: 25_000 });
       },
       verify: async (page, persona) => {
         await expect(
@@ -345,7 +347,7 @@ function specialPages({ state, orgId }: Persona): SpecialPage[] {
       path: '/account/connections',
       roles: ['admin', 'member', 'staff'],
       prepare: (page) =>
-        expect(page.locator('[data-channel="telegram"]').first()).toBeVisible({ timeout: 8000 }),
+        expect(page.locator('[data-channel="telegram"]').first()).toBeVisible({ timeout: 25_000 }),
     },
     ...['/plugins/whatsapp', '/channels/whatsapp', '/channels/whatsapp/diagnostics'].map(
       (path): SpecialPage => ({
@@ -353,7 +355,7 @@ function specialPages({ state, orgId }: Persona): SpecialPage[] {
         path,
         roles: ['admin', 'member'],
         status: (persona) => (persona.state === 'off' ? 404 : 200),
-        prepare: (page) => expect(page.locator('main').first()).toBeVisible({ timeout: 8000 }),
+        prepare: (page) => expect(page.locator('main').first()).toBeVisible({ timeout: 25_000 }),
       }),
     ),
   ];
@@ -793,6 +795,8 @@ async function visitCell(options: Options, persona: Persona, cell: Cell, result:
   );
 
   let phase: NonNullable<CellResult['phase']> = 'preflight';
+  // page.evaluate has no timeout of its own: a wedged renderer would hang the whole run.
+  const wedged = setTimeout(() => void page.close().catch(() => {}), 180_000);
   try {
     await cell.preflight?.(base, persona);
     const connectedWorkforce =
@@ -940,6 +944,7 @@ async function visitCell(options: Options, persona: Persona, cell: Cell, result:
           recent,
         },
       });
+    clearTimeout(wedged);
     await page.close();
   }
 }

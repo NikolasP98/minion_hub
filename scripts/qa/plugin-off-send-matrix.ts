@@ -124,15 +124,17 @@ async function inventoryReady(page: Page) {
     undefined,
     { timeout: 20_000 },
   );
-  // Drain the effects triggered by the subscription and the initial inventory.
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      ),
-  );
-  await page.waitForFunction(() =>
-    window.pluginProofInventory.every((read) => read.finished !== undefined),
+  // A late page-data refresh re-reads the inventory. Wait until none has run for
+  // 1.5 s, so a read after the switch is not left over from the page load.
+  await page.waitForFunction(
+    () => {
+      const reads = window.pluginProofInventory;
+      return reads.every(
+        (read) => read.finished !== undefined && performance.now() - read.finished >= 1500,
+      );
+    },
+    undefined,
+    { timeout: 20_000 },
   );
 }
 
