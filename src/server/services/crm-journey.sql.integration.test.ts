@@ -28,7 +28,10 @@ vi.mock('./modules.service', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   bothEnabled: async () => true,
 }));
-vi.mock('$env/dynamic/private', () => ({ env: {} }));
+const { generateObject } = vi.hoisted(() => ({ generateObject: vi.fn() }));
+vi.mock('ai', () => ({ generateObject }));
+vi.mock('$server/llm', () => ({ getOpenRouterModel: vi.fn() }));
+vi.mock('$env/dynamic/private', () => ({ env: { OPENROUTER_API_KEY: 'fixture-only' } }));
 
 let client: PGlite;
 let orm: ReturnType<typeof drizzle>;
@@ -45,7 +48,7 @@ vi.mock('$server/db/with-org-core', () => ({
     }),
 }));
 
-import { contactJourney } from './crm-journey.service';
+import { analyzeJourney, contactJourney } from './crm-journey.service';
 
 const ORG = 'org-1';
 
@@ -82,6 +85,11 @@ async function setup() {
     create table crm_contact_stats (contact_id uuid primary key, first_contact_at timestamptz);
     create table crm_contact_identities (
       org_id text not null, contact_id uuid not null, channel text not null, external_id text not null
+    );
+    create table messages (
+      org_id text not null, channel text not null, chat_id text not null, direction text not null,
+      occurred_at timestamptz, created_at timestamptz not null default now(), is_bot boolean,
+      content text
     );
     create table meta_lead_attribution (
       org_id text not null, channel text not null, sender_id text not null,
@@ -141,6 +149,106 @@ describe('deterministicMilestones deposit classification against PGlite', () => 
   beforeEach(setup);
   afterEach(async () => {
     await client.close();
+  });
+
+  it('projects first contact from permitted messages and restores Instagram attribution when On', async () => {
+    const contactId = crypto.randomUUID();
+    const fields = {
+      journey_note: 'Independent follow-up',
+      _journey: [
+        { id: 'stored-inference', type: 'ai', label: 'Unpartitioned inference', at: null },
+        { id: 'stored-contact', type: 'contact', label: 'Unpartitioned first contact', at: null },
+        { id: 'stored-booking', type: 'booking', label: 'Independent booking', at: null },
+      ],
+    };
+    await client.query('insert into crm_contacts (id, org_id, custom_fields) values ($1, $2, $3)', [
+      contactId,
+      ORG,
+      fields,
+    ]);
+    await client.query("insert into crm_contact_stats values ($1, '2026-12-08T00:00:00Z')", [
+      contactId,
+    ]);
+    await client.query(
+      `insert into crm_contact_identities (org_id, contact_id, channel, external_id)
+       select $2, $1, channel, 'fixture' from unnest(array['instagram','telegram']) channel`,
+      [contactId, ORG],
+    );
+    await client.query(
+      `insert into messages (org_id, channel, chat_id, direction, occurred_at, is_bot) values
+         ($1, 'instagram', 'fixture', 'inbound', '2026-12-08T00:00:00Z', false),
+         ($1, 'telegram', 'fixture', 'inbound', '2026-12-10T00:00:00Z', false),
+         ($1, 'telegram', 'fixture', 'inbound', '2026-12-06T00:00:00Z', true),
+         ('other-org', 'telegram', 'fixture', 'inbound', '2026-12-07T00:00:00Z', false)`,
+      [ORG],
+    );
+    await client.query(
+      `insert into meta_lead_attribution values
+         ($1, 'instagram', 'fixture', 'ad', 'Fixture campaign', '2026-12-07T00:00:00Z')`,
+      [ORG],
+    );
+
+    const ctx = { db: {} as never, tenantId: ORG };
+    const read = (excludeInstagram: boolean) =>
+      contactJourney(ctx, contactId, false, excludeInstagram);
+    const firstContact = (journey: Awaited<ReturnType<typeof read>>) =>
+      journey.find((item) => item.id === 'first-contact');
+    const on = await read(false);
+    expect(firstContact(on)).toMatchObject({
+      label: 'First contact — Fixture campaign ad',
+      detail: 'Fixture campaign',
+    });
+    expect(Date.parse(firstContact(on)?.at ?? '')).toBe(Date.UTC(2026, 11, 8));
+
+    const off = await read(true);
+    expect(firstContact(off)).toMatchObject({ label: 'First contact', detail: null });
+    expect(Date.parse(firstContact(off)?.at ?? '')).toBe(Date.UTC(2026, 11, 10));
+    expect(off.map(({ id }) => id)).toEqual(['first-contact', 'stored-booking']);
+
+    await client.query(
+      `update messages set content = 'Permitted Telegram message' where channel = 'telegram'
+       and org_id = $1 and is_bot is not true`,
+      [ORG],
+    );
+    await client.query(
+      "update messages set content = 'Hidden Instagram message' where channel = 'instagram'",
+    );
+    generateObject.mockResolvedValue({ object: [{ label: 'Fixture permitted inference' }] });
+    const persist = vi.fn();
+    const preview = await analyzeJourney(ctx, contactId, {
+      allowFinance: false,
+      excludeInstagram: true,
+      persist,
+    });
+    expect(preview.map(({ label }) => label)).toEqual([
+      'First contact',
+      'Fixture permitted inference',
+    ]);
+    const prompt = generateObject.mock.calls.at(-1)?.[0].prompt;
+    expect(prompt).toContain('[2026-12-10] First contact');
+    expect(prompt).toContain('Permitted Telegram message');
+    expect(prompt).not.toMatch(/Hidden Instagram message|Fixture campaign|2026-12-0[78]/);
+    expect(persist).not.toHaveBeenCalled();
+
+    await client.query(
+      "delete from messages where org_id = $1 and channel = 'telegram' and is_bot is not true",
+      [ORG],
+    );
+    expect((await read(true)).map(({ id }) => id)).toEqual(['stored-booking']);
+    generateObject.mockClear();
+    expect(
+      await analyzeJourney(ctx, contactId, { allowFinance: false, excludeInstagram: true }),
+    ).toEqual([]);
+    expect(generateObject).not.toHaveBeenCalled();
+    expect(await read(false)).toEqual(on);
+
+    await client.query('delete from crm_contact_stats where contact_id = $1', [contactId]);
+    expect((await read(true)).map(({ id }) => id)).toEqual(['stored-booking']);
+    expect(Date.parse(firstContact(await read(false))?.at ?? '')).toBe(Date.UTC(2026, 11, 7));
+    expect(
+      (await client.query('select custom_fields from crm_contacts where id = $1', [contactId]))
+        .rows,
+    ).toEqual([{ custom_fields: fields }]);
   });
 
   it('absent config: the default "reserva" keyword classifies a deposit-only invoice as reserve/"Reserved a consult"', async () => {

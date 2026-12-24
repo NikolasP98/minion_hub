@@ -12,6 +12,7 @@ import {
   type AttachmentObjectType,
 } from '$server/db/pg-attachments-schema';
 import type { CoreCtx } from '$server/auth/core-ctx';
+import { instagramMediaBinding, withoutInstagramMirror } from './meta/instagram-media';
 
 export { ATTACHMENT_OBJECT_MODULE, AttachmentError } from './attachment-access';
 export type { AttachmentObjectRef, Actor, AttachmentErrorCode } from './attachment-access';
@@ -367,6 +368,7 @@ export async function listTrashedAttachmentsFor(
   objectType: AttachmentObjectType,
   objectId: string,
   access: AttachmentAccess,
+  includeInstagram?: boolean,
 ): Promise<TrashedAttachment[]> {
   requireAccessIdentity(ctx, access);
   return withOrgCore(ctx, async (tx) => {
@@ -392,6 +394,9 @@ export async function listTrashedAttachmentsFor(
           eq(attachmentTrash.objectType, objectType),
           eq(attachmentTrash.objectId, objectId),
           gt(attachmentTrash.hiddenAt, trashCutoff()),
+          includeInstagram === false
+            ? withoutInstagramMirror(ctx.tenantId, attachmentTrash.fileId)
+            : undefined,
         ),
       )
       .orderBy(sql`${attachmentTrash.hiddenAt} desc`);
@@ -411,6 +416,7 @@ export async function listAttachmentsFor(
   objectType: AttachmentObjectType,
   objectId: string,
   access: AttachmentAccess,
+  includeInstagram?: boolean,
 ): Promise<AttachmentWithLinks[]> {
   requireAccessIdentity(ctx, access);
   const ids = await withOrgCore(ctx, async (tx) => {
@@ -423,6 +429,9 @@ export async function listAttachmentsFor(
           eq(attachmentLinks.orgId, ctx.tenantId),
           eq(attachmentLinks.objectType, objectType),
           eq(attachmentLinks.objectId, objectId),
+          includeInstagram === false
+            ? withoutInstagramMirror(ctx.tenantId, attachmentLinks.fileId)
+            : undefined,
         ),
       );
   });
@@ -431,6 +440,11 @@ export async function listAttachmentsFor(
     try {
       const found = await withLockedAttachmentFile(ctx, id, [], async (tx, locked) => {
         await requireAttachmentObject(tx, ctx, access, { objectType, objectId }, 'view');
+        if (
+          includeInstagram === false &&
+          (await instagramMediaBinding(tx, ctx.tenantId, id)).length
+        )
+          return null;
         if (!locked.refs.some((ref) => ref.objectType === objectType && ref.objectId === objectId))
           return null;
         await requireReadableAttachmentFile(tx, ctx, access, locked);

@@ -5,9 +5,10 @@ import { getCoreCtx } from '$server/auth/core-ctx';
 import { parseBody } from '$server/api/validate';
 import { ownerFilter, shouldMaskSensitive } from '$server/services/rbac.service';
 import { findDuplicates, mergeContacts } from '$server/services/crm-cleanup.service';
+import { readInstagramProjection } from '$server/services/meta/instagram-request';
 
 /** GET /api/crm/cleanup/duplicates — likely-duplicate groups (by DNI / name). */
-export const GET: RequestHandler = async ({ locals }) => {
+export const GET: RequestHandler = async ({ locals, platform }) => {
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401);
   // Same record-level + field-level scope as the /crm/settings page load.
@@ -15,8 +16,15 @@ export const GET: RequestHandler = async ({ locals }) => {
     ownerFilter(locals, 'crm'),
     shouldMaskSensitive(locals, 'crm'),
   ]);
+  const projection = await readInstagramProjection(ctx, platform, () => {});
   return json(
-    { groups: await findDuplicates(ctx, { ownerId, maskSensitive }) },
+    {
+      groups: await findDuplicates(ctx, {
+        ownerId,
+        maskSensitive,
+        instagramOff: projection?.includeInstagram === false,
+      }),
+    },
     { headers: { 'Cache-Control': 'private, no-store' } },
   );
 };

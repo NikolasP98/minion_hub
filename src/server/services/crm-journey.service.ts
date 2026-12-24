@@ -2,12 +2,16 @@ import { sql } from 'drizzle-orm';
 import { generateObject } from 'ai';
 import { z } from 'zod';
 import { env } from '$env/dynamic/private';
-import { withOrgCore } from '$server/db/with-org-core';
+import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { crmContacts } from '$server/db/pg-crm-schema';
 import { eq, and } from 'drizzle-orm';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { bothEnabled } from './modules.service';
-import { setContactCustomField, type JsonValue } from './crm-contacts.service';
+import {
+  contactActivityWithoutInstagram,
+  setContactCustomField,
+  type JsonValue,
+} from './crm-contacts.service';
 import { getOpenRouterModel } from '$server/llm';
 import { DEFAULT_AI_MODEL } from '$server/default-ai-model';
 import { depositMatchSql, depositSortKeySql, notDepositMatchSql } from './crm-deposit-rule';
@@ -45,6 +49,7 @@ async function deterministicMilestones(
   ctx: CoreCtx,
   contactId: string,
   allowFinance = true,
+  excludeInstagram = false,
 ): Promise<Milestone[]> {
   const finance = allowFinance && (await bothEnabled(ctx, 'crm', 'finances'));
   // ONE settings read per call, and only when the finance branch below will
@@ -139,26 +144,29 @@ async function deterministicMilestones(
       });
 
     // First contact (acquisition) from the ledger stats.
-    const [stat] = (await tx.execute(sql`
-      select first_contact_at from crm_contact_stats where contact_id = ${contactId}
-    `)) as unknown as Array<{ first_contact_at: string | null }>;
+    const [stat] = (await tx.execute(
+      excludeInstagram
+        ? sql`select first_contact_at from (${contactActivityWithoutInstagram(ctx.tenantId, contactId)}) activity`
+        : sql`select first_contact_at from crm_contact_stats where contact_id = ${contactId}`,
+    )) as unknown as Array<{ first_contact_at: string | null }>;
 
-    // Ad attribution: enrich the first-contact milestone with the ad/organic
-    // origin, matched via the contact's instagram identity (Tier 3 / backfill).
-    const [attr] = (await tx.execute(sql`
-      select la.origin, la.campaign_name, la.first_contact_at
-      from crm_contact_identities ci
-      join meta_lead_attribution la
-        on la.org_id = ci.org_id and la.channel = ci.channel and la.sender_id = ci.external_id
-      where ci.contact_id = ${contactId} and ci.channel = 'instagram'
-        and ci.org_id = current_setting('app.current_org_id', true)
-      order by la.first_contact_at asc nulls last
-      limit 1
-    `)) as unknown as Array<{
-      origin: string | null;
-      campaign_name: string | null;
-      first_contact_at: string | null;
-    }>;
+    // A visible Instagram identity can supply an attribution label and fallback timestamp.
+    const [attr] = excludeInstagram
+      ? []
+      : ((await tx.execute(sql`
+          select la.origin, la.campaign_name, la.first_contact_at
+          from crm_contact_identities ci
+          join meta_lead_attribution la
+            on la.org_id = ci.org_id and la.channel = ci.channel and la.sender_id = ci.external_id
+          where ci.contact_id = ${contactId} and ci.channel = 'instagram'
+            and ci.org_id = current_setting('app.current_org_id', true)
+          order by la.first_contact_at asc nulls last
+          limit 1
+        `)) as unknown as Array<{
+          origin: string | null;
+          campaign_name: string | null;
+          first_contact_at: string | null;
+        }>);
 
     const firstContactAt = stat?.first_contact_at ?? attr?.first_contact_at ?? null;
     if (firstContactAt) {
@@ -191,8 +199,9 @@ export async function contactJourney(
   ctx: CoreCtx,
   contactId: string,
   allowFinance = true,
+  excludeInstagram = false,
 ): Promise<Milestone[]> {
-  const base = await deterministicMilestones(ctx, contactId, allowFinance);
+  const base = await deterministicMilestones(ctx, contactId, allowFinance, excludeInstagram);
   const stored = await withOrgCore(ctx, async (tx) => {
     const [c] = await tx
       .select({ cf: crmContacts.customFields })
@@ -202,10 +211,36 @@ export async function contactJourney(
     const j = (c?.cf as Record<string, unknown> | undefined)?._journey;
     return Array.isArray(j) ? (j as Milestone[]) : [];
   });
+  // Stored inference and contact milestones lack channel provenance.
+  const visibleStored = excludeInstagram
+    ? stored.filter((m) => m?.type !== 'ai' && m?.type !== 'contact')
+    : stored;
   const seen = new Set(base.map((m) => m.id));
-  const merged = [...base, ...stored.filter((m) => m && m.id && !seen.has(m.id))];
+  const merged = [...base, ...visibleStored.filter((m) => m && m.id && !seen.has(m.id))];
   merged.sort((a, b) => (b.at ? Date.parse(b.at) : 0) - (a.at ? Date.parse(a.at) : 0));
   return merged;
+}
+
+/** Pin the contact's tenant and owner while admitting a Journey effect. */
+export async function readJourneyTarget(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  contactId: string,
+  lockForWrite = false,
+) {
+  const [target] = await tx.execute<{ owner_id: string | null }>(sql`
+    select owner_id from crm_contacts
+    where id = ${contactId} and org_id = ${ctx.tenantId} and deleted_at is null
+    ${lockForWrite ? sql`for no key update` : sql`for share`}
+  `);
+  return target;
+}
+
+interface JourneyAnalysisOptions {
+  allowFinance?: boolean;
+  excludeInstagram?: boolean;
+  fetch?: typeof fetch;
+  persist?: (write: (tx: CoreTx) => Promise<unknown>) => Promise<unknown>;
 }
 
 /**
@@ -214,18 +249,23 @@ export async function contactJourney(
  * (e.g. "Asked about Botox pricing", "Visited the clinic"). Stored as type 'ai'
  * on custom_fields._journey. Best-effort; returns the merged journey.
  */
-export async function analyzeJourney(ctx: CoreCtx, contactId: string): Promise<Milestone[]> {
+export async function analyzeJourney(
+  ctx: CoreCtx,
+  contactId: string,
+  { allowFinance, excludeInstagram, fetch, persist }: JourneyAnalysisOptions = {},
+): Promise<Milestone[]> {
   const apiKey = env.OPENROUTER_API_KEY;
-  const base = await deterministicMilestones(ctx, contactId);
+  const base = await deterministicMilestones(ctx, contactId, allowFinance, excludeInstagram);
   if (!apiKey) return base;
 
   const msgs = (await withOrgCore(ctx, (tx) =>
     tx.execute(sql`
-      select coalesce(m.occurred_at, m.created_at) at, m.direction, left(m.content, 300) content
+      select coalesce(m.occurred_at, m.created_at)::text at, m.direction, left(m.content, 300) content
       from messages m
       join crm_contact_identities ci on ci.org_id = m.org_id and ci.channel = m.channel and ci.external_id = m.chat_id
       where ci.contact_id = ${contactId} and m.org_id = current_setting('app.current_org_id', true)
         and m.is_bot is not true and m.content is not null and length(trim(m.content)) > 0
+        ${excludeInstagram ? sql`and lower(ci.channel) <> 'instagram'` : sql``}
       order by coalesce(m.occurred_at, m.created_at) desc
       limit 40
     `),
@@ -233,7 +273,10 @@ export async function analyzeJourney(ctx: CoreCtx, contactId: string): Promise<M
   if (msgs.length === 0) return base;
 
   const eventsCtx = base
-    .map((m) => `- [${m.at?.slice(0, 10) ?? '?'}] ${m.label}${m.detail ? ` (${m.detail})` : ''}`)
+    .map((m) => {
+      const day = m.at ? new Date(m.at).toISOString().slice(0, 10) : '?';
+      return `- [${day}] ${m.label}${m.detail ? ` (${m.detail})` : ''}`;
+    })
     .join('\n');
   const convo = msgs
     .slice()
@@ -257,7 +300,7 @@ Return ONLY a JSON array: [{"label":"Asked about Botox","at":"2026-05-01","detai
   let aiMilestones: Milestone[] = [];
   try {
     const { object } = await generateObject({
-      model: getOpenRouterModel(JOURNEY_MODEL),
+      model: getOpenRouterModel(JOURNEY_MODEL, fetch && { mode: 'journey-v1', fetch }),
       output: 'array',
       schema: milestoneItemSchema,
       prompt,
@@ -290,16 +333,18 @@ Return ONLY a JSON array: [{"label":"Asked about Botox","at":"2026-05-01","detai
   // stale value — the lost update the spec exists to remove. `Milestone` is an
   // interface with an optional `detail`, so project it to a plain JSON value
   // the setter's `assertJsonValue` boundary check accepts.
-  const journeyValue: JsonValue = aiMilestones.map((m) => ({
-    id: m.id,
-    type: m.type,
-    label: m.label,
-    at: m.at,
-    detail: m.detail ?? null,
-  }));
-  await withOrgCore(ctx, (tx) =>
-    setContactCustomField(tx, ctx.tenantId, contactId, '_journey', journeyValue),
-  );
+  if (!excludeInstagram) {
+    const journeyValue: JsonValue = aiMilestones.map((m) => ({
+      id: m.id,
+      type: m.type,
+      label: m.label,
+      at: m.at,
+      detail: m.detail ?? null,
+    }));
+    const write = (tx: CoreTx) =>
+      setContactCustomField(tx, ctx.tenantId, contactId, '_journey', journeyValue);
+    await (persist ? persist(write) : withOrgCore(ctx, write));
+  }
 
   const merged = [...base, ...aiMilestones];
   merged.sort((a, b) => (b.at ? Date.parse(b.at) : 0) - (a.at ? Date.parse(a.at) : 0));

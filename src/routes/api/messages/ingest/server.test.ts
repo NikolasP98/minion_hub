@@ -10,6 +10,9 @@ vi.mock('$server/services/messages.service', () => ({
   insertMessagesDetailed,
   applyRoutingPatches,
 }));
+vi.mock('$server/services/meta/instagram-policy.service', () => ({
+  readInstagramPolicy: vi.fn(async () => ({ mode: 'legacy' })),
+}));
 vi.mock('$server/services/brain-corpus-jobs.service', () => ({ advanceBrainCorpusJobNow }));
 vi.mock('@vercel/functions', () => ({ waitUntil }));
 const CTX = { db: {}, tenantId: 'org-1' };

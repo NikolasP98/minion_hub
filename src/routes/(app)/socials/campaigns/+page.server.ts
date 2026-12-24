@@ -9,13 +9,16 @@ import {
   type DateRange,
 } from '$server/services/meta/meta-insights.service';
 import { loadCustomPropertyBundle } from '$server/services/custom-property-bundle.service';
+import { readInstagramProjection } from '$server/services/meta/instagram-request';
 
-export const load: PageServerLoad = async ({ locals, url, depends }) => {
+export const load: PageServerLoad = async ({ locals, url, platform, depends, setHeaders }) => {
   const ctx = await datasetCtx(locals, 'ads');
   if (isDenied(ctx)) return { ads: ctx }; // rendered by DataSource (spec 039)
   depends('ads:data');
+  depends('app:plugins');
+  const projection = await readInstagramProjection(ctx, platform, setHeaders);
 
-  const connections = await listConnections(ctx);
+  const connections = await listConnections(ctx, projection?.includeInstagram);
   const hasConnection = connections.some((c) => c.status !== 'revoked');
 
   const extent: DataExtent = hasConnection
@@ -38,7 +41,7 @@ export const load: PageServerLoad = async ({ locals, url, depends }) => {
     ? await Promise.all([
         campaignBreakdown(ctx, range, 'campaign'),
         campaignBreakdown(ctx, range, 'adset'),
-        campaignBreakdown(ctx, range, 'ad'),
+        campaignBreakdown(ctx, range, 'ad', projection),
       ])
     : [[], [], []];
 

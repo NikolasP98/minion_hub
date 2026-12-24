@@ -1,3 +1,4 @@
+import { visibleFunnelFields } from '$server/services/crm-funnel-visibility';
 import type { RequestHandler } from '@sveltejs/kit';
 import { json, error } from '@sveltejs/kit';
 import { z } from 'zod';
@@ -15,25 +16,32 @@ import {
 } from '$server/services/crm-contacts.service';
 import { StaleWriteError } from '$server/services/errors';
 import { isGuardianEligibilityFailure } from '$server/services/crm-guardians.service';
+import { readInstagramProjection } from '$server/services/meta/instagram-request';
 
 /** GET /api/crm/contacts/[id] — record + identities + stats + journey timeline + tags. */
-export const GET: RequestHandler = async ({ locals, params, url }) => {
+export const GET: RequestHandler = async ({ locals, params, url, platform }) => {
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401);
   const id = params.id!;
+  const headers = new Headers();
+  const projection = await readInstagramProjection(ctx, platform, () => {
+    headers.set('cache-control', 'private, no-store');
+  });
+  const excludeInstagram = projection?.includeInstagram === false;
   const [ownerId, maskPii] = await Promise.all([
     ownerFilter(locals, 'crm'),
     shouldMaskSensitive(locals, 'crm'),
   ]);
-  const record = await getContact(ctx, id, ownerId, maskPii);
+  const record = await getContact(ctx, id, ownerId, maskPii, excludeInstagram);
   if (!record) throw error(404, 'Contact not found');
   const timeline = await getContactTimeline(
     ctx,
     id,
     Number(url.searchParams.get('timelineLimit') ?? 100),
+    excludeInstagram ? ['instagram'] : [],
   );
   const tags = await getContactTags(ctx, id);
-  return json({ ...record, timeline, tags });
+  return json({ ...record, timeline, tags }, { headers });
 };
 
 const patchSchema = z.object({
@@ -47,7 +55,7 @@ const patchSchema = z.object({
 });
 
 /** PATCH /api/crm/contacts/[id] — name, owner, lifecycle override, custom fields. */
-export const PATCH: RequestHandler = async ({ locals, params, request }) => {
+export const PATCH: RequestHandler = async ({ locals, params, request, platform }) => {
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401);
   const [ownerId, maskSensitive] = await Promise.all([
@@ -60,6 +68,14 @@ export const PATCH: RequestHandler = async ({ locals, params, request }) => {
     throw error(404, 'Contact not found');
   }
   const body = await parseBody(request, patchSchema);
+  const headers = new Headers();
+  const projection = await readInstagramProjection(ctx, platform, () => {
+    headers.set('cache-control', 'private, no-store');
+  });
+  const projectFields = (fields?: Record<string, unknown> | null) => {
+    const sanitized = sanitizeContactFields(fields, maskSensitive);
+    return sanitized && visibleFunnelFields(sanitized, projection?.includeInstagram === false);
+  };
   // The phone is masked for this principal: refuse rather than silently ignore it.
   if (maskSensitive && body.phone !== undefined) throw error(403, 'sensitive_fields_restricted');
   try {
@@ -81,15 +97,15 @@ export const PATCH: RequestHandler = async ({ locals, params, request }) => {
     // Same principal-aware sanitizer as GET/getContact — a masked/unowned
     // caller must not recover `_relationship` (or `_relationshipClaim`, for
     // any caller) via the mutation response (F1c).
-    return json({
-      contact: {
-        ...contact,
-        customFields: sanitizeContactFields(
-          contact.customFields as Record<string, unknown>,
-          maskSensitive,
-        ),
+    return json(
+      {
+        contact: {
+          ...contact,
+          customFields: projectFields(contact.customFields as Record<string, unknown>),
+        },
       },
-    });
+      { headers },
+    );
   } catch (e) {
     if (e instanceof StaleWriteError) {
       const current = e.current as Record<string, unknown> & {
@@ -100,10 +116,10 @@ export const PATCH: RequestHandler = async ({ locals, params, request }) => {
           error: 'stale',
           current: {
             ...current,
-            customFields: sanitizeContactFields(current.customFields, maskSensitive),
+            customFields: projectFields(current.customFields),
           },
         },
-        { status: 409 },
+        { status: 409, headers },
       );
     }
     if (isGuardianEligibilityFailure(e))

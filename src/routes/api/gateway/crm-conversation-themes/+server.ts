@@ -5,6 +5,7 @@ import { resolveAssistantPrincipal } from '$server/auth/assistant-principal';
 import { conversationThemes } from '$server/services/crm-conversation-analysis.service';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { SENSITIVE_FIELD_LEVEL } from '$lib/permissions';
+import { readInstagramProjection } from '$server/services/meta/instagram-request';
 
 /**
  * POST /api/gateway/crm-conversation-themes?agentId=personal-<uuid>[&orgId=<org>]
@@ -15,7 +16,7 @@ import { SENSITIVE_FIELD_LEVEL } from '$lib/permissions';
  * questions ("are we over-explaining vs. what customers ask for?"); see
  * search-crm-conversations for targeted retrieval.
  */
-export const POST: RequestHandler = async ({ locals, url, request }) => {
+export const POST: RequestHandler = async ({ locals, url, request, platform }) => {
   const { principalId, orgId, capabilities } = await resolveAssistantPrincipal(locals, url);
   if (!capabilities.can('crm', 'view')) {
     return json(
@@ -40,10 +41,22 @@ export const POST: RequestHandler = async ({ locals, url, request }) => {
   const body = (await request.json().catch(() => ({}))) as { channel?: unknown; since?: unknown };
   const channel = typeof body.channel === 'string' && body.channel ? body.channel : undefined;
   const since = typeof body.since === 'string' && body.since ? body.since : undefined;
+  const headers = new Headers();
+  const projection = await readInstagramProjection(ctx, platform, () => {
+    headers.set('cache-control', 'private, no-store');
+  });
+  const excludeInstagram = projection?.includeInstagram === false;
+  if (excludeInstagram && channel?.toLowerCase() === 'instagram') {
+    return json({ code: 'unavailable' }, { status: 404, headers });
+  }
 
   try {
-    const themes = await conversationThemes(ctx, { channel, since });
-    return json({ orgId, ...themes });
+    const themes = await conversationThemes(ctx, {
+      channel,
+      since,
+      ...(excludeInstagram ? { excludeInstagram } : {}),
+    });
+    return json({ orgId, ...themes }, { headers });
   } catch (e) {
     if (isHttpError(e)) return json({ error: e.body.message }, { status: e.status });
     const message = e instanceof Error ? e.message : 'themes query failed';

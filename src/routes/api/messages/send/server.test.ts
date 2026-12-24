@@ -3,10 +3,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const sendConversationMessage = vi.fn();
 const sendFromPage = vi.fn();
 const claimPageSend = vi.fn();
+class CrmChannelUnavailable extends Error {}
 const ctx = { db: {}, tenantId: 'org-1', profileId: 'prof-1' };
 
 vi.mock('$server/auth/core-ctx', () => ({ getCoreCtx: async () => ctx }));
-vi.mock('$server/services/crm-send.service', () => ({ sendConversationMessage, sendFromPage }));
+vi.mock('$server/services/crm-send.service', () => ({
+  CrmChannelUnavailable,
+  sendConversationMessage,
+  sendFromPage,
+}));
 vi.mock('$server/services/whatsapp-send-ledger', () => ({ claimPageSend }));
 
 const { POST } = await import('./+server');
@@ -52,6 +57,19 @@ describe('POST /api/messages/send, the dock path (SC-06d)', () => {
     });
     await expect(post({ channel: 'whatsapp', text: 'x' })).rejects.toMatchObject({ status: 400 });
     expect(sendFromPage).not.toHaveBeenCalled();
+  });
+
+  it('returns the scoped Instagram denial without entering the WhatsApp page path', async () => {
+    sendConversationMessage.mockRejectedValueOnce(new CrmChannelUnavailable());
+    const res = await post({ channel: ' Instagram ', chatId: 'fixture', text: 'hello' });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ code: 'unavailable' });
+    expect(sendConversationMessage).toHaveBeenCalledWith(
+      ctx,
+      expect.objectContaining({ channel: 'Instagram', chatId: 'fixture' }),
+    );
+    expect(sendFromPage).not.toHaveBeenCalled();
+    expect(claimPageSend).not.toHaveBeenCalled();
   });
 });
 
@@ -106,6 +124,7 @@ describe('POST /api/messages/send, the page path (spec 168 contract 2)', () => {
       noTarget, // neither
       { ...reply, text: '' },
       { ...reply, channel: 'telegram' },
+      { ...reply, channel: 'instagram' },
       { channel: 'whatsapp', to: '+51911111111', text: 'hola', clientId }, // to without accountId
       { ...reply, buildChannel: undefined }, // the page names the build channel it rendered with
       { ...reply, buildChannel: 'staging' },

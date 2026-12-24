@@ -11,6 +11,7 @@ import { ServerTiming } from '$lib/server/server-timing';
 import { getFinSettings } from '$server/services/finance.service';
 import { dateKeyAddDays, instantDateKey } from '$lib/time/zoned';
 import { DEFAULT_SCHEDULING_TIME_ZONE } from '$lib/components/scheduling/calendar-window';
+import { readInstagramProjection } from '$server/services/meta/instagram-request';
 
 /** Default last 30 days ending today — UNLESS the org's newest ad data is
  *  already older than 30 days, in which case default to the full history
@@ -32,16 +33,18 @@ function resolveRange(url: URL, extent: DataExtent, now: Date, timeZone: string)
     : defaultRange;
 }
 
-export const load: PageServerLoad = async ({ locals, url, depends, setHeaders }) => {
+export const load: PageServerLoad = async ({ locals, url, platform, depends, setHeaders }) => {
   const timing = new ServerTiming();
   const ctx = await datasetCtx(locals, 'ads');
   if (isDenied(ctx)) return { ads: ctx }; // rendered by DataSource (spec 039)
   depends('ads:data');
+  depends('app:plugins');
+  const projection = await readInstagramProjection(ctx, platform, setHeaders);
 
   // Timezone is FINANCE data: own handle; denied => default tz (spec 039).
   const fin = await datasetCtx(locals, 'finance');
   const [context, settings] = await Promise.all([
-    timing.measure('social_context', () => socialDashboardContext(ctx)),
+    timing.measure('social_context', () => socialDashboardContext(ctx, projection)),
     isDenied(fin)
       ? Promise.resolve({ timezone: DEFAULT_SCHEDULING_TIME_ZONE })
       : getFinSettings(fin),
@@ -66,7 +69,9 @@ export const load: PageServerLoad = async ({ locals, url, depends, setHeaders })
     };
   }
 
-  const dashboard = await timing.measure('social_data', () => socialDashboardData(ctx, range));
+  const dashboard = await timing.measure('social_data', () =>
+    socialDashboardData(ctx, range, projection),
+  );
   setHeaders({ 'Server-Timing': timing.headerValue() });
 
   return {

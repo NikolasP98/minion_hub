@@ -45,7 +45,7 @@ vi.mock('./modules.service', async (importOriginal) => ({
   bothEnabled: async () => financeOn,
 }));
 
-import { getCrmDashboardStats, rankContactsPage } from './crm-contacts.service';
+import { getContactTimeline, getCrmDashboardStats, rankContactsPage } from './crm-contacts.service';
 import { contactFinanceMap, contactFinanceSummary, rankCustomers } from './crm-finance.service';
 
 const ids = {
@@ -546,6 +546,65 @@ describe.runIf(Boolean(databaseUrl))('rankContactsPage against PostgreSQL', () =
       financeOn = false;
       warn.mockRestore();
       await client!.unsafe(`delete from crm_settings where org_id = $1`, [org]);
+    }
+  });
+
+  it('projects untraceable automatic Funnel stages and reasons only during Instagram Off', async () => {
+    const auto = { auto: true, stage: 'customer', reason: 'Synthetic automatic reason' };
+    const manual = { auto: false, stage: 'loyal', reason: 'Synthetic manual reason' };
+    await client!`
+      create table crm_contact_timeline (
+        contact_id uuid, kind text, direction text, channel text, body text,
+        agent_id text, data jsonb, occurred_at timestamptz, source_id text, client_id text
+      )
+    `;
+    try {
+      await client!`update crm_contacts set custom_fields = jsonb_build_object('_funnel', ${JSON.stringify(auto)}::jsonb)
+        where id = ${ids.ana1}`;
+      await client!`update crm_contacts set custom_fields = jsonb_build_object('_funnel', ${JSON.stringify(manual)}::jsonb)
+        where id = ${ids.ana2}`;
+      const activity = { by: 'agent', to: auto.stage, reason: auto.reason };
+      const manualActivity = {
+        by: 'user',
+        from: auto.stage,
+        to: manual.stage,
+        reason: manual.reason,
+      };
+      await client!`
+        insert into crm_contact_timeline (contact_id, kind, data, occurred_at, body) values
+        (${ids.ana1}, 'note', null, now() - interval '1 minute', 'Independent note'),
+        (${ids.ana1}, 'funnel', ${JSON.stringify(manualActivity)}::jsonb, now(), null),
+        (${ids.ana1}, 'funnel', ${JSON.stringify(activity)}::jsonb, now() + interval '1 minute', null)
+      `;
+      const rank = (projection: 'on:0' | 'off:1' | 'on:2') =>
+        rankContactsPage(ctx, { sort: 'icp', limit: 20, instagramProjection: projection });
+      const stored = () => client!`
+        select id, custom_fields, (select jsonb_agg(t order by t.occurred_at)
+          from crm_contact_timeline t where t.contact_id = c.id) as timeline
+        from crm_contacts c where c.id in (${ids.ana1}, ${ids.ana2}) order by id
+      `;
+      const before = await stored();
+      const on = await rank('on:0');
+      const off = await rank('off:1');
+      const field = (test: typeof off, id: string) =>
+        test.rows.find((row) => row.contact_id === id)?.custom_fields?._funnel;
+      expect(field(on, ids.ana1)).toEqual(auto);
+      expect(field(off, ids.ana1)).toBeUndefined();
+      expect(field(off, ids.ana2)).toEqual(manual);
+      expect(off.rows.find((row) => row.contact_id === ids.ana1)?.funnel_stage).not.toBe(
+        'customer',
+      );
+      expect((await getContactTimeline(ctx, ids.ana1, 1))[0]?.data).toEqual(activity);
+      const visible = await getContactTimeline(ctx, ids.ana1, 2, ['instagram']);
+      expect(visible.map(({ kind }) => kind)).toEqual(['funnel', 'note']);
+      expect(visible[0]?.data).toEqual({ by: 'user', to: manual.stage, reason: manual.reason });
+      expect((await getContactTimeline(ctx, ids.ana1, 1))[0]?.data).toEqual(activity);
+      expect(await rank('on:2')).toEqual(on);
+      expect(await stored()).toEqual(before);
+    } finally {
+      await client!`update crm_contacts set custom_fields = '{"_icp":{"score":90}}'::jsonb
+        where id in (${ids.ana1}, ${ids.ana2})`;
+      await client!`drop table crm_contact_timeline`;
     }
   });
 });

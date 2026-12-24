@@ -5,6 +5,7 @@ const h = vi.hoisted(() => ({
   gateway: vi.fn(),
   resolveGateway: vi.fn(),
   insert: vi.fn(),
+  readPolicy: vi.fn(),
   thread: [] as unknown[],
 }));
 vi.mock('$server/db/with-org-core', () => ({ withOrgCore: async () => h.thread }));
@@ -21,6 +22,7 @@ vi.mock('$lib/server/gateway-rpc', () => ({
   resolveOrgGatewayRpc: h.resolveGateway,
   findOrgGatewayRpc: p.find,
 }));
+vi.mock('./meta/instagram-policy.service', () => ({ readInstagramPolicy: h.readPolicy }));
 vi.mock('./messages.service', () => ({
   insertMessages: (...a: unknown[]) => h.insert(...a),
   listScopedWhatsAppThread: p.thread,
@@ -46,6 +48,18 @@ describe('sendContactMessage', () => {
     vi.clearAllMocks();
     h.resolveGateway.mockReset().mockResolvedValue({ gatewayId: 'assigned-gw', call: h.gateway });
     h.thread = [{ to: '+51900000041', account_id: 'acct-thread', gateway_id: 'gw-1' }];
+  });
+
+  it('refuses both CRM sends for Hub-only Instagram without invoking the gateway or ledger', async () => {
+    h.readPolicy.mockResolvedValue({ mode: 'unqualified' });
+    await expect(sendContactMessage(ctx, 'c1', 'Instagram', 'hi')).rejects.toThrow(
+      'Channel unavailable',
+    );
+    await expect(
+      sendConversationMessage(ctx, { channel: 'instagram', chatId: 'fixture', text: 'hi' }),
+    ).rejects.toThrow('Channel unavailable');
+    expect(h.resolveGateway).not.toHaveBeenCalled();
+    expect(h.insert).not.toHaveBeenCalled();
   });
 
   it('infers the account from the latest thread by default', async () => {

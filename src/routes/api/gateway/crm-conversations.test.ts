@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
     >(),
   embed: vi.fn<typeof import('$server/services/embeddings').embedText>(),
   entitlement: vi.fn<typeof import('$server/services/entitlements.service').requireOrgFeature>(),
+  projection:
+    vi.fn<typeof import('$server/services/meta/instagram-request').readInstagramProjection>(),
 }));
 
 vi.mock('$server/auth/assistant-principal', () => ({ resolveAssistantPrincipal: mocks.principal }));
@@ -24,6 +26,9 @@ vi.mock('$server/services/crm-conversation-vectors.service', () => ({
 }));
 vi.mock('$server/services/embeddings', () => ({ embedText: mocks.embed }));
 vi.mock('$server/services/entitlements.service', () => ({ requireOrgFeature: mocks.entitlement }));
+vi.mock('$server/services/meta/instagram-request', () => ({
+  readInstagramProjection: mocks.projection,
+}));
 
 import { POST as themes } from './crm-conversation-themes/+server';
 import { POST as search } from './search-crm-conversations/+server';
@@ -169,6 +174,26 @@ describe.each(routes)('CRM conversation permissions: $path', ({ path, post }) =>
 });
 
 describe('CRM conversation input and entitlement contracts', () => {
+  it('denies an explicit Instagram themes request before the aggregate while Off', async () => {
+    mocks.projection.mockResolvedValue({ includeInstagram: false, revision: 3 });
+    const response = await themes(
+      eventFor('crm-conversation-themes', { channel: 'Instagram' }) as never,
+    );
+    expect(response.status).toBe(404);
+    expect(mocks.themes).not.toHaveBeenCalled();
+  });
+
+  it('projects mixed themes and semantic search before grouping and ranking while Off', async () => {
+    mocks.projection.mockResolvedValue({ includeInstagram: false, revision: 3 });
+    await themes(eventFor('crm-conversation-themes', {}) as never);
+    await search(eventFor('search-crm-conversations') as never);
+    expect(mocks.themes).toHaveBeenCalledWith(
+      ctx,
+      expect.objectContaining({ excludeInstagram: true }),
+    );
+    expect(mocks.search).toHaveBeenCalledWith(ctx, vector, 8, true);
+  });
+
   it('passes aggregate filters within the trusted principal context', async () => {
     await themes(
       eventFor('crm-conversation-themes', {

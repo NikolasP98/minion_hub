@@ -5,7 +5,13 @@ import { getCoreCtx } from '$server/auth/core-ctx';
 import { requireOrgCapability } from '$server/services/rbac.service';
 import { igMediaComments, fbPostComments } from '$server/services/meta/graph-read';
 import { mapIgComments, mapFbComments, type Comment } from './comment-mapping';
-import { resolvePostToken } from '../post-token';
+import { resolvePostToken, resolveQualifiedPostToken } from '../post-token';
+import {
+  guardInstagramResponse,
+  instagramRequestPolicy,
+  qualifiedInstagramFetch,
+  readInstagramResponseViewer,
+} from '$server/services/meta/instagram-request';
 
 /**
  * GET /api/meta/posts/[postId]/comments — comments panel for the post detail
@@ -16,38 +22,75 @@ import { resolvePostToken } from '../post-token';
  * degrades to `{ available: false, comments: [] }` (200), never a user-facing
  * error.
  */
-export const GET: RequestHandler = async ({ locals, params }) => {
+export const GET: RequestHandler = async ({ locals, params, platform }) => {
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401, 'Authentication required');
   await requireOrgCapability(locals, 'ads', 'view');
 
   const postId = decodeURIComponent(params.postId ?? '');
-  const headers = { 'cache-control': 'private, max-age=300' };
+  const { runtime, policy } = await instagramRequestPolicy(ctx, platform);
+  const headers = {
+    'cache-control': policy.mode === 'legacy' ? 'private, max-age=300' : 'private, no-store',
+  };
+  const instagramAllowed = policy.mode === 'qualified' && policy.enabled;
+  const qualified =
+    policy.mode === 'legacy'
+      ? null
+      : await resolveQualifiedPostToken(ctx, postId, 'comments', instagramAllowed);
+  if (policy.mode !== 'legacy' && !qualified)
+    return json({ available: false, comments: [] }, { status: 404, headers });
+
   try {
-    const resolved = await resolvePostToken(ctx, postId);
+    const resolved = qualified ?? (await resolvePostToken(ctx, postId));
     if (!resolved) return json({ available: false, comments: [] }, { headers });
 
     let comments: Comment[];
     if (resolved.platform === 'ig') {
-      const res = await igMediaComments(postId, resolved.token);
+      let fetchImpl: typeof fetch | undefined;
+      if (qualified?.platform === 'ig' && instagramAllowed && runtime) {
+        fetchImpl = qualifiedInstagramFetch(ctx, runtime, policy.revision, qualified.current);
+        const wasAdmin = locals.user?.role === 'admin';
+        guardInstagramResponse(ctx, platform, runtime, policy.revision, async (tx) => {
+          const viewer = await readInstagramResponseViewer(tx, ctx, wasAdmin);
+          return (!viewer || viewer.can('ads', 'view')) && (await qualified.current(tx));
+        });
+      }
+      const res = fetchImpl
+        ? await igMediaComments(postId, resolved.token, { fetchImpl })
+        : await igMediaComments(postId, resolved.token);
       if (!res.ok || !res.data) {
-        console.log('[meta/posts/comments] ig smoke test: denied/failed', { postId, error: res.error });
+        console.log('[meta/posts/comments] ig smoke test: denied/failed', {
+          postId,
+          error: res.error,
+        });
         return json({ available: false, comments: [] }, { headers });
       }
       comments = mapIgComments(res.data);
-      console.log('[meta/posts/comments] ig smoke test: served', { postId, count: comments.length });
+      console.log('[meta/posts/comments] ig smoke test: served', {
+        postId,
+        count: comments.length,
+      });
     } else {
       const res = await fbPostComments(postId, resolved.token, { appSecret: env.META_APP_SECRET });
       if (!res.ok || !res.data) {
-        console.log('[meta/posts/comments] fb smoke test: denied (expected — pages_read_user_content)', { postId, error: res.error });
+        console.log(
+          '[meta/posts/comments] fb smoke test: denied (expected — pages_read_user_content)',
+          { postId, error: res.error },
+        );
         return json({ available: false, comments: [] }, { headers });
       }
       comments = mapFbComments(res.data);
-      console.log('[meta/posts/comments] fb smoke test: served', { postId, count: comments.length });
+      console.log('[meta/posts/comments] fb smoke test: served', {
+        postId,
+        count: comments.length,
+      });
     }
     return json({ available: true, comments }, { headers });
   } catch (err) {
-    console.log('[meta/posts/comments] enrichment failed, degrading to unavailable', { postId, err });
+    console.log('[meta/posts/comments] enrichment failed, degrading to unavailable', {
+      postId,
+      err,
+    });
     return json({ available: false, comments: [] }, { headers });
   }
 };

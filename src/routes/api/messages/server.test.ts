@@ -10,6 +10,7 @@ const findOrgGatewayRpc = vi.fn();
 const isPluginDisabledForOrg = vi.fn();
 const usableWhatsAppAccounts = vi.fn();
 const requireOrgCapability = vi.fn();
+const readInstagramProjection = vi.fn();
 
 vi.mock('$server/auth/authorize', () => ({
   requireTenantCtx: () => ({ tenantId: 'org-1' }),
@@ -28,6 +29,7 @@ vi.mock('$server/services/messages.service', () => ({
 vi.mock('$lib/server/gateway-rpc', () => ({ findOrgGatewayRpc }));
 vi.mock('$server/services/plugin-org.service', () => ({ isPluginDisabledForOrg }));
 vi.mock('$server/services/crm-channels.service', () => ({ usableWhatsAppAccounts }));
+vi.mock('$server/services/meta/instagram-request', () => ({ readInstagramProjection }));
 
 const { GET } = await import('./+server');
 
@@ -56,6 +58,7 @@ function invoke(query: string, headers: Record<string, string> = {}, buildChanne
 
 beforeEach(() => {
   vi.clearAllMocks();
+  readInstagramProjection.mockReset().mockResolvedValue(undefined);
   findOrgGatewayRpc.mockResolvedValue(rpc);
   isPluginDisabledForOrg.mockResolvedValue(false);
   usableWhatsAppAccounts.mockResolvedValue({
@@ -70,6 +73,14 @@ beforeEach(() => {
 });
 
 describe('GET /api/messages, WhatsApp page views (spec 168 contract 1)', () => {
+  it('keeps a WhatsApp-only list independent of the Instagram response gate', async () => {
+    readInstagramProjection.mockResolvedValue({ includeInstagram: false, revision: 2 });
+    const res = await invoke('view=conversations&scope=whatsapp');
+    expect(res.status).toBe(200);
+    expect(listScopedWhatsAppConversations).toHaveBeenCalledOnce();
+    expect(readInstagramProjection).not.toHaveBeenCalled();
+  });
+
   it('view=accounts answers the gateway of the build channel and the usable set', async () => {
     const res = await runWithBuildChannel('dev', () =>
       invoke('view=accounts&channel=whatsapp', {}, 'dev'),
@@ -243,12 +254,27 @@ describe('GET /api/messages, WhatsApp page views (spec 168 contract 1)', () => {
 });
 
 describe('GET /api/messages, existing views unchanged', () => {
+  it('excludes Instagram before selecting the mixed Dock list and refuses a direct thread', async () => {
+    readInstagramProjection.mockResolvedValue({ includeInstagram: false, revision: 2 });
+    listRecentConversations.mockResolvedValue([]);
+    expect((await invoke('view=conversations')).status).toBe(200);
+    expect(listRecentConversations).toHaveBeenCalledWith('org-1', 25, 0, {
+      fresh: false,
+      excludeChannels: ['instagram'],
+    });
+    expect((await invoke('view=thread&channel=instagram&chatId=fixture')).status).toBe(404);
+    expect(listThreadMessages).not.toHaveBeenCalled();
+  });
+
   it('the dock list, dock thread and plain list read as before, without the page path', async () => {
     listRecentConversations.mockResolvedValue([]);
     listThreadMessages.mockResolvedValue([]);
     listMessages.mockResolvedValue([]);
     await invoke('view=conversations&limit=30&offset=5');
-    expect(listRecentConversations).toHaveBeenCalledWith('org-1', 30, 5, { fresh: false });
+    expect(listRecentConversations).toHaveBeenCalledWith('org-1', 30, 5, {
+      fresh: false,
+      excludeChannels: [],
+    });
     await invoke('view=thread&channel=whatsapp&chatId=%2B51911111111');
     expect(listThreadMessages).toHaveBeenCalledWith('org-1', 'whatsapp', '+51911111111', 60, {
       fresh: false,
@@ -263,6 +289,7 @@ describe('GET /api/messages, existing views unchanged', () => {
       until: undefined,
       limit: 10,
       offset: undefined,
+      excludeChannels: [],
     });
     expect(findOrgGatewayRpc).not.toHaveBeenCalled();
     expect(usableWhatsAppAccounts).not.toHaveBeenCalled();

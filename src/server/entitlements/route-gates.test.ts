@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({
   execute: vi.fn(),
   model: vi.fn(),
   fetch: vi.fn(),
+  getTenant: vi.fn(),
 }));
 
 vi.mock('$env/dynamic/private', () => ({ env: h.env }));
@@ -23,6 +24,9 @@ vi.mock('$server/db/pg-client', () => ({
   getOrgTransactionDb: vi.fn(),
 }));
 vi.mock('$server/llm', () => ({ getOpenRouterModel: h.model }));
+// Funnel Analyze looks up the tenant after entitlement. Stub this boundary so
+// the denial fixture skips the tenant service's branding dependency graph.
+vi.mock('$server/services/tenant.service', () => ({ getTenant: h.getTenant }));
 vi.mock('$server/auth/assistant-principal', () => ({
   resolveAssistantPrincipal: async () => ({ principalId: 'p1', orgId: ORG, capabilities: [] }),
 }));
@@ -153,6 +157,7 @@ describe('gated routes refuse a Base org when enforced', () => {
     }
     expect(h.model).not.toHaveBeenCalled();
     expect(h.fetch).not.toHaveBeenCalled();
+    expect(h.getTenant).not.toHaveBeenCalled();
   });
 
   it('agent-memories GET (a plain list) stays open', async () => {

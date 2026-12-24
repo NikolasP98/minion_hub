@@ -12,6 +12,7 @@ import {
 import { matchingAutoTagIds } from '$server/services/crm-scoring';
 import { ServerTiming } from '$lib/server/server-timing';
 import { loadCustomPropertyBundle } from '$server/services/custom-property-bundle.service';
+import { readInstagramProjection } from '$server/services/meta/instagram-request';
 
 /** Server-mode page size — mirrored by the page's request manager. */
 const PAGE_SIZE = 100;
@@ -93,13 +94,21 @@ export function _legacyFilterRedirect(url: URL): string | null {
   return search ? `${url.pathname}?${search}` : url.pathname;
 }
 
-export const load: PageServerLoad = async ({ locals, depends, parent, url, setHeaders }) => {
+export const load: PageServerLoad = async ({
+  locals,
+  depends,
+  parent,
+  url,
+  setHeaders,
+  platform,
+}) => {
   const legacyTarget = _legacyFilterRedirect(url);
   if (legacyTarget) redirect(308, legacyTarget);
   const timing = new ServerTiming();
   const ctx = await datasetCtx(locals, 'crm');
   if (isDenied(ctx)) return { crm: ctx }; // rendered by DataSource (spec 039)
   depends('crm:contacts');
+  const instagram = await readInstagramProjection(ctx, platform, setHeaders);
 
   // Server-mode page (spec 2026-08-13 §S5): ONE page of rows, never the
   // roster — the old full-roster path shipped a 12MB devalue payload per
@@ -115,6 +124,11 @@ export const load: PageServerLoad = async ({ locals, depends, parent, url, setHe
     ownerId,
     maskSensitive,
     withoutFinance: finDenied,
+    instagramProjection: instagram
+      ? instagram.includeInstagram
+        ? `on:${instagram.revision}`
+        : `off:${instagram.revision}`
+      : undefined,
   };
 
   const [pageRes, tags, metaKeys, channels, parentData] = await Promise.all([

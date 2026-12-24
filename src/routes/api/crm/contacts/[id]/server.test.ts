@@ -4,11 +4,15 @@ const mocks = vi.hoisted(() => ({
   getCoreCtx: vi.fn(),
   shouldMask: vi.fn(),
   updateContact: vi.fn(),
+  instagramProjection: vi.fn(),
 }));
 vi.mock('$server/auth/core-ctx', () => ({ getCoreCtx: mocks.getCoreCtx }));
 vi.mock('$server/services/rbac.service', () => ({
   ownerFilter: async () => undefined,
   shouldMaskSensitive: mocks.shouldMask,
+}));
+vi.mock('$server/services/meta/instagram-request', () => ({
+  readInstagramProjection: mocks.instagramProjection,
 }));
 vi.mock('$server/services/crm-contacts.service', async () => {
   const { StaleWriteError } = await import('$server/services/errors');
@@ -39,6 +43,7 @@ const row = { id: 'c1', customFields: { instagram_handle: 'synthetic_123', distr
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.getCoreCtx.mockResolvedValue({ tenantId: 'org-1' });
+  mocks.instagramProjection.mockResolvedValue(undefined);
 });
 
 describe('PATCH /api/crm/contacts/[id] masked-field authority', () => {
@@ -60,6 +65,25 @@ describe('PATCH /api/crm/contacts/[id] masked-field authority', () => {
       body: { message: 'sensitive_fields_restricted' },
     });
     expect(mocks.updateContact).not.toHaveBeenCalled();
+  });
+  it('preserves nullable fields in a stale acknowledgement while Instagram is Off', async () => {
+    mocks.shouldMask.mockResolvedValue(false);
+    mocks.instagramProjection.mockResolvedValue({ includeInstagram: false, revision: 1 });
+    mocks.updateContact.mockRejectedValue(new StaleWriteError({ id: 'c1', customFields: null }));
+    const res = await patch({ expectedUpdatedAt: '2020-01-01T00:00:00Z' });
+    expect(res.status).toBe(409);
+    expect((await res.json()).current.customFields).toBeNull();
+  });
+  it('projects automatic Funnel fields in an acknowledgement while Instagram is Off', async () => {
+    mocks.shouldMask.mockResolvedValue(false);
+    mocks.instagramProjection.mockResolvedValue({ includeInstagram: false, revision: 1 });
+    mocks.updateContact.mockResolvedValue({
+      id: 'c1',
+      customFields: { _funnel: { auto: true, reason: 'synthetic automatic' }, distrito: 'x' },
+    });
+    const res = await patch({ customFields: { distrito: 'x' } });
+    expect(res.status).toBe(200);
+    expect((await res.json()).contact.customFields).toEqual({ distrito: 'x' });
   });
   it('a stale response never returns the raw masked value', async () => {
     mocks.shouldMask.mockResolvedValue(true);

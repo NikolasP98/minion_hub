@@ -8,13 +8,15 @@ import {
   findDuplicatesCached,
   findBlanksCached,
 } from '$server/services/crm-cleanup.service';
+import { readInstagramProjection } from '$server/services/meta/instagram-request';
 
-export const load: PageServerLoad = async ({ locals, depends }) => {
+export const load: PageServerLoad = async ({ locals, depends, platform, setHeaders }) => {
   const ctx = await datasetCtx(locals, 'crm');
   if (isDenied(ctx)) return { crm: ctx }; // rendered by DataSource (spec 039)
   depends('crm:tags');
   depends('crm:accounts');
   depends('crm:cleanup');
+  const projection = await readInstagramProjection(ctx, platform, setHeaders);
   // `tags` drives the DEFAULT tab — await it so the page is interactive at once.
   // `scope` needs a live gateway RPC (channels.status) and only feeds the
   // non-default "Channels" tab, so we STREAM it (return the promise unawaited):
@@ -44,7 +46,11 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
   // STREAM it too (unawaited promise) so it never blocks the default Tags tab.
   const cleanup = Promise.all([
     scanStandardizationCached(ctx),
-    findDuplicatesCached(ctx, { ownerId, maskSensitive }),
+    findDuplicatesCached(ctx, {
+      ownerId,
+      maskSensitive,
+      instagramOff: projection?.includeInstagram === false,
+    }),
     findBlanksCached(ctx, { ownerId, maskSensitive }),
   ])
     .then(([fixes, groups, blanks]) => ({ fixes, groups, blanks }))

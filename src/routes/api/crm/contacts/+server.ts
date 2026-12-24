@@ -16,6 +16,7 @@ import { sanitizeContactFields } from '$lib/pii';
 import { matchingAutoTagIds } from '$server/services/crm-scoring';
 import { ServerTiming } from '$lib/server/server-timing';
 import { loadCustomPropertyBundle } from '$server/services/custom-property-bundle.service';
+import { readInstagramProjection } from '$server/services/meta/instagram-request';
 
 /** Page-size caps (spec 2026-08-13 §S3): default 100 rows, hard max 500. */
 const DEFAULT_LIMIT = 100;
@@ -32,10 +33,14 @@ const MAX_LIMIT = 500;
  * `?fields=id` returns a lean id-only variant for the current filters (feeds
  * "select all N matching"), capped at ROSTER_CAP.
  */
-export const GET: RequestHandler = async ({ locals, url }) => {
+export const GET: RequestHandler = async ({ locals, url, platform }) => {
   const timing = new ServerTiming();
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401);
+  const headers = new Headers();
+  const instagram = await readInstagramProjection(ctx, platform, () => {
+    headers.set('cache-control', 'private, no-store');
+  });
   const q = url.searchParams;
   const num = (k: string) => {
     if (!q.has(k)) return undefined;
@@ -71,6 +76,11 @@ export const GET: RequestHandler = async ({ locals, url }) => {
     includeTotal: q.get('includeTotal') !== '0',
     ownerId,
     maskSensitive,
+    instagramProjection: instagram
+      ? instagram.includeInstagram
+        ? `on:${instagram.revision}`
+        : `off:${instagram.revision}`
+      : undefined,
   };
 
   // `fresh=1`: uncached read the merge UI uses to reconcile rows after a merge.
@@ -89,10 +99,8 @@ export const GET: RequestHandler = async ({ locals, url }) => {
         includeTotal: true,
       }),
     );
-    return json(
-      { contacts: rows.map((r) => ({ contact_id: r.contact_id })), total },
-      { headers: { 'Server-Timing': timing.headerValue() } },
-    );
+    headers.set('server-timing', timing.headerValue());
+    return json({ contacts: rows.map((r) => ({ contact_id: r.contact_id })), total }, { headers });
   }
 
   const [ranked, tags] = await Promise.all([
@@ -116,6 +124,8 @@ export const GET: RequestHandler = async ({ locals, url }) => {
     'crm.customers',
     withAutoTags.map((contact) => contact.contact_id),
   );
+  headers.set('server-timing', timing.headerValue());
+  if (fresh) headers.set('cache-control', 'private, no-store');
   return json(
     {
       contacts: withAutoTags,
@@ -125,12 +135,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
       customProperties,
       ...(fresh ? { fresh: true } : {}),
     },
-    {
-      headers: {
-        'Server-Timing': timing.headerValue(),
-        ...(fresh ? { 'Cache-Control': 'private, no-store' } : {}),
-      },
-    },
+    { headers },
   );
 };
 

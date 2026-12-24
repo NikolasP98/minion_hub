@@ -6,6 +6,7 @@ export const page = $state({
   data: {
     user: { id: 'actor-a', role: 'admin', email: 'fixture@example.test' },
     activeOrgId: 'org-a',
+    instagramState: null as { enabled: boolean; revision: string } | null,
     personalAgent: { agent: { agentId: 'agent-a' } },
     permissions: { permissions: [] as string[] },
   },

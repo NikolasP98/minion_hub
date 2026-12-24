@@ -13,6 +13,12 @@ import { buildCapabilities, resolveMemberRoleKeys } from '$server/services/rbac.
 import { runWithRequestCapabilities } from '$server/auth/effective-authority';
 import { GET } from '../../routes/api/messages/+server';
 
+vi.mock('$server/auth/core-ctx', () => ({
+  requireCoreCtx: async (locals: App.Locals) => locals.tenantCtx,
+}));
+vi.mock('$server/services/meta/instagram-request', () => ({
+  readInstagramProjection: async () => undefined,
+}));
 vi.mock('$server/db/pg-ledger-client', () => ({
   withOrg: (
     _orgId: string,

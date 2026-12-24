@@ -1,8 +1,9 @@
+import { visibleFunnelFields } from '$server/services/crm-funnel-visibility';
 import { error } from '@sveltejs/kit';
 import { env } from '$env/dynamic/private';
 import type { PageServerLoad } from './$types';
 import { datasetCtx, isDenied, viewableModules } from '$server/auth/dataset-ctx';
-import { ownerFilter, shouldMaskSensitive } from '$server/services/rbac.service';
+import { hasOrgCapability, ownerFilter, shouldMaskSensitive } from '$server/services/rbac.service';
 import {
   getContact,
   getContactTimeline,
@@ -20,14 +21,23 @@ import { listGuardians } from '$server/services/crm-guardians.service';
 import { describeFirstTouch } from '$server/services/doors.service';
 import { loadCustomPropertyBundle } from '$server/services/custom-property-bundle.service';
 import { withPosOffersAccess } from '$server/services/pos-offers-access.service';
+import { readInstagramProjection } from '$server/services/meta/instagram-request';
 
-export const load: PageServerLoad = async ({ locals, params, depends, parent }) => {
+export const load: PageServerLoad = async ({
+  locals,
+  params,
+  depends,
+  parent,
+  platform,
+  setHeaders,
+}) => {
   const ctx = await datasetCtx(locals, 'crm');
   if (isDenied(ctx)) return { crm: ctx }; // rendered by DataSource (spec 039)
-  depends('crm:contact');
+  depends('crm:contact', 'app:plugins');
   const id = uuidParamOr404(params.contactId);
   // Foreign datasets through their OWN handles (spec 039); a denied one degrades its section.
   const fin = await datasetCtx(locals, 'finance');
+  const canViewFinance = !isDenied(fin);
   const sched = await datasetCtx(locals, 'scheduling');
   const viewable = await viewableModules(locals, [
     'scheduling',
@@ -48,28 +58,38 @@ export const load: PageServerLoad = async ({ locals, params, depends, parent }) 
   // Record-level (if-owner) scope: a scoped caller can only open contacts they
   // own — a non-owned id 404s rather than leaking existence. Field-level scope
   // masks the contact's PII (phone/email) below the crm sensitive field level.
-  const [ownerId, maskPii, maskBookingPii] = await Promise.all([
+  const [ownerId, maskPii, maskBookingPii, canEditCrm] = await Promise.all([
     ownerFilter(locals, 'crm'),
     shouldMaskSensitive(locals, 'crm'),
     shouldMaskSensitive(locals, 'scheduling'),
+    hasOrgCapability(locals, 'crm', 'edit'),
   ]);
   const record = await getContact(ctx, id, ownerId, maskPii);
   if (!record) throw error(404, 'Contact not found');
+  const projection = await readInstagramProjection(ctx, platform, setHeaders);
+  const instagramOff = projection?.includeInstagram === false;
+  const hiddenChannels = instagramOff ? ['instagram'] : [];
+  const affectedByInstagram =
+    hiddenChannels.length > 0 &&
+    record.identities.some((identity) => identity.channel === 'instagram');
 
   const [timeline, contactTags, allTags, ranked] = await Promise.all([
-    getContactTimeline(ctx, id, 200),
+    getContactTimeline(ctx, id, 200, hiddenChannels),
     getContactTags(ctx, id),
     listTags(ctx, 'crm'),
     // Same principal scope as `getContact` above — an unscoped/masked `score`
     // row here would leak `_relationship` back to a masked caller even though
     // `getContact` correctly hid it (F1a).
-    rankContacts(ctx, {
-      contactId: id,
-      limit: 1,
-      ownerId,
-      maskSensitive: maskPii,
-      withoutFinance: isDenied(fin),
-    }),
+    affectedByInstagram
+      ? Promise.resolve([])
+      : rankContacts(ctx, {
+          contactId: id,
+          limit: 1,
+          ownerId,
+          maskSensitive: maskPii,
+          withoutFinance: isDenied(fin),
+          ...(instagramOff && { instagramProjection: `off:${projection.revision}` as const }),
+        }),
   ]);
 
   // Auto-tags are derived live from the scored row (never stored as contact_tags).
@@ -93,7 +113,7 @@ export const load: PageServerLoad = async ({ locals, params, depends, parent }) 
     isPersonal || isDenied(fin) ? Promise.resolve(null) : contactFinanceSummary(fin, id),
     isPersonal && !isDenied(fin) ? contactCashflow(fin, id) : Promise.resolve(null),
     contactConnections(ctx, id, activeOrgKind, viewableFeatures),
-    contactJourney(ctx, id, !isDenied(fin)),
+    contactJourney(ctx, id, canViewFinance, affectedByInstagram),
     // Fail-soft: scheduling can be disabled/absent for this org — the contact
     // page must not 500 over an optional section (mirrors the stock-accrual
     // try/catch in load-bookings-view.ts).
@@ -120,13 +140,23 @@ export const load: PageServerLoad = async ({ locals, params, depends, parent }) 
   ]);
 
   const origin = await describeFirstTouch(ctx, record.contact.firstTouch).catch(() => null);
+  const contact = {
+    ...record.contact,
+    customFields: visibleFunnelFields({ ...record.contact.customFields }, instagramOff),
+  };
+  if (affectedByInstagram) {
+    delete contact.customFields._journey;
+    delete contact.customFields._relationship;
+  }
 
   return {
     crm: {
       origin,
-      contact: record.contact,
-      identities: record.identities,
-      stats: record.stats,
+      contact,
+      identities: record.identities.filter(
+        (identity) => !hiddenChannels.includes(identity.channel),
+      ),
+      stats: affectedByInstagram ? null : record.stats,
       // Party-spine identity (doc_number / dob / derived age) — the authority for
       // DNI + date of birth on this page, replacing custom_fields.dni / .edad.
       party: record.party,
@@ -139,6 +169,13 @@ export const load: PageServerLoad = async ({ locals, params, depends, parent }) 
       cashflow,
       connections,
       journey,
+      instagramRevision: projection?.revision ?? null,
+      canAnalyzeFunnel: !instagramOff && canEditCrm,
+      journeyAccess: {
+        canAnalyze: canEditCrm && (locals.entitlements?.features.includes('ai') ?? true),
+        canViewFinance,
+        ownerScope: ownerId ?? null,
+      },
       bookings,
       guardians,
       customProperties,
