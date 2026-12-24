@@ -1,4 +1,5 @@
 import * as m from '$lib/paraglide/messages';
+import { round4 } from '$lib/components/stock/packaging-preview';
 
 export interface SaleStockWarning {
   message: string;
@@ -18,7 +19,7 @@ export function shortageText(warning: SaleStockWarning | null): string | null {
         name: itemName,
         sold: requested,
         deducted,
-        missing: Number((requested - deducted).toFixed(4)),
+        missing: round4(requested - deducted),
       }),
     )
     .join('; ');
