@@ -276,23 +276,11 @@ describe('ConsumptionConfirmDialog: completion freshness', () => {
     ]);
   });
 
-  it('each visit member posts its own revision and rows', async () => {
+  /** A two-service visit whose POST answers `reply`. */
+  function visit(reply: () => Response) {
     const posts: { url: string; body: unknown }[] = [];
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        if (isPost(init)) {
-          posts.push({ url, body: JSON.parse(String(init?.body)) });
-          return Response.json({ ok: true, entryId: null, stockWarning: null });
-        }
-        const id = url.split('/').at(-2);
-        return preview({
-          completionRevision: `c1.${id}`,
-          accruals: [row(`item-${id}`, `Item ${id}`, { qtyConsumption: 2 })],
-        });
-      }),
-    );
+    const oncompleted = vi.fn();
+    const onclose = vi.fn();
     const view = render(ConsumptionConfirmDialog, {
       bookingId: 'm1',
       members: [
@@ -300,27 +288,84 @@ describe('ConsumptionConfirmDialog: completion freshness', () => {
         { bookingId: 'm2', productId: null, title: 'Lips' },
       ],
       apiBase: '/api/pos/appointments',
-      onclose: () => {},
-      oncompleted: () => {},
+      onclose,
+      oncompleted,
+      fetcher: async (input, init) => {
+        const url = String(input);
+        if (isPost(init)) {
+          posts.push({ url, body: JSON.parse(String(init?.body)) });
+          return reply();
+        }
+        const id = url.split('/').at(-2);
+        return preview({
+          completionRevision: `c1.${id}`,
+          accruals: [
+            row(`item-${id}`, `Item ${id}`, {
+              qtyConsumption: 20,
+              consumptionUom: 'ml',
+              unitsPerStockUom: 100,
+            }),
+          ],
+        });
+      },
     });
-    await view.findByText('Item m2');
-    await fireEvent.click(view.getByRole('button', { name: 'Complete & post stock' }));
-    await waitFor(() => expect(posts).toHaveLength(2));
-    expect(posts).toEqual([
+    const post = async () => {
+      await view.findByText('Item m2');
+      await fireEvent.click(view.getByRole('button', { name: 'Complete & post stock' }));
+    };
+    return { view, posts, post, oncompleted, onclose };
+  }
+
+  it('a visit sends one request with the revision and rows of every service', async () => {
+    const v = visit(() => Response.json({ ok: true, entryId: 'e1', stockWarning: null }));
+    await v.post();
+    await waitFor(() => expect(v.oncompleted).toHaveBeenCalledOnce());
+    const service = (id: string) => ({
+      bookingId: id,
+      completionRevision: `c1.${id}`,
+      lines: [{ itemId: `item-${id}`, qty: 0.2, qtyConsumption: 20 }],
+    });
+    expect(v.posts).toEqual([
       {
         url: '/api/pos/appointments/m1/complete',
-        body: {
-          completionRevision: 'c1.m1',
-          lines: [{ itemId: 'item-m1', qty: 2, qtyConsumption: 2 }],
-        },
-      },
-      {
-        url: '/api/pos/appointments/m2/complete',
-        body: {
-          completionRevision: 'c1.m2',
-          lines: [{ itemId: 'item-m2', qty: 2, qtyConsumption: 2 }],
-        },
+        body: { services: [service('m1'), service('m2')] },
       },
     ]);
+    expect(v.onclose).toHaveBeenCalledOnce();
+  });
+
+  it('a refused visit names the service and the reason, and stays open to correct it', async () => {
+    const v = visit(() =>
+      Response.json(
+        {
+          error: 'completion_blocked',
+          bookingId: 'm2',
+          reason: 'negative_stock',
+          detail: { itemId: 'item-m2', item: 'Item m2', onHand: 0.05, requested: 0.2 },
+        },
+        { status: 409 },
+      ),
+    );
+    await v.post();
+    const alert = await v.view.findByRole('alert');
+    expect(alert.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      'Lips: not enough Item m2. It needs 20 ml and 5 ml are left after the other services. No service was completed and no stock was used.',
+    );
+    expect(v.oncompleted).not.toHaveBeenCalled();
+    expect(v.onclose).not.toHaveBeenCalled();
+    expect(
+      (v.view.getByRole('button', { name: 'Complete & post stock' }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+  });
+
+  it('a stale visit names the service that changed and asks for a reload', async () => {
+    const v = visit(() =>
+      Response.json({ error: 'completion_stale', bookingId: 'm2' }, { status: 409 }),
+    );
+    await v.post();
+    expect((await v.view.findByRole('alert')).textContent).toMatch(
+      /Lips:\s+This appointment changed/,
+    );
+    expect(v.view.getByRole('button', { name: 'Retry' })).toBeTruthy();
   });
 });

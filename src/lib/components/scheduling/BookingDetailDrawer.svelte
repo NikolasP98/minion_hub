@@ -1983,15 +1983,9 @@
   {apiBase}
   onclose={() => (completeOpen = false)}
   oncompleted={async (result) => {
-    // Every member's consumption is confirmed row by row in the dialog (and
-    // each member already completed through its own `/complete` POST); the
-    // visit-wide status call still runs to formally close any sibling the
-    // dialog didn't touch (e.g. one with no stock mapping at all) and to
-    // apply the event's status in the one place every other status change
-    // goes through.
-    if (detail?.visit) await patchStatus('completed');
-    else await reloadDetail();
-    if (result.stockWarning && !err) err = result.stockWarning.message;
+    // The dialog's one save completed every live service: only the view is behind.
+    await reloadDetail();
+    err = result.stockWarning?.message ?? null;
   }}
 />
 

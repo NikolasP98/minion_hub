@@ -592,3 +592,200 @@ describe('undo a completion against PostgreSQL', () => {
     expect(await binQty(w)).toBe(4);
   });
 });
+
+/** Three services of one visit: A, then B, then A again (two services share item A). */
+async function visitWorld() {
+  const w = await world();
+  const groupId = randomUUID();
+  await owner`update public.sched_bookings set metadata = metadata || ${owner.json({ groupId, groupSeq: 0, groupLength: 3 })} where id = ${w.booking}`;
+  const add = async (seq: number, product: string, title: string) => {
+    const [row] =
+      await owner`insert into public.sched_bookings(org_id,uid,event_type_id,resource_id,start_time,end_time,status,title,product_id,metadata)
+      select org_id, ${randomUUID()}, event_type_id, resource_id, start_time, end_time, 'accepted', ${title}, ${product},
+        ${owner.json({ groupId, groupSeq: seq, groupLength: 3 })}
+      from public.sched_bookings where id = ${w.booking} returning id`;
+    const id = String(row!.id);
+    await accrueConsumption(w.ctx, { source: 'booking', sourceId: id, finProductId: product });
+    return id;
+  };
+  const second = await add(1, w.PB, 'Lips B');
+  const third = await add(2, w.PA, 'Lips A again');
+  return { ...w, ids: [w.booking, second, third] as [string, string, string] };
+}
+type Visit = Awaited<ReturnType<typeof visitWorld>>;
+type Service = {
+  bookingId: string;
+  completionRevision?: string;
+  lines: { itemId: string; qty: number; qtyConsumption: number }[] | null;
+};
+
+/** What the dialog sends for these services after reading each one. */
+async function servicesOf(w: Visit, ids: readonly string[] = w.ids): Promise<Service[]> {
+  return Promise.all(
+    ids.map(async (id) => {
+      const p = await preview({ ...w, booking: id });
+      return {
+        bookingId: id,
+        completionRevision: p?.completionRevision,
+        lines: p?.accruals.length ? linesFrom(p, '') : null,
+      };
+    }),
+  );
+}
+const postVisit = (w: Visit, services: Service[], route: Route = pos as Route, ctx?: CoreCtx) =>
+  route.POST(event(w, 'POST', { services }, ctx));
+const visitFacts = (w: Visit) => Promise.all(w.ids.map((id) => facts({ ...w, booking: id })));
+const using = (service: Service, qty: number): Service => ({
+  ...service,
+  lines: service.lines!.map((l) => ({ ...l, qty, qtyConsumption: qty })),
+});
+const refusal = async (res: Response) => ({
+  status: res.status,
+  body: (await res.json()) as Record<string, unknown>,
+});
+
+describe('complete a whole visit against PostgreSQL', () => {
+  it('one request completes every service: one status log and one issue each', async () => {
+    const w = await visitWorld();
+    const res = await postVisit(w, await servicesOf(w));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, stockWarning: null });
+    const done = (product: string, item: string) => ({
+      status: 'completed',
+      productId: product,
+      completedLogs: 1,
+      entries: ['submitted'],
+      ledger: [[item, -1]],
+      openItems: [],
+    });
+    expect(await visitFacts(w)).toEqual([done(w.PA, w.A), done(w.PB, w.B), done(w.PA, w.A)]);
+    expect(await binQty(w)).toBe(3);
+  });
+
+  it('a failure in the middle changes nothing', async () => {
+    const w = await visitWorld();
+    const before = await visitFacts(w);
+    const services = await servicesOf(w);
+    // The second service's stock entry fails; the first one was already written in the transaction.
+    await owner.unsafe(`create or replace function public.cmp_injected_failure() returns trigger
+      language plpgsql as $$ begin raise exception 'injected failure'; end $$`);
+    await owner.unsafe(`create trigger cmp_injected_failure before insert on public.stk_entries
+      for each row when (new.org_id = '${w.org}' and new.metadata->>'sourceId' = '${w.ids[1]}')
+      execute function public.cmp_injected_failure()`);
+    try {
+      await expect(postVisit(w, services)).rejects.toThrow();
+    } finally {
+      await owner.unsafe('drop trigger cmp_injected_failure on public.stk_entries');
+    }
+    expect(await visitFacts(w)).toEqual(before);
+    expect(await binQty(w)).toBe(5);
+    // The rollback left the same facts, so the same confirmation still works.
+    expect((await postVisit(w, services)).status).toBe(200);
+  });
+
+  it('two services sharing an item are counted together: the visit is refused and names the service', async () => {
+    const w = await visitWorld();
+    const before = await visitFacts(w);
+    const [a, b, again] = (await servicesOf(w)) as [Service, Service, Service];
+    // 5 on hand: 3 + 3 fits neither together, though each fits alone.
+    const { status, body } = await refusal(await postVisit(w, [using(a, 3), b, using(again, 3)]));
+    expect(status).toBe(409);
+    expect(body).toMatchObject({
+      error: 'completion_blocked',
+      bookingId: w.ids[2],
+      reason: 'negative_stock',
+      detail: { item: 'A', onHand: 2, requested: 3 },
+    });
+    expect(await visitFacts(w)).toEqual(before);
+    expect(await binQty(w)).toBe(5);
+    expect((await postVisit(w, [using(a, 3), b, using(again, 2)])).status).toBe(200);
+    expect(await binQty(w)).toBe(0);
+  });
+
+  it('a service that changed, was cancelled or belongs elsewhere refuses the whole visit', async () => {
+    const w = await visitWorld();
+    const services = await servicesOf(w);
+    const first = await facts(w);
+    await owner`update public.sched_bookings set updated_at = now() where id = ${w.ids[2]}`;
+    expect(await refusal(await postVisit(w, services))).toMatchObject({
+      status: 409,
+      body: { error: 'completion_stale', bookingId: w.ids[2] },
+    });
+    await owner`update public.sched_bookings set status = 'cancelled' where id = ${w.ids[2]}`;
+    expect(await refusal(await postVisit(w, await servicesOf(w)))).toMatchObject({
+      status: 409,
+      body: { error: 'invalid_transition', bookingId: w.ids[2] },
+    });
+    const other = await world();
+    const foreign = await preview(other);
+    expect(
+      await refusal(
+        await postVisit(w, [
+          ...(await servicesOf(w, w.ids.slice(0, 2))),
+          {
+            bookingId: other.booking,
+            completionRevision: foreign?.completionRevision,
+            lines: null,
+          },
+        ]),
+      ),
+    ).toMatchObject({
+      status: 409,
+      body: { error: 'completion_stale', bookingId: other.booking },
+    });
+    expect(await facts(w)).toEqual(first);
+    // Without the cancelled service the rest completes, and that one stays cancelled.
+    expect((await postVisit(w, await servicesOf(w, w.ids.slice(0, 2)))).status).toBe(200);
+    expect((await visitFacts(w)).map((f) => f.status)).toEqual([
+      'completed',
+      'completed',
+      'cancelled',
+    ]);
+  });
+
+  it('a double click and a late retry complete and deduct once', async () => {
+    const w = await visitWorld();
+    const services = await servicesOf(w);
+    const results = await Promise.all([
+      postVisit(w, services, pos as Route, ctxFor(w.org, w.boss)),
+      // The same services in the opposite order: ascending locks, so no deadlock.
+      postVisit(w, services.toReversed(), scheduling as Route, ctxFor(w.org, w.boss)),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect((await postVisit(w, services)).status).toBe(409);
+    // Reloaded after a lost answer and confirmed again: every service already has its issue.
+    expect((await postVisit(w, await servicesOf(w))).status).toBe(200);
+    const all = await visitFacts(w);
+    expect(all.map((f) => [f.completedLogs, f.entries])).toEqual(
+      w.ids.map(() => [1, ['submitted']]),
+    );
+    expect(await binQty(w)).toBe(3);
+  });
+
+  it('a service completed before keeps its own issue or draft, and undo works for one service', async () => {
+    const w = await visitWorld();
+    // Alone, a shortage still completes the service with a draft and a warning.
+    const [only] = (await servicesOf(w, [w.ids[0]])) as [Service];
+    const short = await postVisit(w, [using(only, 8)]);
+    expect(short.status).toBe(200);
+    expect(await short.json()).toMatchObject({ stockWarning: { code: 'negative_stock' } });
+    // In the visit its draft is retried and stays a warning; the other two complete.
+    const res = await postVisit(w, await servicesOf(w));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ stockWarning: { code: 'negative_stock' } });
+    expect((await visitFacts(w)).map((f) => [f.status, f.completedLogs, f.entries])).toEqual([
+      ['completed', 1, ['draft']],
+      ['completed', 1, ['submitted']],
+      ['completed', 1, ['submitted']],
+    ]);
+    expect(await binQty(w)).toBe(4);
+    const undone = await scheduling.DELETE(event({ ...w, booking: w.ids[2] }, 'DELETE'));
+    expect(await undone.json()).toMatchObject({ outcome: 'slot', stock: 'returned' });
+    expect((await visitFacts(w)).map((f) => f.status)).toEqual([
+      'completed',
+      'completed',
+      'accepted',
+    ]);
+    expect(await binQty(w)).toBe(5);
+  });
+});

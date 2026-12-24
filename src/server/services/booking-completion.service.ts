@@ -44,6 +44,7 @@ import { withOrgCore, withOrgCoreTransaction, type CoreTx } from '$server/db/wit
 import { recordAuditInTx } from './activity.service';
 import { chargingSaleInTx, liveSaleMarkInTx } from './pos/sale-appointments';
 import {
+  BookingTransitionError,
   patchBookingInTx,
   setBookingStatusInTx,
   type BookingPatch,
@@ -62,6 +63,7 @@ import {
   lockStockWrite,
   StockError,
   type Actor,
+  type StockWriteGuard,
 } from './stock.service';
 
 /** Bump when the canonical fact list below changes: older revisions then refuse. */
@@ -325,62 +327,145 @@ export interface CompleteBookingInput {
   actor: Actor;
 }
 
+/** One service of a visit was refused, so none of the visit was completed. `cause` says why. */
+export class VisitRefusedError extends Error {
+  constructor(
+    readonly bookingId: string,
+    override readonly cause: CompletionStaleError | BookingTransitionError | StockError,
+  ) {
+    super(cause.message);
+    this.name = 'VisitRefusedError';
+  }
+}
+
 /**
  * The one completion command (scheduling, POS and gateway). Refuses a stale or
  * missing revision, rows outside the previewed items, or a warehouse other than
  * the previewed one, before any write. Returns null when the booking is not in
  * this org. A `BookingTransitionError` (closed booking) rolls back too.
  */
-export function completeBooking(
+export async function completeBooking(
   ctx: CoreCtx,
   input: CompleteBookingInput,
 ): Promise<RealizeResult | null> {
+  const [result] = await completeBookings(ctx, [input]);
+  return result ?? null;
+}
+
+/**
+ * `completeBooking` for a visit's services, in one transaction: every service is
+ * locked and checked before the first write, then all complete or none does
+ * (`VisitRefusedError` names the one that refused). Each issue reads the bins the
+ * previous one left, so services sharing an item are counted together. Alone, a
+ * booking keeps its draft + `stockWarning` on a shortage; in a visit a shortage
+ * refuses, unless that service was already completed and only retries its draft.
+ */
+export function completeBookings(
+  ctx: CoreCtx,
+  inputs: readonly CompleteBookingInput[],
+): Promise<(RealizeResult | null)[]> {
+  const visit = inputs.length > 1;
+  const step = async <T>(input: CompleteBookingInput, run: () => Promise<T>): Promise<T> => {
+    try {
+      return await run();
+    } catch (e) {
+      if (
+        visit &&
+        (e instanceof CompletionStaleError ||
+          e instanceof BookingTransitionError ||
+          e instanceof StockError)
+      )
+        throw new VisitRefusedError(input.bookingId, e);
+      throw e;
+    }
+  };
   return withOrgCore(ctx, async (tx) => {
     const guard = await lockStockWrite(tx, ctx);
-    const f = await completionFactsInTx(tx, ctx, input.bookingId, true);
-    if (!f) return null;
-    if (!input.completionRevision || input.completionRevision !== f.revision)
-      throw new CompletionStaleError();
-    const allowed = new Set([...f.open, ...f.defaults].map((r) => r.itemId));
-    if (input.lines?.some((l) => !allowed.has(l.itemId)))
-      throw new CompletionStaleError('a confirmed row is not part of this appointment: reload');
-    if (input.warehouseId && input.warehouseId !== f.warehouseId)
-      throw new CompletionStaleError('the warehouse changed: reload and confirm again');
-    const { booking } = f;
-    if (booking.status !== 'completed')
-      await setBookingStatusInTx(tx, ctx, booking.id, 'completed', { actor: input.actor });
-    const result = await realizeAccrualsInTx(tx, ctx, guard, {
-      source: 'booking',
-      sourceId: booking.id,
-      lines:
-        input.lines ??
-        (f.pendingBasis
-          ? f.open.map((row) => ({
-              itemId: row.itemId,
-              qty: Number(row.qty),
-              qtyConsumption: Number(row.qtyConsumption),
-            }))
-          : null),
-      ...(input.expectedCheckpointItems
-        ? { expectedCheckpointItems: input.expectedCheckpointItems }
-        : {}),
-      warehouseId: f.warehouseId,
-      finProductId: booking.productId,
-      partyId: booking.partyId,
-      note: `Booking: ${booking.title}`,
-      actor: input.actor,
-    });
-    await settleStockWorkInTx(
-      tx,
-      ctx,
-      'booking',
-      booking.id,
-      result.stockWarning ? 'blocked' : 'settled',
-      result.stockWarning?.code ?? null,
-      'booking_accrue',
+    const facts = new Map<CompleteBookingInput, CompletionFacts | null>();
+    // Booking rows in ascending id order, like a sale (`assertLineBookingsInTx`).
+    const byId = [...inputs].sort((a, b) =>
+      a.bookingId.toLowerCase() < b.bookingId.toLowerCase() ? -1 : 1,
     );
-    return result;
+    for (const input of byId)
+      facts.set(input, await step(input, () => confirmedFactsInTx(tx, ctx, input, visit)));
+    const results: (RealizeResult | null)[] = [];
+    for (const input of inputs) {
+      const f = facts.get(input);
+      results.push(
+        f ? await step(input, () => completeConfirmedInTx(tx, ctx, guard, f, input, visit)) : null,
+      );
+    }
+    return results;
   });
+}
+
+type CompletionFacts = NonNullable<Awaited<ReturnType<typeof completionFactsInTx>>>;
+
+/** Locks the booking and checks the confirmation against its current facts; writes nothing. */
+async function confirmedFactsInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  input: CompleteBookingInput,
+  visit: boolean,
+): Promise<CompletionFacts | null> {
+  const f = await completionFactsInTx(tx, ctx, input.bookingId, true);
+  if (!f) {
+    if (visit) throw new CompletionStaleError();
+    return null;
+  }
+  if (!input.completionRevision || input.completionRevision !== f.revision)
+    throw new CompletionStaleError();
+  const allowed = new Set([...f.open, ...f.defaults].map((r) => r.itemId));
+  if (input.lines?.some((l) => !allowed.has(l.itemId)))
+    throw new CompletionStaleError('a confirmed row is not part of this appointment: reload');
+  if (input.warehouseId && input.warehouseId !== f.warehouseId)
+    throw new CompletionStaleError('the warehouse changed: reload and confirm again');
+  return f;
+}
+
+async function completeConfirmedInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  guard: StockWriteGuard,
+  f: CompletionFacts,
+  input: CompleteBookingInput,
+  visit: boolean,
+): Promise<RealizeResult> {
+  const { booking } = f;
+  if (booking.status !== 'completed')
+    await setBookingStatusInTx(tx, ctx, booking.id, 'completed', { actor: input.actor });
+  const result = await realizeAccrualsInTx(tx, ctx, guard, {
+    source: 'booking',
+    sourceId: booking.id,
+    lines:
+      input.lines ??
+      (f.pendingBasis
+        ? f.open.map((row) => ({
+            itemId: row.itemId,
+            qty: Number(row.qty),
+            qtyConsumption: Number(row.qtyConsumption),
+          }))
+        : null),
+    ...(input.expectedCheckpointItems
+      ? { expectedCheckpointItems: input.expectedCheckpointItems }
+      : {}),
+    warehouseId: f.warehouseId,
+    finProductId: booking.productId,
+    partyId: booking.partyId,
+    note: `Booking: ${booking.title}`,
+    actor: input.actor,
+    refuse: visit && booking.status !== 'completed',
+  });
+  await settleStockWorkInTx(
+    tx,
+    ctx,
+    'booking',
+    booking.id,
+    result.stockWarning ? 'blocked' : 'settled',
+    result.stockWarning?.code ?? null,
+    'booking_accrue',
+  );
+  return result;
 }
 
 /**

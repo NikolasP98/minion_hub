@@ -18,7 +18,7 @@ export type ConsumptionCheckpoint = {
 
 export type ConsumptionRow = {
   /** Which visit member this row belongs to — a merged visit's dialog loads
-   *  every member's rows into one list and completes each separately. */
+   *  every member's rows into one list. */
   bookingId: string;
   itemId: string;
   itemName: string;
@@ -84,8 +84,8 @@ export function mergeConsumptionRows<T extends { itemId: string }>(
 
 /**
  * `completionLines`, scoped to one visit member — the merged dialog's row
- * list carries every member's rows tagged with `bookingId` (one `/complete`
- * POST per member), so the split happens here, in one tested place, instead
+ * list carries every member's rows tagged with `bookingId`, so the split into
+ * the one POST's `services` happens here, in one tested place, instead
  * of inline in the component.
  */
 export function completionLinesFor(
@@ -95,17 +95,11 @@ export function completionLinesFor(
   return completionLines(rows.filter((r) => r.bookingId === bookingId));
 }
 
-/**
- * Merges the `/complete` responses of a multi-member visit into one result
- * for the host's `oncompleted`: the first stock warning wins (each is
- * already actionable on its own; concatenating messages would bury it), and
- * one failed `ok` fails the whole merge — same idea as `Promise.all`.
- */
-export function mergeCompleteResults(a: CompleteResult | null, b: CompleteResult): CompleteResult {
-  if (!a) return b;
-  return {
-    ok: a.ok && b.ok,
-    entryId: a.entryId ?? b.entryId,
-    stockWarning: a.stockWarning ?? b.stockWarning,
-  };
-}
+/** 409 of `POST …/complete`; `bookingId` names the refused service of a visit. */
+export type CompleteRefusal = {
+  error?: string;
+  bookingId?: string;
+  reason?: string;
+  message?: string;
+  detail?: { itemId?: string; item?: string; onHand?: number; requested?: number };
+};

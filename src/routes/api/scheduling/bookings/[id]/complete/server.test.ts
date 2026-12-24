@@ -8,7 +8,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
-  completeBooking: vi.fn(),
+  completeBookings: vi.fn(),
   previewCompletion: vi.fn(),
   stockView: true,
 }));
@@ -18,6 +18,14 @@ class FakeBookingTransitionError extends Error {
 }
 class FakeCompletionStaleError extends Error {
   readonly code = 'completion_stale';
+}
+class FakeVisitRefusedError extends Error {
+  constructor(
+    readonly bookingId: string,
+    override readonly cause: Error & { code: string },
+  ) {
+    super(cause.message);
+  }
 }
 
 vi.mock('$server/auth/authorize', () => ({ requireAuth: () => ({ id: 'u1' }) }));
@@ -33,11 +41,13 @@ vi.mock('$server/services/scheduling-bookings.service', () => ({
   BookingTransitionError: FakeBookingTransitionError,
 }));
 vi.mock('$server/services/booking-completion.service', () => ({
-  completeBooking: (...a: unknown[]) => h.completeBooking(...a),
+  completeBookings: (...a: unknown[]) => h.completeBookings(...a),
   previewCompletion: (...a: unknown[]) => h.previewCompletion(...a),
   CompletionStaleError: FakeCompletionStaleError,
+  VisitRefusedError: FakeVisitRefusedError,
 }));
 
+const { StockError } = await import('$server/services/stock.service');
 const { GET, POST } = await import('./+server');
 
 const event = (method: 'GET' | 'POST', body?: unknown) =>
@@ -53,7 +63,7 @@ const event = (method: 'GET' | 'POST', body?: unknown) =>
 beforeEach(() => {
   vi.clearAllMocks();
   h.stockView = true;
-  h.completeBooking.mockResolvedValue({ entry: null, realized: 0, stockWarning: null });
+  h.completeBookings.mockResolvedValue([{ entry: null, realized: 0, stockWarning: null }]);
 });
 
 describe('GET /api/scheduling/bookings/[id]/complete', () => {
@@ -81,21 +91,20 @@ describe('POST /api/scheduling/bookings/[id]/complete', () => {
     const lines = [{ itemId: 'i1', qty: 1, qtyConsumption: 1 }];
     const res = await POST(event('POST', { completionRevision: 'c1.x', lines }));
     expect(res.status).toBe(200);
-    expect(h.completeBooking).toHaveBeenCalledWith(
-      expect.anything(),
+    expect(h.completeBookings).toHaveBeenCalledWith(expect.anything(), [
       expect.objectContaining({ bookingId: 'b1', completionRevision: 'c1.x', lines }),
-    );
+    ]);
   });
 
   it('a stale or missing revision answers 409 completion_stale', async () => {
-    h.completeBooking.mockRejectedValue(new FakeCompletionStaleError('reload'));
+    h.completeBookings.mockRejectedValue(new FakeCompletionStaleError('reload'));
     const res = await POST(event('POST', {}));
     expect(res.status).toBe(409);
     expect(await res.json()).toEqual({ error: 'completion_stale', message: 'reload' });
   });
 
   it('a no-show booking answers 409 invalid_transition', async () => {
-    h.completeBooking.mockRejectedValue(
+    h.completeBookings.mockRejectedValue(
       new FakeBookingTransitionError('booking is no_show; it cannot become completed'),
     );
     const res = await POST(event('POST', { completionRevision: 'c1.x' }));
@@ -107,9 +116,59 @@ describe('POST /api/scheduling/bookings/[id]/complete', () => {
   });
 
   it('an unexpected failure is not reported as success', async () => {
-    h.completeBooking.mockRejectedValue(new Error('connection reset'));
+    h.completeBookings.mockRejectedValue(new Error('connection reset'));
     await expect(POST(event('POST', { completionRevision: 'c1.x' }))).rejects.toThrow(
       'connection reset',
     );
+  });
+
+  const ids = ['10000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000002'];
+  const visit = (services: unknown[], id = ids[0]) =>
+    POST({ ...(event('POST', { services }) as object), params: { id } } as never);
+
+  it('a visit reaches the command as one call', async () => {
+    const res = await visit(ids.map((bookingId) => ({ bookingId, completionRevision: 'c1.x' })));
+    expect(res.status).toBe(200);
+    expect(h.completeBookings).toHaveBeenCalledOnce();
+    expect(h.completeBookings.mock.calls[0]![1]).toEqual(
+      ids.map((bookingId) => expect.objectContaining({ bookingId, completionRevision: 'c1.x' })),
+    );
+  });
+
+  it('refuses a service listed twice, none, or a visit without the booking of the path', async () => {
+    const one = { bookingId: ids[0], completionRevision: 'c1.x' };
+    await expect(visit([one, one])).rejects.toMatchObject({ status: 400 });
+    await expect(visit([])).rejects.toMatchObject({ status: 400 });
+    await expect(visit([one], ids[1])).rejects.toMatchObject({ status: 400 });
+    expect(h.completeBookings).not.toHaveBeenCalled();
+  });
+
+  it('a shortage names the service, with stock figures only for a stock reader', async () => {
+    const details = { itemId: 'i1', item: 'Syringe', onHand: 2, requested: 3 };
+    h.completeBookings.mockRejectedValue(
+      new FakeVisitRefusedError(
+        ids[1]!,
+        new StockError('insufficient stock: 2 available', 'negative_stock', details),
+      ),
+    );
+    const services = ids.map((bookingId) => ({ bookingId, completionRevision: 'c1.x' }));
+    const refusal = { error: 'completion_blocked', bookingId: ids[1], reason: 'negative_stock' };
+    const shown = await visit(services);
+    expect(shown.status).toBe(409);
+    expect(await shown.json()).toEqual({
+      ...refusal,
+      message: 'insufficient stock: 2 available',
+      detail: details,
+    });
+    h.stockView = false;
+    expect(await (await visit(services)).json()).toEqual(refusal);
+  });
+
+  it('a count posted since the dialog opened asks for a reload', async () => {
+    h.completeBookings.mockRejectedValue(
+      new FakeVisitRefusedError(ids[1]!, new StockError('count changed', 'checkpoint_changed')),
+    );
+    const res = await visit(ids.map((bookingId) => ({ bookingId, completionRevision: 'c1.x' })));
+    expect(await res.json()).toEqual({ error: 'completion_stale', bookingId: ids[1] });
   });
 });
