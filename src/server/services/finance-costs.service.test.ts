@@ -33,6 +33,7 @@ import {
   listCosts,
   resultForPeriod,
   saveCostTypes,
+  setSalesSource,
   updateCost,
   voidCost,
   type CostInput,
@@ -115,13 +116,15 @@ beforeAll(async () => {
     create table fin_invoices (
       id text primary key default gen_random_uuid()::text, org_id text, client_id text,
       client_doc_number text, issued_at timestamptz, shadowed boolean not null default false,
-      status text, currency text, total numeric, subtotal numeric, discount numeric, tax numeric
+      status text, currency text, total numeric, subtotal numeric, discount numeric, tax numeric,
+      provider_ref text
     );
     create table fin_invoice_items (invoice_id text, total numeric);
     create table stk_entries (id text primary key, type text);
     create table stk_ledger (entry_id text, org_id text, value_delta numeric, posted_at timestamptz);
     create table pos_tickets (org_id text, status text, invoice_provider_ref text,
-      submitted_at timestamptz, voided_at timestamptz);
+      submitted_at timestamptz, voided_at timestamptz, total numeric not null default 118,
+      currency text not null default 'PEN');
     create table doc_audit_log (
       id uuid default gen_random_uuid(), org_id text, ref_type text, ref_id uuid, actor_id uuid,
       actor_name text, simulation_role_key text, simulation_generation bigint, op text,
@@ -132,9 +135,8 @@ beforeAll(async () => {
     grant usage on schema public to app_ledger;
     grant all on all tables in schema public to app_ledger;
   `);
-  await db.exec(
-    readFileSync(path.resolve('supabase/migrations/20261224120000_fin_costs.sql'), 'utf8'),
-  );
+  for (const migration of ['20261224120000_fin_costs', '20261224180000_fin_sales_source'])
+    await db.exec(readFileSync(path.resolve(`supabase/migrations/${migration}.sql`), 'utf8'));
 });
 
 beforeEach(async () => {
@@ -449,4 +451,150 @@ it('leaves the finance summary other screens read exactly as it was', async () =
   await add(rent);
   configureCache({ backend: new MemoryBackend(), namespace: `finance-costs-${Math.random()}` });
   expect(await read()).toEqual(before);
+});
+
+describe('the source of sales', () => {
+  const TILL = { from: '2026-03', source: 'till' as const, taxRate: 0.18 };
+  const choose = (
+    source: 'till' | 'invoices',
+    from: string,
+    expected: Parameters<typeof setSalesSource>[1]['expected'] = [],
+    tillOn = true,
+  ) => setSalesSource(ctx, { source, from, expected }, tillOn, actor);
+  const audits = async () =>
+    (await db.query(`select changes from doc_audit_log where ref_type = 'fin_sales_source'`)).rows;
+
+  /** Invoiced and rung up, in February and in March. */
+  async function bothSources() {
+    await sale('2026-02-10', 590, 90);
+    await sale('2026-03-12', 1000, 152.54);
+    await ticket('2026-02-10', null);
+    await ticket('2026-03-12', null);
+    await material('2026-02-10', 5);
+    await material('2026-03-12', 7);
+  }
+
+  it('changes nothing for an organization that chooses nothing', async () => {
+    await bothSources();
+    await add(rent);
+    const before = await result('2026-02-01', '2026-03-31');
+    expect(before).toMatchObject({
+      sales: 1590,
+      tax: 242.54,
+      materials: 12,
+      result: 1590 - 242.54 - 12 - 3100,
+      unlinkedTillSales: 2,
+      cancelledTillSales: 0,
+      unlinkedInvoices: 0,
+      salesSource: [],
+      parts: [{ from: '2026-02-01', to: '2026-03-31', source: 'invoices' }],
+    });
+    // Another organization's choice is not this one's.
+    await setSalesSource(other, { source: 'till', from: '2026-02', expected: [] }, true, actor);
+    expect(await result('2026-02-01', '2026-03-31')).toEqual(before);
+  });
+
+  it('reads only the till in a till month and only the invoices before it', async () => {
+    await bothSources();
+    expect(await choose('till', '2026-03')).toEqual([TILL]);
+    expect(await result('2026-03-12')).toMatchObject({
+      sales: 118,
+      tax: 18,
+      materials: 7,
+      result: 93,
+      unlinkedTillSales: 0,
+      unlinkedInvoices: 1,
+    });
+    expect(await result('2026-02-10')).toMatchObject({ sales: 590, tax: 90, result: 495 });
+  });
+
+  it('adds both sources over a change, with the materials once', async () => {
+    await bothSources();
+    await choose('till', '2026-03');
+    expect(await result('2026-02-01', '2026-03-31')).toMatchObject({
+      sales: 708,
+      tax: 108,
+      materials: 12,
+      result: 588,
+      unlinkedTillSales: 1,
+      unlinkedInvoices: 1,
+      parts: [
+        { from: '2026-02-01', to: '2026-02-28', source: 'invoices' },
+        { from: '2026-03-01', to: '2026-03-31', source: 'till', taxRate: 0.18 },
+      ],
+    });
+  });
+
+  it('gives a business without invoices its result, and 0.00 on a day without sales', async () => {
+    await ticket('2026-03-12', null);
+    await add(rent);
+    expect((await result('2026-03-12')).state).toBe('no_sales_source');
+    await choose('till', '2026-03');
+    expect(await result('2026-03-12')).toMatchObject({ state: 'ready', sales: 118, result: 0 });
+    expect(await result('2026-03-15')).toMatchObject({ state: 'ready', sales: 0, result: -100 });
+    expect((await result('2026-02-01', '2026-03-31')).state).toBe('no_sales_source');
+  });
+
+  it('shows no result for a till month while the till is off', async () => {
+    await bothSources();
+    await expect(choose('till', '2026-03', [], false)).rejects.toMatchObject({ code: 'till_off' });
+    await choose('till', '2026-03');
+    expect((await result('2026-03-12', '2026-03-12', { pos: false })).state).toBe('till_off');
+    expect((await result('2026-02-10', '2026-02-10', { pos: false })).state).toBe('ready');
+    await expect(choose('invoices', '2026-03', [TILL], false)).resolves.toEqual([]);
+  });
+
+  it('refuses a choice that changes a closed month, and names it', async () => {
+    await close('2026-03');
+    await expect(choose('till', '2026-02')).rejects.toMatchObject({
+      code: 'period_locked',
+      month: '2026-03',
+    });
+    expect(await audits()).toEqual([]);
+    const april = { ...TILL, from: '2026-04' };
+    await expect(choose('till', '2026-04')).resolves.toEqual([april]);
+  });
+
+  it('refuses a choice over a list that changed in the meantime', async () => {
+    await choose('till', '2026-03');
+    await expect(choose('invoices', '2026-04')).rejects.toMatchObject({ code: 'stale' });
+    expect((await result('2026-04-01')).salesSource).toEqual([TILL]);
+  });
+
+  it('takes the next month at most, in the time zone of the organization', async () => {
+    // Still April in Lima, already May in UTC.
+    vi.setSystemTime(new Date('2026-05-01T03:00:00Z'));
+    const invalid = { code: 'invalid_source' };
+    for (const month of ['2026-06', '2026-13', '2026-3', ''])
+      await expect(choose('till', month)).rejects.toMatchObject(invalid);
+    await expect(choose('till', '2026-05')).resolves.toHaveLength(1);
+  });
+
+  it('keeps the tax rate of the choice, with or without a settings row', async () => {
+    await ticket('2026-03-12', null);
+    await choose('till', '2026-03');
+    await db.query(`update fin_settings set tax_rate = 0`);
+    expect(await result('2026-03-12')).toMatchObject({ tax: 18, taxRate: 0 });
+    await choose('till', '2026-03', [TILL]);
+    expect((await result('2026-03-12')).tax).toBe(0);
+  });
+
+  it('records who chose, before and after, and nothing for the same choice', async () => {
+    await choose('till', '2026-03');
+    await choose('till', '2026-04', [TILL]);
+    await choose('invoices', '2026-03', [TILL]);
+    expect(await audits()).toEqual([
+      { changes: [{ field: 'salesSource', label: 'salesSource', old: [], new: [TILL] }] },
+      { changes: [{ field: 'salesSource', label: 'salesSource', old: [TILL], new: [] }] },
+    ]);
+    const { rows } = await db.query(`select sales_source from fin_settings`);
+    expect(rows).toEqual([{ sales_source: null }]);
+  });
+
+  it('fails on a stored value it cannot read', async () => {
+    await db.query(`insert into fin_settings (org_id, sales_source) values ($1, '["till"]')`, [
+      ORG,
+    ]);
+    await expect(result('2026-03-12')).rejects.toThrow('sales source');
+  });
 });

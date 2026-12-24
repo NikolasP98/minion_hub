@@ -426,8 +426,25 @@ describe.skipIf(!dbUrl)('QA seed matrix contract', () => {
     expect(stock.used).toBe(8_000);
     const [costs] = await sql<{ total: number }[]>`
       select sum(amount)::float8 as total from fin_costs
-      where org_id = ${ORG_BUSINESS} and voided_at is null`;
+      where org_id = ${ORG_BUSINESS} and voided_at is null and covers_from = '2026-03-01'`;
     expect(costs.total).toBe(9_703);
+  });
+
+  it('May 2026 holds the worked example of the result with sales from the till', async () => {
+    const day = (date: string) => sql`(${date + 'T00:00:00-05:00'}::timestamptz)`;
+    const on = async (date: string, next: string) => {
+      const [row] = await sql<{ sales: number; used: number }[]>`select
+        (select coalesce(sum(total), 0)::float8 from pos_tickets
+          where org_id = ${ORG_BUSINESS} and voided_at is null
+            and submitted_at >= ${day(date)} and submitted_at < ${day(next)}) as sales,
+        (select -sum(l.value_delta)::float8 from stk_ledger l
+          join stk_entries e on e.id = l.entry_id and e.type = 'issue'
+          where l.org_id = ${ORG_BUSINESS}
+            and l.posted_at >= ${day(date)} and l.posted_at < ${day(next)}) as used`;
+      return row;
+    };
+    expect(await on('2026-05-12', '2026-05-13')).toEqual({ sales: 1_062, used: 250 });
+    expect(await on('2026-05-14', '2026-05-15')).toEqual({ sales: 0, used: -20 });
   });
 
   it('re-running the seed is idempotent (zero new rows)', async () => {

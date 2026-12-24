@@ -5,6 +5,7 @@ import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import {
   finCosts,
   finCostTypeSettings,
+  finSalesSourceSettings,
   finSettings,
   type FinCost,
 } from '$server/db/pg-finance-schema';
@@ -29,18 +30,42 @@ import {
 } from '$lib/finance/cost-types';
 import { DEFAULT_FINANCE_CURRENCY } from '$lib/finance/defaults';
 import { resolvePeriodWindow } from '$lib/finance/period';
+import { netAfterDeductions } from '$lib/finance/revenue-metrics';
+import {
+  chooseSource,
+  closedMonthSwitched,
+  cutWindow,
+  isMonth,
+  readSalesSource,
+  type SalesSource,
+  type SourceEntry,
+  type SourcePart,
+} from '$lib/finance/sales-source';
 import { effectiveModuleEnabled, type ModuleStates } from '$lib/modules/availability';
 import type { OrgKind } from '$lib/org-kind';
-import { instantDateKey } from '$lib/time/zoned';
+import { dateKeyAddMonths, instantDateKey } from '$lib/time/zoned';
 import { computeChanges, listEntityTimeline, recordAuditInTx } from './activity.service';
 import { nextWriteTimestamp, staleGuard } from './errors';
-import { financeDataSpan, financeSummary, getFinSettings } from './finance.service';
+import {
+  DEFAULT_FIN_SETTINGS,
+  financeDataSpan,
+  financeSummary,
+  getFinSettings,
+} from './finance.service';
+import { tillSales } from './pos/till-sales';
 import { lockStockWrite } from './stock.service';
 
 /** Operating costs and the result they lead to (meta spec 214). Callers check the permission. */
 
 export type CostErrorCode =
-  'invalid_cost' | 'invalid_types' | 'type_in_use' | 'period_locked' | 'stale' | 'not_found';
+  | 'invalid_cost'
+  | 'invalid_types'
+  | 'invalid_source'
+  | 'type_in_use'
+  | 'period_locked'
+  | 'stale'
+  | 'till_off'
+  | 'not_found';
 
 export class CostError extends Error {
   constructor(
@@ -365,9 +390,71 @@ export async function saveCostTypes(
   });
 }
 
+async function readSource(tx: CoreTx, orgId: string): Promise<SourceEntry[]> {
+  const [row] = await tx
+    .select({ salesSource: finSalesSourceSettings.salesSource })
+    .from(finSalesSourceSettings)
+    .where(eq(finSalesSourceSettings.orgId, orgId))
+    .limit(1);
+  return readSalesSource(row?.salesSource);
+}
+
+export interface SalesSourceInput {
+  source: SalesSource;
+  /** 'YYYY-MM', at most the next month. */
+  from: string;
+  /** The list the person saw. */
+  expected: readonly SourceEntry[];
+}
+
+/** Takes the sales of the result from the till or the invoices, from a month on. */
+export async function setSalesSource(
+  ctx: CoreCtx,
+  { source, from, expected }: SalesSourceInput,
+  tillOn: boolean,
+  actor: CostActor,
+): Promise<SourceEntry[]> {
+  return withOrgCore(ctx, async (tx) => {
+    // Closing a month takes the same lock, so no month closes between the check and the write.
+    await lockStockWrite(tx, ctx);
+    const [row] = await tx
+      .select({ taxRate: finSettings.taxRate, timezone: finSettings.timezone })
+      .from(finSettings)
+      .where(eq(finSettings.orgId, ctx.tenantId))
+      .limit(1);
+    const settings = row ?? DEFAULT_FIN_SETTINGS;
+    const thisMonth = monthOf(instantDateKey(new Date(), settings.timezone));
+    if (!isMonth(from) || from > monthOf(dateKeyAddMonths(`${thisMonth}-01`, 1)!))
+      throw new CostError('the first month can be the next month at most', 'invalid_source');
+    if (source === 'till' && !tillOn) throw new CostError('the till is switched off', 'till_off');
+
+    const before = await readSource(tx, ctx.tenantId);
+    if (JSON.stringify(before) !== JSON.stringify(expected))
+      throw new CostError('the source of sales changed in the meantime', 'stale');
+    const next = chooseSource(before, source, from, Number(settings.taxRate));
+    const month = closedMonthSwitched(before, next, await closedMonths(tx, ctx.tenantId));
+    if (month) throw new CostError(`the month ${month} is closed`, 'period_locked', month);
+
+    if (JSON.stringify(before) === JSON.stringify(next)) return next;
+    const salesSource = next.length > 0 ? next : null;
+    await tx
+      .insert(finSalesSourceSettings)
+      .values({ orgId: ctx.tenantId, salesSource })
+      .onConflictDoUpdate({ target: finSalesSourceSettings.orgId, set: { salesSource } });
+    await recordAuditInTx(tx, ctx, {
+      refType: 'fin_sales_source',
+      refId: ctx.tenantId,
+      changes: [{ field: 'salesSource', label: 'salesSource', old: before, new: next }],
+      actor,
+    });
+    return next;
+  });
+}
+
 async function readWindow(ctx: CoreCtx, window: DayRange) {
   return withOrgCore(ctx, async (tx) => {
     const types = await readTypes(tx, ctx.tenantId);
+    const salesSource = await readSource(tx, ctx.tenantId);
     const rows = await tx
       .select()
       .from(finCosts)
@@ -379,7 +466,7 @@ async function readWindow(ctx: CoreCtx, window: DayRange) {
         ),
       )
       .orderBy(asc(finCosts.coversFrom), asc(finCosts.createdAt), asc(finCosts.id));
-    return { types, rows };
+    return { types, salesSource, rows };
   });
 }
 
@@ -392,7 +479,7 @@ export async function listCosts(ctx: CoreCtx, window: DayRange): Promise<CostVie
 async function costsForPeriod(ctx: CoreCtx, window: DayRange) {
   const settings = await getFinSettings(ctx);
   const today = instantDateKey(new Date(), settings.timezone);
-  const { types, rows } = await readWindow(ctx, window);
+  const { types, salesSource, rows } = await readWindow(ctx, window);
   const until = window.to < today ? window.to : today;
   const inResult = rows.filter((row) => !row.voidedAt && row.currency === settings.currency);
   const shares = new Map(
@@ -406,11 +493,24 @@ async function costsForPeriod(ctx: CoreCtx, window: DayRange) {
     settings,
     today,
     types,
+    salesSource,
     inResult,
     shares,
     costs: rows.map((row) => toView(row, shares.get(row.id)?.now ?? 0)),
   };
 }
+
+/** What one part of the window adds. Each source fills its own counts. */
+const NOTHING = {
+  net: 0,
+  tax: 0,
+  otherInvoiceCurrencies: [] as string[],
+  unlinkedTillSales: 0,
+  voidedTillSales: 0,
+  cancelledTillSales: 0,
+  otherCurrencyTillSales: 0,
+  unlinkedInvoices: 0,
+};
 
 export async function resultForPeriod(
   ctx: CoreCtx,
@@ -418,14 +518,36 @@ export async function resultForPeriod(
   kind: OrgKind | null | undefined,
   moduleStates: ModuleStates,
 ) {
-  const { settings, today, types, inResult, shares, costs } = await costsForPeriod(ctx, window);
+  const { settings, today, types, salesSource, inResult, shares, costs } = await costsForPeriod(
+    ctx,
+    window,
+  );
   const { currency, timezone } = settings;
   // The same instants as the Finances overview, so both pages show the same sales.
-  const period = resolvePeriodWindow({ ...window, bucket: 'month' }, timezone);
-  const [summary, span, checks] = await Promise.all([
-    financeSummary(ctx, period, kind, moduleStates),
+  const instants = (days: DayRange) =>
+    resolvePeriodWindow({ from: days.from, to: days.to, bucket: 'month' }, timezone);
+  const parts = cutWindow(salesSource, window);
+  const tillOn = effectiveModuleEnabled(kind, moduleStates, 'pos');
+  const hasTill = parts.some((part) => part.source === 'till');
+  // The whole window gives the materials, and with one source of invoices the sales as well.
+  const whole = financeSummary(ctx, instants(window), kind, moduleStates);
+  const partSales = async (part: SourcePart): Promise<typeof NOTHING> => {
+    const period = instants(part);
+    const [from, to] = [period.from!, period.to!];
+    if (part.source === 'till')
+      return tillOn
+        ? { ...NOTHING, ...(await tillSales(ctx, from, to, currency, part.taxRate!)) }
+        : NOTHING;
+    const [invoiced, checks] = await Promise.all([
+      parts.length === 1 ? whole : financeSummary(ctx, period, kind, moduleStates),
+      salesChecks(ctx, from, to, currency),
+    ]);
+    return { ...NOTHING, net: invoiced.totalNet, tax: invoiced.totalTax, ...checks };
+  };
+  const [summary, span, sales] = await Promise.all([
+    whole,
     financeDataSpan(ctx, timezone),
-    salesChecks(ctx, period.from!, period.to!, currency),
+    Promise.all(parts.map(partSales)),
   ]);
 
   const sum = (values: Iterable<number>) => [...values].reduce((total, value) => total + value, 0);
@@ -440,25 +562,39 @@ export async function resultForPeriod(
   const fixed = totalOf('fixed');
   const variable = totalOf('variable');
 
+  const total = (key: Exclude<keyof typeof NOTHING, 'otherInvoiceCurrencies'>) =>
+    sum(sales.map((part) => part[key]));
+  const net = total('net');
+  const tax = total('tax');
+  /** Nothing to show: not started yet, the till is off, or Finances holds no invoice at all. */
+  const state = () => {
+    if (window.from > today) return 'future' as const;
+    if (hasTill && !tillOn) return 'till_off' as const;
+    if (parts.some((part) => part.source === 'invoices') && !span.min)
+      return 'no_sales_source' as const;
+    return 'ready' as const;
+  };
+
   return {
     ...window,
     today,
     timezone,
     currency,
-    /** `future`: nothing has happened yet. `no_sales_source`: Finances holds no invoice at all. */
-    state:
-      window.from > today
-        ? ('future' as const)
-        : span.min
-          ? ('ready' as const)
-          : ('no_sales_source' as const),
-    sales: summary.totalNet,
-    tax: summary.totalTax,
+    state: state(),
+    /** Where the sales of these days come from, part by part. */
+    parts,
+    /** Every choice, for the form. Empty = invoices for every month. */
+    salesSource,
+    tillOn,
+    /** What a till chosen now would use as the tax inside its prices. */
+    taxRate: settings.taxRate,
+    sales: net,
+    tax,
     /** null = Stock is off, so materials are not counted. */
     materials: effectiveModuleEnabled(kind, moduleStates, 'stock') ? summary.totalCogs : null,
     fixed: money(fixed),
     variable: money(variable),
-    result: money(cents(summary.netRevenue) - fixed - variable),
+    result: money(cents(netAfterDeductions(net, tax, summary.totalCogs)) - fixed - variable),
     stillToCome: money(sum([...shares.values()].map((share) => share.later))),
     byType: typeTotals.map((type) => ({ ...type, amount: money(type.amount) })),
     coverage: types
@@ -473,7 +609,14 @@ export async function resultForPeriod(
         ),
       })),
     days: daysBetween(window.from, window.to),
-    ...checks,
+    otherInvoiceCurrencies: [
+      ...new Set(sales.flatMap((part) => part.otherInvoiceCurrencies)),
+    ].sort(),
+    unlinkedTillSales: total('unlinkedTillSales'),
+    voidedTillSales: total('voidedTillSales'),
+    cancelledTillSales: total('cancelledTillSales'),
+    otherCurrencyTillSales: total('otherCurrencyTillSales'),
+    unlinkedInvoices: total('unlinkedInvoices'),
     types,
     costs,
   };

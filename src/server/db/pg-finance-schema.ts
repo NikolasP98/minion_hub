@@ -319,6 +319,12 @@ export const finCostTypeSettings = pgTable('fin_settings', {
   costTypes: jsonb('cost_types'), // null = the default types
 });
 
+/** `fin_settings.sales_source`, mapped apart from `finSettings` for the same reason. */
+export const finSalesSourceSettings = pgTable('fin_settings', {
+  orgId: text('org_id').primaryKey(),
+  salesSource: jsonb('sales_source'), // null = invoices for every month
+});
+
 /**
  * Personal-finance statement imports (WP4, R4/R5 of the personal-org spec).
  * NEW tables — deliberately separate from fin_invoices (a sales document, not
