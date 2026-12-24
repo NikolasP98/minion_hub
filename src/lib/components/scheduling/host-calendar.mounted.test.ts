@@ -77,6 +77,17 @@ describe('BookingCalendar for a host that filters by day or asks for a time', ()
     expect(onslot).toHaveBeenCalledWith(FIXTURE_DAY, '15:00', null);
   });
 
+  it('a time that runs into closed hours is not offered; one that ends as they start is', () => {
+    const closure = { id: 'c1', groupId: 'g1', groupSize: 1, reason: 'Viaje' };
+    calendar({
+      openSlots: SLOTS,
+      onslot: vi.fn(),
+      closures: [{ ...closure, start: at('11:00'), end: at('15:30') }],
+    });
+    expect(screen.getByRole('button', { name: /10:00$/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /15:00$/ })).toBeNull();
+  });
+
   it('the picked time is drawn, and the view switcher can go', () => {
     const { container } = calendar({ pickedSlot: SLOTS[0], features: { viewSwitcher: false } });
     expect(container.querySelectorAll('.picked-slot')).toHaveLength(1);

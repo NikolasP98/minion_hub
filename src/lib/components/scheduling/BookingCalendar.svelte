@@ -201,6 +201,7 @@
     type CalendarResource,
     type CalendarView,
     type SoldProduct,
+    closureOver,
   } from './calendar-window';
   import {
     dayAt,
@@ -349,7 +350,8 @@
     onday?: (day: string) => void;
     /** The day whose name reads as pressed and whose column is tinted. */
     selectedDay?: string | null;
-    /** Free times drawn as buttons in the week grid; pressing one reports it through `onslot`. */
+    /** Free times drawn as buttons in the week grid; pressing one reports it through `onslot`.
+     *  A time that runs into one of `closures` is not offered. */
     openSlots?: readonly { start: string; end: string }[];
     /** The time picked so far, drawn over the grid. */
     pickedSlot?: { start: string; end: string } | null;
@@ -2360,7 +2362,9 @@
   /** Free times of a column. Each is as tall as the step to the next one, so an hour-long service
    *  offered every 15 minutes reads as four targets and not as four overlapping hours. */
   function slotBands(col: Column): { start: string; time: string; top: number; height: number }[] {
-    const own = openSlots.filter((slot) => dayOf(slot.start) === col.day);
+    const own = openSlots.filter(
+      (slot) => dayOf(slot.start) === col.day && !closureOver(closures, slot),
+    );
     return own.flatMap((slot, i) => {
       const a = minutesOf(slot.start);
       const next = own[i + 1] ? minutesOf(own[i + 1].start) : Infinity;

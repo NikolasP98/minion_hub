@@ -339,3 +339,13 @@ export interface CalendarClosure {
   end: string;
   reason: string;
 }
+
+/** The closure a time span runs into, if any. One that only touches its edge does not count. */
+export function closureOver(
+  closures: readonly CalendarClosure[],
+  span: { start: string; end: string } | null,
+): CalendarClosure | null {
+  if (!span) return null;
+  const [from, to] = [Date.parse(span.start), Date.parse(span.end)];
+  return closures.find((c) => from < Date.parse(c.end) && to > Date.parse(c.start)) ?? null;
+}

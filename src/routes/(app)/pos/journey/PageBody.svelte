@@ -14,6 +14,7 @@
   import { canAct, canViewPath } from '$lib/access/can.svelte';
   import {
     Badge,
+    Banner,
     Button,
     EmptyState,
     MorphPanel,
@@ -33,6 +34,7 @@
   import {
     calendarLoadDays,
     calendarWindowScope,
+    closureOver,
   } from '$lib/components/scheduling/calendar-window';
   import JourneySteps from '$lib/components/scheduling/journey/JourneySteps.svelte';
   import JourneyThread from '$lib/components/scheduling/journey/JourneyThread.svelte';
@@ -263,6 +265,8 @@
   let pick = $state<{ day: string; time: string } | null>(null);
   let freeSlots = $state<{ start: string; end: string }[]>([]);
   let pickedSlot = $state<{ start: string; end: string } | null>(null);
+  /** Closed hours are never offered, but staff may still press one: say so, do not refuse. */
+  const closedHere = $derived(closureOver(cal.closures, pickedSlot));
   function startAdd(prefill: Partial<Add> = {}) {
     bookingId = null;
     unbooked = null;
@@ -341,6 +345,9 @@
       </header>
       {#if add}
         <div class="card-body">
+          {#if closedHere}
+            <Banner tone="danger">{m.cal_closure_warning({ reason: closedHere.reason })}</Banner>
+          {/if}
           {#key add}
             <AppointmentForm
               eventTypes={data.eventTypes}
