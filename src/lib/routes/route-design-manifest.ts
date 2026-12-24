@@ -527,6 +527,7 @@ export const ROUTE_DESIGN_MANIFEST: readonly RouteDesignMeta[] = [
   screen('/scheduling/settings', 'Scheduling settings', 'scheduling-pos', 'form-settings'),
   screen('/pos/accounts', 'POS client accounts', 'scheduling-pos', 'collection'),
   screen('/pos/appointments', 'POS appointments', 'scheduling-pos', 'workspace-editor'),
+  screen('/pos/journey', 'Appointment journey (test)', 'scheduling-pos', 'workspace-editor'),
   screen('/pos/appointments/new', 'New appointment', 'scheduling-pos', 'form-settings'),
   screen('/pos/catalog', 'POS catalog', 'scheduling-pos', 'collection'),
   screen('/pos/catalog/new', 'New catalog item', 'scheduling-pos', 'form-settings'),

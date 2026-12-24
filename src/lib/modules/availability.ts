@@ -112,7 +112,7 @@ export const MODULE_MANIFEST = {
   // (pos/appointments/+page.server.ts:17, bothEnabled(ctx,'pos','scheduling')).
   // No own toggleId/kinds — isModuleAvailable composes them from `requires`.
   posAppointments: {
-    appPrefixes: ['/pos/appointments'],
+    appPrefixes: ['/pos/appointments', '/pos/journey'],
     requires: ['pos', 'scheduling'],
   },
 } as const satisfies Record<string, ModuleAvailability>;

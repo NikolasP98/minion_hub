@@ -99,7 +99,10 @@
   import { matchEventTypes, sequentialSlots } from '$lib/components/pos/pending-schedule';
   import { instantDateKey } from '$lib/time/zoned';
   import { resolveCalendarInstant } from '$lib/components/scheduling/calendar-time';
-  import { dispatchSellChargeHandoff } from '$lib/components/pos/sell-charge-handoff';
+  import {
+    appointmentChargeInput,
+    dispatchSellChargeHandoff,
+  } from '$lib/components/pos/sell-charge-handoff';
   import VoidRefundChoice, { type RefundChoice } from '$lib/components/pos/VoidRefundChoice.svelte';
   import { refusalBody, refusalMessage } from '$lib/components/scheduling/kit/write-refusal';
 
@@ -472,6 +475,7 @@
   const gotoItems = $derived(
     getAreaItems('pos', {
       schedulingEnabled: page.data.schedulingEnabled,
+      appointmentJourney: page.data.appointmentJourney,
       navConfig: navConfig(),
       posPendingWork: posPendingWork(),
     }).filter((i) => canViewPath(i.href)),
@@ -775,37 +779,7 @@
         actorId: page.data.user.id,
         orgId: page.data.activeOrgId ?? '',
       },
-      input: {
-        // One line per service the tray offered (a visit member carries no
-        // product of its own, so the event type's catalog product prices it
-        // — the same lookup the single-booking charge always did), plus one
-        // per unpaid product line (spec 2026-10-10-hub-catalog-service-
-        // unification §Slice 4) — `kind`/`qty` default to service/1 when
-        // omitted, which is exactly what a service line is.
-        lines: [
-          ...event.lines.map((l) => {
-            const et = data.eventTypes.find((e) => e.id === l.eventTypeId);
-            return {
-              bookingId: l.bookingId,
-              productId: l.productId ?? et?.productId ?? null,
-              title: l.title || (et?.title ?? ''),
-            };
-          }),
-          ...(event.products ?? []).map((p) => ({
-            bookingId: p.bookingId,
-            productId: p.productId,
-            title: p.title,
-            kind: 'product' as const,
-            qty: p.qty,
-          })),
-        ],
-        partyId: event.partyId,
-        customerName: event.booking.attendeeName ?? null,
-        phone: event.booking.attendeePhone ?? null,
-        // An instalment plan already covers the treatment → the till charges
-        // the next instalment, not the full price again.
-        planId,
-      },
+      input: appointmentChargeInput(event, planId, data.eventTypes),
       navigate: () => void goto('/pos/sell'),
       onStorageFailure: () => toastError(m.pos_booking_handoff_storage_failed()),
     });

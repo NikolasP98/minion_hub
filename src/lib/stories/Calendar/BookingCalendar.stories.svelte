@@ -287,6 +287,21 @@
   }}
 />
 
+<!-- For a host that filters by day and asks for a time: day names toggle, free times are buttons. -->
+<Story
+  name="Day filter and free times"
+  args={{
+    onday: fn(),
+    selectedDay: DAYS[1],
+    openSlots: [
+      { start: iso(DAYS[3], '14:00'), end: iso(DAYS[3], '15:00') },
+      { start: iso(DAYS[3], '15:00'), end: iso(DAYS[3], '16:00') },
+    ],
+    pickedSlot: { start: iso(DAYS[4], '14:00'), end: iso(DAYS[4], '15:00') },
+    features: { viewSwitcher: false },
+  }}
+/>
+
 <Story name="Tall hours (120 px/h, 06–23)" args={{ pxPerHour: 120, startHour: 6, endHour: 23 }} />
 
 <!-- Responsive: toolbar controls grow to touch size below 768px; day columns squeeze and truncate. -->

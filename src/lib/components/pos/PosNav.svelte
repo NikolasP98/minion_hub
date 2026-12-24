@@ -13,6 +13,7 @@
   const items = $derived(
     getAreaItems('pos', {
       schedulingEnabled: page.data.schedulingEnabled,
+      appointmentJourney: page.data.appointmentJourney,
       navConfig: navConfig(),
       posPendingWork: posPendingWork(),
     }).filter((i) => canViewPath(i.href)),

@@ -56,7 +56,8 @@
   } from '$lib/services/actions/mutations';
   import { syncPreferenceToServer } from '$lib/state/ui/preference-sync.svelte';
   import * as m from '$lib/paraglide/messages';
-  import { formatMoney, formatTime } from '$lib/utils/format';
+  import { checkedZonedDayWindow, instantDateKey } from '$lib/time/zoned';
+  import { formatDate, formatMoney, formatTime } from '$lib/utils/format';
   import { todayIn } from './calendar-window';
   import { resolveCalendarInstant, schedulingSlotWindow } from './calendar-time';
   import { serviceColumns } from './service-picker-columns';
@@ -114,6 +115,16 @@
      *  team override, a slot, or moved off the prefilled day — so a host
      *  dialog (`Sheet`'s `dirty` prop) can guard an accidental dismiss. */
     dirty?: boolean;
+    /** The host shows the free times itself (its own calendar) for these days. The form then
+     *  offers no day field or slot grid: it reports `freeSlots` and takes the time from `pick`. */
+    slotRange?: { from: string; to: string } | null;
+    /** The time pressed on the host's calendar. A time outside the free slots needs an explicit
+     *  team member and the override tick, exactly like a typed one. */
+    pick?: { day: string; time: string } | null;
+    /** Bindable, out: the free slots of `slotRange` for the picked service. */
+    freeSlots?: { start: string; end: string }[];
+    /** Bindable, out: the time the form would book now, for the host's calendar to draw. */
+    pickedSlot?: { start: string; end: string } | null;
   }
 
   let {
@@ -139,6 +150,10 @@
     onbooked,
     oncancel,
     dirty = $bindable(false),
+    slotRange = null,
+    pick = null,
+    freeSlots = $bindable([]),
+    pickedSlot = $bindable(null),
   }: Props = $props();
 
   const localToday = untrack(() => todayIn(timeZone));
@@ -314,6 +329,7 @@
     slotsLoading = true;
     if (!submitting && !submitBlocked) err = null;
     slotError = null;
+    const kept = slotRange ? slot : '';
     slot = '';
     slotScope = null;
     if (
@@ -325,7 +341,9 @@
       pendingTime = null;
       overrideTime = '';
     }
-    const window = schedulingSlotWindow(day, requestScope.timeZone);
+    const window = slotRange
+      ? checkedZonedDayWindow(slotRange.from, slotRange.to, requestScope.timeZone)
+      : schedulingSlotWindow(day, requestScope.timeZone);
     if (!window.ok) {
       slots = [];
       slotError = window.kind === 'nonexistent' ? m.cal_time_nonexistent() : m.cal_time_invalid();
@@ -361,6 +379,12 @@
         return;
       slots = nextSlots;
       slotScope = requestScope;
+      if (slotRange) {
+        // Scrolling to another week must not drop the time already picked.
+        const seen = day >= slotRange.from && day <= slotRange.to;
+        if (kept && (!seen || slots.some((s) => s.start === kept))) slot = kept;
+        else if (pick) applyPick(pick);
+      }
       if (pendingTime) {
         const match = slots.find((s) => hhmm(s.start) === pendingTime);
         // Seeded, not typed: a slot-click's time lands AFTER the slots load,
@@ -388,6 +412,41 @@
       if (token === slotsGeneration) slotsLoading = false;
     }
   }
+
+  /** A press on the host's calendar: a free slot, or any other time as an unticked override. */
+  function applyPick(next: { day: string; time: string }) {
+    day = next.day;
+    const match = slots.find(
+      (s) =>
+        instantDateKey(new Date(s.start), timeZone) === next.day && hhmm(s.start) === next.time,
+    );
+    slot = match?.start ?? '';
+    overrideTime = match ? '' : next.time;
+    if (match) overrideChecked = false;
+  }
+  $effect(() => {
+    const next = pick;
+    if (next) untrack(() => applyPick(next));
+  });
+  /** Host mode only: the instant the form holds, free slot or typed override. */
+  const heldSlot = $derived.by(() => {
+    if (!slotRange) return null;
+    let start = slot;
+    if (!start && overrideTime) {
+      const [hour, minute] = overrideTime.split(':').map(Number);
+      const at = resolveCalendarInstant(day, hour * 60 + minute, timeZone);
+      if (at.ok) start = at.instant.toISOString();
+    }
+    if (!start) return null;
+    const minutes = totalMinutes || 30;
+    return { start, end: new Date(Date.parse(start) + minutes * 60_000).toISOString() };
+  });
+  $effect(() => {
+    pickedSlot = heldSlot;
+  });
+  $effect(() => {
+    if (slotRange) freeSlots = eventTypeId ? slots : [];
+  });
 
   async function book() {
     if (submitting || submitBlocked) return;
@@ -545,6 +604,8 @@
     picked.join(',');
     void mutationScope;
     void timeZone;
+    void slotRange?.from;
+    void slotRange?.to;
     if (eventTypeId) {
       untrack(() => loadSlots());
     }
@@ -728,18 +789,39 @@
     storageKey="sched-team"
   />
 
-  <FormField label={m.sched_book_pick_time()}>
-    {#snippet children(field)}
-      <DateInput
-        ariaLabel={m.sched_cal_pick_date()}
-        presentation="bare"
-        id={field.id}
-        class="txt"
-        bind:value={day}
-        onchange={loadSlots}
-      />
-    {/snippet}
-  </FormField>
+  {#if slotRange}
+    <div class="held" role="status">
+      <span class="t-label">{m.sched_book_pick_time()}</span>
+      {#if heldSlot}
+        <span class="t-body"
+          >{formatDate(heldSlot.start, {
+            weekday: 'long',
+            day: 'numeric',
+            month: 'long',
+            timeZone,
+          })}, {hhmm(heldSlot.start)}</span
+        >
+        {#if !slot}<span class="t-caption">{m.appt_pick_not_published()}</span>{/if}
+      {:else}
+        <span class="t-caption"
+          >{eventTypeId ? m.appt_pick_on_calendar() : m.appt_pick_service_first()}</span
+        >
+      {/if}
+    </div>
+  {:else}
+    <FormField label={m.sched_book_pick_time()}>
+      {#snippet children(field)}
+        <DateInput
+          ariaLabel={m.sched_cal_pick_date()}
+          presentation="bare"
+          id={field.id}
+          class="txt"
+          bind:value={day}
+          onchange={loadSlots}
+        />
+      {/snippet}
+    </FormField>
+  {/if}
 
   {#if slotsLoading && !slots.length}
     <p class="t-caption">…</p>
@@ -748,6 +830,8 @@
       <p class="t-caption danger">{slotError}</p>
       <Button variant="outline" size="sm" onclick={loadSlots}>{m.common_retry()}</Button>
     </div>
+  {:else if slotRange}
+    <!-- The host draws them. -->
   {:else if eventTypeId && slots.length === 0 && !overrideActive}
     <p class="t-caption">{m.sched_book_no_slots()}</p>
   {:else if slots.length && !overrideActive}
@@ -919,6 +1003,11 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
+  }
+  .held {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
   }
   .actions {
     display: flex;

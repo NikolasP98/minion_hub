@@ -139,6 +139,8 @@ export const ROUTE_ACCESS_POLICY_OVERRIDES: Readonly<Record<string, RouteAccessP
   '/pos/sell': 'org-capability:pos:create',
   '/pos/settings': 'org-capability:pos:manage',
   '/pos/appointments/new': 'org-capability:pos:create',
+  // Test page over the same data as the POS calendar (per-org switch in its layout data).
+  '/pos/journey': 'permission:pos.appointments:view',
   '/stock/entries/new': 'org-capability:stock:create',
   '/settings/backups': 'org-capability:settings:manage',
   '/settings/developers': 'org-capability:settings:manage',

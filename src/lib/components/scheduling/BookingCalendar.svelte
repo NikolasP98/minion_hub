@@ -345,6 +345,14 @@
     oncontextmenu?: (box: BookingBox, at: { x: number; y: number }) => void;
     /** Clicking empty grid space. Omit to leave the background inert. */
     onslot?: (day: string, time: string, resourceId: string | null) => void;
+    /** Pressing a week column's day name (a toggle button when given). Omit = plain text. */
+    onday?: (day: string) => void;
+    /** The day whose name reads as pressed and whose column is tinted. */
+    selectedDay?: string | null;
+    /** Free times drawn as buttons in the week grid; pressing one reports it through `onslot`. */
+    openSlots?: readonly { start: string; end: string }[];
+    /** The time picked so far, drawn over the grid. */
+    pickedSlot?: { start: string; end: string } | null;
     /** Agenda closures (spec 147): drawn as a hatched danger band over the closed
      *  time of every column of that day, with the reason as a label. */
     closures?: CalendarClosure[];
@@ -498,6 +506,10 @@
     onopen,
     oncontextmenu,
     onslot,
+    onday,
+    selectedDay = null,
+    openSlots = [],
+    pickedSlot = null,
     closures = [],
     onreopen,
     chips,
@@ -2345,6 +2357,40 @@
         : [];
     });
   }
+  /** Free times of a column. Each is as tall as the step to the next one, so an hour-long service
+   *  offered every 15 minutes reads as four targets and not as four overlapping hours. */
+  function slotBands(col: Column): { start: string; time: string; top: number; height: number }[] {
+    const own = openSlots.filter((slot) => dayOf(slot.start) === col.day);
+    return own.flatMap((slot, i) => {
+      const a = minutesOf(slot.start);
+      const next = own[i + 1] ? minutesOf(own[i + 1].start) : Infinity;
+      const b = Math.min(
+        next,
+        a + (Date.parse(slot.end) - Date.parse(slot.start)) / 60_000,
+        DAY_END,
+      );
+      return a >= DAY_START && b > a
+        ? [
+            {
+              start: slot.start,
+              time: hhmm(slot.start),
+              top: ((a - DAY_START) / 60) * hourPx,
+              height: ((b - a) / 60) * hourPx,
+            },
+          ]
+        : [];
+    });
+  }
+  /** The picked time in a column, or null. */
+  function pickedBand(col: Column): { top: number; height: number } | null {
+    if (!pickedSlot || dayOf(pickedSlot.start) !== col.day) return null;
+    const a = Math.max(minutesOf(pickedSlot.start), DAY_START);
+    const b = Math.min(
+      a + (Date.parse(pickedSlot.end) - Date.parse(pickedSlot.start)) / 60_000,
+      DAY_END,
+    );
+    return b > a ? { top: ((a - DAY_START) / 60) * hourPx, height: ((b - a) / 60) * hourPx } : null;
+  }
   const closureSpan = (c: CalendarClosure) =>
     `${hhmm(c.start)} – ${dayOf(c.end) === dayOf(c.start) ? hhmm(c.end) : '24:00'}`;
   const closureName = (c: CalendarClosure) =>
@@ -3620,12 +3666,14 @@
   {:else}
     <div class="cal-toolbar" data-action-scope="collection">
       {#if toolbarStart}{@render toolbarStart()}{/if}
-      <SegmentedControl
-        items={viewItems}
-        value={view}
-        aria-label={m.cal_view_label()}
-        onValueChange={(v) => onview(v as CalendarView)}
-      />
+      {#if feat.viewSwitcher}
+        <SegmentedControl
+          items={viewItems}
+          value={view}
+          aria-label={m.cal_view_label()}
+          onValueChange={(v) => onview(v as CalendarView)}
+        />
+      {/if}
       <div class="cal-nav">
         <Button
           variant="ghost"
@@ -4126,6 +4174,7 @@
             <div
               class="col"
               class:is-today={col.isToday}
+              class:is-day-selected={selectedDay === col.day}
               class:is-all={col.key === '__all__'}
               class:is-refusing={drag?.active &&
                 drag.colKey === col.key &&
@@ -4140,18 +4189,31 @@
                  off (`observeTruncation`), so untruncated heads add no noise. -->
               <div class="col-head">
                 {#if col.dot}<span class="dot" style="background:{col.dot}"></span>{/if}
-                <Tooltip label={col.label} asChild tapToOpen disabled={!truncated[col.key]}>
-                  {#snippet children(trigger)}
-                    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-                    <span
-                      {...trigger ?? {}}
-                      class="head-name truncate"
-                      tabindex="0"
-                      use:observeTruncation={(t) => setTruncated(col.key, t)}>{col.label}</span
-                    >
-                  {/snippet}
-                </Tooltip>
-                {#if col.sub}<span class="head-sub">{col.sub}</span>{/if}
+                {#if onday && runway}
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    class="head-day"
+                    aria-pressed={selectedDay === col.day}
+                    onclick={() => onday(col.day)}
+                  >
+                    <span class="head-name">{col.label}</span>
+                    {#if col.sub}<span class="head-sub">{col.sub}</span>{/if}
+                  </Button>
+                {:else}
+                  <Tooltip label={col.label} asChild tapToOpen disabled={!truncated[col.key]}>
+                    {#snippet children(trigger)}
+                      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+                      <span
+                        {...trigger ?? {}}
+                        class="head-name truncate"
+                        tabindex="0"
+                        use:observeTruncation={(t) => setTruncated(col.key, t)}>{col.label}</span
+                      >
+                    {/snippet}
+                  </Tooltip>
+                  {#if col.sub}<span class="head-sub">{col.sub}</span>{/if}
+                {/if}
                 {#if col.invoices}
                   <span class="head-split">
                     <span>{m.cal_col_invoiced()}</span><span
@@ -4221,12 +4283,15 @@
 
                 <!-- Background sits FIRST so the absolutely-positioned events that
                    follow paint above it — no z-index needed. -->
-                {#if onslot && (feat.createDrag || feat.createDblClick)}
+                {#if onslot && (feat.createDrag || feat.createDblClick || feat.createClick)}
                   <Button
                     variant="ghost"
                     class="slot-layer slot-layer-track"
                     aria-label={m.cal_new_here()}
                     ondblclick={feat.createDblClick ? (e: MouseEvent) => slotAt(e, col) : undefined}
+                    onclick={feat.createClick
+                      ? (e: MouseEvent) => e.detail > 0 && slotAt(e, col)
+                      : undefined}
                     onpointerdown={feat.createDrag
                       ? (e: PointerEvent) => beginCreate(e, col)
                       : undefined}
@@ -4259,6 +4324,22 @@
                       <span class="truncate">{m.cal_closure_label({ reason: band.c.reason })}</span>
                     </Button>
                   </div>
+                {/each}
+
+                {#each slotBands(col) as band (band.start)}
+                  <Button
+                    variant="ghost"
+                    class="open-slot"
+                    data-dense
+                    aria-label={m.cal_open_slot({
+                      day: `${col.label} ${col.sub ?? ''}`.trim(),
+                      time: band.time,
+                    })}
+                    style="top:{band.top}px;height:{band.height}px"
+                    onclick={() => onslot?.(col.day, band.time, col.resourceId)}
+                  >
+                    <span aria-hidden="true">{band.time}</span>
+                  </Button>
                 {/each}
 
                 <!-- Containment (HC-022): committed boxes live in `.track-clip`,
@@ -4536,6 +4617,15 @@
                    and drag ghosts, the now-line and the drop hint.
                    Pointer-transparent throughout. -->
                 <div class="track-overlay">
+                  {#if pickedSlot}
+                    {@const band = pickedBand(col)}
+                    {#if band}
+                      <div
+                        class="picked-slot"
+                        style="top:{band.top}px;height:{band.height}px"
+                      ></div>
+                    {/if}
+                  {/if}
                   {#if onslot && (feat.createDrag || feat.createDblClick) && createSpan?.colKey === col.key}
                     <div
                       class="slot-ghost"
@@ -5182,6 +5272,23 @@
     color: var(--color-link);
     border-bottom-color: var(--color-accent);
   }
+  .col.is-day-selected {
+    background: color-mix(in srgb, var(--color-accent) 6%, transparent);
+  }
+  .col-head :global(.head-day) {
+    align-self: center;
+    min-width: 0;
+    max-width: 100%;
+    padding: 0 var(--space-1);
+    margin-left: calc(-1 * var(--space-1));
+    color: inherit;
+    font: inherit;
+    text-transform: inherit;
+  }
+  .col-head :global(.head-day[aria-pressed='true']) {
+    background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+    color: var(--color-link);
+  }
   .head-sub {
     font-size: var(--font-size-caption);
     color: var(--color-text-secondary);
@@ -5430,6 +5537,36 @@
     pointer-events: none;
     /* The label must never spill into the neighbouring day (seen on prod 2026-11-23). */
     overflow: hidden;
+  }
+  /* A free time the host offers: quiet until pointed at, so a full week of them stays calm. */
+  .track :global(.open-slot) {
+    position: absolute;
+    left: var(--space-0-5);
+    right: var(--space-0-5);
+    width: auto;
+    min-height: 0;
+    padding: 0 var(--space-1);
+    justify-content: flex-start;
+    border-radius: var(--radius-sm);
+    border: 1px dashed color-mix(in srgb, var(--color-accent) 35%, transparent);
+    background: color-mix(in srgb, var(--color-accent) 6%, transparent);
+    color: var(--color-text-secondary);
+    font-size: var(--font-size-caption);
+    overflow: hidden;
+  }
+  .track :global(.open-slot:hover),
+  .track :global(.open-slot:focus-visible) {
+    background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+    color: var(--color-text-primary);
+  }
+  .picked-slot {
+    position: absolute;
+    left: var(--space-0-5);
+    right: var(--space-0-5);
+    border: 2px solid var(--color-accent);
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+    pointer-events: none;
   }
   .closure :global(.closure-label) {
     pointer-events: auto;

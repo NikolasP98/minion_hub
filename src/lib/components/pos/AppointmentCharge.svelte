@@ -1,0 +1,215 @@
+<script lang="ts" module>
+  export interface AppointmentChargeLine {
+    kind: 'service' | 'product';
+    productId: string | null;
+    bookingId: string;
+    title: string;
+    qty: number;
+    unitPrice: number;
+  }
+
+  /** The id each appointment's sale was last sent with. Outlives the component: when an answer is
+   *  lost and the step is closed and opened again, the retry must repeat that sale, not add one. */
+  const attempts = new Map<string, TicketAttempt>();
+</script>
+
+<script lang="ts">
+  /**
+   * Charges what one appointment owes, at list price, without leaving the page. The sale goes
+   * through the till's own endpoint, payment policy and duplicate-safe id; discounts, credit,
+   * instalments and missing prices stay in the till (`ontill`).
+   */
+  import { page } from '$app/state';
+  import { invalidate } from '$lib/navigation';
+  import { Button } from '$lib/components/ui';
+  import * as m from '$lib/paraglide/messages';
+  import { formatMoney } from '$lib/utils/format';
+  import type { PosSettingsRead } from '$server/services/pos.service';
+  import PaymentPanel, { type PaymentRow } from './PaymentPanel.svelte';
+  import { cartMoneyState, paymentRowsState } from './checkout-money';
+  import { cashierPaymentMethods } from './payment-policy';
+  import {
+    createPaymentPolicyRecovery,
+    runPaymentPolicyTicketAttempt,
+  } from './payment-policy-recovery.svelte';
+  import {
+    PosTicketRejected,
+    submitPosTicket,
+    ticketAttemptFor,
+    type PosTicketRequest,
+    type PosTicketResult,
+    type TicketAttempt,
+  } from './pos-ticket-transport';
+  import { getShiftDialogs } from './shift-dialogs-context';
+  import { ticketFailureMessage } from './ticket-failure';
+
+  interface Props {
+    lines: AppointmentChargeLine[];
+    partyId: string | null;
+    customerName: string | null;
+    currency: string;
+    posSettings: PosSettingsRead;
+    /** The sale is recorded, or (null) its answer was lost: the host re-reads the appointment,
+     *  which shows it paid if the sale did go through. */
+    oncharged: (result: PosTicketResult | null) => void | Promise<void>;
+    /** Hand the same lines to the till. */
+    ontill: () => void;
+  }
+  let { lines, partyId, customerName, currency, posSettings, oncharged, ontill }: Props = $props();
+
+  let payments = $state<PaymentRow[]>([]);
+  let failure = $state<string | null>(null);
+
+  const recovery = createPaymentPolicyRecovery({
+    owner: () => ({ actorId: page.data.user.id, orgId: page.data.activeOrgId ?? '' }),
+    revision: () => posSettings.paymentPolicyRevision,
+    reload: () => invalidate('pos:shift'),
+  });
+  const dialogs = getShiftDialogs();
+  /** Credit needs the client's balance, which only the till shows. */
+  const methods = $derived(
+    cashierPaymentMethods(posSettings.methods).filter(
+      (x) => x.drawsOnCredit === false && !x.requiresCreditDecision,
+    ),
+  );
+  const cart = $derived(
+    cartMoneyState(lines.map((l) => ({ qty: l.qty, unitPrice: l.unitPrice, discount: 0 }))),
+  );
+  const paid = $derived(paymentRowsState(payments));
+  const total = $derived(cart.ok ? cart.value.total : 0);
+  const shiftOpen = $derived(!!page.data.openShift || posSettings.shiftMode === 'auto');
+  const settled = $derived(
+    cart.ok && paid.ok && total > 0 && paid.value.paidMinor === cart.value.totalMinor,
+  );
+
+  async function charge() {
+    if (!settled || !cart.ok || !paid.ok || recovery.submitting) return;
+    failure = null;
+    const checked = { cart: cart.value, paid: paid.value };
+    const paymentPolicyRevision = posSettings.paymentPolicyRevision;
+    const request: PosTicketRequest = {
+      lines: lines.map((l, i) => ({
+        kind: l.kind,
+        finProductId: l.productId,
+        bookingId: l.bookingId,
+        description: l.title,
+        qty: checked.cart.lines[i].qty,
+        unitPrice: checked.cart.lines[i].unitPrice,
+        discount: 0,
+        planId: null,
+        redemptionId: null,
+      })),
+      payments: payments.map((p, i) => ({
+        method: p.method,
+        amount: checked.paid.rows[i].amount,
+        tendered: p.takesTendered ? checked.paid.rows[i].tendered : null,
+      })),
+      partyId,
+      customerName,
+      allowNegativeStock: false,
+    };
+    const key = lines[0].bookingId;
+    const intent = ticketAttemptFor(attempts.get(key) ?? null, request);
+    attempts.set(key, intent);
+    const ticketId = intent.id;
+    const attempt = await runPaymentPolicyTicketAttempt({
+      recovery,
+      paymentPolicyRevision,
+      submit: () => submitPosTicket({ paymentPolicyRevision, request: { ...request, ticketId } }),
+    });
+    if (attempt.status === 'committed' || attempt.status === 'committed-stale') {
+      attempts.delete(key);
+      await oncharged(attempt.value);
+    } else if (attempt.status === 'policy-changed') {
+      payments = [];
+      failure = m.journey_charge_changed();
+    } else if (attempt.status === 'rejected') {
+      if (attempt.error instanceof PosTicketRejected) {
+        failure = ticketFailureMessage(attempt.error.code) ?? attempt.error.message;
+      } else {
+        failure = m.journey_charge_unknown();
+        await oncharged(null);
+      }
+    }
+  }
+</script>
+
+<div class="charge" data-component="appointment-charge">
+  <ul class="lines">
+    {#each lines as line (`${line.kind}:${line.bookingId}:${line.productId}`)}
+      <li>
+        <span class="name">{line.title}{line.qty === 1 ? '' : ` × ${line.qty}`}</span>
+        <span class="num">{formatMoney(line.unitPrice * line.qty, currency)}</span>
+      </li>
+    {/each}
+    <li class="total">
+      <span>{m.journey_total()}</span>
+      <span class="num">{formatMoney(total, currency)}</span>
+    </li>
+  </ul>
+
+  {#if !shiftOpen}
+    <p class="t-caption" role="status">{m.pos_no_open_shift()}</p>
+    {#if dialogs}
+      <Button size="sm" variant="outline" onclick={() => dialogs.startOpen()}
+        >{m.pos_shift_open_cta()}</Button
+      >
+    {/if}
+  {:else}
+    <PaymentPanel {total} {methods} bind:payments />
+    {#if failure}<p class="t-caption bad" role="alert">{failure}</p>{/if}
+    <div class="acts">
+      <Button
+        disabled={!settled || recovery.blocksFinish}
+        loading={recovery.submitting}
+        onclick={charge}>{m.journey_charge_action({ amount: formatMoney(total, currency) })}</Button
+      >
+      <Button variant="ghost" disabled={recovery.submitting} onclick={ontill}
+        >{m.journey_open_till()}</Button
+      >
+    </div>
+  {/if}
+</div>
+
+<style>
+  .charge {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  .lines {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: var(--font-size-body);
+  }
+  .lines li {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-3);
+  }
+  .name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .num {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .total {
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--color-border);
+    font-weight: 600;
+  }
+  .acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+  .bad {
+    color: var(--color-danger-fg);
+  }
+</style>
