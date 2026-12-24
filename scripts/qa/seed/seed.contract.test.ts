@@ -411,6 +411,25 @@ describe.skipIf(!dbUrl)('QA seed matrix contract', () => {
     expect(i.clients).toBeGreaterThanOrEqual(6);
   });
 
+  it('March 2026 holds the worked example of the costs and result page', async () => {
+    const march = sql`>= '2026-03-01T00:00:00-05:00'`;
+    const april = sql`< '2026-04-01T00:00:00-05:00'`;
+    const [sales] = await sql<{ total: number; tax: number }[]>`
+      select sum(total)::float8 as total, sum(tax)::float8 as tax from fin_invoices
+      where org_id = ${ORG_BUSINESS} and status <> 'void' and not shadowed
+        and issued_at ${march} and issued_at ${april}`;
+    expect(sales).toEqual({ total: 29_500, tax: 4_500 });
+    const [stock] = await sql<{ used: number }[]>`
+      select -sum(l.value_delta)::float8 as used from stk_ledger l
+      join stk_entries e on e.id = l.entry_id and e.type = 'issue'
+      where l.org_id = ${ORG_BUSINESS} and l.posted_at ${march} and l.posted_at ${april}`;
+    expect(stock.used).toBe(8_000);
+    const [costs] = await sql<{ total: number }[]>`
+      select sum(amount)::float8 as total from fin_costs
+      where org_id = ${ORG_BUSINESS} and voided_at is null`;
+    expect(costs.total).toBe(9_703);
+  });
+
   it('re-running the seed is idempotent (zero new rows)', async () => {
     const before = await countAllSeededRows(sql);
     const second = await runSeed();

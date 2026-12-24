@@ -772,6 +772,21 @@ export const MATRIX: readonly MatrixEntry[] = [
     why: "fin_purchase_periods status='closed'",
   },
   { id: 'fin.purchase.diverged', domain: 'finances', why: "fin_purchases sync_state='diverged'" },
+  {
+    id: 'fin.costs.example-month',
+    domain: 'finances',
+    why: 'spec 214 worked example: March 2026 sales, Sundays without sales',
+  },
+  {
+    id: 'fin.costs.example-materials',
+    domain: 'finances',
+    why: 'spec 214 worked example: March 2026 stock issues',
+  },
+  { id: 'fin.costs.rent', domain: 'finances', why: "fin_costs cadence='monthly', open end, fixed" },
+  { id: 'fin.costs.salaries', domain: 'finances', why: 'fin_costs sensitive amount, open end' },
+  { id: 'fin.costs.electricity', domain: 'finances', why: "fin_costs cadence='once', variable" },
+  { id: 'fin.costs.water', domain: 'finances', why: "fin_costs cadence='once', variable" },
+  { id: 'fin.costs.removed', domain: 'finances', why: 'fin_costs voided_at set, never counted' },
 
   // ── Attachments ───────────────────────────────────────────────────────
   {
