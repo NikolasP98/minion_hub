@@ -503,6 +503,14 @@ async function main() {
     switches.push({ context: bAdmin, tenant: b }, { context: aAdmin, tenant: a });
     await setWhatsApp(aAdmin, a, true);
     await setWhatsApp(bAdmin, b, true);
+    stage = 'warm the dev server';
+    // The first visit compiles every module. Do it before any timed check starts.
+    const warm = await aAdmin.newPage();
+    for (const path of ['/account/connections', '/home', contactPath(a), '/channels/whatsapp']) {
+      await warm.goto(base + path, { timeout: 120_000 });
+      await warm.waitForLoadState('networkidle', { timeout: 120_000 }).catch(() => {});
+    }
+    await warm.close();
     if (selectedMatrix === 'compare') {
       stage = 'like-for-like readiness comparison';
       assert(process.argv[3], 'Comparison requires a JSON file of exact persona/path cells');
