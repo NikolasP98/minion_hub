@@ -6,7 +6,7 @@ import { appendFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   chromium,
@@ -209,7 +209,9 @@ async function main() {
     'QA Hub port is already occupied',
   );
   process.env.ENCRYPTION_KEY = env.ENCRYPTION_KEY;
-  await mkdir(out, { recursive: true });
+  // A reused directory would overwrite an earlier run's receipts.
+  await mkdir(dirname(out), { recursive: true });
+  await mkdir(out, { mode: 0o700 });
   const routeReceipt = join(out, 'route-inventory.jsonl');
   if (selectedMatrix !== 'send') await writeFile(routeReceipt, '');
   const sql = postgres(dbUrl.href, { max: 1, prepare: false });
