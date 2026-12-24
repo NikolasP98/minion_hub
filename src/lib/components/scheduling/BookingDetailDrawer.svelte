@@ -23,6 +23,7 @@
   } from 'lucide-svelte';
   import {
     Badge,
+    Banner,
     Button,
     EmptyState,
     Picker,
@@ -263,6 +264,8 @@
   let detail = $state<Detail | null>(null);
   let loading = $state(false);
   let err = $state<string | null>(null);
+  /** The last completion left supplies in stock; shown on top, where the new status is read. */
+  let stockNote = $state<string | null>(null);
   let busy = $state(false);
 
   let clientNote = $state('');
@@ -371,6 +374,7 @@
     cancelScope = 'one';
     statusApplied = null;
     undoDone = null;
+    stockNote = null;
     void (async () => {
       try {
         const d = await loadDetail(id);
@@ -827,6 +831,7 @@
     if (!undoRow || !detailIsCurrent) return;
     undoFailure = null;
     undoDone = null;
+    stockNote = null;
     const res = await fetch(`${apiBase}/${undoRow.id}/complete`, { method: 'DELETE' });
     const j = (await refusalBody(res)) as {
       message?: unknown;
@@ -1161,6 +1166,16 @@
   {:else}
     {@const d = detail}
     <div class="drawer">
+      {#if stockNote}
+        <Banner
+          tone="warning"
+          urgent
+          label={m.sched_detail_stock()}
+          {@attach (el: HTMLElement) => el.scrollIntoView?.({ block: 'nearest' })}
+        >
+          {stockNote}
+        </Banner>
+      {/if}
       <!-- Identity: what, who for, when, where — plus the event's own tags,
            as one more fact row (client/service tags are inherited, read-only). -->
       <section class="blk">
@@ -1985,7 +2000,7 @@
   oncompleted={async (result) => {
     // The dialog's one save completed every live service: only the view is behind.
     await reloadDetail();
-    err = result.stockWarning?.message ?? null;
+    stockNote = result.stockWarning?.message ?? null;
   }}
 />
 

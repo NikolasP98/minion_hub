@@ -203,7 +203,11 @@ describe('BookingDetailDrawer acts on the booking it shows (spec 116 FR-008)', (
     const posted: unknown[] = [];
     net.writeReply = (method, url, body) => {
       posted.push([url, body]);
-      return undefined;
+      return Response.json({
+        ok: true,
+        entryId: null,
+        stockWarning: { code: 'negative_stock', message: 'not enough vials' },
+      });
     };
     const dialog = await view.findByRole('dialog', { name: 'Complete appointment' });
     const confirm = within(dialog).getByRole('button', { name: 'Mark completed' });
@@ -219,6 +223,10 @@ describe('BookingDetailDrawer acts on the booking it shows (spec 116 FR-008)', (
         expect.objectContaining({ completionRevision: 'c1.rev' }),
       ],
     ]);
+    // A shortage is the first thing the drawer says, above the new status.
+    const alert = await view.findByRole('alert');
+    expect(alert.textContent).toContain('not enough vials');
+    expect(alert).toBe(view.container.ownerDocument.querySelector('.drawer')?.firstElementChild);
   });
 
   it('startInReschedule opens the time editor once the detail has loaded, and only once', async () => {

@@ -147,10 +147,10 @@ try {
     await confirm.click();
     await expect(dialog).toHaveCount(0);
     const warning = page.getByText(/Visit two: not enough Smoke vial\. It needs 3 unit and 2 unit/);
-    await expect(warning).toBeVisible();
+    await expect(warning).toBeInViewport({ ratio: 1 });
     await shot('completed-with-warning');
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(warning).toBeVisible();
+    await expect(warning).toBeInViewport({ ratio: 1 });
     await shot('completed-with-warning-phone');
     assert.deepEqual(writes, complete, 'One request, saved');
     const done = await facts();
