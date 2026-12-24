@@ -181,6 +181,38 @@ describe('WhatsApp page (spec 168 FR-01, FR-08, FR-09)', () => {
     expect(screen.getByText('Cliente de prueba')).toBeTruthy();
   });
 
+  it.each([200, 404, 409])(
+    'R4 consumes a superseded list response with status %i without acting on it',
+    async (httpStatus) => {
+      let release!: () => void;
+      const slow = new Promise<void>((resolve) => (release = resolve));
+      const base = api.getMockImplementation()!;
+      let stale: Response | undefined;
+      api.mockImplementation(async (input, init) => {
+        if (stale || !input.includes('view=conversations')) return base(input, init);
+        // An unread body keeps the browser request open, so the page never goes network idle.
+        stale = Response.json(
+          httpStatus === 200
+            ? { gateway, catalog: 'ok', conversations: [{ ...chat, senderName: 'Stale row' }] }
+            : { code: httpStatus === 409 ? 'gateway_changed' : 'plugin_disabled' },
+          { status: httpStatus },
+        );
+        await slow;
+        return stale;
+      });
+      render(WhatsAppPage, { props: { data: data() as never } });
+      await settle();
+      await watch.opts!.refresh();
+      release();
+      await settle();
+      expect(stale?.bodyUsed).toBe(true);
+      expect(nav.invalidateAll).not.toHaveBeenCalled();
+      expect(screen.queryByText('Stale row')).toBeNull();
+      expect(document.getElementById('plugin-off-heading')).toBeNull();
+      expect(screen.getByText('Cliente de prueba')).toBeTruthy();
+    },
+  );
+
   it('without a profile the banner says it updates every 15 s (T-L3)', async () => {
     Object.assign(page.data.user, { supabaseId: undefined });
     render(WhatsAppPage, { props: { data: data() as never } });

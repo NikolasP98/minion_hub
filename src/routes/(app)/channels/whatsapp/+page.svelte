@@ -249,22 +249,19 @@
   ): Promise<Record<string, unknown> | null> {
     if (!current()) return null;
     const res = await fetch(`${url}&buildChannel=${data.channel}`, fresh ? NO_CACHE : undefined);
+    // Read the body before any early return: an unread one keeps the browser request open.
+    const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
     if (!current()) return null;
     if (res.status === 409) {
       recoverGateway();
       return null;
     }
-    if (res.status === 404) {
-      const body = (await res.json().catch(() => null)) as { code?: unknown } | null;
-      if (!current()) return null;
-      if (body?.code === 'plugin_disabled') {
-        authoritativeOff();
-        return null;
-      }
+    if (res.status === 404 && body?.code === 'plugin_disabled') {
+      authoritativeOff();
+      return null;
     }
-    if (!res.ok) throw new Error(`GET ${res.status}`);
-    const body = (await res.json()) as Record<string, unknown>;
-    return current() ? body : null;
+    if (!res.ok || !body) throw new Error(`GET ${res.status}`);
+    return body;
   }
 
   /** True when this answer was committed; false when a newer generation retired it. */
