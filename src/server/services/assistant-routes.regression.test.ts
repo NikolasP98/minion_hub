@@ -34,6 +34,17 @@ vi.mock('$server/services/finance.service', () => ({
   getFinSettings: async () => ({ timezone: 'America/Lima' }),
   financeSummary: fixture.summary,
   revenueSeries: fixture.series,
+  financeStockReportBasis: (
+    ctx: unknown,
+    period: unknown,
+    kind: unknown,
+    states: unknown,
+    timezone: string,
+  ) =>
+    Promise.all([
+      fixture.summary(ctx, period, kind, states),
+      fixture.series(ctx, period, kind, states, { timezone }),
+    ]),
   topProducts: fixture.products,
   topClients: fixture.clients,
   maskFinanceSummary: () => ({ masked: true }),

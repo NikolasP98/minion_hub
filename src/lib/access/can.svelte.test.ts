@@ -17,6 +17,7 @@ const pageData: {
   activeOrgKind?: 'business' | 'personal' | null;
   entitlements?: { plan: string; features: string[] };
   orgApps?: readonly string[];
+  costsResultEnabled?: boolean;
 } = {
   // Platform admins receive the full PERMISSIONS set (loadPermissionsForUser
   // short-circuit); users.manage + reliability.monitor are now permission-driven
@@ -50,6 +51,7 @@ beforeEach(() => {
   pageData.navConfig = undefined;
   pageData.entitlements = undefined;
   pageData.orgApps = undefined;
+  pageData.costsResultEnabled = undefined;
   enforced.list = [];
 });
 
@@ -107,6 +109,27 @@ describe('canViewPath — section subpage gating', () => {
     expect(canViewPath('/finances')).toBe(true); // finance:view present
     expect(canViewPath('/finances/invoices')).toBe(true); // no sub-resource → inherits finance:view
     expect(canViewPath('/finances/purchases')).toBe(false); // finance.purchases:view absent
+  });
+});
+
+describe('canViewPath: the result page (spec 214)', () => {
+  const offered = async (enabled: boolean | undefined, ...extra: string[]) => {
+    const { canViewPath } = await import('./can.svelte');
+    const saved = pageData.permissions;
+    pageData.permissions = { permissions: ['finance:view', 'finance.dashboard:view', ...extra] };
+    pageData.costsResultEnabled = enabled;
+    try {
+      expect(canViewPath('/finances')).toBe(true);
+      return canViewPath('/finances/result');
+    } finally {
+      pageData.permissions = saved;
+    }
+  };
+  test('is offered only with the switch on and the right to manage finances', async () => {
+    expect(await offered(undefined, 'finance:manage')).toBe(false);
+    expect(await offered(false, 'finance:manage')).toBe(false);
+    expect(await offered(true)).toBe(false);
+    expect(await offered(true, 'finance:manage')).toBe(true);
   });
 });
 

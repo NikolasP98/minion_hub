@@ -284,6 +284,42 @@ export const finSettings = pgTable('fin_settings', {
 });
 
 /**
+ * Operating costs a person recorded: rent, salaries, electricity (meta spec 214). Amounts are
+ * sensitive: read them only through finance-costs.service, never through a general export, the
+ * assistant, the knowledge index or the schema catalog. A removed cost keeps its row.
+ */
+export const finCosts = pgTable(
+  'fin_costs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    orgId: text('org_id').notNull(),
+    typeId: text('type_id').notNull(), // id in fin_settings.cost_types
+    amount: numeric('amount', { precision: 11, scale: 2 }).notNull(),
+    currency: text('currency').notNull(),
+    cadence: text('cadence').$type<'once' | 'monthly'>().notNull(),
+    coversFrom: date('covers_from').notNull(),
+    coversTo: date('covers_to'), // null = a monthly cost without an end
+    note: text('note'),
+    createdBy: uuid('created_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+    voidedBy: uuid('voided_by'),
+    voidedAt: timestamp('voided_at', { withTimezone: true }),
+  },
+  (t) => ({ fromIdx: index('fin_costs_org_from_idx').on(t.orgId, t.coversFrom) }),
+);
+
+/**
+ * `fin_settings.cost_types`, mapped apart from `finSettings` on purpose: `getFinSettings` selects
+ * every mapped column on most pages, so mapping it there would send the types to those reads and
+ * break them on a database where the migration has not run yet.
+ */
+export const finCostTypeSettings = pgTable('fin_settings', {
+  orgId: text('org_id').primaryKey(),
+  costTypes: jsonb('cost_types'), // null = the default types
+});
+
+/**
  * Personal-finance statement imports (WP4, R4/R5 of the personal-org spec).
  * NEW tables — deliberately separate from fin_invoices (a sales document, not
  * a bank-statement transaction). One row per uploaded/pasted statement.
@@ -438,3 +474,4 @@ export type FinStatementImport = typeof finStatementImports.$inferSelect;
 export type FinTransaction = typeof finTransactions.$inferSelect;
 export type FinPurchase = typeof finPurchases.$inferSelect;
 export type FinPurchasePeriod = typeof finPurchasePeriods.$inferSelect;
+export type FinCost = typeof finCosts.$inferSelect;

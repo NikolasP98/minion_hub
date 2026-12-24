@@ -499,6 +499,7 @@ export const ROUTE_DESIGN_MANIFEST: readonly RouteDesignMeta[] = [
   screen('/finances/purchases/[id]', 'Purchase', 'business-operations', 'record-detail', {
     fixtureId: 'purchase-detail',
   }),
+  screen('/finances/result', 'Result', 'business-operations', 'collection'),
   screen('/finances/settings', 'Finance settings', 'business-operations', 'form-settings'),
   screen('/sales', 'Sales', 'business-operations', 'collection'),
   screen('/sales/[id]', 'Sales order', 'business-operations', 'record-detail', {

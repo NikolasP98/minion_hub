@@ -104,6 +104,7 @@
       // on every page, not only inside each module's own subtree.
       schedulingEnabled: true,
       stockEnabled: true,
+      costsResultEnabled: false,
       whatsappActive: true,
       moduleStates: {},
       entitlements: { plan: 'premium', features: ['ai', 'ai.chat', 'ai.proactive', 'marketplace'] },

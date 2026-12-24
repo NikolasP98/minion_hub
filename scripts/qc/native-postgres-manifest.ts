@@ -866,6 +866,17 @@ export const NATIVE_POSTGRES_MANIFEST = {
       ],
     },
     {
+      file: 'src/server/services/finance-costs.sql.integration.test.ts',
+      minimumAssertions: 4,
+      exactAssertions: true,
+      requiredBehaviors: [
+        'finance costs on PostgreSQL lets no other organization read, change or remove a cost',
+        'finance costs on PostgreSQL refuses a cost written for another organization',
+        'finance costs on PostgreSQL gives the API roles nothing and the app no delete',
+        'finance costs on PostgreSQL keeps the code that already runs working after the migration',
+      ],
+    },
+    {
       file: 'src/server/services/organization-branding.sql.integration.test.ts',
       minimumAssertions: 8,
       requiredBehaviors: [
