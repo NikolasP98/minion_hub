@@ -110,15 +110,34 @@ try {
   await show(mobile.page, 'en', '', 'phone-other-org');
   await mobile.context.close();
 
-  const viewer = await open('tenancy.user.viewer', laptop);
-  await show(viewer.page, 'en', TEXT, 'laptop-viewer');
-  await expect(field(viewer.page)).not.toBeEditable();
-  await expect(viewer.page.locator('section.business').getByRole('button')).toHaveCount(0);
-  const refused = await viewer.page.request.put(settingsApi, {
-    data: { businessDescription: 'changed by a viewer' },
+  const admin = await open('tenancy.user.admin', laptop);
+  await show(admin.page, 'en', TEXT, 'laptop-admin');
+  await expect(field(admin.page)).toBeEditable();
+  const allowed = await admin.page.request.put(settingsApi, {
+    data: { businessDescription: TEXT },
   });
-  assert.equal(refused.status(), 403, 'a viewer cannot write');
-  await viewer.context.close();
+  assert.equal(allowed.status(), 200, 'an administrator can write');
+  await admin.context.close();
+
+  for (const role of ['manager', 'staff', 'viewer']) {
+    const { context, page } = await open(`tenancy.user.${role}`, laptop);
+    await show(page, 'en', TEXT, `laptop-${role}`);
+    await expect(field(page)).not.toBeEditable();
+    await expect(page.locator('section.business').getByRole('button')).toHaveCount(0);
+    for (const businessDescription of [`changed by ${role}`, '']) {
+      const refused = await page.request.put(settingsApi, { data: { businessDescription } });
+      assert.equal(refused.status(), 403, `${role} cannot write or clear the text`);
+    }
+    if (role === 'manager') {
+      const other = await page.request.patch(`${base}/api/crm/accounts`, {
+        data: { channel: 'whatsapp', accountId: 'not-linked', paused: true },
+      });
+      assert.equal(other.status(), 200, 'a manager still saves the other CRM settings');
+    }
+    await page.reload();
+    await expect(field(page)).toHaveValue(TEXT);
+    await context.close();
+  }
 
   receipt.passed = true;
 } catch (error) {

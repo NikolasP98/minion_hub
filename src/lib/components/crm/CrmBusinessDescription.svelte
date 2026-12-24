@@ -3,14 +3,14 @@
   import { Textarea } from '@minion-stack/ui';
   import * as m from '$lib/paraglide/messages';
   import { Button } from '$lib/components/ui';
-  import { canAct } from '$lib/access/can.svelte';
+  import { can } from '$lib/state/features/permissions.svelte';
   import { toastSuccess } from '$lib/state/ui/toast.svelte';
   import { BUSINESS_DESCRIPTION_MAX_LENGTH } from './business-description';
 
   /** Mount one per organization (`{#key}`): the draft must not follow an organization switch. */
   let { description }: { description: string } = $props();
 
-  const canEdit = $derived(canAct('crm', 'edit'));
+  const canEdit = $derived(can('settings:manage'));
   // svelte-ignore state_referenced_locally
   let draft = $state(description);
   let saving = $state(false);

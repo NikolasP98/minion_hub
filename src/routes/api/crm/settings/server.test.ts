@@ -6,13 +6,23 @@ vi.mock('$server/auth/core-ctx', () => ({ getCoreCtx: async () => ctx.value }));
 vi.mock('$server/services/crm-settings.service', () => ({ writeBusinessDescription: write }));
 
 import { PUT } from './+server';
-import { apiWriteCapability, buildCapabilities } from '$server/services/rbac.service';
+import { runWithRequestCapabilities } from '$server/auth/effective-authority';
+import {
+  apiWriteCapability,
+  buildCapabilities,
+  type CapabilityOverrideRow,
+} from '$server/services/rbac.service';
 
-const put = async (body: unknown) =>
-  PUT({
-    locals: {},
-    request: new Request('http://x', { method: 'PUT', body: JSON.stringify(body) }),
-  } as never);
+/** Calls the handler directly, as a request that skips the screen, with the real role check. */
+const put = async (body: unknown, role = 'owner', rules: CapabilityOverrideRow[] = []) =>
+  runWithRequestCapabilities(
+    { orgId: 'org-1', profileId: 'p1', capabilities: buildCapabilities([role], rules) },
+    async () =>
+      PUT({
+        locals: { user: { supabaseId: 'p1', role: 'user' }, tenantCtx: { tenantId: 'org-1' } },
+        request: new Request('http://x', { method: 'PUT', body: JSON.stringify(body) }),
+      } as never),
+  );
 
 beforeEach(() => {
   write.mockClear();
@@ -45,10 +55,30 @@ describe('PUT /api/crm/settings', () => {
     await expect(put({ businessDescription: 'x' })).rejects.toMatchObject({ status: 401 });
   });
 
-  it('sits behind the same permission as the other CRM settings: crm edit', () => {
-    const gate = apiWriteCapability('/api/crm/settings', 'PUT')!;
-    expect(gate).toEqual(apiWriteCapability('/api/crm/accounts', 'PATCH'));
-    expect(buildCapabilities(['owner'], []).can(gate.module, gate.action)).toBe(true);
-    expect(buildCapabilities(['viewer'], []).can(gate.module, gate.action)).toBe(false);
+  it.each(['owner', 'admin'])('lets an %s save', async (role) => {
+    expect((await put({ businessDescription: 'x' }, role)).status).toBe(200);
+  });
+
+  it.each(['manager', 'staff', 'viewer'])('refuses a %s and writes nothing', async (role) => {
+    await expect(put({ businessDescription: 'x' }, role)).rejects.toMatchObject({ status: 403 });
+    await expect(put({ businessDescription: '' }, role)).rejects.toMatchObject({ status: 403 });
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('lets the Administrator role of an organization with its own roles save', async () => {
+    const rule = {
+      role_key: 'custom-administrator',
+      module: 'settings',
+      can_view: true,
+      can_manage: true,
+    } as CapabilityOverrideRow;
+    expect((await put({ businessDescription: 'x' }, 'custom-administrator', [rule])).status).toBe(
+      200,
+    );
+  });
+
+  it.each(['manager', 'staff'])('leaves the other CRM settings open to a %s', (role) => {
+    const gate = apiWriteCapability('/api/crm/accounts', 'PATCH')!;
+    expect(buildCapabilities([role], []).can(gate.module, gate.action)).toBe(true);
   });
 });

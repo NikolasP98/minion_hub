@@ -2037,7 +2037,7 @@
   "crm_business_saved": "Descripción guardada",
   "crm_business_save_failed": "No se guardó la descripción. Inténtalo de nuevo.",
   "crm_business_load_failed": "No se pudo cargar la descripción.",
-  "crm_business_read_only": "Tu rol puede leer este texto, pero no cambiarlo.",
+  "crm_business_read_only": "Solo los propietarios y administradores pueden cambiar este texto.",
   "crm_tag_color": "Color",
   "crm_tag_kind_ai": "IA (sentimiento)",
   "crm_tag_kind_auto": "Automática",

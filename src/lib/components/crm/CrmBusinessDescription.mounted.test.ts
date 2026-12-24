@@ -6,7 +6,9 @@ import * as m from '$lib/paraglide/messages';
 const h = vi.hoisted(() => ({ invalidate: vi.fn(async () => {}), canEdit: true }));
 vi.mock('$app/environment', () => ({ browser: true }));
 vi.mock('$app/navigation', () => ({ invalidate: h.invalidate }));
-vi.mock('$lib/access/can.svelte', () => ({ canAct: () => h.canEdit }));
+vi.mock('$lib/state/features/permissions.svelte', () => ({
+  can: (key: string) => key === 'settings:manage' && h.canEdit,
+}));
 import CrmBusinessDescription from './CrmBusinessDescription.svelte';
 
 let fetcher: ReturnType<typeof vi.fn>;
@@ -60,7 +62,7 @@ describe('CrmBusinessDescription', () => {
     expect(screen.getByText(m.crm_business_hint())).toBeTruthy();
   });
 
-  it('is read-only without the edit permission', () => {
+  it('is read-only for anyone who is not an owner or administrator', () => {
     h.canEdit = false;
     render(CrmBusinessDescription, { description: 'a bakery' });
     expect(field().readOnly).toBe(true);

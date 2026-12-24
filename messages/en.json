@@ -2037,7 +2037,7 @@
   "crm_business_saved": "Description saved",
   "crm_business_save_failed": "The description was not saved. Try again.",
   "crm_business_load_failed": "The description could not be loaded.",
-  "crm_business_read_only": "Your role can read this but not change it.",
+  "crm_business_read_only": "Only owners and administrators can change this.",
   "crm_tag_color": "Color",
   "crm_tag_kind_ai": "AI (sentiment)",
   "crm_tag_kind_auto": "Auto",

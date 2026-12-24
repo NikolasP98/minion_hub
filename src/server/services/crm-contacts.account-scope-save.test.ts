@@ -90,7 +90,11 @@ beforeEach(async () => {
 
 describe('CRM account scope: overlapping saves', () => {
   it('a pause and an add that overlap both land', async () => {
-    await seed({ accounts: [wa('51911')], winAnalysis: { k: 1 } });
+    await seed({
+      accounts: [wa('51911')],
+      winAnalysis: { k: 1 },
+      businessDescription: 'a bakery',
+    });
     // Call 1 is the pause's read; the add runs to completion right after it.
     h.afterCall = { call: 1, run: () => addCrmAccount(ctx, 'instagram', 'ig-1') };
 
@@ -102,6 +106,8 @@ describe('CRM account scope: overlapping saves', () => {
       { channel: 'instagram', accountId: 'ig-1', label: null, paused: false },
     ]);
     expect(value?.winAnalysis).toEqual({ k: 1 });
+    // Managers may save accounts but not this text.
+    expect(value?.businessDescription).toBe('a bakery');
   });
 
   it('a Meta connect that overlaps a remove keeps both changes', async () => {
