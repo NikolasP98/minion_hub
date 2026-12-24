@@ -346,7 +346,9 @@
       {#if add}
         <div class="card-body">
           {#if closedHere}
-            <Banner tone="danger">{m.cal_closure_warning({ reason: closedHere.reason })}</Banner>
+            <Banner tone="danger" label={m.cal_closure_title()} class="t-body"
+              >{m.cal_closure_warning({ reason: closedHere.reason })}</Banner
+            >
           {/if}
           {#key add}
             <AppointmentForm
