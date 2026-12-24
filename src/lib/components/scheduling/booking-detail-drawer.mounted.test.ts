@@ -10,6 +10,8 @@
  *   3. completing a visit hands the dialog only its live members.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { tick } from 'svelte';
+import { page } from '$app/state';
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
 
 vi.mock('$app/state', async (original) => {
@@ -164,6 +166,26 @@ describe('BookingDetailDrawer acts on the booking it shows (spec 116 FR-008)', (
     await new Promise((r) => setTimeout(r, 0));
     await waitFor(() => expect(view.container.textContent).toContain('Beto'));
     expect(view.container.textContent).not.toContain('Ana');
+  });
+
+  it('a page refresh does not re-open the booking, although `fetch` itself reads page data', async () => {
+    net.details.a = detailOf('a', 'Ana');
+    const plain = globalThis.fetch;
+    vi.stubGlobal('fetch', (...args: Parameters<typeof fetch>) => {
+      void page.data.refreshed;
+      return plain(...args);
+    });
+    page.data = { refreshed: 1 };
+    const view = render(BookingDetailDrawer, props('a'));
+    await view.findByText('Ana');
+    await tick();
+    const reads = () => net.gets.filter((url) => url.endsWith('/a')).length;
+    const before = reads();
+    page.data = { refreshed: 2 };
+    await tick();
+    expect(reads()).toBe(before);
+    expect(view.getByText('Ana')).toBeTruthy();
+    page.data = {};
   });
 
   it('completing a visit leaves no-show and completed members alone (FR-012b)', async () => {

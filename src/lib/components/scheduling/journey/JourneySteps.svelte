@@ -270,7 +270,7 @@
       {:else if step.id === 'receipt'}
         {#each sales as sale (sale.ticketId)}
           <div class="receipt">
-            <span class="t-label">{receiptNumber(sale)}</span>
+            {#if sales.length > 1}<span class="t-label">{receiptNumber(sale)}</span>{/if}
             <ul>
               <!-- Which sale paid which service is only known when there is one. -->
               {#each sales.length === 1 ? rows.filter((r) => r.paid) : [] as r (r.id)}

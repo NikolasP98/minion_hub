@@ -60,6 +60,9 @@
   type PageData = Granted<LoadedPageData['journey']>;
   let { data, posSettings }: { data: PageData; posSettings: PosSettingsRead } = $props();
 
+  /** By value: a refresh hands over a new `data`, and the detail panel re-reads (dropping what the
+   *  cashier had picked) whenever a prop of its load changes. */
+  const orgTz = $derived(data.orgTz);
   const mutationScope = $derived(`pos:${page.data.activeOrgId ?? 'unknown'}`);
   const canBook = $derived(canAct('pos', 'create'));
   const canEdit = $derived(canAct('pos', 'edit') || canAct('pos', 'create'));
@@ -344,7 +347,7 @@
             <AppointmentForm
               eventTypes={data.eventTypes}
               resources={data.resources}
-              timeZone={data.orgTz}
+              timeZone={orgTz}
               {mutationScope}
               bookEndpoint="/api/pos/appointments"
               {canBook}
@@ -388,8 +391,8 @@
               {#if c.visits[0]}
                 <span class="when"
                   >{dayFilter
-                    ? formatTime(c.visits[0].start, data.orgTz)
-                    : whenInWords(c.visits[0].start, data.orgTz, data.day)}</span
+                    ? formatTime(c.visits[0].start, orgTz)
+                    : whenInWords(c.visits[0].start, orgTz, data.day)}</span
                 >
                 <span class="t-caption">{c.visits[0].service}</span>
               {:else}
@@ -422,7 +425,7 @@
               view="week"
               {compact}
               {date}
-              timeZone={data.orgTz}
+              timeZone={orgTz}
               {mutationScope}
               bookings={cal.bookings}
               closures={cal.closures}
@@ -457,7 +460,7 @@
               {#snippet block(b)}
                 <span class="evt-line evt-name">{b.attendeeName ?? m.journey_unnamed()}</span>
                 <span class="evt-line"
-                  >{formatTime(b.start, data.orgTz)} · {serviceOf(b.eventTypeId)}</span
+                  >{formatTime(b.start, orgTz)} · {serviceOf(b.eventTypeId)}</span
                 >
               {/snippet}
             </BookingCalendar>
@@ -497,7 +500,7 @@
                   label={m.journey_pick_visit()}
                   options={visits.map((v) => ({
                     value: v.id,
-                    label: `${whenInWords(v.start, data.orgTz, data.day)} · ${v.service}`,
+                    label: `${whenInWords(v.start, orgTz, data.day)} · ${v.service}`,
                   }))}
                   value={bookingId ?? ''}
                   onchange={(id) => {
@@ -516,7 +519,7 @@
                 onchanged={refresh}
                 onnavigate={(id) => void openBooking(id)}
                 resources={data.resources}
-                timeZone={data.orgTz}
+                timeZone={orgTz}
                 {mutationScope}
                 omit={['payment', 'stock', 'complete']}
                 ondetail={(d, r) => {

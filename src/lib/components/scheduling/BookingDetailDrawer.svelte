@@ -390,7 +390,9 @@
     undoDone = null;
     void (async () => {
       try {
-        const d = await loadDetail(id);
+        // Untracked: the app's `fetch` reads `page.data` (role simulation), so a tracked call
+        // re-ran this on every page refresh, closing open editors and blanking the detail.
+        const d = await untrack(() => loadDetail(id));
         if (token !== gen) return; // a newer open superseded this fetch
         detail = d;
         if (wantEdit) openEdit();
