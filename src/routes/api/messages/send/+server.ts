@@ -1,7 +1,12 @@
 import type { RequestHandler } from '@sveltejs/kit';
-import { json, error } from '@sveltejs/kit';
+import { json } from '@sveltejs/kit';
 import { z } from 'zod';
-import { getCoreCtx } from '$server/auth/core-ctx';
+import {
+  checkedChannelTarget,
+  interactiveSendContext,
+  pluginDisabledResponse,
+} from '$lib/server/plugin-route-access';
+import { interactiveSendFailure } from '$lib/server/interactive-send-response';
 import { parseBody } from '$server/api/validate';
 import { sendConversationMessage, sendFromPage } from '$server/services/crm-send.service';
 
@@ -34,8 +39,8 @@ const pageSchema = z
  * Write-gated centrally via API_WRITE_PREFIXES ('/api/messages' → crm).
  */
 export const POST: RequestHandler = async ({ locals, request }) => {
-  const ctx = await getCoreCtx(locals);
-  if (!ctx) throw error(401);
+  const ctx = await interactiveSendContext(locals);
+  if (!ctx) return pluginDisabledResponse();
   const peek = (await request
     .clone()
     .json()
@@ -48,15 +53,17 @@ export const POST: RequestHandler = async ({ locals, request }) => {
   }
   const body = await parseBody(request, postSchema);
   try {
-    return json(
-      await sendConversationMessage(ctx, {
-        channel: body.channel.trim(),
-        chatId: body.chatId.trim(),
-        text: body.text,
-        clientId: body.clientId?.trim() || undefined,
-      }),
-    );
+    const channel = body.channel.trim();
+    const expectedGatewayId = await checkedChannelTarget(ctx, channel);
+    const result = await sendConversationMessage(ctx, {
+      channel,
+      chatId: body.chatId.trim(),
+      text: body.text,
+      clientId: body.clientId?.trim() || undefined,
+      expectedGatewayId,
+    });
+    return json({ ...result, outcome: 'accepted' });
   } catch (e) {
-    throw error(502, e instanceof Error ? e.message : 'Send failed');
+    return interactiveSendFailure(e);
   }
 };

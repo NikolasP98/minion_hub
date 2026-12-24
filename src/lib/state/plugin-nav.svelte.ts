@@ -1,91 +1,225 @@
-import type { PluginUiManifestOccupant } from "$lib/plugins/plugin-types";
-import { queryClient } from "$lib/query/client";
+import { pluginForChannel } from '$lib/plugins/channel-plugin';
+import { browser } from '$app/environment';
+import type { PluginUiManifestOccupant } from '$lib/plugins/plugin-types';
 
-async function fetchModules(): Promise<Record<string, boolean>> {
-  const res = await fetch("/api/modules", { credentials: "same-origin" });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return ((await res.json()) as { modules: Record<string, boolean> }).modules;
-}
+export type PluginBuildChannel = 'prd' | 'dev';
+export type PluginNavScope = {
+  orgId: string;
+  buildChannel: PluginBuildChannel;
+  gatewayId: string | null;
+};
 
-/** Shared queryKey with the settings/modules page — its toggle mutation invalidates this. */
-export const MODULES_QUERY_KEY = ["modules"] as const;
+type Audience = { crmView: boolean; simulation: boolean };
+type RefreshReason = 'deliberate' | 'background' | 'initial';
+type InventoryResponse = Omit<PluginNavScope, 'orgId'> & {
+  orgId: string | null;
+  entries: PluginUiManifestOccupant[];
+  off: string[] | null;
+  error?: string;
+};
+
+type InventoryRead = { promise: Promise<void>; dirty: boolean };
+const retrySchedule = [2_000, 5_000, 15_000, 60_000];
+let audience: Audience = { crmView: false, simulation: false };
+let generation = 0;
+let pending: InventoryRead | undefined;
+let retry: ReturnType<typeof setTimeout> | undefined;
+let failures = 0;
+let firstPaintUnknown = false;
+
+export const MODULES_QUERY_KEY = (orgId: string | null) => ['modules', orgId] as const;
 
 export const pluginNavState = $state<{
+  scope: PluginNavScope | null;
+  entries: PluginUiManifestOccupant[];
+  off: readonly string[] | null;
   controlCenters: PluginUiManifestOccupant[];
-  /**
-   * Plugins that expose a `settings.plugins` UI. Keyed by pluginId for fast
-   * lookup from places like the channels tab, which embeds the settings UI
-   * inline for the matching channel type (pluginId == channelType for first-
-   * party comms plugins like whatsapp, telegram, discord).
-   */
   settingsByPluginId: Record<string, PluginUiManifestOccupant>;
-  /**
-   * Whether each plugin is enabled FOR THE ACTING ORG, keyed by pluginId.
-   * Prefers per-org `orgEnabled`, falling back to global `configEnabled`, then
-   * true (back-compat / older gateway). The sidebar dims plugins that are off
-   * for this org; updated optimistically by `setPluginEnabled` on toggle so the
-   * nav reacts without a reload.
-   */
   enabledByPluginId: Record<string, boolean>;
+  moduleFlags: Record<string, boolean>;
   loaded: boolean;
   error: string | null;
-}>({ controlCenters: [], settingsByPluginId: {}, enabledByPluginId: {}, loaded: false, error: null });
+}>({
+  scope: null,
+  entries: [],
+  off: null,
+  controlCenters: [],
+  settingsByPluginId: {},
+  enabledByPluginId: {},
+  moduleFlags: {},
+  loaded: false,
+  error: null,
+});
 
-export async function hydratePluginNav(): Promise<void> {
-  if (pluginNavState.loaded) return;
+export const isPluginOff = (id: string) => pluginNavState.off?.includes(id) ?? true;
+
+export function isChannelOff(channel: string): boolean {
+  const plugin = pluginForChannel(channel);
+  return plugin !== undefined && isPluginOff(plugin);
+}
+
+export function samePluginScope(a: PluginNavScope | null, b: PluginNavScope | null): boolean {
+  return (
+    a?.orgId === b?.orgId && a?.buildChannel === b?.buildChannel && a?.gatewayId === b?.gatewayId
+  );
+}
+
+function clearRetry(): void {
+  clearTimeout(retry);
+  retry = undefined;
+}
+
+function applyInventory(entries: PluginUiManifestOccupant[]): void {
+  const off = pluginNavState.off;
+  const visible = off === null ? [] : entries.filter((entry) => !off.includes(entry.pluginId));
+  pluginNavState.entries = visible;
+  pluginNavState.controlCenters = visible.filter((entry) => entry.slot === 'plugins.controlCenter');
+  pluginNavState.settingsByPluginId = Object.fromEntries(
+    visible
+      .filter((entry) => entry.slot === 'settings.plugins')
+      .map((entry) => [entry.pluginId, entry]),
+  );
+  pluginNavState.enabledByPluginId = {
+    ...pluginNavState.moduleFlags,
+    ...Object.fromEntries((off ?? []).map((id) => [id, false])),
+  };
+}
+
+export function setModuleEnabled(moduleId: string, enabled: boolean): void {
+  pluginNavState.moduleFlags = { ...pluginNavState.moduleFlags, [moduleId]: enabled };
+  applyInventory(pluginNavState.entries);
+}
+
+export function resetPluginNav(): void {
+  if (!browser) return;
+  generation++;
+  pending = undefined;
+  clearRetry();
+  firstPaintUnknown = false;
+  failures = 0;
+  pluginNavState.scope = null;
+  pluginNavState.off = null;
+  pluginNavState.moduleFlags = {};
+  pluginNavState.loaded = false;
+  pluginNavState.error = null;
+  applyInventory([]);
+}
+
+export function seedPluginNav(
+  scope: PluginNavScope | null,
+  off: readonly string[] | null,
+  nextAudience: Audience,
+  moduleFlags?: Record<string, boolean>,
+): void {
+  if (!browser) return;
+  const simulationChanged = audience.simulation !== nextAudience.simulation;
+  audience = nextAudience;
+  if (!samePluginScope(pluginNavState.scope, scope) || simulationChanged) {
+    resetPluginNav();
+    pluginNavState.scope = scope;
+    pluginNavState.off = off === null ? null : [...new Set(off)].sort();
+    firstPaintUnknown = off === null;
+  }
+  if (moduleFlags) pluginNavState.moduleFlags = { ...moduleFlags };
+  applyInventory(pluginNavState.entries);
+}
+
+function scheduleRetry(owner: number): void {
+  if (audience.simulation || (!audience.crmView && !firstPaintUnknown)) return;
+  clearRetry();
+  const wait = retrySchedule[Math.min(failures++, retrySchedule.length - 1)];
+  retry = setTimeout(() => {
+    retry = undefined;
+    if (generation === owner) void refreshPluginNav(audience.crmView ? 'background' : 'initial');
+  }, wait);
+}
+
+async function readInventory(owner: number, scope: PluginNavScope): Promise<void> {
   try {
-    const res = await fetch("/api/plugins/ui-list", { credentials: "same-origin" });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const { entries } = (await res.json()) as { entries: PluginUiManifestOccupant[] };
-    pluginNavState.controlCenters = entries.filter(
-      (e) => e.slot === "plugins.controlCenter",
-    );
-    const byId: Record<string, PluginUiManifestOccupant> = {};
-    for (const entry of entries) {
-      if (entry.slot === "settings.plugins") {
-        byId[entry.pluginId] = entry;
+    const res = await fetch('/api/plugins/ui-list', {
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    if (!res.ok) throw new Error('plugin_state_unavailable');
+    const data = (await res.json()) as InventoryResponse;
+    if (generation !== owner) return;
+    if (data.orgId !== scope.orgId) {
+      resetPluginNav();
+      return;
+    }
+    const nextScope = {
+      orgId: scope.orgId,
+      gatewayId: data.gatewayId,
+      buildChannel: data.buildChannel,
+    };
+    const sameTarget = samePluginScope(pluginNavState.scope, nextScope);
+    if (!sameTarget) {
+      pluginNavState.scope = nextScope;
+      pluginNavState.off = null;
+      applyInventory([]);
+    }
+    if (data.off !== null) {
+      const sorted = [...new Set(data.off)].sort();
+      if (
+        pluginNavState.off?.length !== sorted.length ||
+        sorted.some((id, i) => id !== pluginNavState.off?.[i])
+      ) {
+        pluginNavState.off = sorted;
       }
+      firstPaintUnknown = false;
     }
-    pluginNavState.settingsByPluginId = byId;
-    const enabled: Record<string, boolean> = {};
-    for (const e of entries) {
-      // Per-org state wins; fall back to global soft-master, then enabled.
-      const on = e.orgEnabled ?? e.configEnabled ?? true;
-      enabled[e.pluginId] = on !== false;
+    if (!data.error) applyInventory(data.entries);
+    else if (data.off !== null) applyInventory(pluginNavState.entries);
+    pluginNavState.error = data.error ?? null;
+    if (data.off === null || data.error) scheduleRetry(owner);
+    else {
+      clearRetry();
+      failures = 0;
     }
-    pluginNavState.enabledByPluginId = enabled;
-    // Also merge native module states (finances, crm) so the Task-11 nav gate
-    // sees them alongside plugin-enabled flags. A failure here must not prevent
-    // nav hydration from completing — modules just stay at their default (enabled).
-    try {
-      const modules = await queryClient.fetchQuery({
-        queryKey: MODULES_QUERY_KEY,
-        queryFn: fetchModules,
-      });
-      for (const [id, on] of Object.entries(modules)) {
-        enabled[id] = on;
-      }
-      // Re-assign so Svelte 5 $derived consumers re-run after the merge.
-      pluginNavState.enabledByPluginId = { ...enabled };
-    } catch {
-      // Non-fatal: modules stay at default (enabled).
-    }
-    pluginNavState.loaded = true;
-  } catch (err) {
-    pluginNavState.error = err instanceof Error ? err.message : String(err);
-    pluginNavState.loaded = true;
+  } catch {
+    if (generation !== owner) return;
+    pluginNavState.error = 'plugin_state_unavailable';
+    scheduleRetry(owner);
+  } finally {
+    if (generation === owner) pluginNavState.loaded = true;
   }
 }
 
-/**
- * Optimistically reflect a per-org plugin enable/disable in the nav store so the
- * sidebar reacts immediately after a toggle — no reload, no gateway restart.
- * Reassigns the record (not in-place mutation) so Svelte 5 `$derived` consumers
- * re-run.
- */
-export function setPluginEnabled(pluginId: string, enabled: boolean): void {
-  pluginNavState.enabledByPluginId = {
-    ...pluginNavState.enabledByPluginId,
-    [pluginId]: enabled,
-  };
+/** Callers may coalesce, but a hint received in flight always gets a fresh read. */
+export function refreshPluginNav(reason: RefreshReason = 'deliberate'): Promise<void> {
+  if (
+    !browser ||
+    !pluginNavState.scope ||
+    audience.simulation ||
+    (reason === 'background' && !audience.crmView)
+  )
+    return Promise.resolve();
+  clearRetry();
+  if (pending) {
+    pending.dirty = true;
+    return pending.promise;
+  }
+  const owner = generation;
+  const request: InventoryRead = { promise: Promise.resolve(), dirty: false };
+  pending = request;
+  request.promise = (async () => {
+    do {
+      request.dirty = false;
+      const scope = pluginNavState.scope;
+      if (!scope) break;
+      await readInventory(owner, scope);
+    } while (generation === owner && request.dirty);
+    if (pending === request) pending = undefined;
+  })();
+  return request.promise;
+}
+
+export async function refreshPluginsForBuildChannel(
+  buildChannel: PluginBuildChannel,
+): Promise<void> {
+  const scope = pluginNavState.scope;
+  if (!scope || audience.simulation) return;
+  const moduleFlags = $state.snapshot(pluginNavState.moduleFlags);
+  seedPluginNav({ ...scope, buildChannel, gatewayId: null }, null, audience, moduleFlags);
+  await refreshPluginNav();
 }

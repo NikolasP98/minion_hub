@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { pluginNavState } from '$lib/state/plugin-nav.svelte';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import FlowActionIsland from './FlowActionIsland.svelte';
@@ -120,6 +121,31 @@ it('keeps the real editor controls and manual save for edit-capable members', as
     }),
   );
   await waitFor(() => expect(localStorage.getItem(draftKey)).toBeNull());
+});
+
+it('disables Test Run for an Off send node without invoking the browser gateway', async () => {
+  auth.edit = true;
+  await loadFlow('fixture-flow');
+  setNodes([
+    {
+      id: 'fixture-send',
+      type: 'channel',
+      position: { x: 0, y: 0 },
+      data: {
+        channel: 'whatsapp',
+        label: 'Synthetic send',
+        destinations: [],
+      },
+    },
+  ]);
+  pluginNavState.off = ['whatsapp'];
+  const view = render(FlowActionIsland);
+  const testRun = view.getByRole('button', { name: 'Test Run' });
+  expect(testRun.hasAttribute('disabled')).toBe(true);
+  expect(view.getByText('This channel is off.')).toBeTruthy();
+  await runFlow();
+  expect(auth.sendRequest).not.toHaveBeenCalled();
+  pluginNavState.off = [];
 });
 
 it('rechecks the current role before a queued autosave sends anything', async () => {

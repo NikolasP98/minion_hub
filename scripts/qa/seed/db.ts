@@ -167,6 +167,11 @@ export const SEEDED_TABLES: readonly string[] = [
   'org_lock_events',
   'org_plans',
   'org_apps',
+  'messages',
+  'notif_rules',
+  'sched_reminder_config',
+  'pending_channel_claims',
+  'flows',
 ];
 
 /** Sum of row counts across every seeded table — cheap, table-shaped proxy for

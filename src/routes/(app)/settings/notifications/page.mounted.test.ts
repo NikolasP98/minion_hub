@@ -1,11 +1,14 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
+import { pluginNavState } from '$lib/state/plugin-nav.svelte';
 import type {
   NotificationHealthSeed,
   NotificationWorkerHealth,
 } from '$lib/notifications/worker-health';
 import Page from './+page.svelte';
+import * as m from '$lib/paraglide/messages';
+import { waSenderFixtures } from '../../../../../tests/fixtures/plugin-off/senders';
 
 function health(
   checkedAt: string,
@@ -111,6 +114,39 @@ function installScrollIntoView() {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  pluginNavState.off = null;
+});
+
+it('T013 T031 limits an Off notification rule to the stop and removal actions', async () => {
+  pluginNavState.off = ['whatsapp'];
+  const data = pageData('actor-a', 'org-a', {
+    actorId: 'actor-a',
+    orgId: 'org-a',
+    status: 'unavailable',
+  });
+  const [rule] = data.rules as Array<Record<string, unknown>>;
+  data.rules = [
+    { ...rule, id: 'on-wa', name: 'Active synthetic rule', channel: 'whatsapp' },
+    { ...rule, id: 'off-wa', name: 'Inactive synthetic rule', channel: 'whatsapp', enabled: false },
+    { ...rule, id: 'on-tg', name: 'Sibling synthetic rule', channel: 'telegram' },
+  ];
+  const view = render(Page, { props: { data: data as never } });
+  const row = (name: string) => within(view.getByText(name).closest('.card.def') as HTMLElement);
+  expect(
+    row('Active synthetic rule').getByText('Still sends on WhatsApp (plugin off)'),
+  ).toBeTruthy();
+  expect(row('Active synthetic rule').getByRole('button', { name: 'Turn off' })).toBeTruthy();
+  expect(row('Active synthetic rule').queryByRole('button', { name: 'Edit' })).toBeNull();
+  expect(row('Inactive synthetic rule').getByText('Off. Its channel is turned off.')).toBeTruthy();
+  expect(row('Inactive synthetic rule').queryByRole('button', { name: 'Turn off' })).toBeNull();
+  expect(row('Sibling synthetic rule').getByRole('button', { name: 'Edit' })).toBeTruthy();
+  pluginNavState.off = ['telegram'];
+  await waitFor(() =>
+    expect(
+      row('Sibling synthetic rule').getByText('Still sends on Telegram (plugin off)'),
+    ).toBeTruthy(),
+  );
+  expect(row('Active synthetic rule').getByRole('button', { name: 'Edit' })).toBeTruthy();
 });
 
 describe('notification settings worker health', () => {
@@ -391,4 +427,33 @@ describe('notification settings worker health', () => {
     await waitFor(() => expect(view.getByText('3')).toBeTruthy());
     expect(view.queryByText(/whose delivery status is not verified/i)).toBeNull();
   });
+});
+
+it('M6 ties mounted rule warnings and stop controls to the shared sender fixtures', () => {
+  pluginNavState.off = ['whatsapp'];
+  const seed = pageData('actor-a', 'org-a', {
+    actorId: 'actor-a',
+    orgId: 'org-a',
+    status: 'ready',
+    value: health('2026-12-20T12:00:00Z'),
+  });
+  try {
+    const view = render(Page, {
+      data: {
+        ...seed,
+        rules: waSenderFixtures.rules.map((rule) => ({ ...(seed.rules as object[])[0], ...rule })),
+      },
+    } as never);
+    for (const rule of waSenderFixtures.rules) {
+      const region = view.getByText(rule.name).closest('[data-plugin-still-sends]')!;
+      expect(region.textContent).toContain(
+        rule.enabled ? m.plugin_sender_still_sends({ channel: 'WhatsApp' }) : m.plugin_sender_off(),
+      );
+      const card = region.closest('.card')! as HTMLElement;
+      expect(within(card).queryByRole('button', { name: 'Edit' })).toBeNull();
+      expect(within(card).getByRole('button', { name: 'Delete' })).toBeTruthy();
+    }
+  } finally {
+    pluginNavState.off = [];
+  }
 });

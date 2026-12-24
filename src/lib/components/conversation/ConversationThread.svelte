@@ -188,7 +188,7 @@
   {/if}
 
   {#if canSend}
-    <form class="composer" onsubmit={submit}>
+    <form class="composer" data-composer-channel="whatsapp" onsubmit={submit}>
       <Textarea
         class="composer-field"
         ariaLabel={m.waChat_composerLabel()}

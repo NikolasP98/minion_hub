@@ -9,7 +9,13 @@
   import { visibleAgents } from '$lib/state/gateway/gateway-data.svelte';
   import { conn } from '$lib/state/gateway/connection.svelte';
   import { configState, loadConfig, getField } from '$lib/state/config/config.svelte';
-  import { sortedSystemAutomations, unscheduledCount } from '$lib/automations/system-automations';
+  import {
+    sortedSystemAutomations,
+    unscheduledCount,
+    type Cadence,
+    type AutomationWiring,
+    type SystemAutomationKey,
+  } from '$lib/automations/system-automations';
 
   let {
     data,
@@ -58,7 +64,8 @@
   // scheduling lives on netcup, outside this app.
   const systemAutomations = sortedSystemAutomations();
   const unscheduled = unscheduledCount();
-  const cadenceLabel: Record<string, () => string> = {
+  const cadenceLabel: Record<Cadence, () => string> = {
+    five_minutes: m.automation_cadence_five_minutes,
     minute: m.automation_cadence_minute,
     ten_minutes: m.automation_cadence_ten_minutes,
     quarter_hourly: m.automation_cadence_quarter_hourly,
@@ -66,9 +73,10 @@
     hourly: m.automation_cadence_hourly,
     daily: m.automation_cadence_daily,
     daily_3am: m.automation_cadence_daily_3am,
+    weekly: m.automation_cadence_weekly,
     semimonthly: m.automation_cadence_semimonthly,
   };
-  const wiringLabel: Record<string, () => string> = {
+  const wiringLabel: Record<AutomationWiring, () => string> = {
     netcup: m.automation_wiring_netcup,
     vercel: m.automation_wiring_vercel,
     paused: m.automation_wiring_paused,
@@ -78,7 +86,15 @@
   // Static per-key lookups: paraglide messages are referenced by name so unused-
   // message tooling still sees them (a dynamic `m[\`automation_${key}\`]` would
   // hide every one of them and doesn't typecheck against the generated module).
-  const copy: Record<string, { title: () => string; desc: () => string }> = {
+  const copy: Record<SystemAutomationKey, { title: () => string; desc: () => string }> = {
+    brain_vector_health: {
+      title: m.automation_brain_vector_health_title,
+      desc: m.automation_brain_vector_health_desc,
+    },
+    marketplace_sync: {
+      title: m.automation_marketplace_sync_title,
+      desc: m.automation_marketplace_sync_desc,
+    },
     reminders: { title: m.automation_reminders_title, desc: m.automation_reminders_desc },
     finance_sync: { title: m.automation_finance_sync_title, desc: m.automation_finance_sync_desc },
     notifications: {

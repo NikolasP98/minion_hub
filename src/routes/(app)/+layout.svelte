@@ -30,7 +30,8 @@
   import { loadHosts } from '$lib/state/features/hosts.svelte';
   import { ensurePermissions } from '$lib/state/features/permissions.svelte';
   import { maybeRequestDailyKnock } from '$lib/state/features/notifications.svelte';
-  import { hydratePluginNav } from '$lib/state/plugin-nav.svelte';
+  import { refreshPluginNav, resetPluginNav, seedPluginNav } from '$lib/state/plugin-nav.svelte';
+  import PluginChangeSubscriber from '$lib/components/layout/PluginChangeSubscriber.svelte';
   import { QueryClient, QueryClientProvider } from '@tanstack/svelte-query';
   import { browser } from '$app/environment';
   import { queryClient } from '$lib/query/client';
@@ -53,6 +54,33 @@
   const simulation = $derived(
     (page.data as { roleSimulation?: RoleSimulationState }).roleSimulation ?? inactiveSimulation(),
   );
+  const pluginAudience = $derived({
+    crmView: page.data.permissions?.permissions?.includes('crm:view') ?? false,
+    simulation: simulation.active,
+  });
+  const pluginScope = $derived(
+    page.data.activeOrgId
+      ? ({
+          orgId: page.data.activeOrgId,
+          buildChannel: page.data.pluginBuildChannel ?? 'prd',
+          gatewayId: page.data.pluginGatewayId ?? null,
+        } as const)
+      : null,
+  );
+
+  $effect.pre(() => {
+    const scope = pluginScope;
+    const off = page.data.pluginsOff ?? null;
+    const moduleFlags = page.data.moduleStates;
+    const audience = pluginAudience;
+    untrack(() => seedPluginNav(scope, off, audience, moduleFlags));
+  });
+
+  $effect(() => {
+    const orgId = page.data.activeOrgId;
+    if (orgId && !simulation.active) untrack(() => void refreshPluginNav('initial'));
+  });
+
   let authorityRetiring = $state(false);
   const disposeSimulationClient =
     typeof window !== 'undefined'
@@ -213,13 +241,18 @@
       settingsLayer.observe();
     });
     void ensurePermissions();
-    if (!simulation.active) void hydratePluginNav();
+    const refreshPluginsOnFocus = () => void refreshPluginNav('background');
+    window.addEventListener('focus', refreshPluginsOnFocus);
     // Assistant UI tools (navigate / pages / guide / choice) live for the app shell's lifetime.
     const disposeTools = simulation.active ? () => {} : registerGlobalTools();
     const markIdle = () => (idleReady = true);
     if ('requestIdleCallback' in window) requestIdleCallback(markIdle, { timeout: 1500 });
     else setTimeout(markIdle, 300);
-    return disposeTools;
+    return () => {
+      window.removeEventListener('focus', refreshPluginsOnFocus);
+      resetPluginNav();
+      disposeTools();
+    };
   });
 
   // Daily feed knock — once per org-local day (see maybeRequestDailyKnock).
@@ -254,6 +287,12 @@
   <a class="skip-link" href="#main-content" onclick={skipToContent}>
     {a11yMessages.a11y_skip_to_content()}
   </a>
+  <PluginChangeSubscriber
+    orgId={page.data.activeOrgId}
+    profileId={page.data.user?.supabaseId}
+    crmView={pluginAudience.crmView}
+    simulation={pluginAudience.simulation}
+  />
   <AppViewport density={density.mode} class="hub-shell-viewport">
     <div
       data-part="primary-shell"

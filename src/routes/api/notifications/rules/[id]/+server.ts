@@ -3,7 +3,8 @@ import { json, error } from '@sveltejs/kit';
 import { z } from 'zod';
 import { requireNotificationRuleManager } from '$server/services/notifications/authority';
 import { parseBody } from '$server/api/validate';
-import { updateRule, deleteRule } from '$server/services/notif.service';
+import { getRule, updateRule, deleteRule } from '$server/services/notif.service';
+import { automationChannelsAllowed, pluginDisabledResponse } from '$lib/server/plugin-route-access';
 
 // condition/recipients are loose JSON blobs — kept as z.unknown() per plan;
 // updateRule re-validates triggerTable/dateField against its own allowlist.
@@ -24,8 +25,28 @@ const patchSchema = z.object({
 export const PATCH: RequestHandler = async ({ locals, params, request }) => {
   const ctx = await requireNotificationRuleManager(locals);
   const body = await parseBody(request, patchSchema);
-  const rule = await updateRule(ctx, params.id!, body);
-  if (!rule) throw error(404);
+  const current =
+    body.channel !== undefined || body.enabled === true || body.accountId !== undefined
+      ? await getRule(ctx, params.id!)
+      : undefined;
+  if (current === null) throw error(404);
+  if (current) {
+    const enabling = body.enabled === true && !current.enabled;
+    const moving = body.channel !== undefined && body.channel !== current.channel;
+    const stopping = current.enabled && body.enabled === false;
+    // An absent account dispatches through the default sender. Clearing an
+    // explicit account therefore selects another sender, even in a disabled form.
+    const selectingAccount =
+      body.accountId !== undefined && (body.accountId || null) !== (current.accountId || null);
+    if (
+      !stopping &&
+      (enabling || moving || selectingAccount) &&
+      !(await automationChannelsAllowed(ctx, [body.channel ?? current.channel]))
+    )
+      return pluginDisabledResponse();
+  }
+  const rule = await updateRule(ctx, params.id!, body, current);
+  if (!rule) throw error(current ? 409 : 404);
   return json(rule);
 };
 

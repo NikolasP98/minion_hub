@@ -197,20 +197,22 @@
     </div>
   {/if}
 
-  <FormField
-    label={m.doors_faq_whatsapp()}
-    helper={m.doors_faq_whatsapp_hint()}
-    disabled={!canManage}
-  >
-    {#snippet children(p)}<Input
-        {...p}
-        type="tel"
-        value={cfg.whatsappNumber ?? ''}
-        maxlength={16}
-        oninput={(e: Event) =>
-          emit(cfg.entries, (e.currentTarget as HTMLInputElement).value.trim() || undefined)}
-      />{/snippet}
-  </FormField>
+  <div data-plugin-record="doors-whatsapp-number">
+    <FormField
+      label={m.doors_faq_whatsapp()}
+      helper={m.doors_faq_whatsapp_hint()}
+      disabled={!canManage}
+    >
+      {#snippet children(p)}<Input
+          {...p}
+          type="tel"
+          value={cfg.whatsappNumber ?? ''}
+          maxlength={16}
+          oninput={(e: Event) =>
+            emit(cfg.entries, (e.currentTarget as HTMLInputElement).value.trim() || undefined)}
+        />{/snippet}
+    </FormField>
+  </div>
 </div>
 
 <style>

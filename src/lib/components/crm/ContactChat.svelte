@@ -1,7 +1,12 @@
 <script lang="ts">
   import { iconSizes, Button } from '$lib/components/ui';
 
-  import { tick } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
+  import { page } from '$app/state';
+  import { SvelteSet } from 'svelte/reactivity';
+  import { isChannelOff, pluginNavState, refreshPluginNav } from '$lib/state/plugin-nav.svelte';
+  import { OffSendReceipts, postInteractiveMessage } from '$lib/chat/off-send-receipts.svelte';
+  import SendReceipts from '$lib/components/conversation/SendReceipts.svelte';
   import { invalidate } from '$app/navigation';
   import { ArrowDown, SendHorizontal, Clock, CheckCheck } from 'lucide-svelte';
   import * as m from '$lib/paraglide/messages';
@@ -28,14 +33,35 @@
   // that flips pending → sent in place. The server's echo of that same message
   // (matched by client_id) is hidden while its optimistic bubble exists, so the
   // bubble never de-renders or duplicates — it just changes status.
-  type Pending = { clientId: string; text: string; status: 'pending' | 'sent' | 'failed' };
+  type Pending = {
+    clientId: string;
+    channel: string;
+    text: string;
+    status: 'pending' | 'sent' | 'failed' | 'unknown';
+  };
+  const receipts = new OffSendReceipts();
+  const refusedChannels = new SvelteSet<string>();
+  const scopedOff = (name: string) => refusedChannels.has(name) || isChannelOff(name);
+  const off = $derived(scopedOff(channel));
+  const scope = $derived(
+    JSON.stringify([page.data.activeOrgId, page.data.user?.id, pluginNavState.scope, contactId]),
+  );
+  let previousScope = untrack(() => scope);
+  let previousComposerChannel = untrack(() => channel);
+  let heading = $state<HTMLParagraphElement>();
+  let destroyed = false;
+  onDestroy(() => {
+    destroyed = true;
+    receipts.reset();
+  });
   let pending = $state<Pending[]>([]);
-  const pendingIds = $derived(new Set(pending.map((p) => p.clientId)));
+  const chatPending = $derived(off ? [] : pending.filter((p) => p.channel === channel));
+  const pendingIds = $derived(new Set(chatPending.map((p) => p.clientId)));
   const visibleRows = $derived(rows.filter((r) => !(r.client_id && pendingIds.has(r.client_id))));
 
   // New-message detection (matches the visible bubbles + optimistic ones).
   const shownCount = $derived(
-    visibleRows.filter((r) => (r.body ?? '').trim().length > 0).length + pending.length,
+    visibleRows.filter((r) => (r.body ?? '').trim().length > 0).length + chatPending.length,
   );
 
   let scrollEl = $state<HTMLDivElement | null>(null);
@@ -95,27 +121,82 @@
     pending = pending.map((x) => (x.clientId === clientId ? { ...x, status } : x));
   }
 
-  async function dispatch(p: Pending) {
-    try {
-      const res = await fetch(`/api/crm/contacts/${contactId}/message`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ channel, text: p.text, clientId: p.clientId }),
-      });
-      setStatus(p.clientId, res.ok ? 'sent' : 'failed');
-      // Refresh other UI (counts/journey) in the background; the server's echo of
-      // this message is deduped against the bubble, so nothing flickers.
-      if (res.ok) void invalidate('crm:contact');
-    } catch {
-      setStatus(p.clientId, 'failed');
+  function withdraw(name: string) {
+    receipts.detach(name);
+    pending = pending.filter((item) => item.channel !== name);
+    if (channel === name) {
+      draft = '';
+      void tick().then(() => heading?.focus());
     }
+  }
+
+  $effect.pre(() => {
+    const currentScope = scope;
+    const currentChannel = channel;
+    void pluginNavState.off;
+    const channelIsOff = off;
+    untrack(() => {
+      if (currentScope !== previousScope) {
+        previousScope = currentScope;
+        pending = [];
+        draft = '';
+        refusedChannels.clear();
+        receipts.reset();
+      }
+      if (currentChannel !== previousComposerChannel) {
+        previousComposerChannel = currentChannel;
+        draft = '';
+      }
+      for (const name of refusedChannels) {
+        if (pluginNavState.off !== null && isChannelOff(name)) refusedChannels.delete(name);
+      }
+      for (const name of new Set(pending.map((item) => item.channel))) {
+        if (scopedOff(name)) withdraw(name);
+      }
+      if (channelIsOff) withdraw(currentChannel);
+    });
+  });
+
+  async function dispatch(p: Pending) {
+    const origin = scope;
+    receipts.start(p.clientId, p.channel);
+    const result = await postInteractiveMessage(`/api/crm/contacts/${contactId}/message`, {
+      channel: p.channel,
+      text: p.text,
+      clientId: p.clientId,
+    });
+    if (destroyed || origin !== scope) return;
+    if (result.status === 'plugin_disabled') {
+      refusedChannels.add(p.channel);
+      withdraw(p.channel);
+      void refreshPluginNav('background').then(() => {
+        if (
+          !destroyed &&
+          origin === scope &&
+          pluginNavState.scope &&
+          pluginNavState.loaded &&
+          pluginNavState.off !== null &&
+          !pluginNavState.error
+        )
+          refusedChannels.delete(p.channel);
+      });
+    }
+    if (scopedOff(p.channel)) receipts.detach(p.channel);
+    if (receipts.finish(p.clientId, result)) return;
+    setStatus(
+      p.clientId,
+      result.status === 'sent' ? 'sent' : result.status === 'unknown' ? 'unknown' : 'failed',
+    );
+    // The already-open contact still receives later authorized history records.
+    if (result.status === 'sent') void invalidate('crm:contact');
   }
   function send() {
     const text = draft.trim();
-    if (!text) return;
+    if (!canSend || off || !text) return;
     const p: Pending = {
       clientId: `crm-send:${contactId}:${Date.now()}-${++seq}`,
       text,
+      channel,
       status: 'pending',
     };
     pending = [...pending, p];
@@ -125,17 +206,18 @@
     void dispatch(p);
   }
   function retry(p: Pending) {
+    if (scopedOff(p.channel)) return;
     setStatus(p.clientId, 'pending');
     void dispatch(p);
   }
 </script>
 
 <div class="chat">
-  <div class="scroll" bind:this={scrollEl} onscroll={onScroll}>
+  <div class="scroll" data-plugin-record="message-history" bind:this={scrollEl} onscroll={onScroll}>
     <JourneyTimeline rows={visibleRows as never} hideHeaders />
-    {#if pending.length}
+    {#if chatPending.length}
       <ol class="pending-thread">
-        {#each pending as p (p.clientId)}
+        {#each chatPending as p (p.clientId)}
           <li class="row out">
             <div
               class="bubble"
@@ -145,6 +227,8 @@
               <p class="text">{p.text}</p>
               {#if p.status === 'failed'}
                 <Button class="retry" onclick={() => retry(p)}>{m.crm_send_failed()}</Button>
+              {:else if p.status === 'unknown'}
+                <span class="status">{m.plugin_send_unknown()}</span>
               {:else}
                 <span class="status" aria-label={p.status}>
                   {#if p.status === 'sent'}<CheckCheck size={iconSizes.xs} />{:else}<Clock
@@ -166,8 +250,13 @@
     </Button>
   {/if}
 
-  {#if canSend}
-    <div class="composer">
+  <SendReceipts lines={receipts.lines} />
+  {#if off}
+    <p class="t-caption px-3 py-2 text-muted-foreground" tabindex="-1" bind:this={heading}>
+      {m.plugin_channel_off()}
+    </p>
+  {:else if canSend}
+    <div class="composer" data-composer-channel={channel}>
       <textarea
         class="c-input"
         bind:value={draft}

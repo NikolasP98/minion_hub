@@ -37,7 +37,9 @@ vi.mock('$server/auth/tenant-ctx', () => ({
 vi.mock('$server/auth/core-ctx', () => ({
   getCoreCtx: async () => ({ tenantId: 'org_1', db: {} }),
   requireCoreCtx: async () => ({ tenantId: 'org_1', db: {} }),
+  getServerCtx: async () => ({ tenantId: 'org_1', gatewayId: 'fixture-gateway', db: {} }),
 }));
+vi.mock('$server/services/plugin-org.service', () => ({ listOffPluginIds: async () => [] }));
 vi.mock('$server/services/marketplace.service', () => ({
   getAgentWithFiles: f.catalog,
   recordInstall: f.install,

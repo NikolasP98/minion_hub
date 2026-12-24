@@ -117,22 +117,24 @@
     {#if loadFailed}<p class="t-caption muted">{m.doors_offer_load_error()}</p>{/if}
   </div>
 
-  <FormField
-    label={m.doors_offer_whatsapp()}
-    helper={m.doors_offer_whatsapp_hint()}
-    disabled={!canManage}
-  >
-    {#snippet children(p)}
-      <Input
-        {...p}
-        value={cfg.whatsappNumber ?? ''}
-        placeholder="+51 900 000 000"
-        maxlength={30}
-        oninput={(e: Event) =>
-          patch({ whatsappNumber: (e.currentTarget as HTMLInputElement).value.trim() || null })}
-      />
-    {/snippet}
-  </FormField>
+  <div data-plugin-record="doors-whatsapp-number">
+    <FormField
+      label={m.doors_offer_whatsapp()}
+      helper={m.doors_offer_whatsapp_hint()}
+      disabled={!canManage}
+    >
+      {#snippet children(p)}
+        <Input
+          {...p}
+          value={cfg.whatsappNumber ?? ''}
+          placeholder="+51 900 000 000"
+          maxlength={30}
+          oninput={(e: Event) =>
+            patch({ whatsappNumber: (e.currentTarget as HTMLInputElement).value.trim() || null })}
+        />
+      {/snippet}
+    </FormField>
+  </div>
 
   <Select
     label={m.doors_offer_booking()}

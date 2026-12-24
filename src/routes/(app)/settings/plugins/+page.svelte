@@ -1,7 +1,8 @@
 <script lang="ts">
   import { Button, Toggle, PageHeader, iconSizes } from '$lib/components/ui';
   import * as m from '$lib/paraglide/messages';
-  import { invalidate, invalidateAll } from '$app/navigation';
+  import { invalidate } from '$app/navigation';
+  import { untrack } from 'svelte';
   import { createOptimistic } from '$lib/utils/optimistic';
   import { page } from '$app/state';
   import {
@@ -18,7 +19,8 @@
   import ChannelBrandIcon from '$lib/components/channels/ChannelBrandIcon.svelte';
   import PluginIframe from '$lib/plugins/PluginIframe.svelte';
   import type { Theme } from '$lib/plugins/bridge-protocol';
-  import { setPluginEnabled } from '$lib/state/plugin-nav.svelte';
+  import { pluginNavState, refreshPluginNav, samePluginScope } from '$lib/state/plugin-nav.svelte';
+  import type { PluginUiManifestOccupant } from '$lib/plugins/plugin-types';
   import { PLUGIN_RPC, gatewayMethodAllowed } from '$lib/services/gateway/platform-admin-methods';
   import type { PageData } from './$types';
 
@@ -60,25 +62,61 @@
     }
   }
 
-  let selected = $state(0);
-  const current = $derived(data.entries[selected]);
+  type PanelRow = Pick<PluginUiManifestOccupant, 'pluginId' | 'title' | 'description' | 'icon'> &
+    Partial<PluginUiManifestOccupant>;
+  let selected = $state<string | null>(null);
+  let inventory = $state.raw<PageData | null>(null);
+  const scopeFor = (value: PageData) =>
+    value.orgId
+      ? { orgId: value.orgId, buildChannel: value.buildChannel, gatewayId: value.gatewayId }
+      : null;
+  const currentInventory = $derived(inventory ?? data);
+  const scope = $derived(scopeFor(currentInventory));
+  const matchesStore = $derived(samePluginScope(scope, pluginNavState.scope));
+  const switchUnknown = $derived(
+    pluginNavState.scope ? pluginNavState.off === null : Boolean(currentInventory.error),
+  );
+  const rows = $derived.by(() => {
+    const result = new Map<string, PanelRow>();
+    if (matchesStore) {
+      for (const entry of [...currentInventory.entries, ...currentInventory.offEntries])
+        result.set(entry.pluginId, entry);
+      for (const entry of Object.values(pluginNavState.settingsByPluginId))
+        result.set(entry.pluginId, entry);
+    }
+    return [...result.values()];
+  });
+  const current = $derived(rows.find((entry) => entry.pluginId === selected) ?? rows[0]);
+  const sendersByPlugin = $derived(
+    new Map(
+      currentInventory.offEntries.map((entry, index) => [
+        entry.pluginId,
+        currentInventory.offSenderSummary?.[index],
+      ]),
+    ),
+  );
+  const gatewayLabel = $derived(
+    currentInventory.buildChannel === 'dev' ? m.plugin_gateway_dev() : m.plugin_gateway_prd(),
+  );
+  const scopeKey = $derived(JSON.stringify(scope));
 
-  // Auto-select the entry matching `?plugin=<id>` so deep-links from elsewhere
-  // (e.g. the Comms tab's "Plugin settings" CTA) land directly on the right
-  // plugin instead of always opening the first entry. Re-runs if the URL
-  // changes — `page.url` is reactive in Svelte 5 / Sveltekit `$app/state`.
+  $effect.pre(() => {
+    const next = data;
+    const previous = untrack(() => inventory);
+    if (!next.error || !previous || !samePluginScope(scopeFor(previous), scopeFor(next)))
+      inventory = next;
+  });
+
   $effect(() => {
     const target = page.url.searchParams.get('plugin');
-    if (!target) return;
-    const idx = data.entries.findIndex((e) => e.pluginId === target);
-    if (idx >= 0 && idx !== selected) selected = idx;
+    if (target) selected = target;
   });
 
   let refreshing = $state(false);
   async function refresh() {
     refreshing = true;
     try {
-      await invalidateAll();
+      await Promise.all([refreshPluginNav(), invalidate('settings:plugins')]);
     } finally {
       refreshing = false;
     }
@@ -96,63 +134,39 @@
     JSON.stringify({ gateway: { controlUi: { allowedOrigins: [data.hubOrigin] } } }, null, 2),
   );
 
-  // Per-plugin local override of `enabled` after a successful toggle. Avoids a
-  // full `invalidateAll()` round-trip (which would tear down the iframe) and
-  // keeps the row visible even though the gateway list will only refresh after
-  // restart. Keyed by pluginId.
-  let enabledOverrides = $state<Record<string, boolean>>({});
   const enabledOpt = createOptimistic<boolean>();
   let toggleError = $state<string | null>(null);
   let restartRequired = $state(false);
 
-  function effectiveEnabled(entry: {
-    pluginId: string;
-    enabled?: boolean;
-    configEnabled?: boolean;
-    orgEnabled?: boolean;
-  }): boolean {
-    if (entry.pluginId in enabledOverrides) return enabledOverrides[entry.pluginId];
-    // Per-org state is the source of truth (the toggle is org-scoped). Fall back
-    // to the global soft master, then load-level enabled, for older gateways.
-    if (typeof entry.orgEnabled === 'boolean') return entry.orgEnabled;
-    if (typeof entry.configEnabled === 'boolean') return entry.configEnabled;
-    return entry.enabled !== false;
+  function isOff(entry: { pluginId: string; orgEnabled?: boolean }): boolean {
+    if (switchUnknown) return false;
+    return pluginNavState.off?.includes(entry.pluginId) ?? entry.orgEnabled === false;
   }
 
-  async function toggleEnabled(entry: { pluginId: string; enabled?: boolean }) {
-    const next = !effectiveEnabled(entry);
+  async function toggleEnabled(entry: PanelRow, next: boolean) {
+    const { gatewayId, buildChannel } = currentInventory;
+    if (!matchesStore || switchUnknown || !gatewayId) return;
     toggleError = null;
-    const ok = await enabledOpt.run(entry.pluginId, next, async () => {
+    const key = scopeKey + entry.pluginId;
+    const ok = await enabledOpt.run(key, next, async () => {
       const res = await fetch(`/api/plugins/${encodeURIComponent(entry.pluginId)}/toggle`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ enabled: next }),
+        body: JSON.stringify({ enabled: next, buildChannel, gatewayId }),
       });
-      if (res.status === 403) {
-        toggleError = m.pluginsPage_toggleForbidden();
-        return false;
+      try {
+        if (res.status === 403) {
+          toggleError = m.pluginsPage_toggleForbidden();
+          return false;
+        }
+        const body = (await res.json()) as { ok?: boolean; restartRequired?: boolean };
+        if (!res.ok || body.ok === false) return false;
+        if (body.restartRequired) restartRequired = true;
+        return true;
+      } finally {
+        await refresh();
       }
-      const body = (await res.json()) as {
-        ok?: boolean;
-        restartRequired?: boolean;
-        errors?: string[];
-        error?: string;
-      };
-      if (!res.ok || body.ok === false) {
-        toggleError = body.error ?? body.errors?.join('; ') ?? `HTTP ${res.status}`;
-        return false;
-      }
-      enabledOverrides = { ...enabledOverrides, [entry.pluginId]: next };
-      // Reflect the per-org change in the shared nav store so the side-menu
-      // dims/undims this plugin reactively — no reload, no gateway restart.
-      setPluginEnabled(entry.pluginId, next);
-      // Spec 168 owner rule: every WhatsApp surface reads the layout's switch; reload only
-      // that bundle so this page and its iframe stay.
-      if (entry.pluginId === 'whatsapp') void invalidate('app:plugins');
-      if (body.restartRequired) restartRequired = true;
-      return true;
     });
-    // A thrown fetch is swallowed by run(); surface it like an HTTP failure.
     if (!ok && !toggleError) toggleError = m.pluginsPage_toggleFailed();
   }
 
@@ -163,7 +177,7 @@
     pluginError?: string;
   }): string {
     if (entry.status === 'error' || entry.pluginError) return 'bg-destructive';
-    if (!effectiveEnabled(entry)) return 'bg-muted-foreground/40';
+    if (isOff(entry)) return 'bg-muted-foreground/40';
     return 'bg-success';
   }
 
@@ -173,8 +187,9 @@
     status?: string;
     pluginError?: string;
   }): string {
+    if (switchUnknown) return m.plugin_state_unknown();
     if (entry.status === 'error' || entry.pluginError) return 'Error';
-    if (!effectiveEnabled(entry)) return 'Disabled';
+    if (isOff(entry)) return 'Disabled';
     if (entry.status === 'loaded') return 'Loaded';
     return entry.status ?? 'Unknown';
   }
@@ -287,7 +302,7 @@
       </div>
     {/if}
 
-    {#if !data.error && data.entries.length === 0}
+    {#if !data.error && rows.length === 0 && matchesStore}
       <div
         class="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border bg-card px-6 py-10 text-center"
       >
@@ -307,7 +322,7 @@
       </div>
     {/if}
 
-    {#if data.entries.length > 0}
+    {#if rows.length > 0}
       <div class="flex min-h-0 flex-1 overflow-hidden rounded-lg border border-border bg-card">
         <div class="grid min-h-0 w-full grid-cols-1 md:grid-cols-[16rem_1fr]">
           <nav
@@ -315,16 +330,19 @@
             aria-label={m.pluginsPage_navLabel()}
           >
             <ul class="flex flex-row overflow-x-auto md:flex-col md:overflow-x-visible">
-              {#each data.entries as entry, i (entry.pluginId + ':' + entry.entrypoint)}
-                {@const active = selected === i}
-                <li>
+              {#each rows as entry (entry.pluginId)}
+                {@const active = current?.pluginId === entry.pluginId}
+                {@const entryOff = isOff(entry)}
+                {@const icon = entry.icon ?? (entryOff ? entry.pluginId : undefined)}
+                {@const senderSummary = sendersByPlugin.get(entry.pluginId)}
+                <li data-plugin-off-row={entryOff ? entry.pluginId : undefined}>
                   <!-- Selection = accent-TINTED surface + accent text (house pattern,
                        same as the sidebar nav) — never a full accent fill: on-accent
                        is near-black on most themes and drowns icons/status dots. -->
                   <Button
                     variant="ghost"
                     type="button"
-                    onclick={() => (selected = i)}
+                    onclick={() => (selected = entry.pluginId)}
                     aria-current={active ? 'page' : undefined}
                     class="group relative !h-auto !w-full !justify-start !rounded-none !px-4 !py-3 text-left {active
                       ? '!bg-accent/10'
@@ -335,12 +353,12 @@
                       class:text-muted-foreground={!active}
                       class:text-link={active}
                     >
-                      {#if entry.icon && /\p{Extended_Pictographic}/u.test(entry.icon)}
-                        {entry.icon}
-                      {:else if entry.icon && BRAND_ICON_SET.has(entry.icon)}
-                        <ChannelBrandIcon channel={entry.icon} size={iconSizes.sm} />
-                      {:else if entry.icon && PLUGIN_ICON_MAP[entry.icon]}
-                        {@const IconComp = PLUGIN_ICON_MAP[entry.icon]}
+                      {#if icon && /\p{Extended_Pictographic}/u.test(icon)}
+                        {icon}
+                      {:else if icon && BRAND_ICON_SET.has(icon)}
+                        <ChannelBrandIcon channel={icon} size={iconSizes.sm} />
+                      {:else if icon && PLUGIN_ICON_MAP[icon]}
+                        {@const IconComp = PLUGIN_ICON_MAP[icon]}
                         <IconComp size={iconSizes.sm} />
                       {:else}
                         <Puzzle size={iconSizes.sm} />
@@ -389,6 +407,30 @@
                       </span>
                     </span>
                   </Button>
+                  {#if entryOff}
+                    <div class="flex items-center justify-between gap-2 px-4 pb-3">
+                      <span class="t-caption text-muted-foreground">{gatewayLabel}</span>
+                      <Toggle
+                        checked={enabledOpt.get(scopeKey + entry.pluginId, false)}
+                        ariaLabel={`${m.pluginsPage_enable()} ${entry.title}`}
+                        aria-description={gatewayLabel}
+                        pending={enabledOpt.isPending(scopeKey + entry.pluginId)}
+                        disabled={!currentInventory.gatewayId || switchUnknown}
+                        onchange={(next) => toggleEnabled(entry, next)}
+                        size="sm"
+                      />
+                    </div>
+                    {#if senderSummary?.confirmed}
+                      <p class="t-caption px-4 pb-2" data-plugin-still-sends>
+                        {m.plugin_sender_count({ count: senderSummary.confirmed })}
+                      </p>
+                    {/if}
+                    {#if senderSummary?.flowsMaySend}
+                      <p class="t-caption px-4 pb-2" data-plugin-still-sends>
+                        {m.plugin_flow_may_send()}
+                      </p>
+                    {/if}
+                  {/if}
                 </li>
               {/each}
             </ul>
@@ -396,34 +438,35 @@
 
           <div class="flex min-h-0 min-w-0 flex-col">
             {#if current}
-              {@const on = enabledOpt.get(current.pluginId, effectiveEnabled(current))}
-              {@const busy = enabledOpt.isPending(current.pluginId)}
+              {@const off = isOff(current)}
+              {@const on = enabledOpt.get(scopeKey + current.pluginId, !off)}
+              {@const busy = enabledOpt.isPending(scopeKey + current.pluginId)}
               <div class="flex items-center justify-end gap-3 border-b border-border px-4 py-2">
-                {#if saveSaving}
+                {#if !off && saveSaving}
                   <span class="flex items-center gap-1.5 text-xs">
                     <Loader2 size={iconSizes.xs} class="animate-spin text-muted-foreground" />
                     <span class="text-muted-foreground">{m.pluginsPage_saving()}</span>
                   </span>
-                {:else if saveError}
+                {:else if !off && saveError}
                   <span class="flex items-center gap-1.5 text-xs">
                     <AlertTriangle size={iconSizes.xs} class="text-destructive" />
                     <span class="text-destructive">{saveError}</span>
                   </span>
-                {:else if saveOk}
+                {:else if !off && saveOk}
                   <span class="flex items-center gap-1.5 text-xs">
                     <Check size={iconSizes.xs} class="text-success" />
                     <span class="text-foreground"
                       >{saveRestart ? m.pluginsPage_savedRestart() : m.pluginsPage_saved()}</span
                     >
                   </span>
-                {:else if saveDirty}
+                {:else if !off && saveDirty}
                   <span class="flex items-center gap-1.5 text-xs">
                     <span class="inline-block h-1.5 w-1.5 rounded-full bg-accent" aria-hidden="true"
                     ></span>
                     <span class="text-muted-foreground">{m.pluginsPage_unsavedChanges()}</span>
                   </span>
                 {/if}
-                {#if saveDirty || saveSaving}
+                {#if !off && (saveDirty || saveSaving)}
                   <Button
                     variant="primary"
                     size="sm"
@@ -435,13 +478,22 @@
                     {saveSaving ? m.pluginsPage_saving() : m.pluginsPage_saveButton()}
                   </Button>
                 {/if}
-                <Toggle
-                  checked={on}
-                  ariaLabel={`${on ? m.pluginsPage_disable() : m.pluginsPage_enable()} ${current.title}`}
-                  pending={busy}
-                  onchange={() => toggleEnabled(current)}
-                  size="sm"
-                />
+                {#if !off}
+                  <span class="t-caption text-muted-foreground">{gatewayLabel}</span>
+                {/if}
+                {#if !off && switchUnknown}
+                  <span class="t-caption text-muted-foreground">{m.plugin_state_unknown()}</span>
+                {:else if !off}
+                  <Toggle
+                    checked={on}
+                    ariaLabel={`${on ? m.pluginsPage_disable() : m.pluginsPage_enable()} ${current.title}`}
+                    aria-description={gatewayLabel}
+                    pending={busy}
+                    disabled={!currentInventory.gatewayId}
+                    onchange={(next) => toggleEnabled(current, next)}
+                    size="sm"
+                  />
+                {/if}
               </div>
               {#if toggleError}
                 <div
@@ -461,12 +513,14 @@
               {/if}
               <div class="flex min-h-0 flex-1 flex-col">
                 <!-- Spec 045: a plugin's settings frame saves over plugin RPCs (gateway admin). -->
-                {#if gatewayMethodAllowed(PLUGIN_RPC)}
-                  {#key current.pluginId + ':' + current.entrypoint}
+                {#if off}
+                  <p class="t-caption px-4 py-3 text-muted-foreground">{m.plugin_turned_off()}</p>
+                {:else if current.entrypoint && gatewayMethodAllowed(PLUGIN_RPC)}
+                  {#key scopeKey + current.pluginId}
                     <PluginIframe
                       pluginId={current.pluginId}
                       entrypoint={current.entrypoint}
-                      gatewayUrl={data.gatewayBaseUrl}
+                      gatewayUrl={currentInventory.gatewayBaseUrl}
                       {theme}
                       {tokens}
                       compat={current.compat}
@@ -481,6 +535,10 @@
                       bindTriggerSave={(fn) => (triggerSaveFn = fn)}
                     />
                   {/key}
+                {:else if !current.entrypoint && !switchUnknown}
+                  <p class="t-caption px-4 py-3 text-muted-foreground">
+                    {m.plugin_panel_loading()}
+                  </p>
                 {/if}
               </div>
             {/if}

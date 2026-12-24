@@ -12,7 +12,7 @@
  * ledger (proposals/2026-10-16-hub-dev-local-gateway-followups.md).
  *
  * Writes:
- *  1. one `gateway` row — org = the QA business org, channel 'dev',
+ *  1. one `gateway` row per seeded org on channel 'dev',
  *     url ws://127.0.0.1:18789, token sealed with the stack's ENCRYPTION_KEY
  *     exactly as a production row is, so POST /api/servers/[id]/token and
  *     resolveServerTokenAuth both work unmodified;
@@ -33,6 +33,12 @@ import { parseEnvFile } from './snapshot-env';
 import { assertLoopback } from './seed/db';
 import { matrixUuid } from './seed/ids';
 import { ORG_BUSINESS } from './seed/tenancy';
+import {
+  PLUGINS_OFF_ORG,
+  pluginProofAccount,
+  pluginProofChat,
+  pluginProofId,
+} from './seed/plugin-off-ids';
 import {
   GATEWAY_WS_URL,
   LOCAL_GATEWAY_NAME,
@@ -144,6 +150,20 @@ async function writeRows(
         channel = excluded.channel,
         updated_at = now()
     `;
+    if (orgId === ORG_BUSINESS || orgId === PLUGINS_OFF_ORG) {
+      const side = orgId === ORG_BUSINESS ? 'on' : 'off';
+      const accountId = pluginProofAccount(side, 'whatsapp');
+      // The binding's foreign keys require the dev gateway to exist. This
+      // management fixture does not make a provider account live.
+      await sql.begin(async (tx) => {
+        await tx`insert into channels (id, tenant_id, gateway_id, type, label, status, account_id)
+          values (${accountId}, ${orgId}, ${id}, 'whatsapp', ${`QA-${side.toUpperCase()}-WA-ACCOUNT`}, 'active', ${accountId})
+          on conflict (id) do update set status = excluded.status`;
+        await tx`insert into channel_bindings (id, tenant_id, channel_id, match_kind, match_peer)
+          values (${matrixUuid(pluginProofId(side, 'binding'))}, ${orgId}, ${accountId}, 'dm_peer', ${pluginProofChat(side, 'whatsapp', 0)})
+          on conflict (id) do update set match_peer = excluded.match_peer`;
+      });
+    }
   }
   // Conflict on the primary key, not on `url`: the real unique index is the
   // expression index gateway_uniq_url_org_channel (url, coalesce(org_id, …),

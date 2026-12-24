@@ -1,7 +1,14 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import { json, error } from '@sveltejs/kit';
 import { startTelegramDeepLink } from '$server/identity/channel-claim.service';
-import { gatewayCall } from '$lib/server/gateway-rpc';
+import { gatewayCallToInstance } from '$lib/server/gateway-rpc';
+import { getCoreCtx } from '$server/auth/core-ctx';
+import { rejectSimulatedDelegation } from '$server/auth/effective-authority';
+import {
+  pluginDisabledResponse,
+  resolveCheckedChannelTarget,
+} from '$lib/server/plugin-route-access';
+import { PluginDisabledError } from '$server/services/plugin-org.service';
 
 /**
  * Begin a Telegram claim via deep link. The hub mints an opaque start token,
@@ -14,6 +21,15 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
   if (!locals.user) throw error(401);
   if (!params.id) throw error(400);
   if (locals.user.id !== params.id) throw error(403, 'you can only claim your own identity');
+  const ctx = await getCoreCtx(locals);
+  if (!ctx) return pluginDisabledResponse();
+  const target = await resolveCheckedChannelTarget(ctx, 'telegram').catch((cause: unknown) => {
+    if (cause instanceof PluginDisabledError) return false as const;
+    throw cause;
+  });
+  if (target === false) return pluginDisabledResponse();
+  if (!target) throw error(503, 'gateway unavailable');
+  rejectSimulatedDelegation();
 
   const b = (await request.json().catch(() => ({}))) as { displayName?: string };
   const supabaseId = locals.user.supabaseId ?? locals.user.id;
@@ -26,11 +42,17 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
 
   let botUsername: string;
   try {
-    const armed = await gatewayCall<{ botUsername?: string }>('telegram.claimArm', { token: res.token });
+    const armed = await gatewayCallToInstance<{ botUsername?: string }>(
+      target.url,
+      target.token,
+      'telegram.claimArm',
+      { token: res.token },
+    );
     if (!armed?.botUsername) throw new Error('gateway returned no bot username');
     botUsername = armed.botUsername.replace(/^@/, '');
   } catch (e) {
-    throw error(502, `telegram is not available on this gateway: ${e instanceof Error ? e.message : String(e)}`);
+    console.error('[telegram claim] gateway arming failed', e);
+    throw error(502, 'telegram is not available on this gateway');
   }
 
   const deepLink = `https://t.me/${botUsername}?start=${res.token}`;

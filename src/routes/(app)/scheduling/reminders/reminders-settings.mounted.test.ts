@@ -2,9 +2,11 @@
 /** Spec 139 S3: the wait-time field and the two notices on the reminders settings page. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
-import type { ComponentProps } from 'svelte';
+import { tick, type ComponentProps } from 'svelte';
 import * as m from '$lib/paraglide/messages';
+import { pluginNavState } from '$lib/state/plugin-nav.svelte';
 import PageBody from './PageBody.svelte';
+import { waSenderFixtures } from '../../../../../tests/fixtures/plugin-off/senders';
 
 vi.mock('$app/environment', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$app/environment')>()),
@@ -13,13 +15,14 @@ vi.mock('$app/environment', async (importOriginal) => ({
 vi.mock('@sentry/sveltekit', () => ({ captureException: vi.fn(), captureMessage: vi.fn() }));
 vi.mock('$app/navigation', () => ({ invalidate: vi.fn(), goto: vi.fn(), afterNavigate: vi.fn() }));
 vi.mock('$lib/access/can.svelte', () => ({ canAct: () => true, canViewPath: () => true }));
-vi.mock('$lib/access/premium', () => ({ hasFeature: () => false }));
+const features = vi.hoisted(() => ({ aiProactive: false }));
+vi.mock('$lib/access/premium', () => ({ hasFeature: () => features.aiProactive }));
 
 type Data = ComponentProps<typeof PageBody>['data'];
 const account = (over: Record<string, unknown> = {}) => ({
   channel: 'whatsapp',
   accountId: 'acct-1',
-  name: 'FACES Recepción',
+  name: 'Synthetic Reception',
   phone: null,
   enabled: true,
   linked: true,
@@ -48,6 +51,8 @@ const data = (over: Record<string, unknown> = {}, cfg: Record<string, unknown> =
 let puts: Array<Record<string, unknown>>;
 let putStatus = 200;
 beforeEach(() => {
+  features.aiProactive = false;
+  pluginNavState.off = [];
   puts = [];
   putStatus = 200;
   vi.stubGlobal(
@@ -63,8 +68,43 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  pluginNavState.off = null;
   vi.unstubAllGlobals();
 });
+
+it.each(['refused', 'empty', 'network error'] as const)(
+  'does not automatically retry a %s preview, while explicit Regenerate can retry',
+  async (outcome) => {
+    features.aiProactive = true;
+    const pending: Array<{ resolve: (value: Response) => void; reject: (reason: Error) => void }> =
+      [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url !== '/api/scheduling/reminders/preview') return Promise.resolve(Response.json({}));
+        return new Promise<Response>((resolve, reject) => pending.push({ resolve, reject }));
+      }),
+    );
+    const view = render(PageBody, { data: data({}, { personalize: true }) });
+    await waitFor(() => expect(pending).toHaveLength(1));
+    if (outcome === 'network error') pending[0].reject(new Error('Synthetic preview unavailable'));
+    else pending[0].resolve(Response.json({}, { status: outcome === 'refused' ? 403 : 200 }));
+    for (let turn = 0; turn < 4; turn++) {
+      await Promise.resolve();
+      await tick();
+    }
+    expect(pending, 'one initial preview attempt after its result settles').toHaveLength(1);
+    const regenerate = view.getByRole('button', { name: m.sched_rem_regenerate() });
+    expect(regenerate.getAttribute('aria-busy')).not.toBe('true');
+    await fireEvent.click(regenerate);
+    await waitFor(() => expect(pending).toHaveLength(2));
+    pending[1].resolve(Response.json({ text: 'Synthetic manually regenerated preview' }));
+    await waitFor(() =>
+      expect(view.getByText('Synthetic manually regenerated preview')).toBeTruthy(),
+    );
+    expect(pending).toHaveLength(2);
+  },
+);
 
 describe('reminders settings notices', () => {
   it('shows none when everything is fine', () => {
@@ -84,7 +124,7 @@ describe('reminders settings notices', () => {
   it('"WhatsApp disconnected" names the chosen account that is not linked', () => {
     const v = render(PageBody, { data: data({ channels: [account({ linked: false })] }) });
     expect(
-      v.getByText(/WhatsApp disconnected\. The number “FACES Recepción” is not linked/),
+      v.getByText(/WhatsApp disconnected\. The number “Synthetic Reception” is not linked/),
     ).toBeTruthy();
   });
 
@@ -113,7 +153,7 @@ describe('reminders settings notices', () => {
     expect(v.getByText(/accounts are hidden because they have no organization tag/)).toBeTruthy();
     expect(v.getByText(/A saved sender is unavailable/)).toBeTruthy();
     expect(puts).toEqual([]);
-    await fireEvent.click(v.getByRole('button', { name: /FACES Recepción/ }));
+    await fireEvent.click(v.getByRole('button', { name: /Synthetic Reception/ }));
     await waitFor(() =>
       expect(puts).toEqual([{ channels: [{ channel: 'whatsapp', accountId: 'acct-1' }] }]),
     );
@@ -176,19 +216,19 @@ describe('test mode (spec 139 §7)', () => {
   it('no list: no banner; a saved list: the banner says only those phones receive reminders', () => {
     expect(render(PageBody, { data: data() }).queryByText(/Test mode is on/)).toBeNull();
     cleanup();
-    const v = render(PageBody, { data: data({}, { testPhones: ['51900000738', '51999000111'] }) });
+    const v = render(PageBody, { data: data({}, { testPhones: ['12025550101', '12025550102'] }) });
     expect(v.getByText(/Test mode is on: reminders only go to the 2 listed phones\./)).toBeTruthy();
-    expect(box(v).value).toBe('51900000738\n51999000111');
+    expect(box(v).value).toBe('12025550101\n12025550102');
   });
 
   it('saves the typed list, and an emptied list turns test mode off', async () => {
     const v = render(PageBody, { data: data() });
-    await fireEvent.input(box(v), { target: { value: '+51 900 000 738\n' } });
+    await fireEvent.input(box(v), { target: { value: '+1 202 555 0101\n' } });
     await fireEvent.click(saveBtn(v));
-    await waitFor(() => expect(puts).toEqual([{ testPhones: ['+51 900 000 738'] }]));
+    await waitFor(() => expect(puts).toEqual([{ testPhones: ['+1 202 555 0101'] }]));
     cleanup();
     puts = [];
-    const on = render(PageBody, { data: data({}, { testPhones: ['51900000738'] }) });
+    const on = render(PageBody, { data: data({}, { testPhones: ['12025550101'] }) });
     await fireEvent.input(box(on), { target: { value: '' } });
     await fireEvent.click(saveBtn(on));
     await waitFor(() => expect(puts).toEqual([{ testPhones: null }]));
@@ -207,7 +247,7 @@ describe('test mode keyboard (spec 139 §7)', () => {
   it('after a save the disabled button does not drop focus to the page', async () => {
     const v = render(PageBody, { data: data() });
     const ta = v.container.querySelector<HTMLTextAreaElement>('#sched-rem-test-phones')!;
-    await fireEvent.input(ta, { target: { value: '+51 900 000 738' } });
+    await fireEvent.input(ta, { target: { value: '+1 202 555 0101' } });
     const btn = v.getByRole('button', { name: 'Save list' });
     btn.focus();
     await fireEvent.click(btn);
@@ -215,3 +255,55 @@ describe('test mode keyboard (spec 139 §7)', () => {
     await waitFor(() => expect(document.activeElement).toBe(ta));
   });
 });
+
+it.each([
+  [true, [{ key: 'confirmation', enabled: true }], 'Still sends on WhatsApp (plugin off)'],
+  [true, [{ key: 'confirmation', enabled: false }], 'Off. Its channel is turned off.'],
+  [false, [{ key: 'confirmation', enabled: true }], 'Off. Its channel is turned off.'],
+] as const)(
+  'T031 projects the stored Off sender with reminders enabled %s and the saved stages',
+  (enabled, stages, text) => {
+    pluginNavState.off = ['whatsapp'];
+    const view = render(PageBody, { data: data({}, { enabled, stages }) });
+    expect(view.getByText(text)).toBeTruthy();
+    expect(view.queryByText(/A saved sender is unavailable/)).toBeNull();
+    expect(view.queryByRole('button', { name: 'Synthetic Reception' })).toBeNull();
+  },
+);
+
+it('M6 clears a different legacy sender when removing the last listed Off sender', async () => {
+  pluginNavState.off = ['whatsapp'];
+  const view = render(PageBody, {
+    data: data(
+      {},
+      { accountId: 'legacy-account', stages: [{ key: 'confirmation', enabled: true }] },
+    ),
+  });
+  await fireEvent.click(view.getByRole('button', { name: 'Remove sender' }));
+  await waitFor(() => expect(puts).toEqual([{ channels: [], channel: '', accountId: null }]));
+});
+
+it('M6 restores the committed Off sender when removing it fails', async () => {
+  pluginNavState.off = ['whatsapp'];
+  putStatus = 502;
+  const view = render(PageBody, {
+    data: data({}, { stages: [{ key: 'confirmation', enabled: true }] }),
+  });
+  await fireEvent.click(view.getByRole('button', { name: 'Remove sender' }));
+  await waitFor(() => expect(puts).toHaveLength(1));
+  await waitFor(() => expect(view.getByRole('button', { name: 'Remove sender' })).toBeTruthy());
+});
+
+it.each(waSenderFixtures.reminders)(
+  'M6 shows the worker warning for a shared reminder fixture with stillSends=$stillSends',
+  ({ config, stillSends }) => {
+    pluginNavState.off = ['whatsapp'];
+    const view = render(PageBody, { data: data({}, config) });
+    const warning = view.container.querySelector('[data-plugin-still-sends]');
+    expect(warning?.textContent).toContain(
+      stillSends ? m.plugin_sender_still_sends({ channel: 'WhatsApp' }) : m.plugin_sender_off(),
+    );
+    expect(view.queryByRole('button', { name: /Synthetic Reception/ })).toBeNull();
+    expect(view.getByRole('button', { name: m.plugin_remove_sender() })).toBeTruthy();
+  },
+);

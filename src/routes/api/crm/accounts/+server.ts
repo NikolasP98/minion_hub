@@ -9,6 +9,18 @@ import {
   updateCrmAccount,
 } from '$server/services/crm-contacts.service';
 import { getAccountScopeLive } from '$server/services/crm-channels.service';
+import { PluginDisabledError } from '$server/services/plugin-org.service';
+import { checkedChannelTarget, pluginDisabledResponse } from '$lib/server/plugin-route-access';
+
+async function isOn(ctx: NonNullable<Awaited<ReturnType<typeof getCoreCtx>>>, channel: string) {
+  try {
+    await checkedChannelTarget(ctx, channel);
+    return true;
+  } catch (cause) {
+    if (cause instanceof PluginDisabledError) return false;
+    throw cause;
+  }
+}
 
 /** GET /api/crm/accounts — added accounts (with config) + available-to-add. */
 export const GET: RequestHandler = async ({ locals }) => {
@@ -27,7 +39,9 @@ export const POST: RequestHandler = async ({ locals, request }) => {
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401);
   const body = await parseBody(request, postSchema);
-  await addCrmAccount(ctx, body.channel.trim(), body.accountId);
+  const channel = body.channel.trim();
+  if (!(await isOn(ctx, channel))) return pluginDisabledResponse();
+  await addCrmAccount(ctx, channel, body.accountId);
   return json({ scope: await getAccountScopeLive(ctx) }, { status: 201 });
 };
 
@@ -43,10 +57,12 @@ export const PATCH: RequestHandler = async ({ locals, request }) => {
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401);
   const body = await parseBody(request, patchSchema);
+  const channel = body.channel.trim();
+  if (body.paused === false && !(await isOn(ctx, channel))) return pluginDisabledResponse();
   const patch: { label?: string | null; paused?: boolean } = {};
   if ('label' in body) patch.label = body.label === null ? null : String(body.label).trim() || null;
   if ('paused' in body) patch.paused = body.paused;
-  await updateCrmAccount(ctx, body.channel.trim(), body.accountId, patch);
+  await updateCrmAccount(ctx, channel, body.accountId, patch);
   return json({ scope: await getAccountScopeLive(ctx) });
 };
 

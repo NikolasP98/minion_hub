@@ -1,41 +1,50 @@
 import type { PageServerLoad } from './$types';
-import { pluginsUiList, getGatewayHttpUrl } from '$lib/server/gateway-rpc';
+import { orgPluginEntries, pluginSwitchReadFailure } from '$lib/server/org-plugin-entries';
 import { requireOrgCapability } from '$server/services/rbac.service';
-import type { PluginUiManifestOccupant } from '$lib/plugins/plugin-types';
+import { isDenied, readDataset } from '$server/auth/dataset-ctx';
+import { loadOffSenderSummary, type OffSenderSummary } from '$server/services/plugin-off-senders';
 
-export type PluginManifestErrorKind = 'originNotAllowed' | 'unreachable' | 'other';
-
-function classifyError(message: string): PluginManifestErrorKind {
-  if (/origin not allowed/i.test(message)) return 'originNotAllowed';
-  if (/ECONN|fetch failed|timeout|gateway .* unreachable/i.test(message)) return 'unreachable';
-  return 'other';
-}
-
-export const load: PageServerLoad = async ({ url, locals }) => {
+export const load: PageServerLoad = async ({ url, locals, depends }) => {
   await requireOrgCapability(locals, 'settings', 'manage');
-  let entries: PluginUiManifestOccupant[] = [];
-  let gatewayBaseUrl = '';
-  let errorMessage: string | undefined;
-  let errorKind: PluginManifestErrorKind | undefined;
-  // Per-org enable/disable: the gateway computes each entry's `orgEnabled`
-  // against the acting user's org. The hub→gateway connection uses an admin
-  // token with no org claim, so pass the org explicitly.
-  const orgId = locals.orgId ?? locals.tenantCtx?.tenantId ?? undefined;
+  depends('settings:plugins');
+  const hubOrigin = url.origin;
   try {
-    const [all, baseUrl] = await Promise.all([pluginsUiList(undefined, orgId), getGatewayHttpUrl()]);
-    entries = all.filter((entry) => entry.slot === 'settings.plugins');
-    gatewayBaseUrl = baseUrl;
-  } catch (err) {
-    errorMessage = err instanceof Error ? err.message : String(err);
-    errorKind = classifyError(errorMessage);
-    console.warn('[settings/plugins] failed to load plugin UI manifest:', errorMessage);
+    const inventory = await orgPluginEntries(locals);
+    const summary = inventory.off.length
+      ? await readDataset(locals, 'settings', (ctx) =>
+          loadOffSenderSummary(ctx, inventory.off),
+        ).catch((cause: unknown) => {
+          console.warn('[settings/plugins] sender counts unavailable', cause);
+          return {};
+        })
+      : {};
+    const offSenderSummary: OffSenderSummary = isDenied(summary) ? {} : summary;
+    return {
+      entries: inventory.entries.filter((entry) => entry.slot === 'settings.plugins'),
+      offEntries: inventory.offEntries,
+      // Keep sender counts aligned with these rows without publishing a second plugin identifier.
+      offSenderSummary: inventory.offEntries.map(
+        ({ pluginId }) => offSenderSummary[pluginId] ?? null,
+      ),
+      orgId: inventory.orgId,
+      gatewayId: inventory.gatewayId,
+      buildChannel: inventory.buildChannel,
+      gatewayBaseUrl: inventory.gatewayBaseUrl,
+      hubOrigin,
+      error: inventory.error ?? null,
+      errorKind: inventory.errorKind ?? null,
+    };
+  } catch (cause) {
+    console.warn('[settings/plugins] switch unavailable', cause);
+    return {
+      entries: [],
+      offEntries: [],
+      offSenderSummary: [],
+      gatewayBaseUrl: '',
+      hubOrigin,
+      ...pluginSwitchReadFailure(cause),
+      error: 'plugin_state_unavailable',
+      errorKind: null,
+    };
   }
-
-  return {
-    entries,
-    gatewayBaseUrl,
-    error: errorMessage,
-    errorKind,
-    hubOrigin: url.origin,
-  };
 };

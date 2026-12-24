@@ -138,6 +138,17 @@ export function listRules(ctx: CoreCtx): Promise<NotifRule[]> {
   );
 }
 
+export async function getRule(ctx: CoreCtx, id: string): Promise<NotifRule | null> {
+  const [row] = await withOrgCore(ctx, (tx) =>
+    tx
+      .select()
+      .from(notifRules)
+      .where(and(eq(notifRules.id, id), eq(notifRules.orgId, ctx.tenantId)))
+      .limit(1),
+  );
+  return row ?? null;
+}
+
 export type NewRuleInput = Omit<
   typeof notifRules.$inferInsert,
   'id' | 'orgId' | 'lastRunAt' | 'createdAt' | 'updatedAt'
@@ -164,6 +175,7 @@ export async function updateRule(
   ctx: CoreCtx,
   id: string,
   patch: Partial<NewRuleInput>,
+  expected?: Pick<NotifRule, 'channel' | 'accountId' | 'enabled'>,
 ): Promise<NotifRule | null> {
   if (patch.triggerTable && !isTriggerTableAllowed(patch.triggerTable))
     throw new Error('trigger_table not allowed');
@@ -179,7 +191,19 @@ export async function updateRule(
     tx
       .update(notifRules)
       .set({ ...patch, updatedAt: new Date() })
-      .where(and(eq(notifRules.id, id), eq(notifRules.orgId, ctx.tenantId)))
+      .where(
+        and(
+          eq(notifRules.id, id),
+          eq(notifRules.orgId, ctx.tenantId),
+          expected
+            ? and(
+                eq(notifRules.channel, expected.channel),
+                eq(notifRules.enabled, expected.enabled),
+                sql`${notifRules.accountId} is not distinct from ${expected.accountId}`,
+              )
+            : undefined,
+        ),
+      )
       .returning(),
   );
   return row ?? null;

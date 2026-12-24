@@ -1,12 +1,15 @@
 import type { RequestHandler } from '@sveltejs/kit';
-import { json } from '@sveltejs/kit';
-import { requireCoreCtx } from '$server/auth/core-ctx';
+import { error, json } from '@sveltejs/kit';
+import { getServerCtx, requireCoreCtx } from '$server/auth/core-ctx';
 import { requireAdmin } from '$server/auth/authorize';
 import {
   getProvisionConfig,
   upsertProvisionConfig,
   deleteProvisionConfig,
 } from '$server/services/provision.service';
+import { listOffPluginIds } from '$server/services/plugin-org.service';
+import { pluginDisabledResponse } from '$lib/server/plugin-route-access';
+import { provisionFlags, skippedProvisionFlags } from '$lib/server/provision-plugin-flags';
 
 export const GET: RequestHandler = async ({ locals, params }) => {
   requireAdmin(locals);
@@ -34,9 +37,22 @@ export const GET: RequestHandler = async ({ locals, params }) => {
 
 export const PUT: RequestHandler = async ({ locals, params, request }) => {
   requireAdmin(locals);
-  const ctx = await requireCoreCtx(locals);
+  if (!locals.tenantCtx) return pluginDisabledResponse();
+  const ctx = await getServerCtx(locals, params.id!);
+  if (!ctx) throw error(404);
   try {
     const body = await request.json();
+    if (provisionFlags.some(([flag]) => body[flag] === true)) {
+      const current = await getProvisionConfig(ctx, params.id!);
+      for (const [flag] of provisionFlags) {
+        if (body[flag] === true && current?.[flag] === true) delete body[flag];
+      }
+      if (
+        provisionFlags.some(([flag]) => body[flag] === true) &&
+        skippedProvisionFlags(body, await listOffPluginIds(ctx, ctx.gatewayId)).length
+      )
+        return pluginDisabledResponse();
+    }
     const id = await upsertProvisionConfig(ctx, params.id!, body);
     return json({ ok: true, id });
   } catch (e) {

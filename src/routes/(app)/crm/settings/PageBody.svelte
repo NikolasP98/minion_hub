@@ -20,6 +20,7 @@
   import { iconSizes, PageHeader, Button, Select, Skeleton } from '$lib/components/ui';
   import { PageBody, PageShell } from '$lib/components/ui/foundations';
   import ChannelBrandIcon from '$lib/components/channels/ChannelBrandIcon.svelte';
+  import { isChannelOff } from '$lib/state/plugin-nav.svelte';
   import CrmHygiene from '$lib/components/crm/CrmHygiene.svelte';
   import { CRM_TAG_COLORS } from '$lib/components/crm/tag-colors';
   import { hasFeature, isPremiumResponse } from '$lib/access/premium';
@@ -436,8 +437,8 @@
           </ul>
         </section>
       {:then scope}
-        {@const added = scope.added}
-        {@const available = scope.available}
+        {@const added = scope.added.filter((account) => !isChannelOff(account.channel))}
+        {@const available = scope.available.filter((account) => !isChannelOff(account.channel))}
         {@const groupedAvailable = groupByChannel(available)}
         <section class="card max-w-2xl">
           <header class="acc-head">

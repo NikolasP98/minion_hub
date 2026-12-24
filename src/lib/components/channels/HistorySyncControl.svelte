@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
+  import { captureChannelConfigOwner } from './channel-config-owner';
   import { Badge, SegmentedControl } from '$lib/components/ui';
   import { sendRequest } from '$lib/services/gateway.svelte';
   import { conn } from '$lib/state/gateway/connection.svelte';
@@ -46,6 +48,10 @@
    *  control showing what the user just saved. */
   let applied = $state<HistorySyncChoice | null>(null);
   let saving = $state(false);
+  let retired = false;
+  onDestroy(() => {
+    retired = true;
+  });
 
   const choice = $derived(applied ?? selectedChoice(scope, globalMode, override));
   const effective = $derived(effectiveMode(choice, globalMode));
@@ -75,7 +81,10 @@
   }
 
   async function apply(next: string) {
-    if (saving) return;
+    const owner = captureChannelConfigOwner('whatsapp');
+    const selectedAccount = accountId;
+    const isCurrent = () => !retired && owner() && selectedAccount === accountId;
+    if (saving || !isCurrent()) return;
     const value = next as HistorySyncChoice;
     // Optimistic: SegmentedControl already moved its pill, so the parent's
     // `value` prop must move too — otherwise a failed save leaves the control
@@ -84,7 +93,12 @@
     applied = value;
     saving = true;
     try {
-      if (!(await ensureBaseHash())) {
+      const loaded = await ensureBaseHash();
+      if (!isCurrent()) {
+        applied = prev;
+        return;
+      }
+      if (!loaded) {
         // loadBaseHash stores the real cause — surface it instead of a generic string.
         applied = prev;
         toastError(
@@ -100,13 +114,15 @@
         baseHash: configState.baseHash,
         note: `Set historySync=${value} for ${accountId ?? 'gateway default'} via Hub`,
       })) as { reloadMode?: string } | undefined;
+      if (!isCurrent()) return;
       if ((result?.reloadMode ?? 'restart') === 'restart') {
         beginRestart();
         return;
       }
       await loadBaseHash(); // refresh baseHash for a follow-up patch (schema not needed)
-      toastSuccess(m.channelHistory_saved());
+      if (isCurrent()) toastSuccess(m.channelHistory_saved());
     } catch (e) {
+      if (!isCurrent()) return;
       const msg = (e as Error).message ?? '';
       if (msg.includes('closed') || msg.includes('not connected')) {
         beginRestart(); // the patch may well have landed — keep the new value

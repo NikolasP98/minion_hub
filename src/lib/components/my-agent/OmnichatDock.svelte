@@ -5,10 +5,11 @@
     type OmnichatThreadMessage as CachedThreadMessage,
   } from './omnichat-thread-cache';
 
-  function createDockCache(orgId: string | null, viewerId?: string) {
+  function createDockCache(orgId: string | null, viewerId?: string, target?: string) {
     return {
       orgId,
       viewerId,
+      target,
       convos: [] as RecentConversation[],
       loaded: false,
       hasMore: true,
@@ -19,9 +20,9 @@
 
   // Keep the warm cache across remounts, never across a viewer or org switch.
   let dockCache = createDockCache(null);
-  function cacheFor(orgId: string | null, viewerId?: string) {
-    if (dockCache.orgId !== orgId || dockCache.viewerId !== viewerId)
-      dockCache = createDockCache(orgId, viewerId);
+  function cacheFor(orgId: string | null, viewerId?: string, target?: string) {
+    if (dockCache.orgId !== orgId || dockCache.viewerId !== viewerId || dockCache.target !== target)
+      dockCache = createDockCache(orgId, viewerId, target);
     return dockCache;
   }
 
@@ -37,7 +38,16 @@
 </script>
 
 <script lang="ts">
-  import { onDestroy, untrack } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
+  import {
+    isChannelOff,
+    isPluginOff,
+    pluginNavState,
+    refreshPluginNav,
+  } from '$lib/state/plugin-nav.svelte';
+  import { OffSendReceipts, postInteractiveMessage } from '$lib/chat/off-send-receipts.svelte';
+  import SendReceipts from '$lib/components/conversation/SendReceipts.svelte';
   import { browser } from '$app/environment';
   import { page } from '$app/state';
   import { invalidate } from '$app/navigation';
@@ -76,12 +86,19 @@
   // Shown only when the layout's authoritative read says WhatsApp is on for this
   // organisation's build-channel gateway; unknown (null), off or no gateway hide it.
   const canOpenWhatsApp = $derived(
-    canViewPath('/channels/whatsapp') && page.data.whatsappActive === true,
+    canViewPath('/channels/whatsapp') && page.data.orgGateway === true && !isPluginOff('whatsapp'),
   );
   const orgId = $derived(canRead ? (page.data.activeOrgId ?? null) : null);
   const viewerId = $derived(page.data.user?.supabaseId ?? page.data.user?.id);
+  const target = $derived(JSON.stringify(pluginNavState.scope));
+  const receipts = new OffSendReceipts();
+  const deniedChannels = new SvelteSet<string>();
+  const channelOff = (channel: string) => deniedChannels.has(channel) || isChannelOff(channel);
+  let pluginNotice = $state(false);
+  let dockHeading = $state<HTMLSpanElement>();
+  let listGeneration = 0;
   const initialCache = untrack(() =>
-    browser ? cacheFor(orgId, viewerId) : createDockCache(orgId, viewerId),
+    browser ? cacheFor(orgId, viewerId, target) : createDockCache(orgId, viewerId, target),
   );
   let scope = $state.raw(initialCache);
   let deniedScope = $state.raw<typeof initialCache>();
@@ -93,6 +110,7 @@
   let disposed = false;
   onDestroy(() => {
     disposed = true;
+    receipts.reset();
   });
 
   function isCurrent(cache: typeof initialCache) {
@@ -101,7 +119,8 @@
       admitted &&
       cache === scope &&
       cache.orgId === orgId &&
-      cache.viewerId === viewerId
+      cache.viewerId === viewerId &&
+      cache.target === target
     );
   }
 
@@ -145,9 +164,18 @@
   $effect.pre(() => {
     const nextOrgId = orgId;
     const nextViewerId = viewerId;
+    const nextTarget = target;
     untrack(() => {
-      if (scope.orgId === nextOrgId && scope.viewerId === nextViewerId) return;
-      scope = cacheFor(nextOrgId, nextViewerId);
+      if (
+        scope.orgId === nextOrgId &&
+        scope.viewerId === nextViewerId &&
+        scope.target === nextTarget
+      )
+        return;
+      scope = cacheFor(nextOrgId, nextViewerId, nextTarget);
+      receipts.reset();
+      deniedChannels.clear();
+      pluginNotice = false;
       convos = scope.convos;
       loaded = scope.loaded;
       hasMore = scope.hasMore;
@@ -160,16 +188,85 @@
     });
   });
 
+  function withdrawChannel(channel: string) {
+    receipts.detach(channel);
+    if (selected?.channel === channel) {
+      selected = null;
+      thread = [];
+      threadLoading = false;
+      draft = '';
+      pluginNotice = true;
+      messageRefresh?.setFallbackMs(LIST_POLL_MS);
+      void tick().then(() => dockHeading?.focus());
+    }
+  }
+
+  function applyOff() {
+    listGeneration++;
+    loadingMore = false;
+    hasMore = true;
+    const affected = new Set<string>([
+      ...convos.map((row) => row.channel),
+      ...[...scope.threads.keys()].map((key) => key.slice(0, key.indexOf(':'))),
+      ...(selected ? [selected.channel] : []),
+    ]);
+    for (const channel of affected) if (channelOff(channel)) withdrawChannel(channel);
+    convos = convos.filter((row) => !channelOff(row.channel));
+    chanSel = chanSel.filter((channel) => !channelOff(channel));
+    for (const key of scope.threads.keys()) {
+      if (channelOff(key.slice(0, key.indexOf(':')))) scope.threads.delete(key);
+    }
+    scope.convos = convos;
+    void refresh();
+  }
+
+  let renderedOff = untrack(() => pluginNavState.off);
+  $effect.pre(() => {
+    const off = pluginNavState.off;
+    untrack(() => {
+      if (off === renderedOff) return;
+      renderedOff = off;
+      for (const channel of deniedChannels) {
+        if (off !== null && isChannelOff(channel)) deniedChannels.delete(channel);
+      }
+      applyOff();
+    });
+  });
+
+  function authoritativeOff(channel: string) {
+    if (deniedChannels.has(channel)) return;
+    deniedChannels.add(channel);
+    applyOff();
+    const owner = scope;
+    void refreshPluginNav('background').then(() => {
+      if (
+        isCurrent(owner) &&
+        pluginNavState.scope &&
+        pluginNavState.loaded &&
+        pluginNavState.off !== null &&
+        !pluginNavState.error
+      )
+        deniedChannels.delete(channel);
+    });
+  }
+
   async function refresh() {
     const cache = scope;
     if (!cache.orgId || !isCurrent(cache)) return;
     const requestId = cache.requests.begin('conversations');
+    const generation = listGeneration;
     try {
       const res = await fetch(`/api/messages?view=conversations&limit=${PAGE}`, FRESH_READ);
       if (res.status === 403) denyRead(cache);
       if (!res.ok) return;
-      const page = ((await res.json()).conversations ?? []) as RecentConversation[];
-      if (!isCurrent(cache) || !cache.requests.isLatest('conversations', requestId)) return;
+      const rows = ((await res.json()).conversations ?? []) as RecentConversation[];
+      if (
+        !isCurrent(cache) ||
+        !cache.requests.isLatest('conversations', requestId) ||
+        generation !== listGeneration
+      )
+        return;
+      const page = rows.filter((row) => !channelOff(row.channel));
       // Replace the first page, keep any load-more tail (deduped — a thread that
       // moved up into page 1 is dropped from the tail).
       const tail = convos
@@ -192,6 +289,7 @@
     const cache = scope;
     if (!cache.orgId || !isCurrent(cache) || loadingMore) return;
     loadingMore = true;
+    const generation = listGeneration;
     try {
       const res = await fetch(
         `/api/messages?view=conversations&limit=${PAGE}&offset=${convos.length}`,
@@ -199,8 +297,10 @@
       if (res.status === 403) denyRead(cache);
       if (!res.ok) return;
       const page = ((await res.json()).conversations ?? []) as RecentConversation[];
-      if (!isCurrent(cache)) return;
-      const fresh = page.filter((p) => !convos.some((c) => threadKey(c) === threadKey(p)));
+      if (!isCurrent(cache) || generation !== listGeneration) return;
+      const fresh = page.filter(
+        (p) => !channelOff(p.channel) && !convos.some((c) => threadKey(c) === threadKey(p)),
+      );
       convos = [...convos, ...fresh];
       hasMore = page.length === PAGE;
       cache.convos = convos;
@@ -208,13 +308,14 @@
     } catch {
       /* transient */
     } finally {
-      if (isCurrent(cache)) loadingMore = false;
+      if (isCurrent(cache) && generation === listGeneration) loadingMore = false;
     }
   }
 
   async function refreshThread(c: RecentConversation) {
     const cache = scope;
-    if (!cache.orgId || !isCurrent(cache)) return;
+    if (!cache.orgId || !isCurrent(cache) || channelOff(c.channel)) return;
+    const generation = listGeneration;
     const key = threadKey(c);
     const requestId = cache.requests.begin(key);
     try {
@@ -226,10 +327,26 @@
       });
       const res = await fetch(`/api/messages?${q}`, FRESH_READ);
       if (res.status === 403) denyRead(cache);
+      if (res.status === 404) {
+        const body = (await res.json().catch(() => null)) as { code?: string } | null;
+        if (
+          body?.code === 'plugin_disabled' &&
+          isCurrent(cache) &&
+          cache.requests.isLatest(key, requestId) &&
+          generation === listGeneration
+        )
+          authoritativeOff(c.channel);
+      }
       if (!res.ok) return;
       const rows = ((await res.json()).messages ?? []) as OmnichatThreadMessage[];
       const asc = rows.slice().reverse();
-      if (!isCurrent(cache) || !cache.requests.isLatest(key, requestId)) return;
+      if (
+        !isCurrent(cache) ||
+        !cache.requests.isLatest(key, requestId) ||
+        generation !== listGeneration ||
+        channelOff(c.channel)
+      )
+        return;
 
       // Merge against this conversation's cache, never whichever thread happens
       // to be visible after navigation while the request was in flight.
@@ -255,7 +372,10 @@
   }
 
   function openThread(c: RecentConversation) {
+    if (channelOff(c.channel)) return;
+    pluginNotice = false;
     selected = c;
+    draft = '';
     thread = scope.threads.get(threadKey(c)) ?? [];
     threadLoading = thread.length === 0;
     messageRefresh?.setFallbackMs(THREAD_POLL_MS);
@@ -273,7 +393,7 @@
     const cache = scope;
     const c = selected;
     const text = draft.trim();
-    if (!cache.orgId || !isCurrent(cache) || !c || !text) return;
+    if (!cache.orgId || !isCurrent(cache) || !c || !text || channelOff(c.channel)) return;
     const key = threadKey(c);
     const clientId = `omni-send:${c.chatId}:${Date.now()}-${sendSeq++}`;
     const bubble: OmnichatThreadMessage = {
@@ -288,28 +408,25 @@
     cache.threads.set(key, optimistic);
     thread = optimistic;
     draft = '';
-    try {
-      const res = await fetch('/api/messages/send', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ channel: c.channel, chatId: c.chatId, text, clientId }),
-      });
-      if (!res.ok) throw new Error(String(res.status));
-      if (!isCurrent(cache)) return;
-      const settled = settleOptimisticMessage(
-        cache.threads.get(key) ?? optimistic,
-        clientId,
-        false,
-      );
-      cache.threads.set(key, settled);
-      if (selected && threadKey(selected) === key) thread = settled;
-      void refresh();
-    } catch {
-      if (!isCurrent(cache)) return;
-      const settled = settleOptimisticMessage(cache.threads.get(key) ?? optimistic, clientId, true);
-      cache.threads.set(key, settled);
-      if (selected && threadKey(selected) === key) thread = settled;
-    }
+    receipts.start(clientId, c.channel);
+    const outcome = await postInteractiveMessage('/api/messages/send', {
+      channel: c.channel,
+      chatId: c.chatId,
+      text,
+      clientId,
+    });
+    if (!isCurrent(cache)) return;
+    if (outcome.status === 'plugin_disabled') authoritativeOff(c.channel);
+    if (channelOff(c.channel)) receipts.detach(c.channel);
+    if (receipts.finish(clientId, outcome)) return;
+    const settled = settleOptimisticMessage(
+      cache.threads.get(key) ?? optimistic,
+      clientId,
+      outcome.status !== 'sent',
+    );
+    cache.threads.set(key, settled);
+    if (selected && threadKey(selected) === key) thread = settled;
+    if (outcome.status === 'sent') void refresh();
   }
 
   $effect(() => {
@@ -378,7 +495,7 @@
       {:else}
         <div class="head-title">
           <MessagesSquare size={iconSizes.md} />
-          <span>{m.omni_panelTitle()}</span>
+          <span tabindex="-1" bind:this={dockHeading}>{m.omni_panelTitle()}</span>
         </div>
         {#if canOpenWhatsApp}
           <a class="open-wa t-caption" href="/channels/whatsapp" data-testid="omni-open-whatsapp">
@@ -409,8 +526,12 @@
         {/if}
       {/if}
     </header>
+    {#if pluginNotice}<p class="t-caption px-3 py-2 text-muted-foreground">
+        {m.plugin_channel_off()}
+      </p>{/if}
+    <SendReceipts lines={receipts.lines} />
 
-    {#if selected}
+    {#if selected && !channelOff(selected.channel)}
       <div class="thread" bind:this={threadEl}>
         {#if threadLoading && thread.length === 0}
           <div class="thread-loading"><Spinner /></div>
@@ -445,7 +566,7 @@
           </div>
         {/each}
       </div>
-      <div class="reply-row">
+      <div class="reply-row" data-composer-channel={selected.channel}>
         <input
           type="text"
           class="reply-input"
@@ -471,8 +592,9 @@
         {#if loaded && convos.length === 0}
           <EmptyState title={m.omni_empty()} icon={MessagesSquare} compact />
         {/if}
-        {#each visible as c (`${c.channel}:${c.chatId}`)}
+        {#each visible.filter((row) => !channelOff(row.channel)) as c (`${c.channel}:${c.chatId}`)}
           <div
+            data-channel={c.channel}
             class="row"
             role="button"
             tabindex="0"

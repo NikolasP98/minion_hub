@@ -1,12 +1,6 @@
 <script lang="ts">
-  import { goto } from '$lib/navigation';
-  import { onMount } from 'svelte';
   import { AsyncBoundary, PageBody, PageShell } from '$lib/components/ui/foundations';
   import * as m from '$lib/paraglide/messages';
-
-  onMount(() => {
-    goto('/marketplace/plugins', { replaceState: true });
-  });
 </script>
 
 <PageShell archetype="dashboard" scroll="none" labelledBy="marketplace-entry-title">

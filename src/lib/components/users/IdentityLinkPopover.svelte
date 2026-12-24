@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isChannelOff } from '$lib/state/plugin-nav.svelte';
   import * as m from '$lib/paraglide/messages';
   import { toastError } from '$lib/state/ui/toast.svelte';
   import { Button, Select } from '$lib/components/ui';
@@ -11,7 +12,17 @@
 
   const CHANNELS = ['whatsapp', 'telegram', 'discord', 'email'] as const;
   let tab = $state<'manual' | 'verify'>('manual');
-  let channel = $state<string>('telegram');
+  const channels = $derived(CHANNELS.filter((candidate) => !isChannelOff(candidate)));
+  let channel = $state<string>('');
+  $effect(() => {
+    if (!channels.some((candidate) => candidate === channel)) channel = channels[0] ?? '';
+  });
+  $effect(() => {
+    if (channel) {
+      requestId = null;
+      code = '';
+    }
+  });
   let channelUserId = $state('');
   let displayName = $state('');
   let busy = $state(false);
@@ -20,6 +31,7 @@
   let code = $state('');
 
   async function attachManual() {
+    if (!channel || isChannelOff(channel)) return;
     busy = true;
     try {
       const res = await fetch(`/api/users/${userId}/identities`, {
@@ -39,6 +51,8 @@
   }
 
   async function sendCode() {
+    if (!channel || isChannelOff(channel)) return;
+    const requestedChannel = channel;
     busy = true;
     try {
       const res = await fetch(`/api/users/${userId}/identities/verify-request`, {
@@ -52,14 +66,14 @@
         return;
       }
       const data = (await res.json()) as { requestId: string };
-      requestId = data.requestId;
+      if (channel === requestedChannel && !isChannelOff(channel)) requestId = data.requestId;
     } finally {
       busy = false;
     }
   }
 
   async function confirmCode() {
-    if (!requestId) return;
+    if (!requestId || isChannelOff(channel)) return;
     busy = true;
     try {
       const res = await fetch(`/api/users/${userId}/identities/verify-confirm`, {
@@ -105,7 +119,7 @@
   <label class="grid grid-cols-[80px_1fr] gap-2 items-center text-xs">
     <span class="text-muted">{m.usersui_channel()}</span>
     <Select ariaLabel={m.usersui_channel()} bind:value={channel} size="sm">
-      {#each CHANNELS as c (c)}<option value={c}>{c}</option>{/each}
+      {#each channels as c (c)}<option value={c}>{c}</option>{/each}
     </Select>
   </label>
   <label class="grid grid-cols-[80px_1fr] gap-2 items-center text-xs">
@@ -126,7 +140,7 @@
       variant="primary"
       size="sm"
       class="w-full"
-      disabled={busy || !channelUserId}
+      disabled={busy || !channel || !channelUserId}
       onclick={attachManual}>{m.usersui_attach()}</Button
     >
   {:else}
@@ -135,7 +149,7 @@
         variant="primary"
         size="sm"
         class="w-full"
-        disabled={busy || !channelUserId}
+        disabled={busy || !channel || !channelUserId}
         onclick={sendCode}>{m.usersui_sendCode()}</Button
       >
     {:else}

@@ -9,7 +9,8 @@ import { resolveWhatsAppPageTarget } from '$server/services/whatsapp-page.servic
  * channel and the plugin switch; accounts, list and thread come from `GET /api/messages`
  * so live refreshes reuse one path. Route access (`crm:view`) is the registry's.
  */
-export const load: PageServerLoad = async ({ locals, url }) => {
+export const load: PageServerLoad = async ({ locals, url, depends }) => {
+  depends?.('plugin-screen:whatsapp');
   const ctx = await requireDataset(locals, 'crm');
   const target = await resolveWhatsAppPageTarget(ctx);
   if (target.status === 'plugin_disabled') error(404, 'Not found');

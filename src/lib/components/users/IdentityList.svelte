@@ -74,7 +74,7 @@
   {:else if identities.length === 0}
     <div class="text-muted text-xs">{m.usersui_noLinkedIdentities()}</div>
   {:else}
-    <div class="space-y-1">
+    <div class="space-y-1" data-plugin-record="identity-list">
       {#each identities as id (id.id)}
         <div class="flex items-center gap-2 text-xs">
           <span>{ICON[id.channel] ?? '🔗'}</span>

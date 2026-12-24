@@ -10,11 +10,13 @@
   } from '$lib/state/features/flow-editor.svelte';
   import { Send, Settings2 } from 'lucide-svelte';
   import * as m from '$lib/paraglide/messages';
+  import { isChannelOff, pluginNavState } from '$lib/state/plugin-nav.svelte';
 
   let { data, id }: NodeProps & { data: ChannelNodeData } = $props();
 
   const destCount = $derived(Array.isArray(data.destinations) ? data.destinations.length : 0);
   const channelLabel = $derived(data.channel ? data.channel : 'no channel');
+  const channelOff = $derived(!!data.channel && isChannelOff(data.channel));
 </script>
 
 <Handle
@@ -43,7 +45,7 @@
       <Send size={iconSizes.xs} class="text-[var(--color-cyan)]" />
     </div>
     <span class="text-xs font-semibold text-foreground truncate flex-1"
-      >{data.label || m.flownode_channel()}</span
+      >{channelOff ? m.flownode_channel() : data.label || m.flownode_channel()}</span
     >
     <Button
       variant="ghost"
@@ -58,20 +60,26 @@
       <Settings2 size={iconSizes.xs} />
     </Button>
   </div>
-  <div class="flex items-center gap-1.5">
-    <span
-      class="text-[length:var(--font-size-telemetry)] font-medium px-1.5 py-0.5 rounded bg-[color-mix(in_srgb,var(--color-cyan)_15%,transparent)] text-[var(--color-cyan)] capitalize"
-    >
-      {channelLabel}
-    </span>
-    <span class="text-[length:var(--font-size-telemetry)] text-muted">
-      {destCount}
-      {m.flownode_destination({ count: destCount })}
-    </span>
-  </div>
-  {#if destCount === 0 || !data.channel}
-    <p class="text-[length:var(--font-size-telemetry)] text-[var(--color-warning-fg)]/80 mt-1">
-      {m.flownode_doubleClickPickChannelDestinations()}
+  {#if channelOff}
+    <p class="t-caption" data-plugin-still-sends>
+      {pluginNavState.off === null ? m.plugin_channels_unavailable() : m.plugin_flow_may_send()}
     </p>
+  {:else}
+    <div class="flex items-center gap-1.5">
+      <span
+        class="text-[length:var(--font-size-telemetry)] font-medium px-1.5 py-0.5 rounded bg-[color-mix(in_srgb,var(--color-cyan)_15%,transparent)] text-[var(--color-cyan)] capitalize"
+      >
+        {channelLabel}
+      </span>
+      <span class="text-[length:var(--font-size-telemetry)] text-muted">
+        {destCount}
+        {m.flownode_destination({ count: destCount })}
+      </span>
+    </div>
+    {#if destCount === 0 || !data.channel}
+      <p class="text-[length:var(--font-size-telemetry)] text-[var(--color-warning-fg)]/80 mt-1">
+        {m.flownode_doubleClickPickChannelDestinations()}
+      </p>
+    {/if}
   {/if}
 </div>

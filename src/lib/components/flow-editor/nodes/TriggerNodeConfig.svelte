@@ -18,6 +18,7 @@
   } from '$lib/state/features/channel-sources.svelte';
   import { Plus, Trash2 } from 'lucide-svelte';
   import * as m from '$lib/paraglide/messages';
+  import { isChannelOff } from '$lib/state/plugin-nav.svelte';
 
   let { nodeId }: { nodeId: string } = $props();
 
@@ -52,6 +53,7 @@
     commit([...sources, { channel: '' }]);
   }
   function patchSource(i: number, patch: Partial<ChannelTriggerSource>) {
+    if (isChannelOff(patch.channel ?? sources[i]?.channel ?? '')) return;
     commit(sources.map((s, idx) => (idx === i ? { ...s, ...patch } : s)));
   }
   function removeSource(i: number) {
@@ -113,6 +115,7 @@
   <div class="flex flex-col gap-2">
     {#each sources as s, i (i)}
       {@const accounts = accountsFor(s.channel)}
+      {@const off = isChannelOff(s.channel)}
       <div class="border border-border rounded-lg p-2 flex flex-col gap-1.5 bg-bg3/40">
         <div class="flex items-center gap-1.5">
           <!-- Channel -->
@@ -121,14 +124,14 @@
             size="sm"
             class="text-xs bg-bg3 border border-border rounded px-2 py-1 text-foreground capitalize"
             fieldClass="min-w-0 flex-1"
-            value={s.channel}
+            value={off ? '' : s.channel}
             onchange={(next) => patchSource(i, { channel: String(next), accountId: undefined })}
           >
             <option value="" disabled>{m.flowcfg_selectChannel()}</option>
             {#each channels as c (c.id)}
               <option value={c.id}>{c.label}</option>
             {/each}
-            {#if s.channel && !channels.some((c) => c.id === s.channel)}
+            {#if s.channel && !off && !channels.some((c) => c.id === s.channel)}
               <option value={s.channel}>{s.channel}</option>
             {/if}
           </Select>
@@ -144,7 +147,9 @@
         </div>
 
         <!-- Account (linked) -->
-        {#if s.channel}
+        {#if off}
+          <p class="t-caption">{m.plugin_channel_off()}</p>
+        {:else if s.channel}
           <Select
             ariaLabel={m.common_account()}
             size="sm"

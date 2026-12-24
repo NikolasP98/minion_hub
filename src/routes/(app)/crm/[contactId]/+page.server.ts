@@ -130,7 +130,17 @@ export const load: PageServerLoad = async ({ locals, params, depends, parent }) 
       // Party-spine identity (doc_number / dob / derived age) — the authority for
       // DNI + date of birth on this page, replacing custom_fields.dni / .edad.
       party: record.party,
-      score,
+      score: score && {
+        score: score.score,
+        r_score: score.r_score,
+        f_score: score.f_score,
+        m_score: score.m_score,
+        last_days: score.last_days,
+        inbound_msgs: score.inbound_msgs,
+        reciprocity: score.reciprocity,
+        channels_used: score.channels_used,
+        stage: score.stage,
+      },
       timeline,
       contactTags,
       allTags,

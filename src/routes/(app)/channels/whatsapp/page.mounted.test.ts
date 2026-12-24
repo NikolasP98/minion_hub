@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/sve
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as m from '$lib/paraglide/messages';
+import { pluginNavState, resetPluginNav, seedPluginNav } from '$lib/state/plugin-nav.svelte';
 import { page } from '../../../../../tests/fixtures/pending-submission/page.svelte';
 
 const watch = vi.hoisted(() => ({
@@ -69,6 +70,14 @@ let holdList: Promise<void> | null = null;
 let holdAccounts: Promise<void> | null = null;
 const api = vi.fn(async (input: string, _init?: RequestInit): Promise<Response> => {
   if (input === '/api/messages/send') return sendAnswer();
+  if (input === '/api/plugins/ui-list')
+    return Response.json({
+      orgId: 'org-a',
+      gatewayId: gateway.id,
+      buildChannel: 'prd',
+      entries: [],
+      off: pluginOff ? ['whatsapp'] : [],
+    });
   const q = new URL(input, 'https://fixture.invalid').searchParams;
   if (holdAccounts && q.get('view') === 'accounts') {
     await holdAccounts;
@@ -120,6 +129,7 @@ async function settle() {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  pluginNavState.off = [];
   api.mockReset(); // also drops a test's own mockImplementation
   nav.invalidateAll.mockClear();
   serverChannel = 'prd';
@@ -137,6 +147,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetPluginNav();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -169,6 +180,38 @@ describe('WhatsApp page (spec 168 FR-01, FR-08, FR-09)', () => {
     // The last list stays on screen.
     expect(screen.getByText('Cliente de prueba')).toBeTruthy();
   });
+
+  it.each([200, 404, 409])(
+    'R4 consumes a superseded list response with status %i without acting on it',
+    async (httpStatus) => {
+      let release!: () => void;
+      const slow = new Promise<void>((resolve) => (release = resolve));
+      const base = api.getMockImplementation()!;
+      let stale: Response | undefined;
+      api.mockImplementation(async (input, init) => {
+        if (stale || !input.includes('view=conversations')) return base(input, init);
+        // An unread body keeps the browser request open, so the page never goes network idle.
+        stale = Response.json(
+          httpStatus === 200
+            ? { gateway, catalog: 'ok', conversations: [{ ...chat, senderName: 'Stale row' }] }
+            : { code: httpStatus === 409 ? 'gateway_changed' : 'plugin_disabled' },
+          { status: httpStatus },
+        );
+        await slow;
+        return stale;
+      });
+      render(WhatsAppPage, { props: { data: data() as never } });
+      await settle();
+      await watch.opts!.refresh();
+      release();
+      await settle();
+      expect(stale?.bodyUsed).toBe(true);
+      expect(nav.invalidateAll).not.toHaveBeenCalled();
+      expect(screen.queryByText('Stale row')).toBeNull();
+      expect(document.getElementById('plugin-off-heading')).toBeNull();
+      expect(screen.getByText('Cliente de prueba')).toBeTruthy();
+    },
+  );
 
   it('without a profile the banner says it updates every 15 s (T-L3)', async () => {
     Object.assign(page.data.user, { supabaseId: undefined });
@@ -287,7 +330,7 @@ describe('WhatsApp page (spec 168 FR-01, FR-08, FR-09)', () => {
     expect(screen.getByTestId('wa-sending-from').textContent).toContain('…663');
   });
 
-  it('WhatsApp switched off while the page is open empties chats and composer and reloads into the 404 (owner rule)', async () => {
+  it('WhatsApp switched off while the page is open empties chats and composer without invalidating the page (owner decision OD-2)', async () => {
     const selection = { accountId: front.accountId, chatId: chat.chatId };
     render(WhatsAppPage, { props: { data: data({ selection }) as never } });
     await settle();
@@ -297,7 +340,7 @@ describe('WhatsApp page (spec 168 FR-01, FR-08, FR-09)', () => {
     pluginOff = true;
     await watch.opts!.refresh().catch(() => undefined);
     await settle();
-    expect(nav.invalidateAll).toHaveBeenCalledTimes(1);
+    expect(nav.invalidateAll).not.toHaveBeenCalled();
     expect(composer()).toBeNull();
     expect(screen.queryByText(chat.content)).toBeNull();
   });
@@ -410,7 +453,7 @@ describe('WhatsApp page (spec 168 FR-01, FR-08, FR-09)', () => {
     });
     await fireEvent.submit(screen.getByLabelText(m.waChat_composerLabel()).closest('form')!);
     await settle();
-    expect(nav.invalidateAll).toHaveBeenCalledTimes(1);
+    expect(nav.invalidateAll).not.toHaveBeenCalled();
     release(); // the older successful answer arrives after Off
     await settle();
     expect(screen.queryByText('Cliente de prueba')).toBeNull();
@@ -442,7 +485,7 @@ describe('WhatsApp page (spec 168 FR-01, FR-08, FR-09)', () => {
     pluginOff = true;
     await watch.opts!.refresh().catch(() => undefined);
     await settle();
-    expect(nav.invalidateAll).toHaveBeenCalledTimes(1);
+    expect(nav.invalidateAll).not.toHaveBeenCalled();
     const reads = api.mock.calls.length;
     pluginOff = false; // the older account answer is a success
     release();
@@ -563,4 +606,81 @@ describe('WhatsApp page (spec 168 FR-01, FR-08, FR-09)', () => {
     expect(screen.queryByText(m.waChat_gatewayChanged())).toBeNull();
     expect(screen.getByText(m.waChat_noChats())).toBeTruthy();
   });
+});
+
+describe('T029 native send receipts', () => {
+  it.each([
+    ['hint first', 200, { outcome: 'accepted' }, 'Sent'],
+    ['hint first', 422, { code: 'refused', reason: 'invalid' }, 'Not sent'],
+    ['hint first', 202, { outcome: 'unknown' }, 'Unknown'],
+    ['404 first', 200, { outcome: 'accepted' }, 'Sent'],
+    ['404 first', 422, { code: 'refused', reason: 'invalid' }, 'Not sent'],
+    ['404 first', 202, { outcome: 'unknown' }, 'Unknown'],
+    ['404 first then On', 200, { outcome: 'accepted' }, 'Sent'],
+  ] as const)('settles once with %s and HTTP %d', async (order, httpStatus, result, label) => {
+    seedPluginNav({ orgId: 'org-a', gatewayId: gateway.id, buildChannel: 'prd' }, [], {
+      crmView: true,
+      simulation: false,
+    });
+    let release!: (response: Response) => void;
+    sendAnswer = () =>
+      new Promise((resolve) => {
+        release = resolve;
+      });
+    const selection = { accountId: front.accountId, chatId: chat.chatId };
+    render(WhatsAppPage, { props: { data: data({ selection }) as never } });
+    await settle();
+    const field = screen.getByLabelText(m.waChat_composerLabel());
+    await fireEvent.input(field, { target: { value: 'Synthetic held reply' } });
+    await fireEvent.submit(field.closest('form')!);
+    await settle();
+    expect(api.mock.calls.some(([input]) => input === '/api/messages/send')).toBe(true);
+    if (order.startsWith('404')) {
+      pluginOff = true;
+      await watch.opts!.refresh();
+      await settle();
+      expect(pluginNavState.off).toEqual(['whatsapp']);
+    } else pluginNavState.off = ['whatsapp'];
+    await settle();
+    expect(screen.queryByLabelText(m.waChat_composerLabel())).toBeNull();
+    if (order.endsWith('then On')) {
+      pluginOff = false;
+      pluginNavState.off = [];
+      await settle();
+    }
+    release(Response.json(result, { status: httpStatus }));
+    await settle();
+    expect(screen.getAllByText(new RegExp(`^${label}`))).toHaveLength(1);
+    expect(screen.queryByText('Synthetic held reply')).toBeNull();
+    if (order.endsWith('then On')) {
+      await fireEvent.click(screen.getByText(chat.senderName));
+      await settle();
+      expect((screen.getByLabelText(m.waChat_composerLabel()) as HTMLTextAreaElement).value).toBe(
+        '',
+      );
+    }
+    expect(nav.invalidateAll).not.toHaveBeenCalled();
+    page.data.activeOrgId = 'org-b';
+    await settle();
+    expect(screen.queryByText(new RegExp(`^${label}`))).toBeNull();
+  });
+});
+
+it('M7 keeps the native WhatsApp composer when only Ads is Off', async () => {
+  seedPluginNav(
+    { orgId: 'org-a', buildChannel: 'prd', gatewayId: gateway.id },
+    [],
+    {
+      crmView: true,
+      simulation: false,
+    },
+    { ads: false },
+  );
+  render(WhatsAppPage, {
+    props: {
+      data: data({ selection: { accountId: front.accountId, chatId: chat.chatId } }) as never,
+    },
+  });
+  await settle();
+  expect(screen.getByLabelText(m.waChat_composerLabel())).toBeTruthy();
 });

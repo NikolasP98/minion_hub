@@ -8,6 +8,8 @@ import { gatewayMethodAllowed } from '$lib/services/gateway/platform-admin-metho
 import { toastError, toastSuccess } from '$lib/state/ui/toast.svelte';
 import * as m from '$lib/paraglide/messages';
 import { isAdmin } from '$lib/state/features/user.svelte';
+import { isPluginOff, pluginNavState } from '$lib/state/plugin-nav.svelte';
+import { offChannels, pluginForChannel } from '$lib/plugins/channel-plugin';
 import {
   restartState,
   beginRestart,
@@ -279,11 +281,34 @@ export async function loadConfig(current: () => boolean = () => true): Promise<v
 }
 
 export function setField(path: string, value: unknown): void {
-  if (!isAdmin.value) return;
+  if (!isAdmin.value || configFieldIsOff(path)) return;
   deepSet(configState.current, path, value);
   // Force reactivity by reassigning. Svelte 5 deep $state tracking handles
   // most cases, but deep mutations on nested objects sometimes need a nudge.
   configState.current = { ...configState.current };
+}
+
+export function configFieldIsOff(path: string): boolean {
+  const channel = /^channels\.([^.[\]]+)/.exec(path)?.[1];
+  const plugin = channel
+    ? pluginForChannel(channel)
+    : /^plugins\.entries\.([^.[\]]+)/.exec(path)?.[1];
+  return plugin !== undefined && isPluginOff(plugin);
+}
+
+export function retireOffConfigChanges(): void {
+  const off = pluginNavState.off;
+  if (!off?.length) return;
+  const paths = [
+    ...offChannels(off).map((channel) => `channels.${channel}`),
+    ...off.map((plugin) => `plugins.entries.${plugin}`),
+  ];
+  for (const path of paths) {
+    const before = deepGet(configState.original, path);
+    const staged = deepGet(configState.current, path);
+    if (JSON.stringify(before) === JSON.stringify(staged)) continue;
+    deepSet(configState.current, path, before === undefined ? undefined : deepClone(before));
+  }
 }
 
 export function getField(path: string): unknown {
@@ -299,6 +324,9 @@ let saveSequence = 0;
 export async function save(
   opts: { silent?: boolean; isCurrent?: () => boolean } = {},
 ): Promise<boolean> {
+  // TODO(handoff): browser gateway config RPCs are a separate management boundary.
+  // The Hub drops these staged edits, but direct RPC policy belongs to the gateway.
+  retireOffConfigChanges();
   const patch = computePatch(configState.original, configState.current);
   if (!patch) return true; // nothing to save
 

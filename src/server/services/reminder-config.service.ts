@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { withOrgCore } from '$server/db/with-org-core';
 import { getCoreDb } from '$server/db/pg-client';
 import type { CoreCtx } from '$server/auth/core-ctx';
@@ -70,8 +70,12 @@ export interface ReminderConfigPatch {
   testPhones?: string[] | null;
 }
 
-export async function saveReminderConfig(ctx: CoreCtx, patch: ReminderConfigPatch): Promise<void> {
-  await withOrgCore(ctx, (tx) =>
+export async function saveReminderConfig(
+  ctx: CoreCtx,
+  patch: ReminderConfigPatch,
+  checked?: Pick<SchedReminderConfig, 'enabled' | 'channel' | 'accountId' | 'stages' | 'channels'>,
+): Promise<boolean> {
+  const rows = await withOrgCore(ctx, (tx) =>
     tx
       .insert(schedReminderConfig)
       .values({
@@ -91,6 +95,15 @@ export async function saveReminderConfig(ctx: CoreCtx, patch: ReminderConfigPatc
       })
       .onConflictDoUpdate({
         target: schedReminderConfig.orgId,
+        setWhere:
+          checked &&
+          and(
+            eq(schedReminderConfig.enabled, checked.enabled),
+            eq(schedReminderConfig.channel, checked.channel),
+            sql`${schedReminderConfig.accountId} is not distinct from ${checked.accountId}`,
+            sql`${schedReminderConfig.stages} is not distinct from ${checked.stages == null ? null : JSON.stringify(checked.stages)}::jsonb`,
+            sql`${schedReminderConfig.channels} is not distinct from ${checked.channels == null ? null : JSON.stringify(checked.channels)}::jsonb`,
+          ),
         set: {
           ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
           ...(patch.stages !== undefined ? { stages: patch.stages } : {}),
@@ -109,8 +122,10 @@ export async function saveReminderConfig(ctx: CoreCtx, patch: ReminderConfigPatc
           ...(patch.testPhones !== undefined ? { testPhones: patch.testPhones } : {}),
           updatedAt: new Date(),
         },
-      }),
+      })
+      .returning({ orgId: schedReminderConfig.orgId }),
   );
+  return rows.length !== 0;
 }
 
 /** Org ids with reminders enabled — bypass-RLS read for the system-wide cron tick. */

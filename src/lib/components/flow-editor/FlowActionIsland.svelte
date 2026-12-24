@@ -3,6 +3,7 @@
   import {
     flowEditorState,
     canEditFlow,
+    flowHasOffSender,
     runFlow,
     saveFlow,
     toggleHistory,
@@ -12,6 +13,7 @@
 
   // Saving now would write the merged preview canvas, including the items it removes.
   const previewOpen = $derived(flowEditorState.previewDiff !== null);
+  const senderOff = $derived(flowHasOffSender());
 
   async function handleSave() {
     await saveFlow();
@@ -53,7 +55,7 @@
       <Button
         variant="ghost"
         onclick={runFlow}
-        disabled={flowEditorState.runPending}
+        disabled={flowEditorState.runPending || senderOff}
         class="flex h-[var(--control-height-md)] items-center gap-1.5 rounded-full border border-[var(--color-success-border)] px-4 text-xs font-medium text-[var(--color-success-fg)] transition-colors hover:bg-[var(--color-success-fg)]/10 disabled:cursor-default disabled:opacity-50"
       >
         {#if flowEditorState.isRunning}
@@ -63,6 +65,9 @@
         {/if}
         {m.flow_testRun()}
       </Button>
+      {#if senderOff}
+        <span class="px-2 text-xs text-muted" role="status">{m.plugin_channel_off()}</span>
+      {/if}
 
       <div class="h-5 w-px bg-border/60"></div>
 

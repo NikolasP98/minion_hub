@@ -131,6 +131,7 @@ export async function getChannel(ctx: ServerCtx, channelId: string) {
     credentials: decryptCredentials(row.credentials, row.credentialsIv),
     credentialsMeta: parseMeta(row.credentialsMeta),
     status: row.status as ChannelStatus,
+    enabled: row.enabled,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };

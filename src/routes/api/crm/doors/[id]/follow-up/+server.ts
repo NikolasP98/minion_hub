@@ -1,5 +1,6 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import { error, json } from '@sveltejs/kit';
+import { z } from 'zod';
 import { getCoreCtx } from '$server/auth/core-ctx';
 import { requireOrgCapability, shouldMaskSensitive } from '$server/services/rbac.service';
 import { parseBody } from '$server/api/validate';
@@ -12,6 +13,10 @@ import {
   setFollowUp,
 } from '$server/services/doors-followup.service';
 import { maskPii } from '$lib/pii';
+import { automationChannelsAllowed, pluginDisabledResponse } from '$lib/server/plugin-route-access';
+import { projectDoorFollowUp } from '$server/services/door-plugin-projection';
+
+const stopSchema = z.object({ enabled: z.literal(false) }).strict();
 
 /**
  * GET/PUT /api/crm/doors/[id]/follow-up (spec 041 S4). Both need `crm:manage`:
@@ -27,17 +32,20 @@ export const GET: RequestHandler = async ({ locals, params }) => {
   await requireOrgCapability(locals, 'crm', 'manage');
   const door = await getDoor(ctx, id);
   if (!door || door.kind !== 'form') throw error(404, 'Not found');
+  const projected = await projectDoorFollowUp(ctx, door);
   const [catalog, activity, mask] = await Promise.all([
-    getChannelCatalog(ctx),
+    projected.pluginOffFollowUp ? null : getChannelCatalog(ctx),
     getFollowUpActivity(ctx, id),
     shouldMaskSensitive(locals, 'crm'),
   ]);
   return json({
-    followUp: door.followUp ?? null,
-    accounts:
-      catalog?.accounts
-        .filter((a) => a.channel === 'whatsapp')
-        .map((a) => ({ accountId: a.accountId, name: a.name, phone: a.phone })) ?? null,
+    followUp: projected.followUp ?? null,
+    ...(projected.pluginOffFollowUp && { pluginOffFollowUp: projected.pluginOffFollowUp }),
+    accounts: projected.pluginOffFollowUp
+      ? []
+      : (catalog?.accounts
+          .filter((a) => a.channel === 'whatsapp')
+          .map((a) => ({ accountId: a.accountId, name: a.name, phone: a.phone })) ?? null),
     counts: activity.counts,
     rows: mask
       ? activity.rows.map((r) => ({ ...r, recipient: r.recipient ? maskPii(r.recipient) : null }))
@@ -51,12 +59,21 @@ export const PUT: RequestHandler = async ({ locals, params, request }) => {
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401, 'Authentication required');
   await requireOrgCapability(locals, 'crm', 'manage');
-  const followUp = await parseBody(request, followUpSchema);
+  const change = await parseBody(request, z.union([followUpSchema, stopSchema]));
   const door = await getDoor(ctx, id);
   if (!door) throw error(404, 'Not found');
   if (door.kind !== 'form') return json({ error: 'not_form' }, { status: 400 });
-  // Turning it off never depends on the gateway.
-  if (followUp.enabled) {
+  const previous = followUpSchema.strip().safeParse(door.followUp);
+  if (!('accountId' in change) && !previous.success) return json({ followUp: null });
+  const followUp = 'accountId' in change ? change : { ...previous.data!, enabled: false };
+  const newlyArmed =
+    followUp.enabled &&
+    (previous.data?.enabled !== true || followUp.accountId !== previous.data.accountId);
+  const selectingAccount = !!followUp.accountId && followUp.accountId !== previous.data?.accountId;
+  const requiresAdmission = newlyArmed || selectingAccount;
+  if (requiresAdmission && !(await automationChannelsAllowed(ctx, ['whatsapp'])))
+    return pluginDisabledResponse();
+  if (newlyArmed) {
     const catalog = await getChannelCatalog(ctx);
     if (!catalog) return json({ error: 'gateway_unavailable' }, { status: 503 });
     const ok = catalog.accounts.some(
@@ -64,7 +81,23 @@ export const PUT: RequestHandler = async ({ locals, params, request }) => {
     );
     if (!ok) return json({ error: 'account_not_available' }, { status: 400 });
   }
-  const stored = await setFollowUp(ctx, id, followUp);
+  const compareAndSet = followUp.enabled || selectingAccount;
+  const stored = compareAndSet
+    ? await setFollowUp(ctx, id, followUp, { followUp: door.followUp })
+    : await setFollowUp(ctx, id, followUp);
+  if (!stored && compareAndSet) return json({ code: 'door_changed' }, { status: 409 });
   if (!stored) throw error(404, 'Not found');
-  return json({ followUp: stored });
+  try {
+    const projected = await projectDoorFollowUp(ctx, { ...door, followUp: stored });
+    return json({
+      followUp: projected.followUp,
+      ...(projected.pluginOffFollowUp && { pluginOffFollowUp: projected.pluginOffFollowUp }),
+    });
+  } catch (cause) {
+    if (stored.enabled) throw cause;
+    // The stop has committed. Keep stored channel fields private until switch
+    // authority can be read again.
+    console.warn('[door follow-up] stop projection unavailable', cause);
+    return json({ followUp: null, pluginOffFollowUp: { enabled: false, stillSends: false } });
+  }
 };
