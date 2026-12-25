@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { error, fail, isHttpError, redirect } from '@sveltejs/kit';
 import { z } from 'zod';
 import { fromSameOrigin } from '$server/auth/csrf';
@@ -82,6 +82,12 @@ export const load: PageServerLoad = async ({ locals, url, request, setHeaders })
     now,
     view,
     day,
+    receiptScope:
+      !print && work.selected?.domain === 'commercial'
+        ? createHash('sha256')
+            .update(JSON.stringify([ctx.tenantId, work.actor.profile, work.selected.id]))
+            .digest('hex')
+        : null,
     print,
     mayPrint,
     printChoice: choice.success ? choice.data : { variant: 'case' as const, entry: 0 },

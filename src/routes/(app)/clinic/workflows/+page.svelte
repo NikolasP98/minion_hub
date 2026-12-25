@@ -119,7 +119,7 @@
               prices={data.prices}
               options={data.options}
               summary={data.summary}
-
+              receiptScope={data.receiptScope ?? ''}
               requestId={data.requestId}
               rowId={data.rowId}
               now={data.now}

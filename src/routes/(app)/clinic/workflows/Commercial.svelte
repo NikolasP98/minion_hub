@@ -1,4 +1,8 @@
 <script lang="ts">
+  import { deserialize } from '$app/forms';
+  import { invalidateAll } from '$app/navigation';
+  import { onMount } from 'svelte';
+  import type { SubmitFunction } from '@sveltejs/kit';
   import { centsInputValue, clinicLocalIso } from '$lib/clinic/values';
   import { Card, Badge, Button } from '$lib/components/ui';
   import { Checkbox, Select } from '@minion-stack/ui';
@@ -17,6 +21,7 @@
     prices,
     options,
     summary,
+    receiptScope,
     requestId,
     rowId,
     now,
@@ -27,16 +32,91 @@
     prices: PageData['prices'];
     options: PageData['options'];
     summary: PageData['summary'];
+    receiptScope: string;
     requestId: string;
     rowId: string;
     now: string;
   } = $props();
+  let pending = $state<string | null>(null);
+  let checking = $state(false);
+  let receipt = $state<'checking' | 'unknown' | 'committed' | 'unavailable'>('unknown');
+  const storageKey = $derived(`minion.clinic.receipt.${receiptScope}`);
+
+  function remember(request: string | null) {
+    pending = request;
+    try {
+      if (request) sessionStorage.setItem(storageKey, request);
+      else sessionStorage.removeItem(storageKey);
+    } catch {
+      // Request authorization and idempotency stay on the server.
+    }
+  }
+
+  onMount(() => {
+    try {
+      const stored = sessionStorage.getItem(storageKey);
+      if (stored && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(stored)) {
+        pending = stored;
+        void checkReceipt();
+      }
+    } catch {
+      // The mounted work area still supports receipt lookup without storage.
+    }
+  });
+
+  const onSave: SubmitFunction = ({ cancel, formData }) => {
+    if (pending) return cancel();
+    const key = String(formData.get('requestId'));
+    remember(key);
+    receipt = 'checking';
+    return async ({ result, update }) => {
+      if (pending !== key) return;
+      if (result.type === 'error' && (result.status === undefined || result.status >= 500)) {
+        receipt = 'unknown';
+        return;
+      }
+      remember(null);
+      receipt = 'unknown';
+      await update();
+    };
+  };
+
+  // TODO(handoff): Record and qualify a terminal discard for an unconfirmed
+  // request without permitting a late write. See the clinic parity proposal.
+  async function checkReceipt() {
+    const key = pending;
+    if (!key || checking) return;
+    checking = true;
+    try {
+      const fields = new FormData();
+      fields.set('caseId', selected.id);
+      fields.set('requestId', key);
+      const response = await fetch('?/commercialReceipt', {
+        method: 'POST',
+        headers: { accept: 'application/json', 'x-sveltekit-action': 'true' },
+        body: fields,
+      });
+      const result = deserialize(await response.text());
+      if (pending !== key) return;
+      if (result.type === 'success' && result.data?.committed === true) {
+        receipt = 'committed';
+        await invalidateAll();
+        remember(null);
+      } else receipt = result.type === 'success' ? 'unknown' : 'unavailable';
+    } catch {
+      receipt = 'unavailable';
+    } finally {
+      checking = false;
+    }
+  }
+
   const args = $derived({
     caseId: selected.id,
     revision: selected.revision,
     requestId,
     rowId,
-    recoverReceipt: true,
+    onSave,
+    locked: pending !== null,
   });
   const body = $derived(selected.body);
   const localNow = $derived(clinicLocalIso(now).slice(0, 16));
@@ -63,6 +143,8 @@
   let chosen = $state<string[]>([]);
   const selectedOffers = $derived(offers.filter((offer) => chosen.includes(offer.id)));
   const due = $derived(summary?.lines.filter((line) => line.open > 0) ?? []);
+  // TODO(handoff): Qualify the native plan handoff and paid batch adjustments
+  // against source allocation and stock rules. See the clinic parity proposal.
   const labelFor = (id: string) =>
     body.lines.find((line) => line.id === id)?.label ??
     offers.find((offer) => offer.id === id)?.price?.label ??
@@ -88,6 +170,27 @@
   let selectedFollowUp = $state('');
   const original = $derived(scheduled.find((row) => row.id === selectedFollowUp));
 </script>
+
+{#if pending}
+  <Card class="grid gap-2">
+    <p role="status">
+      {receipt === 'unavailable'
+        ? m.clinic_flow_receipt_unavailable()
+        : m.clinic_flow_receipt_unknown()}
+    </p>
+    <Button
+      type="button"
+      variant="secondary"
+      loading={checking}
+      disabled={receipt === 'checking'}
+      onclick={checkReceipt}
+    >
+      {m.clinic_flow_check_receipt()}
+    </Button>
+  </Card>
+{:else if receipt === 'committed'}
+  <p role="status">{m.clinic_flow_receipt_confirmed()}</p>
+{/if}
 
 <Card>
   <h2 class="t-title">
@@ -311,18 +414,16 @@
     <Command
       {...args}
       action="void"
-      label={m.clinic_flow_void_line()}
-      fields={[
-        {
-          name: 'line',
-          label: m.clinic_flow_sale_line(),
-          options: summary.lines
-            .filter((line) => line.paid === 0)
-            .map((line) => ({ value: line.id, label: labelFor(line.id) })),
-        },
-        { name: 'reason', label: m.clinic_flow_change_reason(), required: true },
-      ]}
-    />
+      label={m.clinic_flow_void_selected()}
+      fields={[{ name: 'reason', label: m.clinic_flow_change_reason(), required: true }]}
+    >
+      <fieldset class="grid gap-2">
+        <legend>{m.clinic_flow_sale_line()}</legend>
+        {#each summary.lines.filter((line) => line.paid === 0) as line (line.id)}
+          <Checkbox name="line" value={line.id} label={labelFor(line.id)} />
+        {/each}
+      </fieldset>
+    </Command>
   </Card>
 {/if}
 {#if followUp && recommended.length}
