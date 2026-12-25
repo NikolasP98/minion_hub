@@ -8602,5 +8602,7 @@
   "clinic_flow_resume_draft": "Continue assigned draft",
   "clinic_flow_print_payment": "Payment receipt {number}",
   "clinic_flow_print_movement": "Adjustment receipt {number}",
-  "clinic_flow_compare_correction": "Compare values before and after"
+  "clinic_flow_compare_correction": "Compare values before and after",
+  "clinic_flow_before_correction": "Before correction",
+  "clinic_flow_after_correction": "After correction"
 }

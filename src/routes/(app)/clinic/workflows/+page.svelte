@@ -1,5 +1,6 @@
 <script lang="ts">
   import { enhance } from '$app/forms';
+  import type { SubmitFunction } from '@sveltejs/kit';
   import { Badge, Button, Card, PageHeader } from '$lib/components/ui';
   import { PageBody, PageShell } from '$lib/components/ui/foundations';
   import DataTable, { type DataColumn } from '$lib/components/data-table/DataTable.svelte';
@@ -30,6 +31,24 @@
   );
   const mayTranscribe = $derived(data.actor.role === 'digitizer');
   const selected = $derived(data.selected);
+  const authorizePrint: SubmitFunction = ({ formElement, formData }) => {
+    const contactId = selected?.contactId;
+    return async ({ result, update }) => {
+      if (
+        !formElement.isConnected ||
+        !data.print ||
+        !selected ||
+        selected.id !== formData.get('id') ||
+        selected.contactId !== contactId ||
+        String(selected.revision) !== formData.get('revision') ||
+        data.printChoice.variant !== formData.get('variant') ||
+        String(data.printChoice.entry) !== formData.get('entry')
+      )
+        return;
+      if (result.type === 'success' && result.data?.printable === true) window.print();
+      else await update();
+    };
+  };
 </script>
 
 <PageShell archetype="collection" scroll="region" class="ph-no-capture">
@@ -38,15 +57,7 @@
     {#if data.print && selected}
       <Document {selected} summary={data.summary} choice={data.printChoice}>
         {#snippet printControl()}
-          <form
-            method="POST"
-            action="?/authorizePrint"
-            use:enhance={() =>
-              async ({ result, update }) => {
-                if (result.type === 'success' && result.data?.printable) window.print();
-                else await update();
-              }}
-          >
+          <form method="POST" action="?/authorizePrint" use:enhance={authorizePrint}>
             <input type="hidden" name="id" value={selected.id} />
             <input type="hidden" name="revision" value={selected.revision} />
             <input type="hidden" name="requestId" value={data.requestId} />
@@ -102,14 +113,16 @@
         </div>
         {#if selected.domain === 'clinical'}
           <ClinicEvents events={data.events} />
-          <Clinical
-            {selected}
-            actor={data.actor}
-            purchases={data.purchases}
-            requestId={data.requestId}
-            rowId={data.rowId}
-            now={data.now}
-          />
+          {#key `${selected.id}:${selected.contactId}`}
+            <Clinical
+              {selected}
+              actor={data.actor}
+              purchases={data.purchases}
+              requestId={data.requestId}
+              rowId={data.rowId}
+              now={data.now}
+            />
+          {/key}
         {:else if selected.domain === 'commercial'}
           {#key selected.id}
             <Commercial

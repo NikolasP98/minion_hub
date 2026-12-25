@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -6,6 +7,9 @@ import { join } from 'node:path';
 import * as pgSchema from '@minion-stack/db/pg';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
+import { render, within } from '@testing-library/svelte';
+import type { ActionResult, SubmitFunction } from '@sveltejs/kit';
+import type { ComponentProps } from 'svelte';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   createWorkflow,
@@ -29,7 +33,26 @@ import {
 import { resolveAttachmentAccess } from '../src/server/services/attachment-access';
 import * as datasets from '../src/server/auth/dataset-ctx';
 import * as permissions from '../src/server/services/rbac.service';
-import { actions as clinicActions } from '../src/routes/(app)/clinic/workflows/+page.server';
+import {
+  actions as clinicActions,
+  load as loadWorkflowPage,
+} from '../src/routes/(app)/clinic/workflows/+page.server';
+import WorkflowPage from '../src/routes/(app)/clinic/workflows/+page.svelte';
+
+const formEnhancers = vi.hoisted(() => new WeakMap<HTMLFormElement, SubmitFunction>());
+vi.mock('$app/forms', () => ({
+  enhance(form: HTMLFormElement, submit?: SubmitFunction) {
+    if (submit) formEnhancers.set(form, submit);
+    return { destroy: () => formEnhancers.delete(form) };
+  },
+}));
+
+function sameOriginPost(url: URL, body: FormData | URLSearchParams) {
+  const request = new Request(url, { method: 'POST', body });
+  // The DOM fixture omits browser-owned headers at construction time.
+  request.headers.set('origin', url.origin);
+  return request;
+}
 
 import {
   assertActiveClinicalContacts,
@@ -194,6 +217,198 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
     expect(tables).toHaveLength(6);
     expect(tables.every((row) => row.forced && row.scoped)).toBe(true);
   });
+
+  it.each(['consultation', 'correction'] as const)(
+    'keeps repeated fields with their patient on equal-revision %s navigation through save and print',
+    async (command) => {
+      const doctorCtx = scope(doctor);
+      const first = {
+        id: randomUUID(),
+        contact: randomUUID(),
+        name: 'Fixture first',
+        allergy: 'Fixture first allergy',
+      };
+      const second = {
+        id: randomUUID(),
+        contact: randomUUID(),
+        name: 'Fixture second',
+        allergy: 'Fixture second allergy',
+      };
+      const note = {
+        at: '2025-01-10T12:00:00.000Z',
+        reason: 'Fixture encounter',
+        history: '',
+        retireHistory: false,
+        examination: '',
+        diagnosis: 'Fixture diagnosis',
+        treatmentPlan: '',
+      };
+      for (const record of [first, second]) {
+        await db`insert into public.crm_contacts(id,org_id,display_name) values (${record.contact},${org},${record.name})`;
+        await createWorkflow(doctorCtx, record.id, 'clinical', record.contact);
+        await submit(doctor, record.id, 0, {
+          type: 'consultation',
+          finish: command === 'correction',
+          note: {
+            ...note,
+            repeated: {
+              allergies: [
+                { substance: record.allergy, reaction: '', severity: '', observation: '' },
+              ],
+            },
+          },
+        });
+      }
+      await db`update public.clinic_workflow_staff set print_documents=true where org_id=${org} and profile_id=${doctor}`;
+      const dataset = vi.spyOn(datasets, 'requireDataset').mockResolvedValue(doctorCtx);
+      const owner = vi.spyOn(permissions, 'ownerFilter').mockResolvedValue(undefined);
+      const print = vi.fn();
+      const originalPrint = Object.getOwnPropertyDescriptor(window, 'print');
+      Object.defineProperty(window, 'print', { configurable: true, value: print });
+      const endpoint = 'https://hub.invalid/clinic/workflows';
+      const page = async (id: string, view?: 'print') => {
+        const url = new URL(endpoint);
+        url.searchParams.set('case', id);
+        if (view) url.searchParams.set('view', view);
+        return (await loadWorkflowPage({
+          url,
+          locals: {},
+          request: new Request(url),
+          setHeaders: () => {},
+        } as unknown as Parameters<typeof loadWorkflowPage>[0])) as ComponentProps<
+          typeof WorkflowPage
+        >['data'];
+      };
+      const post = (action: 'save' | 'authorizePrint', fields: FormData) => {
+        const url = new URL(`${endpoint}?/${action}`);
+        const body = new URLSearchParams();
+        for (const [key, value] of fields) if (typeof value === 'string') body.append(key, value);
+        return clinicActions[action]({
+          url,
+          locals: {},
+          setHeaders: () => {},
+          request: sameOriginPost(url, body),
+        } as unknown as Parameters<typeof clinicActions.save>[0]);
+      };
+      const mounted = render(WorkflowPage, { data: await page(first.id), form: null });
+      const editor = () =>
+        Array.from(mounted.container.querySelectorAll<HTMLFormElement>('form')).find(
+          (form) => new FormData(form).get('command') === command,
+        )!;
+      const beginBrowserPrint = async () => {
+        const form = mounted.container.querySelector<HTMLFormElement>(
+          'form[action="?/authorizePrint"]',
+        )!;
+        const formData = new FormData(form);
+        const action = new URL(`${endpoint}?/authorizePrint`);
+        const update = vi.fn(async () => {});
+        const handler = await formEnhancers.get(form)?.({
+          formElement: form,
+          formData,
+          action,
+          cancel: () => {},
+          controller: new AbortController(),
+          submitter: null,
+        });
+        return async (result: ActionResult) => {
+          if (handler) await handler({ formElement: form, formData, action, result, update });
+          return update;
+        };
+      };
+      try {
+        expect(new FormData(editor()).get('repeated_allergies_substance')).toBe(first.allergy);
+        editor().querySelector<HTMLInputElement>(
+          'input[name="repeated_allergies_substance"]',
+        )!.value = 'Fixture unsaved allergy';
+        await mounted.rerender({ data: await page(second.id), form: null });
+        const fields = new FormData(editor());
+        expect(fields.get('caseId')).toBe(second.id);
+        expect(fields.get('revision')).toBe('1');
+        fields.set(
+          command === 'correction' ? 'reason' : 'finish',
+          command === 'correction' ? 'Fixture author review' : 'false',
+        );
+        if (command === 'correction')
+          fields.set('repeated_allergies_reaction', 'Fixture clarified reaction');
+        expect(await post('save', fields)).toMatchObject({ saved: true });
+        if (command === 'consultation') {
+          const savedDraft = await page(second.id);
+          expect(savedDraft.selected).toMatchObject({
+            revision: 2,
+            body: {
+              consultation: {
+                finalized: false,
+                repeated: { allergies: [{ substance: second.allergy }] },
+              },
+            },
+          });
+          await mounted.rerender({ data: savedDraft, form: null });
+          const finalize = new FormData(editor());
+          finalize.set('finish', 'true');
+          expect(await post('save', finalize)).toMatchObject({ saved: true });
+        }
+        const selected = (await page(second.id, 'print')).selected;
+        expect(
+          selected?.domain === 'clinical' &&
+            selected.body.consultation?.repeated?.allergies?.[0]?.substance,
+        ).toBe(second.allergy);
+        const original = (await page(first.id)).selected;
+        expect(
+          original?.domain === 'clinical' &&
+            original.body.consultation?.repeated?.allergies?.[0]?.substance,
+        ).toBe(first.allergy);
+        if (command === 'correction') {
+          await mounted.rerender({ data: await page(second.id), form: null });
+          const comparison = mounted.container.querySelector('details');
+          expect(comparison?.textContent).toContain('Fixture clarified reaction');
+          expect(comparison?.textContent).not.toContain(first.allergy);
+        }
+        await mounted.rerender({ data: await page(second.id, 'print'), form: null });
+        const document = mounted.container.querySelector<HTMLElement>('#clinic-workflow-document')!;
+        expect(document.querySelector('header p')?.textContent).toContain(second.name);
+        expect(within(document).getByText(second.allergy, { exact: false })).toBeTruthy();
+        expect(document.textContent).not.toContain(first.allergy);
+        expect(document.textContent).not.toContain('Fixture unsaved allergy');
+        const printFields = new FormData(document.querySelector('form')!);
+        dataset.mockResolvedValue(scope(cashier));
+        await expect(post('authorizePrint', printFields)).rejects.toMatchObject({ status: 404 });
+        const refusedPrint = await beginBrowserPrint();
+        expect(await refusedPrint({ type: 'failure', status: 404 })).toHaveBeenCalledOnce();
+        expect(print).not.toHaveBeenCalled();
+        dataset.mockResolvedValue(doctorCtx);
+        const approval = await post('authorizePrint', printFields);
+        expect(approval).toEqual({ printable: true });
+        const approvedPrint = await beginBrowserPrint();
+        const success = {
+          type: 'success' as const,
+          status: 200,
+          data: approval as { printable: boolean },
+        };
+        await approvedPrint(success);
+        expect(print).toHaveBeenCalledOnce();
+        expect(
+          await db`select case_id,revision,variant from clinic_print_requests where org_id=${org}
+          and request_id=${String(printFields.get('requestId'))}::uuid`,
+        ).toEqual([
+          { case_id: second.id, revision: command === 'consultation' ? 3 : 2, variant: 'case' },
+        ]);
+        const latePrint = await beginBrowserPrint();
+        await mounted.rerender({
+          data: await page(first.id, command === 'correction' ? 'print' : undefined),
+          form: null,
+        });
+        await latePrint(success);
+        expect(print).toHaveBeenCalledOnce();
+      } finally {
+        mounted.unmount();
+        dataset.mockRestore();
+        owner.mockRestore();
+        if (originalPrint) Object.defineProperty(window, 'print', originalPrint);
+        else Reflect.deleteProperty(window, 'print');
+        await db`update public.clinic_workflow_staff set print_documents=false where org_id=${org} and profile_id=${doctor}`;
+      }
+    },
+  );
 
   it('limits timelines, Lima controls and commercial queues to the admitted cases', async () => {
     const first = randomUUID();
@@ -1419,11 +1634,7 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
     fields.set('rowId', randomUUID());
     fields.set('at', '2027-01-01T12:00:00Z');
     const event = {
-      request: new Request(target, {
-        method: 'POST',
-        headers: { origin: target.origin },
-        body: fields,
-      }),
+      request: sameOriginPost(target, fields),
       url: target,
       locals: {},
       setHeaders: () => {},

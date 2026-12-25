@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { Button, Badge } from '$lib/components/ui';
+  import { Badge } from '$lib/components/ui';
   import DataTable, { type DataColumn } from '$lib/components/data-table/DataTable.svelte';
   import { formatMoney } from '$lib/utils/format';
   import { clinicDate } from './dates';
@@ -26,7 +26,7 @@
   }: {
     selected: NonNullable<PageData['selected']>;
     summary: PageData['summary'];
-    printControl?: Snippet;
+    printControl: Snippet;
     choice?: PageData['printChoice'];
   } = $props();
   const title = $derived(
@@ -57,11 +57,7 @@
     </p>
     <Badge>{m.clinic_flow_internal_document()}</Badge>
     <div class="clinic-print-control">
-      {#if printControl}{@render printControl()}{:else}<Button
-          type="button"
-          variant="secondary"
-          onclick={() => window.print()}>{m.clinic_flow_print()}</Button
-        >{/if}
+      {@render printControl()}
     </div>
   </header>
   {#if selected.domain === 'clinical' && selected.body.consultation}

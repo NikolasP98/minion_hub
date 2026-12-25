@@ -166,6 +166,11 @@
       <RepeatedRecords {group} records={visit.repeated} readonly />
     {/each}
     {#each selected.body.corrections as correction}
+      {@const changedGroups = recordGroups.filter(
+        (group) =>
+          JSON.stringify(correction.previous.repeated?.[group] ?? []) !==
+          JSON.stringify(correction.next.repeated?.[group] ?? []),
+      )}
       <p>{clinicDate(correction.at)} · {correction.reason}</p>
       <details>
         <summary class="t-label">{m.clinic_flow_compare_correction()}</summary>
@@ -177,6 +182,22 @@
             {/if}
           {/each}
         </dl>
+        {#each changedGroups as group (group)}
+          <dl class="grid gap-2">
+            <dt>{m.clinic_flow_before_correction()}</dt>
+            <dd>
+              {#if correction.previous.repeated?.[group]?.length}
+                <RepeatedRecords {group} records={correction.previous.repeated} readonly />
+              {:else}{m.clinic_flow_none()}{/if}
+            </dd>
+            <dt>{m.clinic_flow_after_correction()}</dt>
+            <dd>
+              {#if correction.next.repeated?.[group]?.length}
+                <RepeatedRecords {group} records={correction.next.repeated} readonly />
+              {:else}{m.clinic_flow_none()}{/if}
+            </dd>
+          </dl>
+        {/each}
       </details>
     {/each}
   </Card>
