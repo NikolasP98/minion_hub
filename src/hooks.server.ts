@@ -10,6 +10,7 @@ import { error, isHttpError, redirect, json, type Handle } from '@sveltejs/kit';
 import { planOperationCacheHandle } from '$server/http/plan-operation-cache';
 import { i18n } from '$lib/i18n';
 import { canonicalPath } from '$lib/canonical-path';
+import { isClinicPrivatePath } from '$lib/clinic/privacy';
 import { captureServerEvent } from '$lib/server/posthog';
 import {
   UNKNOWN,
@@ -979,7 +980,22 @@ const screenOwnerHandle: Handle = async ({ event, resolve }) => {
 const csrfHandle: Handle = ({ event, resolve }) =>
   csrfRefusal(event.request, event.url) ?? resolve(event);
 
+const clinicPrivacyHandle: Handle = async ({ event, resolve }) => {
+  const result = await resolve(event);
+  if (!isClinicPrivatePath(event.url.pathname)) return result;
+  const headers = new Headers(result.headers);
+  headers.set('Referrer-Policy', 'no-referrer');
+  headers.set('Cache-Control', 'private, no-store');
+  return new Response(result.body, {
+    status: result.status,
+    statusText: result.statusText,
+    headers,
+  });
+};
+const sentryHandle = Sentry.sentryHandle();
+
 export const handle = sequence(
+  clinicPrivacyHandle,
   csrfHandle,
   approvalHeadersHandle,
   poolIdleHoldHandle,
@@ -991,7 +1007,10 @@ export const handle = sequence(
   aiUsageScopeHandle,
   serverTimingHandle,
   cacheDataPlaneHandle,
-  Sentry.sentryHandle(),
+  (input) =>
+    isClinicPrivatePath(input.event.url.pathname)
+      ? input.resolve(input.event)
+      : sentryHandle(input),
   i18n.handle(),
   cloudPasskeyHandle,
   posthogProxyHandle,
@@ -1040,7 +1059,11 @@ const serverErrorHandler: HandleServerError = ({ error, event, status }) => {
 
 // Wrap so exceptions also reach Sentry (no-op without a DSN); the PostHog
 // capture inside stays as the product-analytics record.
-export const handleError = Sentry.handleErrorWithSentry(serverErrorHandler);
+const sentryErrorHandler = Sentry.handleErrorWithSentry(serverErrorHandler);
+export const handleError: HandleServerError = (input) =>
+  isClinicPrivatePath(input.event.url.pathname)
+    ? { message: 'Clinic workflow unavailable' }
+    : sentryErrorHandler(input);
 
 // One-time cache initialization.
 void initCache().catch((err) => console.error('[cache] init failed', err));

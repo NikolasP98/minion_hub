@@ -21,6 +21,7 @@ import {
 
 export type AttachmentFile = typeof files.$inferSelect;
 export type AttachmentState = typeof attachmentFileState.$inferSelect;
+export const LEGACY_CLINICAL_FILE_ORG = '613e6475-7c2f-4382-8fe1-b4586f9ee44f';
 export async function linksInTx(
   tx: CoreTx,
   ctx: Pick<CoreCtx, 'tenantId'>,
@@ -91,10 +92,11 @@ export interface LockedAttachmentFile {
   file: AttachmentFile;
   refs: AttachmentObjectRef[];
   state?: AttachmentState;
+  clinical: boolean;
 }
 /** One order for all writers/readers: object rows, file rows, state/links.
  * Snapshot changes while acquiring the file lock restart the entire transaction.
- * Storage calls are deliberately outside this callback. */
+ * Perform storage network requests outside this callback. */
 export async function withLockedAttachmentFile<T>(
   ctx: CoreCtx,
   fileId: string,
@@ -125,7 +127,18 @@ export async function withLockedAttachmentFile<T>(
           );
         if (state && state.fileKey !== file.b2FileKey)
           throw new AttachmentError('not_found', 'file identity mismatch');
-        return fn(tx, { file, refs, state });
+        const [classification] =
+          ctx.tenantId === LEGACY_CLINICAL_FILE_ORG
+            ? await tx.execute<{ clinical: boolean }>(
+                sql`select public.is_legacy_clinical_file(${ctx.tenantId},${fileId}) clinical`,
+              )
+            : [];
+        return fn(tx, {
+          file,
+          refs,
+          state,
+          clinical: ctx.tenantId === LEGACY_CLINICAL_FILE_ORG && classification?.clinical !== false,
+        });
       });
     } catch (error) {
       if (!(error instanceof ChangedLinks)) throw error;
@@ -133,8 +146,9 @@ export async function withLockedAttachmentFile<T>(
   }
   throw new AttachmentError('busy', 'attachment links changed; retry the request');
 }
-export function isManagedAttachment({ file, refs, state }: LockedAttachmentFile) {
+export function isManagedAttachment({ file, refs, state, clinical }: LockedAttachmentFile) {
   return (
+    clinical ||
     !!state ||
     refs.length > 0 ||
     file.category === 'attachment' ||
@@ -151,6 +165,7 @@ export async function registerAttachmentInTx(
   refs: readonly AttachmentObjectRef[] = locked.refs,
 ) {
   requireActiveFile(locked);
+  if (locked.clinical) throw new AttachmentError('not_found', 'file not found');
   const accessModules = refs.length
     ? [...new Set(refs.map((ref) => ATTACHMENT_OBJECT_MODULE[ref.objectType]))]
     : (locked.state?.accessModules ?? []);
@@ -172,6 +187,24 @@ export async function registerAttachmentInTx(
       },
     });
 }
+export async function canReadClinicalAttachment(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  access: AttachmentAccess,
+  fileId: string,
+) {
+  requireAccessIdentity(ctx, access);
+  const crm = access.modules.crm;
+  if (!crm?.view) return false;
+  const [decision] = await tx.execute<{ allowed: boolean }>(sql`
+    select exists(select from public.crm_contacts c where c.org_id=${ctx.tenantId}
+      and c.id=public.legacy_clinical_file_contact(${ctx.tenantId},${fileId})
+      and c.deleted_at is null
+      and (${crm.ownerId ?? null}::uuid is null or c.owner_id=${crm.ownerId ?? null}::uuid)) allowed
+  `);
+  return decision?.allowed === true;
+}
+
 export async function canReadAttachmentFile(
   tx: CoreTx,
   ctx: CoreCtx,
@@ -180,6 +213,7 @@ export async function canReadAttachmentFile(
 ) {
   requireAccessIdentity(ctx, access);
   if (locked.state?.state === 'deleting') return false;
+  if (locked.clinical) return canReadClinicalAttachment(tx, ctx, access, locked.file.id);
   if (!locked.refs.length) {
     if (!locked.state && isManagedAttachment(locked)) return false;
     const modules = locked.state?.accessModules;
@@ -374,6 +408,7 @@ export async function deleteManagedAttachment(
   requireAccessIdentity(ctx, access);
   requireAnyAttachmentCapability(access, 'edit');
   const key = await withLockedAttachmentFile(ctx, fileId, [], async (tx, locked) => {
+    if (locked.clinical) throw new AttachmentError('not_found', 'file not found');
     if (locked.state?.state === 'deleting') {
       if (locked.state.deleteRequestedBy !== access.profileId)
         throw new AttachmentError('not_found', 'file not found');

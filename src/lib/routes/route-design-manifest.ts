@@ -477,6 +477,13 @@ export const ROUTE_DESIGN_MANIFEST: readonly RouteDesignMeta[] = [
   }),
 
   // CRM, finance, sales, support and work (17)
+  screen('/clinic/reception', 'Reception', 'business-operations', 'collection', { nav: 'hidden' }),
+  screen('/clinic/drafts', 'Archived drafts', 'business-operations', 'collection', {
+    nav: 'hidden',
+  }),
+  screen('/clinic/workflows', 'Clinic workflows', 'business-operations', 'collection', {
+    nav: 'hidden',
+  }),
   screen('/crm', 'CRM', 'business-operations', 'dashboard'),
   screen('/crm/[contactId]', 'Contact', 'business-operations', 'record-detail', {
     fixtureId: 'crm-contact-detail',

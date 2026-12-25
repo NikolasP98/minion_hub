@@ -7,7 +7,7 @@
  * same `attachment.link` audit row) and the hub's blob driver, under
  * `<org>/attachments/<file id>/<file name>`.
  *
- *   bun scripts/bp-clinical-records.ts --source <url of a restored BP dump> --assets <their codigo_interfaz dir> \
+ *   bun --env-file=<private env file> scripts/bp-clinical-records.ts --assets <their codigo_interfaz dir> \
  *     --out <dir for the PDFs> --actor <profile uuid> --snapshot 2026-12-18 [--apply]
  *
  * Target DB: SUPABASE_DB_URL. Blob storage: the B2_* / STORAGE_* env the hub uses.
@@ -15,22 +15,29 @@
  * snapshot date), so a second run with the same snapshot uploads nothing. A
  * later snapshot (cutover) adds a new, dated copy next to the old one.
  *
- * Health data (Ley 29733): the script prints counts and ids only, never a
+ * Health data (Ley 29733): the script prints aggregate counts only, never a
  * name, document number or clinical text. The PDFs land in --out; delete
  * them after the apply.
  */
 import postgres from 'postgres';
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { ORG, uuid5 } from './bp-import';
-import { s3Driver, resolveS3Config } from '../src/server/storage/drivers/s3';
+import { s3Driver } from '../src/server/storage/drivers/s3';
 import { validateAttachment, ATTACHMENT_LIMITS } from '../src/lib/attachments/limits';
 
+import {
+  assertClinicalPdfReadback,
+  assertActiveClinicalContacts,
+  fileNameFor,
+  requireClinicalFileLedger,
+} from './bp-clinical-file-ledger';
+
+import { importClinicalPdfBatch } from './bp-clinical-file-storage';
+
+export { fileNameFor } from './bp-clinical-file-ledger';
+
 const ORG_SLUG = 'bellezas-peruanas';
-/** ATTACHMENT_OBJECT_MODULE.crm_contact (src/server/services/attachment-access.ts). */
-const CRM_MODULE = 'crm';
-const AUDIT_ACTOR_NAME = (snapshot: string) =>
-  `Importación app clínica BP (copia ${esDate(snapshot)})`;
 
 type R = Record<string, unknown>;
 
@@ -343,7 +350,6 @@ export function buildRecords(src: ClinicalSrc): Built {
 /** One file per patient per snapshot. */
 export const fileIdFor = (idPaciente: number, snapshot: string) =>
   uuid5(`clinical_record:paciente:${idPaciente}:${snapshot}`);
-export const fileNameFor = (snapshot: string) => `Historia clínica - copia app BP ${snapshot}.pdf`;
 export const contactIdFor = (idPaciente: number) => uuid5(`contact:paciente:${idPaciente}`);
 
 // ---------------------------------------------------------------------------
@@ -927,13 +933,8 @@ const pageCount = (pdf: Uint8Array) =>
 
 async function main() {
   const apply = process.argv.includes('--apply');
-  const [sourceUrl, assets, out, actor, snapshot] = [
-    '--source',
-    '--assets',
-    '--out',
-    '--actor',
-    '--snapshot',
-  ].map(arg);
+  const sourceUrl = process.env.BP_CLINICAL_SOURCE_DB_URL;
+  const [assets, out, actor, snapshot] = ['--assets', '--out', '--actor', '--snapshot'].map(arg);
   const targetUrl = process.env.SUPABASE_DB_URL;
   if (
     !sourceUrl ||
@@ -945,7 +946,7 @@ async function main() {
     !targetUrl
   )
     throw new Error(
-      'usage: SUPABASE_DB_URL=… bun scripts/bp-clinical-records.ts --source <url> --assets <dir> --out <dir> --actor <profile uuid> --snapshot YYYY-MM-DD [--apply]',
+      'Set BP_CLINICAL_SOURCE_DB_URL and SUPABASE_DB_URL in a private env file. Pass --assets, --out, --actor and --snapshot.',
     );
   const dataUri = (file: string) =>
     `data:image/png;base64,${readFileSync(join(assets, file)).toString('base64')}`;
@@ -967,7 +968,6 @@ async function main() {
       const rows = clinical[key as keyof ClinicalSrc].length;
       console.log(`${table} | ${rows} | ${built.placed[table] ?? 0}`);
     }
-    for (const s of built.skipped) console.log(`skipped ${s.table} ${s.id}: ${s.reason}`);
     for (const [key, table] of Object.entries(CLINICAL_TABLES)) {
       const rows = clinical[key as keyof ClinicalSrc].length;
       const named =
@@ -976,10 +976,13 @@ async function main() {
     }
 
     // Render every PDF locally first: the dry run reports patients, pages and files.
-    mkdirSync(out, { recursive: true });
+    mkdirSync(out, { recursive: true, mode: 0o700 });
+    const directory = lstatSync(out);
+    if (!directory.isDirectory() || (directory.mode & 0o077) !== 0)
+      throw new Error('PDF output directory must be private');
     const page = await browser.newPage();
     const files: Array<{
-      idPaciente: number;
+      sizeBytes: number;
       fileId: string;
       contactId: string;
       bytes: Uint8Array;
@@ -997,15 +1000,15 @@ async function main() {
         margin: { top: '20mm', right: '16mm', bottom: '14mm', left: '16mm' },
       });
       const fileId = fileIdFor(idPaciente, snapshot);
-      writeFileSync(join(out, `${fileId}.pdf`), bytes);
+      writeFileSync(join(out, `${fileId}.pdf`), bytes, { mode: 0o600 });
       const check = validateAttachment({
         fileName: fileNameFor(snapshot),
         contentType: 'application/pdf',
         sizeBytes: bytes.byteLength,
       });
-      if (!check.ok) throw new Error(`paciente ${idPaciente}: ${check.message}`);
+      if (!check.ok) throw new Error('Rendered record does not meet attachment limits');
       files.push({
-        idPaciente,
+        sizeBytes: bytes.byteLength,
         fileId,
         contactId: contactIdFor(idPaciente),
         bytes,
@@ -1018,23 +1021,21 @@ async function main() {
     await dst.begin(apply ? 'read write' : 'read only', async (tx) => {
       await tx`select set_config('app.current_org_id', ${ORG}, true)`;
       const [org] = await tx`select slug from organizations where id = ${ORG}`;
-      if (org?.slug !== ORG_SLUG) throw new Error(`target org ${ORG} is not ${ORG_SLUG}`);
-      const contacts = new Set(
-        (
-          await tx`select id::text from crm_contacts where org_id = ${ORG} and id = any(${files.map((f) => f.contactId)}::uuid[])`
-        ).map((r) => r.id),
-      );
-      const missing = files.filter((f) => !contacts.has(f.contactId));
-      if (missing.length)
-        throw new Error(
-          `no hub contact for paciente ${missing.map((f) => f.idPaciente).join(', ')} (run scripts/bp-import.ts first)`,
-        );
+      if (org?.slug !== ORG_SLUG) throw new Error('Wrong target organization');
+      if (apply) await requireClinicalFileLedger(tx, true);
+      await assertActiveClinicalContacts(tx, files, false);
       const present = new Set(
         (
           await tx`select id from files where tenant_id = ${ORG} and id = any(${files.map((f) => f.fileId)})`
         ).map((r) => r.id),
       );
       const todo = files.filter((f) => !present.has(f.fileId));
+      if (apply)
+        await assertClinicalPdfReadback(
+          tx,
+          files.filter((f) => present.has(f.fileId)),
+          snapshot,
+        );
       const [{ used }] =
         await tx`select coalesce(sum(size_bytes), 0)::bigint as used from files where tenant_id = ${ORG}`;
       const adding = todo.reduce((s, f) => s + f.bytes.byteLength, 0);
@@ -1046,52 +1047,11 @@ async function main() {
       console.log(
         `patients with a record: ${files.length}; pages: ${files.reduce((s, f) => s + f.pages, 0)}; bytes: ${files.reduce((s, f) => s + f.bytes.byteLength, 0)}`,
       );
-      for (const f of files)
-        console.log(
-          `paciente ${f.idPaciente} → contact ${f.contactId} file ${f.fileId}: ${f.pages} pages${present.has(f.fileId) ? ' (already attached)' : ''}`,
-        );
       console.log(`files to upload: ${todo.length}`);
       if (!apply || !todo.length) return;
 
-      // Storage first (idempotent PUTs on fixed keys), then the private-bucket check on a real
-      // object, then the rows. A failure before COMMIT leaves only unreferenced objects.
-      const keyOf = (f: (typeof files)[number]) =>
-        `${ORG}/attachments/${f.fileId}/${fileNameFor(snapshot)}`;
-      for (const f of todo) await s3Driver.put(keyOf(f), f.bytes, 'application/pdf');
-      const cfg = resolveS3Config();
-      const anon = await fetch(`${cfg.endpoint}/${cfg.bucket}/${encodeURI(keyOf(todo[0]))}`, {
-        method: 'HEAD',
-      });
-      console.log(`anonymous HEAD on an uploaded record: ${anon.status}`);
-      if (anon.status !== 401 && anon.status !== 403) {
-        for (const f of todo) await s3Driver.delete(keyOf(f));
-        throw new Error(
-          `bucket answers anonymous reads (${anon.status}): objects deleted, nothing linked`,
-        );
-      }
-      for (const f of todo) {
-        const name = fileNameFor(snapshot);
-        await tx`insert into files ${tx({ id: f.fileId, tenant_id: ORG, uploaded_by: actor, b2_file_key: keyOf(f), file_name: name, content_type: 'application/pdf', size_bytes: f.bytes.byteLength, category: 'attachment' })}`;
-        await tx`insert into attachment_file_state (file_id, org_id, file_key, access_modules) values (${f.fileId}, ${ORG}, ${keyOf(f)}, ${[CRM_MODULE]})`;
-        await tx`insert into attachment_links (org_id, file_id, object_type, object_id, linked_by)
-          values (${ORG}, ${f.fileId}, 'crm_contact', ${f.contactId}, null) on conflict do nothing`;
-        await tx`insert into doc_audit_log (org_id, ref_type, ref_id, op, changes, actor_id, actor_name)
-          values (${ORG}, 'crm_contact', ${f.contactId}, 'attachment.link',
-            ${tx.json([{ field: 'fileId', label: 'Attachment', old: null, new: f.fileId }])}, ${actor}, ${AUDIT_ACTOR_NAME(snapshot)})`;
-      }
-      const back =
-        await tx`select f.id, f.size_bytes::int as size, l.object_id::text as contact, s.access_modules
-        from files f join attachment_links l on l.file_id = f.id and l.org_id = ${ORG} and l.object_type = 'crm_contact'
-        join attachment_file_state s on s.file_id = f.id and s.org_id = ${ORG}
-        where f.tenant_id = ${ORG} and f.id = any(${todo.map((f) => f.fileId)})`;
-      if (back.length !== todo.length)
-        throw new Error(`read-back ${back.length}/${todo.length}; rolled back`);
-      for (const f of todo) {
-        const head = await s3Driver.head(keyOf(f));
-        if (!head || head.size !== f.bytes.byteLength)
-          throw new Error(`object for paciente ${f.idPaciente} missing in storage; rolled back`);
-      }
-      console.log(`read-back: ${back.length} files linked, objects present`);
+      await importClinicalPdfBatch(tx, todo, snapshot, actor, s3Driver, fetch);
+      console.log(`read-back: ${todo.length} classified, linked files verified in storage`);
       committed = true;
     });
     if (committed) console.log('committed');
@@ -1102,4 +1062,13 @@ async function main() {
   }
 }
 
-if (import.meta.main) await main();
+if (import.meta.main) {
+  try {
+    await main();
+  } catch {
+    console.error(
+      'Clinical PDF import failed. Verify the private inputs, migrated file ledger and storage.',
+    );
+    process.exitCode = 1;
+  }
+}

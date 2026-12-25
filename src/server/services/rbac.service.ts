@@ -1233,9 +1233,19 @@ export async function resolveFreshCapabilitiesInTransaction(
   orgId: string,
   profileId: string,
 ): Promise<FreshCapabilitySnapshot> {
+  return loadFreshCapabilitySnapshot(tx, orgId, profileId, true);
+}
+
+async function loadFreshCapabilitySnapshot(
+  tx: import('$server/db/with-org-core').CoreTx,
+  orgId: string,
+  profileId: string,
+  lockRows: boolean,
+): Promise<FreshCapabilitySnapshot> {
   const { sql } = await import('drizzle-orm');
+  const lock = lockRows ? sql`for share` : sql``;
   const members = await tx.execute<{ role: string | null }>(
-    sql`select role from organization_members where organization_id=${orgId}::uuid and profile_id=${profileId}::uuid for share`,
+    sql`select role from organization_members where organization_id=${orgId}::uuid and profile_id=${profileId}::uuid ${lock}`,
   );
   if (!members[0])
     return {
@@ -1246,24 +1256,24 @@ export async function resolveFreshCapabilitiesInTransaction(
       realRoles: [],
     };
   const assigned = await tx.execute<{ role_key: string }>(
-    sql`select role_key from member_roles where org_id=${orgId}::uuid and profile_id=${profileId}::uuid for share`,
+    sql`select role_key from member_roles where org_id=${orgId}::uuid and profile_id=${profileId}::uuid ${lock}`,
   );
   const [organization] = await tx.execute<{
     role_model: string | null;
     default_role_key: string | null;
   }>(
-    sql`select to_jsonb(o)->>'role_model' as role_model,to_jsonb(o)->>'default_role_key' as default_role_key from organizations o where id=${orgId}::uuid for share`,
+    sql`select to_jsonb(o)->>'role_model' as role_model,to_jsonb(o)->>'default_role_key' as default_role_key from organizations o where id=${orgId}::uuid ${lock}`,
   );
   const { parseOrganizationRolePolicy } = await import('./organization-role-policy');
   const policy = parseOrganizationRolePolicy(organization);
   const localRoles =
     policy.roleModel === 'organization'
       ? await tx.execute<{ key: string }>(
-          sql`select key from org_roles where org_id=${orgId} for share`,
+          sql`select key from org_roles where org_id=${orgId} ${lock}`,
         )
       : [];
   const rules = await tx.execute<CapabilityOverrideRow & Record<string, unknown>>(
-    sql`select role_key,module,can_view,can_create,can_edit,can_delete,can_export,can_manage,if_owner,field_level from permission_rules where org_id=${orgId}::uuid for share`,
+    sql`select role_key,module,can_view,can_create,can_edit,can_delete,can_export,can_manage,if_owner,field_level from permission_rules where org_id=${orgId}::uuid ${lock}`,
   );
   return composeFreshCapabilities(
     {
@@ -1277,4 +1287,28 @@ export async function resolveFreshCapabilitiesInTransaction(
     currentEffectiveAuthority(orgId, profileId),
     parseOrganizationRolePolicy,
   );
+}
+
+/** Read inside a newly opened read-only repeatable-read transaction. This
+ * browser adapter uses committed membership, profile and policy rows rather
+ * than request-local authority or the cross-request capability cache. */
+export async function resolveCommittedBrowserCapabilities(
+  tx: import('$server/db/with-org-core').CoreTx,
+  orgId: string,
+  profileId: string,
+) {
+  const { sql } = await import('drizzle-orm');
+  const [identity] = await tx.execute<{ platform_admin: boolean }>(sql`
+    select p.role='admin' as platform_admin
+    from public.profiles p
+    join public.organization_members m on m.profile_id=p.id
+    join public.organizations o on o.id=m.organization_id and o.status='active'
+    where o.id=${orgId}::uuid and p.id=${profileId}::uuid
+  `);
+  if (!identity) return null;
+  const fresh = await loadFreshCapabilitySnapshot(tx, orgId, profileId, false);
+  return {
+    capabilities: fresh.capabilities,
+    platformAdmin: identity.platform_admin && !currentEffectiveAuthority(orgId, profileId),
+  };
 }
