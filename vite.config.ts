@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { serializePluginBuildStart } from './scripts/config/serialize-plugin-build-start';
 import { clientBuildBoundaryPlugin } from './scripts/qc/client-build-boundary-plugin.mjs';
+import { hubDbTargetGuard } from './scripts/qa/db-target-vite-plugin';
 
 const pkg = JSON.parse(readFileSync('./package.json', 'utf-8'));
 
@@ -68,6 +69,7 @@ export default defineConfig({
   },
   plugins: [
     clientBuildBoundaryPlugin(),
+    hubDbTargetGuard(),
     // vite-plugin-svelte 7 removed the `plugin.api.sveltePreprocess` auto-collection
     // hook, so paraglide's `register-preprocessor` plugin is now dead weight in the
     // vite pipeline and only emits a (now-stale) "preprocessor not added" warning.
