@@ -1,0 +1,595 @@
+{
+  "fixtureVersion": 1,
+  "status": "normative generated-input recipes and expected results; no planner execution claimed",
+  "limits": {
+    "catalog_bytes": 1048576,
+    "descriptor_bytes": 16384,
+    "json_depth": 16,
+    "identifier_bytes": 96,
+    "string_bytes": 256,
+    "package_ids": 128,
+    "raw_records": 512,
+    "descriptors": 256,
+    "versions_per_package": 4,
+    "roots": 16,
+    "dependencies_per_descriptor": 16,
+    "catalog_edges": 2048,
+    "claims_per_descriptor": 32,
+    "catalog_claims": 4096,
+    "selected_packages": 64,
+    "selected_edges": 256,
+    "graph_depth": 16,
+    "candidate_trials": 4096,
+    "resolution_steps": 65536
+  },
+  "boundaryCases": [
+    {
+      "id": "catalog_bytes",
+      "maximum": 1048576,
+      "atBoundary": {
+        "measure": 1048576,
+        "expected": "passes named gate; full valid manifest fixtures succeed except explicitly structural/counter-unit probes"
+      },
+      "oneOver": {
+        "measure": 1048577,
+        "expected": {
+          "ok": false,
+          "code": "limit_exceeded",
+          "phase": "preflight",
+          "limit": "catalog_bytes",
+          "maximum": 1048576,
+          "observed": 1048577
+        }
+      },
+      "recipe": "Bounded UTF-8 envelope gate: valid small envelope plus JSON whitespace to exact total; one extra ASCII space is one-over.",
+      "invariants": [
+        "no publication",
+        "prior graph/registry/generation unchanged",
+        "no resources started"
+      ]
+    },
+    {
+      "id": "descriptor_bytes",
+      "maximum": 16384,
+      "atBoundary": {
+        "measure": 16384,
+        "expected": "passes named gate; full valid manifest fixtures succeed except explicitly structural/counter-unit probes"
+      },
+      "oneOver": {
+        "measure": 16385,
+        "expected": {
+          "ok": false,
+          "code": "limit_exceeded",
+          "phase": "preflight",
+          "limit": "descriptor_bytes",
+          "maximum": 16384,
+          "observed": 16385
+        }
+      },
+      "recipe": "Bounded raw-record gate: valid small descriptor plus JSON whitespace to exact total; append one ASCII space.",
+      "invariants": [
+        "no publication",
+        "prior graph/registry/generation unchanged",
+        "no resources started"
+      ]
+    },
+    {
+      "id": "json_depth",
+      "maximum": 16,
+      "atBoundary": {
+        "measure": 16,
+        "expected": "passes named gate; full valid manifest fixtures succeed except explicitly structural/counter-unit probes"
+      },
+      "oneOver": {
+        "measure": 17,
+        "expected": {
+          "ok": false,
+          "code": "limit_exceeded",
+          "phase": "preflight",
+          "limit": "json_depth",
+          "maximum": 16,
+          "observed": 17
+        }
+      },
+      "recipe": "Bounded structural-decoder gate: N nested arrays enclosing 0; top level counts 1. Boundary passes this gate, then manifest schema may refuse; this is not full-plan success.",
+      "invariants": [
+        "no publication",
+        "prior graph/registry/generation unchanged",
+        "no resources started"
+      ]
+    },
+    {
+      "id": "identifier_bytes",
+      "maximum": 96,
+      "atBoundary": {
+        "measure": 96,
+        "expected": "passes named gate; full valid manifest fixtures succeed except explicitly structural/counter-unit probes"
+      },
+      "oneOver": {
+        "measure": 97,
+        "expected": {
+          "ok": false,
+          "code": "limit_exceeded",
+          "phase": "preflight",
+          "limit": "identifier_bytes",
+          "maximum": 96,
+          "observed": 97
+        }
+      },
+      "recipe": "Valid new local id: a repeated N times, all other fields minimal.",
+      "invariants": [
+        "no publication",
+        "prior graph/registry/generation unchanged",
+        "no resources started"
+      ]
+    },
+    {
+      "id": "string_bytes",
+      "maximum": 256,
+      "atBoundary": {
+        "measure": 256,
+        "expected": "passes named gate; full valid manifest fixtures succeed except explicitly structural/counter-unit probes"
+      },
+      "oneOver": {
+        "measure": 257,
+        "expected": {
+          "ok": false,
+          "code": "limit_exceeded",
+          "phase": "preflight",
+          "limit": "string_bytes",
+          "maximum": 256,
+          "observed": 257
+        }
+      },
+      "recipe": "Known presentation localization-key string of N ASCII a bytes, not a dispatch identity.",
+      "invariants": [
+        "no publication",
+        "prior graph/registry/generation unchanged",
+        "no resources started"
+      ]
+    },
+    {
+      "id": "package_ids",
+      "maximum": 128,
+      "atBoundary": {
+        "measure": 128,
+        "expected": "passes named gate; full valid manifest fixtures succeed except explicitly structural/counter-unit probes"
+      },
+      "oneOver": {
+        "measure": 129,
+        "expected": {
+          "ok": false,
+          "code": "limit_exceeded",
+          "phase": "preflight",
+          "limit": "package_ids",
+          "maximum": 128,
+          "observed": 129
+        }
+      },
+      "recipe": "N distinct minimal descriptors p000...; request only p000, so selected graph cap stays below limit.",
+      "invariants": [
+        "no publication",
+        "prior graph/registry/generation unchanged",
+        "no resources started"
+      ]
+    },
+    {
+      "id": "raw_records",
+      "maximum": 512,
+      "atBoundary": {
+        "measure": 512,
+        "expected": "passes named gate; full valid manifest fixtures succeed except explicitly structural/counter-unit probes"
+      },
+      "oneOver": {
+        "measure": 513,
+        "expected": {
+          "ok": false,
+          "code": "limit_exceeded",
+          "phase": "preflight",
+          "limit": "raw_records",
+          "maximum": 512,
+          "observed": 513
+        }
+      },
+      "recipe": "N identical minimal verified descriptor records: dedup gives one descriptor; transport count still N.",
+      "invariants": [
+        "no publication",
+        "prior graph/registry/generation unchanged",
+        "no resources started"
+      ]
+    },
+    {
+      "id": "descriptors",
+      "maximum": 256,
+      "atBoundary": {
+        "measure": 256,
+        "expected": "passes named gate; full valid manifest fixtures succeed except explicitly structural/counter-unit probes"
+      },
+      "oneOver": {
+        "measure": 257,
+        "expected": {
+          "ok": false,
+          "code": "limit_exceeded",
+          "phase": "preflight",
+          "limit": "descriptors",
+          "maximum": 256,
+          "observed": 257
+        }
+      },
+      "recipe": "128 package ids each with 2 distinct versions =256; one-over adds a third version to p000, keeping all earlier caps.",
+      "invariants": [
+        "no publication",
+        "prior graph/registry/generation unchanged",
+        "no resources started"
+      ]
+    },
+    {
+      "id": "versions_per_package",
+      "maximum": 4,
+      "atBoundary": {
+        "measure": 4,
+        "expected": "passes named gate; full valid manifest fixtures succeed except explicitly structural/counter-unit probes"
+      },
+      "oneOver": {
+        "measure": 5,
+        "expected": {
+          "ok": false,
+          "code": "limit_exceeded",
+          "phase": "preflight",
+          "limit": "versions_per_package",
+          "maximum": 4,
+          "observed": 5
+        }
+      },
+      "recipe": "One unselected package with N distinct valid versions; root is a different one-version package.",
+      "invariants": [
+        "no publication",
+        "prior graph/registry/generation unchanged",
+        "no resources started"
+      ]
+    },
+    {
+      "id": "roots",
+      "maximum": 16,
+      "atBoundary": {
+        "measure": 16,
+        "expected": "passes named gate; full valid manifest fixtures succeed except explicitly structural/counter-unit probes"
+      },
+      "oneOver": {
+        "measure": 17,
+        "expected": {
+          "ok": false,
+          "code": "limit_exceeded",
+          "phase": "preflight",
+          "limit": "roots",
+          "maximum": 16,
+          "observed": 17
+        }
+      },
+      "recipe": "N distinct independent requested minimal packages.",
+      "invariants": [
+        "no publication",
+        "prior graph/registry/generation unchanged",
+        "no resources started"
+      ]
+    },
+    {
+      "id": "dependencies_per_descriptor",
+      "maximum": 16,
+      "atBoundary": {
+        "measure": 16,
+        "expected": "passes named gate; full valid manifest fixtures succeed except explicitly structural/counter-unit probes"
+      },
+      "oneOver": {
+        "measure": 17,
+        "expected": {
+          "ok": false,
+          "code": "limit_exceeded",
+          "phase": "preflight",
+          "limit": "dependencies_per_descriptor",
+          "maximum": 16,
+          "observed": 17
+        }
+      },
+      "recipe": "One root with N distinct leaf dependencies; all other caps below limit.",
+      "invariants": [
+        "no publication",
+        "prior graph/registry/generation unchanged",
+        "no resources started"
+      ]
+    },
+    {
+      "id": "catalog_edges",
+      "maximum": 2048,
+      "atBoundary": {
+        "measure": 2048,
+        "expected": "passes named gate; full valid manifest fixtures succeed except explicitly structural/counter-unit probes"
+      },
+      "oneOver": {
+        "measure": 2049,
+        "expected": {
+          "ok": false,
+          "code": "limit_exceeded",
+          "phase": "preflight",
+          "limit": "catalog_edges",
+          "maximum": 2048,
+          "observed": 2049
+        }
+      },
+      "recipe": "128 package ids p000..p127. Sources p000..p063 each have versions1.0.0 and2.0.0, each with16 dependencies on leaves p064..p079 (128 source descriptors *16 =2048). Leaves p064..p127 have one empty version1.0.0 descriptor each; root p127. One-over adds source p000 version3.0.0 with one edge to p064. Catalog remains acyclic,128 ids,<=193 descriptors,<=3 versions,<=16 fanout; selected graph stays one leaf.",
+      "invariants": [
+        "no publication",
+        "prior graph/registry/generation unchanged",
+        "no resources started"
+      ]
+    },
+    {
+      "id": "claims_per_descriptor",
+      "maximum": 32,
+      "atBoundary": {
+        "measure": 32,
+        "expected": "passes named gate; full valid manifest fixtures succeed except explicitly structural/counter-unit probes"
+      },
+      "oneOver": {
+        "measure": 33,
+        "expected": {
+          "ok": false,
+          "code": "limit_exceeded",
+          "phase": "preflight",
+          "limit": "claims_per_descriptor",
+          "maximum": 32,
+          "observed": 33
+        }
+      },
+      "recipe": "One selected descriptor with N distinct owner-qualified non-route panel identities in one host slot.",
+      "invariants": [
+        "no publication",
+        "prior graph/registry/generation unchanged",
+        "no resources started"
+      ]
+    },
+    {
+      "id": "catalog_claims",
+      "maximum": 4096,
+      "atBoundary": {
+        "measure": 4096,
+        "expected": "passes named gate; full valid manifest fixtures succeed except explicitly structural/counter-unit probes"
+      },
+      "oneOver": {
+        "measure": 4097,
+        "expected": {
+          "ok": false,
+          "code": "limit_exceeded",
+          "phase": "preflight",
+          "limit": "catalog_claims",
+          "maximum": 4096,
+          "observed": 4097
+        }
+      },
+      "recipe": "128 descriptors with 32 claims each; one-over adds a second version for p000 with one claim; package/descriptor/local caps remain respected.",
+      "invariants": [
+        "no publication",
+        "prior graph/registry/generation unchanged",
+        "no resources started"
+      ]
+    },
+    {
+      "id": "selected_packages",
+      "maximum": 64,
+      "atBoundary": {
+        "measure": 64,
+        "expected": "passes named gate; full valid manifest fixtures succeed except explicitly structural/counter-unit probes"
+      },
+      "oneOver": {
+        "measure": 65,
+        "expected": {
+          "ok": false,
+          "code": "limit_exceeded",
+          "phase": "resolution",
+          "limit": "selected_packages",
+          "maximum": 64,
+          "observed": 65
+        }
+      },
+      "recipe": "Root branches into <=16 packages, then additional unique leaves in batches <=16 until N vertices; depth <=3, edges N-1.",
+      "invariants": [
+        "no publication",
+        "prior graph/registry/generation unchanged",
+        "no resources started"
+      ]
+    },
+    {
+      "id": "selected_edges",
+      "maximum": 256,
+      "atBoundary": {
+        "measure": 256,
+        "expected": "passes named gate; full valid manifest fixtures succeed except explicitly structural/counter-unit probes"
+      },
+      "oneOver": {
+        "measure": 257,
+        "expected": {
+          "ok": false,
+          "code": "limit_exceeded",
+          "phase": "resolution",
+          "limit": "selected_edges",
+          "maximum": 256,
+          "observed": 257
+        }
+      },
+      "recipe": "17 sources s00..s16 and16 sinks t00..t15. Roots s00..s15. s00..s14 each point to all16 sinks (240); s15 points to t00..t14 plus s16 (16); boundary s16 has0 edges =>256, one-over adds s16->t15 =>257. 33 vertices, <=16 fanout, depth<=3.",
+      "invariants": [
+        "no publication",
+        "prior graph/registry/generation unchanged",
+        "no resources started"
+      ]
+    },
+    {
+      "id": "graph_depth",
+      "maximum": 16,
+      "atBoundary": {
+        "measure": 16,
+        "expected": "passes named gate; full valid manifest fixtures succeed except explicitly structural/counter-unit probes"
+      },
+      "oneOver": {
+        "measure": 17,
+        "expected": {
+          "ok": false,
+          "code": "limit_exceeded",
+          "phase": "resolution",
+          "limit": "graph_depth",
+          "maximum": 16,
+          "observed": 17
+        }
+      },
+      "recipe": "N-vertex single dependency chain; root and leaf count.",
+      "invariants": [
+        "no publication",
+        "prior graph/registry/generation unchanged",
+        "no resources started"
+      ]
+    },
+    {
+      "id": "candidate_trials",
+      "maximum": 4096,
+      "atBoundary": {
+        "measure": 4096,
+        "expected": "passes named gate; full valid manifest fixtures succeed except explicitly structural/counter-unit probes"
+      },
+      "oneOver": {
+        "measure": 4097,
+        "expected": {
+          "ok": false,
+          "code": "limit_exceeded",
+          "phase": "resolution",
+          "limit": "candidate_trials",
+          "maximum": 4096,
+          "observed": 4097
+        }
+      },
+      "recipe": "Actual planner budget-counter seam: replay N candidate-assignment attempts; exactly cap completes, cap+1 refuses before assignment. Also run incompatible shared-range graph to reach the cap naturally; no per-test cap increase.",
+      "invariants": [
+        "no publication",
+        "prior graph/registry/generation unchanged",
+        "no resources started"
+      ]
+    },
+    {
+      "id": "resolution_steps",
+      "maximum": 65536,
+      "atBoundary": {
+        "measure": 65536,
+        "expected": "passes named gate; full valid manifest fixtures succeed except explicitly structural/counter-unit probes"
+      },
+      "oneOver": {
+        "measure": 65537,
+        "expected": {
+          "ok": false,
+          "code": "limit_exceeded",
+          "phase": "resolution",
+          "limit": "resolution_steps",
+          "maximum": 65536,
+          "observed": 65537
+        }
+      },
+      "recipe": "Actual planner budget-counter seam: replay N charged operations then finish; cap+1 refuses before operation. Integration uses adversarial range/backtracking graph; no uncharged loops.",
+      "invariants": [
+        "no publication",
+        "prior graph/registry/generation unchanged",
+        "no resources started"
+      ]
+    }
+  ],
+  "sharedDiamond": {
+    "roots": [
+      "root"
+    ],
+    "dependencies": {
+      "root": [
+        "m00",
+        "m01",
+        "m02",
+        "m03",
+        "m04",
+        "m05",
+        "m06",
+        "m07",
+        "m08",
+        "m09",
+        "m10",
+        "m11",
+        "m12",
+        "m13",
+        "m14",
+        "m15"
+      ],
+      "m00": [
+        "leaf"
+      ],
+      "m01": [
+        "leaf"
+      ],
+      "m02": [
+        "leaf"
+      ],
+      "m03": [
+        "leaf"
+      ],
+      "m04": [
+        "leaf"
+      ],
+      "m05": [
+        "leaf"
+      ],
+      "m06": [
+        "leaf"
+      ],
+      "m07": [
+        "leaf"
+      ],
+      "m08": [
+        "leaf"
+      ],
+      "m09": [
+        "leaf"
+      ],
+      "m10": [
+        "leaf"
+      ],
+      "m11": [
+        "leaf"
+      ],
+      "m12": [
+        "leaf"
+      ],
+      "m13": [
+        "leaf"
+      ],
+      "m14": [
+        "leaf"
+      ],
+      "m15": [
+        "leaf"
+      ],
+      "leaf": []
+    },
+    "expected": {
+      "ok": true,
+      "uniquePackages": 18,
+      "uniqueEdges": 32,
+      "depth": 3,
+      "leafExpansionsPerResolutionState": 1,
+      "samePlanWhenCatalogReversed": true
+    }
+  },
+  "workCounters": {
+    "increment": "before each attempted operation",
+    "attemptOverCap": "refuse without executing it",
+    "cacheStates": 4096,
+    "descriptorCache": 256,
+    "cancellation": {
+      "code": "cancelled",
+      "published": false
+    }
+  },
+  "implementationFreeze": "T004 materializes and commits exact valid manifest bytes/search graphs against the frozen manifest schema before T005; recipes do not stand in for executed tests."
+}
