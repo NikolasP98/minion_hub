@@ -56,10 +56,11 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'scripts/clinic-workflows.postgres.test.ts',
-      minimumAssertions: 14,
+      minimumAssertions: 15,
       exactAssertions: true,
       requiredBehaviors: [
         'clinic workflow runtime and isolation registers an explicit tenant fence for every workflow table with forced RLS',
+        'clinic workflow runtime and isolation limits timelines, Lima controls and commercial queues to the admitted cases',
         'clinic workflow runtime and isolation completes a clinical-to-cashier-to-control sequence with replay protection and restricted proof',
         'clinic workflow runtime and isolation checks price, settled value, and dated medical decisions at the procedure time',
         'clinic workflow runtime and isolation retains an explicit free quote as of treatment when the sale is repriced or the line is removed',

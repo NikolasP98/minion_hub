@@ -195,6 +195,58 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
     expect(tables.every((row) => row.forced && row.scoped)).toBe(true);
   });
 
+  it('limits timelines, Lima controls and commercial queues to the admitted cases', async () => {
+    const first = randomUUID();
+    const second = randomUUID();
+    const deal = randomUUID();
+    const slot = { type: 'schedule', id: randomUUID(), at: '2038-04-06T03:00:00Z' };
+    const note = {
+      at: '2020-04-05T12:00:00Z',
+      reason: 'Synthetic consultation',
+      history: '',
+      retireHistory: false,
+      examination: '',
+      diagnosis: 'Synthetic diagnosis',
+      treatmentPlan: '',
+    };
+    await createWorkflow(scope(doctor), first, 'clinical', patient);
+    await createWorkflow(scope(doctor), second, 'clinical', patient);
+    await submit(doctor, first, 0, { type: 'consultation', note, finish: true });
+    await submit(doctor, second, 0, { type: 'consultation', note, finish: true });
+    await createWorkflow(scope(doctor), deal, 'commercial', patient, first);
+    await submit(doctor, first, 1, slot);
+    await submit(doctor, second, 1, { ...slot, id: randomUUID(), at: '2038-04-06T06:00:00Z' });
+    await db`insert into public.clinic_workflow_case_access(org_id,case_id,profile_id) values
+      (${org},${first},${cosmetic}),(${org},${deal},${seller})`;
+    const lima = await loadClinicWorkflows(scope(doctor), null, {
+      view: 'controls',
+      day: '2038-04-05',
+    });
+    expect(lima.events).toEqual([
+      expect.objectContaining({ caseId: first, eventId: slot.id, kind: 'scheduled' }),
+    ]);
+    const ownOnly = await loadClinicWorkflows({ ...scope(doctor), ownerFilter: doctor }, null, {
+      view: 'controls',
+      day: '2038-04-05',
+    });
+    expect(ownOnly.events).toEqual([]);
+    const timeline = await loadClinicWorkflows(scope(cosmetic), first, { view: 'cases' });
+    expect(timeline.events.map((row) => [row.caseId, row.kind])).toEqual([
+      [first, 'scheduled'],
+      [first, 'consultation'],
+    ]);
+    await expect(
+      loadClinicWorkflows(scope(cashier), null, { view: 'controls', day: '2038-04-05' }),
+    ).rejects.toMatchObject({ status: 404 });
+    const queue = await loadClinicWorkflows(scope(seller), null, { view: 'commercial' });
+    expect(queue.list).toEqual([expect.objectContaining({ id: deal, domain: 'commercial' })]);
+    const outsider = await loadClinicWorkflows(scope(outside, other), null, {
+      view: 'controls',
+      day: '2038-04-05',
+    });
+    expect(outsider.events).toEqual([]);
+  });
+
   it('completes a clinical-to-cashier-to-control sequence with replay protection and restricted proof', async () => {
     const at = new Date(Date.now() - 3600_000).toISOString();
     await createWorkflow(scope(doctor), visit, 'clinical', patient);

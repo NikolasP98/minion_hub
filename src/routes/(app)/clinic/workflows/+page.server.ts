@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { fromSameOrigin } from '$server/auth/csrf';
 import { requireDataset } from '$server/auth/dataset-ctx';
 import { ownerFilter } from '$server/services/rbac.service';
-import { ClinicRuleError } from '$server/services/clinic-workflows/clinical';
+import { ClinicRuleError, limaCalendarDate } from '$server/services/clinic-workflows/clinical';
 import { workflowForm } from '$server/services/clinic-workflows/form';
 import {
   createWorkflow,
@@ -52,10 +52,22 @@ export const load: PageServerLoad = async ({ locals, url, request, setHeaders })
   const parsed = z.uuid().safeParse(url.searchParams.get('case'));
   if (url.searchParams.has('case') && !parsed.success) throw error(404, 'Not found');
   const ctx = await context(locals).catch(sanitizedError);
-  const work = await loadClinicWorkflows(ctx, parsed.success ? parsed.data : null).catch(
-    sanitizedError,
-  );
+  const now = new Date().toISOString();
+  const view = parsed.success
+    ? 'cases'
+    : (z.enum(['controls', 'commercial']).safeParse(url.searchParams.get('view')).data ?? 'cases');
+  const day = z.iso.date().safeParse(url.searchParams.get('day')).data ?? limaCalendarDate(now);
   const print = url.searchParams.get('view') === 'print';
+  const work = await loadClinicWorkflows(
+    ctx,
+    parsed.success ? parsed.data : null,
+    print
+      ? undefined
+      : {
+          view,
+          day,
+        },
+  ).catch(sanitizedError);
   const mayPrint = mayPrintClinicWorkflow(work);
   const choice = printSelection.safeParse({
     variant: url.searchParams.get('document') ?? 'case',
@@ -67,7 +79,9 @@ export const load: PageServerLoad = async ({ locals, url, request, setHeaders })
     ...work,
     requestId: randomUUID(),
     rowId: randomUUID(),
-    now: new Date().toISOString(),
+    now,
+    view,
+    day,
     print,
     mayPrint,
     printChoice: choice.success ? choice.data : { variant: 'case' as const, entry: 0 },

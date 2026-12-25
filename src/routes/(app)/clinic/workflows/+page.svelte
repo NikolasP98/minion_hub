@@ -10,6 +10,7 @@
   import Commercial from './Commercial.svelte';
   import Historical from './Historical.svelte';
   import Document from './Document.svelte';
+  import ClinicEvents from './ClinicEvents.svelte';
 
   let { data, form }: { data: PageData; form: ActionData } = $props();
   type Entry = PageData['list'][number];
@@ -100,6 +101,7 @@
             >{/if}
         </div>
         {#if selected.domain === 'clinical'}
+          <ClinicEvents events={data.events} />
           <Clinical
             {selected}
             actor={data.actor}
@@ -117,6 +119,7 @@
               prices={data.prices}
               options={data.options}
               summary={data.summary}
+
               requestId={data.requestId}
               rowId={data.rowId}
               now={data.now}
@@ -126,7 +129,21 @@
           <Historical {selected} actor={data.actor} requestId={data.requestId} rowId={data.rowId} />
         {/if}
       {:else}
-        {#if mayStart || mayTranscribe}
+        {#if data.sections.calendar || data.sections.commercial}
+          <nav aria-label={m.clinic_flow_workspace()} class="flex flex-wrap gap-2">
+            <Button href="/clinic/workflows" variant="secondary">{m.clinic_flow_case_list()}</Button
+            >
+            {#if data.sections.calendar}<Button
+                href="/clinic/workflows?view=controls"
+                variant="secondary">{m.clinic_flow_calendar()}</Button
+              >{/if}
+            {#if data.sections.commercial}<Button
+                href="/clinic/workflows?view=commercial"
+                variant="secondary">{m.clinic_flow_commercial_queue()}</Button
+              >{/if}
+          </nav>
+        {/if}
+        {#if data.view === 'cases' && (mayStart || mayTranscribe)}
           <Card>
             <form
               method="POST"
@@ -167,22 +184,28 @@
             {/if}
           </Card>
         {/if}
-        <DataTable
-          ariaLabel={m.clinic_flow_case_list()}
-          data={data.list}
-          {columns}
-          variant="plain"
-          getRowId={(row) => row.id}
-        >
-          {#snippet cell(row: Entry, column: DataColumn<Entry>)}
-            {#if column.key === 'name'}
-              <Button href={`/clinic/workflows?case=${row.id}`} variant="ghost"
-                >{row.name ?? m.clinic_reception_unnamed()}</Button
-              >
-            {:else if column.key === 'domain'}{tags[row.domain]()}
-            {/if}
-          {/snippet}
-        </DataTable>
+        {#if data.view === 'controls'}
+          <ClinicEvents events={data.events} day={data.day} />
+        {:else}
+          <DataTable
+            ariaLabel={data.view === 'commercial'
+              ? m.clinic_flow_commercial_queue()
+              : m.clinic_flow_case_list()}
+            data={data.list}
+            {columns}
+            variant="plain"
+            getRowId={(row) => row.id}
+          >
+            {#snippet cell(row: Entry, column: DataColumn<Entry>)}
+              {#if column.key === 'name'}
+                <Button href={`/clinic/workflows?case=${row.id}`} variant="ghost"
+                  >{row.name ?? m.clinic_reception_unnamed()}</Button
+                >
+              {:else if column.key === 'domain'}{tags[row.domain]()}
+              {/if}
+            {/snippet}
+          </DataTable>
+        {/if}
       {/if}
     {/if}
   </PageBody>

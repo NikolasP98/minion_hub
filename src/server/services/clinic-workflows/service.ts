@@ -20,6 +20,7 @@ import {
   newCommercial,
 } from './commercial';
 import { evolveHistory, historyCommand, historyState, newHistory } from './history';
+import { clinicWorkspaceAccess, readClinicCalendar, type ClinicWorkspace } from './worklists';
 
 export const workflowDomain = z.enum(['clinical', 'historical', 'commercial']);
 export type WorkflowDomain = z.infer<typeof workflowDomain>;
@@ -129,34 +130,55 @@ async function catalog(tx: CoreTx, ctx: WorkflowScope, role: z.infer<typeof clin
 // TODO(handoff): Publish verified clinic role and case grants from the approved roster.
 // Keep operational writes isolated until the case and financial handoffs in
 // minion-meta/proposals/2026-12-21-clinic-cutover-parity.md are resolved.
-export function loadClinicWorkflows(ctx: WorkflowScope, id: string | null) {
-  return withOrgCore(ctx, (tx) => readClinicWork(tx, ctx, id));
+export function loadClinicWorkflows(
+  ctx: WorkflowScope,
+  id: string | null,
+  workspace?: ClinicWorkspace,
+) {
+  return withOrgCore(ctx, (tx) => readClinicWork(tx, ctx, id, workspace));
 }
 
-async function readClinicWork(tx: CoreTx, ctx: WorkflowScope, id: string | null) {
+async function readClinicWork(
+  tx: CoreTx,
+  ctx: WorkflowScope,
+  id: string | null,
+  workspace?: ClinicWorkspace,
+) {
   const actor = await actorFor(tx, ctx);
-  const list = await tx.execute<{
-    id: string;
-    domain: WorkflowDomain;
-    name: string | null;
-    revision: number;
-  }>(sql`
+  const sections = clinicWorkspaceAccess(actor.role, actor.handleCash);
+  const view = workspace?.view ?? 'cases';
+  if (
+    (view === 'controls' && !sections.calendar) ||
+    (view === 'commercial' && !sections.commercial)
+  )
+    throw error(404, 'Not found');
+  const list =
+    view === 'controls'
+      ? []
+      : await tx.execute<{
+          id: string;
+          domain: WorkflowDomain;
+          name: string | null;
+          revision: number;
+        }>(sql`
       select w.id,w.domain,c.display_name name,w.revision from public.clinic_workflow_cases w join public.crm_contacts c
         on c.id=w.contact_id and c.org_id=w.org_id::text where w.org_id=${ctx.tenantId}::uuid and c.deleted_at is null
         and (${ctx.ownerFilter ?? null}::uuid is null or c.owner_id=${ctx.ownerFilter ?? null}::uuid)
+        ${view === 'commercial' ? sql`and w.domain='commercial'` : sql``}
       order by w.updated_at desc,w.id limit 100`);
-  const paperChoices = actor.reconcilePaper
-    ? await tx.execute<{
-        id: string;
-        contact_id: string;
-        name: string | null;
-        revision: number;
-        record: unknown;
-        reconciliation: string;
-      }>(sql`
+  const paperChoices =
+    actor.reconcilePaper && view === 'cases'
+      ? await tx.execute<{
+          id: string;
+          contact_id: string;
+          name: string | null;
+          revision: number;
+          record: unknown;
+          reconciliation: string;
+        }>(sql`
           select * from public.clinic_paper_finance_cases(${id}::uuid,${ctx.ownerFilter ?? null}::uuid)
         `)
-    : [];
+      : [];
   const finance = paperChoices.find((paper) => paper.id === id);
   const selected = finance
     ? {
@@ -190,6 +212,13 @@ async function readClinicWork(tx: CoreTx, ctx: WorkflowScope, id: string | null)
       : [];
   return {
     actor,
+    sections,
+    events:
+      view === 'controls' && workspace?.day
+        ? await readClinicCalendar(tx, ctx, { day: workspace.day })
+        : selected?.domain === 'clinical' && workspace
+          ? await readClinicCalendar(tx, ctx, { contactId: selected.contactId })
+          : [],
     list: [
       ...list,
       ...paperChoices.map((paper) => ({
