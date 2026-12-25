@@ -21,6 +21,7 @@ export const clinicalFileManifest = z.object({
     .array(
       z.discriminatedUnion('decision', [
         z.object({ ...identity, decision: z.literal('clinical'), contactId: z.uuid() }),
+        z.object({ ...identity, decision: z.literal('retired-clinical'), contactId: z.uuid() }),
         z.object({ ...identity, decision: z.literal('ordinary') }),
       ]),
     )
@@ -38,10 +39,14 @@ export async function inspectClinicFileInventory(tx: postgres.TransactionSql) {
       sizeBytes: string;
       classified: boolean;
       held: boolean;
+      retained: boolean;
     }[]
-  >`select id "fileId",b2_file_key "storageKey",size_bytes::text "sizeBytes",
-    registered_contact is not null classified,held
-    from clinic_cutover.legacy_file_candidates where org_id=${ORG} order by id`;
+  >`select candidate.id "fileId",candidate.b2_file_key "storageKey",candidate.size_bytes::text "sizeBytes",
+    candidate.registered_contact is not null classified,candidate.held,registered.retained_at is not null retained
+    from clinic_cutover.legacy_file_candidates candidate
+    left join clinic_cutover.legacy_clinical_files registered
+      on registered.org_id=candidate.org_id and registered.file_id=candidate.id
+    where candidate.org_id=${ORG} order by candidate.id`;
 }
 
 export async function reconcileClinicFileInventory(
@@ -64,6 +69,13 @@ export async function reconcileClinicFileInventory(
     if (candidates.some((file) => !requested.has(file.fileId)))
       throw new InventoryBlocked('Clinical file candidates are missing reviewed decisions');
 
+    const contacts = manifest.files.flatMap((entry) =>
+      'contactId' in entry ? [entry.contactId] : [],
+    );
+    if (apply && contacts.length)
+      await tx`select id from public.crm_contacts where org_id=${ORG}
+        and id=any(${tx.array(contacts)}::uuid[]) order by id for share`;
+
     // The approved inventory also names original files outside the discovery
     // heuristics. Verify all exact identities before changing any classification.
     const files = await tx<
@@ -75,9 +87,16 @@ export async function reconcileClinicFileInventory(
         category: string;
         contact: string | null;
         linked: boolean;
+        retired: boolean;
+        retained: boolean;
+        historicContact: string | null;
       }[]
     >`select f.id,f.b2_file_key key,f.size_bytes::text size,f.content_type content,f.category,
-        registered.contact_id contact,exists(
+        registered.contact_id contact,registered.retained_at is not null retained,
+        original.deleted_at is not null and exists(select from public.attachment_file_state state
+          where state.org_id=f.tenant_id::text and state.file_id=f.id and state.file_key=f.b2_file_key
+            and state.state='active' and 'crm'=any(state.access_modules)) retired,
+        historical.contact_id "historicContact",exists(
           select from public.attachment_links l
           join public.crm_contacts c on c.id=l.object_id and c.org_id=l.org_id and c.deleted_at is null
           join public.attachment_file_state state on state.file_id=f.id and state.org_id=l.org_id
@@ -88,6 +107,9 @@ export async function reconcileClinicFileInventory(
       from jsonb_to_recordset(${JSON.stringify(manifest.files)}::text::jsonb) wanted("fileId" text,"contactId" uuid)
       join public.files f on f.tenant_id=${ORG} and f.id=wanted."fileId"
       left join clinic_cutover.legacy_clinical_files registered on registered.org_id=f.tenant_id and registered.file_id=f.id
+      left join public.crm_contacts original on original.org_id=f.tenant_id::text and original.id=registered.contact_id
+      left join clinic_cutover.legacy_retired_file_evidence historical
+        on historical.org_id=f.tenant_id and historical.file_id=f.id
       order by f.id ${apply ? tx`for update of f` : tx``}`;
     const [operator] = await tx`select 1 from public.organization_members
       where organization_id=${ORG} and profile_id=${manifest.operatorId}`;
@@ -98,31 +120,55 @@ export async function reconcileClinicFileInventory(
       const entry = requested.get(file.id)!;
       if (file.key !== entry.storageKey || file.size !== String(entry.sizeBytes))
         throw new InventoryBlocked('Clinical file identity differs from approved inventory');
+      if (entry.decision === 'ordinary') {
+        if (file.contact || file.historicContact)
+          throw new InventoryBlocked('A verified clinical file cannot be released as ordinary');
+        continue;
+      }
+      if (
+        (file.contact ?? file.historicContact) &&
+        (file.contact ?? file.historicContact) !== entry.contactId
+      )
+        throw new InventoryBlocked('Clinical file already has another original contact');
+      if (file.content !== 'application/pdf' || file.category !== 'attachment')
+        throw new InventoryBlocked('Clinical file lacks a verified PDF identity');
       if (entry.decision === 'clinical') {
-        if (!file.linked || file.content !== 'application/pdf' || file.category !== 'attachment')
-          throw new InventoryBlocked('Clinical file lacks a verified original attachment');
-        if (file.contact && file.contact !== entry.contactId)
-          throw new InventoryBlocked('Clinical file already has another original contact');
-      } else if (file.contact) {
-        throw new InventoryBlocked('A classified clinical file cannot be released as ordinary');
+        if (!file.linked || file.retained)
+          throw new InventoryBlocked('Clinical file lacks a verified active original attachment');
+      } else if (!(
+        file.retained ||
+        (file.contact && file.retired) ||
+        file.historicContact === entry.contactId
+      )) {
+        throw new InventoryBlocked('Clinical file lacks a verified retired original attachment');
       }
     }
-    const clinical = manifest.files.filter((entry) => entry.decision === 'clinical');
+    const classified = manifest.files.filter((entry) => entry.decision !== 'ordinary');
+    const retained = classified.filter((entry) => entry.decision === 'retired-clinical').length;
     if (apply) {
-      await tx`insert into clinic_cutover.legacy_clinical_files(org_id,file_id,contact_id)
-        select ${ORG}::uuid,r."fileId",r."contactId" from jsonb_to_recordset(${JSON.stringify(clinical)}::text::jsonb)
-          r("fileId" text,"contactId" uuid) on conflict do nothing`;
+      await tx`insert into clinic_cutover.legacy_clinical_files as registered(org_id,file_id,contact_id,retained_at)
+        select ${ORG}::uuid,r."fileId",r."contactId",case when r.decision='retired-clinical' then now() end
+          from jsonb_to_recordset(${JSON.stringify(classified)}::text::jsonb) r("fileId" text,"contactId" uuid,decision text)
+        on conflict(org_id,file_id) do update set retained_at=excluded.retained_at
+        where registered.contact_id=excluded.contact_id and registered.retained_at is null
+          and excluded.retained_at is not null`;
       await tx`delete from clinic_cutover.legacy_file_holds where org_id=${ORG}
         and file_id=any(${tx.array([...requested.keys()])}::text[])`;
       const state = await tx<
-        { fileId: string; contactId: string }[]
-      >`select file_id "fileId",contact_id "contactId"
+        { fileId: string; contactId: string; retained: boolean }[]
+      >`select file_id "fileId",contact_id "contactId",retained_at is not null retained
         from clinic_cutover.legacy_clinical_files where org_id=${ORG}
           and file_id=any(${tx.array([...requested.keys()])}::text[])`;
-      const observed = new Map(state.map((file) => [file.fileId, file.contactId]));
+      const observed = new Map(state.map((file) => [file.fileId, file]));
       if (
-        observed.size !== clinical.length ||
-        clinical.some((file) => observed.get(file.fileId) !== file.contactId)
+        observed.size !== classified.length ||
+        classified.some((file) => {
+          const stored = observed.get(file.fileId);
+          return (
+            stored?.contactId !== file.contactId ||
+            stored.retained !== (file.decision === 'retired-clinical')
+          );
+        })
       )
         throw new InventoryBlocked('Clinical file inventory readback mismatch');
       await tx`insert into clinic_cutover.legacy_file_inventory_receipts
@@ -137,8 +183,9 @@ export async function reconcileClinicFileInventory(
     }
     return {
       files: files.length,
-      clinical: clinical.length,
-      ordinary: files.length - clinical.length,
+      clinical: classified.length - retained,
+      retained,
+      ordinary: files.length - classified.length,
       applied: apply,
     };
   });

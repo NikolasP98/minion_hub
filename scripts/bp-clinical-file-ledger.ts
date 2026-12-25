@@ -10,6 +10,7 @@ export const clinicalPdfKey = (fileId: string, snapshot: string) =>
 export async function requireClinicalFileLedger(tx: TransactionSql, lock: boolean) {
   const [schema] =
     await tx`select to_regclass('clinic_cutover.legacy_file_inventory_receipts') is not null
+    and to_regclass('clinic_cutover.legacy_retired_file_evidence') is not null
     and to_regprocedure('clinic_cutover.classify_legacy_clinical_file(text,text,uuid,text,jsonb,text)')
       is not null as ready`;
   if (!schema?.ready) throw new Error('Clinical file classification migrations required');
@@ -51,6 +52,7 @@ export async function assertClinicalPdfReadback(
       and f.content_type='application/pdf' and f.category='attachment'
     join clinic_cutover.legacy_clinical_files classified on classified.org_id=f.tenant_id
       and classified.file_id=f.id and classified.contact_id=wanted."contactId"
+      and classified.retained_at is null
     join public.crm_contacts c on c.org_id=f.tenant_id::text and c.id=classified.contact_id
       and c.deleted_at is null
     join public.attachment_file_state s on s.org_id=f.tenant_id::text and s.file_id=f.id

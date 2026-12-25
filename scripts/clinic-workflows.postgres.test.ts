@@ -67,6 +67,8 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
   const legacyFile = randomUUID();
   const ordinaryFile = randomUUID();
   const ambiguousFile = randomUUID();
+  const retiredFile = 'qa-retired-clinic-pdf';
+  const retiredContact = '10000000-0000-4000-8000-000000000226';
   const legacyNames = {
     imported: 'Historia clínica - copia app BP 2026-01-02.pdf',
     ambiguous: 'Synthetic prior PDF.pdf',
@@ -170,8 +172,10 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
       db.begin('read only', (tx) => requireClinicalFileLedger(tx, false)),
     ).rejects.toThrow('classification migrations required');
     for (const file of [
+      'scripts/qa/seed/clinic-retired-file-fixture.sql',
       'supabase/migrations/20261221180700_clinic_legacy_file_access.sql',
       'supabase/migrations/20261221180800_clinic_legacy_file_inventory.sql',
+      'supabase/migrations/20261221180900_clinic_retired_file_disposition.sql',
     ]) {
       await db.unsafe(readFileSync(file, 'utf8')).simple();
     }
@@ -611,8 +615,15 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
         [ambiguousFile, false, true],
         [legacyFile, true, false],
         [ordinaryFile, false, false],
+        [retiredFile, false, true],
       ].sort(([a], [b]) => String(a).localeCompare(String(b))),
     );
+    expect(
+      await db`select object_id from public.attachment_trash where file_id=${retiredFile}`,
+    ).toEqual([{ object_id: retiredContact }]);
+    expect(
+      await db`select file_id from public.attachment_links where file_id=${retiredFile}`,
+    ).toEqual([]);
     const manifest = {
       orgId: legacyOrg,
       operatorId: doctor,
@@ -625,7 +636,9 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
         evidenceRef: 'fixture source receipt',
         ...(file.fileId === ordinaryFile
           ? { decision: 'ordinary' }
-          : { decision: 'clinical', contactId: legacyContact }),
+          : file.fileId === retiredFile
+            ? { decision: 'retired-clinical', contactId: retiredContact }
+            : { decision: 'clinical', contactId: legacyContact }),
       })),
     };
     const sealed = JSON.stringify(manifest);
@@ -650,7 +663,24 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
     });
     await expect(
       reconcileClinicFileInventory(db, conflicting, digest(conflicting)),
-    ).rejects.toThrow('verified original attachment');
+    ).rejects.toThrow('verified active original attachment');
+    for (const [change, message] of [
+      [{ decision: 'ordinary' }, 'cannot be released as ordinary'],
+      [{ decision: 'clinical' }, 'verified active original attachment'],
+      [{ contactId: alternateContact }, 'another original contact'],
+      [{ sizeBytes: 11 }, 'differs from approved inventory'],
+    ] as const) {
+      const edited = JSON.stringify({
+        ...manifest,
+        files: manifest.files.map((file) =>
+          file.fileId === retiredFile ? { ...file, ...change } : file,
+        ),
+      });
+      await expect(reconcileClinicFileInventory(db, edited, digest(edited))).rejects.toThrow(
+        message,
+      );
+    }
+    expect(await admitted()).toEqual([{ admitted: false }]);
     // The operator runs this entry point under Bun. Exercise the real CLI
     // and its JSON bindings as well as the transaction helper under Node.
     const workspace = mkdtempSync(join(tmpdir(), 'clinic-file-cli-'));
@@ -672,13 +702,20 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
           timeout: 5000,
         },
       );
-      expect(JSON.parse(cli)).toEqual({ files: 3, clinical: 2, ordinary: 1, applied: false });
+      expect(JSON.parse(cli)).toEqual({
+        files: 4,
+        clinical: 2,
+        retained: 1,
+        ordinary: 1,
+        applied: false,
+      });
     } finally {
       rmSync(workspace, { recursive: true, force: true });
     }
     expect(await reconcileClinicFileInventory(db, sealed)).toEqual({
-      files: 3,
+      files: 4,
       clinical: 2,
+      retained: 1,
       ordinary: 1,
       applied: false,
     });
@@ -693,6 +730,17 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
     ).toEqual([{ count: 1 }]);
     expect(await db`select file_id from clinic_cutover.legacy_file_holds`).toEqual([]);
     expect(await db`select file_id from clinic_cutover.legacy_file_grants`).toEqual([]);
+    expect(
+      await db`select contact_id,retained_at is not null retained from clinic_cutover.legacy_clinical_files
+      where org_id=${legacyOrg} and file_id=${retiredFile}`,
+    ).toEqual([{ contact_id: retiredContact, retained: true }]);
+    expect(
+      await db`select deleted_at is not null retired from public.crm_contacts where id=${retiredContact}`,
+    ).toEqual([{ retired: true }]);
+    expect(
+      await db`select decisions @> ${JSON.stringify([{ fileId: retiredFile, contactId: retiredContact, decision: 'retired-clinical' }])}::text::jsonb as audited
+      from clinic_cutover.legacy_file_inventory_receipts where org_id=${legacyOrg} and manifest_digest=${digest(sealed)}`,
+    ).toEqual([{ audited: true }]);
     expect(await admitted()).toEqual([{ admitted: true }]);
   });
 
@@ -825,8 +873,8 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
         await tx`select set_config('app.current_org_id',${legacyOrg},true),
           set_config('app.current_profile_id',${doctor},true)`;
         expect(
-          await tx`select public.clinic_file_upload_fits(${legacyOrg},1,30) denied,
-          public.clinic_file_upload_fits(${legacyOrg},1,31) allowed,
+          await tx`select public.clinic_file_upload_fits(${legacyOrg},1,40) denied,
+          public.clinic_file_upload_fits(${legacyOrg},1,41) allowed,
           public.clinic_file_upload_fits(${other},0,100) wrong_tenant`,
         ).toEqual([{ denied: false, allowed: true, wrong_tenant: false }]);
       });
@@ -850,7 +898,7 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
       expect(await fromBrowser(other)).toEqual([{ id: outsideFile }]);
       expect(
         await db`select file_id from clinic_cutover.legacy_clinical_files order by file_id`,
-      ).toEqual([ambiguousFile, legacyFile].sort().map((file_id) => ({ file_id })));
+      ).toEqual([ambiguousFile, legacyFile, retiredFile].sort().map((file_id) => ({ file_id })));
       expect(
         await db`select file_id from public.attachment_links where file_id=${legacyFile}`,
       ).toHaveLength(2);
@@ -861,6 +909,73 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
       sign.mockRestore();
     }
   }, 20_000);
+
+  it('keeps a retained PDF private even with an app grant, restored contact and original link', async () => {
+    const ctx = vi.spyOn(coreContext, 'getCoreCtx').mockResolvedValue(scope(doctor, legacyOrg));
+    const sign = vi
+      .spyOn(s3Driver, 'getSignedUrl')
+      .mockResolvedValue('https://storage.invalid/fixture');
+    const fetchBlob = vi.fn<typeof fetch>();
+    const locals = {
+      user: { supabaseId: doctor, role: 'user' },
+      tenantCtx: { tenantId: legacyOrg },
+    } as unknown as App.Locals;
+    try {
+      // The inventory operation did not grant access or restore this contact.
+      // Simulate both as independent later CRM/staff operations.
+      await db`insert into clinic_cutover.legacy_file_grants values (${legacyOrg},${retiredFile},${doctor})`;
+      await db`update public.crm_contacts set deleted_at=null where id=${retiredContact}`;
+      await db`insert into public.attachment_links(org_id,file_id,object_type,object_id)
+        values (${legacyOrg},${retiredFile},'crm_contact',${retiredContact})`;
+      const admitted = await client.transaction((tx) =>
+        permissions.resolveCommittedBrowserCapabilities(tx, legacyOrg, doctor),
+      );
+      expect(admitted?.capabilities.can('crm', 'view')).toBe(true);
+      await runWithRequestCapabilities(
+        { orgId: legacyOrg, profileId: doctor, capabilities: admitted!.capabilities },
+        async () => {
+          const access = await resolveAttachmentAccess(locals, scope(doctor, legacyOrg));
+          expect(
+            await listAttachmentsFor(
+              scope(doctor, legacyOrg),
+              'crm_contact',
+              retiredContact,
+              access,
+            ),
+          ).toEqual([]);
+          const response = await rawFile({
+            locals,
+            params: { id: retiredFile },
+            fetch: fetchBlob,
+          } as unknown as Parameters<typeof rawFile>[0]);
+          expect(response.status).toBe(404);
+          expect(response.headers.has('location')).toBe(false);
+        },
+      );
+      expect(sign).not.toHaveBeenCalled();
+      expect(fetchBlob).not.toHaveBeenCalled();
+      await expect(
+        db.begin((tx) =>
+          assertClinicalPdfReadback(
+            tx,
+            [{ fileId: retiredFile, contactId: retiredContact, sizeBytes: 10 }],
+            '2026-01-02',
+          ),
+        ),
+      ).rejects.toThrow('original attachment readback failed');
+      for (const role of ['anon', 'authenticated', 'service_role', 'app_ledger']) {
+        expect(
+          await db`select has_table_privilege(${role},'clinic_cutover.legacy_retired_file_evidence','SELECT') evidence,
+          has_table_privilege(${role},'clinic_cutover.legacy_clinical_files','UPDATE') classification_write`,
+        ).toEqual([{ evidence: false, classification_write: false }]);
+      }
+    } finally {
+      await db`update public.crm_contacts set deleted_at=now() where id=${retiredContact}`;
+      await db`delete from clinic_cutover.legacy_file_grants where file_id=${retiredFile}`;
+      ctx.mockRestore();
+      sign.mockRestore();
+    }
+  });
 
   it('rechecks committed CRM authority at delivery and retains the request ceiling', async () => {
     const generalSql: string[] = [];
