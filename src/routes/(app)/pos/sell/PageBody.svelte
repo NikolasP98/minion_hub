@@ -77,6 +77,11 @@
     paymentRowsState,
     remainingMoneyState,
   } from '$lib/components/pos/checkout-money';
+  import {
+    saleStockText,
+    shortageText,
+    type SaleStockWarning,
+  } from '$lib/components/pos/stock-shortage';
   import { createTenderRefitCoordinator } from '$lib/components/pos/tender-refit.svelte';
   import { billSessionOnCart } from '$lib/components/pos/sell-appointments';
   import { decimalToNumber } from '$lib/money/decimal';
@@ -797,7 +802,7 @@
   );
 
   // ── Submit ──
-  let stockBanner = $state<{ ticketId: string; message: string } | null>(null);
+  let stockBanner = $state<{ ticketId: string; warning: SaleStockWarning } | null>(null);
   // Preflight refusal (409 insufficient_stock) — distinct from stockBanner
   // (a post-commit warning on an already-charged ticket). canOverride mirrors
   // the server's own gate: allowNegativeStock requires 'pos:manage', so an
@@ -935,12 +940,12 @@
     const result = attempt.value;
     const successTitle = m.pos_sell_success({ humanId: result.ticket.humanId ?? '—' });
     if (result.stockWarning) {
-      toastWarning(successTitle, m.pos_stock_warning({ message: result.stockWarning.message }));
+      toastWarning(successTitle, saleStockText(result.stockWarning));
     } else {
       toastSuccess(successTitle);
     }
     stockBanner = result.stockWarning
-      ? { ticketId: result.ticket.id, message: result.stockWarning.message }
+      ? { ticketId: result.ticket.id, warning: result.stockWarning }
       : null;
     // Owner directive: a SERVICE invoice keeps going until a date is set.
     // Computed BEFORE the cart is cleared; a line that already carries a
@@ -994,7 +999,7 @@
           return j as {
             ok: true;
             entryId: string | null;
-            stockWarning: { message: string } | null;
+            stockWarning: SaleStockWarning | null;
           };
         })(),
         {
@@ -1005,9 +1010,7 @@
           }),
         },
       );
-      stockBanner = result.stockWarning
-        ? { ticketId: id, message: result.stockWarning.message }
-        : null;
+      stockBanner = result.stockWarning ? { ticketId: id, warning: result.stockWarning } : null;
       await invalidate('pos:sell');
     } catch {
       /* toastAsync already surfaced */
@@ -1282,16 +1285,21 @@
                                         >{m.pos_voided()}</Badge
                                       >
                                     {:else if a.ticket.stockEntryId}
+                                      {@const short = shortageText(
+                                        a.ticket.stockWarning as SaleStockWarning | null,
+                                      )}
                                       <a
                                         href={`/stock/entries/${a.ticket.stockEntryId}`}
-                                        title={m.pos_sell_view_entry()}
-                                        class="stock-chip ok">✓</a
+                                        title={short ?? m.pos_sell_view_entry()}
+                                        class={['stock-chip', short ? 'warn' : 'ok']}
+                                        >{short ? '⚠' : '✓'}</a
                                       >
                                     {:else if a.ticket.stockWarning}
                                       <span
                                         class="stock-chip warn"
-                                        title={(a.ticket.stockWarning as { message: string })
-                                          .message}>⚠</span
+                                        title={saleStockText(
+                                          a.ticket.stockWarning as SaleStockWarning,
+                                        )}>⚠</span
                                       >
                                     {/if}
                                     {#if a.ticket.status !== 'void' && canAct('pos', 'manage')}
@@ -1490,10 +1498,13 @@
         <div class="cart-panel">
           {#if stockBanner}
             <div class="banner">
-              <span>{m.pos_stock_warning({ message: stockBanner.message })}</span>
-              <Button size="sm" variant="outline" onclick={retryStock}
-                >{m.pos_post_stock_retry()}</Button
-              >
+              <span>{saleStockText(stockBanner.warning)}</span>
+              <!-- Once a movement exists there is nothing left to post. -->
+              {#if !stockBanner.warning.entryId}
+                <Button size="sm" variant="outline" onclick={retryStock}
+                  >{m.pos_post_stock_retry()}</Button
+                >
+              {/if}
             </div>
           {/if}
           <div data-assist="pos_sale.customer">

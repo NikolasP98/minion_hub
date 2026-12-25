@@ -1,3 +1,5 @@
+import type { SaleStockWarning } from './stock-shortage';
+
 export interface PosTicketRequest {
   lines: Array<{
     kind: 'service' | 'product';
@@ -40,7 +42,7 @@ export function ticketAttemptFor(
 export interface PosTicketResult {
   ok: true;
   ticket: { id: string; humanId: string | null };
-  stockWarning: { message: string } | null;
+  stockWarning: SaleStockWarning | null;
 }
 
 export class PosTicketRejected extends Error {
@@ -68,10 +70,9 @@ function object(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-function rejection(body: unknown, status: number): PosTicketRejected {
-  const value = object(body);
-  const items = Array.isArray(value?.items)
-    ? value.items.flatMap((candidate) => {
+function stockItems(value: unknown): NonNullable<SaleStockWarning['items']> {
+  return Array.isArray(value)
+    ? value.flatMap((candidate) => {
         const item = object(candidate);
         return item &&
           typeof item.itemName === 'string' &&
@@ -82,16 +83,21 @@ function rejection(body: unknown, status: number): PosTicketRejected {
                 itemName: item.itemName,
                 requested: item.requested,
                 available: item.available,
+                ...(typeof item.deducted === 'number' ? { deducted: item.deducted } : {}),
               },
             ]
           : [];
       })
     : [];
+}
+
+function rejection(body: unknown, status: number): PosTicketRejected {
+  const value = object(body);
   return new PosTicketRejected(
     status,
     typeof value?.error === 'string' ? value.error : `Failed (${status})`,
     typeof value?.code === 'string' ? value.code : null,
-    items,
+    stockItems(value?.items),
   );
 }
 
@@ -134,6 +140,13 @@ export async function submitPosTicket(options: {
   return {
     ok: true,
     ticket: { id: ticket.id, humanId: ticket.humanId },
-    stockWarning: warning === null ? null : { message: warning.message as string },
+    stockWarning:
+      warning === null
+        ? null
+        : {
+            message: warning.message as string,
+            ...(typeof warning.entryId === 'string' ? { entryId: warning.entryId } : {}),
+            items: stockItems(warning.items),
+          },
   };
 }
