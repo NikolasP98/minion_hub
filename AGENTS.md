@@ -90,16 +90,31 @@ serves on the new schema, and it keeps doing so if the build fails or is rolled 
 worker runs whatever build was last deployed there. So every migration must work with the code that
 is already running:
 
-1. **Expand:** add tables, nullable columns, defaults, new indexes. Ship the code that writes and
-   reads the new shape.
-2. **Contract** only in a later release, once no running code (Vercel _and_ the netcup worker) uses
-   the old shape: drop or rename columns/tables, add `NOT NULL`, change a column type, drop an
-   index or constraint (a unique one that old code names in `on conflict` breaks it). Such a PR
-   carries the
-   `contract-step` label and its body names the release that stopped using what is removed. CI's
-   `scripts/qa/check-migration-compat.ts` (in the `migration-seed-pairing` job) fails it otherwise.
+1. **Expand and deploy the schema first.** Add tables, nullable columns, compatible defaults or
+   indexes while keeping the existing read/write shape usable by every supported version. Deploy
+   the expansion through the production migration path and verify its migration receipt on the
+   shared database before merging or deploying a dependent DEV Hub or DEV Gateway feature. Link
+   the release and migration receipt in each dependent PR.
+2. **Contract in a later release.** Before merging a drop, rename, new required value, type change,
+   or removal of an index or constraint, verify that supported DEV and production Hub and Gateway
+   consumers have stopped using the old shape. Include the Vercel Hub, Hub worker, supported
+   Gateway clients and rollback targets in that check. The `contract-step` PR names the affected
+   consumers, links the deployed revisions and compatibility evidence, and records the oldest
+   revision still safe to roll back to. Hold the contract while any affected consumer's evidence
+   is missing. Keep the label required by CI's `scripts/qa/check-migration-compat.ts`.
 3. A release that contains migrations also redeploys the netcup hub worker
    (`scripts/ops/hub-worker-release.md`).
+
+The `production-migration-compatibility` CI job checks the stable Hub web build's exercised
+read/write paths on a disposable database with the candidate migrations applied. Preserve migration
+filenames and contents already in either the tested PR base or the stable production source.
+
+For a PR that changes migrations or the compatibility harness, the independent reviewer records
+the successful job URL and its tested head and base before approving. The owner rechecks those refs
+and the result immediately before merge. Requalify when either ref changes. For a CLI merge, bind
+it to the reviewed SHA with `gh pr merge --match-head-commit`. This step is part of the human merge
+gate while `master` has no required status check for the job. Supply separate release and
+compatibility evidence for the worker, Gateway and affected paths outside the smoke.
 
 Each migration waits at most 5 s for a table lock (`lock_timeout`, set in
 `scripts/db-migrate-core.ts`), is retried twice, then fails the build, so an `ALTER` stuck behind
