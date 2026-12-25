@@ -8,6 +8,7 @@ import { getTag, getAiTagCandidates, applyTagBulk } from '$server/services/crm-c
 import { getOpenRouterModel } from '$server/llm';
 import { DEFAULT_AI_MODEL } from '$server/default-ai-model';
 import { requireFeature } from '$server/services/entitlements.service';
+import { resolveBusinessContext } from '$server/services/crm-settings.service';
 
 const evalItemSchema = z.object({ i: z.number(), qualifies: z.boolean() });
 
@@ -48,6 +49,7 @@ export const POST: RequestHandler = async ({ locals, params }) => {
   );
   if (candidates.length === 0) return json({ evaluated: 0, matched: 0, applied: 0, failed: 0 });
 
+  const business = await resolveBusinessContext(ctx);
   const matchedIds: string[] = [];
   let failed = 0; // contacts in batches the model call failed for: unknown, not "no match"
 
@@ -60,7 +62,7 @@ export const POST: RequestHandler = async ({ locals, params }) => {
       })
       .join('\n\n');
 
-    const prompt = `You tag CRM contacts of a Peruvian aesthetics clinic. Most messages are Spanish.
+    const prompt = `You tag CRM contacts of ${business}.
 Decide which contacts QUALIFY for this tag based ONLY on the contents/sentiment of THEIR inbound messages.
 
 Tag: "${tag.name}"

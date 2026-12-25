@@ -3,7 +3,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import { eq, type SQL } from 'drizzle-orm';
-import { crmContacts } from '$server/db/pg-crm-schema';
+import { crmContacts, crmSettings } from '$server/db/pg-crm-schema';
 
 /**
  * `_journey` atomic-write coverage (spec 2026-08-18-hub-funnel-atomic-write-spec,
@@ -97,7 +97,7 @@ beforeEach(() => {
  */
 function makeRecordingTx() {
   const setCalls: Array<{ customFields: unknown }> = [];
-  let selectCalls = 0;
+  const selections: unknown[] = [];
   function chain(): Record<string, unknown> {
     return {
       from: () => chain(),
@@ -125,26 +125,26 @@ function makeRecordingTx() {
           ]
         : [];
     },
-    select: () => {
-      selectCalls++;
+    select: (columns: unknown) => {
+      selections.push(columns);
       return chain();
     },
     update: () => chain(),
     insert: () => chain(),
   };
-  return { tx, setCalls, selectCount: () => selectCalls };
+  return { tx, setCalls, selections };
 }
 
 describe('analyzeJourney — the `_journey` write (S2 — converted off whole-column read-modify-write)', () => {
   it('writes ONE atomic jsonb_set bound to `_journey`, and never reads custom_fields to build it', async () => {
-    const { tx, setCalls, selectCount } = makeRecordingTx();
+    const { tx, setCalls, selections } = makeRecordingTx();
     mockWithOrgCore.mockImplementation((_scope, fn) => fn(tx));
 
     await analyzeJourney({ db: {} as never, tenantId: 'org-1' }, 'c1');
 
     // The old shape's `select({ cf: crmContacts.customFields })` is gone: the
-    // whole run issues no select-builder read at all.
-    expect(selectCount()).toBe(0);
+    // run's only select-builder read is the settings value that names the business.
+    expect(selections).toEqual([{ value: crmSettings.value }]);
     expect(setCalls).toHaveLength(1);
 
     const { sql: text, params } = dialect.sqlToQuery(setCalls[0].customFields as SQL);
