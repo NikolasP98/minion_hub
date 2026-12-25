@@ -14,6 +14,7 @@ import {
   PRODUCT_ALIASES_AND_ZONE,
 } from './catalog';
 import { CONTACT_DNI_VERIFIED } from './crm';
+import { ENTRY_TILL_RETURNED } from './finances';
 import type { SeedContext } from './db';
 
 export const SHIFT_OPEN = matrixUuid('pos.shift.open');
@@ -55,17 +56,22 @@ async function ticket(
     crmContactId?: string | null;
     subtotal: string;
     total: string;
-    status?: 'submitted' | 'voided';
+    status?: 'submitted' | 'voided' | 'void';
     voided?: boolean;
+    /** When it was sold and cancelled; now by default. The till itself only knows now. */
+    submittedAt?: string;
+    voidedAt?: string;
+    stockEntryId?: string;
   },
 ) {
   const { sql, register, now } = ctx;
+  const { submittedAt = now.toISOString(), voidedAt = now.toISOString() } = opts;
   await sql`
-    insert into pos_tickets (id, org_id, human_id, shift_id, party_id, crm_contact_id, status, subtotal, total, created_by, submitted_at, voided_at, voided_by)
+    insert into pos_tickets (id, org_id, human_id, shift_id, party_id, crm_contact_id, status, subtotal, total, created_by, submitted_at, voided_at, voided_by, stock_entry_id)
     values (
       ${opts.id}, ${opts.orgId}, ${humanId('TKT', opts.matrixId)}, ${opts.shiftId}, ${opts.partyId ?? null}, ${opts.crmContactId ?? null},
       ${opts.status ?? 'submitted'}, ${opts.subtotal}, ${opts.total}, ${userId('tenancy.user.owner')},
-      ${now.toISOString()}, ${opts.voided ? now.toISOString() : null}, ${opts.voided ? userId('tenancy.user.owner') : null}
+      ${submittedAt}, ${opts.voided ? voidedAt : null}, ${opts.voided ? userId('tenancy.user.owner') : null}, ${opts.stockEntryId ?? null}
     )
     on conflict (id) do update set status = excluded.status, voided_at = excluded.voided_at, crm_contact_id = excluded.crm_contact_id
   `;
@@ -528,5 +534,35 @@ export async function seed(ctx: SeedContext): Promise<void> {
         on conflict (id) do nothing
       `;
     }
+  }
+
+  // ── Worked example of meta spec 219, as it is after the cancellation: 590, 472 and 118 sold on
+  // 12 May 2026; on 14 May the last one is cancelled. The materials are in finances.ts.
+  for (const [key, total] of [
+    ['590', '590.00'],
+    ['472', '472.00'],
+    ['cancelled', '118.00'],
+  ] as const) {
+    const mid = `pos.till-result.${key}`;
+    const cancelled = key === 'cancelled';
+    const submittedAt = '2026-05-12T12:00:00-05:00';
+    await ticket(ctx, {
+      matrixId: mid,
+      id: matrixUuid(mid),
+      orgId: ORG_BUSINESS,
+      shiftId: SHIFT_CLOSED_VARIANCE,
+      subtotal: total,
+      total,
+      status: cancelled ? 'void' : 'submitted',
+      voided: cancelled,
+      submittedAt,
+      voidedAt: '2026-05-14T12:00:00-05:00',
+      stockEntryId: cancelled ? ENTRY_TILL_RETURNED : undefined,
+    });
+    await sql`
+      insert into pos_payments (id, org_id, ticket_id, shift_id, method, amount, tendered, paid_at)
+      values (${matrixUuid(mid, 'pay')}, ${ORG_BUSINESS}, ${matrixUuid(mid)}, ${SHIFT_CLOSED_VARIANCE}, 'cash', ${total}, ${total}, ${submittedAt})
+      on conflict (id) do nothing
+    `;
   }
 }

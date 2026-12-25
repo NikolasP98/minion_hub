@@ -13,6 +13,7 @@ const service = vi.hoisted(() => ({
   voidCost: vi.fn(async () => {}),
   costHistory: vi.fn(async () => []),
   saveCostTypes: vi.fn(async () => []),
+  setSalesSource: vi.fn(async () => []),
 }));
 vi.mock('$server/services/finance-costs.service', () => ({
   ...service,
@@ -39,6 +40,7 @@ import * as costs from '../../../api/finances/costs/+server';
 import * as cost from '../../../api/finances/costs/[id]/+server';
 import * as history from '../../../api/finances/costs/[id]/history/+server';
 import * as types from '../../../api/finances/costs/types/+server';
+import * as source from '../../../api/finances/costs/sales-source/+server';
 import { load } from './+page.server';
 
 const ORG = 'org-1';
@@ -82,6 +84,7 @@ const call = (handler: Handler, method: string, payload?: unknown, search = '') 
   } as never);
 
 const DAYS = '?from=2026-03-12&to=2026-03-12';
+const CHOICE = { source: 'till', from: '2026-05', expected: [] };
 const doors: [string, () => unknown][] = [
   ['the page', () => call(load as Handler, 'GET', undefined, DAYS)],
   ['the list', () => call(costs.GET as Handler, 'GET', undefined, DAYS)],
@@ -94,6 +97,7 @@ const doors: [string, () => unknown][] = [
   ['remove', () => call(cost.DELETE as Handler, 'DELETE')],
   ['history', () => call(history.GET as Handler, 'GET')],
   ['types', () => call(types.PUT as Handler, 'PUT', { loaded: [], types: [] })],
+  ['the source of sales', () => call(source.PUT as Handler, 'PUT', CHOICE)],
 ];
 const as = (role: string, work: () => unknown, rules: CapabilityOverrideRow[] = []) =>
   runWithRequestCapabilities(
@@ -162,6 +166,31 @@ describe('the costs API', () => {
       as('admin', () => call(cost.DELETE as Handler, 'DELETE'), [rule({ can_delete: false })]),
     ).rejects.toMatchObject({ status: 403 });
     nothingRan();
+  });
+
+  it('passes a choice of source on, with the state of the till', async () => {
+    const choose = () => as('owner', () => call(source.PUT as Handler, 'PUT', CHOICE));
+    await choose();
+    f.modules = { pos: false };
+    await choose();
+    const scope = expect.objectContaining({ tenantId: ORG });
+    const actor = { id: 'u1', name: 'Owner' };
+    expect(service.setSalesSource.mock.calls).toEqual([
+      [scope, CHOICE, true, actor],
+      [scope, CHOICE, false, actor],
+    ]);
+  });
+
+  it.each([
+    ['the till is off', new CostError('off', 'till_off'), 409],
+    ['a month too far ahead', new CostError('month', 'invalid_source'), 400],
+  ])('answers when %s', async (_name, refusal, status) => {
+    service.setSalesSource.mockRejectedValueOnce(refusal);
+    const response = (await as('owner', () =>
+      call(source.PUT as Handler, 'PUT', CHOICE),
+    )) as Response;
+    expect(response.status).toBe(status);
+    expect(await response.json()).toMatchObject({ code: refusal.code });
   });
 
   it('answers a closed month with its name', async () => {

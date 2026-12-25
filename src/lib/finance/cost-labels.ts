@@ -1,6 +1,7 @@
 import * as m from '$lib/paraglide/messages';
-import { formatDate } from '$lib/utils/format';
+import { formatDate, formatPercent } from '$lib/utils/format';
 import type { CostType } from './cost-types';
+import type { MonthSource } from './sales-source';
 
 const BUILT_IN: Record<string, () => string> = {
   rent: m.fin_costs_type_rent,
@@ -23,3 +24,9 @@ export const dayLabel = (day: string) =>
 
 /** Any day of the month → March 2026. */
 export const monthLabel = (day: string) => format(day, { month: 'long', year: 'numeric' });
+
+/** Invoices, or the till with the tax rate that counts for it. */
+export const sourceName = ({ source, taxRate }: MonthSource) =>
+  source === 'till'
+    ? m.fin_source_till_rate({ rate: formatPercent(taxRate!, { decimals: 2 }) })
+    : m.fin_source_invoices();

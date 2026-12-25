@@ -18,11 +18,12 @@
   import CostFormSheet from '$lib/components/finance/CostFormSheet.svelte';
   import CostHistorySheet from '$lib/components/finance/CostHistorySheet.svelte';
   import CostTypesSheet from '$lib/components/finance/CostTypesSheet.svelte';
+  import SalesSourceSheet from '$lib/components/finance/SalesSourceSheet.svelte';
   import { Badge, Button, EmptyState, iconSizes, PageHeader, Toggle } from '$lib/components/ui';
   import { ConfirmDialog, PageBody, PageShell } from '$lib/components/ui/foundations';
   import { monthOf, monthRange } from '$lib/finance/cost-allocation';
   import { costErrorText } from '$lib/finance/cost-errors';
-  import { costTypeName, dayLabel, monthLabel } from '$lib/finance/cost-labels';
+  import { costTypeName, dayLabel, monthLabel, sourceName } from '$lib/finance/cost-labels';
   import { goto, invalidate } from '$lib/navigation';
   import * as m from '$lib/paraglide/messages';
   import { dateKeyAddMonths } from '$lib/time/zoned';
@@ -63,8 +64,26 @@
   const otherCurrency = $derived(
     result.costs.filter((cost) => !cost.voidedAt && cost.currency !== result.currency).length,
   );
+  const tillPart = $derived(result.parts.some((part) => part.source === 'till'));
+  /** The days in this period on which the source changes, with what goes wrong around them. */
+  const sourceChanges = $derived(
+    result.parts.flatMap(({ from, source }, i) => {
+      if (i === 0 || source === result.parts[i - 1].source) return [];
+      const day = dayLabel(from);
+      return source === 'till'
+        ? `${m.fin_source_to_till_on({ day })} ${m.fin_source_to_till_warn()}`
+        : `${m.fin_source_to_invoices_on({ day })} ${m.fin_source_to_invoices_warn()}`;
+    }),
+  );
   const notes = $derived(
     [
+      ...sourceChanges,
+      tillPart && m.fin_result_till_other_pages(),
+      result.cancelledTillSales > 0 &&
+        m.fin_result_till_cancelled({ count: result.cancelledTillSales }),
+      result.otherCurrencyTillSales > 0 &&
+        m.fin_result_till_currency({ count: result.otherCurrencyTillSales }),
+      result.unlinkedInvoices > 0 && m.fin_result_till_invoices({ count: result.unlinkedInvoices }),
       result.materials === null && m.fin_result_materials_off(),
       result.otherInvoiceCurrencies.length > 0 &&
         m.fin_result_invoice_currency({
@@ -122,6 +141,7 @@
 
   let form = $state<{ cost: CostView | null } | null>(null);
   let editingTypes = $state(false);
+  let choosingSource = $state(false);
   let historyOf = $state<CostView | null>(null);
   let removing = $state<CostView | null>(null);
 
@@ -205,6 +225,10 @@
     </Button>
   {/if}
 {/snippet}
+{#snippet chooseSource(label: string)}
+  <Button variant="outline" size="sm" onclick={() => (choosingSource = true)}>{label}</Button>
+{/snippet}
+{#snippet useTill()}{@render chooseSource(m.fin_result_use_till())}{/snippet}
 {#snippet addCost()}
   <Button variant="primary" size="sm" onclick={() => (form = { cost: null })}>
     {#snippet icon()}<Plus size={iconSizes.sm} />{/snippet}
@@ -226,6 +250,9 @@
   >
     {#snippet leading()}<Scale size={iconSizes.md} class="text-link shrink-0" />{/snippet}
     {#snippet secondaryActions()}
+      {#if result.tillOn || result.salesSource.length > 0}
+        {@render chooseSource(m.fin_source_title())}
+      {/if}
       {#if canRecord}
         <Button variant="outline" size="sm" onclick={() => (editingTypes = true)}>
           {m.fin_costs_types()}
@@ -285,12 +312,39 @@
               compact
               icon={Receipt}
               title={m.fin_result_no_sales_title()}
-              description={m.fin_result_no_sales_text()}
+              description={result.tillOn
+                ? m.fin_result_no_sales_till_text()
+                : m.fin_result_no_sales_text()}
+              action={result.tillOn ? useTill : undefined}
+            />
+          {:else if result.state === 'till_off'}
+            <EmptyState
+              compact
+              icon={Receipt}
+              title={m.fin_result_till_off_title()}
+              description={m.fin_result_till_off_text()}
             />
           {:else}
             <dl class="t-body">
               <div class="line">
-                <dt>{m.fin_result_sales()}</dt>
+                <dt>
+                  {m.fin_result_sales()}
+                  {#if result.salesSource.length > 0}
+                    {#each result.parts as part (part.from)}
+                      <span class="source t-caption">
+                        {result.parts.length === 1
+                          ? m.fin_source_is({ source: sourceName(part) })
+                          : m.fin_source_part({
+                              days: m.fin_costs_range({
+                                from: dayLabel(part.from),
+                                to: dayLabel(part.to),
+                              }),
+                              source: sourceName(part),
+                            })}
+                      </span>
+                    {/each}
+                  {/if}
+                </dt>
                 <dd>{money(result.sales)}</dd>
               </div>
               <div class="line">
@@ -410,6 +464,17 @@
   {#if editingTypes}
     <CostTypesSheet types={result.types} onsaved={refresh} onclose={() => (editingTypes = false)} />
   {/if}
+  {#if choosingSource}
+    <SalesSourceSheet
+      list={result.salesSource}
+      month={monthOf(result.from)}
+      today={result.today}
+      tillOn={result.tillOn}
+      taxRate={result.taxRate}
+      onsaved={refresh}
+      onclose={() => (choosingSource = false)}
+    />
+  {/if}
   {#if historyOf}
     <CostHistorySheet cost={historyOf} types={result.types} onclose={() => (historyOf = null)} />
   {/if}
@@ -496,6 +561,10 @@
   dt a {
     display: block;
     color: var(--color-link);
+  }
+  .source {
+    display: block;
+    color: var(--color-text-secondary);
   }
   dd {
     margin: 0;

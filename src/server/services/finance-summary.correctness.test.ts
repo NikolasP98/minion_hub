@@ -35,6 +35,7 @@ vi.mock('./crm-settings.service', () => ({
 import {
   clientRevenueRows,
   financeSummary,
+  getFinSettings,
   revenueSeries,
   topClients,
   topProducts,
@@ -117,6 +118,25 @@ function recordApiEvidence(name: string, result: unknown) {
   mkdirSync(directory, { recursive: true });
   writeFileSync(path.join(directory, name + '.json'), JSON.stringify(result, null, 2) + '\n');
 }
+
+it('stays the same when the result page takes its sales from the till', async () => {
+  await invoice('a', 'paid', 100);
+  await cost(10);
+  const read = () =>
+    Promise.all([financeSummary(ctx, period), revenueSeries(ctx, period), getFinSettings(ctx)]);
+  const before = await read();
+  await db.exec(
+    `alter table fin_settings add column sales_source jsonb;
+     update fin_settings set sales_source = '[{"from":"2026-01","source":"till","taxRate":0.18}]'`,
+  );
+  try {
+    configureCache({ backend: new MemoryBackend(), namespace: 'finance-summary-till' });
+    expect(await read()).toEqual(before);
+    expect(before[0]).toMatchObject({ totalNet: 100, totalCogs: 10 });
+  } finally {
+    await db.exec('alter table fin_settings drop column sales_source');
+  }
+});
 
 describe('assistant finance Request/Response through persisted settings and SQL', () => {
   it.each([

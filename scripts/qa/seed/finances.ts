@@ -7,6 +7,9 @@ import { WH_DEFAULT } from './stock';
 import { ORG_BUSINESS, ORG_PERSONAL, userId } from './tenancy';
 import type { SeedContext } from './db';
 
+/** The materials of the till sale that is cancelled in the example of meta spec 219. */
+export const ENTRY_TILL_RETURNED = matrixUuid('fin.costs.example-materials', 'QA-TILL-RETURNED');
+
 const INVOICE_SUSII_PAID = matrixUuid('fin.invoice.susii-paid');
 const INVOICE_PARTIAL = matrixUuid('fin.invoice.partial');
 const INVOICE_PENDING = matrixUuid('fin.invoice.pending');
@@ -83,11 +86,16 @@ export async function seed(ctx: SeedContext): Promise<void> {
   }
 
   await sql`
-    insert into fin_settings (org_id, currency, tax_rate, fx_mode, fx_manual_rate)
-    values (${ORG_BUSINESS}, 'PEN', 0.18, 'manual', 3.75)
-    on conflict (org_id) do update set fx_mode = excluded.fx_mode, fx_manual_rate = excluded.fx_manual_rate
+    insert into fin_settings (org_id, currency, tax_rate, fx_mode, fx_manual_rate, sales_source)
+    values (${ORG_BUSINESS}, 'PEN', 0.18, 'manual', 3.75, ${sql.json([{ from: '2026-05', source: 'till', taxRate: 0.18 }])})
+    on conflict (org_id) do update set fx_mode = excluded.fx_mode, fx_manual_rate = excluded.fx_manual_rate,
+      sales_source = coalesce(fin_settings.sales_source, excluded.sales_source)
   `;
   register('fin.settings.fx-manual', { table: 'fin_settings', where: { org_id: ORG_BUSINESS } });
+  register('fin.settings.sales-source', {
+    table: 'fin_settings',
+    where: { org_id: ORG_BUSINESS },
+  });
 
   // ── Personal-org statement imports (one per status incl. undone) ──────
   const importStatuses = [
@@ -156,6 +164,8 @@ export async function seed(ctx: SeedContext): Promise<void> {
  * Worked example of meta spec 214 (March 2026, round made-up amounts):
  * sales 29,500 with 4,500 tax, materials 8,000, costs 9,703, result 7,297;
  * 12 March alone: 1,180 / 180 / 250 / 313 / 437; Sundays have no sales.
+ * And of meta spec 219 (May 2026, sales from the till, see pos.ts): 12 May 1,062 / 162 / 250 / 313
+ * / 337; on 14 May materials worth 20 come back: result -293.
  */
 async function seedCostsExample({ sql, register }: SeedContext, owner: string): Promise<void> {
   const days = Array.from({ length: 31 }, (_, i) => `2026-03-${String(i + 1).padStart(2, '0')}`)
@@ -197,20 +207,31 @@ async function seedCostsExample({ sql, register }: SeedContext, owner: string): 
       qty: -day.material,
       after: (left -= day.material),
     })),
+    { type: 'receipt', ref: 'till-receipt', at: '2026-05-01T08:00:00-05:00', qty: 250, after: 250 },
+    { type: 'issue', ref: 'QA-TILL-USED', at: '2026-05-12T12:00:00-05:00', qty: -230, after: 20 },
+    { type: 'issue', ref: 'QA-TILL-RETURNED', at: '2026-05-12T12:00:00-05:00', qty: -20, after: 0 },
+    // Like the till: the return is a second row on the same entry, on the day it happens.
+    { type: 'issue', ref: 'QA-TILL-RETURNED', at: '2026-05-14T12:00:00-05:00', qty: 20, after: 20 },
   ];
   for (const { type, ref, at, qty, after } of moves) {
+    const status = ref === 'QA-TILL-RETURNED' ? 'cancelled' : 'submitted';
     const entry = matrixUuid('fin.costs.example-materials', ref);
     await sql`
       insert into stk_entries (id, org_id, human_id, type, status, note, posted_at, created_by)
-      values (${entry}, ${ORG_BUSINESS}, ${`STE-${ref}`}, ${type}, 'submitted', 'fin.costs.example-materials', ${at}, ${owner})
+      values (${entry}, ${ORG_BUSINESS}, ${`STE-${ref}`}, ${type}, ${status}, 'fin.costs.example-materials', ${at}, ${owner})
       on conflict (id) do nothing
     `;
     await sql`
       insert into stk_ledger (org_id, item_id, warehouse_id, entry_id, qty_delta, qty_after, valuation_rate, value_delta, posted_at)
       select ${ORG_BUSINESS}, ${item}, ${WH_DEFAULT}, ${entry}, ${qty}, ${after}, 1, ${qty}, ${at}
-      where not exists (select 1 from stk_ledger where entry_id = ${entry})
+      where not exists (select 1 from stk_ledger where entry_id = ${entry} and posted_at = ${at})
     `;
   }
+  await sql`
+    insert into stk_bins (org_id, item_id, warehouse_id, qty, valuation_rate)
+    values (${ORG_BUSINESS}, ${item}, ${WH_DEFAULT}, 20, 1)
+    on conflict (org_id, item_id, warehouse_id) do nothing
+  `;
   register('fin.costs.example-materials', {
     table: 'stk_entries',
     where: { id: matrixUuid('fin.costs.example-materials', 'QA-COST-2026-03-12') },
@@ -236,6 +257,15 @@ async function seedCostsExample({ sql, register }: SeedContext, owner: string): 
     },
     { key: 'water', type: 'water', amount: 93, cadence: 'once', to: '2026-03-31', removed: null },
     {
+      key: 'may-bill',
+      type: 'electricity',
+      amount: 403,
+      cadence: 'once',
+      from: '2026-05-01',
+      to: '2026-05-31',
+      removed: null,
+    },
+    {
       key: 'removed',
       type: 'water',
       amount: 930,
@@ -249,7 +279,7 @@ async function seedCostsExample({ sql, register }: SeedContext, owner: string): 
     const id = matrixUuid(matrixId);
     await sql`
       insert into fin_costs (id, org_id, type_id, amount, currency, cadence, covers_from, covers_to, created_by, voided_by, voided_at)
-      values (${id}, ${ORG_BUSINESS}, ${cost.type}, ${cost.amount}, 'PEN', ${cost.cadence}, '2026-03-01', ${cost.to},
+      values (${id}, ${ORG_BUSINESS}, ${cost.type}, ${cost.amount}, 'PEN', ${cost.cadence}, ${cost.from ?? '2026-03-01'}, ${cost.to},
         ${owner}, ${cost.removed ? owner : null}, ${cost.removed})
       on conflict (id) do nothing
     `;
