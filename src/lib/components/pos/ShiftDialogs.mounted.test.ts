@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as m from '$lib/paraglide/messages';
+import { formatMoney } from '$lib/utils/format';
 
 const context = vi.hoisted(() => ({
   can: true,
@@ -86,6 +87,34 @@ describe('shift dialogs mounted once by the layout', () => {
     render(Host);
     await fireEvent.click(screen.getAllByRole('button', { name: m.pos_shift_close_cta() })[0]);
     expect(await screen.findByLabelText(m.pos_shift_counted())).toBeTruthy();
+  });
+
+  it('shows a method below zero, also when it is disabled, and closes', async () => {
+    const posSettings = context.page.data.posSettings;
+    const plin = { id: 'plin', label: 'Plin', enabled: false, takesTendered: false };
+    context.page.data.posSettings = { methods: [plin, { ...plin, id: 'yape', label: 'Yape' }] };
+    context.page.data.openShift = openShift;
+    const fetchMock = vi.fn(async (url: string) =>
+      Response.json(
+        url.endsWith('/current')
+          ? { shift: openShift.shift, summary: { ...openShift.summary, byMethod: { plin: -100 } } }
+          : { ok: true },
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      render(Host);
+      await fireEvent.click(screen.getAllByRole('button', { name: m.pos_shift_close_cta() })[0]);
+      const dialog = within(await screen.findByRole('dialog'));
+      expect((await dialog.findByText('Plin')).parentElement?.textContent).toContain(
+        formatMoney(-100),
+      );
+      expect(dialog.queryByText('Yape')).toBeNull();
+      await fireEvent.click(dialog.getByRole('button', { name: m.pos_shift_close_cta() }));
+      expect(fetchMock.mock.calls.map(([url]) => url)).toContain('/api/pos/shifts/close');
+    } finally {
+      context.page.data.posSettings = posSettings;
+    }
   });
 
   it('opens nothing without pos:edit', async () => {

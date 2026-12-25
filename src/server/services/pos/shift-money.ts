@@ -5,8 +5,8 @@ import { moneyNumber, storedMoneyMinor, storedMinorNumber, withMoneyError } from
 /** JSON money maps are validated before the UI or a reconciliation sum sees them.
  *  `signed` admits negative totals: a payments-by-method aggregate carries the
  *  refund rows voidTicket writes into the acting shift (spec 2026-10-13 I4), so a
- *  cash refund larger than the shift's sales is a legitimate negative. Drawer
- *  counts and opening floats stay nonnegative. */
+ *  cash refund larger than the shift's sales is a legitimate negative. What a
+ *  person enters (drawer counts, opening floats) stays nonnegative. */
 export function moneyRecord(
   raw: unknown,
   source: 'input' | 'stored',
@@ -58,7 +58,12 @@ export function checkedShift<
   return {
     ...shift,
     openingFloat: moneyRecord(shift.openingFloat, 'stored'),
-    counted: shift.counted == null ? shift.counted : moneyRecord(shift.counted, 'stored'),
+    // Signed: a method nobody counts is stored at its `expected` total, which refunds can
+    // take below zero. Typed counts were checked on input.
+    counted:
+      shift.counted == null
+        ? shift.counted
+        : moneyRecord(shift.counted, 'stored', { signed: true }),
     // `expected` is a signed ledger total (refund rows), never a physical count.
     expected:
       shift.expected == null

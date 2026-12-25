@@ -352,7 +352,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/pos-money.sql.integration.test.ts',
-      minimumAssertions: 27,
+      minimumAssertions: 34,
       requiredBehaviors: [
         'native POS decimal and schedule boundaries persists rounded principal and reconciled dates through the real service and RLS transaction',
         'native POS decimal and schedule boundaries rejects bad dates, subcent rows, oversized and mismatched schedules without inserting a plan',
@@ -381,6 +381,13 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'native plan operation admission enforces paired key hash actor constraints and per-organization uniqueness in production DDL',
         'native plan operation admission denies browser tombstone access and tenant update delete or cross-organization insert under forced RLS',
         'native plan operation admission requires a canonical authenticated actor for keyed operations while preserving legacy creation',
+        'native shift close below zero closes after a refund of yesterday: nothing sold since',
+        'native shift close below zero closes after a refund of yesterday: partly covered by new sales',
+        'native shift close below zero closes after a refund of yesterday: fully covered by new sales',
+        'native shift close below zero closes after a refund of yesterday: two methods below zero',
+        'native shift close below zero still refuses a negative count typed by a person',
+        'native shift close below zero keeps history readable after the first sale of the day closed that till',
+        'native shift close below zero closes automatically below zero, then takes only a nonnegative cash count',
       ],
     },
     {
