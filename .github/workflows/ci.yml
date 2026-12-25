@@ -187,6 +187,53 @@ jobs:
       - name: Migration expand-then-contract check (contract-step label to allow)
         run: bun scripts/qa/check-migration-compat.ts --base 'HEAD^1'
 
+  clinic-workflows-postgres:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - name: Generate Svelte environment and translations
+        run: |
+          cp .env.example .env
+          bun run i18n:compile
+          bunx svelte-kit sync
+      - name: Exercise clinic grants and replay on disposable PostgreSQL
+        shell: bash
+        run: |
+          umask 077
+          clinic_env="$RUNNER_TEMP/clinic-postgres.env"
+          clinic_test_env="$RUNNER_TEMP/clinic-tests.env"
+          clinic_container="clinic-qa-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker rm -f "$clinic_container" >/dev/null 2>&1 || true; rm -f "$clinic_env" "$clinic_test_env"' EXIT
+          clinic_password=$(openssl rand -hex 24)
+          printf 'POSTGRES_PASSWORD=%s\n' "$clinic_password" > "$clinic_env"
+          docker run -d --name "$clinic_container" --env-file "$clinic_env" --tmpfs /var/lib/postgresql/data -p 127.0.0.1::5432 postgres:17-alpine
+          for clinic_attempt in {1..30}; do
+            if docker exec "$clinic_container" pg_isready -h 127.0.0.1 -U postgres; then break; fi
+            sleep 1
+          done
+          docker exec "$clinic_container" createdb -U postgres clinic_qa
+          docker exec "$clinic_container" createdb -U postgres clinic_workflow_qa
+          clinic_port=$(docker port "$clinic_container" 5432/tcp)
+          printf 'BP_CUTOVER_QA_DB_URL=postgresql://postgres:%s@%s/clinic_qa\nBP_WORKFLOW_QA_DB_URL=postgresql://postgres:%s@%s/clinic_workflow_qa\nBP_CLINIC_REQUIRED_QA=1\n' \
+            "$clinic_password" "$clinic_port" "$clinic_password" "$clinic_port" > "$clinic_test_env"
+          mkdir -p test-results
+          bun --env-file="$clinic_test_env" run vitest run --config vitest.clinic-postgres.config.ts \
+            --reporter=default --reporter=json --outputFile.json=test-results/clinic-postgres.json
+          bun scripts/qc/native-postgres-report.ts clinic-postgres test-results/clinic-postgres.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: clinic-postgres
+          path: test-results/clinic-postgres.json
+          if-no-files-found: error
+
   crm-deposit-rule-postgres:
     runs-on: ubuntu-latest
     services:

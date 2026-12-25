@@ -15,7 +15,10 @@ describe('CRM/POS slot facts', () => {
 
     expect(crmFacts.slots).toEqual(['crm.contact.grid']);
     expect(posFacts.contributions).toEqual([{ slot: 'crm.contact.grid', id: 'offers' }]);
-    expect(MODULE_MANIFEST.crm).toStrictEqual({ appPrefixes: ['/crm'], toggleId: 'crm' });
+    expect(MODULE_MANIFEST.crm).toStrictEqual({
+      appPrefixes: ['/crm', '/clinic'],
+      toggleId: 'crm',
+    });
     expect(MODULE_MANIFEST.pos).toStrictEqual({
       appPrefixes: ['/pos'],
       toggleId: 'pos',

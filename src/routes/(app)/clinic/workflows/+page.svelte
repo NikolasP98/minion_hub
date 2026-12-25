@@ -1,0 +1,189 @@
+<script lang="ts">
+  import { enhance } from '$app/forms';
+  import { Badge, Button, Card, PageHeader } from '$lib/components/ui';
+  import { PageBody, PageShell } from '$lib/components/ui/foundations';
+  import DataTable, { type DataColumn } from '$lib/components/data-table/DataTable.svelte';
+  import * as m from '$lib/paraglide/messages';
+  import type { PageData, ActionData } from './$types';
+  import Fields from './Fields.svelte';
+  import Clinical from './Clinical.svelte';
+  import Commercial from './Commercial.svelte';
+  import Historical from './Historical.svelte';
+  import Document from './Document.svelte';
+
+  let { data, form }: { data: PageData; form: ActionData } = $props();
+  type Entry = PageData['list'][number];
+  const columns: DataColumn<Entry>[] = [
+    { key: 'name', label: m.clinic_flow_patient(), custom: true, fill: true },
+    { key: 'domain', label: m.clinic_flow_workflow(), custom: true },
+    { key: 'revision', label: m.clinic_drafts_version() },
+  ];
+  const tags = {
+    clinical: m.clinic_flow_consultation,
+    historical: m.clinic_flow_transcription,
+    commercial: m.clinic_flow_sale,
+  };
+  const mayStart = $derived(
+    data.actor.role === 'doctor' ||
+      (data.actor.role === 'cosmetologist' && data.actor.initialCosmetology),
+  );
+  const mayTranscribe = $derived(data.actor.role === 'digitizer');
+  const selected = $derived(data.selected);
+</script>
+
+<PageShell archetype="collection" scroll="region" class="ph-no-capture">
+  <PageHeader title={m.clinic_flow_workspace()} />
+  <PageBody>
+    {#if data.print && selected}
+      <Document {selected} summary={data.summary} choice={data.printChoice}>
+        {#snippet printControl()}
+          <form
+            method="POST"
+            action="?/authorizePrint"
+            use:enhance={() =>
+              async ({ result, update }) => {
+                if (result.type === 'success' && result.data?.printable) window.print();
+                else await update();
+              }}
+          >
+            <input type="hidden" name="id" value={selected.id} />
+            <input type="hidden" name="revision" value={selected.revision} />
+            <input type="hidden" name="requestId" value={data.requestId} />
+            <input type="hidden" name="variant" value={data.printChoice.variant} />
+            <input type="hidden" name="entry" value={data.printChoice.entry} />
+            <Button type="submit" variant="secondary">{m.clinic_flow_print()}</Button>
+            {#if form?.rejected}<p role="alert">
+                {m.clinic_flow_rejected({ reason: form.rejected })}
+              </p>{/if}
+          </form>
+        {/snippet}
+      </Document>
+      {#if selected.domain === 'commercial'}
+        <div class="flex flex-wrap gap-2">
+          {#each selected.body.payments as payment, index (payment.id)}
+            <Button
+              href={`/clinic/workflows?case=${selected.id}&view=print&document=payment&entry=${index}`}
+              variant="secondary"
+            >
+              {m.clinic_flow_print_payment({ number: String(index + 1) })}
+            </Button>
+          {/each}
+          {#each selected.body.movements as _, index}
+            <Button
+              href={`/clinic/workflows?case=${selected.id}&view=print&document=movement&entry=${index}`}
+              variant="secondary"
+            >
+              {m.clinic_flow_print_movement({ number: String(index + 1) })}
+            </Button>
+          {/each}
+        </div>
+      {/if}
+      <Button variant="secondary" href={`/clinic/workflows?case=${selected.id}`}
+        >{m.clinic_flow_back()}</Button
+      >
+    {:else}
+      <Badge>{m.clinic_flow_rehearsal()}</Badge>
+      {#if form?.rejected}
+        <p role="alert">
+          {form.rejected === 'stale-revision'
+            ? m.clinic_flow_stale()
+            : m.clinic_flow_rejected({ reason: form.rejected })}
+        </p>
+      {/if}
+      {#if form?.saved}<p role="status">{m.clinic_reception_saved()}</p>{/if}
+      {#if selected}
+        <div class="flex flex-wrap gap-2">
+          <Button href="/clinic/workflows" variant="secondary">{m.clinic_flow_case_list()}</Button>
+          {#if data.mayPrint}<Button
+              href={`/clinic/workflows?case=${selected.id}&view=print`}
+              variant="secondary">{m.clinic_flow_print()}</Button
+            >{/if}
+        </div>
+        {#if selected.domain === 'clinical'}
+          <Clinical
+            {selected}
+            actor={data.actor}
+            purchases={data.purchases}
+            requestId={data.requestId}
+            rowId={data.rowId}
+            now={data.now}
+          />
+        {:else if selected.domain === 'commercial'}
+          {#key selected.id}
+            <Commercial
+              {selected}
+              role={data.actor.role}
+              handleCash={data.actor.handleCash}
+              prices={data.prices}
+              options={data.options}
+              summary={data.summary}
+              requestId={data.requestId}
+              rowId={data.rowId}
+              now={data.now}
+            />
+          {/key}
+        {:else}
+          <Historical {selected} actor={data.actor} requestId={data.requestId} rowId={data.rowId} />
+        {/if}
+      {:else}
+        {#if mayStart || mayTranscribe}
+          <Card>
+            <form
+              method="POST"
+              action="?/search"
+              use:enhance
+              class="flex flex-wrap items-end gap-2"
+            >
+              <Fields
+                fields={[{ name: 'query', label: m.clinic_reception_find(), required: true }]}
+              />
+              <Button type="submit" variant="secondary">{m.clinic_reception_search()}</Button>
+            </form>
+            {#if form?.matches}
+              {#each form.matches as matched (matched.id)}
+                <form
+                  method="POST"
+                  action="?/create"
+                  use:enhance
+                  class="flex flex-wrap items-center gap-2"
+                >
+                  <input type="hidden" name="id" value={matched.requestId} />
+                  <input type="hidden" name="contact" value={matched.id} />
+                  <span>{matched.name ?? m.clinic_reception_unnamed()}</span>
+                  {#if mayStart}<Button
+                      type="submit"
+                      name="domain"
+                      value="clinical"
+                      variant="secondary">{m.clinic_flow_consultation()}</Button
+                    >{/if}
+                  {#if mayTranscribe}<Button
+                      type="submit"
+                      name="domain"
+                      value="historical"
+                      variant="secondary">{m.clinic_flow_transcription()}</Button
+                    >{/if}
+                </form>
+              {:else}<p role="status">{m.clinic_reception_no_matches()}</p>{/each}
+            {/if}
+          </Card>
+        {/if}
+        <DataTable
+          ariaLabel={m.clinic_flow_case_list()}
+          data={data.list}
+          {columns}
+          variant="plain"
+          getRowId={(row) => row.id}
+        >
+          {#snippet cell(row: Entry, column: DataColumn<Entry>)}
+            {#if column.key === 'name'}
+              <Button href={`/clinic/workflows?case=${row.id}`} variant="ghost"
+                >{row.name ?? m.clinic_reception_unnamed()}</Button
+              >
+            {:else if column.key === 'domain'}{tags[row.domain]()}
+            {/if}
+          {/snippet}
+        </DataTable>
+      {/if}
+    {/if}
+  </PageBody>
+</PageShell>
