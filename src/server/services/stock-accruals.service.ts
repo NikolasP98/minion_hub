@@ -693,7 +693,13 @@ export interface RealizeResult {
   realized: number;
   /** Set when the issue could not POST (negative_stock etc). The draft entry
    *  stands; accruals stay open; re-calling realizeAccruals retries it. */
-  stockWarning: { code: string; message: string; draftEntryId?: string } | null;
+  stockWarning: {
+    code: string;
+    message: string;
+    draftEntryId?: string;
+    /** Facts for the client's own message (negative_stock: item, onHand, requested). */
+    detail?: StockError['details'];
+  } | null;
   /** Spec 133: the appointment's supplies already left with this sale, so nothing was issued. */
   issuedAtSale?: SaleStockMark;
 }
@@ -781,6 +787,8 @@ export interface RealizeInput {
   /** Only retry an existing draft/stamp a submitted entry; never create an issue
    *  or release (a bare status write confirmed no consumption). */
   resumeOnly?: boolean;
+  /** All-or-nothing visit: only a shortage may leave a draft + `stockWarning`, any other `StockError` is thrown. */
+  refuse?: boolean;
 }
 
 /**
@@ -868,7 +876,7 @@ export async function realizeAccrualsInTx(
         sourceId: input.sourceId,
       });
     } catch (e) {
-      if (e instanceof StockError) {
+      if (e instanceof StockError && !input.refuse) {
         // Race (duplicate_source) or stale product — degrade like the submit
         // path; a retry re-enters via findEntryBySource and heals.
         return { entry: null, realized: 0, stockWarning: { code: e.code, message: e.message } };
@@ -887,11 +895,16 @@ export async function realizeAccrualsInTx(
         })
       ).entry;
     } catch (e) {
-      if (e instanceof StockError) {
+      if (e instanceof StockError && (!input.refuse || e.code === 'negative_stock')) {
         return {
           entry,
           realized: 0,
-          stockWarning: { code: e.code, message: e.message, draftEntryId: entry.id },
+          stockWarning: {
+            code: e.code,
+            message: e.message,
+            draftEntryId: entry.id,
+            detail: e.details,
+          },
         };
       }
       throw e;

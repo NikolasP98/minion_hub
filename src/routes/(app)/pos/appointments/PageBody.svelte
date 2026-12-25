@@ -76,7 +76,10 @@
   import FilterToolbar from '$lib/components/data-table/FilterToolbar.svelte';
   import { createBookingFilter } from '$lib/components/scheduling/kit/booking-filter.svelte';
   import { createBookingLifecycleDay } from '$lib/components/scheduling/kit/booking-lifecycle-day.svelte';
-  import type { BookingBox } from '$lib/components/scheduling/booking-groups';
+  import {
+    isInactiveMemberStatus,
+    type BookingBox,
+  } from '$lib/components/scheduling/booking-groups';
   import BookingTable from '$lib/components/scheduling/BookingTable.svelte';
   import BookingBoard from '$lib/components/scheduling/BookingBoard.svelte';
   import { isLiveBookingStatus } from '$lib/components/scheduling/booking-lifecycle';
@@ -733,13 +736,16 @@
   let stockWarnings = $state<Record<string, string>>({}); // bookingId → message
 
   /** The clicked booking's visit siblings, if any (a status chip on a visit
-   *  completes the whole visit). Cancelled/rejected members are excluded —
-   *  `/complete` answers 400 for them; same filter as the drawer. */
+   *  completes the whole visit). Closed siblings are left alone: the visit is
+   *  completed all or none, and the server refuses a closed one. */
   function completeMembers(bookingId: string) {
     const b = cal.bookings.find((x) => x.id === bookingId);
     const group = b?.groupId ? cal.bookings.filter((x) => x.groupId === b.groupId) : b ? [b] : [];
     return group
-      .filter((mb) => mb.status !== 'cancelled' && mb.status !== 'rejected')
+      .filter(
+        (mb) =>
+          !isInactiveMemberStatus(mb.status) || (mb.id === bookingId && mb.status === 'no_show'),
+      )
       .map((mb) => ({
         bookingId: mb.id,
         productId: mb.productId ?? null,

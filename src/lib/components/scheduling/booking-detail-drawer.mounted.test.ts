@@ -202,20 +202,31 @@ describe('BookingDetailDrawer acts on the booking it shows (spec 116 FR-008)', (
     // Confirming completes that member only, echoing the revision it was shown.
     const posted: unknown[] = [];
     net.writeReply = (method, url, body) => {
-      if (method === 'POST' && url.endsWith('/complete')) posted.push([url, body]);
-      return undefined;
+      posted.push([url, body]);
+      return Response.json({
+        ok: true,
+        entryId: null,
+        stockWarning: { code: 'negative_stock', message: 'not enough vials' },
+      });
     };
     const dialog = await view.findByRole('dialog', { name: 'Complete appointment' });
     const confirm = within(dialog).getByRole('button', { name: 'Mark completed' });
     await waitFor(() => expect(confirm.hasAttribute('disabled')).toBe(false));
     await fireEvent.click(confirm);
-    await waitFor(() => expect(posted).toHaveLength(1));
+    await waitFor(() =>
+      expect(view.queryByRole('dialog', { name: 'Complete appointment' })).toBeNull(),
+    );
+    // The whole visit is that one request: no visit-wide status call after it.
     expect(posted).toEqual([
       [
         '/api/scheduling/bookings/V1/complete',
         expect.objectContaining({ completionRevision: 'c1.rev' }),
       ],
     ]);
+    // A shortage is the first thing the drawer says, above the new status.
+    const alert = await view.findByRole('alert');
+    expect(alert.textContent).toContain('not enough vials');
+    expect(alert).toBe(view.container.ownerDocument.querySelector('.drawer')?.firstElementChild);
   });
 
   it('startInReschedule opens the time editor once the detail has loaded, and only once', async () => {
