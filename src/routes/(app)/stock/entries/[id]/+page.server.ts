@@ -65,20 +65,22 @@ export const load: PageServerLoad = async ({ locals, params, depends }) => {
       lock,
       isOwner: lock ? await isOrgOwner(ctx).catch(() => false) : false,
       partyName: party?.name ?? null,
-      lines: result.lines.map((l) => ({
-        ...l,
-        // A line stored without a UOM is in its item's stock UOM; the correction needs the same spelling.
-        itemUom: itemById.get(l.itemId)?.uom ?? null,
-        itemLabel: itemById.get(l.itemId)
-          ? `${itemById.get(l.itemId)!.code} — ${itemById.get(l.itemId)!.name}`
-          : l.itemId,
-        fromWarehouseName: l.fromWarehouseId
-          ? (warehouseById.get(l.fromWarehouseId)?.name ?? l.fromWarehouseId)
-          : null,
-        toWarehouseName: l.toWarehouseId
-          ? (warehouseById.get(l.toWarehouseId)?.name ?? l.toWarehouseId)
-          : null,
-      })),
+      lines: result.lines.map((line) => {
+        const item = itemById.get(line.itemId);
+        const itemName = item?.name ?? line.itemId;
+        return {
+          ...line,
+          // A line stored without a UOM is in its item's stock UOM; the correction needs the same spelling.
+          itemUom: item?.uom ?? null,
+          itemLabel: item?.code ? `${itemName} · ${item.code}` : itemName,
+          fromWarehouseName: line.fromWarehouseId
+            ? (warehouseById.get(line.fromWarehouseId)?.name ?? line.fromWarehouseId)
+            : null,
+          toWarehouseName: line.toWarehouseId
+            ? (warehouseById.get(line.toWarehouseId)?.name ?? line.toWarehouseId)
+            : null,
+        };
+      }),
     },
   };
 };
