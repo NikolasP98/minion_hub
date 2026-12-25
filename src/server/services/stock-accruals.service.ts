@@ -45,6 +45,7 @@ import { memoRequest } from '$server/db/request-memo';
 import { isLiveBookingStatus } from '$lib/components/scheduling/booking-lifecycle';
 import { liveSaleMarkInTx, type SaleStockMark } from './pos/sale-appointments';
 import {
+  awaitCostRestatementInTx,
   readBookingStockWorkInTx,
   settleStockWorkInTx,
   stockWorkPayloadSchema,
@@ -282,6 +283,7 @@ export async function planBookingAccrualSnapshotInTx(
   input: AccrueInput,
 ): Promise<PlannedAccrual[]> {
   if (!(await stockWorkEnabledInTx(tx, ctx))) return [];
+  await awaitCostRestatementInTx(tx, ctx.tenantId);
   return planAccrualRows(tx, ctx.tenantId, input, false);
 }
 

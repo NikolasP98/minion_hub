@@ -244,6 +244,14 @@ create trigger stk_cost_warehouse_basis_gate before insert or update or delete o
 create trigger stk_cost_correction_basis_gate before insert on public.stk_corrections for each row execute function public.stk_cost_source_writer_v1();
 create trigger stk_cost_count_basis_gate before insert or update or delete on public.stk_counts for each row execute function public.stk_cost_source_writer_v1();
 create trigger stk_cost_count_line_basis_gate before insert or update or delete on public.stk_count_lines for each row execute function public.stk_cost_source_writer_v1();
+-- Queued stock work is not in the capture, so activation needs an empty queue. Most producers do
+-- not take the stock lock: refuse a row becoming unfinished during a restatement. Finishing one is
+-- never refused.
+create trigger stk_cost_intent_queue_gate before insert on public.stock_work_intents
+  for each row when (new.state in ('pending','blocked')) execute function public.stk_cost_source_writer_v1();
+create trigger stk_cost_intent_requeue_gate before update of state on public.stock_work_intents
+  for each row when (old.state not in ('pending','blocked') and new.state in ('pending','blocked'))
+  execute function public.stk_cost_source_writer_v1();
 create trigger stk_cost_skip_basis_gate before insert or update or delete on public.stk_checkpoint_skips for each row execute function public.stk_cost_source_writer_v1();
 --> statement-breakpoint
 -- Guard old binaries and non-participating stock writes for activated items.
@@ -357,7 +365,12 @@ begin
       end if;
     else
       if (new.org_id,new.id) is distinct from (old.org_id,old.id)
-        or (old.status='draft' and new.status not in ('draft','submitted'))
+        or (old.status='draft' and new.status not in ('draft','submitted') and not (
+          -- A draft that never moved stock may be cancelled, changing nothing else.
+          new.status='cancelled'
+          and (to_jsonb(new) - array['status','updated_at']) = (to_jsonb(old) - array['status','updated_at'])
+          and not exists(select from public.stk_ledger l where l.org_id=old.org_id and l.entry_id=old.id)
+        ))
         or (old.status <> 'draft' and (
           (to_jsonb(new) - array['status','updated_at']) is distinct from
             (to_jsonb(old) - array['status','updated_at'])

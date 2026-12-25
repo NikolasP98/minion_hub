@@ -45,6 +45,20 @@ export function requireCostOwner(caps: FreshCapabilitySnapshot) {
     throw new DraftError('forbidden');
 }
 
+/**
+ * Queued stock work is outside the capture. `pending` includes failed attempts waiting for a retry,
+ * and `blocked` waits for a person; both can still move stock or add an estimate at the old rate.
+ * TODO(handoff): voiding a sale leaves its `blocked` row in place, so an organization with one can never
+ * pass this check. Finish that row when the sale is voided, or add an operator step. See minion-meta
+ * proposals/2026-12-07-hub-audited-historical-stock-cost-restatement.md.
+ */
+async function refuseUnfinishedStockWork(tx: CoreTx, org: string) {
+  const [unfinished] = await tx.execute(sql`
+    select 1 from public.stock_work_intents
+    where org_id=${org} and state in ('pending','blocked') limit 1`);
+  if (unfinished) throw new DraftError('unfinished_stock_work');
+}
+
 export async function readCostSourceSnapshot(
   tx: CoreTx,
   org: string,
@@ -58,8 +72,7 @@ export async function readCostSourceSnapshot(
     scope.map((x) => sql`${x.receiptId}::uuid`),
     sql`,`,
   );
-  // TODO(handoff): estimates queued in stock_work_intents are outside this capture. Require an empty
-  // booking_accrue queue at capture and activation. See minion-meta proposals/2026-12-07-hub-audited-historical-stock-cost-restatement.md.
+  await refuseUnfinishedStockWork(tx, org);
   const [row] = await tx.execute<Snapshot>(sql`
     select * from public.stk_cost_draft_basis_v4(${org},array[${items}],array[${receipts}])`);
   if (row?.basis.version !== stockCostSourceVersion) throw new DraftError('stale_draft');
@@ -85,23 +98,45 @@ export async function readStockCostPolicyHashInTx(tx: CoreTx, org: string) {
   return r.fingerprint;
 }
 
-/** One snapshot for trusted preview tooling. Stage and activation repeat both under the freeze. */
-export function captureReviewedStockCostSource(ctx: CoreCtx, scope: readonly DraftScope[]) {
-  const profile = costActorProfile(ctx);
+/** Turn away anyone but the owner before taking the organization's stock lock. */
+function requireOwnerBeforeLocks(ctx: CoreCtx, profile: string) {
   return getOrgTransactionDb(ctx.db).transaction(async (rawTx) => {
     await rawTx.execute(sql`set transaction isolation level repeatable read read only`);
     return withOrgCoreTransaction(ctx, rawTx as unknown as CoreTx, async (tx) => {
       requireCostOwner(
         await resolveFreshCapabilitiesReadOnlyInTransaction(tx, ctx.tenantId, profile),
       );
-      const snapshot = await readCostSourceSnapshot(tx, ctx.tenantId, scope);
-      return {
-        ...snapshot,
-        policyHash: await readStockCostPolicyHashInTx(tx, ctx.tenantId),
-        expectedOperationalReplay: deriveStockCostReplay(scope, snapshot.basis),
-      };
     });
   });
+}
+
+/**
+ * Preview for trusted tooling, under the same locks as stage and activation. READ COMMITTED on
+ * purpose: a repeatable-read snapshot would predate the locks and could miss work queued while
+ * waiting for them. The locks keep the statements consistent.
+ */
+export async function captureReviewedStockCostSource(ctx: CoreCtx, scope: readonly DraftScope[]) {
+  const profile = costActorProfile(ctx);
+  const org = ctx.tenantId;
+  await requireOwnerBeforeLocks(ctx, profile);
+  return getOrgTransactionDb(ctx.db).transaction((rawTx) =>
+    withOrgCoreTransaction(ctx, rawTx as unknown as CoreTx, async (tx) => {
+      await tx.execute(sql`set local lock_timeout = '1000ms'`);
+      await tx.execute(sql`set local statement_timeout = '12000ms'`);
+      await lockStockWrite(tx, ctx);
+      requireCostOwner(
+        await resolveFreshOperatorCapabilitiesForWriteInTransaction(tx, org, profile),
+      );
+      await tx.execute(sql`set transaction read only`);
+      await lockCostSourceWrites(tx, org);
+      const snapshot = await readCostSourceSnapshot(tx, org, scope);
+      return {
+        ...snapshot,
+        policyHash: await readStockCostPolicyHashInTx(tx, org),
+        expectedOperationalReplay: deriveStockCostReplay(scope, snapshot.basis),
+      };
+    }),
+  );
 }
 
 /** Run only from trusted server-side review tooling. This is not an API handler.
@@ -121,15 +156,9 @@ export async function stageStockCostRestatementDraft(
   const org = ctx.tenantId;
   const payload = draftPayloadHash(org, profile, cmd);
 
-  const db = getOrgTransactionDb(ctx.db);
-  await db.transaction(async (tx) => {
-    await tx.execute(sql`set transaction isolation level repeatable read read only`);
-    return withOrgCoreTransaction(ctx, tx as unknown as CoreTx, async (orgTx) => {
-      requireCostOwner(await resolveFreshCapabilitiesReadOnlyInTransaction(orgTx, org, profile));
-    });
-  });
+  await requireOwnerBeforeLocks(ctx, profile);
 
-  return db.transaction((rawTx) =>
+  return getOrgTransactionDb(ctx.db).transaction((rawTx) =>
     withOrgCoreTransaction(ctx, rawTx as unknown as CoreTx, async (tx) => {
       await tx.execute(sql`set local lock_timeout = '1000ms'`);
       await tx.execute(sql`set local statement_timeout = '12000ms'`);

@@ -14,14 +14,12 @@ export const stockServer = defineServerModule({
       id: 'stock.items',
       module: 'stock',
       meaning: 'Stock items with their current on-hand quantity and valuation across all bins.',
-      // TODO(handoff): valuation reads the operational bin rate, so it would leave the as-posted
-      // basis after a cost restatement. See minion-meta proposals/2026-12-07-hub-audited-historical-stock-cost-restatement.md.
       from: [
         'stk_items t',
         'left join lateral (',
         'select coalesce(sum(b.qty), 0) as qty_on_hand,',
-        'coalesce(sum(b.qty * b.valuation_rate), 0) as valuation',
-        'from stk_bins b where b.org_id = t.org_id and b.item_id = t.id',
+        'coalesce(sum(b.as_posted_value), 0) as valuation',
+        'from stk_cost_bins_report_v1 b where b.org_id = t.org_id and b.item_id = t.id',
         ') bins on true',
       ].join(' '),
       orgColumn: 't.org_id',
@@ -36,7 +34,7 @@ export const stockServer = defineServerModule({
         col('qty_on_hand', 'number', 'Sum of stk_bins.qty across warehouses', {
           expr: 'bins.qty_on_hand',
         }),
-        col('valuation', 'number', 'Sum of qty * valuation_rate across warehouses', {
+        col('valuation', 'number', 'As-posted stock value across warehouses', {
           expr: 'bins.valuation',
         }),
       ],

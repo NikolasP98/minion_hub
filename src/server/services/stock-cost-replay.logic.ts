@@ -4,6 +4,7 @@ import {
   type DraftCommand,
   type DraftScope,
   DraftError,
+  type ReleasedAccrualRefusal,
   stockCostSourceVersion,
 } from './stock-cost-restatement-draft.logic';
 import { StockDecimal, stockDecimal as d } from './stock-exact-decimal';
@@ -19,6 +20,7 @@ import {
 
 type Row = DraftBasis['ledger'][number];
 type Entry = DraftBasis['entries'][number];
+type Accrual = DraftBasis['accruals'][number];
 type Count = DraftBasis['counts'][number];
 type Leg = { line: DraftBasis['lines'][number]; wh: string; qty: StockDecimal };
 type State = {
@@ -153,6 +155,57 @@ function checkCount(
   // TODO(handoff): corroborate real backfill source records independently.
   // A metadata link and reconciled quantities prove shape, not imported facts.
   // See minion-meta proposals/2026-12-07-hub-audited-historical-stock-cost-restatement.md.
+}
+
+/**
+ * Why a released accrual that kept its realized fields does not count as zero, or null when it
+ * does: its own booking's issue was cancelled and leaves no quantity and no value.
+ * `rows` are all movements of that issue. Stock has no lot field; compare it here if one is added.
+ */
+export function undoneIssueRefusal(
+  a: Accrual,
+  issue: Entry | undefined,
+  rows: readonly Row[],
+  valueOf: (row: Row) => StockDecimal = (row) => d(row.value_delta),
+): ReleasedAccrualRefusal | null {
+  if (
+    issue?.type !== 'issue' ||
+    issue.status !== 'cancelled' ||
+    issue.source_kind !== a.source ||
+    issue.source_id !== a.source_id ||
+    a.realized_qty === null ||
+    a.realized_value === null ||
+    !a.realized_at ||
+    !a.released_at
+  )
+    return 'released_no_cancelled_issue';
+  const own = rows.filter((r) => r.item_id === a.item_id);
+  if (!own.length) return 'released_other_item';
+  if (own.some((r) => r.warehouse_id !== a.warehouse_id)) return 'released_other_warehouse';
+  const total = (part: readonly Row[], of: (row: Row) => StockDecimal) =>
+    part.reduce((sum, r) => sum.plus(of(r)), z);
+  const quantity = (r: Row) => d(r.qty_delta);
+  const issued = total(
+    own.filter((r) => quantity(r).sign < 0),
+    quantity,
+  );
+  if (!own.some((r) => quantity(r).sign > 0)) return 'released_reversal_missing';
+  if (total(own, quantity).sign !== 0) return 'released_reversal_partial';
+  if (!qtyEqual(issued.neg(), d(a.realized_qty))) return 'released_quantity_mismatch';
+  return total(own, valueOf).sign === 0 ? null : 'released_value_left';
+}
+
+const wasRealized = (a: Accrual) =>
+  a.realized_value !== null || a.realized_entry_id !== null || a.realized_qty !== null;
+
+function refuseUnlessUndone(a: Accrual, basis: DraftBasis, valueOf?: (row: Row) => StockDecimal) {
+  const reason = undoneIssueRefusal(
+    a,
+    basis.entries.find((e) => e.id === a.realized_entry_id),
+    basis.ledger.filter((r) => r.entry_id === a.realized_entry_id),
+    valueOf,
+  );
+  if (reason) throw new DraftError('unsupported_history', reason);
 }
 
 function replayItem(
@@ -426,13 +479,9 @@ function replayItem(
           a.realized_value !== null &&
           a.realized_at !== null,
       );
-    } else {
-      // TODO(handoff): cancelling a booking issue now releases its estimate and keeps the realized
-      // fields, so an item with such history always refuses here. Decide the rule before a real
-      // capture. See minion-meta proposals/2026-12-07-hub-audited-historical-stock-cost-restatement.md.
-      supported(
-        a.realized_value === null && a.realized_entry_id === null && a.realized_qty === null,
-      );
+    } else if (wasRealized(a)) {
+      supported(a.status === 'released');
+      refuseUnlessUndone(a, basis, (r) => revised.get(r.id)!.value);
     }
     const created = instant(a.created_at);
     if (created < receiptAt) continue;
@@ -473,6 +522,9 @@ export function deriveStockCostReplay(scope: readonly DraftScope[], basis: Draft
   const changes: DraftChange[] = [],
     dates = new Set<string>();
   try {
+    // First, so an incomplete undo is refused with its own reason.
+    for (const a of basis.accruals)
+      if (a.status === 'released' && wasRealized(a)) refuseUnlessUndone(a, basis);
     const closure = validateStockCostSourceClosure(basis);
     for (const item of scope) replayItem(basis, closure, item, changes, dates);
   } catch (e) {

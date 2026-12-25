@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DraftBasis, DraftScope } from './stock-cost-restatement-draft.logic';
-import { deriveStockCostReplay } from './stock-cost-replay.logic';
+import { deriveStockCostReplay, undoneIssueRefusal } from './stock-cost-replay.logic';
 import { stockDecimal } from './stock-exact-decimal';
 import { totalOperationalIssue } from './stock-cost-operational';
 
@@ -186,6 +186,110 @@ describe('deterministic stock replay v4', () => {
     expect(
       deriveStockCostReplay([scope], { ...basis, ledger: [...basis.ledger].reverse() }),
     ).toEqual(replay);
+  });
+
+  const undone = () => {
+    const basis = history();
+    basis.accruals[0] = { ...basis.accruals[0], status: 'released', released_at: date(4) };
+    return basis;
+  };
+
+  it('counts a released accrual as zero when its issue was cancelled in full', () => {
+    const rows = deriveStockCostReplay([scope], undone()).changes;
+    expect(rows).toEqual(deriveStockCostReplay([scope], history()).changes);
+    // Issue and reversal cancel out as restated too, and the realized value stays as history.
+    expect(rows.filter((r) => ['2', '5'].includes(r.key)).map((r) => r.after[0])).toEqual([
+      '-40',
+      '40',
+    ]);
+    expect(rows.find((r) => r.kind === 'accrual')?.after).toEqual(['20', '40', '20']);
+  });
+
+  it('keeps an undone issue at zero when the same booking is completed again', () => {
+    const basis = history();
+    const again = { ...basis.entries[1], id: 'again', status: 'submitted' };
+    const replay = deriveStockCostReplay([scope], {
+      ...basis,
+      entries: [
+        ...basis.entries,
+        { ...again, created_at: date(8), posted_at: date(8), updated_at: date(8) },
+      ],
+      lines: [...basis.lines, { ...basis.lines[1], id: 'line6', entry_id: 'again' }],
+      ledger: [
+        ...basis.ledger,
+        { ...basis.ledger[1], id: '8', entry_id: 'again', posted_at: date(8), qty_after: '7' },
+      ],
+      bins: basis.bins.map((b) => (b.warehouse_id === origin ? { ...b, qty: '7' } : b)),
+      accruals: [{ ...basis.accruals[0], realized_entry_id: 'again', realized_at: date(8) }],
+    });
+    const value = (id: string) =>
+      replay.changes.find((r) => r.kind === 'ledger' && r.key === id)?.after[0];
+    expect(['2', '5', '8'].map(value)).toEqual(['-40', '40', '-40']);
+  });
+
+  const row = (id: string, patch: Partial<DraftBasis['ledger'][number]>) => (b: DraftBasis) => ({
+    ...b,
+    ledger: b.ledger.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+  });
+  const accrual = (patch: Partial<DraftBasis['accruals'][number]>) => (b: DraftBasis) => ({
+    ...b,
+    accruals: b.accruals.map((a) => ({ ...a, ...patch })),
+  });
+  const issue = (patch: Partial<DraftBasis['entries'][number]>) => (b: DraftBasis) => ({
+    ...b,
+    entries: b.entries.map((e) => (e.id === 'issue' ? { ...e, ...patch } : e)),
+  });
+  it.each<[string, string, (b: DraftBasis) => DraftBasis]>([
+    [
+      'no reversal',
+      'released_reversal_missing',
+      (b) => ({ ...b, ledger: b.ledger.filter((r) => r.id !== '5') }),
+    ],
+    ['a partial reversal', 'released_reversal_partial', row('5', { qty_delta: '1' })],
+    ['a reversal elsewhere', 'released_other_warehouse', row('5', { warehouse_id: destination })],
+    [
+      'an accrual of another warehouse',
+      'released_other_warehouse',
+      accrual({ warehouse_id: destination }),
+    ],
+    [
+      'an issue of another item',
+      'released_other_item',
+      (b) => row('5', { item_id: 'sibling' })(row('2', { item_id: 'sibling' })(b)),
+    ],
+    ['another quantity', 'released_quantity_mismatch', accrual({ realized_qty: '1' })],
+    ['a posted value left over', 'released_value_left', row('5', { value_delta: '19.99' })],
+    ['an issue still posted', 'released_no_cancelled_issue', issue({ status: 'submitted' })],
+    ['a cancelled receipt', 'released_no_cancelled_issue', issue({ type: 'receipt' })],
+    ['an issue of another booking', 'released_no_cancelled_issue', issue({ source_id: 'other' })],
+    ['an issue of another source', 'released_no_cancelled_issue', issue({ source_kind: 'pos' })],
+    [
+      'an unknown issue',
+      'released_no_cancelled_issue',
+      accrual({ realized_entry_id: 'not-captured' }),
+    ],
+    ['no issue id', 'released_no_cancelled_issue', accrual({ realized_entry_id: null })],
+    ['no realized quantity', 'released_no_cancelled_issue', accrual({ realized_qty: null })],
+    ['no realized value', 'released_no_cancelled_issue', accrual({ realized_value: null })],
+    ['no realized time', 'released_no_cancelled_issue', accrual({ realized_at: null })],
+    ['no release time', 'released_no_cancelled_issue', accrual({ released_at: null })],
+  ])('refuses a released accrual with %s', (_case, reason, change) => {
+    const run = () => deriveStockCostReplay([scope], change(undone()));
+    expect(run).toThrow(expect.objectContaining({ code: 'unsupported_history', reason }));
+  });
+
+  it('refuses a restated value left over, and realized fields on an open accrual', () => {
+    const basis = undone();
+    const rows = basis.ledger.filter((r) => r.entry_id === 'issue');
+    const refusal = (restated: string[]) =>
+      undoneIssueRefusal(basis.accruals[0], basis.entries[1], rows, (r) =>
+        stockDecimal(restated[rows.indexOf(r)]),
+      );
+    expect(refusal(['-40', '40'])).toBeNull();
+    expect(refusal(['-40', '39.9999'])).toBe('released_value_left');
+    expect(() => deriveStockCostReplay([scope], accrual({ status: 'open' })(basis))).toThrow(
+      'unsupported_history',
+    );
   });
 
   it('refuses different ordinals, unsupported replacement, anonymous counts, and even tiny source quantity changes', () => {

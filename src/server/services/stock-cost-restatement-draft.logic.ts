@@ -103,6 +103,7 @@ export type DraftBasis = {
     realized_qty: string | null;
     created_at: string;
     realized_at: string | null;
+    released_at?: string | null;
   }[];
   links: {
     object_id: string;
@@ -146,6 +147,15 @@ export type DraftBasis = {
   timezone: string | null;
 };
 
+export type ReleasedAccrualRefusal =
+  | 'released_no_cancelled_issue'
+  | 'released_reversal_missing'
+  | 'released_reversal_partial'
+  | 'released_other_item'
+  | 'released_other_warehouse'
+  | 'released_quantity_mismatch'
+  | 'released_value_left';
+
 export class DraftError extends Error {
   constructor(
     public readonly code:
@@ -157,9 +167,11 @@ export class DraftError extends Error {
       | 'key_reuse'
       | 'reader_coverage'
       | 'unsupported_history'
+      | 'unfinished_stock_work'
       | 'cost_conflict',
+    public readonly reason?: ReleasedAccrualRefusal,
   ) {
-    super(code);
+    super(reason ? `${code}: ${reason}` : code);
   }
 }
 

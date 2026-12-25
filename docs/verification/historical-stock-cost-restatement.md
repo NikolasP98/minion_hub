@@ -33,20 +33,20 @@ The replay supports the reviewed single-incoming-leg receipt per item, ordinary 
 
 Before activation, ordinary stock and source writing remains available. The source latch freezes the review basis while stage or activation is in progress. The stock gate fences normal stock writes and is acquired before checking active markers. The parent guard resolves item references from entry lines and ledger rows using the parent row's tenant and entry IDs. Its existing non-superuser migration owner has unfiltered reads on those tables and the active marker. The guard fails closed if its own reads are RLS-filtered. It does not use the caller's scope to resolve a parent, mutate the tenant GUC, change ACLs, or turn off RLS.
 
-After activation, scoped row and bin writes require the current `app_ledger` projection marker. Active ledger UPDATE and DELETE still refuse. For parents carrying active items, the current writer can create, edit or delete a draft and submit it normally. A posted parent cannot be deleted, moved or reclassified. The normal submitted-to-cancelled transition changes status and update time and appends compensation. An active comparison cannot be relabeled through a new count link. Checkpoint-enabled cancellation and imported-count registration on activated scope are outside this contract. Keep real checkpoint flags off. Mixed-item parents inherit the guard if any linked item is active.
+After activation, scoped row and bin writes require the current `app_ledger` projection marker. Active ledger UPDATE and DELETE still refuse. For parents carrying active items, the current writer can create, edit or delete a draft, submit it normally, and cancel it. A draft can only be cancelled when it has no ledger row and nothing but status and update time changes; a cancelled draft cannot return. A posted parent cannot be deleted, moved or reclassified. The normal submitted-to-cancelled transition changes status and update time and appends compensation. An active comparison cannot be relabeled through a new count link. Checkpoint-enabled cancellation and imported-count registration on activated scope are outside this contract. Keep real checkpoint flags off. Mixed-item parents inherit the guard if any linked item is active.
 
 Actual `anon`, `authenticated`, `service_role`, current `app_ledger`, migration owner, and older direct sessions still need native qualification. Database-owner DDL, TRUNCATE, trigger-disabled work, destructive seeds/sweeps and long-lived snapshots are excluded. Pin or drain them. Current web and Netcup work must include queued retries, still-reachable revisions and all dispatch targets. The signed pin binds release, coverage, process observations and expiry. It does not certify what is actually deployed.
 
 `activateStockCostRestatement` still requires a current matching pin before it can return an existing operation or admit a new one. For a lost response, `readCommittedStockCostActivation` is a separate server-only primitive. It takes the original key and digests with a current real owner context. It checks fresh scope/authority and rejects simulation before reading the actor-bound immutable journal in a read-only transaction. It never starts, retries, invalidates caches or accepts an expired pin for execution. A null means only that the committed receipt is not visible to that query. Keep the original key and intent. Do not treat a missing receipt as proof that a write failed.
 
-## Open before a first activation
+## Undone bookings and queued work
 
-- Cancelling a booking issue releases its estimate but keeps the realized fields. Replay refuses an item with that history as `unsupported_history`.
-- The parent guard refuses `draft` to `cancelled` for an entry with a restated item. Undoing a completion and correcting a booked service both use that step.
-- Estimates queued in `stock_work_intents` are outside the v4 capture. The queue must be empty at capture and at activation.
-- The `stock.items` dataset values stock at the operational rate, not as posted.
+The owner decided these rules on 24 Dec 2026. The full text is in minion-meta `specs/2026-12-07-hub-historical-stock-cost-restatement-spec.md`, rules R1 to R4.
 
-The decisions belong in minion-meta `proposals/2026-12-07-hub-audited-historical-stock-cost-restatement.md`.
+- **Undone bookings.** Undoing a completion can leave an accrual `released` with its realized fields. Replay counts it as zero when its own booking's issue was cancelled and the issue and reversal sum to exactly zero in quantity, posted value and restated value, in the accrual's warehouse and item. Otherwise it refuses with `unsupported_history` and a `released_*` reason. Stock has no lot field.
+- **Queued work.** Capture, stage and activation refuse with `unfinished_stock_work` while `stock_work_intents` holds a `pending` or `blocked` row for the organization. `pending` includes failed attempts waiting for a retry. The check runs under the stock lock and the source freeze.
+- **New work during a restatement.** Producers wait for the freeze before they read the rates of an estimate, so a later estimate uses the new rate. The queue table refuses a writer that does not wait with `55P03`. Finishing queued work is never refused by that gate.
+- **Datasets.** `stock.items` reads the as-posted report view.
 
 ## Before executing with Home
 

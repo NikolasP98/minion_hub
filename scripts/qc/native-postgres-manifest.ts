@@ -1491,6 +1491,22 @@ export const NATIVE_POSTGRES_MANIFEST = {
       ],
     },
     {
+      file: 'src/server/services/stock-cost-restatement-rules.sql.integration.test.ts',
+      minimumAssertions: 9,
+      exactAssertions: true,
+      requiredBehaviors: [
+        'R1: undone bookings counts an undone visit as zero, and still does when a visit is completed again',
+        'R1: undone bookings refuses the capture when the released visit points at an issue that still counts',
+        'R2: cancelling after an activation undoes a completion that left a draft, and one that issued stock',
+        'R2: cancelling after an activation corrects a booked service whose completion left a draft, and one that issued stock',
+        'R2: cancelling after an activation keeps every other change of a restated entry blocked',
+        'R3: queued stock work refuses capture, staging and activation while work is unfinished, per organization',
+        'R3: queued stock work a booking made during an activation waits for it and queues its estimate at the new rate',
+        'R3: queued stock work an activation cannot pass a booking that is queued but not committed yet',
+        'R4: the stock.items dataset keeps its as-posted value after an activation',
+      ],
+    },
+    {
       file: 'src/server/services/stock-corrections.sql.integration.test.ts',
       minimumAssertions: 21,
       exactAssertions: true,

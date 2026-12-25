@@ -323,9 +323,6 @@ export async function applyBookingCorrectionStockInTx(
             inArray(stkAccruals.id, state.stale),
           ),
         );
-    // TODO(handoff): once an item has an active cost restatement, the parent guard refuses this
-    // draft -> cancelled step (also in undoBookingCompletion, booking-completion.service.ts). Decide before
-    // the first activation. See minion-meta proposals/2026-12-07-hub-audited-historical-stock-cost-restatement.md.
     if (state.draft)
       await tx
         .update(stkEntries)

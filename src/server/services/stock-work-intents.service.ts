@@ -105,6 +105,16 @@ export async function pendingBookingStockBasisInTx(
   return { revision: intent.revision, rows: basis.rows, updatedAt: intent.updatedAt.toISOString() };
 }
 
+/**
+ * Wait for a running cost restatement of this organization, then keep the next one out until this
+ * transaction ends. Take it before reading the rates of an estimate that will be queued: after an
+ * activation the estimate must use the new rate. The database refuses a writer that does not wait.
+ */
+export async function awaitCostRestatementInTx(tx: CoreTx, orgId: string) {
+  await tx.execute(sql`
+    select pg_advisory_xact_lock_shared(hashtextextended('minion:stock-cost-source:v1:' || lower(${orgId}::text),0))`);
+}
+
 /** Caller owns the canonical booking/ticket row. Admission and queue share that transaction. */
 export async function admitStockWorkInTx(
   tx: CoreTx,
@@ -123,6 +133,7 @@ export async function admitStockWorkInTx(
   // Enabling stock later must not admit work for an operation accepted while
   // its stock integration was disabled.
   if (!(await stockWorkEnabledInTx(tx, ctx))) return null;
+  await awaitCostRestatementInTx(tx, ctx.tenantId);
   let failed = false;
   let jobId: string;
   try {
