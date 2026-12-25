@@ -1,3 +1,4 @@
+import { requireGoogleWorkspace } from '$server/services/google-workspace-policy';
 import type { RequestHandler } from '@sveltejs/kit';
 import { json, error } from '@sveltejs/kit';
 import { markOpened } from '$server/services/email-opens.service';
@@ -8,6 +9,7 @@ import { markOpened } from '$server/services/email-opens.service';
  * Personal data — gated by auth only (the user's own opens), no org capability.
  */
 export const POST: RequestHandler = async ({ locals, request }) => {
+  requireGoogleWorkspace('gmail');
   if (!locals.user) throw error(401, 'Authentication required');
   const body = (await request.json().catch(() => ({}))) as { gmailMessageId?: unknown };
   const gmailMessageId = typeof body.gmailMessageId === 'string' ? body.gmailMessageId : '';

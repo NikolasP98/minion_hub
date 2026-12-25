@@ -1,6 +1,8 @@
 import type { PageServerLoad } from './$types';
 import { redirect } from '@sveltejs/kit';
+import type { WorkspaceAvailability } from '$lib/services/workspace-availability';
 import { listOpenedIds } from '$server/services/email-opens.service';
+import { googleWorkspaceAvailability } from '$server/services/google-workspace-policy';
 
 // Phase 2B PR-2: server load returns identity only. The feed is fetched
 // client-side via `getFeedToday()` once the WS connection is up. Server
@@ -13,6 +15,7 @@ export interface MyAgentIdentity {
   greeting: string;
   /** Gmail message ids the user has opened in the hub (cross-device open state). */
   openedIds: string[];
+  workspace: WorkspaceAvailability;
 }
 
 export const load: PageServerLoad = async ({ locals, depends }) => {
@@ -25,11 +28,13 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
   const firstName = userName.trim().split(/\s+/)[0] || userName;
 
   // Cross-device "opened" set; best-effort (a DB hiccup must not blank the page).
-  const openedIds = await listOpenedIds(locals.user.id).catch(() => []);
+  const workspace = googleWorkspaceAvailability();
+  const openedIds = workspace.gmail ? await listOpenedIds(locals.user.id).catch(() => []) : [];
 
   return {
     userName,
     greeting: `Good to see you, ${firstName}.`,
     openedIds,
+    workspace,
   } satisfies MyAgentIdentity;
 };
