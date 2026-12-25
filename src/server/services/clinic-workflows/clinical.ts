@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { clinicLocalIso } from '$lib/clinic/values';
 import { examSchema } from './exam';
+import { repeatedRecordsSchema } from './repeated-records';
 
 export const clinicRole = z.enum([
   'doctor',
@@ -34,6 +35,7 @@ const noteSchema = z.object({
   examination: text,
   measures: examSchema.optional(),
   diagnosis: text,
+  repeated: repeatedRecordsSchema.optional(),
   treatmentPlan: text,
 });
 const consultationSchema = noteSchema.extend({ profile: key, finalized: z.boolean() });
@@ -168,10 +170,14 @@ export function evolveClinical(
       ...command.note,
       measures: command.note.measures ?? previous?.measures,
       history: command.note.retireHistory ? '' : command.note.history || previous?.history || '',
+      repeated: command.note.repeated
+        ? { ...previous?.repeated, ...command.note.repeated }
+        : previous?.repeated,
       profile: previous?.profile ?? actor.profile,
       finalized: command.type === 'correction' || command.finish,
     };
-    if (next.finalized && !next.diagnosis) return reject('diagnosis');
+    if (next.finalized && !next.diagnosis && !next.repeated?.diagnoses?.length)
+      return reject('diagnosis');
     if (isCorrection && previous)
       state.corrections.push({
         reason: command.reason,

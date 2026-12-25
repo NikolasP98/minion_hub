@@ -9,6 +9,14 @@
 
   import ExamFields from './ExamFields.svelte';
   import PaperEntries from './PaperEntries.svelte';
+  import RepeatedRecords from './RepeatedRecords.svelte';
+  const groups = [
+    'allergies',
+    'nutrition',
+    'hospitalizations',
+    'substanceUse',
+    'diagnoses',
+  ] as const;
 
   let {
     selected,
@@ -28,6 +36,8 @@
         ? m.clinic_flow_print_historical()
         : m.clinic_flow_print_commercial(),
   );
+  // TODO(handoff): Verify original filing layouts and reference placement
+  // against approved source exemplars. See the clinic parity proposal.
   type Line = { id: string; label: string; qty: number; amount: string };
   const money = (cents: number) => formatMoney(cents / 100, 'PEN');
   const columns: DataColumn<Line>[] = [
@@ -70,6 +80,9 @@
       <dd>{visit.treatmentPlan}</dd>
     </dl>
     <ExamFields measures={visit.measures} readonly />
+    {#each groups as group (group)}
+      <RepeatedRecords {group} records={visit.repeated} readonly />
+    {/each}
     {#each selected.body.initialProcedures as procedure}<p>
         {m.clinic_flow_record_procedure()} · {clinicDate(procedure.at)} · {procedure.reference}
       </p>{/each}
@@ -114,6 +127,12 @@
         {m.clinic_flow_correct()} · {correction.reason}
       </p>{/each}
   {:else if selected.domain === 'commercial' && summary}
+    {@const labels = new Map(selected.body.lines.map((line) => [line.id, line.label]))}
+    {@const allocations = new Map(
+      selected.body.payments.flatMap((payment) =>
+        payment.allocations.map((part) => [part.id, part.line] as const),
+      ),
+    )}
     {#if choice.variant === 'case'}
       <DataTable
         ariaLabel={title}
@@ -139,7 +158,7 @@
       <p>{clinicDate(payment.at)} · {payment.method} · {money(payment.received)}</p>
       {#each payment.allocations as part (part.id)}<p>
           {m.clinic_flow_sale_line()}
-          {part.line} · {money(part.amount)}
+          {labels.get(part.line) ?? part.line} · {money(part.amount)}
         </p>{/each}
     {/each}
     {#each choice.variant === 'case' ? selected.body.movements : choice.variant === 'movement' ? selected.body.movements.slice(choice.entry, choice.entry + 1) : [] as movement}
@@ -148,11 +167,15 @@
           ? m.clinic_flow_refund()
           : m.clinic_flow_reverse()} · {movement.reason}
       </p>
-      {#each movement.allocations as part}<p>{part.allocation} · {money(part.amount)}</p>{/each}
+      {#if movement.method}<p>{m.pos_clinic_allocation_method()} · {movement.method}</p>{/if}
+      {#each movement.allocations as part (part.allocation)}
+        {@const line = allocations.get(part.allocation) ?? part.allocation}
+        <p>{labels.get(line) ?? line} · {money(part.amount)}</p>
+      {/each}
     {/each}
     {#if choice.variant === 'case'}
       {#each selected.body.closedLines as line}<p>
-          {m.clinic_flow_voided()} · {line.id} · {line.reason}
+          {m.clinic_flow_voided()} · {labels.get(line.id) ?? line.id} · {line.reason}
         </p>{/each}
       {#each selected.body.followUps as followUp}<p>
           {m.clinic_flow_follow_up()} · {clinicDate(followUp.at)} · {followUp.status} · {followUp.result}

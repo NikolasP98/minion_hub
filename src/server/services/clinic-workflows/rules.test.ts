@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { workflowForm } from './form';
 import { examSchema } from './exam';
-import { evolveClinical, newClinical } from './clinical';
+import { clinicalCommand, evolveClinical, newClinical } from './clinical';
 import { evolveCommercial, balances, newCommercial } from './commercial';
 import { evolveHistory, newHistory } from './history';
 
@@ -29,6 +29,53 @@ const note = {
   diagnosis: 'Recorded assessment',
   treatmentPlan: 'Review',
 };
+
+it('preserves repeated clinical entries through draft and correction with an explicit group removal', () => {
+  const fields = new FormData();
+  fields.set('command', 'consultation');
+  fields.set('visitReason', 'Fixture');
+  fields.set('at', now);
+  fields.set('finish', 'true');
+  for (const [group, rows] of Object.entries({
+    allergies: [
+      { substance: 'Material A', reaction: 'Reaction A', severity: '', observation: '' },
+      { substance: 'Material B', reaction: 'Reaction B', severity: 'Recorded', observation: '' },
+    ],
+    diagnoses: [
+      { description: 'Recorded assessment', code: 'Fixture code', type: '', observation: '' },
+    ],
+  })) {
+    fields.set(`repeated_${group}`, '1');
+    for (const row of rows) {
+      for (const [column, value] of Object.entries(row))
+        fields.append(`repeated_${group}_${column}`, value);
+    }
+  }
+  const parsed = clinicalCommand.parse(workflowForm(fields));
+  const saved = evolveClinical(newClinical(), parsed, doctor, now);
+  expect(saved.consultation?.repeated?.allergies?.map((row) => row.substance)).toEqual([
+    'Material A',
+    'Material B',
+  ]);
+  expect(saved.consultation?.repeated?.diagnoses?.[0]?.code).toBe('Fixture code');
+  const corrected = evolveClinical(
+    saved,
+    {
+      type: 'correction',
+      reason: 'Duplicate entry',
+      note: { ...note, repeated: { allergies: [] } },
+    },
+    doctor,
+    now,
+  );
+  expect(corrected.consultation?.repeated?.allergies).toEqual([]);
+  expect(corrected.consultation?.repeated?.diagnoses).toEqual(
+    saved.consultation?.repeated?.diagnoses,
+  );
+  expect(corrected.corrections[0]?.previous.repeated?.allergies).toHaveLength(2);
+  fields.append('repeated_allergies_reaction', 'Unmatched field');
+  expect(() => workflowForm(fields)).toThrow('invalid');
+});
 
 it('attests the treating clinician, preserves a prior history on blank fields and corrects only with a reason', () => {
   const saved = evolveClinical(
@@ -168,6 +215,32 @@ it('requires an unchanged quoted price, exact allocation splits, and bounded ref
     }),
   ).toThrow();
   const sale = evolveCommercial(offered, prepare, 'closer', now, policy);
+  const voidFields = new FormData();
+  voidFields.set('command', 'void');
+  voidFields.set('reason', 'Fixture cancellation');
+  voidFields.append('line', 'one');
+  voidFields.append('line', 'two');
+  const voidBoth = workflowForm(voidFields);
+  expect(voidBoth).toEqual({ type: 'void', reason: 'Fixture cancellation', lines: ['one', 'two'] });
+  expect(
+    evolveCommercial(
+      sale,
+      { type: 'void', reason: 'Fixture cancellation', lines: ['one', 'two'] },
+      'cashier',
+      now,
+      policy,
+    ).closedLines.map((line) => line.id),
+  ).toEqual(['one', 'two']);
+  expect(() =>
+    evolveCommercial(
+      sale,
+      { type: 'void', reason: 'Fixture cancellation', lines: ['one', 'missing'] },
+      'cashier',
+      now,
+      policy,
+    ),
+  ).toThrow('void');
+  expect(sale.lines.every((line) => line.active)).toBe(true);
   const payment = {
     type: 'payment' as const,
     id: 'p1',

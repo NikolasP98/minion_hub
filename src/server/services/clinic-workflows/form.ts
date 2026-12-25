@@ -1,5 +1,6 @@
 import { reject } from './clinical';
 import { examFields } from '$lib/clinic/exam-fields';
+import { repeatedGroups } from '$lib/clinic/repeated-records';
 
 /** Today's clinic forms enter local time in Lima. Documentary dates are kept
  * as dates and never filled with midnight when the paper omits the time. */
@@ -29,7 +30,22 @@ export function workflowForm(fields: FormData) {
   );
   switch (type) {
     case 'consultation':
-    case 'correction':
+    case 'correction': {
+      const repeated = Object.fromEntries(
+        Object.entries(repeatedGroups).flatMap(([group, columns]) => {
+          if (!fields.has(`repeated_${group}`)) return [];
+          const values = columns.map((column) => list(`repeated_${group}_${column}`));
+          const count = values[0]?.length ?? 0;
+          if (count > 30 || values.some((column) => column.length !== count))
+            return reject('invalid');
+          const rows = Array.from({ length: count }, (_, index) =>
+            Object.fromEntries(
+              columns.map((column, position) => [column, values[position]?.[index] ?? '']),
+            ),
+          ).filter((row) => Object.values(row).some(Boolean));
+          return [[group, rows]];
+        }),
+      );
       return {
         type,
         finish: value('finish') === 'true',
@@ -42,9 +58,11 @@ export function workflowForm(fields: FormData) {
           examination: value('examination'),
           measures,
           diagnosis: value('diagnosis'),
+          repeated: Object.keys(repeated).length ? repeated : undefined,
           treatmentPlan: value('treatmentPlan'),
         },
       };
+    }
     case 'schedule':
       return { type, id, at };
     case 'reschedule':

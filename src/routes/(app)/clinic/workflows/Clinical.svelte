@@ -10,6 +10,9 @@
 
   type Selected = Extract<NonNullable<PageData['selected']>, { domain: 'clinical' }>;
   import ExamFields from './ExamFields.svelte';
+  import RepeatedRecords from './RepeatedRecords.svelte';
+  const antecedentGroups = ['allergies', 'nutrition', 'hospitalizations', 'substanceUse'] as const;
+  const recordGroups = [...antecedentGroups, 'diagnoses'] as const;
 
   let {
     selected,
@@ -92,6 +95,12 @@
           ]}
         />
         <Checkbox name="retireHistory" label={m.clinic_flow_retire_history()} />
+        {#key selected.revision}
+          {#each antecedentGroups as group (group)}<RepeatedRecords
+              {group}
+              records={visit?.repeated}
+            />{/each}
+        {/key}
       </div>
       <div hidden={step !== 3 && step !== 5}>
         <Fields
@@ -123,6 +132,10 @@
             },
           ]}
         />
+        {#key selected.revision}<RepeatedRecords
+            group="diagnoses"
+            records={visit?.repeated}
+          />{/key}
       </div>
       {#if step === 5}<p>{m.clinic_flow_review_consultation()}</p>{/if}
       <div class="flex flex-wrap gap-2">
@@ -149,6 +162,9 @@
       {#if value}<p>{value}</p>{/if}
     {/each}
     <ExamFields measures={visit.measures} readonly />
+    {#each recordGroups as group (group)}
+      <RepeatedRecords {group} records={visit.repeated} readonly />
+    {/each}
     {#each selected.body.corrections as correction}
       <p>{clinicDate(correction.at)} · {correction.reason}</p>
       <details>
@@ -202,6 +218,11 @@
         ]}
       >
         <Checkbox name="retireHistory" label={m.clinic_flow_retire_history()} />
+        {#key selected.revision}
+          {#each recordGroups as group (group)}
+            <RepeatedRecords {group} records={visit.repeated} />
+          {/each}
+        {/key}
         <ExamFields measures={visit.measures} />
       </Command>
     </Card>
