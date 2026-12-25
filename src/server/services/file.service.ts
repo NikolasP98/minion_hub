@@ -12,6 +12,7 @@ import { eq, and, desc, sql } from 'drizzle-orm';
 import { files } from '@minion-stack/db/pg';
 import { cached, invalidateTags, keys, tags } from '@minion-stack/cache';
 import { newId } from '$server/db/utils';
+import { getOrgTransactionDb } from '$server/db/pg-client';
 import { withOrgCore, withOrgCoreTransaction, type CoreTx } from '$server/db/with-org-core';
 import { resolveCommittedBrowserCapabilities } from './rbac.service';
 import { getStorage } from '$server/storage/blob';
@@ -232,7 +233,7 @@ export async function streamClinicalFile(
   // upstream fetch. The request's initial CRM scope remains a ceiling.
   try {
     requireAccessIdentity(ctx, admitted);
-    const allowed = await ctx.db.transaction(
+    const allowed = await getOrgTransactionDb(ctx.db).transaction(
       async (tx) => {
         const fresh = await resolveCommittedBrowserCapabilities(
           tx,

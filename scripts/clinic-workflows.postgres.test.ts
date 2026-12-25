@@ -16,6 +16,8 @@ import {
   runWorkflow,
 } from '../src/server/services/clinic-workflows/service';
 import * as coreContext from '../src/server/auth/core-ctx';
+import { getCoreDb } from '../src/server/db/pg-client';
+import * as pgPool from '../src/server/db/pg-pool';
 import { runWithRequestCapabilities } from '../src/server/auth/effective-authority';
 import { s3Driver } from '../src/server/storage/drivers/s3';
 import { GET as rawFile } from '../src/routes/api/files/[id]/raw/+server';
@@ -861,7 +863,26 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
   }, 20_000);
 
   it('rechecks committed CRM authority at delivery and retains the request ceiling', async () => {
-    const auth = vi.spyOn(coreContext, 'getCoreCtx').mockResolvedValue(scope(doctor, legacyOrg));
+    const generalSql: string[] = [];
+    const transactionSql: string[] = [];
+    const general = postgres(url!, {
+      ...pgPool.PG_WIRE_OPTIONS,
+      max: 1,
+      debug: (_connection, query) => generalSql.push(query),
+    });
+    const dedicated = postgres(url!, {
+      ...pgPool.PG_WIRE_OPTIONS,
+      max: 1,
+      debug: (_connection, query) => transactionSql.push(query),
+    });
+    // Inject the owned physical clients at the pool boundary. The route uses
+    // the real managed Drizzle handle and the production adapter selection.
+    const generalPool = vi.spyOn(pgPool, 'getPgClient').mockReturnValue(general);
+    const rlsPool = vi.spyOn(pgPool, 'getRlsPgClient').mockReturnValue(dedicated);
+    const auth = vi.spyOn(coreContext, 'getCoreCtx').mockResolvedValue({
+      ...scope(doctor, legacyOrg),
+      db: getCoreDb(),
+    });
     const sign = vi
       .spyOn(s3Driver, 'getSignedUrl')
       .mockResolvedValue('https://storage.invalid/fixture');
@@ -900,6 +921,13 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
             await setOwner(cashier);
           },
         },
+        {
+          name: 'unchanged clinical access delivers on the dedicated pool',
+          before: true,
+          owner: doctor,
+          after: async () => {},
+          allowed: true,
+        },
       ]) {
         await update(true, scenario.before);
         await setOwner(scenario.owner);
@@ -909,9 +937,21 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
         );
         expect(admitted?.capabilities.can('crm', 'view')).toBe(true);
         const cancel = vi.fn();
+        let delivery = 0;
         const fetchBlob = vi.fn<typeof fetch>().mockImplementationOnce(async () => {
           await scenario.after();
-          return new Response(new ReadableStream({ cancel }));
+          delivery = transactionSql.length;
+          return new Response(
+            new ReadableStream({
+              start(controller) {
+                if (scenario.allowed) {
+                  controller.enqueue(new TextEncoder().encode('synthetic PDF bytes'));
+                  controller.close();
+                }
+              },
+              cancel,
+            }),
+          );
         });
         const response = await runWithRequestCapabilities(
           {
@@ -926,16 +966,24 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
               fetch: fetchBlob,
             } as unknown as Parameters<typeof rawFile>[0]),
         );
-        expect(response.status, scenario.name).toBe(404);
+        expect(response.status, scenario.name).toBe(scenario.allowed ? 200 : 404);
         expect(response.headers.has('location')).toBe(false);
         expect(fetchBlob).toHaveBeenCalledOnce();
-        expect(cancel).toHaveBeenCalledOnce();
+        expect(cancel).toHaveBeenCalledTimes(scenario.allowed ? 0 : 1);
+        const finalQueries = transactionSql.slice(delivery);
+        expect(finalQueries[0]).toMatch(/^begin\b/i);
+        expect(finalQueries).toContain('set transaction isolation level repeatable read read only');
+        if (scenario.allowed) {
+          expect(finalQueries.some((query) => query.includes("set_config('role'"))).toBe(true);
+          expect(await response.text()).toBe('synthetic PDF bytes');
+        }
         expect(
           await db`select 1 from clinic_cutover.legacy_file_grants
           where org_id=${legacyOrg} and file_id=${legacyFile} and profile_id=${doctor}`,
         ).toHaveLength(1);
       }
-      expect(sign.mock.calls.map(([, ttl]) => ttl)).toEqual([60, 60, 60]);
+      expect(sign.mock.calls.map(([, ttl]) => ttl)).toEqual([60, 60, 60, 60]);
+      expect(generalSql).toEqual([]);
     } finally {
       await update(true, false);
       await setOwner(doctor);
@@ -943,6 +991,9 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
         where org_id=${legacyOrg} and file_id=${legacyFile} and profile_id=${doctor}`;
       auth.mockRestore();
       sign.mockRestore();
+      generalPool.mockRestore();
+      rlsPool.mockRestore();
+      await Promise.all([general.end(), dedicated.end()]);
     }
   }, 20_000);
 
