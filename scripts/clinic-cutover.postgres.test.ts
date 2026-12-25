@@ -3,7 +3,12 @@ import { readFileSync } from 'node:fs';
 import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import * as pgSchema from '@minion-stack/db/pg';
-import { closeArrival, registerArrival } from '../src/server/services/clinic-reception';
+import {
+  closeArrival,
+  loadReception,
+  registerArrival,
+} from '../src/server/services/clinic-reception';
+import { listClinicAllocations } from '../src/server/services/clinic-allocations';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { archiveClinicSnapshot } from './bp-cutover-archive';
 import { allocationTargetWitness, changeClinicAllocationRelease } from './bp-cutover-release';
@@ -234,6 +239,21 @@ describe.skipIf(!url)('clinic cutover migrations on disposable PostgreSQL', () =
     }
     expect(await changeClinicAllocationRelease(db, publish)).toMatchObject({ replayed: false });
     expect(await changeClinicAllocationRelease(db, publish)).toMatchObject({ replayed: true });
+    const scoped = { db: drizzle(db, { schema: pgSchema }), tenantId: ORG, profileId: authorized };
+    expect(await listClinicAllocations(scoped, ticket)).toEqual([
+      expect.objectContaining({
+        sourceLine: '2',
+        installment: false,
+        lineLabel: 'Synthetic line',
+        planTitle: null,
+      }),
+    ]);
+    expect(await listClinicAllocations(scoped, installment)).toEqual([
+      expect.objectContaining({ sourceLine: '6', installment: true, planTitle: 'Synthetic plan' }),
+    ]);
+    expect(
+      await listClinicAllocations({ ...scoped, tenantId: other, profileId: denied }, installment),
+    ).toEqual([]);
     expect(
       await asUser(
         ORG,
@@ -360,6 +380,35 @@ describe.skipIf(!url)('clinic cutover migrations on disposable PostgreSQL', () =
       set status='withdrawn',closed_by=${authorized},closed_at=now() where id=${arrival} returning id`,
       ),
     ).toHaveLength(0);
+  });
+  it('finds an exact document only within authorized reception and CRM scope', async () => {
+    const party = randomUUID();
+    const foreignParty = randomUUID();
+    const crossLink = randomUUID();
+    await db`insert into public.parties values (${party},${ORG},'SYN-044'),(${foreignParty},${other},'SYN-044')`;
+    await db`update public.crm_contacts set party_id=${party},owner_id=${authorized},display_name='Synthetic arrival'
+      where id=${contact}`;
+    await db`insert into public.crm_contacts(id,org_id,display_name,owner_id,party_id) values
+      (${crossLink},${ORG},'Synthetic invalid link',${authorized},${foreignParty})`;
+    const ctx = {
+      db: drizzle(db, { schema: pgSchema }),
+      tenantId: ORG,
+      profileId: authorized,
+      ownerOnly: true,
+      maySearchDocument: true,
+    };
+    expect((await loadReception(ctx, 'syn-044', 'document')).contacts).toEqual([
+      { id: contact, name: 'Synthetic arrival' },
+    ]);
+    expect((await loadReception(ctx, 'SYN-04', 'document')).contacts).toEqual([]);
+    await expect(
+      loadReception({ ...ctx, maySearchDocument: false }, 'SYN-044', 'document'),
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(
+      loadReception({ ...ctx, profileId: denied }, 'SYN-044', 'document'),
+    ).rejects.toMatchObject({ status: 404 });
+    await db`update public.crm_contacts set owner_id=${denied} where id=${contact}`;
+    expect((await loadReception(ctx, 'SYN-044', 'document')).contacts).toEqual([]);
   });
   it('binds a duplicate arrival key to its acknowledged visit even after closure', async () => {
     const scope = {

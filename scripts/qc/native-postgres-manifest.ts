@@ -43,13 +43,14 @@ export const NATIVE_POSTGRES_MANIFEST = {
   'clinic-postgres': [
     {
       file: 'scripts/clinic-cutover.postgres.test.ts',
-      minimumAssertions: 5,
+      minimumAssertions: 6,
       exactAssertions: true,
       requiredBehaviors: [
         'clinic cutover migrations on disposable PostgreSQL preserves a patientless draft and immutable allocation lines without touching POS',
         'clinic cutover migrations on disposable PostgreSQL exposes only released allocations to the correct tenant and never exposes the archived draft to app roles',
         'clinic cutover migrations on disposable PostgreSQL archives a confirmed payment with a missing allocation and refuses publication',
         'clinic cutover migrations on disposable PostgreSQL isolates arrival records and permits only one terminal transition',
+        'clinic cutover migrations on disposable PostgreSQL finds an exact document only within authorized reception and CRM scope',
         'clinic cutover migrations on disposable PostgreSQL binds a duplicate arrival key to its acknowledged visit even after closure',
       ],
     },

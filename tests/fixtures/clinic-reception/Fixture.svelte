@@ -4,7 +4,7 @@
   import type { ComponentProps } from 'svelte';
 
   type Props = ComponentProps<typeof Reception>;
-  let data: Props['data'] = $state({ arrivals: [] });
+  let data: Props['data'] = $state({ arrivals: [], maySearchDocument: true });
   let form: Props['form'] = $state(null);
   let seen = new Set<string>();
   onMount(() => {

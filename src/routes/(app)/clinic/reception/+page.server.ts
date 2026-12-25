@@ -3,16 +3,30 @@ import { error, fail } from '@sveltejs/kit';
 import { z } from 'zod';
 import { requireDataset } from '$server/auth/dataset-ctx';
 import { fromSameOrigin } from '$server/auth/csrf';
-import { ownerFilter } from '$server/services/rbac.service';
+import { ownerFilter, shouldMaskSensitive } from '$server/services/rbac.service';
 import { closeArrival, loadReception, registerArrival } from '$server/services/clinic-reception';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
 
 const registration = z.object({ id: z.uuid(), contactId: z.uuid() });
 const closure = z.object({ id: z.uuid(), status: z.enum(['attended', 'withdrawn']) });
+const identity = z.discriminatedUnion('mode', [
+  z.object({ mode: z.literal('name'), query: z.string().trim().min(2).max(100) }),
+  z.object({
+    mode: z.literal('document'),
+    query: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z0-9-]{4,30}$/),
+  }),
+]);
 
 async function context(locals: App.Locals) {
   const ctx = await requireDataset(locals, 'crm');
-  return { ...ctx, ownerOnly: Boolean(await ownerFilter(locals, 'crm')) };
+  const [owner, masked] = await Promise.all([
+    ownerFilter(locals, 'crm'),
+    shouldMaskSensitive(locals, 'crm'),
+  ]);
+  return { ...ctx, ownerOnly: Boolean(owner), maySearchDocument: !masked };
 }
 
 async function formInput(event: RequestEvent) {
@@ -24,8 +38,9 @@ async function formInput(event: RequestEvent) {
 
 export const load: PageServerLoad = async ({ locals, request, setHeaders }) => {
   if (request.method === 'GET') setHeaders({ 'cache-control': 'private, no-store' });
-  const { arrivals } = await loadReception(await context(locals), '');
-  return { arrivals };
+  const ctx = await context(locals);
+  const { arrivals } = await loadReception(ctx, '');
+  return { arrivals, maySearchDocument: ctx.maySearchDocument };
 };
 
 export const actions = {
@@ -33,9 +48,9 @@ export const actions = {
   // authority. This search returns existing contacts only (Hub #1626).
   search: async (event) => {
     const { ctx, fields } = await formInput(event);
-    const parsed = z.string().trim().min(2).max(100).safeParse(fields.query);
+    const parsed = identity.safeParse({ ...fields, mode: fields.mode ?? 'name' });
     if (!parsed.success) return fail(400, { invalid: true });
-    const { contacts } = await loadReception(ctx, parsed.data);
+    const { contacts } = await loadReception(ctx, parsed.data.query, parsed.data.mode);
     return { matches: contacts.map((contact) => ({ ...contact, requestId: randomUUID() })) };
   },
   arrive: async (event) => {

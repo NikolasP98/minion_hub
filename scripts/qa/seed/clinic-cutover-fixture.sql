@@ -16,17 +16,21 @@ create table public.organization_members (
   primary key(organization_id,profile_id)
 );
 create table public.crm_contacts (
-  id uuid primary key,org_id text not null,display_name text,owner_id uuid,deleted_at timestamptz,custom_fields jsonb default '{}'::jsonb
+  id uuid primary key,org_id text not null,display_name text,owner_id uuid,deleted_at timestamptz,custom_fields jsonb default '{}'::jsonb,party_id uuid
 );
+create table public.parties (id uuid primary key,org_id text not null,doc_number text);
+grant select on public.parties to app_ledger;
 create table public.pos_tickets (id uuid primary key,org_id text not null,metadata jsonb not null,total numeric not null default 0);
 create table public.pos_payments (
-  id uuid primary key,org_id text not null,ticket_id uuid not null references public.pos_tickets,amount numeric not null,metadata jsonb not null
+  id uuid primary key,org_id text not null,ticket_id uuid not null references public.pos_tickets,amount numeric not null,metadata jsonb not null,
+  method text not null default 'cash'
 );
-create table public.pos_payment_plans (id uuid primary key,org_id text not null,total_amount numeric not null default 0);
+create table public.pos_payment_plans (id uuid primary key,org_id text not null,total_amount numeric not null default 0,title text not null default 'Synthetic plan');
 create table public.pos_ticket_lines (
   id uuid primary key,org_id text not null,ticket_id uuid not null references public.pos_tickets,
-  plan_id uuid references public.pos_payment_plans,total numeric not null default 0
+  plan_id uuid references public.pos_payment_plans,total numeric not null default 0,description text not null default 'Synthetic line'
 );
+grant select on public.pos_payments, public.pos_payment_plans, public.pos_ticket_lines to app_ledger;
 grant select on public.crm_contacts to app_ledger;
 create table public.fin_products (id uuid primary key, org_id text not null, name text not null, active boolean not null);
 grant select on public.fin_products to app_ledger;

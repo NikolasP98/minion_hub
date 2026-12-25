@@ -4,7 +4,7 @@ import type { CoreCtx } from '$server/auth/core-ctx';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 
 const today = sql`(now() at time zone 'America/Lima')::date`;
-type ReceptionScope = CoreCtx & { ownerOnly: boolean };
+type ReceptionScope = CoreCtx & { ownerOnly: boolean; maySearchDocument?: boolean };
 
 async function withReception<T>(ctx: ReceptionScope, work: (tx: CoreTx) => Promise<T>) {
   if (!ctx.profileId) throw error(404, 'Not found');
@@ -16,8 +16,13 @@ async function withReception<T>(ctx: ReceptionScope, work: (tx: CoreTx) => Promi
   });
 }
 
-export function loadReception(ctx: ReceptionScope, query: string) {
+export function loadReception(
+  ctx: ReceptionScope,
+  query: string,
+  mode: 'name' | 'document' = 'name',
+) {
   return withReception(ctx, async (tx) => {
+    if (mode === 'document' && !ctx.maySearchDocument) throw error(404, 'Not found');
     const arrivals = await tx.execute<{
       id: string;
       name: string | null;
@@ -32,9 +37,15 @@ export function loadReception(ctx: ReceptionScope, query: string) {
       query.length < 2
         ? []
         : await tx.execute<{ id: string; name: string | null }>(sql`
-      select id,display_name name from public.crm_contacts
-      where org_id=${ctx.tenantId} and deleted_at is null and (not ${ctx.ownerOnly} or owner_id=${ctx.profileId}::uuid)
-        and strpos(lower(display_name),lower(${query})) > 0 order by display_name,id limit 15
+      select c.id,c.display_name name from public.crm_contacts c
+      where c.org_id=${ctx.tenantId} and c.deleted_at is null and (not ${ctx.ownerOnly} or c.owner_id=${ctx.profileId}::uuid)
+        and ${
+          mode === 'document'
+            ? sql`exists(select 1 from public.parties p where p.id=c.party_id and p.org_id=c.org_id
+              and upper(trim(p.doc_number))=upper(${query}))`
+            : sql`strpos(lower(c.display_name),lower(${query})) > 0`
+        }
+      order by c.display_name,c.id limit 15
     `);
     return { arrivals: Array.from(arrivals), contacts: Array.from(contacts) };
   });

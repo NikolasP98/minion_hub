@@ -90,6 +90,7 @@ it('shows the original sale line reference for an installment allocation', () =>
           paymentMethod: 'cash',
           amount: '7.50',
           installment: true,
+          planTitle: 'Synthetic installment plan',
           recordedAt: '2026-01-01T11:00:00Z',
         },
       ],
@@ -98,6 +99,8 @@ it('shows the original sale line reference for an installment allocation', () =>
   expect(screen.getByText(m.pos_clinic_allocations())).toBeTruthy();
   expect(screen.getByText(m.pos_clinic_allocation_line_reference({ line: '6' }))).toBeTruthy();
   expect(screen.getByText(m.pos_clinic_allocation_installment())).toBeTruthy();
+  expect(screen.getByText('Synthetic installment plan')).toBeTruthy();
+  expect(screen.getByText(m.pos_clinic_allocation_recorded())).toBeTruthy();
 });
 
 const sellables = [

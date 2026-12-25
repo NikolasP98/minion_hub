@@ -47,6 +47,7 @@
     { key: 'sourceLine', label: m.pos_clinic_allocation_original_line(), custom: true },
     { key: 'paymentMethod', label: m.pos_clinic_allocation_method(), custom: true },
     { key: 'amount', label: m.pos_clinic_allocation_amount(), custom: true, align: 'right' },
+    { key: 'recordedAt', label: m.pos_clinic_allocation_recorded(), custom: true },
   ];
 
   const ticketStatus = $derived(presentPosTicketStatus(t.status));
@@ -558,13 +559,17 @@
           >
             {#snippet cell(row: Allocation, col: DataColumn<Allocation>)}
               {#if col.key === 'sourceLine'}
-                {row.lineLabel ?? m.pos_clinic_allocation_line_reference({ line: row.sourceLine })}
+                {#if row.lineLabel}<span>{row.lineLabel} · </span>{/if}
+                {m.pos_clinic_allocation_line_reference({ line: row.sourceLine })}
                 {#if row.installment}<Badge size="sm">{m.pos_clinic_allocation_installment()}</Badge
                   >{/if}
+                {#if row.planTitle}<span>{row.planTitle}</span>{/if}
               {:else if col.key === 'paymentMethod'}
                 {methodLabel(row.paymentMethod)}
               {:else if col.key === 'amount'}
                 {money(row.amount)}
+              {:else if col.key === 'recordedAt'}
+                {stamp(row.recordedAt)}
               {/if}
             {/snippet}
           </DataTable>

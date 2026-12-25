@@ -1,13 +1,13 @@
 <script lang="ts">
   import { enhance } from '$app/forms';
-  import { Badge, Button, Input, PageHeader } from '$lib/components/ui';
+  import { Badge, Button, Input, PageHeader, Select } from '$lib/components/ui';
   import { FormField, PageBody, PageShell } from '$lib/components/ui/foundations';
   import DataTable, { type DataColumn } from '$lib/components/data-table/DataTable.svelte';
   import { formatDate } from '$lib/utils/format';
   import * as m from '$lib/paraglide/messages';
   import type { ActionData, PageData } from './$types';
 
-  let { data, form }: { data: Pick<PageData, 'arrivals'>; form: ActionData } = $props();
+  let { data, form }: { data: Pick<PageData, 'arrivals' | 'maySearchDocument'>; form: ActionData } = $props();
   type Arrival = PageData['arrivals'][number];
   const columns: DataColumn<Arrival>[] = [
     { key: 'name', label: m.clinic_reception_patient(), fill: true },
@@ -25,6 +25,21 @@
   <PageHeader title={m.clinic_reception_title()} />
   <PageBody>
     <form method="POST" action="?/search" use:enhance class="flex flex-wrap items-end gap-2">
+      {#if data.maySearchDocument}
+        <FormField label={m.clinic_reception_search_by()}>
+          {#snippet children(control)}
+            <Select
+              {...control}
+              name="mode"
+              value="name"
+              options={[
+                { value: 'name', label: m.clinic_reception_patient() },
+                { value: 'document', label: m.clinic_reception_document() },
+              ]}
+            />
+          {/snippet}
+        </FormField>
+      {/if}
       <FormField label={m.clinic_reception_find()}>
         {#snippet children(control)}
           <Input
