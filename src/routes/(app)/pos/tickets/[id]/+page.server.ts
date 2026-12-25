@@ -2,6 +2,7 @@ import { error } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 import { datasetCtx, isDenied } from '$server/auth/dataset-ctx';
 import { getPosSettings, getTicket } from '$server/services/pos.service';
+import { isStoredValue } from '$server/services/pos/never-arrived';
 import { uuidParamOr404 } from '$server/utils/uuid-param';
 
 /**
@@ -24,5 +25,9 @@ export const load: PageServerLoad = async ({ locals, params, depends }) => {
   const methods = settings.methods
     .filter((method) => method.enabled)
     .map((method) => ({ id: method.id, label: method.label }));
-  return { pos: { ...ticket, methods, emissionMode: settings.emission.mode } };
+  // Client credit cannot be a payment that never arrived.
+  const storedValueMethods = [...new Set(ticket.payments.map((p) => p.method))].filter((method) =>
+    isStoredValue(method, settings.methods),
+  );
+  return { pos: { ...ticket, methods, storedValueMethods, emissionMode: settings.emission.mode } };
 };

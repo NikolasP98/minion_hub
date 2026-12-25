@@ -23,7 +23,19 @@ import { createGrantsForTicketLine } from './pos-packages.service';
 import { requireGrantSourceCurrencies } from './pos/grant-money';
 import { cancelPlanOperation, lookupOwnPlanOperation, planRequestHash } from './pos/plan-operation';
 import { resolveWalletIdentity, resolveWalletIdentityForAdmission } from './pos/wallet-identity';
-import { changePaymentMethod, closeShift, getPosSettingsInTx, voidTicket } from './pos.service';
+import {
+  changePaymentMethod,
+  closeShift,
+  getPosSettingsInTx,
+  listPaymentsFor,
+  listShiftPayments,
+  shiftSummary,
+  voidTicket,
+} from './pos.service';
+import { markPaymentsNeverArrived } from './pos/never-arrived';
+import { foldPayments } from '../../routes/(app)/pos/history/payments-fold';
+import { DATASETS } from '$server/sandbox/datasets';
+import { compile } from '$server/sandbox/query-compiler';
 import { lockGrantSources, lockPosIdentityShared, lockPosWalletExclusive } from './pos/lock-key';
 import { moneyNumber } from './pos/money';
 import { validateDueSchedule } from './pos/payment-plan-schedule';
@@ -1506,5 +1518,248 @@ describe('native shift close admission', () => {
       releaseAudit.resolve();
       await Promise.allSettled([auditGate, correcting, closing]);
     }
+  });
+});
+
+describe('native payments that never arrived', () => {
+  const PAID_AT = '2026-12-20T17:00:00Z';
+  type Till = 'open' | 'closed';
+
+  // One open till per person: a till left by another case would take the refund.
+  beforeEach(async () => {
+    await owner`DELETE FROM pos_shifts WHERE org_id=${ORG}`;
+  });
+
+  /** A sale paid with the given amounts. In `closed`, its till is closed with
+   *  saved totals and the actor has another till open now. */
+  async function seedSale(till: Till, paidWith: Record<string, number>) {
+    const saleShift = crypto.randomUUID();
+    const nowShift = till === 'open' ? saleShift : crypto.randomUUID();
+    const ticketId = crypto.randomUUID();
+    const total = Object.values(paidWith).reduce((sum, amount) => sum + amount, 0);
+    const saved = till === 'closed' ? JSON.stringify(paidWith) : null;
+    await owner`INSERT INTO pos_shifts (id,org_id,status,opened_by,closed_at,expected,counted)
+      VALUES (${saleShift},${ORG},${till},${ACTOR},${till === 'closed' ? PAID_AT : null},
+        ${saved}::text::jsonb,${saved}::text::jsonb)`;
+    if (till === 'closed')
+      await owner`INSERT INTO pos_shifts (id,org_id,status,opened_by) VALUES (${nowShift},${ORG},'open',${ACTOR})`;
+    await owner`INSERT INTO pos_tickets (id,org_id,human_id,shift_id,party_id,crm_contact_id,status,subtotal,total,currency,created_by)
+      VALUES (${ticketId},${ORG},${`T-${ticketId.slice(0, 8)}`},${saleShift},${client.partyId},${client.crmContactId},
+        'submitted',${total},${total},'PEN',${ACTOR})`;
+    const paymentIds: Record<string, string> = {};
+    for (const [method, amount] of Object.entries(paidWith)) {
+      paymentIds[method] = crypto.randomUUID();
+      await owner`INSERT INTO pos_payments (id,org_id,ticket_id,shift_id,method,amount,paid_at)
+        VALUES (${paymentIds[method]},${ORG},${ticketId},${saleShift},${method},${amount},${PAID_AT})`;
+    }
+    return { saleShift, nowShift, ticketId, paymentIds };
+  }
+
+  /** Every reader that adds up payments, and what the client is owed. */
+  async function read(sale: { saleShift: string; nowShift: string; ticketId: string }) {
+    const rows = await listPaymentsFor(ctx, { shiftIds: [sale.saleShift, sale.nowShift] });
+    const { methodTotals, neverArrivedAfterClose } = foldPayments(rows);
+    const dataset = DATASETS.find((d) => d.id === 'pos.payments')!;
+    const { sql: query } = compile(
+      { dataset: dataset.id, aggregate: [{ fn: 'sum', col: 'amount', as: 'income' }] },
+      dataset,
+      { orgId: ORG },
+    );
+    const [{ income }] = (await withOrgCore(ctx, (tx) => tx.execute(query))) as unknown as {
+      income: string | null;
+    }[];
+    const summary = await shiftSummary(ctx, sale.saleShift);
+    const [saved] =
+      await owner`SELECT expected, counted FROM pos_shifts WHERE id=${sale.saleShift}`;
+    // The till banner, the banner's income menu and the history page agree.
+    const listed = (await listShiftPayments(ctx, sale.saleShift)).reduce((s, p) => s + p.amount, 0);
+    const sum = (byMethod: Record<string, number> = {}) =>
+      Object.values(byMethod).reduce((s, amount) => s + amount, 0);
+    expect(sum(summary.byMethod)).toBe(listed);
+    expect(sum(methodTotals[sale.saleShift])).toBe(listed);
+    return {
+      saleTill: listed,
+      nowTill: sum(methodTotals[sale.nowShift]),
+      income: Number(income ?? 0),
+      credit: await creditBalance(ctx, client),
+      saved,
+      later: neverArrivedAfterClose[sale.saleShift] ?? {},
+    };
+  }
+
+  const neverArrivedRows = (ticketId: string) =>
+    owner`SELECT method, amount::text AS amount, metadata->'neverArrived' AS mark
+      FROM pos_payments WHERE ticket_id=${ticketId} AND metadata->'neverArrived' IS NOT NULL ORDER BY method`;
+
+  const cases = [
+    // [choice, till, void options, sale's till, till open now, income, client credit]
+    ['returned', 'open', { refund: 'cash' }, 0, 0, 0, 0],
+    ['returned', 'closed', { refund: 'cash' }, 100, -100, 0, 0],
+    ['kept as credit', 'open', { refund: 'credit' }, 100, 100, 100, 100],
+    ['kept as credit', 'closed', { refund: 'credit' }, 100, 0, 100, 100],
+    ['kept', 'open', { refund: 'none' }, 100, 100, 100, 0],
+    ['kept', 'closed', { refund: 'none' }, 100, 0, 100, 0],
+    ['never arrived', 'open', 'never', 0, 0, 0, 0],
+    ['never arrived', 'closed', 'never', 0, 0, 0, 0],
+  ] as const;
+  it.each(cases)(
+    'money %s, %s till: tills, income and client credit agree',
+    async (_choice, till, how, saleTill, nowTill, income, credit) => {
+      const sale = await seedSale(till, { plin: 100 });
+      const opts =
+        how === 'never' ? { refund: 'none' as const, neverArrived: [sale.paymentIds.plin] } : how;
+      await voidTicket(ctx, sale.ticketId, fixtureActor, opts);
+      const after = await read(sale);
+      expect(after).toMatchObject({ saleTill, nowTill, income, credit });
+      // What was counted at closing is never rewritten.
+      const saved = till === 'closed' ? { plin: 100 } : null;
+      expect(after.saved).toEqual({ expected: saved, counted: saved });
+      expect(after.later).toEqual(how === 'never' && till === 'closed' ? { plin: 100 } : {});
+      // The payment row itself is kept, with who said so and when.
+      const marks = await neverArrivedRows(sale.ticketId);
+      expect(marks).toEqual(
+        how === 'never'
+          ? [
+              {
+                method: 'plin',
+                amount: '100',
+                mark: {
+                  at: expect.any(String),
+                  by: ACTOR,
+                  byName: 'Fixture actor',
+                  afterClose: till === 'closed',
+                },
+              },
+            ]
+          : [],
+      );
+    },
+  );
+
+  it('mixed payment: the one that never arrived leaves the totals, the other is returned', async () => {
+    const sale = await seedSale('closed', { card: 40, plin: 60 });
+    await voidTicket(ctx, sale.ticketId, fixtureActor, {
+      refund: 'cash',
+      neverArrived: [sale.paymentIds.plin],
+      reason: 'no transfer in the bank',
+    });
+    expect(await read(sale)).toMatchObject({
+      saleTill: 40,
+      nowTill: -40,
+      income: 0,
+      credit: 0,
+      later: { plin: 60 },
+    });
+    expect(await neverArrivedRows(sale.ticketId)).toMatchObject([
+      { method: 'plin', mark: { reason: 'no transfer in the bank' } },
+    ]);
+  });
+
+  it('mixed payment: only the money that arrived becomes client credit', async () => {
+    const sale = await seedSale('open', { card: 40, plin: 60 });
+    await voidTicket(ctx, sale.ticketId, fixtureActor, {
+      refund: 'credit',
+      neverArrived: [sale.paymentIds.plin],
+    });
+    expect(await read(sale)).toMatchObject({ saleTill: 40, income: 40, credit: 40 });
+  });
+
+  it('a second void writes nothing, even with another answer', async () => {
+    const sale = await seedSale('open', { plin: 100 });
+    await voidTicket(ctx, sale.ticketId, fixtureActor, { refund: 'none' });
+    await expect(
+      voidTicket(ctx, sale.ticketId, fixtureActor, {
+        refund: 'cash',
+        neverArrived: [sale.paymentIds.plin],
+      }),
+    ).rejects.toMatchObject({ code: 'already_void' });
+    expect(await neverArrivedRows(sale.ticketId)).toEqual([]);
+    expect(await read(sale)).toMatchObject({ saleTill: 100, income: 100, credit: 0 });
+  });
+
+  it.each(['open', 'closed'] as const)(
+    'marks the payment of a sale already voided without a refund, %s till, once',
+    async (till) => {
+      const sale = await seedSale(till, { plin: 100 });
+      await voidTicket(ctx, sale.ticketId, fixtureActor, { refund: 'none' });
+      const mark = () =>
+        markPaymentsNeverArrived(independentCtx(), sale.ticketId, {
+          paymentIds: [sale.paymentIds.plin],
+          actor: fixtureActor,
+        });
+      await Promise.all([mark(), mark()]);
+      const [first] = await neverArrivedRows(sale.ticketId);
+      await mark();
+      expect(await neverArrivedRows(sale.ticketId)).toEqual([first]);
+      expect(
+        await owner`SELECT count(*)::int AS n FROM doc_audit_log WHERE ref_id=${sale.ticketId}`,
+      ).toEqual([{ n: 1 }]);
+      expect(await read(sale)).toMatchObject({
+        saleTill: 0,
+        income: 0,
+        credit: 0,
+        later: till === 'closed' ? { plin: 100 } : {},
+      });
+    },
+  );
+
+  it('refuses to mark a live sale, returned money, client credit, a foreign payment or a locked month', async () => {
+    const live = await seedSale('open', { plin: 100 });
+    const mark = (ticketId: string, paymentId: string) =>
+      markPaymentsNeverArrived(ctx, ticketId, { paymentIds: [paymentId], actor: fixtureActor });
+    await expect(mark(live.ticketId, live.paymentIds.plin)).rejects.toMatchObject({
+      code: 'not_void',
+    });
+    await owner`DELETE FROM pos_shifts WHERE org_id=${ORG}`;
+    for (const refund of ['cash', 'credit'] as const) {
+      const sale = await seedSale('open', { plin: 100 });
+      await voidTicket(ctx, sale.ticketId, fixtureActor, { refund });
+      await expect(mark(sale.ticketId, sale.paymentIds.plin)).rejects.toMatchObject({
+        code: 'money_returned',
+      });
+      await expect(mark(sale.ticketId, live.paymentIds.plin)).rejects.toMatchObject({
+        code: 'not_found',
+      });
+      await owner`DELETE FROM pos_shifts WHERE org_id=${ORG}`;
+    }
+    const locked = await seedSale('open', { plin: 100 });
+    await voidTicket(ctx, locked.ticketId, fixtureActor, { refund: 'none' });
+    const period = new Date().toISOString().slice(0, 7);
+    await owner`INSERT INTO pos_period_locks (org_id,period) VALUES (${ORG},${period})`;
+    try {
+      await expect(mark(locked.ticketId, locked.paymentIds.plin)).rejects.toMatchObject({
+        code: 'period_locked',
+      });
+    } finally {
+      await owner`DELETE FROM pos_period_locks WHERE org_id=${ORG}`;
+    }
+  });
+
+  it('store credit always arrives: it cannot be marked, and nothing of the void is written', async () => {
+    const sale = await seedSale('open', { credit: 100 });
+    await expect(
+      voidTicket(ctx, sale.ticketId, fixtureActor, {
+        refund: 'none',
+        neverArrived: [sale.paymentIds.credit],
+      }),
+    ).rejects.toMatchObject({ code: 'stored_value' });
+    expect(await owner`SELECT status FROM pos_tickets WHERE id=${sale.ticketId}`).toEqual([
+      { status: 'submitted' },
+    ]);
+  });
+
+  it('a payment moved to another method after its till closed leaves both tills', async () => {
+    const sale = await seedSale('closed', { plin: 100 });
+    await changePaymentMethod(ctx, sale.ticketId, sale.paymentIds.plin, {
+      method: 'card',
+      reason: 'wrong tender',
+      actor: fixtureActor,
+      canCorrectClosed: true,
+    });
+    await voidTicket(ctx, sale.ticketId, fixtureActor, {
+      refund: 'none',
+      neverArrived: [sale.paymentIds.plin],
+    });
+    expect(await read(sale)).toMatchObject({ saleTill: 0, nowTill: 0, income: 0 });
   });
 });

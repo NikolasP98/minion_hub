@@ -1,0 +1,155 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import SaleVoidDialog from './SaleVoidDialog.svelte';
+import * as m from '$lib/paraglide/messages';
+
+type Payment = { id: string; method: string; amount: string; metadata?: object };
+const sale = (payments: Payment[], over: Record<string, unknown> = {}) => ({
+  ticket: {
+    id: 't1',
+    humanId: 'POS-1',
+    currency: 'PEN',
+    status: 'submitted',
+    partyId: 'party-1',
+    ...over,
+  },
+  payments: payments.map((p) => ({ paidAt: '2026-12-01T15:00:00Z', metadata: {}, ...p })),
+  emissions: [] as object[],
+  methods: [
+    { id: 'plin', label: 'Plin', storedValue: false },
+    { id: 'card', label: 'Card', storedValue: false },
+    { id: 'credit', label: 'Credit', storedValue: true },
+  ],
+});
+const PLIN = { id: 'p1', method: 'plin', amount: '100.00' };
+const CARD = { id: 'p2', method: 'card', amount: '40.00' };
+
+let detail: ReturnType<typeof sale>;
+let answer: () => Response | Promise<Response>;
+const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
+  init?.method === 'POST' ? answer() : Response.json(detail),
+);
+const sent = () =>
+  fetchMock.mock.calls
+    .filter(([, init]) => init?.method === 'POST')
+    .map(([, init]) => JSON.parse(String(init!.body)));
+
+beforeEach(() => {
+  answer = () => Response.json({ ok: true, ticket: { id: 't1' } });
+  vi.stubGlobal('fetch', fetchMock);
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+const onvoided = vi.fn();
+const openDialog = async (payments: Payment[], over: Record<string, unknown> = {}) => {
+  detail = sale(payments, over);
+  const view = render(SaleVoidDialog, { open: true, tickets: [{ id: 't1' }], onvoided });
+  await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+  if (payments.length) await screen.findByText(m.pos_void_money_question());
+  return view;
+};
+const pick = (label: string, at = 0) =>
+  fireEvent.click(screen.getAllByLabelText(new RegExp(label))[at]);
+const confirm = () => fireEvent.click(screen.getByRole('button', { name: m.pos_void_action() }));
+const alertText = () => screen.getByRole('alert').textContent;
+
+it('asks what happened to the money, with nothing chosen for the user', async () => {
+  await openDialog([PLIN]);
+  expect(screen.getAllByRole('radio').some((r) => (r as HTMLInputElement).checked)).toBe(false);
+  await confirm();
+  await waitFor(() => expect(alertText()).toBe(m.pos_void_err_choose()));
+  expect(sent()).toEqual([]);
+});
+
+it.each([
+  [m.pos_void_returned(), { refund: 'cash' }],
+  [m.pos_void_credit(), { refund: 'credit' }],
+  [m.pos_void_kept(), { refund: 'none' }],
+  [m.pos_void_never_arrived(), { refund: 'none', neverArrived: ['p1'] }],
+])('%s', async (label, body) => {
+  await openDialog([PLIN]);
+  await pick(label);
+  await confirm();
+  await waitFor(() => expect(onvoided).toHaveBeenCalledWith([{ id: 't1' }]));
+  expect(sent()).toEqual([body]);
+});
+
+it('a sale with no money asks nothing', async () => {
+  await openDialog([]);
+  expect(screen.queryByRole('radio')).toBeNull();
+  await confirm();
+  await waitFor(() => expect(sent()).toEqual([{ refund: 'none' }]));
+});
+
+it('mixed payment: names the one that never arrived and asks about the rest', async () => {
+  await openDialog([PLIN, CARD]);
+  await pick(m.pos_void_never_arrived());
+  await confirm();
+  await waitFor(() => expect(alertText()).toBe(m.pos_void_err_choose()));
+  await fireEvent.click(screen.getByRole('checkbox', { name: /Plin/ }));
+  await confirm();
+  await waitFor(() => expect(alertText()).toBe(m.pos_void_err_choose()));
+  expect(sent()).toEqual([]);
+  await pick(m.pos_void_returned(), 1);
+  await fireEvent.input(screen.getByLabelText(m.pos_void_reason()), {
+    target: { value: ' not in the bank ' },
+  });
+  await confirm();
+  await waitFor(() =>
+    expect(sent()).toEqual([{ refund: 'cash', neverArrived: ['p1'], reason: 'not in the bank' }]),
+  );
+});
+
+it('client credit is never offered as the missing payment', async () => {
+  await openDialog([{ id: 'p3', method: 'credit', amount: '100.00' }]);
+  expect(screen.queryByLabelText(new RegExp(m.pos_void_never_arrived()))).toBeNull();
+});
+
+it('without a client, credit cannot be chosen and the dialog says why', async () => {
+  await openDialog([PLIN], { partyId: null });
+  expect(
+    (screen.getByLabelText(new RegExp(m.pos_void_credit())) as HTMLInputElement).disabled,
+  ).toBe(true);
+  expect(screen.getByText(m.pos_void_credit_no_client())).toBeTruthy();
+});
+
+it('says that an active receipt needs its own step', async () => {
+  detail = sale([PLIN]);
+  detail.emissions = [{ serie: 'B001', correlativo: 7, status: 'accepted' }];
+  render(SaleVoidDialog, { open: true, tickets: [{ id: 't1' }], onvoided });
+  expect(await screen.findByText(m.pos_void_receipt_note({ receipt: 'B001-7' }))).toBeTruthy();
+});
+
+it('a failed void stays open, says why and can be tried again', async () => {
+  answer = () => {
+    throw new TypeError('network down');
+  };
+  await openDialog([PLIN]);
+  await pick(m.pos_void_kept());
+  await confirm();
+  await waitFor(() => expect(alertText()).toBe(m.pos_void_err_generic()));
+  answer = () => Response.json({ code: 'no_open_shift' }, { status: 409 });
+  await confirm();
+  await waitFor(() => expect(alertText()).toBe(m.pos_appt_cancel_paid_no_shift()));
+  expect(onvoided).not.toHaveBeenCalled();
+});
+
+it('a sale voided elsewhere is not voided again', async () => {
+  answer = () => {
+    detail = sale([PLIN], { status: 'void' });
+    return Response.json({ code: 'already_void' }, { status: 409 });
+  };
+  await openDialog([PLIN]);
+  await pick(m.pos_void_never_arrived());
+  await confirm();
+  await waitFor(() => expect(alertText()).toBe(m.pos_void_err_already()));
+  expect(onvoided).not.toHaveBeenCalled();
+  await confirm();
+  await waitFor(() => expect(onvoided).toHaveBeenCalledWith([]));
+  expect(sent()).toHaveLength(1);
+});

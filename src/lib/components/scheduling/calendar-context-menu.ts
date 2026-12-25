@@ -152,18 +152,6 @@ export function calendarMenuEntries(input: {
   return entries;
 }
 
-/** Why `POST /api/pos/tickets/:id/void` refused, for the dialog's failure line.
- *  A SvelteKit `error(403)` body is `{message}`, the pos refusals are
- *  `{error, code}` — `other` carries whichever text the server sent. */
-export function voidRefusalKey(
-  status: number,
-  body: { code?: string },
-): 'forbidden' | 'no_open_shift' | 'other' {
-  if (status === 403) return 'forbidden';
-  if (body.code === 'no_open_shift') return 'no_open_shift';
-  return 'other';
-}
-
 /** What the cancel-paid dialog names: every distinct non-void ticket of the
  *  visit (in member order) and the members it will cancel. */
 export function cancelPaidTickets(
