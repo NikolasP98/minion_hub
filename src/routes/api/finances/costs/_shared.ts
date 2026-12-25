@@ -11,9 +11,11 @@ import type { CoreCtx } from '$server/auth/core-ctx';
 const STATUS: Record<CostErrorCode, number> = {
   invalid_cost: 400,
   invalid_types: 400,
+  invalid_source: 400,
   type_in_use: 409,
   period_locked: 409,
   stale: 409,
+  till_off: 409,
   not_found: 404,
 };
 

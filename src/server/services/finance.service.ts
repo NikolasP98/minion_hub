@@ -960,6 +960,15 @@ export function financeDataSpan(ctx: CoreCtx, tz = 'UTC') {
   );
 }
 
+/** COGS = value of inventory consumed (issue-type ledger), scoped to the period by posted_at. */
+export const materialsUsed = (p: Pick<Period, 'from' | 'to'>) => sql`
+        select coalesce(-sum(l.value_delta::numeric),0)::float8 cogs
+        from stk_ledger l join stk_entries e on e.id = l.entry_id
+        where e.type = 'issue' and l.org_id = current_setting('app.current_org_id', true)
+          ${p.from ? sql`and l.posted_at >= ${p.from}` : sql``}
+          ${p.to ? sql`and l.posted_at < ${p.to}` : sql``}
+      `;
+
 /**
  * `kind`/`moduleStates` are optional and default to "stock effectively
  * enabled" (business-fallback kind + no toggle row) — existing 2-arg callers
@@ -996,17 +1005,10 @@ export function financeSummary(
                mode() within group (order by currency) currency
         from fin_invoices where ${periodWhere(p)}
       `)) as unknown as Array<Record<string, unknown>>;
-        // COGS = value of inventory consumed (issue-type ledger), same source as the
-        // revenue chart's op-cost band, scoped to the period by posted_at. Skipped
-        // entirely when stock isn't effectively enabled for this org.
+        // Same source as the revenue chart's op-cost band. Skipped entirely when stock
+        // isn't effectively enabled for this org.
         const [cg] = stockEnabled
-          ? ((await tx.execute(sql`
-        select coalesce(-sum(l.value_delta::numeric),0)::float8 cogs
-        from stk_ledger l join stk_entries e on e.id = l.entry_id
-        where e.type = 'issue' and l.org_id = current_setting('app.current_org_id', true)
-          ${p.from ? sql`and l.posted_at >= ${p.from}` : sql``}
-          ${p.to ? sql`and l.posted_at < ${p.to}` : sql``}
-      `)) as unknown as Array<{ cogs: number }>)
+          ? ((await tx.execute(materialsUsed(p))) as unknown as Array<{ cogs: number }>)
           : [{ cogs: 0 }];
         const net = Number(r.net),
           gross = Number(r.gross),
