@@ -5437,6 +5437,7 @@
   "users_email": "Correo",
   "users_emailRequired": "Correo *",
   "users_errorAddRole": "Error al agregar el rol (estado {status})",
+  "users_memberSessionsNotEnded": "Se guardó el cambio de acceso, pero no se pudieron cerrar las sesiones del miembro.",
   "users_errorRemove": "Error al eliminar el usuario",
   "users_errorRemoveRole": "Error al eliminar el rol (estado {status})",
   "users_errorUpdateRole": "Error al actualizar el rol (estado {status})",

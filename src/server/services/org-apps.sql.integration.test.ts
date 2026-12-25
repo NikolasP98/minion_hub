@@ -4,6 +4,7 @@ import postgres from 'postgres';
 import * as pgSchema from '@minion-stack/db/pg';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { sql } from 'drizzle-orm';
+import { invalidateTags, tags } from '@minion-stack/cache';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { orgApps } from '$server/db/pg-schema/org-apps';
@@ -34,22 +35,47 @@ const migration = new URL(
 );
 let created = false;
 
-const f = vi.hoisted(() => ({ client: vi.fn(), rpc: vi.fn() }));
+const f = vi.hoisted(() => ({
+  client: vi.fn(),
+  rpc: vi.fn(),
+  env: { ORG_ROLE_TEMPLATES_ENABLED: 'true' },
+}));
+vi.mock('@minion-stack/cache', { spy: true });
 vi.mock('$server/db/pg-pool', async (original) => ({
   ...(await original<typeof import('$server/db/pg-pool')>()),
   getPgClient: f.client,
 }));
-vi.mock('$env/dynamic/private', () => ({ env: { ORG_ROLE_TEMPLATES_ENABLED: 'true' } }));
+vi.mock('$env/dynamic/private', () => ({ env: f.env }));
 vi.mock('$server/supabase', () => ({
   supabaseAdmin: () => {
-    throw Error('Qualified provisioning must not use PostgREST');
+    if (f.env.ORG_ROLE_TEMPLATES_ENABLED === 'true')
+      throw Error('Qualified provisioning must not use PostgREST');
+    return {
+      from: (table: string) => {
+        expect(table).toBe('organizations');
+        return {
+          select: () => ({
+            eq: (column: string, slug: string) => ({
+              maybeSingle: async () => {
+                expect(column).toBe('slug');
+                const [data] =
+                  await fixture`select id, name, slug, role_model, hub_name from organizations where slug=${slug}`;
+                return { data, error: null };
+              },
+            }),
+          }),
+        };
+      },
+    };
   },
 }));
 vi.mock('$server/db/client', () => ({ getDb: () => ({}) }));
 vi.mock('$lib/server/workforce-fetch', () => ({
-  workforceClientForOrg: async () => ({
-    companies: { get: async () => ({ name: 'Provisioned' }) },
-  }),
+  workforceClientForOrg: async () => {
+    if (f.env.ORG_ROLE_TEMPLATES_ENABLED === 'false')
+      throw new Error('Fixture stops before external provisioning');
+    return { companies: { get: async () => ({ name: 'Provisioned' }) } };
+  },
 }));
 vi.mock('$server/services/gateway.pg.service', () => ({
   ensureDefaultGatewayForUser: async () => {},
@@ -87,6 +113,8 @@ beforeAll(async () => {
   created = true;
   // Exact columns reached by bootstrapOrganization; no external app or QA services.
   await fixture.unsafe(`
+    create schema auth;
+    create table auth.sessions(id uuid primary key default gen_random_uuid(),user_id uuid not null);
     create table public.profiles(id uuid primary key);
     create table public.organizations(id uuid primary key,name text not null,slug text unique,status text default 'active',hub_name text,role_model text default 'legacy',default_role_key text,kind text default 'business');
     create table public.org_roles(org_id text,key text,name text,rank int,source_role_key text,template_id text,template_version int,created_by text,primary key(org_id,key));
@@ -240,4 +268,62 @@ describe('organization apps on PostgreSQL', () => {
       await fixture`select added_by from public.org_apps where org_id = ${personal} and app = 'fixture'`,
     ).toEqual([]);
   });
+
+  for (const { label, role, self } of [
+    {
+      label: 'ends sessions when it repairs a different owner without an assignment',
+      role: 'owner',
+      self: false,
+    },
+    {
+      label: 'preserves sessions when it promotes the acting administrator',
+      role: 'member',
+      self: true,
+    },
+  ]) {
+    it(`legacy provisioning ${label}`, async () => {
+      const orgId = randomUUID();
+      const profileId = randomUUID();
+      const actor = self ? profileId : creator;
+      const name = self ? 'Legacy self' : 'Legacy repair';
+      const slug = self ? 'legacy-self' : 'legacy-repair';
+      await fixture`insert into profiles (id) values (${profileId})`;
+      await fixture`insert into organizations (id, name, slug) values (${orgId}, ${name}, ${slug})`;
+      await fixture`insert into organization_members (organization_id, profile_id, role) values (${orgId}, ${profileId}, ${role})`;
+      await fixture`insert into auth.sessions(user_id) values (${profileId}), (${profileId})`;
+
+      const event = { locals: { user: { supabaseId: actor } } } as Parameters<
+        typeof provisionOrganization
+      >[0];
+      f.env.ORG_ROLE_TEMPLATES_ENABLED = 'false';
+      try {
+        vi.mocked(invalidateTags).mockClear();
+        const result = await provisionOrganization(event, { name, profileId });
+        expect(result.steps, JSON.stringify(result.steps)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ id: 'membership', status: 'complete' }),
+            expect.objectContaining({ id: 'rbac', status: 'complete' }),
+            expect.objectContaining({
+              id: 'workforce',
+              status: 'failed',
+              detail: 'Fixture stops before external provisioning',
+            }),
+          ]),
+        );
+        expect(
+          await fixture`select role from organization_members where organization_id=${orgId} and profile_id=${profileId}`,
+        ).toEqual([{ role: 'owner' }]);
+        expect(
+          await fixture`select role_key, granted_by from member_roles where org_id=${orgId} and profile_id=${profileId}`,
+        ).toEqual([{ role_key: 'owner', granted_by: profileId }]);
+        expect(await fixture`select id from auth.sessions where user_id=${profileId}`).toHaveLength(
+          self ? 2 : 0,
+        );
+        if (self)
+          expect(invalidateTags).toHaveBeenCalledExactlyOnceWith(tags.tenantDomain(orgId, 'rbac'));
+      } finally {
+        f.env.ORG_ROLE_TEMPLATES_ENABLED = 'true';
+      }
+    });
+  }
 });

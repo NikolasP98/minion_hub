@@ -855,7 +855,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/org-apps.sql.integration.test.ts',
-      minimumAssertions: 5,
+      minimumAssertions: 7,
       exactAssertions: true,
       requiredBehaviors: [
         'organization apps on PostgreSQL backfills every preexisting org and preserves all rows when the exact migration is repeated',
@@ -863,6 +863,8 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'organization apps on PostgreSQL seeds both apps for the legacy creator without changing its transaction scope',
         'organization apps on PostgreSQL seeds both apps on bootstrap and on provisioning including a successful retry',
         'organization apps on PostgreSQL adds and removes an app idempotently with attribution under the real write policies',
+        'organization apps on PostgreSQL legacy provisioning ends sessions when it repairs a different owner without an assignment',
+        'organization apps on PostgreSQL legacy provisioning preserves sessions when it promotes the acting administrator',
       ],
     },
     {

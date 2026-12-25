@@ -5437,6 +5437,7 @@
   "users_email": "Email",
   "users_emailRequired": "Email *",
   "users_errorAddRole": "Failed to add role (status {status})",
+  "users_memberSessionsNotEnded": "The access change was saved, but the member’s sessions could not be ended.",
   "users_errorRemove": "Failed to remove user",
   "users_errorRemoveRole": "Failed to remove role (status {status})",
   "users_errorUpdateRole": "Failed to update role (status {status})",
