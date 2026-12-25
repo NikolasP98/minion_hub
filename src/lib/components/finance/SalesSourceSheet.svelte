@@ -60,7 +60,10 @@
     const label = (key: string) => monthLabel(`${key}-01`);
     const before = (entry: SourceEntry) => monthLabel(dateKeyAddMonths(`${entry.from}-01`, -1)!);
     return [
-      { months: m.fin_source_until({ month: before(entries[0]) }), source: m.fin_source_invoices() },
+      {
+        months: m.fin_source_until({ month: before(entries[0]) }),
+        source: m.fin_source_invoices(),
+      },
       ...entries.map((entry, i) => {
         const following = entries[i + 1];
         return {

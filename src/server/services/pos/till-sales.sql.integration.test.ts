@@ -10,6 +10,7 @@ import { withOrgCore } from '$server/db/with-org-core';
 import { testDatabaseUrl } from '$server/test-utils/test-db-url';
 import { validateMarkedLoopbackPostgres } from '../../../../scripts/qc/loopback-postgres';
 import { createCost, resultForPeriod, setSalesSource } from '../finance-costs.service';
+import { setPeriodLock } from '../pos.service';
 
 const base = validateMarkedLoopbackPostgres(
   testDatabaseUrl(),
@@ -42,7 +43,10 @@ beforeAll(async () => {
       fx_mode text not null default 'auto', fx_manual_rate numeric, fx_auto_rate numeric,
       fx_source text, fx_updated_at timestamptz, updated_at timestamptz not null default now()
     );
-    create table public.pos_period_locks (org_id text not null, period text not null);
+    create table public.pos_period_locks (
+      id uuid primary key default gen_random_uuid(), org_id text not null, period text not null,
+      locked_by uuid, locked_at timestamptz not null default now(), note text, unique (org_id, period)
+    );
     create table public.fin_invoices (
       id uuid primary key default gen_random_uuid(), org_id text not null, provider_ref text,
       client_id uuid, client_doc_number text, issued_at timestamptz, shadowed boolean not null default false,
@@ -208,6 +212,33 @@ describe('till sales on PostgreSQL', () => {
     expect((await result('2026-06-21')).sales).toBe(60);
   });
 
+  it('rounds the tax per sale, not on the sum of equal sales', async () => {
+    for (let i = 0; i < 3; i++) await sell(10);
+    // 1.53 each; on the sum it would be 4.58.
+    expect(await result('2026-05-12')).toMatchObject({ sales: 30, tax: 4.59 });
+  });
+
+  it('leaves out a sale marked void without a void time', async () => {
+    await sell(59);
+    const id = await sell(118);
+    await fixture`update pos_tickets set status = 'void' where id = ${id}`;
+    expect(await result('2026-05-12')).toMatchObject({ sales: 59, tax: 9, cancelledTillSales: 1 });
+  });
+
+  it('shows a new sale together with its materials, without clearing the cache', async () => {
+    await sell(118);
+    await useMaterials(40, '2026-05-12');
+    // From April, so the window also has a part that counts invoices.
+    const read = async (from: string) =>
+      resultForPeriod(ctx(), { from, to: '2026-05-31' }, 'business', {});
+    expect(await read('2026-05-01')).toMatchObject({ sales: 118, materials: 40, result: 60 });
+    expect(await read('2026-04-01')).toMatchObject({ sales: 118, materials: 40, result: 60 });
+    await sell(118);
+    await useMaterials(40, '2026-05-12');
+    expect(await read('2026-05-01')).toMatchObject({ sales: 236, materials: 80, result: 120 });
+    expect(await read('2026-04-01')).toMatchObject({ sales: 236, materials: 80, result: 120 });
+  });
+
   it('leaves out and counts sales in another currency and invoices without a sale', async () => {
     await sell(118, { invoice: 'B001-1' });
     await sell(50, { currency: 'USD' });
@@ -274,6 +305,51 @@ describe('till sales on PostgreSQL', () => {
       ...costs,
       result: -293,
     });
+  });
+
+  it('does not change the source of a month that is being closed at the same moment', async () => {
+    const closer = postgres(child.href, options);
+    const closerDb = drizzle(closer) as unknown as CoreCtx['db'];
+    const org = randomUUID();
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let closing!: Promise<unknown>;
+    // Closes May but does not commit until released.
+    await new Promise<void>((closed, failed) => {
+      closing = closerDb.transaction(async (tx) => {
+        const scope = {
+          db: { transaction: (work: (inner: unknown) => unknown) => work(tx) } as never,
+          tenantId: org,
+          profileId: person,
+        };
+        await setPeriodLock(scope, { period: '2026-05', locked: true, actor });
+        closed();
+        await held;
+      });
+      closing.catch(failed);
+    });
+    const change = setSalesSource(
+      ctx(org),
+      { source: 'till', from: '2026-05', expected: [] },
+      true,
+      actor,
+    ).then(
+      () => 'changed',
+      (e: { code?: string }) => e.code,
+    );
+    try {
+      const early = await Promise.race([
+        change,
+        new Promise((resolve) => setTimeout(() => resolve('waits'), 1500)),
+      ]);
+      expect(early).toBe('waits');
+    } finally {
+      release();
+      await closing;
+      await closer.end({ timeout: 5 });
+    }
+    expect(await change).toBe('period_locked');
+    expect(await fixture`select 1 from fin_settings where org_id = ${org}`).toHaveLength(0);
   });
 
   it('keeps the choice out of the settings every page reads', async () => {

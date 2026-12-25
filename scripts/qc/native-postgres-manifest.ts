@@ -878,7 +878,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/pos/till-sales.sql.integration.test.ts',
-      minimumAssertions: 11,
+      minimumAssertions: 15,
       exactAssertions: true,
       requiredBehaviors: [
         'till sales on PostgreSQL counts a sale once, however it was paid',
@@ -888,9 +888,13 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'till sales on PostgreSQL removes a cancelled sale when the refund is: the money is kept',
         'till sales on PostgreSQL counts store credit when it is spent, not when it is added',
         'till sales on PostgreSQL counts a package when it is sold and an instalment when it is paid',
+        'till sales on PostgreSQL rounds the tax per sale, not on the sum of equal sales',
+        'till sales on PostgreSQL leaves out a sale marked void without a void time',
+        'till sales on PostgreSQL shows a new sale together with its materials, without clearing the cache',
         'till sales on PostgreSQL leaves out and counts sales in another currency and invoices without a sale',
         'till sales on PostgreSQL shows another organization none of these sales',
         'till sales on PostgreSQL follows the worked example on both days, before and after the cancellation',
+        'till sales on PostgreSQL does not change the source of a month that is being closed at the same moment',
         'till sales on PostgreSQL keeps the choice out of the settings every page reads',
       ],
     },

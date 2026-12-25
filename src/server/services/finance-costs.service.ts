@@ -504,6 +504,7 @@ async function costsForPeriod(ctx: CoreCtx, window: DayRange) {
 const NOTHING = {
   net: 0,
   tax: 0,
+  materials: 0,
   otherInvoiceCurrencies: [] as string[],
   unlinkedTillSales: 0,
   voidedTillSales: 0,
@@ -529,23 +530,27 @@ export async function resultForPeriod(
   const parts = cutWindow(salesSource, window);
   const tillOn = effectiveModuleEnabled(kind, moduleStates, 'pos');
   const hasTill = parts.some((part) => part.source === 'till');
-  // The whole window gives the materials, and with one source of invoices the sales as well.
-  const whole = financeSummary(ctx, instants(window), kind, moduleStates);
+  const stockOn = effectiveModuleEnabled(kind, moduleStates, 'stock');
   const partSales = async (part: SourcePart): Promise<typeof NOTHING> => {
     const period = instants(part);
     const [from, to] = [period.from!, period.to!];
     if (part.source === 'till')
       return tillOn
-        ? { ...NOTHING, ...(await tillSales(ctx, from, to, currency, part.taxRate!)) }
+        ? { ...NOTHING, ...(await tillSales(ctx, from, to, currency, part.taxRate!, stockOn)) }
         : NOTHING;
     const [invoiced, checks] = await Promise.all([
-      parts.length === 1 ? whole : financeSummary(ctx, period, kind, moduleStates),
+      financeSummary(ctx, period, kind, moduleStates),
       salesChecks(ctx, from, to, currency),
     ]);
-    return { ...NOTHING, net: invoiced.totalNet, tax: invoiced.totalTax, ...checks };
+    return {
+      ...NOTHING,
+      net: invoiced.totalNet,
+      tax: invoiced.totalTax,
+      materials: invoiced.totalCogs,
+      ...checks,
+    };
   };
-  const [summary, span, sales] = await Promise.all([
-    whole,
+  const [span, sales] = await Promise.all([
     financeDataSpan(ctx, timezone),
     Promise.all(parts.map(partSales)),
   ]);
@@ -566,6 +571,7 @@ export async function resultForPeriod(
     sum(sales.map((part) => part[key]));
   const net = total('net');
   const tax = total('tax');
+  const materials = total('materials');
   /** Nothing to show: not started yet, the till is off, or Finances holds no invoice at all. */
   const state = () => {
     if (window.from > today) return 'future' as const;
@@ -591,10 +597,10 @@ export async function resultForPeriod(
     sales: net,
     tax,
     /** null = Stock is off, so materials are not counted. */
-    materials: effectiveModuleEnabled(kind, moduleStates, 'stock') ? summary.totalCogs : null,
+    materials: stockOn ? materials : null,
     fixed: money(fixed),
     variable: money(variable),
-    result: money(cents(netAfterDeductions(net, tax, summary.totalCogs)) - fixed - variable),
+    result: money(cents(netAfterDeductions(net, tax, materials)) - fixed - variable),
     stillToCome: money(sum([...shares.values()].map((share) => share.later))),
     byType: typeTotals.map((type) => ({ ...type, amount: money(type.amount) })),
     coverage: types
