@@ -3,11 +3,12 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { installStockCostTestWriter } from '../test-utils/stock-cost-test-writer';
 import { syntheticStockDeploymentPin } from '../test-utils/stock-cost-deployment-test-pin';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { withOrgCore } from '$server/db/with-org-core';
 import { loadAuditStockFacet } from './pos/accounts/audit.closure';
-import { financeStockReportBasis } from './finance.service';
+import { financeSummary, revenueSeries } from './finance.service';
 import { committedSpend } from './stock-accruals.service';
 import {
   businessTableQueryText,
@@ -23,7 +24,6 @@ import {
 } from './stock-cost-activation.service';
 import { costReaderProtocol, requiredCostReaders } from './stock-cost-activation.contract';
 import { readStockCostComparison } from './stock-cost-comparison.service';
-import { readStockCostEpoch, withStockCostCacheEpoch } from './stock-cost-cache-epoch';
 import {
   readCostSourceSnapshot,
   stageStockCostRestatementDraft,
@@ -51,16 +51,14 @@ vi.mock('@minion-stack/cache', () => ({
 
 let child: CorrectionNativeChild;
 let app: postgres.Sql;
-let peer: postgres.Sql;
 
 beforeAll(async () => {
   child = await openCorrectionNativeChild();
+  await installStockCostTestWriter(child.owner);
   app = postgres(child.url.href, { max: 2, prepare: false, onnotice: () => undefined });
-  peer = postgres(child.url.href, { max: 1, prepare: false, onnotice: () => undefined });
 }, 240_000);
 afterAll(async () => {
   await app?.end({ timeout: 5 });
-  await peer?.end({ timeout: 5 });
   await child?.close();
 });
 
@@ -216,45 +214,19 @@ it('keeps the real Hub reports as posted while effective issue, cancellation, re
   expect(posBefore.ledger).toHaveLength(1);
   expect(posBefore.accruals).toHaveLength(1);
   const period = { from: null, to: null, bucket: 'month' } as const;
-  const [financial, series] = await financeStockReportBasis(
-    ctx,
-    period,
-    undefined,
-    {},
-    'America/Lima',
-  );
+  const finance = () =>
+    Promise.all([
+      financeSummary(ctx, period),
+      revenueSeries(ctx, period, undefined, {}, { timezone: 'America/Lima' }),
+    ]);
+  const [financial, series] = await finance();
   expect(financial.totalCogs).toBe(20);
   expect(series[0].opCost).toBe(20);
   expect(await committedSpend(ctx)).toBe(20);
   expect(await readStockCostComparison(ctx, draft.draftId)).toBeNull();
 
   invalidate.mockClear();
-  const peerCtx = { ...ctx, db: drizzle(peer) as CoreCtx['db'] };
-  const oldEpoch = await readStockCostEpoch(ctx);
-  expect(oldEpoch).toBe('0');
-  const oldCache = new Map([[oldEpoch, 'old basis']]);
-  let queue!: () => void, resume!: () => void;
-  const began = new Promise<void>((resolve) => {
-    queue = resolve;
-  });
-  const paused = new Promise<void>((resolve) => {
-    resume = resolve;
-  });
-  const inflight = withStockCostCacheEpoch(
-    () => readStockCostEpoch(peerCtx),
-    async (epoch) => {
-      if (epoch === oldEpoch) {
-        queue();
-        await paused;
-      }
-      return oldCache.get(epoch) ?? 'new basis';
-    },
-  );
-  await began;
-  const active = await activate().finally(resume);
-  expect(await inflight).toBe('new basis');
-  expect(await readStockCostEpoch(peerCtx)).toBe('1');
-  expect(oldCache.get('0')).toBe('old basis'); // still stored, unreachable at the current epoch
+  const active = await activate();
   expect(active).toMatchObject({
     state: 'activated',
     cacheInvalidated: false,
@@ -278,13 +250,7 @@ it('keeps the real Hub reports as posted while effective issue, cancellation, re
     ),
   );
   expect(exported.find((r) => r.payload.item_id === item)?.payload.valuation_rate).toBe(10);
-  const [financialAfter, seriesAfter] = await financeStockReportBasis(
-    ctx,
-    period,
-    undefined,
-    {},
-    'America/Lima',
-  );
+  const [financialAfter, seriesAfter] = await finance();
   expect(financialAfter.totalCogs).toBe(20);
   expect(seriesAfter[0].opCost).toBe(20);
   expect(await committedSpend(ctx)).toBe(20);
@@ -308,33 +274,39 @@ it('keeps the real Hub reports as posted while effective issue, cancellation, re
   async function checkCarry(
     warehouseId: string,
     qty: string,
-    rawValue: string,
+    posted: string,
     operationalValue: string,
+    notCarried: string,
   ) {
     const report = await readStockCostComparison(ctx, active.activationId);
-    expect(report).toMatchObject({ asPostedBinBasis: 'immutable_posted_value_sum' });
-    expect(report?.currentBins).toEqual(
+    expect(report).toMatchObject({ asPostedBinBasis: 'quantity_times_posted_rate' });
+    const plain = report?.currentBins.map((b) => ({
+      ...b,
+      as_posted_value: String(Number(b.as_posted_value)),
+      restated_operational_value: String(Number(b.restated_operational_value)),
+      ledger_value_not_carried: String(Number(b.ledger_value_not_carried)),
+    }));
+    expect(plain).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           warehouse_id: warehouseId,
           qty,
-          as_posted_value: rawValue,
+          as_posted_value: posted,
           restated_operational_value: operationalValue,
+          ledger_value_not_carried: notCarried,
         }),
       ]),
     );
-    expect((await getBins(ctx, { itemId: item, warehouseId }))[0]).toMatchObject({
-      qty,
-      carryingValue: rawValue,
-      valuationBasis: 'as_posted',
-    });
+    const [shown] = await getBins(ctx, { itemId: item, warehouseId });
+    expect(shown?.qty).toBe(qty);
+    expect(Number(shown?.qty) * Number(shown?.valuationRate)).toBe(Number(posted));
   }
-  await checkCarry(wh, '8', '80', '160');
+  await checkCarry(wh, '8', '80', '160', '0');
   const forward = await issue(1);
   const [newIssue] =
     await owner`select value_delta::text as value from stk_ledger where entry_id=${forward.id}`;
   expect(newIssue.value).toBe('-20');
-  await checkCarry(wh, '7', '60', '140');
+  await checkCarry(wh, '7', '70', '140', '-10');
   await cancelEntry(ctx, withdrawn.id, actor);
   const amounts = await owner<
     { value: string }[]
@@ -342,7 +314,7 @@ it('keeps the real Hub reports as posted while effective issue, cancellation, re
   expect(amounts.map((l) => l.value)).toEqual(['-20', '40']);
   await rebuildBins(ctx, item);
   expect((await liveBin())[0]).toMatchObject({ qty: '9', valuationRate: '20' });
-  await checkCarry(wh, '9', '100', '180');
+  await checkCarry(wh, '9', '90', '180', '10');
   const destination = randomUUID();
   await owner`insert into public.stk_warehouses (id,org_id,name) values (${destination},${org},'Other bin')`;
   const transfer = await createEntry(
@@ -354,20 +326,20 @@ it('keeps the real Hub reports as posted while effective issue, cancellation, re
     actor,
   );
   await submitEntry(ctx, transfer.id, actor);
-  await checkCarry(wh, '7', '60', '140');
-  await checkCarry(destination, '2', '40', '40');
+  await checkCarry(wh, '7', '70', '140', '-10');
+  await checkCarry(destination, '2', '20', '40', '20');
   const extra = await createEntry(
     ctx,
     { type: 'receipt', lines: [{ itemId: item, qty: 3, rate: 30, toWarehouseId: destination }] },
     actor,
   );
   await submitEntry(ctx, extra.id, actor);
-  await checkCarry(destination, '5', '130', '130');
+  await checkCarry(destination, '5', '110', '130', '20');
   await cancelEntry(ctx, extra.id, actor);
-  await checkCarry(destination, '2', '40', '40');
+  await checkCarry(destination, '2', '20', '40', '20');
   await cancelEntry(ctx, transfer.id, actor);
-  await checkCarry(destination, '0', '0', '0');
-  await checkCarry(wh, '9', '100', '180');
+  await checkCarry(destination, '0', '0', '0', '0');
+  await checkCarry(wh, '9', '90', '180', '10');
   expect(await unrelated()).toEqual(heldAndOther);
   const [grant] =
     await owner`select has_table_privilege('app_ledger','public.stk_ledger','update') as can_update`;

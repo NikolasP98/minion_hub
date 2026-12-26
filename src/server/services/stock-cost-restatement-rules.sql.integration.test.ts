@@ -7,6 +7,7 @@ import type { CoreCtx } from '$server/auth/core-ctx';
 import { type CoreTx, withOrgCore } from '$server/db/with-org-core';
 import { stockServer } from '$server/modules/stock.server';
 import { syntheticStockDeploymentPin } from '../test-utils/stock-cost-deployment-test-pin';
+import { installStockCostTestWriter } from '../test-utils/stock-cost-test-writer';
 import { advanceJob } from './bg-runtime';
 import './stock-work-jobs.service';
 import {
@@ -18,8 +19,9 @@ import {
   applyBookingServiceCorrection,
   previewBookingServiceCorrection,
 } from './booking-service-correction.service';
+import { getPosSettings, submitTicket, voidTicket } from './pos.service';
 import { createBooking } from './scheduling-bookings.service';
-import { accrueConsumption } from './stock-accruals.service';
+import * as accrualModule from './stock-accruals.service';
 import { costReaderProtocol, requiredCostReaders } from './stock-cost-activation.contract';
 import { activateStockCostRestatement } from './stock-cost-activation.service';
 import type { DraftScope } from './stock-cost-restatement-draft.logic';
@@ -31,7 +33,7 @@ import {
   openCorrectionNativeChild,
   type CorrectionNativeChild,
 } from './stock-corrections.native-setup';
-import { createEntry, submitEntry } from './stock.service';
+import { cancelEntry, createEntry, getBins, itemOnHandInfo, submitEntry } from './stock.service';
 
 vi.mock('@minion-stack/cache', () => ({
   cached: (_key: unknown, _opts: unknown, fn: () => unknown) => fn(),
@@ -51,6 +53,7 @@ vi.mock('$server/db/pg-client', async (original) => ({
  *  real booking flows, real writers and an active correction, on synthetic data only. */
 let child: CorrectionNativeChild;
 let owner: postgres.Sql;
+let writersBefore: { grantee: string }[];
 const clients: postgres.Sql[] = [];
 const connect = () => {
   const client = postgres(child.url.href, { max: 1, prepare: false, onnotice: () => undefined });
@@ -61,8 +64,20 @@ const connect = () => {
 beforeAll(async () => {
   child = await openCorrectionNativeChild();
   owner = child.owner;
+  // As migrated, before the test-only writer exists.
+  writersBefore = await owner`
+    select t.relname||':'||a.grantee::regrole::text||':'||a.privilege_type as grantee
+    from pg_class t cross join lateral aclexplode(t.relacl) a
+    where t.relname in ('stk_cost_restatement_drafts','stk_cost_activations','stk_cost_active_items','stk_cost_value_overlays')
+      and a.grantee<>t.relowner and a.privilege_type<>'SELECT'`;
   boundary.db.mockReturnValue(drizzle(connect()));
 }, 240_000);
+/** Everything that corrects a cost needs the test-only writer; the first test proves the refusal without it. */
+let writerInstalled = false;
+async function withWriter() {
+  if (!writerInstalled) await installStockCostTestWriter(owner);
+  writerInstalled = true;
+}
 afterAll(async () => {
   await Promise.all(clients.map((c) => c.end({ timeout: 5 })));
   await child?.close();
@@ -141,7 +156,7 @@ async function visit(w: World) {
     owner`insert into sched_bookings(org_id,uid,event_type_id,product_id,resource_id,party_id,start_time,end_time,status,title)
       values (${w.org},${randomUUID()},${w.A.type},${w.A.product},${w.resource},${w.party},now()-interval '1 hour',now()-interval '45 minutes','accepted','Service A') returning id`,
   );
-  await accrueConsumption(w.ctx, {
+  await accrualModule.accrueConsumption(w.ctx, {
     source: 'booking',
     sourceId: id,
     finProductId: w.A.product,
@@ -178,6 +193,7 @@ async function charge(w: World, bookingId: string) {
 
 const capture = (w: World) => captureReviewedStockCostSource(w.ctx, w.scope);
 async function stage(w: World, source: Awaited<ReturnType<typeof capture>>) {
+  await withWriter();
   const draft = await stageStockCostRestatementDraft(
     w.ctx,
     {
@@ -253,6 +269,44 @@ const asWriter = (w: World, statement: ReturnType<typeof sql>) =>
     }),
   );
 
+const move = async (w: World, type: 'receipt' | 'issue' | 'transfer', line: object) => {
+  const entry = await createEntry(w.ctx, { type, lines: [line] } as never, w.actor);
+  await submitEntry(w.ctx, entry.id, w.actor);
+  return entry.id;
+};
+const receive = (w: World, qty: number, rate: number, toWarehouseId = w.wh) =>
+  move(w, 'receipt', { itemId: w.A.item, qty, rate, toWarehouseId });
+const secondWarehouse = (w: World) =>
+  one(owner`insert into stk_warehouses(org_id,name) values (${w.org},'Second') returning id`);
+
+it('activation is not included: the application role can read the journals and write none of them', async () => {
+  const w = await world();
+  expect(writerInstalled).toBe(false);
+  expect(writersBefore).toEqual([]);
+  const id = randomUUID();
+  const as = (statement: ReturnType<typeof sql>) =>
+    refusal(withOrgCore(w.ctx, (tx: CoreTx) => tx.execute(statement)));
+  for (const table of ['restatement_drafts', 'activations', 'active_items', 'value_overlays']) {
+    const name = sql.raw(`public.stk_cost_${table}`);
+    expect(await as(sql`select 1 from ${name}`)).toBeNull();
+    expect(await as(sql`insert into ${name}(org_id) values (${w.org})`)).toBe('42501');
+    expect(await as(sql`update ${name} set org_id=org_id`)).toBe('42501');
+    expect(await as(sql`delete from ${name} where org_id=${id}`)).toBe('42501');
+  }
+  const source = await capture(w);
+  const draft = {
+    operationKey: id,
+    sourceHash: source.source_hash,
+    policyHash: source.policyHash,
+    reviewHash: proof,
+    reviewRef: 'native fixture',
+    reason: 'Synthetic supplier rate',
+    scope: w.scope,
+    changes: source.expectedOperationalReplay.changes,
+  };
+  expect(await refusal(stageStockCostRestatementDraft(w.ctx, draft, w.actor))).toBe('42501');
+});
+
 describe('R1: undone bookings', () => {
   it('counts an undone visit as zero, and still does when a visit is completed again', async () => {
     const w = await world();
@@ -298,6 +352,124 @@ describe('R1: undone bookings', () => {
       code: 'unsupported_history',
       reason: 'released_no_cancelled_issue',
     });
+  });
+
+  it('follows two visits of one item through repeated undo and redo and a warehouse move', async () => {
+    const w = await world();
+    const [first, second] = [await visit(w), await visit(w)];
+    const firstOld = await complete(w, first);
+    const secondLive = await complete(w, second);
+    await undo(w, first);
+    const moved = await move(w, 'transfer', {
+      itemId: w.A.item,
+      qty: 2,
+      fromWarehouseId: w.wh,
+      toWarehouseId: await secondWarehouse(w),
+    });
+    const firstAgain = await complete(w, first);
+    await undo(w, first);
+    const firstLive = await complete(w, first);
+    expect((await correct(w)).state).toBe('activated');
+    const rows = await withOrgCore(w.ctx, (tx) =>
+      tx.execute<{ entry_id: string; value: number }>(sql`
+        select entry_id,sum(value_delta)::float8 as value from stk_cost_ledger_v1
+        where org_id=${w.org} and item_id=${w.A.item}::uuid group by entry_id`),
+    );
+    const value = new Map(rows.map((r) => [r.entry_id, r.value]));
+    expect([firstOld, firstAgain, secondLive, firstLive, moved].map((id) => value.get(id))).toEqual(
+      [0, 0, -20, -20, 0],
+    );
+  });
+
+  it('ignores a cancelled draft that never moved or skipped stock', async () => {
+    const w = await world();
+    const booking = await visit(w);
+    const draft = await complete(w, booking, 9);
+    await undo(w, booking);
+    expect(await entryStatus(draft)).toBe('cancelled');
+    const { basis } = await capture(w);
+    expect(basis.entries.map((e) => e.id)).not.toContain(draft);
+  });
+
+  it('compares what a completed visit recorded with what its issue took', async () => {
+    const w = await world();
+    const booking = await visit(w);
+    await complete(w, booking);
+    const reason = async (change: string) => {
+      await owner.unsafe(`update stk_accruals set ${change} where org_id='${w.org}'`);
+      return capture(w).then(
+        () => null,
+        (e: { reason?: string }) => e.reason,
+      );
+    };
+    expect(await reason('realized_qty=2')).toBe('realized_quantity_mismatch');
+    expect(await reason('realized_qty=1,realized_value=11')).toBe('realized_value_mismatch');
+    expect(await reason('realized_value=null')).toBe('realized_fields_incomplete');
+    expect(await reason('realized_value=10')).toBeNull();
+  });
+});
+
+describe('estimates keep the cost they froze', () => {
+  /** A booking whose own reservation step failed, so the queued job writes it later. */
+  async function deferred(w: World) {
+    const inline = vi
+      .spyOn(accrualModule, 'accrueConsumption')
+      .mockRejectedValueOnce(new Error('synthetic interruption'));
+    const booking = await createBooking(w.ctx, {
+      eventTypeId: w.A.type,
+      start: new Date('2030-01-07T15:00:00Z'),
+      forceResourceId: w.resource,
+      overrideConflicts: true,
+      attendeeName: 'Synthetic deferred booking',
+    }).finally(() => inline.mockRestore());
+    const [queued] =
+      await owner`select job_id from stock_work_intents where org_id=${w.org} and source_id=${booking.id}`;
+    return { booking: booking.id, job: String(queued!.job_id) };
+  }
+  const overlay = async (w: World, booking: string) => {
+    const { expectedOperationalReplay } = await capture(w);
+    const id = await one(owner`select id from stk_accruals where source_id=${booking}`);
+    return expectedOperationalReplay.changes.find((c) => c.kind === 'accrual' && c.key === id)
+      ?.after;
+  };
+  const forget = (w: World) =>
+    owner`update stk_accruals set ledger_position=null where org_id=${w.org}`;
+
+  it('uses the movement a delayed booking read, and refuses an older row only when the rate is unclear', async () => {
+    const w = await world();
+    const { booking, job } = await deferred(w);
+    await receive(w, 5, 10);
+    await advanceJob(job);
+    const [row] =
+      await owner`select ledger_position,(select min(id) from stk_ledger where item_id=${w.A.item}) as first
+        from stk_accruals where source_id=${booking}`;
+    expect(row!.ledger_position).toBe(row!.first);
+    expect(await overlay(w, booking)).toEqual(['20', '20', null]);
+    // Without the position, both receipts could be behind the estimate: 20, or 15 after the second.
+    await forget(w);
+    await expect(capture(w)).rejects.toMatchObject({ reason: 'estimate_rate_ambiguous' });
+    await owner`update stk_accruals set ledger_position=0 where org_id=${w.org}`;
+    await expect(capture(w)).rejects.toMatchObject({ reason: 'estimate_position_mismatch' });
+    await owner`update stk_accruals set ledger_position=null,est_unit_cost=11,est_value=11 where org_id=${w.org}`;
+    await expect(capture(w)).rejects.toMatchObject({ reason: 'estimate_rate_not_found' });
+  });
+
+  it('accepts an older row when every possible movement leads to the same rate', async () => {
+    const w = await world();
+    const booking = await visit(w);
+    const other = await visit(w);
+    await complete(w, other);
+    await undo(w, other);
+    await forget(w);
+    expect(await overlay(w, booking)).toEqual(['20', '20', null]);
+  });
+
+  it('never returns the position with a reservation', async () => {
+    const w = await world();
+    await visit(w);
+    const [row] = await accrualModule.listAccruals(w.ctx, {});
+    expect(row).toMatchObject({ itemId: w.A.item });
+    expect(JSON.stringify(row)).not.toMatch(/position/i);
   });
 });
 
@@ -425,6 +597,65 @@ describe('R2: cancelling after an activation', () => {
         ),
       ).toBe('55000');
   });
+
+  it('protects a posted line through the entry it leaves and the entry it joins', async () => {
+    const w = await world();
+    const line = { itemId: w.A.item, qty: 1, fromWarehouseId: w.wh };
+    const posted = await move(w, 'issue', line);
+    const draft = async () =>
+      (await createEntry(w.ctx, { type: 'issue', lines: [line] }, w.actor)).id;
+    const [from, to] = [await draft(), await draft()];
+    await correct(w);
+    const relink = (source: string, target: string) =>
+      asWriter(
+        w,
+        sql`update stk_entry_lines set entry_id=${target}::uuid,line_no=9 where entry_id=${source}::uuid`,
+      );
+    expect(await relink(posted, to)).toBe('55000');
+    expect(await relink(from, posted)).toBe('55000');
+    expect(await asWriter(w, sql`delete from stk_entry_lines where entry_id=${posted}::uuid`)).toBe(
+      '55000',
+    );
+    expect(
+      await asWriter(
+        w,
+        sql`insert into stk_entry_lines(org_id,entry_id,item_id,qty,from_warehouse_id,line_no)
+          values (${w.org},${posted}::uuid,${w.A.item}::uuid,1,${w.wh}::uuid,9)`,
+      ),
+    ).toBe('55000');
+    expect(await relink(from, to)).toBeNull();
+    // Deleting a draft still removes its lines with it.
+    expect(await asWriter(w, sql`delete from stk_entries where id=${to}::uuid`)).toBeNull();
+  });
+
+  it('locks nothing for an organization without a correction while a sale posts stock', async () => {
+    const [plain, corrected] = [await world(), await world()];
+    const drafts = new Map<World, string>();
+    for (const w of [plain, corrected])
+      drafts.set(
+        w,
+        (
+          await createEntry(
+            w.ctx,
+            { type: 'issue', lines: [{ itemId: w.A.item, qty: 1, fromWarehouseId: w.wh }] },
+            w.actor,
+          )
+        ).id,
+      );
+    await correct(corrected);
+    for (const [w, expected] of [
+      [plain, null],
+      [corrected, '55P03'],
+    ] as const)
+      await connect().begin(async (sale) => {
+        await sale`select pg_advisory_xact_lock(hashtextextended('minion:stock-write:v1:'||${w.org}::text,0))`;
+        const id = drafts.get(w)!;
+        expect(await refusal(owner`update stk_entry_lines set qty=2 where entry_id=${id}`)).toBe(
+          expected,
+        );
+        expect(await refusal(owner`update stk_entries set note='x' where id=${id}`)).toBe(expected);
+      });
+  });
 });
 
 describe('R3: queued stock work', () => {
@@ -535,6 +766,95 @@ describe('R3: queued stock work', () => {
     await booking;
     await expect(activate()).rejects.toMatchObject({ code: 'unfinished_stock_work' });
   });
+
+  /** The freeze a correction holds until it commits. */
+  async function whileCorrecting(w: World, work: () => Promise<void>) {
+    await connect().begin(async (tx) => {
+      await tx`select pg_advisory_xact_lock(hashtextextended('minion:stock-cost-source:v1:'||${w.org}::text,0))`;
+      await work();
+    });
+  }
+
+  it('refuses unfinished work that moves in from another organization', async () => {
+    const [w, elsewhere] = [await world(), await world()];
+    const arrive = (state: string) =>
+      refusal(
+        owner`update stock_work_intents set org_id=${w.org},state=${state} where org_id=${elsewhere.org}`,
+      );
+    await intent(elsewhere, 'pending');
+    await whileCorrecting(w, async () => {
+      expect(await arrive('pending')).toBe('55P03');
+      expect(await arrive('blocked')).toBe('55P03');
+      expect(await arrive('settled')).toBeNull();
+    });
+    // Also in the direction out of the organization that is being corrected.
+    await setState(w, 'pending');
+    await whileCorrecting(w, async () => {
+      expect(
+        await refusal(
+          owner`update stock_work_intents set org_id=${elsewhere.org} where org_id=${w.org}`,
+        ),
+      ).toBe('55P03');
+    });
+  });
+
+  it('a booking and a sale that wait 5 s for a correction are refused with a clear code, and work when sent again', async () => {
+    const w = await world();
+    const product = await one(
+      owner`insert into fin_products(org_id,code,name,unit_price,kind) values (${w.org},'P','Product',50,'product') returning id`,
+    );
+    await owner`update stk_items set fin_product_id=${product} where id=${w.B.item}`;
+    await owner`insert into pos_shifts(org_id,status,opened_by) values (${w.org},'open',${w.boss})`;
+    const { paymentPolicyRevision } = await getPosSettings(w.ctx);
+    const ticketId = randomUUID();
+    const db = () => drizzle(connect()) as unknown as CoreCtx['db'];
+    const sell = () =>
+      submitTicket(
+        { ...w.ctx, db: db() },
+        {
+          ticketId,
+          paymentPolicyRevision,
+          payments: [{ method: 'cash', amount: 50, tendered: 50 }],
+          lines: [
+            {
+              kind: 'product',
+              finProductId: product,
+              description: 'Product',
+              qty: 1,
+              unitPrice: 50,
+            },
+          ],
+          actor: w.actor,
+        },
+      );
+    const stored = async () =>
+      (
+        await owner`select (select count(*)::int from sched_bookings where org_id=${w.org}) as bookings,
+          (select count(*)::int from pos_tickets where org_id=${w.org}) as sales,
+          (select count(*)::int from stock_work_intents where org_id=${w.org}) as work`
+      )[0];
+    await whileCorrecting(w, async () => {
+      const started = Date.now();
+      const results = await Promise.allSettled([book(w, db()), sell()]);
+      expect(Date.now() - started).toBeGreaterThan(4_900);
+      for (const result of results)
+        expect(result).toMatchObject({ status: 'rejected', reason: { code: 'stock_busy' } });
+    });
+    expect(await stored()).toEqual({ bookings: 0, sales: 0, work: 0 });
+    await book(w, db());
+    expect((await sell()).stockWarning).toBeNull();
+    expect(await stored()).toEqual({ bookings: 1, sales: 1, work: 2 });
+  });
+
+  it('a voided sale whose stock work is blocked still blocks the capture', async () => {
+    const w = await world();
+    await charge(w, await visit(w));
+    const ticket = await one(owner`select id from pos_tickets where org_id=${w.org}`);
+    await owner`insert into stock_work_intents(org_id,source,source_id,revision,job_id,payload,state,error)
+      values (${w.org},'pos',${ticket},${randomUUID()},'fixture',${owner.json({ kind: 'pos_post', actorId: w.boss })},'blocked','negative_stock')`;
+    await voidTicket(w.ctx, ticket, w.actor, { refund: 'none' });
+    await expect(capture(w)).rejects.toMatchObject({ code: 'unfinished_stock_work' });
+  });
 });
 
 it('R4: the stock.items dataset keeps its as-posted value after an activation', async () => {
@@ -555,4 +875,81 @@ it('R4: the stock.items dataset keeps its as-posted value after an activation', 
   await correct(w);
   expect(await bin(w)).toEqual([5, 20]);
   expect([...(await read())]).toEqual(before);
+});
+
+describe('one posted value', () => {
+  /** What the stock dashboard, the items list and the gateway dataset show for item A. */
+  async function shown(w: World) {
+    const bins = (await getBins(w.ctx, { itemId: w.A.item })).map((b) => ({
+      main: b.warehouseId === w.wh,
+      qty: Number(b.qty),
+      rate: Number(Number(b.valuationRate).toFixed(9)),
+      fields: Object.keys(b),
+    }));
+    const dataset = stockServer.datasets!.find((d) => d.id === 'stock.items')!;
+    const [gateway] = await withOrgCore(w.ctx, (tx) =>
+      tx.execute<{ value: number }>(
+        sql`${sql.raw(`select bins.valuation::float8 as value from ${dataset.from} where t.code='A' and ${dataset.orgColumn}=`)}${w.org}`,
+      ),
+    );
+    const value = (await itemOnHandInfo(w.ctx, w.wh)).get(w.A.item)!.value;
+    const dashboard = bins.reduce((sum, b) => sum + b.qty * b.rate, 0);
+    expect(value).toBeCloseTo(dashboard, 6);
+    expect(gateway!.value).toBeCloseTo(dashboard, 6);
+    return bins.sort((a, b) => Number(b.main) - Number(a.main));
+  }
+
+  it('an organization that was corrected shows what one that was not corrected shows, movement by movement', async () => {
+    const pair = [await world(), await world()] as const;
+    const each = async <T>(step: (w: World) => Promise<T>) => {
+      const results: [T, T] = [await step(pair[0]), await step(pair[1])];
+      expect(await shown(pair[0])).toEqual(await shown(pair[1]));
+      return results;
+    };
+    const line = (w: World, qty: number, from = w.wh) => ({
+      itemId: w.A.item,
+      qty,
+      fromWarehouseId: from,
+    });
+    const undoStep = (ids: [string, string]) =>
+      each((w) => cancelEntry(w.ctx, ids[pair.indexOf(w)]!, w.actor));
+    await each((w) => receive(w, 1, 3)); // 6 units at 8.8333…, 53 in total
+    const early = await each((w) => move(w, 'issue', line(w, 2)));
+    const before = await shown(pair[0]);
+    await correct(pair[0]);
+    expect(await shown(pair[0])).toEqual(before);
+    expect((await bin(pair[0]))[1]).toBeGreaterThan(before[0]!.rate + 5);
+
+    await each((w) => move(w, 'issue', line(w, 0.375)));
+    await each((w) => receive(w, 3, 30));
+    await undoStep(early); // reversed after the correction, issued before it
+    const others = [await secondWarehouse(pair[0]), await secondWarehouse(pair[1])];
+    const other = (w: World) => others[pair.indexOf(w)]!;
+    const transfer = await each((w) =>
+      move(w, 'transfer', { ...line(w, 2), toWarehouseId: other(w) }),
+    );
+    const extra = await each((w) => receive(w, 4, 11, other(w)));
+    await undoStep(extra);
+    await undoStep(transfer);
+    const { qty } = (await shown(pair[0]))[0]!;
+    const emptied = await each((w) => move(w, 'issue', line(w, qty)));
+    expect((await shown(pair[0]))[0]).toMatchObject({ qty: 0 });
+    await undoStep(emptied);
+  });
+
+  it('shows the ledger value it does not carry apart, and only for a corrected item', async () => {
+    const w = await world();
+    await correct(w);
+    await move(w, 'issue', { itemId: w.A.item, qty: 5, fromWarehouseId: w.wh });
+    const rows = await withOrgCore(w.ctx, (tx) =>
+      tx.execute(sql`select qty::float8 as qty,(qty*valuation_rate)::float8 as value,
+        ledger_value_not_carried::float8 as apart from stk_cost_bins_report_v1
+        where org_id=${w.org} order by item_id=${w.A.item}::uuid desc`),
+    );
+    // 50 came in as posted; the issue left at the corrected 20 each.
+    expect([...rows]).toEqual([
+      { qty: 0, value: 0, apart: -50 },
+      { qty: 5, value: 50, apart: null },
+    ]);
+  });
 });

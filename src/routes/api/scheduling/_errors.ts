@@ -16,9 +16,16 @@ const STATUS_BY_CODE: Record<string, number> = {
   client_required: 400,
 };
 
+/** 503, not 409: the slot is still free, the same request only has to be sent again. */
+export function throwIfStockBusy(e: unknown): void {
+  if (e instanceof PosError && e.code === 'stock_busy')
+    throw error(503, { message: e.message, code: e.code });
+}
+
 /** Re-throws a PosError as a SvelteKit HttpError; anything else passes through
  *  untouched (the caller's `catch` must rethrow). */
 export function rethrowPosError(e: unknown): never {
+  throwIfStockBusy(e);
   if (e instanceof PosError) throw error(STATUS_BY_CODE[e.code] ?? 400, e.code);
   throw e;
 }

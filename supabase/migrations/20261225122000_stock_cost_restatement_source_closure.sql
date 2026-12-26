@@ -7,18 +7,6 @@ alter table public.stk_cost_restatement_drafts
     and proposal ? 'mode'
     and proposal->>'mode' in ('operational_history_preview_v3','operational_history_preview_v4')
   );
-alter policy stk_cost_activation_insert on public.stk_cost_activations
-  with check (
-    org_id=current_setting('app.current_org_id',true)
-    and actor_id::text=current_setting('app.current_profile_id',true)
-    and nullif(current_setting('app.simulation_role_key',true),'') is null
-    and exists (
-      select from public.stk_cost_restatement_drafts d
-      where d.org_id=stk_cost_activations.org_id and d.id=stk_cost_activations.draft_id
-        and d.actor_id=stk_cost_activations.actor_id
-        and d.proposal->>'mode'='operational_history_preview_v4'
-    )
-  );
 --> statement-breakpoint
 -- The snapshot is invoker/tenant scoped. Preserve PostgreSQL numeric text and
 -- quantity fields in the hash. Only return IDs, dates and value vectors used
@@ -43,6 +31,11 @@ as $$
       left join public.stk_entries p on p.org_id=l.org_id and p.id=l.entry_id
       where l.org_id=p_org and (
         p.id is null or p.status<>'draft' or p.posted_at is not null or p.physical_at is not null
+      ) and not (
+        -- A draft cancelled before it moved or skipped anything never was stock history.
+        p.id is not null and p.status='cancelled' and p.posted_at is null
+        and not exists (select from public.stk_ledger t where t.org_id=p_org and t.entry_id=p.id)
+        and not exists (select from public.stk_checkpoint_skips k where k.org_id=p_org and k.entry_id=p.id)
       )
     union select l.entry_id from public.stk_ledger l join items i on i.id=l.item_id where l.org_id=p_org
     union select s.entry_id from public.stk_checkpoint_skips s join items i on i.id=s.item_id where s.org_id=p_org
@@ -81,7 +74,10 @@ as $$
   accruals as (
     select a.id,a.item_id,a.warehouse_id,a.fin_product_id,a.qty::text,a.qty_consumption::text,a.source,a.source_id,a.status,
       a.est_unit_cost::text,a.est_value::text,a.realized_qty::text,a.realized_value::text,a.realized_entry_id,
-      a.created_at,a.realized_at,a.released_at,a.updated_at
+      a.created_at,a.realized_at,a.released_at,a.updated_at,a.ledger_position::text,
+      -- The earliest moment an older row without a position can have taken its estimate.
+      (select k.created_at from public.sched_bookings k
+        where a.source='booking' and k.org_id=p_org and k.id=a.source_id) as source_created_at
       from public.stk_accruals a join items i on i.id=a.item_id where a.org_id=p_org
   ),
   warehouses as (

@@ -18,7 +18,7 @@ export const stockServer = defineServerModule({
         'stk_items t',
         'left join lateral (',
         'select coalesce(sum(b.qty), 0) as qty_on_hand,',
-        'coalesce(sum(b.as_posted_value), 0) as valuation',
+        'coalesce(sum(b.qty * b.valuation_rate), 0) as valuation',
         'from stk_cost_bins_report_v1 b where b.org_id = t.org_id and b.item_id = t.id',
         ') bins on true',
       ].join(' '),
@@ -34,7 +34,7 @@ export const stockServer = defineServerModule({
         col('qty_on_hand', 'number', 'Sum of stk_bins.qty across warehouses', {
           expr: 'bins.qty_on_hand',
         }),
-        col('valuation', 'number', 'As-posted stock value across warehouses', {
+        col('valuation', 'number', 'Sum of qty * valuation_rate across warehouses', {
           expr: 'bins.valuation',
         }),
       ],

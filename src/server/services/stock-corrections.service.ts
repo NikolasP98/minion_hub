@@ -10,7 +10,7 @@
  * unformatted; private garment `stock_only` entrypoints are not wired, and a public `stock_only` is
  * refused (owner_evidence_required). See meta proposals/2026-11-17-hub-stock-correction-handoff.md.
  */
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import type { LockHit } from '$lib/types/record-locks';
 import { getOrgTransactionDb } from '$server/db/pg-client';
@@ -402,7 +402,10 @@ async function plan(
   if (original.status !== 'submitted')
     throw new CorrectionError(`receipt is ${original.status}`, 'dependent_history');
   const originalLines = await tx
-    .select()
+    .select({
+      ...getTableColumns(stkEntryLines),
+      restated: sql<boolean>`exists (select from stk_cost_active_items c where c.org_id=${ctx.tenantId} and c.item_id=stk_entry_lines.item_id)`,
+    })
     .from(stkEntryLines)
     .where(eq(stkEntryLines.entryId, original.id))
     .orderBy(stkEntryLines.lineNo);
@@ -419,11 +422,7 @@ async function plan(
 
   // TODO(handoff): qualify receipt replacement over active historical cost overlays before allowing composition.
   // See minion-meta proposals/2026-12-07-hub-audited-historical-stock-cost-restatement.md.
-  const [restated] = await tx.execute(sql`
-    select 1 from public.stk_cost_active_items a
-    join public.stk_entry_lines l on l.org_id=a.org_id and l.item_id=a.item_id
-    where a.org_id=${ctx.tenantId} and l.entry_id=${original.id}::uuid limit 1`);
-  if (restated)
+  if (originalLines.some((line) => line.restated))
     throw new CorrectionError(
       'receipt has an active historical cost restatement',
       'dependent_history',

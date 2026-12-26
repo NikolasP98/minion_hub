@@ -1,4 +1,6 @@
 -- Expand only. No existing rows are activated or updated by this migration.
+-- New objects come first and take no blocking lock on a table in use. The one block at the end
+-- takes every lock at once, or none, and holds them only for catalog changes.
 alter table public.stk_cost_restatement_drafts add constraint stk_cost_draft_org_id_uniq unique(org_id,id);
 create table public.stk_cost_activations (
   id uuid primary key default gen_random_uuid(),
@@ -21,7 +23,9 @@ create table public.stk_cost_activations (
 create table public.stk_cost_active_items (
   org_id text not null,
   activation_id uuid not null,
-  item_id uuid not null references public.stk_items(id),
+  item_id uuid not null, -- the foreign key follows in the locked block below
+  -- Last movement the activation reviewed. Later movements carry the posted rate forward.
+  ledger_through bigint not null,
   primary key (org_id,item_id),
   unique (org_id,activation_id,item_id),
   foreign key(org_id,activation_id) references public.stk_cost_activations(org_id,id)
@@ -45,30 +49,18 @@ alter table public.stk_cost_active_items force row level security;
 alter table public.stk_cost_value_overlays enable row level security;
 alter table public.stk_cost_value_overlays force row level security;
 revoke all on public.stk_cost_activations,public.stk_cost_active_items,public.stk_cost_value_overlays from public,anon,authenticated,service_role,app_ledger;
-grant select,insert on public.stk_cost_activations,public.stk_cost_active_items,public.stk_cost_value_overlays to app_ledger;
+-- Read only. Activation is not included in this change.
+grant select on public.stk_cost_activations,public.stk_cost_active_items,public.stk_cost_value_overlays to app_ledger;
 -- The trigger owner can see only the guard table through its own policy.
 -- Old client roles need no new marker SELECT grant.
 create policy stk_cost_activation_read on public.stk_cost_activations for select to app_ledger
   using (org_id=current_setting('app.current_org_id',true));
-create policy stk_cost_activation_insert on public.stk_cost_activations for insert to app_ledger
-  with check (org_id=current_setting('app.current_org_id',true) and actor_id::text=current_setting('app.current_profile_id',true)
-    and nullif(current_setting('app.simulation_role_key',true),'') is null);
 create policy stk_cost_active_items_guard_read on public.stk_cost_active_items for select to current_user
   using (true);
 create policy stk_cost_active_items_read on public.stk_cost_active_items for select to app_ledger
   using (org_id=current_setting('app.current_org_id',true));
-create policy stk_cost_active_items_insert on public.stk_cost_active_items for insert to app_ledger
-  with check (org_id=current_setting('app.current_org_id',true) and exists(
-    select from public.stk_cost_activations a where a.org_id=stk_cost_active_items.org_id
-      and a.id=stk_cost_active_items.activation_id and a.actor_id::text=current_setting('app.current_profile_id',true)
-  ) and exists (
-    select from public.stk_items i where i.org_id=stk_cost_active_items.org_id and i.id=stk_cost_active_items.item_id));
 create policy stk_cost_value_read on public.stk_cost_value_overlays for select to app_ledger
   using (org_id=current_setting('app.current_org_id',true));
-create policy stk_cost_value_insert on public.stk_cost_value_overlays for insert to app_ledger
-  with check (org_id=current_setting('app.current_org_id',true) and exists(
-    select from public.stk_cost_activations a where a.org_id=stk_cost_value_overlays.org_id
-      and a.id=stk_cost_value_overlays.activation_id and a.actor_id::text=current_setting('app.current_profile_id',true)));
 --> statement-breakpoint
 do $$
 declare journal text;
@@ -125,6 +117,8 @@ begin
       where s->>'itemId'=new.item_id::text) then
       raise exception 'stock cost item is outside the reviewed activation' using errcode='23514';
     end if;
+    new.ledger_through := coalesce((select max(l.id) from public.stk_ledger l
+      where l.org_id=new.org_id and l.item_id=new.item_id),0);
   else
     if not exists (select from jsonb_array_elements(reviewed->'changes') c
       where c->>'kind'=new.kind and c->>'key'=new.source_key
@@ -169,23 +163,93 @@ create view public.stk_cost_accruals_v1 with (security_invoker=true) as
     a.realized_value as realized_value
   from public.stk_accruals a left join public.stk_cost_value_overlays o
     on o.org_id=a.org_id and o.kind='accrual' and o.item_id=a.item_id and o.source_key=a.id::text;
--- The original movement sum is the as-posted carrying amount after an overlay.
--- Latest raw rate is not as-posted carry after a new issue uses the effective rate.
+-- Posted unit cost per warehouse for a corrected item: the bin rate before the activation, carried
+-- over later movements with the same moving average the writers use, as if nothing was corrected.
+-- An issue leaves the rate alone, a purchase enters at its own price, a transfer arrives at the
+-- rate it left with, and a reversal returns the posted value of the movement it undoes.
+create function public.stk_cost_posted_rates_v1(p_org text, p_item uuid)
+returns table (warehouse_id uuid, posted_rate numeric)
+language plpgsql stable security invoker set search_path='' as $$
+#variable_conflict use_column
+declare
+  boundary bigint; r record; wh text; q numeric; rate numeric; v numeric; carry numeric; next_rate numeric;
+  qtys jsonb := '{}'; rates jsonb := '{}'; vals jsonb := '{}';
+begin
+  select a.ledger_through into boundary from public.stk_cost_active_items a
+    where a.org_id=p_org and a.item_id=p_item;
+  if boundary is null then return; end if;
+  for r in
+    select distinct on (l.warehouse_id) l.warehouse_id as w, l.qty_after,
+      coalesce((o.before_values->>0)::numeric,l.valuation_rate) as posted
+    from public.stk_ledger l left join public.stk_cost_value_overlays o
+      on o.org_id=l.org_id and o.kind='bin' and o.item_id=l.item_id
+        and o.source_key=l.item_id::text||':'||l.warehouse_id::text
+    where l.org_id=p_org and l.item_id=p_item and l.id<=boundary
+    order by l.warehouse_id,l.id desc
+  loop
+    qtys := qtys || jsonb_build_object(r.w,r.qty_after);
+    rates := rates || jsonb_build_object(r.w,r.posted);
+  end loop;
+  for r in
+    with moved as (
+      select l.id,l.warehouse_id,l.entry_id,l.qty_delta,l.value_delta,e.type,e.status,
+        row_number() over w as n, count(*) over (partition by l.entry_id,l.warehouse_id) as total
+      from public.stk_ledger l join public.stk_entries e on e.org_id=l.org_id and e.id=l.entry_id
+      where l.org_id=p_org and l.item_id=p_item and l.qty_delta<>0 and l.entry_id in (
+        select x.entry_id from public.stk_ledger x where x.org_id=p_org and x.item_id=p_item and x.id>boundary)
+      window w as (partition by l.entry_id,l.warehouse_id order by l.id)
+    )
+    select m.id,m.warehouse_id as w,m.qty_delta,m.value_delta,m.type,
+      mate.id as mate_id, mate.value_delta as mate_value,
+      -- A line without its own price enters at the warehouse's current rate.
+      exists (select from public.stk_entry_lines n where n.org_id=p_org and n.entry_id=m.entry_id
+        and n.item_id=p_item and n.to_warehouse_id=m.warehouse_id and n.rate is not null) as priced
+    from moved m left join moved mate on m.status='cancelled' and mate.entry_id=m.entry_id
+      and mate.warehouse_id=m.warehouse_id and m.total%2=0 and m.n>m.total/2
+      and mate.n=m.n-m.total/2 and mate.qty_delta=-m.qty_delta
+    where m.id>boundary order by m.id
+  loop
+    wh := r.w::text;
+    q := coalesce((qtys->>wh)::numeric,0);
+    rate := coalesce((rates->>wh)::numeric,0);
+    if r.mate_id is not null then v := -coalesce((vals->>r.mate_id::text)::numeric,r.mate_value);
+    elsif r.qty_delta<0 then v := r.qty_delta*rate; carry := rate;
+    elsif r.type='transfer' then v := r.qty_delta*carry;
+    elsif r.priced then v := r.value_delta;
+    else v := r.qty_delta*rate;
+    end if;
+    vals := vals || jsonb_build_object(r.id,v);
+    if q+r.qty_delta=0 then next_rate := 0;
+    -- Division would only add rounding when the price does not move the average.
+    elsif v=r.qty_delta*rate then next_rate := rate;
+    else
+      next_rate := (q*rate+v)/(q+r.qty_delta);
+      if next_rate<0 then next_rate := rate; end if;
+    end if;
+    qtys := qtys || jsonb_build_object(wh,q+r.qty_delta);
+    rates := rates || jsonb_build_object(wh,next_rate);
+  end loop;
+  return query select k.key::uuid,k.value::numeric from jsonb_each_text(rates) k;
+end
+$$;
+revoke all on function public.stk_cost_posted_rates_v1(text,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.stk_cost_posted_rates_v1(text,uuid) to app_ledger;
+-- Default stock figures: value is always qty * valuation_rate, as before. Without a correction the
+-- rate is the bin's own. Ledger value that this product does not carry is shown apart, never mixed in.
 create view public.stk_cost_bins_report_v1 with (security_invoker=true) as
-  select b.org_id,b.item_id,b.warehouse_id,b.qty,b.updated_at,
-    case when i.item_id is null then b.valuation_rate
-         when b.qty = 0 then 0::numeric
-         else trim_scale(l.posted_value / b.qty) end as valuation_rate,
-    case when i.item_id is null then b.qty * b.valuation_rate
-         else l.posted_value end as as_posted_value,
-    b.valuation_rate as operational_rate
+  select b.org_id,b.item_id,b.warehouse_id,b.qty,
+    case when i.item_id is null then b.valuation_rate else p.posted_rate end as valuation_rate,
+    b.updated_at,b.valuation_rate as operational_rate,
+    case when i.item_id is not null then
+      (select coalesce(sum(t.value_delta),0) from public.stk_ledger t
+        where t.org_id=b.org_id and t.item_id=b.item_id and t.warehouse_id=b.warehouse_id)
+      - b.qty*p.posted_rate end as ledger_value_not_carried
   from public.stk_bins b left join public.stk_cost_active_items i
     on i.org_id=b.org_id and i.item_id=b.item_id
   left join lateral (
-    select coalesce(sum(t.value_delta),0) as posted_value
-    from public.stk_ledger t where i.item_id is not null and
-      t.org_id=b.org_id and t.item_id=b.item_id and t.warehouse_id=b.warehouse_id
-  ) l on true;
+    select r.posted_rate from public.stk_cost_posted_rates_v1(i.org_id,i.item_id) r
+    where i.item_id is not null and r.warehouse_id=b.warehouse_id
+  ) p on true;
 revoke all on public.stk_cost_ledger_v1,public.stk_cost_lines_v1,public.stk_cost_accruals_v1,public.stk_cost_bins_report_v1 from public,anon,authenticated,service_role;
 grant select on public.stk_cost_ledger_v1,public.stk_cost_lines_v1,public.stk_cost_accruals_v1,public.stk_cost_bins_report_v1 to app_ledger;
 --> statement-breakpoint
@@ -231,38 +295,27 @@ begin
   return new;
 end
 $$;
-create trigger stk_cost_evidence_links_gate before insert or update or delete on public.attachment_links for each row execute function public.stk_cost_source_writer_v1();
-create trigger stk_cost_evidence_files_gate before update or delete on public.files for each row execute function public.stk_cost_source_writer_v1();
-create trigger stk_cost_evidence_file_state_gate before insert or update or delete on public.attachment_file_state for each row execute function public.stk_cost_source_writer_v1();
-create trigger stk_cost_finance_tz_gate before insert or update of timezone or delete on public.fin_settings for each row execute function public.stk_cost_source_writer_v1();
-create trigger stk_cost_period_gate before insert or update or delete on public.pos_period_locks for each row execute function public.stk_cost_source_writer_v1();
-create trigger stk_cost_record_policy_gate before insert or update or delete on public.org_lock_policy for each row execute function public.stk_cost_source_writer_v1();
-create trigger stk_cost_external_lock_gate before insert or update or delete on public.org_record_locks for each row execute function public.stk_cost_source_writer_v1();
-create trigger stk_cost_entry_basis_gate before insert or update or delete on public.stk_entries for each row execute function public.stk_cost_source_writer_v1();
-create trigger stk_cost_item_basis_gate before insert or update or delete on public.stk_items for each row execute function public.stk_cost_source_writer_v1();
-create trigger stk_cost_warehouse_basis_gate before insert or update or delete on public.stk_warehouses for each row execute function public.stk_cost_source_writer_v1();
-create trigger stk_cost_correction_basis_gate before insert on public.stk_corrections for each row execute function public.stk_cost_source_writer_v1();
-create trigger stk_cost_count_basis_gate before insert or update or delete on public.stk_counts for each row execute function public.stk_cost_source_writer_v1();
-create trigger stk_cost_count_line_basis_gate before insert or update or delete on public.stk_count_lines for each row execute function public.stk_cost_source_writer_v1();
--- Queued stock work is not in the capture, so activation needs an empty queue. Most producers do
--- not take the stock lock: refuse a row becoming unfinished during a restatement. Finishing one is
--- never refused.
-create trigger stk_cost_intent_queue_gate before insert on public.stock_work_intents
-  for each row when (new.state in ('pending','blocked')) execute function public.stk_cost_source_writer_v1();
-create trigger stk_cost_intent_requeue_gate before update of state on public.stock_work_intents
-  for each row when (old.state not in ('pending','blocked') and new.state in ('pending','blocked'))
-  execute function public.stk_cost_source_writer_v1();
-create trigger stk_cost_skip_basis_gate before insert or update or delete on public.stk_checkpoint_skips for each row execute function public.stk_cost_source_writer_v1();
 --> statement-breakpoint
--- Guard old binaries and non-participating stock writes for activated items.
--- The stock gate is held BEFORE testing visibility of activation. A transaction
--- racing the activation already holding a row lock receives a retryable error.
+-- Guard old binaries and non-participating stock writes for activated items. The shared freeze is
+-- taken BEFORE testing visibility of an activation, so a racing writer gets a retryable error.
+-- An organization without a correction stops there: no stock lock, no other rule.
 create function public.stk_cost_operational_writer_v1() returns trigger
 language plpgsql security definer set search_path='' as $$
 declare o text; i uuid;
 begin
   if tg_op='DELETE' then o:=old.org_id; i:=old.item_id;
   else o:=new.org_id; i:=new.item_id;
+  end if;
+  if not pg_try_advisory_xact_lock_shared(hashtextextended('minion:stock-cost-source:v1:'||lower(o),0))
+     or (tg_op='UPDATE' and old.org_id is distinct from o and
+       not pg_try_advisory_xact_lock_shared(hashtextextended('minion:stock-cost-source:v1:'||lower(old.org_id),0))) then
+    raise exception 'stock restatement source busy' using errcode='55P03';
+  end if;
+  if not exists(select from public.stk_cost_active_items s where s.org_id=o)
+     and (tg_op<>'UPDATE' or old.org_id=o
+       or not exists(select from public.stk_cost_active_items s where s.org_id=old.org_id)) then
+    if tg_op='DELETE' then return old; end if;
+    return new;
   end if;
   if not pg_try_advisory_xact_lock(hashtextextended('minion:stock-write:v1:'||lower(o),0)) then
     raise exception 'stock source busy' using errcode='55P03';
@@ -275,23 +328,30 @@ begin
       raise exception 'cannot relocate activated stock source' using errcode='55000';
     end if;
   end if;
-  if exists(select from public.stk_cost_active_items s where s.org_id=o and s.item_id=i)
-    and (
-      current_setting('role',true) is distinct from 'app_ledger'
+  if exists(select from public.stk_cost_active_items s where s.org_id=o and s.item_id=i) then
+    if current_setting('role',true) is distinct from 'app_ledger'
       or current_setting('app.stk_cost_projection_v3',true) is distinct from o
-      or (tg_table_name='stk_ledger' and tg_op <> 'INSERT')
-    ) then
-    raise exception 'stock projection version required' using errcode='55000';
+      or (tg_table_name='stk_ledger' and tg_op <> 'INSERT') then
+      raise exception 'stock projection version required' using errcode='55000';
+    end if;
+    if tg_table_name='stk_entry_lines' then
+      if pg_catalog.row_security_active('public.stk_entries'::pg_catalog.regclass) then
+        raise exception 'stock line guard requires unfiltered source visibility' using errcode='55000';
+      end if;
+      -- Only a draft may gain, lose or change a line: test the parent it leaves and the one it joins.
+      -- A deleted parent is gone before its lines are; only the cascade may find it missing.
+      if exists(select from (values (old.entry_id),(new.entry_id)) p(id)
+        left join public.stk_entries e on e.id=p.id
+        where p.id is not null and e.status is distinct from 'draft' and not (tg_op='DELETE' and e.id is null)) then
+        raise exception 'cannot change a posted line of a restated item' using errcode='55000';
+      end if;
+    end if;
   end if;
   if tg_op='DELETE' then return old; end if;
   return new;
 end
 $$;
 revoke execute on function public.stk_cost_operational_writer_v1() from public,anon,authenticated,service_role,app_ledger;
-create trigger stk_cost_ledger_writer_gate before insert or update or delete on public.stk_ledger for each row execute function public.stk_cost_operational_writer_v1();
-create trigger stk_cost_bin_writer_gate before insert or update or delete on public.stk_bins for each row execute function public.stk_cost_operational_writer_v1();
-create trigger stk_cost_line_writer_gate before insert or update or delete on public.stk_entry_lines for each row execute function public.stk_cost_operational_writer_v1();
-create trigger stk_cost_accrual_writer_gate before insert or update or delete on public.stk_accruals for each row execute function public.stk_cost_operational_writer_v1();
 --> statement-breakpoint
 -- A parent row has no item_id. Resolve only its tenant and entry edges from
 -- OLD/NEW, using the existing non-superuser migration owner's unfiltered view.
@@ -317,6 +377,16 @@ begin
   -- the line/ledger triggers already serialize subsequent child inserts.
   -- Unlinked count drafts cannot change the adjustment classifier.
   if (tg_table_name='stk_entries' and tg_op='INSERT') or (e is null and old_e is null) then
+    if tg_op='DELETE' then return old; end if;
+    return new;
+  end if;
+  if not pg_try_advisory_xact_lock_shared(hashtextextended('minion:stock-cost-source:v1:'||lower(coalesce(o,old_o)),0))
+     or (o is distinct from old_o and old_o is not null and not pg_try_advisory_xact_lock_shared(
+        hashtextextended('minion:stock-cost-source:v1:'||lower(old_o),0))) then
+    raise exception 'stock restatement source busy' using errcode='55P03';
+  end if;
+  -- Without a correction in the organization nothing below applies, the stock lock included.
+  if not exists(select from public.stk_cost_active_items s where s.org_id in (o,old_o)) then
     if tg_op='DELETE' then return old; end if;
     return new;
   end if;
@@ -388,6 +458,61 @@ revoke execute on function public.stk_cost_comparison_parent_writer_v3() from pu
 -- TODO(handoff): qualify these parent/count guards, pre-activation lifecycle,
 -- and role/tenant restoration on actual PG17 roles before admission. See
 -- minion-meta proposals/2026-12-07-hub-audited-historical-stock-cost-restatement.md.
+--> statement-breakpoint
+-- Every lock on a table in use, all at once. NOWAIT in a subtransaction: when one table is busy
+-- the others are released again, so a waiting migration never queues bookings or sales behind it.
+-- After about four seconds it gives up with 55P03 and the runner retries the whole file.
+do $$
+begin
+  for attempt in 1..40 loop
+    begin
+      lock table
+        public.attachment_file_state, public.attachment_links, public.files, public.fin_settings, public.org_lock_policy,
+        public.org_record_locks, public.pos_period_locks, public.stk_bins, public.stk_checkpoint_skips, public.stk_corrections,
+        public.stk_count_lines, public.stk_counts, public.stk_entries, public.stk_entry_lines, public.stk_items,
+        public.stk_ledger, public.stk_warehouses, public.stock_work_intents
+        in share row exclusive mode nowait;
+      lock table public.stk_accruals in access exclusive mode nowait;
+      return;
+    exception when lock_not_available then
+      if attempt=40 then raise; end if;
+    end;
+    perform pg_sleep(0.1);
+  end loop;
+end
+$$;
+alter table public.stk_cost_active_items add constraint stk_cost_active_items_item_id_fkey
+  foreign key (item_id) references public.stk_items(id);
+-- Last movement of the item in the warehouse when the estimate was read; 0 before any movement,
+-- null when unknown (rows and queued work from before this column).
+alter table public.stk_accruals add column ledger_position bigint;
+create trigger stk_cost_evidence_links_gate before insert or update or delete on public.attachment_links for each row execute function public.stk_cost_source_writer_v1();
+create trigger stk_cost_evidence_files_gate before update or delete on public.files for each row execute function public.stk_cost_source_writer_v1();
+create trigger stk_cost_evidence_file_state_gate before insert or update or delete on public.attachment_file_state for each row execute function public.stk_cost_source_writer_v1();
+create trigger stk_cost_finance_tz_gate before insert or update of timezone or delete on public.fin_settings for each row execute function public.stk_cost_source_writer_v1();
+create trigger stk_cost_period_gate before insert or update or delete on public.pos_period_locks for each row execute function public.stk_cost_source_writer_v1();
+create trigger stk_cost_record_policy_gate before insert or update or delete on public.org_lock_policy for each row execute function public.stk_cost_source_writer_v1();
+create trigger stk_cost_external_lock_gate before insert or update or delete on public.org_record_locks for each row execute function public.stk_cost_source_writer_v1();
+create trigger stk_cost_entry_basis_gate before insert or update or delete on public.stk_entries for each row execute function public.stk_cost_source_writer_v1();
+create trigger stk_cost_item_basis_gate before insert or update or delete on public.stk_items for each row execute function public.stk_cost_source_writer_v1();
+create trigger stk_cost_warehouse_basis_gate before insert or update or delete on public.stk_warehouses for each row execute function public.stk_cost_source_writer_v1();
+create trigger stk_cost_correction_basis_gate before insert on public.stk_corrections for each row execute function public.stk_cost_source_writer_v1();
+create trigger stk_cost_count_basis_gate before insert or update or delete on public.stk_counts for each row execute function public.stk_cost_source_writer_v1();
+create trigger stk_cost_count_line_basis_gate before insert or update or delete on public.stk_count_lines for each row execute function public.stk_cost_source_writer_v1();
+-- Queued stock work is not in the capture, so activation needs an empty queue. Most producers do
+-- not take the stock lock: refuse a row becoming unfinished during a restatement, or an unfinished
+-- row arriving from another organization. Finishing one is never refused.
+create trigger stk_cost_intent_queue_gate before insert on public.stock_work_intents
+  for each row when (new.state in ('pending','blocked')) execute function public.stk_cost_source_writer_v1();
+create trigger stk_cost_intent_requeue_gate before update of state, org_id on public.stock_work_intents
+  for each row when (new.state in ('pending','blocked')
+    and (old.state not in ('pending','blocked') or new.org_id is distinct from old.org_id))
+  execute function public.stk_cost_source_writer_v1();
+create trigger stk_cost_skip_basis_gate before insert or update or delete on public.stk_checkpoint_skips for each row execute function public.stk_cost_source_writer_v1();
+create trigger stk_cost_ledger_writer_gate before insert or update or delete on public.stk_ledger for each row execute function public.stk_cost_operational_writer_v1();
+create trigger stk_cost_bin_writer_gate before insert or update or delete on public.stk_bins for each row execute function public.stk_cost_operational_writer_v1();
+create trigger stk_cost_line_writer_gate before insert or update or delete on public.stk_entry_lines for each row execute function public.stk_cost_operational_writer_v1();
+create trigger stk_cost_accrual_writer_gate before insert or update or delete on public.stk_accruals for each row execute function public.stk_cost_operational_writer_v1();
 create trigger stk_cost_entry_comparison_gate before update or delete on public.stk_entries
   for each row execute function public.stk_cost_comparison_parent_writer_v3();
 create trigger stk_cost_count_comparison_gate before insert or update or delete on public.stk_counts

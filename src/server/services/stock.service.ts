@@ -1,5 +1,5 @@
 import { StaleWriteError, staleGuard, nextWriteTimestamp } from './errors';
-import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { appModules } from '$server/db/pg-modules-schema';
 import type { CoreCtx } from '$server/auth/core-ctx';
@@ -67,6 +67,7 @@ import {
   splitExchangeValue,
   expandLine,
   wouldCreateCycle,
+  replayBins,
   binKey,
   consumptionToStockQty,
   edgesByParent,
@@ -75,6 +76,7 @@ import {
   validateItemUomConfig,
   wouldCreateComponentCycle,
   type ComponentEdge,
+  type LedgerReplayRow,
 } from './stock.logic';
 
 export class StockError extends Error {
@@ -383,7 +385,7 @@ export function itemSupplyInfo(ctx: CoreCtx): Promise<Map<string, ItemSupplyInfo
 
 export interface ItemOnHandInfo {
   qtyOnHand: number;
-  /** Display-only as-posted total. getBins exposes exact decimal text per warehouse. */
+  /** Σ(bin.qty × bin.valuationRate) across warehouses — what's on hand is worth, as posted. */
   value: number;
   /** The part of `qtyOnHand` outside the default warehouse, named per warehouse. */
   elsewhere: { warehouse: string; qty: number }[];
@@ -406,7 +408,7 @@ export function itemOnHandInfo(
       .select({
         itemId: stockReportBins.itemId,
         onHand: sql<string>`coalesce(sum(${stockReportBins.qty}), 0)`,
-        value: sql<string>`coalesce(sum(${stockReportBins.asPostedValue}), 0)`,
+        value: sql<string>`coalesce(sum(${stockReportBins.qty} * ${stockReportBins.valuationRate}), 0)`,
         elsewhere: sql<ItemOnHandInfo['elsewhere']>`coalesce(
           jsonb_agg(jsonb_build_object('warehouse', ${stkWarehouses.name}, 'qty', ${stockReportBins.qty})
             order by ${stkWarehouses.name})
@@ -1695,32 +1697,20 @@ export async function cancelEntryInTx(
 
 // ── Queries: bins + ledger ───────────────────────────────────────────────────
 
+/** Stock figures as posted. Only a form that prices new movements asks for the `operational` rate. */
 export function getBins(
   ctx: CoreCtx,
-  filters: { itemId?: string; warehouseId?: string; basis?: 'operational' | 'as_posted' } = {},
-): Promise<Array<StkBin & { carryingValue: string; valuationBasis: 'as_posted' | 'operational' }>> {
-  return withOrgCore(ctx, async (tx) => {
-    const operational = filters.basis === 'operational';
-    const bins = operational ? stkBins : stockReportBins;
+  filters: { itemId?: string; warehouseId?: string; basis?: 'operational' } = {},
+): Promise<StkBin[]> {
+  return withOrgCore(ctx, (tx) => {
+    const bins = filters.basis ? stkBins : stockReportBins;
     const conds = [eq(bins.orgId, ctx.tenantId)];
     if (filters.itemId) conds.push(eq(bins.itemId, filters.itemId));
     if (filters.warehouseId) conds.push(eq(bins.warehouseId, filters.warehouseId));
-    const rows = await tx
-      .select({
-        orgId: bins.orgId,
-        itemId: bins.itemId,
-        warehouseId: bins.warehouseId,
-        qty: bins.qty,
-        valuationRate: bins.valuationRate,
-        updatedAt: bins.updatedAt,
-        carryingValue: operational
-          ? sql<string>`(${stkBins.qty} * ${stkBins.valuationRate})::text`
-          : stockReportBins.asPostedValue,
-      })
+    return tx
+      .select()
       .from(bins)
       .where(and(...conds));
-    const valuationBasis = operational ? 'operational' : 'as_posted';
-    return rows.map((row) => ({ ...row, valuationBasis }));
   });
 }
 
@@ -1861,7 +1851,42 @@ export async function rebuildBins(ctx: CoreCtx, itemId?: string): Promise<Rebuil
   const orgId = ctx.tenantId;
   return withOrgCore(ctx, async (tx) => {
     await lockStockWrite(tx, ctx);
-    return rebuildOperationalBinsInTx(tx, orgId, itemId);
+    const conds = [eq(stkLedger.orgId, orgId)];
+    if (itemId) conds.push(eq(stkLedger.itemId, itemId));
+    const rows = await tx
+      .select({
+        ...getTableColumns(stkLedger),
+        corrected: sql<boolean>`exists (select from stk_cost_active_items c where c.org_id=${orgId})`,
+      })
+      .from(stkLedger)
+      .where(and(...conds));
+    if (rows[0]?.corrected) return rebuildOperationalBinsInTx(tx, orgId, itemId);
+
+    const replay: LedgerReplayRow[] = rows.map((r) => ({
+      itemId: r.itemId,
+      warehouseId: r.warehouseId,
+      seq: r.id,
+      qtyAfter: Number(r.qtyAfter),
+      valuationRate: Number(r.valuationRate),
+    }));
+    const bins = replayBins(replay);
+
+    const binConds = [eq(stkBins.orgId, orgId)];
+    if (itemId) binConds.push(eq(stkBins.itemId, itemId));
+    await tx.delete(stkBins).where(and(...binConds));
+    for (const bin of bins.values()) {
+      await tx.insert(stkBins).values({
+        orgId,
+        itemId: bin.itemId,
+        warehouseId: bin.warehouseId,
+        qty: String(bin.qty),
+        valuationRate: String(bin.rate),
+      });
+    }
+    return {
+      itemsAffected: new Set([...bins.values()].map((b) => b.itemId)).size,
+      binsWritten: bins.size,
+    };
   });
 }
 

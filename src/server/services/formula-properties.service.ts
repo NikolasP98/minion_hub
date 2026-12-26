@@ -377,7 +377,6 @@ export async function loadPosFormulaInputs(
   const sellables = (await listSellables(ctx, { includeInactive: true })).filter((row) =>
     requested.has(row.productId),
   );
-  // Formula cost/margin dependencies are current operational recipe estimates, not posted COGS.
   const costs = await costForProducts(
     ctx,
     sellables.map((row) => row.productId),

@@ -10,7 +10,7 @@ import { isLiveBookingStatus } from '$lib/components/scheduling/booking-lifecycl
 import { registerJobHandler, RetryableJobError, type BgJob, type JobExecution } from './bg-runtime';
 import { withOwnedJobScope } from './job-effects.service';
 import { findEntryBySourceInTx, lockStockWrite, StockError } from './stock.service';
-import { releaseAccrualsInTx } from './stock-accruals.service';
+import { insertPlannedAccrualsInTx, releaseAccrualsInTx } from './stock-accruals.service';
 import { liveSaleMarkInTx } from './pos/sale-appointments';
 import { postTicketStockInTx } from './pos.service';
 import {
@@ -141,7 +141,7 @@ export async function advanceStockWork(job: BgJob, execution: JobExecution) {
             // issue takes precedence over delayed creation bookkeeping.
             const entry = await findEntryBySourceInTx(tx, ctx, 'booking', sourceId);
             if (!existing.length && !entry && basis.rows.length)
-              await tx.insert(stkAccruals).values(basis.rows);
+              await insertPlannedAccrualsInTx(tx, basis.rows, 'basis');
           }
         }
       }

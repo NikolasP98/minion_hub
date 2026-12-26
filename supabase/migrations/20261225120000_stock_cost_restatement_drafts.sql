@@ -21,15 +21,10 @@ create table public.stk_cost_restatement_drafts (
 alter table public.stk_cost_restatement_drafts enable row level security;
 alter table public.stk_cost_restatement_drafts force row level security;
 revoke all on public.stk_cost_restatement_drafts from public, anon, authenticated, service_role, app_ledger;
-grant select, insert on public.stk_cost_restatement_drafts to app_ledger;
+-- Read only. Activation is not included in this change; no role can write these tables yet.
+grant select on public.stk_cost_restatement_drafts to app_ledger;
 create policy stk_cost_draft_org_select on public.stk_cost_restatement_drafts for select to app_ledger
   using (org_id = current_setting('app.current_org_id', true));
-create policy stk_cost_draft_actor_insert on public.stk_cost_restatement_drafts for insert to app_ledger
-  with check (
-    org_id = current_setting('app.current_org_id', true)
-    and actor_id::text = current_setting('app.current_profile_id', true)
-    and nullif(current_setting('app.simulation_role_key', true), '') is null
-  );
 --> statement-breakpoint
 create function public.stk_cost_reject_journal_mutation_v1() returns trigger
 language plpgsql security invoker set search_path='' as $$

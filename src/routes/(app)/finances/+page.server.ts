@@ -1,8 +1,9 @@
 import type { PageServerLoad } from './$types';
 import { datasetCtx, isDenied } from '$server/auth/dataset-ctx';
 import {
-  financeStockReportBasis,
+  financeSummary,
   maskFinanceSummary,
+  revenueSeries,
   topProducts,
   topClients,
   financeDataSpan,
@@ -31,8 +32,9 @@ export const load: PageServerLoad = async ({ locals, url, depends }) => {
   // Heavy body: the four aggregate queries. Streamed so the page shell paints
   // instantly with skeletons instead of blocking on this.
   async function computeData() {
-    const [[rawSummary, series], products, clients] = await Promise.all([
-      financeStockReportBasis(finCtx, period, locals.orgKind, locals.moduleStates),
+    const [rawSummary, series, products, clients] = await Promise.all([
+      financeSummary(finCtx, period, locals.orgKind, locals.moduleStates),
+      revenueSeries(finCtx, period, locals.orgKind, locals.moduleStates),
       topProducts(finCtx, period, { limit: 15 }),
       topClients(finCtx, period, { limit: 10 }),
     ]);

@@ -13,7 +13,11 @@ import {
   sql,
 } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
-import { admitStockWorkInTx, settleStockWorkInTx } from './stock-work-intents.service';
+import {
+  admitStockWorkInTx,
+  refuseStockBusy,
+  settleStockWorkInTx,
+} from './stock-work-intents.service';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { versionedRead } from './org-data-version';
 import type { CoreCtx } from '$server/auth/core-ctx';
@@ -2578,7 +2582,7 @@ export async function submitTicket(
     // A sale waiting on a closing shift fails after 5 s instead of stalling the pooled connection.
     await tx.execute(sql`set local lock_timeout = '5s'`);
     const serviceChangeGuard = input.lines.some((line) => line.bookingServiceChange)
-      ? await lockStockWrite(tx, ctx)
+      ? await lockStockWrite(tx, ctx).catch(refuseStockBusy)
       : null;
     const lockedSettings = await getPosSettingsInTx(tx, ctx.tenantId);
     if (input.paymentPolicyRevision !== lockedSettings.paymentPolicyRevision)

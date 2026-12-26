@@ -8410,5 +8410,6 @@
   "fin_result_till_other_pages": "These sales come from the till. The other Finances pages count invoices, so their sales can differ.",
   "fin_result_till_cancelled": "Till sales of this period that were cancelled: {count}. They do not count, even if the business kept the money.",
   "fin_result_till_currency": "Till sales in another currency, left out: {count}.",
-  "fin_result_till_invoices": "Invoices without a linked till sale: {count}. These may already be counted as a till sale that is not linked."
+  "fin_result_till_invoices": "Invoices without a linked till sale: {count}. These may already be counted as a till sale that is not linked.",
+  "busy_try_again": "The system is busy for a moment. Try again in a few seconds."
 }

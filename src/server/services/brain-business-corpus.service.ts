@@ -109,7 +109,7 @@ export const BUSINESS_FIELD_ALLOWLISTS: Readonly<Record<string, readonly string[
     'created_at',
     'updated_at',
   ],
-  stk_bins: ['item_id', 'warehouse_id', 'qty', 'valuation_rate', 'as_posted_value', 'updated_at'],
+  stk_bins: ['item_id', 'warehouse_id', 'qty', 'valuation_rate', 'updated_at'],
   stk_consumption: ['id', 'fin_product_id', 'item_id', 'qty_per_unit', 'note', 'updated_at'],
   stk_accruals: [
     'id',
@@ -1644,15 +1644,8 @@ export function businessTableQueryText(
   const occurredAt = definition.occurredAtExpression ?? 'null::timestamptz';
   const updatedAt = definition.updatedAtExpression ?? occurredAt;
   const fieldSql = fields.map((field) => `'${assertSqlIdentifier(field)}'`).join(', ');
+  // Same columns as the table; the rate stays the posted one after a cost correction.
   const relation = table === 'stk_bins' ? 'public.stk_cost_bins_report_v1' : table;
-  // New carrying fields are decimal text. Cast before the result crosses the
-  // PostgreSQL JSON/JS boundary; do not change legacy qty or rate field types.
-  // TODO(handoff): test the exact PostgreSQL/driver round-trip and corpus refresh.
-  // See minion-meta proposals/2026-12-07-hub-audited-historical-stock-cost-restatement.md.
-  const rowJson =
-    table === 'stk_bins'
-      ? "to_jsonb(r) || jsonb_build_object('as_posted_value',r.as_posted_value::text)"
-      : 'to_jsonb(r)';
   return `
     select '${table}:' || (${idExpression}) as external_id,
       (${cursorExpression}) as cursor_id,
@@ -1660,7 +1653,7 @@ export function businessTableQueryText(
       (${definition.titleExpression})::text as title,
       coalesce((
         select jsonb_object_agg(field.key, field.value)
-        from jsonb_each(${rowJson}) field
+        from jsonb_each(to_jsonb(r)) field
         where field.key = any(array[${fieldSql}]::text[])
       ), '{}'::jsonb) as payload,
       (${occurredAt})::timestamptz as occurred_at,

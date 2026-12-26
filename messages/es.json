@@ -8410,5 +8410,6 @@
   "fin_result_till_other_pages": "Estas ventas salen de la caja. Las otras páginas de Finanzas cuentan comprobantes, así que sus ventas pueden ser distintas.",
   "fin_result_till_cancelled": "Ventas de caja de este periodo que se anularon: {count}. No cuentan, aunque el negocio se haya quedado con el dinero.",
   "fin_result_till_currency": "Ventas de caja en otra moneda, sin contar: {count}.",
-  "fin_result_till_invoices": "Comprobantes sin una venta de caja vinculada: {count}. Puede que ya estén contados como una venta de caja que no está vinculada."
+  "fin_result_till_invoices": "Comprobantes sin una venta de caja vinculada: {count}. Puede que ya estén contados como una venta de caja que no está vinculada.",
+  "busy_try_again": "El sistema está ocupado un momento. Inténtalo de nuevo en unos segundos."
 }

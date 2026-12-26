@@ -4,8 +4,8 @@
  * ZERO new schema: a pure read over the existing `stk_consumption` BOM
  * (fin_product → materials) valued at each material's default-warehouse
  * `stk_bins.valuation_rate` — the exact cost path `stock-accruals.service.ts`
- * already snapshots. This is a current operational recipe estimate for POS
- * catalog and formula properties, never a posted, realized or GL figure.
+ * already snapshots. Answers "what does this product/service cost me?" so the
+ * finances catalog can show margin.
  *
  * Recursion (bundles of bundles) is Slice 1b (`stk_item_components`); this is
  * the flat, one-level rollup. Design: specs/2026-07-19-item-spine-composition-slice1-spec.md
@@ -30,8 +30,6 @@ export interface CostLine {
    *  confident 0.00 cost for products nobody has costed. */
   hasBin: boolean;
 }
-
-export const productCostBasis = 'current_operational_estimate' as const;
 
 export interface ProductCost {
   cost: number;

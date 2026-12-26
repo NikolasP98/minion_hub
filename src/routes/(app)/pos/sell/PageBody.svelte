@@ -825,6 +825,7 @@
         action: { label: m.pos_sell_appt_open_agenda(), onClick: () => void goto(href) },
       });
     }
+    if (code === 'stock_busy') return toastError(m.busy_try_again());
     if (code === 'booking_other_client') return toastError(m.pos_sell_appt_other_client());
     if (code === 'booking_not_found' || code === 'booking_dead')
       return toastError(m.pos_sell_appt_gone());

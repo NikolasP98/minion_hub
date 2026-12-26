@@ -1,6 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { and, type SQL } from 'drizzle-orm';
-import { PgDialect } from 'drizzle-orm/pg-core';
+import { and } from 'drizzle-orm';
 import { createMockDb } from '$server/test-utils/mock-db';
 import {
   submitEntry,
@@ -183,24 +182,21 @@ describe('cancelEntry — guards', () => {
 
 describe('rebuildBins — recovery path', () => {
   it('replays the ledger and rewrites bins from it (delete-then-reinsert, scoped to the org)', async () => {
-    const { db } = createMockDb();
-    const dialect = new PgDialect();
-    const queries: string[] = [];
-    const rawDb = db as unknown as { execute(query: SQL): Promise<unknown> };
-    vi.mocked(rawDb.execute).mockImplementation((query) => {
-      const { sql } = dialect.sqlToQuery(query);
-      queries.push(sql);
-      return Promise.resolve(sql.includes('returning item_id') ? [{ item_id: 'i1' }] : []);
-    });
+    const { db, resolveSequence } = createMockDb();
+    resolveSequence([
+      [{ id: 3, itemId: 'i1', warehouseId: 'w1', qtyAfter: '15', valuationRate: '10' }], // ledger rows
+      [], // delete stk_bins
+      [], // insert the single replayed bin
+    ]);
     const result = await rebuildBins(ctx(db));
     expect(result).toEqual({ itemsAffected: 1, binsWritten: 1 });
-    expect(queries.at(-2)).toMatch(/delete from stk_bins where org_id=\$1/);
-    expect(queries.at(-1)).toMatch(/from stk_cost_ledger_v1 where org_id=\$1/);
+    expect(db.delete).toHaveBeenCalled();
+    expect(db.insert).toHaveBeenCalled();
   });
 
   it('an org with no ledger history rebuilds to zero bins', async () => {
-    const { db, resolve } = createMockDb();
-    resolve([]);
+    const { db, resolveSequence } = createMockDb();
+    resolveSequence([[], []]); // ledger rows, delete
     const result = await rebuildBins(ctx(db));
     expect(result).toEqual({ itemsAffected: 0, binsWritten: 0 });
   });

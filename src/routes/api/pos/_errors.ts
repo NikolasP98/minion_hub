@@ -62,6 +62,8 @@ const STATUS_BY_CODE: Record<string, number> = {
   // submitTicket preflight refusal (F-partial-stock-shortfall): a tracked
   // line lacks stock and the caller didn't pass allowNegativeStock.
   insufficient_stock: 409,
+  // Nothing was stored; the same sale can be charged again in a few seconds.
+  stock_busy: 503,
   invalid_category: 422,
   // tender correction (spec 2026-10-15 shift-scoped edits): the shared guard
   // chain's refusals, in its order.

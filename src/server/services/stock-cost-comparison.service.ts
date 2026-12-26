@@ -9,9 +9,11 @@ type StockCostComparisonBasis = Record<string, unknown> & {
     item_id: string;
     warehouse_id: string;
     qty: string;
-    as_posted_unit_rate: string | null;
+    as_posted_unit_rate: string;
     restated_operational_unit_rate: string;
     as_posted_value: string;
+    /** Ledger value the posted figure does not carry; shown apart, never added to it. */
+    ledger_value_not_carried: string;
     restated_operational_value: string;
   }[];
 };
@@ -54,9 +56,10 @@ export function readStockCostComparison(ctx: CoreCtx, activationId: string) {
           from movements group by period,kind
         ), bins as (
           select b.item_id,b.warehouse_id,b.qty::text,
-            (case when b.qty <> 0 then trim_scale(b.valuation_rate) end)::text as as_posted_unit_rate,
+            trim_scale(b.valuation_rate)::text as as_posted_unit_rate,
             b.operational_rate::text as restated_operational_unit_rate,
-            b.as_posted_value::text as as_posted_value,
+            (b.qty*b.valuation_rate)::text as as_posted_value,
+            b.ledger_value_not_carried::text as ledger_value_not_carried,
             (b.qty*b.operational_rate)::text as restated_operational_value
           from stk_cost_bins_report_v1 b join items using(item_id) where b.org_id=${org}
         ), diffs as (
@@ -79,7 +82,7 @@ export function readStockCostComparison(ctx: CoreCtx, activationId: string) {
           'state','activated','id',a.id,'activatedAt',a.activated_at,'timeZone',a.accounting_timezone,
           'checkedPeriods',to_jsonb(a.checked_periods),
           'defaultBasis','as_posted','comparisonBasis','restated_operational','scope','affected_stock_items_only',
-          'asPostedBinBasis','immutable_posted_value_sum','adjustmentSign','positive_expense_negative_gain',
+          'asPostedBinBasis','quantity_times_posted_rate','adjustmentSign','positive_expense_negative_gain',
           'fiscalDocumentsRestated',false,'glRestated',false,
           'currentBins',coalesce((select jsonb_agg(to_jsonb(b) order by b.item_id,b.warehouse_id) from bins b),'[]'),
           'receiptAndCountLines',coalesce((select jsonb_agg(to_jsonb(l) order by l.id) from lines l),'[]'),

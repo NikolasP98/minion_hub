@@ -104,6 +104,9 @@ export type DraftBasis = {
     created_at: string;
     realized_at: string | null;
     released_at?: string | null;
+    /** Ledger id behind the estimate; '0' before any movement, absent on older rows. */
+    ledger_position?: string | null;
+    source_created_at?: string | null;
   }[];
   links: {
     object_id: string;
@@ -147,7 +150,14 @@ export type DraftBasis = {
   timezone: string | null;
 };
 
-export type ReleasedAccrualRefusal =
+/** Why one reservation keeps an item from being corrected. */
+export type AccrualRefusal =
+  | 'realized_fields_incomplete'
+  | 'realized_quantity_mismatch'
+  | 'realized_value_mismatch'
+  | 'estimate_position_mismatch'
+  | 'estimate_rate_not_found'
+  | 'estimate_rate_ambiguous'
   | 'released_no_cancelled_issue'
   | 'released_reversal_missing'
   | 'released_reversal_partial'
@@ -169,7 +179,7 @@ export class DraftError extends Error {
       | 'unsupported_history'
       | 'unfinished_stock_work'
       | 'cost_conflict',
-    public readonly reason?: ReleasedAccrualRefusal,
+    public readonly reason?: AccrualRefusal,
   ) {
     super(reason ? `${code}: ${reason}` : code);
   }

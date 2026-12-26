@@ -48,9 +48,8 @@ export function requireCostOwner(caps: FreshCapabilitySnapshot) {
 /**
  * Queued stock work is outside the capture. `pending` includes failed attempts waiting for a retry,
  * and `blocked` waits for a person; both can still move stock or add an estimate at the old rate.
- * TODO(handoff): voiding a sale leaves its `blocked` row in place, so an organization with one can never
- * pass this check. Finish that row when the sale is voided, or add an operator step. See minion-meta
- * proposals/2026-12-07-hub-audited-historical-stock-cost-restatement.md.
+ * TODO(handoff): rows left by sales voided before minion_hub#1696 still refuse here. Its prepared repair
+ * closes them once approved. See minion-meta specs/2026-12-25-hub-voided-sale-stock-work-spec.md.
  */
 async function refuseUnfinishedStockWork(tx: CoreTx, org: string) {
   const [unfinished] = await tx.execute(sql`

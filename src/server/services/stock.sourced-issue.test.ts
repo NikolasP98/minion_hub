@@ -163,6 +163,7 @@ beforeAll(async () => {
       readFileSync(new URL(`../../../supabase/migrations/${filename}`, import.meta.url), 'utf8'),
     );
   }
+  await client.exec('ALTER TABLE stk_accruals ADD COLUMN ledger_position bigint');
 }, 30_000);
 afterAll(async () => {
   await client.close();

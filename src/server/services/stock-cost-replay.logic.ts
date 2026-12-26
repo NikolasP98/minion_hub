@@ -4,7 +4,7 @@ import {
   type DraftCommand,
   type DraftScope,
   DraftError,
-  type ReleasedAccrualRefusal,
+  type AccrualRefusal,
   stockCostSourceVersion,
 } from './stock-cost-restatement-draft.logic';
 import { StockDecimal, stockDecimal as d } from './stock-exact-decimal';
@@ -167,7 +167,7 @@ export function undoneIssueRefusal(
   issue: Entry | undefined,
   rows: readonly Row[],
   valueOf: (row: Row) => StockDecimal = (row) => d(row.value_delta),
-): ReleasedAccrualRefusal | null {
+): AccrualRefusal | null {
   if (
     issue?.type !== 'issue' ||
     issue.status !== 'cancelled' ||
@@ -185,18 +185,89 @@ export function undoneIssueRefusal(
   const total = (part: readonly Row[], of: (row: Row) => StockDecimal) =>
     part.reduce((sum, r) => sum.plus(of(r)), z);
   const quantity = (r: Row) => d(r.qty_delta);
-  const issued = total(
-    own.filter((r) => quantity(r).sign < 0),
-    quantity,
-  );
   if (!own.some((r) => quantity(r).sign > 0)) return 'released_reversal_missing';
   if (total(own, quantity).sign !== 0) return 'released_reversal_partial';
-  if (!qtyEqual(issued.neg(), d(a.realized_qty))) return 'released_quantity_mismatch';
+  const issued = issuedTotals(own);
+  if (!savedTotalMatches(a.realized_qty, issued.qty)) return 'released_quantity_mismatch';
+  if (!savedTotalMatches(a.realized_value, issued.value)) return 'realized_value_mismatch';
   return total(own, valueOf).sign === 0 ? null : 'released_value_left';
 }
 
-const wasRealized = (a: Accrual) =>
-  a.realized_value !== null || a.realized_entry_id !== null || a.realized_qty !== null;
+/** What an issue first took: its movements up to the reversal, value-only rows included. */
+function issuedTotals(rows: readonly Row[]) {
+  const ordered = [...rows].sort(orderStockSourceRows);
+  const back = ordered.findIndex((r) => d(r.qty_delta).sign > 0);
+  const first = back < 0 ? ordered : ordered.slice(0, back);
+  const sum = (of: (r: Row) => string) => ({
+    exact: first.reduce((t, r) => t.minus(d(of(r))), z).rounded(4),
+    legacy: round4(first.reduce((t, r) => t - Number(of(r)), 0)),
+  });
+  return { qty: sum((r) => r.qty_delta), value: sum((r) => r.value_delta) };
+}
+/** The writers store these totals at four decimals, older ones through a float sum. */
+const savedTotalMatches = (saved: string, total: { exact: StockDecimal; legacy: number }) =>
+  oldMoneyMatches(d(saved), total.exact, total.legacy);
+
+/** A completed booking says how much its own issue took: per item, or per item and warehouse. */
+function realizedRefusal(a: Accrual, rows: readonly Row[]): AccrualRefusal | null {
+  const own = rows.filter((r) => r.item_id === a.item_id);
+  const candidates = [own, own.filter((r) => r.warehouse_id === a.warehouse_id)]
+    .filter((part) => part.length)
+    .map(issuedTotals)
+    .filter((t) => savedTotalMatches(a.realized_qty!, t.qty));
+  if (!candidates.length) return 'realized_quantity_mismatch';
+  return candidates.some((t) => savedTotalMatches(a.realized_value!, t.value))
+    ? null
+    : 'realized_value_mismatch';
+}
+
+const realizedFields = (a: Accrual) => [
+  a.realized_entry_id,
+  a.realized_qty,
+  a.realized_value,
+  a.realized_at,
+];
+const wasRealized = (a: Accrual) => realizedFields(a).some((v) => v !== null);
+
+/** A frozen estimate may be older than its row, never newer than the row plus a lock wait. */
+const estimateSlack = 60_000_000n; // microseconds
+
+/**
+ * The movements an estimate can rest on; null stands for "before any movement". A row with a saved
+ * position has exactly one. An older row has every movement between its booking and the row itself
+ * that left the estimate's rate: it is usable when they all lead to one corrected rate.
+ * Returns undefined when the estimate cannot depend on the corrected receipt.
+ */
+function estimateBasis(
+  a: Accrual,
+  history: readonly Row[],
+  receiptAt: bigint,
+  startId: bigint,
+): (Row | null)[] | undefined {
+  const estimate = d(a.est_unit_cost);
+  const fits = (r: Row | null) => oldMoneyMatches(estimate, r ? d(r.valuation_rate) : z);
+  const touches = (r: Row | null) => r !== null && BigInt(r.id) >= startId;
+  if (a.ledger_position != null) {
+    const row = history.find((r) => r.id === a.ledger_position) ?? null;
+    if ((!row && a.ledger_position !== '0') || !fits(row))
+      throw new DraftError('unsupported_history', 'estimate_position_mismatch');
+    return touches(row) ? [row] : undefined;
+  }
+  // Ledger and row times are transaction starts, so either side may commit a little later.
+  const until = instant(a.created_at) + estimateSlack;
+  if (until < receiptAt) return undefined;
+  const since = a.source_created_at ? instant(a.source_created_at) - estimateSlack : null;
+  const possible = [null, ...history].filter((r, i, all) => {
+    const next = all[i + 1];
+    return (
+      (!r || instant(r.posted_at) <= until) &&
+      (since === null || !next || instant(next.posted_at) >= since)
+    );
+  });
+  const candidates = possible.filter(fits);
+  if (!candidates.length) throw new DraftError('unsupported_history', 'estimate_rate_not_found');
+  return candidates.some(touches) ? candidates : undefined;
+}
 
 function refuseUnlessUndone(a: Accrual, basis: DraftBasis, valueOf?: (row: Row) => StockDecimal) {
   const reason = undoneIssueRefusal(
@@ -474,38 +545,30 @@ function replayItem(
         issue?.type === 'issue' &&
           ['submitted', 'cancelled'].includes(issue.status) &&
           issue.source_kind === a.source &&
-          issue.source_id === a.source_id &&
-          a.realized_qty !== null &&
-          a.realized_value !== null &&
-          a.realized_at !== null,
+          issue.source_id === a.source_id,
       );
+      const reason = realizedRefusal(a, rowsByEntry.get(issue.id) ?? []);
+      if (reason) throw new DraftError('unsupported_history', reason);
     } else if (wasRealized(a)) {
       supported(a.status === 'released');
       refuseUnlessUndone(a, basis, (r) => revised.get(r.id)!.value);
     }
-    const created = instant(a.created_at);
-    if (created < receiptAt) continue;
+    const history = rowsByWarehouse.get(a.warehouse_id) ?? [];
+    const basisRows = estimateBasis(a, history, receiptAt, startId);
+    if (!basisRows) continue; // the estimate was taken before the corrected receipt
     dates.add(a.created_at);
     if (a.realized_at) dates.add(a.realized_at);
-    const history = rowsByWarehouse.get(a.warehouse_id) ?? [];
-    let lo = 0,
-      hi = history.length;
-    while (lo < hi) {
-      const mid = lo + Math.floor((hi - lo) / 2);
-      if (instant(history[mid].posted_at) <= created) lo = mid + 1;
-      else hi = mid;
-    }
-    const prior = history[lo - 1];
-    const oldRate = prior ? d(prior.valuation_rate) : z;
     supported(
-      oldMoneyMatches(d(a.est_unit_cost), oldRate) &&
-        oldMoneyMatches(
-          d(a.est_value),
-          d(a.qty).times(d(a.est_unit_cost)).rounded(4),
-          round4(asLegacy(d(a.qty)) * asLegacy(d(a.est_unit_cost))),
-        ),
+      oldMoneyMatches(
+        d(a.est_value),
+        d(a.qty).times(d(a.est_unit_cost)).rounded(4),
+        round4(asLegacy(d(a.qty)) * asLegacy(d(a.est_unit_cost))),
+      ),
     );
-    const next = prior ? revised.get(prior.id)!.rate : z;
+    const corrected = basisRows.map((r) => (r ? revised.get(r.id)!.rate : z));
+    const next = corrected[0]!;
+    if (corrected.some((rate) => !qtyEqual(rate, next)))
+      throw new DraftError('unsupported_history', 'estimate_rate_ambiguous');
     move(
       changes,
       'accrual',
@@ -523,6 +586,11 @@ export function deriveStockCostReplay(scope: readonly DraftScope[], basis: Draft
     dates = new Set<string>();
   try {
     // First, so an incomplete undo is refused with its own reason.
+    for (const a of basis.accruals) {
+      const saved = realizedFields(a).filter((v) => v !== null).length;
+      if (saved > 0 && saved < 4)
+        throw new DraftError('unsupported_history', 'realized_fields_incomplete');
+    }
     for (const a of basis.accruals)
       if (a.status === 'released' && wasRealized(a)) refuseUnlessUndone(a, basis);
     const closure = validateStockCostSourceClosure(basis);

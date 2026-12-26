@@ -268,14 +268,41 @@ describe('deterministic stock replay v4', () => {
       'released_no_cancelled_issue',
       accrual({ realized_entry_id: 'not-captured' }),
     ],
-    ['no issue id', 'released_no_cancelled_issue', accrual({ realized_entry_id: null })],
-    ['no realized quantity', 'released_no_cancelled_issue', accrual({ realized_qty: null })],
-    ['no realized value', 'released_no_cancelled_issue', accrual({ realized_value: null })],
-    ['no realized time', 'released_no_cancelled_issue', accrual({ realized_at: null })],
+    ['no issue id', 'realized_fields_incomplete', accrual({ realized_entry_id: null })],
+    ['no realized quantity', 'realized_fields_incomplete', accrual({ realized_qty: null })],
+    ['no realized value', 'realized_fields_incomplete', accrual({ realized_value: null })],
+    ['no realized time', 'realized_fields_incomplete', accrual({ realized_at: null })],
     ['no release time', 'released_no_cancelled_issue', accrual({ released_at: null })],
   ])('refuses a released accrual with %s', (_case, reason, change) => {
     const run = () => deriveStockCostReplay([scope], change(undone()));
     expect(run).toThrow(expect.objectContaining({ code: 'unsupported_history', reason }));
+  });
+
+  it.each<[string, string, Partial<DraftBasis['accruals'][number]>]>([
+    ['another quantity', 'realized_quantity_mismatch', { realized_qty: '1' }],
+    ['another value', 'realized_value_mismatch', { realized_value: '19' }],
+    ['no quantity', 'realized_fields_incomplete', { realized_qty: null }],
+    ['no value', 'realized_fields_incomplete', { realized_value: null }],
+    ['no time', 'realized_fields_incomplete', { realized_at: null }],
+    ['no issue id', 'realized_fields_incomplete', { realized_entry_id: null }],
+    ['a movement that does not exist', 'estimate_position_mismatch', { ledger_position: '99' }],
+    ['a movement elsewhere', 'estimate_position_mismatch', { ledger_position: '4' }],
+    ['a rate from before any movement', 'estimate_position_mismatch', { ledger_position: '0' }],
+    ['a rate no movement had', 'estimate_rate_not_found', { est_unit_cost: '11', est_value: '22' }],
+  ])('refuses a realized accrual with %s', (_case, reason, patch) => {
+    const run = () => deriveStockCostReplay([scope], accrual(patch)(history()));
+    expect(run).toThrow(expect.objectContaining({ code: 'unsupported_history', reason }));
+  });
+
+  it('takes the estimate from the saved movement, whatever the row time says', () => {
+    const estimate = (patch: Partial<DraftBasis['accruals'][number]>) =>
+      deriveStockCostReplay([scope], accrual(patch)(history())).changes.find(
+        (c) => c.kind === 'accrual',
+      )?.after;
+    expect(estimate({ ledger_position: '1', created_at: date(30) })).toEqual(['20', '40', '20']);
+    // Taken before the corrected receipt: at zero, so there is nothing to correct.
+    const zero = { est_unit_cost: '0', est_value: '0' };
+    expect(estimate({ ...zero, ledger_position: '0', created_at: date(30) })).toBeUndefined();
   });
 
   it('refuses a restated value left over, and realized fields on an open accrual', () => {
