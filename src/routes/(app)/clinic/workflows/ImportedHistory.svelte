@@ -1,15 +1,16 @@
 <script lang="ts">
-  import { Card } from '$lib/components/ui';
+  import { Button, Card } from '$lib/components/ui';
   import DataTable, { type DataColumn } from '$lib/components/data-table/DataTable.svelte';
   import * as m from '$lib/paraglide/messages';
   import { clinicDate } from './dates';
   import type { PageData } from './$types';
 
-  let { history }: { history: NonNullable<PageData['importedHistory']> } = $props();
+  let { history, caseId }: { history: NonNullable<PageData['importedHistory']>; caseId: string } =
+    $props();
   type Row = (typeof history.events)[number];
   const columns: DataColumn<Row>[] = [
     { key: 'kind', label: m.clinic_flow_workflow(), custom: true },
-    { key: 'reference', label: m.clinic_source_reference(), fill: true },
+    { key: 'reference', label: m.clinic_source_reference(), fill: true, custom: true },
     { key: 'at', label: m.clinic_flow_event_date(), custom: true },
     { key: 'status', label: m.clinic_reception_status(), custom: true },
   ];
@@ -44,6 +45,18 @@
         {row.kind === 'consultation' ? m.clinic_flow_consultation() : m.clinic_flow_controls()}
         {#if row.kind === 'control'}
           · {m.clinic_source_visit_reference({ reference: row.consultation })}{/if}
+      {:else if column.key === 'reference'}
+        {#if history.canOpenDetail}
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={m.clinic_source_open_entry({ reference: row.reference })}
+            href={`/clinic/workflows?${new URLSearchParams({ case: caseId, archive: `${row.kind}:${row.reference}` })}`}
+            >{row.reference}</Button
+          >
+        {:else}
+          {row.reference}
+        {/if}
       {:else if column.key === 'at'}
         {sourceDate(row.at)}
       {:else if column.key === 'status'}

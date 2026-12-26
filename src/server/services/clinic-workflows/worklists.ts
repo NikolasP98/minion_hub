@@ -4,10 +4,12 @@ import { z } from 'zod';
 import type { CoreTx } from '$server/db/with-org-core';
 import type { WorkflowScope } from './service';
 import type { ClinicRole } from './clinical';
+import type { ArchivedEntry } from './imported-history';
 
 export type ClinicWorkspace = {
   view: 'cases' | 'commercial' | 'controls';
   day?: string;
+  archivedEntry?: ArchivedEntry;
   controlArrival?: { id: string; controlId?: string };
 };
 

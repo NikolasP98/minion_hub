@@ -2,6 +2,14 @@ import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { CoreTx } from '$server/db/with-org-core';
 
+const historyEvent = z.object({
+  kind: z.enum(['consultation', 'control']),
+  reference: z.string(),
+  consultation: z.string(),
+  at: z.string().nullable(),
+  status: z.string().nullable(),
+});
+
 const importedHistory = z.object({
   snapshotAt: z.string(),
   folder: z
@@ -11,20 +19,56 @@ const importedHistory = z.object({
       location: z.string().nullable(),
     })
     .nullable(),
-  events: z.array(
-    z.object({
-      kind: z.enum(['consultation', 'control']),
-      reference: z.string(),
-      consultation: z.string(),
-      at: z.string().nullable(),
-      status: z.string().nullable(),
-    }),
-  ),
+  events: z.array(historyEvent),
   truncated: z.boolean(),
+  canOpenDetail: z.boolean(),
 });
 
 export async function readImportedHistory(tx: CoreTx, caseId: string, owner?: string) {
   const [row] = await tx.execute<{ history: unknown }>(sql`
-    select public.clinic_imported_history(${caseId}::uuid, ${owner ?? null}::uuid) history`);
+    select public.clinic_imported_history_with_access(${caseId}::uuid, ${owner ?? null}::uuid) history`);
   return row?.history == null ? null : importedHistory.parse(row.history);
+}
+
+export const archivedEntry = z
+  .string()
+  .regex(/^(?:consultation|control):[1-9]\d{0,18}$/)
+  .transform((value) => {
+    const [kind, reference] = value.split(':');
+    return { kind: historyEvent.shape.kind.parse(kind), reference };
+  });
+export type ArchivedEntry = z.output<typeof archivedEntry>;
+
+const archivedEncounter = z.object({
+  event: historyEvent,
+  snapshotAt: z.string(),
+  narrative: z.object({
+    motivo_consulta: z.string().optional(),
+    motivo_control: z.string().optional(),
+    evolucion: z.string().optional(),
+    hallazgos: z.string().optional(),
+    indicaciones: z.string().optional(),
+    proximo_control_sugerido: z.iso.date().optional(),
+  }),
+  examination: z.string().nullable(),
+  planObservations: z.string().nullable(),
+  diagnoses: z.array(
+    z.object({
+      codigo_cie10: z.string().optional(),
+      descripcion: z.string(),
+      tipo_diagnostico: z.string().optional(),
+      observacion: z.string().optional(),
+    }),
+  ),
+});
+
+export async function readArchivedEncounter(
+  tx: CoreTx,
+  caseId: string,
+  entry: ArchivedEntry,
+  owner?: string,
+) {
+  const [row] = await tx.execute<{ encounter: unknown }>(sql`
+    select public.clinic_archived_encounter(${caseId}::uuid,${owner ?? null}::uuid,${entry.kind},${entry.reference}) encounter`);
+  return row?.encounter == null ? null : archivedEncounter.parse(row.encounter);
 }

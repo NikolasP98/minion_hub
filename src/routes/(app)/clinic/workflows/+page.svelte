@@ -13,6 +13,7 @@
   import Document from './Document.svelte';
   import ClinicEvents from './ClinicEvents.svelte';
   import ImportedHistory from './ImportedHistory.svelte';
+  import ArchivedEncounter from './ArchivedEncounter.svelte';
   import { clinicDate } from './dates';
 
   let { data, form }: { data: PageData; form: ActionData } = $props();
@@ -62,7 +63,12 @@
 <PageShell archetype="collection" scroll="region" class="ph-no-capture">
   <PageHeader title={m.clinic_flow_workspace()} />
   <PageBody>
-    {#if data.print && selected}
+    {#if data.archivedEncounter && selected}
+      <Button href={`/clinic/workflows?case=${selected.id}`} variant="secondary">
+        {m.clinic_source_back_to_case()}
+      </Button>
+      <ArchivedEncounter encounter={data.archivedEncounter} patient={selected.name} />
+    {:else if data.print && selected}
       <Document {selected} summary={data.summary} choice={data.printChoice}>
         {#snippet printControl()}
           <form method="POST" action="?/authorizePrint" use:enhance={authorizePrint}>
@@ -139,7 +145,10 @@
             </Button>
           {/if}
           <ClinicEvents events={data.events} />
-          {#if data.importedHistory}<ImportedHistory history={data.importedHistory} />{/if}
+          {#if data.importedHistory}<ImportedHistory
+              history={data.importedHistory}
+              caseId={selected.id}
+            />{/if}
           {#key `${selected.id}:${selected.contactId}:${data.controlHandoff?.id ?? ''}:${data.controlHandoff?.controlId ?? ''}`}
             <Clinical
               {selected}

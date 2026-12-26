@@ -213,6 +213,7 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
       'supabase/migrations/20261221181300_clinic_consultation_handoff.sql',
       'supabase/migrations/20261221181400_clinic_control_arrival_handoff.sql',
       'supabase/migrations/20261221181500_clinic_atomic_consultation_settlement.sql',
+      'supabase/migrations/20261221181600_clinic_archived_encounter_detail.sql',
     ]) {
       await db.unsafe(readFileSync(file, 'utf8')).simple();
     }
@@ -1738,7 +1739,7 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
     treatmentPlan: '',
   };
 
-  it('projects only the reviewed patient archive and folder under both current role and case authority', async () => {
+  it('opens only the selected archived encounter under current case, patient and snapshot authority', async () => {
     const contact = randomUUID();
     const duplicate = randomUUID();
     const caseId = randomUUID();
@@ -1755,11 +1756,18 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
     await db`insert into clinic_cutover.records(org_id,snapshot_id,source_table,source_key,payload) values
       (${org},${snapshot},'public.paciente','151','{"private":"Never rendered"}'),
       (${org},${snapshot},'public.historia_clinica','101','{"id_paciente":151,"codigo_carpeta":"H-000101","codigo_fisico":"Fixture folder","ubicacion_fisica":"Fixture shelf"}'),
-      (${org},${snapshot},'public.consulta_clinica','190','{"id_paciente":151,"fecha_hora":"2026-12-18T08:00:00-05:00","motivo_consulta":"Never rendered"}'),
-      (${org},${snapshot},'public.consulta_clinica','199','{"id_paciente":152,"fecha_hora":"2026-12-18T18:00:00Z"}'),
-      (${org},${snapshot},'public.control_clinico','410','{"id_consulta":190,"fecha_realizacion":"2026-12-18T12:30:00Z","estado":"REALIZADO"}'),
+      (${org},${snapshot},'public.consulta_clinica','190','{"id_paciente":151,"fecha_hora":"2026-12-18T08:00:00-05:00","motivo_consulta":"Fixture archived reason","id_medico":12}'),
+      (${org},${snapshot},'public.consulta_clinica','199','{"id_paciente":152,"fecha_hora":"2026-12-18T18:00:00Z","motivo_consulta":"Other patient reason"}'),
+      (${org},${snapshot},'public.control_clinico','410','{"id_consulta":190,"fecha_realizacion":"2026-12-18T12:30:00Z","estado":"REALIZADO","evolucion":"Fixture archived control","hallazgos":{"unexpected":"Malformed input must stay private"},"indicaciones":"Fixture archived instructions","proximo_control_sugerido":"2026-12-28"}'),
       (${org},${snapshot},'public.control_clinico','499','{"id_consulta":199,"fecha_realizacion":"2026-12-18T11:00:00Z","estado":"REALIZADO"}'),
-      (${org},${newer},'public.consulta_clinica','191','{"id_paciente":151,"fecha_hora":"2026-12-19T12:00:00Z"}')`;
+      (${org},${snapshot},'public.diagnostico','20','{"id_consulta":190,"descripcion":"Fixture archived diagnosis","codigo_cie10":"Z00","observacion":"Fixture diagnosis note"}'),
+      (${org},${snapshot},'public.diagnostico','21','{"id_consulta":199,"descripcion":"Other patient diagnosis"}'),
+      (${org},${newer},'public.paciente','151','{}'),
+      (${org},${newer},'public.diagnostico','20','{"id_consulta":190,"descripcion":"Newer snapshot diagnosis"}'),
+      (${org},${snapshot},'public.examen_fisico','1','{"id_consulta":190,"examen_preferencial":"Fixture consultation examination"}'),
+      (${org},${snapshot},'public.examen_fisico','2','{"id_control":410,"examen_preferencial":"Fixture control examination"}'),
+      (${org},${snapshot},'public.plan_trabajo','3','{"id_control":410,"observaciones":"Fixture archived plan observation"}'),
+      (${org},${newer},'public.consulta_clinica','191','{"id_paciente":151,"fecha_hora":"2026-12-19T12:00:00Z","motivo_consulta":"Unapproved newer record"}')`;
     const history = async (profile: string, ownerFilter?: string) =>
       (await loadClinicWorkflows({ ...scope(profile), ownerFilter }, caseId, { view: 'cases' }))
         .importedHistory;
@@ -1783,27 +1791,120 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
       ['410', '190'],
     ]);
     expect(JSON.stringify(projected)).not.toContain('Never rendered');
+    expect(projected?.canOpenDetail).toBe(false);
     const dataset = vi.spyOn(datasets, 'requireDataset').mockResolvedValue(scope(doctor));
     const owner = vi.spyOn(permissions, 'ownerFilter').mockResolvedValue(undefined);
-    try {
+    const load = async (entry?: string, print = false) => {
       const url = new URL(`https://hub.invalid/clinic/workflows?case=${caseId}`);
-      const data = await loadWorkflowPage({
+      if (entry) url.searchParams.set('archive', entry);
+      if (print) url.searchParams.set('view', 'print');
+      return (await loadWorkflowPage({
         url,
         locals: {},
         request: new Request(url),
         setHeaders: () => {},
-      } as unknown as Parameters<typeof loadWorkflowPage>[0]);
-      const mounted = render(WorkflowPage, {
-        data: data as ComponentProps<typeof WorkflowPage>['data'],
-        form: null,
-      });
+      } as unknown as Parameters<typeof loadWorkflowPage>[0])) as PageDataForArchive;
+    };
+    type PageDataForArchive = ComponentProps<typeof WorkflowPage>['data'];
+    try {
+      await expect(load('consultation:190')).rejects.toMatchObject({ status: 404 });
+      const metadata = render(WorkflowPage, { data: await load(), form: null });
+      try {
+        expect(metadata.getByText('Fixture shelf')).toBeTruthy();
+        expect(metadata.queryByRole('link', { name: 'Open archived entry 190' })).toBeNull();
+      } finally {
+        metadata.unmount();
+      }
+      await db`insert into clinic_cutover.history_narrative_grants
+        values (${org},${contact},${doctor},${snapshot},'151','synthetic-reviewed-narrative')`;
+      const original = await load();
+      expect(original.archivedEncounter).toBeNull();
+      const mounted = render(WorkflowPage, { data: original, form: null });
       try {
         expect(mounted.getByText('Fixture shelf')).toBeTruthy();
-        expect(mounted.container.textContent).toContain('410');
-        expect(mounted.container.textContent).not.toContain('Never rendered');
+        expect(
+          mounted.getByRole('link', { name: 'Open archived entry 190' }).getAttribute('href'),
+        ).toContain('archive=consultation%3A190');
+        expect(mounted.container.textContent).not.toContain('Fixture archived reason');
+        await mounted.rerender({ data: await load('consultation:190'), form: null });
+        for (const text of [
+          'Fixture archived reason',
+          'Fixture archived diagnosis',
+          'Fixture diagnosis note',
+          'Fixture consultation examination',
+        ])
+          expect(mounted.container.textContent).toContain(text);
+        for (const text of [
+          'Newer snapshot diagnosis',
+          'Other patient diagnosis',
+          'Fixture control examination',
+          'Never rendered',
+        ])
+          expect(mounted.container.textContent).not.toContain(text);
+        expect(mounted.container.querySelector('form')).toBeNull();
+        const archivedControl = await load('control:410');
+        expect(JSON.stringify(archivedControl)).not.toContain('Malformed input must stay private');
+        await mounted.rerender({ data: archivedControl, form: null });
+        for (const text of [
+          'Fixture archived control',
+          'Fixture archived instructions',
+          'Fixture control examination',
+          'Fixture archived plan observation',
+          '2026-12-28',
+        ])
+          expect(mounted.container.textContent).toContain(text);
+        expect(mounted.container.textContent).not.toContain('Fixture archived diagnosis');
+        expect(mounted.container.querySelector('form')).toBeNull();
+        await mounted.rerender({ data: original, form: null });
+        expect(mounted.container.textContent).not.toContain('Fixture control examination');
       } finally {
         mounted.unmount();
       }
+
+      for (const entry of [
+        'consultation:199',
+        'control:499',
+        'consultation:191',
+        'control:190',
+        'consultation:abc',
+      ])
+        await expect(load(entry)).rejects.toMatchObject({ status: 404 });
+      await expect(load('consultation:190', true)).rejects.toMatchObject({ status: 404 });
+      for (const denied of [scope(cosmetic), scope(cashier), scope(outside, other)]) {
+        dataset.mockResolvedValue(denied);
+        await expect(load('consultation:190')).rejects.toMatchObject({ status: 404 });
+      }
+      await db`insert into clinic_cutover.history_grants(org_id,contact_id,profile_id,snapshot_id,source_patient,approval_ref)
+        values (${org},${contact},${cosmetic},${snapshot},'151','synthetic-metadata')`;
+      await db`insert into clinic_cutover.history_narrative_grants
+        values (${org},${contact},${cosmetic},${snapshot},'151','synthetic-narrative')`;
+      await db`delete from clinic_workflow_case_access where org_id=${org}
+        and case_id=${caseId} and profile_id=${cosmetic}`;
+      dataset.mockResolvedValue(scope(cosmetic));
+      await expect(load('consultation:190')).rejects.toMatchObject({ status: 404 });
+      dataset.mockResolvedValue(scope(doctor));
+      owner.mockResolvedValue(seller);
+      await expect(load('consultation:190')).rejects.toMatchObject({ status: 404 });
+      owner.mockResolvedValue(undefined);
+      await db`insert into crm_contacts(id,org_id,display_name,custom_fields)
+        values(${duplicate},${org},'Synthetic duplicate',${JSON.stringify(marker)}::jsonb)`;
+      expect(await history(doctor)).toBeNull();
+      await expect(load('consultation:190')).rejects.toMatchObject({ status: 404 });
+      await db`update crm_contacts set deleted_at=now() where id=${duplicate}`;
+      expect(await history(doctor)).toEqual({ ...projected, canOpenDetail: true });
+      await db`update clinic_cutover.history_grants set snapshot_id=${newer}
+        where org_id=${org} and contact_id=${contact} and profile_id=${doctor}`;
+      expect((await history(doctor))?.events.map((event) => event.reference)).toEqual(['191']);
+      await expect(load('consultation:191')).rejects.toMatchObject({ status: 404 });
+      await db`update clinic_cutover.history_grants set snapshot_id=${snapshot}
+        where org_id=${org} and contact_id=${contact} and profile_id=${doctor}`;
+      await db`delete from clinic_cutover.history_narrative_grants
+        where org_id=${org} and contact_id=${contact} and profile_id=${doctor} and snapshot_id=${snapshot}`;
+      expect(await history(doctor)).toEqual(projected);
+      await expect(load('control:410')).rejects.toMatchObject({ status: 404 });
+      await db`delete from clinic_cutover.history_grants where org_id=${org} and contact_id=${contact}`;
+      expect(await history(doctor)).toBeNull();
+      await expect(load('control:410')).rejects.toMatchObject({ status: 404 });
     } finally {
       dataset.mockRestore();
       owner.mockRestore();
@@ -1815,13 +1916,6 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
         return tx`select payload from clinic_cutover.records`;
       }),
     ).rejects.toMatchObject({ code: '42501' });
-    await db`insert into crm_contacts(id,org_id,display_name,custom_fields)
-      values(${duplicate},${org},'Synthetic duplicate',${JSON.stringify(marker)}::jsonb)`;
-    expect(await history(doctor)).toBeNull();
-    await db`update crm_contacts set deleted_at=now() where id=${duplicate}`;
-    expect(await history(doctor)).toEqual(projected);
-    await db`delete from clinic_cutover.history_grants where org_id=${org} and contact_id=${contact}`;
-    expect(await history(doctor)).toBeNull();
   });
 
   it('serializes commercial receipt recovery and rejects a discarded request without changing the sale', async () => {

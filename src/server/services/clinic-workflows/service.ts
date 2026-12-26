@@ -27,7 +27,7 @@ import {
   type ClinicWorkspace,
 } from './worklists';
 import type { VisitKind } from '../clinic-reception';
-import { readImportedHistory } from './imported-history';
+import { readArchivedEncounter, readImportedHistory } from './imported-history';
 
 export const workflowDomain = z.enum(['clinical', 'historical', 'commercial']);
 export type WorkflowDomain = z.infer<typeof workflowDomain>;
@@ -236,6 +236,10 @@ async function readClinicWork(
           from public.clinic_doctor_arrivals(${ctx.ownerFilter ?? null}::uuid)`),
           )
         : [],
+    archivedEncounter:
+      selected?.domain === 'clinical' && workspace?.archivedEntry
+        ? await readArchivedEncounter(tx, selected.id, workspace.archivedEntry, ctx.ownerFilter)
+        : null,
     importedHistory:
       selected?.domain === 'clinical' && workspace
         ? await readImportedHistory(tx, selected.id, ctx.ownerFilter)

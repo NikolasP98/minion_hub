@@ -1,3 +1,4 @@
+import { archivedEntry } from '$server/services/clinic-workflows/imported-history';
 import { createHash, randomUUID } from 'node:crypto';
 import { error, fail, isHttpError, redirect } from '@sveltejs/kit';
 import { z } from 'zod';
@@ -61,6 +62,12 @@ export const load: PageServerLoad = async ({ locals, url, request, setHeaders })
   const print = url.searchParams.get('view') === 'print';
   const arrival = z.uuid().safeParse(url.searchParams.get('arrival'));
   const control = z.string().min(1).max(80).safeParse(url.searchParams.get('control'));
+  const archive = archivedEntry.safeParse(url.searchParams.get('archive'));
+  if (
+    url.searchParams.has('archive') &&
+    (!archive.success || !parsed.success || print || arrival.success)
+  )
+    throw error(404, 'Not found');
   if (
     (url.searchParams.has('arrival') && (!arrival.success || print || view !== 'cases')) ||
     (url.searchParams.has('control') && (!control.success || !arrival.success || !parsed.success))
@@ -75,11 +82,13 @@ export const load: PageServerLoad = async ({ locals, url, request, setHeaders })
       : {
           view,
           day,
+          archivedEntry: archive.data,
           controlArrival: arrival.success
             ? { id: arrival.data, controlId: control.data }
             : undefined,
         },
   ).catch(sanitizedError);
+  if (archive.success && !work.archivedEncounter) throw error(404, 'Not found');
   const mayPrint = mayPrintClinicWorkflow(work);
   const choice = printSelection.safeParse({
     variant: url.searchParams.get('document') ?? 'case',
