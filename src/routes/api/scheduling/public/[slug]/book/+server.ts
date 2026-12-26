@@ -3,6 +3,7 @@ import type { RequestHandler } from '@sveltejs/kit';
 import { z } from 'zod';
 import { parseBody } from '$server/api/validate';
 import { publicBook } from '$server/services/scheduling-public.service';
+import { throwIfStockBusy } from '../../../_errors';
 import { SlotUnavailableError } from '$server/services/scheduling-bookings.service';
 import { attributionSchema } from '$lib/doors/attribution';
 import { checkRateLimit } from '$server/auth/rate-limit';
@@ -63,6 +64,7 @@ export const POST: RequestHandler = async (event) => {
     return json({ ok: true, uid: booking.uid, status: booking.status });
   } catch (e) {
     if (e instanceof SlotUnavailableError) throw error(409, 'slot unavailable');
+    throwIfStockBusy(e);
     throw e;
   }
 };

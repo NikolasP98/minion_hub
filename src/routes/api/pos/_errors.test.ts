@@ -32,6 +32,10 @@ describe('handlePosError', () => {
     expect(res.status).toBe(409);
   });
 
+  it('returns 503 for stock_busy', () => {
+    expect(handlePosError(new PosError('busy', 'stock_busy')).status).toBe(503);
+  });
+
   it('returns 404 for not_found', () => {
     expect(handlePosError(new PosError('nope', 'not_found')).status).toBe(404);
   });

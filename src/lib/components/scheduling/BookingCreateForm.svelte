@@ -24,6 +24,7 @@
   import { todayIn } from './calendar-window';
   import { schedulingSlotWindow } from './calendar-time';
   import {
+    MutationRejected,
     requireOk,
     runCompoundMutation,
     runTrackedCommand,
@@ -398,6 +399,7 @@
               body: JSON.stringify(primarySnapshot),
               signal,
             });
+            if (response.status === 503) throw new MutationRejected(503, m.busy_try_again());
             await requireOk(response, m.sched_book_unavailable());
             return ((await response.json()) as { booking: { id: string } }).booking.id;
           },

@@ -1,4 +1,5 @@
 import '$server/test-utils/stock-work-unit-boundary';
+import { emptyStockCostProjectionSql } from '$server/test-utils/stock-cost-empty-projection';
 import { randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
@@ -181,6 +182,7 @@ beforeAll(async () => {
     create unique index fixture_operation on stk_corrections (org_id,operation_key);
     create function public.pos_advisory_key_v1(text,text,text,text) returns bigint
       language sql immutable as 'select hashtextextended(concat_ws(''|'', $1,$2,$3,$4), 0)';
+    ${emptyStockCostProjectionSql}
     grant usage on schema public to app_ledger;
     grant select, insert, update, delete on all tables in schema public to app_ledger;
     revoke update, delete on stk_ledger, stk_corrections from app_ledger;

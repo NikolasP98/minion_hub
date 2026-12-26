@@ -5,7 +5,9 @@ import type { CoreCtx } from '$server/auth/core-ctx';
 import type { CoreTx } from '$server/db/with-org-core';
 import { stockWorkIntents } from '$server/db/pg-schema/stock-work-intents';
 import { appModules } from '$server/db/pg-modules-schema';
+import { sqlStateOf } from '$server/auth/active-operator-principal';
 import { enqueueJobInTransaction } from './bg-runtime';
+import { PosError } from './pos/errors';
 import type { PlannedAccrual } from './stock-accruals.service';
 
 export type StockWorkPayload =
@@ -21,12 +23,43 @@ export type StockWorkPayload =
 
 export type StockWorkIdentity = { source: 'booking' | 'pos'; sourceId: string; revision: string };
 
+/** Also keeps a cost correction out until this transaction ends, in the same statement. */
 export async function stockWorkEnabledInTx(tx: CoreTx, ctx: Pick<CoreCtx, 'tenantId'>) {
   const [module] = await tx
-    .select({ enabled: appModules.enabled })
-    .from(appModules)
-    .where(and(eq(appModules.orgId, ctx.tenantId), eq(appModules.moduleId, 'stock')));
+    .select({
+      enabled: sql<boolean>`coalesce((select ${appModules.enabled} from ${appModules} where ${and(eq(appModules.orgId, ctx.tenantId), eq(appModules.moduleId, 'stock'))}), true)`,
+      free: sql<boolean>`pg_try_advisory_xact_lock_shared(${costRestatementKey(ctx.tenantId)})`,
+    })
+    .from(sql`(select 1) admission`);
+  if (module?.free === false) await awaitCostRestatementInTx(tx, ctx.tenantId);
   return module?.enabled !== false;
+}
+
+const costRestatementKey = (orgId: string) =>
+  sql`hashtextextended('minion:stock-cost-source:v1:' || lower(${orgId}::text), 0)`;
+
+/** Turns a lock wait that ran out into the refusal the booking and till screens can show. */
+export function refuseStockBusy(error: unknown): never {
+  if (sqlStateOf(error) !== '55P03') throw error;
+  throw new PosError(
+    'The system is busy for a moment. Nothing was saved. Try again in a few seconds.',
+    'stock_busy',
+  );
+}
+
+/**
+ * A cost correction of this organization is running. Wait for it, at most 5 s, then keep the next one
+ * out until this transaction ends: after an activation the queued estimate must use the new rate.
+ * The caller gets a clear refusal and nothing is stored, so the same booking or sale can be sent again.
+ */
+async function awaitCostRestatementInTx(tx: CoreTx, orgId: string) {
+  const [before] = await tx.execute<{ timeout: string }>(
+    sql`select current_setting('lock_timeout') as timeout, set_config('lock_timeout', '5s', true)`,
+  );
+  await tx
+    .execute(sql`select pg_advisory_xact_lock_shared(${costRestatementKey(orgId)})`)
+    .catch(refuseStockBusy);
+  await tx.execute(sql`select set_config('lock_timeout', ${before?.timeout ?? '0'}, true)`);
 }
 
 const finite = z.string().refine((value) => Number.isFinite(Number(value)));
@@ -56,6 +89,7 @@ export const stockWorkPayloadSchema = z.discriminatedUnion('kind', [
         qty: positive,
         estUnitCost: finite,
         estValue: finite,
+        ledgerPosition: z.number().int().nonnegative().optional(),
       }),
     ),
   }),
@@ -102,7 +136,8 @@ export async function pendingBookingStockBasisInTx(
     )
   )
     return null;
-  return { revision: intent.revision, rows: basis.rows, updatedAt: intent.updatedAt.toISOString() };
+  const rows = basis.rows.map(({ ledgerPosition: _internal, ...row }) => row);
+  return { revision: intent.revision, rows, updatedAt: intent.updatedAt.toISOString() };
 }
 
 /** Caller owns the canonical booking/ticket row. Admission and queue share that transaction. */

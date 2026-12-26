@@ -12,7 +12,7 @@ const STOCK_ITEMS_DATASET = {
   from:
     'stk_items t left join lateral ( select coalesce(sum(b.qty), 0) as qty_on_hand, ' +
     'coalesce(sum(b.qty * b.valuation_rate), 0) as valuation ' +
-    'from stk_bins b where b.org_id = t.org_id and b.item_id = t.id ) bins on true',
+    'from stk_cost_bins_report_v1 b where b.org_id = t.org_id and b.item_id = t.id ) bins on true',
   orgColumn: 't.org_id',
   defaultOrder: 'name asc',
   defaultColumns: ['code', 'name', 'uom', 'qty_on_hand'],

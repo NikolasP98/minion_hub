@@ -482,7 +482,11 @@
                       : m.sched_book_unavailable();
               throw new MutationRejected(response.status, message);
             }
-            if (!response.ok) throw new MutationRejected(response.status, m.appt_new_failed());
+            if (!response.ok)
+              throw new MutationRejected(
+                response.status,
+                response.status === 503 ? m.busy_try_again() : m.appt_new_failed(),
+              );
             acceptedResponse = response;
             return response;
           },

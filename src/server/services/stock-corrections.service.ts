@@ -10,7 +10,7 @@
  * unformatted; private garment `stock_only` entrypoints are not wired, and a public `stock_only` is
  * refused (owner_evidence_required). See meta proposals/2026-11-17-hub-stock-correction-handoff.md.
  */
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import type { LockHit } from '$lib/types/record-locks';
 import { getOrgTransactionDb } from '$server/db/pg-client';
@@ -402,7 +402,10 @@ async function plan(
   if (original.status !== 'submitted')
     throw new CorrectionError(`receipt is ${original.status}`, 'dependent_history');
   const originalLines = await tx
-    .select()
+    .select({
+      ...getTableColumns(stkEntryLines),
+      restated: sql<boolean>`exists (select from stk_cost_active_items c where c.org_id=${ctx.tenantId} and c.item_id=stk_entry_lines.item_id)`,
+    })
     .from(stkEntryLines)
     .where(eq(stkEntryLines.entryId, original.id))
     .orderBy(stkEntryLines.lineNo);
@@ -416,6 +419,14 @@ async function plan(
     )
     .limit(1);
   if (prior.length) throw new CorrectionError('receipt was already corrected', 'dependent_history');
+
+  // TODO(handoff): qualify receipt replacement over active historical cost overlays before allowing composition.
+  // See minion-meta proposals/2026-12-07-hub-audited-historical-stock-cost-restatement.md.
+  if (originalLines.some((line) => line.restated))
+    throw new CorrectionError(
+      'receipt has an active historical cost restatement',
+      'dependent_history',
+    );
 
   // A line stored without a UOM is in its item's stock UOM (no implicit conversion exists).
   const itemUoms = new Map(

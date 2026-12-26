@@ -41,6 +41,14 @@ export function bustFinanceCache(ctx: CoreCtx) {
   return invalidateTags([...financeCacheTags(ctx.tenantId)]);
 }
 
+/** Drop cached cost estimates after a stock cost activation commits. */
+export function bustStockCostDomainCaches(ctx: CoreCtx) {
+  return invalidateTags([
+    ...financeCacheTags(ctx.tenantId),
+    ...tags.tenantDomain(ctx.tenantId, 'stock'),
+  ]);
+}
+
 /**
  * code → product id, for resolving invoice lines during sync.
  *

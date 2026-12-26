@@ -1,3 +1,4 @@
+import { emptyStockCostProjectionSql } from '$server/test-utils/stock-cost-empty-projection';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -167,7 +168,8 @@ beforeAll(async () => {
       );
       await owner.unsafe(source.replaceAll('public.', `"${schema}".`));
     }
-    await owner.unsafe(`GRANT USAGE ON SCHEMA "${schema}" TO app_ledger;
+    await owner.unsafe(`${emptyStockCostProjectionSql}
+    GRANT USAGE ON SCHEMA "${schema}" TO app_ledger;
     GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "${schema}" TO app_ledger;
     REVOKE UPDATE, DELETE ON stk_ledger FROM app_ledger;
     GRANT USAGE ON ALL SEQUENCES IN SCHEMA "${schema}" TO app_ledger;`);
