@@ -82,6 +82,8 @@ function isRouteDataError(
 }
 
 export const handleError: HandleClientError = async ({ error, status, message, event }) => {
+  const privateScreen =
+    isClinicPrivatePath(window.location.pathname) || isClinicPrivatePath(event.url.pathname);
   const routeDataError = isRouteDataError(error) ? error : undefined;
   const dataStatus = routeDataError?.status;
   if (
@@ -94,8 +96,7 @@ export const handleError: HandleClientError = async ({ error, status, message, e
   }
   // Surface the real cause in the console — PostHog capture alone made prod
   // failures undiagnosable (error page with zero local signal).
-  if (!isClinicPrivatePath(event.url.pathname))
-    console.error('[handleError]', status, message, error);
+  if (!privateScreen) console.error('[handleError]', status, message, error);
   if (status === 404 || (routeDataError && status >= 400 && status < 500))
     return { message, status };
 
@@ -114,7 +115,7 @@ export const handleError: HandleClientError = async ({ error, status, message, e
         navigator.onLine !== false &&
         shouldReloadForStaleChunk(version, sessionStorage)
       ) {
-        if (analyticsEnabled()) track('app_chunk_reload', { status });
+        if (!privateScreen && analyticsEnabled()) track('app_chunk_reload', { status });
         if (currentDocument) location.reload();
         else location.assign(url.href);
       }
@@ -125,7 +126,7 @@ export const handleError: HandleClientError = async ({ error, status, message, e
     return { message, status };
   }
 
-  if (analyticsEnabled() && !isClinicPrivatePath(event.url.pathname)) {
+  if (!privateScreen && analyticsEnabled()) {
     try {
       const posthog = (await import('posthog-js')).default;
       // For a serialized response, report its category, not the potentially
