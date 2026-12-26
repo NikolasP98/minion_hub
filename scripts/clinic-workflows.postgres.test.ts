@@ -1867,7 +1867,11 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
         expect(back.getAttribute('data-sveltekit-reload')).toBe('true');
         expect(back.getAttribute('data-sveltekit-preload-data')).toBe('off');
         expect(mounted.getByText('62.40')).toBeTruthy();
-        expect(mounted.getByText('Fixture lab wording')).toBeTruthy();
+        expect(
+          within(mounted.getByRole('region', { name: 'Archived examination results' })).getByText(
+            'Fixture lab wording',
+          ),
+        ).toBeTruthy();
         expect(mounted.getByText('Fixture consultation recommendation')).toBeTruthy();
         for (const text of [
           'Fixture archived reason',
@@ -1924,7 +1928,11 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
         ])
           expect(mounted.container.textContent).toContain(text);
         expect(mounted.container.textContent).not.toContain('Fixture archived diagnosis');
-        expect(mounted.getByText('Fixture control lab')).toBeTruthy();
+        expect(
+          within(mounted.getByRole('region', { name: 'Archived examination results' })).getByText(
+            'Fixture control lab',
+          ),
+        ).toBeTruthy();
         expect(mounted.getByText('Fixture linked session')).toBeTruthy();
         expect(mounted.container.querySelector('form')).toBeNull();
         for (const unsupported of ['infinity', '-infinity', '10000-01-01']) {
@@ -2095,7 +2103,98 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
           rows: [{ nombre_sustancia: 'Synthetic substance', cantidad: '0.25' }],
         },
       ]);
+      const first = (await load('consultation:2')).archivedEncounter!;
+      expect(first.firstConsultation).toBe(true);
+      expect(first.antecedentChanges).toContain('medicacion_actual');
+      expect(first.priorAntecedents).toEqual([]);
+
+      await db`insert into clinic_cutover.records(org_id,snapshot_id,source_table,source_key,payload) values
+        (${org},${snapshot},'public.antecedente_sustancia','230','{"id_antecedente":200,"nombre_sustancia":"Another item"}'),
+        (${org},${snapshot},'public.antecedente_sustancia','231','{"id_antecedente":210,"nombre_sustancia":"Another item"}'),
+        (${org},${snapshot},'public.antecedente_sustancia','232','{"id_antecedente":210,"nombre_sustancia":"Synthetic substance","cantidad":0.250}'),
+        (${org},${snapshot},'public.control_clinico','98','{"id_consulta":2,"fecha_realizacion":"2026-12-20T15:00:00Z","estado":"REALIZADO"}'),
+        (${org},${snapshot},'public.control_clinico','101','{"id_consulta":2,"fecha_realizacion":"2026-12-20T15:00:00Z","estado":"REALIZADO"}'),
+        (${org},${snapshot},'public.examen_fisico','301','{"id_consulta":2,"peso":60.50,"presion_sistolica":120,"presion_diastolica":80,"hemoglobina":"Previous lab"}'),
+        (${org},${snapshot},'public.examen_fisico','302','{"id_consulta":10,"talla":1.70,"peso":61.50}'),
+        (${org},${snapshot},'public.examen_fisico','303','{"id_consulta":11,"peso":63.50,"hemoglobina":"Later lab"}'),
+        (${org},${snapshot},'public.examen_fisico','304','{"id_consulta":12,"peso":59.40}'),
+        (${org},${snapshot},'public.examen_fisico','305','{"id_control":98,"peso":61.90,"creatinina":"Earlier control lab"}'),
+        (${org},${snapshot},'public.examen_fisico','306','{"id_control":99,"peso":62.40,"presion_sistolica":130,"hemoglobina":""}'),
+        (${org},${snapshot},'public.examen_fisico','307','{"id_control":100,"peso":90.90,"creatinina":"Scheduled control lab"}'),
+        (${org},${snapshot},'public.examen_fisico','308','{"id_control":101,"peso":70.10,"creatinina":"Higher same-time control lab"}'),
+        (${org},${snapshot},'public.examen_fisico','309','{"id_consulta":13,"t3":"Another patient exam"}'),
+        (${other},${foreignSnapshot},'public.examen_fisico','306','{"id_control":99,"peso":99.60,"hdl":"Another tenant exam"}')`;
+
+      const comparison = await load('consultation:10');
+      expect(comparison.archivedEncounter).toMatchObject({
+        firstConsultation: false,
+        antecedentChanges: ['alergias', 'hospitalizaciones', 'medicacion_actual'],
+        priorAntecedents: [
+          {
+            field: 'alergias',
+            reference: '2',
+            rows: [{ sustancia: 'Synthetic allergen', reaccion: 'Recorded reaction' }],
+          },
+          { field: 'medicacion_actual', reference: '2', value: 'First medication' },
+        ],
+      });
+      expect(comparison.archivedEncounter?.latestMeasurements.weight).toMatchObject({
+        value: '61.50',
+        kind: 'consultation',
+        reference: '10',
+      });
+      expect(comparison.archivedEncounter?.latestMeasurements.creatinine).toBeUndefined();
+      const comparedPage = render(WorkflowPage, { data: comparison, form: null });
+      try {
+        expect(comparedPage.getAllByText('Changed at this consultation')).toHaveLength(3);
+        expect(comparedPage.getAllByText('Previous recorded state')).toHaveLength(2);
+        expect(comparedPage.getByText('First medication')).toBeTruthy();
+        expect(comparedPage.getByText('Synthetic allergen')).toBeTruthy();
+      } finally {
+        comparedPage.unmount();
+      }
+      await db`insert into clinic_cutover.records(org_id,snapshot_id,source_table,source_key,payload)
+        values (${org},${snapshot},'public.antecedente_sustancia','233','{"id_antecedente":210,"nombre_sustancia":"Another item"}')`;
+      expect((await load('consultation:10')).archivedEncounter?.antecedentChanges).toContain(
+        'sustancias',
+      );
+      await db`delete from clinic_cutover.records where org_id=${org} and snapshot_id=${snapshot}
+        and source_table='public.antecedente_sustancia' and source_key='233'`;
+
       const control = await load('control:99');
+      expect(control.archivedEncounter).toMatchObject({
+        antecedentChanges: [],
+        priorAntecedents: [],
+        firstConsultation: false,
+        latestMeasurements: {
+          weight: {
+            value: '62.40',
+            kind: 'control',
+            reference: '99',
+            at: '2026-12-20T15:00:00+00:00',
+          },
+          systolic: { value: '120', kind: 'consultation', reference: '2' },
+          diastolic: { value: '80', kind: 'consultation', reference: '2' },
+          hemoglobin: { value: 'Previous lab', kind: 'consultation', reference: '2' },
+          creatinine: { value: 'Earlier control lab', kind: 'control', reference: '98' },
+        },
+      });
+      expect(JSON.stringify(control.archivedEncounter?.latestMeasurements)).not.toMatch(
+        /Higher same-time|Later lab|Scheduled control|Another patient|Another tenant/,
+      );
+      expect((await load('control:100')).archivedEncounter?.latestMeasurements).toEqual({});
+      expect((await load('consultation:12')).archivedEncounter?.latestMeasurements).toEqual({
+        weight: { value: '59.40', kind: 'consultation', reference: '12', at: null },
+      });
+
+      await db`insert into clinic_cutover.records(org_id,snapshot_id,source_table,source_key,payload)
+        values (${org},${snapshot},'public.examen_fisico','310','{"id_consulta":2,"peso":54.30}')`;
+      const ambiguousExam = await load('control:99');
+      expect(ambiguousExam.archivedEncounter?.latestMeasurements).toEqual({});
+      expect(ambiguousExam.archivedEncounter?.measurements).toMatchObject({ weight: '62.40' });
+      await db`delete from clinic_cutover.records where org_id=${org} and snapshot_id=${snapshot}
+        and source_table='public.examen_fisico' and source_key='310'`;
+
       const antecedents = control.archivedEncounter?.antecedents ?? [];
       expect(antecedents.find((row) => row.field === 'alcohol')).toMatchObject({
         reference: '2',
@@ -2167,7 +2266,13 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
       try {
         expect(newerPage.getByText('New dietary observation')).toBeTruthy();
         expect(newerPage.getByText('This source entry has no readable details.')).toBeTruthy();
-        expect(newerPage.queryByText('Synthetic habit')).toBeNull();
+        const previousSections = newerPage.getAllByText('Previous recorded state');
+        expect(
+          previousSections.some((heading) =>
+            heading.parentElement?.textContent?.includes('Synthetic habit'),
+          ),
+        ).toBe(true);
+        expect(newerPage.getAllByText('Synthetic habit')).toHaveLength(1);
       } finally {
         newerPage.unmount();
       }
@@ -2198,6 +2303,7 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
         (${org},${nextSnapshot},'public.consulta_clinica','3','{"id_paciente":911,"fecha_hora":"2026-12-20T10:00:00-05:00"}'),
         (${org},${nextSnapshot},'public.antecedente_clinico','211','{"id_consulta":3,"alcohol":"Alternate snapshot history"}'),
         (${org},${nextSnapshot},'public.antecedente_alimentario','226','{"id_antecedente":211,"observacion":"Alternate snapshot group"}'),
+        (${org},${nextSnapshot},'public.examen_fisico','306','{"id_control":99,"peso":55.10,"creatinina":"Replacement snapshot lab"}'),
         (${org},${nextSnapshot},'public.control_clinico','99','{"id_consulta":3,"fecha_realizacion":"2026-12-20T15:00:00Z","estado":"REALIZADO"}')`;
       const actualArchive = imported.readArchivedEncounter;
       const archiveRead = vi
@@ -2244,6 +2350,10 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
           folder: { physicalCode: 'New snapshot folder' },
         });
         expect(JSON.stringify(next.archivedEncounter)).toContain('Alternate snapshot group');
+        expect(next.archivedEncounter?.latestMeasurements.creatinine).toMatchObject({
+          value: 'Replacement snapshot lab',
+          reference: '99',
+        });
         expect(JSON.stringify(next.archivedEncounter)).not.toContain('Recorded alcohol');
       } finally {
         archiveRead.mockRestore();
@@ -2255,6 +2365,14 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
       try {
         expect(mounted.getByText('Longitudinal folder')).toBeTruthy();
         expect(mounted.getByText('Recorded alcohol')).toBeTruthy();
+        expect(
+          mounted.getByRole('heading', { name: 'Latest recorded measurements as of this visit' }),
+        ).toBeTruthy();
+        const asOf = within(
+          mounted.getByRole('region', { name: 'Latest recorded measurements as of this visit' }),
+        );
+        expect(asOf.getByText('Earlier control lab')).toBeTruthy();
+        expect(asOf.getByText('62.40 kg')).toBeTruthy();
         expect(mounted.getAllByText('Retired in the source record')).toHaveLength(2);
         const parent = mounted.getByRole('link', { name: 'Open archived consultation 2' });
         expect(parent.getAttribute('data-sveltekit-preload-data')).toBe('off');

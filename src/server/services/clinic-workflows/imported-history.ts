@@ -40,6 +40,45 @@ export const archivedEntry = z
   });
 export type ArchivedEntry = z.output<typeof archivedEntry>;
 
+const archivedAntecedent = z.object({
+  field: z.enum([
+    'alcohol',
+    'tabaco',
+    'actividad_fisica',
+    'consumo_agua',
+    'horas_sueno',
+    'antecedentes_patologicos',
+    'antecedentes_quirurgicos',
+    'medicacion_actual',
+    'alergias',
+    'sustancias',
+    'alimentarios',
+    'hospitalizaciones',
+  ]),
+  reference: z.string(),
+  retired: z.boolean(),
+  value: z.string().nullable(),
+  rows: z
+    .array(
+      z.object({
+        sustancia: z.string().optional(),
+        reaccion: z.string().optional(),
+        gravedad: z.string().optional(),
+        observacion: z.string().optional(),
+        tipo_sustancia: z.string().optional(),
+        nombre_sustancia: z.string().optional(),
+        frecuencia: z.string().optional(),
+        cantidad: z.string().optional(),
+        tipo_habito: z.string().optional(),
+        motivo: z.string().optional(),
+        centro: z.string().optional(),
+        fecha_inicio: z.iso.date().optional().catch(undefined),
+        fecha_fin: z.iso.date().optional().catch(undefined),
+      }),
+    )
+    .nullable(),
+});
+
 const archivedEncounter = z.object({
   event: historyEvent,
   snapshotAt: z.string(),
@@ -73,44 +112,17 @@ const archivedEncounter = z.object({
       observation: z.string().nullable(),
     }),
   ),
-  antecedents: z.array(
+  antecedents: z.array(archivedAntecedent),
+  antecedentChanges: z.array(archivedAntecedent.shape.field),
+  priorAntecedents: z.array(archivedAntecedent),
+  firstConsultation: z.boolean(),
+  latestMeasurements: z.partialRecord(
+    z.enum(examFields),
     z.object({
-      field: z.enum([
-        'alcohol',
-        'tabaco',
-        'actividad_fisica',
-        'consumo_agua',
-        'horas_sueno',
-        'antecedentes_patologicos',
-        'antecedentes_quirurgicos',
-        'medicacion_actual',
-        'alergias',
-        'sustancias',
-        'alimentarios',
-        'hospitalizaciones',
-      ]),
+      value: z.string(),
+      kind: historyEvent.shape.kind,
       reference: z.string(),
-      retired: z.boolean(),
-      value: z.string().nullable(),
-      rows: z
-        .array(
-          z.object({
-            sustancia: z.string().optional(),
-            reaccion: z.string().optional(),
-            gravedad: z.string().optional(),
-            observacion: z.string().optional(),
-            tipo_sustancia: z.string().optional(),
-            nombre_sustancia: z.string().optional(),
-            frecuencia: z.string().optional(),
-            cantidad: z.string().optional(),
-            tipo_habito: z.string().optional(),
-            motivo: z.string().optional(),
-            centro: z.string().optional(),
-            fecha_inicio: z.iso.date().optional().catch(undefined),
-            fecha_fin: z.iso.date().optional().catch(undefined),
-          }),
-        )
-        .nullable(),
+      at: z.iso.datetime({ offset: true }).nullable().catch(null),
     }),
   ),
   planObservations: z.string().nullable(),

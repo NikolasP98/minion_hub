@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { examFields, type ExamField } from '$lib/clinic/exam-fields';
   import { Button, Card, EmptyState } from '$lib/components/ui';
   import * as m from '$lib/paraglide/messages';
   import { clinicDate } from './dates';
@@ -27,6 +28,23 @@
   function reauthorizeRestoredArchive(event: PageTransitionEvent) {
     if (event.persisted) window.location.reload();
   }
+
+  const measurementUnits: Partial<Record<ExamField, () => string>> = {
+    systolic: () => 'mmHg',
+    diastolic: () => 'mmHg',
+    heart_rate: m.clinic_source_beats_per_minute,
+    respiratory_rate: m.clinic_source_breaths_per_minute,
+    temperature: () => '°C',
+    weight: () => 'kg',
+    height: () => 'm',
+    abdominal: () => 'cm',
+    neck: () => 'cm',
+    upper_abdominal: () => 'cm',
+    middle_abdominal: () => 'cm',
+    lower_abdominal: () => 'cm',
+    limb: () => 'cm',
+    glans: () => 'cm',
+  };
 
   const parent = $derived(
     encounter.event.kind === 'control' &&
@@ -105,8 +123,14 @@
         {/each}
       </dl>
     {/if}
+    {#if encounter.firstConsultation}<p>{m.clinic_source_first_consultation()}</p>{/if}
     {#if encounter.antecedents.length}
-      <ArchivedAntecedents entries={encounter.antecedents} />
+      <ArchivedAntecedents
+        entries={encounter.antecedents}
+        changes={encounter.antecedentChanges}
+        prior={encounter.priorAntecedents}
+        first={encounter.firstConsultation}
+      />
     {/if}
     {#if fields.length}
       <dl class="grid gap-2">
@@ -136,8 +160,39 @@
       </ul>
     {/if}
     {#if Object.keys(encounter.measurements).length}
-      <h3 class="t-title">{m.clinic_source_exam_results()}</h3>
-      <ExamFields measures={encounter.measurements} readonly />
+      <section aria-labelledby="archived-exam-results" class="grid gap-2">
+        <h3 id="archived-exam-results" class="t-title">{m.clinic_source_exam_results()}</h3>
+        <ExamFields measures={encounter.measurements} readonly />
+      </section>
+    {/if}
+    {#if Object.keys(encounter.latestMeasurements).length}
+      <section aria-labelledby="latest-recorded-measurements" class="grid gap-2">
+        <h3 id="latest-recorded-measurements" class="t-title">
+          {m.clinic_source_latest_measurements()}
+        </h3>
+        <dl class="grid gap-2">
+          {#each examFields as field (field)}
+            {@const measurement = encounter.latestMeasurements[field]}
+            {#if measurement}
+              <div>
+                <dt class="t-label">{m[`clinic_flow_${field}`]()}</dt>
+                <dd>
+                  <p class="whitespace-pre-wrap break-words">
+                    {[measurement.value, measurementUnits[field]?.()].filter(Boolean).join(' ')}
+                  </p>
+                  <p class="t-caption">
+                    {measurement.kind === 'consultation'
+                      ? m.clinic_source_visit_reference({ reference: measurement.reference })
+                      : m.clinic_source_control_reference({ reference: measurement.reference })}
+                    {#if measurement.at}
+                      · {clinicDate(measurement.at)}{/if}
+                  </p>
+                </dd>
+              </div>
+            {/if}
+          {/each}
+        </dl>
+      </section>
     {/if}
     {#if encounter.recommendations.length}
       <h3 class="t-title">{m.clinic_source_recommended_treatments()}</h3>
@@ -182,7 +237,7 @@
         {/each}
       </ul>
     {/if}
-    {#if !fields.length && !encounter.antecedents.length && !encounter.diagnoses.length && !Object.keys(encounter.measurements).length && !encounter.recommendations.length && !encounter.performed.length}
+    {#if !fields.length && !encounter.antecedents.length && !encounter.diagnoses.length && !Object.keys(encounter.measurements).length && !Object.keys(encounter.latestMeasurements).length && !encounter.recommendations.length && !encounter.performed.length}
       <EmptyState title={m.clinic_source_no_narrative()} />
     {/if}
   </Card>

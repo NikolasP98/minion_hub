@@ -3,7 +3,19 @@
   import type { PageData } from './$types';
 
   type Entry = NonNullable<PageData['archivedEncounter']>['antecedents'][number];
-  let { entries }: { entries: Entry[] } = $props();
+  let {
+    entries,
+    changes,
+    prior,
+    first,
+  }: {
+    entries: Entry[];
+    changes: Entry['field'][];
+    prior: Entry[];
+    first: boolean;
+  } = $props();
+
+  const previousByField = $derived(new Map(prior.map((entry) => [entry.field, entry])));
 
   const headings = {
     alcohol: m.clinic_source_alcohol,
@@ -46,34 +58,48 @@
     <div class="grid gap-1">
       <dt class="t-label">{headings[entry.field]()}</dt>
       <dd>
-        <p class="t-caption">{m.clinic_source_visit_reference({ reference: entry.reference })}</p>
-        {#if entry.retired}
-          <p>{m.clinic_source_antecedent_retired()}</p>
-        {:else if entry.value !== null}
-          <p class="whitespace-pre-wrap break-words">{entry.value}</p>
-        {:else if entry.rows}
-          <ul class="grid gap-2">
-            {#each entry.rows as row}
-              <li>
-                {#if fieldOrder.some((field) => row[field])}
-                  <dl class="grid gap-1">
-                    {#each fieldOrder as field (field)}
-                      {#if row[field]}
-                        <div>
-                          <dt class="t-caption">{fields[field]()}</dt>
-                          <dd class="whitespace-pre-wrap break-words">{row[field]}</dd>
-                        </div>
-                      {/if}
-                    {/each}
-                  </dl>
-                {:else}
-                  <p>{m.clinic_source_antecedent_unreadable()}</p>
-                {/if}
-              </li>
-            {/each}
-          </ul>
+        {@render documentedEntry(entry)}
+        {#if !first && changes.includes(entry.field)}
+          {@const previous = previousByField.get(entry.field)}
+          <p class="t-label">{m.clinic_source_antecedent_changed()}</p>
+          {#if previous}
+            <div class="grid gap-1">
+              <p class="t-label">{m.clinic_source_prior_antecedent()}</p>
+              {@render documentedEntry(previous)}
+            </div>
+          {/if}
         {/if}
       </dd>
     </div>
   {/each}
 </dl>
+
+{#snippet documentedEntry(entry: Entry)}
+  <p class="t-caption">{m.clinic_source_visit_reference({ reference: entry.reference })}</p>
+  {#if entry.retired}
+    <p>{m.clinic_source_antecedent_retired()}</p>
+  {:else if entry.value !== null}
+    <p class="whitespace-pre-wrap break-words">{entry.value}</p>
+  {:else if entry.rows}
+    <ul class="grid gap-2">
+      {#each entry.rows as row}
+        <li>
+          {#if fieldOrder.some((field) => row[field])}
+            <dl class="grid gap-1">
+              {#each fieldOrder as field (field)}
+                {#if row[field]}
+                  <div>
+                    <dt class="t-caption">{fields[field]()}</dt>
+                    <dd class="whitespace-pre-wrap break-words">{row[field]}</dd>
+                  </div>
+                {/if}
+              {/each}
+            </dl>
+          {:else}
+            <p>{m.clinic_source_antecedent_unreadable()}</p>
+          {/if}
+        </li>
+      {/each}
+    </ul>
+  {/if}
+{/snippet}
