@@ -78,6 +78,31 @@ const data = {
   invoiceId: null,
 } as unknown as ComponentProps<typeof Ticket>['data'];
 
+it('shows the original sale line reference for an installment allocation', () => {
+  render(Ticket, {
+    data: {
+      ...data,
+      clinicAllocations: [
+        {
+          id: 'fixture-allocation',
+          sourceLine: '6',
+          lineLabel: null,
+          paymentMethod: 'cash',
+          amount: '7.50',
+          installment: true,
+          planTitle: 'Synthetic installment plan',
+          recordedAt: '2026-01-01T11:00:00Z',
+        },
+      ],
+    },
+  });
+  expect(screen.getByText(m.pos_clinic_allocations())).toBeTruthy();
+  expect(screen.getByText(m.pos_clinic_allocation_line_reference({ line: '6' }))).toBeTruthy();
+  expect(screen.getByText(m.pos_clinic_allocation_installment())).toBeTruthy();
+  expect(screen.getByText('Synthetic installment plan')).toBeTruthy();
+  expect(screen.getByText(m.pos_clinic_allocation_recorded())).toBeTruthy();
+});
+
 const sellables = [
   { productId: 'faja-m', name: 'Faja M', kind: 'product', unitPrice: 120 },
   { productId: 'faja-l', name: 'Faja L', kind: 'product', unitPrice: 120 },

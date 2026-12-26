@@ -6,11 +6,13 @@ import { navigating } from '$app/state';
 // client when a deploy serves a server/client build with mismatched hashes.
 import { PUBLIC_POSTHOG_KEY, PUBLIC_POSTHOG_HOST } from '$env/static/public';
 import { isStaleChunkError, shouldReloadForStaleChunk } from '$lib/analytics/stale-chunk';
+import { isClinicPrivatePath } from '$lib/clinic/privacy';
 import { track } from '$lib/analytics/track';
 import { installScreenCache } from '$lib/shell/screen-cache.svelte';
 
 function analyticsEnabled(): boolean {
   // A locally served production build can have a real key too.
+  if (isClinicPrivatePath(window.location.pathname)) return false;
   if (import.meta.env.DEV || import.meta.env.VITE_DESKTOP || !PUBLIC_POSTHOG_KEY) return false;
   const host = window.location.hostname.replace(/\.$/, '');
   return (
@@ -23,6 +25,7 @@ function analyticsEnabled(): boolean {
 
 export function init() {
   // Before the router's first data request (spec hub load speed F1/F2).
+  if (isClinicPrivatePath(window.location.pathname)) return;
   installScreenCache();
   if (!analyticsEnabled()) return;
 
@@ -32,6 +35,7 @@ export function init() {
   const start = async () => {
     const posthog = (await import('posthog-js')).default;
 
+    if (!analyticsEnabled()) return;
     posthog.init(PUBLIC_POSTHOG_KEY, {
       api_host: `${window.location.origin}/ingest`,
       ui_host: PUBLIC_POSTHOG_HOST,
@@ -78,6 +82,8 @@ function isRouteDataError(
 }
 
 export const handleError: HandleClientError = async ({ error, status, message, event }) => {
+  const privateScreen =
+    isClinicPrivatePath(window.location.pathname) || isClinicPrivatePath(event.url.pathname);
   const routeDataError = isRouteDataError(error) ? error : undefined;
   const dataStatus = routeDataError?.status;
   if (
@@ -90,7 +96,7 @@ export const handleError: HandleClientError = async ({ error, status, message, e
   }
   // Surface the real cause in the console — PostHog capture alone made prod
   // failures undiagnosable (error page with zero local signal).
-  console.error('[handleError]', status, message, error);
+  if (!privateScreen) console.error('[handleError]', status, message, error);
   if (status === 404 || (routeDataError && status >= 400 && status < 500))
     return { message, status };
 
@@ -109,7 +115,7 @@ export const handleError: HandleClientError = async ({ error, status, message, e
         navigator.onLine !== false &&
         shouldReloadForStaleChunk(version, sessionStorage)
       ) {
-        if (analyticsEnabled()) track('app_chunk_reload', { status });
+        if (!privateScreen && analyticsEnabled()) track('app_chunk_reload', { status });
         if (currentDocument) location.reload();
         else location.assign(url.href);
       }
@@ -120,7 +126,7 @@ export const handleError: HandleClientError = async ({ error, status, message, e
     return { message, status };
   }
 
-  if (analyticsEnabled()) {
+  if (!privateScreen && analyticsEnabled()) {
     try {
       const posthog = (await import('posthog-js')).default;
       // For a serialized response, report its category, not the potentially

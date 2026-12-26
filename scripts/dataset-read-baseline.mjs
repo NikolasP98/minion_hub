@@ -19,6 +19,7 @@ const BARE =
 // appPrefixes), which a .mjs cannot import; the ratchet test asserts every manifest prefix is here.
 export const PREFIX_MODULES = {
   '/crm': 'crm',
+  '/clinic': 'crm',
   '/finances': 'finance',
   '/socials': 'ads',
   '/sales': 'sales',

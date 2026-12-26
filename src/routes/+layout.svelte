@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { crossesClinicPrivacyBoundary, isClinicPrivatePath } from '$lib/clinic/privacy';
   import { canonicalPath } from '$lib/canonical-path';
   import '../app.css';
   import { getBranding } from '$lib/branding.svelte';
@@ -75,6 +76,16 @@
     // duration from nav start to afterNavigate, i.e. data loaded + DOM updated).
     let navStartedAt = 0;
     beforeNavigate((nav) => {
+      if (
+        !nav.willUnload &&
+        nav.to &&
+        crossesClinicPrivacyBoundary(nav.from?.url ?? null, nav.to.url)
+      ) {
+        nav.cancel();
+        if (nav.type === 'popstate') location.replace(nav.to.url.href);
+        else location.assign(nav.to.url.href);
+        return;
+      }
       // Deploy-skew escape hatch: once _app/version.json reports a newer
       // build (kit.version.pollInterval), turn the next client-side nav into
       // a full-page load so this tab stops running stale code. Without this,
@@ -87,6 +98,7 @@
       navStartedAt = performance.now();
     });
     afterNavigate((nav) => {
+      if (isClinicPrivatePath(nav.to?.url.pathname ?? location.pathname)) return;
       const ph = (
         window as Window & {
           posthog?: { capture: (e: string, p?: Record<string, unknown>) => void };

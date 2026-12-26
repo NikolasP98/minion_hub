@@ -4,6 +4,8 @@ export const NATIVE_POSTGRES_EXCLUDES = [
   'src/server/services/pulse-feedback.test.ts',
   'src/server/services/pulse-digest.collection.test.ts',
   '**/*.sql.integration.test.ts',
+  'scripts/clinic-cutover.postgres.test.ts',
+  'scripts/clinic-workflows.postgres.test.ts',
   'src/server/services/pulse-dispatch.store.test.ts',
   'src/server/services/bg-runtime.selection.test.ts',
   'src/server/services/pulse-dispatch.worker.test.ts',
@@ -14,6 +16,7 @@ export const NATIVE_POSTGRES_EXCLUDES = [
 ] as const;
 
 export type NativePostgresLane =
+  | 'clinic-postgres'
   | 'crm-deposit'
   | 'crm-pagination'
   | 'crm-concurrent'
@@ -37,6 +40,58 @@ export type NativePostgresAdmission = {
  * Every current semantic test name is required; the count is a supplementary ratchet.
  */
 export const NATIVE_POSTGRES_MANIFEST = {
+  'clinic-postgres': [
+    {
+      file: 'scripts/clinic-cutover.postgres.test.ts',
+      minimumAssertions: 6,
+      exactAssertions: true,
+      requiredBehaviors: [
+        'clinic cutover migrations on disposable PostgreSQL preserves a patientless draft and immutable allocation lines without touching POS',
+        'clinic cutover migrations on disposable PostgreSQL exposes only released allocations to the correct tenant and never exposes the archived draft to app roles',
+        'clinic cutover migrations on disposable PostgreSQL archives a confirmed payment with a missing allocation and refuses publication',
+        'clinic cutover migrations on disposable PostgreSQL isolates arrival records and permits only one terminal transition',
+        'clinic cutover migrations on disposable PostgreSQL finds an exact document only within authorized reception and CRM scope',
+        'clinic cutover migrations on disposable PostgreSQL binds a duplicate arrival key to its acknowledged visit even after closure',
+      ],
+    },
+    {
+      file: 'scripts/clinic-workflows.postgres.test.ts',
+      minimumAssertions: 30,
+      exactAssertions: true,
+      requiredBehaviors: [
+        'clinic workflow runtime and isolation registers an explicit tenant fence for every workflow table with forced RLS',
+        'clinic workflow runtime and isolation keeps repeated fields with their patient on equal-revision consultation navigation through save and print',
+        'clinic workflow runtime and isolation keeps repeated fields with their patient on equal-revision correction navigation through save and print',
+        'clinic workflow runtime and isolation limits timelines, Lima controls and commercial queues to the admitted cases',
+        'clinic workflow runtime and isolation completes a clinical-to-cashier-to-control sequence with replay protection and restricted proof',
+        'clinic workflow runtime and isolation checks price, settled value, and dated medical decisions at the procedure time',
+        'clinic workflow runtime and isolation retains an explicit free quote as of treatment when the sale is repriced or the line is removed',
+        'clinic workflow runtime and isolation requires audited dispositions for held and ambiguous file inventory before activation',
+        'clinic workflow runtime and isolation verifies new PDF classification, original attachment and readback in the import transaction',
+        'clinic workflow runtime and isolation rechecks committed CRM authority at delivery and retains the request ceiling',
+        'clinic workflow runtime and isolation gates legacy clinical PDF lists and every fresh download without affecting unrelated attachments',
+        'clinic workflow runtime and isolation keeps a retained PDF private even with an app grant, restored contact and original link',
+        'clinic workflow runtime and isolation rejects retired clinical contacts before upload and serializes retirement with classification',
+        'clinic workflow runtime and isolation qualifies anonymous storage on the clinical attachment path before PDF uploads',
+        'clinic workflow runtime and isolation keeps case grants, transcriber custody and clinical paper detail separate',
+        'clinic workflow runtime and isolation denies a direct case mutation in the route for an unrelated cashier',
+        'clinic workflow runtime and isolation resumes a verified draft once and leaves ambiguous and patientless drafts in the archive',
+        'clinic workflow runtime and isolation hands a typed consultation to one admitted doctor and only closes that arrival on signed save',
+        'clinic workflow runtime and isolation rejects a linked consultation save for withdrawn arrival without committing the revision or receipt',
+        'clinic workflow runtime and isolation rejects a linked consultation save for prior-day arrival without committing the revision or receipt',
+        'clinic workflow runtime and isolation rejects a linked consultation save for encounter just before Lima midnight without committing the revision or receipt',
+        'clinic workflow runtime and isolation commits at Lima midnight, replays without closing a later arrival, and preserves standalone backdating',
+        'clinic workflow runtime and isolation serializes a real consultation save behind the withdrawal of its exact arrival',
+        'clinic workflow runtime and isolation evaluates the Lima day at settlement across the UTC instant of local midnight',
+        'clinic workflow runtime and isolation selects a scheduled control for a waiting patient and commits its arrival only with the matching save',
+        'clinic workflow runtime and isolation prints a selected completed control with its stable audit reference and omits unrelated sections',
+        'clinic workflow runtime and isolation serializes commercial receipt recovery and rejects a discarded request without changing the sale',
+        'clinic workflow runtime and isolation opens only the selected archived encounter under current case, patient and snapshot authority',
+        'clinic workflow runtime and isolation projects archived antecedents by actual visit order and fresh scope, with retirement and provenance',
+        'clinic workflow runtime and isolation prepares one approved archived control and records its bound audit receipt before display',
+      ],
+    },
+  ],
   'crm-deposit': [
     {
       file: 'src/server/services/crm-deposit-rule.sql.integration.test.ts',
@@ -1584,20 +1639,7 @@ export function nativePostgresFiles(lane: NativePostgresLane) {
 
 export function isOrdinaryVitestNativeExclusion(file: string) {
   const normalized = file.replaceAll('\\', '/');
-  return (
-    [
-      'src/server/services/pulse-digest.admission.test.ts',
-      'src/server/services/pulse-digest.publication.test.ts',
-      'src/server/services/pulse-feedback.test.ts',
-      'src/server/services/pulse-digest.collection.test.ts',
-      'src/server/services/pulse-dispatch.store.test.ts',
-      'src/server/services/bg-runtime.selection.test.ts',
-      'src/server/services/pulse-dispatch.worker.test.ts',
-      'src/routes/api/pulse/proposals/pulse-approval.test.ts',
-      'src/routes/(app)/notifications/notifications-page.server.test.ts',
-    ].includes(normalized) ||
-    normalized.endsWith('.sql.integration.test.ts') ||
-    normalized === 'src/server/services/brain-business-persistence.service.test.ts' ||
-    normalized === 'src/server/services/crm-funnel.concurrent.integration.test.ts'
+  return NATIVE_POSTGRES_EXCLUDES.some((entry) =>
+    entry.startsWith('**/*') ? normalized.endsWith(entry.slice(4)) : normalized === entry,
   );
 }

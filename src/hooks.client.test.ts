@@ -32,7 +32,16 @@ const event = {
 const idle = vi.fn();
 const reload = vi.fn();
 const assign = vi.fn();
-const loc = { href: origin + '/', origin, hostname: 'hub.example.test', reload, assign };
+const loc = {
+  href: origin + '/',
+  origin,
+  hostname: 'hub.example.test',
+  get pathname() {
+    return new URL(this.href).pathname;
+  },
+  reload,
+  assign,
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -122,6 +131,28 @@ describe('client error reporting', () => {
       { status: 503, route: event.route.id },
     );
     expect(sdk.captureException.mock.calls[0][0]).toBeInstanceOf(Error);
+  });
+
+  it('keeps clinic document startup, navigation and errors out of console and analytics', async () => {
+    const clinic = new URL('/es/clinic/workflows', origin);
+    init();
+    expect(idle).toHaveBeenCalledOnce();
+    loc.href = clinic.href;
+    idle.mock.calls[0][0]();
+    await vi.dynamicImportSettled();
+    init();
+    await report(new Error('Synthetic protected detail'));
+    loc.href = origin + '/';
+    await handleError({
+      error: new Error('Synthetic protected preload'),
+      status: 500,
+      message: 'Internal Error',
+      event: { ...event, url: clinic },
+    });
+    expect(idle).toHaveBeenCalledOnce();
+    expect(console.error).not.toHaveBeenCalled();
+    expect(sdk.init).not.toHaveBeenCalled();
+    expect(sdk.captureException).not.toHaveBeenCalled();
   });
 
   it('does not report a 4xx server preload, even when the outer hook status is 500', async () => {

@@ -6,11 +6,11 @@ import { describe, expect, it } from 'vitest';
 import { buildRouteInventory } from './ui-audit-inventory.mjs';
 
 describe('UI audit route inventory', () => {
-  it('locks the complete endpoint ledger at 161 screens and 11 redirects', async () => {
+  it('locks the complete endpoint ledger at 164 screens and 11 redirects', async () => {
     const inventory = await buildRouteInventory({ cleanBaseline: true });
 
-    expect(inventory.summary).toMatchObject({ endpoints: 172, screens: 161, redirects: 11 });
-    expect(new Set(inventory.routes.map((route) => route.pattern)).size).toBe(172);
+    expect(inventory.summary).toMatchObject({ endpoints: 175, screens: 164, redirects: 11 });
+    expect(new Set(inventory.routes.map((route) => route.pattern)).size).toBe(175);
     expect(
       inventory.routes.filter((route) => route.kind === 'redirect').map((route) => route.pattern),
     ).toEqual([
@@ -134,7 +134,7 @@ describe('UI audit route inventory', () => {
 
     // Unlike the current clean-HEAD ledger above, this reads the WORKTREE (no
     // cleanBaseline flag), so it also reflects uncommitted route changes.
-    expect(inventory.summary).toMatchObject({ endpoints: 172, screens: 161, redirects: 11 });
+    expect(inventory.summary).toMatchObject({ endpoints: 175, screens: 164, redirects: 11 });
     expect(terminal).toMatchObject({
       kind: 'redirect',
       source: 'src/routes/(app)/terminal/+page.svelte',
