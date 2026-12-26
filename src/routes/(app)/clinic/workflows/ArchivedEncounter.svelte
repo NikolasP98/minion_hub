@@ -3,20 +3,27 @@
   import { Button, Card, EmptyState } from '$lib/components/ui';
   import * as m from '$lib/paraglide/messages';
   import { clinicDate } from './dates';
+  import ArchiveFilingPreparation from './ArchiveFilingPreparation.svelte';
   import ArchivedAntecedents from './ArchivedAntecedents.svelte';
   import ExamFields from './ExamFields.svelte';
-  import type { PageData } from './$types';
+  import type { ActionData, PageData } from './$types';
 
   let {
     encounter,
     patient,
     history,
     caseId,
+    filingOffer,
+    filing,
+    filingRequest,
   }: {
     encounter: NonNullable<PageData['archivedEncounter']>;
     patient: string | null;
     history: PageData['importedHistory'];
     caseId: string;
+    filingOffer: string | null;
+    filing?: NonNullable<ActionData>['archiveFiling'];
+    filingRequest: string;
   } = $props();
   let privateContent: HTMLElement | undefined = $state();
 
@@ -46,6 +53,14 @@
     glans: () => 'cm',
   };
 
+  const showFiling = $derived(
+    filing &&
+      filing.grantId === filingOffer &&
+      filing.caseId === caseId &&
+      filing.encounter.snapshotAt === encounter.snapshotAt &&
+      filing.encounter.event.kind === encounter.event.kind &&
+      filing.encounter.event.reference === encounter.event.reference,
+  );
   const parent = $derived(
     encounter.event.kind === 'control' &&
       history?.canOpenDetail &&
@@ -83,10 +98,20 @@
 <svelte:window onpagehide={concealArchive} onpageshow={reauthorizeRestoredArchive} />
 
 <article bind:this={privateContent}>
+  {#if filing && showFiling}
+    <ArchiveFilingPreparation {filing} />
+  {:else}
+    {@render archivedDetails()}
+  {/if}
+</article>
+
+{#snippet archivedDetails()}
   <Card class="grid gap-3">
     <h2 class="t-title">{m.clinic_source_encounter()}</h2>
     <p>{patient ?? m.clinic_reception_unnamed()}</p>
-    <p class="t-caption">{m.clinic_source_snapshot({ date: clinicDate(encounter.snapshotAt) })}</p>
+    <p class="t-caption">
+      {m.clinic_source_snapshot({ date: clinicDate(encounter.snapshotAt) })}
+    </p>
     <p>
       {encounter.event.kind === 'consultation'
         ? m.clinic_flow_consultation()
@@ -100,6 +125,16 @@
       {#if encounter.event.status}
         · {encounter.event.status}{/if}
     </p>
+    {#if filingOffer && encounter.event.kind === 'control'}
+      <form
+        method="POST"
+        action={`?/prepareArchiveFiling&${new URLSearchParams({ case: caseId, archive: `control:${encounter.event.reference}` })}`}
+      >
+        <input type="hidden" name="approval" value={filingOffer} />
+        <input type="hidden" name="requestId" value={filingRequest} />
+        <Button type="submit" variant="secondary">{m.clinic_source_prepare_filing()}</Button>
+      </form>
+    {/if}
     {#if parent}
       <div>
         <Button
@@ -224,7 +259,9 @@
             <p class="t-caption">
               {m.clinic_source_procedure_ref({ reference: performed.reference })}
               {#if performed.recommendation}
-                · {m.clinic_source_recommendation_ref({ reference: performed.recommendation })}{/if}
+                · {m.clinic_source_recommendation_ref({
+                  reference: performed.recommendation,
+                })}{/if}
               {#if performed.occurred}
                 · {clinicDate(performed.occurred)}{/if}
               {#if performed.session}
@@ -241,4 +278,4 @@
       <EmptyState title={m.clinic_source_no_narrative()} />
     {/if}
   </Card>
-</article>
+{/snippet}

@@ -56,7 +56,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'scripts/clinic-workflows.postgres.test.ts',
-      minimumAssertions: 29,
+      minimumAssertions: 30,
       exactAssertions: true,
       requiredBehaviors: [
         'clinic workflow runtime and isolation registers an explicit tenant fence for every workflow table with forced RLS',
@@ -88,6 +88,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'clinic workflow runtime and isolation serializes commercial receipt recovery and rejects a discarded request without changing the sale',
         'clinic workflow runtime and isolation opens only the selected archived encounter under current case, patient and snapshot authority',
         'clinic workflow runtime and isolation projects archived antecedents by actual visit order and fresh scope, with retirement and provenance',
+        'clinic workflow runtime and isolation prepares one approved archived control and records its bound audit receipt before display',
       ],
     },
   ],

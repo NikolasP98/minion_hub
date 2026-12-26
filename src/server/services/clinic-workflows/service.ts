@@ -242,6 +242,7 @@ async function readClinicWork(
           )
         : [],
     archivedEncounter: archive?.encounter ?? null,
+    archiveFilingOffer: archive?.filingOffer ?? null,
     importedHistory: workspace?.archivedEntry
       ? (archive?.history ?? null)
       : selected?.domain === 'clinical' && workspace

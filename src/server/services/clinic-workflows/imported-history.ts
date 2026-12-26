@@ -11,15 +11,17 @@ const historyEvent = z.object({
   status: z.string().nullable(),
 });
 
+const archiveFolder = z
+  .object({
+    code: z.string().nullable(),
+    physicalCode: z.string().nullable(),
+    location: z.string().nullable(),
+  })
+  .nullable();
+
 const importedHistory = z.object({
   snapshotAt: z.string(),
-  folder: z
-    .object({
-      code: z.string().nullable(),
-      physicalCode: z.string().nullable(),
-      location: z.string().nullable(),
-    })
-    .nullable(),
+  folder: archiveFolder,
   events: z.array(historyEvent),
   truncated: z.boolean(),
   canOpenDetail: z.boolean(),
@@ -136,13 +138,66 @@ const archivedEncounter = z.object({
   ),
 });
 
+const archivedControlPreparation = z.object({
+  caseId: z.uuid(),
+  grantId: z.uuid(),
+  requestId: z.uuid(),
+  recordedAt: z.iso.datetime({ offset: true }),
+  patientReference: z.string(),
+  patient: z.object({
+    nombres: z.string(),
+    apellidos: z.string(),
+    tipo_documento: z.string().optional(),
+    numero_documento: z.string().optional(),
+  }),
+  practitioner: z.object({
+    nombres: z.string(),
+    apellidos: z.string(),
+    tipo_profesional: z.enum(['MEDICO', 'COSMIATRA', 'OBSTETRA']),
+    colegiatura: z.string().optional(),
+  }),
+  folder: archiveFolder,
+  encounter: archivedEncounter.pick({
+    event: true,
+    snapshotAt: true,
+    narrative: true,
+    examination: true,
+    measurements: true,
+    recommendations: true,
+    performed: true,
+    planObservations: true,
+  }),
+});
+
+export type ArchivedControlPreparation = z.infer<typeof archivedControlPreparation>;
+
+export async function prepareArchivedControl(
+  tx: CoreTx,
+  caseId: string,
+  reference: string,
+  approval: string,
+  requestId: string,
+  owner?: string,
+) {
+  const [row] = await tx.execute<{ packet: unknown }>(sql`
+    select public.clinic_prepare_control_filing(
+      ${caseId}::uuid,${owner ?? null}::uuid,${reference},${approval}::uuid,${requestId}::uuid
+    ) packet
+  `);
+  return row?.packet == null ? null : archivedControlPreparation.parse(row.packet);
+}
+
 export async function readArchivedEncounter(
   tx: CoreTx,
   caseId: string,
   entry: ArchivedEntry,
   owner?: string,
 ) {
-  const [row] = await tx.execute<{ encounter: unknown; history: unknown }>(sql`
+  const [row] = await tx.execute<{
+    encounter: unknown;
+    history: unknown;
+    filingOffer: string | null;
+  }>(sql`
     with detail as materialized (
       select public.clinic_archived_encounter_with_history(
         ${caseId}::uuid,${owner ?? null}::uuid,${entry.kind},${entry.reference}
@@ -150,7 +205,11 @@ export async function readArchivedEncounter(
     ), timeline as materialized (
       select public.clinic_imported_history_with_access(${caseId}::uuid,${owner ?? null}::uuid) history
     )
-    select detail.encounter,timeline.history from detail cross join timeline
+    select detail.encounter,timeline.history,
+      case when ${entry.kind}='control' then
+        public.clinic_control_filing_offer(${caseId}::uuid,${owner ?? null}::uuid,${entry.reference})
+      end "filingOffer"
+    from detail cross join timeline
     where detail.encounter->'snapshotAt'=timeline.history->'snapshotAt'
       and timeline.history->'canOpenDetail'='true'::jsonb
   `);
@@ -158,6 +217,7 @@ export async function readArchivedEncounter(
     ? {
         encounter: archivedEncounter.parse(row.encounter),
         history: importedHistory.parse(row.history),
+        filingOffer: row.filingOffer,
       }
     : null;
 }

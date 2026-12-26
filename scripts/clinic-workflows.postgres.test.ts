@@ -217,6 +217,7 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
       'supabase/migrations/20261221181600_clinic_archived_encounter_detail.sql',
       'supabase/migrations/20261221181700_clinic_archived_measurements_and_treatments.sql',
       'supabase/migrations/20261221181800_clinic_archived_antecedents.sql',
+      'supabase/migrations/20261221181900_clinic_archived_control_filing.sql',
     ]) {
       await db.unsafe(readFileSync(file, 'utf8')).simple();
     }
@@ -2390,6 +2391,184 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
         mounted.unmount();
       }
     } finally {
+      owner.mockRestore();
+      dataset.mockRestore();
+    }
+  });
+
+  it('prepares one approved archived control and records its bound audit receipt before display', async () => {
+    const contact = randomUUID();
+    const caseId = randomUUID();
+    const snapshot = randomUUID();
+    const replacement = randomUUID();
+    const grantId = randomUUID();
+    const grant2 = randomUUID();
+    const scheduledGrant = randomUUID();
+    const requestId = randomUUID();
+    await db`insert into crm_contacts(id,org_id,display_name,owner_id,custom_fields) values
+      (${contact},${org},'Live contact label',${doctor},'{"_import":{"source":"bp","table":"paciente","id":"551"}}')`;
+    await createWorkflow(scope(doctor), caseId, 'clinical', contact);
+    await db`insert into clinic_cutover.snapshots(org_id,id,source_cutoff,digest) values
+      (${org},${snapshot},'2026-12-25 19:00:00+00',${createHash('sha256').update(snapshot).digest('hex')}),
+      (${org},${replacement},'2026-12-26 19:00:00+00',${createHash('sha256').update(replacement).digest('hex')})`;
+    await db`insert into clinic_cutover.records(org_id,snapshot_id,source_table,source_key,payload) values
+      (${org},${snapshot},'public.paciente','551','{"nombres":"Source patient","apellidos":"Fixture","tipo_documento":"OTRO","numero_documento":"SYN-551","private":"Patient canary"}'),
+      (${org},${snapshot},'public.historia_clinica','552','{"id_paciente":551,"codigo_carpeta":"H-000552","codigo_fisico":"Fixture old label"}'),
+      (${org},${snapshot},'public.medico','88','{"nombres":"Source practitioner","apellidos":"Fixture","tipo_profesional":"MEDICO","colegiatura":"SYN-88","private":"Practitioner canary"}'),
+      (${org},${snapshot},'public.consulta_clinica','12','{"id_paciente":551,"fecha_hora":"2026-12-20T13:00:00Z","motivo_consulta":"Other visit detail"}'),
+      (${org},${snapshot},'public.control_clinico','14','{"id_consulta":12,"id_medico":88,"fecha_realizacion":"2026-12-21T14:00:00Z","estado":"REALIZADO","motivo_control":"Selected control detail"}'),
+      (${org},${snapshot},'public.control_clinico','15','{"id_consulta":12,"id_medico":88,"fecha_realizacion":"2026-12-21T15:00:00Z","estado":"REALIZADO","motivo_control":"Sibling control detail"}'),
+      (${org},${snapshot},'public.control_clinico','16','{"id_consulta":12,"id_medico":88,"fecha_programada":"2026-12-23T14:00:00Z","estado":"PROGRAMADO"}'),
+      (${org},${snapshot},'public.examen_fisico','117','{"id_control":14,"peso":61.20}'),
+      (${org},${replacement},'public.paciente','551','{"nombres":"Replacement patient","apellidos":"Fixture"}'),
+      (${org},${replacement},'public.consulta_clinica','12','{"id_paciente":551}'),
+      (${org},${replacement},'public.control_clinico','14','{"id_consulta":12,"id_medico":88,"fecha_realizacion":"2026-12-21T14:00:00Z","estado":"REALIZADO"}')`;
+    await db`insert into clinic_cutover.history_grants(org_id,contact_id,profile_id,snapshot_id,source_patient,approval_ref)
+      values (${org},${contact},${doctor},${snapshot},'551','synthetic-history')`;
+    await db`insert into clinic_cutover.history_narrative_grants
+      values (${org},${contact},${doctor},${snapshot},'551','synthetic-narrative')`;
+    const [staff] =
+      await db`select print_documents from clinic_workflow_staff where org_id=${org} and profile_id=${doctor}`;
+    await db`update clinic_workflow_staff set print_documents=true where org_id=${org} and profile_id=${doctor}`;
+    const dataset = vi.spyOn(datasets, 'requireDataset').mockResolvedValue(scope(doctor));
+    const owner = vi.spyOn(permissions, 'ownerFilter').mockResolvedValue(undefined);
+    const endpoint = (reference = '14') =>
+      new URL(
+        `https://hub.invalid/clinic/workflows?/prepareArchiveFiling&case=${caseId}&archive=control:${reference}`,
+      );
+    const load = async () => {
+      const url = endpoint();
+      return (await loadWorkflowPage({
+        url,
+        locals: {},
+        request: new Request(url),
+        setHeaders: () => {},
+        isDataRequest: false,
+      } as unknown as Parameters<typeof loadWorkflowPage>[0])) as ComponentProps<
+        typeof WorkflowPage
+      >['data'];
+    };
+    const prepare = (
+      approval = grantId,
+      reference = '14',
+      origin = 'https://hub.invalid',
+      id = requestId,
+    ) => {
+      const url = endpoint(reference);
+      const fields = new FormData();
+      fields.set('approval', approval);
+      fields.set('requestId', id);
+      const request = new Request(url, { method: 'POST', body: fields });
+      // Happy DOM owns the Origin header. Simulate the browser fetch-site signal.
+      request.headers.set('sec-fetch-site', origin === url.origin ? 'same-origin' : 'cross-site');
+      return clinicActions.prepareArchiveFiling({
+        url,
+        locals: {},
+        setHeaders: () => {},
+        request,
+      } as unknown as Parameters<typeof clinicActions.prepareArchiveFiling>[0]);
+    };
+    const count = async () => {
+      const [row] =
+        await db`select count(*)::int count from clinic_cutover.control_filing_receipts where case_id=${caseId}`;
+      return row.count;
+    };
+
+    try {
+      expect((await load()).archiveFilingOffer).toBeNull();
+      await expect(prepare()).rejects.toMatchObject({ status: 404 });
+      await db`insert into clinic_cutover.control_filing_grants
+        values (${grantId},${org},${caseId},${contact},${doctor},${snapshot},'551','14','synthetic-print-approval'),
+          (${grant2},${org},${caseId},${contact},${doctor},${snapshot},'551','15','synthetic-sibling-approval'),
+          (${scheduledGrant},${org},${caseId},${contact},${doctor},${snapshot},'551','16','synthetic-schedule-approval')`;
+      expect((await load()).archiveFilingOffer).toBe(grantId);
+      await expect(prepare(scheduledGrant, '16')).rejects.toMatchObject({ status: 404 });
+      await db`update clinic_cutover.records set payload=payload-'colegiatura'
+        where org_id=${org} and snapshot_id=${snapshot} and source_table='public.medico' and source_key='88'`;
+      expect((await load()).archiveFilingOffer).toBeNull();
+      await expect(prepare()).rejects.toMatchObject({ status: 404 });
+      await db`update clinic_cutover.records set payload=payload || '{"colegiatura":"SYN-88"}'::jsonb
+        where org_id=${org} and snapshot_id=${snapshot} and source_table='public.medico' and source_key='88'`;
+      await expect(prepare(grantId, '14', 'https://another.invalid')).rejects.toMatchObject({
+        status: 403,
+      });
+      owner.mockResolvedValue(seller);
+      await expect(prepare()).rejects.toMatchObject({ status: 404 });
+      owner.mockResolvedValue(undefined);
+      dataset.mockResolvedValue(scope(outside, other));
+      await expect(prepare()).rejects.toMatchObject({ status: 404 });
+      dataset.mockResolvedValue(scope(doctor));
+      await db`update clinic_workflow_staff set print_documents=false where org_id=${org} and profile_id=${doctor}`;
+      await expect(prepare()).rejects.toMatchObject({ status: 404 });
+      await db`update clinic_workflow_staff set print_documents=true where org_id=${org} and profile_id=${doctor}`;
+      expect(await count()).toBe(0);
+      const offerPage = render(WorkflowPage, { data: await load(), form: null });
+      try {
+        const control = offerPage.getByRole('button', { name: 'Prepare control filing record' });
+        expect(control.closest('form')?.getAttribute('action')).toContain('archive=control%3A14');
+        expect(offerPage.queryByText('Source practitioner Fixture')).toBeNull();
+      } finally {
+        offerPage.unmount();
+      }
+
+      const [prepared, replay] = await Promise.all([prepare(), prepare()]);
+      expect(prepared).toEqual(replay);
+      expect(prepared).toMatchObject({
+        archiveFiling: {
+          grantId,
+          requestId,
+          caseId,
+          patient: { nombres: 'Source patient', numero_documento: 'SYN-551' },
+          practitioner: { nombres: 'Source practitioner', colegiatura: 'SYN-88' },
+          folder: { code: 'H-000552' },
+          encounter: {
+            event: { kind: 'control', reference: '14', consultation: '12' },
+            measurements: { weight: '61.20' },
+          },
+        },
+      });
+      expect(JSON.stringify(prepared)).not.toMatch(
+        /canary|Other visit detail|Sibling control detail|Replacement patient/,
+      );
+      expect(await count()).toBe(1);
+      const [receipt] = await db`select grant_id,case_id,snapshot_id,control_ref,approval_ref,
+        octet_length(content_digest) digest_length from clinic_cutover.control_filing_receipts where case_id=${caseId}`;
+      expect(receipt).toMatchObject({
+        grant_id: grantId,
+        case_id: caseId,
+        snapshot_id: snapshot,
+        control_ref: '14',
+        approval_ref: 'synthetic-print-approval',
+        digest_length: 32,
+      });
+      await expect(prepare(grant2, '15')).rejects.toMatchObject({ status: 404 });
+      await db`update clinic_cutover.records set payload=payload || '{"motivo_control":"Changed control detail"}'::jsonb
+        where org_id=${org} and snapshot_id=${snapshot} and source_table='public.control_clinico' and source_key='14'`;
+      await expect(prepare()).rejects.toMatchObject({ status: 404 });
+      await db`update clinic_cutover.records set payload=payload || '{"motivo_control":"Selected control detail"}'::jsonb
+        where org_id=${org} and snapshot_id=${snapshot} and source_table='public.control_clinico' and source_key='14'`;
+      const page = render(WorkflowPage, {
+        data: await load(),
+        form: prepared as ComponentProps<typeof WorkflowPage>['form'],
+      });
+      try {
+        expect(page.getByRole('heading', { name: 'Control filing preparation' })).toBeTruthy();
+        expect(page.getByText('Source practitioner Fixture')).toBeTruthy();
+        expect(page.getByText('Selected control detail')).toBeTruthy();
+        expect(page.queryByRole('button', { name: 'Print' })).toBeNull();
+      } finally {
+        page.unmount();
+      }
+      await db`update clinic_cutover.history_grants set snapshot_id=${replacement}
+        where org_id=${org} and contact_id=${contact} and profile_id=${doctor}`;
+      await expect(prepare()).rejects.toMatchObject({ status: 404 });
+      await db`update clinic_cutover.history_grants set snapshot_id=${snapshot}
+        where org_id=${org} and contact_id=${contact} and profile_id=${doctor}`;
+      await db`delete from clinic_cutover.history_narrative_grants where org_id=${org} and contact_id=${contact}`;
+      await expect(prepare()).rejects.toMatchObject({ status: 404 });
+      expect(await count()).toBe(1);
+    } finally {
+      await db`update clinic_workflow_staff set print_documents=${staff.print_documents} where org_id=${org} and profile_id=${doctor}`;
       owner.mockRestore();
       dataset.mockRestore();
     }

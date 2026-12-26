@@ -1,4 +1,8 @@
-import { archivedEntry } from '$server/services/clinic-workflows/imported-history';
+import { withOrgCore } from '$server/db/with-org-core';
+import {
+  archivedEntry,
+  prepareArchivedControl,
+} from '$server/services/clinic-workflows/imported-history';
 import { createHash, randomUUID } from 'node:crypto';
 import { error, fail, isHttpError, redirect } from '@sveltejs/kit';
 import { z } from 'zod';
@@ -65,8 +69,8 @@ export const load: PageServerLoad = async ({ locals, url, request, setHeaders, i
   const arrival = z.uuid().safeParse(url.searchParams.get('arrival'));
   const control = z.string().min(1).max(80).safeParse(url.searchParams.get('control'));
   const archive = archivedEntry.safeParse(url.searchParams.get('archive'));
-  // TODO(handoff): Qualify a distinct archived filing grant, receipt and signed layout
-  // before offering archive printing (clinic-cutover-parity proposal).
+  // TODO(handoff): Qualify official historical print issuance and its signed layout
+  // before enabling archive printing (clinic-cutover-parity proposal).
   if (
     url.searchParams.has('archive') &&
     (!archive.success || !parsed.success || print || arrival.success)
@@ -139,6 +143,36 @@ export const actions = {
         z.uuid().parse(fields.get('requestId')),
         fields.get('decision') === 'discard',
       );
+    } catch (cause) {
+      return safeFailure(cause);
+    }
+  },
+  prepareArchiveFiling: async (event) => {
+    const { ctx, fields } = await input(event);
+    try {
+      const archived = archivedEntry.parse(event.url.searchParams.get('archive'));
+      if (
+        archived.kind !== 'control' ||
+        event.url.searchParams.has('view') ||
+        event.url.searchParams.has('arrival') ||
+        event.url.searchParams.has('control')
+      )
+        throw error(404, 'Not found');
+      const caseId = z.uuid().parse(event.url.searchParams.get('case'));
+      const approval = z.uuid().parse(fields.get('approval'));
+      const requestId = z.uuid().parse(fields.get('requestId'));
+      const archiveFiling = await withOrgCore(ctx, (tx) =>
+        prepareArchivedControl(
+          tx,
+          caseId,
+          archived.reference,
+          approval,
+          requestId,
+          ctx.ownerFilter,
+        ),
+      );
+      if (!archiveFiling) throw error(404, 'Not found');
+      return { archiveFiling };
     } catch (cause) {
       return safeFailure(cause);
     }

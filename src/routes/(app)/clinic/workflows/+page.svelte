@@ -77,6 +77,9 @@
         patient={selected.name}
         history={data.importedHistory}
         caseId={selected.id}
+        filingOffer={data.archiveFilingOffer}
+        filing={form?.archiveFiling}
+        filingRequest={data.requestId}
       />
     {:else if data.print && selected}
       <Document {selected} summary={data.summary} choice={data.printChoice}>
