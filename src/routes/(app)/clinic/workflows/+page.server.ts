@@ -59,6 +59,14 @@ export const load: PageServerLoad = async ({ locals, url, request, setHeaders })
     : (z.enum(['controls', 'commercial']).safeParse(url.searchParams.get('view')).data ?? 'cases');
   const day = z.iso.date().safeParse(url.searchParams.get('day')).data ?? limaCalendarDate(now);
   const print = url.searchParams.get('view') === 'print';
+  const arrival = z.uuid().safeParse(url.searchParams.get('arrival'));
+  const control = z.string().min(1).max(80).safeParse(url.searchParams.get('control'));
+  if (
+    (url.searchParams.has('arrival') && (!arrival.success || print || view !== 'cases')) ||
+    (url.searchParams.has('control') && (!control.success || !arrival.success || !parsed.success))
+  )
+    throw error(404, 'Not found');
+
   const work = await loadClinicWorkflows(
     ctx,
     parsed.success ? parsed.data : null,
@@ -67,6 +75,9 @@ export const load: PageServerLoad = async ({ locals, url, request, setHeaders })
       : {
           view,
           day,
+          controlArrival: arrival.success
+            ? { id: arrival.data, controlId: control.data }
+            : undefined,
         },
   ).catch(sanitizedError);
   const mayPrint = mayPrintClinicWorkflow(work);
@@ -161,9 +172,12 @@ export const actions = {
   },
   save: async (event) => {
     const { ctx, fields } = await input(event);
+    let handoffCase: string | undefined;
     try {
+      const caseId = z.uuid().parse(fields.get('caseId'));
+      const command = workflowForm(fields);
       const result = await runWorkflow(ctx, {
-        caseId: z.uuid().parse(fields.get('caseId')),
+        caseId,
         requestId: z.uuid().parse(fields.get('requestId')),
         revision: z
           .string()
@@ -171,11 +185,13 @@ export const actions = {
           .transform(Number)
           .pipe(z.number().int().max(2147483646))
           .parse(fields.get('revision')),
-        command: workflowForm(fields),
+        command,
       });
-      return { saved: true, ...result };
+      if (command.type === 'complete' && fields.has('arrivalId')) handoffCase = caseId;
+      else return { saved: true, ...result };
     } catch (cause) {
       return safeFailure(cause);
     }
+    redirect(303, `/clinic/workflows?case=${handoffCase}`);
   },
 } satisfies Actions;

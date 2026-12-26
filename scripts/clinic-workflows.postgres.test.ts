@@ -211,6 +211,7 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
       'supabase/migrations/20261221181200_clinic_control_print.sql',
       'supabase/migrations/20261221181250_clinic_arrival_kind.sql',
       'supabase/migrations/20261221181300_clinic_consultation_handoff.sql',
+      'supabase/migrations/20261221181400_clinic_control_arrival_handoff.sql',
     ]) {
       await db.unsafe(readFileSync(file, 'utf8')).simple();
     }
@@ -2013,5 +2014,130 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
       await submit(doctor, caseId, 1, { type: 'consultation', note, finish: true }, requestId),
     ).toEqual({ replayed: true });
     expect((await waiting()).arrivals.map((row) => row.id)).toContain(followUp);
+  });
+  it('selects a scheduled control for a waiting patient and commits its arrival only with the matching save', async () => {
+    const reception = { ...scope(assistant), ownerOnly: false };
+    const contact = randomUUID();
+    const unrelated = randomUUID();
+    const caseId = randomUUID();
+    const wrongCase = randomUUID();
+    const first = randomUUID();
+    const second = randomUUID();
+    const atDesk = randomUUID();
+    await db`insert into clinic_reception_staff values (${org},${assistant}) on conflict do nothing`;
+    await db`insert into crm_contacts(id,org_id,display_name,owner_id) values
+      (${contact},${org},'Synthetic waiting control',${doctor}),
+      (${unrelated},${org},'Synthetic unrelated control',${doctor})`;
+    await createWorkflow(scope(doctor), caseId, 'clinical', contact);
+    await createWorkflow(scope(doctor), wrongCase, 'clinical', unrelated);
+    for (const id of [caseId, wrongCase])
+      await submit(doctor, id, 0, { type: 'consultation', note: syntheticNote, finish: true });
+    await registerArrival(reception, atDesk, contact, 'control');
+    const queue = { view: 'cases' as const, controlArrival: { id: atDesk } };
+    expect((await loadClinicWorkflows(scope(doctor), null, queue)).controlHandoff?.choices).toEqual(
+      [expect.objectContaining({ caseId, controlId: null })],
+    );
+    await expect(loadClinicWorkflows(scope(cashier), null, queue)).rejects.toMatchObject({
+      status: 404,
+    });
+    await expect(loadClinicWorkflows(scope(outside, other), null, queue)).rejects.toMatchObject({
+      status: 404,
+    });
+    const scheduled = new Date(Date.now() + 86400_000).toISOString();
+    await submit(doctor, caseId, 1, { type: 'schedule', id: first, at: scheduled });
+    await submit(doctor, caseId, 2, { type: 'schedule', id: second, at: scheduled });
+    await submit(doctor, wrongCase, 1, { type: 'schedule', id: first, at: scheduled });
+    expect((await loadClinicWorkflows(scope(doctor), null, queue)).controlHandoff?.choices).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ caseId, controlId: first }),
+        expect.objectContaining({ caseId, controlId: second }),
+      ]),
+    );
+    await expect(loadClinicWorkflows(scope(doctor), wrongCase, queue)).rejects.toMatchObject({
+      status: 404,
+    });
+    const note = {
+      type: 'complete',
+      id: first,
+      arrivalId: atDesk,
+      at: new Date().toISOString(),
+      evolution: 'Synthetic completed control',
+      examination: '',
+      treatmentPlan: '',
+    };
+    await expect(submit(doctor, wrongCase, 2, note)).rejects.toThrow('control-arrival');
+    expect((await loadClinicWorkflows(scope(doctor), wrongCase)).selected?.revision).toBe(2);
+    expect(
+      (await loadReception(reception, '')).arrivals.find((row) => row.id === atDesk)?.status,
+    ).toBe('waiting');
+
+    const dataset = vi.spyOn(datasets, 'requireDataset').mockResolvedValue(scope(doctor));
+    const owner = vi.spyOn(permissions, 'ownerFilter').mockResolvedValue(doctor);
+    const url = new URL(
+      `https://hub.invalid/clinic/workflows?case=${caseId}&arrival=${atDesk}&control=${second}`,
+    );
+    try {
+      const data = await loadWorkflowPage({
+        url,
+        locals: {},
+        request: new Request(url),
+        setHeaders: () => {},
+      } as unknown as Parameters<typeof loadWorkflowPage>[0]);
+      const mounted = render(WorkflowPage, {
+        data: data as ComponentProps<typeof WorkflowPage>['data'],
+        form: null,
+      });
+      try {
+        const form = [...mounted.container.querySelectorAll<HTMLFormElement>('form')].find(
+          (candidate) => new FormData(candidate).get('command') === 'complete',
+        )!;
+        const fields = new FormData(form);
+        expect(fields.get('arrivalId')).toBe(atDesk);
+        expect(fields.get('rowId')).toBe(second);
+        expect(typeof fields.get('at')).toBe('string');
+        expect(
+          [...form.querySelectorAll<HTMLSelectElement>('select[name=rowId] option')].map(
+            ({ value }) => value,
+          ),
+        ).toEqual([second]);
+        fields.set('evolution', note.evolution);
+        const post = new URL('https://hub.invalid/clinic/workflows?/save');
+        const event = {
+          url: post,
+          locals: {},
+          setHeaders: () => {},
+          request: sameOriginPost(post, fields),
+        } as unknown as Parameters<typeof clinicActions.save>[0];
+        await expect(clinicActions.save(event)).rejects.toMatchObject({
+          status: 303,
+          location: `/clinic/workflows?case=${caseId}`,
+        });
+        expect(
+          (await loadReception(reception, '')).arrivals.find((row) => row.id === atDesk)?.status,
+        ).toBe('attended');
+        expect(
+          await db`select case_id,control_key,revision from clinic_cutover.control_arrivals where arrival_id=${atDesk}`,
+        ).toEqual([{ case_id: caseId, control_key: second, revision: 4 }]);
+        await expect(loadClinicWorkflows(scope(doctor), null, queue)).rejects.toMatchObject({
+          status: 404,
+        });
+        const fresh = randomUUID();
+        expect(await registerArrival(reception, fresh, contact, 'control')).toBe(true);
+        const [retry] = await db.begin(async (tx) => {
+          await tx`set local role app_ledger`;
+          await tx`select set_config('app.current_org_id',${org},true),set_config('app.current_profile_id',${doctor},true)`;
+          return tx`select public.clinic_finish_control_arrival(${fresh},${caseId},${second},4,${doctor}) attended`;
+        });
+        expect(retry.attended).toBe(false);
+        expect(
+          (await loadReception(reception, '')).arrivals.find((row) => row.id === fresh)?.status,
+        ).toBe('waiting');
+      } finally {
+        mounted.unmount();
+      }
+    } finally {
+      dataset.mockRestore();
+      owner.mockRestore();
+    }
   });
 });

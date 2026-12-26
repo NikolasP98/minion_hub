@@ -20,7 +20,12 @@ import {
   newCommercial,
 } from './commercial';
 import { evolveHistory, historyCommand, historyState, newHistory } from './history';
-import { clinicWorkspaceAccess, readClinicCalendar, type ClinicWorkspace } from './worklists';
+import {
+  clinicWorkspaceAccess,
+  readClinicCalendar,
+  readControlHandoff,
+  type ClinicWorkspace,
+} from './worklists';
 import type { VisitKind } from '../clinic-reception';
 import { readImportedHistory } from './imported-history';
 
@@ -215,6 +220,9 @@ async function readClinicWork(
   return {
     actor,
     sections,
+    controlHandoff: workspace?.controlArrival
+      ? await readControlHandoff(tx, ctx, workspace.controlArrival, id)
+      : null,
     arrivals:
       !id && workspace?.view === 'cases' && actor.role === 'doctor'
         ? Array.from(
@@ -557,6 +565,15 @@ export function runWorkflow(
       if (discarded) return reject('request-discarded');
     }
     if (selected.revision !== request.revision) return reject('stale-revision');
+    if (parsed.type === 'complete' && parsed.arrivalId) {
+      const [choice] = await tx.execute(sql`
+        select 1 from jsonb_array_elements(public.clinic_control_arrival_choices(
+          ${parsed.arrivalId}::uuid,${ctx.ownerFilter ?? null}::uuid)) choice
+        where choice->>'caseId'=${selected.id} and choice->>'controlId'=${parsed.id}
+      `);
+      if (!choice) return reject('control-arrival');
+    }
+
     const [time] = await tx.execute<{ now: string }>(sql`select now()::text now`);
     if (!time) return reject('server-time');
     const state = await applyCommand(
@@ -588,11 +605,17 @@ export function runWorkflow(
       body=${body}::text::jsonb,updated_at=now() where org_id=${ctx.tenantId}::uuid and id=${request.caseId}::uuid
       and revision=${selected.revision} returning revision`);
     if (!saved) return reject('stale-revision');
-    await tx.execute(sql`insert into public.clinic_workflow_revisions(org_id,case_id,revision,request_id,actor,event,fingerprint,body)
+    await tx.execute(sql`insert into public.clinic_workflow_revisions(org_id,case_id,revision,request_id,actor,event,fingerprint,body,control_arrival_id)
       values(${ctx.tenantId}::uuid,${request.caseId}::uuid,${saved.revision},${request.requestId}::uuid,${actor.profile}::uuid,
-        ${parsed.type},${fingerprint},${body}::text::jsonb)`);
+        ${parsed.type},${fingerprint},${body}::text::jsonb,${parsed.type === 'complete' ? (parsed.arrivalId ?? null) : null}::uuid)`);
     if (parsed.type === 'consultation' && parsed.finish)
       await tx.execute(sql`select public.clinic_finish_consultation_arrival(${selected.id}::uuid)`);
+    if (parsed.type === 'complete' && parsed.arrivalId) {
+      const [closed] = await tx.execute<{ attended: boolean }>(sql`
+        select public.clinic_finish_control_arrival(${parsed.arrivalId}::uuid,${selected.id}::uuid,
+          ${parsed.id},${saved.revision},${ctx.ownerFilter ?? null}::uuid) attended`);
+      if (!closed?.attended) return reject('control-arrival');
+    }
     return { replayed: false };
   });
 }

@@ -1,9 +1,47 @@
+import { error } from '@sveltejs/kit';
 import { sql } from 'drizzle-orm';
+import { z } from 'zod';
 import type { CoreTx } from '$server/db/with-org-core';
 import type { WorkflowScope } from './service';
 import type { ClinicRole } from './clinical';
 
-export type ClinicWorkspace = { view: 'cases' | 'commercial' | 'controls'; day?: string };
+export type ClinicWorkspace = {
+  view: 'cases' | 'commercial' | 'controls';
+  day?: string;
+  controlArrival?: { id: string; controlId?: string };
+};
+
+const controlChoices = z.array(
+  z.object({
+    caseId: z.uuid(),
+    consultationAt: z.iso.datetime({ offset: true }),
+    controlId: z.string().nullable(),
+    scheduledAt: z.iso.datetime({ offset: true }).nullable(),
+  }),
+);
+
+export async function readControlHandoff(
+  tx: CoreTx,
+  ctx: WorkflowScope,
+  arrival: NonNullable<ClinicWorkspace['controlArrival']>,
+  caseId: string | null,
+) {
+  const [row] = await tx.execute<{ choices: unknown }>(sql`
+    select public.clinic_control_arrival_choices(${arrival.id}::uuid,${ctx.ownerFilter ?? null}::uuid) choices`);
+  if (row?.choices == null) throw error(404, 'Not found');
+  const choices = controlChoices.parse(row.choices);
+  if (
+    caseId &&
+    !choices.some(
+      (choice) =>
+        choice.caseId === caseId &&
+        (arrival.controlId === undefined || choice.controlId === arrival.controlId),
+    )
+  )
+    throw error(404, 'Not found');
+  return { ...arrival, choices };
+}
+
 export type CalendarRow = {
   caseId: string;
   eventId: string;

@@ -94,6 +94,7 @@ export const clinicalCommand = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('complete'),
     id: key,
+    arrivalId: z.uuid().optional(),
     at: instant,
     evolution: annotation,
     examination: text,

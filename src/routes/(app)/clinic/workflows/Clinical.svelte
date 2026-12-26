@@ -21,6 +21,7 @@
     requestId,
     rowId,
     now,
+    controlHandoff = null,
   }: {
     selected: Selected;
     actor: PageData['actor'];
@@ -28,6 +29,7 @@
     requestId: string;
     rowId: string;
     now: string;
+    controlHandoff?: PageData['controlHandoff'];
   } = $props();
   let step = $state(0);
   const localNow = $derived(clinicLocalIso(now).slice(0, 16));
@@ -44,6 +46,11 @@
     selected.body.controls
       .filter((c) => c.status === 'scheduled')
       .map((c) => ({ value: c.id, label: clinicDate(c.scheduled) })),
+  );
+  const completionChoices = $derived(
+    controlHandoff?.controlId
+      ? suggested.filter((option) => option.value === controlHandoff.controlId)
+      : suggested,
   );
   const finished = $derived([
     ...(actor.role === 'doctor' ? [{ value: 'initial', label: m.clinic_flow_consultation() }] : []),
@@ -294,8 +301,9 @@
         {...args}
         action="complete"
         label={m.clinic_flow_complete_control()}
+        submit={completionChoices.length > 0}
         fields={[
-          { name: 'rowId', label: m.clinic_flow_controls(), options: suggested },
+          { name: 'rowId', label: m.clinic_flow_controls(), options: completionChoices },
           {
             name: 'at',
             label: m.clinic_flow_date(),
@@ -308,8 +316,11 @@
           ...(mayStart
             ? [{ name: 'treatmentPlan', label: m.clinic_flow_plan(), type: 'long' as const }]
             : []),
-        ]}><ExamFields /></Command
+        ]}
       >
+        {#if controlHandoff}<input type="hidden" name="arrivalId" value={controlHandoff.id} />{/if}
+        <ExamFields />
+      </Command>
     </Card>
     <Card>
       <h2 class="t-title">{m.clinic_flow_close_control()}</h2>

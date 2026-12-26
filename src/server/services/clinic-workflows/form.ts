@@ -70,6 +70,7 @@ export function workflowForm(fields: FormData) {
     case 'complete':
       return {
         type,
+        arrivalId: value('arrivalId') || undefined,
         id,
         at,
         evolution: value('evolution'),

@@ -33,6 +33,12 @@
   );
   const mayTranscribe = $derived(data.actor.role === 'digitizer');
   const selected = $derived(data.selected);
+  function handoffUrl(arrivalId: string, caseId?: string, controlId?: string | null) {
+    const query = new URLSearchParams({ arrival: arrivalId });
+    if (caseId) query.set('case', caseId);
+    if (controlId) query.set('control', controlId);
+    return `/clinic/workflows?${query}`;
+  }
   const authorizePrint: SubmitFunction = ({ formElement, formData }) => {
     const contactId = selected?.contactId;
     return async ({ result, update }) => {
@@ -127,9 +133,14 @@
             >{/if}
         </div>
         {#if selected.domain === 'clinical'}
+          {#if data.controlHandoff}
+            <Button variant="secondary" href={handoffUrl(data.controlHandoff.id)}>
+              {m.clinic_choose_control_case()}
+            </Button>
+          {/if}
           <ClinicEvents events={data.events} />
           {#if data.importedHistory}<ImportedHistory history={data.importedHistory} />{/if}
-          {#key `${selected.id}:${selected.contactId}`}
+          {#key `${selected.id}:${selected.contactId}:${data.controlHandoff?.id ?? ''}:${data.controlHandoff?.controlId ?? ''}`}
             <Clinical
               {selected}
               actor={data.actor}
@@ -137,6 +148,7 @@
               requestId={data.requestId}
               rowId={data.rowId}
               now={data.now}
+              controlHandoff={data.controlHandoff}
             />
           {/key}
         {:else if selected.domain === 'commercial'}
@@ -157,6 +169,27 @@
         {:else}
           <Historical {selected} actor={data.actor} requestId={data.requestId} rowId={data.rowId} />
         {/if}
+      {:else if data.controlHandoff}
+        <Button href="/clinic/workflows" variant="secondary">{m.clinic_doctor_waiting()}</Button>
+        <Card class="grid gap-3">
+          <h2 class="t-title">{m.clinic_choose_control_case()}</h2>
+          <ul class="flex flex-col gap-2">
+            {#each data.controlHandoff.choices as choice (`${choice.caseId}:${choice.controlId ?? ''}`)}
+              <li>
+                <Button
+                  variant="secondary"
+                  href={handoffUrl(data.controlHandoff.id, choice.caseId, choice.controlId)}
+                >
+                  {choice.scheduledAt
+                    ? m.clinic_flow_print_control_at({ date: clinicDate(choice.scheduledAt) })
+                    : m.clinic_consultation_at({ date: clinicDate(choice.consultationAt) })}
+                </Button>
+              </li>
+            {:else}
+              <li>{m.clinic_no_control_cases()}</li>
+            {/each}
+          </ul>
+        </Card>
       {:else}
         {#if data.sections.calendar || data.sections.commercial}
           <nav aria-label={m.clinic_flow_workspace()} class="flex flex-wrap gap-2">
@@ -188,8 +221,9 @@
                       >
                     </form>
                   {:else}
-                    <!-- TODO(handoff): Select a verified consultation/control before closing a control arrival. See Hub issue 1626. -->
-                    <Badge>{m.clinic_flow_control_visit()}</Badge>
+                    <Button variant="secondary" href={handoffUrl(arrival.id)}
+                      >{m.clinic_take_control()}</Button
+                    >
                   {/if}
                 </li>
               {/each}
