@@ -49,8 +49,10 @@ function safeFailure(cause: unknown) {
   return sanitizedError(cause);
 }
 
-export const load: PageServerLoad = async ({ locals, url, request, setHeaders }) => {
+export const load: PageServerLoad = async ({ locals, url, request, setHeaders, isDataRequest }) => {
   if (request.method === 'GET') setHeaders({ 'cache-control': 'private, no-store' });
+  // Archive links open a fresh document, so narrative never enters the router's preload cache.
+  if (isDataRequest && url.searchParams.has('archive')) throw error(404, 'Not found');
   const parsed = z.uuid().safeParse(url.searchParams.get('case'));
   if (url.searchParams.has('case') && !parsed.success) throw error(404, 'Not found');
   const ctx = await context(locals).catch(sanitizedError);

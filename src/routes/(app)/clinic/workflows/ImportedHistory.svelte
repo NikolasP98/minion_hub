@@ -50,6 +50,8 @@
           <Button
             variant="ghost"
             size="sm"
+            data-sveltekit-preload-data="off"
+            data-sveltekit-reload="true"
             aria-label={m.clinic_source_open_entry({ reference: row.reference })}
             href={`/clinic/workflows?${new URLSearchParams({ case: caseId, archive: `${row.kind}:${row.reference}` })}`}
             >{row.reference}</Button

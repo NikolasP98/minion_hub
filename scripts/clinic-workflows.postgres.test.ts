@@ -1794,16 +1794,19 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
     expect(projected?.canOpenDetail).toBe(false);
     const dataset = vi.spyOn(datasets, 'requireDataset').mockResolvedValue(scope(doctor));
     const owner = vi.spyOn(permissions, 'ownerFilter').mockResolvedValue(undefined);
-    const load = async (entry?: string, print = false) => {
-      const url = new URL(`https://hub.invalid/clinic/workflows?case=${caseId}`);
-      if (entry) url.searchParams.set('archive', entry);
-      if (print) url.searchParams.set('view', 'print');
-      return (await loadWorkflowPage({
+    const loadUrl = async (url: URL, isDataRequest = false) =>
+      (await loadWorkflowPage({
         url,
         locals: {},
         request: new Request(url),
         setHeaders: () => {},
+        isDataRequest,
       } as unknown as Parameters<typeof loadWorkflowPage>[0])) as PageDataForArchive;
+    const load = (entry?: string, print = false) => {
+      const url = new URL(`https://hub.invalid/clinic/workflows?case=${caseId}`);
+      if (entry) url.searchParams.set('archive', entry);
+      if (print) url.searchParams.set('view', 'print');
+      return loadUrl(url);
     };
     type PageDataForArchive = ComponentProps<typeof WorkflowPage>['data'];
     try {
@@ -1820,13 +1823,19 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
       const original = await load();
       expect(original.archivedEncounter).toBeNull();
       const mounted = render(WorkflowPage, { data: original, form: null });
+      const link = mounted.getByRole('link', { name: 'Open archived entry 190' });
+      const archiveUrl = new URL(link.getAttribute('href')!, 'https://hub.invalid');
       try {
         expect(mounted.getByText('Fixture shelf')).toBeTruthy();
-        expect(
-          mounted.getByRole('link', { name: 'Open archived entry 190' }).getAttribute('href'),
-        ).toContain('archive=consultation%3A190');
+        expect(archiveUrl.searchParams.get('archive')).toBe('consultation:190');
+        expect(link.getAttribute('data-sveltekit-preload-data')).toBe('off');
+        expect(link.getAttribute('data-sveltekit-reload')).toBe('true');
         expect(mounted.container.textContent).not.toContain('Fixture archived reason');
-        await mounted.rerender({ data: await load('consultation:190'), form: null });
+        await expect(loadUrl(archiveUrl, true)).rejects.toMatchObject({ status: 404 });
+        expect(
+          await loadUrl(new URL(`/clinic/workflows?case=${caseId}`, archiveUrl), true),
+        ).toMatchObject({ importedHistory: { canOpenDetail: true }, archivedEncounter: null });
+        await mounted.rerender({ data: await loadUrl(archiveUrl), form: null });
         for (const text of [
           'Fixture archived reason',
           'Fixture archived diagnosis',
@@ -1855,6 +1864,18 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
           expect(mounted.container.textContent).toContain(text);
         expect(mounted.container.textContent).not.toContain('Fixture archived diagnosis');
         expect(mounted.container.querySelector('form')).toBeNull();
+        for (const unsupported of ['infinity', '-infinity', '10000-01-01']) {
+          await db`update clinic_cutover.records set payload=jsonb_set(payload,
+            '{proximo_control_sugerido}',to_jsonb(${unsupported}::date))
+            where org_id=${org} and snapshot_id=${snapshot}
+              and source_table='public.control_clinico' and source_key='410'`;
+          const preserved = await load('control:410');
+          expect(preserved.archivedEncounter?.narrative.proximo_control_sugerido).toBeUndefined();
+          await mounted.rerender({ data: preserved, form: null });
+          expect(mounted.container.textContent).toContain('Fixture archived control');
+          expect(mounted.container.textContent).toContain('Fixture control examination');
+          expect(mounted.queryByText('Suggested next control date')).toBeNull();
+        }
         await mounted.rerender({ data: original, form: null });
         expect(mounted.container.textContent).not.toContain('Fixture control examination');
       } finally {
@@ -1901,6 +1922,9 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
       await db`delete from clinic_cutover.history_narrative_grants
         where org_id=${org} and contact_id=${contact} and profile_id=${doctor} and snapshot_id=${snapshot}`;
       expect(await history(doctor)).toEqual(projected);
+      // The URL was rendered while narrative access was valid. Opening that
+      // same document after revocation must consult the now-current grant.
+      await expect(loadUrl(archiveUrl)).rejects.toMatchObject({ status: 404 });
       await expect(load('control:410')).rejects.toMatchObject({ status: 404 });
       await db`delete from clinic_cutover.history_grants where org_id=${org} and contact_id=${contact}`;
       expect(await history(doctor)).toBeNull();

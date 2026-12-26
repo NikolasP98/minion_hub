@@ -48,7 +48,8 @@ const archivedEncounter = z.object({
     evolucion: z.string().optional(),
     hallazgos: z.string().optional(),
     indicaciones: z.string().optional(),
-    proximo_control_sugerido: z.iso.date().optional(),
+    // PostgreSQL's date range includes infinity and years outside the ISO field.
+    proximo_control_sugerido: z.iso.date().optional().catch(undefined),
   }),
   examination: z.string().nullable(),
   planObservations: z.string().nullable(),
