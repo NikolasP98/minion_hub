@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, notExists, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import type { CoreTx } from '$server/db/with-org-core';
+import { stkEntries } from '$server/db/pg-schema/stock';
 import { stockWorkIntents } from '$server/db/pg-schema/stock-work-intents';
 import { appModules } from '$server/db/pg-modules-schema';
 import { enqueueJobInTransaction } from './bg-runtime';
@@ -177,6 +178,47 @@ export async function settleStockWorkInTx(
         eq(stockWorkIntents.source, source),
         eq(stockWorkIntents.sourceId, sourceId),
         expectedKind ? sql`${stockWorkIntents.payload}->>'kind' = ${expectedKind}` : undefined,
+      ),
+    );
+}
+
+/**
+ * A voided sale needs no more stock work once none of its issues is still posted: there never was one,
+ * or a cancellation returned it in full. The caller holds the row lock of the sale and has written the
+ * void, so nothing can post for it again. With an issue still posted the row stays as it is.
+ */
+export async function closeVoidedSaleStockWorkInTx(
+  tx: CoreTx,
+  ctx: Pick<CoreCtx, 'tenantId'>,
+  ticketId: string,
+  stockEntryId: string | null,
+): Promise<void> {
+  const posted = tx
+    .select({ id: stkEntries.id })
+    .from(stkEntries)
+    .where(
+      and(
+        eq(stkEntries.orgId, ctx.tenantId),
+        eq(stkEntries.status, 'submitted'),
+        or(
+          stockEntryId ? eq(stkEntries.id, stockEntryId) : undefined,
+          and(
+            sql`${stkEntries.metadata}->>'source' = 'pos'`,
+            sql`${stkEntries.metadata}->>'sourceId' = ${ticketId}`,
+          ),
+        ),
+      ),
+    );
+  await tx
+    .update(stockWorkIntents)
+    .set({ state: 'superseded', error: null, updatedAt: new Date() })
+    .where(
+      and(
+        eq(stockWorkIntents.orgId, ctx.tenantId),
+        eq(stockWorkIntents.source, 'pos'),
+        eq(stockWorkIntents.sourceId, ticketId),
+        inArray(stockWorkIntents.state, ['pending', 'blocked']),
+        notExists(posted),
       ),
     );
 }

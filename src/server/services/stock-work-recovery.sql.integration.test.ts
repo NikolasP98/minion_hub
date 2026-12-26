@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,6 +16,7 @@ const boundary = vi.hoisted(() => ({
   rejectStock: false,
   failEvent: false,
   refusePosting: false,
+  refuseCancel: false,
   stockDisabled: false,
 }));
 vi.mock('$server/db/pg-client', () => ({
@@ -46,6 +47,11 @@ vi.mock('./stock.service', async (original) => {
       if (boundary.refusePosting)
         throw new actual.StockError('fixture posting refusal', 'negative_stock');
       return actual.submitEntryInTx(...args);
+    },
+    cancelEntry: (...args: Parameters<typeof actual.cancelEntry>) => {
+      if (boundary.refuseCancel)
+        throw new actual.StockError('fixture cancellation refusal', 'period_locked');
+      return actual.cancelEntry(...args);
     },
   };
 });
@@ -81,7 +87,7 @@ import {
 import { createBooking, patchBooking, setBookingStatus } from './scheduling-bookings.service';
 import { createEntry, submitEntry, lockStockWrite } from './stock.service';
 import { accrueConsumption, replaceOpenBookingReservationInTx } from './stock-accruals.service';
-import { submitTicket, openShift, getPosSettings } from './pos.service';
+import { submitTicket, openShift, getPosSettings, voidTicket } from './pos.service';
 import {
   advanceJob,
   registerJobHandler,
@@ -146,6 +152,7 @@ beforeEach(() => {
   boundary.rejectStock = false;
   boundary.failEvent = false;
   boundary.refusePosting = false;
+  boundary.refuseCancel = false;
   boundary.stockDisabled = false;
   registerJobHandler({ type: 'booking_stock', advance: advanceStockWork });
 });
@@ -734,6 +741,152 @@ describe.skipIf(Boolean(childDatabase))('prospective stock recovery', () => {
     expect(
       await owner`select status from stk_entries where org_id=${w.org} and type='issue'`,
     ).toEqual([{ status: 'submitted' }]);
+  });
+
+  /** One sale of one unit of the fixture item, charged and ready to void. */
+  async function sale(w: Awaited<ReturnType<typeof world>>) {
+    const actor = { id: w.profile, name: null };
+    await openShift(w.ctx, { openingFloat: {}, actor });
+    const { paymentPolicyRevision } = await getPosSettings(w.ctx);
+    const input = {
+      ticketId: randomUUID(),
+      paymentPolicyRevision,
+      lines: [
+        {
+          kind: 'product' as const,
+          finProductId: w.product,
+          description: 'Fixture',
+          qty: 1,
+          unitPrice: 1,
+        },
+      ],
+      payments: [{ method: 'cash', amount: 1, tendered: 1 }],
+      actor,
+    };
+    return {
+      id: input.ticketId,
+      charge: () => submitTicket(w.ctx, input),
+      undo: (ctx = w.ctx) => voidTicket(ctx, input.ticketId, actor, { refund: 'none' }),
+    };
+  }
+  const work = (org: string) =>
+    owner`select state,error from stock_work_intents where org_id=${org} and source='pos'`;
+  const onHand = async (org: string) =>
+    Number((await owner`select sum(qty_delta) as qty from stk_ledger where org_id=${org}`)[0]!.qty);
+  const closed = [{ state: 'superseded', error: null }];
+
+  it('voiding a sale whose stock was refused closes its stock work', async () => {
+    const w = await world(),
+      s = await sale(w);
+    boundary.refusePosting = true;
+    await s.charge();
+    expect(await work(w.org)).toEqual([{ state: 'blocked', error: 'negative_stock' }]);
+    boundary.refusePosting = false;
+    expect((await s.undo()).status).toBe('void');
+    expect(await work(w.org)).toEqual(closed);
+    await recover(await currentJob(w.org, s.id));
+    expect(await work(w.org)).toEqual(closed);
+    expect(await onHand(w.org)).toBe(20);
+  });
+
+  it('voiding a sale that posted part of its stock closes its work once that part is returned', async () => {
+    const w = await world(),
+      s = await sale(w);
+    await s.charge();
+    await owner`update stock_work_intents set state='blocked',error='negative_stock' where org_id=${w.org}`;
+    expect(await onHand(w.org)).toBe(19);
+    await s.undo();
+    expect(await onHand(w.org)).toBe(20);
+    expect(await work(w.org)).toEqual(closed);
+  });
+
+  it('voiding keeps the stock work open while the issue of the sale is still posted', async () => {
+    const w = await world(),
+      s = await sale(w);
+    await s.charge();
+    await owner`update stock_work_intents set state='blocked',error='negative_stock' where org_id=${w.org}`;
+    boundary.refuseCancel = true;
+    expect((await s.undo()).stockWarning).toMatchObject({ code: 'void_stock_failed' });
+    expect(await onHand(w.org)).toBe(19);
+    expect(await work(w.org)).toEqual([{ state: 'blocked', error: 'negative_stock' }]);
+  });
+
+  it('voiding closes the work after it returns an issue the sale did not name', async () => {
+    const w = await world(),
+      s = await sale(w);
+    await s.charge();
+    await owner`update pos_tickets set stock_entry_id=null where org_id=${w.org}`;
+    await owner`update stock_work_intents set state='blocked',error='negative_stock' where org_id=${w.org}`;
+    await s.undo();
+    expect(await onHand(w.org)).toBe(20);
+    expect(await work(w.org)).toEqual(closed);
+  });
+
+  it('voiding a sale before its stock job runs leaves nothing for the job to do', async () => {
+    const w = await world(),
+      s = await sale(w);
+    boundary.interrupt = true;
+    await s.charge();
+    boundary.interrupt = boundary.rejectStock = false;
+    expect(await work(w.org)).toEqual([{ state: 'pending', error: null }]);
+    const id = await currentJob(w.org, s.id);
+    await Promise.all([s.undo(), recover(id, context(w.org, w.profile))]);
+    await recover(id);
+    expect(await onHand(w.org)).toBe(20);
+    expect((await work(w.org))[0]!.state).not.toMatch(/pending|blocked/);
+  });
+
+  it('the operator files list every stuck row and close only voided sales with no posted stock', async () => {
+    const w = await world();
+    const voided = await sale(w);
+    await voided.charge();
+    await voided.undo();
+    const live = randomUUID(),
+      gone = randomUUID();
+    await booking(w, live);
+    const [visit] =
+      await owner`select id from sched_bookings where org_id=${w.org} and uid=${live}`;
+    await owner`update stock_work_intents set state='pending' where org_id=${w.org}`;
+    await owner`update bg_jobs set status='done' where id=${await currentJob(w.org, String(visit!.id))}`;
+    await owner`insert into stock_work_intents(org_id,source,source_id,revision,job_id,payload,state)
+      values (${w.org},'pos',${gone},${randomUUID()},'gone','{}','blocked')`;
+    const psql = (file: string, ...variables: string[]) =>
+      execFileSync(
+        'psql',
+        ['-X', '-At', '-v', 'ON_ERROR_STOP=1', ...variables.flatMap((v) => ['-v', v]), '-f', file],
+        {
+          encoding: 'utf8',
+          env: {
+            PATH: process.env.PATH ?? '',
+            PGHOST: String(owner.options.host[0]),
+            PGPORT: String(owner.options.port[0]),
+            PGUSER: owner.options.user,
+            PGPASSWORD: String(owner.options.pass ?? ''),
+            PGDATABASE: owner.options.database,
+          },
+        },
+      );
+    const list = () =>
+      Object.fromEntries(
+        psql('scripts/ops/unfinished-stock-work.list.sql')
+          .split('\n')
+          .filter((line) => line.startsWith(w.org))
+          .map((line) => [line.split('|')[2], line.split('|').at(-1)!.split(':')[0]]),
+      );
+    const before = {
+      [voided.id]: 'voided_sale',
+      [String(visit!.id)]: 'job_ended',
+      [gone]: 'source_missing',
+    };
+    expect(list()).toEqual(before);
+    const repair = (finish: string) =>
+      psql('scripts/ops/unfinished-stock-work.repair.sql', `org=${w.org}`, `finish=${finish}`);
+    expect(repair('rollback')).toContain(`${voided.id}|superseded`);
+    expect(list()).toEqual(before);
+    repair('commit');
+    expect(list()).toEqual({ [String(visit!.id)]: 'job_ended', [gone]: 'source_missing' });
+    expect(repair('commit')).not.toContain('superseded');
+    expect(await onHand(w.org)).toBe(20);
   });
 
   it('reclaim after a committed effect and interrupted job receipt does not repeat stock', async () => {
