@@ -65,6 +65,8 @@ export const load: PageServerLoad = async ({ locals, url, request, setHeaders, i
   const arrival = z.uuid().safeParse(url.searchParams.get('arrival'));
   const control = z.string().min(1).max(80).safeParse(url.searchParams.get('control'));
   const archive = archivedEntry.safeParse(url.searchParams.get('archive'));
+  // TODO(handoff): Qualify a distinct archived filing grant, receipt and signed layout
+  // before offering archive printing (clinic-cutover-parity proposal).
   if (
     url.searchParams.has('archive') &&
     (!archive.success || !parsed.success || print || arrival.success)

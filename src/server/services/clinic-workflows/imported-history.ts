@@ -73,6 +73,46 @@ const archivedEncounter = z.object({
       observation: z.string().nullable(),
     }),
   ),
+  antecedents: z.array(
+    z.object({
+      field: z.enum([
+        'alcohol',
+        'tabaco',
+        'actividad_fisica',
+        'consumo_agua',
+        'horas_sueno',
+        'antecedentes_patologicos',
+        'antecedentes_quirurgicos',
+        'medicacion_actual',
+        'alergias',
+        'sustancias',
+        'alimentarios',
+        'hospitalizaciones',
+      ]),
+      reference: z.string(),
+      retired: z.boolean(),
+      value: z.string().nullable(),
+      rows: z
+        .array(
+          z.object({
+            sustancia: z.string().optional(),
+            reaccion: z.string().optional(),
+            gravedad: z.string().optional(),
+            observacion: z.string().optional(),
+            tipo_sustancia: z.string().optional(),
+            nombre_sustancia: z.string().optional(),
+            frecuencia: z.string().optional(),
+            cantidad: z.string().optional(),
+            tipo_habito: z.string().optional(),
+            motivo: z.string().optional(),
+            centro: z.string().optional(),
+            fecha_inicio: z.iso.date().optional().catch(undefined),
+            fecha_fin: z.iso.date().optional().catch(undefined),
+          }),
+        )
+        .nullable(),
+    }),
+  ),
   planObservations: z.string().nullable(),
   diagnoses: z.array(
     z.object({
@@ -91,6 +131,6 @@ export async function readArchivedEncounter(
   owner?: string,
 ) {
   const [row] = await tx.execute<{ encounter: unknown }>(sql`
-    select public.clinic_archived_encounter_clinical(${caseId}::uuid,${owner ?? null}::uuid,${entry.kind},${entry.reference}) encounter`);
+    select public.clinic_archived_encounter_with_history(${caseId}::uuid,${owner ?? null}::uuid,${entry.kind},${entry.reference}) encounter`);
   return row?.encounter == null ? null : archivedEncounter.parse(row.encounter);
 }

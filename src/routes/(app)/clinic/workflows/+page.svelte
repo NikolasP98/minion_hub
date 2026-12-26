@@ -72,7 +72,12 @@
       >
         {m.clinic_source_back_to_case()}
       </Button>
-      <ArchivedEncounter encounter={data.archivedEncounter} patient={selected.name} />
+      <ArchivedEncounter
+        encounter={data.archivedEncounter}
+        patient={selected.name}
+        history={data.importedHistory}
+        caseId={selected.id}
+      />
     {:else if data.print && selected}
       <Document {selected} summary={data.summary} choice={data.printChoice}>
         {#snippet printControl()}

@@ -1,16 +1,21 @@
 <script lang="ts">
-  import { Card, EmptyState } from '$lib/components/ui';
+  import { Button, Card, EmptyState } from '$lib/components/ui';
   import * as m from '$lib/paraglide/messages';
   import { clinicDate } from './dates';
+  import ArchivedAntecedents from './ArchivedAntecedents.svelte';
   import ExamFields from './ExamFields.svelte';
   import type { PageData } from './$types';
 
   let {
     encounter,
     patient,
+    history,
+    caseId,
   }: {
     encounter: NonNullable<PageData['archivedEncounter']>;
     patient: string | null;
+    history: PageData['importedHistory'];
+    caseId: string;
   } = $props();
   let privateContent: HTMLElement | undefined = $state();
 
@@ -23,6 +28,23 @@
     if (event.persisted) window.location.reload();
   }
 
+  const parent = $derived(
+    encounter.event.kind === 'control' &&
+      history?.canOpenDetail &&
+      history.events.some(
+        (event) =>
+          event.kind === 'consultation' && event.reference === encounter.event.consultation,
+      )
+      ? encounter.event.consultation
+      : null,
+  );
+  const folderFields = $derived(
+    [
+      { label: m.clinic_source_folder(), value: history?.folder?.code },
+      { label: m.clinic_source_physical_code(), value: history?.folder?.physicalCode },
+      { label: m.clinic_source_storage_location(), value: history?.folder?.location },
+    ].filter((field) => field.value),
+  );
   const fields = $derived(
     [
       { label: m.clinic_drafts_reason(), value: encounter.narrative.motivo_consulta },
@@ -60,6 +82,32 @@
       {#if encounter.event.status}
         · {encounter.event.status}{/if}
     </p>
+    {#if parent}
+      <div>
+        <Button
+          variant="secondary"
+          size="sm"
+          data-sveltekit-preload-data="off"
+          data-sveltekit-reload="true"
+          href={`/clinic/workflows?${new URLSearchParams({ case: caseId, archive: `consultation:${parent}` })}`}
+        >
+          {m.clinic_source_open_parent({ reference: parent })}
+        </Button>
+      </div>
+    {/if}
+    {#if folderFields.length}
+      <dl class="grid gap-2">
+        {#each folderFields as field (field.label)}
+          <div>
+            <dt class="t-label">{field.label}</dt>
+            <dd>{field.value}</dd>
+          </div>
+        {/each}
+      </dl>
+    {/if}
+    {#if encounter.antecedents.length}
+      <ArchivedAntecedents entries={encounter.antecedents} />
+    {/if}
     {#if fields.length}
       <dl class="grid gap-2">
         {#each fields as field (field.label)}
@@ -134,7 +182,7 @@
         {/each}
       </ul>
     {/if}
-    {#if !fields.length && !encounter.diagnoses.length && !Object.keys(encounter.measurements).length && !encounter.recommendations.length && !encounter.performed.length}
+    {#if !fields.length && !encounter.antecedents.length && !encounter.diagnoses.length && !Object.keys(encounter.measurements).length && !encounter.recommendations.length && !encounter.performed.length}
       <EmptyState title={m.clinic_source_no_narrative()} />
     {/if}
   </Card>

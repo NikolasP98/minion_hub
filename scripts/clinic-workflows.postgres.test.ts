@@ -215,6 +215,7 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
       'supabase/migrations/20261221181500_clinic_atomic_consultation_settlement.sql',
       'supabase/migrations/20261221181600_clinic_archived_encounter_detail.sql',
       'supabase/migrations/20261221181700_clinic_archived_measurements_and_treatments.sql',
+      'supabase/migrations/20261221181800_clinic_archived_antecedents.sql',
     ]) {
       await db.unsafe(readFileSync(file, 'utf8')).simple();
     }
@@ -2004,6 +2005,167 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
         return tx`select payload from clinic_cutover.records`;
       }),
     ).rejects.toMatchObject({ code: '42501' });
+  });
+
+  it('projects archived antecedents by actual visit order and fresh scope, with retirement and provenance', async () => {
+    const contact = randomUUID();
+    const caseId = randomUUID();
+    const snapshot = randomUUID();
+    const foreignSnapshot = randomUUID();
+    await db`insert into crm_contacts(id,org_id,display_name,owner_id,custom_fields)
+      values(${contact},${org},'Synthetic longitudinal owner',${doctor},
+        '{"_import":{"source":"bp","table":"paciente","id":"911"}}')`;
+    await createWorkflow(scope(doctor), caseId, 'clinical', contact);
+    await db`insert into clinic_cutover.snapshots(org_id,id,source_cutoff,digest) values
+      (${org},${snapshot},'2026-12-21 19:00:00+00',${createHash('sha256').update(snapshot).digest('hex')}),
+      (${other},${foreignSnapshot},'2026-12-21 19:00:00+00',${createHash('sha256').update(foreignSnapshot).digest('hex')})`;
+    await db`insert into clinic_cutover.records(org_id,snapshot_id,source_table,source_key,payload) values
+      (${org},${snapshot},'public.paciente','911','{}'),
+      (${org},${snapshot},'public.historia_clinica','123','{"id_paciente":911,"codigo_fisico":"Longitudinal folder"}'),
+      (${org},${snapshot},'public.consulta_clinica','2','{"id_paciente":911,"fecha_hora":"2026-12-20T10:00:00-05:00"}'),
+      (${org},${snapshot},'public.consulta_clinica','10','{"id_paciente":911,"fecha_hora":"2026-12-20T15:00:00Z"}'),
+      (${org},${snapshot},'public.consulta_clinica','11','{"id_paciente":911,"fecha_hora":"2026-12-20T18:00:00Z"}'),
+      (${org},${snapshot},'public.consulta_clinica','12','{"id_paciente":911}'),
+      (${org},${snapshot},'public.consulta_clinica','13','{"id_paciente":912,"fecha_hora":"2026-12-20T10:00:00Z"}'),
+      (${org},${snapshot},'public.control_clinico','99','{"id_consulta":2,"fecha_realizacion":"2026-12-20T15:00:00Z","estado":"REALIZADO"}'),
+      (${org},${snapshot},'public.control_clinico','100','{"id_consulta":2,"fecha_programada":"2026-12-20T15:00:00Z","estado":"PROGRAMADO"}'),
+      (${org},${snapshot},'public.antecedente_clinico','200','{"id_consulta":2,"alcohol":"Recorded alcohol","consumo_agua":0.50,"medicacion_actual":"First medication"}'),
+      (${org},${snapshot},'public.antecedente_clinico','210','{"id_consulta":10,"alcohol":"","medicacion_actual":"","campos_retirados":["alergias","medicacion_actual"]}'),
+      (${org},${snapshot},'public.antecedente_clinico','211','{"id_consulta":11,"alcohol":"Later alcohol","medicacion_actual":"Reintroduced medication"}'),
+      (${org},${snapshot},'public.antecedente_clinico','212','{"id_consulta":12,"tabaco":"Undated smoking note"}'),
+      (${org},${snapshot},'public.antecedente_clinico','213','{"id_consulta":13,"tabaco":"Other patient note"}'),
+      (${org},${snapshot},'public.antecedente_alergia','220','{"id_antecedente":200,"sustancia":"Synthetic allergen","reaccion":"Recorded reaction","unlisted":"Private extra"}'),
+      (${org},${snapshot},'public.antecedente_sustancia','221','{"id_antecedente":200,"nombre_sustancia":"Synthetic substance","cantidad":0.25}'),
+      (${org},${snapshot},'public.antecedente_alimentario','222','{"id_antecedente":200,"tipo_habito":"Synthetic habit"}'),
+      (${org},${snapshot},'public.antecedente_hospitalizacion','223','{"id_antecedente":210,"motivo":"Synthetic stay","fecha_inicio":"2024-01-01","fecha_fin":"infinity"}'),
+      (${other},${foreignSnapshot},'public.antecedente_hospitalizacion','223','{"id_antecedente":200,"motivo":"Foreign tenant stay"}')`;
+    await db`insert into clinic_cutover.history_grants(org_id,contact_id,profile_id,snapshot_id,source_patient,approval_ref)
+      values (${org},${contact},${doctor},${snapshot},'911','synthetic-reviewed-metadata')`;
+    const dataset = vi.spyOn(datasets, 'requireDataset').mockResolvedValue(scope(doctor));
+    const owner = vi.spyOn(permissions, 'ownerFilter').mockResolvedValue(undefined);
+    const load = async (entry?: string, isDataRequest = false) => {
+      const url = new URL(`https://hub.invalid/clinic/workflows?case=${caseId}`);
+      if (entry) url.searchParams.set('archive', entry);
+      return (await loadWorkflowPage({
+        url,
+        locals: {},
+        request: new Request(url),
+        setHeaders: () => {},
+        isDataRequest,
+      } as unknown as Parameters<typeof loadWorkflowPage>[0])) as ComponentProps<
+        typeof WorkflowPage
+      >['data'];
+    };
+    try {
+      await expect(load('control:99')).rejects.toMatchObject({ status: 404 });
+      expect(JSON.stringify(await load())).not.toContain('Recorded alcohol');
+      await db`insert into clinic_cutover.history_narrative_grants
+        values (${org},${contact},${doctor},${snapshot},'911','synthetic-reviewed-narrative')`;
+
+      expect((await load('consultation:2')).archivedEncounter?.antecedents).toEqual([
+        { field: 'alcohol', reference: '2', value: 'Recorded alcohol', retired: false, rows: null },
+        {
+          field: 'alergias',
+          reference: '2',
+          value: null,
+          retired: false,
+          rows: [{ sustancia: 'Synthetic allergen', reaccion: 'Recorded reaction' }],
+        },
+        {
+          field: 'alimentarios',
+          reference: '2',
+          value: null,
+          retired: false,
+          rows: [{ tipo_habito: 'Synthetic habit' }],
+        },
+        { field: 'consumo_agua', reference: '2', value: '0.50', retired: false, rows: null },
+        {
+          field: 'medicacion_actual',
+          reference: '2',
+          value: 'First medication',
+          retired: false,
+          rows: null,
+        },
+        {
+          field: 'sustancias',
+          reference: '2',
+          value: null,
+          retired: false,
+          rows: [{ nombre_sustancia: 'Synthetic substance', cantidad: '0.25' }],
+        },
+      ]);
+      const control = await load('control:99');
+      const antecedents = control.archivedEncounter?.antecedents ?? [];
+      expect(antecedents.find((row) => row.field === 'alcohol')).toMatchObject({
+        reference: '2',
+        value: 'Recorded alcohol',
+      });
+      expect(antecedents.find((row) => row.field === 'alergias')).toEqual({
+        field: 'alergias',
+        reference: '10',
+        value: null,
+        retired: true,
+        rows: null,
+      });
+      expect(antecedents.find((row) => row.field === 'medicacion_actual')).toMatchObject({
+        reference: '10',
+        retired: true,
+        value: null,
+      });
+      expect(antecedents.find((row) => row.field === 'hospitalizaciones')?.rows).toEqual([
+        { motivo: 'Synthetic stay', fecha_inicio: '2024-01-01' },
+      ]);
+      expect(JSON.stringify(antecedents)).not.toMatch(
+        /Foreign tenant|Other patient|Later alcohol|First medication/,
+      );
+      expect((await load('consultation:11')).archivedEncounter?.antecedents).toContainEqual({
+        field: 'medicacion_actual',
+        reference: '11',
+        retired: false,
+        value: 'Reintroduced medication',
+        rows: null,
+      });
+      expect((await load('consultation:12')).archivedEncounter?.antecedents).toEqual([
+        {
+          field: 'tabaco',
+          reference: '12',
+          retired: false,
+          value: 'Undated smoking note',
+          rows: null,
+        },
+      ]);
+      expect((await load('control:100')).archivedEncounter?.antecedents).toEqual([]);
+
+      await db`insert into clinic_cutover.records(org_id,snapshot_id,source_table,source_key,payload)
+        values (${org},${snapshot},'public.antecedente_clinico','214','{"id_consulta":10,"alcohol":"Ambiguous"}')`;
+      expect((await load('control:99')).archivedEncounter?.antecedents).toEqual([]);
+      await db`delete from clinic_cutover.records where org_id=${org} and snapshot_id=${snapshot}
+        and source_table='public.antecedente_clinico' and source_key='214'`;
+
+      const mounted = render(WorkflowPage, { data: control, form: null });
+      try {
+        expect(mounted.getByText('Longitudinal folder')).toBeTruthy();
+        expect(mounted.getByText('Recorded alcohol')).toBeTruthy();
+        expect(mounted.getAllByText('Retired in the source record')).toHaveLength(2);
+        const parent = mounted.getByRole('link', { name: 'Open archived consultation 2' });
+        expect(parent.getAttribute('data-sveltekit-preload-data')).toBe('off');
+        expect(parent.getAttribute('data-sveltekit-reload')).toBe('true');
+        const parentEntry = new URL(
+          parent.getAttribute('href')!,
+          'https://hub.invalid',
+        ).searchParams.get('archive')!;
+        expect(parentEntry).toBe('consultation:2');
+        expect((await load(parentEntry)).archivedEncounter?.event.reference).toBe('2');
+        await expect(load(parentEntry, true)).rejects.toMatchObject({ status: 404 });
+        await db`delete from clinic_cutover.history_narrative_grants where org_id=${org} and snapshot_id=${snapshot}`;
+        await expect(load(parentEntry)).rejects.toMatchObject({ status: 404 });
+      } finally {
+        mounted.unmount();
+      }
+    } finally {
+      owner.mockRestore();
+      dataset.mockRestore();
+    }
   });
 
   it('serializes commercial receipt recovery and rejects a discarded request without changing the sale', async () => {
