@@ -608,8 +608,14 @@ export function runWorkflow(
     await tx.execute(sql`insert into public.clinic_workflow_revisions(org_id,case_id,revision,request_id,actor,event,fingerprint,body,control_arrival_id)
       values(${ctx.tenantId}::uuid,${request.caseId}::uuid,${saved.revision},${request.requestId}::uuid,${actor.profile}::uuid,
         ${parsed.type},${fingerprint},${body}::text::jsonb,${parsed.type === 'complete' ? (parsed.arrivalId ?? null) : null}::uuid)`);
-    if (parsed.type === 'consultation' && parsed.finish)
-      await tx.execute(sql`select public.clinic_finish_consultation_arrival(${selected.id}::uuid)`);
+    if (parsed.type === 'consultation' && parsed.finish) {
+      const [settled] = await tx.execute<{ outcome: string }>(sql`
+        select public.clinic_settle_consultation_arrival(${selected.id}::uuid,
+          ${saved.revision},${ctx.ownerFilter ?? null}::uuid) outcome
+      `);
+      if (settled?.outcome !== 'attended' && settled?.outcome !== 'standalone')
+        return reject('consultation-arrival');
+    }
     if (parsed.type === 'complete' && parsed.arrivalId) {
       const [closed] = await tx.execute<{ attended: boolean }>(sql`
         select public.clinic_finish_control_arrival(${parsed.arrivalId}::uuid,${selected.id}::uuid,

@@ -56,7 +56,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'scripts/clinic-workflows.postgres.test.ts',
-      minimumAssertions: 22,
+      minimumAssertions: 28,
       exactAssertions: true,
       requiredBehaviors: [
         'clinic workflow runtime and isolation registers an explicit tenant fence for every workflow table with forced RLS',
@@ -77,6 +77,12 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'clinic workflow runtime and isolation denies a direct case mutation in the route for an unrelated cashier',
         'clinic workflow runtime and isolation resumes a verified draft once and leaves ambiguous and patientless drafts in the archive',
         'clinic workflow runtime and isolation hands a typed consultation to one admitted doctor and only closes that arrival on signed save',
+        'clinic workflow runtime and isolation rejects a linked consultation save for withdrawn arrival without committing the revision or receipt',
+        'clinic workflow runtime and isolation rejects a linked consultation save for prior-day arrival without committing the revision or receipt',
+        'clinic workflow runtime and isolation rejects a linked consultation save for encounter just before Lima midnight without committing the revision or receipt',
+        'clinic workflow runtime and isolation commits at Lima midnight, replays without closing a later arrival, and preserves standalone backdating',
+        'clinic workflow runtime and isolation serializes a real consultation save behind the withdrawal of its exact arrival',
+        'clinic workflow runtime and isolation evaluates the Lima day at settlement across the UTC instant of local midnight',
         'clinic workflow runtime and isolation selects a scheduled control for a waiting patient and commits its arrival only with the matching save',
         'clinic workflow runtime and isolation prints a selected completed control with its stable audit reference and omits unrelated sections',
         'clinic workflow runtime and isolation serializes commercial receipt recovery and rejects a discarded request without changing the sale',

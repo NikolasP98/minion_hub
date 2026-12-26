@@ -212,6 +212,7 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
       'supabase/migrations/20261221181250_clinic_arrival_kind.sql',
       'supabase/migrations/20261221181300_clinic_consultation_handoff.sql',
       'supabase/migrations/20261221181400_clinic_control_arrival_handoff.sql',
+      'supabase/migrations/20261221181500_clinic_atomic_consultation_settlement.sql',
     ]) {
       await db.unsafe(readFileSync(file, 'utf8')).simple();
     }
@@ -2015,6 +2016,189 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
     ).toEqual({ replayed: true });
     expect((await waiting()).arrivals.map((row) => row.id)).toContain(followUp);
   });
+  function sendConsultationSave(caseId: string, requestId: string, at: string) {
+    const url = new URL('https://hub.invalid/clinic/workflows?/save');
+    const fields = new URLSearchParams({
+      caseId,
+      requestId,
+      revision: '0',
+      command: 'consultation',
+      finish: 'true',
+      at,
+      visitReason: syntheticNote.reason,
+      diagnosis: syntheticNote.diagnosis,
+    });
+    return clinicActions.save({
+      url,
+      locals: {},
+      setHeaders: () => {},
+      request: sameOriginPost(url, fields),
+    } as unknown as Parameters<typeof clinicActions.save>[0]);
+  }
+
+  async function consultationArrivalFixture() {
+    const contact = randomUUID();
+    const arrival = randomUUID();
+    await db`insert into clinic_reception_staff values (${org},${assistant}) on conflict do nothing`;
+    await db`insert into crm_contacts(id,org_id,display_name,owner_id)
+      values (${contact},${org},'Synthetic consultation signing',${doctor})`;
+    const reception = { ...scope(assistant), ownerOnly: false };
+    const physician = { ...scope(doctor), ownerFilter: doctor };
+    expect(await registerArrival(reception, arrival, contact, 'consultation')).toBe(true);
+    const caseId = await openConsultationArrival(physician, arrival);
+    const [days] = await db<{ today: string; yesterday: string }[]>`select
+      clinic_day::text today,(clinic_day-1)::text yesterday from clinic_arrivals
+      where org_id=${org} and id=${arrival}`;
+    return { contact, arrival, caseId, reception, physician, ...days };
+  }
+
+  it.each([
+    'withdrawn arrival',
+    'prior-day arrival',
+    'encounter just before Lima midnight',
+  ] as const)(
+    'rejects a linked consultation save for %s without committing the revision or receipt',
+    async (scenario) => {
+      const fixture = await consultationArrivalFixture();
+      const { arrival, caseId, reception, physician, today, yesterday } = fixture;
+      const key = randomUUID();
+      if (scenario === 'withdrawn arrival')
+        expect(await closeArrival(reception, arrival, 'withdrawn')).toBe(true);
+      if (scenario === 'prior-day arrival') {
+        await db`update clinic_arrivals set clinic_day=clinic_day-1,arrived_at=arrived_at-interval '1 day'
+          where org_id=${org} and id=${arrival}`;
+      }
+      const at = scenario === 'withdrawn arrival' ? `${today}T00:00` : `${yesterday}T23:59:59`;
+      const dataset = vi.spyOn(datasets, 'requireDataset').mockResolvedValue(physician);
+      const owner = vi.spyOn(permissions, 'ownerFilter').mockResolvedValue(doctor);
+      try {
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          expect(await sendConsultationSave(caseId, key, at)).toMatchObject({
+            status: 409,
+            data: { rejected: 'consultation-arrival' },
+          });
+        }
+        expect((await loadClinicWorkflows(physician, caseId)).selected).toMatchObject({
+          revision: 0,
+          body: { consultation: null },
+        });
+        expect(
+          await db`select 1 from clinic_workflow_revisions where org_id=${org} and case_id=${caseId}`,
+        ).toEqual([]);
+        expect(
+          await db`select status,closed_by from clinic_arrivals where org_id=${org} and id=${arrival}`,
+        ).toEqual([
+          scenario === 'withdrawn arrival'
+            ? { status: 'withdrawn', closed_by: assistant }
+            : { status: 'waiting', closed_by: null },
+        ]);
+      } finally {
+        dataset.mockRestore();
+        owner.mockRestore();
+      }
+    },
+  );
+
+  it('commits at Lima midnight, replays without closing a later arrival, and preserves standalone backdating', async () => {
+    const { contact, arrival, caseId, reception, physician, today, yesterday } =
+      await consultationArrivalFixture();
+    const dataset = vi.spyOn(datasets, 'requireDataset').mockResolvedValue(physician);
+    const owner = vi.spyOn(permissions, 'ownerFilter').mockResolvedValue(doctor);
+    try {
+      const key = randomUUID();
+      const at = `${today}T00:00`;
+      expect(await sendConsultationSave(caseId, key, at)).toEqual({ saved: true, replayed: false });
+      const next = randomUUID();
+      expect(await registerArrival(reception, next, contact, 'consultation')).toBe(true);
+      expect(await sendConsultationSave(caseId, key, at)).toEqual({ saved: true, replayed: true });
+      const standalone = randomUUID();
+      await createWorkflow(physician, standalone, 'clinical', contact);
+      expect(await sendConsultationSave(standalone, randomUUID(), `${yesterday}T23:59:59`)).toEqual(
+        { saved: true, replayed: false },
+      );
+      for (const visit of [caseId, standalone]) {
+        expect((await loadClinicWorkflows(physician, visit)).selected).toMatchObject({
+          revision: 1,
+          body: { consultation: { finalized: true } },
+        });
+      }
+      expect(
+        await db`select id,status,closed_by from clinic_arrivals where org_id=${org} and id in (${arrival},${next})`,
+      ).toEqual(
+        expect.arrayContaining([
+          { id: arrival, status: 'attended', closed_by: doctor },
+          { id: next, status: 'waiting', closed_by: null },
+        ]),
+      );
+      expect(
+        await db`select revision from clinic_workflow_revisions where org_id=${org} and case_id=${caseId}`,
+      ).toEqual([{ revision: 1 }]);
+    } finally {
+      dataset.mockRestore();
+      owner.mockRestore();
+    }
+  });
+
+  it('serializes a real consultation save behind the withdrawal of its exact arrival', async () => {
+    const { arrival, caseId, physician, today } = await consultationArrivalFixture();
+    const dataset = vi.spyOn(datasets, 'requireDataset').mockResolvedValue(physician);
+    const owner = vi.spyOn(permissions, 'ownerFilter').mockResolvedValue(doctor);
+    let saving: ReturnType<typeof sendConsultationSave> | undefined;
+    try {
+      await db.begin(async (tx) => {
+        const [withdrawer] = await tx<{ pid: number }[]>`select pg_backend_pid() pid`;
+        await tx`select set_config('app.current_org_id',${org},true),
+          set_config('app.current_profile_id',${assistant},true)`;
+        await tx`set local role app_ledger`;
+        expect(
+          await tx`update clinic_arrivals set status='withdrawn',closed_at=now(),closed_by=${assistant}
+          where org_id=${org} and id=${arrival} and status='waiting' returning status`,
+        ).toEqual([{ status: 'withdrawn' }]);
+        saving = sendConsultationSave(caseId, randomUUID(), `${today}T00:00`);
+        await vi.waitFor(async () => {
+          const [result] = await db<
+            { blocked: boolean }[]
+          >`select exists(select from pg_stat_activity
+            where datname=current_database()
+              and ${withdrawer.pid}=any(pg_blocking_pids(pid))
+              and query like '%clinic_settle_consultation_arrival%') blocked`;
+          expect(result.blocked).toBe(true);
+        });
+      });
+      expect(await saving).toMatchObject({
+        status: 409,
+        data: { rejected: 'consultation-arrival' },
+      });
+      expect(
+        await db`select revision from clinic_workflow_cases where org_id=${org} and id=${caseId}`,
+      ).toEqual([{ revision: 0 }]);
+      expect(
+        await db`select 1 from clinic_workflow_revisions where org_id=${org} and case_id=${caseId}`,
+      ).toEqual([]);
+      expect(
+        await db`select status from clinic_arrivals where org_id=${org} and id=${arrival}`,
+      ).toEqual([{ status: 'withdrawn' }]);
+    } finally {
+      await saving?.catch(() => {});
+      dataset.mockRestore();
+      owner.mockRestore();
+    }
+  });
+
+  it('evaluates the Lima day at settlement across the UTC instant of local midnight', async () => {
+    const [cutoff] = await db`select
+      clinic_cutover.consultation_day_matches('2026-12-25','2026-12-26 04:59:59.999999+00','2026-12-26 04:59:59.999999+00') before_midnight,
+      clinic_cutover.consultation_day_matches('2026-12-25','2026-12-26 04:59:59.999999+00','2026-12-26 05:00:00+00') stale_at_settlement,
+      clinic_cutover.consultation_day_matches('2026-12-26','2026-12-26 04:59:59.999999+00','2026-12-26 05:00:00+00') backdated_encounter,
+      clinic_cutover.consultation_day_matches('2026-12-26','2026-12-26 05:00:00+00','2026-12-26 05:00:00+00') new_day`;
+    expect(cutoff).toEqual({
+      before_midnight: true,
+      stale_at_settlement: false,
+      backdated_encounter: false,
+      new_day: true,
+    });
+  });
+
   it('selects a scheduled control for a waiting patient and commits its arrival only with the matching save', async () => {
     const reception = { ...scope(assistant), ownerOnly: false };
     const contact = randomUUID();
