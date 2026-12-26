@@ -214,6 +214,7 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
       'supabase/migrations/20261221181400_clinic_control_arrival_handoff.sql',
       'supabase/migrations/20261221181500_clinic_atomic_consultation_settlement.sql',
       'supabase/migrations/20261221181600_clinic_archived_encounter_detail.sql',
+      'supabase/migrations/20261221181700_clinic_archived_measurements_and_treatments.sql',
     ]) {
       await db.unsafe(readFileSync(file, 'utf8')).simple();
     }
@@ -1764,9 +1765,21 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
       (${org},${snapshot},'public.diagnostico','21','{"id_consulta":199,"descripcion":"Other patient diagnosis"}'),
       (${org},${newer},'public.paciente','151','{}'),
       (${org},${newer},'public.diagnostico','20','{"id_consulta":190,"descripcion":"Newer snapshot diagnosis"}'),
-      (${org},${snapshot},'public.examen_fisico','1','{"id_consulta":190,"examen_preferencial":"Fixture consultation examination"}'),
-      (${org},${snapshot},'public.examen_fisico','2','{"id_control":410,"examen_preferencial":"Fixture control examination"}'),
+      (${org},${snapshot},'public.examen_fisico','1','{"id_consulta":190,"examen_preferencial":"Fixture consultation examination","presion_sistolica":120,"presion_diastolica":80,"peso":62.40,"glucosa_ayunas":"Fixture lab wording","secret":"Never rendered measurement extra"}'),
+      (${org},${snapshot},'public.examen_fisico','2','{"id_control":410,"examen_preferencial":"Fixture control examination","presion_sistolica":131,"peso":63.20,"hemoglobina":"Fixture control lab","tsh":{"bad":"Never rendered nested lab"}}'),
       (${org},${snapshot},'public.plan_trabajo','3','{"id_control":410,"observaciones":"Fixture archived plan observation"}'),
+      (${org},${snapshot},'public.plan_trabajo','4','{"id_consulta":190}'),
+      (${org},${snapshot},'public.plan_trabajo','5','{"id_control":499}'),
+      (${org},${snapshot},'public.plan_tratamiento','61','{"id_plan":4,"id_tratamiento":81,"estado":"ACEPTADO","precio_referencia":427.15}'),
+      (${org},${snapshot},'public.plan_tratamiento','62','{"id_plan":3,"id_tratamiento":82,"estado":"PENDIENTE"}'),
+      (${org},${snapshot},'public.plan_tratamiento','63','{"id_plan":5,"id_tratamiento":83}'),
+      (${org},${snapshot},'public.tratamiento','81','{"nombre":"Fixture consultation recommendation"}'),
+      (${org},${snapshot},'public.tratamiento','82','{"nombre":"Fixture control recommendation"}'),
+      (${org},${snapshot},'public.tratamiento','83','{"nombre":"Never rendered foreign treatment"}'),
+      (${org},${newer},'public.tratamiento','81','{"nombre":"Never rendered newer catalogue name"}'),
+      (${org},${snapshot},'public.tratamiento_realizado','111','{"id_control_realizacion":410,"id_plan_tratamiento":61,"numero_sesion":2,"fecha_hora_realizacion":"2026-12-18T12:32:00Z","observacion":"Fixture linked session","id_detalle_venta":834}'),
+      (${org},${snapshot},'public.tratamiento_realizado','112','{"id_control_realizacion":410,"id_plan_tratamiento":63,"observacion":"Fixture unresolved session"}'),
+      (${org},${snapshot},'public.tratamiento_realizado','113','{"id_control_realizacion":499,"id_plan_tratamiento":61,"observacion":"Never rendered foreign session"}'),
       (${org},${newer},'public.consulta_clinica','191','{"id_paciente":151,"fecha_hora":"2026-12-19T12:00:00Z","motivo_consulta":"Unapproved newer record"}')`;
     const history = async (profile: string, ownerFilter?: string) =>
       (await loadClinicWorkflows({ ...scope(profile), ownerFilter }, caseId, { view: 'cases' }))
@@ -1835,7 +1848,25 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
         expect(
           await loadUrl(new URL(`/clinic/workflows?case=${caseId}`, archiveUrl), true),
         ).toMatchObject({ importedHistory: { canOpenDetail: true }, archivedEncounter: null });
-        await mounted.rerender({ data: await loadUrl(archiveUrl), form: null });
+        const archivedConsultation = await loadUrl(archiveUrl);
+        expect(archivedConsultation.archivedEncounter?.measurements).toEqual({
+          systolic: '120',
+          diastolic: '80',
+          weight: '62.40',
+          fasting_glucose: 'Fixture lab wording',
+        });
+        expect(archivedConsultation.archivedEncounter?.recommendations).toEqual([
+          { reference: '61', label: 'Fixture consultation recommendation', estado: 'ACEPTADO' },
+        ]);
+        expect(archivedConsultation.archivedEncounter?.performed).toEqual([]);
+        expect(JSON.stringify(archivedConsultation.archivedEncounter)).not.toContain('427.15');
+        await mounted.rerender({ data: archivedConsultation, form: null });
+        const back = mounted.getByRole('link', { name: 'Back to clinic case' });
+        expect(back.getAttribute('data-sveltekit-reload')).toBe('true');
+        expect(back.getAttribute('data-sveltekit-preload-data')).toBe('off');
+        expect(mounted.getByText('62.40')).toBeTruthy();
+        expect(mounted.getByText('Fixture lab wording')).toBeTruthy();
+        expect(mounted.getByText('Fixture consultation recommendation')).toBeTruthy();
         for (const text of [
           'Fixture archived reason',
           'Fixture archived diagnosis',
@@ -1853,6 +1884,34 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
         expect(mounted.container.querySelector('form')).toBeNull();
         const archivedControl = await load('control:410');
         expect(JSON.stringify(archivedControl)).not.toContain('Malformed input must stay private');
+        expect(archivedControl.archivedEncounter?.measurements).toEqual({
+          weight: '63.20',
+          hemoglobin: 'Fixture control lab',
+        });
+        expect(archivedControl.archivedEncounter?.recommendations).toEqual([
+          { reference: '62', label: 'Fixture control recommendation', estado: 'PENDIENTE' },
+        ]);
+        expect(archivedControl.archivedEncounter?.performed).toEqual([
+          {
+            reference: '111',
+            recommendation: '61',
+            label: 'Fixture consultation recommendation',
+            session: '2',
+            occurred: '2026-12-18T12:32:00Z',
+            observation: 'Fixture linked session',
+          },
+          {
+            reference: '112',
+            recommendation: null,
+            label: null,
+            session: null,
+            occurred: null,
+            observation: 'Fixture unresolved session',
+          },
+        ]);
+        const archivedPayload = JSON.stringify(archivedControl.archivedEncounter);
+        expect(archivedPayload).not.toContain('Never rendered');
+        expect(archivedPayload).not.toContain('id_detalle_venta');
         await mounted.rerender({ data: archivedControl, form: null });
         for (const text of [
           'Fixture archived control',
@@ -1863,6 +1922,8 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
         ])
           expect(mounted.container.textContent).toContain(text);
         expect(mounted.container.textContent).not.toContain('Fixture archived diagnosis');
+        expect(mounted.getByText('Fixture control lab')).toBeTruthy();
+        expect(mounted.getByText('Fixture linked session')).toBeTruthy();
         expect(mounted.container.querySelector('form')).toBeNull();
         for (const unsupported of ['infinity', '-infinity', '10000-01-01']) {
           await db`update clinic_cutover.records set payload=jsonb_set(payload,
@@ -1876,6 +1937,9 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
           expect(mounted.container.textContent).toContain('Fixture control examination');
           expect(mounted.queryByText('Suggested next control date')).toBeNull();
         }
+        // A cached document conceals the content before the browser can restore it.
+        window.dispatchEvent(new Event('pagehide'));
+        expect(mounted.container.querySelector('article')?.hidden).toBe(true);
         await mounted.rerender({ data: original, form: null });
         expect(mounted.container.textContent).not.toContain('Fixture control examination');
       } finally {

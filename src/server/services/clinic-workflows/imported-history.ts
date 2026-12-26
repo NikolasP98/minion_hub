@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { examFields } from '$lib/clinic/exam-fields';
 import type { CoreTx } from '$server/db/with-org-core';
 
 const historyEvent = z.object({
@@ -52,6 +53,26 @@ const archivedEncounter = z.object({
     proximo_control_sugerido: z.iso.date().optional().catch(undefined),
   }),
   examination: z.string().nullable(),
+  measurements: z.partialRecord(z.enum(examFields), z.string()),
+  recommendations: z.array(
+    z.object({
+      reference: z.string(),
+      label: z.string().nullable(),
+      estado: z.string().optional(),
+      observacion: z.string().optional(),
+      motivo_no_aceptacion: z.string().optional(),
+    }),
+  ),
+  performed: z.array(
+    z.object({
+      reference: z.string(),
+      recommendation: z.string().nullable(),
+      label: z.string().nullable(),
+      occurred: z.iso.datetime({ offset: true }).nullish().catch(undefined),
+      session: z.string().nullable(),
+      observation: z.string().nullable(),
+    }),
+  ),
   planObservations: z.string().nullable(),
   diagnoses: z.array(
     z.object({
@@ -70,6 +91,6 @@ export async function readArchivedEncounter(
   owner?: string,
 ) {
   const [row] = await tx.execute<{ encounter: unknown }>(sql`
-    select public.clinic_archived_encounter(${caseId}::uuid,${owner ?? null}::uuid,${entry.kind},${entry.reference}) encounter`);
+    select public.clinic_archived_encounter_clinical(${caseId}::uuid,${owner ?? null}::uuid,${entry.kind},${entry.reference}) encounter`);
   return row?.encounter == null ? null : archivedEncounter.parse(row.encounter);
 }

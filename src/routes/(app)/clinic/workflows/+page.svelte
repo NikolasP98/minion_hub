@@ -64,7 +64,12 @@
   <PageHeader title={m.clinic_flow_workspace()} />
   <PageBody>
     {#if data.archivedEncounter && selected}
-      <Button href={`/clinic/workflows?case=${selected.id}`} variant="secondary">
+      <Button
+        href={`/clinic/workflows?case=${selected.id}`}
+        variant="secondary"
+        data-sveltekit-preload-data="off"
+        data-sveltekit-reload="true"
+      >
         {m.clinic_source_back_to_case()}
       </Button>
       <ArchivedEncounter encounter={data.archivedEncounter} patient={selected.name} />
