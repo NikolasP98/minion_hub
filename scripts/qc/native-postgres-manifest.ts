@@ -792,7 +792,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
   'qa-native': [
     {
       file: 'src/server/services/stock-work-recovery.sql.integration.test.ts',
-      minimumAssertions: 22,
+      minimumAssertions: 28,
       requiredBehaviors: [
         'prospective stock recovery committed booking intent recovers from a fresh process without a user retry',
         'prospective stock recovery QA stock receipt seeds twice with native JSON object typing and no runnable job',
@@ -812,6 +812,12 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'prospective stock recovery failed combined PATCH retains primary state and creates no release intent',
         'prospective stock recovery POS intent admission refusal rolls back ticket lines and payment acceptance together',
         'prospective stock recovery a stock business warning retains its draft until an explicit retry',
+        'prospective stock recovery voiding a sale whose stock was refused closes its stock work',
+        'prospective stock recovery voiding a sale that posted part of its stock closes its work once that part is returned',
+        'prospective stock recovery voiding keeps the stock work open while the issue of the sale is still posted',
+        'prospective stock recovery voiding closes the work after it returns an issue the sale did not name',
+        'prospective stock recovery voiding a sale before its stock job runs leaves nothing for the job to do',
+        'prospective stock recovery the operator files list every stuck row and close only voided sales with no posted stock',
         'prospective stock recovery reclaim after a committed effect and interrupted job receipt does not repeat stock',
         'prospective stock recovery malformed persisted work fails closed without stock effects',
         'prospective stock recovery an authorized empty reservation adjustment supersedes delayed creation',

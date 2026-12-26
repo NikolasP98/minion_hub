@@ -13,7 +13,11 @@ import {
   sql,
 } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
-import { admitStockWorkInTx, settleStockWorkInTx } from './stock-work-intents.service';
+import {
+  admitStockWorkInTx,
+  closeVoidedSaleStockWorkInTx,
+  settleStockWorkInTx,
+} from './stock-work-intents.service';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { versionedRead } from './org-data-version';
 import type { CoreCtx } from '$server/auth/core-ctx';
@@ -3218,6 +3222,7 @@ export async function voidTicket(
       )
       .returning();
     if (!updated.length) throw new PosError('ticket already void', 'already_void');
+    await closeVoidedSaleStockWorkInTx(tx, ctx, id, ticket.stockEntryId);
     // Un-paying an instalment reopens a settled plan (plan rows lock last).
     const planLines = await tx
       .select({ planId: posTicketLines.planId })
@@ -3236,7 +3241,13 @@ export async function voidTicket(
   try {
     const live = await findEntryBySource(ctx, 'pos', id);
     const alreadyFailed = stockWarning && live?.id === ticket.stockEntryId;
-    if (live?.status === 'submitted' && !alreadyFailed) await cancelEntry(ctx, live.id, actor);
+    if (live?.status === 'submitted' && !alreadyFailed) {
+      await cancelEntry(ctx, live.id, actor);
+      await withOrgCore(ctx, async (tx) => {
+        await loadTicketRowInTx(tx, ctx, id, { forUpdate: true });
+        await closeVoidedSaleStockWorkInTx(tx, ctx, id, ticket.stockEntryId);
+      }).catch((e) => console.error('[pos] closing stock work after void failed (void stands)', e));
+    }
   } catch (e) {
     const warning: StockWarning = {
       code: 'void_stock_failed',
