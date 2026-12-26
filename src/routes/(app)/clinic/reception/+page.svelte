@@ -13,6 +13,7 @@
   const columns: DataColumn<Arrival>[] = [
     { key: 'name', label: m.clinic_reception_patient(), fill: true },
     { key: 'arrivedAt', label: m.clinic_reception_arrived(), custom: true },
+    { key: 'visitKind', label: m.clinic_reception_visit_kind(), custom: true },
     { key: 'status', label: m.clinic_reception_status(), custom: true },
   ];
   const statusText = {
@@ -71,6 +72,20 @@
                 <input type="hidden" name="id" value={contact.requestId} />
                 <input type="hidden" name="contactId" value={contact.id} />
                 <span>{contact.name ?? m.clinic_reception_unnamed()}</span>
+                <FormField label={m.clinic_reception_visit_kind()}>
+                  {#snippet children(control)}
+                    <Select
+                      {...control}
+                      name="visitKind"
+                      required
+                      options={[
+                        { value: '', label: m.clinic_reception_choose_kind(), disabled: true },
+                        { value: 'consultation', label: m.clinic_flow_consultation() },
+                        { value: 'control', label: m.clinic_flow_control_visit() },
+                      ]}
+                    />
+                  {/snippet}
+                </FormField>
                 <Button type="submit" variant="secondary">{m.clinic_reception_register()}</Button>
               </form>
             </li>
@@ -92,14 +107,23 @@
             minute: '2-digit',
             timeZone: 'America/Lima',
           })}
+        {:else if column.key === 'visitKind'}
+          {row.visitKind === 'consultation'
+            ? m.clinic_flow_consultation()
+            : row.visitKind === 'control'
+              ? m.clinic_flow_control_visit()
+              : '—'}
         {:else if column.key === 'status'}
           <Badge size="sm">{statusText[row.status]()}</Badge>
           {#if row.status === 'waiting'}
             <form method="POST" action="?/close" use:enhance class="flex flex-wrap gap-2">
               <input type="hidden" name="id" value={row.id} />
-              <Button type="submit" variant="ghost" name="status" value="attended"
-                >{m.clinic_reception_mark_attended()}</Button
-              >
+              {#if row.visitKind === null}<Button
+                  type="submit"
+                  variant="ghost"
+                  name="status"
+                  value="attended">{m.clinic_reception_mark_attended()}</Button
+                >{/if}
               <Button type="submit" variant="ghost" name="status" value="withdrawn"
                 >{m.clinic_reception_mark_withdrawn()}</Button
               >

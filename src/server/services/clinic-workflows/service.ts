@@ -21,6 +21,8 @@ import {
 } from './commercial';
 import { evolveHistory, historyCommand, historyState, newHistory } from './history';
 import { clinicWorkspaceAccess, readClinicCalendar, type ClinicWorkspace } from './worklists';
+import type { VisitKind } from '../clinic-reception';
+import { readImportedHistory } from './imported-history';
 
 export const workflowDomain = z.enum(['clinical', 'historical', 'commercial']);
 export type WorkflowDomain = z.infer<typeof workflowDomain>;
@@ -213,6 +215,23 @@ async function readClinicWork(
   return {
     actor,
     sections,
+    arrivals:
+      !id && workspace?.view === 'cases' && actor.role === 'doctor'
+        ? Array.from(
+            await tx.execute<{
+              id: string;
+              name: string | null;
+              arrivedAt: string;
+              visitKind: VisitKind;
+            }>(sql`
+          select id,name,arrived_at::text "arrivedAt",visit_kind "visitKind"
+          from public.clinic_doctor_arrivals(${ctx.ownerFilter ?? null}::uuid)`),
+          )
+        : [],
+    importedHistory:
+      selected?.domain === 'clinical' && workspace
+        ? await readImportedHistory(tx, selected.id, ctx.ownerFilter)
+        : null,
     events:
       view === 'controls' && workspace?.day
         ? await readClinicCalendar(tx, ctx, { day: workspace.day })
@@ -251,7 +270,7 @@ export function mayPrintClinicWorkflow(work: Awaited<ReturnType<typeof loadClini
 }
 
 export const printSelection = z.object({
-  variant: z.enum(['case', 'payment', 'movement']),
+  variant: z.enum(['case', 'control', 'payment', 'movement']),
   entry: z.number().int().min(0).max(9999),
 });
 
@@ -262,6 +281,11 @@ export function hasPrintSelection(
   if (!mayPrintClinicWorkflow(work)) return false;
   if (choice.variant === 'case') return choice.entry === 0;
   const selected = work.selected;
+  if (choice.variant === 'control') {
+    const control =
+      selected?.domain === 'clinical' ? selected.body.controls[choice.entry] : undefined;
+    return control?.status === 'completed' && Boolean(control.attendedAt);
+  }
   return (
     selected?.domain === 'commercial' &&
     Boolean(
@@ -283,11 +307,17 @@ export async function recordClinicPrint(
     const work = await readClinicWork(tx, ctx, id);
     if (!hasPrintSelection(work, choice)) throw error(404, 'Not found');
     if (work.selected?.revision !== revision) return reject('stale-revision');
-    await tx.execute(sql`insert into public.clinic_print_requests(org_id,case_id,request_id,actor,revision,variant,entry_number)
-      values(${ctx.tenantId}::uuid,${id}::uuid,${requestId}::uuid,${work.actor.profile}::uuid,${revision},${choice.variant},${choice.entry})
+    const variant = choice.variant === 'control' ? 'case' : choice.variant;
+    const control =
+      choice.variant === 'control' && work.selected.domain === 'clinical'
+        ? (work.selected.body.controls[choice.entry]?.id ?? null)
+        : null;
+    await tx.execute(sql`insert into public.clinic_print_requests(org_id,case_id,request_id,actor,revision,variant,entry_number,clinical_control_key)
+      values(${ctx.tenantId}::uuid,${id}::uuid,${requestId}::uuid,${work.actor.profile}::uuid,${revision},${variant},${choice.entry},${control})
       on conflict do nothing`);
     const [match] = await tx.execute<{ matches: boolean }>(sql`select
-      case_id=${id}::uuid and revision=${revision} and variant=${choice.variant} and entry_number=${choice.entry} matches
+      case_id=${id}::uuid and revision=${revision} and variant=${variant} and entry_number=${choice.entry}
+        and clinical_control_key is not distinct from ${control}::text matches
       from public.clinic_print_requests where org_id=${ctx.tenantId}::uuid and actor=${work.actor.profile}::uuid and request_id=${requestId}::uuid`);
     if (!match?.matches) return reject('request-conflict');
     return { printable: true };
@@ -313,6 +343,15 @@ export function findWorkflowContacts(ctx: WorkflowScope, query: string) {
         and (${ctx.ownerFilter ?? null}::uuid is null or owner_id=${ctx.ownerFilter ?? null}::uuid)
       order by display_name,id limit 15`),
     );
+  });
+}
+
+export function openConsultationArrival(ctx: WorkflowScope, arrivalId: string) {
+  return withOrgCore(ctx, async (tx) => {
+    const [result] = await tx.execute<{ id: string | null }>(sql`
+      select public.clinic_open_consultation_arrival(${arrivalId}::uuid,${ctx.ownerFilter ?? null}::uuid) id`);
+    if (!result?.id) throw error(404, 'Not found');
+    return result.id;
   });
 }
 
@@ -453,17 +492,24 @@ export function lookupCommercialWorkflowRequest(
   ctx: WorkflowScope,
   caseId: string,
   requestId: string,
+  discard = false,
 ) {
   return withOrgCore(ctx, async (tx) => {
     const actor = await actorFor(tx, ctx);
-    const selected = await readCase(tx, ctx, caseId);
+    const selected = await readCase(tx, ctx, caseId, discard);
     if (selected.domain !== 'commercial') throw error(404, 'Not found');
-    const [result] = await tx.execute<{ committed: boolean }>(sql`
-      select exists(select from public.clinic_workflow_revisions
-        where org_id=${ctx.tenantId}::uuid and case_id=${caseId}::uuid
-          and request_id=${requestId}::uuid and actor=${actor.profile}::uuid) committed
+    const scope = sql`org_id=${ctx.tenantId}::uuid and case_id=${caseId}::uuid
+      and request_id=${requestId}::uuid and actor=${actor.profile}::uuid`;
+    const [result] = await tx.execute<{ committed: boolean; discarded: boolean }>(sql`
+      select exists(select from public.clinic_workflow_revisions where ${scope}) committed,
+        exists(select from public.clinic_commercial_discards where ${scope}) discarded
     `);
-    return { committed: result?.committed === true };
+    if (result?.committed) return { committed: true };
+    if (result?.discarded) return { committed: false, discarded: true };
+    if (!discard) return { committed: false };
+    await tx.execute(sql`insert into public.clinic_commercial_discards(org_id,case_id,request_id,actor)
+      values(${ctx.tenantId}::uuid,${caseId}::uuid,${requestId}::uuid,${actor.profile}::uuid)`);
+    return { committed: false, discarded: true };
   });
 }
 
@@ -504,6 +550,12 @@ export function runWorkflow(
         return reject('request-conflict');
       return { replayed: true };
     }
+    if (selected.domain === 'commercial') {
+      const [discarded] = await tx.execute(sql`select 1 from public.clinic_commercial_discards
+        where org_id=${ctx.tenantId}::uuid and case_id=${request.caseId}::uuid
+          and request_id=${request.requestId}::uuid and actor=${actor.profile}::uuid`);
+      if (discarded) return reject('request-discarded');
+    }
     if (selected.revision !== request.revision) return reject('stale-revision');
     const [time] = await tx.execute<{ now: string }>(sql`select now()::text now`);
     if (!time) return reject('server-time');
@@ -539,6 +591,8 @@ export function runWorkflow(
     await tx.execute(sql`insert into public.clinic_workflow_revisions(org_id,case_id,revision,request_id,actor,event,fingerprint,body)
       values(${ctx.tenantId}::uuid,${request.caseId}::uuid,${saved.revision},${request.requestId}::uuid,${actor.profile}::uuid,
         ${parsed.type},${fingerprint},${body}::text::jsonb)`);
+    if (parsed.type === 'consultation' && parsed.finish)
+      await tx.execute(sql`select public.clinic_finish_consultation_arrival(${selected.id}::uuid)`);
     return { replayed: false };
   });
 }

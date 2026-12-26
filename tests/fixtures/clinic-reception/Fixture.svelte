@@ -31,7 +31,13 @@
       if (!seen.has(id)) {
         seen = new Set([...seen, id]);
         data.arrivals = [
-          { id, name: 'Synthetic Patient', status: 'waiting', arrivedAt: '2026-10-14T12:00:00Z' },
+          {
+            id,
+            name: 'Synthetic Patient',
+            visitKind: fields.get('visitKind') === 'control' ? 'control' : 'consultation',
+            status: 'waiting',
+            arrivedAt: '2026-10-14T12:00:00Z',
+          },
         ];
       }
       form = { saved: true };

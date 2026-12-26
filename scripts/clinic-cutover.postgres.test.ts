@@ -115,6 +115,7 @@ describe.skipIf(!url)('clinic cutover migrations on disposable PostgreSQL', () =
       'supabase/migrations/20261221180050_clinic_runtime_enablement.sql',
       'supabase/migrations/20261221180100_clinic_reception_queue.sql',
       'supabase/migrations/20261221180200_clinic_draft_review.sql',
+      'supabase/migrations/20261221181250_clinic_arrival_kind.sql',
     ])
       await db.unsafe(readFileSync(path, 'utf8')).simple();
     await db`insert into public.organizations values (${ORG},'business','active'),(${other},'business','active')`;

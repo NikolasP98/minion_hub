@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ComponentProps } from 'svelte';
 import * as m from '$lib/paraglide/messages';
@@ -75,4 +75,39 @@ it('keeps an unconfirmed request locked and isolates markers between scopes', as
   expect(fetchMock).toHaveBeenCalledOnce();
   expect(invalidate).not.toHaveBeenCalled();
   expect(sessionStorage.getItem(storageKey)).toBe(request);
+});
+
+it('keeps the pending request through cancellation and clears it only after verified terminal discard', async () => {
+  sessionStorage.setItem(storageKey, request);
+  const respond = (data: object) => new Response(JSON.stringify({ type: 'success', data }));
+  const fetchMock = vi
+    .fn<(path: string, init: RequestInit) => Promise<Response>>()
+    .mockImplementationOnce(async () => respond({ committed: false }))
+    .mockImplementationOnce(async () => respond({ committed: false, discarded: true }));
+  vi.stubGlobal('fetch', fetchMock);
+  render(Commercial, props);
+  await screen.findByText(m.clinic_flow_receipt_unknown());
+  const label = m.clinic_flow_discard_request();
+  const discard = screen.getByRole<HTMLButtonElement>('button', { name: label });
+  await waitFor(() => expect(discard.disabled).toBe(false));
+  await fireEvent.click(discard);
+  const prompt = await screen.findByRole('alertdialog', { name: label });
+  await fireEvent.click(within(prompt).getByRole('button', { name: m.common_cancel() }));
+  expect(fetchMock).toHaveBeenCalledOnce();
+  expect(sessionStorage.getItem(storageKey)).toBe(request);
+  await fireEvent.click(screen.getByRole('button', { name: label }));
+  await fireEvent.click(
+    within(await screen.findByRole('alertdialog', { name: label })).getByRole('button', {
+      name: label,
+    }),
+  );
+  await screen.findByText(m.clinic_flow_receipt_discarded());
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(fetchMock.mock.calls[1][0]).toBe('?/commercialReceipt');
+  expect(Array.from((fetchMock.mock.calls[1][1].body as FormData).entries())).toEqual([
+    ['caseId', caseId],
+    ['requestId', request],
+    ['decision', 'discard'],
+  ]);
+  expect(sessionStorage.getItem(storageKey)).toBeNull();
 });

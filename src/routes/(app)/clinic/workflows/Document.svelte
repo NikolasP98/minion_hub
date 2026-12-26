@@ -31,10 +31,21 @@
   } = $props();
   const title = $derived(
     selected.domain === 'clinical'
-      ? m.clinic_flow_print_clinical()
+      ? choice.variant === 'control'
+        ? m.clinic_flow_print_control()
+        : m.clinic_flow_print_clinical()
       : selected.domain === 'historical'
         ? m.clinic_flow_print_historical()
         : m.clinic_flow_print_commercial(),
+  );
+  const controls = $derived(
+    selected.domain === 'clinical'
+      ? choice.variant === 'control'
+        ? selected.body.controls.slice(choice.entry, choice.entry + 1)
+        : selected.body.controls
+            .filter((control) => control.status === 'completed' && control.attendedAt)
+            .sort((a, b) => Date.parse(a.attendedAt!) - Date.parse(b.attendedAt!))
+      : [],
   );
   // TODO(handoff): Verify original filing layouts and reference placement
   // against approved source exemplars. See the clinic parity proposal.
@@ -62,27 +73,29 @@
   </header>
   {#if selected.domain === 'clinical' && selected.body.consultation}
     {@const visit = selected.body.consultation}
-    <h3 class="t-title">{m.clinic_flow_consultation()} · {clinicDate(visit.at)}</h3>
-    <dl>
-      <dt>{m.clinic_drafts_reason()}</dt>
-      <dd>{visit.reason}</dd>
-      <dt>{m.clinic_flow_antecedents()}</dt>
-      <dd>{visit.history}</dd>
-      <dt>{m.clinic_flow_exam()}</dt>
-      <dd>{visit.examination}</dd>
-      <dt>{m.clinic_flow_diagnosis()}</dt>
-      <dd>{visit.diagnosis}</dd>
-      <dt>{m.clinic_flow_plan()}</dt>
-      <dd>{visit.treatmentPlan}</dd>
-    </dl>
-    <ExamFields measures={visit.measures} readonly />
-    {#each groups as group (group)}
-      <RepeatedRecords {group} records={visit.repeated} readonly />
-    {/each}
-    {#each selected.body.initialProcedures as procedure}<p>
-        {m.clinic_flow_record_procedure()} · {clinicDate(procedure.at)} · {procedure.reference}
-      </p>{/each}
-    {#each selected.body.controls as control (control.id)}
+    {#if choice.variant === 'case'}
+      <h3 class="t-title">{m.clinic_flow_consultation()} · {clinicDate(visit.at)}</h3>
+      <dl>
+        <dt>{m.clinic_drafts_reason()}</dt>
+        <dd>{visit.reason}</dd>
+        <dt>{m.clinic_flow_antecedents()}</dt>
+        <dd>{visit.history}</dd>
+        <dt>{m.clinic_flow_exam()}</dt>
+        <dd>{visit.examination}</dd>
+        <dt>{m.clinic_flow_diagnosis()}</dt>
+        <dd>{visit.diagnosis}</dd>
+        <dt>{m.clinic_flow_plan()}</dt>
+        <dd>{visit.treatmentPlan}</dd>
+      </dl>
+      <ExamFields measures={visit.measures} readonly />
+      {#each groups as group (group)}
+        <RepeatedRecords {group} records={visit.repeated} readonly />
+      {/each}
+      {#each selected.body.initialProcedures as procedure}<p>
+          {m.clinic_flow_record_procedure()} · {clinicDate(procedure.at)} · {procedure.reference}
+        </p>{/each}
+    {/if}
+    {#each controls as control (control.id)}
       <h3 class="t-title">
         {m.clinic_flow_controls()} · {clinicDate(control.attendedAt ?? control.scheduled)} · {control.status}
       </h3>
@@ -95,9 +108,9 @@
           {m.clinic_flow_record_procedure()} · {clinicDate(procedure.at)} · {procedure.reference}
         </p>{/each}
     {/each}
-    {#each selected.body.corrections as correction}<p>
-        {m.clinic_flow_correct()} · {clinicDate(correction.at)} · {correction.reason}
-      </p>{/each}
+    {#if choice.variant === 'case'}{#each selected.body.corrections as correction}<p>
+          {m.clinic_flow_correct()} · {clinicDate(correction.at)} · {correction.reason}
+        </p>{/each}{/if}
   {:else if selected.domain === 'historical' && selected.body.record}
     {@const record = selected.body.record}
     <p>{m.clinic_flow_paper_ref()}: {record.reference}</p>

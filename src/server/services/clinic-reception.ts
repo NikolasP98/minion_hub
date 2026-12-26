@@ -3,6 +3,8 @@ import { sql } from 'drizzle-orm';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 
+export type VisitKind = 'consultation' | 'control';
+
 const today = sql`(now() at time zone 'America/Lima')::date`;
 type ReceptionScope = CoreCtx & { ownerOnly: boolean; maySearchDocument?: boolean };
 
@@ -28,7 +30,8 @@ export function loadReception(
       name: string | null;
       status: 'waiting' | 'attended' | 'withdrawn';
       arrivedAt: string;
-    }>(sql`select a.id,c.display_name name,a.status,a.arrived_at::text "arrivedAt"
+      visitKind: VisitKind | null;
+    }>(sql`select a.id,c.display_name name,a.status,a.arrived_at::text "arrivedAt",a.visit_kind "visitKind"
       from public.clinic_arrivals a join public.crm_contacts c on c.id=a.contact_id and c.org_id=a.org_id::text
       where a.org_id=${ctx.tenantId}::uuid and a.clinic_day=${today} and c.deleted_at is null
         and (not ${ctx.ownerOnly} or c.owner_id=${ctx.profileId}::uuid)
@@ -51,17 +54,25 @@ export function loadReception(
   });
 }
 
-export function registerArrival(ctx: ReceptionScope, id: string, contactId: string) {
+export function registerArrival(
+  ctx: ReceptionScope,
+  id: string,
+  contactId: string,
+  visitKind: VisitKind | null = null,
+) {
   return withReception(ctx, async (tx) => {
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtextextended(${ctx.tenantId + ':arrival:' + id},0))`,
     );
     const [previous] = await tx.execute<{ matches: boolean }>(sql`select
-      actor=${ctx.profileId}::uuid and contact_id=${contactId}::uuid and operation='arrive' matches
-      from public.clinic_arrival_requests where org_id=${ctx.tenantId}::uuid and request_id=${id}::uuid`);
+      r.actor=${ctx.profileId}::uuid and r.contact_id=${contactId}::uuid and r.operation='arrive'
+        and a.visit_kind is not distinct from ${visitKind}::text matches
+      from public.clinic_arrival_requests r join public.clinic_arrivals a
+        on a.org_id=r.org_id and a.id=r.arrival_id
+      where r.org_id=${ctx.tenantId}::uuid and r.request_id=${id}::uuid`);
     if (previous) return previous.matches;
-    await tx.execute(sql`insert into public.clinic_arrivals(org_id,id,contact_id,clinic_day,arrived_by)
-      select ${ctx.tenantId}::uuid,${id}::uuid,c.id,${today},${ctx.profileId}::uuid
+    await tx.execute(sql`insert into public.clinic_arrivals(org_id,id,contact_id,clinic_day,arrived_by,visit_kind)
+      select ${ctx.tenantId}::uuid,${id}::uuid,c.id,${today},${ctx.profileId}::uuid,${visitKind}
       from public.crm_contacts c where c.org_id=${ctx.tenantId} and c.id=${contactId}::uuid and c.deleted_at is null
         and (not ${ctx.ownerOnly} or c.owner_id=${ctx.profileId}::uuid)
       on conflict do nothing`);
@@ -69,6 +80,7 @@ export function registerArrival(ctx: ReceptionScope, id: string, contactId: stri
       join public.crm_contacts c on c.id=a.contact_id and c.org_id=a.org_id::text
       where a.org_id=${ctx.tenantId}::uuid and a.contact_id=${contactId}::uuid and c.deleted_at is null
         and (not ${ctx.ownerOnly} or c.owner_id=${ctx.profileId}::uuid)
+        and a.visit_kind is not distinct from ${visitKind}::text
         and (a.id=${id}::uuid or (a.clinic_day=${today} and a.status='waiting'))
       order by (a.id=${id}::uuid) desc limit 1`);
     if (!arrived) return false;
@@ -82,6 +94,7 @@ export function closeArrival(ctx: ReceptionScope, id: string, status: 'attended'
   return withReception(ctx, async (tx) => {
     await tx.execute(sql`update public.clinic_arrivals a set status=${status},closed_at=now(),closed_by=${ctx.profileId}::uuid
       where a.org_id=${ctx.tenantId}::uuid and a.id=${id}::uuid and a.clinic_day=${today} and a.status='waiting'
+        and (${status}='withdrawn' or a.visit_kind is null)
         and exists (select from public.crm_contacts c where c.id=a.contact_id and c.org_id=a.org_id::text and c.deleted_at is null
           and (not ${ctx.ownerOnly} or c.owner_id=${ctx.profileId}::uuid))`);
     const [closed] = await tx.execute(sql`select 1 from public.clinic_arrivals a

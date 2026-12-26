@@ -5,6 +5,7 @@
   import type { SubmitFunction } from '@sveltejs/kit';
   import { centsInputValue, clinicLocalIso } from '$lib/clinic/values';
   import { Card, Badge, Button } from '$lib/components/ui';
+  import { ConfirmDialog } from '$lib/components/ui/foundations';
   import { Checkbox, Select } from '@minion-stack/ui';
   import { formatMoney } from '$lib/utils/format';
   import { clinicDate } from './dates';
@@ -39,7 +40,11 @@
   } = $props();
   let pending = $state<string | null>(null);
   let checking = $state(false);
-  let receipt = $state<'checking' | 'unknown' | 'committed' | 'unavailable'>('unknown');
+  let receipt = $state<'checking' | 'unknown' | 'committed' | 'discarded' | 'unavailable'>(
+    'unknown',
+  );
+  let confirmingDiscard = $state(false);
+  let mounted = false;
   const storageKey = $derived(`minion.clinic.receipt.${receiptScope}`);
 
   function remember(request: string | null) {
@@ -53,6 +58,7 @@
   }
 
   onMount(() => {
+    mounted = true;
     try {
       const stored = sessionStorage.getItem(storageKey);
       if (stored && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(stored)) {
@@ -62,6 +68,9 @@
     } catch {
       // The mounted work area still supports receipt lookup without storage.
     }
+    return () => {
+      mounted = false;
+    };
   });
 
   const onSave: SubmitFunction = ({ cancel, formData }) => {
@@ -70,7 +79,7 @@
     remember(key);
     receipt = 'checking';
     return async ({ result, update }) => {
-      if (pending !== key) return;
+      if (!mounted || pending !== key) return;
       if (result.type === 'error' && (result.status === undefined || result.status >= 500)) {
         receipt = 'unknown';
         return;
@@ -81,9 +90,7 @@
     };
   };
 
-  // TODO(handoff): Record and qualify a terminal discard for an unconfirmed
-  // request without permitting a late write. See the clinic parity proposal.
-  async function checkReceipt() {
+  async function checkReceipt(discard = false) {
     const key = pending;
     if (!key || checking) return;
     checking = true;
@@ -91,23 +98,30 @@
       const fields = new FormData();
       fields.set('caseId', selected.id);
       fields.set('requestId', key);
+      if (discard) fields.set('decision', 'discard');
       const response = await fetch('?/commercialReceipt', {
         method: 'POST',
         headers: { accept: 'application/json', 'x-sveltekit-action': 'true' },
         body: fields,
       });
       const result = deserialize(await response.text());
-      if (pending !== key) return;
-      if (result.type === 'success' && result.data?.committed === true) {
-        receipt = 'committed';
+      if (!mounted || pending !== key) return;
+      if (
+        result.type === 'success' &&
+        (result.data?.committed === true || result.data?.discarded === true)
+      ) {
         await invalidateAll();
+        if (!mounted || pending !== key) return;
+        receipt = result.data.committed === true ? 'committed' : 'discarded';
         remember(null);
+        return;
       } else receipt = result.type === 'success' ? 'unknown' : 'unavailable';
     } catch {
       receipt = 'unavailable';
     } finally {
       checking = false;
     }
+    if (discard) throw new Error('Commercial closure requires verification');
   }
 
   const args = $derived({
@@ -183,14 +197,33 @@
       variant="secondary"
       loading={checking}
       disabled={receipt === 'checking'}
-      onclick={checkReceipt}
+      onclick={() => checkReceipt()}
     >
       {m.clinic_flow_check_receipt()}
+    </Button>
+    <Button
+      type="button"
+      variant="secondary"
+      disabled={checking || receipt === 'checking'}
+      onclick={() => (confirmingDiscard = true)}
+    >
+      {m.clinic_flow_discard_request()}
     </Button>
   </Card>
 {:else if receipt === 'committed'}
   <p role="status">{m.clinic_flow_receipt_confirmed()}</p>
+{:else if receipt === 'discarded'}
+  <p role="status">{m.clinic_flow_receipt_discarded()}</p>
 {/if}
+
+<ConfirmDialog
+  bind:open={confirmingDiscard}
+  title={m.clinic_flow_discard_request()}
+  message={m.clinic_flow_discard_explanation()}
+  confirmLabel={m.clinic_flow_discard_request()}
+  failureMessage={m.clinic_flow_receipt_unavailable()}
+  onconfirm={() => checkReceipt(true)}
+/>
 
 <Card>
   <h2 class="t-title">

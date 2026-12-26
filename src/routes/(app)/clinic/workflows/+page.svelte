@@ -12,6 +12,8 @@
   import Historical from './Historical.svelte';
   import Document from './Document.svelte';
   import ClinicEvents from './ClinicEvents.svelte';
+  import ImportedHistory from './ImportedHistory.svelte';
+  import { clinicDate } from './dates';
 
   let { data, form }: { data: PageData; form: ActionData } = $props();
   type Entry = PageData['list'][number];
@@ -70,7 +72,20 @@
           </form>
         {/snippet}
       </Document>
-      {#if selected.domain === 'commercial'}
+      {#if selected.domain === 'clinical' && data.printChoice.variant === 'case'}
+        <div class="flex flex-wrap gap-2">
+          {#each selected.body.controls as control, index (control.id)}
+            {#if control.status === 'completed' && control.attendedAt}
+              <Button
+                variant="secondary"
+                href={`/clinic/workflows?case=${selected.id}&view=print&document=control&entry=${index}`}
+              >
+                {m.clinic_flow_print_control_at({ date: clinicDate(control.attendedAt) })}
+              </Button>
+            {/if}
+          {/each}
+        </div>
+      {:else if selected.domain === 'commercial'}
         <div class="flex flex-wrap gap-2">
           {#each selected.body.payments as payment, index (payment.id)}
             <Button
@@ -113,6 +128,7 @@
         </div>
         {#if selected.domain === 'clinical'}
           <ClinicEvents events={data.events} />
+          {#if data.importedHistory}<ImportedHistory history={data.importedHistory} />{/if}
           {#key `${selected.id}:${selected.contactId}`}
             <Clinical
               {selected}
@@ -124,7 +140,7 @@
             />
           {/key}
         {:else if selected.domain === 'commercial'}
-          {#key selected.id}
+          {#key data.receiptScope}
             <Commercial
               {selected}
               role={data.actor.role}
@@ -155,6 +171,30 @@
                 variant="secondary">{m.clinic_flow_commercial_queue()}</Button
               >{/if}
           </nav>
+        {/if}
+        {#if data.arrivals.length}
+          <Card class="grid gap-3">
+            <h2 class="t-title">{m.clinic_doctor_waiting()}</h2>
+            <ul class="flex flex-col gap-2">
+              {#each data.arrivals as arrival (arrival.id)}
+                <li class="flex flex-wrap items-center gap-2">
+                  <span>{arrival.name ?? m.clinic_reception_unnamed()}</span>
+                  <span>{clinicDate(arrival.arrivedAt)}</span>
+                  {#if arrival.visitKind === 'consultation'}
+                    <form method="POST" action="?/openArrival" use:enhance>
+                      <input type="hidden" name="arrivalId" value={arrival.id} />
+                      <Button type="submit" variant="secondary"
+                        >{m.clinic_take_consultation()}</Button
+                      >
+                    </form>
+                  {:else}
+                    <!-- TODO(handoff): Select a verified consultation/control before closing a control arrival. See Hub issue 1626. -->
+                    <Badge>{m.clinic_flow_control_visit()}</Badge>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          </Card>
         {/if}
         {#if data.view === 'cases' && (mayStart || mayTranscribe)}
           <Card>

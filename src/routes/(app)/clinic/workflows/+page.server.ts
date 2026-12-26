@@ -11,6 +11,7 @@ import {
   findWorkflowContacts,
   loadClinicWorkflows,
   lookupCommercialWorkflowRequest,
+  openConsultationArrival,
   mayPrintClinicWorkflow,
   hasPrintSelection,
   printSelection,
@@ -95,6 +96,16 @@ export const load: PageServerLoad = async ({ locals, url, request, setHeaders })
 };
 
 export const actions = {
+  openArrival: async (event) => {
+    const { ctx, fields } = await input(event);
+    let id: string;
+    try {
+      id = await openConsultationArrival(ctx, z.uuid().parse(fields.get('arrivalId')));
+    } catch (cause) {
+      return safeFailure(cause);
+    }
+    redirect(303, `/clinic/workflows?case=${id}`);
+  },
   commercialReceipt: async (event) => {
     const { ctx, fields } = await input(event);
     try {
@@ -102,6 +113,7 @@ export const actions = {
         ctx,
         z.uuid().parse(fields.get('caseId')),
         z.uuid().parse(fields.get('requestId')),
+        fields.get('decision') === 'discard',
       );
     } catch (cause) {
       return safeFailure(cause);

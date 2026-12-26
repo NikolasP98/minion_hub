@@ -16,6 +16,7 @@ import {
   loadClinicWorkflows,
   lookupCommercialWorkflowRequest,
   mayPrintClinicWorkflow,
+  openConsultationArrival,
   recordClinicPrint,
   runWorkflow,
 } from '../src/server/services/clinic-workflows/service';
@@ -37,6 +38,11 @@ import {
   actions as clinicActions,
   load as loadWorkflowPage,
 } from '../src/routes/(app)/clinic/workflows/+page.server';
+import {
+  closeArrival,
+  loadReception,
+  registerArrival,
+} from '../src/server/services/clinic-reception';
 import WorkflowPage from '../src/routes/(app)/clinic/workflows/+page.svelte';
 
 const formEnhancers = vi.hoisted(() => new WeakMap<HTMLFormElement, SubmitFunction>());
@@ -129,6 +135,7 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
       'supabase/migrations/20260913030000_attachment_trash.sql',
       'supabase/migrations/20261221180000_clinic_cutover_archive.sql',
       'supabase/migrations/20261221180050_clinic_runtime_enablement.sql',
+      'supabase/migrations/20261221180100_clinic_reception_queue.sql',
       'supabase/migrations/20261221180200_clinic_draft_review.sql',
       'supabase/migrations/20261221180300_clinic_workflow_cases.sql',
       'supabase/migrations/20261221180400_clinic_paper_finance.sql',
@@ -199,6 +206,11 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
       'supabase/migrations/20261221180700_clinic_legacy_file_access.sql',
       'supabase/migrations/20261221180800_clinic_legacy_file_inventory.sql',
       'supabase/migrations/20261221180900_clinic_retired_file_disposition.sql',
+      'supabase/migrations/20261221181000_clinic_commercial_discards.sql',
+      'supabase/migrations/20261221181100_clinic_imported_history.sql',
+      'supabase/migrations/20261221181200_clinic_control_print.sql',
+      'supabase/migrations/20261221181250_clinic_arrival_kind.sql',
+      'supabase/migrations/20261221181300_clinic_consultation_handoff.sql',
     ]) {
       await db.unsafe(readFileSync(file, 'utf8')).simple();
     }
@@ -1713,5 +1725,293 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
     await db`update clinic_cutover.runtime_enablement set enabled=false where org_id=${org}`;
     await expect(loadClinicWorkflows(scope(doctor), id)).rejects.toMatchObject({ status: 404 });
     await db`update clinic_cutover.runtime_enablement set enabled=true where org_id=${org}`;
+  });
+  const syntheticNote = {
+    at: '2020-04-05T12:00:00Z',
+    reason: 'Synthetic consultation',
+    history: '',
+    retireHistory: false,
+    examination: '',
+    diagnosis: 'Synthetic diagnosis',
+    treatmentPlan: '',
+  };
+
+  it('projects only the reviewed patient archive and folder under both current role and case authority', async () => {
+    const contact = randomUUID();
+    const duplicate = randomUUID();
+    const caseId = randomUUID();
+    const snapshot = randomUUID();
+    const newer = randomUUID();
+    const marker = { _import: { source: 'bp', table: 'paciente', id: '151' } };
+    await db`insert into crm_contacts(id,org_id,display_name,owner_id,custom_fields)
+      values(${contact},${org},'Synthetic archive owner',${doctor},${JSON.stringify(marker)}::jsonb)`;
+    await createWorkflow(scope(doctor), caseId, 'clinical', contact);
+    await db`insert into public.clinic_workflow_case_access values (${org},${caseId},${cosmetic})`;
+    await db`insert into clinic_cutover.snapshots(org_id,id,source_cutoff,digest) values
+      (${org},${snapshot},'2026-12-18 12:00:00+00',${createHash('sha256').update(snapshot).digest('hex')}),
+      (${org},${newer},'2026-12-19 12:00:00+00',${createHash('sha256').update(newer).digest('hex')})`;
+    await db`insert into clinic_cutover.records(org_id,snapshot_id,source_table,source_key,payload) values
+      (${org},${snapshot},'public.paciente','151','{"private":"Never rendered"}'),
+      (${org},${snapshot},'public.historia_clinica','101','{"id_paciente":151,"codigo_carpeta":"H-000101","codigo_fisico":"Fixture folder","ubicacion_fisica":"Fixture shelf"}'),
+      (${org},${snapshot},'public.consulta_clinica','190','{"id_paciente":151,"fecha_hora":"2026-12-18T08:00:00-05:00","motivo_consulta":"Never rendered"}'),
+      (${org},${snapshot},'public.consulta_clinica','199','{"id_paciente":152,"fecha_hora":"2026-12-18T18:00:00Z"}'),
+      (${org},${snapshot},'public.control_clinico','410','{"id_consulta":190,"fecha_realizacion":"2026-12-18T12:30:00Z","estado":"REALIZADO"}'),
+      (${org},${snapshot},'public.control_clinico','499','{"id_consulta":199,"fecha_realizacion":"2026-12-18T11:00:00Z","estado":"REALIZADO"}'),
+      (${org},${newer},'public.consulta_clinica','191','{"id_paciente":151,"fecha_hora":"2026-12-19T12:00:00Z"}')`;
+    const history = async (profile: string, ownerFilter?: string) =>
+      (await loadClinicWorkflows({ ...scope(profile), ownerFilter }, caseId, { view: 'cases' }))
+        .importedHistory;
+    expect(await history(doctor)).toBeNull();
+    await db`insert into clinic_cutover.history_grants(org_id,contact_id,profile_id,snapshot_id,source_patient,approval_ref)
+      values (${org},${contact},${doctor},${snapshot},'151','synthetic-reviewed-manifest')`;
+    expect(await history(cosmetic)).toBeNull();
+    await expect(history(cashier)).rejects.toMatchObject({ status: 404 });
+    await expect(history(doctor, seller)).rejects.toMatchObject({ status: 404 });
+    await expect(
+      loadClinicWorkflows(scope(outside, other), caseId, { view: 'cases' }),
+    ).rejects.toMatchObject({ status: 404 });
+    const projected = await history(doctor, doctor);
+    expect(projected?.folder).toEqual({
+      code: 'H-000101',
+      physicalCode: 'Fixture folder',
+      location: 'Fixture shelf',
+    });
+    expect(projected?.events.map((event) => [event.reference, event.consultation])).toEqual([
+      ['190', '190'],
+      ['410', '190'],
+    ]);
+    expect(JSON.stringify(projected)).not.toContain('Never rendered');
+    const dataset = vi.spyOn(datasets, 'requireDataset').mockResolvedValue(scope(doctor));
+    const owner = vi.spyOn(permissions, 'ownerFilter').mockResolvedValue(undefined);
+    try {
+      const url = new URL(`https://hub.invalid/clinic/workflows?case=${caseId}`);
+      const data = await loadWorkflowPage({
+        url,
+        locals: {},
+        request: new Request(url),
+        setHeaders: () => {},
+      } as unknown as Parameters<typeof loadWorkflowPage>[0]);
+      const mounted = render(WorkflowPage, {
+        data: data as ComponentProps<typeof WorkflowPage>['data'],
+        form: null,
+      });
+      try {
+        expect(mounted.getByText('Fixture shelf')).toBeTruthy();
+        expect(mounted.container.textContent).toContain('410');
+        expect(mounted.container.textContent).not.toContain('Never rendered');
+      } finally {
+        mounted.unmount();
+      }
+    } finally {
+      dataset.mockRestore();
+      owner.mockRestore();
+    }
+
+    await expect(
+      db.begin(async (tx) => {
+        await tx`set local role app_ledger`;
+        return tx`select payload from clinic_cutover.records`;
+      }),
+    ).rejects.toMatchObject({ code: '42501' });
+    await db`insert into crm_contacts(id,org_id,display_name,custom_fields)
+      values(${duplicate},${org},'Synthetic duplicate',${JSON.stringify(marker)}::jsonb)`;
+    expect(await history(doctor)).toBeNull();
+    await db`update crm_contacts set deleted_at=now() where id=${duplicate}`;
+    expect(await history(doctor)).toEqual(projected);
+    await db`delete from clinic_cutover.history_grants where org_id=${org} and contact_id=${contact}`;
+    expect(await history(doctor)).toBeNull();
+  });
+
+  it('serializes commercial receipt recovery and rejects a discarded request without changing the sale', async () => {
+    const origin = randomUUID();
+    const deal = randomUUID();
+    await createWorkflow(scope(doctor), origin, 'clinical', patient);
+    await submit(doctor, origin, 0, { type: 'consultation', note: syntheticNote, finish: true });
+    await createWorkflow(scope(doctor), deal, 'commercial', patient, origin);
+    await db`insert into clinic_workflow_case_access values (${org},${deal},${seller})`;
+    const offer = { type: 'offer', id: randomUUID(), product, kind: 'catalogue' };
+    const first = randomUUID();
+    expect(await lookupCommercialWorkflowRequest(scope(seller), deal, first)).toEqual({
+      committed: false,
+    });
+    await expect(
+      lookupCommercialWorkflowRequest(scope(outside, other), deal, first, true),
+    ).rejects.toMatchObject({ status: 404 });
+    expect(await lookupCommercialWorkflowRequest(scope(seller), deal, first, true)).toEqual({
+      committed: false,
+      discarded: true,
+    });
+    await expect(submit(seller, deal, 0, offer, first)).rejects.toThrow('request-discarded');
+    expect(await lookupCommercialWorkflowRequest(scope(seller), deal, first, true)).toEqual({
+      committed: false,
+      discarded: true,
+    });
+    expect((await loadClinicWorkflows(scope(seller), deal)).selected?.revision).toBe(0);
+    const second = randomUUID();
+    expect(await submit(seller, deal, 0, offer, second)).toEqual({ replayed: false });
+    expect(await lookupCommercialWorkflowRequest(scope(seller), deal, second, true)).toEqual({
+      committed: true,
+    });
+    const third = randomUUID();
+    const [decision, save] = await Promise.allSettled([
+      lookupCommercialWorkflowRequest(scope(seller), deal, third, true),
+      submit(seller, deal, 1, { ...offer, id: randomUUID() }, third),
+    ]);
+    expect(decision.status).toBe('fulfilled');
+    expect(decision).toMatchObject({ value: { committed: save.status === 'fulfilled' } });
+    const [evidence] = await db`select
+      (select count(*)::int from clinic_commercial_discards where case_id=${deal} and request_id=${third}) discarded,
+      (select count(*)::int from clinic_workflow_revisions where case_id=${deal} and request_id=${third}) committed`;
+    expect(evidence).toEqual(
+      save.status === 'fulfilled' ? { committed: 1, discarded: 0 } : { committed: 0, discarded: 1 },
+    );
+    if (save.status === 'rejected') expect(save.reason.message).toBe('request-discarded');
+  });
+
+  it('prints a selected completed control with its stable audit reference and omits unrelated sections', async () => {
+    const visit = randomUUID();
+    const pending = randomUUID();
+    const completed = randomUUID();
+    const future = new Date(Date.now() + 86400_000).toISOString();
+    await createWorkflow(scope(doctor), visit, 'clinical', patient);
+    await submit(doctor, visit, 0, { type: 'consultation', note: syntheticNote, finish: true });
+    await submit(doctor, visit, 1, { type: 'schedule', id: pending, at: future });
+    await submit(doctor, visit, 2, { type: 'schedule', id: completed, at: future });
+    await submit(doctor, visit, 3, {
+      type: 'complete',
+      id: completed,
+      at: new Date(Date.now() - 5000).toISOString(),
+      evolution: 'Synthetic completed control',
+      examination: '',
+      treatmentPlan: '',
+    });
+    await db`update clinic_workflow_staff set print_documents=true where org_id=${org} and profile_id=${doctor}`;
+    const dataset = vi.spyOn(datasets, 'requireDataset').mockResolvedValue(scope(doctor));
+    const owner = vi.spyOn(permissions, 'ownerFilter').mockResolvedValue(undefined);
+    try {
+      const url = new URL(
+        `https://hub.invalid/clinic/workflows?case=${visit}&view=print&document=control&entry=1`,
+      );
+      const data = await loadWorkflowPage({
+        url,
+        locals: {},
+        request: new Request(url),
+        setHeaders: () => {},
+      } as unknown as Parameters<typeof loadWorkflowPage>[0]);
+      const mounted = render(WorkflowPage, {
+        data: data as ComponentProps<typeof WorkflowPage>['data'],
+        form: null,
+      });
+      try {
+        const document = mounted.container.querySelector('#clinic-workflow-document')!;
+        expect(document.textContent).toContain('Synthetic completed control');
+        expect(document.textContent).not.toContain(syntheticNote.diagnosis);
+        const form = new FormData(document.querySelector('form')!);
+        const action = new URL('https://hub.invalid/clinic/workflows?/authorizePrint');
+        expect(
+          await clinicActions.authorizePrint({
+            url: action,
+            locals: {},
+            setHeaders: () => {},
+            request: sameOriginPost(action, form),
+          } as unknown as Parameters<typeof clinicActions.authorizePrint>[0]),
+        ).toEqual({ printable: true });
+        const requestId = String(form.get('requestId'));
+        expect(
+          await db`select clinical_control_key,entry_number from clinic_print_requests where case_id=${visit}`,
+        ).toEqual([{ clinical_control_key: completed, entry_number: 1 }]);
+        await expect(
+          recordClinicPrint(scope(doctor), visit, 4, requestId, { variant: 'case', entry: 0 }),
+        ).rejects.toThrow('request-conflict');
+        await expect(
+          recordClinicPrint(scope(doctor), visit, 4, randomUUID(), {
+            variant: 'control',
+            entry: 0,
+          }),
+        ).rejects.toMatchObject({ status: 404 });
+        await expect(
+          recordClinicPrint(scope(outside, other), visit, 4, randomUUID(), {
+            variant: 'control',
+            entry: 1,
+          }),
+        ).rejects.toMatchObject({ status: 404 });
+      } finally {
+        mounted.unmount();
+      }
+    } finally {
+      dataset.mockRestore();
+      owner.mockRestore();
+      await db`update clinic_workflow_staff set print_documents=false where org_id=${org} and profile_id=${doctor}`;
+    }
+  });
+
+  it('hands a typed consultation to one admitted doctor and only closes that arrival on signed save', async () => {
+    const contact = randomUUID();
+    const nextContact = randomUUID();
+    const clinician = randomUUID();
+    const first = randomUUID();
+    const control = randomUUID();
+    const followUp = randomUUID();
+    await db`insert into profiles values (${clinician})`;
+    await db`insert into organization_members values (${org},${clinician})`;
+    await db`insert into clinic_workflow_staff(org_id,profile_id,role) values (${org},${clinician},'doctor')`;
+    await db`insert into clinic_reception_staff values (${org},${assistant})`;
+    await db`insert into crm_contacts(id,org_id,display_name,owner_id) values
+      (${contact},${org},'Synthetic consultation arrival',${doctor}),
+      (${nextContact},${org},'Synthetic control arrival',${doctor})`;
+    const reception = { ...scope(assistant), ownerOnly: false };
+    expect(await registerArrival(reception, first, contact, 'consultation')).toBe(true);
+    expect(await closeArrival(reception, first, 'attended')).toBe(false);
+    expect(await registerArrival(reception, randomUUID(), contact, 'control')).toBe(false);
+    expect(await registerArrival(reception, first, contact, 'control')).toBe(false);
+    expect(await registerArrival(reception, control, nextContact, 'control')).toBe(true);
+    const waiting = () => loadClinicWorkflows(scope(doctor), null, { view: 'cases' });
+    expect((await waiting()).arrivals).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: first, visitKind: 'consultation' }),
+        expect.objectContaining({ id: control, visitKind: 'control' }),
+      ]),
+    );
+    expect((await loadClinicWorkflows(scope(cashier), null, { view: 'cases' })).arrivals).toEqual(
+      [],
+    );
+    await expect(openConsultationArrival(scope(cashier), first)).rejects.toMatchObject({
+      status: 404,
+    });
+    await expect(openConsultationArrival(scope(doctor), control)).rejects.toMatchObject({
+      status: 404,
+    });
+    await expect(
+      openConsultationArrival({ ...scope(doctor), ownerFilter: clinician }, first),
+    ).rejects.toMatchObject({ status: 404 });
+    const [caseId, replay] = await Promise.all([
+      openConsultationArrival(scope(doctor), first),
+      openConsultationArrival(scope(doctor), first),
+    ]);
+    expect(replay).toBe(caseId);
+    await expect(openConsultationArrival(scope(clinician), first)).rejects.toMatchObject({
+      status: 404,
+    });
+    expect(
+      (await loadClinicWorkflows(scope(clinician), null, { view: 'cases' })).arrivals.map(
+        (row) => row.id,
+      ),
+    ).not.toContain(first);
+    const note = { ...syntheticNote, at: new Date().toISOString() };
+    await submit(doctor, caseId, 0, { type: 'consultation', note, finish: false });
+    expect((await waiting()).arrivals.map((row) => row.id)).toContain(first);
+    const requestId = randomUUID();
+    await submit(doctor, caseId, 1, { type: 'consultation', note, finish: true }, requestId);
+    expect((await loadReception(reception, '')).arrivals).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: first, status: 'attended' }),
+        expect.objectContaining({ id: control, status: 'waiting' }),
+      ]),
+    );
+    expect(await registerArrival(reception, followUp, contact, 'consultation')).toBe(true);
+    expect(
+      await submit(doctor, caseId, 1, { type: 'consultation', note, finish: true }, requestId),
+    ).toEqual({ replayed: true });
+    expect((await waiting()).arrivals.map((row) => row.id)).toContain(followUp);
   });
 });

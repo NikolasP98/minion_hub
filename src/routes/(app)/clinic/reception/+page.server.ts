@@ -7,7 +7,11 @@ import { ownerFilter, shouldMaskSensitive } from '$server/services/rbac.service'
 import { closeArrival, loadReception, registerArrival } from '$server/services/clinic-reception';
 import type { Actions, PageServerLoad, RequestEvent } from './$types';
 
-const registration = z.object({ id: z.uuid(), contactId: z.uuid() });
+const registration = z.object({
+  id: z.uuid(),
+  contactId: z.uuid(),
+  visitKind: z.enum(['consultation', 'control']),
+});
 const closure = z.object({ id: z.uuid(), status: z.enum(['attended', 'withdrawn']) });
 const identity = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('name'), query: z.string().trim().min(2).max(100) }),
@@ -57,7 +61,7 @@ export const actions = {
     const { ctx, fields } = await formInput(event);
     const parsed = registration.safeParse(fields);
     if (!parsed.success) return fail(400, { invalid: true });
-    if (!(await registerArrival(ctx, parsed.data.id, parsed.data.contactId)))
+    if (!(await registerArrival(ctx, parsed.data.id, parsed.data.contactId, parsed.data.visitKind)))
       return fail(409, { invalid: true });
     return { saved: true };
   },
