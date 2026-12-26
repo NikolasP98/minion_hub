@@ -217,6 +217,11 @@ async function readClinicWork(
         `),
         )
       : [];
+  // Archive detail and adjacent context share the statement's authorization snapshot.
+  const archive =
+    selected?.domain === 'clinical' && workspace?.archivedEntry
+      ? await readArchivedEncounter(tx, selected.id, workspace.archivedEntry, ctx.ownerFilter)
+      : null;
   return {
     actor,
     sections,
@@ -236,12 +241,10 @@ async function readClinicWork(
           from public.clinic_doctor_arrivals(${ctx.ownerFilter ?? null}::uuid)`),
           )
         : [],
-    archivedEncounter:
-      selected?.domain === 'clinical' && workspace?.archivedEntry
-        ? await readArchivedEncounter(tx, selected.id, workspace.archivedEntry, ctx.ownerFilter)
-        : null,
-    importedHistory:
-      selected?.domain === 'clinical' && workspace
+    archivedEncounter: archive?.encounter ?? null,
+    importedHistory: workspace?.archivedEntry
+      ? (archive?.history ?? null)
+      : selected?.domain === 'clinical' && workspace
         ? await readImportedHistory(tx, selected.id, ctx.ownerFilter)
         : null,
     events:

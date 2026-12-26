@@ -6870,6 +6870,7 @@
   "clinic_source_storage_location": "Ubicación física",
   "clinic_source_visit_reference": "Consulta {reference}",
   "clinic_source_antecedents_at_visit": "Antecedentes a la fecha de la atención",
+  "clinic_source_antecedent_unreadable": "Esta entrada de origen no tiene detalles legibles.",
   "clinic_source_antecedent_retired": "Retirado en la historia de origen",
   "clinic_source_alcohol": "Alcohol",
   "clinic_source_tobacco": "Tabaco",

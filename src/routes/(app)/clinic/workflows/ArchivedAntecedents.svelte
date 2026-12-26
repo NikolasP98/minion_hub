@@ -55,16 +55,20 @@
           <ul class="grid gap-2">
             {#each entry.rows as row}
               <li>
-                <dl class="grid gap-1">
-                  {#each fieldOrder as field (field)}
-                    {#if row[field]}
-                      <div>
-                        <dt class="t-caption">{fields[field]()}</dt>
-                        <dd class="whitespace-pre-wrap break-words">{row[field]}</dd>
-                      </div>
-                    {/if}
-                  {/each}
-                </dl>
+                {#if fieldOrder.some((field) => row[field])}
+                  <dl class="grid gap-1">
+                    {#each fieldOrder as field (field)}
+                      {#if row[field]}
+                        <div>
+                          <dt class="t-caption">{fields[field]()}</dt>
+                          <dd class="whitespace-pre-wrap break-words">{row[field]}</dd>
+                        </div>
+                      {/if}
+                    {/each}
+                  </dl>
+                {:else}
+                  <p>{m.clinic_source_antecedent_unreadable()}</p>
+                {/if}
               </li>
             {/each}
           </ul>

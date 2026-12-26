@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { createHash, randomUUID } from 'node:crypto';
+import * as imported from '../src/server/services/clinic-workflows/imported-history';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -2141,6 +2142,114 @@ describe.skipIf(!url)('clinic workflow runtime and isolation', () => {
       expect((await load('control:99')).archivedEncounter?.antecedents).toEqual([]);
       await db`delete from clinic_cutover.records where org_id=${org} and snapshot_id=${snapshot}
         and source_table='public.antecedente_clinico' and source_key='214'`;
+
+      // These four labels are nullable in the recovered source schema.
+      await db`insert into clinic_cutover.records(org_id,snapshot_id,source_table,source_key,payload) values
+        (${org},${snapshot},'public.antecedente_alergia','224','{"id_antecedente":211,"sustancia":null,"reaccion":"New reaction","gravedad":"LEVE"}'),
+        (${org},${snapshot},'public.antecedente_sustancia','225','{"id_antecedente":211,"nombre_sustancia":null,"tipo_sustancia":"DROGA","cantidad":2.50}'),
+        (${org},${snapshot},'public.antecedente_alimentario','226','{"id_antecedente":211,"tipo_habito":null,"observacion":"New dietary observation"}'),
+        (${org},${snapshot},'public.antecedente_alimentario','227','{"id_antecedente":211,"tipo_habito":null,"staff_only":"Unlisted child field"}'),
+        (${org},${snapshot},'public.antecedente_hospitalizacion','228','{"id_antecedente":211,"motivo":null,"centro":"New facility","fecha_inicio":"2024-12-09"}'),
+        (${org},${snapshot},'public.antecedente_alergia','229','{"id_antecedente":213,"sustancia":null,"observacion":"Other patient group"}'),
+        (${other},${foreignSnapshot},'public.antecedente_alimentario','226','{"id_antecedente":211,"observacion":"Other tenant group"}')`;
+      const newerConsultation = await load('consultation:11');
+      const groups = newerConsultation.archivedEncounter?.antecedents.filter((row) => row.rows);
+      expect.soft(groups?.map(({ field, reference, rows }) => [field, reference, rows])).toEqual([
+        ['alergias', '11', [{ reaccion: 'New reaction', gravedad: 'LEVE' }]],
+        ['alimentarios', '11', [{ observacion: 'New dietary observation' }, {}]],
+        ['hospitalizaciones', '11', [{ centro: 'New facility', fecha_inicio: '2024-12-09' }]],
+        ['sustancias', '11', [{ tipo_sustancia: 'DROGA', cantidad: '2.50' }]],
+      ]);
+      expect(JSON.stringify(newerConsultation)).not.toMatch(
+        /Other patient group|Other tenant group|Unlisted child field/,
+      );
+      const newerPage = render(WorkflowPage, { data: newerConsultation, form: null });
+      try {
+        expect(newerPage.getByText('New dietary observation')).toBeTruthy();
+        expect(newerPage.getByText('This source entry has no readable details.')).toBeTruthy();
+        expect(newerPage.queryByText('Synthetic habit')).toBeNull();
+      } finally {
+        newerPage.unmount();
+      }
+
+      await db`insert into public.clinic_workflow_case_access values (${org},${caseId},${cosmetic})`;
+      await db`insert into clinic_cutover.history_grants(org_id,contact_id,profile_id,snapshot_id,source_patient,approval_ref)
+        values (${org},${contact},${cosmetic},${snapshot},'911','synthetic-other-clinician')`;
+      dataset.mockResolvedValue(scope(cosmetic));
+      try {
+        expect((await load()).importedHistory?.folder?.physicalCode).toBe('Longitudinal folder');
+        await expect(load('control:99')).rejects.toMatchObject({ status: 404 });
+      } finally {
+        dataset.mockResolvedValue(scope(doctor));
+      }
+      await db`update clinic_workflow_staff set role='cashier' where org_id=${org} and profile_id=${doctor}`;
+      try {
+        await expect(load('control:99')).rejects.toMatchObject({ status: 404 });
+      } finally {
+        await db`update clinic_workflow_staff set role='doctor' where org_id=${org} and profile_id=${doctor}`;
+      }
+
+      const nextSnapshot = randomUUID();
+      await db`insert into clinic_cutover.snapshots(org_id,id,source_cutoff,digest) values
+        (${org},${nextSnapshot},'2026-12-22 19:00:00+00',${createHash('sha256').update(nextSnapshot).digest('hex')})`;
+      await db`insert into clinic_cutover.records(org_id,snapshot_id,source_table,source_key,payload) values
+        (${org},${nextSnapshot},'public.paciente','911','{}'),
+        (${org},${nextSnapshot},'public.historia_clinica','123','{"id_paciente":911,"codigo_fisico":"New snapshot folder"}'),
+        (${org},${nextSnapshot},'public.consulta_clinica','3','{"id_paciente":911,"fecha_hora":"2026-12-20T10:00:00-05:00"}'),
+        (${org},${nextSnapshot},'public.antecedente_clinico','211','{"id_consulta":3,"alcohol":"Alternate snapshot history"}'),
+        (${org},${nextSnapshot},'public.antecedente_alimentario','226','{"id_antecedente":211,"observacion":"Alternate snapshot group"}'),
+        (${org},${nextSnapshot},'public.control_clinico','99','{"id_consulta":3,"fecha_realizacion":"2026-12-20T15:00:00Z","estado":"REALIZADO"}')`;
+      const actualArchive = imported.readArchivedEncounter;
+      const archiveRead = vi
+        .spyOn(imported, 'readArchivedEncounter')
+        .mockImplementationOnce(async (...args) => {
+          const archive = await actualArchive(...args);
+          // Commit the new metadata-only grant on another PostgreSQL connection
+          // after the archive read finishes, while the real loader is still in flight.
+          await db`update clinic_cutover.history_grants set snapshot_id=${nextSnapshot}
+          where org_id=${org} and contact_id=${contact} and profile_id=${doctor}`;
+          return archive;
+        });
+      try {
+        const raced = await load('control:99');
+        expect(archiveRead).toHaveBeenCalledTimes(1);
+        expect.soft(raced.importedHistory?.snapshotAt).toBe(raced.archivedEncounter?.snapshotAt);
+        expect(raced.archivedEncounter?.event.consultation).toBe('2');
+        expect(JSON.stringify(raced)).not.toMatch(
+          /Alternate snapshot history|Alternate snapshot group/,
+        );
+        const racePage = render(WorkflowPage, { data: raced, form: null });
+        try {
+          expect.soft(racePage.queryByText('New snapshot folder')).toBeNull();
+          expect.soft(racePage.queryByText('Longitudinal folder')).toBeTruthy();
+          expect
+            .soft(racePage.queryByRole('link', { name: 'Open archived consultation 2' }))
+            .toBeTruthy();
+          expect(racePage.queryByRole('link', { name: 'Open archived consultation 3' })).toBeNull();
+        } finally {
+          racePage.unmount();
+        }
+        const metadata = await load();
+        expect(metadata.importedHistory).toMatchObject({
+          canOpenDetail: false,
+          folder: { physicalCode: 'New snapshot folder' },
+        });
+        await expect(load('control:99')).rejects.toMatchObject({ status: 404 });
+        await db`insert into clinic_cutover.history_narrative_grants
+          values (${org},${contact},${doctor},${nextSnapshot},'911','synthetic-next-narrative')`;
+        const next = await load('control:99');
+        expect(next.archivedEncounter?.event.consultation).toBe('3');
+        expect(next.importedHistory).toMatchObject({
+          snapshotAt: next.archivedEncounter?.snapshotAt,
+          folder: { physicalCode: 'New snapshot folder' },
+        });
+        expect(JSON.stringify(next.archivedEncounter)).toContain('Alternate snapshot group');
+        expect(JSON.stringify(next.archivedEncounter)).not.toContain('Recorded alcohol');
+      } finally {
+        archiveRead.mockRestore();
+        await db`update clinic_cutover.history_grants set snapshot_id=${snapshot}
+          where org_id=${org} and contact_id=${contact} and profile_id=${doctor}`;
+      }
 
       const mounted = render(WorkflowPage, { data: control, form: null });
       try {

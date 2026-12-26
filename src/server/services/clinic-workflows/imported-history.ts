@@ -130,7 +130,22 @@ export async function readArchivedEncounter(
   entry: ArchivedEntry,
   owner?: string,
 ) {
-  const [row] = await tx.execute<{ encounter: unknown }>(sql`
-    select public.clinic_archived_encounter_with_history(${caseId}::uuid,${owner ?? null}::uuid,${entry.kind},${entry.reference}) encounter`);
-  return row?.encounter == null ? null : archivedEncounter.parse(row.encounter);
+  const [row] = await tx.execute<{ encounter: unknown; history: unknown }>(sql`
+    with detail as materialized (
+      select public.clinic_archived_encounter_with_history(
+        ${caseId}::uuid,${owner ?? null}::uuid,${entry.kind},${entry.reference}
+      ) encounter
+    ), timeline as materialized (
+      select public.clinic_imported_history_with_access(${caseId}::uuid,${owner ?? null}::uuid) history
+    )
+    select detail.encounter,timeline.history from detail cross join timeline
+    where detail.encounter->'snapshotAt'=timeline.history->'snapshotAt'
+      and timeline.history->'canOpenDetail'='true'::jsonb
+  `);
+  return row
+    ? {
+        encounter: archivedEncounter.parse(row.encounter),
+        history: importedHistory.parse(row.history),
+      }
+    : null;
 }

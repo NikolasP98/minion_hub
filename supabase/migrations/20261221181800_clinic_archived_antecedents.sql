@@ -39,26 +39,28 @@ returns jsonb language sql stable security definer set search_path=pg_catalog,pu
     select v.*,a.source_key,a.payload,count(*) over (partition by v.reference) matches
     from visits v join clinic_cutover.records a on a.org_id=v.org_id and a.snapshot_id=v.snapshot_id
       and a.source_table='public.antecedente_clinico' and a.payload->>'id_consulta'=v.reference
-  ), fields(field, value_type, child_table, required_field, text_fields, numeric_field) as (
+  ), fields(field, value_type, child_table, text_fields, numeric_field) as (
     values
-      ('alcohol','string',null,null,null::text[],null),
-      ('tabaco','string',null,null,null,null),
-      ('actividad_fisica','string',null,null,null,null),
-      ('consumo_agua','number',null,null,null,null),
-      ('horas_sueno','number',null,null,null,null),
-      ('antecedentes_patologicos','string',null,null,null,null),
-      ('antecedentes_quirurgicos','string',null,null,null,null),
-      ('medicacion_actual','string',null,null,null,null),
-      ('alergias',null,'public.antecedente_alergia','sustancia',array['sustancia','reaccion','gravedad','observacion'],null),
-      ('sustancias',null,'public.antecedente_sustancia','nombre_sustancia',array['tipo_sustancia','nombre_sustancia','frecuencia','observacion'],'cantidad'),
-      ('alimentarios',null,'public.antecedente_alimentario','tipo_habito',array['tipo_habito','frecuencia','observacion'],null),
-      ('hospitalizaciones',null,'public.antecedente_hospitalizacion','motivo',array['motivo','centro','observacion','fecha_inicio','fecha_fin'],null)
+      ('alcohol','string',null,null::text[],null),
+      ('tabaco','string',null,null,null),
+      ('actividad_fisica','string',null,null,null),
+      ('consumo_agua','number',null,null,null),
+      ('horas_sueno','number',null,null,null),
+      ('antecedentes_patologicos','string',null,null,null),
+      ('antecedentes_quirurgicos','string',null,null,null),
+      ('medicacion_actual','string',null,null,null),
+      ('alergias',null,'public.antecedente_alergia',array['sustancia','reaccion','gravedad','observacion'],null),
+      ('sustancias',null,'public.antecedente_sustancia',array['tipo_sustancia','nombre_sustancia','frecuencia','observacion'],'cantidad'),
+      ('alimentarios',null,'public.antecedente_alimentario',array['tipo_habito','frecuencia','observacion'],null),
+      ('hospitalizaciones',null,'public.antecedente_hospitalizacion',array['motivo','centro','observacion','fecha_inicio','fecha_fin'],null)
   ), observations as (
     select f.field,r.reference,r.occurred,
       coalesce(jsonb_typeof(r.payload->'campos_retirados')='array' and (r.payload->'campos_retirados') ? f.field,false) retired,
       case when jsonb_typeof(r.payload->f.field)=f.value_type then nullif(r.payload->>f.field,'') end value,
       items.rows
     from records r cross join fields f
+    -- A source row counts as an observation even if its label or all
+    -- displayable fields are absent. It supersedes the previous group.
     left join lateral (
       select jsonb_agg(clinic_cutover.archive_text_fields(child.payload,f.text_fields)
         || case when jsonb_typeof(child.payload->f.numeric_field)='number'
@@ -66,7 +68,6 @@ returns jsonb language sql stable security definer set search_path=pg_catalog,pu
         order by length(child.source_key),child.source_key) rows
       from clinic_cutover.records child where child.org_id=r.org_id and child.snapshot_id=r.snapshot_id
         and child.source_table=f.child_table and child.payload->>'id_antecedente'=r.source_key
-        and jsonb_typeof(child.payload->f.required_field)='string' and child.payload->>f.required_field<>''
     ) items on f.child_table is not null
     where r.matches=1 and r.reference ~ '^[1-9][0-9]{0,18}$'
   ), effective as (
