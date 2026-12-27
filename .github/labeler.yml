@@ -1,7 +1,4 @@
-# GENERATED FILE — do not edit.
-# Source: routing.yml in NikolasP98/minion-meta (pnpm run routing:generate).
-# Target repo: minion_hub. Install: copy verbatim to .github/labeler.yml
-# (drift is caught by `node scripts/routing.mjs verify-remote` in minion-meta).
+# Path rules for the Labeler workflow in this repository.
 
 ui:
   - changed-files:
