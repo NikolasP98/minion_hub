@@ -73,6 +73,7 @@
   import { reopenClosure } from '$lib/components/scheduling/kit/closures';
   import { fetchJson } from '$lib/api/fetch-json';
   import { toastError } from '$lib/state/ui/toast.svelte';
+  import { isInactiveMemberStatus } from '$lib/components/scheduling/booking-groups';
   import ConsumptionConfirmDialog from '$lib/components/scheduling/ConsumptionConfirmDialog.svelte';
   import type { CompleteResult } from '$lib/components/scheduling/consumption-lines';
   import { instantDateKey } from '$lib/time/zoned';
@@ -414,12 +415,15 @@
     completeFor = { id, productId: b?.productId ?? null };
   }
 
-  /** The clicked booking's visit, minus cancelled/rejected members (`/complete` 400s for them). */
+  /** The clicked booking's visit, minus its closed siblings (all or none: one would refuse it). */
   function completeMembers(bookingId: string) {
     const b = cal.bookings.find((x) => x.id === bookingId);
     const group = b?.groupId ? cal.bookings.filter((x) => x.groupId === b.groupId) : b ? [b] : [];
     return group
-      .filter((mb) => mb.status !== 'cancelled' && mb.status !== 'rejected')
+      .filter(
+        (mb) =>
+          !isInactiveMemberStatus(mb.status) || (mb.id === bookingId && mb.status === 'no_show'),
+      )
       .map((mb) => ({
         bookingId: mb.id,
         productId: mb.productId ?? null,

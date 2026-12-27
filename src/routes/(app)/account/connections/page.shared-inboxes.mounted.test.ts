@@ -25,6 +25,7 @@ it('mounts Account Connections with revoke-only unavailable access, plus separat
   vi.stubGlobal('fetch', fetch);
   const revokeOnly = {
     identityId: 'paused',
+    organizationId: 'aaaaaaaa-0000-0000-0000-000000000001',
     subscribed: true,
     revokeOnly: true,
     externalId: hiddenAddress,
@@ -58,15 +59,18 @@ it('mounts Account Connections with revoke-only unavailable access, plus separat
   expect(fetch).not.toHaveBeenCalled();
 
   await fireEvent.click(view.getByRole('button', { name: 'Remove from feed' }));
-  expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/shared-identities/paused', {
-    method: 'DELETE',
-  });
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(
+    `/api/shared-identities/paused?organizationId=${revokeOnly.organizationId}`,
+    {
+      method: 'DELETE',
+    },
+  );
 
   await view.rerender({
     data: {
       ...(data as ConnectionsData),
       sharedIdentities: [
-        { ...revokeOnly, identityId: 'stale' },
+        { ...revokeOnly, organizationId: 'bbbbbbbb-0000-0000-0000-000000000002' },
         {
           identityId: 'other',
           provider: 'outlook',
@@ -83,7 +87,10 @@ it('mounts Account Connections with revoke-only unavailable access, plus separat
   expect(view.getByText('Other inbox')).toBeTruthy();
   expect(view.queryByText(hiddenAddress)).toBeNull();
   await fireEvent.click(view.getByRole('button', { name: 'Remove from feed' }));
-  expect(fetch).toHaveBeenLastCalledWith('/api/shared-identities/stale', { method: 'DELETE' });
+  expect(fetch).toHaveBeenLastCalledWith(
+    '/api/shared-identities/paused?organizationId=bbbbbbbb-0000-0000-0000-000000000002',
+    { method: 'DELETE' },
+  );
   await fireEvent.click(view.getByRole('button', { name: 'Add to feed' }));
   expect(fetch).toHaveBeenLastCalledWith(
     '/api/shared-identities',

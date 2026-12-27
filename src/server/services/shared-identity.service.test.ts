@@ -91,6 +91,15 @@ function makeAdmin() {
         );
         if (mutation[0] === 'delete') {
           fixtures[table] = (fixtures[table] ?? []).filter((row) => !rows.includes(row));
+        } else if (mutation[0] === 'upsert' && table === 'identity_subscriptions') {
+          const row = mutation[1] as Row;
+          const existing = fixtures[table].find(
+            (sub) =>
+              sub.identity_id === row.identity_id &&
+              sub.subscriber_profile_id === row.subscriber_profile_id,
+          );
+          if (existing) Object.assign(existing, row);
+          else fixtures[table].push(row);
         } else if (mutation[0] === 'update') {
           const values = mutation[1] as Row;
           // A native PostgreSQL fixture separately exercises the real trigger.
@@ -126,6 +135,7 @@ import {
 
 const ORG_B = 'bbbbbbbb-0000-0000-0000-000000000002';
 const ORG_A = 'aaaaaaaa-0000-0000-0000-000000000001';
+const ID_B = 'eeeeeeee-0000-0000-0000-000000000005';
 const SUB = '11111111-0000-0000-0000-000000000001';
 const OWNER_B = '22222222-0000-0000-0000-000000000002';
 const OWNER_A = '33333333-0000-0000-0000-000000000003';
@@ -147,7 +157,7 @@ beforeEach(() => {
     ],
     user_identities: [
       {
-        id: 'id-b',
+        id: ID_B,
         user_id: OWNER_B,
         provider: 'google',
         external_id: 'owner-b@example.test',
@@ -170,7 +180,7 @@ beforeEach(() => {
       { id: OWNER_A, display_name: 'Owner A' },
     ],
     identity_subscriptions: [
-      { identity_id: 'id-b', subscriber_profile_id: SUB, organization_id: ORG_B },
+      { identity_id: ID_B, subscriber_profile_id: SUB, organization_id: ORG_B },
       { identity_id: 'id-a', subscriber_profile_id: SUB, organization_id: ORG_A },
     ],
   };
@@ -179,7 +189,7 @@ beforeEach(() => {
 describe('listAvailableSharedIdentities', () => {
   it('does not return identities shared only in a different org (orgA) when scoped to orgB', async () => {
     const available = await listAvailableSharedIdentities(SUB, ORG_B);
-    expect(available.map((a) => a.identityId)).toEqual(['id-b']);
+    expect(available.map((a) => a.identityId)).toEqual([ID_B]);
   });
 
   it('returns [] when the subscriber is not a member of the given org', async () => {
@@ -248,9 +258,61 @@ function routeEvent(body?: unknown, method = body === undefined ? 'GET' : 'POST'
       body: body === undefined ? undefined : JSON.stringify(body),
     }),
     url: new URL(`https://hub.fixture.test/?profileId=${OWNER_B}`),
-    params: { identityId: 'id-b' },
+    params: { identityId: ID_B },
   } as unknown as Parameters<typeof listRoute>[0];
 }
+
+function revokeEvent(sourceOrg = ORG_B, activeOrg = ORG_B) {
+  const event = routeEvent(undefined, 'DELETE');
+  event.url.searchParams.set('organizationId', sourceOrg);
+  return { ...event, locals: { ...event.locals, orgId: activeOrg } };
+}
+
+it('rejects missing, invalid and ambiguous revoke scope before accessing storage', async () => {
+  const missingOrg = routeEvent(undefined, 'DELETE');
+  const invalidId = { ...revokeEvent(), params: { identityId: 'invalid' } };
+  const ambiguousOrg = revokeEvent();
+  ambiguousOrg.url.searchParams.append('organizationId', ORG_A);
+  for (const event of [missingOrg, invalidId, ambiguousOrg, revokeEvent('invalid')]) {
+    await expect(unsubscribeRoute(event)).rejects.toMatchObject({ status: 400 });
+  }
+  expect(reads).not.toHaveBeenCalled();
+  expect(writes).not.toHaveBeenCalled();
+});
+
+it('preserves a newer enrollment after the owner and subscriber switch orgs', async () => {
+  fixtures.user_identities[0].provider = 'outlook';
+  fixtures.organization_members = fixtures.organization_members.map((member) =>
+    member.profile_id === OWNER_B ? { ...member, organization_id: ORG_A } : member,
+  );
+  const staleView = await (await listRoute(routeEvent())).json();
+  expect(staleView.available).toContainEqual({
+    identityId: ID_B,
+    organizationId: ORG_B,
+    subscribed: true,
+    revokeOnly: true,
+  });
+
+  const enroll = routeEvent({ identityId: ID_B });
+  expect(
+    (await subscribeRoute({ ...enroll, locals: { ...enroll.locals, orgId: ORG_A } })).status,
+  ).toBe(200);
+  const newEnrollment = {
+    identity_id: ID_B,
+    subscriber_profile_id: SUB,
+    organization_id: ORG_A,
+  };
+  expect(fixtures.identity_subscriptions).toContainEqual(newEnrollment);
+
+  writes.mockClear();
+  await expect(unsubscribeRoute(revokeEvent(ORG_B, ORG_A))).rejects.toMatchObject({ status: 409 });
+  expect(writes).not.toHaveBeenCalled();
+  expect((await unsubscribeRoute(revokeEvent(ORG_B, ORG_B))).status).toBe(200);
+  expect(fixtures.identity_subscriptions).toContainEqual(newEnrollment);
+
+  expect((await unsubscribeRoute(revokeEvent(ORG_A, ORG_A))).status).toBe(200);
+  expect(fixtures.identity_subscriptions).not.toContainEqual(newEnrollment);
+});
 
 it.each([paused, { gmail: true, calendar: false }, { gmail: false, calendar: true }])(
   'redacts and denies admission to the indivisible Google feed when availability is %j',
@@ -282,11 +344,11 @@ it.each([paused, { gmail: true, calendar: false }, { gmail: false, calendar: tru
     expect(page?.sharedIdentities).toEqual(listed.available);
     expect(listed.available).toEqual([
       expect.objectContaining({ identityId: 'id-other', provider: 'outlook' }),
-      { identityId: 'id-b', subscribed: true, revokeOnly: true },
+      { identityId: ID_B, organizationId: ORG_B, subscribed: true, revokeOnly: true },
     ]);
     const admin = await (await adminListRoute(routeEvent())).json();
     expect(admin.identities).toEqual([
-      { id: 'id-b', shareable: true, revokeOnly: true },
+      { id: ID_B, shareable: true, revokeOnly: true },
       expect.objectContaining({ id: 'id-other', provider: 'outlook' }),
       { id: 'id-new', shareable: true, revokeOnly: true },
     ]);
@@ -294,7 +356,7 @@ it.each([paused, { gmail: true, calendar: false }, { gmail: false, calendar: tru
       { ownerProfileId: OWNER_B, subscriberProfileId: SUB },
     ]);
 
-    for (const identityId of ['id-new', 'id-b', 'id-unshared']) {
+    for (const identityId of ['id-new', ID_B, 'id-unshared']) {
       await expect(subscribeRoute(routeEvent({ identityId }))).rejects.toMatchObject({
         status: 400,
       });
@@ -324,20 +386,20 @@ it('preserves scoped revoke, unshare and non-Google changes while Google is paus
     shareable: false,
   });
   const existingOtherSubscriber = {
-    identity_id: 'id-b',
+    identity_id: ID_B,
     subscriber_profile_id: STRANGER,
     organization_id: ORG_B,
   };
   fixtures.identity_subscriptions.push(existingOtherSubscriber);
   const initialIdentity = { ...fixtures.user_identities[0] };
-  expect((await unsubscribeRoute(routeEvent(undefined, 'DELETE'))).status).toBe(200);
+  expect((await unsubscribeRoute(revokeEvent())).status).toBe(200);
   expect(fixtures.identity_subscriptions).toEqual([
     { identity_id: 'id-a', subscriber_profile_id: SUB, organization_id: ORG_A },
     existingOtherSubscriber,
   ]);
 
   expect(
-    (await adminRoute(routeEvent({ kind: 'shareable', identityId: 'id-b', shareable: false })))
+    (await adminRoute(routeEvent({ kind: 'shareable', identityId: ID_B, shareable: false })))
       .status,
   ).toBe(200);
   const { shareable, updated_at: updatedAt, ...stored } = fixtures.user_identities[0];
@@ -388,15 +450,17 @@ it.each(['google', 'outlook'])(
       locals: requestLocals,
       depends: vi.fn(),
     } as unknown as Parameters<typeof loadConnections>[0]);
-    const expected = [{ identityId: 'id-b', subscribed: true, revokeOnly: true }];
+    const expected = [
+      { identityId: ID_B, organizationId: ORG_B, subscribed: true, revokeOnly: true },
+    ];
     expect(page?.sharedIdentities).toEqual(expected);
     expect(await (await listRoute(routeEvent())).json()).toEqual({ available: expected });
-    await expect(subscribeRoute(routeEvent({ identityId: 'id-b' }))).rejects.toMatchObject({
+    await expect(subscribeRoute(routeEvent({ identityId: ID_B }))).rejects.toMatchObject({
       status: 400,
     });
     expect(writes).not.toHaveBeenCalled();
 
-    expect((await unsubscribeRoute(routeEvent(undefined, 'DELETE'))).status).toBe(200);
+    expect((await unsubscribeRoute(revokeEvent())).status).toBe(200);
     expect(fixtures.identity_subscriptions).toEqual([
       { identity_id: 'id-a', subscriber_profile_id: SUB, organization_id: ORG_A },
     ]);
@@ -413,7 +477,7 @@ it('keeps an eligible inbox visible without projecting its subscription from ano
 it('surfaces an atomic cleanup failure and accepts retry before reshare', async () => {
   fixtures.user_identities[0].provider = 'outlook';
   const unshare = () =>
-    adminRoute(routeEvent({ kind: 'shareable', identityId: 'id-b', shareable: false }));
+    adminRoute(routeEvent({ kind: 'shareable', identityId: ID_B, shareable: false }));
   const originalIdentity = structuredClone(fixtures.user_identities[0]);
   const originalSubscriptions = structuredClone(fixtures.identity_subscriptions);
 
@@ -425,8 +489,7 @@ it('surfaces an atomic cleanup failure and accepts retry before reshare', async 
   cleanupError = undefined;
   expect((await unshare()).status).toBe(200);
   expect(
-    (await adminRoute(routeEvent({ kind: 'shareable', identityId: 'id-b', shareable: true })))
-      .status,
+    (await adminRoute(routeEvent({ kind: 'shareable', identityId: ID_B, shareable: true }))).status,
   ).toBe(200);
   expect(fixtures.identity_subscriptions).toEqual([originalSubscriptions[1]]);
   expect(fixtures.user_identities[0]).toEqual({

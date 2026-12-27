@@ -14,7 +14,12 @@
     busy = s.identityId;
     try {
       const res = s.subscribed
-        ? await fetch(`/api/shared-identities/${s.identityId}`, { method: 'DELETE' })
+        ? await fetch(
+            `/api/shared-identities/${encodeURIComponent(s.identityId)}?${new URLSearchParams({
+              organizationId: s.organizationId,
+            })}`,
+            { method: 'DELETE' },
+          )
         : await fetch('/api/shared-identities', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },

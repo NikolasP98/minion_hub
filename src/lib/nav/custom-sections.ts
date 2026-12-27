@@ -83,11 +83,18 @@ export function reservedSectionSlugs(): ReadonlySet<string> {
   return reserved;
 }
 
+/** Behind a per-organization release switch and holding salaries: no alias, no page grant (spec 214). */
+const NOT_ALIASABLE = new Set(['/finances/result']);
+
 /** Static in-app screens an alias page may point at. */
 export function aliasableTargets(): { pattern: string; title: string }[] {
   const pub = new Set<string>(PUBLIC_ROUTE_PATTERNS);
   return SCREEN_DESIGN_MANIFEST.filter(
-    (r) => !r.pattern.includes('[') && !pub.has(r.pattern) && !NON_APP_TARGETS.test(r.pattern),
+    (r) =>
+      !r.pattern.includes('[') &&
+      !pub.has(r.pattern) &&
+      !NON_APP_TARGETS.test(r.pattern) &&
+      !NOT_ALIASABLE.has(r.pattern),
   ).map((r) => ({ pattern: r.pattern, title: r.title() }));
 }
 

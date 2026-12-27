@@ -1,3 +1,4 @@
+import '$server/test-utils/stock-work-unit-boundary';
 /**
  * `unscheduleVisit` — "Desagendar" on the calendar's event context menu (owner
  * ask 2026-10-10). What is under test is the TRANSACTION BOUNDARY: the paid
@@ -17,6 +18,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('./scheduling-slots.service', () => ({ serviceRulesOf: () => undefined }));
 vi.mock('$server/events/emit', () => ({ emitHubEvent: async () => {} }));
 vi.mock('./stock-accruals.service', () => ({
+  planBookingAccrualSnapshotInTx: async () => [],
   accrueConsumption: async () => 0,
   accrualSummaryForSources: async () => [],
   releaseAccruals: (ctx: unknown, source: string, sourceId: string) =>

@@ -36,6 +36,7 @@ function googleSharedFeedAvailable(): boolean {
 export type AvailableSharedIdentity =
   | {
       identityId: string;
+      organizationId: string;
       subscribed: true;
       revokeOnly: true;
     }
@@ -135,6 +136,7 @@ export async function listAvailableSharedIdentities(
     ...visible,
     ...Array.from(activeSubscriptions, (identityId) => ({
       identityId,
+      organizationId: orgId,
       subscribed: true as const,
       revokeOnly: true as const,
     })),
@@ -163,16 +165,18 @@ export async function subscribeToIdentity(
   if (error) throw error;
 }
 
-/** Unsubscribe the current user from a shared identity. Scoped to the caller. */
+/** Unsubscribe the current user from a shared identity in the authorized active org. */
 export async function unsubscribeFromIdentity(
   subscriberProfileId: string,
   identityId: string,
+  orgId: string,
 ): Promise<void> {
   const { error } = await supabaseAdmin()
     .from('identity_subscriptions')
     .delete()
     .eq('subscriber_profile_id', subscriberProfileId)
-    .eq('identity_id', identityId);
+    .eq('identity_id', identityId)
+    .eq('organization_id', orgId);
   if (error) throw error;
 }
 

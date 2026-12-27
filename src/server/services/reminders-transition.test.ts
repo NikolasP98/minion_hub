@@ -1,3 +1,4 @@
+import '$server/test-utils/stock-work-unit-boundary';
 /**
  * Spec 116 slice 5 + spec 139 S1 — what the reply scan does with a client's answer.
  * A "no" never cancels: it opens a reconfirmation case and the booking keeps its status.

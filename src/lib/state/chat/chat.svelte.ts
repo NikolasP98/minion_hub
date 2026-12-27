@@ -195,6 +195,7 @@ export function ensureAgentChat(agentId: string): AgentChatState {
       loading: false,
       inputText: '',
       lastError: null,
+      stoppedWithoutAnswer: false,
       liveTools: [],
       liveActivity: null,
     };

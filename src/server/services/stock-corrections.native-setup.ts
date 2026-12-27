@@ -51,15 +51,19 @@ export async function openCorrectionNativeChild(): Promise<CorrectionNativeChild
       /^CREATE SCHEMA public;$/m,
       'CREATE SCHEMA IF NOT EXISTS public;',
     );
-    const restore = spawnSync(
-      'psql',
-      ['-X', '-v', 'ON_ERROR_STOP=1', '--single-transaction', url.href],
-      {
-        input: `SET ROLE supabase_admin;\n${baseline}\nRESET ROLE;\n`,
-        encoding: 'utf8',
-        timeout: 120_000,
+    const restore = spawnSync('psql', ['-X', '-v', 'ON_ERROR_STOP=1', '--single-transaction'], {
+      input: `SET ROLE supabase_admin;\n${baseline}\nRESET ROLE;\n`,
+      encoding: 'utf8',
+      timeout: 120_000,
+      env: {
+        PATH: process.env.PATH ?? '',
+        PGHOST: url.hostname,
+        PGPORT: url.port,
+        PGUSER: decodeURIComponent(url.username),
+        PGPASSWORD: decodeURIComponent(url.password),
+        PGDATABASE: url.pathname.slice(1),
       },
-    );
+    });
     if (restore.status !== 0)
       throw new Error(`baseline restore failed: ${restore.stderr.slice(-1500)}`);
     await owner.unsafe('REASSIGN OWNED BY supabase_admin TO minion_qc');
@@ -71,6 +75,10 @@ export async function openCorrectionNativeChild(): Promise<CorrectionNativeChild
     // Replay every committed migration newer than the baseline snapshot, in order, so the child has
     // the real current POS / scheduling / stock shape (same set CI's production runner applies).
     await applyMigrationsAfterBaseline(owner);
+    // Existing queue runtime shape, without replaying unrelated Pulse providers.
+    await owner.unsafe(
+      'alter table public.bg_jobs add column if not exists next_attempt_at bigint',
+    );
     // The role-simulation migration needs auth.sessions the fixture does not model; the audit writer only needs these two columns.
     await owner.unsafe(`alter table public.doc_audit_log
       add column if not exists simulation_role_key text,
@@ -89,7 +97,7 @@ async function ensureRole(owner: postgres.Sql, role: string, attrs: string) {
 
 /** Only the POS / scheduling / stock / authority shape this suite exercises; notification/pulse/crm migrations need a production-faithful auth boundary the fixture does not model. */
 const WANTED_MIGRATIONS =
-  /_(pos_|fin_product|fin_products_kind|sched_booking_products|stk_|retire_sellable|event_types_follow|operator_authority|stock_corrections|stock_checkpoints|record_lock_policy|record_locks_per_key)/;
+  /_(pos_|fin_product|fin_products_kind|sched_booking_products|stk_|retire_sellable|event_types_follow|operator_authority|stock_corrections|stock_checkpoints|stock_work_intents|record_lock_policy|record_locks_per_key)/;
 
 /** Files strictly newer than the baseline ledger version, ascending (includes the F7 bridge and F3 migrations). */
 export async function applyMigrationsAfterBaseline(owner: postgres.Sql): Promise<void> {
