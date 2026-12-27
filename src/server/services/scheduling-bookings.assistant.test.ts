@@ -1,3 +1,4 @@
+import '$server/test-utils/stock-work-unit-boundary';
 import { beforeAll, beforeEach, afterAll, describe, expect, it, vi } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
@@ -48,6 +49,7 @@ vi.mock('./custom-properties.service', () => ({
 }));
 vi.mock('$server/events/emit', () => ({ emitHubEvent: effects.emit }));
 vi.mock('./stock-accruals.service', () => ({
+  planBookingAccrualSnapshotInTx: async () => [],
   accrueConsumption: effects.accrual,
   accrualSummaryForSources: vi.fn(),
   releaseAccruals: vi.fn(),

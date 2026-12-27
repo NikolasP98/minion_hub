@@ -1,3 +1,4 @@
+import '$server/test-utils/stock-work-unit-boundary';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createMockDb } from '$server/test-utils/mock-db';
 
@@ -76,6 +77,7 @@ vi.mock('./stock.service', () => ({
 const resolveDefaultWarehouseMock = vi.fn<(ctx: unknown) => Promise<string | null>>();
 const restoreAfterSaleVoidMock = vi.fn(async (..._args: unknown[]) => undefined);
 vi.mock('./stock-accruals.service', () => ({
+  planBookingAccrualSnapshotInTx: async () => [],
   restoreAfterSaleVoid: (...args: unknown[]) => restoreAfterSaleVoidMock(...args),
   resolveDefaultWarehouse: (ctx: unknown) => resolveDefaultWarehouseMock(ctx),
   defaultWarehouseInTx: (_tx: unknown, orgId: string) =>

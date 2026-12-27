@@ -26,7 +26,7 @@ const CHILD_MARKER = 'minion-360-disposable:v1';
 export interface CompletionNativeChild {
   owner: postgres.Sql;
   /** A new single-connection client on the child (one per independent backend). */
-  connect(): postgres.Sql;
+  connect(options?: { prepare?: boolean }): postgres.Sql;
   close(): Promise<void>;
 }
 
@@ -38,13 +38,13 @@ export async function openCompletionNativeChild(): Promise<CompletionNativeChild
     const child = await openCorrectionNativeChild();
     return {
       owner: child.owner,
-      connect: () => postgres(child.url.href, clientOpts),
+      connect: (options) => postgres(child.url.href, { ...clientOpts, ...options }),
       close: () => child.close(),
     };
   }
   const port = Number(process.env.BOOKING_COMPLETION_PG_PORT ?? 5432);
-  const at = (database: string) =>
-    postgres({ host: socketDir, port, database, username: 'minion_qc', ...clientOpts });
+  const at = (database: string, options?: { prepare?: boolean }) =>
+    postgres({ host: socketDir, port, database, username: 'minion_qc', ...clientOpts, ...options });
   const controller = at('postgres');
   const name = `minion_qc_faces_completion_${randomBytes(16).toString('hex')}`;
   await controller.unsafe(`CREATE DATABASE ${name}`);
@@ -91,10 +91,16 @@ export async function openCompletionNativeChild(): Promise<CompletionNativeChild
       alter table public.profiles add column if not exists deletion_pending boolean not null default false`);
     await assertOperatorNativeAuthFixture(owner, identity);
     await applyMigrationsAfterBaseline(owner);
+    // The queue is exercised by prospective stock admission. Its existing
+    // 20261023010000 runtime column postdates this schema-only baseline;
+    // unrelated Pulse tables/providers are outside this native fixture.
+    await owner.unsafe(
+      'alter table public.bg_jobs add column if not exists next_attempt_at bigint',
+    );
     await owner.unsafe(`alter table public.doc_audit_log
       add column if not exists simulation_role_key text,
       add column if not exists simulation_generation uuid`);
-    return { owner, connect: () => at(name), close };
+    return { owner, connect: (options) => at(name, options), close };
   } catch (error) {
     await close();
     throw error;

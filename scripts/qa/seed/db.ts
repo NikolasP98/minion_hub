@@ -149,6 +149,7 @@ export const SEEDED_TABLES: readonly string[] = [
   'attachment_trash',
   'attachment_file_state',
   'bg_jobs',
+  'stock_work_intents',
   'fin_sync_jobs',
   'brains',
   'brain_documents',

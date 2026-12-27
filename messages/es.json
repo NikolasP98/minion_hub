@@ -1188,6 +1188,7 @@
   "chat_removeContext": "Eliminar contexto",
   "chat_reply": "Responder",
   "chat_retry": "Reintentar",
+  "chat_stoppedBeforeAnswer": "Se detuvo antes de responder. Envía tu mensaje de nuevo.",
   "chat_saveEdit": "Enviar edición",
   "chat_send": "Enviar",
   "chat_suggestions": "Sugerencias",
