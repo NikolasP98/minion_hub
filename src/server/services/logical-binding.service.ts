@@ -27,10 +27,23 @@ import type postgres from 'postgres';
 import { getPgClient } from '$server/db/pg-pool';
 import { toResolvedChannels, type HydrationItem } from './channel-projection';
 
-export type CutoverFamily = 'agents' | 'cron';
+export type CutoverFamily = 'agents' | 'cron' | 'pairing' | 'observations';
 export type CutoverMode = 'incumbent' | 'held' | 'canonical';
 export type BindingRefusalCode =
-  'not-placed' | 'family-incumbent' | 'family-held' | 'stale-cutover' | 'unknown-agent';
+  | 'not-placed'
+  | 'family-incumbent'
+  | 'family-held'
+  | 'stale-cutover'
+  | 'unknown-agent'
+  // Steps 2.4 and 2.5 (scoped-pairing.service.ts, org-observations.service.ts).
+  | 'unknown-channel'
+  | 'ambiguous-channel'
+  | 'stale-binding'
+  | 'unknown-request'
+  | 'stale-request'
+  | 'expired-request'
+  | 'code-mismatch'
+  | 'unverified-lineage';
 
 export class BindingRefusal extends Error {
   constructor(readonly code: BindingRefusalCode) {
@@ -56,6 +69,8 @@ export interface OrgBindingState {
 export interface BindingSnapshot {
   version: 2;
   gatewayId: string;
+  /** Families with a cutover record; a missing family is `incumbent`. */
+  families: Array<{ family: CutoverFamily; mode: CutoverMode; revision: number }>;
   orgs: OrgBindingState[];
   parked: Array<{ family: 'channel'; selector: string }>;
 }
@@ -113,7 +128,10 @@ export async function readBindingSnapshot(
       where gateway_id = ${gatewayId} order by org_id, job_id`;
       const revisions = await tx<{ org_id: string; revision: string }[]>`
       select org_id, revision from public.gateway_org_revision where gateway_id = ${gatewayId}`;
-      return { channels, agents, jobs, revisions };
+      const families = await tx<{ family: CutoverFamily; mode: CutoverMode; revision: string }[]>`
+      select family, mode, revision from public.gateway_family_cutover
+      where gateway_id = ${gatewayId} order by family`;
+      return { channels, agents, jobs, revisions, families };
     },
   );
 
@@ -173,6 +191,7 @@ export async function readBindingSnapshot(
   return {
     version: 2,
     gatewayId,
+    families: read.families.map((f) => ({ ...f, revision: Number(f.revision) })),
     orgs,
     parked: parkedKeys.sort().map((selector) => ({ family: 'channel' as const, selector })),
   };
@@ -200,7 +219,7 @@ export async function switchFamily(
   return Number(row.revision);
 }
 
-interface WriteScope {
+export interface WriteScope {
   /** Verified org of the caller (CoreCtx), never taken from the request body. */
   orgId: string;
   gatewayId: string;
@@ -208,7 +227,11 @@ interface WriteScope {
   cutoverRevision: number;
 }
 
-async function admitWrite(tx: postgres.TransactionSql, family: CutoverFamily, scope: WriteScope) {
+export async function admitWrite(
+  tx: postgres.TransactionSql,
+  family: CutoverFamily,
+  scope: WriteScope,
+) {
   // Placement is its own operator-written record, never the health lease. `for share`
   // makes a concurrent un-placement wait for this write.
   const [placed] = await tx`
@@ -224,7 +247,7 @@ async function admitWrite(tx: postgres.TransactionSql, family: CutoverFamily, sc
     throw new BindingRefusal('stale-cutover');
 }
 
-async function orgRevision(tx: postgres.TransactionSql, scope: WriteScope): Promise<number> {
+export async function orgRevision(tx: postgres.TransactionSql, scope: WriteScope): Promise<number> {
   // The revision triggers are deferred to commit; fire this transaction's pending bump now
   // (its only data row is already written and locked) so the caller gets its own revision.
   await tx`set constraints all immediate`;

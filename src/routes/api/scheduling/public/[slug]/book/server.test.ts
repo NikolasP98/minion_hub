@@ -11,6 +11,7 @@ vi.mock('$server/services/scheduling-public.service', () => ({
 
 vi.mock('$server/auth/rate-limit', () => ({ checkRateLimit: mocks.checkRateLimit }));
 
+import { PosError } from '$server/services/pos.service';
 import { POST } from './+server';
 
 const VALID_BODY = {
@@ -65,6 +66,14 @@ describe('POST /api/scheduling/public/[slug]/book', () => {
     utm_source: 'instagram',
     at: '2026-10-25T10:00:00.000Z',
   };
+
+  it('503s with the code when stock is busy for a moment', async () => {
+    mocks.publicBook.mockRejectedValueOnce(new PosError('busy', 'stock_busy'));
+    await expect(POST(makeEvent({}))).rejects.toMatchObject({
+      status: 503,
+      body: { code: 'stock_busy' },
+    });
+  });
 
   it('passes a valid attribution through to publicBook', async () => {
     await POST(makeEvent({ body: { ...VALID_BODY, attribution: ATTR } }));

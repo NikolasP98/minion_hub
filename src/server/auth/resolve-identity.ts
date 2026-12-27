@@ -334,8 +334,8 @@ export async function resolveIdentity(event: RequestEvent): Promise<IdentityReso
     path === '/api/agent-memories/ingest' ||
     path === '/api/agent-memories/recall' ||
     path === '/api/agent-memories/delete' ||
-    // gateway credential-resolve endpoints (return decrypted ADC; each handler
-    // additionally requires locals.serverId / admin / self — see the routes).
+    // Retired Google broker routes retain gateway authentication here.
+    // The handlers return 503 without resolving Google credentials.
     path === '/api/gateway/google-identities' ||
     path === '/api/gateway/google-adc' ||
     // on-the-fly CRM/finance analytics for the floating assistant; the handler

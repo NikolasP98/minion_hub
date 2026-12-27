@@ -10,7 +10,7 @@ import { readOrgChannelCatalog } from './crm-channels.service';
  */
 
 /** Phones in this module are matched on their last 9 digits (as the reply scan does). */
-const last9 = (raw: string): string => raw.replace(/\D/g, '').slice(-9);
+export const reminderTestPhoneSuffix = (raw: string): string => raw.replace(/\D/g, '').slice(-9);
 
 export const TEST_PHONES_MAX = 20;
 
@@ -33,8 +33,8 @@ export function testListAllows(
   to: string | null | undefined,
 ): boolean {
   if (!list?.length) return true;
-  const p = last9(to ?? '');
-  return p.length >= 8 && list.some((x) => last9(x) === p);
+  const p = reminderTestPhoneSuffix(to ?? '');
+  return p.length >= 8 && list.some((x) => reminderTestPhoneSuffix(x) === p);
 }
 
 export async function recipientAllowed(ctx: CoreCtx, to: string | null | undefined) {

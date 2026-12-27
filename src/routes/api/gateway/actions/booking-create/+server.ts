@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { SENSITIVE_FIELD_LEVEL } from '$lib/permissions';
 import { maskPii } from '$lib/pii';
 import { parseBody } from '$server/api/validate';
+import { throwIfStockBusy } from '../../../scheduling/_errors';
 import { requireAssistantCapability } from '../../_shared/action-auth';
 import {
   BookingConflictError,
@@ -88,6 +89,7 @@ export const POST: RequestHandler = async ({ locals, url, request }) => {
   } catch (e) {
     if (e instanceof SlotUnavailableError) throw error(409, 'slot unavailable');
     if (e instanceof BookingConflictError) throw error(409, e.message);
+    throwIfStockBusy(e);
     throw e;
   }
 };

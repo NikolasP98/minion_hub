@@ -39,6 +39,36 @@ function firstWithCount(lane: NativePostgresLane, minimum: number) {
 }
 
 describe('native PostgreSQL semantic report gate', () => {
+  it.each(['missing', 'renamed', 'skipped', 'duplicate'] as const)(
+    'rejects %s L1 semantic evidence',
+    (kind) => {
+      const report = completeReport('principal');
+      expect(assertNativePostgresReport('principal', report)).toEqual({
+        files: 2,
+        passed: 18,
+        skipped: 0,
+      });
+      const row = report.testResults.find((r) =>
+        r.name.endsWith('/gateway-session-authority.sql.integration.test.ts'),
+      );
+      if (!row) throw new Error('Missing L1 admission');
+      if (kind === 'missing') {
+        row.assertionResults.pop();
+        report.numTotalTests--;
+        report.numPassedTests--;
+      }
+      if (kind === 'renamed') row.assertionResults[0].fullName += ' renamed';
+      if (kind === 'skipped') row.assertionResults[0].status = 'pending';
+      if (kind === 'duplicate') row.assertionResults[1].fullName = row.assertionResults[0].fullName;
+      expect(() => assertNativePostgresReport('principal', report)).toThrow(
+        kind === 'renamed'
+          ? 'Native behavior missing'
+          : kind === 'duplicate'
+            ? 'Native fixture repeats'
+            : 'Native fixture incomplete',
+      );
+    },
+  );
   it.each(NATIVE_POSTGRES_LANES)('accepts the complete %s lane contract', (lane) => {
     const report = completeReport(lane);
     expect(assertNativePostgresReport(lane, report)).toEqual({

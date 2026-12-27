@@ -748,5 +748,10 @@
     "file": "src/server/services/org-data-version.ts",
     "calls": ["getCoreDb"],
     "class": "org-scoped"
+  },
+  {
+    "file": "src/server/services/stock-work-jobs.service.ts",
+    "calls": ["getCoreDb"],
+    "class": "cross-org-by-design"
   }
 ]
