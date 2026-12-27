@@ -16,6 +16,7 @@ import { randomUUID } from 'node:crypto';
 import {
   admitStockWorkInTx,
   closeVoidedSaleStockWorkInTx,
+  refuseStockBusy,
   settleStockWorkInTx,
 } from './stock-work-intents.service';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
@@ -1480,6 +1481,9 @@ export async function postTicketStockInTx(
   actor: Actor,
 ): Promise<{ entryId: string | null; stockWarning: StockWarning | null }> {
   const result = await postTicketStockBodyInTx(tx, ctx, guard, ticketId, actor);
+  // TODO(handoff): since #1678 a sale charged short keeps its warning after its stock is posted, so its
+  // stock work stays blocked until the sale is voided, and a stock cost correction refuses for that
+  // organization until then. minion-meta proposals/2026-12-27-hub-short-sale-keeps-stock-work-open.md
   await settleStockWorkInTx(
     tx,
     ctx,
@@ -2606,7 +2610,7 @@ export async function submitTicket(
     // A sale waiting on a closing shift fails after 5 s instead of stalling the pooled connection.
     await tx.execute(sql`set local lock_timeout = '5s'`);
     const serviceChangeGuard = input.lines.some((line) => line.bookingServiceChange)
-      ? await lockStockWrite(tx, ctx)
+      ? await lockStockWrite(tx, ctx).catch(refuseStockBusy)
       : null;
     const lockedSettings = await getPosSettingsInTx(tx, ctx.tenantId);
     if (input.paymentPolicyRevision !== lockedSettings.paymentPolicyRevision)

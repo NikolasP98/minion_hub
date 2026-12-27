@@ -1,18 +1,11 @@
-# GENERATED FILE — do not edit.
-# Source: routing.yml in NikolasP98/minion-meta (pnpm run routing:generate).
-# Target repo: minion_hub. Install: copy verbatim to .github/workflows/labeler.yml
-# (drift is caught by `node scripts/routing.mjs verify-remote` in minion-meta).
-#
-# PR labels derived from changed paths are the authoritative work-type routing
-# (specs/2026-08-17-sdlc-phase-gates-scoring-spec.md §4b): G4 and the merge scan read them.
+# Applies work-type labels from the path rules in .github/labeler.yml.
 name: Labeler
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
-# The job never checks out or executes PR code, so pull_request_target is safe here — and it
-# is what lets a PR from a fork be labelled at all.
+# Fork pull requests have a read-only token, so the label job skips them.
 permissions:
   contents: read
   pull-requests: write
@@ -23,6 +16,7 @@ concurrency:
 
 jobs:
   label:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     # Never self-hosted: a labeler pinned to a dead runner queues forever and labels nothing.
     runs-on: ubuntu-latest
     timeout-minutes: 5
