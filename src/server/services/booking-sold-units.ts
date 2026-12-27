@@ -22,8 +22,8 @@ import { consumptionToStockQty, round4 } from './stock.logic';
 
 export interface SoldUnits {
   units: number;
-  /** itemId → consumption quantity already issued for this sale: by its other
-   *  appointments, or with the sale itself. */
+  /** itemId → consumption quantity already used for this sale: by its other
+   *  appointments (posted or still waiting for stock), or with the sale itself. */
   usedElsewhere: Record<string, number>;
 }
 
@@ -35,7 +35,11 @@ async function soldUnitsInTx(
   tx: CoreTx,
   ctx: CoreCtx,
   booking: { id: string; productId: string },
-): Promise<(SoldUnits & { issuedAtSale: boolean }) | null> {
+): Promise<{
+  units: number;
+  issuedAtSale: boolean;
+  used: { itemId: string; qty: number; slack: number }[];
+} | null> {
   const orgId = ctx.tenantId;
   const [own] = await tx
     .select({ lineId: followedLine })
@@ -75,13 +79,16 @@ async function soldUnitsInTx(
     .select({
       itemId: stkEntryLines.itemId,
       qty: sql<number>`sum(${stkEntryLines.qty} * coalesce(nullif(${stkItems.unitsPerStockUom}, 0), 1))::float8`,
+      /** What rounding each stored stock quantity to four decimals can move `qty` by. */
+      slack: sql<number>`sum(0.00005 * coalesce(nullif(${stkItems.unitsPerStockUom}, 0), 1))::float8`,
     })
     .from(schedBookings)
     .innerJoin(
       stkEntries,
       and(
         eq(stkEntries.orgId, orgId),
-        eq(stkEntries.status, 'submitted'),
+        // A draft waits for stock and posts later (same rule as `findEntryBySourceInTx`).
+        ne(stkEntries.status, 'cancelled'),
         sql`${stkEntries.metadata} ->> 'source' = 'booking'`,
         sql`${stkEntries.metadata} ->> 'sourceId' = ${schedBookings.id}::text`,
       ),
@@ -111,14 +118,7 @@ async function soldUnitsInTx(
     !charging.length &&
     (await Promise.all(lines.map((s) => lineIssuedAtSaleInTx(tx, ctx, s, s.line)))).some(Boolean);
   if (units === 1 && !used.length && !issuedAtSale) return null;
-  return {
-    units,
-    issuedAtSale,
-    // Two decimals: the stored stock quantity is rounded, so ⅓ of a box of 3 reads back as 0.9999.
-    usedElsewhere: Object.fromEntries(
-      used.map((u) => [u.itemId, Math.round(Number(u.qty) * 100) / 100]),
-    ),
-  };
+  return { units, issuedAtSale, used };
 }
 
 const same = (a: number, b: number) => Math.abs(a - b) < 0.0001;
@@ -149,7 +149,18 @@ export async function proposeSoldUnitsInTx(
       )
     ).map((r) => [r.itemId, Number(r.qtyConsumption)]),
   );
-  const { units, issuedAtSale, usedElsewhere } = sold;
+  const { units, issuedAtSale } = sold;
+  const usedElsewhere = Object.fromEntries(
+    sold.used.map(({ itemId, qty, slack }) => {
+      // 10 of a box of 300 is stored as 0.0333 and reads back as 9.99: within that rounding, it was 10.
+      const perUnit = recipe.get(itemId);
+      const whole = perUnit ? Math.round(qty / perUnit) * perUnit : qty;
+      return [
+        itemId,
+        Math.abs(qty - whole) <= slack ? round4(whole) : Math.round(qty * 1000) / 1000,
+      ];
+    }),
+  );
   if (issuedAtSale)
     for (const [itemId, perUnit] of recipe) usedElsewhere[itemId] = round4(perUnit * units);
   const left = (itemId: string, perUnit: number) =>

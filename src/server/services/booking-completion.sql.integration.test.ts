@@ -709,6 +709,54 @@ describe('a completion proposes the quantity sold against PostgreSQL', () => {
     expect((await proposed(w)).n).toEqual([2]);
   });
 
+  it('units on a visit whose movement is still a draft count as used, once', async () => {
+    const w = await world();
+    const sale = await chargeOnSale(w, true, 2);
+    const again = await sibling(w, sale.lineId);
+    const stock = (qty: number) =>
+      owner`update public.stk_bins set qty = ${qty} where org_id = ${w.org} and item_id = ${w.A}`;
+    const oneLeft = { n: [1], sold: { units: 2, usedElsewhere: { [w.A]: 1 } } };
+    await stock(0);
+    await confirmAs(again, 1);
+    expect(await proposed(w)).toEqual(oneLeft);
+    // Undone, the draft no longer counts.
+    expect((await scheduling.DELETE(event(again, 'DELETE'))).status).toBe(200);
+    expect((await proposed(w)).n).toEqual([2]);
+    await confirmAs(w, 1);
+    expect((await facts(w)).entries).toEqual(['draft']);
+    expect(await proposed(again)).toEqual(oneLeft);
+    await stock(10);
+    await confirmAs(again, 1);
+    const p = await preview(w);
+    const retry = await scheduling.POST(
+      event(w, 'POST', { completionRevision: p?.completionRevision }),
+    );
+    expect(retry.status).toBe(200);
+    expect(await binQty(w)).toBe(8);
+    // Posting the draft did not count it a second time.
+    expect((await proposed(again)).sold).toEqual(oneLeft.sold);
+    expect((await proposed(await sibling(w, sale.lineId))).sold?.usedElsewhere).toEqual({
+      [w.A]: 2,
+    });
+  });
+
+  it.each([
+    ['0.125 per service', 0.125, 1],
+    ['10 per service from a box of 300', 10, 300],
+  ])('small quantities keep their exact remainder: %s', async (_case, perUnit, unitsPerBox) => {
+    const w = await world();
+    await owner`update public.stk_items set units_per_stock_uom = ${unitsPerBox}, consumption_uom = 'u' where id = ${w.A}`;
+    await owner`update public.stk_consumption set qty_per_unit = ${perUnit} where org_id = ${w.org} and fin_product_id = ${w.PA}`;
+    await accrueConsumption(w.ctx, { source: 'booking', sourceId: w.booking, finProductId: w.PA });
+    const sale = await chargeOnSale(w, true, 2);
+    const again = await sibling(w, sale.lineId);
+    await confirmAs(w, perUnit);
+    expect(await proposed(again)).toEqual({
+      n: [perUnit],
+      sold: { units: 2, usedElsewhere: { [w.A]: perUnit } },
+    });
+  });
+
   it('an edited sale is followed; a void sale, another service, an instalment or a package session is not', async () => {
     const w = await world();
     const { ticketId, lineId } = await chargeOnSale(w, true, 2);

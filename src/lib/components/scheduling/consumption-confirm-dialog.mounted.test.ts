@@ -342,7 +342,7 @@ describe('a sale of more than one unit', () => {
       fetcher,
     });
     await view.findByText('Sold: 2');
-    view.getByText('Already issued for this sale: 1 unit');
+    view.getByText('Already used for this sale: 1 unit');
     const qty = view.getByRole('spinbutton', { name: 'Filler' }) as HTMLInputElement;
     expect(qty.value).toBe('1');
     await fireEvent.input(qty, { target: { value: '2' } });

@@ -273,7 +273,7 @@ export function previewCompletion(ctx: CoreCtx, bookingId: string, opts: { stock
         show && !f.saleMark
           ? f.defaults.map((d) => ({ ...displayRow(d), qtyPerUnit: Number(d.qtyPerUnit) }))
           : [],
-      /** Set when the sale changed the proposed quantities: units sold, and what it already issued. */
+      /** Set when the sale changed the proposed quantities: units sold, and what was already used. */
       sold: show ? f.sold : null,
       ...(show && f.checkpoints ? { checkpoints: f.checkpoints } : {}),
       /** Stock is visible and this service has nothing to deduct: no reservation and no recipe. */

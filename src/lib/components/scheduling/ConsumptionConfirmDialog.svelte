@@ -28,7 +28,7 @@
    *
    * A member charged with more than one unit (`sold`) already comes with its
    * quantities following the sale; the dialog says so ("Sold: 2") and shows
-   * what that sale already issued for another appointment.
+   * what another appointment of that sale already used.
    *
    * A member the server reports as `noRecipe` (stock visible, nothing reserved,
    * no recipe on its service) is named with a link to its catalog entry:
@@ -320,16 +320,16 @@
           {/if}
           {#each memberRows as r (r.itemId)}
             {@const gMax = maxOf(r)}
-            {@const issued = memberSold?.usedElsewhere[r.itemId]}
+            {@const used = memberSold?.usedElsewhere[r.itemId]}
             <div class="line">
               <div class="line-text">
                 <span class="line-name">{r.itemName}</span>
                 <span class="t-caption"
                   >{m.sched_complete_expected({ qty: r.expected, unit: unitOf(r) })}</span
                 >
-                {#if issued}
+                {#if used}
                   <span class="t-caption"
-                    >{m.sched_complete_sold_issued({ qty: issued, unit: unitOf(r) })}</span
+                    >{m.sched_complete_sold_used({ qty: used, unit: unitOf(r) })}</span
                   >
                 {/if}
               </div>
