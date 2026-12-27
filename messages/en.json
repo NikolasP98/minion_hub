@@ -3940,6 +3940,7 @@
   "pos_void_action": "Void sale",
   "pos_void_money_question": "What happened to the money?",
   "pos_void_paid_with": "Paid with {payments}",
+  "pos_void_credit_hint": "The client credit used goes back to the client's balance whatever you choose. Do not hand over cash for that part.",
   "pos_void_returned": "It was returned to the client",
   "pos_void_returned_help": "The refund is recorded in your open till.",
   "pos_void_credit": "It stays as credit for the client",

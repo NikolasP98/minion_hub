@@ -3940,6 +3940,7 @@
   "pos_void_action": "Anular venta",
   "pos_void_money_question": "¿Qué pasó con el dinero?",
   "pos_void_paid_with": "Pagado con {payments}",
+  "pos_void_credit_hint": "El saldo a favor que se usó vuelve al saldo del cliente, elijas lo que elijas. No entregues efectivo por esa parte.",
   "pos_void_returned": "Se devolvió al cliente",
   "pos_void_returned_help": "La devolución se registra en tu caja abierta.",
   "pos_void_credit": "Queda como saldo a favor del cliente",

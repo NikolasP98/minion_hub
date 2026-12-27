@@ -122,6 +122,7 @@ import {
   markNeverArrivedInTx,
   moneyReturnedInTx,
   neverArrivedMark,
+  outsideMoneyMinor,
   paymentArrived,
 } from './pos/never-arrived';
 import { emitHubEvent } from '$server/events/emit';
@@ -426,6 +427,9 @@ async function closeShiftRowInTx(
   const tookCash = methods.some((m) => m.takesTendered && Object.hasOwn(byMethod, m.id));
   const counted = { ...input.counted };
   // Nobody counts a card or a transfer: the register's own total is the count.
+  // TODO(handoff): a refund of an earlier till's sale can leave such a method below zero.
+  // `checkedShift` then refuses the negative count, so this till cannot close until a new
+  // sale covers it. See minion-meta proposals/2026-12-24-hub-void-credit-open-ends.md.
   for (const method of methods)
     if (input.countedFromExpected || !method.takesTendered || !tookCash)
       counted[method.id] = expected[method.id] ?? 0;
@@ -3177,11 +3181,14 @@ export async function voidTicket(
         }));
       if (rows.length) await tx.insert(posPayments).values(rows);
     }
-    // TODO(handoff): a payment made WITH client credit is already given back by the
-    // ledger reversal above, so "credit" returns it twice. Leave such payments out of
-    // this total. See minion-meta proposals/2026-12-23-hub-till-void-followups.md item 1.
+    // Only money from outside becomes new credit: the ledger reversal above already
+    // gave back the credit this sale spent.
     if (refund === 'credit' && !refunded) {
-      const total = original.reduce((sum, p) => sum + storedMoneyMinor(p.amount), 0n);
+      const { methods } = await getPosSettingsInTx(tx, ctx.tenantId, { lock: false });
+      const spent = ledgerRows
+        .filter((e) => e.kind === 'redemption')
+        .reduce((sum, e) => sum - storedMoneyMinor(e.amount), 0n);
+      const total = outsideMoneyMinor(payments, original, spent, methods);
       if (total > 0n)
         await addLedgerEntryInTx(
           tx,
@@ -3287,6 +3294,8 @@ export async function changePaymentMethod(
   requirePosCurrency(settings.currency);
   const target = settings.methods.find((method) => method.id === input.method && method.enabled);
   if (!target) throw new PosError('unknown or disabled payment method', 'invalid_method');
+  // TODO(handoff): moving a payment to or from client credit does not move the client's
+  // credit. See minion-meta proposals/2026-12-24-hub-void-credit-open-ends.md.
   const reason = input.reason.trim();
   if (!reason) throw new PosError('a reason is required', 'invalid_method');
 

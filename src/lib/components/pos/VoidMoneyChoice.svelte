@@ -46,6 +46,9 @@
 <fieldset class="money">
   <legend class="t-label">{m.pos_void_money_question()}</legend>
   <p class="t-caption">{m.pos_void_paid_with({ payments: paid })}</p>
+  {#if sale.payments.some((p) => p.storedValue)}
+    <p class="t-caption">{m.pos_void_credit_hint()}</p>
+  {/if}
   {@render arrivedOptions(`${uid}-money`, answer.outcome, (v) => (answer.outcome = v))}
   {#if candidates.length}
     <Radio

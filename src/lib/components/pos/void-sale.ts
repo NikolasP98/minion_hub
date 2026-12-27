@@ -18,7 +18,7 @@ export interface SaleFacts {
   currency: string;
   void: boolean;
   hasClient: boolean;
-  /** A SUNAT receipt that is accepted or on its way. */
+  /** A real SUNAT receipt that is accepted or on its way. */
   receipt: string | null;
   payments: SalePayment[];
 }
@@ -55,7 +55,7 @@ export interface TicketDetail {
     paidAt: string | Date;
     metadata: unknown;
   }[];
-  emissions: { serie: string; correlativo: number; status: string }[];
+  emissions: { serie: string; correlativo: number; status: string; environment: string }[];
   methods: { id: string; label: string; storedValue: boolean }[];
 }
 
@@ -79,7 +79,10 @@ export function saleFacts(detail: TicketDetail): SaleFacts {
       },
     ];
   });
-  const receipt = detail.emissions.find((e) => e.status === 'accepted' || e.status === 'pending');
+  // A test-environment receipt has no legal effect.
+  const receipt = detail.emissions.find(
+    (e) => e.environment !== 'beta' && (e.status === 'accepted' || e.status === 'pending'),
+  );
   return {
     id: detail.ticket.id,
     humanId: detail.ticket.humanId,

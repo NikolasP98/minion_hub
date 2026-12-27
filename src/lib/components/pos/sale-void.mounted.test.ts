@@ -24,6 +24,7 @@ const sale = (payments: Payment[], over: Record<string, unknown> = {}) => ({
 });
 const PLIN = { id: 'p1', method: 'plin', amount: '100.00' };
 const CARD = { id: 'p2', method: 'card', amount: '40.00' };
+const CREDIT = { id: 'p3', method: 'credit', amount: '100.00' };
 
 let detail: ReturnType<typeof sale>;
 let answer: () => Response | Promise<Response>;
@@ -106,7 +107,7 @@ it('mixed payment: names the one that never arrived and asks about the rest', as
 });
 
 it('client credit is never offered as the missing payment', async () => {
-  await openDialog([{ id: 'p3', method: 'credit', amount: '100.00' }]);
+  await openDialog([CREDIT]);
   expect(screen.queryByLabelText(new RegExp(m.pos_void_never_arrived()))).toBeNull();
 });
 
@@ -118,11 +119,29 @@ it('without a client, credit cannot be chosen and the dialog says why', async ()
   expect(screen.getByText(m.pos_void_credit_no_client())).toBeTruthy();
 });
 
-it('says that an active receipt needs its own step', async () => {
+it('says that an active receipt needs its own step, but not a test one', async () => {
+  const receipt = { serie: 'B001', correlativo: 7, status: 'accepted', environment: 'prod' };
+  const test = { ...receipt, correlativo: 6, environment: 'beta' };
+  const note = (n: number) => screen.queryByText(m.pos_void_receipt_note({ receipt: `B001-${n}` }));
   detail = sale([PLIN]);
-  detail.emissions = [{ serie: 'B001', correlativo: 7, status: 'accepted' }];
+  detail.emissions = [test, receipt];
+  const view = render(SaleVoidDialog, { open: true, tickets: [{ id: 't1' }], onvoided });
+  await screen.findByText(m.pos_void_money_question());
+  expect(note(7)).toBeTruthy();
+  view.unmount();
+  detail.emissions = [test];
   render(SaleVoidDialog, { open: true, tickets: [{ id: 't1' }], onvoided });
-  expect(await screen.findByText(m.pos_void_receipt_note({ receipt: 'B001-7' }))).toBeTruthy();
+  await screen.findByText(m.pos_void_money_question());
+  expect(note(6)).toBeNull();
+});
+
+it.each([
+  ['all credit', [CREDIT], true],
+  ['part credit', [PLIN, CREDIT], true],
+  ['no credit', [PLIN, CARD], false],
+])('%s: says that credit used always goes back to the balance', async (_, payments, shown) => {
+  await openDialog(payments);
+  expect(!!screen.queryByText(m.pos_void_credit_hint())).toBe(shown);
 });
 
 it('a failed void stays open, says why and can be tried again', async () => {

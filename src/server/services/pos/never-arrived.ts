@@ -10,6 +10,7 @@ import {
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { recordAuditInTx } from '../activity.service';
 import { PosError } from './errors';
+import { storedMoneyMinor } from './money';
 import { isTicketPeriodLocked } from './period-locks';
 import { getPosSettingsInTx } from './settings';
 
@@ -35,7 +36,13 @@ export function neverArrivedMark(payment: { metadata: unknown }): NeverArrivedMa
   return (payment.metadata as { neverArrived?: NeverArrivedMark } | null)?.neverArrived ?? null;
 }
 
-type RowMeta = { kind?: string; correctionOf?: string; voidOf?: string } | null;
+type RowMeta = {
+  kind?: string;
+  correctionOf?: string;
+  voidOf?: string;
+  changedFrom?: string;
+  soldWith?: string;
+} | null;
 const meta = (payment: { metadata: unknown }) => payment.metadata as RowMeta;
 
 /** The chosen original payments plus the rows that moved them to another method. */
@@ -56,6 +63,35 @@ export function isStoredValue(
 ): boolean {
   const policy = methods.find((m) => m.id === method);
   return policy ? policy.drawsOnCredit !== false : method === 'credit';
+}
+
+/**
+ * The money from outside among the payments that arrived, for a sale that spent
+ * `spent` of the client's credit. The ledger decides: a payment's method, and what
+ * that method means, can change after the sale.
+ */
+export function outsideMoneyMinor(
+  all: PosPayment[],
+  arrived: PosPayment[],
+  spent: bigint,
+  methods: readonly { id: string; drawsOnCredit: boolean | null }[],
+): bigint {
+  const sum = (rows: PosPayment[]) => rows.reduce((s, p) => s + storedMoneyMinor(p.amount), 0n);
+  const atLeast = sum(arrived) - spent;
+  // Equal to `atLeast` unless a payment never arrived. Then the ledger cannot tell
+  // which one the credit paid, so the method at the sale does, within the ledger's limit.
+  const outside = sum(all) - spent;
+  const known = sum(
+    arrived.filter((p) => {
+      const soldWith = meta(p)?.soldWith ?? meta(p)?.changedFrom ?? p.method;
+      return (
+        meta(p)?.kind !== 'correction' &&
+        methods.find((m) => m.id === soldWith)?.drawsOnCredit === false
+      );
+    }),
+  );
+  const byMethod = known < outside ? known : outside;
+  return atLeast > byMethod ? atLeast : byMethod;
 }
 
 /** Refuses before anything is written. Store credit is the clinic's own money:
