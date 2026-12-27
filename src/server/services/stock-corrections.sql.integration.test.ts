@@ -27,6 +27,7 @@ import {
 import {
   createEntry,
   submitEntry,
+  itemOnHandInfo,
   rebuildBins,
   lockStockWrite,
   createEntryInTx,
@@ -2033,5 +2034,38 @@ describe('stock corrections against PostgreSQL', () => {
     await gate.done;
     await flag;
     expect(await refusal(attempt())).toBe('forbidden');
+  });
+
+  it('the on-hand total names stock outside the default warehouse, one row per item', async () => {
+    const wd = await world();
+    const ctx = ctxFor(wd.org, wd.boss);
+    const [main] =
+      await owner`select id from public.stk_warehouses where org_id=${wd.org} and is_default`;
+    const [loans] =
+      await owner`insert into public.stk_warehouses(org_id,name) values (${wd.org},'Loans') returning id`;
+    const move = await createEntry(
+      ctx,
+      {
+        type: 'transfer',
+        lines: [{ itemId: wd.M, qty: 1, fromWarehouseId: main.id, toWarehouseId: loans.id }],
+      },
+      actorOf(wd.boss),
+    );
+    await submitEntry(ctx, move.id, actorOf(wd.boss));
+
+    const info = await itemOnHandInfo(ctx, main.id);
+    expect(info.get(wd.M)).toEqual({
+      qtyOnHand: 5,
+      value: 50,
+      elsewhere: [{ warehouse: 'Loans', qty: 1 }],
+    });
+    // Everything in the default warehouse: nothing to say.
+    expect(info.get(wd.L)).toEqual({ qtyOnHand: 5, value: 60, elsewhere: [] });
+    // No default warehouse given: the total alone, as the stock overview reads it.
+    expect((await itemOnHandInfo(ctx)).get(wd.M)).toEqual({
+      qtyOnHand: 5,
+      value: 50,
+      elsewhere: [],
+    });
   });
 });

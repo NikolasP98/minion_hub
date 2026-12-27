@@ -18,6 +18,7 @@ export interface GatewayVersionLabel {
 export function gatewayVersionLabel(
   version: string | null | undefined,
   channel: BuildChannel | null,
+  connected = true,
 ): GatewayVersionLabel | null {
   const real = version && version !== 'dev' ? version : null;
   if (!real && !channel) return null;
@@ -25,11 +26,13 @@ export function gatewayVersionLabel(
   const dev = channel === 'dev';
   return {
     text,
-    title: dev
-      ? m.sidebar_gatewayVersionDev({ version: text })
-      : channel === 'prd'
-        ? m.sidebar_gatewayVersionPrd({ version: text })
-        : text,
-    dev,
+    title: !connected
+      ? `${text} (${m.conn_notConnected()})`
+      : dev
+        ? m.sidebar_gatewayVersionDev({ version: text })
+        : channel === 'prd'
+          ? m.sidebar_gatewayVersionPrd({ version: text })
+          : text,
+    dev: connected && dev,
   };
 }

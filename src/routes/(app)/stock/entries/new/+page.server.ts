@@ -22,7 +22,7 @@ export const load: PageServerLoad = async ({ locals }) => {
     // One query for the whole org — `stk_bins` holds a row only for pairs that
     // have actually moved, so this is far smaller than items x warehouses, and
     // a missing pair is a genuine zero.
-    getBins(ctx),
+    getBins(ctx, { basis: 'operational' }),
   ]);
   // Only what the currency switcher needs — never the whole finance settings row.
   // Finance denied => PEN-only (the default settings row); USD lines then show "rate missing".

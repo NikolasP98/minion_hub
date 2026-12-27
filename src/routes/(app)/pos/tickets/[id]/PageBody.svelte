@@ -24,6 +24,7 @@
   import { swapOptions, type SwapCandidate } from '$lib/pos/swap-options';
   import { goto } from '$lib/navigation';
   import { page } from '$app/state';
+  import { shortageText, type SaleStockWarning } from '$lib/components/pos/stock-shortage';
   import {
     createSellChargeHandoff,
     dispatchSellChargeHandoff,
@@ -205,7 +206,8 @@
     if (source === 'post') swapping = null;
     await invalidate('pos:ticket');
   }
-  const stockWarning = $derived(t.stockWarning as object | null);
+  const stockWarning = $derived(t.stockWarning as SaleStockWarning | null);
+  const shortage = $derived(shortageText(stockWarning));
 
   // ── When a swap is not enough (meta spec 120, S5) ──
   // The app does the correction with the user: it voids the sale with the
@@ -485,7 +487,7 @@
         </DataTable>
         {#if stockWarning}
           <p class="t-caption stock-warn" role="status">
-            {m.pos_ticket_stock_warning()}
+            {shortage ? m.pos_stock_short({ items: shortage }) : m.pos_ticket_stock_warning()}
           </p>
         {/if}
       </section>

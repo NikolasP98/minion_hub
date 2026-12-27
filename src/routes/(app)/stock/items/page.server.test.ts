@@ -6,6 +6,11 @@ const h = vi.hoisted(() => ({
   listItems: vi.fn(() =>
     Promise.resolve([{ id: 'i1', name: 'Dysport', uom: 'UN', reorderLevel: null }]),
   ),
+  itemOnHandInfo: vi.fn(() =>
+    Promise.resolve(
+      new Map([['i1', { qtyOnHand: 51, value: 510, elsewhere: [{ warehouse: 'Loans', qty: 1 }] }]]),
+    ),
+  ),
   listTags: vi.fn(() => Promise.resolve([{ id: 't1', name: 'Tox', color: null, kind: 'manual' }])),
   getInheritedItemTags: vi.fn(() => Promise.resolve(new Map())),
 }));
@@ -19,7 +24,10 @@ vi.mock('$server/auth/dataset-ctx', () => ({
 vi.mock('$server/services/stock.service', () => ({
   listItems: h.listItems,
   itemSupplyInfo: () => Promise.resolve(new Map()),
-  itemOnHandInfo: () => Promise.resolve(new Map()),
+  itemOnHandInfo: h.itemOnHandInfo,
+}));
+vi.mock('$server/services/stock-accruals.service', () => ({
+  resolveDefaultWarehouse: () => Promise.resolve('w-default'),
 }));
 vi.mock('$server/services/stock.logic', () => ({
   isLowStock: () => false,
@@ -63,6 +71,16 @@ describe('/stock/items +page.server load', () => {
     expect(stock.tags).toEqual([]);
     expect(h.listTags).not.toHaveBeenCalled();
     expect(h.getInheritedItemTags).not.toHaveBeenCalled();
+  });
+
+  it('splits the total against the default warehouse without changing it', async () => {
+    const stock = await call();
+    expect(h.itemOnHandInfo).toHaveBeenCalledWith(expect.anything(), 'w-default');
+    expect((stock.items as unknown[])[0]).toMatchObject({
+      qtyOnHand: 51,
+      stockValue: 510,
+      qtyElsewhere: [{ warehouse: 'Loans', qty: 1 }],
+    });
   });
 
   it('all allowed: tags come through the crm handle', async () => {
