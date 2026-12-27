@@ -1,6 +1,9 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, render, waitFor } from '@testing-library/svelte';
+import { readFileSync } from 'node:fs';
+import { color as echartsColor } from 'echarts/core';
+import tokens from '@minion-stack/design-tokens/contract.json';
 
 const chart = vi.hoisted(() => ({ setOption: vi.fn(), resize: vi.fn(), dispose: vi.fn() }));
 vi.mock('echarts/core', async (importOriginal) => ({
@@ -39,4 +42,31 @@ it('renders valid gradient colours for CSS variables and hex inputs', async () =
   await waitFor(() => check('#654321', 101, 67, 33));
   await view.rerender({ bins: [1, 4, 2], color: '#abcdef', ariaLabel: 'Trend' });
   await waitFor(() => check('#abcdef', 171, 205, 239));
+});
+
+it('can fade every colour supplied by the current theme and agent palettes', () => {
+  const names = [
+    'accent',
+    'success-fg',
+    'purple',
+    'pink',
+    'cyan',
+    'warning-fg',
+    'emerald',
+    'danger-fg',
+  ];
+  const css = [
+    readFileSync('node_modules/@minion-stack/design-tokens/tokens.css', 'utf8'),
+    readFileSync('src/app.css', 'utf8'),
+  ].join('\n');
+  for (const name of names) {
+    const values = [...css.matchAll(new RegExp(`--color-${name}\\s*:\\s*([^;\\n}]+)`, 'g'))].map(
+      (match) => match[1].trim(),
+    );
+    expect(values.length).toBeGreaterThan(0);
+    for (const value of values) expect(echartsColor.modifyAlpha(value, 1 / 3)).toBeTruthy();
+  }
+  for (const option of Object.values(tokens.accentOptions)) {
+    expect(echartsColor.modifyAlpha(option.accent, 1 / 3)).toBeTruthy();
+  }
 });

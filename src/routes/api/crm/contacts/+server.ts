@@ -12,7 +12,7 @@ import {
   ROSTER_CAP,
   type RankFilters,
 } from '$server/services/crm-contacts.service';
-import { sanitizeContactFields } from '$lib/pii';
+import { CRM_PII_FIELD_KEYS, omitManualInstagramFields, sanitizeContactFields } from '$lib/pii';
 import { matchingAutoTagIds } from '$server/services/crm-scoring';
 import { ServerTiming } from '$lib/server/server-timing';
 import { loadCustomPropertyBundle } from '$server/services/custom-property-bundle.service';
@@ -144,25 +144,25 @@ export const POST: RequestHandler = async ({ locals, request }) => {
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401);
   const body = await parseBody(request, postSchema);
-  const keys = new Set([
-    'telefono',
-    'phone',
-    'celular',
-    'movil',
-    'whatsapp',
-    'tel',
-    'email',
-    'correo',
-    'mail',
-  ]);
+  const maskSensitive = await shouldMaskSensitive(locals, 'crm');
+  const storedFields = maskSensitive
+    ? omitManualInstagramFields(body.customFields ?? {})
+    : (body.customFields ?? {});
   const hasIdentity =
     body.displayName?.trim() ||
-    Object.entries(body.customFields ?? {}).some(
+    Object.entries(storedFields).some(
       ([key, value]) =>
-        keys.has(key.toLowerCase()) && typeof value === 'string' && value.trim().length > 0,
+        CRM_PII_FIELD_KEYS.has(key.toLowerCase()) &&
+        ((typeof value === 'string' && value.trim().length > 0) ||
+          (typeof value === 'number' && Number.isFinite(value))),
     );
-  if (!hasIdentity) throw error(400, 'Provide a name, phone number, or email address.');
-  const maskSensitive = await shouldMaskSensitive(locals, 'crm');
+  if (!hasIdentity)
+    throw error(
+      400,
+      maskSensitive
+        ? 'Provide a name, phone, email, or document number.'
+        : 'Provide a name, phone, email, document number, or Instagram handle.',
+    );
   const contact = await createContact(
     ctx,
     {

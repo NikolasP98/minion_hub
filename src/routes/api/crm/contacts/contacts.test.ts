@@ -240,16 +240,43 @@ describe('POST /api/crm/contacts (manual Instagram keys)', () => {
       }),
     } as unknown as Parameters<typeof POST>[0]);
 
+  it.each([
+    { instagram: 'synthetic_handle' },
+    { Instagram_Handle: 'synthetic_handle' },
+    { dni: '12345678' },
+    { DNI: 12345678 },
+    { telefono: 12345678 },
+  ])('accepts an identifying custom field and passes it through: %o', async (customFields) => {
+    mockCreateContact.mockResolvedValue({ id: 'c1', customFields });
+    expect((await post({ customFields })).status).toBe(201);
+    expect(mockCreateContact).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ customFields }),
+      expect.objectContaining({ canWriteSensitiveFields: true }),
+    );
+  });
+
+  it('does not create an empty contact when the only identity would be stripped', async () => {
+    mockShouldMask.mockResolvedValue(true);
+    await expect(post({ customFields: { instagram: 'synthetic_handle' } })).rejects.toMatchObject({
+      status: 400,
+      body: { message: 'Provide a name, phone, email, or document number.' },
+    });
+    expect(mockCreateContact).not.toHaveBeenCalled();
+  });
+
   it('requires a nonblank name, phone or email before creating a contact', async () => {
     mockCreateContact.mockResolvedValue({ id: 'c1', customFields: {} });
     for (const body of [
       {},
       { displayName: '  ', customFields: { email: '\t', telefono: ' ' } },
       { customFields: { district: 'x' } },
+      { customFields: { instagram: '  ', dni: null, phone: true } },
+      { customFields: { documento: { value: '12345678' } } },
     ]) {
       await expect(post(body)).rejects.toMatchObject({
         status: 400,
-        body: { message: 'Provide a name, phone number, or email address.' },
+        body: { message: 'Provide a name, phone, email, document number, or Instagram handle.' },
       });
       expect(mockCreateContact).not.toHaveBeenCalled();
     }
