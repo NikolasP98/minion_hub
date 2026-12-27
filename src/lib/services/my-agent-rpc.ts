@@ -1,3 +1,4 @@
+import { gateWorkspaceFeed, type WorkspaceAvailability } from './workspace-availability';
 /**
  * Typed RPC wrapper for `myAgent.*` gateway methods.
  *
@@ -121,7 +122,7 @@ export interface FeedTodayResponse {
  * @param limit   - max rows (gateway default 200, capped 1000)
  */
 export async function getFeedToday(
-  opts: { sinceMs?: number; limit?: number } = {},
+  opts: { sinceMs?: number; limit?: number; workspace?: WorkspaceAvailability } = {},
 ): Promise<FeedTodayResponse> {
   const params: Record<string, number> = {};
   if (opts.sinceMs !== undefined) params.sinceMs = opts.sinceMs;
@@ -131,8 +132,7 @@ export async function getFeedToday(
   // pullers) or a partial response can't crash the consumer.
   return {
     observations: res.observations ?? [],
-    calendarItems: res.calendarItems ?? [],
-    emailItems: res.emailItems ?? [],
+    ...gateWorkspaceFeed(res, opts.workspace),
     sinceMs: res.sinceMs ?? 0,
     total: res.total ?? res.observations?.length ?? 0,
   };

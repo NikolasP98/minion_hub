@@ -1,3 +1,4 @@
+import { requireGoogleWorkspace } from '$server/services/google-workspace-policy';
 import type { RequestHandler } from '@sveltejs/kit';
 import { json, error } from '@sveltejs/kit';
 import { getCoreDb } from '$server/db/pg-client';
@@ -18,6 +19,7 @@ import type { CoreCtx } from '$server/auth/core-ctx';
  * watcher doesn't retry a mailbox nobody has linked.
  */
 export const POST: RequestHandler = async ({ locals, request }) => {
+  requireGoogleWorkspace('gmail');
   if (!locals.serverId) throw error(401, 'gateway server token required');
 
   const body = (await request.json().catch(() => ({}))) as {
