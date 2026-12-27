@@ -18,11 +18,6 @@ set state = 'superseded', error = null, updated_at = now()
 from public.pos_tickets t
 where w.org_id = :'org' and w.source = 'pos' and w.state in ('pending','blocked')
   and t.org_id = w.org_id and t.id::text = w.source_id and t.status = 'void'
-  and not exists (
-    select from public.stk_entries e
-    where e.org_id = w.org_id and e.status = 'submitted'
-      and (e.id = t.stock_entry_id
-        or (e.metadata->>'source' = 'pos' and e.metadata->>'sourceId' = w.source_id))
-  )
+  and public.pos_sale_stock_is_back_v1(w.org_id, w.source_id)
 returning w.source_id, w.state;
 :finish;

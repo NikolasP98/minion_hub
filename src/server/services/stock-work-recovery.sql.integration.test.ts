@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import postgres from 'postgres';
@@ -48,10 +48,10 @@ vi.mock('./stock.service', async (original) => {
         throw new actual.StockError('fixture posting refusal', 'negative_stock');
       return actual.submitEntryInTx(...args);
     },
-    cancelEntry: (...args: Parameters<typeof actual.cancelEntry>) => {
+    cancelEntryInTx: (...args: Parameters<typeof actual.cancelEntryInTx>) => {
       if (boundary.refuseCancel)
         throw new actual.StockError('fixture cancellation refusal', 'period_locked');
-      return actual.cancelEntry(...args);
+      return actual.cancelEntryInTx(...args);
     },
   };
 });
@@ -766,7 +766,8 @@ describe.skipIf(Boolean(childDatabase))('prospective stock recovery', () => {
     return {
       id: input.ticketId,
       charge: () => submitTicket(w.ctx, input),
-      undo: (ctx = w.ctx) => voidTicket(ctx, input.ticketId, actor, { refund: 'none' }),
+      undo: (ctx = w.ctx, refund: 'none' | 'cash' = 'none') =>
+        voidTicket(ctx, input.ticketId, actor, { refund }),
     };
   }
   const work = (org: string) =>
@@ -836,6 +837,31 @@ describe.skipIf(Boolean(childDatabase))('prospective stock recovery', () => {
     expect((await work(w.org))[0]!.state).not.toMatch(/pending|blocked/);
   });
 
+  const psql = (file: string, ...variables: string[]) =>
+    execFileSync(
+      'psql',
+      ['-X', '-At', '-v', 'ON_ERROR_STOP=1', ...variables.flatMap((v) => ['-v', v]), '-f', file],
+      {
+        encoding: 'utf8',
+        env: {
+          PATH: process.env.PATH ?? '',
+          PGHOST: String(owner.options.host[0]),
+          PGPORT: String(owner.options.port[0]),
+          PGUSER: owner.options.user,
+          PGPASSWORD: String(owner.options.pass ?? ''),
+          PGDATABASE: owner.options.database,
+        },
+      },
+    );
+  /** What the operator list says about each row of one organization. */
+  const listed = (org: string) =>
+    Object.fromEntries(
+      psql('scripts/ops/unfinished-stock-work.list.sql')
+        .split('\n')
+        .filter((line) => line.startsWith(org))
+        .map((line) => [line.split('|')[2], line.split('|').at(-1)!.split(':')[0]]),
+    );
+
   it('the operator files list every stuck row and close only voided sales with no posted stock', async () => {
     const w = await world();
     const voided = await sale(w);
@@ -850,29 +876,7 @@ describe.skipIf(Boolean(childDatabase))('prospective stock recovery', () => {
     await owner`update bg_jobs set status='done' where id=${await currentJob(w.org, String(visit!.id))}`;
     await owner`insert into stock_work_intents(org_id,source,source_id,revision,job_id,payload,state)
       values (${w.org},'pos',${gone},${randomUUID()},'gone','{}','blocked')`;
-    const psql = (file: string, ...variables: string[]) =>
-      execFileSync(
-        'psql',
-        ['-X', '-At', '-v', 'ON_ERROR_STOP=1', ...variables.flatMap((v) => ['-v', v]), '-f', file],
-        {
-          encoding: 'utf8',
-          env: {
-            PATH: process.env.PATH ?? '',
-            PGHOST: String(owner.options.host[0]),
-            PGPORT: String(owner.options.port[0]),
-            PGUSER: owner.options.user,
-            PGPASSWORD: String(owner.options.pass ?? ''),
-            PGDATABASE: owner.options.database,
-          },
-        },
-      );
-    const list = () =>
-      Object.fromEntries(
-        psql('scripts/ops/unfinished-stock-work.list.sql')
-          .split('\n')
-          .filter((line) => line.startsWith(w.org))
-          .map((line) => [line.split('|')[2], line.split('|').at(-1)!.split(':')[0]]),
-      );
+    const list = () => listed(w.org);
     const before = {
       [voided.id]: 'voided_sale',
       [String(visit!.id)]: 'job_ended',
@@ -887,6 +891,315 @@ describe.skipIf(Boolean(childDatabase))('prospective stock recovery', () => {
     expect(list()).toEqual({ [String(visit!.id)]: 'job_ended', [gone]: 'source_missing' });
     expect(repair('commit')).not.toContain('superseded');
     expect(await onHand(w.org)).toBe(20);
+  });
+
+  const blockWork = (org: string) =>
+    owner`update stock_work_intents set state='blocked',error='negative_stock' where org_id=${org}`;
+  /** What has to agree: the sale, its money, its stock and its stock work. */
+  const books = async (org: string) => ({
+    ticket: (await owner`select status from pos_tickets where org_id=${org}`)[0]!.status,
+    paid: Number(
+      (await owner`select sum(amount) as sum from pos_payments where org_id=${org}`)[0]!.sum,
+    ),
+    stock: await onHand(org),
+    bin: Number((await owner`select sum(qty) as qty from stk_bins where org_id=${org}`)[0]!.qty),
+    work: await work(org),
+  });
+  const stuck = [{ state: 'blocked', error: 'negative_stock' }];
+  const charged = { ticket: 'submitted', paid: 1, stock: 19, bin: 19, work: stuck };
+  const undone = { ticket: 'void', paid: 0, stock: 20, bin: 20, work: closed };
+
+  it.each([
+    ['the stock reversal', 'insert on stk_ledger', ''],
+    ['the audit of the reversal', 'insert on doc_audit_log', ''],
+    ['the refund', 'insert on pos_payments', ''],
+    ['the void of the sale', 'update on pos_tickets', ''],
+    ['the closing of its stock work', 'update on stock_work_intents', ''],
+    ['the commit', 'update on pos_tickets', 'deferrable initially deferred'],
+  ])(
+    'a void that fails at %s changes nothing, and succeeds when sent again',
+    async (_, on, when) => {
+      const w = await world(),
+        s = await sale(w);
+      await s.charge();
+      await blockWork(w.org);
+      expect(await books(w.org)).toEqual(charged);
+      await owner.unsafe(`create function fixture_fail_void() returns trigger language plpgsql as $$
+        begin raise exception 'fixture void failure'; end $$;
+      create ${when && 'constraint '}trigger fixture_fail_void after ${on} ${when}
+        for each row execute function fixture_fail_void()`);
+      try {
+        await expect(s.undo(w.ctx, 'cash')).rejects.toThrow();
+        expect(await books(w.org)).toEqual(charged);
+      } finally {
+        await owner.unsafe('drop function fixture_fail_void() cascade');
+      }
+      expect((await s.undo(w.ctx, 'cash')).status).toBe('void');
+      expect(await books(w.org)).toEqual(undone);
+    },
+  );
+
+  it('a void that finds its stock work busy changes nothing, and succeeds when sent again', async () => {
+    const w = await world(),
+      s = await sale(w);
+    await s.charge();
+    await blockWork(w.org);
+    const hold = await owner.reserve();
+    await hold`begin`;
+    await hold`select source_id from stock_work_intents where org_id=${w.org} for update`;
+    try {
+      await expect(s.undo(w.ctx, 'cash')).rejects.toThrow();
+    } finally {
+      await hold`rollback`;
+      hold.release();
+    }
+    expect(await books(w.org)).toEqual(charged);
+    await s.undo(w.ctx, 'cash');
+    expect(await books(w.org)).toEqual(undone);
+  }, 20_000);
+
+  it('a second void changes neither stock nor money nor the closed work', async () => {
+    const w = await world(),
+      s = await sale(w);
+    await s.charge();
+    await blockWork(w.org);
+    await s.undo(w.ctx, 'cash');
+    await expect(s.undo(w.ctx, 'cash')).rejects.toMatchObject({ code: 'already_void' });
+    expect(await books(w.org)).toEqual(undone);
+  });
+
+  it('voiding keeps the work open when a cancelled issue returned only half', async () => {
+    const w = await world(),
+      s = await sale(w);
+    await s.charge();
+    await blockWork(w.org);
+    const [issue] = await owner`select id from stk_entries where org_id=${w.org} and type='issue'`;
+    await owner`insert into stk_ledger(org_id,entry_id,item_id,warehouse_id,qty_delta,qty_after,valuation_rate,value_delta)
+      values (${w.org},${issue!.id},${w.item},${w.wh},0.5,19.5,1,0.5)`;
+    await owner`update stk_entries set status='cancelled' where id=${issue!.id}`;
+    expect((await s.undo()).status).toBe('void');
+    expect(await onHand(w.org)).toBe(19.5);
+    expect(await work(w.org)).toEqual(stuck);
+    expect(listed(w.org)[s.id]).toBe('voided_sale_partly_back');
+  });
+
+  it('a waiting job does not close the work of a voided sale whose stock is still out', async () => {
+    const w = await world(),
+      s = await sale(w);
+    await s.charge();
+    const id = await currentJob(w.org, s.id);
+    await owner`update stock_work_intents set state='pending',error=null where org_id=${w.org}`;
+    await owner`update bg_jobs set status='queued',lease_until=0 where id=${id}`;
+    boundary.refuseCancel = true;
+    expect((await s.undo()).stockWarning).toMatchObject({ code: 'void_stock_failed' });
+    boundary.refuseCancel = false;
+    // Blocked by the void itself: a worker of an earlier version closes any row it finds pending.
+    const out = [{ state: 'blocked', error: 'void_stock_out' }];
+    expect(await work(w.org)).toEqual(out);
+    await recover(id);
+    expect(await onHand(w.org)).toBe(19);
+    expect(await work(w.org)).toEqual(out);
+    expect(listed(w.org)[s.id]).toBe('voided_sale_stock_out');
+    // Voided by an earlier version, which left the row pending: this worker does not close it either.
+    await owner`update stock_work_intents set state='pending',error=null where org_id=${w.org}`;
+    await owner`update bg_jobs set status='queued',lease_until=0 where id=${id}`;
+    await recover(id);
+    expect(await work(w.org)).toEqual(out);
+  });
+
+  /** The form a posting or a cancel leaves behind when a later count already holds the movement. */
+  const countSkip = (
+    w: Awaited<ReturnType<typeof world>>,
+    entryId: string,
+    qty: number,
+    phase: 'submit' | 'cancel',
+  ) =>
+    owner.begin(async (tx) => {
+      await tx`select set_config('app.current_profile_id',${w.profile},true)`;
+      const [count] =
+        await tx`insert into stk_counts(org_id,human_id,warehouse_id,counted_at,created_by)
+        values (${w.org},'COUNT-1',${w.wh},now(),${w.profile}) returning id`;
+      const [line] =
+        await tx`insert into stk_count_lines(org_id,count_id,item_id,warehouse_id,counted_qty,system_qty)
+        values (${w.org},${count!.id},${w.item},${w.wh},19,19) returning id`;
+      await tx`update stk_counts set status='locked',locked_by=${w.profile},locked_at=now() where id=${count!.id}`;
+      await tx`insert into stk_checkpoint_skips(org_id,count_line_id,entry_id,item_id,warehouse_id,qty_delta,phase,physical_at)
+        values (${w.org},${line!.id},${entryId},${w.item},${w.wh},${qty},${phase},now())`;
+    });
+
+  it.each([
+    [1, 'closes the work: the count accounts for all of it', closed],
+    [0.5, 'keeps the work open: the count accounts for half of it', stuck],
+  ])('a cancelled issue of which a locked count absorbed %s %s', async (qty, _, expected) => {
+    const w = await world(),
+      s = await sale(w);
+    await s.charge();
+    await blockWork(w.org);
+    const [issue] = await owner`select id from stk_entries where org_id=${w.org} and type='issue'`;
+    await countSkip(w, issue!.id, qty, 'cancel');
+    await owner`update stk_entries set status='cancelled' where id=${issue!.id}`;
+    await s.undo();
+    expect(await onHand(w.org)).toBe(19);
+    expect(await work(w.org)).toEqual(expected);
+  });
+
+  /** Holds the stock lock while a void waits for it, changes something, commits, and returns the refusal. */
+  async function voidBehind(
+    w: Awaited<ReturnType<typeof world>>,
+    s: Awaited<ReturnType<typeof sale>>,
+    change: (tx: postgres.ReservedSql) => Promise<unknown>,
+  ) {
+    const hold = await owner.reserve();
+    try {
+      await hold`begin`;
+      await hold`select pg_advisory_xact_lock(hashtextextended('minion:stock-write:v1:'||${w.org}::text,0))`;
+      const refusal = s.undo(context(w.org, w.profile), 'cash').then(
+        () => null,
+        (e: unknown) => e as { code: string; message: string },
+      );
+      await vi.waitFor(async () => {
+        const [row] = await hold`select count(*)::int as n from pg_locks
+          where locktype='advisory' and not granted
+            and database=(select oid from pg_database where datname=current_database())`;
+        expect(row!.n).toBeGreaterThan(0);
+      });
+      await change(hold);
+      await hold`commit`;
+      return await refusal;
+    } finally {
+      await hold`rollback`;
+      hold.release();
+    }
+  }
+
+  it('a void that waited for stock is refused when its month closed meanwhile', async () => {
+    const w = await world(),
+      s = await sale(w);
+    await s.charge();
+    await blockWork(w.org);
+    const refusal = await voidBehind(
+      w,
+      s,
+      (tx) => tx`insert into pos_period_locks(org_id,period,locked_by)
+        select org_id,to_char(submitted_at at time zone 'America/Lima','YYYY-MM'),${w.profile}
+        from pos_tickets where id=${s.id}`,
+    );
+    expect(refusal).toMatchObject({
+      code: 'period_locked',
+      message: 'Periodo cerrado por contabilidad',
+    });
+    expect(await books(w.org)).toEqual(charged);
+  });
+
+  it('a void that waited for stock is refused when its sale was invoiced meanwhile', async () => {
+    const w = await world(),
+      s = await sale(w);
+    await s.charge();
+    await blockWork(w.org);
+    const refusal = await voidBehind(
+      w,
+      s,
+      (tx) => tx`update pos_tickets set invoice_provider_ref='INV-1' where id=${s.id}`,
+    );
+    expect(refusal).toMatchObject({ code: 'reconciled' });
+    expect(await books(w.org)).toEqual(charged);
+  });
+
+  it.each([
+    ['no movement at all', 'delete from stk_ledger where entry_id=$1'],
+    [
+      'no movement for one of its lines',
+      `insert into stk_entry_lines(org_id,entry_id,item_id,qty,from_warehouse_id,line_no)
+      select org_id,entry_id,item_id,2,from_warehouse_id,1 from stk_entry_lines where entry_id=$1`,
+    ],
+    ['no lines to compare with', 'delete from stk_entry_lines where entry_id=$1'],
+  ])('voiding keeps the work open when a cancelled issue has %s', async (_, damage) => {
+    const w = await world(),
+      s = await sale(w);
+    await s.charge();
+    await blockWork(w.org);
+    const [issue] = await owner`select id from stk_entries where org_id=${w.org} and type='issue'`;
+    // Returned in full, so only the damage below keeps the row open.
+    await owner`insert into stk_ledger(org_id,entry_id,item_id,warehouse_id,qty_delta,qty_after,valuation_rate,value_delta)
+      values (${w.org},${issue!.id},${w.item},${w.wh},1,20,1,1)`;
+    await owner`update stk_entries set status='cancelled' where id=${issue!.id}`;
+    await owner.unsafe(damage, [issue!.id]);
+    expect((await s.undo()).status).toBe('void');
+    expect(await work(w.org)).toEqual(stuck);
+    expect(listed(w.org)[s.id]).toBe('voided_sale_no_evidence');
+  });
+
+  it('voiding closes the work of an issue that a locked count absorbed when it posted', async () => {
+    const w = await world(),
+      s = await sale(w);
+    await s.charge();
+    await blockWork(w.org);
+    const [issue] = await owner`select id from stk_entries where org_id=${w.org} and type='issue'`;
+    await countSkip(w, issue!.id, -1, 'submit');
+    await owner`delete from stk_ledger where entry_id=${issue!.id}`;
+    await owner`update stk_entries set status='cancelled' where id=${issue!.id}`;
+    await s.undo();
+    expect(await work(w.org)).toEqual(closed);
+  });
+
+  it('a sale posted before stock work was recorded still voids and returns its stock', async () => {
+    const w = await world(),
+      s = await sale(w);
+    await s.charge();
+    await owner`delete from stock_work_intents where org_id=${w.org}`;
+    const result = await s.undo(w.ctx, 'cash');
+    expect(result.stockWarning).toBeNull();
+    expect(await books(w.org)).toEqual({ ...undone, work: [] });
+  });
+
+  it.each([
+    ['returned stock closes its work', false, undone],
+    [
+      'refused stock keeps its work open',
+      true,
+      {
+        ...charged,
+        ticket: 'void',
+        paid: 0,
+        work: [{ state: 'blocked', error: 'void_stock_out' }],
+      },
+    ],
+  ])('a void sent with the sale id in uppercase: %s', async (_, refused, expected) => {
+    const w = await world(),
+      s = await sale(w);
+    await s.charge();
+    await owner`update stock_work_intents set state='pending',error=null where org_id=${w.org}`;
+    boundary.refuseCancel = refused;
+    await voidTicket(w.ctx, s.id.toUpperCase(), { id: w.profile, name: null }, { refund: 'cash' });
+    expect(await books(w.org)).toEqual(expected);
+  });
+
+  it('the functions that decide on returned stock run for the app, not for the API roles', async () => {
+    const roles = ['anon', 'authenticated', 'service_role', 'app_ledger'];
+    const migration = readFileSync(
+      'supabase/migrations/20261226010000_stock_work_intents_sale_check.sql',
+      'utf8',
+    );
+    let allowed: unknown[] = [];
+    // Production grants every new function to the API roles by default, so the migration runs here under that default.
+    await owner
+      .begin(async (tx) => {
+        await tx.unsafe(`drop function if exists public.pos_sale_stock_is_back_v1(text, text);
+          drop function if exists public.pos_sale_stock_state_v1(text, text);
+          alter default privileges in schema public grant all on functions to anon, authenticated, service_role;`);
+        await tx.unsafe(migration);
+        const rows = await tx`select p.proname as name, r.rolname as role from pg_proc p, pg_roles r
+          where p.pronamespace='public'::regnamespace and p.proname like 'pos_sale_stock%'
+            and r.rolname in ${tx(roles)} and has_function_privilege(r.oid, p.oid, 'EXECUTE')
+          order by 1,2`;
+        allowed = [...rows];
+        throw new Error('undo');
+      })
+      .catch((e: Error) => expect(e.message).toBe('undo'));
+    expect(allowed).toEqual([
+      { name: 'pos_sale_stock_is_back_v1', role: 'app_ledger' },
+      { name: 'pos_sale_stock_state_v1', role: 'app_ledger' },
+    ]);
   });
 
   it('reclaim after a committed effect and interrupted job receipt does not repeat stock', async () => {
