@@ -10,6 +10,7 @@ type InventoryWitness = { started: number; finished?: number; stack: string };
 declare global {
   interface Window {
     pluginProofInventory: InventoryWitness[];
+    pluginProofPageData: { pending: number; settled: number };
   }
 }
 type Options = {
@@ -124,13 +125,16 @@ async function inventoryReady(page: Page) {
     undefined,
     { timeout: 20_000 },
   );
-  // A late page-data refresh re-reads the inventory. Wait until none has run for
-  // 1.5 s, so a read after the switch is not left over from the page load.
+  // A page-data refresh re-reads the inventory, and a sent CRM message starts one.
+  // Wait until neither has run for 1.5 s, so a read after the switch is not left over.
   await page.waitForFunction(
     () => {
-      const reads = window.pluginProofInventory;
-      return reads.every(
-        (read) => read.finished !== undefined && performance.now() - read.finished >= 1500,
+      const quietSince = performance.now() - 1500;
+      const { pending, settled } = window.pluginProofPageData;
+      return (
+        pending === 0 &&
+        settled <= quietSince &&
+        window.pluginProofInventory.every((read) => (read.finished ?? Infinity) <= quietSince)
       );
     },
     undefined,
@@ -195,12 +199,22 @@ async function qualifyCell(surface: Surface, order: Order, outcome: Outcome, opt
   try {
     await page.addInitScript(() => {
       window.pluginProofInventory = [];
+      window.pluginProofPageData = { pending: 0, settled: 0 };
       const fetch = window.fetch;
       window.fetch = async (...args) => {
         const path = new URL(
           args[0] instanceof Request ? args[0].url : String(args[0]),
           location.href,
         ).pathname;
+        if (path.endsWith('/__data.json')) {
+          window.pluginProofPageData.pending++;
+          try {
+            return await fetch(...args);
+          } finally {
+            window.pluginProofPageData.pending--;
+            window.pluginProofPageData.settled = performance.now();
+          }
+        }
         if (path !== '/api/plugins/ui-list') return fetch(...args);
         const read = {
           started: performance.now(),

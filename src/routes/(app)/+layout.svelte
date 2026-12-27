@@ -76,6 +76,9 @@
     untrack(() => seedPluginNav(scope, off, audience, moduleFlags));
   });
 
+  // TODO(handoff): every page.data refresh re-runs this, so each live CRM chat refresh also
+  // re-reads the plugin list. Harmless but wasteful; people without crm:view may rely on it.
+  // See minion-meta proposals/2026-12-19-plugin-off-automated-messages-slice-1c.md.
   $effect(() => {
     const orgId = page.data.activeOrgId;
     if (orgId && !simulation.active) untrack(() => void refreshPluginNav('initial'));
