@@ -16,10 +16,11 @@ vi.mock('$server/supabase', () => ({ supabaseAdmin: boundary.supabase }));
 vi.mock('./pulse-dispatch.store', () => ({ cancelPulseForOwnerTx: async () => undefined }));
 vi.mock('$lib/plugins/icon-map', () => ({ PLUGIN_ICON_MAP: {} }));
 
+import { MEMBER_SESSIONS_NOT_ENDED } from '$lib/api/member-access';
 import { deleteUser, updateUserOrganizations } from './user.service';
 import { MODULES } from './rbac.service';
 
-const schema = `role_lifecycle_${randomUUID().replaceAll('-', '')}`;
+const database = `role_lifecycle_${randomUUID().replaceAll('-', '')}`;
 const org = randomUUID(),
   ownerProfile = randomUUID(),
   target = randomUUID(),
@@ -103,12 +104,9 @@ beforeAll(async () => {
     'REQUIRE_ORG_ROLES_POSTGRES',
   );
   owner = postgres(url.href, { max: 1, prepare: false });
-  app = postgres(url.href, {
-    max: 6,
-    prepare: false,
-    connection: { search_path: `${schema},pg_catalog` },
-  });
-  await owner`create schema ${owner(schema)}`;
+  await owner`create database ${owner(database)}`;
+  url.pathname = `/${database}`;
+  app = postgres(url.href, { max: 6, prepare: false });
   core = drizzle(app, {
     logger: {
       logQuery(query) {
@@ -123,6 +121,8 @@ beforeAll(async () => {
     auth: { admin: { deleteUser: state.authDelete } },
   });
   await app.unsafe(`
+    create schema auth;
+    create table auth.sessions(id uuid primary key default gen_random_uuid(),user_id uuid not null);
     create table organizations(id uuid primary key,name text,status text,role_model text,default_role_key text);
     create table profiles(id uuid primary key,role text,deletion_pending boolean not null default false);
     create table organization_members(organization_id uuid,profile_id uuid,role text,primary key(organization_id,profile_id));
@@ -146,7 +146,7 @@ beforeEach(async () => {
     return { error: state.authError };
   });
   await app.unsafe(
-    'truncate organizations,profiles,organization_members,member_roles,org_roles,permission_rules,app_nav_config,doc_audit_log',
+    'truncate auth.sessions,organizations,profiles,organization_members,member_roles,org_roles,permission_rules,app_nav_config,doc_audit_log',
   );
   await app`insert into organizations values(${org},'Lifecycle org','active','organization',${admin})`;
   await app`insert into profiles(id,role) values(${ownerProfile},'user'),(${target},'user'),(${operator},'admin')`;
@@ -162,7 +162,7 @@ beforeEach(async () => {
 afterAll(async () => {
   if (app) await app.end();
   if (owner) {
-    await owner`drop schema if exists ${owner(schema)} cascade`;
+    await owner`drop database if exists ${owner(database)} with (force)`;
     await owner.end();
   }
 });
@@ -170,6 +170,7 @@ afterAll(async () => {
 describe('organization role lifecycle on PostgreSQL', () => {
   it('rolls back removal of the last access administrator while preserving a distinct owner', async () => {
     await app`update member_roles set role_key=${reader} where profile_id=${ownerProfile}`;
+    await app`insert into auth.sessions(user_id) values(${target})`;
     await expect(updateUserOrganizations(ctx, target, [], operator)).rejects.toMatchObject({
       status: 409,
     });
@@ -181,6 +182,7 @@ describe('organization role lifecycle on PostgreSQL', () => {
     ).toHaveLength(1);
     expect(state.deletes).toBe(0);
     expect(await app`select * from doc_audit_log`).toHaveLength(0);
+    expect(await app`select user_id from auth.sessions`).toEqual([{ user_id: target }]);
   });
   it('removes a member when another owner and administrator survive without a trailing broad delete', async () => {
     await updateUserOrganizations(ctx, target, [], operator);
@@ -200,6 +202,51 @@ describe('organization role lifecycle on PostgreSQL', () => {
       op: 'membership_remove',
       changes: [{ field: 'roles', old: [admin], new: [] }],
     });
+  });
+  it.each(['organization', 'legacy'])(
+    'ends both member sessions on %s membership removal and preserves the acting admin session',
+    async (model) => {
+      const otherOrg = randomUUID();
+      await app`update organizations set role_model=${model} where id=${org}`;
+      await app`insert into organizations values(${otherOrg},'Other org','active','legacy',null)`;
+      await app`insert into organization_members values(${otherOrg},${target},'member')`;
+      await app`insert into auth.sessions(user_id) values(${target}),(${target}),(${operator})`;
+
+      await updateUserOrganizations(ctx, target, [otherOrg], operator);
+
+      expect(
+        await app`select organization_id from organization_members where profile_id=${target}`,
+      ).toEqual([{ organization_id: otherOrg }]);
+      expect(await app`select user_id from auth.sessions`).toEqual([{ user_id: operator }]);
+    },
+  );
+  it('keeps the committed bulk membership changes and reports a failed session deletion', async () => {
+    const otherOrg = randomUUID();
+    await app`insert into organizations values(${otherOrg},'Other org','active','legacy',null)`;
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await app`alter table auth.sessions rename to unavailable_sessions`;
+    try {
+      await expect(
+        updateUserOrganizations(ctx, target, [otherOrg], operator),
+      ).rejects.toMatchObject({
+        status: 500,
+        body: {
+          code: MEMBER_SESSIONS_NOT_ENDED,
+          message: 'The access change was saved, but the member’s sessions could not be ended.',
+        },
+      });
+      expect(
+        await app`select organization_id from organization_members where profile_id=${target}`,
+      ).toEqual([{ organization_id: otherOrg }]);
+      expect(log).toHaveBeenCalledWith(
+        expect.stringContaining('Could not end sessions'),
+        target,
+        expect.any(Error),
+      );
+    } finally {
+      log.mockRestore();
+      await app`alter table auth.unavailable_sessions rename to sessions`;
+    }
   });
   it('audits the explicit default role when adding a new-model membership', async () => {
     await app`delete from member_roles where profile_id=${target}`;
