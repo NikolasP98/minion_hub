@@ -137,6 +137,21 @@
 </Story>
 
 <Story
+  name="Stopped before an answer"
+  play={seed(
+    open({
+      messages: [
+        ...thread,
+        { role: 'user', content: 'Who is free on Friday?', timestamp: t0 + 90_000 },
+      ],
+      stoppedWithoutAnswer: true,
+    }),
+  )}
+>
+  {#snippet template()}<FloatingAssistant />{/snippet}
+</Story>
+
+<Story
   name="Minimized after open"
   play={seed(() => {
     open()();

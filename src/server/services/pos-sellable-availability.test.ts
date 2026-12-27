@@ -1,3 +1,4 @@
+import '$server/test-utils/stock-work-unit-boundary';
 import { describe, expect, it } from 'vitest';
 import { recipeBottleneck } from './pos.service';
 

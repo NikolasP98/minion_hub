@@ -497,6 +497,13 @@ export const MATRIX: readonly MatrixEntry[] = [
     domain: 'pos',
     why: "method='credit' — negative client_ledger row",
   },
+  { id: 'pos.till-result.590', domain: 'pos', why: 'spec 219 worked example: sold 12 May 2026' },
+  { id: 'pos.till-result.472', domain: 'pos', why: 'spec 219 worked example: sold 12 May 2026' },
+  {
+    id: 'pos.till-result.cancelled',
+    domain: 'pos',
+    why: 'spec 219 worked example: sold 12 May, cancelled 14 May 2026, materials returned',
+  },
   { id: 'pos.ticket.voided', domain: 'pos', why: 'voided_at/by set, with reversal rows' },
   {
     id: 'pos.ticket.service-pending-scheduling',
@@ -742,6 +749,16 @@ export const MATRIX: readonly MatrixEntry[] = [
   },
   { id: 'stock.accrual.released', domain: 'stock', why: "status='released'" },
   {
+    id: 'stock.work.job.done',
+    domain: 'stock',
+    why: 'Terminal stock recovery job never schedules fixture effects',
+  },
+  {
+    id: 'stock.work.settled',
+    domain: 'stock',
+    why: 'Prospective release receipt linked to a done job and released reservation',
+  },
+  {
     id: 'stock.consumption.two-items',
     domain: 'stock',
     why: 'stk_consumption for catalog.product.consumption-2-items',
@@ -783,6 +800,27 @@ export const MATRIX: readonly MatrixEntry[] = [
     why: "fin_purchase_periods status='closed'",
   },
   { id: 'fin.purchase.diverged', domain: 'finances', why: "fin_purchases sync_state='diverged'" },
+  {
+    id: 'fin.costs.example-month',
+    domain: 'finances',
+    why: 'spec 214 worked example: March 2026 sales, Sundays without sales',
+  },
+  {
+    id: 'fin.costs.example-materials',
+    domain: 'finances',
+    why: 'spec 214 worked example: March 2026 stock issues',
+  },
+  { id: 'fin.costs.rent', domain: 'finances', why: "fin_costs cadence='monthly', open end, fixed" },
+  { id: 'fin.costs.salaries', domain: 'finances', why: 'fin_costs sensitive amount, open end' },
+  { id: 'fin.costs.electricity', domain: 'finances', why: "fin_costs cadence='once', variable" },
+  { id: 'fin.costs.water', domain: 'finances', why: "fin_costs cadence='once', variable" },
+  { id: 'fin.costs.may-bill', domain: 'finances', why: 'spec 219 worked example: May 2026 bill' },
+  {
+    id: 'fin.settings.sales-source',
+    domain: 'finances',
+    why: 'fin_settings.sales_source: result sales from the till since May 2026',
+  },
+  { id: 'fin.costs.removed', domain: 'finances', why: 'fin_costs voided_at set, never counted' },
 
   // ── Attachments ───────────────────────────────────────────────────────
   {

@@ -96,6 +96,7 @@ describe('upsertInvoicesBatch', () => {
     const { db, resolveSequence } = createMockDb();
     resolveSequence([
       [{ providerRef: 'c1', id: 'cid1' }],
+      [], // prior totals (spec 207)
       [
         { providerRef: 'r1', id: 'iid1' },
         { providerRef: 'r2', id: 'iid2' },
@@ -117,6 +118,7 @@ describe('upsertInvoicesBatch', () => {
     const { db, resolveSequence } = createMockDb();
     resolveSequence([
       [{ providerRef: 'c1', id: 'cid1' }],
+      [], // prior totals (spec 207)
       [{ providerRef: 'r1', id: 'iid1' }],
       [],
       [],
@@ -141,6 +143,7 @@ describe('upsertInvoicesBatch', () => {
     // The mock returns a single invoice row (not two), which is the expected behaviour.
     resolveSequence([
       [{ providerRef: 'c1', id: 'cid1' }], // clients upsert
+      [], // prior totals (spec 207)
       [{ providerRef: 'r1', id: 'iid1' }], // invoices upsert (deduped → 1 row)
       [],
       [],

@@ -42,6 +42,7 @@
     gatewayVersionLabel(
       gw.hello?.server?.version,
       hostsState.activeChannel ?? hostsState.channels[0]?.channel ?? null,
+      conn.connected,
     ),
   );
   // THE global busy signal (owner 2026-10-10: one subtle indicator; owner

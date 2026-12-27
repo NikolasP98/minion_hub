@@ -29,6 +29,7 @@
   import { toastError } from '$lib/state/ui/toast.svelte';
   import { AttachmentUploadError } from '$lib/attachments/upload';
   import { ATTACHMENT_LIMITS } from '$lib/attachments/limits';
+  import StoppedReplyNote from '$lib/components/assistant/StoppedReplyNote.svelte';
   import ThinkingShader from '$lib/components/assistant/ThinkingShader.svelte';
   import InterruptedEffectsNotice from '$lib/components/assistant/InterruptedEffectsNotice.svelte';
   import { getActiveHost } from '$lib/state/features/hosts.svelte';
@@ -1391,6 +1392,8 @@
                 {m.floatingAssistant_thinking()}
               </div>
             {/if}
+
+            <StoppedReplyNote stopped={!!chat?.stoppedWithoutAnswer} />
 
             {#if chat?.lastError}
               <div

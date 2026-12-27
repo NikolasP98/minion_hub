@@ -1,3 +1,4 @@
+import '$server/test-utils/stock-work-unit-boundary';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createMockDb } from '$server/test-utils/mock-db';
 
@@ -76,6 +77,7 @@ vi.mock('./stock.service', () => ({
 const resolveDefaultWarehouseMock = vi.fn<(ctx: unknown) => Promise<string | null>>();
 const restoreAfterSaleVoidMock = vi.fn(async (..._args: unknown[]) => undefined);
 vi.mock('./stock-accruals.service', () => ({
+  planBookingAccrualSnapshotInTx: async () => [],
   restoreAfterSaleVoid: (...args: unknown[]) => restoreAfterSaleVoidMock(...args),
   resolveDefaultWarehouse: (ctx: unknown) => resolveDefaultWarehouseMock(ctx),
   defaultWarehouseInTx: (_tx: unknown, orgId: string) =>
@@ -659,6 +661,42 @@ describe('postTicketStock — line resolution', () => {
     expect(createSourcedIssueMock).not.toHaveBeenCalled();
   });
 
+  it('an imported ticket posts no stock: its goods left in the other system', async () => {
+    const { db, resolveSequence } = createMockDb();
+    resolveSequence([
+      [
+        ticketRow({
+          id: 'ticket-i',
+          metadata: { import: { source: 'bp', table: 'venta', id: 2 } },
+        }),
+      ],
+      [
+        {
+          id: 'l1',
+          orgId: 'org-1',
+          ticketId: 'ticket-i',
+          kind: 'product',
+          finProductId: 'fp-prod',
+          bookingId: null,
+          redemptionId: null,
+          qty: '1',
+          unitPrice: '10',
+        },
+      ], // ticket lines (read only without the guard)
+      [{ finProductId: 'fp-prod', itemId: 'item-a', qtyPerUnit: '1' }], // stk_consumption
+      [{ itemId: 'item-a', qty: 5 }], // bins
+      [], // item names
+      [], // stampTicketStock update
+    ]);
+    resolveDefaultWarehouseMock.mockResolvedValue('wh-1');
+    createSourcedIssueMock.mockResolvedValue({ id: 'entry-i' });
+
+    const out = await postTicketStock(ctx(db), 'ticket-i', actor);
+
+    expect(out).toEqual({ entryId: null, stockWarning: null });
+    expect(createSourcedIssueMock).not.toHaveBeenCalled();
+  });
+
   it('a stamp left on a cancelled entry is an interrupted rebuild: posts again (spec 120)', async () => {
     const { db, resolveSequence } = createMockDb();
     getEntryMock.mockResolvedValue({ entry: { id: 'entry-old', status: 'cancelled' }, lines: [] });
@@ -1104,7 +1142,7 @@ describe('submitTicket — stock shortfall integrity', () => {
     expect(createSourcedIssueMock).not.toHaveBeenCalled();
   });
 
-  it('allowNegativeStock: issues every in-stock line and excludes only the short one', async () => {
+  it('allowNegativeStock: issues every in-stock line and what is left of the short one', async () => {
     const { db, resolveSequence } = createMockDb();
     mockExecute(db, [{ n: 1 }]);
     const recipeRows = [
@@ -1188,11 +1226,21 @@ describe('submitTicket — stock shortfall integrity', () => {
     const call = createSourcedIssueMock.mock.calls[0][1] as {
       lines: { itemId: string; qty: number }[];
     };
-    expect(call.lines).toEqual([{ itemId: 'item-2', qty: 1, qtyConsumption: 1 }]);
+    expect(call.lines).toEqual([
+      { itemId: 'item-2', qty: 1, qtyConsumption: 1 },
+      { itemId: 'item-1', qty: 2 },
+    ]);
     // The short line is recorded, not silently dropped.
     expect(result.stockWarning).toMatchObject({ code: 'negative_stock' });
     expect(result.stockWarning?.items).toEqual([
-      { itemId: 'item-1', itemName: 'Short Widget', itemCode: 'SW-1', requested: 5, available: 2 },
+      {
+        itemId: 'item-1',
+        itemName: 'Short Widget',
+        itemCode: 'SW-1',
+        requested: 5,
+        available: 2,
+        deducted: 2,
+      },
     ]);
   });
 });
@@ -1577,7 +1625,7 @@ describe('voidTicket', () => {
       const voidSet = sets.find((s) => s.status === 'void');
       expect(voidSet).toBeDefined();
       if (warned) expect(voidSet).toHaveProperty('stockWarning.code', 'void_stock_failed');
-      else expect(voidSet).not.toHaveProperty('stockWarning');
+      else expect(voidSet).toHaveProperty('stockWarning', null);
     },
   );
 });

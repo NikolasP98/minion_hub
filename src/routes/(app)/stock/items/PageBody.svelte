@@ -170,6 +170,10 @@
       label: m.stock_col_on_hand(),
       align: 'right',
       custom: true,
+      // Room for "50 + 1 in <warehouse>" only when some item needs it.
+      get width() {
+        return items.some((it) => it.qtyElsewhere.length) ? 220 : undefined;
+      },
       accessor: (it) => it.qtyOnHand,
     },
     {
@@ -206,6 +210,10 @@
     },
   ];
 
+  // Rounded: subtracting decimal quantities leaves float noise (0.3 - 0.1).
+  const defaultQty = (it: Row) =>
+    Math.round((it.qtyOnHand - it.qtyElsewhere.reduce((sum, o) => sum + o.qty, 0)) * 1e4) / 1e4;
+
   // ── Create ───────────────────────────────────────────────────────────────
   // svelte-ignore state_referenced_locally
   let createOpen = $state(data.openNew ?? false);
@@ -221,6 +229,24 @@
     await goto(`/stock/items/${item.id}`);
   }
 </script>
+
+<!-- Units in the default warehouse, then the ones elsewhere by warehouse name. -->
+{#snippet onHand(it: Row)}
+  {#if it.qtyElsewhere.length}
+    {defaultQty(it)}
+    {#each it.qtyElsewhere as other, i (i)}
+      <span class="t-caption">
+        {m.stock_on_hand_elsewhere({
+          sign: other.qty < 0 ? '−' : '+',
+          qty: Math.abs(other.qty),
+          warehouse: other.warehouse,
+        })}
+      </span>
+    {/each}
+  {:else}
+    {it.qtyOnHand}
+  {/if}
+{/snippet}
 
 <svelte:head><title>{m.stock_items_title()} — {m.nav_stock()}</title></svelte:head>
 
@@ -318,11 +344,11 @@
             <span
               class="block text-right tabular-nums rounded-[var(--radius-xs)] bg-warning/15 px-1.5 text-warning"
             >
-              {it.qtyOnHand}
+              {@render onHand(it)}
             </span>
           </Tooltip>
         {:else}
-          <span class="block text-right tabular-nums">{it.qtyOnHand}</span>
+          <span class="block text-right tabular-nums">{@render onHand(it)}</span>
         {/if}
       {:else if col.key === 'stockValue'}
         <span class="tabular-nums">{formatMoney(it.stockValue)}</span>

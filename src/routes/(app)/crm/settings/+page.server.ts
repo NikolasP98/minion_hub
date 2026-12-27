@@ -2,6 +2,7 @@ import type { PageServerLoad } from './$types';
 import { datasetCtx, isDenied, viewableModules } from '$server/auth/dataset-ctx';
 import { listTags } from '$server/services/crm-contacts.service';
 import { getAccountScopeLive } from '$server/services/crm-channels.service';
+import { readBusinessDescription } from '$server/services/crm-settings.service';
 import { ownerFilter, shouldMaskSensitive } from '$server/services/rbac.service';
 import {
   scanStandardizationCached,
@@ -15,13 +16,18 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
   depends('crm:tags');
   depends('crm:accounts');
   depends('crm:cleanup');
+  depends('crm:settings');
   // `tags` drives the DEFAULT tab — await it so the page is interactive at once.
   // `scope` needs a live gateway RPC (channels.status) and only feeds the
   // non-default "Channels" tab, so we STREAM it (return the promise unawaited):
   // the page paints immediately and the account manager resolves in the
   // background instead of blocking every settings visit on the gateway. Kept
   // resilient (never rejects) so a slow/down gateway degrades, not errors.
-  const tags = await listTags(ctx, 'crm');
+  // `null` = the read failed: the tab says so instead of offering an empty field to save over the text.
+  const [tags, businessDescription] = await Promise.all([
+    listTags(ctx, 'crm'),
+    readBusinessDescription(ctx).catch(() => null),
+  ]);
   // Channel accounts are CHANNELS data: own handle; denied => the legacy empty scope (spec 039).
   const chan = await datasetCtx(locals, 'channels');
   const scope = (
@@ -56,5 +62,5 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
           blanks: never[];
         },
     );
-  return { crm: { tags, scope, cleanup } };
+  return { crm: { tags, scope, cleanup, businessDescription } };
 };

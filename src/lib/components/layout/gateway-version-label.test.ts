@@ -2,6 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { gatewayVersionLabel } from './gateway-version-label';
 
 describe('gatewayVersionLabel', () => {
+  it('marks a cached version disconnected, then restores the channel indication on reconnect', () => {
+    const disconnected = gatewayVersionLabel('2026.8.7', 'dev', false);
+    expect(disconnected?.dev).toBe(false);
+    expect(disconnected?.title.toLowerCase()).toContain('disconnected');
+    const reconnected = gatewayVersionLabel('2026.8.7', 'dev', true);
+    expect(reconnected).toMatchObject({ text: '2026.8.7', dev: true });
+    expect(reconnected?.title).toBe('2026.8.7 (dev gateway)');
+  });
   it('shows the same opaque version on both channels; dev is marked, not prefixed', () => {
     expect(gatewayVersionLabel('2026.8.7+63cb76b', 'prd')).toEqual({
       text: '2026.8.7+63cb76b',
