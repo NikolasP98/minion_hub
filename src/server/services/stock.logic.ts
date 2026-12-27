@@ -32,7 +32,8 @@ export interface BinState {
 }
 export const EMPTY_BIN: BinState = { qty: 0, rate: 0 };
 
-const EPS = 1e-9;
+/** At or below this a bin counts as empty. stk_cost_posted_rates_v1 uses the same number (tested). */
+export const EPS = 1e-9;
 
 /**
  * Apply a signed (qtyDelta, valueDelta) movement to a bin and derive the new

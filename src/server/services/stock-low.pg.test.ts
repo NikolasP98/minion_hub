@@ -46,6 +46,7 @@ beforeAll(async () => {
       qty numeric not null default 0, valuation_rate numeric not null default 0,
       primary key (org_id, item_id, warehouse_id)
     );
+    create view stk_cost_bins_report_v1 as select * from stk_bins;
     create table app_notifications (
       org_id text, kind text not null, subject_id text, dedupe_key text, resolved_at timestamptz
     );

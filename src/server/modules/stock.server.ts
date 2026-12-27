@@ -23,7 +23,7 @@ export const stockServer = defineServerModule({
         'coalesce(sum(b.qty) filter (where b.warehouse_id = (',
         'select w.id from stk_warehouses w where w.org_id = t.org_id and w.archived_at is null',
         'order by w.is_default desc, w.created_at limit 1)), 0) as qty_default_warehouse',
-        'from stk_bins b where b.org_id = t.org_id and b.item_id = t.id',
+        'from stk_cost_bins_report_v1 b where b.org_id = t.org_id and b.item_id = t.id',
         ') bins on true',
       ].join(' '),
       orgColumn: 't.org_id',

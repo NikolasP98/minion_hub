@@ -1,7 +1,8 @@
 import { and, eq } from 'drizzle-orm';
-import { stkAccruals, stkLedger } from '$server/db/pg-schema/stock';
+import { stkAccruals } from '$server/db/pg-schema/stock';
 import type { CoreTx } from '$server/db/with-org-core';
-import { binKey, round4 } from './stock.logic';
+import { binKey } from './stock.logic';
+import { operationalIssueValues, totalOperationalIssue } from './stock-cost-operational';
 
 /** Called under the stock gate when the issue is submitted. Ledger rows, not draft lines, decide what moved. */
 export async function settleCheckpointBookingAccruals(
@@ -26,21 +27,8 @@ export async function settleCheckpointBookingAccruals(
       ),
     );
   if (!open.length) return 0;
-  const ledger = await tx
-    .select({
-      itemId: stkLedger.itemId,
-      warehouseId: stkLedger.warehouseId,
-      qty: stkLedger.qtyDelta,
-      value: stkLedger.valueDelta,
-    })
-    .from(stkLedger)
-    .where(and(eq(stkLedger.orgId, orgId), eq(stkLedger.entryId, entryId)));
-  const moved = new Map<string, { qty: number; value: number }>();
-  for (const row of ledger) {
-    const key = binKey(row.itemId, row.warehouseId);
-    const used = moved.get(key) ?? { qty: 0, value: 0 };
-    moved.set(key, { qty: used.qty - Number(row.qty), value: used.value - Number(row.value) });
-  }
+  const ledger = await operationalIssueValues(tx, orgId, entryId);
+  const moved = totalOperationalIssue(ledger, (leg) => binKey(leg.itemId, leg.warehouseId));
   const now = new Date();
   let realized = 0;
   for (const row of open) {
@@ -53,8 +41,7 @@ export async function settleCheckpointBookingAccruals(
           ? {
               status: 'realized',
               realizedEntryId: entryId,
-              realizedQty: String(round4(used.qty)),
-              realizedValue: String(round4(used.value)),
+              ...used,
               realizedAt: now,
               updatedAt: now,
             }
