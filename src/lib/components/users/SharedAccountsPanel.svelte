@@ -179,7 +179,9 @@
                   {#each identitiesByUser[member.id] as id (id.id)}
                     {#if id.revokeOnly}
                       <div class="flex items-center gap-2">
-                        <span class="t-label text-foreground">{m.shared_unavailableInboxAccess()}</span>
+                        <span class="t-label text-foreground"
+                          >{m.shared_unavailableInboxAccess()}</span
+                        >
                         <Button
                           variant="ghost"
                           size="touch"
