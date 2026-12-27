@@ -102,7 +102,7 @@ export async function syncContactsFromLedger(ctx: CoreCtx): Promise<SyncResult> 
       select distinct on (m.channel, m.sender_id)
              m.channel as channel, m.sender_id as sender_id,
              m.sender_name as sender_name, m.sender_handle as sender_handle
-      from messages m
+      from messages_for_actions m
       left join crm_contact_identities ci
         on ci.org_id = ${ctx.tenantId}
        and ci.channel = m.channel
@@ -171,7 +171,7 @@ export async function syncContactsFromLedger(ctx: CoreCtx): Promise<SyncResult> 
       from crm_contact_identities ci,
            lateral (
              select m.sender_name
-             from messages m
+             from messages_for_actions m
              where m.org_id = ${ctx.tenantId}
                and m.channel = ci.channel
                and m.sender_id = ci.external_id
@@ -2237,7 +2237,13 @@ export async function getAiTagCandidates(
     const heads = (await tx.execute(sql`
       select c.id, c.display_name as name
       from crm_contacts c
-      join crm_contact_stats s on s.contact_id = c.id
+      join lateral (
+        select count(*) filter (where m.direction = 'inbound') as inbound_count,
+               max(coalesce(m.occurred_at, m.created_at)) as last_contact_at
+        from crm_contact_identities i
+        join messages_for_actions m on m.org_id = i.org_id and m.channel = i.channel and m.chat_id = i.external_id
+        where i.org_id = c.org_id and i.contact_id = c.id and m.is_bot is not true
+      ) s on true
       where c.org_id = ${ctx.tenantId} and c.deleted_at is null and s.inbound_count > 0
       order by s.last_contact_at desc nulls last
       limit ${cap}
@@ -2246,11 +2252,12 @@ export async function getAiTagCandidates(
 
     const ids = heads.map((h) => h.id);
     const rows = (await tx.execute(sql`
-      select contact_id, body, occurred_at
-      from crm_contact_timeline
-      where contact_id = any(${ids}) and direction = 'inbound'
-        and body is not null and btrim(body) <> ''
-      order by occurred_at desc
+      select i.contact_id, m.content as body
+      from crm_contact_identities i
+      join messages_for_actions m on m.org_id = i.org_id and m.channel = i.channel and m.chat_id = i.external_id
+      where i.org_id = ${ctx.tenantId} and i.contact_id = any(${ids}) and m.direction = 'inbound'
+        and m.content is not null and btrim(m.content) <> ''
+      order by coalesce(m.occurred_at, m.created_at) desc
     `)) as unknown as Array<{ contact_id: string; body: string }>;
 
     const byContact = new Map<string, string[]>();

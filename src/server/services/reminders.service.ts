@@ -637,7 +637,7 @@ async function scanGroup(
   const inbound = (
     (await withOrgCore(ctx, (tx) =>
       tx.execute(sql`
-        select id, content, occurred_at from messages
+        select id, content, occurred_at from messages_for_actions
         where org_id = ${ctx.tenantId} and direction = 'inbound' and channel = ${channel}
           and coalesce(is_group, false) = false
           and right(regexp_replace(coalesce(sender_id,''),'\\D','','g'), 9) = ${g.p9}
@@ -663,7 +663,7 @@ async function scanGroup(
   const outbound = (
     (await withOrgCore(ctx, (tx) =>
       tx.execute(sql`
-        select o.occurred_at from messages o
+        select o.occurred_at from messages_for_actions o
         where o.org_id = ${ctx.tenantId} and o.direction = 'outbound' and o.channel = ${channel}
           and coalesce(o.is_group, false) = false
           and (right(regexp_replace(coalesce(o.chat_id,''),'\\D','','g'), 9) = ${g.p9}

@@ -231,7 +231,7 @@ export async function advanceAnswers(ctx: CoreCtx, now: Date, cap = 25): Promise
       const replies = rows(
         await withOrgCore(ctx, (tx) =>
           tx.execute(sql`
-            select m.content, m.occurred_at from messages m
+            select m.content, m.occurred_at from messages_for_actions m
             where m.org_id = ${ctx.tenantId} and m.direction = 'inbound' and m.channel = ${c.channel}
               and coalesce(m.is_group, false) = false
               and right(regexp_replace(coalesce(m.sender_id,''),'\\D','','g'), 9) = ${phone9(c.recipient)}

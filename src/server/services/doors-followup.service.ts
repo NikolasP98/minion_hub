@@ -126,12 +126,12 @@ async function dueCandidates(ctx: CoreCtx, now: Date, limit: number): Promise<Ca
                where b.org_id = ${org} and b.crm_contact_id = l.contact_id
                  and b.created_at > l.created_at) as booked,
              exists (select 1 from crm_contact_identities mi
-               join messages m on m.org_id = ${org} and m.channel = mi.channel and m.chat_id = mi.external_id
+               join messages_for_actions m on m.org_id = ${org} and m.channel = mi.channel and m.chat_id = mi.external_id
                where mi.org_id = ${org} and mi.contact_id = l.contact_id
                  and m.is_bot is not true and m.direction = 'inbound'
                  and coalesce(m.occurred_at, m.created_at) > l.created_at) as replied,
              exists (select 1 from crm_contact_identities oi
-               join messages m on m.org_id = ${org} and m.channel = oi.channel and m.chat_id = oi.external_id
+               join messages_for_actions m on m.org_id = ${org} and m.channel = oi.channel and m.chat_id = oi.external_id
                where oi.org_id = ${org} and oi.contact_id = l.contact_id
                  and m.direction = 'outbound'
                  and coalesce(m.occurred_at, m.created_at) > l.created_at) as staff_replied

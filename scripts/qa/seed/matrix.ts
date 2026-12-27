@@ -38,6 +38,7 @@ export interface MatrixEntry {
     | 'release'
     | 'pulse'
     | 'doors'
+    | 'whatsapp-s1'
     | 'entitlements';
   readonly why: string;
 }
@@ -45,6 +46,26 @@ export interface MatrixEntry {
 export const MATRIX_VERSION = 'qa-seed-v1';
 
 export const MATRIX: readonly MatrixEntry[] = [
+  {
+    id: 'whatsapp-s1.org.retained-history',
+    domain: 'whatsapp-s1',
+    why: 'Isolated QA organisation for the retained Slice 1 display and action projections',
+  },
+  {
+    id: 'whatsapp-s1.message.ordinary',
+    domain: 'whatsapp-s1',
+    why: 'A retained ordinary message uses the false capture default and remains an action input',
+  },
+  {
+    id: 'whatsapp-s1.message.captured',
+    domain: 'whatsapp-s1',
+    why: 'Message-only history shares the display chat and stays out of the action projection',
+  },
+  {
+    id: 'whatsapp-s1.grant.absent',
+    domain: 'whatsapp-s1',
+    why: 'The retained-history fixture has no authority for fresh ingress',
+  },
   ...['business', 'personal'].flatMap((kind) =>
     ['clinic', 'extras'].map((app) => ({
       id: `tenancy.org-app.${kind}.${app}`,

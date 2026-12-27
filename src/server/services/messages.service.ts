@@ -53,6 +53,7 @@ export interface RoutingPatch {
 export interface MessageIngestResult {
   accepted: number;
   acceptedClientIds: string[];
+  effectEligibleClientIds?: string[];
   brainJobId: string | null;
 }
 
@@ -112,6 +113,7 @@ export const MESSAGE_CONFLICT_TARGET = [messages.orgId, messages.clientId];
 
 const ON_CONFLICT = {
   target: MESSAGE_CONFLICT_TARGET,
+  setWhere: sql`not ${messages}.whatsapp_s1_capture`,
   set: {
     agentId: sql`excluded.agent_id`,
     sessionKey: sql`excluded.session_key`,
@@ -122,6 +124,48 @@ const ON_CONFLICT = {
     senderName: sql`coalesce(${messages.senderName}, excluded.sender_name)`,
   },
 } as const;
+
+async function matchesProtectedReplay(
+  tx: Pick<LedgerTx, 'execute'>,
+  value: MessageInsert,
+  gatewayId: string | undefined,
+): Promise<boolean> {
+  if (
+    value.channel !== 'whatsapp' ||
+    value.direction !== 'inbound' ||
+    !value.accountId ||
+    !value.messageId ||
+    !gatewayId
+  ) {
+    return false;
+  }
+  const rows = await tx.execute<{
+    gateway_id: string | null;
+    channel: string;
+    account_id: string | null;
+    message_id: string | null;
+    direction: string;
+    whatsapp_s1_capture: boolean;
+  }>(sql`
+    select gateway_id, channel, account_id, message_id, direction, whatsapp_s1_capture
+    from messages
+    where org_id = ${value.orgId}
+      and (client_id = ${value.clientId} or
+        (channel = 'whatsapp' and account_id = ${value.accountId}
+          and message_id = ${value.messageId}))
+    limit 2
+  `);
+  if (rows.length !== 1) return false;
+  const [row] = rows;
+  return (
+    row.whatsapp_s1_capture &&
+    row.channel === value.channel &&
+    row.direction === value.direction &&
+    row.account_id === value.accountId &&
+    row.message_id === value.messageId &&
+    row.gateway_id === gatewayId
+  );
+}
 
 export function acceptedIngestRows(rows: IngestRow[], acceptedClientIds: string[]): IngestRow[] {
   const accepted = new Set(acceptedClientIds);
@@ -181,12 +225,16 @@ export async function insertMessagesInOwnedTransaction(
   try {
     // The savepoint keeps the outer ownership transaction usable if one row
     // poisons the bulk statement.
-    await tx.transaction(async (bulk) => {
-      await bulk.insert(messages).values(values).onConflictDoUpdate(ON_CONFLICT);
-    });
+    const written = await tx.transaction((bulk) =>
+      bulk
+        .insert(messages)
+        .values(values)
+        .onConflictDoUpdate(ON_CONFLICT)
+        .returning({ clientId: messages.clientId }),
+    );
     return {
-      accepted: values.length,
-      acceptedClientIds: values.map((value) => value.clientId),
+      accepted: written.length,
+      acceptedClientIds: written.map((value) => value.clientId),
     };
   } catch (bulkErr) {
     // Only row data/integrity failures are safe to isolate. Retrying a lock,
@@ -198,10 +246,14 @@ export async function insertMessagesInOwnedTransaction(
     const rejectedClasses = new Map<string, number>();
     for (const value of values) {
       try {
-        await tx.transaction(async (savepoint) => {
-          await savepoint.insert(messages).values(value).onConflictDoUpdate(ON_CONFLICT);
-        });
-        acceptedClientIds.push(value.clientId);
+        const written = await tx.transaction((savepoint) =>
+          savepoint
+            .insert(messages)
+            .values(value)
+            .onConflictDoUpdate(ON_CONFLICT)
+            .returning({ clientId: messages.clientId }),
+        );
+        if (written.length > 0) acceptedClientIds.push(value.clientId);
       } catch (rowErr) {
         if (!isPermanentMessageRowError(rowErr)) throw rowErr;
         const sqlStateClass = messageSqlState(rowErr)?.slice(0, 2) ?? 'unknown';
@@ -249,32 +301,65 @@ export async function insertMessagesDetailed(
   // `admit` (the custody fence) decides inside each write transaction what may be stored.
   let rows = submitted;
   let values = rows.map((r) => toInsertValues(r, orgId, gatewayId));
-  const beforeRole = admit
-    ? async (tx: LedgerTx) => {
-        rows = await admit(tx, submitted);
-        values = rows.map((r) => toInsertValues(r, orgId, gatewayId));
-      }
-    : undefined;
+  const verifyWhatsAppReplay = Boolean(
+    gatewayId &&
+    submitted.some(
+      (row) =>
+        row.channel === 'whatsapp' && row.direction === 'inbound' && row.accountId && row.messageId,
+    ),
+  );
+  let canonicalGatewayId: string | undefined;
+  const beforeRole =
+    admit || verifyWhatsAppReplay
+      ? async (tx: LedgerTx) => {
+          if (admit) {
+            rows = await admit(tx, submitted);
+            values = rows.map((r) => toInsertValues(r, orgId, gatewayId));
+          }
+          if (verifyWhatsAppReplay) {
+            const candidates = await tx.execute<{ id: string; org_id: string | null }>(sql`
+        select id, org_id from gateway
+        where id::text = ${gatewayId} or legacy_server_id = ${gatewayId}
+        limit 2
+        for share
+      `);
+            const gateway = candidates.length === 1 ? candidates[0] : undefined;
+            canonicalGatewayId = gateway?.org_id === orgId ? gateway.id : undefined;
+          }
+        }
+      : undefined;
+  let acceptedClientIds: string[];
+  let effectEligibleClientIds: string[];
   try {
-    await withOrg(
+    const result = await withOrg(
       orgId,
       async (tx) => {
-        if (values.length > 0) {
-          await tx.insert(messages).values(values).onConflictDoUpdate(ON_CONFLICT);
+        if (!values.length) return { accepted: [], written: [] };
+        const writtenRows = await tx
+          .insert(messages)
+          .values(values)
+          .onConflictDoUpdate(ON_CONFLICT)
+          .returning({ clientId: messages.clientId });
+        const written = writtenRows.map(({ clientId }) => clientId);
+        const writtenSet = new Set(written);
+        const accepted: string[] = [];
+        for (const value of values) {
+          if (
+            writtenSet.has(value.clientId) ||
+            (await matchesProtectedReplay(tx, value, canonicalGatewayId))
+          ) {
+            accepted.push(value.clientId);
+          }
         }
+        return { accepted, written };
       },
       beforeRole,
     );
-    if (values.length === 0) return { accepted: 0, acceptedClientIds: [], brainJobId: null };
-    const result = {
-      accepted: values.length,
-      acceptedClientIds: values.map((value) => value.clientId),
-    };
-    await bustMessageCaches(orgId);
-    const brainJobId = await enqueueBrainChangesAfterCommit(orgId, rows, result.acceptedClientIds);
-    return { ...result, brainJobId };
+    acceptedClientIds = result.accepted;
+    effectEligibleClientIds = result.written;
   } catch (bulkErr) {
-    const acceptedClientIds: string[] = [];
+    acceptedClientIds = [];
+    effectEligibleClientIds = [];
     await withOrg(
       orgId,
       async (tx) => {
@@ -282,26 +367,55 @@ export async function insertMessagesDetailed(
           try {
             // Nested tx = SAVEPOINT: a failed row rolls back to the savepoint and
             // leaves the outer transaction usable for the rest of the batch.
-            await tx.transaction(async (sp) => {
-              await sp.insert(messages).values(v).onConflictDoUpdate(ON_CONFLICT);
-            });
-            acceptedClientIds.push(v.clientId);
+            const written = await tx.transaction((sp) =>
+              sp
+                .insert(messages)
+                .values(v)
+                .onConflictDoUpdate(ON_CONFLICT)
+                .returning({ clientId: messages.clientId }),
+            );
+            if (written.length > 0) {
+              acceptedClientIds.push(v.clientId);
+              effectEligibleClientIds.push(v.clientId);
+            } else if (await matchesProtectedReplay(tx, v, canonicalGatewayId)) {
+              acceptedClientIds.push(v.clientId);
+            }
           } catch (rowErr) {
+            if (
+              messageSqlState(rowErr) === '23505' &&
+              (await matchesProtectedReplay(tx, v, canonicalGatewayId))
+            ) {
+              acceptedClientIds.push(v.clientId);
+              continue;
+            }
             console.warn(
-              `[ingest] rejecting unpersistable message client_id=${v.clientId}: ${String(rowErr)}`,
+              '[ingest] rejecting unpersistable message',
+              messageSqlState(rowErr) ?? 'unknown',
             );
           }
         }
       },
       beforeRole,
     );
-    console.warn(
-      `[ingest] bulk insert failed (${String(bulkErr)}); per-row fallback accepted ${acceptedClientIds.length}/${values.length}`,
-    );
-    if (acceptedClientIds.length > 0) await bustMessageCaches(orgId);
-    const brainJobId = await enqueueBrainChangesAfterCommit(orgId, rows, acceptedClientIds);
-    return { accepted: acceptedClientIds.length, acceptedClientIds, brainJobId };
+    console.warn('[ingest] bulk insert fell back to per-row writes', {
+      sqlState: messageSqlState(bulkErr) ?? 'unknown',
+      accepted: acceptedClientIds.length,
+      submitted: values.length,
+    });
   }
+  if (effectEligibleClientIds.length > 0) await bustMessageCaches(orgId);
+  const brainJobId =
+    effectEligibleClientIds.length > 0
+      ? await enqueueBrainChangesAfterCommit(orgId, rows, effectEligibleClientIds)
+      : null;
+  return {
+    accepted: acceptedClientIds.length,
+    acceptedClientIds,
+    ...(effectEligibleClientIds.length !== acceptedClientIds.length
+      ? { effectEligibleClientIds }
+      : {}),
+    brainJobId,
+  };
 }
 
 /** Backward-compatible count-only facade for in-process callers. */
@@ -330,6 +444,7 @@ export async function getMessageIngestStats(
     eq(messages.orgId, orgId),
     eq(messages.channel, filters.channel),
     eq(messages.accountId, filters.accountId),
+    sql`not ${messages}.whatsapp_s1_capture`,
   ];
   if (filters.gatewayId !== undefined) conds.push(eq(messages.gatewayId, filters.gatewayId));
   if (filters.since !== undefined) {
@@ -381,6 +496,7 @@ export async function applyRoutingPatches(
       update messages m set agent_id = v.agent_id, session_key = v.session_key
       from (values ${rows}) as v(client_id, agent_id, session_key)
       where m.client_id = v.client_id
+        and not m.whatsapp_s1_capture
     `);
     },
     beforeRole,

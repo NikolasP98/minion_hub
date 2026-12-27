@@ -80,7 +80,7 @@ export async function sendContactMessage(
       select i.external_id as to, m.account_id as account_id
       from crm_contact_identities i
       left join lateral (
-        select account_id from messages
+        select account_id from messages_for_actions
         where org_id = ${ctx.tenantId} and channel = ${channel} and chat_id = i.external_id
         order by occurred_at desc nulls last limit 1
       ) m on true

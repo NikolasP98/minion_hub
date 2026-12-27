@@ -44,9 +44,9 @@ const JOURNEY_MODEL =
 async function deterministicMilestones(
   ctx: CoreCtx,
   contactId: string,
-  allowFinance = true,
+  options: { allowFinance?: boolean; forAnalysis?: boolean } = {},
 ): Promise<Milestone[]> {
-  const finance = allowFinance && (await bothEnabled(ctx, 'crm', 'finances'));
+  const finance = options.allowFinance !== false && (await bothEnabled(ctx, 'crm', 'finances'));
   // ONE settings read per call, and only when the finance branch below will
   // actually use it — a journey on an org with finances off costs no settings
   // query, so `rule != null` doubles as "finance is on".
@@ -139,8 +139,11 @@ async function deterministicMilestones(
       });
 
     // First contact (acquisition) from the ledger stats.
+    const contactStats = options.forAnalysis
+      ? sql`crm_contact_action_first_contact`
+      : sql`crm_contact_stats`;
     const [stat] = (await tx.execute(sql`
-      select first_contact_at from crm_contact_stats where contact_id = ${contactId}
+      select first_contact_at from ${contactStats} where contact_id = ${contactId}
     `)) as unknown as Array<{ first_contact_at: string | null }>;
 
     // Ad attribution: enrich the first-contact milestone with the ad/organic
@@ -192,7 +195,7 @@ export async function contactJourney(
   contactId: string,
   allowFinance = true,
 ): Promise<Milestone[]> {
-  const base = await deterministicMilestones(ctx, contactId, allowFinance);
+  const base = await deterministicMilestones(ctx, contactId, { allowFinance });
   const stored = await withOrgCore(ctx, async (tx) => {
     const [c] = await tx
       .select({ cf: crmContacts.customFields })
@@ -216,13 +219,13 @@ export async function contactJourney(
  */
 export async function analyzeJourney(ctx: CoreCtx, contactId: string): Promise<Milestone[]> {
   const apiKey = env.OPENROUTER_API_KEY;
-  const base = await deterministicMilestones(ctx, contactId);
+  const base = await deterministicMilestones(ctx, contactId, { forAnalysis: true });
   if (!apiKey) return base;
 
   const msgs = (await withOrgCore(ctx, (tx) =>
     tx.execute(sql`
       select coalesce(m.occurred_at, m.created_at) at, m.direction, left(m.content, 300) content
-      from messages m
+      from messages_for_actions m
       join crm_contact_identities ci on ci.org_id = m.org_id and ci.channel = m.channel and ci.external_id = m.chat_id
       where ci.contact_id = ${contactId} and m.org_id = current_setting('app.current_org_id', true)
         and m.is_bot is not true and m.content is not null and length(trim(m.content)) > 0

@@ -19,7 +19,7 @@ const canned: [RegExp, unknown[]][] = [
   [/having bool_or/, [{ id: 'c1', bought: ['Plan anual'] }]],
   [/knowledge_chunks/, []],
   [
-    /from messages m|join messages m/,
+    /(?:from|join) messages_for_actions m/,
     [{ contact_id: 'c1', direction: 'inbound', content: 'hola', at: '2026-05-01T00:00:00Z' }],
   ],
   [/pg_try_advisory_xact_lock/, [{ locked: true }]],

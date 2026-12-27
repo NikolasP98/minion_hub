@@ -114,6 +114,7 @@ beforeAll(async () => {
     create table messages (id uuid primary key default gen_random_uuid(), org_id text, direction text,
       channel text, account_id text, sender_id text, chat_id text, is_group boolean, content text,
       occurred_at timestamptz, metadata jsonb default '{}', agent_id text, message_id text);
+    create view messages_for_actions as select * from messages;
     create table sched_reconfirm_cases (id uuid primary key default gen_random_uuid(), org_id text not null,
       booking_id uuid not null, subject_key text not null, contact_id uuid, channel text not null,
       account_id text, recipient text not null, booking_start_at timestamptz not null,
