@@ -144,6 +144,7 @@ export const SEEDED_TABLES: readonly string[] = [
   'fin_sync_jobs',
   'fin_purchases',
   'fin_purchase_periods',
+  'fin_costs',
   'files',
   'attachment_links',
   'attachment_trash',

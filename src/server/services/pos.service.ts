@@ -891,10 +891,9 @@ export interface SubmitTicketInput {
   note?: string | null;
   actor: Actor;
   /** Manager/owner override (rbac 'pos'/'manage', enforced by the route):
-   *  submit even when a tracked line lacks stock. The short line(s) are
-   *  excluded from the stock issue (never partially negative — stock.service
-   *  has no negative-issue support, see ALLOW_NEGATIVE_STOCK_V1) and recorded
-   *  in the returned stockWarning; every in-stock line still issues. */
+   *  submit even when a tracked line lacks stock. A short item leaves with what
+   *  is available (never below zero, see ALLOW_NEGATIVE_STOCK_V1); the missing
+   *  rest is recorded in the returned stockWarning. */
   allowNegativeStock?: boolean;
   /** Revision returned by settings/preview. Required for every committing sale. */
   paymentPolicyRevision?: string;
@@ -908,12 +907,17 @@ export interface StockShortfallLine {
   itemCode: string;
   requested: number;
   available: number;
+  /** What the sale took, set once its stock posted. A stored warning without it
+   *  predates partial deduction: nothing of the item left. */
+  deducted?: number;
 }
 
 export interface StockWarning {
   code: string;
   message: string;
   draftEntryId?: string;
+  /** The movement that did leave: a short sale has one unless nothing was available. */
+  entryId?: string;
   /** Per-line detail when code is 'negative_stock' / 'insufficient_stock'. */
   items?: StockShortfallLine[];
 }
@@ -1341,9 +1345,9 @@ async function checkStockShortfallsTx(
     .where(and(eq(stkItems.orgId, ctx.tenantId), inArray(stkItems.id, itemIds)));
   const availableByItem = new Map(bins.map((b) => [b.itemId, Number(b.qty)]));
   const itemById = new Map(items.map((i) => [i.id, i]));
-  const shortfalls: StockShortfallLine[] = [];
+  // One item can arrive on two lines (stock uom and consumption uom): they share its stock.
+  const requestedByItem = new Map<string, number>();
   for (const l of issueLines) {
-    const available = availableByItem.get(l.itemId) ?? 0;
     const item = itemById.get(l.itemId);
     // Bins are kept in STOCK uom; a recipe line arrives in CONSUMPTION uom
     // (5 ml of a 500 ml box), so convert before comparing — same conversion
@@ -1360,10 +1364,16 @@ async function checkStockShortfallsTx(
             ),
           )
         : l.qty;
+    requestedByItem.set(l.itemId, round4((requestedByItem.get(l.itemId) ?? 0) + requested));
+  }
+  const shortfalls: StockShortfallLine[] = [];
+  for (const [itemId, requested] of requestedByItem) {
+    const available = availableByItem.get(itemId) ?? 0;
+    const item = itemById.get(itemId);
     if (requested > available) {
       shortfalls.push({
-        itemId: l.itemId,
-        itemName: item?.name ?? l.itemId,
+        itemId,
+        itemName: item?.name ?? itemId,
         itemCode: item?.code ?? '',
         requested,
         available,
@@ -1371,6 +1381,12 @@ async function checkStockShortfallsTx(
     }
   }
   return shortfalls;
+}
+
+/** The stored shortage of a sale whose movement already left: a repeat post must keep it. */
+function keptShortage(ticket: PosTicket, entryId: string): StockWarning | null {
+  const warning = ticket.stockWarning as StockWarning | null;
+  return warning?.items?.length ? { ...warning, code: 'negative_stock', entryId } : null;
 }
 
 /** Per-line customer choices, tolerant of legacy rows and hand-written JSON. */
@@ -1495,34 +1511,37 @@ async function postTicketStockBodyInTx(
     // rebuild, not a posted sale: fall through and post again (spec 120).
     const stamped = await getEntryInTx(tx, ctx, ticket.stockEntryId);
     if (stamped && stamped.entry.status !== 'cancelled') {
+      const stockWarning = keptShortage(ticket, ticket.stockEntryId);
       if (ticket.stockWarning)
         await stampTicketStockInTx(tx, ctx, ticketId, {
           stockEntryId: ticket.stockEntryId,
-          stockWarning: null,
+          stockWarning,
         });
-      return { entryId: ticket.stockEntryId, stockWarning: null };
+      return { entryId: ticket.stockEntryId, stockWarning };
     }
   }
 
   const existing = await findEntryBySourceInTx(tx, ctx, 'pos', ticketId);
   if (existing?.status === 'submitted') {
-    await stampTicketStockInTx(tx, ctx, ticketId, {
-      stockEntryId: existing.id,
-      stockWarning: null,
-    });
-    return { entryId: existing.id, stockWarning: null };
+    const stockWarning = keptShortage(ticket, existing.id);
+    await stampTicketStockInTx(tx, ctx, ticketId, { stockEntryId: existing.id, stockWarning });
+    return { entryId: existing.id, stockWarning };
   }
   if (existing?.status === 'draft') {
     try {
       const { entry: submitted } = await submitEntryInTx(tx, ctx, guard, existing.id, actor);
-      await stampTicketStockInTx(tx, ctx, ticketId, {
-        stockEntryId: submitted.id,
-        stockWarning: null,
-      });
-      return { entryId: submitted.id, stockWarning: null };
+      const stockWarning = keptShortage(ticket, submitted.id);
+      await stampTicketStockInTx(tx, ctx, ticketId, { stockEntryId: submitted.id, stockWarning });
+      return { entryId: submitted.id, stockWarning };
     } catch (e) {
       if (!(e instanceof StockError)) throw e;
-      const warning: StockWarning = { code: e.code, message: e.message, draftEntryId: existing.id };
+      const items = (ticket.stockWarning as StockWarning | null)?.items;
+      const warning: StockWarning = {
+        code: e.code,
+        message: e.message,
+        draftEntryId: existing.id,
+        ...(items && { items }),
+      };
       await stampTicketStockInTx(tx, ctx, ticketId, { stockEntryId: null, stockWarning: warning });
       return { entryId: null, stockWarning: warning };
     }
@@ -1548,29 +1567,35 @@ async function postTicketStockBodyInTx(
   // Never drop the whole entry for one short item (F-partial-stock-shortfall).
   // submitTicket already refused the sale up front on a shortfall it could
   // see; this is a FRESH check, right before the actual issue, under the
-  // stock gate, so a line that only went short in the race window is excluded
-  // here rather than aborting the single all-or-nothing entry.
+  // stock gate, so a line that only went short in the race window is cut to
+  // what is available here rather than aborting the single all-or-nothing entry.
   // TODO(handoff): the ticket (money) and the stock issue are still two
   // transactions; the gate narrows that window for corrections but closing it
   // fully means moving the issue into the ticket-insert transaction.
-  const shortfalls = await checkStockShortfallsTx(tx, ctx, issueLines, warehouseId);
-  const filteredIssueLines = shortfalls.length
-    ? issueLines.filter((l) => !shortfalls.some((s) => s.itemId === l.itemId))
-    : issueLines;
+  const shortfalls = (await checkStockShortfallsTx(tx, ctx, issueLines, warehouseId)).map((s) => ({
+    ...s,
+    // Rounded DOWN to the stock precision: rounding up would go below zero.
+    deducted: Math.max(0, Math.floor(s.available * 10000 + 1e-6) / 10000),
+  }));
+  // Whatever is on the shelf leaves; the rest stays flagged on the sale (owner, 24 Dec 2026).
+  const coveredIssueLines = [
+    ...issueLines.filter((l) => !shortfalls.some((s) => s.itemId === l.itemId)),
+    ...shortfalls.filter((s) => s.deducted > 0).map((s) => ({ itemId: s.itemId, qty: s.deducted })),
+  ];
   const shortfallWarning: StockWarning | null = shortfalls.length
     ? {
         code: 'negative_stock',
         message: `sold below available stock: ${shortfalls
           .map(
             (s) =>
-              `${s.itemName} (${s.itemCode}): requested ${s.requested}, available ${s.available}`,
+              `${s.itemName} (${s.itemCode}): sold ${s.requested}, deducted ${s.deducted}, missing ${round4(s.requested - s.deducted)}`,
           )
           .join('; ')}`,
         items: shortfalls,
       }
     : null;
 
-  if (!filteredIssueLines.length) {
+  if (!coveredIssueLines.length) {
     await stampTicketStockInTx(tx, ctx, ticketId, {
       stockEntryId: null,
       stockWarning: shortfallWarning,
@@ -1583,7 +1608,7 @@ async function postTicketStockBodyInTx(
       source: 'pos',
       sourceId: ticketId,
       warehouseId,
-      lines: filteredIssueLines,
+      lines: coveredIssueLines,
       partyId: ticket.partyId,
       note: ticket.humanId,
       submit: true,
@@ -1591,16 +1616,18 @@ async function postTicketStockBodyInTx(
       metadata: { ticketId },
     });
     const { entry } = await submitEntryInTx(tx, ctx, guard, draft.id, actor);
-    await stampTicketStockInTx(tx, ctx, ticketId, {
-      stockEntryId: entry.id,
-      stockWarning: shortfallWarning,
-    });
-    return { entryId: entry.id, stockWarning: shortfallWarning };
+    const stockWarning = shortfallWarning && { ...shortfallWarning, entryId: entry.id };
+    await stampTicketStockInTx(tx, ctx, ticketId, { stockEntryId: entry.id, stockWarning });
+    return { entryId: entry.id, stockWarning };
   } catch (e) {
     if (!(e instanceof StockError)) throw e;
     // ponytail: no follow-up lookup to recover a draftEntryId left behind by a
     // refused submit — the next post finds the draft itself via the source lookup above.
-    const warning: StockWarning = { code: e.code, message: e.message };
+    const warning: StockWarning = {
+      code: e.code,
+      message: e.message,
+      ...(shortfalls.length && { items: shortfalls }),
+    };
     await stampTicketStockInTx(tx, ctx, ticketId, { stockEntryId: null, stockWarning: warning });
     return { entryId: null, stockWarning: warning };
   }
@@ -2547,8 +2574,7 @@ export async function submitTicket(
   // this is a SNAPSHOT read purely to decide refuse-vs-proceed; postTicketStock
   // (post-commit) re-checks fresh right before it actually issues, so a line
   // that only goes short in the race window between here and there (or under
-  // an override) is excluded there too, never silently dropping every other
-  // line with it. ----
+  // an override) leaves with what is available there, and the rest is flagged. ----
   if (await isModuleEnabled(ctx, 'stock')) {
     const candidateWarehouseId = await resolveDefaultWarehouse(ctx);
     if (candidateWarehouseId) {
@@ -3207,7 +3233,8 @@ export async function voidTicket(
         status: 'void',
         voidedAt: new Date(),
         voidedBy: actor.id,
-        ...(stockWarning ? { stockWarning } : {}),
+        // Null clears an earlier shortage: nothing is missing from a sale that was undone.
+        stockWarning,
       })
       .where(
         and(

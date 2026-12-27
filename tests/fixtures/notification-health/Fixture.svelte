@@ -108,6 +108,7 @@
       pluginBuildChannel: 'prd',
       pluginGatewayId: `fixture-gateway-${owner}`,
       pluginsOff: [],
+      costsResultEnabled: false,
       moduleStates: {},
       entitlements: { plan: 'premium', features: ['ai', 'ai.chat', 'ai.proactive', 'marketplace'] },
       user: {

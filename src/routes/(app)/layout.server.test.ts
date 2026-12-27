@@ -168,6 +168,7 @@ describe('(app)/+layout.server load', () => {
       // same default the subtree layouts use.
       schedulingEnabled: true,
       stockEnabled: true,
+      costsResultEnabled: false,
       moduleStates: {},
       workspaces: [{ companyId: 'c1', role: 'admin', name: 'Acme' }],
       personalAgent: {

@@ -29,6 +29,7 @@ import { resolveBranding } from '$lib/branding';
 import { ALL_FEATURE_KEYS } from '$server/entitlements/evaluate';
 import { resolveOrgPluginState } from '$server/services/plugin-org.service';
 import { currentBuildChannel } from '$server/gateway-channel';
+import { costsResultEnabled } from '$server/services/costs-result-config';
 
 const SLOW_LOAD_WARNING_MS = 3_000;
 
@@ -350,6 +351,7 @@ export const load: LayoutServerLoad = async ({
     // the subtree layouts use, which is what the nav was missing.
     schedulingEnabled: locals.moduleStates?.scheduling ?? true,
     stockEnabled: locals.moduleStates?.stock ?? true,
+    costsResultEnabled: costsResultEnabled(locals.tenantCtx.tenantId),
     moduleStates: locals.moduleStates ?? {},
     ...appAvailability,
     workspaces,
