@@ -25,12 +25,12 @@ vi.mock('$server/services/stock.service', () => ({
   listItems: h.listItems,
   itemSupplyInfo: () => Promise.resolve(new Map()),
   itemOnHandInfo: h.itemOnHandInfo,
+  listLowStock: () => Promise.resolve([{ itemId: 'i1' }]),
 }));
 vi.mock('$server/services/stock-accruals.service', () => ({
   resolveDefaultWarehouse: () => Promise.resolve('w-default'),
 }));
 vi.mock('$server/services/stock.logic', () => ({
-  isLowStock: () => false,
   distinctUoms: () => ['UN'],
 }));
 vi.mock('$server/services/tag-links.service', () => ({
@@ -79,6 +79,7 @@ describe('/stock/items +page.server load', () => {
     expect((stock.items as unknown[])[0]).toMatchObject({
       qtyOnHand: 51,
       stockValue: 510,
+      lowStock: true,
       qtyElsewhere: [{ warehouse: 'Loans', qty: 1 }],
     });
   });

@@ -6350,7 +6350,7 @@
   "stock_col_on_hand": "En stock",
   "stock_on_hand_elsewhere": "{sign} {qty} en {warehouse}",
   "stock_low_stock": "Stock bajo",
-  "stock_low_stock_tooltip": "Por debajo de su nivel de reposición ({level})",
+  "stock_low_stock_tooltip": "El almacén predeterminado está en el nivel de reposición o por debajo ({level})",
   "stock_chart_value_title": "Valor del inventario",
   "stock_chart_use_title": "Consumo",
   "stock_chart_use_hint": "Valor del stock consumido por día, últimos {days} días",

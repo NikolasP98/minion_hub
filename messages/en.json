@@ -6350,7 +6350,7 @@
   "stock_col_on_hand": "On-hand",
   "stock_on_hand_elsewhere": "{sign} {qty} in {warehouse}",
   "stock_low_stock": "Low stock",
-  "stock_low_stock_tooltip": "Below its reorder level ({level})",
+  "stock_low_stock_tooltip": "The default warehouse is at or below the reorder level ({level})",
   "stock_chart_value_title": "Inventory value",
   "stock_chart_use_title": "Consumption",
   "stock_chart_use_hint": "Value of stock issued per day, last {days} days",

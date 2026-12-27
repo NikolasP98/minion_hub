@@ -1,8 +1,13 @@
 import type { PageServerLoad } from './$types';
 import { datasetCtx, isDenied } from '$server/auth/dataset-ctx';
-import { listItems, itemSupplyInfo, itemOnHandInfo } from '$server/services/stock.service';
+import {
+  listItems,
+  listLowStock,
+  itemSupplyInfo,
+  itemOnHandInfo,
+} from '$server/services/stock.service';
 import { resolveDefaultWarehouse } from '$server/services/stock-accruals.service';
-import { isLowStock, distinctUoms } from '$server/services/stock.logic';
+import { distinctUoms } from '$server/services/stock.logic';
 import { getInheritedItemTags } from '$server/services/tag-links.service';
 import { listTags } from '$server/services/crm-contacts.service';
 import { loadCustomPropertyBundle } from '$server/services/custom-property-bundle.service';
@@ -16,12 +21,14 @@ export const load: PageServerLoad = async ({ locals, depends, url }) => {
   // ?archived=1 opts INTO seeing archived items (with an Unarchive bulk
   // action); the default list stays active-only (spec Bundle C #5).
   const includeArchived = url.searchParams.get('archived') === '1';
-  const [items, supply, onHand, stockTags] = await Promise.all([
+  const [items, supply, onHand, low, stockTags] = await Promise.all([
     listItems(ctx, { includeArchived }),
     itemSupplyInfo(ctx),
     resolveDefaultWarehouse(ctx).then((id) => itemOnHandInfo(ctx, id)),
+    listLowStock(ctx),
     isDenied(crm) ? Promise.resolve([]) : listTags(crm, 'stock'),
   ]);
+  const lowIds = new Set(low.map((r) => r.itemId));
   // Own stock tags + the ones a recipe inherits from its ingredients.
   const itemTags = isDenied(crm)
     ? new Map<string, { own: never[]; inherited: never[] }>()
@@ -60,7 +67,7 @@ export const load: PageServerLoad = async ({ locals, depends, url }) => {
           qtyElsewhere: hand?.elsewhere ?? [],
           stockValue: hand?.value ?? 0,
           reorderLevel,
-          lowStock: isLowStock(qtyOnHand, reorderLevel),
+          lowStock: lowIds.has(i.id),
           tags: itemTags.get(i.id)?.own ?? [],
           inheritedTags: itemTags.get(i.id)?.inherited ?? [],
         };
