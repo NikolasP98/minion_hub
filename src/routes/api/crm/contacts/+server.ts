@@ -144,6 +144,24 @@ export const POST: RequestHandler = async ({ locals, request }) => {
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401);
   const body = await parseBody(request, postSchema);
+  const keys = new Set([
+    'telefono',
+    'phone',
+    'celular',
+    'movil',
+    'whatsapp',
+    'tel',
+    'email',
+    'correo',
+    'mail',
+  ]);
+  const hasIdentity =
+    body.displayName?.trim() ||
+    Object.entries(body.customFields ?? {}).some(
+      ([key, value]) =>
+        keys.has(key.toLowerCase()) && typeof value === 'string' && value.trim().length > 0,
+    );
+  if (!hasIdentity) throw error(400, 'Provide a name, phone number, or email address.');
   const maskSensitive = await shouldMaskSensitive(locals, 'crm');
   const contact = await createContact(
     ctx,

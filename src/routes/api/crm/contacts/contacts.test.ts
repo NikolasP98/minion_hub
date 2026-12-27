@@ -240,6 +240,29 @@ describe('POST /api/crm/contacts (manual Instagram keys)', () => {
       }),
     } as unknown as Parameters<typeof POST>[0]);
 
+  it('requires a nonblank name, phone or email before creating a contact', async () => {
+    mockCreateContact.mockResolvedValue({ id: 'c1', customFields: {} });
+    for (const body of [
+      {},
+      { displayName: '  ', customFields: { email: '\t', telefono: ' ' } },
+      { customFields: { district: 'x' } },
+    ]) {
+      await expect(post(body)).rejects.toMatchObject({
+        status: 400,
+        body: { message: 'Provide a name, phone number, or email address.' },
+      });
+      expect(mockCreateContact).not.toHaveBeenCalled();
+    }
+    for (const body of [
+      { displayName: 'Test' },
+      { customFields: { email: 'test@example.invalid' } },
+      { customFields: { telefono: '12345678' } },
+    ]) {
+      expect((await post(body)).status).toBe(201);
+    }
+    expect(mockCreateContact).toHaveBeenCalledTimes(3);
+  });
+
   it.each([
     [false, true],
     [true, false],
@@ -261,7 +284,11 @@ describe('POST /api/crm/contacts (manual Instagram keys)', () => {
   it('ignores a forged canWriteSensitiveFields in the body', async () => {
     mockShouldMask.mockResolvedValue(true);
     mockCreateContact.mockResolvedValue({ id: 'c1', customFields: {} });
-    await post({ canWriteSensitiveFields: true, options: { canWriteSensitiveFields: true } });
+    await post({
+      displayName: 'Test',
+      canWriteSensitiveFields: true,
+      options: { canWriteSensitiveFields: true },
+    });
     expect(mockCreateContact.mock.calls[0][2]).toEqual({ canWriteSensitiveFields: false });
   });
 });
