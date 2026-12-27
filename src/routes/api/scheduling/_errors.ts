@@ -1,5 +1,5 @@
 import { error } from '@sveltejs/kit';
-import { PosError } from '$server/services/pos.service';
+import { PosError } from '$server/services/pos/errors';
 
 // Leading underscore = not a SvelteKit route module, just a shared helper for
 // the scheduling API routes. Booking against a package grant calls into the POS

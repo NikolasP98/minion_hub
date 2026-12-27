@@ -64,6 +64,12 @@ async function awaitCostRestatementInTx(tx: CoreTx, orgId: string) {
 
 const finite = z.string().refine((value) => Number.isFinite(Number(value)));
 const positive = finite.refine((value) => Number(value) > 0);
+// A position PostgreSQL cannot store is dropped: it must never cost the booking its estimate.
+const ledgerPosition = z
+  .string()
+  .refine((value) => /^\d{1,19}$/.test(value) && BigInt(value) < 2n ** 63n)
+  .optional()
+  .catch(undefined);
 // These are PostgreSQL identifiers, including existing imported UUID values;
 // do not impose a new UUID version/variant restriction on stored domain IDs.
 export const stockWorkIdSchema = z
@@ -89,7 +95,7 @@ export const stockWorkPayloadSchema = z.discriminatedUnion('kind', [
         qty: positive,
         estUnitCost: finite,
         estValue: finite,
-        ledgerPosition: z.number().int().nonnegative().optional(),
+        ledgerPosition,
       }),
     ),
   }),

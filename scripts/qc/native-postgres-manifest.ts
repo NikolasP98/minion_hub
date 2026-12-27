@@ -1492,7 +1492,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/stock-cost-restatement-rules.sql.integration.test.ts',
-      minimumAssertions: 23,
+      minimumAssertions: 37,
       exactAssertions: true,
       requiredBehaviors: [
         'activation is not included: the application role can read the journals and write none of them',
@@ -1508,6 +1508,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'R2: cancelling after an activation corrects a booked service whose completion left a draft, and one that issued stock',
         'R2: cancelling after an activation keeps every other change of a restated entry blocked',
         'R2: cancelling after an activation protects a posted line through the entry it leaves and the entry it joins',
+        'R2: cancelling after an activation refuses to judge an entry when its guard cannot see every row',
         'R2: cancelling after an activation locks nothing for an organization without a correction while a sale posts stock',
         'R3: queued stock work refuses capture, staging and activation while work is unfinished, per organization',
         'R3: queued stock work a booking made during an activation waits for it and queues its estimate at the new rate',
@@ -1518,6 +1519,15 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'R4: the stock.items dataset keeps its as-posted value after an activation',
         'one posted value an organization that was corrected shows what one that was not corrected shows, movement by movement',
         'one posted value shows the ledger value it does not carry apart, and only for a corrected item',
+        'the posted rate function uses the cutoff of the stock writers',
+        'the posted value of a bin with next to nothing left is zero, corrected or not',
+        'a booking keeps every digit of a ledger id above the safe integer range',
+        'a service change saves its estimate with the movement that set it, not the one its reversal adds',
+        'a failure in the middle, with no correction active booking leaves money, stock and estimate in agreement',
+        'a failure in the middle, with no correction active completing leaves money, stock and estimate in agreement',
+        'a failure in the middle, with no correction active undoing leaves money, stock and estimate in agreement',
+        'a failure in the middle, with no correction active correcting a service leaves money, stock and estimate in agreement',
+        'a failure in the middle, with no correction active selling leaves money, stock and estimate in agreement',
       ],
     },
     {

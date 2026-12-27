@@ -1,4 +1,4 @@
-import { bigint, numeric, pgTable, pgView, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { customType, numeric, pgTable, pgView, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 
 /** Default-facing stock valuation stays as posted. Never use this view to post movement. */
 export const stockReportBins = pgView('stk_cost_bins_report_v1', {
@@ -9,6 +9,9 @@ export const stockReportBins = pgView('stk_cost_bins_report_v1', {
   valuationRate: numeric('valuation_rate').notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
 }).existing();
+
+/** A ledger id stays decimal text: a JavaScript number loses digits above 2^53. */
+const bigintText = customType<{ data: string; driverData: string }>({ dataType: () => 'bigint' });
 
 /**
  * Insert shape of `stk_accruals`, the only place that names `ledger_position`. `stkAccruals` leaves
@@ -25,5 +28,5 @@ export const stkAccrualInserts = pgTable('stk_accruals', {
   qty: numeric('qty').notNull(),
   estUnitCost: numeric('est_unit_cost').notNull(),
   estValue: numeric('est_value').notNull(),
-  ledgerPosition: bigint('ledger_position', { mode: 'number' }),
+  ledgerPosition: bigintText('ledger_position'),
 });

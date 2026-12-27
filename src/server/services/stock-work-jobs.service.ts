@@ -141,7 +141,7 @@ export async function advanceStockWork(job: BgJob, execution: JobExecution) {
             // issue takes precedence over delayed creation bookkeeping.
             const entry = await findEntryBySourceInTx(tx, ctx, 'booking', sourceId);
             if (!existing.length && !entry && basis.rows.length)
-              await insertPlannedAccrualsInTx(tx, basis.rows, 'basis');
+              await insertPlannedAccrualsInTx(tx, basis.rows);
           }
         }
       }

@@ -248,7 +248,7 @@ export async function accrueConsumption(ctx: CoreCtx, input: AccrueInput): Promi
           eq(stkAccruals.status, 'open'),
         ),
       );
-    await insertPlannedAccrualsInTx(tx, rows, creationRows ? 'basis' : 'now');
+    await insertPlannedAccrualsInTx(tx, rows);
     await settleStockWorkInTx(
       tx,
       ctx,
@@ -275,28 +275,15 @@ export type PlannedAccrual = Pick<
   | 'estUnitCost'
   | 'estValue'
 > & {
-  /** Last movement of the bin behind `estUnitCost` (0: none yet). Only in a stored creation basis. */
-  ledgerPosition?: number;
+  /** Id of the last movement of the bin, read with `estUnitCost` ('0': none yet). Absent: unknown. */
+  ledgerPosition?: string;
 };
 
-/**
- * `from: 'now'` when the rates were read in this transaction under the stock gate: the position is
- * then still the current one. `'basis'` stores what the creation basis froze, or null if it has none.
- */
-export async function insertPlannedAccrualsInTx(
-  tx: CoreTx,
-  rows: PlannedAccrual[],
-  from: 'now' | 'basis',
-) {
-  await tx.insert(stkAccrualInserts).values(
-    rows.map(({ ledgerPosition, ...row }) => ({
-      ...row,
-      ledgerPosition:
-        from === 'now'
-          ? sql`(select coalesce(max(l.id),0) from stk_ledger l where l.org_id=${row.orgId} and l.item_id=${row.itemId}::uuid and l.warehouse_id=${row.warehouseId}::uuid)`
-          : (ledgerPosition ?? null),
-    })),
-  );
+/** The only writer of new estimates. Rate and position are stored as they were planned together. */
+export async function insertPlannedAccrualsInTx(tx: CoreTx, rows: PlannedAccrual[]) {
+  await tx
+    .insert(stkAccrualInserts)
+    .values(rows.map((row) => ({ ...row, ledgerPosition: row.ledgerPosition ?? null })));
 }
 
 /** Read-only creation basis, stored by the owning booking transaction. */
@@ -306,7 +293,7 @@ export async function planBookingAccrualSnapshotInTx(
   input: AccrueInput,
 ): Promise<PlannedAccrual[]> {
   if (!(await stockWorkEnabledInTx(tx, ctx))) return [];
-  return planAccrualRows(tx, ctx.tenantId, input, false, true);
+  return planAccrualRows(tx, ctx.tenantId, input, false);
 }
 
 async function planAccrualRows(
@@ -314,7 +301,6 @@ async function planAccrualRows(
   orgId: string,
   input: AccrueInput,
   strict: boolean,
-  withPosition = false,
 ): Promise<PlannedAccrual[]> {
   const warehouseId = input.warehouseId ?? (await defaultWarehouseInTx(tx, orgId));
   if (!warehouseId && !strict) return [];
@@ -493,14 +479,7 @@ async function planAccrualRows(
       itemId: stkBins.itemId,
       valuationRate: stkBins.valuationRate,
       // Same statement as the rate, so both describe one moment.
-      ...(withPosition
-        ? {
-            ledgerPosition:
-              sql<number>`(select coalesce(max(l.id),0) from stk_ledger l where l.org_id=${orgId} and l.item_id=stk_bins.item_id and l.warehouse_id=stk_bins.warehouse_id)`.mapWith(
-                Number,
-              ),
-          }
-        : {}),
+      ledgerPosition: sql<string>`(select coalesce(max(l.id),0)::text from stk_ledger l where l.org_id=${orgId} and l.item_id=stk_bins.item_id and l.warehouse_id=stk_bins.warehouse_id)`,
     })
     .from(stkBins)
     .where(
@@ -534,7 +513,7 @@ async function planAccrualRows(
         qty: String(qty),
         estUnitCost: String(rate),
         estValue: String(round4(qty * rate)),
-        ...(withPosition ? { ledgerPosition: positionByItem.get(l.itemId) ?? 0 } : {}),
+        ledgerPosition: positionByItem.get(l.itemId) ?? '0',
       };
     });
   if (strict && rows.some((row) => !Number.isFinite(Number(row.qty)) || Number(row.qty) <= 0))
@@ -616,7 +595,7 @@ export async function replaceOpenBookingReservationInTx(
           )
           .returning()
       : [];
-  if (rows.length) await insertPlannedAccrualsInTx(tx, rows, 'now');
+  if (rows.length) await insertPlannedAccrualsInTx(tx, rows);
   await settleStockWorkInTx(tx, ctx, 'booking', bookingId, 'superseded', null, 'booking_accrue');
   return archived;
 }

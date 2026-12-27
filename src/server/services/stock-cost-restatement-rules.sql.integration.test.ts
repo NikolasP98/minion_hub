@@ -33,6 +33,7 @@ import {
   openCorrectionNativeChild,
   type CorrectionNativeChild,
 } from './stock-corrections.native-setup';
+import { EPS } from './stock.logic';
 import { cancelEntry, createEntry, getBins, itemOnHandInfo, submitEntry } from './stock.service';
 
 vi.mock('@minion-stack/cache', () => ({
@@ -464,6 +465,24 @@ describe('estimates keep the cost they froze', () => {
     expect(await overlay(w, booking)).toEqual(['20', '20', null]);
   });
 
+  it.each([['a position'], [9007199254740993], ['9223372036854775808'], [null]])(
+    'saves the estimate of a booking whose queued position is unusable: %j',
+    async (position) => {
+      const w = await world();
+      const { booking, job } = await deferred(w);
+      await owner`update stock_work_intents
+        set payload=jsonb_set(payload,'{rows,0,ledgerPosition}',${JSON.stringify(position)}::text::jsonb)
+        where org_id=${w.org} and source_id=${booking}`;
+      await advanceJob(job);
+      expect(
+        await owner`select est_unit_cost::float8 as cost,ledger_position from stk_accruals where source_id=${booking}`,
+      ).toEqual([{ cost: 10, ledger_position: null }]);
+      expect(
+        await owner`select state,error from stock_work_intents where source_id=${booking}`,
+      ).toEqual([{ state: 'settled', error: null }]);
+    },
+  );
+
   it('never returns the position with a reservation', async () => {
     const w = await world();
     await visit(w);
@@ -626,6 +645,25 @@ describe('R2: cancelling after an activation', () => {
     expect(await relink(from, to)).toBeNull();
     // Deleting a draft still removes its lines with it.
     expect(await asWriter(w, sql`delete from stk_entries where id=${to}::uuid`)).toBeNull();
+  });
+
+  it('refuses to judge an entry when its guard cannot see every row', async () => {
+    const w = await world();
+    const posted = await move(w, 'issue', { itemId: w.A.item, qty: 1, fromWarehouseId: w.wh });
+    await correct(w);
+    // An owner that may read the tables but gets the rows filtered would see "no correction".
+    await expect(
+      owner.begin(async (tx) => {
+        await tx.unsafe(`create role cost_guard_filtered nologin nosuperuser nobypassrls;
+          grant usage, create on schema public to cost_guard_filtered;
+          grant select on all tables in schema public to cost_guard_filtered;
+          alter function public.stk_cost_comparison_parent_writer_v3() owner to cost_guard_filtered`);
+        await tx`update stk_entries set note='changed' where id=${posted}`;
+      }),
+    ).rejects.toMatchObject({
+      code: '55000',
+      message: 'stock comparison guard requires unfiltered source visibility',
+    });
   });
 
   it('locks nothing for an organization without a correction while a sale posts stock', async () => {
@@ -850,9 +888,10 @@ describe('R3: queued stock work', () => {
     const w = await world();
     await charge(w, await visit(w));
     const ticket = await one(owner`select id from pos_tickets where org_id=${w.org}`);
+    await voidTicket(w.ctx, ticket, w.actor, { refund: 'none' });
+    // Such a row is left from before a void closed it.
     await owner`insert into stock_work_intents(org_id,source,source_id,revision,job_id,payload,state,error)
       values (${w.org},'pos',${ticket},${randomUUID()},'fixture',${owner.json({ kind: 'pos_post', actorId: w.boss })},'blocked','negative_stock')`;
-    await voidTicket(w.ctx, ticket, w.actor, { refund: 'none' });
     await expect(capture(w)).rejects.toMatchObject({ code: 'unfinished_stock_work' });
   });
 });
@@ -952,4 +991,249 @@ describe('one posted value', () => {
       { qty: 5, value: 50, apart: null },
     ]);
   });
+});
+
+it('the posted rate function uses the cutoff of the stock writers', async () => {
+  const [row] =
+    await owner`select prosrc from pg_proc where oid='public.stk_cost_posted_rates_v1(text,uuid)'::regprocedure`;
+  expect(row!.prosrc).toContain(`if abs(q+r.qty_delta)<=${EPS} then next_rate := 0;`);
+});
+
+it('the posted value of a bin with next to nothing left is zero, corrected or not', async () => {
+  const pair = [await world(), await world()] as const;
+  for (const w of pair) await receive(w, 5, 2000000000);
+  await correct(pair[0]);
+  for (const w of pair)
+    await move(w, 'issue', { itemId: w.A.item, qty: 9.9999999995, fromWarehouseId: w.wh });
+  const posted = async (w: World) => {
+    const [b] = await getBins(w.ctx, { itemId: w.A.item });
+    return Number(b?.qty) * Number(b?.valuationRate);
+  };
+  expect(await posted(pair[1])).toBe(0);
+  expect(await posted(pair[0])).toBe(0);
+});
+
+it('a booking keeps every digit of a ledger id above the safe integer range', async () => {
+  const w = await world();
+  await owner`select setval('stk_ledger_id_seq',9007199254740992,true)`;
+  const receipt = await createEntry(
+    w.ctx,
+    {
+      type: 'receipt',
+      lines: [
+        {
+          itemId: w.A.item,
+          qty: 1,
+          rate: 10,
+          toWarehouseId: w.wh,
+        },
+      ],
+    },
+    w.actor,
+  );
+  await submitEntry(w.ctx, receipt.id, w.actor);
+  const row = await createBooking(w.ctx, {
+    eventTypeId: w.A.type,
+    start: new Date('2030-01-07T15:00:00Z'),
+    forceResourceId: w.resource,
+    overrideConflicts: true,
+    attendeeName: 'Synthetic',
+  });
+  const [saved] =
+    await owner`select ledger_position::text as position from stk_accruals where org_id=${w.org} and source_id=${row.id}`;
+  const [intent] =
+    await owner`select state,error from stock_work_intents where org_id=${w.org} and source_id=${row.id}`;
+  expect({ saved: saved?.position, state: intent?.state, error: intent?.error }).toEqual({
+    saved: '9007199254740993',
+    state: 'settled',
+    error: null,
+  });
+});
+
+it('a service change saves its estimate with the movement that set it, not the one its reversal adds', async () => {
+  const w = await world();
+  await owner`update stk_consumption set item_id=${w.A.item},qty_per_unit=2
+    where org_id=${w.org} and fin_product_id=${w.B.product}`;
+  const booking = await visit(w);
+  const original = await complete(w, booking);
+  await receive(w, 5, 30);
+  const selection = { mode: 'in_place', toProductId: w.B.product };
+  const shown = await previewBookingServiceCorrection(w.ctx, booking, selection);
+  await applyBookingServiceCorrection(
+    w.ctx,
+    booking,
+    {
+      selection,
+      reason: 'Synthetic changed recipe',
+      operationKey: randomUUID(),
+      previewHash: shown.previewHash,
+    },
+    w.actor,
+  );
+  expect(await entryStatus(original)).toBe('cancelled');
+  const [row] = await owner`select round(a.est_unit_cost,2)::text as estimate,
+    round(l.valuation_rate,2)::text as frozen
+    from stk_accruals a join stk_ledger l on l.id=a.ledger_position
+    where a.org_id=${w.org} and a.source_id=${booking} and a.item_id=${w.A.item}`;
+  expect(row?.estimate).toBe('21.11');
+  expect(row?.frozen).toBe('21.11');
+});
+
+/** Every write of an action fails once, each in its own organization. Then either nothing was stored and
+ *  the same request works when sent again, or the queued work finishes it. The result is always the same. */
+describe('a failure in the middle, with no correction active', () => {
+  const written = [
+    ...['sched_bookings', 'stk_accruals', 'stk_entries', 'stk_entry_lines', 'stk_ledger'],
+    ...['stk_bins', 'stock_work_intents', 'bg_jobs', 'doc_audit_log', 'pos_tickets'],
+    ...['pos_ticket_lines', 'pos_payments', 'stk_corrections', 'sched_booking_status_log'],
+  ];
+  beforeAll(async () => {
+    // Sequences do not roll back, so the count of writes survives the failure it causes.
+    await owner.unsafe(`create sequence fixture_writes; create table fixture_fault (at bigint);
+      insert into fixture_fault values (0); grant usage on sequence fixture_writes to public;
+      create function fixture_fault() returns trigger language plpgsql security definer as $$
+      begin
+        if nextval('public.fixture_writes') = (select at from public.fixture_fault) then
+          raise exception 'fixture failure at a write';
+        end if;
+        return null;
+      end $$`);
+    for (const table of written)
+      await owner.unsafe(`create trigger fixture_fault after insert or update or delete on ${table}
+        for each statement execute function fixture_fault()`);
+  });
+  afterAll(async () => {
+    await owner.unsafe('drop function fixture_fault() cascade; drop table fixture_fault');
+    await owner.unsafe('drop sequence fixture_writes');
+  });
+  const arm = async (at: number) => {
+    await owner`update fixture_fault set at=${at}`;
+    await owner`select setval('fixture_writes',1,false)`;
+  };
+  const books = async (w: World) => ({
+    visits:
+      await owner`select status,product_id=${w.A.product} as service_a from sched_bookings where org_id=${w.org}`,
+    sales: await owner`select status from pos_tickets where org_id=${w.org}`,
+    paid: await owner`select coalesce(sum(amount),0)::float8 as paid from pos_payments where org_id=${w.org}`,
+    stock:
+      await owner`select b.item_id=${w.A.item} as a,b.qty::float8 as bin,b.valuation_rate::float8 as rate,
+        (select sum(l.qty_delta)::float8 from stk_ledger l where l.org_id=b.org_id and l.item_id=b.item_id) as moved
+        from stk_bins b where b.org_id=${w.org} order by 1`,
+    issues: await owner`select status,count(*)::int as n from stk_entries
+        where org_id=${w.org} and type='issue' group by 1 order by 1`,
+    estimates:
+      await owner`select a.item_id=${w.A.item} as a,a.status,a.qty::float8 as qty,a.est_unit_cost::float8 as estimate,
+        (select l.valuation_rate::float8 from stk_ledger l where l.id=a.ledger_position) as frozen,
+        a.realized_value::float8 as realized
+        from stk_accruals a where a.org_id=${w.org} order by 1,2,3`,
+    open: await owner`select source,state,error from stock_work_intents
+        where org_id=${w.org} and state in ('pending','blocked')`,
+  });
+  type Step = { ready: (w: World) => Promise<() => Promise<unknown>> };
+  const steps: Record<string, Step> = {
+    booking: {
+      ready: async (w) => () =>
+        createBooking(w.ctx, {
+          eventTypeId: w.A.type,
+          start: new Date('2030-01-07T15:00:00Z'),
+          forceResourceId: w.resource,
+          overrideConflicts: true,
+          attendeeName: 'Synthetic',
+        }),
+    },
+    completing: {
+      ready: async (w) => {
+        const id = await visit(w);
+        return () => complete(w, id);
+      },
+    },
+    undoing: {
+      ready: async (w) => {
+        const id = await visit(w);
+        await complete(w, id);
+        return () => undo(w, id);
+      },
+    },
+    'correcting a service': {
+      ready: async (w) => {
+        const id = await visit(w);
+        await complete(w, id);
+        const selection = { mode: 'in_place', toProductId: w.B.product };
+        const { previewHash } = await previewBookingServiceCorrection(w.ctx, id, selection);
+        const operationKey = randomUUID();
+        return () =>
+          applyBookingServiceCorrection(
+            w.ctx,
+            id,
+            { selection, reason: 'Synthetic', operationKey, previewHash },
+            w.actor,
+          );
+      },
+    },
+    selling: {
+      ready: async (w) => {
+        await owner`insert into pos_shifts(org_id,status,opened_by) values (${w.org},'open',${w.boss})`;
+        await owner`update fin_products set kind='product' where id=${w.A.product}`;
+        const { paymentPolicyRevision } = await getPosSettings(w.ctx);
+        const ticketId = randomUUID();
+        return () =>
+          submitTicket(w.ctx, {
+            ticketId,
+            paymentPolicyRevision,
+            lines: [
+              {
+                kind: 'product',
+                finProductId: w.A.product,
+                description: 'Synthetic',
+                qty: 1,
+                unitPrice: 900,
+              },
+            ],
+            payments: [{ method: 'cash', amount: 900, tendered: 900 }],
+            actor: w.actor,
+          });
+      },
+    },
+  };
+
+  it.each(Object.keys(steps))(
+    '%s leaves money, stock and estimate in agreement',
+    async (name) => {
+      const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        const clean = await world();
+        const act = await steps[name]!.ready(clean);
+        await arm(0);
+        await act();
+        const [{ last_value: writes } = {}] = await owner`select last_value from fixture_writes`;
+        const expected = await books(clean);
+        expect(expected.open).toEqual([]);
+        expect(Number(writes)).toBeGreaterThan(3);
+        for (let at = 1; at <= Number(writes); at += 1) {
+          const w = await world();
+          const again = await steps[name]!.ready(w);
+          const before = await books(w);
+          await arm(at);
+          const refused = await again().then(
+            () => false,
+            () => true,
+          );
+          await arm(0);
+          if (refused) {
+            expect(await books(w), `write ${at} of ${name}, refused`).toEqual(before);
+            await again();
+          } else {
+            const jobs =
+              await owner`select job_id from stock_work_intents where org_id=${w.org} and state='pending'`;
+            for (const job of jobs) await advanceJob(String(job.job_id));
+          }
+          expect(await books(w), `write ${at} of ${name}, finished`).toEqual(expected);
+          await clients.pop()!.end({ timeout: 5 }); // one connection per world adds up
+        }
+      } finally {
+        quiet.mockRestore();
+      }
+    },
+    60_000,
+  );
 });

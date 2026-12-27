@@ -219,7 +219,8 @@ begin
     else v := r.qty_delta*rate;
     end if;
     vals := vals || jsonb_build_object(r.id,v);
-    if q+r.qty_delta=0 then next_rate := 0;
+    -- The cutoff of applyLedgerDelta in stock.logic.ts: at or below it the bin counts as empty.
+    if abs(q+r.qty_delta)<=1e-9 then next_rate := 0;
     -- Division would only add rounding when the price does not move the average.
     elsif v=r.qty_delta*rate then next_rate := rate;
     else
@@ -385,6 +386,14 @@ begin
         hashtextextended('minion:stock-cost-source:v1:'||lower(old_o),0))) then
     raise exception 'stock restatement source busy' using errcode='55P03';
   end if;
+  -- Canonical postgres already has BYPASSRLS. If the definer ever loses
+  -- unfiltered access, refuse instead of misreading a hidden active edge as
+  -- absent. This check changes neither privileges nor table RLS settings.
+  if pg_catalog.row_security_active('public.stk_entry_lines'::pg_catalog.regclass)
+     or pg_catalog.row_security_active('public.stk_ledger'::pg_catalog.regclass)
+     or pg_catalog.row_security_active('public.stk_cost_active_items'::pg_catalog.regclass) then
+    raise exception 'stock comparison guard requires unfiltered source visibility' using errcode='55000';
+  end if;
   -- Without a correction in the organization nothing below applies, the stock lock included.
   if not exists(select from public.stk_cost_active_items s where s.org_id in (o,old_o)) then
     if tg_op='DELETE' then return old; end if;
@@ -395,15 +404,6 @@ begin
      (e is not null and (old_e is null or o is distinct from old_o) and not pg_try_advisory_xact_lock(
         hashtextextended('minion:stock-write:v1:'||lower(o),0))) then
     raise exception 'stock source busy' using errcode='55P03';
-  end if;
-
-  -- Canonical postgres already has BYPASSRLS. If the definer ever loses
-  -- unfiltered access, refuse instead of misreading a hidden active edge as
-  -- absent. This check changes neither privileges nor table RLS settings.
-  if pg_catalog.row_security_active('public.stk_entry_lines'::pg_catalog.regclass)
-     or pg_catalog.row_security_active('public.stk_ledger'::pg_catalog.regclass)
-     or pg_catalog.row_security_active('public.stk_cost_active_items'::pg_catalog.regclass) then
-    raise exception 'stock comparison guard requires unfiltered source visibility' using errcode='55000';
   end if;
 
   -- For an entry UPDATE/DELETE the old edge owns any existing children. The
