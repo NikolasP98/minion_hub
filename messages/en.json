@@ -3934,6 +3934,8 @@
   "pos_stock_shortfall": "Not enough stock: {items}",
   "pos_stock_shortfall_charge_anyway": "Charge anyway",
   "pos_stock_shortfall_ask_manager": "Ask a manager to add stock or override the sale.",
+  "pos_stock_short": "Stock missing on this sale. {items}",
+  "pos_stock_short_item": "{name}: sold {sold}, deducted {deducted}, missing {missing}",
   "pos_stock_warning": "Sale recorded; stock pending: {message}",
   "pos_void": "Void",
   "pos_void_confirm": "Void this sale? This reverses stock.",
