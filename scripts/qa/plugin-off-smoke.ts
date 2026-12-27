@@ -413,6 +413,8 @@ async function main() {
           WORKFORCE_INTERNAL_URL: workforce.origin,
           HUB_WORKFORCE_SHARED_SECRET: workforce.secret,
           PUBLIC_DEFAULT_ORG_SLUG: 'qa-business',
+          // Released per organization (spec 214): on for both, so the page is checked in each.
+          HUB_COSTS_RESULT_214_ORG_IDS: `${ORG_BUSINESS},${PLUGINS_OFF_ORG}`,
           MINION_GATEWAY_URL: wsOrigin,
           REGISTRY_CATALOG_PATH: catalogPath,
           VITE_CACHE_DIR: '',
