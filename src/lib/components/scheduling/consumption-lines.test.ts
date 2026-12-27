@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   completionLines,
   completionLinesFor,
-  mergeCompleteResults,
   mergeConsumptionRows,
   stockQty,
   type ConsumptionRow,
@@ -78,22 +77,6 @@ describe('completionLinesFor', () => {
   it('is null for a member with no rows (the lead service, usually)', () => {
     const rows = [row({ bookingId: 'botox', actual: 20 })];
     expect(completionLinesFor(rows, 'lead')).toBeNull();
-  });
-});
-
-describe('mergeCompleteResults', () => {
-  it('keeps the first result as-is when it is the only one', () => {
-    const r = { ok: true, entryId: 'e1', stockWarning: null };
-    expect(mergeCompleteResults(null, r)).toBe(r);
-  });
-
-  it('keeps the first non-null stockWarning and ANDs ok', () => {
-    const warn = { code: 'short_bin', message: 'short' };
-    const merged = mergeCompleteResults(
-      { ok: true, entryId: 'e1', stockWarning: null },
-      { ok: false, entryId: 'e2', stockWarning: warn },
-    );
-    expect(merged).toEqual({ ok: false, entryId: 'e1', stockWarning: warn });
   });
 });
 

@@ -792,7 +792,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
   'qa-native': [
     {
       file: 'src/server/services/stock-work-recovery.sql.integration.test.ts',
-      minimumAssertions: 22,
+      minimumAssertions: 26,
       requiredBehaviors: [
         'prospective stock recovery committed booking intent recovers from a fresh process without a user retry',
         'prospective stock recovery QA stock receipt seeds twice with native JSON object typing and no runnable job',
@@ -816,11 +816,15 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'prospective stock recovery malformed persisted work fails closed without stock effects',
         'prospective stock recovery an authorized empty reservation adjustment supersedes delayed creation',
         'prospective stock recovery the immediate post-commit path uses the frozen basis after a recipe edit',
+        'sale short of stock takes the 2 on the shelf, flags 1 missing, and no repeat deducts again or drops the flag',
+        'sale short of stock takes nothing when none is available, and only a person posts it after restocking',
+        'sale short of stock shares one available amount between lines, recipes and components, with fractions',
+        'sale short of stock gives a sale that went short after its check the same partial deduction, once',
       ],
     },
     {
       file: 'src/server/services/booking-completion.sql.integration.test.ts',
-      minimumAssertions: 16,
+      minimumAssertions: 23,
       exactAssertions: true,
       requiredBehaviors: [
         'booking completion freshness against PostgreSQL old dialog after a service correction: 409 completion_stale, no status, log, draft, release or ledger',
@@ -839,6 +843,13 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'undo a completion against PostgreSQL no status history and nothing issued: back to pending, and no stock is claimed back',
         'undo a completion against PostgreSQL a visit closed by the clock gets to_close back only while its day has passed',
         'undo a completion against PostgreSQL refuses without writing: not completed, or the supplies left with the sale',
+        'complete a whole visit against PostgreSQL one request completes every service: one status log and one issue each',
+        'complete a whole visit against PostgreSQL a failure in the middle changes nothing',
+        'complete a whole visit against PostgreSQL a short service completes with the visit, exactly as it would alone, and is named',
+        'complete a whole visit against PostgreSQL any other stock error refuses the whole visit',
+        'complete a whole visit against PostgreSQL a service that changed, was cancelled or belongs elsewhere refuses the whole visit',
+        'complete a whole visit against PostgreSQL a double click and a late retry complete and deduct once',
+        'complete a whole visit against PostgreSQL a service completed before keeps its own issue or draft, and undo works for one service',
       ],
     },
     {
@@ -863,6 +874,39 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'organization apps on PostgreSQL seeds both apps for the legacy creator without changing its transaction scope',
         'organization apps on PostgreSQL seeds both apps on bootstrap and on provisioning including a successful retry',
         'organization apps on PostgreSQL adds and removes an app idempotently with attribution under the real write policies',
+      ],
+    },
+    {
+      file: 'src/server/services/finance-costs.sql.integration.test.ts',
+      minimumAssertions: 4,
+      exactAssertions: true,
+      requiredBehaviors: [
+        'finance costs on PostgreSQL lets no other organization read, change or remove a cost',
+        'finance costs on PostgreSQL refuses a cost written for another organization',
+        'finance costs on PostgreSQL gives the API roles nothing and the app no delete',
+        'finance costs on PostgreSQL keeps the code that already runs working after the migration',
+      ],
+    },
+    {
+      file: 'src/server/services/pos/till-sales.sql.integration.test.ts',
+      minimumAssertions: 15,
+      exactAssertions: true,
+      requiredBehaviors: [
+        'till sales on PostgreSQL counts a sale once, however it was paid',
+        'till sales on PostgreSQL counts a late evening sale on its local day, and the first and last moment of a month',
+        'till sales on PostgreSQL removes a cancelled sale when the refund is: cash back',
+        'till sales on PostgreSQL removes a cancelled sale when the refund is: store credit',
+        'till sales on PostgreSQL removes a cancelled sale when the refund is: the money is kept',
+        'till sales on PostgreSQL counts store credit when it is spent, not when it is added',
+        'till sales on PostgreSQL counts a package when it is sold and an instalment when it is paid',
+        'till sales on PostgreSQL rounds the tax per sale, not on the sum of equal sales',
+        'till sales on PostgreSQL leaves out a sale marked void without a void time',
+        'till sales on PostgreSQL shows a new sale together with its materials, without clearing the cache',
+        'till sales on PostgreSQL leaves out and counts sales in another currency and invoices without a sale',
+        'till sales on PostgreSQL shows another organization none of these sales',
+        'till sales on PostgreSQL follows the worked example on both days, before and after the cancellation',
+        'till sales on PostgreSQL does not change the source of a month that is being closed at the same moment',
+        'till sales on PostgreSQL keeps the choice out of the settings every page reads',
       ],
     },
     {
@@ -1451,7 +1495,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/stock-corrections.sql.integration.test.ts',
-      minimumAssertions: 20,
+      minimumAssertions: 21,
       exactAssertions: true,
       requiredBehaviors: [
         'stock corrections against PostgreSQL serializes spec 149 in-place and adoption under independent app transactions',
@@ -1474,6 +1518,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'stock corrections against PostgreSQL absent permission deny insertion serializes with correction in both authority lock orders',
         'stock corrections against PostgreSQL serializes warehouse timezone and bundle eligibility writers in both arrival orders',
         'stock corrections against PostgreSQL rejects deleting principals and inactive organizations before correction admission',
+        'stock corrections against PostgreSQL the on-hand total names stock outside the default warehouse, one row per item',
       ],
     },
     {
@@ -1526,10 +1571,11 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/pos/sale-appointments.sql.integration.test.ts',
-      minimumAssertions: 1,
+      minimumAssertions: 2,
       exactAssertions: true,
       requiredBehaviors: [
         'POS client account appointments on postgres.js lists the client appointment within the date window instead of failing on Date params',
+        'POS client account appointments on postgres.js names a paid reservation only while it is unused, for the same client, service and organization',
       ],
     },
   ],
