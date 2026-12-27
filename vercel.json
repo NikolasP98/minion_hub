@@ -25,5 +25,9 @@
       "schedule": "0 9 * * *"
     }
   ],
-  "ignoreCommand": "bash scripts/vercel-ignore-build.sh"
+  "ignoreCommand": "bash scripts/vercel-ignore-build.sh",
+  "git": {
+    "deploymentEnabled": false
+  },
+  "buildCommand": "echo Disposable GitHub fixture && exit 1"
 }
