@@ -13,6 +13,7 @@ import {
 import {
   backfillBusinessKnowledgeDomain,
   BUSINESS_KNOWLEDGE_DOMAINS,
+  isBusinessDomainAvailable,
   ensureBusinessKnowledgeSources,
   recordBusinessKnowledgeDomainError,
   type BusinessKnowledgeDomainKey,
@@ -109,7 +110,6 @@ export async function advanceBusinessCorpusJob(
   const cursor = parseCursor(job);
   const domain = BUSINESS_KNOWLEDGE_DOMAINS[cursor.domainIndex];
   if (!domain) return { done: true };
-  const ctx: CoreCtx = { db: getCoreDb(), tenantId: job.tenantId };
   const progress = (page: BusinessPageProgress): BusinessReconcileCursor => ({
     domainIndex: page.hasMore ? cursor.domainIndex : cursor.domainIndex + 1,
     domainCursor: page.hasMore ? page.nextCursor : null,
@@ -123,6 +123,15 @@ export async function advanceBusinessCorpusJob(
     next.domainIndex >= BUSINESS_KNOWLEDGE_DOMAINS.length
       ? businessCompletion(next.failedDomains)
       : { done: false, cursor: next };
+  if (!isBusinessDomainAvailable(domain.key)) {
+    return finish({
+      ...cursor,
+      domainIndex: cursor.domainIndex + 1,
+      domainCursor: null,
+      attempts: 0,
+    });
+  }
+  const ctx: CoreCtx = { db: getCoreDb(), tenantId: job.tenantId };
   let page: Awaited<ReturnType<typeof backfillBusinessKnowledgeDomain>>;
   try {
     page = await backfillBusinessKnowledgeDomain(

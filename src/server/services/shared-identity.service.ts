@@ -3,6 +3,7 @@ import { supabaseAdmin } from '$server/supabase';
 import { getGoogleCredential } from './identity.service';
 import { getGoogleCredentialFromSupabase } from './supabase-credential';
 import type { GoogleAdc } from './identity-secrets';
+import { googleWorkspaceAvailability } from './google-workspace-policy';
 
 /**
  * Shared / service accounts + per-user identity feed subscriptions.
@@ -26,21 +27,34 @@ import type { GoogleAdc } from './identity-secrets';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export interface AvailableSharedIdentity {
-  identityId: string;
-  provider: string;
-  externalId: string;
-  displayName: string | null;
-  ownerProfileId: string;
-  ownerName: string | null;
-  organizationId: string;
-  subscribed: boolean;
+// A shared Google identity is a single grant consumed by both managed readers.
+function googleSharedFeedAvailable(): boolean {
+  const { gmail, calendar } = googleWorkspaceAvailability();
+  return gmail && calendar;
 }
 
+export type AvailableSharedIdentity =
+  | {
+      identityId: string;
+      organizationId: string;
+      subscribed: true;
+      revokeOnly: true;
+    }
+  | {
+      revokeOnly?: false;
+      identityId: string;
+      provider: string;
+      externalId: string;
+      displayName: string | null;
+      ownerProfileId: string;
+      ownerName: string | null;
+      organizationId: string;
+      subscribed: boolean;
+    };
+
 /**
- * Shared identities the given subscriber is eligible to opt into, each flagged
- * with whether they're already subscribed. Assembled from a few scoped reads
- * (same style as listUsers) rather than one cross-table join.
+ * Identities eligible for opt-in and revoke-only controls for ineligible subscriptions.
+ * Assembled from scoped reads, matching listUsers.
  *
  * `orgId` is the caller's ACTIVE org — required. Results are constrained to
  * that single org; if the subscriber isn't a member of it, returns [].
@@ -50,6 +64,7 @@ export async function listAvailableSharedIdentities(
   orgId: string,
 ): Promise<AvailableSharedIdentity[]> {
   if (!UUID_RE.test(subscriberProfileId) || !UUID_RE.test(orgId)) return [];
+  const googleAvailable = googleSharedFeedAvailable();
   const admin = supabaseAdmin();
 
   // 1. Verify the subscriber is actually a member of the active org.
@@ -60,62 +75,72 @@ export async function listAvailableSharedIdentities(
     .eq('organization_id', orgId);
   if (myErr) throw myErr;
   if ((myOrgs ?? []).length === 0) return [];
-  const myOrgIds = [orgId];
+  const [{ data: coMembers, error: membersError }, { data: subs, error: subsError }] =
+    await Promise.all([
+      admin.from('organization_members').select('profile_id').eq('organization_id', orgId),
+      admin
+        .from('identity_subscriptions')
+        .select('identity_id')
+        .eq('subscriber_profile_id', subscriberProfileId)
+        .eq('organization_id', orgId),
+    ]);
+  if (membersError) throw membersError;
+  if (subsError) throw subsError;
 
-  // 2. Other members of those orgs (potential owners) + which org each is shared in.
-  const { data: coMembers, error: cmErr } = await admin
-    .from('organization_members')
-    .select('profile_id, organization_id')
-    .in('organization_id', myOrgIds);
-  if (cmErr) throw cmErr;
-  const orgByOwner = new Map<string, string>(); // owner profile → a shared org id
-  for (const m of (coMembers ?? []) as Array<{ profile_id: string; organization_id: string }>) {
-    if (m.profile_id === subscriberProfileId) continue;
-    if (!orgByOwner.has(m.profile_id)) orgByOwner.set(m.profile_id, m.organization_id);
+  // The subscriber's records remain revocable even after a mailbox stops
+  // qualifying, including when its owner has left this organization.
+  const activeSubscriptions = new Set<string>((subs ?? []).map((row) => row.identity_id));
+  const ownerIds = (coMembers ?? [])
+    .map((member) => member.profile_id)
+    .filter((id) => id !== subscriberProfileId);
+  const visible: AvailableSharedIdentity[] = [];
+
+  if (ownerIds.length > 0) {
+    const { data: identities, error: identitiesError } = await admin
+      .from('user_identities')
+      .select('id, user_id, provider, external_id, display_name')
+      .eq('shareable', true)
+      .in('user_id', ownerIds);
+    if (identitiesError) throw identitiesError;
+    const eligible = (identities ?? []).filter(
+      (identity) => identity.provider !== 'google' || googleAvailable,
+    );
+
+    if (eligible.length > 0) {
+      const eligibleOwnerIds = [...new Set(eligible.map((identity) => identity.user_id))];
+      const { data: owners, error: ownersError } = await admin
+        .from('profiles')
+        .select('id, display_name')
+        .in('id', eligibleOwnerIds);
+      if (ownersError) throw ownersError;
+      const ownerNames = new Map<string, string | null>(
+        (owners ?? []).map((owner) => [owner.id, owner.display_name]),
+      );
+
+      for (const identity of eligible) {
+        visible.push({
+          identityId: identity.id,
+          provider: identity.provider,
+          externalId: identity.external_id,
+          displayName: identity.display_name,
+          ownerProfileId: identity.user_id,
+          ownerName: ownerNames.get(identity.user_id) ?? null,
+          organizationId: orgId,
+          subscribed: activeSubscriptions.delete(identity.id),
+        });
+      }
+    }
   }
-  const ownerIds = [...orgByOwner.keys()];
-  if (ownerIds.length === 0) return [];
 
-  // 3. Shareable identities owned by those members.
-  const { data: identities, error: idErr } = await admin
-    .from('user_identities')
-    .select('id, user_id, provider, external_id, display_name')
-    .eq('shareable', true)
-    .in('user_id', ownerIds);
-  if (idErr) throw idErr;
-  if (!identities || identities.length === 0) return [];
-
-  // 4. Owner display names + the subscriber's existing subscriptions.
-  const [{ data: owners }, { data: subs }] = await Promise.all([
-    admin.from('profiles').select('id, display_name').in('id', ownerIds),
-    admin
-      .from('identity_subscriptions')
-      .select('identity_id')
-      .eq('subscriber_profile_id', subscriberProfileId),
-  ]);
-  const ownerName = new Map<string, string | null>(
-    ((owners ?? []) as Array<{ id: string; display_name: string | null }>).map((o) => [o.id, o.display_name]),
-  );
-  const subscribedIds = new Set(
-    ((subs ?? []) as Array<{ identity_id: string }>).map((s) => s.identity_id),
-  );
-
-  return (identities as Array<{
-    id: string;
-    user_id: string;
-    provider: string;
-    external_id: string;
-    display_name: string | null;
-  }>).map((ui) => ({
-    identityId: ui.id,
-    provider: ui.provider,
-    externalId: ui.external_id,
-    displayName: ui.display_name,
-    ownerProfileId: ui.user_id,
-    ownerName: ownerName.get(ui.user_id) ?? null,
-    organizationId: orgByOwner.get(ui.user_id) as string,
-    subscribed: subscribedIds.has(ui.id),
-  }));
+  return [
+    ...visible,
+    ...Array.from(activeSubscriptions, (identityId) => ({
+      identityId,
+      organizationId: orgId,
+      subscribed: true as const,
+      revokeOnly: true as const,
+    })),
+  ];
 }
 
 /** Subscribe the current user to a shared identity (validates availability, active-org-scoped). */
@@ -125,34 +150,33 @@ export async function subscribeToIdentity(
   orgId: string,
 ): Promise<void> {
   const available = await listAvailableSharedIdentities(subscriberProfileId, orgId);
-  const match = available.find((a) => a.identityId === identityId);
-  if (!match) {
-    // Not shareable, not in a shared org, or owned by the caller.
+  const match = available.find((identity) => identity.identityId === identityId);
+  if (!match || match.revokeOnly) {
     throw new Error('identity is not available to subscribe');
   }
-  const { error } = await supabaseAdmin()
-    .from('identity_subscriptions')
-    .upsert(
-      {
-        identity_id: identityId,
-        subscriber_profile_id: subscriberProfileId,
-        organization_id: match.organizationId,
-      },
-      { onConflict: 'identity_id,subscriber_profile_id' },
-    );
+  const { error } = await supabaseAdmin().from('identity_subscriptions').upsert(
+    {
+      identity_id: identityId,
+      subscriber_profile_id: subscriberProfileId,
+      organization_id: match.organizationId,
+    },
+    { onConflict: 'identity_id,subscriber_profile_id' },
+  );
   if (error) throw error;
 }
 
-/** Unsubscribe the current user from a shared identity. Scoped to the caller. */
+/** Unsubscribe the current user from a shared identity in the authorized active org. */
 export async function unsubscribeFromIdentity(
   subscriberProfileId: string,
   identityId: string,
+  orgId: string,
 ): Promise<void> {
   const { error } = await supabaseAdmin()
     .from('identity_subscriptions')
     .delete()
     .eq('subscriber_profile_id', subscriberProfileId)
-    .eq('identity_id', identityId);
+    .eq('identity_id', identityId)
+    .eq('organization_id', orgId);
   if (error) throw error;
 }
 
@@ -175,10 +199,9 @@ export async function listOrgSubscriptionEdges(
 
   // Resolve each identity → its owning profile.
   const identityIds = [...new Set(rows.map((r) => r.identity_id))];
-  const { data: identities, error: idErr } = await admin
-    .from('user_identities')
-    .select('id, user_id')
-    .in('id', identityIds);
+  const ownerQuery = admin.from('user_identities').select('id, user_id').in('id', identityIds);
+  if (!googleSharedFeedAvailable()) ownerQuery.neq('provider', 'google');
+  const { data: identities, error: idErr } = await ownerQuery;
   if (idErr) throw idErr;
   const ownerByIdentity = new Map<string, string>(
     ((identities ?? []) as Array<{ id: string; user_id: string }>).map((i) => [i.id, i.user_id]),
@@ -197,15 +220,22 @@ export async function listOrgSubscriptionEdges(
   return edges;
 }
 
-export interface AdminIdentityRow {
-  id: string;
-  provider: string;
-  externalId: string;
-  displayName: string | null;
-  shareable: boolean;
-}
+export type AdminIdentityRow =
+  | {
+      id: string;
+      shareable: true;
+      revokeOnly: true;
+    }
+  | {
+      revokeOnly?: false;
+      id: string;
+      provider: string;
+      externalId: string;
+      displayName: string | null;
+      shareable: boolean;
+    };
 
-/** Admin: a profile's identities with their shareable flag (for the manage UI). */
+/** Admin: manageable identities or revoke-only controls for paused shares. */
 export async function listIdentitiesForAdmin(profileId: string): Promise<AdminIdentityRow[]> {
   if (!UUID_RE.test(profileId)) return [];
   const { data, error } = await supabaseAdmin()
@@ -213,19 +243,21 @@ export async function listIdentitiesForAdmin(profileId: string): Promise<AdminId
     .select('id, provider, external_id, display_name, shareable')
     .eq('user_id', profileId);
   if (error) throw error;
-  return ((data ?? []) as Array<{
-    id: string;
-    provider: string;
-    external_id: string;
-    display_name: string | null;
-    shareable: boolean | null;
-  }>).map((r) => ({
-    id: r.id,
-    provider: r.provider,
-    externalId: r.external_id,
-    displayName: r.display_name,
-    shareable: r.shareable ?? false,
-  }));
+  const googleAvailable = googleSharedFeedAvailable();
+  return (data ?? []).flatMap<AdminIdentityRow>((row) => {
+    if (row.provider === 'google' && !googleAvailable) {
+      return row.shareable ? [{ id: row.id, shareable: true, revokeOnly: true }] : [];
+    }
+    return [
+      {
+        id: row.id,
+        provider: row.provider,
+        externalId: row.external_id,
+        displayName: row.display_name,
+        shareable: row.shareable ?? false,
+      },
+    ];
+  });
 }
 
 export interface FeedGoogleCredential {
@@ -236,9 +268,8 @@ export interface FeedGoogleCredential {
 }
 
 /**
- * Every Google credential a user's feed should pull: their OWN google identity
- * (user-scoped, always returned) plus each SHARED google identity they hold an
- * active subscription to IN THE GIVEN `orgId`.
+ * When the combined Google feed is available, resolve the user's own Google
+ * identity and each shared Google identity they subscribe to in `orgId`.
  *
  * This is the pull-time authorization point (spec §4): a shared identity is
  * resolved only while `shareable = true` AND a subscription row exists tagged
@@ -257,6 +288,7 @@ export async function resolveFeedGoogleCredentials(
   userId: string,
   orgId?: string,
 ): Promise<FeedGoogleCredential[]> {
+  if (!googleSharedFeedAvailable()) return [];
   const out: FeedGoogleCredential[] = [];
 
   const own = await getGoogleCredential(ctx, userId).catch(() => null);
@@ -272,7 +304,9 @@ export async function resolveFeedGoogleCredentials(
     .select('identity_id')
     .eq('subscriber_profile_id', userId)
     .eq('organization_id', orgId);
-  const identityIds = [...new Set(((subs ?? []) as Array<{ identity_id: string }>).map((s) => s.identity_id))];
+  const identityIds = [
+    ...new Set(((subs ?? []) as Array<{ identity_id: string }>).map((s) => s.identity_id)),
+  ];
   if (identityIds.length === 0) return out;
 
   // Only still-shareable google identities qualify (authorization).
@@ -286,15 +320,26 @@ export async function resolveFeedGoogleCredentials(
   if (owners.length === 0) return out;
 
   const ownerIds = [...new Set(owners.map((o) => o.user_id))];
-  const { data: profs } = await admin.from('profiles').select('id, display_name').in('id', ownerIds);
+  const { data: profs } = await admin
+    .from('profiles')
+    .select('id, display_name')
+    .in('id', ownerIds);
   const nameById = new Map(
-    ((profs ?? []) as Array<{ id: string; display_name: string | null }>).map((p) => [p.id, p.display_name]),
+    ((profs ?? []) as Array<{ id: string; display_name: string | null }>).map((p) => [
+      p.id,
+      p.display_name,
+    ]),
   );
 
   for (const ownerId of ownerIds) {
     const cred = await getGoogleCredentialFromSupabase(ownerId).catch(() => null);
     if (cred) {
-      out.push({ email: cred.email, adc: cred.adc, shared: true, ownerName: nameById.get(ownerId) ?? null });
+      out.push({
+        email: cred.email,
+        adc: cred.adc,
+        shared: true,
+        ownerName: nameById.get(ownerId) ?? null,
+      });
     }
   }
   return out;
@@ -315,22 +360,22 @@ export async function setAccountType(
 /**
  * Admin: flip an identity's shareable flag. Guard — an identity may only be made
  * shareable when its owner is a `service` account (so personal identities can't
- * be exposed). Turning it OFF also removes any subscriptions to it (revocation).
+ * be exposed). PostgreSQL clears subscriptions in the same update transaction.
  */
-export async function setIdentityShareable(
-  identityId: string,
-  shareable: boolean,
-): Promise<void> {
+export async function setIdentityShareable(identityId: string, shareable: boolean): Promise<void> {
   const admin = supabaseAdmin();
   if (shareable) {
     const { data: ui, error: uiErr } = await admin
       .from('user_identities')
-      .select('user_id')
+      .select('user_id, provider')
       .eq('id', identityId)
       .maybeSingle();
     if (uiErr) throw uiErr;
-    const ownerId = (ui as { user_id: string } | null)?.user_id;
-    if (!ownerId) throw new Error('identity not found');
+    if (!ui?.user_id) throw new Error('identity not found');
+    if (ui.provider === 'google' && !googleSharedFeedAvailable()) {
+      throw new Error('identity not found');
+    }
+    const ownerId = ui.user_id;
     const { data: owner, error: oErr } = await admin
       .from('profiles')
       .select('account_type')
@@ -347,9 +392,4 @@ export async function setIdentityShareable(
     .update({ shareable, updated_at: new Date().toISOString() })
     .eq('id', identityId);
   if (error) throw error;
-
-  // Revoke dependent subscriptions when un-sharing (FK has no trigger for this).
-  if (!shareable) {
-    await admin.from('identity_subscriptions').delete().eq('identity_id', identityId);
-  }
 }

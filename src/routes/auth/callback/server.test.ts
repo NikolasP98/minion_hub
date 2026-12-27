@@ -1,19 +1,39 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+const vault = vi.hoisted(() => ({
+  rows: new Map<string, Record<string, unknown>>(),
+  write: vi.fn(),
+}));
+
 vi.mock('$server/supabase', () => ({
   supabaseServer: () => ({
     auth: {
       exchangeCodeForSession: async () => ({
-        data: { session: { provider_refresh_token: null }, user: { id: 'u1' } },
+        data: {
+          session: { provider_refresh_token: 'unexpected-workspace-token' },
+          user: {
+            id: 'u1',
+            email: 'login@example.test',
+            identities: [{ provider: 'google', identity_data: { email: 'linked@example.test' } }],
+          },
+        },
         error: null,
       }),
     },
   }),
-  supabaseAdmin: () => ({}),
+  supabaseAdmin: () => ({
+    from: (table: string) => ({
+      upsert: async (row: Record<string, unknown>, options: { ignoreDuplicates?: boolean }) => {
+        vault.write(table, row, options);
+        if (table === 'user_identities') {
+          const key = `${row.provider}:${row.external_id}`;
+          if (!options.ignoreDuplicates || !vault.rows.has(key)) vault.rows.set(key, row);
+        }
+        return { error: null };
+      },
+    }),
+  }),
 }));
-vi.mock('$server/auth/identity-sync', () => ({ syncGoogleLogin: vi.fn() }));
-vi.mock('@minion-stack/db/pg', () => ({ sealSecret: vi.fn() }));
-
 import { GET } from './+server';
 
 const land = async (search: string, cookie: string | undefined) => {
@@ -29,9 +49,37 @@ const land = async (search: string, cookie: string | undefined) => {
   throw new Error('no redirect');
 };
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  vault.rows.clear();
+});
 
 describe('GET /auth/callback return path', () => {
+  it('syncs the linked identity and ignores provider refresh tokens', async () => {
+    const old = {
+      user_id: 'original-owner',
+      scope: 'legacy-scope',
+      secret_ciphertext: 'retained',
+      secret_iv: 'fixture',
+    };
+    const calendar = { ...old, user_id: 'u1', scope: 'dedicated-calendar-fixture' };
+    vault.rows.set('google:linked@example.test', { ...old });
+    vault.rows.set('google-calendar:u1', { ...calendar });
+    await land('?code=fixture', undefined);
+    expect(vault.write).toHaveBeenCalledWith(
+      'user_identities',
+      expect.objectContaining({
+        user_id: 'u1',
+        provider: 'google',
+        external_id: 'linked@example.test',
+      }),
+      expect.objectContaining({ ignoreDuplicates: true }),
+    );
+    expect(vault.rows.get('google:linked@example.test')).toEqual(old);
+    expect(vault.rows.get('google-calendar:u1')).toEqual(calendar);
+    expect(JSON.stringify(vault.write.mock.calls)).not.toContain('unexpected-workspace-token');
+  });
+
   it('returns to the page kept by the login page, and forgets it', async () => {
     const path = '/oauth/authorize?client_id=mcpc_a&state=s';
     const r = await land('?code=c', path);

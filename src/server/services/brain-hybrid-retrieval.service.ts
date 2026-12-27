@@ -1,3 +1,4 @@
+import { googleWorkspaceAvailability } from './google-workspace-policy';
 import { error } from '@sveltejs/kit';
 import { and, eq, gte, inArray, isNotNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import type { CoreCtx } from '$server/auth/core-ctx';
@@ -791,6 +792,12 @@ function scopeConditions(
     membershipConfigPredicate(),
     sourceAccessPredicate(searchableModules, fieldLevels),
   ];
+  // Canonical business-email index is a dedicated projection of the Gmail ledger.
+  // Keep its records but exclude them before ranking, neighbor reads, or delivery.
+  if (!googleWorkspaceAvailability().gmail) {
+    conditions.push(sql`not (${knowledgeSources.connector} = 'hub-business'
+      and ${knowledgeSources.externalKey} = 'email')`);
+  }
   if (options.sourceIds?.length) conditions.push(inArray(knowledgeSources.id, options.sourceIds));
   if (options.connectors?.length)
     conditions.push(inArray(knowledgeSources.connector, options.connectors));

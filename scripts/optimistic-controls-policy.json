@@ -98,7 +98,7 @@
   {
     "file": "src/lib/components/users/SharedAccountsPanel.svelte",
     "value": "checked={id.shareable}",
-    "handler": "onchange={(e) =>\n                          setShareable(\n                            member.id,\n                            id,\n                            (e.currentTarget as HTMLInputElement).checked,\n                          )}",
+    "handler": "onchange={(e) =>\n                            setShareable(\n                              member.id,\n                              id,\n                              (e.currentTarget as HTMLInputElement).checked,\n                            )}",
     "policy": "explicit-decision",
     "cap": 1,
     "reason": "Account type and identity sharing grant access to others; keep confirmed authorization state."
