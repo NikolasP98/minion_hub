@@ -22,7 +22,7 @@ select w.org_id, w.source, w.source_id, w.state, w.error, w.job_id, j.status as 
       then 'invalid_work: a person corrects or closes the row'
     when w.source = 'booking'
       then 'blocked_booking: closed when the visit is completed, cancelled or its service is corrected'
-    else 'blocked_sale: closed when its stock is posted again or the sale is voided'
+    else 'blocked_sale: closed when its stock is posted in full or the sale is voided; a sale charged short stays listed'
   end as closes_with
 from public.stock_work_intents w
 left join public.bg_jobs j on j.id = w.job_id and j.tenant_id = w.org_id

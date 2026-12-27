@@ -1143,7 +1143,7 @@ describe('submitTicket — stock shortfall integrity', () => {
     expect(createSourcedIssueMock).not.toHaveBeenCalled();
   });
 
-  it('allowNegativeStock: issues every in-stock line and excludes only the short one', async () => {
+  it('allowNegativeStock: issues every in-stock line and what is left of the short one', async () => {
     const { db, resolveSequence } = createMockDb();
     mockExecute(db, [{ n: 1 }]);
     const recipeRows = [
@@ -1227,11 +1227,21 @@ describe('submitTicket — stock shortfall integrity', () => {
     const call = createSourcedIssueMock.mock.calls[0][1] as {
       lines: { itemId: string; qty: number }[];
     };
-    expect(call.lines).toEqual([{ itemId: 'item-2', qty: 1, qtyConsumption: 1 }]);
+    expect(call.lines).toEqual([
+      { itemId: 'item-2', qty: 1, qtyConsumption: 1 },
+      { itemId: 'item-1', qty: 2 },
+    ]);
     // The short line is recorded, not silently dropped.
     expect(result.stockWarning).toMatchObject({ code: 'negative_stock' });
     expect(result.stockWarning?.items).toEqual([
-      { itemId: 'item-1', itemName: 'Short Widget', itemCode: 'SW-1', requested: 5, available: 2 },
+      {
+        itemId: 'item-1',
+        itemName: 'Short Widget',
+        itemCode: 'SW-1',
+        requested: 5,
+        available: 2,
+        deducted: 2,
+      },
     ]);
   });
 });
@@ -1624,7 +1634,7 @@ describe('voidTicket', () => {
       const voidSet = sets.find((s) => s.status === 'void');
       expect(voidSet).toBeDefined();
       if (warned) expect(voidSet).toHaveProperty('stockWarning.code', 'void_stock_failed');
-      else expect(voidSet).not.toHaveProperty('stockWarning');
+      else expect(voidSet).toHaveProperty('stockWarning', null);
     },
   );
 });

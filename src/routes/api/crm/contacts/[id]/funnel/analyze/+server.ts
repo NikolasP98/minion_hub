@@ -14,6 +14,7 @@ import { getOpenRouterModel } from '$server/llm';
 import { DEFAULT_AI_MODEL } from '$server/default-ai-model';
 import { getTenant } from '$server/services/tenant.service';
 import { requireFeature } from '$server/services/entitlements.service';
+import { resolveBusinessContext } from '$server/services/crm-settings.service';
 
 // Enum + required fields: with all-optional fields gemini-3.5-flash-lite skipped
 // confidence/reason and garbled `stage` ("opportunityjson") in 2 of 5 calls.
@@ -82,11 +83,12 @@ export const POST: RequestHandler = async ({ locals, params }) => {
 
   const transcript = inbound.map((t, i) => `${i + 1}. ${t.slice(0, 500)}`).join('\n');
 
-  const prompt = `You classify where a customer sits in the marketing funnel of a Peruvian aesthetics clinic, based on the contents of THEIR inbound messages (mostly Spanish). Pick exactly ONE stage:
+  const business = await resolveBusinessContext(ctx);
+  const prompt = `You classify where a customer sits in the marketing funnel of ${business}, based on the contents of THEIR inbound messages. Pick exactly ONE stage:
 
 - "lead": generic first contact, greeting, an info request, or comparing/asking about services, price, promos, or availability — interest shown but not ready to act.
 - "opportunity": ready to act — wants to book, schedule, reserve, quote, or pay.
-- "customer": indicates they have already been treated / are an existing client.
+- "customer": indicates they have already bought or been served / are an existing client.
 
 Do NOT output "loyal" (that is decided from billing, not messages). When unsure, choose the EARLIER stage. Base the decision only on what the messages actually say.
 
