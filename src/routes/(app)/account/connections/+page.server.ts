@@ -38,9 +38,7 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
     verifiedAt: i.verifiedAt,
   }));
 
-  // Shared inboxes this user may opt into (empty until an admin marks an
-  // account 'service' and flags one of its identities shareable), scoped to
-  // the caller's ACTIVE org — never any org they merely belong to.
+  // Opt-in and revoke-only shared inbox controls are scoped to the active org.
   const orgId = locals.orgId ?? locals.tenantCtx.tenantId;
   const sharedIdentities = await listAvailableSharedIdentities(supabaseId, orgId).catch(() => []);
 
