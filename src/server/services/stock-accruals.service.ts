@@ -22,7 +22,6 @@ import {
   stkConsumption,
   stkItemComponents,
   stkItems,
-  stkLedger,
   stkWarehouses,
   type StkAccrual,
   type StkEntry,
@@ -40,7 +39,9 @@ import {
   stockCheckpointsEnabled,
   stockCheckpointTimeZone,
 } from './stock-checkpoints';
+import { stkAccrualInserts } from '$server/db/pg-schema/stock-cost';
 import { settleCheckpointBookingAccruals } from './stock-booking-settlement';
+import { operationalIssueValues, totalOperationalIssue } from './stock-cost-operational';
 import { memoRequest } from '$server/db/request-memo';
 import { isLiveBookingStatus } from '$lib/components/scheduling/booking-lifecycle';
 import { liveSaleMarkInTx, type SaleStockMark } from './pos/sale-appointments';
@@ -247,7 +248,7 @@ export async function accrueConsumption(ctx: CoreCtx, input: AccrueInput): Promi
           eq(stkAccruals.status, 'open'),
         ),
       );
-    await tx.insert(stkAccruals).values(rows);
+    await insertPlannedAccrualsInTx(tx, rows);
     await settleStockWorkInTx(
       tx,
       ctx,
@@ -273,7 +274,17 @@ export type PlannedAccrual = Pick<
   | 'qty'
   | 'estUnitCost'
   | 'estValue'
->;
+> & {
+  /** Id of the last movement of the bin, read with `estUnitCost` ('0': none yet). Absent: unknown. */
+  ledgerPosition?: string;
+};
+
+/** The only writer of new estimates. Rate and position are stored as they were planned together. */
+export async function insertPlannedAccrualsInTx(tx: CoreTx, rows: PlannedAccrual[]) {
+  await tx
+    .insert(stkAccrualInserts)
+    .values(rows.map((row) => ({ ...row, ledgerPosition: row.ledgerPosition ?? null })));
+}
 
 /** Read-only creation basis, stored by the owning booking transaction. */
 export async function planBookingAccrualSnapshotInTx(
@@ -464,7 +475,12 @@ async function planAccrualRows(
   if (strict && items.length !== itemIds.length)
     throw new StockError('recipe references unknown stock items', 'manual_review');
   const bins = await tx
-    .select({ itemId: stkBins.itemId, valuationRate: stkBins.valuationRate })
+    .select({
+      itemId: stkBins.itemId,
+      valuationRate: stkBins.valuationRate,
+      // Same statement as the rate, so both describe one moment.
+      ledgerPosition: sql<string>`(select coalesce(max(l.id),0)::text from stk_ledger l where l.org_id=${orgId} and l.item_id=stk_bins.item_id and l.warehouse_id=stk_bins.warehouse_id)`,
+    })
     .from(stkBins)
     .where(
       and(
@@ -474,6 +490,7 @@ async function planAccrualRows(
       ),
     );
   const rateByItem = new Map(bins.map((b) => [b.itemId, Number(b.valuationRate)]));
+  const positionByItem = new Map(bins.map((b) => [b.itemId, b.ledgerPosition]));
 
   const rows = lines
     .filter((l) => upsByItem.has(l.itemId)) // unknown item id → skip, not fail
@@ -496,6 +513,7 @@ async function planAccrualRows(
         qty: String(qty),
         estUnitCost: String(rate),
         estValue: String(round4(qty * rate)),
+        ledgerPosition: positionByItem.get(l.itemId) ?? '0',
       };
     });
   if (strict && rows.some((row) => !Number.isFinite(Number(row.qty)) || Number(row.qty) <= 0))
@@ -577,7 +595,7 @@ export async function replaceOpenBookingReservationInTx(
           )
           .returning()
       : [];
-  if (rows.length) await tx.insert(stkAccruals).values(rows);
+  if (rows.length) await insertPlannedAccrualsInTx(tx, rows);
   await settleStockWorkInTx(tx, ctx, 'booking', bookingId, 'superseded', null, 'booking_accrue');
   return archived;
 }
@@ -919,31 +937,18 @@ export async function realizeAccrualsInTx(
       stockWarning: null,
     };
   const realized = await (async () => {
-    const ledger = await tx
-      .select({
-        itemId: stkLedger.itemId,
-        qtyDelta: stkLedger.qtyDelta,
-        valueDelta: stkLedger.valueDelta,
-      })
-      .from(stkLedger)
-      .where(and(eq(stkLedger.orgId, ctx.tenantId), eq(stkLedger.entryId, entryId)));
-    const qtyByItem = new Map<string, number>();
-    const valByItem = new Map<string, number>();
-    for (const r of ledger) {
-      qtyByItem.set(r.itemId, (qtyByItem.get(r.itemId) ?? 0) - Number(r.qtyDelta));
-      valByItem.set(r.itemId, (valByItem.get(r.itemId) ?? 0) - Number(r.valueDelta));
-    }
+    const ledger = await operationalIssueValues(tx, ctx.tenantId, entryId);
+    const totals = totalOperationalIssue(ledger, (leg) => leg.itemId);
     let n = 0;
     for (const a of open) {
-      const qty = qtyByItem.get(a.itemId);
-      if (qty !== undefined) {
+      const used = totals.get(a.itemId);
+      if (used) {
         await tx
           .update(stkAccruals)
           .set({
             status: 'realized',
             realizedEntryId: entryId,
-            realizedQty: String(round4(qty)),
-            realizedValue: String(round4(valByItem.get(a.itemId) ?? 0)),
+            ...used,
             realizedAt: new Date(),
             updatedAt: new Date(),
           })
@@ -1094,7 +1099,7 @@ export async function availableToPromise(
   });
 }
 
-/** Σ est_value of open accruals — the "potential spend" headline. */
+/** As-posted Σ est_value of open accruals. The operational estimate comparison is explicit. */
 export async function committedSpend(
   ctx: CoreCtx,
   filters: { warehouseId?: string } = {},

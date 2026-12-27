@@ -20,6 +20,12 @@ describe('rethrowPosError', () => {
     );
   });
 
+  it('stock_busy → 503 with the code, so the form can say to try again', () => {
+    expect(() => rethrowPosError(new PosError('busy', 'stock_busy'))).toThrow(
+      expect.objectContaining({ status: 503, body: { message: 'busy', code: 'stock_busy' } }),
+    );
+  });
+
   it('re-throws a non-PosError untouched', () => {
     const boom = new Error('boom');
     expect(() => rethrowPosError(boom)).toThrow(boom);
