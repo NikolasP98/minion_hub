@@ -48,9 +48,18 @@ const bodySchema = z.object({
  * (no open shift, payment mismatch, unknown method, ...) degrade to
  * `{ok:false, error, code}` rather than a raw 500 so the agent can relay the
  * reason; anything else rethrows.
+ *
+ * Without stock:view the sale is rung up or refused the same way and the reply
+ * carries `stockVisible: false` in place of stock details (as `booking-complete`).
  */
 export const POST: RequestHandler = async ({ locals, url, request }) => {
-  const { ctx, principalId } = await requireAssistantCapability(locals, url, 'pos', 'edit');
+  const { ctx, principalId, capabilities } = await requireAssistantCapability(
+    locals,
+    url,
+    'pos',
+    'edit',
+  );
+  const stockRows = capabilities.can('stock', 'view');
   const b = await parseBody(request, bodySchema);
 
   try {
@@ -83,9 +92,13 @@ export const POST: RequestHandler = async ({ locals, url, request }) => {
       actor,
       paymentPolicyRevision: b.paymentPolicyRevision,
     });
-    return json({ ok: true, ticketId: ticket.id, humanId: ticket.humanId, stockWarning });
+    const sale = { ok: true, ticketId: ticket.id, humanId: ticket.humanId };
+    return json(stockRows ? { ...sale, stockWarning } : { ...sale, stockVisible: false });
   } catch (e) {
     reportStoredMoneyFailure(e);
+    // `items` marks a stock refusal: its message lists supplies and quantities.
+    if (e instanceof PosError && e.items && !stockRows)
+      return json({ ok: false, error: 'insufficient stock', code: e.code, stockVisible: false });
     if (e instanceof PosError) return json({ ok: false, error: e.message, code: e.code });
     throw e;
   }
