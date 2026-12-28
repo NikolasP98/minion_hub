@@ -1,4 +1,9 @@
 <script lang="ts">
+  import ClosureConfirmationDialog from '$lib/components/scheduling/kit/ClosureConfirmationDialog.svelte';
+  import { withClosureConfirmation } from '$lib/components/scheduling/kit/closure-confirmation';
+
+  let closureDialog: ClosureConfirmationDialog;
+
   import { rememberView } from '$lib/shell/remember-view.svelte';
   import type { PageData as LoadedPageData } from './$types';
   import type { Granted } from '$lib/permissions';
@@ -603,7 +608,8 @@
       toastError(start.kind === 'nonexistent' ? m.cal_time_nonexistent() : m.cal_time_invalid());
       return false;
     }
-    const post = (override: Record<string, unknown>) =>
+    const scope = { mutationScope, timeZone: data.orgTz };
+    const post = (confirmedClosureIds?: string[], force?: string) =>
       fetch(`/api/pos/tickets/${p.ticketId}/schedule`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -615,26 +621,30 @@
           attendeeName: p.customerName,
           partyId: p.partyId,
           crmContactId: p.crmContactId,
-          ...override,
+          confirmedClosureIds,
+          forceResourceId: force,
+          overrideConflicts: force ? true : undefined,
         }),
       });
-    let res = await post({});
+    // A ticket drop can use the existing walk-in fallback when the resource is
+    // unambiguous. Carry the closure answer across that fallback as well.
+    const force =
+      resourceId ?? (matches[0].resourceIds.length === 1 ? matches[0].resourceIds[0] : null);
     let overrode = false;
-    if (res.status === 409) {
-      // The slot failed availability/conflict validation — on orgs whose staff
-      // have no availability schedule (FACES: zero `sched_schedules` rows) that
-      // is EVERY slot, so the tray's walk-in override was the only way to book
-      // (owner 2026-10-10: "dragging should simply create the event"). A drop
-      // is the same explicit staff decision as ticking that override box, so
-      // retry with it when the resource is unambiguous: the column's staff, or
-      // the service's single assignee.
-      const force =
-        resourceId ?? (matches[0].resourceIds.length === 1 ? matches[0].resourceIds[0] : null);
-      if (force) {
-        res = await post({ forceResourceId: force, overrideConflicts: true });
-        overrode = res.ok;
-      }
-    }
+    const res = await withClosureConfirmation(
+      async (confirmedClosureIds) => {
+        const normal = await post(confirmedClosureIds);
+        if (!force || normal.status !== 409) return normal;
+        const refusal = (await refusalBody(normal.clone())) as { code?: string } | null;
+        if (refusal?.code !== 'slot_unavailable') return normal;
+        const forced = await post(confirmedClosureIds, force);
+        overrode = forced.ok;
+        return forced;
+      },
+      (closures) => closureDialog.ask(closures),
+      () => scope.mutationScope === mutationScope && scope.timeZone === data.orgTz,
+    );
+    if (!res) return false;
     if (res.status === 409) {
       toastError(m.pos_appt_drop_conflict());
       if (!silent) pickTime(p, day, time, resourceId, matches[0].id);
@@ -1112,6 +1122,8 @@
     },
   );
 </script>
+
+<ClosureConfirmationDialog bind:this={closureDialog} timeZone={data.orgTz} />
 
 <svelte:head><title>{m.pos_nav_appointments()} · {m.nav_pos()}</title></svelte:head>
 

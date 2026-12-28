@@ -33,10 +33,13 @@ export interface ResourceAvailability {
   rules: AvailabilityRule[];
 }
 
-export interface BusyInterval {
-  resourceId: string;
+export interface TimeWindow {
   start: Date;
   end: Date;
+}
+
+export interface BusyInterval extends TimeWindow {
+  resourceId: string;
 }
 
 export interface SlotEventType {
@@ -54,6 +57,8 @@ export interface ComputeSlotsInput {
   eventType: SlotEventType;
   resources: ResourceAvailability[];
   bookings: BusyInterval[];
+  /** Organization-wide closures in absolute time, independent of service buffers. */
+  closures?: readonly TimeWindow[];
   /** Inclusive UTC start of the range the caller wants slots for. */
   rangeStart: Date;
   /** Exclusive UTC end of the range. */
@@ -104,6 +109,14 @@ export function intervalsOverlap(
   bEnd: number,
 ): boolean {
   return aStart < bEnd && bStart < aEnd;
+}
+
+export function overlappingClosures<T extends TimeWindow>(
+  closures: readonly T[],
+  start: number,
+  end: number,
+): T[] {
+  return closures.filter((closure) => intervalsOverlap(start, end, +closure.start, +closure.end));
 }
 
 /** Subtract `busy` intervals from `free` intervals (both in ms). */
@@ -313,6 +326,12 @@ export function computeSlots(input: ComputeSlotsInput): Slot[] {
   const slots: Slot[] = [];
   for (const [start, resourceIds] of byStart) {
     if (collective && resourceIds.length !== resources.length) continue;
+    // Check the actual visit window without shifting the existing slot grid.
+    if (
+      input.closures?.length &&
+      overlappingClosures(input.closures, start, start + lengthMs).length
+    )
+      continue;
     slots.push({ start: new Date(start), end: new Date(start + lengthMs), resourceIds });
   }
   slots.sort((a, b) => a.start.getTime() - b.start.getTime());

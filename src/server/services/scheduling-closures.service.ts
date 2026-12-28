@@ -6,6 +6,7 @@ import { and, eq, gt, lt, inArray, sql } from 'drizzle-orm';
 import { withOrgCore } from '$server/db/with-org-core';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { schedClosures } from '$server/db/pg-scheduling-schema';
+import { lockAgendaClosures } from '$server/scheduling/booking-closures';
 import { expandClosureDays, type ClosureInput } from '$server/scheduling/closures';
 import {
   schedulingTimeZone,
@@ -78,6 +79,7 @@ export async function createClosures(
   if (!plan.ok) throw new ClosureError(plan.error, 'invalid');
   const groupId = crypto.randomUUID();
   await withOrgCore(ctx, async (tx) => {
+    await lockAgendaClosures(tx, ctx.tenantId, true);
     const rows = await tx
       .insert(schedClosures)
       .values(
@@ -103,6 +105,7 @@ export async function createClosures(
 /** Reopen one day, or (`group`) every day created with it. Returns rows removed. */
 export function reopenClosure(ctx: CoreCtx, id: string, opts: { group?: boolean }, actor: Actor) {
   return withOrgCore(ctx, async (tx) => {
+    await lockAgendaClosures(tx, ctx.tenantId, true);
     const [row] = await tx
       .select({ groupId: schedClosures.groupId })
       .from(schedClosures)

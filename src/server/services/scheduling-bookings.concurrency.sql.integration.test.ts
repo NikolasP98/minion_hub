@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { lockAgendaClosures } from '$server/scheduling/booking-closures';
+import { getSlotsForEventType } from './scheduling-slots.service';
 import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { getTableConfig } from 'drizzle-orm/pg-core';
@@ -7,6 +9,7 @@ import type { CoreCtx } from '$server/auth/core-ctx';
 import { testDatabaseUrl } from '$server/test-utils/test-db-url';
 import {
   schedBookings,
+  schedClosures,
   schedBookingStatusLog,
   schedEventTypes,
   schedEventTypeResources,
@@ -45,6 +48,8 @@ import {
   BookingConflictError,
   SlotUnavailableError,
   createBooking,
+  createBookingSeries,
+  patchBooking,
   type CreateBookingInput,
   lockResourcesForWrite,
   previewAssistantBooking,
@@ -101,6 +106,7 @@ const hour = 60 * 60_000;
 const ctx = { db: db as unknown as CoreCtx['db'], tenantId: org, profileId: profile };
 const tables = [
   schedBookings,
+  schedClosures,
   schedBookingStatusLog,
   schedEventTypes,
   schedEventTypeResources,
@@ -239,6 +245,139 @@ describe.skipIf(!databaseUrl)('calendar writers against native PostgreSQL', () =
     } finally {
       await owner?.end({ timeout: 5 });
     }
+  });
+
+  async function closeTime(tenantId = org, start = slot, end = later) {
+    const id = randomUUID();
+    await app!`insert into sched_closures(id,org_id,group_id,starts_at,ends_at,reason,created_at)
+      values(${id},${tenantId},${id},${start.toISOString()},${end.toISOString()},'Training',now())`;
+    return id;
+  }
+
+  it('refuses a stale public offer and leaves nothing written', async () => {
+    const end = new Date(+later + hour);
+    const query = () => getSlotsForEventType(ctx, eventType, slot, end, { now: new Date(0) });
+    expect((await query())?.slots.some(({ start }) => +start === +slot)).toBe(true);
+    await closeTime();
+    expect((await query())?.slots.map(({ start }) => +start)).toEqual([+later]);
+    await expect(
+      createBooking(ctx, {
+        eventTypeId: eventType,
+        start: slot,
+        attendeeName: 'Public client',
+        source: 'public_link',
+      }),
+    ).rejects.toMatchObject({ code: 'agenda_closed' });
+    expect(await bookingsAt(slot)).toHaveLength(0);
+  });
+
+  it('serializes a public booking with a closure being committed', async () => {
+    const closureReady = gate();
+    const releaseClosure = gate();
+    const closing = db!.transaction(async (tx) => {
+      await lockAgendaClosures(
+        tx as unknown as Parameters<typeof lockAgendaClosures>[0],
+        org,
+        true,
+      );
+      const id = randomUUID();
+      await tx.insert(schedClosures).values({
+        id,
+        orgId: org,
+        groupId: id,
+        startsAt: slot,
+        endsAt: later,
+        reason: 'Training',
+      });
+      closureReady.open();
+      await releaseClosure.opened;
+    });
+    await Promise.race([closureReady.opened, closing]);
+    const attempted = createBooking(ctx, {
+      eventTypeId: eventType,
+      start: slot,
+      source: 'public_link',
+    });
+    const state = await blockedOrSettled(attempted);
+    releaseClosure.open();
+    await closing;
+    await expect(attempted).rejects.toMatchObject({ code: 'agenda_closed' });
+    expect(state).toBe('blocked');
+    expect(await bookingsAt(slot)).toHaveLength(0);
+  });
+
+  it('requires a separate confirmation for staff using the conflict override', async () => {
+    const id = await closeTime();
+    const input = {
+      eventTypeId: eventType,
+      start: slot,
+      attendeeName: 'Staff booking',
+      source: 'internal' as const,
+      forceResourceId: R1,
+      bypassRules: true,
+      overrideConflicts: true,
+    };
+    await expect(createBooking(ctx, input)).rejects.toMatchObject({
+      code: 'agenda_closed',
+      closures: [expect.objectContaining({ id, reason: 'Training' })],
+    });
+    expect(await bookingsAt(slot)).toHaveLength(0);
+    await createBooking(ctx, { ...input, confirmedClosureIds: [id] });
+    expect(await bookingsAt(slot)).toHaveLength(1);
+  });
+
+  it('requires confirmation for a move and allows editing an existing visit at the same time', async () => {
+    const moving = await seedBooking(later);
+    const id = await closeTime();
+    const input = { start: slot, end: new Date(+slot + hour), overrideConflicts: true };
+    await expect(patchBooking(ctx, moving, input)).rejects.toMatchObject({ code: 'agenda_closed' });
+    expect(await bookingsAt(later)).toHaveLength(1);
+    await patchBooking(ctx, moving, { ...input, confirmedClosureIds: [id] });
+    expect(await bookingsAt(slot)).toHaveLength(1);
+    await expect(
+      patchBooking(ctx, moving, { start: input.start, end: input.end, notes: 'Updated' }),
+    ).resolves.toMatchObject({ id: moving, notes: 'Updated' });
+  });
+
+  it('ignores another organization’s closure for offers and writes', async () => {
+    await closeTime('another-fixture-org');
+    const offered = await getSlotsForEventType(ctx, eventType, slot, later);
+    expect(offered?.slots.some(({ start }) => +start === +slot)).toBe(true);
+    await createBooking(ctx, { eventTypeId: eventType, start: slot, attendeeName: 'Patient' });
+    expect(await bookingsAt(slot)).toHaveLength(1);
+  });
+
+  it('names all closed series dates without booking any occurrence', async () => {
+    const next = new Date(+slot + 24 * hour);
+    const id = await closeTime();
+    const nextId = await closeTime(org, next, new Date(+next + hour));
+    await expect(
+      createBookingSeries(ctx, {
+        eventTypeId: eventType,
+        slots: [slot, next],
+        attendeeName: 'Series patient',
+      }),
+    ).rejects.toMatchObject({ code: 'agenda_closed', closures: [{ id }, { id: nextId }] });
+    expect(await bookingsAt(slot)).toHaveLength(0);
+    expect(await bookingsAt(next)).toHaveLength(0);
+  });
+
+  it('refuses assistant placement on preview or save, even if a caller passes confirmation', async () => {
+    const moving = await seedBooking(later);
+    const preview = await previewAssistantReschedule(ctx, moving, { start: slot });
+    const id = await closeTime();
+    await expect(previewAssistantBooking(ctx, agent())).rejects.toMatchObject({
+      code: 'agenda_closed',
+    });
+    const request = {
+      start: slot,
+      expectedUpdatedAt: new Date(preview.expectedUpdatedAt),
+      confirmedClosureIds: [id],
+    };
+    await expect(rescheduleAssistantBooking(ctx, moving, request)).rejects.toMatchObject({
+      code: 'agenda_closed',
+    });
+    expect(await bookingsAt(later)).toHaveLength(1);
   });
 
   it('two creates for one resource and start: exactly one books, the other is refused', async () => {

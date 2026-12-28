@@ -1,4 +1,9 @@
 <script lang="ts">
+  import ClosureConfirmationDialog from './kit/ClosureConfirmationDialog.svelte';
+  import { withClosureConfirmation } from './kit/closure-confirmation';
+
+  let closureDialog: ClosureConfirmationDialog;
+
   import { page } from '$app/state';
   /**
    * Booking detail drawer (spec `2026-09-13-pos-scheduling-packages-payment-plans`
@@ -588,6 +593,20 @@
     editScope = { mutationScope, timeZone };
     editOpen = true;
   }
+  function writePlacement(url: string, method: 'POST' | 'PATCH', body: Record<string, unknown>) {
+    const scope = { anchorId, mutationScope, timeZone, apiBase };
+    return withClosureConfirmation(
+      (confirmedClosureIds) => fetch(url, {
+        method,
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ...body, confirmedClosureIds }),
+      }),
+      (closures) => closureDialog.ask(closures),
+      () => detailIsCurrent && scope.anchorId === anchorId && scope.mutationScope === mutationScope
+        && scope.timeZone === timeZone && scope.apiBase === apiBase,
+    );
+  }
+
   async function applyEdit() {
     const id = anchorId;
     if (!id || !detail || !detailIsCurrent) return;
@@ -624,16 +643,9 @@
         resourceId: editResource || detail.booking.resourceId,
       };
       const res = detail.visit
-        ? await fetch(`${apiBase}/${id}/group`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ move }),
-          })
-        : await fetch(`${apiBase}/${id}`, {
-            method: 'PATCH',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(move),
-          });
+        ? await writePlacement(`${apiBase}/${id}/group`, 'POST', { move })
+        : await writePlacement(`${apiBase}/${id}`, 'PATCH', move);
+      if (!res) return;
       if (!res.ok) {
         err = refusalMessage(res.status, await refusalBody(res));
         return;
@@ -755,11 +767,8 @@
     svcBusyId = row.id;
     err = null;
     try {
-      const res = await fetch(`${apiBase}/${row.id}/group`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ detach: true }),
-      });
+      const res = await writePlacement(`${apiBase}/${row.id}/group`, 'POST', { detach: true });
+      if (!res) return;
       if (!res.ok) {
         err = refusalMessage(res.status, await refusalBody(res));
         return;
@@ -787,11 +796,8 @@
     if (!removeRow || !detailIsCurrent) return;
     removeFailure = null;
     const removedId = removeRow.id;
-    const res = await fetch(`${apiBase}/${removedId}/group`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ removeService: true }),
-    });
+    const res = await writePlacement(`${apiBase}/${removedId}/group`, 'POST', { removeService: true });
+    if (!res) return;
     if (!res.ok) {
       const j = await refusalBody(res);
       // Monitoring (owner ask 2026-10-07): a removal the payment gate blocked.
@@ -895,11 +901,8 @@
     svcBusyId = 'add';
     err = null;
     try {
-      const res = await fetch(`${apiBase}/${anchorId}/group`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ addEventTypeId: eventTypeId }),
-      });
+      const res = await writePlacement(`${apiBase}/${anchorId}/group`, 'POST', { addEventTypeId: eventTypeId });
+      if (!res) return;
       if (res.ok)
         track('visit_service_added', { members: (detail.visit?.members.length ?? 1) + 1 });
       if (res.status === 409) {
@@ -924,11 +927,8 @@
   async function confirmAddOverride() {
     if (!detail || !detailIsCurrent || !conflictEventTypeId) return;
     overrideFailure = null;
-    const res = await fetch(`${apiBase}/${anchorId}/group`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ addEventTypeId: conflictEventTypeId, overrideConflicts: true }),
-    });
+    const res = await writePlacement(`${apiBase}/${anchorId}/group`, 'POST', { addEventTypeId: conflictEventTypeId, overrideConflicts: true });
+    if (!res) return;
     if (!res.ok) {
       overrideFailure = refusalMessage(res.status, await refusalBody(res));
       throw new Error('refused'); // keeps ConfirmDialog open on failureMessage
@@ -1058,6 +1058,8 @@
     }
   }
 </script>
+
+<ClosureConfirmationDialog bind:this={closureDialog} {timeZone} />
 
 <!-- Hover card for a payment chip: ONLY what the drawer doesn't already show.
      No customer name, no ticket number, no paid amount or date — those are on

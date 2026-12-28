@@ -107,6 +107,10 @@
 </script>
 
 <script lang="ts">
+  import ClosureConfirmationDialog from './kit/ClosureConfirmationDialog.svelte';
+
+  let closureDialog: ClosureConfirmationDialog;
+
   /**
    * The hub's ONE calendar grid: time axis, event boxes, hover card, view
    * switching and date navigation live here exactly once (it replaced a 732-line
@@ -2729,6 +2733,28 @@
     return onto ? { colKey: target.key, box, onto, resourceId } : null;
   });
 
+  async function moveWithClosureConfirmation(
+    id: string,
+    next: { start: string; end: string; resourceId: string },
+    opts: MoveOpts | undefined,
+    scope: { mutationScope: string; timeZone: string },
+    beforeWarning?: () => void,
+  ) {
+    while (scope.mutationScope === mutationScope && scope.timeZone === timeZone) {
+      const result = await onmove?.(id, next, opts);
+      if (!result?.closures?.length) return { result, opts };
+      beforeWarning?.();
+      if (result.closures.every(({ id }) => opts?.confirmedClosureIds?.includes(id))) {
+        temporalError = m.sched_write_failed();
+        return;
+      }
+      if (scope.mutationScope !== mutationScope || scope.timeZone !== timeZone) break;
+      if (!(await closureDialog.ask(result.closures))) return;
+      opts = { ...opts, confirmedClosureIds: result.closures.map(({ id }) => id) };
+    }
+    temporalError = m.cal_gesture_scope_changed();
+  }
+
   async function onDragEnd(e: PointerEvent) {
     if (e.pointerId !== gesturePointer) return;
     onHoldEnd();
@@ -2809,7 +2835,7 @@
       )
     )
       return;
-    const opts: MoveOpts | undefined =
+    let opts: MoveOpts | undefined =
       visit || properties
         ? { ...(visit ? { group: true } : {}), ...(properties ? { properties } : {}) }
         : undefined;
@@ -2823,7 +2849,11 @@
       };
     let res: void | MoveResult = undefined;
     try {
-      res = await onmove?.(box.lead.id, next, opts);
+      const moved = await moveWithClosureConfirmation(
+        box.lead.id, next, opts, d, () => clearOptimistic(ids),
+      );
+      res = moved?.result;
+      opts = moved?.opts;
       // Landed or failed, the fresh `bookings` are already in the prop by now
       // (the route awaits its refresh before returning) and the lane is re-read
       // from server truth; one more tick lets the grid paint them under the
@@ -2998,8 +3028,10 @@
       mergeAsk = null;
       return;
     }
-    await onmove?.(ask.id, ask.next, { mergeWith: ask.withId, overrideConflicts: true });
-    mergeAsk = null;
+    await moveWithClosureConfirmation(
+      ask.id, ask.next, { mergeWith: ask.withId, overrideConflicts: true }, ask.scope,
+      () => { mergeAsk = null; },
+    );
   }
 
   // ── Reschedule conflict (owner ask 2026-09-25) ────────────────────────────
@@ -3058,7 +3090,10 @@
     // The refused operation first, the answer on top: `{ group: true }` +
     // `{ overrideConflicts: true }` is still one container call.
     try {
-      await onmove?.(ask.id, ask.next, { ...ask.opts, ...opts });
+      await moveWithClosureConfirmation(
+        ask.id, ask.next, { ...ask.opts, ...opts }, ask.scope,
+        () => clearOptimistic([...ids, ...props.map((p) => p.recordId)]),
+      );
       if (props.length) await cv.refetch(props.map((p) => p.recordId)).catch(() => {});
       await tick();
     } catch {
@@ -4241,9 +4276,6 @@
                   ></Button>
                 {/if}
 
-                <!-- TODO(handoff): dragging/dropping an event INTO a closure is not warned
-                   (only the create drawer warns); spec 147 EGM F3 cut it for the first
-                   release. Ledger: proposals/2026-11-23-hub-agenda-closures-and-stock-count-followups.md. -->
                 <!-- Agenda closures (spec 147): the band ignores the pointer like
                    `.offhours`, so grid gestures and drops pass through; only its
                    label is a control. Events paint above it (later in tree order). -->
@@ -4672,6 +4704,8 @@
     {/snippet}
   </Dialog>
 {/if}
+
+<ClosureConfirmationDialog bind:this={closureDialog} {timeZone} />
 
 {#if mergeAsk}
   {@const ask = mergeAsk}

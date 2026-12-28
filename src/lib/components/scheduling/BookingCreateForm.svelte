@@ -1,4 +1,9 @@
 <script lang="ts">
+  import ClosureConfirmationDialog from './kit/ClosureConfirmationDialog.svelte';
+  import { withClosureConfirmation } from './kit/closure-confirmation';
+
+  let closureDialog: ClosureConfirmationDialog;
+
   import { isEffectCurrent, type EffectLease } from '$lib/assistant/effect-lease';
   /**
    * In-page "New appointment" form (`/scheduling/bookings/new`). Extracted from
@@ -393,12 +398,17 @@
           committed: repair?.bookingId,
           primaryAttemptId: 'scheduling.booking.create.primary',
           primary: async (signal) => {
-            const response = await fetch('/api/scheduling/bookings', {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify(primarySnapshot),
-              signal,
-            });
+            const response = await withClosureConfirmation(
+              (confirmedClosureIds) => fetch('/api/scheduling/bookings', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ ...primarySnapshot, confirmedClosureIds }),
+                signal,
+              }),
+              (closures) => closureDialog.ask(closures),
+              () => requestIsCurrent() && !signal?.aborted,
+            );
+            if (!response) throw new MutationRejected(409, '');
             if (response.status === 503) throw new MutationRejected(503, m.busy_try_again());
             await requireOk(response, m.sched_book_unavailable());
             return ((await response.json()) as { booking: { id: string } }).booking.id;
@@ -456,6 +466,8 @@
     }
   }
 </script>
+
+<ClosureConfirmationDialog bind:this={closureDialog} {timeZone} />
 
 <div class="booking-form">
   <div class="top">
