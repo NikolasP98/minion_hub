@@ -512,7 +512,7 @@
         err = m.asyncAction_unknown();
         return;
       }
-      if (outcome.status === 'conflict') await loadSlots();
+      if (outcome.status === 'conflict' && !manual) await loadSlots();
       err = outcome.error instanceof Error ? outcome.error.message : m.sched_book_unavailable();
     } catch (e) {
       if (requestIsCurrent()) err = e instanceof Error ? e.message : 'error';

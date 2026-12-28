@@ -11,12 +11,23 @@
  * which callback a status drag/edit lands on.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import BookingBoard from './BookingBoard.svelte';
 import BookingTable from './BookingTable.svelte';
 import type { CalendarBooking } from './calendar-window';
 import type { BookingCustomValues } from './kit/booking-custom-values.svelte';
 import * as m from '$lib/paraglide/messages';
+
+vi.mock('$app/environment', async (original) => ({
+  ...(await original<typeof import('$app/environment')>()),
+  browser: true,
+}));
+
+const toast = vi.hoisted(() => ({ error: vi.fn() }));
+vi.mock('$lib/state/ui/toast.svelte', async (original) => ({
+  ...(await original<typeof import('$lib/state/ui/toast.svelte')>()),
+  toastError: toast.error,
+}));
 
 const TZ = 'UTC';
 const RESOURCES = [
@@ -91,6 +102,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  toast.error.mockClear();
 });
 
 describe('BookingBoard', () => {
@@ -192,5 +205,50 @@ describe('BookingTable', () => {
     });
 
     expect(screen.getByText(m.data_table_rows({ total: 2 }))).toBeTruthy();
+  });
+  it('shows an agenda closure message when editing a visit’s staff cell is refused', async () => {
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.tagName === 'TR' ? 44 : 480;
+    });
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(800);
+    const onstaff = vi.fn(async () => ({
+      closures: [
+        { id: 'closure', start: BOOKINGS[0].start, end: BOOKINGS[0].end, reason: 'Training' },
+      ],
+    }));
+    const { container } = render(BookingTable, {
+      props: {
+        bookings: BOOKINGS,
+        resources: RESOURCES,
+        eventTypes: EVENT_TYPES,
+        timeZone: TZ,
+        customValues: noCustomValues(),
+        scopeKey: 'test:scheduling.bookings',
+        onopen: vi.fn(),
+        canEdit: true,
+        onstaff,
+      },
+    });
+    const cell = await waitFor(() => {
+      const staff = container.querySelector<HTMLElement>(
+        'tbody tr[data-row-index="0"] td[data-col="staff"]',
+      );
+      expect(staff).not.toBeNull();
+      return staff!;
+    });
+    await fireEvent.pointerDown(cell, { button: 0 });
+    await fireEvent.pointerDown(cell, { button: 0 });
+    const select = cell.querySelector<HTMLSelectElement>('select.dt-inp');
+    expect(select).not.toBeNull();
+    await fireEvent.change(select!, { target: { value: 'r2' } });
+    await waitFor(() => expect(toast.error).toHaveBeenCalledExactlyOnceWith(m.cal_closure_title()));
+    expect(onstaff).toHaveBeenCalledWith(
+      'b1',
+      { start: BOOKINGS[0].start, end: BOOKINGS[0].end, resourceId: 'r2' },
+      { group: true },
+    );
+    await waitFor(() => expect(cell.classList.contains('dt-failed')).toBe(true));
   });
 });

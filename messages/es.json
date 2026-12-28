@@ -3947,7 +3947,7 @@
   "pos_stock_warning": "Venta registrada; stock pendiente: {message}",
   "pos_void": "Anular",
   "pos_void_confirm": "¿Anular esta venta? Revierte el stock.",
-  "pos_walkin_override": "Forzar fuera de horario (walk-in)",
+  "pos_walkin_override": "Permitir reservas fuera de horario o superpuestas con otras citas",
   "profile_logout": "Cerrar sesión",
   "profile_settings": "Configuración de perfil",
   "profile_switch_user": "Cambiar de cuenta de QA…",

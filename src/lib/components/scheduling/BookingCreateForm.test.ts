@@ -63,7 +63,10 @@ function slotResponse() {
 }
 
 describe('BookingCreateForm — submit readiness', () => {
-  it('offers a manual closed time in place and writes it only after the warning', async () => {
+  it.each([
+    { name: 'writes after confirmation when working hours allow it', available: true },
+    { name: 'keeps the entered time and controls when working hours refuse it', available: false },
+  ])('$name', async ({ available }) => {
     const closure = {
       id: 'c1',
       start: '2026-10-03T14:00:00.000Z',
@@ -76,12 +79,17 @@ describe('BookingCreateForm — submit readiness', () => {
         return Response.json({
           resourceIds: ['r1'],
           closures: [closure],
-          slots: [{ start: closure.end, end: '2026-10-03T19:30:00.000Z' }],
+          slots: available ? [{ start: closure.end, end: '2026-10-03T19:30:00.000Z' }] : [],
         });
       writes.push(JSON.parse(String(init.body)));
-      return writes.at(-1)?.confirmedClosureIds
+      if (!writes.at(-1)?.confirmedClosureIds)
+        return Response.json({ code: 'agenda_closed', closures: [closure] }, { status: 409 });
+      return available
         ? Response.json({ booking: { id: 'b1' } }, { status: 201 })
-        : Response.json({ code: 'agenda_closed', closures: [closure] }, { status: 409 });
+        : Response.json(
+            { message: 'That time is no longer available. Please pick another.' },
+            { status: 409 },
+          );
     });
     const view = render(BookingCreateForm, {
       props: {
@@ -93,10 +101,11 @@ describe('BookingCreateForm — submit readiness', () => {
       },
     });
     await fireEvent.click(view.getByRole('button', { name: 'Select Consulta' }));
-    expect(await view.findByRole('button', { name: '14:00' })).toBeTruthy();
+    const manualButton = await view.findByRole('button', { name: 'Book a closed time' });
+    expect(Boolean(view.queryByRole('button', { name: '14:00' }))).toBe(available);
     expect(view.queryByRole('button', { name: '10:00' })).toBeNull();
     expect(view.getByText(/Studio maintenance/)).toBeTruthy();
-    await fireEvent.click(view.getByRole('button', { name: 'Book a closed time' }));
+    await fireEvent.click(manualButton);
     await fireEvent.input(view.getByLabelText('Start time'), { target: { value: '10:00' } });
     await fireEvent.click(view.getByRole('button', { name: 'Confirm booking' }));
     expect((await view.findByRole('alertdialog')).textContent).toContain('Studio maintenance');
@@ -110,7 +119,25 @@ describe('BookingCreateForm — submit readiness', () => {
     ]);
     expect(gotoMock).not.toHaveBeenCalled();
     await fireEvent.click(view.getByRole('button', { name: 'Continue anyway' }));
-    await waitFor(() => expect(gotoMock).toHaveBeenCalledTimes(1));
+    if (available) {
+      await waitFor(() => expect(gotoMock).toHaveBeenCalledTimes(1));
+    } else {
+      expect((await view.findByRole('alert')).textContent).toContain(
+        'That time is no longer available',
+      );
+      expect(view.getByLabelText('Start time')).toHaveProperty('value', '10:00');
+      expect(view.getByRole('combobox', { name: 'Choose team members' })).toHaveProperty(
+        'value',
+        'r1',
+      );
+      expect(
+        view.getByRole('checkbox', {
+          name: 'Allow booking outside hours or over other appointments',
+        }),
+      ).toBeTruthy();
+      expect(fetchMock.mock.calls.filter(([, init]) => init?.method !== 'POST')).toHaveLength(1);
+      expect(gotoMock).not.toHaveBeenCalled();
+    }
     expect(writes[1]).toEqual({ ...writes[0], confirmedClosureIds: ['c1'] });
   });
 

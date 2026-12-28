@@ -962,6 +962,7 @@
   async function splitMembers(ids: string[]) {
     const scope = { mutationScope, timeZone: data.orgTz };
     const isCurrent = () => scope.mutationScope === mutationScope && scope.timeZone === data.orgTz;
+    const confirmedClosures = new Set<string>();
     for (const id of ids) {
       const res = await withClosureConfirmation(
         (confirmedClosureIds) =>
@@ -972,6 +973,7 @@
           }),
         (closures) => closureDialog.ask(closures),
         isCurrent,
+        confirmedClosures,
       );
       if (!isCurrent()) return;
       if (!res) break;

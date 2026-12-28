@@ -24,14 +24,14 @@ export async function withClosureConfirmation(
   write: (confirmedClosureIds?: string[]) => Promise<Response>,
   ask: AskClosureConfirmation,
   isCurrent: () => boolean = () => true,
+  confirmed = new Set<string>(),
 ): Promise<Response | null> {
-  let confirmed: string[] | undefined;
   while (isCurrent()) {
-    const response = await write(confirmed);
+    const response = await write(confirmed.size ? [...confirmed] : undefined);
     const closures = await readClosureWarning(response);
-    if (!closures || closures.every(({ id }) => confirmed?.includes(id))) return response;
+    if (!closures || closures.every(({ id }) => confirmed.has(id))) return response;
     if (!isCurrent() || !(await ask(closures))) return null;
-    confirmed = closures.map(({ id }) => id);
+    for (const { id } of closures) confirmed.add(id);
   }
   return null;
 }

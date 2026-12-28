@@ -3947,7 +3947,7 @@
   "pos_stock_warning": "Sale recorded; stock pending: {message}",
   "pos_void": "Void",
   "pos_void_confirm": "Void this sale? This reverses stock.",
-  "pos_walkin_override": "Force outside hours (walk-in)",
+  "pos_walkin_override": "Allow booking outside hours or over other appointments",
   "profile_logout": "Log out",
   "profile_settings": "Profile settings",
   "profile_switch_user": "Switch QA account…",

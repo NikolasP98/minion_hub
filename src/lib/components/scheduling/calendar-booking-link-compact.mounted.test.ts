@@ -158,14 +158,35 @@ describe('POS visit menu closure confirmation', () => {
       history.replaceState({}, '', start);
       page.url = new URL(start, location.origin) as unknown as typeof page.url;
       const visit = EVENTS.filter((row) => row.groupId === 'g-visit');
-      const bookings = [...visit, { ...visit[1], id: 'third-service', groupSeq: 2 }];
+      const bookings: typeof posData.bookings = [
+        ...visit,
+        { ...visit[1], id: 'third-service', groupSeq: 2 },
+      ].map((row) => ({
+        ...row,
+        attendeePhone: row.attendeePhone ?? null,
+        partyId: row.partyId ?? null,
+        productId: row.productId ?? null,
+        notes: row.notes ?? null,
+        checkup: row.checkup ?? false,
+        reconfirm: row.reconfirm ?? false,
+        groupId: row.groupId ?? null,
+        groupSeq: row.groupSeq ?? null,
+        groupLength: row.groupLength ?? null,
+        tags: row.tags ?? [],
+        kindId: row.kindId ?? null,
+        category: row.category ?? null,
+        categoryColor: row.categoryColor ?? null,
+        paid: false,
+        funding: 'cash' as const,
+        tickets: [],
+      }));
       const originalFetch = vi.mocked(fetch).getMockImplementation()!;
       const writes: Array<{ url: string; body: unknown }> = [];
       vi.mocked(fetch).mockImplementation(async (input, init) => {
         const url = String(input);
         if (url.endsWith('/group')) {
           writes.push({ url, body: JSON.parse(String(init?.body)) });
-          if (writes.length === 1) {
+          if (!String(init?.body).includes('closure-1')) {
             return Response.json(
               {
                 code: 'agenda_closed',
@@ -218,7 +239,10 @@ describe('POS visit menu closure confirmation', () => {
           url: writes[0].url,
           body: { detach: true, overrideConflicts: true, confirmedClosureIds: ['closure-1'] },
         });
-        expect(writes[2].url).toBe('/api/pos/appointments/third-service/group');
+        expect(writes[2]).toEqual({
+          url: '/api/pos/appointments/third-service/group',
+          body: writes[1].body,
+        });
       } else {
         await settle();
         expect(writes).toHaveLength(1);
