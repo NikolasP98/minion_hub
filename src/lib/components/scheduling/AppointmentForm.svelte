@@ -465,12 +465,13 @@
           attemptId: 'scheduling.appointment.create.write',
           mutate: async (signal) => {
             const response = await withClosureConfirmation(
-              (confirmedClosureIds) => fetch(requestEndpoint, {
-                method: 'POST',
-                headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ ...requestBody, confirmedClosureIds }),
-                signal,
-              }),
+              (confirmedClosureIds) =>
+                fetch(requestEndpoint, {
+                  method: 'POST',
+                  headers: { 'content-type': 'application/json' },
+                  body: JSON.stringify({ ...requestBody, confirmedClosureIds }),
+                  signal,
+                }),
               (closures) => closureDialog.ask(closures),
               () => requestIsCurrent() && !signal?.aborted,
             );

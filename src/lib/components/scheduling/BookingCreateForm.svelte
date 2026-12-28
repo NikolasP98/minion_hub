@@ -399,12 +399,13 @@
           primaryAttemptId: 'scheduling.booking.create.primary',
           primary: async (signal) => {
             const response = await withClosureConfirmation(
-              (confirmedClosureIds) => fetch('/api/scheduling/bookings', {
-                method: 'POST',
-                headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ ...primarySnapshot, confirmedClosureIds }),
-                signal,
-              }),
+              (confirmedClosureIds) =>
+                fetch('/api/scheduling/bookings', {
+                  method: 'POST',
+                  headers: { 'content-type': 'application/json' },
+                  body: JSON.stringify({ ...primarySnapshot, confirmedClosureIds }),
+                  signal,
+                }),
               (closures) => closureDialog.ask(closures),
               () => requestIsCurrent() && !signal?.aborted,
             );

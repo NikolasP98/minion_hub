@@ -596,14 +596,19 @@
   function writePlacement(url: string, method: 'POST' | 'PATCH', body: Record<string, unknown>) {
     const scope = { anchorId, mutationScope, timeZone, apiBase };
     return withClosureConfirmation(
-      (confirmedClosureIds) => fetch(url, {
-        method,
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...body, confirmedClosureIds }),
-      }),
+      (confirmedClosureIds) =>
+        fetch(url, {
+          method,
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ ...body, confirmedClosureIds }),
+        }),
       (closures) => closureDialog.ask(closures),
-      () => detailIsCurrent && scope.anchorId === anchorId && scope.mutationScope === mutationScope
-        && scope.timeZone === timeZone && scope.apiBase === apiBase,
+      () =>
+        detailIsCurrent &&
+        scope.anchorId === anchorId &&
+        scope.mutationScope === mutationScope &&
+        scope.timeZone === timeZone &&
+        scope.apiBase === apiBase,
     );
   }
 
@@ -796,7 +801,9 @@
     if (!removeRow || !detailIsCurrent) return;
     removeFailure = null;
     const removedId = removeRow.id;
-    const res = await writePlacement(`${apiBase}/${removedId}/group`, 'POST', { removeService: true });
+    const res = await writePlacement(`${apiBase}/${removedId}/group`, 'POST', {
+      removeService: true,
+    });
     if (!res) return;
     if (!res.ok) {
       const j = await refusalBody(res);
@@ -901,7 +908,9 @@
     svcBusyId = 'add';
     err = null;
     try {
-      const res = await writePlacement(`${apiBase}/${anchorId}/group`, 'POST', { addEventTypeId: eventTypeId });
+      const res = await writePlacement(`${apiBase}/${anchorId}/group`, 'POST', {
+        addEventTypeId: eventTypeId,
+      });
       if (!res) return;
       if (res.ok)
         track('visit_service_added', { members: (detail.visit?.members.length ?? 1) + 1 });
@@ -927,7 +936,10 @@
   async function confirmAddOverride() {
     if (!detail || !detailIsCurrent || !conflictEventTypeId) return;
     overrideFailure = null;
-    const res = await writePlacement(`${apiBase}/${anchorId}/group`, 'POST', { addEventTypeId: conflictEventTypeId, overrideConflicts: true });
+    const res = await writePlacement(`${apiBase}/${anchorId}/group`, 'POST', {
+      addEventTypeId: conflictEventTypeId,
+      overrideConflicts: true,
+    });
     if (!res) return;
     if (!res.ok) {
       overrideFailure = refusalMessage(res.status, await refusalBody(res));

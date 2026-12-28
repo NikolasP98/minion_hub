@@ -2849,8 +2849,8 @@
       };
     let res: void | MoveResult = undefined;
     try {
-      const moved = await moveWithClosureConfirmation(
-        box.lead.id, next, opts, d, () => clearOptimistic(ids),
+      const moved = await moveWithClosureConfirmation(box.lead.id, next, opts, d, () =>
+        clearOptimistic(ids),
       );
       res = moved?.result;
       opts = moved?.opts;
@@ -3028,8 +3028,13 @@
       return;
     }
     await moveWithClosureConfirmation(
-      ask.id, ask.next, { mergeWith: ask.withId, overrideConflicts: true }, ask.scope,
-      () => { mergeAsk = null; },
+      ask.id,
+      ask.next,
+      { mergeWith: ask.withId, overrideConflicts: true },
+      ask.scope,
+      () => {
+        mergeAsk = null;
+      },
     );
   }
 
@@ -3089,9 +3094,8 @@
     // The refused operation first, the answer on top: `{ group: true }` +
     // `{ overrideConflicts: true }` is still one container call.
     try {
-      await moveWithClosureConfirmation(
-        ask.id, ask.next, { ...ask.opts, ...opts }, ask.scope,
-        () => clearOptimistic([...ids, ...props.map((p) => p.recordId)]),
+      await moveWithClosureConfirmation(ask.id, ask.next, { ...ask.opts, ...opts }, ask.scope, () =>
+        clearOptimistic([...ids, ...props.map((p) => p.recordId)]),
       );
       if (props.length) await cv.refetch(props.map((p) => p.recordId)).catch(() => {});
       await tick();
