@@ -30,6 +30,9 @@ const { FakeBookingTransitionError, FakeCompletionStaleError } = vi.hoisted(() =
   },
   FakeCompletionStaleError: class extends Error {
     readonly code = 'completion_stale';
+    constructor(message = 'reload') {
+      super(message);
+    }
   },
 }));
 vi.mock('$server/services/scheduling-bookings.service', () => ({
@@ -251,6 +254,11 @@ describe('POST /api/gateway/actions/booking-complete', () => {
   );
 
   it('confirm:false relays the preview with its completionRevision and writes nothing', async () => {
+    mockResolveAssistantPrincipal.mockResolvedValue({
+      principalId: 'u1',
+      orgId: 'org1',
+      capabilities: makeCaps({ 'scheduling.edit': true, 'stock.view': true }),
+    });
     mockPreviewCompletion.mockResolvedValue({
       bookingId: 'b1',
       title: 'Botox',
@@ -281,6 +289,102 @@ describe('POST /api/gateway/actions/booking-complete', () => {
       expect.anything(),
       expect.objectContaining({ bookingId: 'b1', completionRevision: undefined }),
     );
+  });
+
+  describe('stock details follow stock:view', () => {
+    const as = (allowed: Record<string, boolean>) =>
+      mockResolveAssistantPrincipal.mockResolvedValue({
+        principalId: 'u1',
+        orgId: 'org1',
+        capabilities: makeCaps({ 'scheduling.edit': true, ...allowed }),
+      });
+    const send = async (body: object) => {
+      const res = await bookingCompletePOST(
+        makeEvent('/api/gateway/actions/booking-complete', { bookingId: 'b1', ...body }),
+      );
+      return { status: res.status, body: await res.json() };
+    };
+    const short = {
+      entry: { id: 'e1' },
+      realized: 0,
+      stockWarning: { code: 'negative_stock', message: 'Filler: 3 available', draftEntryId: 'e1' },
+    };
+
+    it('asks the preview for stock rows only with the permission', async () => {
+      mockPreviewCompletion.mockResolvedValue({ completionRevision: 'c1.abc', accruals: [] });
+      as({});
+      const hidden = await send({ confirm: false });
+      expect(mockPreviewCompletion).toHaveBeenLastCalledWith(expect.anything(), 'b1', {
+        stockRows: false,
+      });
+      expect(hidden.body.preview).toMatchObject({
+        completionRevision: 'c1.abc',
+        stockVisible: false,
+      });
+      as({ 'stock.view': true });
+      const shown = await send({ confirm: false });
+      expect(mockPreviewCompletion).toHaveBeenLastCalledWith(expect.anything(), 'b1', {
+        stockRows: true,
+      });
+      expect(shown.body.preview).not.toHaveProperty('stockVisible');
+    });
+
+    it('a hidden preview has no list to send back: `lines: []` would confirm "nothing used"', async () => {
+      // `sold` and any later stock field stay out as well.
+      mockPreviewCompletion.mockResolvedValue({
+        bookingId: 'b1',
+        title: 'Botox',
+        status: 'accepted',
+        completionRevision: 'c1.abc',
+        accruals: [],
+        defaults: [],
+        sold: null,
+      });
+      as({});
+      expect((await send({ confirm: false })).body).toEqual({
+        preview: {
+          action: 'booking-complete',
+          bookingId: 'b1',
+          bookingTitle: 'Botox',
+          status: 'accepted',
+          completionRevision: 'c1.abc',
+          stockVisible: false,
+        },
+      });
+      as({ 'stock.view': true });
+      expect((await send({ confirm: false })).body.preview).toHaveProperty('accruals', []);
+    });
+
+    it('completes the same way; only the reply differs, with or without a warning', async () => {
+      for (const result of [short, { entry: { id: 'e1' }, realized: 2, stockWarning: null }]) {
+        mockCompleteBooking.mockResolvedValue(result);
+        const body = { confirm: true, completionRevision: 'c1.abc' };
+        as({});
+        expect(await send(body)).toEqual({ status: 200, body: { ok: true, stockVisible: false } });
+        as({ 'stock.view': true });
+        expect(await send(body)).toEqual({
+          status: 200,
+          body: {
+            ok: true,
+            entryId: 'e1',
+            realized: result.realized,
+            stockWarning: result.stockWarning,
+          },
+        });
+        const [first, second] = mockCompleteBooking.mock.calls.slice(-2);
+        expect(first).toEqual(second);
+      }
+    });
+
+    it('refuses a stale confirmation without naming the stock reason', async () => {
+      mockCompleteBooking.mockRejectedValue(new FakeCompletionStaleError('the warehouse changed'));
+      as({});
+      const hidden = await send({ confirm: true });
+      expect(hidden).toMatchObject({ status: 409, body: { error: 'completion_stale' } });
+      expect(hidden.body.message).toBe('reload');
+      as({ 'stock.view': true });
+      expect((await send({ confirm: true })).body.message).toBe('the warehouse changed');
+    });
   });
 
   it('a closed booking answers 409 invalid_transition', async () => {

@@ -2,9 +2,9 @@
   // Per-user access controls: platform role + org RBAC member-roles chips.
   // Shared by settings/team (TeamTab) and /team People → Access. Owns the
   // member-role mutations; the parent owns the list it patches via `onChange`.
-  // TODO(handoff): raw fetch moved verbatim from TeamTab — migrate to
-  // `jsonMutation` (see proposals/2026-09-03-hub-team-hr-tabs-followups.md).
   import { invalidate } from '$app/navigation';
+  import { jsonMutation } from '$lib/api/json-mutation';
+  import { isMemberSessionError } from '$lib/api/member-access';
   import * as m from '$lib/paraglide/messages';
   import { Button, Popover, iconSizes } from '$lib/components/ui';
   import { X, Plus } from 'lucide-svelte';
@@ -31,39 +31,34 @@
     onError: (message: string) => void;
   } = $props();
 
-  async function addRole(roleKey: string) {
+  async function changeRole(roleKey: string, method: 'POST' | 'DELETE') {
     const prev = memberRoles;
-    if (prev.includes(roleKey)) return;
-    onChange([...prev, roleKey]);
-    try {
-      const res = await fetch(`/api/users/${userId}/member-role`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ roleKey }),
-      });
-      if (!res.ok) throw new Error(String(res.status));
-      void invalidate('settings:team');
-    } catch {
-      onChange(prev);
-      onError(m.users_errorAddRole({ status: 'unknown' }));
-    }
-  }
+    const adding = method === 'POST';
+    if (adding && prev.includes(roleKey)) return;
+    onChange(adding ? [...prev, roleKey] : prev.filter((role) => role !== roleKey));
 
-  async function removeRole(roleKey: string) {
-    const prev = memberRoles;
-    onChange(prev.filter((r) => r !== roleKey));
     try {
-      const res = await fetch(`/api/users/${userId}/member-role`, {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ roleKey }),
+      await jsonMutation({
+        input: `/api/users/${userId}/member-role`,
+        init: {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ roleKey }),
+        },
       });
-      if (!res.ok) throw new Error(String(res.status));
-      void invalidate('settings:team');
-    } catch {
-      onChange(prev);
-      onError(m.users_errorRemoveRole({ status: 'unknown' }));
+    } catch (cause) {
+      if (!isMemberSessionError(cause)) {
+        onChange(prev);
+        onError(
+          adding
+            ? m.users_errorAddRole({ status: 'unknown' })
+            : m.users_errorRemoveRole({ status: 'unknown' }),
+        );
+        return;
+      }
+      onError(cause.message);
     }
+    void invalidate('settings:team');
   }
 </script>
 
@@ -91,7 +86,7 @@
           disabled={lastOwner}
           title={lastOwner ? m.users_cannotRemoveLastOwner() : undefined}
           class="flex items-center justify-center w-3.5 h-3.5 rounded-sm hover:bg-bg3 cursor-pointer transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
-          onclick={() => removeRole(roleKey)}
+          onclick={() => changeRole(roleKey, 'DELETE')}
         >
           <X size={iconSizes.xs} />
         </Button>
@@ -119,7 +114,7 @@
               role="option"
               aria-selected="false"
               class="flex items-center w-full gap-2 px-2 py-1.5 rounded text-[length:var(--font-size-label)] cursor-pointer transition-colors text-muted-foreground hover:text-foreground hover:bg-bg3"
-              onclick={() => addRole(r.key)}
+              onclick={() => changeRole(r.key, 'POST')}
             >
               {r.name}
             </Button>

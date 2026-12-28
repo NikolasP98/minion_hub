@@ -4,7 +4,7 @@ import {
   listItems,
   listWarehouses,
   getBins,
-  itemOnHandInfo,
+  listLowStock,
   getStockDailyFlow,
   ledgerValueGaps,
 } from '$server/services/stock.service';
@@ -14,7 +14,7 @@ import {
   MovementError,
   type RecentMovementResponse,
 } from '$server/services/stock-entries-read.service';
-import { buildLowStockRows, buildStockSeries } from '$server/services/stock.logic';
+import { buildStockSeries } from '$server/services/stock.logic';
 
 const SERIES_DAYS = 90;
 
@@ -24,7 +24,7 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
   depends('stock:overview');
 
   const admission = await resolveMovementAdmission(locals, ctx);
-  const [items, warehouses, bins, recentMovements, onHand, flow, gaps] = await Promise.all([
+  const [items, warehouses, bins, recentMovements, lowStock, flow, gaps] = await Promise.all([
     listItems(ctx, { includeArchived: false }),
     listWarehouses(ctx),
     getBins(ctx),
@@ -40,7 +40,7 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
         reason: 'capacity_limit',
       };
     }),
-    itemOnHandInfo(ctx),
+    listLowStock(ctx),
     getStockDailyFlow(ctx, SERIES_DAYS),
     // Spec 144: items whose movements don't add up to their stock value. Advisory:
     // a failed or slow check must not take the overview down — show no warning instead.
@@ -51,13 +51,6 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
   ]);
 
   const totalValuation = bins.reduce((sum, b) => sum + Number(b.qty) * Number(b.valuationRate), 0);
-
-  // Same source of truth as /stock/items' `lowStock` flag (item-level
-  // on-hand, not per-bin) — see stock.logic.ts's buildLowStockRows doc.
-  const lowStock = buildLowStockRows(
-    items,
-    new Map([...onHand].map(([id, v]) => [id, v.qtyOnHand])),
-  );
 
   const series = buildStockSeries(totalValuation, flow, SERIES_DAYS, new Date());
 
