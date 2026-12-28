@@ -6458,7 +6458,7 @@
   "pos_sale_void_refund_shift": "It is recorded in your open till. A till that is already closed does not change.",
   "pos_sale_void_refund_credit": "Leave store credit",
   "pos_sale_void_refund_credit_hint": "{client} keeps {amount} as store credit. No money leaves the till.",
-  "pos_sale_void_refund_none": "No refund",
+  "pos_sale_void_refund_none": "Do not return money",
   "pos_sale_void_refund_none_hint": "The money stays in the till where it came in and no refund is recorded.",
   "pos_sale_void_no_client": "To leave store credit, the sale needs a client.",
   "pos_sale_void_no_money": "This sale has no payments, so there is no money to give back.",
