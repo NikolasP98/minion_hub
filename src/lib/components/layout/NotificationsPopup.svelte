@@ -8,10 +8,14 @@
   import { Button, Popover, Spinner, Tooltip, iconSizes } from '$lib/components/ui';
   import { conn } from '$lib/state/gateway/connection.svelte';
   import { pulse } from '$lib/state/features/pulse.svelte';
-  import { isInboxKindHidden, whatsappInboxOff } from '$lib/state/plugin-nav.svelte';
+  import {
+    isInboxKindHidden,
+    pluginNavState,
+    whatsappInboxOff,
+  } from '$lib/state/plugin-nav.svelte';
   import {
     notifications,
-    recountAfterWhatsAppSwitch,
+    recountInbox,
     refreshNotifications,
   } from '$lib/state/features/notifications.svelte';
   import { kindLabel, timeAgo } from '$lib/inbox/feed';
@@ -165,14 +169,20 @@
     });
   });
 
+  let inboxView = pluginNavState.inboxView;
   let whatsappWasOff = whatsappInboxOff();
   $effect(() => {
     const off = whatsappInboxOff();
-    if (off === whatsappWasOff) return;
+    const viewChanged = inboxView !== pluginNavState.inboxView;
+    if (!viewChanged && off === whatsappWasOff) return;
+    inboxView = pluginNavState.inboxView;
     whatsappWasOff = off;
     untrack(() => {
+      // Rows hidden by Off are dropped: only a new read brings them back.
+      inboxRows = viewChanged ? [] : shownRows;
+      if (viewChanged) inboxFailed = false;
       if (open) void fetchInboxRows();
-      void recountAfterWhatsAppSwitch();
+      void recountInbox(viewChanged);
     });
   });
   $effect(() => {
@@ -232,6 +242,9 @@
 
   <!-- List -->
   <div class="max-h-80 overflow-y-auto">
+    {#if inboxFailed && shownRows.length === 0}
+      <AsyncBoundary compact state={{ kind: 'error', retry: fetchInboxRows }} />
+    {/if}
     {#each orderedInbox as row (row.id)}
       <a
         href={row.href ?? '/notifications'}
@@ -283,13 +296,13 @@
       <div class="flex items-center justify-center py-8">
         <Spinner size="md" />
       </div>
-    {:else if total === 0 && inboxFailed}
-      <AsyncBoundary compact state={{ kind: 'error', retry: fetchInboxRows }} />
     {:else if total === 0}
-      <div class="flex flex-col items-center justify-center py-8 gap-2 text-muted-foreground">
-        <Bell size={24} class="opacity-40" />
-        <p class="text-xs">{m.inbox_allCaughtUp()}</p>
-      </div>
+      {#if !inboxFailed}
+        <div class="flex flex-col items-center justify-center py-8 gap-2 text-muted-foreground">
+          <Bell size={24} class="opacity-40" />
+          <p class="text-xs">{m.inbox_allCaughtUp()}</p>
+        </div>
+      {/if}
     {:else}
       {#if pulseItems.length > 0}
         <a

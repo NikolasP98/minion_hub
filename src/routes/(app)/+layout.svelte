@@ -57,6 +57,7 @@
   const pluginAudience = $derived({
     crmView: page.data.permissions?.permissions?.includes('crm:view') ?? false,
     simulation: simulation.active,
+    viewer: page.data.user?.id ?? null,
   });
   const pluginScope = $derived(
     page.data.activeOrgId

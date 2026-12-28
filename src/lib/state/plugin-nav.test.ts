@@ -61,6 +61,24 @@ describe('Spec 208 plugin refresh scope', () => {
     }
   });
 
+  it('starts a new Inbox view for another viewer, organization, channel or gateway only', () => {
+    const to = (change: object, off: string[] | null = [], viewer = 'ana') => {
+      const before = nav.pluginNavState.inboxView;
+      nav.seedPluginNav({ ...scope, ...change }, off, { crmView: true, simulation: false, viewer });
+      return nav.pluginNavState.inboxView - before;
+    };
+    expect(to({})).toBe(0);
+    // A failed switch read names no gateway: still the same view.
+    expect(to({ gatewayId: null }, null)).toBe(0);
+    expect(to({}, ['whatsapp'])).toBe(0);
+    expect(to({ gatewayId: 'gw-b' })).toBe(1);
+    expect(to({ gatewayId: null })).toBe(1);
+    expect(to({ buildChannel: 'prd', gatewayId: null }, null)).toBe(1);
+    expect(to({ buildChannel: 'prd' })).toBe(0);
+    expect(to({ buildChannel: 'prd', orgId: 'org-b' })).toBe(1);
+    expect(to({ buildChannel: 'prd', orgId: 'org-b' }, [], 'ben')).toBe(1);
+  });
+
   it('runs one fresh read after a hint arrives during an older request', async () => {
     const first = defer<Response>();
     const fetchMock = vi

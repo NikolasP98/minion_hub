@@ -11,7 +11,11 @@
   import { notifications, refreshNotifications } from '$lib/state/features/notifications.svelte';
   import { conn } from '$lib/state/gateway/connection.svelte';
   import { pulse } from '$lib/state/features/pulse.svelte';
-  import { isInboxKindHidden, whatsappInboxOff } from '$lib/state/plugin-nav.svelte';
+  import {
+    isInboxKindHidden,
+    pluginNavState,
+    whatsappInboxOff,
+  } from '$lib/state/plugin-nav.svelte';
   import { toastPromise } from '$lib/state/ui/toast.svelte';
   import { dayGroupLabel, groupByDay, kindLabel, timeAgo } from '$lib/inbox/feed';
   import { Bell, Check, CheckCheck, Megaphone, Sun, X } from 'lucide-svelte';
@@ -72,7 +76,8 @@
   const groups = $derived(groupByDay(visibleInbox));
   const requestCount = $derived(data.requests.length + data.pulseProposals.length);
 
-  let inboxFailed = $state(false);
+  // svelte-ignore state_referenced_locally -- the first read's result, like the rows above
+  let inboxFailed = $state(data.inboxFailed);
   let inboxRead = 0;
   /** The latest read wins; a failed one keeps the rows and is repeated after the next count. */
   async function refetchInbox() {
@@ -92,12 +97,20 @@
     }
   }
   // The shell recounts the badge on the same change.
+  let inboxView = pluginNavState.inboxView;
   let whatsappWasOff = whatsappInboxOff();
   $effect(() => {
     const off = whatsappInboxOff();
-    if (off === whatsappWasOff) return;
+    const viewChanged = inboxView !== pluginNavState.inboxView;
+    if (!viewChanged && off === whatsappWasOff) return;
+    inboxView = pluginNavState.inboxView;
     whatsappWasOff = off;
-    untrack(() => void refetchInbox());
+    untrack(() => {
+      // Rows hidden by Off are dropped: only a new read brings them back.
+      inboxItems = viewChanged ? [] : shownInbox;
+      if (viewChanged) inboxFailed = false;
+      void refetchInbox();
+    });
   });
   $effect(() => {
     if (notifications.lastFetched) untrack(() => inboxFailed && void refetchInbox());

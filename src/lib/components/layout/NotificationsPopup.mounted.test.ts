@@ -6,9 +6,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 vi.mock('$app/environment', () => ({ browser: true, dev: false, building: false }));
 vi.mock('$lib/access/can.svelte', () => ({ canClient: () => false, canViewPath: () => false }));
 vi.mock('$lib/navigation', () => ({ afterNavigate: () => {} }));
+const pulseItems = vi.hoisted(() => [] as { id: string; title: string; revision: number }[]);
 vi.mock('$lib/state/features/pulse.svelte', () => ({
   pulse: {
-    items: [],
+    items: pulseItems,
+    receipt: () => undefined,
     receipts: [],
     pendingCount: 0,
     error: null,
@@ -33,6 +35,7 @@ const row = (kind: string, title: string) => ({
   createdAt: new Date().toISOString(),
   readAt: null as string | null,
 });
+const audience = { crmView: true, simulation: false };
 /** What the server holds. It answers like the real filter, from its own switch. */
 let server: { rows: ReturnType<typeof row>[]; off: boolean; feedDown: boolean };
 let holdFeed: Promise<void> | undefined;
@@ -41,6 +44,11 @@ const visible = () => server.rows.filter((r) => !server.off || !r.kind.includes(
 function setSwitch(off: boolean) {
   server.off = off;
   pluginNavState.off = off ? ['whatsapp'] : [];
+  flushSync();
+}
+/** The other build channel, whose switch cannot be read yet. */
+function toUnknownChannel() {
+  seedPluginNav({ orgId: 'org-1', buildChannel: 'dev', gatewayId: null }, null, audience);
   flushSync();
 }
 const unreadShown = (title: string) =>
@@ -54,10 +62,9 @@ beforeEach(() => {
     feedDown: false,
   };
   holdFeed = undefined;
-  seedPluginNav({ orgId: 'org-1', buildChannel: 'prd', gatewayId: 'gw-1' }, [], {
-    crmView: true,
-    simulation: false,
-  });
+  // Both rows are already counted, so the first refresh announces nothing.
+  notifications.inboxUnreadCount = 2;
+  seedPluginNav({ orgId: 'org-1', buildChannel: 'prd', gatewayId: 'gw-1' }, [], audience);
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
@@ -79,6 +86,7 @@ afterEach(() => {
   cleanup();
   for (const toast of toaster.getVisibleToasts()) toaster.remove(toast.id);
   resetPluginNav();
+  pulseItems.length = 0;
   vi.unstubAllGlobals();
 });
 
@@ -131,4 +139,57 @@ it('a feed that cannot load says so and loads again after the next count', async
   await new Promise((resolve) => setTimeout(resolve, 2));
   await refreshNotifications();
   await waitFor(() => expect(unreadShown('wa')).toBe(true));
+});
+
+it('shows the inbox error next to a filled Pulse section', async () => {
+  pulseItems.push({ id: 'p1', title: 'proposal', revision: 1 });
+  server.feedDown = true;
+  mount(true);
+  await screen.findByText('proposal');
+  await screen.findByText(m.common_error());
+  server.feedDown = false;
+  await fireEvent.click(screen.getByRole('button', { name: m.common_retry() }));
+  await waitFor(() => expect(unreadShown('wa')).toBe(true));
+  expect(screen.queryAllByText(m.common_error()).length).toBe(0);
+});
+
+it('keeps an alert hidden by Off away while the switch is unknown in the same view', async () => {
+  mount(true);
+  await waitFor(() => expect(unreadShown('wa')).toBe(true));
+  server.feedDown = true;
+  setSwitch(true);
+  pluginNavState.off = null;
+  flushSync();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(screen.queryAllByText('wa').length).toBe(0);
+  expect(unreadShown('stock')).toBe(true);
+});
+
+it('drops the rows of the old view when the build channel changes', async () => {
+  mount(true);
+  await waitFor(() => expect(unreadShown('wa')).toBe(true));
+  server.feedDown = true;
+  setSwitch(true);
+  toUnknownChannel();
+  await screen.findByText(m.common_error());
+  expect(screen.queryAllByText('wa').length).toBe(0);
+  expect(screen.queryAllByText('stock').length).toBe(0);
+});
+
+it('shows no toast that started in the old view, and closes one on screen', async () => {
+  mount(false);
+  await refreshNotifications();
+  server.rows.unshift(row('stock.low', 'on screen'));
+  await refreshNotifications();
+  await waitFor(() => expect(toasts()).toEqual(['on screen']));
+
+  let release!: () => void;
+  holdFeed = new Promise((resolve) => (release = resolve));
+  server.rows.unshift(row('channel.whatsapp_claim_refused', 'late'));
+  await refreshNotifications();
+  setSwitch(true);
+  toUnknownChannel();
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(toasts()).toEqual([]);
 });

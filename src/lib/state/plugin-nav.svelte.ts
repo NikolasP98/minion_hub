@@ -9,7 +9,7 @@ export type PluginNavScope = {
   gatewayId: string | null;
 };
 
-type Audience = { crmView: boolean; simulation: boolean };
+type Audience = { crmView: boolean; simulation: boolean; viewer?: string | null };
 type RefreshReason = 'deliberate' | 'background' | 'initial';
 type InventoryResponse = Omit<PluginNavScope, 'orgId'> & {
   orgId: string | null;
@@ -26,6 +26,8 @@ let pending: InventoryRead | undefined;
 let retry: ReturnType<typeof setTimeout> | undefined;
 let failures = 0;
 let firstPaintUnknown = false;
+let inboxOwner: string | null = null;
+let inboxGateway: string | null = null;
 
 export const MODULES_QUERY_KEY = (orgId: string | null) => ['modules', orgId] as const;
 
@@ -39,6 +41,8 @@ export const pluginNavState = $state<{
   moduleFlags: Record<string, boolean>;
   loaded: boolean;
   error: string | null;
+  /** Inbox data is per view: counts changes of viewer, organization, gateway or build channel. */
+  inboxView: number;
 }>({
   scope: null,
   entries: [],
@@ -49,6 +53,7 @@ export const pluginNavState = $state<{
   moduleFlags: {},
   loaded: false,
   error: null,
+  inboxView: 0,
 });
 
 export const isPluginOff = (id: string) => pluginNavState.off?.includes(id) ?? true;
@@ -65,6 +70,19 @@ export const whatsappInboxOff = () =>
 
 export const isInboxKindHidden = (kind: string) =>
   WHATSAPP_INBOX_KINDS.includes(kind) && whatsappInboxOff() === true;
+
+/** A failed switch read names no gateway. That is the same view until a different one is known. */
+function syncInboxView(): void {
+  const { scope, off } = pluginNavState;
+  const owner = scope && JSON.stringify([audience.viewer, scope.orgId, scope.buildChannel]);
+  const gateway = scope && (scope.gatewayId ?? (off ? 'none' : null));
+  const sameOwner = owner === inboxOwner;
+  // From no view to a first one nothing older can be on screen.
+  if (inboxOwner && (!sameOwner || (gateway && inboxGateway && gateway !== inboxGateway)))
+    pluginNavState.inboxView++;
+  inboxGateway = gateway ?? (sameOwner ? inboxGateway : null);
+  inboxOwner = owner;
+}
 
 export function samePluginScope(a: PluginNavScope | null, b: PluginNavScope | null): boolean {
   return (
@@ -100,6 +118,11 @@ export function setModuleEnabled(moduleId: string, enabled: boolean): void {
 
 export function resetPluginNav(): void {
   if (!browser) return;
+  clearPluginNav();
+  syncInboxView();
+}
+
+function clearPluginNav(): void {
   generation++;
   pending = undefined;
   clearRetry();
@@ -123,11 +146,12 @@ export function seedPluginNav(
   const simulationChanged = audience.simulation !== nextAudience.simulation;
   audience = nextAudience;
   if (!samePluginScope(pluginNavState.scope, scope) || simulationChanged) {
-    resetPluginNav();
+    clearPluginNav();
     pluginNavState.scope = scope;
     pluginNavState.off = off === null ? null : [...new Set(off)].sort();
     firstPaintUnknown = off === null;
   }
+  syncInboxView();
   if (moduleFlags) pluginNavState.moduleFlags = { ...moduleFlags };
   applyInventory(pluginNavState.entries);
 }
@@ -176,6 +200,7 @@ async function readInventory(owner: number, scope: PluginNavScope): Promise<void
       }
       firstPaintUnknown = false;
     }
+    syncInboxView();
     if (!data.error) applyInventory(data.entries);
     else if (data.off !== null) applyInventory(pluginNavState.entries);
     pluginNavState.error = data.error ?? null;
