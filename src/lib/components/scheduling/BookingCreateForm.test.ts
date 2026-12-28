@@ -107,6 +107,11 @@ describe('BookingCreateForm — submit readiness', () => {
     expect(view.getByText(/Studio maintenance/)).toBeTruthy();
     await fireEvent.click(manualButton);
     await fireEvent.input(view.getByLabelText('Start time'), { target: { value: '10:00' } });
+    const slotReads = () =>
+      fetchMock.mock.calls.filter(([url]) => String(url).startsWith('/api/scheduling/slots?'))
+        .length;
+    const readsBeforeSubmit = slotReads();
+    expect(readsBeforeSubmit).toBeGreaterThan(0);
     await fireEvent.click(view.getByRole('button', { name: 'Confirm booking' }));
     expect((await view.findByRole('alertdialog')).textContent).toContain('Studio maintenance');
     expect(writes).toEqual([
@@ -135,7 +140,7 @@ describe('BookingCreateForm — submit readiness', () => {
           name: 'Allow booking outside hours or over other appointments',
         }),
       ).toBeTruthy();
-      expect(fetchMock.mock.calls.filter(([, init]) => init?.method !== 'POST')).toHaveLength(1);
+      expect(slotReads()).toBe(readsBeforeSubmit);
       expect(gotoMock).not.toHaveBeenCalled();
     }
     expect(writes[1]).toEqual({ ...writes[0], confirmedClosureIds: ['c1'] });
