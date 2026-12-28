@@ -1,8 +1,11 @@
 import { beforeAll, afterAll, beforeEach, describe, it, expect, vi } from 'vitest';
 import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
+import { invalidateTags, tags } from '@minion-stack/cache';
+import { MEMBER_SESSIONS_NOT_ENDED } from '$lib/api/member-access';
 import { ARRAY_TYPES } from '$server/db/pg-pool';
 const runtime = vi.hoisted(() => ({ client: null as unknown, postgrestCalls: 0 }));
+vi.mock('@minion-stack/cache', { spy: true });
 vi.mock('$server/supabase', () => ({ supabaseAdmin: () => ({ from: legacyPostgrest }) }));
 vi.mock('./embeddings', () => ({ embeddingsEnabled: () => false }));
 vi.mock('./crm-contacts.service', () => ({}));
@@ -278,6 +281,8 @@ suite('organization-local role administration (native PostgreSQL)', () => {
     runtime.client = db;
     await db.unsafe(`
    do $$begin if not exists(select 1 from pg_roles where rolname='app_ledger') then create role app_ledger nologin nobypassrls; end if; end$$;
+   create schema auth;
+   create table auth.sessions(id uuid primary key default gen_random_uuid(),user_id uuid not null);
    create table organizations(id uuid primary key,status text default 'active',role_model text,default_role_key text);
    create table profiles(id uuid primary key,role text default 'user',deletion_pending boolean default false);
    create table organization_members(organization_id uuid,profile_id uuid,role text,primary key(organization_id,profile_id));
@@ -302,8 +307,9 @@ suite('organization-local role administration (native PostgreSQL)', () => {
   }, 30000);
   beforeEach(async () => {
     runtime.postgrestCalls = 0;
+    vi.mocked(invalidateTags).mockClear();
     await db.unsafe(
-      'truncate organizations,profiles,organization_members,org_roles,permission_roles,member_roles,permission_rules,app_nav_config,doc_audit_log,brains,brain_access,personal_agents',
+      'truncate auth.sessions,organizations,profiles,organization_members,org_roles,permission_roles,member_roles,permission_rules,app_nav_config,doc_audit_log,brains,brain_access,personal_agents',
     );
     await db`insert into organizations(id,role_model,default_role_key)values(${org},'organization','custom-administrator')`;
     await db`insert into profiles(id)values(${owner}),(${member})`;
@@ -318,6 +324,66 @@ suite('organization-local role administration (native PostgreSQL)', () => {
       await admin`drop database if exists ${admin(database)} with (force)`;
       await admin.end();
     }
+  });
+  it.each([
+    { mode: 'replace', roles: ['staff'] },
+    { mode: 'add', roles: ['custom-administrator', 'staff'] },
+    { mode: 'remove', roles: ['custom-administrator'] },
+  ] as const)(
+    'ends both affected member sessions on role $mode and preserves the acting admin session',
+    async ({ mode, roles }) => {
+      await legacyFixture();
+      if (mode === 'remove')
+        await db`insert into member_roles(org_id,profile_id,role_key) values(${org},${member},'staff')`;
+      await db`insert into auth.sessions(user_id) values(${member}),(${member}),(${owner})`;
+
+      await mutateOrganizationMemberRoles(org, member, { mode, roleKey: 'staff' }, owner);
+
+      expect(await assignments(member)).toEqual(roles.map((role_key) => ({ role_key })));
+      expect(await db`select user_id from auth.sessions`).toEqual([{ user_id: owner }]);
+    },
+  );
+  it.each([
+    { cache: 'succeeds', invalidateError: undefined },
+    { cache: 'fails', invalidateError: new Error('RBAC cache unavailable') },
+  ])(
+    'keeps the role change and session error when RBAC invalidation $cache',
+    async ({ invalidateError }) => {
+      await legacyFixture();
+      if (invalidateError) vi.mocked(invalidateTags).mockRejectedValueOnce(invalidateError);
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      await db`alter table auth.sessions rename to unavailable_sessions`;
+      try {
+        await expect(
+          mutateOrganizationMemberRoles(org, member, { mode: 'replace', roleKey: 'staff' }, owner),
+        ).rejects.toMatchObject({ status: 500, body: { code: MEMBER_SESSIONS_NOT_ENDED } });
+        expect(await assignments(member)).toEqual([{ role_key: 'staff' }]);
+        expect(invalidateTags).toHaveBeenCalledExactlyOnceWith(tags.tenantDomain(org, 'rbac'));
+        if (invalidateError) {
+          expect(log).toHaveBeenCalledWith(
+            expect.stringContaining('Could not invalidate RBAC'),
+            org,
+            invalidateError,
+          );
+        }
+      } finally {
+        log.mockRestore();
+        await db`alter table auth.unavailable_sessions rename to sessions`;
+      }
+    },
+  );
+  it('preserves sessions for a no-op and when the actor changes their own roles', async () => {
+    await legacyFixture();
+    await db`insert into auth.sessions(user_id) values(${member}),(${owner}),(${owner})`;
+
+    await addMemberRole(org, member, 'custom-administrator', owner);
+    expect(await db`select id from auth.sessions`).toHaveLength(3);
+    await addMemberRole(org, owner, 'staff', owner);
+    expect(await assignments(owner)).toEqual([
+      { role_key: 'custom-administrator' },
+      { role_key: 'staff' },
+    ]);
+    expect(await db`select id from auth.sessions where user_id=${owner}`).toHaveLength(2);
   });
   describe('legacy assignment grant ceilings', () => {
     it.each(['replace', 'add'] as const)(

@@ -11,6 +11,7 @@ import {
 import { randomUUID } from 'node:crypto';
 import { error } from '@sveltejs/kit';
 import type postgres from 'postgres';
+import { endMemberSessions } from '$server/auth/end-member-sessions';
 import { getPgClient } from '$server/db/pg-pool';
 import {
   currentEffectiveAuthority,
@@ -523,7 +524,7 @@ export async function mutateOrganizationMemberRoles(
 ) {
   if (system) rejectSimulatedDelegation();
   if (!grantedBy && !system) throw error(403, 'Role grantor identity required');
-  await getPgClient().begin(async (tx) => {
+  const rolesChanged = await getPgClient().begin(async (tx) => {
     await tx`select pg_advisory_xact_lock(hashtextextended(${orgId},112))`;
     const state = await readOrganizationAdminState(tx, orgId);
     const member = state.members.find((member) => member.profile_id === profileId);
@@ -621,6 +622,22 @@ export async function mutateOrganizationMemberRoles(
       await tx`insert into public.member_roles(org_id,profile_id,role_key,granted_by) values(${orgId}::uuid,${profileId}::uuid,${role.key},${grantedBy}::uuid) on conflict do nothing`;
     await assertOrganizationAccessRecoverable(tx, orgId);
     if (grantedBy) await audit(tx, orgId, grantedBy, 'member.roles', old, { profileId, ...input });
+    return old.length !== after.length || old.some((key) => !after.includes(key));
   });
-  await invalidateRbac(orgId);
+  let sessionStepComplete = false;
+  try {
+    if (rolesChanged && profileId !== grantedBy) await endMemberSessions(profileId);
+    sessionStepComplete = true;
+  } finally {
+    try {
+      await invalidateRbac(orgId);
+    } catch (cause) {
+      if (sessionStepComplete) throw cause;
+      console.error(
+        '[organization-role-admin] Could not invalidate RBAC for organization',
+        orgId,
+        cause,
+      );
+    }
+  }
 }

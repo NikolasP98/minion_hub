@@ -53,6 +53,15 @@ export interface MatrixEntry {
 
 export const MATRIX_VERSION = 'qa-seed-v1';
 
+/** Dormant L1's native-only matrix; deliberately excluded from the application seed. */
+export const GATEWAY_SESSION_AUTHORITY_MATRIX: readonly MatrixEntry[] = ['a', 'b'].map(
+  (tenant) => ({
+    id: `gateway.session-authority.${tenant}`,
+    domain: 'gateway',
+    why: `Disposable tenant ${tenant.toUpperCase()} with owner/read-only personas and distinct key/ID/incarnation bindings; fixture-only held/definition controls, no shipping authority`,
+  }),
+);
+
 export const MATRIX: readonly MatrixEntry[] = [
   ...[
     PLUGINS_OFF_ORG_MATRIX_ID,

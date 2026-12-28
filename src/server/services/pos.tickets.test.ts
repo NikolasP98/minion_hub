@@ -2,7 +2,7 @@ import '$server/test-utils/stock-work-unit-boundary';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createMockDb } from '$server/test-utils/mock-db';
 
-// ── stock.service mock (createSourcedIssue / findEntryBySource / submitEntry / cancelEntry / StockError) ──
+// ── stock.service mock (createSourcedIssue / findEntryBySource / submitEntry / cancelEntryInTx / StockError) ──
 // vi.hoisted: vi.mock factories are hoisted above regular top-level code, so a
 // plain `class` here would throw "Cannot access before initialization".
 const { MockStockError } = vi.hoisted(() => ({
@@ -46,7 +46,6 @@ vi.mock('./stock.service', () => ({
   findEntryBySource: (ctx: unknown, source: string, sourceId: string) =>
     findEntryBySourceMock(ctx, source, sourceId),
   submitEntry: (ctx: unknown, id: string, actor: unknown) => submitEntryMock(ctx, id, actor),
-  cancelEntry: (ctx: unknown, id: string, actor: unknown) => cancelEntryMock(ctx, id, actor),
   getEntry: (ctx: unknown, id: string) => getEntryMock(ctx, id),
   StockError: MockStockError,
   // Slice 1b: resolveIssueLines expands results through the component DAG.
@@ -60,6 +59,8 @@ vi.mock('./stock.service', () => ({
   findEntryBySourceInTx: (_tx: unknown, ctx: unknown, source: string, sourceId: string) =>
     findEntryBySourceMock(ctx, source, sourceId),
   getEntryInTx: (_tx: unknown, ctx: unknown, id: string) => getEntryMock(ctx, id),
+  cancelEntryInTx: (_tx: unknown, ctx: unknown, _guard: unknown, id: string, actor: unknown) =>
+    cancelEntryMock(ctx, id, actor),
   submitEntryInTx: async (
     _tx: unknown,
     ctx: unknown,
@@ -1365,8 +1366,9 @@ describe('voidTicket', () => {
       [], // ledger money preflight before stock cancellation
       [], // ticket line preflight
       [], // payment preflight
-      [{ status: 'submitted' }], // ticket row FOR UPDATE (money tx)
-      [{ id: 'shift-1' }], // the refund shift, re-read inside the money tx
+      [{ status: 'submitted', stockEntryId: 'entry-1' }], // ticket row FOR UPDATE (void tx)
+      [{ id: 'shift-1' }], // the refund shift, re-read inside the void tx
+      [], // audit of the stock cancellation
       [], // client-ledger rows to reverse
       [], // payments re-read inside the money tx
       [ticketRow({ id: 't1', status: 'void', stockEntryId: 'entry-1' })], // update returning
@@ -1391,6 +1393,7 @@ describe('voidTicket', () => {
       [], // payment preflight
       [{ status: 'submitted' }], // ticket row FOR UPDATE (money tx)
       [{ id: 'shift-1' }], // the refund shift, re-read inside the money tx
+      [], // audit of the stock cancellation
       [], // client-ledger rows to reverse
       [], // payments re-read inside the money tx
       [ticketRow({ id: 't1', status: 'void', stockEntryId: null })], // update returning
@@ -1404,7 +1407,7 @@ describe('voidTicket', () => {
     expect(result.status).toBe('void');
   });
 
-  it('a failing final lookup never fails a committed void: it stores a warning', async () => {
+  it('a refused stock cancel never fails the void: it stores a warning', async () => {
     const { db, resolveSequence } = createMockDb();
     resolveSequence([
       [ticketRow({ id: 't1', stockEntryId: null })],
@@ -1419,8 +1422,13 @@ describe('voidTicket', () => {
       [{ id: 'shift-1' }],
       [],
       [], // payments re-read inside the money tx
-      [ticketRow({ id: 't1', status: 'void', stockEntryId: null })],
-      [], // warning update
+      [
+        ticketRow({
+          id: 't1',
+          status: 'void',
+          stockWarning: { code: 'void_stock_failed', message: 'no ledger' },
+        }),
+      ],
     ]);
     findEntryBySourceMock.mockResolvedValue({ id: 'entry-raced', status: 'submitted' });
     cancelEntryMock.mockRejectedValue(new MockStockError('no ledger', 'no_ledger'));
@@ -1431,7 +1439,7 @@ describe('voidTicket', () => {
     expect(result.stockWarning).toMatchObject({ code: 'void_stock_failed' });
   });
 
-  const voidSequence = () => [
+  const voidSequence = (audited = true) => [
     [ticketRow({ id: 't1', stockEntryId: 'entry-1' })],
     [],
     [{ id: 'shift-1' }],
@@ -1440,8 +1448,9 @@ describe('voidTicket', () => {
     [],
     [],
     [],
-    [{ status: 'submitted' }],
+    [{ status: 'submitted', stockEntryId: 'entry-1' }],
     [{ id: 'shift-1' }],
+    ...(audited ? [[]] : []), // audit of the stock cancellation
     [],
     [],
     [ticketRow({ id: 't1', status: 'void', stockEntryId: 'entry-1' })],
@@ -1463,9 +1472,9 @@ describe('voidTicket', () => {
 
   it('spec 133: a void whose stock reversal failed keeps the marks (supplies are still out)', async () => {
     const { db, resolveSequence } = createMockDb();
-    resolveSequence(voidSequence());
+    resolveSequence(voidSequence(false));
     cancelEntryMock.mockRejectedValue(new MockStockError('no ledger', 'no_ledger'));
-    findEntryBySourceMock.mockResolvedValueOnce(null); // the final sweep finds nothing more
+    findEntryBySourceMock.mockResolvedValueOnce(null);
 
     await voidTicket(ctx(db), 't1', actor);
 
@@ -1611,9 +1620,9 @@ describe('voidTicket', () => {
         [],
         [],
         [], // reversal preflight: redemptions, grants, ledger, lines, payments
-        [{ status: entryStatus }], // stock entry re-read after not_submitted
-        [{ status: 'submitted' }], // ticket row FOR UPDATE
+        [{ status: 'submitted', stockEntryId: 'entry-1' }], // ticket row FOR UPDATE
         [{ id: 'shift-1' }], // refund shift FOR SHARE
+        [{ status: entryStatus }], // stock entry re-read after not_submitted
         [], // client-ledger rows to reverse
         [], // payments re-read inside the money tx
         [ticketRow({ id: 't1', status: 'void', stockEntryId: 'entry-1' })], // update returning
