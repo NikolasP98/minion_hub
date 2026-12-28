@@ -8,6 +8,7 @@
   import { Button, Popover, Spinner, Tooltip, iconSizes } from '$lib/components/ui';
   import { conn } from '$lib/state/gateway/connection.svelte';
   import { pulse } from '$lib/state/features/pulse.svelte';
+  import { isInboxKindHidden, isPluginOff } from '$lib/state/plugin-nav.svelte';
   import { notifications, refreshNotifications } from '$lib/state/features/notifications.svelte';
   import { kindLabel, timeAgo } from '$lib/inbox/feed';
   import PulseReceipt from '$lib/components/pulse/PulseReceipt.svelte';
@@ -47,17 +48,18 @@
   let refreshGeneration = 0;
   let requests = $state<PendingRequest[]>([]);
   let inboxRows = $state<InboxRow[]>([]);
+  const shownRows = $derived(inboxRows.filter((row) => !isInboxKindHidden(row.kind)));
   let loading = $state(false);
   let pulseBusyId = $state<string | null>(null);
 
   const pulseItems = $derived(pulse.items);
   // Unread first so a fresh reminder is never pushed below yesterday's read rows.
   const orderedInbox = $derived(
-    [...inboxRows].sort((a, b) => Number(Boolean(a.readAt)) - Number(Boolean(b.readAt))),
+    shownRows.toSorted((a, b) => Number(Boolean(a.readAt)) - Number(Boolean(b.readAt))),
   );
   // Rows rendered — read inbox rows included — drives the empty state only.
   const total = $derived(
-    requests.length + pulseItems.length + inboxRows.length + pulse.receipts.length,
+    requests.length + pulseItems.length + shownRows.length + pulse.receipts.length,
   );
 
   async function fetchRequests(generation = refreshGeneration) {
@@ -150,6 +152,15 @@
       if (pulseAllowed) void pulse.refresh();
       void refreshNotifications();
     });
+  });
+
+  // The badge counts WhatsApp notices only while the plugin is on: recount when that flips.
+  let whatsappWasOff: boolean | undefined;
+  $effect(() => {
+    const off = isPluginOff('whatsapp');
+    if (whatsappWasOff !== undefined && whatsappWasOff !== off)
+      untrack(() => void refreshNotifications());
+    whatsappWasOff = off;
   });
 
   // Belt-and-suspenders close: the Popover already dismisses on outside

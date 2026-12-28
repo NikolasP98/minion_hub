@@ -54,7 +54,7 @@ function failedDraft(orgId: string, count: number, now: Date): Draft {
     kind: SEND_FAILED,
     severity: 'critical',
     title: 'Recordatorios sin enviar',
-    body: `${count === 1 ? '1 recordatorio no se envió' : `${count} recordatorios no se enviaron`} en la última hora. Los clientes no lo recibieron y no se reintenta. Revisa el número de WhatsApp en Recordatorios.`,
+    body: `${count === 1 ? '1 recordatorio no se envió' : `${count} recordatorios no se enviaron`} en la última hora. Los clientes no lo recibieron y no se reintenta. Revisa la cuenta de envío en Recordatorios.`,
     href: '/scheduling/reminders',
     subjectType: 'reminders',
     subjectId: orgId,

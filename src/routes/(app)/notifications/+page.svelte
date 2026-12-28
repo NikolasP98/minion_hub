@@ -11,6 +11,7 @@
   import { refreshNotifications } from '$lib/state/features/notifications.svelte';
   import { conn } from '$lib/state/gateway/connection.svelte';
   import { pulse } from '$lib/state/features/pulse.svelte';
+  import { isInboxKindHidden } from '$lib/state/plugin-nav.svelte';
   import { toastPromise } from '$lib/state/ui/toast.svelte';
   import { dayGroupLabel, groupByDay, kindLabel, timeAgo } from '$lib/inbox/feed';
   import { Bell, Check, CheckCheck, Megaphone, Sun, X } from 'lucide-svelte';
@@ -61,10 +62,12 @@
   let showResolved = $state(false);
   let inboxBusyId = $state<string | null>(null);
 
-  const kinds = $derived(Array.from(new Set(inboxItems.map((i) => i.kind))));
-  const unread = $derived(inboxItems.filter((i) => !i.readAt).length);
+  // The server already leaves these out; this covers a page open while the switch flips.
+  const shownInbox = $derived(inboxItems.filter((i) => !isInboxKindHidden(i.kind)));
+  const kinds = $derived(Array.from(new Set(shownInbox.map((i) => i.kind))));
+  const unread = $derived(shownInbox.filter((i) => !i.readAt).length);
   const visibleInbox = $derived(
-    inboxItems.filter((i) => (!kindFilter || i.kind === kindFilter) && (!unreadOnly || !i.readAt)),
+    shownInbox.filter((i) => (!kindFilter || i.kind === kindFilter) && (!unreadOnly || !i.readAt)),
   );
   const groups = $derived(groupByDay(visibleInbox));
   const requestCount = $derived(data.requests.length + data.pulseProposals.length);

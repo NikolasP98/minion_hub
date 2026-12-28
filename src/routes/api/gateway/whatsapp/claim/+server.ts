@@ -6,7 +6,6 @@ import { getCoreDb } from '$server/db/pg-client';
 import { checkRateLimit } from '$server/auth/rate-limit';
 import { normalizeChannelUserId } from '$server/identity/channel-claim.service';
 import { upsertNotification } from '$server/services/inbox/inbox.service';
-import { isPluginDisabledForOrg, resolveOrgPluginState } from '$server/services/plugin-org.service';
 import { accountCustodyRoutesEnabled } from '$server/services/account-custody-switch';
 import {
   checkDevCopy,
@@ -22,22 +21,8 @@ import { guarded } from '$server/services/guarded-query';
 type CoreDb = ReturnType<typeof getCoreDb>;
 const OTHER_ORG = { claimed: false, holder: { gateway: 'another organization', accountId: '' } };
 
-/** Spec 208: with WhatsApp off, an organisation is told nothing about WhatsApp. The asking side
- *  is read on the gateway that asked, a holder on production like other background work (OD-3).
- *  A switch that cannot be read keeps the alert. */
-async function whatsappOff(db: CoreDb, tenantId: string, askingGatewayId?: string) {
-  try {
-    if (askingGatewayId)
-      return await isPluginDisabledForOrg({ db, tenantId }, askingGatewayId, 'whatsapp');
-    const { off } = await resolveOrgPluginState({ db, tenantId }, { buildChannel: 'prd' });
-    return off.includes('whatsapp');
-  } catch {
-    return false;
-  }
-}
-
-/** One inbox alert per side of a refused cross-org claim. Never throws: the refusal must
- *  still reach the gateway (an error answer makes it start the number anyway). */
+/** One inbox alert per side of a refused cross-org claim. Never throws. Hand it to `waitUntil`:
+ *  the gateway gives up after 5 s and then starts the number anyway, so the refusal never waits. */
 async function alertRefusedClaim(
   db: CoreDb,
   claim: {
@@ -64,8 +49,7 @@ async function alertRefusedClaim(
         title: `WhatsApp ${masked}: un gateway de otra organización intentó usar este número`,
       })),
   ];
-  for (const [index, side] of sides.entries()) {
-    if (await whatsappOff(db, side.org, index === 0 ? claim.gatewayId : undefined)) continue;
+  const alerts = sides.map(async (side, index) => {
     try {
       await upsertNotification(
         { db, tenantId: side.org },
@@ -92,7 +76,8 @@ async function alertRefusedClaim(
         error: e instanceof Error ? e.name : 'unknown',
       });
     }
-  }
+  });
+  await Promise.all(alerts);
 }
 
 /**
@@ -287,7 +272,7 @@ export const POST: RequestHandler = async ({ locals, request }) => {
     owners.length > 0 &&
     !owners.some((o) => o.tenant_id === orgId || o.gateway_id === gatewayId)
   ) {
-    await alertRefusedClaim(db, claimInfo, [...new Set(owners.map((o) => o.tenant_id))]);
+    waitUntil(alertRefusedClaim(db, claimInfo, [...new Set(owners.map((o) => o.tenant_id))]));
     return json(OTHER_ORG);
   }
 
@@ -318,7 +303,7 @@ export const POST: RequestHandler = async ({ locals, request }) => {
   // (released between the two statements) is reported as a conflict anyway; the
   // gateway's next start or health check claims again.
   if (!holder || holder.org_id !== orgId) {
-    if (holder?.org_id) await alertRefusedClaim(db, claimInfo, [holder.org_id]);
+    if (holder?.org_id) waitUntil(alertRefusedClaim(db, claimInfo, [holder.org_id]));
     return json(OTHER_ORG);
   }
   return json({

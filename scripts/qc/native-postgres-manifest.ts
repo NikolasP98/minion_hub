@@ -814,6 +814,17 @@ export const NATIVE_POSTGRES_MANIFEST = {
       ],
     },
     {
+      file: 'src/server/services/inbox/inbox-plugin-off.sql.integration.test.ts',
+      minimumAssertions: 5,
+      requiredBehaviors: [
+        'Inbox with WhatsApp off against local QA PostgreSQL a notice written while On leaves the feed and the count when Off and returns when On',
+        "Inbox with WhatsApp off against local QA PostgreSQL a refusal while one side is Off is recorded for both and hides only that side's notice",
+        'Inbox with WhatsApp off against local QA PostgreSQL an Off row on a gateway the lease does not name changes nothing',
+        'Inbox with WhatsApp off against local QA PostgreSQL a view with no leased gateway hides the notice',
+        'Inbox with WhatsApp off against local QA PostgreSQL hides every WhatsApp kind, and reading everything while Off leaves them unread',
+      ],
+    },
+    {
       file: 'src/server/services/plugin-org-broadcast.sql.integration.test.ts',
       minimumAssertions: 1,
       exactAssertions: true,

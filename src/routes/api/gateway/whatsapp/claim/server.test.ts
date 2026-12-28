@@ -10,9 +10,6 @@ const mocks = vi.hoisted(() => ({
   resolveDevGateway: vi.fn(),
   serverCtx: vi.fn(),
   requireCapability: vi.fn(),
-  // Spec 208: `${org}:${gateway id or build channel}` where WhatsApp is off.
-  off: new Set<string>(),
-  switchDown: false,
   // Work the route hands to Vercel's request lifecycle (`waitUntil`) after it answers.
   detached: [] as Promise<unknown>[],
   // Runs once right after the dev-copy claim statement, to move the holder mid-request.
@@ -31,20 +28,6 @@ vi.mock('$lib/server/gateway-rpc', () => ({ resolveOrgGatewayRpc: mocks.resolveD
 vi.mock('$server/services/plugin-org.service', async (actual) => ({
   ...(await actual<typeof import('$server/services/plugin-org.service')>()),
   assertChannelOn: async () => {},
-  isPluginDisabledForOrg: async (ctx: { tenantId: string }, gateway: string, plugin: string) => {
-    if (mocks.switchDown) throw new Error('switch unreadable');
-    return plugin === 'whatsapp' && mocks.off.has(`${ctx.tenantId}:${gateway}`);
-  },
-  resolveOrgPluginState: async (
-    ctx: { tenantId: string },
-    { buildChannel }: { buildChannel: string },
-  ) => {
-    if (mocks.switchDown) throw new Error('switch unreadable');
-    return {
-      target: null,
-      off: mocks.off.has(`${ctx.tenantId}:${buildChannel}`) ? ['whatsapp'] : [],
-    };
-  },
 }));
 vi.mock('$server/services/inbox/inbox.service', () => ({ upsertNotification: mocks.upsert }));
 
@@ -141,8 +124,6 @@ beforeEach(async () => {
   mocks.upsert.mockReset();
   mocks.detached.length = 0;
   mocks.afterDecision = undefined;
-  mocks.off.clear();
-  mocks.switchDown = false;
   mocks.limit.mockReturnValue(true);
   await db.exec(`truncate whatsapp_dev_copy_sends, whatsapp_dev_copy_claims, whatsapp_number_claims, account_custody; delete from gateway; delete from channels;
     insert into gateway values ('${faces}','srv-faces','${org}','faces'),
@@ -287,48 +268,15 @@ describe('POST /api/gateway/whatsapp/claim', () => {
       expect(shown).not.toContain('primary-slot');
     });
 
-    it.each([
-      ['asking', [`${devOrg}:${devOther}`], [refusedKeys[1]]],
-      ['holding', [`${org}:prd`], [refusedKeys[0]]],
-      ['asking and the holding', [`${devOrg}:${devOther}`, `${org}:prd`], []],
-      // Another gateway's switch is not this one's.
-      ['asking (on production only)', [`${devOrg}:prd`], refusedKeys],
-    ])(
-      'stays refused and tells nobody in the %s organisation with WhatsApp off',
-      async (_, off, told) => {
-        await claim('srv-faces', 'primary-slot');
-        off.forEach((key) => mocks.off.add(key));
-        expect(await dev('srv-dev-other', devOrg, foreign)).toEqual({ claimed: false });
-        await settle();
-        expect(critical()).toEqual(told);
-        expect((await db.query('select 1 from whatsapp_dev_copy_claims')).rows).toEqual([]);
-
-        // Nothing was stored, so the next refusal after turning it on alerts again.
-        mocks.off.clear();
-        mocks.upsert.mockClear();
-        await dev('srv-dev-other', devOrg, foreign);
-        await settle();
-        expect(critical()).toEqual(refusedKeys);
-      },
-    );
-
-    it('keeps both alerts when the switch cannot be read', async () => {
-      await claim('srv-faces', 'primary-slot');
-      mocks.switchDown = true;
-      expect(await dev('srv-dev-other', devOrg, foreign)).toEqual({ claimed: false });
-      await settle();
-      expect(critical()).toEqual(refusedKeys);
-    });
-
     it('answers the refusal while the alert writes are still held', async () => {
       await claim('srv-faces', 'primary-slot');
       mocks.upsert.mockReturnValue(new Promise(() => {}));
       const timeout = new Promise((resolve) => setTimeout(resolve, 2_000, 'timed out'));
       const answer = await Promise.race([dev('srv-dev-other', devOrg, foreign), timeout]);
       expect(answer).toEqual({ claimed: false });
-      // The held write is the asking side's; the holder side's waits behind it.
       expect(mocks.detached).toHaveLength(1);
-      expect(mocks.upsert).toHaveBeenCalledTimes(1);
+      // A held write on one side does not hold back the other side's.
+      expect(critical()).toEqual(refusedKeys);
       expect((await db.query('select 1 from whatsapp_dev_copy_claims')).rows).toEqual([]);
     });
 
@@ -640,13 +588,6 @@ describe('POST /api/gateway/whatsapp/claim', () => {
       expect(JSON.stringify(shown)).toContain('…738');
     });
 
-    it('an ordinary refusal skips the organisation with WhatsApp off and still refuses', async () => {
-      await channel(otherOrg, acmeGw);
-      mocks.off.add(`${otherOrg}:prd`);
-      expect((await claim('srv-faces', '+51900000738')).claimed).toBe(false);
-      expect(alerted().map((a) => a.org)).toEqual([org]);
-    });
-
     it('a repeat refusal reuses the same dedupe keys (no new alerts)', async () => {
       await channel(otherOrg, acmeGw);
       await claim('srv-faces', '+51900000738');
@@ -662,6 +603,29 @@ describe('POST /api/gateway/whatsapp/claim', () => {
       expect(await claim('srv-faces', '+51900000738')).toEqual({ claimed: true });
       expect(mocks.upsert).not.toHaveBeenCalled();
     });
+
+    it.each(['channel row', 'claim'])(
+      "a refusal by the other org's %s answers while its alert writes never finish",
+      async (heldBy) => {
+        if (heldBy === 'channel row') await channel(otherOrg, acmeGw);
+        else {
+          await db.exec(
+            `insert into gateway values ('${acmeGw}','srv-other','${otherOrg}','acme');`,
+          );
+          await call(
+            { action: 'claim', number, accountId: 'acme-wa' },
+            { serverId: 'srv-other', tenantCtx: { tenantId: otherOrg } },
+          );
+        }
+        mocks.upsert.mockReturnValue(new Promise(() => {}));
+        const timeout = new Promise((resolve) => setTimeout(resolve, 2_000, 'timed out'));
+        expect(await Promise.race([claim('srv-faces', '+51900000738'), timeout])).toEqual({
+          claimed: false,
+          holder: { gateway: 'another organization', accountId: '' },
+        });
+        expect(alerted().map((a) => a.org)).toEqual([org, otherOrg]);
+      },
+    );
 
     it("a claim another org's gateway already holds alerts both orgs", async () => {
       await db.exec(`insert into gateway values ('${acmeGw}','srv-other','${otherOrg}','acme');`);
@@ -680,6 +644,7 @@ describe('POST /api/gateway/whatsapp/claim', () => {
         .mockRejectedValueOnce(new Error('db down'));
       const log = vi.spyOn(console, 'error').mockImplementation(() => {});
       expect((await claim('srv-faces', '+51900000738')).claimed).toBe(false);
+      await Promise.all(mocks.detached);
       expect(log).toHaveBeenCalledTimes(2);
       log.mockRestore();
     });

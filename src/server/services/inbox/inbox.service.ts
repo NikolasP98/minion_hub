@@ -1,8 +1,10 @@
 import { error } from '@sveltejs/kit';
-import { and, desc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, lt, notInArray, or, sql } from 'drizzle-orm';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { appNotifications, appNotificationReads } from '$server/db/pg-inbox-schema';
 import { listOrgCapabilityKeys } from '$server/services/rbac.service';
+import { resolveOrgPluginState } from '$server/services/plugin-org.service';
+import { WHATSAPP_INBOX_KINDS } from '$lib/plugins/channel-plugin';
 import type { CoreCtx } from '$server/auth/core-ctx';
 
 export type NotificationScope = 'global' | 'org' | 'role' | 'user';
@@ -44,8 +46,7 @@ const r = appNotificationReads;
 
 /** Column list a reader may see: global ∪ org (already org-filtered by RLS and
  *  the explicit org_id branch below) ∪ role where the reader holds the
- *  capability in THIS org ∪ user = the reader. Shared by listFeed, unreadCount
- *  and the per-id guard markRead/dismiss use before writing read state. */
+ *  capability in THIS org ∪ user = the reader. */
 function visibilityPredicate(profileId: string, capabilityKeys: string[]) {
   const roleBranch =
     capabilityKeys.length > 0
@@ -59,9 +60,31 @@ function visibilityPredicate(profileId: string, capabilityKeys: string[]) {
   );
 }
 
-async function resolveReaderScope(ctx: CoreCtx): Promise<string[]> {
+/** Spec 208: WhatsApp is on for this org on the gateway leased for this view. No leased
+ *  gateway or an unreadable switch counts as off. */
+async function whatsappOn(ctx: CoreCtx): Promise<boolean> {
+  try {
+    const { target, off } = await resolveOrgPluginState(ctx);
+    return target !== null && !off.includes('whatsapp');
+  } catch {
+    return false;
+  }
+}
+
+/** Everything this reader may see: the one filter behind the feed, the unread count and every
+ *  read or dismiss. Resolve it before opening a transaction: the switch read needs its own,
+ *  and the RLS pool has one connection. */
+async function visibleTo(ctx: CoreCtx) {
   if (!ctx.profileId) throw error(401, 'Authentication required');
-  return listOrgCapabilityKeys(ctx.tenantId, ctx.profileId);
+  const [capabilityKeys, showWhatsApp] = await Promise.all([
+    listOrgCapabilityKeys(ctx.tenantId, ctx.profileId),
+    whatsappOn(ctx),
+  ]);
+  return and(
+    or(isNull(a.orgId), eq(a.orgId, ctx.tenantId)),
+    visibilityPredicate(ctx.profileId, capabilityKeys),
+    showWhatsApp ? undefined : notInArray(a.kind, WHATSAPP_INBOX_KINDS),
+  );
 }
 
 /** `expires_at`-aware "still active" filter — an expired row leaves the feed
@@ -83,13 +106,9 @@ export async function listFeed(
   opts: ListFeedOptions = {},
 ): Promise<{ items: FeedItem[]; nextCursor: string | null }> {
   const limit = Math.min(Math.max(opts.limit ?? 20, 1), 100);
+  const visible = await visibleTo(ctx);
   return withOrgCore(ctx, async (tx) => {
-    const capabilityKeys = await resolveReaderScope(ctx);
-    const conditions = [
-      or(isNull(a.orgId), eq(a.orgId, ctx.tenantId)),
-      visibilityPredicate(ctx.profileId!, capabilityKeys),
-      notExpired,
-    ];
+    const conditions = [visible, notExpired];
     if (!opts.includeResolved) conditions.push(isNull(a.resolvedAt));
     // Dismissed is per reader and permanent for the feed (unreadCount agrees).
     conditions.push(isNull(r.dismissedAt));
@@ -126,43 +145,17 @@ export async function listFeed(
 }
 
 export async function unreadCount(ctx: CoreCtx): Promise<number> {
+  const visible = await visibleTo(ctx);
   return withOrgCore(ctx, async (tx) => {
-    const capabilityKeys = await resolveReaderScope(ctx);
     const [row] = await tx
       .select({ count: sql<number>`count(*)` })
       .from(a)
       .leftJoin(r, and(eq(r.notificationId, a.id), eq(r.profileId, ctx.profileId!)))
       .where(
-        and(
-          or(isNull(a.orgId), eq(a.orgId, ctx.tenantId)),
-          visibilityPredicate(ctx.profileId!, capabilityKeys),
-          notExpired,
-          isNull(a.resolvedAt),
-          isNull(r.readAt),
-          isNull(r.dismissedAt),
-        ),
+        and(visible, notExpired, isNull(a.resolvedAt), isNull(r.readAt), isNull(r.dismissedAt)),
       );
     return Number(row?.count ?? 0);
   });
-}
-
-/** Throws 404 if `notificationId` isn't visible to this reader — the guard
- *  markRead/dismiss share so a caller can't toggle read state on a row outside
- *  their scope tiers (an id is guessable; visibility must still be enforced). */
-async function assertVisible(tx: CoreTx, ctx: CoreCtx, notificationId: string): Promise<void> {
-  const capabilityKeys = await resolveReaderScope(ctx);
-  const [row] = await tx
-    .select({ id: a.id })
-    .from(a)
-    .where(
-      and(
-        eq(a.id, notificationId),
-        or(isNull(a.orgId), eq(a.orgId, ctx.tenantId)),
-        visibilityPredicate(ctx.profileId!, capabilityKeys),
-      ),
-    )
-    .limit(1);
-  if (!row) throw error(404, 'Notification not found');
 }
 
 async function upsertRead(
@@ -186,13 +179,8 @@ async function upsertRead(
  *  can't fan out, so it falls back to just the clicked id. Returns every
  *  notification id actually marked read, for the caller to sync its list. */
 export async function markRead(ctx: CoreCtx, notificationId: string): Promise<string[]> {
-  if (!ctx.profileId) throw error(401, 'Authentication required');
+  const visible = await visibleTo(ctx);
   return withOrgCore(ctx, async (tx) => {
-    const capabilityKeys = await resolveReaderScope(ctx);
-    const visible = and(
-      or(isNull(a.orgId), eq(a.orgId, ctx.tenantId)),
-      visibilityPredicate(ctx.profileId!, capabilityKeys),
-    );
     const [clicked] = await tx
       .select({ id: a.id, href: a.href })
       .from(a)
@@ -218,39 +206,34 @@ export async function markRead(ctx: CoreCtx, notificationId: string): Promise<st
 }
 
 export async function dismiss(ctx: CoreCtx, notificationId: string): Promise<void> {
-  if (!ctx.profileId) throw error(401, 'Authentication required');
+  const visible = await visibleTo(ctx);
   await withOrgCore(ctx, async (tx) => {
-    await assertVisible(tx, ctx, notificationId);
+    // An id is guessable: a row outside this reader's view is not theirs to dismiss.
+    const [row] = await tx
+      .select({ id: a.id })
+      .from(a)
+      .where(and(eq(a.id, notificationId), visible))
+      .limit(1);
+    if (!row) throw error(404, 'Notification not found');
     await upsertRead(tx, ctx.profileId!, notificationId, 'dismissedAt');
   });
 }
 
 export async function readAll(ctx: CoreCtx): Promise<number> {
-  if (!ctx.profileId) throw error(401, 'Authentication required');
+  const visible = await visibleTo(ctx);
   return withOrgCore(ctx, async (tx) => {
-    const capabilityKeys = await resolveReaderScope(ctx);
-    const visible = await tx
+    const unread = await tx
       .select({ id: a.id })
       .from(a)
       .leftJoin(r, and(eq(r.notificationId, a.id), eq(r.profileId, ctx.profileId!)))
-      .where(
-        and(
-          or(isNull(a.orgId), eq(a.orgId, ctx.tenantId)),
-          visibilityPredicate(ctx.profileId!, capabilityKeys),
-          notExpired,
-          isNull(a.resolvedAt),
-          isNull(r.readAt),
-        ),
-      );
-    if (visible.length === 0) return 0;
+      .where(and(visible, notExpired, isNull(a.resolvedAt), isNull(r.readAt)));
+    if (unread.length === 0) return 0;
     const now = new Date();
     await tx
       .insert(r)
-      .values(
-        visible.map((v) => ({ profileId: ctx.profileId!, notificationId: v.id, readAt: now })),
-      )
+      .values(unread.map((v) => ({ profileId: ctx.profileId!, notificationId: v.id, readAt: now })))
       .onConflictDoUpdate({ target: [r.profileId, r.notificationId], set: { readAt: now } });
-    return visible.length;
+    return unread.length;
   });
 }
 

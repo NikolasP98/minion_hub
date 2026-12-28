@@ -9,6 +9,14 @@ const channelPlugins = new Map([
   ['instagram', 'meta-graph'],
 ]);
 
+/** Inbox kinds that name WhatsApp. They stay stored and are hidden while the plugin is off. */
+export const WHATSAPP_INBOX_KINDS = [
+  'channel.whatsapp_claim_refused',
+  'channel.whatsapp_dev_copy_linked',
+  'channel.whatsapp_logged_out',
+  'reminders.account_unlinked',
+];
+
 export function pluginForChannel(channel: string): string | undefined {
   return channelPlugins.get(channel);
 }

@@ -1,4 +1,4 @@
-import { pluginForChannel } from '$lib/plugins/channel-plugin';
+import { pluginForChannel, WHATSAPP_INBOX_KINDS } from '$lib/plugins/channel-plugin';
 import { browser } from '$app/environment';
 import type { PluginUiManifestOccupant } from '$lib/plugins/plugin-types';
 
@@ -57,6 +57,9 @@ export function isChannelOff(channel: string): boolean {
   const plugin = pluginForChannel(channel);
   return plugin !== undefined && isPluginOff(plugin);
 }
+
+export const isInboxKindHidden = (kind: string) =>
+  WHATSAPP_INBOX_KINDS.includes(kind) && isPluginOff('whatsapp');
 
 export function samePluginScope(a: PluginNavScope | null, b: PluginNavScope | null): boolean {
   return (
