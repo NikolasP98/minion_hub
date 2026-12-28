@@ -108,6 +108,10 @@ is already running:
 The `production-migration-compatibility` CI job checks the stable Hub web build's exercised
 read/write paths on a disposable database with the candidate migrations applied. Preserve migration
 filenames and contents already in either the tested PR base or the stable production source.
+The stable receipt comes from the newest GitHub deployment for `Production – minion-hub` and
+its current successful Vercel status. The source must be in the Hub release branch. Historical
+`Production` records and other project labels cannot supply this receipt. The job fails if the
+current proof is missing, ambiguous, unsuccessful or changes during qualification.
 
 After rollout, require the `production-migration-compatibility` check from GitHub Actions for Hub
 `master` merges alongside the existing approval rule. The check runs on every pull request that
