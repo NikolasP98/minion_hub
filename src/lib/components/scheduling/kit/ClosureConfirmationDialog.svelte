@@ -31,6 +31,7 @@
 </script>
 
 {#if warning}
+  {@const activeWarning = warning}
   <ConfirmDialog
     open
     title={m.cal_closure_title()}
@@ -42,7 +43,7 @@
   >
     {#snippet details()}
       <ul>
-        {#each warning.closures as closure (closure.id)}
+        {#each activeWarning.closures as closure (closure.id)}
           <li>
             {formatter.formatRange(new Date(closure.start), new Date(closure.end))} · {closure.reason}
           </li>

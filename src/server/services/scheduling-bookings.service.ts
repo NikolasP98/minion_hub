@@ -344,7 +344,12 @@ export interface CreateBookingInput extends ClosureConfirmation {
   replayDuplicate?: boolean;
 }
 
-function createClosureConfirmation(input: CreateBookingInput): ClosureConfirmation | undefined {
+function createClosureConfirmation(
+  input: Pick<
+    CreateBookingInput,
+    'source' | 'strictContactReference' | 'replayDuplicate' | 'confirmedClosureIds'
+  >,
+): ClosureConfirmation | undefined {
   if (input.source === 'public_link' || input.strictContactReference || input.replayDuplicate)
     return undefined;
   return input;
