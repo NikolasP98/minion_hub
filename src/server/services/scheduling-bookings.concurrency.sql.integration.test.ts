@@ -47,7 +47,9 @@ vi.mock('./pos-accounts.logic', () => ({ grantToday: vi.fn() }));
 import {
   BookingConflictError,
   SlotUnavailableError,
+  addServiceToVisit,
   createBooking,
+  createBookingGroup,
   createBookingSeries,
   patchBooking,
   type CreateBookingInput,
@@ -258,7 +260,7 @@ describe.skipIf(!databaseUrl)('calendar writers against native PostgreSQL', () =
     const end = new Date(+later + hour);
     const query = () => getSlotsForEventType(ctx, eventType, slot, end, { now: new Date(0) });
     expect((await query())?.slots.some(({ start }) => +start === +slot)).toBe(true);
-    await closeTime();
+    await closeTime(org, new Date(+slot - hour), later);
     expect((await query())?.slots.map(({ start }) => +start)).toEqual([+later]);
     await expect(
       createBooking(ctx, {
@@ -345,6 +347,35 @@ describe.skipIf(!databaseUrl)('calendar writers against native PostgreSQL', () =
     expect(offered?.slots.some(({ start }) => +start === +slot)).toBe(true);
     await createBooking(ctx, { eventTypeId: eventType, start: slot, attendeeName: 'Patient' });
     expect(await bookingsAt(slot)).toHaveLength(1);
+  });
+
+  it('checks the entire window when creating or growing a multi-service visit', async () => {
+    const before = new Date(+slot - hour);
+    const id = await closeTime();
+    await expect(
+      createBookingGroup(ctx, {
+        eventTypeIds: [eventType, eventType],
+        start: before,
+        attendeeName: 'Group client',
+        source: 'internal',
+        forceResourceId: R1,
+        overrideConflicts: true,
+      }),
+    ).rejects.toMatchObject({ code: 'agenda_closed' });
+    expect(await bookingsAt(before)).toHaveLength(0);
+
+    const anchor = await seedBooking(before);
+    await expect(
+      addServiceToVisit(ctx, anchor, eventType, { overrideConflicts: true }),
+    ).rejects.toMatchObject({ code: 'agenda_closed' });
+    expect(await bookingsAt(before)).toHaveLength(1);
+    await addServiceToVisit(ctx, anchor, eventType, {
+      overrideConflicts: true,
+      confirmedClosureIds: [id],
+    });
+    expect(await bookingsAt(before)).toHaveLength(2);
+    const [lastEnd] = await app!`select max(end_time) as end_time from sched_bookings`;
+    expect(new Date(lastEnd.end_time).toISOString()).toBe(new Date(+slot + hour).toISOString());
   });
 
   it('names all closed series dates without booking any occurrence', async () => {

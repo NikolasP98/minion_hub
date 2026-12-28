@@ -1,5 +1,6 @@
 import { json } from '@sveltejs/kit';
 import { z } from 'zod';
+import * as m from '$lib/paraglide/messages';
 import type { BookingClosedError } from '$server/scheduling/booking-closures';
 
 export const confirmedClosureIdsSchema = z.array(z.string().uuid()).optional();
@@ -11,7 +12,7 @@ export function staffClosureConfirmation(locals: App.Locals, ids: string[] | und
 
 export function staffClosureRefusal(cause: BookingClosedError) {
   return json(
-    { code: cause.code, message: cause.message, closures: cause.closures },
+    { code: cause.code, message: m.cal_closure_title(), closures: cause.closures },
     { status: 409 },
   );
 }

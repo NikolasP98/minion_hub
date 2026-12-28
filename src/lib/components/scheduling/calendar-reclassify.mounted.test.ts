@@ -344,13 +344,22 @@ describe('reclassifying drag is one command (HC-011)', () => {
   it('returns a closed drop to its original slot on cancel, then commits on confirmation', async () => {
     net.outcome = 'closure';
     const view = await mountWithLanes();
-    const before = topOf(subjectBox(view));
+    const opener = subjectBox(view);
+    const before = topOf(opener);
+    opener.focus();
     await dragAcrossLane(view);
     const warning = await view.findByRole('alertdialog');
     expect(within(warning).getByText(/Staff training/)).toBeTruthy();
-    await assertPattern(document.body, 'alertdialog');
     expect(topOf(subjectBox(view))).toBe(before);
-    await fireEvent.click(within(warning).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(warning.contains(document.activeElement)).toBe(true));
+    await assertPattern(warning, 'alertdialog', {
+      opener,
+      press: (key) => {
+        expect(key).toBe('Escape');
+        // Happy-dom does not issue the native cancel event for Escape.
+        warning.dispatchEvent(new Event('cancel', { cancelable: true }));
+      },
+    });
     await waitFor(() => expect(view.queryByRole('alertdialog')).toBeNull());
     expect(net.patches).toHaveLength(1);
     expect(topOf(subjectBox(view))).toBe(before);
@@ -362,6 +371,14 @@ describe('reclassifying drag is one command (HC-011)', () => {
     expect(net.patches[2].body).toEqual({
       ...net.patches[1].body,
       confirmedClosureIds: ['closure-1'],
+    });
+    const moved = net.moved;
+    expect(moved).toEqual({ start: hourLater(seeded.start), end: hourLater(seeded.end) });
+    // SvelteKit's invalidation stub does not re-run the route load in a mount.
+    await view.rerender({
+      data: data(
+        EVENTS.map((booking) => (booking.id === SUBJECT ? { ...booking, ...moved } : booking)),
+      ),
     });
     await waitFor(() => expect(topOf(subjectBox(view))).toBe(before + DEFAULT_PX_PER_HOUR));
   });

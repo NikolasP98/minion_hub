@@ -3017,9 +3017,8 @@
     next: { start: string; end: string; resourceId: string };
     scope: { mutationScope: string; timeZone: string };
   } | null>(null);
-  /** The merge confirmation is the ONLY question: the grown window may land on
-   *  a third booking, and that is overridden rather than asked again (owner ask
-   *  2026-09-26: "simply merge once the merge confirmation is accepted"). */
+  /** The merge confirmation also covers overlaps with a third booking. An
+   *  agenda closure asks separately with the closure dates and reasons. */
   async function commitMerge() {
     const ask = mergeAsk;
     if (!ask) return;

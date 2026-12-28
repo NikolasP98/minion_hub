@@ -77,7 +77,7 @@ vi.mock('./finance.service', () => ({
   getFinSettings: async () => ({ timezone: 'America/Lima' }),
 }));
 vi.mock('./pos/settings', () => ({
-  getPosCurrencyInTx: vi.fn(),
+  getPosCurrencyInTx: async () => null,
 }));
 vi.mock('./pos-accounts.logic', () => ({
   grantToday: vi.fn(),
