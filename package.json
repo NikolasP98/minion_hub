@@ -237,8 +237,7 @@
     "desktop:ui": "svelte-kit sync && bun run i18n:compile && vite build --config desktop/vite.config.ts",
     "storybook": "STORYBOOK_TESTS=1 storybook dev -p 6006",
     "build-storybook": "STORYBOOK_TESTS=1 storybook build",
-    "test:storybook": "STORYBOOK_TESTS=1 vitest run --project storybook",
-    "test:package-metadata-native": "bun scripts/qc/package-metadata-native.ts"
+    "test:storybook": "STORYBOOK_TESTS=1 vitest run --project storybook"
   },
   "type": "module",
   "prettier": "@minion-stack/lint-config/prettier.config.cjs",

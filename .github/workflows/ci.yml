@@ -399,7 +399,7 @@ jobs:
       - name: Frozen install
         run: bun install --frozen-lockfile
       - name: Package metadata on an owned disposable PostgreSQL fixture
-        run: bun run test:package-metadata-native
+        run: bun scripts/qc/package-metadata-native.ts
 
   jobs-stock-finance-postgres:
     runs-on: ubuntu-24.04
