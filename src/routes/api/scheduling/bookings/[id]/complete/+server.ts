@@ -61,8 +61,9 @@ export const GET: RequestHandler = async ({ locals, params }) =>
  * One transaction (`completeBooking`): under the stock gates and the booking
  * lock, a missing/stale revision answers 409 `completion_stale` before any
  * write; otherwise status → completed and the stock realize commit together. A
- * short bin still completes with a draft + `stockWarning`; a re-POST with a
- * fresh preview retries that exact draft. An unexpected failure rolls back all.
+ * short bin still completes: what is left leaves and `stockWarning.items` says
+ * what is missing; a re-POST with a fresh preview deducts nothing more. An
+ * unexpected failure rolls back all.
  *
  * `{ services: [{ bookingId, …same fields }] }` completes a visit in that one
  * transaction (`completeBookings`): all or none. The 409 then carries the
@@ -105,16 +106,27 @@ export const POST: RequestHandler = async ({ locals, request, params }) => {
   }
   const done = results.filter((r) => r !== null);
   if (!done.length) throw error(404, 'booking not found');
+  // Everyone who completes is told what was left. Anything else about stock needs stock access.
+  const stockVisible =
+    !results.some((r) => r?.stockWarning) || (await hasOrgCapability(locals, 'stock', 'view'));
   const stockWarnings = results.flatMap((r, i) => {
     const warning = r?.stockWarning;
     if (!warning) return [];
+    const bookingId = b.services?.[i]?.bookingId ?? id;
+    if (!stockVisible && warning.code === 'negative_stock') {
+      const { code, items, detail } = warning;
+      const message = items
+        ? warning.message
+        : `insufficient stock for ${detail?.item}: ${detail?.onHand} available`;
+      return [{ bookingId, code, message, ...(items ? { items } : { detail }) }];
+    }
     const message =
       warning.code === 'checkpoint_changed'
         ? m.sched_complete_checkpoint_changed()
         : warning.code === 'booking_date_required'
           ? m.sched_complete_booking_date_required()
           : warning.message;
-    return [{ ...warning, message, bookingId: b.services?.[i]?.bookingId ?? id }];
+    return [{ ...warning, message, bookingId }];
   });
   return json({
     ok: true,

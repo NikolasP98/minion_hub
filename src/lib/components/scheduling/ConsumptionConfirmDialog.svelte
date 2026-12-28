@@ -46,6 +46,7 @@
   import {
     completionLinesFor,
     mergeConsumptionRows,
+    shortageItemsText,
     type CompleteRefusal,
     type CompleteResult,
     type ConsumptionRow,
@@ -226,11 +227,11 @@
         })
       : 0;
 
-  /** One visit service's stock warning, a shortage in the unit the row is edited in. */
+  /** One service's stock warning, a shortage in the unit the row is edited in. */
   function warningText(w: NonNullable<CompleteResult['stockWarnings']>[number]): string {
     const title = members.find((mb) => mb.bookingId === w.bookingId)?.title;
     const d = w.detail;
-    let text = w.message;
+    let text = w.items ? shortageItemsText(w.items) : w.message;
     if (d?.item !== undefined && d.onHand !== undefined && d.requested !== undefined) {
       const r = rows.find((row) => row.bookingId === w.bookingId && row.itemId === d.itemId);
       const qty = (stock: number) =>
@@ -288,7 +289,7 @@
       }
       if (!res.ok) throw new Error(String(res.status));
       const result = (await res.json()) as CompleteResult;
-      if (members.length > 1 && result.stockWarning && result.stockWarnings)
+      if (result.stockWarning && result.stockWarnings)
         result.stockWarning.message = result.stockWarnings.map(warningText).join(' ');
       // Host first, close second: the host's handler still needs to know WHICH
       // booking completed (it reads the same state that drives `bookingId`),

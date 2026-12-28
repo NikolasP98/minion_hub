@@ -97,6 +97,11 @@ import {
   StockError,
   type StockWriteGuard,
 } from './stock.service';
+import {
+  openShortageOf,
+  readBookingShortageInTx,
+  type BookingShortageItem,
+} from './stock-shortage';
 import { lineIssuedAtSaleInTx } from './pos.service';
 import {
   chargingSaleInTx,
@@ -271,11 +276,12 @@ export async function lockResourcesForWrite(
     );
 }
 
-// Only POS may stamp or clear these keys: the completion decision trusts them.
+// Only POS and stock may stamp or clear these keys: the completion decision trusts them.
 function editableBookingMetadata(metadata: Record<string, unknown> = {}): Record<string, unknown> {
   const editable = { ...metadata };
   delete editable.issuedAtSale;
   delete editable.issuedTwice;
+  delete editable.stockShortage;
   return editable;
 }
 
@@ -3474,7 +3480,10 @@ async function updateBookingInTx(
           );
         if (!service) throw new Error('invalid productId');
       }
-      if (await findEntryBySourceInTx(tx, ctx, 'booking', id))
+      if (
+        (await findEntryBySourceInTx(tx, ctx, 'booking', id)) ||
+        (await readBookingShortageInTx(tx, ctx.tenantId, id))
+      )
         throw new BookingServiceCorrectionRequiredError();
       const [stockModule] = await tx
         .select({ enabled: appModules.enabled })
@@ -3927,6 +3936,8 @@ export interface BookingDetail {
   } | null;
   /** Open/realized/released rollup of this booking's stock accruals. */
   accrual: AccrualSourceSummary | null;
+  /** The event's services that completed short of a supply and wait for a person. */
+  stockShortages: { bookingId: string; items: BookingShortageItem[] }[];
   /** POS tickets that charged this EVENT (`pos_ticket_lines.booking_id` of this
    *  booking, or of every member when it belongs to a visit), newest first —
    *  the "was it paid?" answer. Empty when unpaid or POS off. */
@@ -4172,6 +4183,20 @@ async function visitForBooking(ctx: CoreCtx, booking: SchedBooking): Promise<Boo
     rethrowFinancialReadFailure(e);
     console.error('[scheduling] visit lookup failed (detail stands)', e);
     return null;
+  });
+}
+
+/** Which of these bookings completed short of a supply and nobody has closed it yet. */
+async function stockShortagesFor(ctx: CoreCtx, ids: string[]) {
+  const rows = await withOrgCore(ctx, (tx) =>
+    tx
+      .select({ id: schedBookings.id, metadata: schedBookings.metadata })
+      .from(schedBookings)
+      .where(and(eq(schedBookings.orgId, ctx.tenantId), inArray(schedBookings.id, ids))),
+  );
+  return rows.flatMap((r) => {
+    const shortage = openShortageOf(r.metadata);
+    return shortage ? [{ bookingId: r.id, items: shortage.items }] : [];
   });
 }
 
@@ -4471,6 +4496,7 @@ export async function getBookingDetail(
     console.error('[scheduling] ticket lookup failed (detail stands)', e);
     return [] as BookingTicketRef[];
   });
+  const stockShortages = await stockShortagesFor(ctx, eventIds);
   // The anchor (`visit`'s lead, or `id` itself when there is no visit) owns
   // the event's product lines, independent of which member was fetched.
   const anchorId = visit?.members[0]?.id ?? id;
@@ -4561,6 +4587,7 @@ export async function getBookingDetail(
         }
       : null,
     accrual: accruals[0] ?? null,
+    stockShortages,
     tickets,
     visit,
     products,

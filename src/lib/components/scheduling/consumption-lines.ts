@@ -9,6 +9,9 @@
  * the stock entry, so variance analysis has both numbers.
  */
 
+import * as m from '$lib/paraglide/messages';
+import { formatNumber } from '$lib/utils/format';
+
 export type ConsumptionCheckpoint = {
   countId: string;
   humanId: string;
@@ -43,14 +46,45 @@ export type CompleteResult = {
   ok: boolean;
   entryId: string | null;
   stockWarning: { code: string; message: string } | null;
-  /** Every service whose supplies could not leave; `stockWarning` is the first. */
+  /** Every service short of a supply; `stockWarning` is the first. `items`: what was left is
+   *  deducted and the rest is flagged. `detail`: an older draft that still cannot post. */
   stockWarnings?: {
     bookingId: string;
     code: string;
     message: string;
     detail?: { itemId?: string; item?: string; onHand?: number; requested?: number };
+    items?: ShortageItem[];
   }[];
 };
+
+/** One supply a completed service was short of, in stock units (`perStockUnit` → `unit`). */
+export type ShortageItem = {
+  itemId: string;
+  itemName: string;
+  requested: number;
+  available: number;
+  deducted: number;
+  unit: string;
+  perStockUnit: number;
+};
+
+/** "Vial: needs 3 unit, 2 left. 2 deducted, 1 missing." for each short supply. */
+export function shortageItemsText(items: readonly ShortageItem[]): string {
+  return items
+    .map((i) => {
+      const qty = (stock: number) =>
+        formatNumber(stock * i.perStockUnit, { maximumFractionDigits: 2 });
+      return m.sched_stock_short_item({
+        item: i.itemName,
+        needed: qty(i.requested),
+        left: qty(i.available),
+        deducted: qty(i.deducted),
+        missing: qty(i.requested - i.deducted),
+        unit: i.unit,
+      });
+    })
+    .join(' ');
+}
 
 /** Consumption UOM → stock UOM (10 ml out of a 50 ml bottle = 0.2 bottles). */
 export function stockQty(unitsPerStockUom: number | null, qtyConsumption: number): number {

@@ -18,6 +18,7 @@ import {
   type StockWriteGuard,
 } from './stock.service';
 import { binKey, round4 } from './stock.logic';
+import { clearBookingShortageInTx } from './stock-shortage';
 import {
   BookingCorrectionError,
   equalCorrectionQuantities,
@@ -338,6 +339,9 @@ export async function applyBookingCorrectionStockInTx(
           ),
         );
   }
+  // The corrected service has other supplies; a retained replacement keeps its own shortage.
+  await clearBookingShortageInTx(tx, orgId, first.bookingId);
+  if (second && !action.retain) await clearBookingShortageInTx(tx, orgId, second.bookingId);
   if (second && first.bookingId !== keep.id)
     await releaseAccrualsInTx(tx, ctx, 'booking', first.bookingId);
   if (action.retain) return { entryId: null, archivedAccruals: [] };

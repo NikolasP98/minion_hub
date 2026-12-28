@@ -352,6 +352,39 @@ describe('ConsumptionConfirmDialog: completion freshness', () => {
     expect(v.onclose).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    ['one service', 'm2', 'Lips: '],
+    ['another', 'm1', 'Control: '],
+  ])(
+    'says what was left, deducted and missing for each short supply: %s',
+    async (_name, bookingId, title) => {
+      const vial = {
+        itemId: 'item-m2',
+        itemName: 'Vial',
+        requested: 3,
+        available: 2,
+        deducted: 2,
+        unit: 'unit',
+        perStockUnit: 1,
+      };
+      const gel = { ...vial, itemName: 'Gel', requested: 0.2, available: 0.05, deducted: 0.05 };
+      const short = {
+        bookingId,
+        code: 'negative_stock',
+        message: 'server text',
+        items: [vial, { ...gel, unit: 'ml', perStockUnit: 100 }],
+      };
+      const v = visit(() =>
+        Response.json({ ok: true, entryId: 'e1', stockWarning: short, stockWarnings: [short] }),
+      );
+      await v.post();
+      await waitFor(() => expect(v.oncompleted).toHaveBeenCalledOnce());
+      expect(v.oncompleted.mock.calls[0]![0].stockWarning.message).toBe(
+        `${title}Vial: needs 3 unit, 2 left in stock. 2 deducted, 1 missing. Gel: needs 20 ml, 5 left in stock. 5 deducted, 15 missing.`,
+      );
+    },
+  );
+
   it('a refused visit names the service and the reason, and stays open', async () => {
     const v = visit(() =>
       Response.json(

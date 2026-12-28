@@ -37,7 +37,7 @@ const bodySchema = z.object({
  * confirm:true — must echo that revision: `completeBooking` refuses a missing
  * or stale one (409 `completion_stale`, nothing written; preview again), then
  * marks the booking completed and realizes the stock in one transaction. A
- * short bin still completes with a draft + stockWarning.
+ * short bin still completes: what is left leaves and stockWarning names the rest.
  *
  * Without stock:view the booking completes the same way and the reply carries
  * `stockVisible: false` in place of stock details (as `completionPreviewResponse`).

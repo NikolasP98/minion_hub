@@ -165,7 +165,7 @@ async function visit(w: World) {
   return id;
 }
 
-/** The dialog's own steps. More than the 5 in stock leaves a draft issue behind. */
+/** The dialog's own steps. More than the 5 in stock takes the 5 and flags the rest. */
 async function complete(w: World, bookingId: string, qty = 1) {
   const shown = await previewCompletion(w.ctx, bookingId, { stockRows: true });
   const done = await completeBooking(w.ctx, {
@@ -176,6 +176,15 @@ async function complete(w: World, bookingId: string, qty = 1) {
   });
   expect(Boolean(done!.stockWarning)).toBe(qty > 5);
   return done!.entry!.id;
+}
+/** A completed visit whose short issue stayed a draft, as completions left it before 27 Dec 2026. */
+async function olderShortVisit(w: World) {
+  const booking = await visit(w);
+  await owner`update sched_bookings set status='completed' where id=${booking}`;
+  const metadata = { source: 'booking', sourceId: booking, finProductId: w.A.product };
+  const lines = [{ itemId: w.A.item, qty: 8, fromWarehouseId: w.wh }];
+  const draft = await createEntry(w.ctx, { type: 'issue', lines, metadata }, w.actor);
+  return { booking, draft: draft.id };
 }
 const undo = (w: World, bookingId: string) =>
   undoBookingCompletion(w.ctx, { bookingId, actor: w.actor });
@@ -384,8 +393,7 @@ describe('R1: undone bookings', () => {
 
   it('ignores a cancelled draft that never moved or skipped stock', async () => {
     const w = await world();
-    const booking = await visit(w);
-    const draft = await complete(w, booking, 9);
+    const { booking, draft } = await olderShortVisit(w);
     await undo(w, booking);
     expect(await entryStatus(draft)).toBe('cancelled');
     const { basis } = await capture(w);
@@ -495,8 +503,7 @@ describe('estimates keep the cost they froze', () => {
 describe('R2: cancelling after an activation', () => {
   it('undoes a completion that left a draft, and one that issued stock', async () => {
     const w = await world();
-    const short = await visit(w);
-    const draft = await complete(w, short, 8);
+    const { booking: short, draft } = await olderShortVisit(w);
     await correct(w);
     expect(await undo(w, short)).toMatchObject({ outcome: 'slot', stock: 'none' });
     expect(await entryStatus(draft)).toBe('cancelled');
@@ -516,9 +523,9 @@ describe('R2: cancelling after an activation', () => {
 
   it('corrects a booked service whose completion left a draft, and one that issued stock', async () => {
     const w = await world();
-    const visits = [await visit(w), await visit(w)];
+    const { booking: short, draft } = await olderShortVisit(w);
+    const visits = [short, await visit(w)];
     const issue = await complete(w, visits[1]!);
-    const draft = await complete(w, visits[0]!, 8);
     await correct(w);
     for (const booking of visits) {
       const selection = { mode: 'in_place', toProductId: w.B.product };
@@ -547,6 +554,19 @@ describe('R2: cancelling after an activation', () => {
     ]);
     expect(await bin(w)).toEqual([5, 20]);
     expect(await bin(w, w.B.item)).toEqual([3, 10]);
+  });
+
+  it('does not wait for a service that completed short, and its undo returns what left', async () => {
+    const w = await world();
+    const short = await visit(w);
+    await owner`insert into stock_work_intents(org_id,source,source_id,revision,job_id,payload,state)
+      values (${w.org},'booking',${short},${randomUUID()},'fixture',${owner.json({ kind: 'booking_accrue' })},'pending')`;
+    const issue = await complete(w, short, 8);
+    expect(await entryStatus(issue)).toBe('submitted');
+    expect((await bin(w))[0]).toBe(0);
+    await correct(w);
+    expect(await undo(w, short)).toMatchObject({ outcome: 'slot', stock: 'returned' });
+    expect((await bin(w))[0]).toBe(5);
   });
 
   it('keeps every other change of a restated entry blocked', async () => {

@@ -156,6 +156,34 @@ describe('POST /api/scheduling/bookings/[id]/complete', () => {
     });
   });
 
+  it('without stock access a short service says only what was left, never codes, ids or costs', async () => {
+    const items = [{ itemId: 'i1', itemName: 'S', requested: 3, available: 2, deducted: 2 }];
+    const flagged = { code: 'negative_stock', message: 'S: needed 3, 2 left', items };
+    const draft = {
+      code: 'negative_stock',
+      message: 'insufficient stock for CODE-1 (S) in warehouse w1: 2 available',
+      draftEntryId: 'e1',
+      detail: { itemId: 'i1', item: 'S', onHand: 2, requested: 3 },
+    };
+    const done = { entry: { id: 'e9', valuation: 77 }, realized: 1 };
+    h.completeBookings.mockResolvedValue([
+      { ...done, stockWarning: flagged },
+      { ...done, stockWarning: draft },
+    ]);
+    h.stockView = false;
+    const services = ids.map((bookingId) => ({ bookingId, completionRevision: 'c1.x' }));
+    const { stockWarnings } = await (await visit(services)).json();
+    expect(stockWarnings).toEqual([
+      { bookingId: ids[0], ...flagged },
+      {
+        bookingId: ids[1],
+        code: 'negative_stock',
+        message: 'insufficient stock for S: 2 available',
+        detail: draft.detail,
+      },
+    ]);
+  });
+
   it('a blocked visit names the service, with the stock reason only for a stock reader', async () => {
     h.completeBookings.mockRejectedValue(
       new FakeVisitRefusedError(

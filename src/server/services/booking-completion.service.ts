@@ -57,6 +57,7 @@ import {
   type RealizeResult,
 } from './stock-accruals.service';
 import { checkpointsForEntry, stockCheckpointsEnabled } from './stock-checkpoints';
+import { clearBookingShortageInTx, readBookingShortageInTx } from './stock-shortage';
 import {
   cancelEntryInTx,
   findEntryBySourceInTx,
@@ -356,9 +357,9 @@ export async function completeBooking(
  * `completeBooking` for a visit's services, in one transaction: every service is
  * locked and checked before the first write, then all complete or none does
  * (`VisitRefusedError` names the one that refused). Each issue reads the bins the
- * previous one left, so services sharing an item are counted together. A shortage
- * completes the service with a draft + `stockWarning`, alone or in a visit (owner,
- * 2026-12-24); in a visit any other stock error refuses, unless that service was
+ * previous one left, so services sharing an item are counted together. A short
+ * service completes, alone or in a visit: what is left leaves and `stockWarning` names
+ * the rest (owner, 2026-12-24 and 27); in a visit any other stock error refuses, unless that service was
  * already completed and only retries its draft.
  */
 export function completeBookings(
@@ -424,6 +425,11 @@ async function confirmedFactsInTx(
   return f;
 }
 
+/** A flagged shortage leaves no stock work behind: nothing moves later. A refused draft does. */
+function stockWorkAfter({ stockWarning }: RealizeResult): ['blocked' | 'settled', string | null] {
+  return stockWarning && !stockWarning.items ? ['blocked', stockWarning.code] : ['settled', null];
+}
+
 async function completeConfirmedInTx(
   tx: CoreTx,
   ctx: CoreCtx,
@@ -462,8 +468,7 @@ async function completeConfirmedInTx(
     ctx,
     'booking',
     booking.id,
-    result.stockWarning ? 'blocked' : 'settled',
-    result.stockWarning?.code ?? null,
+    ...stockWorkAfter(result),
     'booking_accrue',
   );
   return result;
@@ -504,8 +509,7 @@ export function completeBookingByStatus(
       ctx,
       'booking',
       booking.id,
-      r.stockWarning ? 'blocked' : 'settled',
-      r.stockWarning?.code ?? null,
+      ...stockWorkAfter(r),
       'booking_accrue',
     );
     return { booking, stockWarning: r.stockWarning };
@@ -534,7 +538,7 @@ export type UndoCompletionStock = 'returned' | 'counted' | 'partly_counted' | 'n
  * transaction under the stock gates and the booking lock:
  * - the booking's own stock issue is reversed with `cancelEntryInTx` (reversing
  *   ledger rows, the entry kept as `cancelled`, an audit row on the entry), a
- *   draft is cancelled. On a checkpoint org, a count locked AFTER the issue
+ *   draft is cancelled, a flagged shortage is cleared. On a checkpoint org, a count locked AFTER the issue
  *   keeps its quantities: the reversal is recorded as absorbed (`stock: 'counted'`);
  * - the status goes back to what it was before the completion (the latest
  *   `→ completed` log row, `pending` when unknown or no longer live; `to_close`
@@ -621,12 +625,13 @@ export function undoBookingCompletion(
     if (sale) throw new UndoCompletionError('issued_at_sale', { sale: sale.humanId });
 
     const entry = await findEntryBySourceInTx(tx, ctx, 'booking', booking.id);
-    let realizedIds: string[] = [];
+    const shortage = await readBookingShortageInTx(tx, orgId, booking.id);
+    let reopenIds: string[] = [];
     let stock: UndoCompletionStock = 'none';
     if (entry?.status === 'submitted') {
       if ((await checkpointsForEntry(tx, orgId, entry.id)).length)
         throw new UndoCompletionError('counted_stock');
-      realizedIds = (
+      reopenIds = (
         await tx
           .select({ id: stkAccruals.id })
           .from(stkAccruals)
@@ -675,6 +680,29 @@ export function undoBookingCompletion(
         .where(and(eq(stkEntries.orgId, orgId), eq(stkEntries.id, entry.id)));
     }
 
+    if (shortage) {
+      // An item of which nothing was left was released, not realized: it reopens with the rest.
+      const untaken = shortage.items.filter((i) => !i.deducted).map((i) => i.itemId);
+      if (untaken.length)
+        reopenIds.push(
+          ...(
+            await tx
+              .select({ id: stkAccruals.id })
+              .from(stkAccruals)
+              .where(
+                and(
+                  eq(stkAccruals.orgId, orgId),
+                  eq(stkAccruals.source, 'booking'),
+                  eq(stkAccruals.sourceId, booking.id),
+                  eq(stkAccruals.status, 'released'),
+                  inArray(stkAccruals.itemId, untaken),
+                ),
+              )
+          ).map((r) => r.id),
+        );
+      await clearBookingShortageInTx(tx, orgId, booking.id);
+    }
+
     // `setBookingStatusInTx` never reopens a closed booking: this is the one audited way back.
     const status = await statusBeforeCompletionInTx(tx, orgId, booking);
     await tx
@@ -719,7 +747,7 @@ export function undoBookingCompletion(
         reversedEntryId,
       };
     }
-    if (realizedIds.length)
+    if (reopenIds.length)
       await tx
         .update(stkAccruals)
         .set({
@@ -731,7 +759,7 @@ export function undoBookingCompletion(
           realizedAt: null,
           updatedAt: new Date(),
         })
-        .where(and(eq(stkAccruals.orgId, orgId), inArray(stkAccruals.id, realizedIds)));
+        .where(and(eq(stkAccruals.orgId, orgId), inArray(stkAccruals.id, reopenIds)));
     return { outcome: 'slot', status, stock, reversedEntryId };
   });
 }

@@ -9,7 +9,8 @@
  *      B's detail;
  *   3. completing a visit hands the dialog only its live members.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { tick } from 'svelte';
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
 
 vi.mock('$app/state', async (original) => {
@@ -17,6 +18,7 @@ vi.mock('$app/state', async (original) => {
   const { reactivePage } = await import('./__fixtures__/reactive-page.svelte');
   return { ...actual, page: reactivePage({ ...actual.page }) };
 });
+const { page } = await import('$app/state');
 const { default: BookingDetailDrawer } = await import('./BookingDetailDrawer.svelte');
 
 const TZ = 'America/Lima';
@@ -227,6 +229,26 @@ describe('BookingDetailDrawer acts on the booking it shows (spec 116 FR-008)', (
     const alert = await view.findByRole('alert');
     expect(alert.textContent).toContain('not enough vials');
     expect(alert).toBe(view.container.ownerDocument.querySelector('.drawer')?.firstElementChild);
+  });
+
+  it('shows what a completed service is missing until a person closes it', async () => {
+    const item = { itemId: 'i', itemName: 'Vial', unit: 'unit', perStockUnit: 1 };
+    const items = [{ ...item, requested: 3, available: 2, deducted: 2 }];
+    net.details.A = detailOf('A', 'Ana', { stockShortages: [{ bookingId: 'A', items }] });
+    const view = render(BookingDetailDrawer, props('A'));
+    const alert = await view.findByRole('alert', { name: 'Missing stock' });
+    // Everyone sees what is missing; only a stock editor can close it.
+    expect(within(alert).queryByRole('button', { name: 'Close' })).toBeNull();
+    page.data = { ...page.data, permissions: { permissions: ['stock:edit'] } };
+    onTestFinished(() => void (page.data = { ...page.data, permissions: null }));
+    await tick();
+    expect(alert.textContent).toContain('needs 3 unit, 2 left in stock. 2 deducted, 1 missing.');
+    await fireEvent.click(within(alert).getByRole('button', { name: 'Close' }));
+    const dialog = await view.findByRole('alertdialog', { name: 'Close the missing stock?' });
+    net.details.A = detailOf('A', 'Ana', { stockShortages: [] });
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(view.queryByRole('alert', { name: 'Missing stock' })).toBeNull());
+    expect(net.writes).toEqual(['POST /api/stock/shortages/A']);
   });
 
   it('startInReschedule opens the time editor once the detail has loaded, and only once', async () => {

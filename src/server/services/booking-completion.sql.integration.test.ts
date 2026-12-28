@@ -26,10 +26,11 @@ vi.mock('$server/services/rbac.service', () => ({
 }));
 
 import type { CoreCtx } from '$server/auth/core-ctx';
-import { createEntry, submitEntry } from './stock.service';
+import { cancelEntry, createEntry, submitEntry } from './stock.service';
 import { accrueConsumption } from './stock-accruals.service';
 import * as scheduling from '../../routes/api/scheduling/bookings/[id]/complete/+server';
 import * as pos from '../../routes/api/pos/appointments/[id]/complete/+server';
+import * as shortages from '../../routes/api/stock/shortages/[bookingId]/+server';
 import * as bookingRoute from '../../routes/api/scheduling/bookings/[id]/+server';
 import {
   openCompletionNativeChild,
@@ -348,44 +349,32 @@ describe('booking completion freshness against PostgreSQL', () => {
     expect(f.ledger).toEqual([[w.A, -1]]);
   });
 
-  it('insufficient stock still completes with exactly one draft and a warning; a fresh preview retries that draft', async () => {
+  it('a draft from before partial deduction stays a draft, and a fresh preview posts it in full', async () => {
     const w = await world();
-    const p = await preview(w);
-    const res = await scheduling.POST(
-      event(w, 'POST', {
-        completionRevision: p?.completionRevision,
-        lines: [{ itemId: w.A, qty: 8, qtyConsumption: 8 }], // only 5 in stock
-      }),
-    );
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { stockWarning: { code: string } | null };
-    expect(body.stockWarning?.code).toBeTruthy();
-    let f = await facts(w);
-    expect(f).toMatchObject({
-      status: 'completed',
-      completedLogs: 1,
-      entries: ['draft'],
-      ledger: [],
-    });
-    const restock = await createEntry(
+    await owner`update public.sched_bookings set status = 'completed' where id = ${w.booking}`;
+    await createEntry(
       w.ctx,
-      { type: 'receipt', lines: [{ itemId: w.A, qty: 10, rate: 10, toWarehouseId: w.wh }] },
+      {
+        type: 'issue',
+        lines: [{ itemId: w.A, qty: 8, fromWarehouseId: w.wh }], // only 5 in stock
+        metadata: { source: 'booking', sourceId: w.booking },
+      },
       actor(w.boss),
     );
-    await submitEntry(w.ctx, restock.id, actor(w.boss));
-    // The old revision no longer matches (status + draft changed): refuse, then resume after preview.
-    const stale = await scheduling.POST(
-      event(w, 'POST', { completionRevision: p?.completionRevision }),
-    );
-    expect(stale.status).toBe(409);
-    const again = await preview(w);
-    const retry = await scheduling.POST(
-      event(w, 'POST', { completionRevision: again?.completionRevision }),
-    );
-    expect(retry.status).toBe(200);
-    f = await facts(w);
-    expect(f).toMatchObject({ status: 'completed', completedLogs: 1, entries: ['submitted'] });
-    expect(f.ledger).toEqual([[w.A, -8]]);
+    const retry = async () => {
+      const p = await preview(w);
+      const res = await scheduling.POST(
+        event(w, 'POST', { completionRevision: p?.completionRevision }),
+      );
+      return ((await res.json()) as { stockWarning: Record<string, unknown> | null }).stockWarning;
+    };
+    expect(await retry()).toMatchObject({ code: 'negative_stock', detail: { onHand: 5 } });
+    expect(await facts(w)).toMatchObject({ entries: ['draft'], ledger: [], openItems: [w.A] });
+    expect(await flag(w)).toBeNull();
+    await receive(w, w.A, 10);
+    expect(await retry()).toBeNull();
+    expect(await facts(w)).toMatchObject({ entries: ['submitted'], ledger: [[w.A, -8]] });
+    expect(await binQty(w)).toBe(7);
   });
 
   it('an unexpected SQL failure rolls back status, log and draft together', async () => {
@@ -407,6 +396,38 @@ describe('booking completion freshness against PostgreSQL', () => {
     expect(await facts(w)).toEqual({ ...untouched(w), productId: w.PA, openItems: [w.A] });
   });
 });
+
+const flag = async (w: World) =>
+  (
+    await owner`select metadata->'stockShortage' as f from public.sched_bookings where id = ${w.booking}`
+  )[0]!.f as { items: Record<string, unknown>[]; closedAt?: string; closedBy?: string } | null;
+
+async function receive(w: World, itemId: string, qty: number) {
+  const e = await createEntry(
+    w.ctx,
+    { type: 'receipt', lines: [{ itemId, qty, rate: 10, toWarehouseId: w.wh }] },
+    actor(w.boss),
+  );
+  await submitEntry(w.ctx, e.id, actor(w.boss));
+}
+
+/** Confirm these quantities (by item) on a fresh preview; returns the response body. */
+async function use(w: World, qtys: Record<string, number>) {
+  const p = await preview(w);
+  const res = await scheduling.POST(
+    event(w, 'POST', {
+      completionRevision: p?.completionRevision,
+      lines: Object.entries(qtys).map(([itemId, qty]) => ({ itemId, qty, qtyConsumption: qty })),
+    }),
+  );
+  expect(res.status).toBe(200);
+  return (await res.json()) as { stockWarning: Record<string, unknown> | null };
+}
+const close = (w: World, bookingId = w.booking) =>
+  shortages.POST({
+    locals: { user: { id: 'u1', displayName: 'Staff' }, ctx: w.ctx },
+    params: { bookingId },
+  } as never);
 
 /** Confirm the preview as shown: the same body the dialog posts. */
 async function complete(w: World) {
@@ -507,32 +528,22 @@ describe('undo a completion against PostgreSQL', () => {
     expect(r!.reversed_at).not.toBeNull();
   });
 
-  it('charged after a short-stock completion: the draft is cancelled and its reservation released', async () => {
+  it('charged after a short completion: what left returns and the flag is cleared', async () => {
     const w = await world();
-    const p = await preview(w);
-    const short = await scheduling.POST(
-      event(w, 'POST', {
-        completionRevision: p?.completionRevision,
-        lines: [{ itemId: w.A, qty: 8, qtyConsumption: 8 }],
-      }),
-    );
-    expect(short.status).toBe(200);
-    expect(await facts(w)).toMatchObject({
-      status: 'completed',
-      entries: ['draft'],
-      openItems: [w.A],
-    });
+    await use(w, { [w.A]: 8 });
+    expect(await facts(w)).toMatchObject({ entries: ['submitted'], openItems: [] });
+    expect(await binQty(w)).toBe(0);
     await chargeOnSale(w);
     const res = await scheduling.DELETE(event(w, 'DELETE'));
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ outcome: 'tray', stock: 'none' });
+    expect(await res.json()).toMatchObject({ outcome: 'tray', stock: 'returned' });
     expect(await facts(w)).toMatchObject({
       status: 'cancelled',
       entries: ['cancelled'],
-      ledger: [],
       openItems: [],
     });
     expect(await binQty(w)).toBe(5);
+    expect(await flag(w)).toBeNull();
   });
 
   it('no status history and nothing issued: back to pending, and no stock is claimed back', async () => {
@@ -590,6 +601,155 @@ describe('undo a completion against PostgreSQL', () => {
     expect(((await res.json()) as { error: string }).error).toBe('issued_at_sale');
     expect(await facts(w)).toEqual(before);
     expect(await binQty(w)).toBe(4);
+  });
+});
+
+describe('a service short of a supply against PostgreSQL', () => {
+  const accruals = async (w: World) =>
+    (
+      await owner`select status, realized_qty::float8 as used from public.stk_accruals
+        where source_id = ${w.booking} order by item_id = ${w.B}`
+    ).map((r) => [r.status, r.used]);
+  /** 2 of A on the shelf (5 received, 3 taken out). */
+  async function twoLeft(opts: { both?: boolean } = {}) {
+    const w = await world();
+    for (const item of opts.both ? [w.A, w.B] : [w.A]) {
+      const e = await createEntry(
+        w.ctx,
+        { type: 'issue', lines: [{ itemId: item, qty: 3, fromWarehouseId: w.wh }] },
+        actor(w.boss),
+      );
+      await submitEntry(w.ctx, e.id, actor(w.boss));
+    }
+    if (opts.both) {
+      await owner`insert into public.stk_consumption(org_id,fin_product_id,item_id,qty_per_unit) values (${w.org},${w.PA},${w.B},1)`;
+      await accrueConsumption(w.ctx, {
+        source: 'booking',
+        sourceId: w.booking,
+        finProductId: w.PA,
+      });
+    }
+    return w;
+  }
+
+  it('3 needed, 2 left: 2 leave, 1 is flagged, nothing stays reserved, and no repeat deducts again', async () => {
+    const w = await twoLeft();
+    await owner`insert into public.stock_work_intents(org_id,source,source_id,revision,job_id,payload,state)
+      values (${w.org},'booking',${w.booking},${randomUUID()},'fixture',${owner.json({ kind: 'booking_accrue' })},'pending')`;
+    const short = {
+      code: 'negative_stock',
+      items: [{ itemId: w.A, itemName: 'A', requested: 3, available: 2, deducted: 2 }],
+    };
+    expect((await use(w, { [w.A]: 3 })).stockWarning).toMatchObject(short);
+    const after = await facts(w);
+    expect(after).toMatchObject({
+      status: 'completed',
+      completedLogs: 1,
+      entries: ['submitted'],
+      ledger: [[w.A, -2]],
+      openItems: [],
+    });
+    expect(await binQty(w)).toBe(0);
+    expect(await accruals(w)).toEqual([['realized', 2]]);
+    // No stock work is left behind, so nothing (a cost correction, a job) waits for this visit.
+    expect(
+      await owner`select state, error from public.stock_work_intents where source_id = ${w.booking}`,
+    ).toEqual([{ state: 'settled', error: null }]);
+    // New stock does not leave late: a repeat keeps the flag and moves nothing.
+    await receive(w, w.A, 10);
+    expect((await use(w, { [w.A]: 3 })).stockWarning).toMatchObject(short);
+    expect(await facts(w)).toEqual(after);
+    expect(await binQty(w)).toBe(10);
+    // The flag holds quantities only, because every reader of the appointment sees it.
+    expect(Object.keys((await flag(w))!.items[0]!).sort()).toEqual(
+      ['available', 'deducted', 'itemId', 'itemName', 'perStockUnit', 'requested', 'unit'].sort(),
+    );
+  });
+
+  it('undo returns the 2 that left, not 3, clears the flag and reserves again', async () => {
+    const w = await twoLeft();
+    await use(w, { [w.A]: 3 });
+    const res = await scheduling.DELETE(event(w, 'DELETE'));
+    expect(await res.json()).toMatchObject({ outcome: 'slot', stock: 'returned' });
+    expect(await binQty(w)).toBe(2);
+    expect(await flag(w)).toBeNull();
+    expect((await facts(w)).openItems).toEqual([w.A]);
+    expect((await use(w, { [w.A]: 1 })).stockWarning).toBeNull();
+    expect(await binQty(w)).toBe(1);
+  });
+
+  it('nothing left: no entry, all of it flagged, no late deduction, and undo reserves again', async () => {
+    const w = await twoLeft();
+    await owner`update public.stk_bins set qty = 0 where org_id = ${w.org} and item_id = ${w.A}`;
+    expect((await use(w, { [w.A]: 3 })).stockWarning).toMatchObject({
+      items: [{ requested: 3, available: 0, deducted: 0 }],
+    });
+    expect(await facts(w)).toMatchObject({ status: 'completed', entries: [], openItems: [] });
+    await receive(w, w.A, 10);
+    expect((await use(w, { [w.A]: 3 })).stockWarning).toMatchObject({ code: 'negative_stock' });
+    expect(await facts(w)).toMatchObject({ entries: [], ledger: [] });
+    const undone = await scheduling.DELETE(event(w, 'DELETE'));
+    expect(await undone.json()).toMatchObject({ outcome: 'slot', stock: 'none' });
+    expect(await flag(w)).toBeNull();
+    expect((await facts(w)).openItems).toEqual([w.A]);
+    expect(await binQty(w)).toBe(10);
+  });
+
+  it('short of two supplies: both are named, each with what was left', async () => {
+    const w = await twoLeft({ both: true });
+    await owner`update public.stk_bins set qty = 0 where org_id = ${w.org} and item_id = ${w.B}`;
+    const { stockWarning } = await use(w, { [w.A]: 3, [w.B]: 1 });
+    const items = stockWarning!.items as { itemName: string }[];
+    expect(items.toSorted((a, b) => a.itemName.localeCompare(b.itemName))).toMatchObject([
+      { itemName: 'A', requested: 3, available: 2, deducted: 2 },
+      { itemName: 'B', requested: 1, available: 0, deducted: 0 },
+    ]);
+    expect((await facts(w)).ledger).toEqual([[w.A, -2]]);
+    // A left in part, B not at all: neither holds a reservation.
+    expect(await accruals(w)).toEqual([
+      ['realized', 2],
+      ['released', null],
+    ]);
+    await scheduling.DELETE(event(w, 'DELETE'));
+    expect((await facts(w)).openItems.sort()).toEqual([w.A, w.B].sort());
+  });
+
+  it('a person closes the flag: stock does not move, twice is once, and a repeat stays quiet', async () => {
+    const w = await twoLeft();
+    expect(await close(w).catch((e: { status: number }) => e.status)).toBe(404);
+    await use(w, { [w.A]: 3 });
+    // A count already found the shelf empty; then new stock arrives.
+    await receive(w, w.A, 4);
+    expect((await close(w)).status).toBe(200);
+    const closed = await flag(w);
+    expect(closed).toMatchObject({ closedBy: w.boss, items: [{ requested: 3, deducted: 2 }] });
+    expect((await close(w)).status).toBe(200);
+    expect(await flag(w)).toEqual(closed);
+    expect(await binQty(w)).toBe(4);
+    const audits =
+      await owner`select changes from public.doc_audit_log where ref_id = ${w.booking} and changes::text like '%stockShortage%'`;
+    expect(audits).toHaveLength(1);
+    expect((await use(w, { [w.A]: 3 })).stockWarning).toBeNull();
+    expect(await binQty(w)).toBe(4);
+    // Undo still returns exactly what left.
+    await scheduling.DELETE(event(w, 'DELETE'));
+    expect(await binQty(w)).toBe(6);
+    expect(await flag(w)).toBeNull();
+    // Another organization cannot close it.
+    const other = await world();
+    expect(await close(other, w.booking).catch((e: { status: number }) => e.status)).toBe(404);
+  });
+
+  it('cancelling the stock entry itself also returns 2 and clears the flag; an editor cannot set it', async () => {
+    const w = await twoLeft();
+    await use(w, { [w.A]: 3 });
+    await bookingRoute.PATCH(event(w, 'PATCH', { metadata: { stockShortage: null, note: 'x' } }));
+    expect(await flag(w)).not.toBeNull();
+    const [entry] =
+      await owner`select id from public.stk_entries where metadata->>'sourceId' = ${w.booking}`;
+    await cancelEntry(w.ctx, String(entry!.id), actor(w.boss));
+    expect(await binQty(w)).toBe(2);
+    expect(await flag(w)).toBeNull();
   });
 });
 
@@ -697,41 +857,41 @@ describe('complete a whole visit against PostgreSQL', () => {
         {
           bookingId: w.ids[2],
           code: 'negative_stock',
-          detail: { item: 'A', onHand: 2, requested: 3 },
+          items: [{ itemName: 'A', requested: 3, available: 2, deducted: 2 }],
         },
       ],
     });
     const [first, second, third] = await visitFacts(w);
-    expect([first, second].map((f) => [f!.status, f!.entries])).toEqual([
-      ['completed', ['submitted']],
-      ['completed', ['submitted']],
+    expect([first, second, third].map((f) => [f!.status, f!.entries, f!.ledger])).toEqual([
+      ['completed', ['submitted'], [[w.A, -3]]],
+      ['completed', ['submitted'], [[w.B, -1]]],
+      ['completed', ['submitted'], [[w.A, -2]]],
     ]);
-    expect(await binQty(w)).toBe(2);
+    expect(await binQty(w)).toBe(0);
+    // Only the second taker is short: the first one got everything it needed.
+    expect(await flag(w)).toBeNull();
+    expect(await flag({ ...w, booking: w.ids[2] })).not.toBeNull();
 
     // The same shortage on a single appointment leaves the same facts.
     const alone = await world();
-    const p = await preview(alone);
-    const single = await scheduling.POST(
-      event(alone, 'POST', {
-        completionRevision: p?.completionRevision,
-        lines: linesFrom(p, alone.A).map((l) => ({ ...l, qty: 8, qtyConsumption: 8 })),
-      }),
-    );
-    expect(single.status).toBe(200);
-    const lone = await facts(alone);
-    expect(lone).toMatchObject({ status: 'completed', completedLogs: 1, entries: ['draft'] });
-    expect({ ...third, productId: null, openItems: third!.openItems.length }).toEqual({
-      ...lone,
-      productId: null,
-      openItems: lone.openItems.length,
+    expect((await use(alone, { [alone.A]: 8 })).stockWarning).toMatchObject({
+      items: [{ requested: 8, available: 5, deducted: 5 }],
+    });
+    expect(await facts(alone)).toMatchObject({
+      status: 'completed',
+      completedLogs: 1,
+      entries: ['submitted'],
+      ledger: [[alone.A, -5]],
+      openItems: [],
     });
 
-    // The same request again is refused; reloaded and confirmed again, only the draft is retried.
+    // The same request again is refused; reloaded and confirmed again, nothing more leaves.
     expect((await postVisit(w, services)).status).toBe(409);
+    await receive(w, w.A, 10);
     const retry = await postVisit(w, await servicesOf(w));
     expect(await retry.json()).toMatchObject({ stockWarnings: [{ bookingId: w.ids[2] }] });
     expect(await visitFacts(w)).toEqual([first, second, third]);
-    expect(await binQty(w)).toBe(2);
+    expect(await binQty(w)).toBe(10);
   });
 
   it('any other stock error refuses the whole visit', async () => {
@@ -811,22 +971,20 @@ describe('complete a whole visit against PostgreSQL', () => {
     expect(await binQty(w)).toBe(3);
   });
 
-  it('a service completed before keeps its own issue or draft, and undo works for one service', async () => {
+  it('a service completed short before keeps its own issue, and undo works for one service', async () => {
     const w = await visitWorld();
-    // Alone, a shortage still completes the service with a draft and a warning.
     const [only] = (await servicesOf(w, [w.ids[0]])) as [Service];
     const short = await postVisit(w, [using(only, 8)]);
     expect(short.status).toBe(200);
     expect(await short.json()).toMatchObject({ stockWarning: { code: 'negative_stock' } });
-    // In the visit its draft is retried and stays a warning; the other two complete.
+    await receive(w, w.A, 5);
+    // In the visit it keeps its flag and takes nothing more; the other two complete.
     const res = await postVisit(w, await servicesOf(w));
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ stockWarning: { code: 'negative_stock' } });
-    expect((await visitFacts(w)).map((f) => [f.status, f.completedLogs, f.entries])).toEqual([
-      ['completed', 1, ['draft']],
-      ['completed', 1, ['submitted']],
-      ['completed', 1, ['submitted']],
-    ]);
+    expect(await res.json()).toMatchObject({ stockWarnings: [{ bookingId: w.ids[0] }] });
+    expect((await visitFacts(w)).map((f) => [f.status, f.completedLogs, f.entries])).toEqual(
+      w.ids.map(() => ['completed', 1, ['submitted']]),
+    );
     expect(await binQty(w)).toBe(4);
     const undone = await scheduling.DELETE(event({ ...w, booking: w.ids[2] }, 'DELETE'));
     expect(await undone.json()).toMatchObject({ outcome: 'slot', stock: 'returned' });
