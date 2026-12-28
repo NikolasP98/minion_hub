@@ -85,8 +85,12 @@
   // Spec 168 FR-01: the dock is how members without channels:view reach the WhatsApp page.
   // Shown only when the layout's authoritative read says WhatsApp is on for this
   // organisation's build-channel gateway; unknown (null), off or no gateway hide it.
+  // A role simulation hides it too: the page's gateway read refuses a simulated session.
   const canOpenWhatsApp = $derived(
-    canViewPath('/channels/whatsapp') && page.data.orgGateway === true && !isPluginOff('whatsapp'),
+    canViewPath('/channels/whatsapp') &&
+      page.data.orgGateway === true &&
+      !page.data.roleSimulation?.active &&
+      !isPluginOff('whatsapp'),
   );
   const orgId = $derived(canRead ? (page.data.activeOrgId ?? null) : null);
   const viewerId = $derived(page.data.user?.supabaseId ?? page.data.user?.id);

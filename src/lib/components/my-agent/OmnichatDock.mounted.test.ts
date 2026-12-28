@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { page } from '../../../../tests/fixtures/pending-submission/page.svelte';
 import OmnichatDock from './OmnichatDock.svelte';
 import { pluginNavState, resetPluginNav, seedPluginNav } from '$lib/state/plugin-nav.svelte';
+import { inactiveSimulation } from '$lib/role-simulation';
 
 const wire = vi.hoisted(() => {
   type Frame = { event: string; payload: unknown };
@@ -294,6 +295,23 @@ describe('home dock message freshness', () => {
     pluginNavState.loaded = false;
     pluginNavState.enabledByPluginId = {};
     activation(undefined);
+  });
+
+  it('hides Open WhatsApp during a role simulation, whose session the page refuses, and keeps the conversations', async () => {
+    activation(true);
+    const data = page.data as Record<string, unknown>;
+    data.roleSimulation = { ...inactiveSimulation(), active: true, roleKey: 'member' };
+    try {
+      render(OmnichatDock);
+      await advance(150);
+      expect(screen.getByText('Initial conversation')).toBeTruthy();
+      expect(screen.queryByTestId('omni-open-whatsapp')).toBeNull();
+      data.roleSimulation = inactiveSimulation(); // the ordinary session, still On
+      await tick();
+      expect(screen.getByTestId('omni-open-whatsapp')).toBeTruthy();
+    } finally {
+      delete data.roleSimulation;
+    }
   });
 
   it('W0-9 leaves the native WhatsApp dock and its deep link available when Meta is Off', async () => {
