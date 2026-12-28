@@ -259,7 +259,7 @@
     "src/routes/(app)/crm/PageBody.svelte": 10,
     "src/routes/(app)/crm/[contactId]/PageBody.svelte": 2,
     "src/routes/(app)/crm/insights/PageBody.svelte": 1,
-    "src/routes/(app)/finances/PageBody.svelte": 13,
+    "src/routes/(app)/finances/PageBody.svelte": 12,
     "src/routes/(app)/finances/invoices/PageBody.svelte": 1,
     "src/routes/(app)/finances/invoices/[id]/PageBody.svelte": 3,
     "src/routes/(app)/finances/purchases/PageBody.svelte": 2,
