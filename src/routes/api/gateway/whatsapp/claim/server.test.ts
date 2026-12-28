@@ -275,7 +275,7 @@ describe('POST /api/gateway/whatsapp/claim', () => {
       const answer = await Promise.race([dev('srv-dev-other', devOrg, foreign), timeout]);
       expect(answer).toEqual({ claimed: false });
       expect(mocks.detached).toHaveLength(1);
-      // A held write on one side does not hold back the other side's.
+      // Both are started; on one database connection a stuck write can still hold the other.
       expect(critical()).toEqual(refusedKeys);
       expect((await db.query('select 1 from whatsapp_dev_copy_claims')).rows).toEqual([]);
     });

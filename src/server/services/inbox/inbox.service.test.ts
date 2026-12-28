@@ -68,7 +68,6 @@ describe("WhatsApp notices follow the viewer's switch", () => {
     ['on', async () => ({ target: { gatewayId: 'gw-1' }, off: ['telegram'] }), false],
     ['off', async () => ({ target: { gatewayId: 'gw-1' }, off: ['whatsapp'] }), true],
     ['without a leased gateway', async () => ({ target: null, off: [] }), true],
-    ['unreadable', async () => Promise.reject(new Error('switch down')), true],
   ])('%s', async (_, state, hidden) => {
     mocks.pluginState.mockImplementation(state);
     await listFeed(ctx);
@@ -79,6 +78,26 @@ describe("WhatsApp notices follow the viewer's switch", () => {
     expect(filters.map((params) => params.includes('channel.whatsapp_logged_out'))).toEqual([
       hidden,
       hidden,
+    ]);
+  });
+
+  it('an unreadable switch fails the feed and the count instead of shortening them', async () => {
+    mocks.pluginState.mockRejectedValue(new Error('switch down'));
+    await expect(listFeed(ctx)).rejects.toThrow('switch down');
+    await expect(unreadCount(ctx)).rejects.toThrow('switch down');
+  });
+
+  it('a stored reminder failure no longer names WhatsApp', async () => {
+    const old = '2 recordatorios no se enviaron. Revisa el número de WhatsApp en Recordatorios.';
+    mocks.selectResults = [
+      [
+        { kind: 'reminders.send_failed', body: old },
+        { kind: 'reminders.account_unlinked', body: old },
+      ],
+    ];
+    expect((await listFeed(ctx)).items.map((item) => item.body)).toEqual([
+      '2 recordatorios no se enviaron. Revisa la cuenta de envío en Recordatorios.',
+      old,
     ]);
   });
 });

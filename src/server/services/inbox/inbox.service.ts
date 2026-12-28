@@ -60,36 +60,30 @@ function visibilityPredicate(profileId: string, capabilityKeys: string[]) {
   );
 }
 
-/** Spec 208: WhatsApp is on for this org on the gateway leased for this view. No leased
- *  gateway or an unreadable switch counts as off. */
-async function whatsappOn(ctx: CoreCtx): Promise<boolean> {
-  try {
-    const { target, off } = await resolveOrgPluginState(ctx);
-    return target !== null && !off.includes('whatsapp');
-  } catch {
-    return false;
-  }
-}
-
 /** Everything this reader may see: the one filter behind the feed, the unread count and every
  *  read or dismiss. Resolve it before opening a transaction: the switch read needs its own,
- *  and the RLS pool has one connection. */
+ *  and the RLS pool has one connection.
+ *  Spec 208: WhatsApp notices need the plugin on, on the gateway leased for this view. An
+ *  unreadable switch throws: a shorter list would look complete. */
 async function visibleTo(ctx: CoreCtx) {
   if (!ctx.profileId) throw error(401, 'Authentication required');
-  const [capabilityKeys, showWhatsApp] = await Promise.all([
+  const [capabilityKeys, { target, off }] = await Promise.all([
     listOrgCapabilityKeys(ctx.tenantId, ctx.profileId),
-    whatsappOn(ctx),
+    resolveOrgPluginState(ctx),
   ]);
   return and(
     or(isNull(a.orgId), eq(a.orgId, ctx.tenantId)),
     visibilityPredicate(ctx.profileId, capabilityKeys),
-    showWhatsApp ? undefined : notInArray(a.kind, WHATSAPP_INBOX_KINDS),
+    target && !off.includes('whatsapp') ? undefined : notInArray(a.kind, WHATSAPP_INBOX_KINDS),
   );
 }
 
 /** `expires_at`-aware "still active" filter — an expired row leaves the feed
  *  the same way a resolved one does, without needing a sweep job. */
 const notExpired = or(isNull(a.expiresAt), sql`${a.expiresAt} > now()`);
+
+// Reminder notices stored before 28 Dec 2026 name WhatsApp, whichever sender failed.
+const OLD_REMINDER_HINT = 'Revisa el número de WhatsApp en Recordatorios.';
 
 export interface ListFeedOptions {
   kinds?: string[];
@@ -138,7 +132,17 @@ export async function listFeed(
     const page = rows.slice(0, limit);
     const nextCursor = rows.length > limit ? page[page.length - 1].createdAt.toISOString() : null;
     return {
-      items: page as unknown as FeedItem[],
+      items: page.map((row) =>
+        row.kind === 'reminders.send_failed' && row.body
+          ? {
+              ...row,
+              body: row.body.replace(
+                OLD_REMINDER_HINT,
+                'Revisa la cuenta de envío en Recordatorios.',
+              ),
+            }
+          : row,
+      ) as unknown as FeedItem[],
       nextCursor,
     };
   });

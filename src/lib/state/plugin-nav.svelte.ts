@@ -58,8 +58,13 @@ export function isChannelOff(channel: string): boolean {
   return plugin !== undefined && isPluginOff(plugin);
 }
 
+/** Off, or no gateway for this view. `null` while unknown: the server decided what it sent. */
+export const whatsappInboxOff = () =>
+  pluginNavState.off &&
+  (pluginNavState.scope?.gatewayId == null || pluginNavState.off.includes('whatsapp'));
+
 export const isInboxKindHidden = (kind: string) =>
-  WHATSAPP_INBOX_KINDS.includes(kind) && isPluginOff('whatsapp');
+  WHATSAPP_INBOX_KINDS.includes(kind) && whatsappInboxOff() === true;
 
 export function samePluginScope(a: PluginNavScope | null, b: PluginNavScope | null): boolean {
   return (

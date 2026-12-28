@@ -8,9 +8,14 @@
   import { Button, Popover, Spinner, Tooltip, iconSizes } from '$lib/components/ui';
   import { conn } from '$lib/state/gateway/connection.svelte';
   import { pulse } from '$lib/state/features/pulse.svelte';
-  import { isInboxKindHidden, isPluginOff } from '$lib/state/plugin-nav.svelte';
-  import { notifications, refreshNotifications } from '$lib/state/features/notifications.svelte';
+  import { isInboxKindHidden, whatsappInboxOff } from '$lib/state/plugin-nav.svelte';
+  import {
+    notifications,
+    recountAfterWhatsAppSwitch,
+    refreshNotifications,
+  } from '$lib/state/features/notifications.svelte';
   import { kindLabel, timeAgo } from '$lib/inbox/feed';
+  import { AsyncBoundary } from '$lib/components/ui/foundations';
   import PulseReceipt from '$lib/components/pulse/PulseReceipt.svelte';
   import { tryUseActions } from '$lib/services/actions/context';
   const actions = tryUseActions();
@@ -48,6 +53,8 @@
   let refreshGeneration = 0;
   let requests = $state<PendingRequest[]>([]);
   let inboxRows = $state<InboxRow[]>([]);
+  let inboxFailed = $state(false);
+  let inboxRead = 0;
   const shownRows = $derived(inboxRows.filter((row) => !isInboxKindHidden(row.kind)));
   let loading = $state(false);
   let pulseBusyId = $state<string | null>(null);
@@ -77,15 +84,18 @@
     }
   }
 
-  async function fetchInboxRows(generation = refreshGeneration) {
+  /** The latest read wins; a failed one keeps the rows and is repeated after the next count. */
+  async function fetchInboxRows() {
+    const read = ++inboxRead;
     try {
       const res = await fetch('/api/inbox?limit=8');
-      if (res.ok) {
-        const data = await res.json();
-        if (generation === refreshGeneration) inboxRows = data.items ?? [];
-      }
+      if (!res.ok) throw new Error('inbox_unavailable');
+      const data = await res.json();
+      if (read !== inboxRead) return;
+      inboxRows = data.items ?? [];
+      inboxFailed = false;
     } catch {
-      // silent — the inbox section just stays empty this open
+      if (read === inboxRead) inboxFailed = true;
     }
   }
 
@@ -110,8 +120,7 @@
 
   async function markAllRead() {
     await fetch('/api/inbox/read-all', { method: 'POST' });
-    const now = new Date().toISOString();
-    for (const row of inboxRows) row.readAt ??= now;
+    void fetchInboxRows();
     void refreshNotifications();
   }
 
@@ -140,7 +149,9 @@
     const generation = ++refreshGeneration;
     untrack(() => {
       requests = [];
+      inboxRead++;
       inboxRows = [];
+      inboxFailed = false;
       pulseBusyId = null;
       if (!isOpen) {
         loading = false;
@@ -148,19 +159,24 @@
       }
       if (reviewAllowed) void fetchRequests(generation);
       else loading = false;
-      void fetchInboxRows(generation);
+      void fetchInboxRows();
       if (pulseAllowed) void pulse.refresh();
       void refreshNotifications();
     });
   });
 
-  // The badge counts WhatsApp notices only while the plugin is on: recount when that flips.
-  let whatsappWasOff: boolean | undefined;
+  let whatsappWasOff = whatsappInboxOff();
   $effect(() => {
-    const off = isPluginOff('whatsapp');
-    if (whatsappWasOff !== undefined && whatsappWasOff !== off)
-      untrack(() => void refreshNotifications());
+    const off = whatsappInboxOff();
+    if (off === whatsappWasOff) return;
     whatsappWasOff = off;
+    untrack(() => {
+      if (open) void fetchInboxRows();
+      void recountAfterWhatsAppSwitch();
+    });
+  });
+  $effect(() => {
+    if (notifications.lastFetched) untrack(() => inboxFailed && open && void fetchInboxRows());
   });
 
   // Belt-and-suspenders close: the Popover already dismisses on outside
@@ -267,6 +283,8 @@
       <div class="flex items-center justify-center py-8">
         <Spinner size="md" />
       </div>
+    {:else if total === 0 && inboxFailed}
+      <AsyncBoundary compact state={{ kind: 'error', retry: fetchInboxRows }} />
     {:else if total === 0}
       <div class="flex flex-col items-center justify-center py-8 gap-2 text-muted-foreground">
         <Bell size={24} class="opacity-40" />

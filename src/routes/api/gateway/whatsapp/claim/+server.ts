@@ -22,7 +22,8 @@ type CoreDb = ReturnType<typeof getCoreDb>;
 const OTHER_ORG = { claimed: false, holder: { gateway: 'another organization', accountId: '' } };
 
 /** One inbox alert per side of a refused cross-org claim. Never throws. Hand it to `waitUntil`:
- *  the gateway gives up after 5 s and then starts the number anyway, so the refusal never waits. */
+ *  the gateway gives up after 5 s and then starts the number anyway, so the refusal never waits.
+ *  Best effort: the writes can share one database connection, so a stuck one can hold the other. */
 async function alertRefusedClaim(
   db: CoreDb,
   claim: {

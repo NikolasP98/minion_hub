@@ -8,10 +8,10 @@
   import { tryUseActions } from '$lib/services/actions/context';
   import PulseReceipt from '$lib/components/pulse/PulseReceipt.svelte';
   import { invalidate } from '$app/navigation';
-  import { refreshNotifications } from '$lib/state/features/notifications.svelte';
+  import { notifications, refreshNotifications } from '$lib/state/features/notifications.svelte';
   import { conn } from '$lib/state/gateway/connection.svelte';
   import { pulse } from '$lib/state/features/pulse.svelte';
-  import { isInboxKindHidden } from '$lib/state/plugin-nav.svelte';
+  import { isInboxKindHidden, whatsappInboxOff } from '$lib/state/plugin-nav.svelte';
   import { toastPromise } from '$lib/state/ui/toast.svelte';
   import { dayGroupLabel, groupByDay, kindLabel, timeAgo } from '$lib/inbox/feed';
   import { Bell, Check, CheckCheck, Megaphone, Sun, X } from 'lucide-svelte';
@@ -72,15 +72,36 @@
   const groups = $derived(groupByDay(visibleInbox));
   const requestCount = $derived(data.requests.length + data.pulseProposals.length);
 
+  let inboxFailed = $state(false);
+  let inboxRead = 0;
+  /** The latest read wins; a failed one keeps the rows and is repeated after the next count. */
   async function refetchInbox() {
-    const params = new URLSearchParams();
+    const read = ++inboxRead;
+    // As many rows as the page load, so a refetch never shortens the list.
+    const params = new URLSearchParams({ limit: '50' });
     if (showResolved) params.set('includeResolved', '1');
-    const res = await fetch(`/api/inbox?${params.toString()}`);
-    if (res.ok) {
+    try {
+      const res = await fetch(`/api/inbox?${params.toString()}`);
+      if (!res.ok) throw new Error('inbox_unavailable');
       const body = await res.json();
+      if (read !== inboxRead) return;
       inboxItems = body.items ?? [];
+      inboxFailed = false;
+    } catch {
+      if (read === inboxRead) inboxFailed = true;
     }
   }
+  // The shell recounts the badge on the same change.
+  let whatsappWasOff = whatsappInboxOff();
+  $effect(() => {
+    const off = whatsappInboxOff();
+    if (off === whatsappWasOff) return;
+    whatsappWasOff = off;
+    untrack(() => void refetchInbox());
+  });
+  $effect(() => {
+    if (notifications.lastFetched) untrack(() => inboxFailed && void refetchInbox());
+  });
 
   async function markInboxRead(item: InboxItem) {
     if (item.readAt) return;
@@ -106,7 +127,7 @@
     inboxBusyId = item.id;
     try {
       await fetch(`/api/inbox/${item.id}/dismiss`, { method: 'POST' });
-      inboxItems = inboxItems.filter((i) => i.id !== item.id);
+      await refetchInbox();
       refreshNotifications();
     } finally {
       inboxBusyId = null;
@@ -240,13 +261,15 @@
     </div>
 
     <AsyncBoundary
-      state={visibleInbox.length === 0
-        ? {
-            kind: 'empty',
-            title: m.inbox_allCaughtUp(),
-            description: m.inbox_empty(),
-          }
-        : { kind: 'ready' }}
+      state={visibleInbox.length > 0
+        ? { kind: 'ready' }
+        : inboxFailed
+          ? { kind: 'error', retry: refetchInbox }
+          : {
+              kind: 'empty',
+              title: m.inbox_allCaughtUp(),
+              description: m.inbox_empty(),
+            }}
     >
       {#each groups as group (group.group)}
         <section class="inbox-group" aria-label={dayGroupLabel(group.group)}>

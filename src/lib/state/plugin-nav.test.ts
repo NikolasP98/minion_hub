@@ -45,16 +45,18 @@ describe('Spec 208 plugin refresh scope', () => {
     vi.useRealTimers();
   });
 
-  it('hides only the WhatsApp Inbox kinds, while WhatsApp is off or unknown', () => {
+  it('hides only the WhatsApp Inbox kinds, while WhatsApp is off or the view has no gateway', () => {
     const hidden = () =>
       ['channel.whatsapp_logged_out', 'stock.low'].map((kind) => nav.isInboxKindHidden(kind));
-    for (const [off, expected] of [
-      [null, true],
-      [['whatsapp'], true],
-      [['telegram'], false],
+    for (const [gatewayId, off, expected] of [
+      ['gw-1', null, false],
+      ['gw-1', ['whatsapp'], true],
+      ['gw-1', ['telegram'], false],
+      [null, [], true],
+      [null, null, false],
     ] as const) {
       nav.resetPluginNav();
-      nav.seedPluginNav(scope, off, { crmView: true, simulation: false });
+      nav.seedPluginNav({ ...scope, gatewayId }, off, { crmView: true, simulation: false });
       expect(hidden()).toEqual([expected, false]);
     }
   });
