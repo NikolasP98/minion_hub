@@ -27,6 +27,7 @@
   import { createAutosave } from '$lib/records/autosave.svelte';
   import { createSaveStatus } from '$lib/records/save-status.svelte';
   import { fetchJson } from '$lib/api/fetch-json';
+  import { VOID_WINDOW_DAYS_MAX } from '$lib/pos/void-window';
   import { tryUseActions } from '$lib/services/actions/context';
   import SaveIndicator from '$lib/records/SaveIndicator.svelte';
 
@@ -211,6 +212,37 @@
       correctionWindowError = error instanceof Error ? error.message : m.sched_write_failed();
     } finally {
       correctionWindowBusy = false;
+    }
+  }
+
+  // Days back a sale can be voided from its own page: same shape as the window above.
+  let voidDaysDraft = $state('');
+  let voidDaysBusy = $state(false);
+  let voidDaysError = $state<string | null>(null);
+  const voidDaysValue = $derived(/^\d{1,3}$/.test(voidDaysDraft) ? Number(voidDaysDraft) : null);
+  const voidDaysValid = $derived(voidDaysValue !== null && voidDaysValue <= VOID_WINDOW_DAYS_MAX);
+  $effect(() => {
+    voidDaysDraft = String(data.settings.voidWindowDays);
+  });
+  async function saveVoidDays() {
+    if (!voidDaysValid || voidDaysBusy) return;
+    voidDaysBusy = true;
+    voidDaysError = null;
+    try {
+      const result = await fetchJson<{ settings: PageData['settings'] }>('/api/pos/settings', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          voidWindowDays: voidDaysValue,
+          expectedUpdatedAt: settingsUpdatedAt,
+        }),
+      });
+      settingsUpdatedAt = result.settings.updatedAt;
+      await invalidate('pos:settings');
+    } catch (error) {
+      voidDaysError = error instanceof Error ? error.message : m.sched_write_failed();
+    } finally {
+      voidDaysBusy = false;
     }
   }
 
@@ -563,6 +595,36 @@
         {/if}
       </div>
       {#if correctionWindowError}<p role="alert" class="err-msg">{correctionWindowError}</p>{/if}
+    </section>
+
+    <section class="card max-w-4xl req-card">
+      <header class="card-h">
+        <span>{m.pos_sale_void_window()}</span>
+      </header>
+      <p class="t-caption">{m.pos_sale_void_window_help()}</p>
+      <div class="flex flex-wrap items-center gap-2">
+        <Input
+          inputmode="numeric"
+          maxlength={3}
+          aria-label={m.pos_sale_void_window()}
+          aria-invalid={!voidDaysValid}
+          bind:value={voidDaysDraft}
+          disabled={!canManage || voidDaysBusy}
+        />
+        {#if canManage}
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label={`${m.common_save()}: ${m.pos_sale_void_window()}`}
+            loading={voidDaysBusy}
+            disabled={voidDaysBusy ||
+              !voidDaysValid ||
+              voidDaysValue === data.settings.voidWindowDays}
+            onclick={saveVoidDays}>{m.common_save()}</Button
+          >
+        {/if}
+      </div>
+      {#if voidDaysError}<p role="alert" class="err-msg">{voidDaysError}</p>{/if}
     </section>
 
     <section class="card max-w-4xl req-card">

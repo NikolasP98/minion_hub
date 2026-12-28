@@ -74,6 +74,17 @@ const data = {
   shiftStatus: 'open',
   periodLocked: false,
   emissionMode: 'off',
+  voidedByName: null,
+  saleVoid: {
+    windowDays: 7,
+    lastDay: '2026-11-21',
+    tooOld: false,
+    taxDocument: null,
+    money: [],
+    creditUsed: 0,
+    creditMismatch: false,
+    appointments: [],
+  },
   createdByName: null,
   invoiceId: null,
 } as unknown as ComponentProps<typeof Ticket>['data'];

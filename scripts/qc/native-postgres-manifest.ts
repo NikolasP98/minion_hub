@@ -806,6 +806,33 @@ export const NATIVE_POSTGRES_MANIFEST = {
   ],
   'qa-native': [
     {
+      file: 'src/server/services/pos-void-sale.sql.integration.test.ts',
+      minimumAssertions: 21,
+      requiredBehaviors: [
+        'void a sale from its page saves the trimmed reason with the sale, who and when, and returns stock and cash once',
+        'void a sale from its page refuses a missing, blank or too long reason',
+        'void a sale from its page never set means 7 days: until the end of the seventh day after the sale in the org time zone',
+        'void a sale from its page counts the days in the time zone of the organization, not of the server',
+        'void a sale from its page zero days allows only sales of today',
+        'void a sale from its page the first setting an organization ever saves can be the days',
+        'void a sale from its page the setting belongs to one organization, keeps other settings and refuses values out of range',
+        'void a sale from its page a real tax document refuses the void; a test, rejected or failed one does not',
+        'void a sale from its page a closed till keeps its totals: the refund goes into the till open now',
+        'void a sale from its page card and cash go back by the method they came in, and the page names what the till cannot send',
+        'void a sale from its page no refund and store credit move no money out of the till',
+        'void a sale from its page store credit needs a client on the sale',
+        'void a sale from its page a sale paid only with store credit gives it back exactly once',
+        'void a sale from its page a sale paid partly with store credit gives the credit back once and the cash from the till',
+        'void a sale from its page a payment method changed away from store credit allows only a void without refund',
+        'void a sale from its page two people at once: one voids, the other is told it is already void, one refund',
+        'void a sale from its page refuses a sale whose package was already used',
+        'void a sale from its page voiding an instalment makes only that instalment due again',
+        'void a sale from its page refuses a reconciled sale and a sale of a closed month',
+        'void a sale from its page a linked appointment is reported to the page and stays as it is',
+        'void a sale from its page the other screens keep voiding as before: no reason asked, no day limit',
+      ],
+    },
+    {
       file: 'src/server/services/stock-work-recovery.sql.integration.test.ts',
       minimumAssertions: 55,
       requiredBehaviors: [

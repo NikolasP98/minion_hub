@@ -30,6 +30,7 @@
     dispatchSellChargeHandoff,
   } from '$lib/components/pos/sell-charge-handoff';
   import VoidRefundChoice, { type RefundChoice } from '$lib/components/pos/VoidRefundChoice.svelte';
+  import SalePageVoidDialog from '$lib/components/pos/SalePageVoidDialog.svelte';
   import CorrectionFlow from '$lib/components/stock/CorrectionFlow.svelte';
   import { voidRefusalKey } from '$lib/components/scheduling/calendar-context-menu';
   import { bookingHref } from '$lib/components/scheduling/kit/booking-href';
@@ -71,6 +72,10 @@
       !data.periodLocked &&
       (shiftOpen ? canAct('pos', 'edit') : canAct('pos', 'manage')),
   );
+  // ── "Anular venta": managers only, within the organization's days, with a reason ──
+  let voiding = $state(false);
+  const canVoid = $derived(!readOnlyReview && t.status !== 'void' && canAct('pos', 'manage'));
+  const voidReason = $derived((t.metadata as { voidReason?: string } | null)?.voidReason);
   const methodLabel = (id: string) => data.methods.find((x) => x.id === id)?.label ?? id;
   let editing = $state<Payment | null>(null);
   let newMethod = $state('');
@@ -433,6 +438,11 @@
           ? m.pos_ticket_status_voided()
           : m.pos_ticket_status_submitted()}
       </Badge>
+      {#if canVoid}
+        <Button variant="outline" size="sm" type="button" onclick={() => (voiding = true)}
+          >{m.pos_sale_void_action()}</Button
+        >
+      {/if}
     {/snippet}
   </PageHeader>
 
@@ -583,6 +593,29 @@
     </div>
 
     <div class="flex flex-col gap-4">
+      {#if t.status === 'void'}
+        <section class="card">
+          <header class="card-h"><span>{m.pos_sale_void_card()}</span></header>
+          <dl class="kv">
+            {#if data.voidedByName}
+              <div>
+                <dt>{m.pos_sale_void_by()}</dt>
+                <dd>{data.voidedByName}</dd>
+              </div>
+            {/if}
+            <div>
+              <dt>{m.pos_sale_void_at()}</dt>
+              <dd>{stamp(t.voidedAt)}</dd>
+            </div>
+            {#if voidReason}
+              <div>
+                <dt>{m.pos_tender_reason()}</dt>
+                <dd class="reason">{voidReason}</dd>
+              </div>
+            {/if}
+          </dl>
+        </section>
+      {/if}
       <section class="card">
         <header class="card-h"><span>{m.pos_ticket_section_totals()}</span></header>
         <dl class="kv">
@@ -632,6 +665,21 @@
     </div>
   </PageBody>
 </PageShell>
+
+<SalePageVoidDialog
+  bind:open={voiding}
+  ticketId={t.id}
+  humanId={t.humanId}
+  currency={cur}
+  customerName={t.customerName}
+  hasParty={!!t.partyId}
+  periodLocked={data.periodLocked}
+  reconciled={!!t.invoiceProviderRef}
+  hasPlan={data.lines.some((l) => l.planId)}
+  testDocument={data.emissions.some((e) => e.environment === 'beta' && e.status === 'accepted')}
+  saleVoid={data.saleVoid}
+  onchanged={() => invalidate('pos:ticket')}
+/>
 
 <Modal
   dirty={correctionDirty}
@@ -821,6 +869,11 @@
   .kv dd {
     font-variant-numeric: tabular-nums;
     text-align: right;
+  }
+  .reason {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-line;
   }
   .grand {
     font-weight: 600;

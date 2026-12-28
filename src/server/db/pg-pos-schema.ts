@@ -55,6 +55,8 @@ export const posSettings = pgTable('pos_settings', {
    *  daily job closes it at local midnight; `'manual'` = the open/close dialogs. */
   shiftMode: text('shift_mode').notNull().default('manual'),
   serviceCorrectionWindowHours: integer('service_correction_window_hours').notNull().default(24),
+  /** Days back a sale can be voided from its own page; null = never chosen (`$lib/pos/void-window`). */
+  voidWindowDays: integer('void_window_days'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });

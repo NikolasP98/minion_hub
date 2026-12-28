@@ -139,6 +139,7 @@ beforeAll(async () => {
       requirements jsonb NOT NULL DEFAULT '{}',
       shift_mode text NOT NULL DEFAULT 'manual' CHECK (shift_mode IN ('manual','auto')),
       service_correction_window_hours integer NOT NULL DEFAULT 24,
+      void_window_days integer CHECK (void_window_days BETWEEN 0 AND 365),
       created_at timestamptz NOT NULL DEFAULT now(),
       updated_at timestamptz NOT NULL DEFAULT now()
     );

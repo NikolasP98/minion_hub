@@ -268,7 +268,7 @@ export const MATRIX: readonly MatrixEntry[] = [
   {
     id: 'tenancy.org.business.identity-required',
     domain: 'tenancy',
-    why: "pos_settings.requirements.identityDocument='required'",
+    why: "pos_settings.requirements.identityDocument='required', void_window_days=0 (only sales of today)",
   },
   { id: 'tenancy.user.owner', domain: 'tenancy', why: 'system role owner' },
   { id: 'tenancy.user.admin', domain: 'tenancy', why: 'system role admin' },

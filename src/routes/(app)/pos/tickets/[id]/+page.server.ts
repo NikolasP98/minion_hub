@@ -1,7 +1,8 @@
 import { error } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 import { datasetCtx, isDenied } from '$server/auth/dataset-ctx';
-import { getPosSettings, getTicket } from '$server/services/pos.service';
+import { getPosSettings, getTicket, profileNames } from '$server/services/pos.service';
+import { getSaleVoid } from '$server/services/pos/sale-void';
 import { uuidParamOr404 } from '$server/utils/uuid-param';
 
 /**
@@ -24,5 +25,18 @@ export const load: PageServerLoad = async ({ locals, params, depends }) => {
   const methods = settings.methods
     .filter((method) => method.enabled)
     .map((method) => ({ id: method.id, label: method.label }));
-  return { pos: { ...ticket, methods, emissionMode: settings.emission.mode } };
+  const { voidedBy } = ticket.ticket;
+  const [saleVoid, names] = await Promise.all([
+    getSaleVoid(ctx, ticket.ticket),
+    profileNames(ctx, [voidedBy]),
+  ]);
+  return {
+    pos: {
+      ...ticket,
+      methods,
+      emissionMode: settings.emission.mode,
+      saleVoid,
+      voidedByName: voidedBy ? (names[voidedBy] ?? null) : null,
+    },
+  };
 };

@@ -321,9 +321,10 @@ export async function seed(ctx: SeedContext): Promise<void> {
   `;
 
   await sql`
-    insert into pos_settings (org_id, requirements)
-    values (${ORG_IDENTITY_REQUIRED}, ${sql.json({ identityDocument: 'required' })})
-    on conflict (org_id) do update set requirements = excluded.requirements
+    insert into pos_settings (org_id, requirements, void_window_days)
+    values (${ORG_IDENTITY_REQUIRED}, ${sql.json({ identityDocument: 'required' })}, 0)
+    on conflict (org_id) do update set requirements = excluded.requirements,
+      void_window_days = excluded.void_window_days
   `;
 
   await seedOrganizationRoleFixtures(ctx);

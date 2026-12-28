@@ -152,6 +152,7 @@ import {
   clearSaleMarksInTx,
   markedLineIdsInTx,
 } from './pos/sale-appointments';
+import { assertSalePageVoidInTx, checkedVoidReason } from './pos/sale-void';
 import { validateTicketMoney } from './pos/ticket-money';
 export { computeTicketTotals } from './pos/ticket-money';
 import { lockGrantSources, lockPosIdentityShared } from './pos/lock-key';
@@ -3025,15 +3026,21 @@ async function returnSaleStockInTx(
  * be closed (spec 2026-10-13 I5); the refund says where the money went (I4):
  * `cash` (default, the till handed it back) → one negative `pos_payments` row per original
  * method in the ACTOR's open shift; `credit` → a `pos_client_ledger` refund
- * row for the ticket's party; `none` → nothing.
+ * row for the ticket's party; `none` → nothing. `salePage` = voided from the page
+ * of the sale: a reason is required and `assertSalePageVoidInTx` adds its refusals
+ * (the organization's day limit, a real tax document, store credit).
  */
+// TODO(handoff): the other screens that void a sale send neither a reason nor `salePage`, so the day
+// limit does not reach them. Owner decision, see minion-meta
+// proposals/2026-12-27-hub-void-from-sale-page-open-ends.md.
 export async function voidTicket(
   ctx: CoreCtx,
   id: string,
   actor: Actor,
-  opts: { refund?: VoidRefund } = {},
+  opts: { refund?: VoidRefund; reason?: string; salePage?: boolean } = {},
 ): Promise<PosTicket> {
   const refund = opts.refund ?? 'cash';
+  const voidReason = checkedVoidReason(opts.reason, Boolean(opts.salePage));
   const ticket = await loadTicketRow(ctx, id);
   if (!ticket) throw new PosError('ticket not found', 'not_found');
   id = ticket.id; // the stored spelling: stock work and stock entries compare it as text
@@ -3119,6 +3126,13 @@ export async function voidTicket(
     // Again, now that nothing can change: the month may have closed, or the invoice arrived, while this waited.
     if (locked.periodLocked) throw periodClosed();
     if (locked.invoiceProviderRef) throw reconciled();
+    if (opts.salePage)
+      await assertSalePageVoidInTx(
+        tx,
+        ctx.tenantId,
+        { id, submittedAt: ticket.submittedAt },
+        refund,
+      );
     const shift =
       refund === 'cash'
         ? await lockedOpenShiftInTx(tx, ctx.tenantId, actor.id, shiftSettings)
@@ -3273,6 +3287,11 @@ export async function voidTicket(
         voidedBy: actor.id,
         // Null clears an earlier shortage: nothing is missing from a sale that was undone.
         stockWarning,
+        ...(voidReason
+          ? {
+              metadata: sql`coalesce(${posTickets.metadata}, '{}'::jsonb) || jsonb_build_object('voidReason', ${voidReason}::text)`,
+            }
+          : {}),
       })
       .where(
         and(

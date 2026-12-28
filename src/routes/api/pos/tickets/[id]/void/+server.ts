@@ -9,9 +9,14 @@ import { voidTicket } from '$server/services/pos.service';
 import { handlePosError } from '../../../_errors';
 
 /** `refund` says where the money went (spec 2026-10-13 I4); absent = cash. */
-const postSchema = z.object({ refund: z.enum(['cash', 'credit', 'none']).optional() });
+const postSchema = z.object({
+  refund: z.enum(['cash', 'credit', 'none']).optional(),
+  /** Sent by the page of a sale: the reason and the organization's day limit then apply. */
+  salePage: z.literal(true).optional(),
+  reason: z.string().optional(),
+});
 
-/** POST /api/pos/tickets/:id/void — body `{ refund?: 'cash'|'credit'|'none' }`. */
+/** POST /api/pos/tickets/:id/void — body `{ refund?, salePage?, reason? }`. */
 export const POST: RequestHandler = async ({ locals, params, request }) => {
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401);

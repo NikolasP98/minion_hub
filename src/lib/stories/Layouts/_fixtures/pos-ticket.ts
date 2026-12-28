@@ -86,4 +86,15 @@ export const ticketData = {
     { id: 'card', label: 'Tarjeta' },
   ],
   emissionMode: 'shadow',
+  voidedByName: null,
+  saleVoid: {
+    windowDays: 7,
+    lastDay: '2026-09-17',
+    tooOld: false,
+    taxDocument: null,
+    money: [{ method: 'cash', label: 'Efectivo', amount: 329, drawer: true }],
+    creditUsed: 0,
+    creditMismatch: false,
+    appointments: [],
+  },
 } as unknown as TicketData;
