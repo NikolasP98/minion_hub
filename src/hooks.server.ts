@@ -961,7 +961,9 @@ const poolIdleHoldHandle: Handle = async ({ event, resolve }) => {
  * (`$lib/shell/screen-cache.ts`) stores and serves copies only under that server-asserted owner.
  */
 const screenOwnerHandle: Handle = async ({ event, resolve }) => {
-  const response = await resolve(event, { transformPageChunk: ({ html }) => switchBootData(html) });
+  const response = await resolve(event, {
+    transformPageChunk: ({ html }) => switchBootData(html, event.route.id),
+  });
   const user = event.locals.user;
   const orgId = event.locals.tenantCtx?.tenantId;
   if (!event.isDataRequest || !user || !orgId || !event.route.id) return response;
