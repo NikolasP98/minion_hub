@@ -187,6 +187,9 @@ jobs:
       - name: Migration expand-then-contract check (contract-step label to allow)
         run: bun scripts/qa/check-migration-compat.ts --base 'HEAD^1'
 
+      - name: Published migration immutability fixtures
+        run: bash scripts/qa/test-published-migrations.sh
+
   crm-deposit-rule-postgres:
     runs-on: ubuntu-latest
     services:
