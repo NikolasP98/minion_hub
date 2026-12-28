@@ -11,7 +11,7 @@ import { setContactCustomField, type JsonValue } from './crm-contacts.service';
 import { getOpenRouterModel } from '$server/llm';
 import { DEFAULT_AI_MODEL } from '$server/default-ai-model';
 import { depositMatchSql, depositSortKeySql, notDepositMatchSql } from './crm-deposit-rule';
-import { resolveDepositRule } from './crm-settings.service';
+import { resolveBusinessContext, resolveDepositRule } from './crm-settings.service';
 
 const milestoneItemSchema = z.object({
   label: z.string(),
@@ -211,7 +211,7 @@ export async function contactJourney(
 /**
  * AI pass: read recent message context + the deterministic events and ask the
  * model for ADDITIONAL inferred milestones the structured data can't express
- * (e.g. "Asked about Botox pricing", "Visited the clinic"). Stored as type 'ai'
+ * (e.g. "Asked about prices", "Visited the office"). Stored as type 'ai'
  * on custom_fields._journey. Best-effort; returns the merged journey.
  */
 export async function analyzeJourney(ctx: CoreCtx, contactId: string): Promise<Milestone[]> {
@@ -240,11 +240,12 @@ export async function analyzeJourney(ctx: CoreCtx, contactId: string): Promise<M
     .reverse()
     .map(
       (m) =>
-        `${(m.at ?? '').slice(0, 10)} ${m.direction === 'inbound' ? 'CLIENT' : 'CLINIC'}: ${m.content.replace(/\n/g, ' ')}`,
+        `${(m.at ?? '').slice(0, 10)} ${m.direction === 'inbound' ? 'CLIENT' : 'BUSINESS'}: ${m.content.replace(/\n/g, ' ')}`,
     )
     .join('\n');
 
-  const prompt = `You build a CUSTOMER JOURNEY for a Peruvian aesthetics clinic (messages mostly Spanish). From the conversation, extract up to 6 concrete MILESTONES that are NOT already in the known events — things like an inquiry about a treatment, a price negotiation, a no-show, a visit, a complaint, or strong purchase intent. Each milestone: a short ENGLISH label (≤5 words) and the ISO date (YYYY-MM-DD) it happened.
+  const business = await resolveBusinessContext(ctx);
+  const prompt = `You build a CUSTOMER JOURNEY for a client of ${business}. From the conversation, extract up to 6 concrete MILESTONES that are NOT already in the known events — things like an inquiry about a product or service, a price negotiation, a no-show, a visit, a complaint, or strong purchase intent. Each milestone: a short ENGLISH label (≤5 words) and the ISO date (YYYY-MM-DD) it happened.
 
 Known events (do NOT repeat these):
 ${eventsCtx || '(none)'}
@@ -252,7 +253,7 @@ ${eventsCtx || '(none)'}
 Conversation (oldest→newest):
 ${convo}
 
-Return ONLY a JSON array: [{"label":"Asked about Botox","at":"2026-05-01","detail":"price inquiry"}]. No prose. If nothing new, return [].`;
+Return ONLY a JSON array: [{"label":"Asked about prices","at":"2026-05-01","detail":"price inquiry"}]. No prose. If nothing new, return [].`;
 
   let aiMilestones: Milestone[] = [];
   try {

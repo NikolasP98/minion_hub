@@ -46,9 +46,10 @@ export const ROUTE_CONTRACT_EXPECTATIONS = Object.freeze({
   // /channels/whatsapp and /channels/whatsapp/diagnostics added (spec 168 S1 — the hub-native
   // WhatsApp chat; the plugin control center moved under it) — 2 more screens+endpoints.
   // /home/pages and /home/pages/[id] (spec 164) — 2 screens and a seeded detail fixture.
-  endpoints: 173,
+  // /finances/result added (spec 214 — costs and the real result) — 1 more screen+endpoint.
+  endpoints: 174,
   // /scheduling/resources became a redirect to /team (hub-team-hr-module spec S4).
-  screens: 162,
+  screens: 163,
   redirects: 11,
   fixtures: 31,
   viewports: ['compact', 'medium', 'wide'] as const,

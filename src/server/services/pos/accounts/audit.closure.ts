@@ -603,6 +603,8 @@ const STOCK_CAP = 1000;
  * Stock source evidence for one pair (R6 decision IR-08): entries by the ticket's stock_entry_id or metadata.sourceId
  * equal to the ticket/booking id, ledger rows by those entries, accruals by (source, source_id). Reads nothing and
  * reports `unavailable` when the caller lacks enabled stock + stock:view + unrestricted scope.
+ * The evidence fingerprint intentionally contains identities, quantities and lifecycle only. A cost-only
+ * operational restatement must not change this facet or the financial closure/export contract.
  */
 export async function loadAuditStockFacet(
   tx: CoreTx,

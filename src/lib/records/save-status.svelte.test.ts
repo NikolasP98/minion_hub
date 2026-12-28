@@ -232,3 +232,42 @@ it('hides the retired runtime indicator and fences its response and retry', asyn
   await status.run(async () => undefined);
   expect(status.status).toBe('saved');
 });
+
+it('a run retired while queued sends its retired write in its slot, without touching the status', async () => {
+  const status = createSaveStatus();
+  let releaseFirst!: () => void;
+  const order: string[] = [];
+  const first = status.run(
+    () => new Promise<void>((resolve) => (releaseFirst = () => (order.push('first'), resolve()))),
+  );
+  await new Promise((r) => setTimeout(r, 0)); // first's fn is in flight
+  const fn = vi.fn(async () => undefined);
+  const retired = vi.fn(async () => void order.push('retired'));
+  const queued = status.run(fn, { retired });
+  status.reset();
+  const next = status.run(async () => void order.push('next'));
+  const outcomes = Promise.allSettled([first, queued]);
+  releaseFirst();
+  await next;
+  const [firstOutcome, queuedOutcome] = await outcomes;
+  expect(firstOutcome).toMatchObject({ status: 'rejected' }); // finished after its context left
+  expect(queuedOutcome).toMatchObject({ status: 'rejected' });
+  expect(fn).not.toHaveBeenCalled();
+  expect(order).toEqual(['first', 'retired', 'next']);
+  expect(status.status).toBe('saved'); // only the current run speaks
+
+  const failing = createSaveStatus();
+  let release!: () => void;
+  void failing.run(() => new Promise<void>((r) => (release = r))).catch(() => {});
+  await new Promise((r) => setTimeout(r, 0));
+  const lost = failing.run(fn, {
+    retired: async () => {
+      throw new MutationRejected(422, 'refused');
+    },
+  });
+  const lostOutcome = expect(lost).rejects.toThrow('refused');
+  failing.reset();
+  release();
+  await lostOutcome;
+  expect(failing.status).toBe('idle');
+});

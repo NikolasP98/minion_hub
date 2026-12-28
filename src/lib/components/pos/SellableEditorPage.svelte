@@ -17,6 +17,7 @@
   import { createSaveStatus } from '$lib/records/save-status.svelte';
   import { requireOk } from '$lib/services/actions/mutations';
   import SaveIndicator from '$lib/records/SaveIndicator.svelte';
+  import { createSellableAutosave } from './sellable-autosave.svelte';
 
   let {
     stockEnabled,
@@ -43,6 +44,10 @@
   // One save-status per open record: reuse the peek's shared indicator when
   // embedded, otherwise own one (bare-page render, e.g. deep link/expand).
   const saveStatus = peekSaveStatus() ?? createSaveStatus();
+  const autosave = createSellableAutosave(
+    () => saveStatus,
+    () => editing,
+  );
   let attachmentsRefreshKey = $state(0);
 
   function returnToCatalog() {
@@ -90,20 +95,15 @@
   function cancelTitleEdit() {
     titleEditing = false;
   }
-  async function commitTitleEdit() {
+  function commitTitleEdit() {
     if (!editing) return;
     titleEditing = false;
     const trimmed = titleDraft.trim();
     if (!trimmed || trimmed === displayName) return;
     const productId = editing.productId;
+    // saveStatus surfaces an error + Retry; the typed value stays visible.
+    autosave(() => saveName(productId, trimmed));
     displayName = trimmed;
-    try {
-      await saveStatus.run(() => saveName(productId, trimmed), {
-        isCurrent: () => editing?.productId === productId,
-      });
-    } catch {
-      // saveStatus surfaces the error + Retry — the typed value stays visible.
-    }
   }
   async function saveName(productId: string, value: string): Promise<void> {
     const res = await fetch(`/api/pos/sellables/${productId}`, {

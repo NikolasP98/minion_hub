@@ -26,6 +26,7 @@ vi.mock('$server/services/rbac.service', () => ({
 
 import { POST } from './[id]/+server';
 import { GET as gatewayPages } from '../gateway/pages/+server';
+import { HUB_ROUTE_MAP, HUB_NOTABLE_PARAMS } from '../gateway/_shared/hub-route-map';
 import { actions, load as collection } from '../../(app)/home/pages/+page.server';
 import { load as loadPage } from '../../(app)/home/pages/[id]/+page.server';
 import { load as loadLegacy } from '../../(app)/sandbox/+page.server';
@@ -91,10 +92,23 @@ describe('custom-page routes through actual storage/compiler functions', () => {
     await expect(
       collection({ locals: actor } as unknown as Parameters<typeof collection>[0]),
     ).rejects.toMatchObject({ status: 404 });
+    await expect(
+      loadPage({ locals: actor, params: { id } } as unknown as Parameters<typeof loadPage>[0]),
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(
+      actions.default({ locals: actor } as unknown as Parameters<typeof actions.default>[0]),
+    ).rejects.toMatchObject({ status: 404 });
+    expect(mocks.guard).not.toHaveBeenCalled();
     expect(mocks.ctx).not.toHaveBeenCalled();
     expect(mocks.execute).not.toHaveBeenCalled();
     const gateway = await gatewayPages({} as Parameters<typeof gatewayPages>[0]);
     const listing = await gateway.json();
+    expect(listing).toEqual({
+      pages: HUB_ROUTE_MAP.filter(([path]) => path !== '/home/pages').map(
+        ([route, description]) => ({ route, description }),
+      ),
+      notableParams: HUB_NOTABLE_PARAMS,
+    });
     expect(listing.pages).toEqual(
       expect.arrayContaining([expect.objectContaining({ route: '/sandbox' })]),
     );

@@ -218,12 +218,14 @@ export async function planBookingCorrectionStockInTx(
   const second = replacement ? await readBookingStock(tx, ctx, replacement) : null;
   const targetBefore = second ?? first;
   // A stale, post-commit checkout or completion must not bring back a released reservation.
-  const recipe = await planBookingReservationInTx(tx, ctx, {
+  const reservation = await planBookingReservationInTx(tx, ctx, {
     bookingId: keep.id,
     productId: target.productId,
     warehouseId: targetBefore.warehouse,
     recipeAnswers: input.recipeAnswers,
   });
+  // The preview and its hash show the recipe only: a new movement alone must not make them stale.
+  const recipe = reservation.map(({ ledgerPosition: _internal, ...row }) => row);
   const action = planCorrectionStock({
     mode,
     completed: original.status === 'completed',
@@ -290,6 +292,7 @@ export async function planBookingCorrectionStockInTx(
     first,
     second,
     recipe,
+    reservation,
     keep,
     target,
     snapshot: { first: first.snapshot, second: second?.snapshot ?? null, recipe, bins },
@@ -304,7 +307,7 @@ export async function applyBookingCorrectionStockInTx(
   actor: Actor,
 ) {
   assertStockWriteGuard(tx, ctx, guard);
-  const { action, first, second, keep, recipe, target } = input;
+  const { action, first, second, keep, recipe, reservation, target } = input;
   if (action.reverse) await cancelEntryInTx(tx, ctx, guard, action.reverse, actor);
   const orgId = ctx.tenantId;
   const now = new Date();
@@ -343,7 +346,7 @@ export async function applyBookingCorrectionStockInTx(
     ctx,
     guard,
     keep.id,
-    recipe,
+    reservation,
     {
       archiveReleasedOverlap: true,
     },

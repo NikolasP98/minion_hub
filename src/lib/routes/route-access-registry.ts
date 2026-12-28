@@ -125,6 +125,8 @@ export const ROUTE_ACCESS_POLICY_OVERRIDES: Readonly<Record<string, RouteAccessP
   '/cloud/settings': 'org-capability:workspace:manage',
   '/cloud/terminal': 'org-capability:workspace:edit',
   '/config': 'capability:config.editor',
+  // Holds salaries: `finance:view` (default staff) is not enough (spec 214).
+  '/finances/result': 'org-capability:finance:manage',
   '/killswitches': 'capability:killswitches.view',
   '/notifications': 'role:admin',
   '/orgs': 'capability:orgs.all',

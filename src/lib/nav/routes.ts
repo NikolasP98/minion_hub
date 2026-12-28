@@ -34,6 +34,7 @@ import {
 } from 'lucide-svelte';
 import type { ComponentType, SvelteComponent } from 'svelte';
 import * as m from '$lib/paraglide/messages';
+import { customPagesEnabled, isCustomPagePath } from '$lib/custom-pages/availability';
 
 // lucide-svelte still ships legacy SvelteComponentTyped types; widen for Svelte 5.
 export type LucideIcon = ComponentType<SvelteComponent<{ size?: number | string; class?: string }>>;
@@ -77,7 +78,6 @@ export const SECTION_META: Record<
 export const SECTION_ORDER: SectionId[] = ['organization', 'agents'];
 
 const startsWith = (prefix: string) => (p: string) => p.startsWith(prefix);
-const customPages = (p: string) => p === '/home/pages' || p.startsWith('/home/pages/');
 
 export const ROUTES: RouteMeta[] = [
   {
@@ -96,7 +96,7 @@ export const ROUTES: RouteMeta[] = [
     path: '/home',
     title: () => m.nav_home(),
     icon: Home,
-    matcher: (p) => (p === '/home' || p.startsWith('/home/')) && !customPages(p),
+    matcher: (p) => (p === '/home' || p.startsWith('/home/')) && !isCustomPagePath(p),
     section: 'organization',
     inNav: true,
     inPalette: true,
@@ -140,7 +140,7 @@ export const ROUTES: RouteMeta[] = [
     path: '/home/pages',
     title: () => m.custom_pages_title(),
     icon: LayoutDashboard,
-    matcher: customPages,
+    matcher: isCustomPagePath,
     section: 'organization',
     inNav: true,
     inPalette: true,
@@ -384,5 +384,9 @@ export function routeTitle(pathname: string): string | null {
 
 /** Routes exposed as palette "page" commands, in registry order. */
 export function palettePageRoutes(): RouteMeta[] {
-  return ROUTES.filter((r) => r.inPalette);
+  return ROUTES.filter((r) => r.inPalette && routeIsAvailable(r));
+}
+
+export function routeIsAvailable(route: RouteMeta): boolean {
+  return !isCustomPagePath(route.path) || customPagesEnabled();
 }
