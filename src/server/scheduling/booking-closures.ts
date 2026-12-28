@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, lt, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, lt } from 'drizzle-orm';
 import { schedClosures } from '$server/db/pg-scheduling-schema';
 import type { CoreTx } from '$server/db/with-org-core';
 import { overlappingClosures, type TimeWindow } from './slots';
@@ -22,7 +22,7 @@ export async function loadAgendaClosures(tx: CoreTx, orgId: string, from: Date, 
     .orderBy(asc(schedClosures.startsAt), asc(schedClosures.id));
 }
 
-type AgendaClosure = Awaited<ReturnType<typeof loadAgendaClosures>>[number];
+export type AgendaClosure = Awaited<ReturnType<typeof loadAgendaClosures>>[number];
 
 export class BookingClosedError extends Error {
   readonly code = 'agenda_closed';
@@ -39,26 +39,13 @@ export interface ClosureConfirmation {
   confirmedClosureIds?: readonly string[];
 }
 
-/** Booking writes share this lock. Closing and reopening take it exclusively,
- * so the closure query and the booking commit have a consistent order. */
-export async function lockAgendaClosures(tx: CoreTx, orgId: string, exclusive = false) {
-  const key = sql`hashtextextended(${`minion:sched-agenda-closures:v1:${orgId}`}::text, 0)`;
-  await tx.execute(
-    exclusive
-      ? sql`select pg_advisory_xact_lock(${key})`
-      : sql`select pg_advisory_xact_lock_shared(${key})`,
-  );
-}
-
 export async function checkAgendaPlacement(
   tx: CoreTx,
   orgId: string,
   windows: readonly TimeWindow[],
   confirmation: ClosureConfirmation = {},
-  write = true,
 ) {
   if (!windows.length) return;
-  if (write) await lockAgendaClosures(tx, orgId);
   const from = new Date(Math.min(...windows.map(({ start }) => start.getTime())));
   const to = new Date(Math.max(...windows.map(({ end }) => end.getTime())));
   const closures = await loadAgendaClosures(tx, orgId, from, to);

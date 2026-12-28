@@ -1031,7 +1031,7 @@ export function financeSummary(
           voidCount: voids,
           currency: r.currency != null ? String(r.currency) : 'PEN',
           // Field-level: set true by maskFinanceSummary when cost/margin redacted.
-          sensitiveMasked: false,
+          sensitiveMasked: false as const,
         };
       }),
   );
@@ -1040,22 +1040,21 @@ export function financeSummary(
 export type FinanceSummary = Awaited<ReturnType<typeof financeSummary>>;
 
 /**
- * Field-level (Phase 4) redaction of the finance summary: null the cost/margin
- * figures (discount, discount rate, gross) for callers below the finance
- * sensitive field level. Revenue/ticket/client counts stay visible. Applied
- * post-cache so the cache key stays role-agnostic.
+ * Project the summary fields available to the viewer.
  */
-export function maskFinanceSummary(s: FinanceSummary): FinanceSummary {
+export function maskFinanceSummary(s: FinanceSummary) {
   return {
-    ...s,
-    totalGross: 0,
-    totalDiscount: 0,
-    discountRate: 0,
-    // COGS + margin are cost data; tax stays visible (remittance, not margin).
-    totalCogs: 0,
-    netRevenue: 0,
-    marginRate: 0,
-    sensitiveMasked: true,
+    totalNet: s.totalNet,
+    totalTax: s.totalTax,
+    taxRate: s.taxRate,
+    avgTicket: s.avgTicket,
+    invoiceCount: s.invoiceCount,
+    uniqueClients: s.uniqueClients,
+    newClients: s.newClients,
+    voidCount: s.voidCount,
+    voidRate: s.voidRate,
+    currency: s.currency,
+    sensitiveMasked: true as const,
   };
 }
 
@@ -1142,17 +1141,22 @@ export function revenueSeries(
   );
 }
 
-export function topProducts(ctx: CoreCtx, p: Period, opts: { limit?: number } = {}) {
+export function topProducts(
+  ctx: CoreCtx,
+  p: Period,
+  opts: { limit?: number; quantityOnly?: boolean } = {},
+) {
   const limit = opts.limit ?? 15;
+  const quantityOnly = opts.quantityOnly ?? false;
   return cached(
-    ck(ctx.tenantId, `products-${limit}`, p),
+    ck(ctx.tenantId, `products-${quantityOnly ? 'quantity-' : ''}${limit}`, p),
     { ttl: '2m', swr: '30s', tags: ctags(ctx.tenantId) },
     () =>
       withOrgCore(ctx, async (tx) => {
         const rows = (await tx.execute(sql`
         select max(ii.product_id::text) product_id, max(ii.code) code,
                coalesce(max(p.name), max(ii.description)) name,
-               coalesce(sum(ii.total::numeric), 0)::float8 revenue,
+               ${quantityOnly ? sql`0::float8` : sql`coalesce(sum(ii.total::numeric), 0)::float8`} revenue,
                coalesce(sum(ii.quantity::numeric), 0)::float8 qty,
                count(*)::int lines
         from fin_invoice_items ii
@@ -1162,7 +1166,7 @@ export function topProducts(ctx: CoreCtx, p: Period, opts: { limit?: number } = 
           and inv.status is distinct from 'void'
           and (ii.product_id is not null or ii.code is not null)
         group by coalesce(ii.product_id::text, ii.code)
-        order by revenue desc
+        order by ${quantityOnly ? sql`qty` : sql`revenue`} desc
         limit ${limit}
       `)) as unknown as Array<Record<string, unknown>>;
         return rows.map((r) => ({

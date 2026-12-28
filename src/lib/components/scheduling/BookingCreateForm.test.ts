@@ -63,6 +63,57 @@ function slotResponse() {
 }
 
 describe('BookingCreateForm — submit readiness', () => {
+  it('offers a manual closed time in place and writes it only after the warning', async () => {
+    const closure = {
+      id: 'c1',
+      start: '2026-10-03T14:00:00.000Z',
+      end: '2026-10-03T19:00:00.000Z',
+      reason: 'Studio maintenance',
+    };
+    const writes: Record<string, unknown>[] = [];
+    fetchMock.mockImplementation(async (_input, init) => {
+      if (init?.method !== 'POST')
+        return Response.json({
+          resourceIds: ['r1'],
+          closures: [closure],
+          slots: [{ start: closure.end, end: '2026-10-03T19:30:00.000Z' }],
+        });
+      writes.push(JSON.parse(String(init.body)));
+      return writes.at(-1)?.confirmedClosureIds
+        ? Response.json({ booking: { id: 'b1' } }, { status: 201 })
+        : Response.json({ code: 'agenda_closed', closures: [closure] }, { status: 409 });
+    });
+    const view = render(BookingCreateForm, {
+      props: {
+        eventTypes,
+        contact,
+        resources: [{ id: 'r1', name: 'Fixture staff' }],
+        timeZone: 'America/Lima',
+        mutationScope: 'scheduling:org-1',
+      },
+    });
+    await fireEvent.click(view.getByRole('button', { name: 'Select Consulta' }));
+    expect(await view.findByRole('button', { name: '14:00' })).toBeTruthy();
+    expect(view.queryByRole('button', { name: '10:00' })).toBeNull();
+    expect(view.getByText(/Studio maintenance/)).toBeTruthy();
+    await fireEvent.click(view.getByRole('button', { name: 'Book a closed time' }));
+    await fireEvent.input(view.getByLabelText('Start time'), { target: { value: '10:00' } });
+    await fireEvent.click(view.getByRole('button', { name: 'Confirm booking' }));
+    expect((await view.findByRole('alertdialog')).textContent).toContain('Studio maintenance');
+    expect(writes).toEqual([
+      expect.objectContaining({
+        start: '2026-10-03T15:00:00.000Z',
+        forceResourceId: 'r1',
+        attendeeName: contact.name,
+        eventTypeId: 'e1',
+      }),
+    ]);
+    expect(gotoMock).not.toHaveBeenCalled();
+    await fireEvent.click(view.getByRole('button', { name: 'Continue anyway' }));
+    await waitFor(() => expect(gotoMock).toHaveBeenCalledTimes(1));
+    expect(writes[1]).toEqual({ ...writes[0], confirmedClosureIds: ['c1'] });
+  });
+
   it('keeps one primary write in flight while a slot reload settles', async () => {
     let resolvePost!: (response: Response) => void;
     const post = new Promise<Response>((resolve) => {

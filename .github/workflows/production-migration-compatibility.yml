@@ -1,0 +1,234 @@
+name: Production migration compatibility
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+
+concurrency:
+  group: production-migration-compatibility-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  production-migration-compatibility:
+    name: production-migration-compatibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      deployments: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect migration or compatibility job changes
+        id: changes
+        working-directory: candidate
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          read -r merge base head extra < <(git rev-list --parents -n 1 HEAD)
+          if [[ "$merge" != "$GITHUB_SHA" || -z "$base" || -z "$head" ||
+                "$head" != "$PR_HEAD" || -n "$extra" ]]; then
+            echo 'Expected the GitHub test merge with the event PR head as its second parent.' >&2
+            exit 1
+          fi
+          printf 'Tested PR merge %s (base and head parents: %s %s)\n' "$merge" "$base" "$head"
+          printf 'Tested merge: `%s` · Base: `%s` · Head: `%s`\n\n' \
+            "$merge" "$base" "$head" >> "$GITHUB_STEP_SUMMARY"
+          harness=$(git diff --no-renames --name-only "$base" "$merge" -- \
+            .github/workflows/production-migration-compatibility.yml .github/workflows/ci.yml \
+            package.json bun.lock \
+            ':(glob)scripts/db-migrate*.ts' scripts/db-migration-versions.ts \
+            scripts/qa/check-published-migrations.sh scripts/qa/env.ts scripts/qa/backend.ts \
+            scripts/qa/gateway.ts scripts/qa/snapshot-env.ts scripts/qa/supabase-cli.ts \
+            scripts/qa/qa-database-guard.ts scripts/qa/replay-candidate-migrations.ts \
+            scripts/qa/smoke-production-migration-probes.sh \
+            scripts/qa/smoke-production-migrations.sh scripts/qa/test-stable-hub-receipt.sh \
+            supabase/config.toml)
+          patches=$(node --input-type=module -e '
+            import { execFileSync } from "node:child_process";
+            import { readFileSync } from "node:fs";
+            import { relative, resolve } from "node:path";
+            const manifest = JSON.parse(readFileSync("package.json", "utf8"));
+            const paths = Object.values(manifest.patchedDependencies ?? {}).map(
+              (patch) => `:(top,literal)${relative(process.cwd(), resolve(patch))}`,
+            );
+            if (paths.length > 0) {
+              process.stdout.write(execFileSync("git", [
+                "diff", "--no-renames", "--name-only", "HEAD^1", "HEAD", "--", ...paths,
+              ]));
+            }
+          ')
+          migrations=$(git diff --no-renames --name-only "$base" "$merge" -- ':(glob)supabase/migrations/*.sql')
+          if [[ -n "$harness" || -n "$patches" || -n "$migrations" ]]; then
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'run=false' >> "$GITHUB_OUTPUT"
+          fi
+          if [[ -n "$harness" || -n "$patches" ]]; then
+            echo 'probes=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Report compatibility is not applicable
+        if: steps.changes.outputs.run == 'false'
+        run: |
+          result='Compatibility not applicable: no migration or compatibility harness change in the tested merge.'
+          echo "$result"
+          echo "$result" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Test stable Hub deployment receipt selection
+        if: steps.changes.outputs.probes == 'true'
+        working-directory: candidate
+        run: bash scripts/qa/test-stable-hub-receipt.sh
+
+      - name: Resolve the stable Hub production revision
+        if: steps.changes.outputs.run == 'true'
+        id: stable
+        working-directory: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: &stable_receipt |
+          if [[ "$GITHUB_REPOSITORY" != NikolasP98/minion_hub ]]; then
+            echo 'The stable receipt must come from the canonical Hub repository.' >&2
+            exit 1
+          fi
+          environment='Production – minion-hub'
+          # A tie leaves no unique current record. Never walk back to a prior success.
+          latest='def unique_latest: group_by(.created_at) | last | select(length == 1) | .[0];'
+          deployments=$(gh api --method GET --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/deployments" -f environment="$environment" -f per_page=100)
+          if ! deployment=$(jq -er --arg env "$environment" "$latest"'
+            add | map(select(.environment == $env and .creator.id == 35613825
+              and .creator.login == "vercel[bot]" and .task == "deploy"))
+            | unique_latest
+            | select(.original_environment == $env and .transient_environment == false
+                and (.id | type == "number" and . > 0) and (.sha | test("^[a-f0-9]{40}$")))
+            | [.id, .sha] | @tsv
+          ' <<< "$deployments"); then
+            echo 'No unique current canonical Hub deployment in GitHub.' >&2
+            exit 1
+          fi
+          IFS=$'\t' read -r id sha <<< "$deployment"
+          if ! git merge-base --is-ancestor "$sha" origin/master; then
+            echo 'The current canonical Hub deployment is outside the Hub release branch.' >&2
+            exit 1
+          fi
+          statuses=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/deployments/$id/statuses")
+          if ! status=$(jq -er --arg env "$environment" "$latest"'
+            add | unique_latest
+            | select(.state == "success" and .environment == $env and .creator.id == 35613825
+                and .creator.login == "vercel[bot]" and (.id | type == "number" and . > 0))
+            | .id
+          ' <<< "$statuses"); then
+            echo 'No current successful Vercel status for the canonical Hub deployment.' >&2
+            exit 1
+          fi
+          receipt="$id:$status:$sha"
+          if [[ -n "${EXPECTED_RECEIPT:-}" && "$receipt" != "$EXPECTED_RECEIPT" ]]; then
+            echo 'The canonical stable deployment receipt changed during qualification.' >&2
+            exit 1
+          fi
+          printf 'Stable Hub: %s (GitHub deployment %s, successful status %s)\n' "$sha" "$id" "$status"
+          printf 'Stable Hub: `%s` · Production deployment: `%s` · Successful status: `%s`\n\n' \
+            "$sha" "$id" "$status" >> "$GITHUB_STEP_SUMMARY"
+          printf 'sha=%s\nreceipt=%s\n' "$sha" "$receipt" >> "$GITHUB_OUTPUT"
+
+      - name: Protect published migrations in the base and stable source
+        if: steps.changes.outputs.run == 'true'
+        working-directory: candidate
+        env:
+          STABLE_SHA: ${{ steps.stable.outputs.sha }}
+        run: bash scripts/qa/check-published-migrations.sh "$STABLE_SHA"
+
+      - uses: actions/checkout@v4
+        if: steps.changes.outputs.run == 'true'
+        with:
+          ref: ${{ steps.stable.outputs.sha }}
+          path: stable
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        if: steps.changes.outputs.run == 'true'
+        with:
+          node-version: 22.23.2
+
+      - uses: oven-sh/setup-bun@v2
+        if: steps.changes.outputs.run == 'true'
+        with:
+          bun-version: 1.4.4
+
+      - uses: supabase/setup-cli@v1
+        if: steps.changes.outputs.run == 'true'
+        id: supabase
+        with:
+          version: 2.101.0
+
+      - name: Start disposable Supabase and prepare fixture environment
+        if: steps.changes.outputs.run == 'true'
+        working-directory: candidate
+        run: |
+          supabase start --workdir . \
+            -x studio,realtime,storage,imgproxy,inbucket,analytics,edge-runtime,vector,meta
+          bun install --frozen-lockfile
+          bun scripts/qa/env.ts
+          install -m 600 .env.qa ../stable/.env
+
+      - name: Bootstrap and seed the stable Hub schema
+        if: steps.changes.outputs.run == 'true'
+        working-directory: stable
+        run: |
+          bun install --frozen-lockfile
+          bun scripts/qa/db-bootstrap.ts --json
+          mkdir -p data/qa
+          bun src/server/run-migrations.ts
+          bun run qa:seed
+
+      - name: Apply candidate migrations to the seeded database
+        if: steps.changes.outputs.run == 'true'
+        working-directory: candidate
+        run: bun --no-env-file --env-file=.env.qa scripts/qa/replay-candidate-migrations.ts
+
+      - name: Build the stable Hub in production mode
+        if: steps.changes.outputs.run == 'true'
+        working-directory: stable
+        run: bun run build
+
+      - name: Exercise stable Hub writes and reads against the migrated schema
+        if: steps.changes.outputs.run == 'true'
+        working-directory: stable
+        # TODO(handoff): Gateway and worker coverage needs release-bound artifacts and smoke
+        # fixtures. Until available, verify those consumers in each affected contract PR (item 127).
+        run: bash ../candidate/scripts/qa/smoke-production-migrations.sh
+
+      - name: Verify the smoke accepts a compatible expansion and rejects an incompatible one
+        if: steps.changes.outputs.probes == 'true'
+        working-directory: candidate
+        run: |
+          bun --no-env-file --env-file=.env.qa -e '
+            const probe = Bun.spawnSync(
+              ["bash", "scripts/qa/smoke-production-migration-probes.sh", "../stable"],
+              { env: process.env, stdout: "inherit", stderr: "inherit" },
+            );
+            process.exit(probe.exitCode);
+          '
+
+      - name: Remove disposable Supabase
+        if: always() && steps.supabase.outcome == 'success'
+        working-directory: candidate
+        run: supabase stop --workdir . --no-backup
+
+      - name: Recheck the canonical stable deployment receipt
+        if: steps.changes.outputs.run == 'true'
+        working-directory: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_RECEIPT: ${{ steps.stable.outputs.receipt }}
+        run: *stable_receipt
+
+      - name: Report successful compatibility replay and smoke
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          echo 'Compatibility passed: candidate replay and stable Hub smoke completed.' >> "$GITHUB_STEP_SUMMARY"

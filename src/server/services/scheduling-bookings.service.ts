@@ -442,13 +442,7 @@ async function prepareOccurrenceInTx(
       ? await findReplayInTx(tx, ctx, input, et.id)
       : null;
   if (replay) return { et, start, end, chosen: replay.resourceId, replay };
-  await checkAgendaPlacement(
-    tx,
-    ctx.tenantId,
-    [{ start, end }],
-    createClosureConfirmation(input),
-    lock,
-  );
+  await checkAgendaPlacement(tx, ctx.tenantId, [{ start, end }], createClosureConfirmation(input));
 
   let chosen: string;
   if (input.overrideConflicts) {

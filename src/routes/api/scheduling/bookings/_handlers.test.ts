@@ -263,7 +263,9 @@ describe('groupBookingResponse', () => {
 
     const res = await groupBookingResponse(ctx, locals, req({ removeService: true }), 'b1');
 
-    expect(removeServiceFromVisit).toHaveBeenCalledWith(ctx, 'b1');
+    expect(removeServiceFromVisit).toHaveBeenCalledWith(ctx, 'b1', {
+      confirmedClosureIds: undefined,
+    });
     expect(await res.json()).toEqual({
       ok: true,
       removed: 'b1',

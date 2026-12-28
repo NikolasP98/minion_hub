@@ -1,5 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { CUSTOM_PAGE_CAPTURE_ID } from '../src/lib/routes/capture-fixtures';
+import { provisionCustomPageCapture } from './qa/custom-page-capture';
 
 const AUDIT_ORG_ID = '00000000-0000-4000-8000-000000000100';
 const PASSWORD = process.env.E2E_UI_AUDIT_PASSWORD ?? 'MinionAudit!2026';
@@ -470,6 +472,7 @@ function dynamicFixtures() {
     params: { [key]: value },
   });
   return [
+    one('custom-page-detail', '/home/pages/[id]', 'id', CUSTOM_PAGE_CAPTURE_ID),
     one('system-agent-detail', '/agents/autonomous/[id]', 'id', 'scheduling.reminders'),
     one('built-agent-detail', '/agents/builder/[id]', 'id', 'ui-audit-agent-draft'),
     one('workshop-save', '/agents/workshop/[id]', 'id', 'ui-audit-workshop'),
@@ -555,6 +558,9 @@ async function main() {
   for (const persona of personas)
     ids.set(persona.id, await provisionPersona(admin, persona, reset));
   await seedCoreRows(admin, ids.get('owner')!);
+  if (process.env.MINION_QA_CUSTOM_PAGES_CAPTURE === '1') {
+    await provisionCustomPageCapture(process.env.SUPABASE_DB_URL, AUDIT_ORG_ID, ids.get('owner')!);
+  }
 
   const fixtures = dynamicFixtures();
   const lines = [

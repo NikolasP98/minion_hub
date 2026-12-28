@@ -1,6 +1,6 @@
 <script lang="ts">
   import ClosureConfirmationDialog from './kit/ClosureConfirmationDialog.svelte';
-  import { withClosureConfirmation } from './kit/closure-confirmation';
+  import { withClosureConfirmation, type ClosureWarning } from './kit/closure-confirmation';
 
   let closureDialog: ClosureConfirmationDialog;
 
@@ -11,11 +11,12 @@
    * the customer picker (a top-layer Picker window) never fights a dialog.
    */
   import { page } from '$app/state';
+  import { Checkbox } from '@minion-stack/ui';
   import { untrack } from 'svelte';
-  import { Button, Select, DateInput } from '$lib/components/ui';
+  import { Button, Select, DateInput, TimeInput } from '$lib/components/ui';
   import { goto } from '$lib/navigation';
   import * as m from '$lib/paraglide/messages';
-  import { formatTime } from '$lib/utils/format';
+  import { formatDateRange, formatTime } from '$lib/utils/format';
   import CustomerPicker from '$lib/components/pos/CustomerPicker.svelte';
   import ServicePickerField from '$lib/components/scheduling/ServicePickerField.svelte';
   import TagsField from '$lib/components/tags/TagsField.svelte';
@@ -27,7 +28,7 @@
   import { BOOKING_FORM } from '$lib/assistant/catalog';
   import { tryUseActions } from '$lib/services/actions/context';
   import { todayIn } from './calendar-window';
-  import { schedulingSlotWindow } from './calendar-time';
+  import { resolveCalendarInstant, schedulingSlotWindow } from './calendar-time';
   import {
     MutationRejected,
     requireOk,
@@ -52,6 +53,7 @@
 
   let {
     eventTypes,
+    resources = [],
     kinds = [],
     tags = [],
     contact = null,
@@ -60,6 +62,7 @@
     mutationScope,
   }: {
     eventTypes: BookingEventType[];
+    resources?: Array<{ id: string; name: string }>;
     /** Org-defined event kinds (`sched_event_kinds`) — the calendar category. */
     kinds?: CalKind[];
     /** Org-wide manual tags, for the booking's own tag picker. */
@@ -85,6 +88,24 @@
   );
   let slots = $state<Array<{ start: string; end: string; resourceIds?: string[] }>>([]);
   let slot = $state('');
+  let closures = $state<ClosureWarning[]>([]);
+  let assignees = $state<string[]>([]);
+  const manualTeam = $derived(resources.filter(({ id }) => assignees.includes(id)));
+  let manual = $state(false);
+  let manualTime = $state('');
+  let manualResourceId = $state('');
+  let overrideConflicts = $state(false);
+  const canBook = $derived(canAct('scheduling', 'edit'));
+  const dateFormat = $derived({ timeZone, dateStyle: 'medium', timeStyle: 'short' } as const);
+
+  function openManualTime() {
+    slot = '';
+    manualTime = '';
+    overrideConflicts = false;
+    manualResourceId =
+      manualTeam.find(({ id }) => id === resourceId)?.id ?? manualTeam[0]?.id ?? '';
+    manual = true;
+  }
   // svelte-ignore state_referenced_locally
   let resourceId = $state(page.url.searchParams.get('resource') ?? '');
   let slotsLoading = $state(false);
@@ -103,6 +124,9 @@
     untrack(() => {
       slotsGeneration += 1;
       slots = [];
+      closures = [];
+      assignees = [];
+      manual = false;
       slot = '';
       slotScope = null;
       slotError = null;
@@ -174,6 +198,9 @@
     slotsLoading = true;
     if (!submitting && !primaryUnknown && !submitCommitted) err = null;
     slotError = null;
+    closures = [];
+    assignees = [];
+    manual = false;
     slot = '';
     slotScope = null;
     const window = schedulingSlotWindow(date, requestScope.timeZone);
@@ -196,7 +223,11 @@
       );
       if (!isEffectCurrent(lease) || signal?.aborted) return;
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const nextSlots = ((await res.json()).slots ?? []) as typeof slots;
+      const result = (await res.json()) as {
+        slots?: typeof slots;
+        closures?: ClosureWarning[];
+        resourceIds?: string[];
+      };
       if (
         !isEffectCurrent(lease) ||
         signal?.aborted ||
@@ -205,7 +236,9 @@
         requestScope.timeZone !== timeZone
       )
         return;
-      slots = nextSlots;
+      slots = result.slots ?? [];
+      closures = result.closures ?? [];
+      assignees = result.resourceIds ?? [];
       slotScope = requestScope;
       if (prefillTime) {
         const want = prefillTime;
@@ -282,6 +315,7 @@
           const want = mm ? `${mm[1].padStart(2, '0')}:${mm[2]}` : v.time.trim();
           const hit = eventTypeId ? slots.find((s) => hhmm(s.start) === want) : undefined;
           if (hit) {
+            manual = false;
             slot = hit.start;
             filled.push('time');
           } else {
@@ -349,7 +383,11 @@
 
   async function book() {
     if (slotsLoading || submitting || primaryUnknown || submitCommitted) return;
-    if (!eventTypeId || !slot || !customerName?.trim()) {
+    if (
+      !eventTypeId ||
+      (manual ? !manualTime || !manualResourceId : !slot) ||
+      !customerName?.trim()
+    ) {
       err = 'service, time and client required';
       return;
     }
@@ -361,6 +399,16 @@
       err = m.cal_gesture_scope_changed();
       return;
     }
+    let start = slot;
+    if (manual) {
+      const [hour, minute] = manualTime.split(':').map(Number);
+      const resolved = resolveCalendarInstant(date, hour * 60 + minute, timeZone);
+      if (!resolved.ok) {
+        err = resolved.kind === 'nonexistent' ? m.cal_time_nonexistent() : m.cal_time_invalid();
+        return;
+      }
+      start = resolved.instant.toISOString();
+    }
     submitting = true;
     err = null;
     const repair = tagRepair;
@@ -370,7 +418,7 @@
     const requestReturnTo = returnTo;
     const primarySnapshot = {
       eventTypeId,
-      start: slot,
+      start,
       attendeeName: customerName,
       attendeePhone: phone || null,
       crmContactId,
@@ -385,12 +433,15 @@
       // is safe but can surprise a user who ignores the pre-filled time.
       // Add a small "booking for <staff>" chip (need a `resources` list
       // prop wired from bookings/new/+page.server.ts) if this bites.
-      resourceId: resourceId || undefined,
+      resourceId: manual ? undefined : resourceId || undefined,
+      forceResourceId: manual ? manualResourceId : undefined,
+      overrideConflicts: manual && overrideConflicts ? true : undefined,
     };
     const requestIsCurrent = () =>
       requestScope.mutationScope === mutationScope &&
       requestScope.timeZone === timeZone &&
       (!actions || actions.scopeVersion === scopeVersion);
+    let cancelled = false;
     try {
       const outcome = await runTrackedCommand(actions, 'scheduling.booking.create', (context) =>
         runCompoundMutation({
@@ -409,7 +460,10 @@
               (closures) => closureDialog.ask(closures),
               () => requestIsCurrent() && !signal?.aborted,
             );
-            if (!response) throw new MutationRejected(409, '');
+            if (!response) {
+              cancelled = true;
+              throw new MutationRejected(409, '');
+            }
             if (response.status === 503) throw new MutationRejected(503, m.busy_try_again());
             await requireOk(response, m.sched_book_unavailable());
             return ((await response.json()) as { booking: { id: string } }).booking.id;
@@ -442,7 +496,7 @@
           refreshAttemptId: 'scheduling.booking.create.navigate',
         }),
       );
-      if (!requestIsCurrent()) return;
+      if (!requestIsCurrent() || cancelled) return;
       if (outcome.status === 'succeeded') return;
       if (outcome.status === 'committed-refreshing') {
         submitCommitted = true;
@@ -508,11 +562,46 @@
           type="button"
           class="slot {slot === s.start ? 'slot-on' : ''}"
           aria-pressed={slot === s.start}
-          onclick={() => (slot = s.start)}
+          onclick={() => {
+            manual = false;
+            slot = s.start;
+          }}
         >
           {formatTime(s.start, timeZone)}
         </Button>
       {/each}
+    </div>
+  {/if}
+  {#if !slotsLoading && closures.length}
+    <div class="field">
+      <span class="t-label">{m.cal_closure_title()}</span>
+      <ul class="t-caption">
+        {#each closures as closure (closure.id)}
+          <li>{formatDateRange(closure.start, closure.end, dateFormat)} · {closure.reason}</li>
+        {/each}
+      </ul>
+      {#if canBook && !manual && manualTeam.length}
+        <Button variant="outline" size="sm" onclick={openManualTime}>
+          {m.sched_book_closed_time()}
+        </Button>
+      {/if}
+      {#if manual}
+        <label class="field">
+          <span class="t-caption">{m.sched_detail_edit_time()}</span>
+          <TimeInput ariaLabel={m.sched_detail_edit_time()} bind:value={manualTime} />
+        </label>
+        <label class="field">
+          <span class="t-caption">{m.sched_et_pick_team()}</span>
+          <Select
+            ariaLabel={m.sched_et_pick_team()}
+            value={manualResourceId}
+            onchange={(value) => (manualResourceId = String(value))}
+          >
+            {#each manualTeam as { id, name } (id)}<option value={id}>{name}</option>{/each}
+          </Select>
+        </label>
+        <Checkbox label={m.pos_walkin_override()} bind:checked={overrideConflicts} />
+      {/if}
     </div>
   {/if}
   <div data-assist="booking.client">
@@ -554,10 +643,10 @@
         submitting ||
         submitCommitted ||
         primaryUnknown ||
-        !slot ||
+        (manual ? !manualTime || !manualResourceId : !slot) ||
         !customerName?.trim() ||
-        !canAct('scheduling', 'edit')}
-      title={canAct('scheduling', 'edit') ? undefined : m.no_permission()}
+        !canBook}
+      title={canBook ? undefined : m.no_permission()}
       >{tagRepair ? m.asyncAction_retry() : m.sched_book_confirm()}</Button
     >
     <Button variant="ghost" href={returnTo} disabled={submitting}>{m.sched_cancel()}</Button>

@@ -2,7 +2,7 @@
   import { onDestroy } from 'svelte';
   import { ConfirmDialog } from '$lib/components/ui/foundations';
   import * as m from '$lib/paraglide/messages';
-  import { appLocale } from '$lib/utils/format';
+  import { formatDateRange } from '$lib/utils/format';
   import type { ClosureWarning } from './closure-confirmation';
 
   let { timeZone }: { timeZone: string } = $props();
@@ -10,9 +10,7 @@
     null,
   );
 
-  const formatter = $derived(
-    new Intl.DateTimeFormat(appLocale(), { timeZone, dateStyle: 'medium', timeStyle: 'short' }),
-  );
+  const dateFormat = $derived({ timeZone, dateStyle: 'medium', timeStyle: 'short' } as const);
 
   export async function ask(closures: ClosureWarning[]) {
     if (warning) return false;
@@ -45,7 +43,7 @@
       <ul>
         {#each activeWarning.closures as closure (closure.id)}
           <li>
-            {formatter.formatRange(new Date(closure.start), new Date(closure.end))} · {closure.reason}
+            {formatDateRange(closure.start, closure.end, dateFormat)} · {closure.reason}
           </li>
         {/each}
       </ul>

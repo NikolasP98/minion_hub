@@ -960,12 +960,21 @@
    *  Sequential: each detach restores that member's own duration, and the
    *  server re-checks the window every time. */
   async function splitMembers(ids: string[]) {
+    const scope = { mutationScope, timeZone: data.orgTz };
+    const isCurrent = () => scope.mutationScope === mutationScope && scope.timeZone === data.orgTz;
     for (const id of ids) {
-      const res = await fetch(`/api/pos/appointments/${id}/group`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ detach: true, overrideConflicts: true }),
-      });
+      const res = await withClosureConfirmation(
+        (confirmedClosureIds) =>
+          fetch(`/api/pos/appointments/${id}/group`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ detach: true, overrideConflicts: true, confirmedClosureIds }),
+          }),
+        (closures) => closureDialog.ask(closures),
+        isCurrent,
+      );
+      if (!isCurrent()) return;
+      if (!res) break;
       if (!res.ok) {
         toastError(
           m.pos_appt_ctx_split_failed(),

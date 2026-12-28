@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { lockAgendaClosures } from '$server/scheduling/booking-closures';
 import { getSlotsForEventType } from './scheduling-slots.service';
 import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
@@ -270,41 +269,6 @@ describe.skipIf(!databaseUrl)('calendar writers against native PostgreSQL', () =
         source: 'public_link',
       }),
     ).rejects.toMatchObject({ code: 'agenda_closed' });
-    expect(await bookingsAt(slot)).toHaveLength(0);
-  });
-
-  it('serializes a public booking with a closure being committed', async () => {
-    const closureReady = gate();
-    const releaseClosure = gate();
-    const closing = db!.transaction(async (tx) => {
-      await lockAgendaClosures(
-        tx as unknown as Parameters<typeof lockAgendaClosures>[0],
-        org,
-        true,
-      );
-      const id = randomUUID();
-      await tx.insert(schedClosures).values({
-        id,
-        orgId: org,
-        groupId: id,
-        startsAt: slot,
-        endsAt: later,
-        reason: 'Training',
-      });
-      closureReady.open();
-      await releaseClosure.opened;
-    });
-    await Promise.race([closureReady.opened, closing]);
-    const attempted = createBooking(ctx, {
-      eventTypeId: eventType,
-      start: slot,
-      source: 'public_link',
-    });
-    const state = await blockedOrSettled(attempted);
-    releaseClosure.open();
-    await closing;
-    await expect(attempted).rejects.toMatchObject({ code: 'agenda_closed' });
-    expect(state).toBe('blocked');
     expect(await bookingsAt(slot)).toHaveLength(0);
   });
 
