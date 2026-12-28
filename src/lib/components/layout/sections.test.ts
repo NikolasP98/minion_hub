@@ -125,10 +125,13 @@ describe('getNavSections — personal org regrouping (R2)', () => {
     const secs = getNavSections('personal', [], {});
     const mySpace = secs.find((s) => s.id === 'organization');
     expect(mySpace?.label).toBe('My Space');
-    expect(mySpace?.items.map((i) => i.href)).toEqual(
-      expect.arrayContaining(['/home', '/overview', '/sandbox', '/pulse', '/work']),
-    );
-    expect(mySpace?.items).toHaveLength(6);
+    expect(mySpace?.items.map((i) => i.href).sort()).toEqual([
+      '/home',
+      '/overview',
+      '/pulse',
+      '/sandbox',
+      '/work',
+    ]);
     // no separate "plugins:my-space" section leaks through
     expect(secs.find((s) => s.id === 'plugins:my-space')).toBeUndefined();
   });
