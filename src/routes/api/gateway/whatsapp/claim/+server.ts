@@ -6,6 +6,7 @@ import { getCoreDb } from '$server/db/pg-client';
 import { checkRateLimit } from '$server/auth/rate-limit';
 import { normalizeChannelUserId } from '$server/identity/channel-claim.service';
 import { upsertNotification } from '$server/services/inbox/inbox.service';
+import { isPluginDisabledForOrg, resolveOrgPluginState } from '$server/services/plugin-org.service';
 import { accountCustodyRoutesEnabled } from '$server/services/account-custody-switch';
 import {
   checkDevCopy,
@@ -20,6 +21,20 @@ import { guarded } from '$server/services/guarded-query';
 
 type CoreDb = ReturnType<typeof getCoreDb>;
 const OTHER_ORG = { claimed: false, holder: { gateway: 'another organization', accountId: '' } };
+
+/** Spec 208: with WhatsApp off, an organisation is told nothing about WhatsApp. The asking side
+ *  is read on the gateway that asked, a holder on production like other background work (OD-3).
+ *  A switch that cannot be read keeps the alert. */
+async function whatsappOff(db: CoreDb, tenantId: string, askingGatewayId?: string) {
+  try {
+    if (askingGatewayId)
+      return await isPluginDisabledForOrg({ db, tenantId }, askingGatewayId, 'whatsapp');
+    const { off } = await resolveOrgPluginState({ db, tenantId }, { buildChannel: 'prd' });
+    return off.includes('whatsapp');
+  } catch {
+    return false;
+  }
+}
 
 /** One inbox alert per side of a refused cross-org claim. Never throws: the refusal must
  *  still reach the gateway (an error answer makes it start the number anyway). */
@@ -50,6 +65,7 @@ async function alertRefusedClaim(
       })),
   ];
   for (const [index, side] of sides.entries()) {
+    if (await whatsappOff(db, side.org, index === 0 ? claim.gatewayId : undefined)) continue;
     try {
       await upsertNotification(
         { db, tenantId: side.org },

@@ -106,6 +106,9 @@ export async function claimDevCopy(
   const { org_id: orgId, primary_gateway_id: primaryGatewayId } = decided;
   if (orgId) {
     const masked = `…${number.slice(-3)}`;
+    // TODO(handoff): this notice and the logout alert (api/gateway/whatsapp/logout-alert) still
+    // reach an organisation with WhatsApp off; both predate spec 208 W0. Decide with slice 1c:
+    // meta proposals/2026-12-19-plugin-off-automated-messages-slice-1c.md.
     try {
       await upsertNotification(
         { db, tenantId: orgId },

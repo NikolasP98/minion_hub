@@ -10,6 +10,9 @@ const mocks = vi.hoisted(() => ({
   resolveDevGateway: vi.fn(),
   serverCtx: vi.fn(),
   requireCapability: vi.fn(),
+  // Spec 208: `${org}:${gateway id or build channel}` where WhatsApp is off.
+  off: new Set<string>(),
+  switchDown: false,
   // Work the route hands to Vercel's request lifecycle (`waitUntil`) after it answers.
   detached: [] as Promise<unknown>[],
   // Runs once right after the dev-copy claim statement, to move the holder mid-request.
@@ -28,6 +31,20 @@ vi.mock('$lib/server/gateway-rpc', () => ({ resolveOrgGatewayRpc: mocks.resolveD
 vi.mock('$server/services/plugin-org.service', async (actual) => ({
   ...(await actual<typeof import('$server/services/plugin-org.service')>()),
   assertChannelOn: async () => {},
+  isPluginDisabledForOrg: async (ctx: { tenantId: string }, gateway: string, plugin: string) => {
+    if (mocks.switchDown) throw new Error('switch unreadable');
+    return plugin === 'whatsapp' && mocks.off.has(`${ctx.tenantId}:${gateway}`);
+  },
+  resolveOrgPluginState: async (
+    ctx: { tenantId: string },
+    { buildChannel }: { buildChannel: string },
+  ) => {
+    if (mocks.switchDown) throw new Error('switch unreadable');
+    return {
+      target: null,
+      off: mocks.off.has(`${ctx.tenantId}:${buildChannel}`) ? ['whatsapp'] : [],
+    };
+  },
 }));
 vi.mock('$server/services/inbox/inbox.service', () => ({ upsertNotification: mocks.upsert }));
 
@@ -124,6 +141,8 @@ beforeEach(async () => {
   mocks.upsert.mockReset();
   mocks.detached.length = 0;
   mocks.afterDecision = undefined;
+  mocks.off.clear();
+  mocks.switchDown = false;
   mocks.limit.mockReturnValue(true);
   await db.exec(`truncate whatsapp_dev_copy_sends, whatsapp_dev_copy_claims, whatsapp_number_claims, account_custody; delete from gateway; delete from channels;
     insert into gateway values ('${faces}','srv-faces','${org}','faces'),
@@ -266,6 +285,39 @@ describe('POST /api/gateway/whatsapp/claim', () => {
       // The holder's gateway and account are never named, to either side or in the answer.
       expect(shown).not.toContain('faces');
       expect(shown).not.toContain('primary-slot');
+    });
+
+    it.each([
+      ['asking', [`${devOrg}:${devOther}`], [refusedKeys[1]]],
+      ['holding', [`${org}:prd`], [refusedKeys[0]]],
+      ['asking and the holding', [`${devOrg}:${devOther}`, `${org}:prd`], []],
+      // Another gateway's switch is not this one's.
+      ['asking (on production only)', [`${devOrg}:prd`], refusedKeys],
+    ])(
+      'stays refused and tells nobody in the %s organisation with WhatsApp off',
+      async (_, off, told) => {
+        await claim('srv-faces', 'primary-slot');
+        off.forEach((key) => mocks.off.add(key));
+        expect(await dev('srv-dev-other', devOrg, foreign)).toEqual({ claimed: false });
+        await settle();
+        expect(critical()).toEqual(told);
+        expect((await db.query('select 1 from whatsapp_dev_copy_claims')).rows).toEqual([]);
+
+        // Nothing was stored, so the next refusal after turning it on alerts again.
+        mocks.off.clear();
+        mocks.upsert.mockClear();
+        await dev('srv-dev-other', devOrg, foreign);
+        await settle();
+        expect(critical()).toEqual(refusedKeys);
+      },
+    );
+
+    it('keeps both alerts when the switch cannot be read', async () => {
+      await claim('srv-faces', 'primary-slot');
+      mocks.switchDown = true;
+      expect(await dev('srv-dev-other', devOrg, foreign)).toEqual({ claimed: false });
+      await settle();
+      expect(critical()).toEqual(refusedKeys);
     });
 
     it('answers the refusal while the alert writes are still held', async () => {
@@ -586,6 +638,13 @@ describe('POST /api/gateway/whatsapp/claim', () => {
       const shown = mocks.upsert.mock.calls.map(([, d]) => [d.title, d.subjectId, d.data]);
       expect(JSON.stringify(shown)).not.toContain('900000738');
       expect(JSON.stringify(shown)).toContain('…738');
+    });
+
+    it('an ordinary refusal skips the organisation with WhatsApp off and still refuses', async () => {
+      await channel(otherOrg, acmeGw);
+      mocks.off.add(`${otherOrg}:prd`);
+      expect((await claim('srv-faces', '+51900000738')).claimed).toBe(false);
+      expect(alerted().map((a) => a.org)).toEqual([org]);
     });
 
     it('a repeat refusal reuses the same dedupe keys (no new alerts)', async () => {
