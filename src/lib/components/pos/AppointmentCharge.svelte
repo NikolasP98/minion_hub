@@ -41,6 +41,7 @@
     type PosTicketResult,
     type TicketAttempt,
   } from './pos-ticket-transport';
+  import ReservationWarning from './ReservationWarning.svelte';
   import { getShiftDialogs } from './shift-dialogs-context';
   import { ticketFailureMessage } from './ticket-failure';
 
@@ -50,13 +51,15 @@
     customerName: string | null;
     currency: string;
     posSettings: PosSettingsRead;
+    timeZone?: string;
     /** The sale is recorded, or (null) its answer was lost or someone else charged it first: the
      *  host re-reads the appointment, which shows it paid if a sale did go through. */
     oncharged: (result: PosTicketResult | null) => void | Promise<void>;
     /** Hand the same lines to the till. */
     ontill: () => void;
   }
-  let { lines, partyId, customerName, currency, posSettings, oncharged, ontill }: Props = $props();
+  let { lines, partyId, customerName, currency, posSettings, timeZone, oncharged, ontill }: Props =
+    $props();
 
   let payments = $state<PaymentRow[]>([]);
   let failure = $state<string | null>(null);
@@ -66,6 +69,8 @@
     revision: () => posSettings.paymentPolicyRevision,
     reload: () => invalidate('pos:shift'),
   });
+  let reservationWarning = $state<ReturnType<typeof ReservationWarning>>();
+  let checkingReservation = $state(false);
   const dialogs = getShiftDialogs();
   /** Credit needs the client's balance, which only the till shows. */
   const methods = $derived(
@@ -84,8 +89,20 @@
   );
 
   async function charge() {
-    if (!settled || !cart.ok || !paid.ok || recovery.submitting) return;
+    if (!settled || recovery.submitting || checkingReservation) return;
     failure = null;
+    const key = lines[0].bookingId;
+    checkingReservation = true;
+    const goOn = await reservationWarning?.passes({
+      partyId,
+      lines: lines.flatMap(({ kind, productId }) =>
+        productId ? [{ sellable: { kind, productId } }] : [],
+      ),
+      exceptTicketId: attempts.get(key)?.id,
+    });
+    checkingReservation = false;
+    // The lines may have changed meanwhile, so the charge is judged again.
+    if (goOn === false || lines[0]?.bookingId !== key || !settled || !cart.ok || !paid.ok) return;
     const checked = { cart: cart.value, paid: paid.value };
     const paymentPolicyRevision = posSettings.paymentPolicyRevision;
     const request: PosTicketRequest = {
@@ -109,7 +126,6 @@
       customerName,
       allowNegativeStock: false,
     };
-    const key = lines[0].bookingId;
     const intent = ticketAttemptFor(attempts.get(key) ?? null, request);
     attempts.set(key, intent);
     const ticketId = intent.id;
@@ -142,6 +158,8 @@
     }
   }
 </script>
+
+<ReservationWarning bind:this={reservationWarning} {timeZone} />
 
 <div class="charge" data-component="appointment-charge">
   <ul class="lines">

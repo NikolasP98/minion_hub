@@ -213,6 +213,25 @@ describe('appointment journey page', () => {
     expect(writes).toEqual([]);
   });
 
+  it('shows time, client, service and price; the rest waits behind "More details"', async () => {
+    const { container } = mount();
+    await fireEvent.click(client('Valeria'));
+    const summary = await waitFor(() => {
+      const found = container.querySelector<HTMLElement>('[data-part="summary"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    const text = summary.textContent!.replace(/\s+/g, ' ');
+    const places = ['15:00', 'Valeria R.', 'Consulta inicial', '850.00'].map((t) =>
+      text.indexOf(t),
+    );
+    expect(places).not.toContain(-1);
+    expect(places).toEqual([...places].sort((a, b) => a - b));
+    const more = screen.getByText('More details').closest('details')!;
+    expect(more.open).toBe(false);
+    expect(more.textContent).toContain('Status history');
+  });
+
   it('an event on the calendar selects its client', async () => {
     const { container } = mount();
     const block = container.querySelector<HTMLElement>('[data-booking-id="mateo"]')!;

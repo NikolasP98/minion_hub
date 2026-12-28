@@ -21,6 +21,7 @@ interface ClientAccessData {
   activeOrgKind?: OrgKind | null;
   moduleStates?: ModuleStates;
   orgApps?: readonly string[];
+  costsResultEnabled?: boolean;
 }
 
 function accessData(): ClientAccessData {
@@ -97,6 +98,8 @@ export function canViewPath(path: string): boolean {
   // so the sidebar never offers a link that would 403.
   const canonical = canonicalPath(path.split(/[?#]/, 1)[0] || '/');
   if (!planGrantsPath(canonical)) return false;
+  // Spec 214: offered only where the release switch is on (nav, command palette, assistant).
+  if (canonical === '/finances/result' && !accessData().costsResultEnabled) return false;
   const hit = resolveNavInstance(navConfig(), canonical);
   if (hit) {
     if (!planGrantsPath(hit.target)) return false;

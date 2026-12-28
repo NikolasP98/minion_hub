@@ -175,6 +175,7 @@
         err = m.sched_book_unavailable();
         return;
       }
+      if (response.status === 503) throw new Error(m.busy_try_again());
       if (!response.ok) throw new Error(`Booking request failed (${response.status})`);
       const result = (await response.json()) as { status?: string };
       doneStatus = result.status ?? 'accepted';

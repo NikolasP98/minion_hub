@@ -54,6 +54,7 @@ import {
   Warehouse,
   Wrench,
   Building2,
+  Scale,
 } from 'lucide-svelte';
 import { emptySectionHref } from './personal-navigation';
 import { canonicalPath } from '$lib/canonical-path';
@@ -378,6 +379,13 @@ function areaItems(area: AreaId, data: ModuleNavData): ModuleNavItem[] {
           label: m.nav_finance(),
           icon: LayoutDashboard,
           matcher: (p) => p === '/finances',
+        },
+        {
+          id: 'result',
+          href: '/finances/result',
+          label: m.fin_result_title(),
+          icon: Scale,
+          matcher: own('/finances/result'),
         },
         {
           id: 'invoices',

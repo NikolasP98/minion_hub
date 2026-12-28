@@ -10,10 +10,11 @@ import { isLiveBookingStatus } from '$lib/components/scheduling/booking-lifecycl
 import { registerJobHandler, RetryableJobError, type BgJob, type JobExecution } from './bg-runtime';
 import { withOwnedJobScope } from './job-effects.service';
 import { findEntryBySourceInTx, lockStockWrite, StockError } from './stock.service';
-import { releaseAccrualsInTx } from './stock-accruals.service';
+import { insertPlannedAccrualsInTx, releaseAccrualsInTx } from './stock-accruals.service';
 import { liveSaleMarkInTx } from './pos/sale-appointments';
 import { postTicketStockInTx } from './pos.service';
 import {
+  saleStockIsBackInTx,
   settleStockWorkInTx,
   stockWorkIdSchema,
   stockWorkPayloadSchema,
@@ -85,6 +86,13 @@ export async function advanceStockWork(job: BgJob, execution: JobExecution) {
         await settleStockWorkInTx(tx, ctx, source, sourceId, 'blocked', 'invalid_stock_intent');
         return { value: { done: true, error: 'invalid_stock_intent' } };
       }
+      // No sale to post for: the work ends only when none of its stock is still out.
+      if (source === 'pos' && (!ticket || ticket.status === 'void')) {
+        const back = await saleStockIsBackInTx(tx, ctx, sourceId);
+        const error = back ? null : 'void_stock_out';
+        await settleStockWorkInTx(tx, ctx, source, sourceId, back ? 'settled' : 'blocked', error);
+        return { value: { done: true, ...(error ? { error } : {}) } };
+      }
       const [module] = await tx
         .select({ enabled: appModules.enabled })
         .from(appModules)
@@ -97,13 +105,11 @@ export async function advanceStockWork(job: BgJob, execution: JobExecution) {
       if (payload.data.kind === 'booking_release') {
         await releaseAccrualsInTx(tx, ctx, 'booking', sourceId);
       } else if (payload.data.kind === 'pos_post') {
-        if (ticket && ticket.status !== 'void') {
-          const result = await postTicketStockInTx(tx, ctx, guard, sourceId, {
-            id: payload.data.actorId,
-            name: null,
-          });
-          warning = result.stockWarning?.code ?? null;
-        }
+        const result = await postTicketStockInTx(tx, ctx, guard, sourceId, {
+          id: payload.data.actorId,
+          name: null,
+        });
+        warning = result.stockWarning?.code ?? null;
       } else {
         const basis = payload.data;
         if (
@@ -141,7 +147,7 @@ export async function advanceStockWork(job: BgJob, execution: JobExecution) {
             // issue takes precedence over delayed creation bookkeeping.
             const entry = await findEntryBySourceInTx(tx, ctx, 'booking', sourceId);
             if (!existing.length && !entry && basis.rows.length)
-              await tx.insert(stkAccruals).values(basis.rows);
+              await insertPlannedAccrualsInTx(tx, basis.rows);
           }
         }
       }

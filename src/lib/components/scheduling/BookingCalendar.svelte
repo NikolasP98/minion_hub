@@ -1143,7 +1143,7 @@
   }
   /** "Today" and the date picker. A day outside the runway re-anchors it (and
    *  lands instantly — a smooth scroll across a year is not a UX). */
-  async function goToDay(d: string) {
+  export async function goToDay(d: string) {
     if (monthRunway) {
       if (!scrollEl || rowH <= 0) {
         ondate(d);

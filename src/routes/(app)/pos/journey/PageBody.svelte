@@ -16,6 +16,7 @@
     Badge,
     Banner,
     Button,
+    Collapsible,
     EmptyState,
     MorphPanel,
     PageHeader,
@@ -36,6 +37,7 @@
     calendarWindowScope,
     closureOver,
   } from '$lib/components/scheduling/calendar-window';
+  import AppointmentSummary from '$lib/components/scheduling/journey/AppointmentSummary.svelte';
   import JourneySteps from '$lib/components/scheduling/journey/JourneySteps.svelte';
   import JourneyThread from '$lib/components/scheduling/journey/JourneyThread.svelte';
   import {
@@ -194,6 +196,15 @@
   let detail = $state<BookingDetailPayload | null>(null);
   let rows = $state<VisitRow[]>([]);
   let drawer = $state<BookingDetailDrawer | null>(null);
+  let calendar = $state<BookingCalendar | null>(null);
+  // TODO(handoff): both closed-hours warnings here (this and `closedHere`) read the page's own
+  // `closureOver`; use the shared rule instead once hub issue 1280 is on master.
+  const closedNow = $derived(
+    closureOver(
+      cal.closures,
+      detail && { start: detail.booking.startTime, end: detail.booking.endTime },
+    ),
+  );
 
   const selectedBooking = $derived(
     bookingId
@@ -215,10 +226,7 @@
     add = null;
     // Bring the event on screen first, so the panel grows out of it.
     const on = start ? dayOf(start) : null;
-    if (on && (on < range.from || on > range.to)) {
-      date = on;
-      await tick();
-    }
+    if (on && (on < range.from || on > range.to)) await calendar?.goToDay(on);
     openVisit = visitOf(id);
     unbooked = null;
     bookingId = id;
@@ -429,6 +437,7 @@
         {#snippet base()}
           <div class="agenda" data-part="agenda">
             <BookingCalendar
+              bind:this={calendar}
               view="week"
               {compact}
               {date}
@@ -534,9 +543,34 @@
                   rows = r;
                 }}
               >
-                {#snippet frame({ body, footer })}
-                  {@render body()}
-                  {@render footer()}
+                {#snippet frame({ body, footer, notices })}
+                  {#if detail}
+                    <AppointmentSummary
+                      {detail}
+                      {rows}
+                      timeZone={orgTz}
+                      today={data.day}
+                      currency={data.eventTypes.find((e) => e.id === detail?.booking.eventTypeId)
+                        ?.currency ?? 'PEN'}
+                      closed={closedNow?.reason ?? null}
+                    />
+                    {@render notices()}
+                    {#key detail.booking.id}
+                      <Collapsible
+                        label={m.journey_more_details()}
+                        presentation="bare"
+                        class="border-t border-[var(--color-border)] pt-2"
+                        summaryClass="t-body cursor-pointer py-2"
+                      >
+                        <div class="more">
+                          {@render body()}
+                          {@render footer()}
+                        </div>
+                      </Collapsible>
+                    {/key}
+                  {:else}
+                    {@render body()}
+                  {/if}
                 {/snippet}
               </BookingDetailDrawer>
             {/if}
@@ -554,6 +588,7 @@
             {rows}
             eventTypes={data.eventTypes}
             {posSettings}
+            timeZone={orgTz}
             onstatus={async (status) => drawer?.patchStatus(status)}
             onchanged={async () => {
               await drawer?.reloadDetail();
@@ -626,6 +661,12 @@
     min-height: 0;
     overflow-y: auto;
     padding: var(--space-2) var(--space-2) var(--space-3);
+  }
+  .more {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    padding-top: var(--space-2);
   }
   .is-adding .clients .card-body,
   .detail .card-body {

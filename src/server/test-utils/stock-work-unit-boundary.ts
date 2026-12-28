@@ -6,6 +6,8 @@ import { vi } from 'vitest';
 vi.mock('$server/services/stock-work-intents.service', () => ({
   admitStockWorkInTx: async () => 'fixture-stock-job',
   settleStockWorkInTx: async () => undefined,
+  saleStockIsBackInTx: async () => true,
+  closeVoidedSaleStockWorkInTx: async () => undefined,
   pendingBookingStockBasisInTx: async () => null,
   readBookingStockWorkInTx: async () => null,
   stockWorkEnabledInTx: async () => true,

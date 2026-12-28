@@ -21,6 +21,8 @@ export function ticketFailureMessage(code: string | null | undefined): string | 
       return m.pos_sell_appt_gone();
     case 'booking_service_not_allowed':
       return m.sched_correction_error_manual();
+    case 'stock_busy':
+      return m.busy_try_again();
     default:
       return null;
   }

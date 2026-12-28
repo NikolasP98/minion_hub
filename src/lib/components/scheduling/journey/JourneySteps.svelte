@@ -29,15 +29,25 @@
     rows: VisitRow[];
     eventTypes: AppointmentEventType[];
     posSettings: PosSettingsRead;
+    timeZone: string;
     /** A status for the whole visit (the detail panel owns that write and re-reads after it). */
-    onstatus: (status: 'accepted' | 'completed') => Promise<void>;
+    onstatus: (status: 'accepted') => Promise<void>;
     /** Something here changed the appointment: re-read it. */
     onchanged: () => Promise<void>;
     ontill: (event: PayableEvent, planId: string | null) => void;
     onnext: () => void;
   }
-  let { detail, rows, eventTypes, posSettings, onstatus, onchanged, ontill, onnext }: Props =
-    $props();
+  let {
+    detail,
+    rows,
+    eventTypes,
+    posSettings,
+    timeZone,
+    onstatus,
+    onchanged,
+    ontill,
+    onnext,
+  }: Props = $props();
 
   const API = '/api/pos/appointments';
   const anchorId = $derived(visitAnchorId(detail) ?? detail.booking.id);
@@ -174,9 +184,8 @@
     stockWarning = result.stockWarning
       ? { id: anchorId, message: result.stockWarning.message }
       : null;
-    // Closes a visit's services the products list did not touch, exactly like the detail drawer.
-    if (detail.visit) await onstatus('completed');
-    else await onchanged();
+    // The one save completed every service of the visit: only the view is behind.
+    await onchanged();
   }
 
   /** `item:warehouse` → units on the shelf, read when the products step shows them. */
@@ -257,6 +266,7 @@
           customerName={event.booking.attendeeName}
           {currency}
           {posSettings}
+          {timeZone}
           oncharged={() => {
             paidHere = anchorId;
             return onchanged();
