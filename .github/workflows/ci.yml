@@ -816,6 +816,10 @@ jobs:
       # the dev-server fallback). `--strictPort` makes a stuck previous
       # process fail loud instead of silently shifting ports.
       - name: Start the app (vite dev) for the smoke test
+        env:
+          # Only this disposable dev server opts into the draft for capture.
+          # The earlier build/preview and every deployed flag stay unchanged.
+          PUBLIC_CUSTOM_PAGES_ENABLED: 'true'
         run: |
           NODE_OPTIONS=--max-old-space-size=2048 \
             bun run dev -- --host 127.0.0.1 --port 5199 --strictPort \
@@ -922,6 +926,7 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/qa-playwright-browsers
           E2E_BASE_URL: http://127.0.0.1:5199
+          MINION_QA_CUSTOM_PAGES_CAPTURE: '1'
         # Spec 137: `bun run a11y --only pages` runs this same sweep once and also judges the axe
         # counts each page recorded against tests/ui-audit/a11y-ledger.json (decrease-only).
         run: bun run a11y --only pages --ci
@@ -989,6 +994,37 @@ jobs:
       - name: Stop the app
         if: always()
         run: kill "$(cat /tmp/hub-qa-dev.pid)" 2>/dev/null || true
+
+      # This suite replaces its fixture rows and installs review DDL. Run it
+      # only after the other consumers of this job's disposable database.
+      - name: Custom Pages PostgreSQL permissions and concurrent writes
+        id: custom-pages-postgres
+        timeout-minutes: 4
+        env:
+          ITEM96_TEST_DB_URL: postgresql://postgres:postgres@127.0.0.1:54422/postgres
+          PGPASSWORD: postgres
+          REQUIRE_CUSTOM_PAGES_POSTGRES: '1'
+        run: |
+          psql -h 127.0.0.1 -p 54422 -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            -c "COMMENT ON DATABASE postgres IS 'minion-item96-native:v1'"
+          bun run vitest run --config vitest.custom-pages-postgres.config.ts \
+            --reporter=default --reporter=json \
+            --outputFile.json=test-results/custom-pages-postgres.json
+          node --input-type=module <<'JS'
+          import { readFileSync } from 'node:fs';
+          const report = JSON.parse(readFileSync('test-results/custom-pages-postgres.json', 'utf8'));
+          if (report.numTotalTests < 6 || report.numPassedTests !== report.numTotalTests) {
+            throw new Error('Custom Pages native PostgreSQL evidence is incomplete');
+          }
+          JS
+
+      - name: Retain Custom Pages native assertions
+        if: always() && steps.custom-pages-postgres.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: custom-pages-postgres
+          path: test-results/custom-pages-postgres.json
+          if-no-files-found: error
 
       - name: Stop the Supabase QA stack
         if: always()
