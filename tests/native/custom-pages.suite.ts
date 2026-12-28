@@ -24,7 +24,8 @@ import {
 } from '../../scripts/qa/custom-page-capture';
 import { validateMarkedLoopbackPostgres } from '../../scripts/qc/loopback-postgres';
 
-const orgA = '00000000-0000-4000-8000-000000000100'; // UI-audit organization
+// The hosted QA database seeds the UI-audit organization separately.
+const orgA = '5102d593-7108-46af-8659-f938ede967c7';
 const orgB = '630b51c6-de5d-49de-a79a-1d174c68d04d';
 const writer = 'e90eb802-f212-450a-a994-c594e5541be3';
 const scoped = '270a9d24-5219-4dba-96a5-a43ce13f02c2';
