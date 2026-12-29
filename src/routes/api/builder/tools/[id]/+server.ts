@@ -1,5 +1,6 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import { json, error } from '@sveltejs/kit';
+import { requireAdmin } from '$server/auth/authorize';
 import { requireCoreCtx } from '$server/auth/core-ctx';
 import { requireOrgCapability } from '$server/services/rbac.service';
 import {
@@ -31,14 +32,22 @@ export const PUT: RequestHandler = async ({ locals, params, request }) => {
   const { action } = body;
 
   if (action === 'publish') {
+    // Publishing a tool is a platform-admin action (owner decision, 29 December 2026).
+    requireAdmin(locals);
     await publishBuiltTool(ctx, params.id!);
     return json({ ok: true });
   }
 
   // Default: update tool metadata
+  const tool = await getBuiltTool(ctx, params.id!);
+  if (tool?.status === 'published') {
+    // Publishing a tool is a platform-admin action (owner decision, 29 December 2026).
+    requireAdmin(locals);
+  }
   const { name, description, scriptCode, scriptLang, envVars, validationRules, executionConfig } =
     body;
   await updateBuiltTool(ctx, params.id!, {
+    authorizePublishedEdit: () => requireAdmin(locals),
     ...(name !== undefined && { name }),
     ...(description !== undefined && { description }),
     ...(scriptCode !== undefined && { scriptCode }),

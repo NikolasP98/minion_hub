@@ -246,9 +246,7 @@ export async function updateChapter(
 }
 
 export async function deleteChapter(ctx: CoreCtx, chapterId: string) {
-  await withOrgCore(ctx, (tx) =>
-    tx.delete(builtChapters).where(eq(builtChapters.id, chapterId)),
-  );
+  await withOrgCore(ctx, (tx) => tx.delete(builtChapters).where(eq(builtChapters.id, chapterId)));
 }
 
 // ── Chapter Edges ────────────────────────────────────────────────────
@@ -457,14 +455,24 @@ export async function updateBuiltTool(
     envVars: string;
     validationRules: string;
     executionConfig: string;
-  }>,
+  }> & { authorizePublishedEdit: () => void },
 ) {
-  await withOrgCore(ctx, (tx) =>
-    tx
+  const { authorizePublishedEdit, ...changes } = data;
+  const scope = and(eq(builtTools.id, toolId), eq(builtTools.tenantId, ctx.tenantId));
+  await withOrgCore(ctx, async (tx) => {
+    // Check status under the same row lock as the edit.
+    const [tool] = await tx
+      .select({ status: builtTools.status })
+      .from(builtTools)
+      .where(scope)
+      .for('update');
+    if (!tool) return;
+    if (tool.status === 'published') authorizePublishedEdit();
+    await tx
       .update(builtTools)
-      .set({ ...data, updatedAt: new Date() })
-      .where(and(eq(builtTools.id, toolId), eq(builtTools.tenantId, ctx.tenantId))),
-  );
+      .set({ ...changes, updatedAt: new Date() })
+      .where(scope);
+  });
   // Drop the cached tools list (GET /api/builder/tools) so the edit shows up.
   await invalidateTags(tags.tenantDomain(ctx.tenantId, 'builder'));
 }

@@ -11,6 +11,9 @@ import {
 } from '$server/services/builder.service';
 import { MODULES, ACTIONS } from '$server/services/rbac.service';
 
+const PUBLISH_ADMIN_MESSAGE =
+  'Publishing a tool is limited to platform admins. A platform admin can publish it in the tool editor.';
+
 const bodySchema = z.object({
   confirm: z.literal(true),
   id: z.string().min(1).max(200).optional(),
@@ -48,6 +51,10 @@ function safeJsonObject(raw: unknown): Record<string, unknown> {
 export const POST: RequestHandler = async ({ locals, url, request }) => {
   const { ctx } = await requireAssistantCapability(locals, url, 'tools', 'manage');
   const b = await parseBody(request, bodySchema);
+  if (b.publish) {
+    // Publishing a tool is a platform-admin action (owner decision, 29 December 2026).
+    throw error(403, PUBLISH_ADMIN_MESSAGE);
+  }
 
   const envVars = b.envVars ? JSON.stringify(b.envVars) : undefined;
 
@@ -67,10 +74,17 @@ export const POST: RequestHandler = async ({ locals, url, request }) => {
     toolId = b.id;
     const existing = await getBuiltTool(ctx, toolId);
     if (!existing) throw error(404, 'tool not found');
+    if (existing.status === 'published') {
+      // Publishing a tool is a platform-admin action (owner decision, 29 December 2026).
+      throw error(403, PUBLISH_ADMIN_MESSAGE);
+    }
     const executionConfig = b.permission
       ? JSON.stringify({ ...safeJsonObject(existing.executionConfig), permission: b.permission })
       : undefined;
     await updateBuiltTool(ctx, toolId, {
+      authorizePublishedEdit: () => {
+        throw error(403, PUBLISH_ADMIN_MESSAGE);
+      },
       name: b.name,
       scriptCode: b.scriptCode,
       scriptLang: b.scriptLang,

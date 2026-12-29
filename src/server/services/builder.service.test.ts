@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { validateSkillForPublish, setChapterTools, setAgentBuiltSkills } from './builder.service';
+import {
+  validateSkillForPublish,
+  setChapterTools,
+  setAgentBuiltSkills,
+  updateBuiltTool,
+} from './builder.service';
 import { createMockDb } from '$server/test-utils/mock-db';
 
 beforeEach(() => {
@@ -177,7 +182,11 @@ describe('validateSkillForPublish', () => {
 describe('setChapterTools', () => {
   it('calls db.insert exactly once for 3 toolIds (not 3 times)', async () => {
     const { db } = createMockDb();
-    await setChapterTools({ db: db as never, tenantId: 't1' }, 'ch-1', ['tool-a', 'tool-b', 'tool-c']);
+    await setChapterTools({ db: db as never, tenantId: 't1' }, 'ch-1', [
+      'tool-a',
+      'tool-b',
+      'tool-c',
+    ]);
     expect(db.delete).toHaveBeenCalledTimes(1);
     expect(db.insert).toHaveBeenCalledTimes(1);
   });
@@ -209,5 +218,25 @@ describe('setAgentBuiltSkills', () => {
     await setAgentBuiltSkills({ db: db as never, tenantId: 't1' }, 'agent-1', 'server-1', []);
     expect(db.delete).toHaveBeenCalledTimes(1);
     expect(db.insert).not.toHaveBeenCalled();
+  });
+});
+
+describe('updateBuiltTool', () => {
+  it('checks published-edit authorization before writing a published tool', async () => {
+    const { db, resolveSequence } = createMockDb();
+    resolveSequence([[{ status: 'published' }]]);
+    const denied = new Error('Published edit denied');
+    const authorizePublishedEdit = vi.fn(() => {
+      throw denied;
+    });
+
+    await expect(
+      updateBuiltTool({ db: db as never, tenantId: 't1' }, 'tool-1', {
+        name: 'Updated tool',
+        authorizePublishedEdit,
+      }),
+    ).rejects.toBe(denied);
+    expect(authorizePublishedEdit).toHaveBeenCalledOnce();
+    expect(db.update).not.toHaveBeenCalled();
   });
 });
