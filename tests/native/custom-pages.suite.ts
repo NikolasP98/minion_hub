@@ -421,7 +421,7 @@ describe('review DDL under the actual application role', () => {
         componentId: 'records',
         value: { rows: [{ display_name: 'A owned' }] },
       });
-    }, 2);
+    }, 3); // page lookup, first module-switch snapshot, bounded dataset query
     const result = await post(viewer, invoices, invoke);
     const checked = rowResult.parse((await result.json()).value);
     expect(checked.rows).toHaveLength(200);
