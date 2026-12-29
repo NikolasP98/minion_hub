@@ -9,6 +9,7 @@ import { spawnSync } from 'node:child_process';
 import postgres from 'postgres';
 import { applyHubMigration } from '../db-migrate-core';
 import { validateDisposableDatabaseUrl } from './disposable-postgres';
+import { assertPackageMetadataPrivileges } from './package-metadata-privileges';
 import {
   PACKAGE_METADATA_ORGS as ORGS,
   PACKAGE_METADATA_MATRIX,
@@ -95,6 +96,11 @@ try {
   assert.ok(ready, 'fixture ready');
   await bootstrap.unsafe(`CREATE ROLE postgres LOGIN NOSUPERUSER CREATEROLE BYPASSRLS;
     CREATE ROLE app_ledger NOLOGIN; CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN;
+    CREATE ROLE service_role NOLOGIN BYPASSRLS;
+    ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+      GRANT ALL ON TABLES TO anon, authenticated, service_role;
+    ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+      GRANT EXECUTE ON FUNCTIONS TO anon, authenticated, service_role;
     CREATE ROLE qa_untrusted LOGIN NOSUPERUSER NOCREATEROLE NOBYPASSRLS;
     GRANT app_ledger TO postgres WITH SET TRUE, INHERIT FALSE;
     GRANT app_ledger,anon,authenticated TO qa_untrusted WITH SET TRUE, INHERIT FALSE;
@@ -252,6 +258,18 @@ try {
     assert.equal(await applyHubMigration(owner, { version, body }), false);
     assert.equal((await owner`select * from hub_migrations where version=${version}`).length, 1);
   });
+  const privilegesVersion = '20261229180000';
+  const privilegesBody = readFileSync(
+    resolve(root, `supabase/migrations/${privilegesVersion}_org_package_metadata_privileges.sql`),
+    'utf8',
+  );
+  assert.equal(
+    await applyHubMigration(owner, { version: privilegesVersion, body: privilegesBody }),
+    true,
+  );
+  await test('only the two package roles hold any package metadata privilege', () =>
+    assertPackageMetadataPrivileges(owner),
+  );
   await test('trusted SET-only memberships; untrusted sessions cannot switch', async () => {
     const memberships =
       await owner`select r.rolname,m.admin_option,m.inherit_option,m.set_option from pg_auth_members m join pg_roles r on r.oid=m.roleid join pg_roles u on u.oid=m.member where u.rolname='postgres' and r.rolname like 'package_metadata_%'`;
