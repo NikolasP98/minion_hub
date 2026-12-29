@@ -17,6 +17,7 @@ import { listBrainAgentIds } from '$server/services/brain-agents.service';
 import { readTableConfig } from '$server/services/table-config.service';
 import type { TableConfig } from '$lib/tables/registry';
 import { readNavConfig } from '$server/services/nav-config.service';
+import { getQaLoansEntry, withoutQaLoansEntries } from '$server/custom-pages/qa-loans.service';
 import { EMPTY_NAV_CONFIG, visibleNavConfig } from '$lib/nav/custom-sections';
 import { dev } from '$app/environment';
 import { withCoreDbRecovery, withCriticalCoreDb } from '$server/db/pg-client';
@@ -134,6 +135,7 @@ export const load: LayoutServerLoad = async ({
       brainAgentIds: [],
       tableConfig: {} as TableConfig,
       navConfig: EMPTY_NAV_CONFIG,
+      qaLoansLink: null,
       entitlements: { plan: 'base', features: [] as string[] },
       whatsappActive: false,
     };
@@ -334,6 +336,8 @@ export const load: LayoutServerLoad = async ({
     }
   }
 
+  const qaLoansEntry = await getQaLoansEntry(locals, new URL(request.url));
+
   return {
     user,
     branding,
@@ -360,8 +364,9 @@ export const load: LayoutServerLoad = async ({
     preferences,
     brainAgentIds,
     tableConfig,
+    qaLoansLink: qaLoansEntry ? { href: qaLoansEntry.href, label: qaLoansEntry.label } : null,
     navConfig: visibleNavConfig(
-      navConfigFull,
+      withoutQaLoansEntries(navConfigFull),
       new Set(permissions.permissions),
       permissions.permissions.includes('settings:manage'),
     ),

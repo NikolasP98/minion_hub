@@ -80,7 +80,7 @@
   const moduleMode = $derived(navMode.isModule);
   const moduleItems = $derived(navMode.activeModule?.items ?? []);
   const isSettings = $derived(settingsLayer.isOpen);
-  const topItems = $derived(utilityLinks(canViewPath));
+  const topItems = $derived(utilityLinks(canViewPath, page.data.qaLoansLink));
 
   // The user's chosen landing page (right-click → Set as home). Falls back to
   // /home. Stored per-user in Supabase prefs (section "landingPage").

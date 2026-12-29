@@ -17,8 +17,13 @@ export class CustomPageClientError extends Error {
   }
 }
 
-export async function sendPageCommand(id: string, command: PageCommand, signal: AbortSignal) {
-  const response = await fetch(`/api/custom-pages/${encodeURIComponent(id)}`, {
+export async function sendPageCommand(
+  id: string,
+  command: PageCommand,
+  signal: AbortSignal,
+  endpoint = `/api/custom-pages/${encodeURIComponent(id)}`,
+) {
+  const response = await fetch(endpoint, {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json' },
     body: JSON.stringify(command),
@@ -28,7 +33,13 @@ export async function sendPageCommand(id: string, command: PageCommand, signal: 
   if (!response.ok) {
     const parsed = failure.safeParse(raw);
     throw new CustomPageClientError(
-      parsed.success ? parsed.data.error : response.status === 403 ? 'forbidden' : 'request_failed',
+      parsed.success
+        ? parsed.data.error
+        : response.status === 403
+          ? 'forbidden'
+          : response.status === 404
+            ? 'not_found'
+            : 'request_failed',
       parsed.success ? parsed.data.field : undefined,
     );
   }

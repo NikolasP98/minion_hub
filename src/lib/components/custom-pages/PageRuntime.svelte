@@ -19,8 +19,9 @@
     revision: number;
     document: CustomPageDocument;
     preview?: boolean;
+    commandEndpoint?: string;
   }
-  let { id, revision, document: definition, preview = false }: Props = $props();
+  let { id, revision, document: definition, preview = false, commandEndpoint }: Props = $props();
   let values = $state<Record<string, string | undefined>>({});
   const rows = new SvelteMap<string, RowResult>();
   const pending = new SvelteMap<string, AbortController>();
@@ -52,13 +53,18 @@
     pending.set(tableId, ac);
     failures.delete(tableId);
     try {
-      const result = await sendPageCommand(expectedPage, command, ac.signal);
+      const result = await sendPageCommand(expectedPage, command, ac.signal, commandEndpoint);
       if (ac.signal.aborted || expectedPage !== id || command.revision !== revision) return;
       if (result.kind !== 'rows' || result.componentId !== tableId) throw new Error();
       rows.set(tableId, result.value);
       if (command.kind === 'invoke') announcement = m.custom_pages_refreshed();
     } catch (e) {
       if (ac.signal.aborted) return;
+      if (
+        e instanceof CustomPageClientError &&
+        ['dataset_forbidden', 'forbidden', 'not_found', 'revision_conflict'].includes(e.code)
+      )
+        rows.delete(tableId);
       failures.set(
         tableId,
         e instanceof CustomPageClientError && e.code === 'dataset_forbidden'
@@ -79,11 +85,16 @@
   }
 
   onMount(() => {
-    if (!preview)
+    if (preview) return;
+    const refresh = () => {
       for (const component of definition.components) {
         if (component.kind === 'table') void load(component.id);
       }
+    };
+    refresh();
+    if (commandEndpoint) window.addEventListener('focus', refresh);
     return () => {
+      window.removeEventListener('focus', refresh);
       for (const request of pending.values()) request.abort();
     };
   });
