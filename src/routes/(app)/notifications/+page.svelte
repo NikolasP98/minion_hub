@@ -8,9 +8,14 @@
   import { tryUseActions } from '$lib/services/actions/context';
   import PulseReceipt from '$lib/components/pulse/PulseReceipt.svelte';
   import { invalidate } from '$app/navigation';
-  import { refreshNotifications } from '$lib/state/features/notifications.svelte';
+  import { notifications, refreshNotifications } from '$lib/state/features/notifications.svelte';
   import { conn } from '$lib/state/gateway/connection.svelte';
   import { pulse } from '$lib/state/features/pulse.svelte';
+  import {
+    isInboxKindHidden,
+    pluginNavState,
+    whatsappInboxOff,
+  } from '$lib/state/plugin-nav.svelte';
   import { toastPromise } from '$lib/state/ui/toast.svelte';
   import { dayGroupLabel, groupByDay, kindLabel, timeAgo } from '$lib/inbox/feed';
   import { Bell, Check, CheckCheck, Megaphone, Sun, X } from 'lucide-svelte';
@@ -61,23 +66,55 @@
   let showResolved = $state(false);
   let inboxBusyId = $state<string | null>(null);
 
-  const kinds = $derived(Array.from(new Set(inboxItems.map((i) => i.kind))));
-  const unread = $derived(inboxItems.filter((i) => !i.readAt).length);
+  // The server already leaves these out; this covers a page open while the switch flips.
+  const shownInbox = $derived(inboxItems.filter((i) => !isInboxKindHidden(i.kind)));
+  const kinds = $derived(Array.from(new Set(shownInbox.map((i) => i.kind))));
+  const unread = $derived(shownInbox.filter((i) => !i.readAt).length);
   const visibleInbox = $derived(
-    inboxItems.filter((i) => (!kindFilter || i.kind === kindFilter) && (!unreadOnly || !i.readAt)),
+    shownInbox.filter((i) => (!kindFilter || i.kind === kindFilter) && (!unreadOnly || !i.readAt)),
   );
   const groups = $derived(groupByDay(visibleInbox));
   const requestCount = $derived(data.requests.length + data.pulseProposals.length);
 
+  // svelte-ignore state_referenced_locally -- the first read's result, like the rows above
+  let inboxFailed = $state(data.inboxFailed);
+  let inboxRead = 0;
+  /** The latest read wins; a failed one keeps the rows and is repeated after the next count. */
   async function refetchInbox() {
-    const params = new URLSearchParams();
+    const read = ++inboxRead;
+    // As many rows as the page load, so a refetch never shortens the list.
+    const params = new URLSearchParams({ limit: '50' });
     if (showResolved) params.set('includeResolved', '1');
-    const res = await fetch(`/api/inbox?${params.toString()}`);
-    if (res.ok) {
+    try {
+      const res = await fetch(`/api/inbox?${params.toString()}`);
+      if (!res.ok) throw new Error('inbox_unavailable');
       const body = await res.json();
+      if (read !== inboxRead) return;
       inboxItems = body.items ?? [];
+      inboxFailed = false;
+    } catch {
+      if (read === inboxRead) inboxFailed = true;
     }
   }
+  // The shell recounts the badge on the same change.
+  let inboxView = pluginNavState.inboxView;
+  let whatsappWasOff = whatsappInboxOff();
+  $effect(() => {
+    const off = whatsappInboxOff();
+    const viewChanged = inboxView !== pluginNavState.inboxView;
+    if (!viewChanged && off === whatsappWasOff) return;
+    inboxView = pluginNavState.inboxView;
+    whatsappWasOff = off;
+    untrack(() => {
+      // Rows hidden by Off are dropped: only a new read brings them back.
+      inboxItems = viewChanged ? [] : shownInbox;
+      if (viewChanged) inboxFailed = false;
+      void refetchInbox();
+    });
+  });
+  $effect(() => {
+    if (notifications.lastFetched) untrack(() => inboxFailed && void refetchInbox());
+  });
 
   async function markInboxRead(item: InboxItem) {
     if (item.readAt) return;
@@ -103,7 +140,7 @@
     inboxBusyId = item.id;
     try {
       await fetch(`/api/inbox/${item.id}/dismiss`, { method: 'POST' });
-      inboxItems = inboxItems.filter((i) => i.id !== item.id);
+      await refetchInbox();
       refreshNotifications();
     } finally {
       inboxBusyId = null;
@@ -237,13 +274,15 @@
     </div>
 
     <AsyncBoundary
-      state={visibleInbox.length === 0
-        ? {
-            kind: 'empty',
-            title: m.inbox_allCaughtUp(),
-            description: m.inbox_empty(),
-          }
-        : { kind: 'ready' }}
+      state={visibleInbox.length > 0
+        ? { kind: 'ready' }
+        : inboxFailed
+          ? { kind: 'error', retry: refetchInbox }
+          : {
+              kind: 'empty',
+              title: m.inbox_allCaughtUp(),
+              description: m.inbox_empty(),
+            }}
     >
       {#each groups as group (group.group)}
         <section class="inbox-group" aria-label={dayGroupLabel(group.group)}>

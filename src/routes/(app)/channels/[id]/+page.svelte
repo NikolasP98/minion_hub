@@ -5,4 +5,8 @@
   let { data }: { data: PageData } = $props();
 </script>
 
-<PluginControlCenter entry={data.entry} gatewayBaseUrl={data.gatewayBaseUrl} />
+<PluginControlCenter
+  entry={data.entry}
+  gatewayBaseUrl={data.gatewayBaseUrl}
+  scope={data.pluginInventoryScope}
+/>

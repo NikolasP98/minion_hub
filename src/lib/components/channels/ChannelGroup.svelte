@@ -1,12 +1,13 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
+  import { captureChannelConfigOwner } from './channel-config-owner';
   import type { Snippet } from 'svelte';
-  import { onMount } from 'svelte';
   import type { Channel, ChannelType } from '$lib/types/channels';
   import { CHANNEL_TYPE_LABELS } from '$lib/types/channels';
   import { ArrowUpRight, Plus, Settings2 } from 'lucide-svelte';
   import ChannelBrandIcon from './ChannelBrandIcon.svelte';
   import { iconSizes, Button, Toggle } from '$lib/components/ui';
-  import { hydratePluginNav, pluginNavState } from '$lib/state/plugin-nav.svelte';
+  import { isChannelOff, pluginNavState } from '$lib/state/plugin-nav.svelte';
   import { sendRequest } from '$lib/services/gateway.svelte';
   import { configState, loadConfig, beginRestart } from '$lib/state/config/config.svelte';
   import { toastError, toastSuccess } from '$lib/state/ui/toast.svelte';
@@ -34,12 +35,8 @@
   // lands directly on that plugin's settings tab. The plugin page reads
   // the query param and auto-selects the matching entry on load.
   const pluginSettingsEntry = $derived(
-    pluginNavState.loaded ? pluginNavState.settingsByPluginId[type] : undefined,
+    !isChannelOff(type) ? pluginNavState.settingsByPluginId[type] : undefined,
   );
-
-  onMount(() => {
-    void hydratePluginNav();
-  });
 
   const summary = $derived.by(() => {
     let live = 0,
@@ -64,11 +61,19 @@
   });
 
   let toggling = $state(false);
+  let retired = false;
+  onDestroy(() => {
+    retired = true;
+  });
+
   async function toggleTransport() {
-    if (toggling) return;
+    const owner = captureChannelConfigOwner(type);
+    const isCurrent = () => !retired && owner();
+    if (toggling || !isCurrent()) return;
     toggling = true;
     try {
       if (!configState.baseHash) await loadConfig();
+      if (!isCurrent()) return;
       if (!configState.baseHash) {
         toastError('Toggle failed', 'Could not load config — refresh the page.');
         return;
@@ -81,6 +86,7 @@
         note: `${next ? 'Enable' : 'Disable'} ${type} transport via Hub`,
       })) as { reloadMode?: string } | undefined;
 
+      if (!isCurrent()) return;
       const reloadMode = result?.reloadMode ?? 'restart';
       if (reloadMode === 'restart') {
         beginRestart();
@@ -91,8 +97,10 @@
       } catch {
         /* refresh baseHash on next call */
       }
-      toastSuccess(`${next ? 'Enabled' : 'Disabled'} ${CHANNEL_TYPE_LABELS[type]} transport`);
+      if (isCurrent())
+        toastSuccess(`${next ? 'Enabled' : 'Disabled'} ${CHANNEL_TYPE_LABELS[type]} transport`);
     } catch (e) {
+      if (!isCurrent()) return;
       const msg = (e as Error).message ?? '';
       if (msg.includes('closed') || msg.includes('not connected')) beginRestart();
       else toastError('Toggle failed', msg || 'Unknown error');
@@ -103,6 +111,7 @@
 </script>
 
 <section
+  data-channel={type}
   class="rounded-lg border border-border bg-card transition-opacity"
   class:opacity-60={transportEnabled === false}
 >

@@ -12,6 +12,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('$server/auth/core-ctx', () => ({ getCoreCtx: mocks.getCoreCtx }));
+vi.mock('$server/services/plugin-org.service', () => ({
+  resolveOrgPluginState: async () => ({ target: { gatewayId: 'synthetic-dev' }, off: [] }),
+}));
 vi.mock('$server/services/rbac.service', () => ({
   requireOrgCapability: mocks.requireOrgCapability,
   shouldMaskSensitive: mocks.shouldMaskSensitive,
@@ -50,7 +53,13 @@ beforeEach(() => {
   mocks.getDoor.mockResolvedValue({ id: ID, kind: 'form', followUp: null });
   mocks.getChannelCatalog.mockResolvedValue({
     accounts: [
-      { channel: 'whatsapp', accountId: 'acct-1', name: 'FACES', phone: '+51999', enabled: true },
+      {
+        channel: 'whatsapp',
+        accountId: 'acct-1',
+        name: 'Synthetic Reception',
+        phone: '+12025550101',
+        enabled: true,
+      },
       { channel: 'telegram', accountId: 'acct-tg', name: 'TG', phone: null, enabled: true },
     ],
     defaults: {},
@@ -61,7 +70,7 @@ beforeEach(() => {
   }));
   mocks.getFollowUpActivity.mockResolvedValue({
     counts: { sent: 1, failed: 0, skipped: 0 },
-    rows: [{ id: 'r1', recipient: '+51900000041' }],
+    rows: [{ id: 'r1', recipient: '+12025550111' }],
   });
 });
 
@@ -103,7 +112,16 @@ describe('PUT /api/crm/doors/[id]/follow-up', () => {
   it('saves a valid follow-up', async () => {
     const res = (await put(body)) as Response;
     expect(res.status).toBe(200);
-    expect(mocks.setFollowUp).toHaveBeenCalledWith({ tenantId: 'org-1' }, ID, body);
+    expect(mocks.setFollowUp).toHaveBeenCalledWith({ tenantId: 'org-1' }, ID, body, {
+      followUp: null,
+    });
+  });
+
+  it('does not overwrite a follow-up that changed after the enable check', async () => {
+    mocks.setFollowUp.mockResolvedValueOnce(null);
+    const result = (await put(body)) as Response;
+    expect(result.status).toBe(409);
+    expect(await result.json()).toEqual({ code: 'door_changed' });
   });
 });
 
@@ -121,8 +139,10 @@ describe('GET /api/crm/doors/[id]/follow-up', () => {
   it('lists only WhatsApp accounts and masks recipients below the sensitive field level', async () => {
     mocks.shouldMaskSensitive.mockResolvedValue(true);
     const data = await ((await get()) as Response).json();
-    expect(data.accounts).toEqual([{ accountId: 'acct-1', name: 'FACES', phone: '+51999' }]);
-    expect(data.rows[0].recipient).not.toContain('900000');
+    expect(data.accounts).toEqual([
+      { accountId: 'acct-1', name: 'Synthetic Reception', phone: '+12025550101' },
+    ]);
+    expect(data.rows[0].recipient).not.toContain('202555');
     expect(data.counts.sent).toBe(1);
   });
 });

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isChannelOff, pluginNavState } from '$lib/state/plugin-nav.svelte';
   import { untrack } from 'svelte';
   import { ApiError } from '$lib/api/fetch-json';
   import { iconSizes, Button } from '$lib/components/ui';
@@ -29,6 +30,18 @@
   let heartbeatChannels = $state<Channel[]>([]);
   let expandedChannelId = $state<string | null>(null);
   let importing = $state(false);
+  const channelTypes = $derived(
+    (['telegram', 'whatsapp', 'discord'] as const).filter((type) => !isChannelOff(type)),
+  );
+  const subtitle = $derived(
+    channelTypes.length === 3
+      ? m.channel_accountsSubtitle()
+      : m.channel_accountsSubtitleAvailable(),
+  );
+
+  $effect(() => {
+    if (wizardType && isChannelOff(wizardType)) wizardType = null;
+  });
 
   const serverId = $derived(hostsState.activeHostId);
   // Active org for per-org channel scoping (mirrors filterAgentsByOrg for agents).
@@ -157,7 +170,11 @@
   });
 
   /** Use live WS channels if available, otherwise fall back to heartbeat */
-  const gatewayChannels = $derived(liveChannels.length > 0 ? liveChannels : heartbeatChannels);
+  const gatewayChannels = $derived(
+    (liveChannels.length > 0 ? liveChannels : heartbeatChannels).filter(
+      (account) => !isChannelOff(account.id.split(':', 3)[1] ?? account.type),
+    ),
+  );
 
   /** Merge hub DB channels with gateway-reported channels (hub takes precedence on type+label match) */
   const mergedChannels = $derived.by((): Channel[] => {
@@ -371,11 +388,11 @@
 </script>
 
 <div class="space-y-4">
-  {#if gatewayAdmin && hostsState.activeChannel === 'dev' && serverId}
+  {#if !isChannelOff('whatsapp') && gatewayAdmin && hostsState.activeChannel === 'dev' && serverId}
     {#key deleteOwner()}
       <WhatsAppDevCopies {serverId} />
     {/key}
-  {:else if gatewayAdmin && hostsState.devPickDropped}
+  {:else if !isChannelOff('whatsapp') && gatewayAdmin && hostsState.devPickDropped}
     <p class="t-caption" data-testid="wa-dev-copy-no-dev-hint">{m.waDevCopy_noDevGateway()}</p>
   {/if}
   <!-- Header -->
@@ -385,7 +402,7 @@
         {m.channel_accounts()}
       </h2>
       <p class="text-xs text-muted-foreground mt-0.5">
-        {m.channel_accountsSubtitle()}
+        {subtitle}
       </p>
     </div>
     {#if serverId}
@@ -396,7 +413,7 @@
         onclick={handleImport}
         loading={importing}
         class="shrink-0"
-        title={m.channel_accountsSubtitle()}
+        title={subtitle}
       >
         {#if !importing}
           <Download size={iconSizes.xs} />
@@ -406,7 +423,9 @@
     {/if}
   </div>
 
-  {#if !serverId}
+  {#if pluginNavState.off === null}
+    <p class="t-caption text-muted-foreground">{m.plugin_channels_unavailable()}</p>
+  {:else if !serverId}
     <p class="text-sm text-muted-foreground text-center py-8">
       {m.channel_selectServer()}
     </p>
@@ -417,19 +436,18 @@
   {:else}
     <!-- New-account setup wizard, presented as a modal dialog. -->
     <Dialog
-      open={wizardType !== null}
+      open={wizardType !== null && !isChannelOff(wizardType)}
       title={m.channel_addAccount()}
       size="md"
       onclose={closeWizard}
     >
-      {#if wizardType}
+      {#if wizardType && !isChannelOff(wizardType)}
         <ChannelSetupWizard {serverId} channelType={wizardType} onclose={closeWizard} />
       {/if}
     </Dialog>
 
     <!-- One section per type, always rendered -->
-    {#each ['telegram', 'whatsapp', 'discord'] as t (t)}
-      {@const type = t as ChannelType}
+    {#each channelTypes as type (type)}
       {@const channelsOfType = grouped.get(type) ?? []}
       {@const configChannels = configState.original?.channels as
         Record<string, { enabled?: boolean }> | undefined}

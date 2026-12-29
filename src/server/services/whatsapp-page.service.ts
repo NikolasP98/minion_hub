@@ -2,7 +2,7 @@ import { findOrgGatewayRpc, type OrgGatewayRpc } from '$lib/server/gateway-rpc';
 import { currentBuildChannel } from '$server/gateway-channel';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import type { GatewayChannel } from './gateway.pg.service';
-import { isPluginDisabledForOrg } from './plugin-org.service';
+import { listOffPluginIds } from './plugin-org.service';
 
 export interface WhatsAppPageGateway {
   /** The resolved gateway; the page binds each send intent to it (item 118 review). */
@@ -31,15 +31,7 @@ export async function resolveWhatsAppPageTarget(
     channel,
     label: channel === 'dev' ? 'Dev gateway' : 'Production gateway',
   };
-  if (await isPluginDisabledForOrg(ctx, rpc.gatewayId, 'whatsapp'))
+  if ((await listOffPluginIds(ctx, rpc.gatewayId)).includes('whatsapp'))
     return { status: 'plugin_disabled', gateway };
   return { status: 'ok', gateway, rpc };
-}
-
-/**
- * The Home dock's link authority (item 118 review): true only when the build channel's
- * gateway resolves for the organisation and its persisted WhatsApp switch is on.
- */
-export async function whatsAppPageActive(ctx: Pick<CoreCtx, 'db' | 'tenantId'>): Promise<boolean> {
-  return (await resolveWhatsAppPageTarget(ctx)).status === 'ok';
 }

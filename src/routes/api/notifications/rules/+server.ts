@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { requireNotificationRuleManager } from '$server/services/notifications/authority';
 import { parseBody } from '$server/api/validate';
 import { listRules, createRule } from '$server/services/notif.service';
+import { automationChannelsAllowed, pluginDisabledResponse } from '$lib/server/plugin-route-access';
 
 // condition/recipients are loose JSON blobs — kept as z.unknown() per plan;
 // createRule re-validates triggerTable/dateField against its own allowlist.
@@ -29,6 +30,7 @@ export const GET: RequestHandler = async ({ locals }) => {
 export const POST: RequestHandler = async ({ locals, request }) => {
   const ctx = await requireNotificationRuleManager(locals);
   const b = await parseBody(request, ruleSchema);
+  if (!(await automationChannelsAllowed(ctx, [b.channel]))) return pluginDisabledResponse();
   try {
     const rule = await createRule(ctx, b);
     return json(rule, { status: 201 });

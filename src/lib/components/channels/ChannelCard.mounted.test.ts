@@ -1,9 +1,30 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
+import { tick } from 'svelte';
 import { channelState } from '$lib/state/channels';
+import { configState } from '$lib/state/config/config.svelte';
+import { pluginNavState } from '$lib/state/plugin-nav.svelte';
+import * as m from '$lib/paraglide/messages';
 import type { Channel } from '$lib/types/channels';
 import ChannelCard from './ChannelCard.svelte';
+
+const { readConfig, sendRequest } = vi.hoisted(() => ({
+  readConfig: vi.fn(),
+  sendRequest: vi.fn(),
+}));
+vi.mock('$lib/state/config/config.svelte', async (original) => ({
+  ...(await original<typeof import('$lib/state/config/config.svelte')>()),
+  loadConfig: readConfig,
+}));
+vi.mock('$lib/services/gateway.svelte', async (original) => ({
+  ...(await original<typeof import('$lib/services/gateway.svelte')>()),
+  sendRequest,
+}));
+vi.mock('$lib/services/gateway/platform-admin-methods', async (original) => ({
+  ...(await original<typeof import('$lib/services/gateway/platform-admin-methods')>()),
+  gatewayMethodAllowed: () => true,
+}));
 
 const channel: Channel = {
   id: 'whatsapp-row',
@@ -44,8 +65,57 @@ function stubFetch() {
 afterEach(() => {
   cleanup();
   channelState.channels = [];
+  pluginNavState.off = null;
+  configState.baseHash = '';
+  vi.restoreAllMocks();
+  vi.resetAllMocks();
   vi.unstubAllGlobals();
 });
+
+it.each(['Off', 'account replacement', 'unmount', 'same account On'] as const)(
+  'M9 dispatches a held markOnline write only for the current On card (%s)',
+  async (transition) => {
+    stubFetch();
+    pluginNavState.off = [];
+    configState.baseHash = '';
+    const read = Promise.withResolvers<void>();
+    readConfig.mockReturnValue(read.promise);
+    sendRequest.mockResolvedValue({ reloadMode: 'hot' });
+    vi.stubGlobal(
+      'confirm',
+      vi.fn(() => true),
+    );
+    const gateway = { ...channel, id: 'gw:whatsapp:original', source: 'gateway' as const };
+    const card = render(ChannelCard, {
+      channel: gateway,
+      serverId: channel.serverId,
+      expanded: true,
+    });
+    await fireEvent.click(card.getByRole('switch', { name: m.channel_markOnlineLabel() }));
+    expect(readConfig).toHaveBeenCalledOnce();
+    if (transition === 'Off') pluginNavState.off = ['whatsapp'];
+    if (transition === 'account replacement')
+      await card.rerender({ channel: { ...gateway, id: 'gw:whatsapp:replacement' } });
+    if (transition === 'unmount') card.unmount();
+    await tick();
+    configState.baseHash = 'fixture-hash';
+    read.resolve();
+    await read.promise;
+    await tick();
+    if (transition === 'same account On') {
+      expect(sendRequest).toHaveBeenCalledExactlyOnceWith(
+        'config.patch',
+        expect.objectContaining({
+          raw: JSON.stringify({
+            channels: { whatsapp: { accounts: { original: { markOnline: true } } } },
+          }),
+        }),
+      );
+    } else {
+      expect(sendRequest).not.toHaveBeenCalled();
+    }
+  },
+);
 
 it('uses the Hub row to display, save and refresh reply behavior', async () => {
   const writes = stubFetch();

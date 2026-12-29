@@ -108,6 +108,18 @@ export const provisionState = $state({
 
 let abortController: AbortController | null = null;
 
+const channelFlags = ['enableWhatsapp', 'enableTelegram', 'enableDiscord'] as const;
+type ChannelFlags = Pick<ProvisionConfigState, (typeof channelFlags)[number]>;
+let savedChannels: { serverId: string; values: ChannelFlags } | undefined;
+
+function channelValues(config: ProvisionConfigState): ChannelFlags {
+  return {
+    enableWhatsapp: config.enableWhatsapp,
+    enableTelegram: config.enableTelegram,
+    enableDiscord: config.enableDiscord,
+  };
+}
+
 export async function fetchConfig(serverId: string) {
   try {
     const res = await fetch(`/api/servers/${serverId}/provision/config`);
@@ -144,6 +156,7 @@ export async function fetchConfig(serverId: string) {
         provisionState.config.apiKey = '';
       }
     }
+    savedChannels = { serverId, values: channelValues(provisionState.config) };
     provisionState.configLoaded = true;
   } catch (e) {
     provisionState.error = e instanceof Error ? e.message : 'Failed to load config';
@@ -165,10 +178,13 @@ export async function saveConfig(serverId: string) {
       pkgManager: c.pkgManager,
       gatewayPort: c.gatewayPort,
       gatewayBind: c.gatewayBind,
-      enableWhatsapp: c.enableWhatsapp,
-      enableTelegram: c.enableTelegram,
-      enableDiscord: c.enableDiscord,
     };
+    const saved = savedChannels;
+    const flags = channelValues(c);
+    for (const flag of channelFlags) {
+      const before = saved?.serverId === serverId ? saved.values[flag] : false;
+      if (flags[flag] !== before) body[flag] = flags[flag];
+    }
     // Only send API key if user typed a new one
     if (c.apiKey) body.apiKey = c.apiKey;
 
@@ -178,6 +194,7 @@ export async function saveConfig(serverId: string) {
       body: JSON.stringify(body),
     });
     if (!res.ok) throw new Error(`Failed to save config: ${res.status}`);
+    if (savedChannels === saved) savedChannels = { serverId, values: flags };
   } catch (e) {
     provisionState.error = e instanceof Error ? e.message : 'Failed to save config';
   }
@@ -312,6 +329,7 @@ export function stopProvision() {
 }
 
 export function resetState() {
+  savedChannels = undefined;
   provisionState.phases = makeDefaultPhases();
   provisionState.config = structuredClone(DEFAULT_CONFIG);
   provisionState.configLoaded = false;

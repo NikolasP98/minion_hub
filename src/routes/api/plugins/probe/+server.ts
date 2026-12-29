@@ -1,7 +1,9 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import { json } from '@sveltejs/kit';
 import { requireCoreCtx } from '$server/auth/core-ctx';
-import { getGatewayHttpUrlForUser } from '$lib/server/gateway-rpc';
+import { getGatewayHttpUrlForUser, toHttpUrl } from '$lib/server/gateway-rpc';
+import { rejectSimulatedDelegation } from '$server/auth/effective-authority';
+import { resolveOrgPluginState } from '$server/services/plugin-org.service';
 
 /**
  * Server-side probe for a plugin's UI assets. Used by PluginIframe's handshake
@@ -30,19 +32,25 @@ function sanitizeSubpath(raw: string): string {
 export const GET: RequestHandler = async ({ locals, url }) => {
   // Auth-gate (throws 401 if unauthenticated); the gateway origin below is
   // resolved from the caller's own credentials, never from the request.
-  await requireCoreCtx(locals);
+  const ctx = await requireCoreCtx(locals);
   const profileId = locals.user?.supabaseId;
 
   const pluginId = (url.searchParams.get('pluginId') ?? '').trim();
   const subpath = sanitizeSubpath(url.searchParams.get('subpath') ?? '');
-  if (!PLUGIN_ID_RE.test(pluginId) || !subpath) {
+  if (!PLUGIN_ID_RE.test(pluginId)) {
     return json({ ok: false, error: 'invalid pluginId or subpath' }, { status: 400 });
   }
 
   let base: string;
   try {
-    // Active org threads through so an org-assigned gateway wins (tenancy §3.4).
-    base = await getGatewayHttpUrlForUser(profileId, locals.orgId ?? locals.tenantCtx?.tenantId);
+    const { target, off } = await resolveOrgPluginState(ctx);
+    if (off.includes(pluginId))
+      return json({ ok: false, error: 'plugin_disabled' }, { status: 404 });
+    if (!subpath) return json({ ok: false, error: 'invalid pluginId or subpath' }, { status: 400 });
+    rejectSimulatedDelegation();
+    base = target
+      ? toHttpUrl(target.url).replace(/\/+$/, '')
+      : await getGatewayHttpUrlForUser(profileId, ctx.tenantId);
   } catch {
     return json({ ok: false, error: 'no gateway configured' }, { status: 502 });
   }

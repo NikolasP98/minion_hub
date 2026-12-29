@@ -73,6 +73,17 @@ describe('notification polling coordinator', () => {
     // badgeCount = pendingCount + pulse.pendingCount(0, mocked) + update(0) + inboxUnreadCount
     expect(notifications.badgeCount).toBe(7);
 
+    // The inbox count failed to load: the badge keeps its last value, the others move on.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => ({ joinRequests: 1, inbox: null, pulse: 3 }),
+      })),
+    );
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect([notifications.pendingCount, notifications.inboxUnreadCount]).toEqual([1, 5]);
+
     unsubscribe();
   });
 

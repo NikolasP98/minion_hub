@@ -10,6 +10,7 @@
   import DestinationListField from './DestinationListField.svelte';
   import * as m from '$lib/paraglide/messages';
   import { hasFeature } from '$lib/access/premium';
+  import { channelPlugins } from '$lib/state/features/channel-sources.svelte';
 
   let { nodeId }: { nodeId: string } = $props();
   const uid = $props.id();
@@ -28,7 +29,7 @@
   function seed(): DestinationListValue {
     const list = Array.isArray(data.destinations) ? data.destinations : [];
     return {
-      channel: list[0]?.channel ?? 'whatsapp',
+      channel: list[0]?.channel ?? channelPlugins()[0]?.id ?? '',
       accountId: list[0]?.accountId,
       destinations: list.map(
         (d) => ({ kind: 'custom', to: d.to, label: d.to }) as ChannelDestination,
@@ -39,8 +40,8 @@
   function onDest(v: DestinationListValue) {
     working = v;
     const destinations: HandoffDestination[] = v.destinations
-      .filter((d) => d.to.trim())
-      .map((d) => ({ channel: v.channel ?? 'whatsapp', to: d.to.trim(), accountId: v.accountId }));
+      .filter((d) => v.channel && d.to.trim())
+      .map((d) => ({ channel: v.channel ?? '', to: d.to.trim(), accountId: v.accountId }));
     updateNodeData(nodeId, { destinations });
   }
   function set(key: keyof HandoffNodeData, value: unknown) {

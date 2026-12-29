@@ -13,6 +13,20 @@ import { buildCapabilities, resolveMemberRoleKeys } from '$server/services/rbac.
 import { runWithRequestCapabilities } from '$server/auth/effective-authority';
 import { GET } from '../../routes/api/messages/+server';
 
+// The ledger uses the embedded PostgreSQL fixture. The route's separate
+// organization-switch lookup has no gateway target in this cache-order test.
+vi.mock('$server/auth/core-ctx', async (original) => ({
+  ...(await original<typeof import('$server/auth/core-ctx')>()),
+  requireCoreCtx: async (locals: App.Locals) => ({
+    tenantId: locals.tenantCtx?.tenantId,
+    profileId: locals.user?.supabaseId,
+  }),
+}));
+vi.mock('$server/services/plugin-org.service', async (original) => ({
+  ...(await original<typeof import('$server/services/plugin-org.service')>()),
+  resolveOrgPluginState: async () => ({ target: null, off: [] }),
+}));
+
 vi.mock('$server/db/pg-ledger-client', () => ({
   withOrg: (
     _orgId: string,

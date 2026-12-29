@@ -15,6 +15,8 @@ import { env } from '$env/dynamic/public';
 import { sendRequest } from '$lib/services/gateway.svelte';
 import { conn } from '$lib/state/gateway';
 import { Debouncer } from '$lib/pacer/index.svelte';
+import { flowSendChannels } from '$lib/plugins/plugin-off-senders';
+import { isChannelOff } from '$lib/state/plugin-nav.svelte';
 
 export type HandleDef = { id: string; label: string };
 
@@ -1335,9 +1337,14 @@ async function persistRun(scope: FlowScope, startedAt: number, events: RunnerEve
  * run). When no gateway WS is connected (pure local dev pointing straight at a
  * runner), fall back to the direct SSE fetch (no live frames).
  */
+export function flowHasOffSender() {
+  return flowSendChannels(flowEditorState.nodes).some(isChannelOff);
+}
+
 export async function runFlow() {
   const scope = captureFlowScope();
-  if (!canEditFlow() || !scope || flowEditorState.runPending) return;
+  // TODO(handoff): direct gateway flows.run remains an OD-8 exception until the gateway can enforce the org switch (minion-meta Spec 208 D-K).
+  if (!canEditFlow() || !scope || flowEditorState.runPending || flowHasOffSender()) return;
   const socket = getClient();
   const publish = (event: RunnerEvent) => {
     if (isFlowScopeVisible(scope)) applyRunEvent(event);

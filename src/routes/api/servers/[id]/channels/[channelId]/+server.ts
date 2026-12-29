@@ -10,6 +10,8 @@ import { getServerCtx } from '$server/auth/core-ctx';
 import { ensureGatewayWhatsappAccountSafe } from '$server/services/org-config-sync.service';
 import { publishChannel, signalChannelChange } from '$server/services/channel-publish.service';
 import { requireOrgCapability } from '$server/services/rbac.service';
+import { assertChannelOn, PluginDisabledError } from '$server/services/plugin-org.service';
+import { pluginDisabledResponse } from '$lib/server/plugin-route-access';
 
 export const GET: RequestHandler = async ({ locals, params }) => {
   const ctx = await getServerCtx(locals, params.id!);
@@ -17,8 +19,11 @@ export const GET: RequestHandler = async ({ locals, params }) => {
   try {
     const channel = await getChannel(ctx, params.channelId!);
     if (!channel) throw error(404, 'Channel not found');
-    return json({ channel });
+    await assertChannelOn(ctx, channel.type, ctx.gatewayId);
+    const { enabled: _enabled, ...detail } = channel;
+    return json({ channel: detail });
   } catch (e) {
+    if (e instanceof PluginDisabledError) return pluginDisabledResponse();
     if (e && typeof e === 'object' && 'status' in e) throw e;
     console.error(`[GET /api/servers/${params.id}/channels/${params.channelId}]`, e);
     return json(
@@ -83,14 +88,30 @@ export const PUT: RequestHandler = async ({ locals, params, request }) => {
     if (body.credentials !== undefined) input.credentials = body.credentials;
     if (body.credentialsMeta !== undefined) input.credentialsMeta = body.credentialsMeta;
 
+    for (const key of ['enabled', 'status', 'accountId'] as const) {
+      if (input[key] === existing[key]) delete input[key];
+    }
+    const pairingAccount =
+      existing.type === 'whatsapp' && typeof input.accountId === 'string'
+        ? input.accountId
+        : undefined;
+    if (
+      input.enabled === true ||
+      input.status === 'active' ||
+      input.status === 'pairing' ||
+      pairingAccount
+    ) {
+      await assertChannelOn(ctx, existing.type, ctx.gatewayId);
+    }
+
     await updateChannel(ctx, params.channelId!, input);
 
     // On pair-persist (account_id bound to a phone), additively register the account
     // in gateway.json so a non-wizard channel survives the next gateway restart.
     // whatsapp only (token-less QR); no-op when the account is already configured.
-    if (existing.type === 'whatsapp' && typeof input.accountId === 'string') {
+    if (pairingAccount) {
       const label = typeof input.label === 'string' ? input.label : existing.label;
-      await ensureGatewayWhatsappAccountSafe(ctx.gatewayId, input.accountId, label);
+      await ensureGatewayWhatsappAccountSafe(ctx.gatewayId, pairingAccount, label);
     }
 
     // Signal a mirror refresh for account-keyed channels and warm the WhatsApp projection.
@@ -101,6 +122,7 @@ export const PUT: RequestHandler = async ({ locals, params, request }) => {
 
     return json({ ok: true });
   } catch (e) {
+    if (e instanceof PluginDisabledError) return pluginDisabledResponse();
     if (e && typeof e === 'object' && 'status' in e) throw e;
     console.error(`[PUT /api/servers/${params.id}/channels/${params.channelId}]`, e);
     return json(

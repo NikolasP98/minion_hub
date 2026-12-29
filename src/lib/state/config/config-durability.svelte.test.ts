@@ -4,6 +4,7 @@ vi.mock('$lib/services/gateway-rpc', () => ({ sendRequest: mocks.send }));
 vi.mock('$lib/state/features/user.svelte', () => ({ isAdmin: { value: true } }));
 vi.mock('$lib/state/ui/toast.svelte', () => ({ toastError: vi.fn(), toastSuccess: vi.fn() }));
 import { configState, loadConfig, save } from './config.svelte';
+import { pluginNavState } from '$lib/state/plugin-nav.svelte';
 import { createSaveStatus } from '$lib/records/save-status.svelte';
 beforeEach(() => {
   mocks.send.mockReset();
@@ -12,8 +13,22 @@ beforeEach(() => {
   configState.baseHash = 'hash-a';
   configState.lastSavedAt = null;
   configState.loadError = null;
+  pluginNavState.off = [];
 });
 describe('gateway autosave acknowledgement', () => {
+  it('W0-8 drops a staged Off channel before config.patch while saving its sibling edit', async () => {
+    configState.original = {
+      channels: { whatsapp: { label: 'saved' }, telegram: { label: 'saved' } },
+    };
+    configState.current = {
+      channels: { whatsapp: { label: 'new-wa' }, telegram: { label: 'new-tg' } },
+    };
+    pluginNavState.off = ['whatsapp'];
+    mocks.send.mockResolvedValue({ config: { name: 'after' }, hash: 'hash-b', schema: {} });
+    await save({ silent: true });
+    const patch = mocks.send.mock.calls.find(([method]) => method === 'config.patch')?.[1]?.raw;
+    expect(JSON.parse(patch)).toEqual({ channels: { telegram: { label: 'new-tg' } } });
+  });
   it('repairs only config reads after a committed patch and failed refresh', async () => {
     let fail = true;
     mocks.send.mockImplementation(async (method: string) => {

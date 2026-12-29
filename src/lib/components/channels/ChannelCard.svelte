@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import { captureChannelConfigOwner } from './channel-config-owner';
   import { iconSizes, Button, Toggle } from '$lib/components/ui';
   import type { Channel } from '$lib/types/channels';
   import { CHANNEL_TYPE_LABELS, CHANNEL_FIELDS } from '$lib/types/channels';
@@ -311,24 +312,39 @@
   );
 
   async function handleToggleMarkOnline() {
-    if (!gwAccountId || markOnlineSaving) return;
+    const accountId = gwAccountId;
+    if (!accountId || markOnlineSaving) return;
+    const ownConfig = captureChannelConfigOwner('whatsapp');
+    const selectedServer = serverId;
+    const selectedRow = channel.id;
+    const isCurrent = () =>
+      !destroyed &&
+      ownConfig() &&
+      gatewayAdmin &&
+      isGateway &&
+      channel.type === 'whatsapp' &&
+      channel.id === selectedRow &&
+      serverId === selectedServer;
+    if (!isCurrent()) return;
     const next = !markOnlineValue;
     if (typeof window !== 'undefined' && !window.confirm(m.channel_markOnlineConfirm())) return;
     markOnlineSaving = true;
     try {
       if (!configState.baseHash) await loadConfig();
+      if (!isCurrent()) return;
       if (!configState.baseHash) {
         toastError('Update failed', 'Could not load config — try refreshing the page.');
         return;
       }
       const patch = {
-        channels: { whatsapp: { accounts: { [gwAccountId]: { markOnline: next } } } },
+        channels: { whatsapp: { accounts: { [accountId]: { markOnline: next } } } },
       };
       const result = (await sendRequest('config.patch', {
         raw: JSON.stringify(patch),
         baseHash: configState.baseHash,
-        note: `Set markOnline=${next} for whatsapp:${gwAccountId} via Hub`,
+        note: `Set markOnline=${next} for whatsapp:${accountId} via Hub`,
       })) as { reloadMode?: string } | undefined;
+      if (!isCurrent()) return;
       if ((result?.reloadMode ?? 'restart') === 'restart') {
         beginRestart();
         return;
@@ -338,8 +354,10 @@
       } catch {
         /* refresh baseHash on next call */
       }
-      toastSuccess(next ? m.channel_markOnlineEnabled() : m.channel_markOnlineDisabled());
+      if (isCurrent())
+        toastSuccess(next ? m.channel_markOnlineEnabled() : m.channel_markOnlineDisabled());
     } catch (e) {
+      if (!isCurrent()) return;
       const msg = (e as Error).message ?? '';
       if (msg.includes('closed') || msg.includes('not connected')) {
         beginRestart();

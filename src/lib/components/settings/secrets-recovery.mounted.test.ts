@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import * as m from '$lib/paraglide/messages';
+import { pluginNavState, resetPluginNav } from '$lib/state/plugin-nav.svelte';
 import { SECRETS_METHODS, type SecretsSummary } from '$lib/types/secrets';
 import { conn, hostsState, page, resetSecretOwner } from './secrets-recovery.fixture.svelte';
 const spies = vi.hoisted(() => ({ send: vi.fn(), success: vi.fn(), error: vi.fn() }));
@@ -59,11 +60,15 @@ const confirmButton = () =>
   screen.getByRole('button', { name: m.common_delete() }) as HTMLButtonElement;
 beforeEach(() => {
   resetSecretOwner();
+  pluginNavState.off = [];
   spies.send.mockReset();
   spies.success.mockReset();
   spies.error.mockReset();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetPluginNav();
+});
 
 describe('SecretsSection actual owner and unknown recovery', () => {
   it('unknown clear stays blocked across close/reopen until authoritative read and new intent', async () => {

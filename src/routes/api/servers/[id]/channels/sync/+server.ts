@@ -17,6 +17,6 @@ export const POST: RequestHandler = async ({ locals, params }) => {
     return json({ ok: true, ...res });
   } catch (e) {
     console.error(`[POST /api/servers/${params.id}/channels/sync]`, e);
-    return json({ ok: false, error: e instanceof Error ? e.message : 'Unknown error' }, { status: 500 });
+    return json({ ok: false, error: 'channel_import_failed' }, { status: 500 });
   }
 };

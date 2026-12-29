@@ -148,6 +148,8 @@ describe('/api/crm/doors/[id]', () => {
   });
 
   it('PATCH toggles a door', async () => {
+    const current = { id: ID, active: false };
+    mocks.getDoor.mockResolvedValue(current);
     mocks.updateDoor.mockResolvedValue({ id: ID, active: true });
     const res = await patch({
       locals: {},
@@ -155,9 +157,14 @@ describe('/api/crm/doors/[id]', () => {
       request: req({ active: true }),
     } as never);
     expect(res.status).toBe(200);
-    expect(mocks.updateDoor).toHaveBeenCalledWith(expect.anything(), ID, {
-      active: true,
-      description: undefined,
-    });
+    expect(mocks.updateDoor).toHaveBeenCalledWith(
+      expect.anything(),
+      ID,
+      {
+        active: true,
+        description: undefined,
+      },
+      current,
+    );
   });
 });

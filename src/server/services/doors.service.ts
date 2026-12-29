@@ -169,6 +169,7 @@ export async function updateDoor(
   ctx: CoreCtx,
   id: string,
   patch: DoorPatch,
+  expected?: Pick<DoorRow, 'followUp' | 'active'>,
 ): Promise<DoorRow | null> {
   const current = await getDoor(ctx, id);
   if (!current) return null;
@@ -189,7 +190,16 @@ export async function updateDoor(
       tx
         .update(crmDoors)
         .set(set)
-        .where(and(eq(crmDoors.id, id), eq(crmDoors.orgId, ctx.tenantId)))
+        .where(
+          and(
+            eq(crmDoors.id, id),
+            eq(crmDoors.orgId, ctx.tenantId),
+            expected ? eq(crmDoors.active, expected.active) : undefined,
+            expected
+              ? sql`${crmDoors.followUp} is not distinct from ${expected.followUp == null ? null : JSON.stringify(expected.followUp)}::jsonb`
+              : undefined,
+          ),
+        )
         .returning(),
     );
     return d ? toRow(d) : null;

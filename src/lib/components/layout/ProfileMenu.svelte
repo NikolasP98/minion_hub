@@ -5,6 +5,8 @@
   import { wsConnect, wsDisconnect } from '$lib/services/gateway.svelte';
   import { locale } from '$lib/state/ui/locale.svelte';
   import { page } from '$app/state';
+  import { invalidate } from '$app/navigation';
+  import { refreshPluginsForBuildChannel } from '$lib/state/plugin-nav.svelte';
   import * as m from '$lib/paraglide/messages';
   import {
     LogOut,
@@ -128,6 +130,7 @@
     const currentIndex = channels.findIndex((channel) => channel.channel === activeChannel);
     const next = channels[(currentIndex + 1) % channels.length];
     if (!next || !selectChannel(next.channel)) return;
+    void Promise.all([refreshPluginsForBuildChannel(next.channel), invalidate('settings:plugins')]);
     wsDisconnect();
     void wsConnect();
   }

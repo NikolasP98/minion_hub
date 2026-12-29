@@ -42,9 +42,13 @@ export const load: PageServerLoad = async ({ locals, parent, depends }) => {
     pulseProposals = isDenied(pulse) ? [] : await listPending(pulse);
   }
 
-  const { items: inboxItems } = await listFeed(ctx, { includeResolved: false, limit: 50 });
+  // The sections above stay usable when only the inbox cannot be read.
+  const feed = await listFeed(ctx, { includeResolved: false, limit: 50 }).catch((cause) => {
+    console.error('[notifications] inbox read failed', cause);
+    return null;
+  });
 
-  return { requests, pulseProposals, inboxItems };
+  return { requests, pulseProposals, inboxItems: feed?.items ?? [], inboxFailed: feed === null };
 };
 
 function mapRequest(r: JoinRequestRow) {

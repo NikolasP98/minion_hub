@@ -7,7 +7,8 @@ const listThreadMessages = vi.fn();
 const listScopedWhatsAppConversations = vi.fn();
 const listScopedWhatsAppThread = vi.fn();
 const findOrgGatewayRpc = vi.fn();
-const isPluginDisabledForOrg = vi.fn();
+const listOffPluginIds = vi.fn();
+const resolveOrgPluginState = vi.fn();
 const usableWhatsAppAccounts = vi.fn();
 const requireOrgCapability = vi.fn();
 
@@ -26,7 +27,7 @@ vi.mock('$server/services/messages.service', () => ({
   listScopedWhatsAppThread,
 }));
 vi.mock('$lib/server/gateway-rpc', () => ({ findOrgGatewayRpc }));
-vi.mock('$server/services/plugin-org.service', () => ({ isPluginDisabledForOrg }));
+vi.mock('$server/services/plugin-org.service', () => ({ listOffPluginIds, resolveOrgPluginState }));
 vi.mock('$server/services/crm-channels.service', () => ({ usableWhatsAppAccounts }));
 
 const { GET } = await import('./+server');
@@ -57,7 +58,11 @@ function invoke(query: string, headers: Record<string, string> = {}, buildChanne
 beforeEach(() => {
   vi.clearAllMocks();
   findOrgGatewayRpc.mockResolvedValue(rpc);
-  isPluginDisabledForOrg.mockResolvedValue(false);
+  listOffPluginIds.mockResolvedValue([]);
+  resolveOrgPluginState.mockResolvedValue({ target: null, off: [] });
+  listMessages.mockResolvedValue([]);
+  listRecentConversations.mockResolvedValue([]);
+  listThreadMessages.mockResolvedValue([]);
   usableWhatsAppAccounts.mockResolvedValue({
     catalog: 'ok',
     accounts: [
@@ -84,16 +89,15 @@ describe('GET /api/messages, WhatsApp page views (spec 168 contract 1)', () => {
       ],
     });
     expect(findOrgGatewayRpc).toHaveBeenCalledWith('org-1', 'dev');
-    expect(isPluginDisabledForOrg).toHaveBeenCalledWith(
+    expect(listOffPluginIds).toHaveBeenCalledWith(
       expect.objectContaining({ tenantId: 'org-1' }),
       'gw-uuid',
-      'whatsapp',
     );
     expect(requireOrgCapability).toHaveBeenCalledWith({}, 'crm', 'view');
   });
 
   it('with the plugin switched off, all three forms answer 404 plugin_disabled (SC-01a)', async () => {
-    isPluginDisabledForOrg.mockResolvedValue(true);
+    listOffPluginIds.mockResolvedValue(['whatsapp']);
     for (const q of [
       'view=accounts&channel=whatsapp',
       'view=conversations&scope=whatsapp',
@@ -118,7 +122,7 @@ describe('GET /api/messages, WhatsApp page views (spec 168 contract 1)', () => {
     );
     expect(await thread.json()).toEqual({ messages: [] });
     expect(findOrgGatewayRpc).toHaveBeenCalledWith('org-1', 'prd');
-    expect(isPluginDisabledForOrg).not.toHaveBeenCalled();
+    expect(listOffPluginIds).not.toHaveBeenCalled();
     expect(usableWhatsAppAccounts).not.toHaveBeenCalled();
   });
 
@@ -243,6 +247,33 @@ describe('GET /api/messages, WhatsApp page views (spec 168 contract 1)', () => {
 });
 
 describe('GET /api/messages, existing views unchanged', () => {
+  it.each(['channel=whatsapp', 'view=thread&channel=whatsapp&chatId=fixture'])(
+    'refuses an Off %s read without loading the ledger',
+    async (query) => {
+      resolveOrgPluginState.mockResolvedValue({ target: rpc, off: ['whatsapp'] });
+      const response = await invoke(query);
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({ code: 'plugin_disabled' });
+      expect(listMessages).not.toHaveBeenCalled();
+      expect(listThreadMessages).not.toHaveBeenCalled();
+    },
+  );
+
+  it('pushes Off exclusions to the mixed conversation and plain reads before pagination', async () => {
+    resolveOrgPluginState.mockResolvedValue({ target: rpc, off: ['whatsapp', 'meta-graph'] });
+    const excludeChannels = ['whatsapp', 'whatsapp-cloud', 'messenger', 'instagram'];
+    await invoke('view=conversations&offset=25');
+    expect(listRecentConversations).toHaveBeenCalledWith('org-1', 25, 25, {
+      fresh: false,
+      excludeChannels,
+    });
+    await invoke('offset=25');
+    expect(listMessages).toHaveBeenCalledWith(
+      'org-1',
+      expect.objectContaining({ offset: 25, excludeChannels }),
+    );
+    expect((await invoke('view=thread&channel=telegram&chatId=fixture')).status).toBe(200);
+  });
   it('the dock list, dock thread and plain list read as before, without the page path', async () => {
     listRecentConversations.mockResolvedValue([]);
     listThreadMessages.mockResolvedValue([]);

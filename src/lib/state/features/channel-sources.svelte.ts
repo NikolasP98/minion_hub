@@ -15,6 +15,7 @@
 import { sendRequest } from '$lib/services/gateway.svelte';
 import { conn } from '$lib/state/gateway';
 import { gatewayMethodAllowed } from '$lib/services/gateway/platform-admin-methods';
+import { isChannelOff, pluginNavState } from '$lib/state/plugin-nav.svelte';
 
 export type ChannelPlugin = { id: string; label: string };
 export type ChannelAccount = {
@@ -41,6 +42,7 @@ const FALLBACK_PLUGINS: ChannelPlugin[] = [
 ];
 
 const store = $state({
+  scope: '',
   plugins: FALLBACK_PLUGINS as ChannelPlugin[],
   pluginsLoaded: false,
   accountsByChannel: {} as Record<string, ChannelAccount[]>,
@@ -50,12 +52,32 @@ const store = $state({
   identitiesLoaded: false,
 });
 
+function scopeKey() {
+  return JSON.stringify(pluginNavState.scope);
+}
+
+function resetForScope(): string {
+  const scope = scopeKey();
+  if (store.scope === scope) return scope;
+  store.scope = scope;
+  store.plugins = FALLBACK_PLUGINS;
+  store.pluginsLoaded = false;
+  store.accountsByChannel = {};
+  store.defaultByChannel = {};
+  store.statusLoaded = false;
+  store.identities = [];
+  store.identitiesLoaded = false;
+  return scope;
+}
+
 // ── Plugins ──────────────────────────────────────────────────────────────────
 export function channelPlugins(): ChannelPlugin[] {
-  return store.plugins;
+  const list = store.scope === scopeKey() ? store.plugins : FALLBACK_PLUGINS;
+  return list.filter((plugin) => !isChannelOff(plugin.id));
 }
 
 export async function ensureChannelPlugins(): Promise<void> {
+  const scope = resetForScope();
   if (store.pluginsLoaded || !conn.connected) return;
   // Spec 045: gateway admin; skipped, not failed, for everyone else.
   if (!gatewayMethodAllowed('channels.plugins.list')) return;
@@ -63,6 +85,7 @@ export async function ensureChannelPlugins(): Promise<void> {
     const res = (await sendRequest('channels.plugins.list', {})) as {
       plugins?: { channelType?: string; pluginId?: string; label?: string }[];
     } | null;
+    if (scopeKey() !== scope) return;
     const items = (res?.plugins ?? [])
       .map((p) => ({
         id: p.channelType ?? p.pluginId ?? '',
@@ -86,12 +109,14 @@ interface AccountSnapshot {
 }
 
 export async function ensureChannelStatus(): Promise<void> {
+  const scope = resetForScope();
   if (store.statusLoaded || !conn.connected) return;
   try {
     const res = (await sendRequest('channels.status', {})) as {
       channelAccounts?: Record<string, AccountSnapshot[]>;
       channelDefaultAccountId?: Record<string, string>;
     } | null;
+    if (scopeKey() !== scope) return;
     const byChannel: Record<string, ChannelAccount[]> = {};
     const defaults = res?.channelDefaultAccountId ?? {};
     for (const [channel, accounts] of Object.entries(res?.channelAccounts ?? {})) {
@@ -115,15 +140,18 @@ export async function ensureChannelStatus(): Promise<void> {
 }
 
 export function accountsFor(channel: string): ChannelAccount[] {
+  if (isChannelOff(channel) || store.scope !== scopeKey()) return [];
   return store.accountsByChannel[channel] ?? [];
 }
 
 export function defaultAccountFor(channel: string): string | undefined {
+  if (isChannelOff(channel) || store.scope !== scopeKey()) return undefined;
   return store.defaultByChannel[channel];
 }
 
 // ── Registered identities (user ↔ channel links) ─────────────────────────────
 export async function ensureRegisteredIdentities(): Promise<void> {
+  const scope = resetForScope();
   if (store.identitiesLoaded) return;
   try {
     const res = await fetch('/api/channels/identities');
@@ -137,6 +165,7 @@ export async function ensureRegisteredIdentities(): Promise<void> {
         verified?: boolean;
       }[];
     };
+    if (scopeKey() !== scope) return;
     store.identities = (body.identities ?? []).map((i) => ({
       id: i.id,
       channel: i.channel,
@@ -151,5 +180,6 @@ export async function ensureRegisteredIdentities(): Promise<void> {
 }
 
 export function identitiesFor(channel: string): RegisteredIdentity[] {
+  if (isChannelOff(channel) || store.scope !== scopeKey()) return [];
   return store.identities.filter((i) => i.channel === channel);
 }

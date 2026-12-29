@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { isChannelOff, isPluginOff } from '$lib/state/plugin-nav.svelte';
+  import { channelPlugins } from '$lib/state/features/channel-sources.svelte';
   import { iconSizes, Button } from '$lib/components/ui';
   import {
     flowEditorState,
@@ -82,10 +84,13 @@
 
   // Spec 043: an org without `ai` is not offered the AI node types or the AI plugin actions.
   const aiEnabled = $derived(hasFeature('ai'));
+  const canAddChannel = $derived(channelPlugins().length > 0);
   const visiblePlugins = $derived(
     pluginNodes.filter(
       (n) =>
         !isRedundantChannelTrigger(n) &&
+        !isPluginOff(n.pluginId) &&
+        !(n.channelId && isChannelOff(n.channelId)) &&
         (aiEnabled || n.kind === 'trigger' || !isAiFlowNode('pluginAction', n.method)),
     ),
   );
@@ -557,7 +562,7 @@
         {
           type: 'channel',
           label: 'Channel',
-          desc: 'Send to WhatsApp / Telegram / …',
+          desc: '',
           icon: Send,
           color: 'text-[var(--color-cyan)]',
           bg: 'bg-[color-mix(in_srgb,var(--color-cyan)_20%,transparent)]',
@@ -713,7 +718,7 @@
             {cat.title}
           </p>
           <div class="flex flex-col gap-0.5">
-            {#each cat.nodes as node (node.label)}
+            {#each cat.nodes.filter((item) => canAddChannel || (item.type !== 'channel' && item.type !== 'handoff')) as node (node.label)}
               {@const Icon = node.icon}
               <Button
                 variant="ghost"
@@ -728,7 +733,7 @@
                 <div class="min-w-0">
                   <div class="text-xs font-medium text-foreground truncate">{node.label}</div>
                   <div class="text-[length:var(--font-size-telemetry)] text-muted truncate">
-                    {node.desc}
+                    {node.type === 'channel' ? m.flowcfg_sendAvailableChannels() : node.desc}
                   </div>
                 </div>
               </Button>

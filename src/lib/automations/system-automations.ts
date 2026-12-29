@@ -48,7 +48,7 @@ export interface SystemAutomation {
 // TODO(handoff): `/api/pos/shifts/auto-close` (vercel.json, hourly, spec 148) is missing from this list; adding
 // it needs `automation_pos_shift_auto_close_{title,desc}` messages (es, en). meta proposals/2026-10-10-hub-inbox-notifications-reminders.md.
 /** Verified against `crontab -l` on 152.53.91.108 + vercel.json on 2026-09-13. */
-export const SYSTEM_AUTOMATIONS: SystemAutomation[] = [
+export const SYSTEM_AUTOMATIONS = [
   // ── Scheduled on netcup — cadence verified against `crontab -l` ──────────
   { path: '/api/meta/sync/tick', key: 'meta_sync', cadence: 'ten_minutes', wiring: 'netcup' },
   // SUSII is decommissioned; this is a no-op safety net, so hourly is plenty.
@@ -187,10 +187,13 @@ export const SYSTEM_AUTOMATIONS: SystemAutomation[] = [
     cadence: 'hourly',
     wiring: 'unscheduled',
   },
-];
+] as const satisfies readonly SystemAutomation[];
+
+export type SystemAutomationEntry = (typeof SYSTEM_AUTOMATIONS)[number];
+export type SystemAutomationKey = SystemAutomationEntry['key'];
 
 /** Live first, then paused, then unscheduled — the gaps are what need attention. */
-export function sortedSystemAutomations(): SystemAutomation[] {
+export function sortedSystemAutomations(): SystemAutomationEntry[] {
   const rank: Record<AutomationWiring, number> = {
     netcup: 0,
     vercel: 1,

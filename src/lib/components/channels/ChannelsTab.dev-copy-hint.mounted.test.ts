@@ -2,6 +2,7 @@
 /** Spec 199 amendment (owner 2026-12-10): where the WhatsApp dev copies box would be,
  *  ChannelsTab shows the box, the "switched back to PRD" line, or nothing — never two. */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { pluginNavState } from '$lib/state/plugin-nav.svelte';
 import { cleanup, render, screen, waitFor } from '@testing-library/svelte';
 import { env as publicEnv } from '$env/dynamic/public';
 import { page } from '$app/state';
@@ -42,6 +43,7 @@ function mount(pick: 'dev' | null, channels: Array<typeof dev>) {
 }
 
 beforeEach(() => {
+  pluginNavState.off = [];
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => new Response(JSON.stringify({ copies: [] }), { status: 200 })),
@@ -49,6 +51,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  pluginNavState.off = null;
   cleanup();
   vi.unstubAllGlobals();
   delete publicEnv.PUBLIC_GATEWAY_BROWSER_SHARED_TOKEN;

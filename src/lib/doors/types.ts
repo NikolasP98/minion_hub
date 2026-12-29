@@ -20,6 +20,7 @@ export interface DoorRow {
   active: boolean;
   config: unknown;
   followUp: unknown;
+  pluginOffFollowUp?: { enabled: boolean; stillSends: boolean };
   createdAt: string;
   updatedAt: string;
 }

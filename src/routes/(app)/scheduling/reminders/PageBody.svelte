@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { appLocale } from '$lib/utils/format';
   import type { PageData as LoadedPageData } from './$types';
   import type { Granted } from '$lib/permissions';
@@ -29,9 +30,16 @@
   } from '$lib/components/ui';
   import { PageBody, PageShell } from '$lib/components/ui/foundations';
   import ChannelBrandIcon from '$lib/components/channels/ChannelBrandIcon.svelte';
+  import { isChannelOff, pluginNavState } from '$lib/state/plugin-nav.svelte';
+  import { channelPluginDisplayName, pluginForChannel } from '$lib/plugins/channel-plugin';
+  import { reminderKeepsSending } from '$lib/plugins/plugin-off-senders';
   import * as m from '$lib/paraglide/messages';
   import { createAutosave } from '$lib/records/autosave.svelte';
-  import { createSaveStatus, saveAndRefresh } from '$lib/records/save-status.svelte';
+  import {
+    createSaveStatus,
+    saveAndRefresh,
+    SaveOutcomeError,
+  } from '$lib/records/save-status.svelte';
   import { fetchJson } from '$lib/api/fetch-json';
   import { hasFeature } from '$lib/access/premium';
   import SaveIndicator from '$lib/records/SaveIndicator.svelte';
@@ -151,6 +159,7 @@
   let stages = $state<Stage[]>(seedStages());
   // svelte-ignore state_referenced_locally
   let channels = $state<Chan[]>(seedChannels());
+  let removingSender = $state(false);
   const saveStages = () => {
     const snapshot = $state.snapshot(stages);
     return saveStatus.run(() => put({ stages: snapshot })).catch(() => {});
@@ -167,10 +176,25 @@
 
   const counts = $derived(data.activity?.counts ?? { sent: 0, failed: 0, skipped: 0 });
   const recent = $derived(data.activity?.recent ?? []);
-  const catalog = $derived(data.channels ?? []);
+  const catalog = $derived(
+    (data.channels ?? []).filter((account) => !isChannelOff(account.channel)),
+  );
+  const offSenders = $derived(
+    channels.filter((sender) =>
+      pluginNavState.off?.includes(pluginForChannel(sender.channel) ?? ''),
+    ),
+  );
+  const stillSending = $derived(
+    reminderKeepsSending({
+      enabled: data.config?.enabled ?? false,
+      stages: data.config?.stages,
+    }),
+  );
 
   // `channelsChecked === null` means the viewer has no channels access.
-  const chosenWhatsApp = $derived(channels.filter((c) => c.channel === 'whatsapp'));
+  const chosenWhatsApp = $derived(
+    channels.filter((c) => c.channel === 'whatsapp' && !isChannelOff(c.channel)),
+  );
   const unlinkedNames = $derived(
     chosenWhatsApp
       .map((c) => catalog.find((a) => a.channel === c.channel && a.accountId === c.accountId))
@@ -183,6 +207,7 @@
       channels.some(
         (c) =>
           c.accountId &&
+          !isChannelOff(c.channel) &&
           !catalog.some((a) => a.channel === c.channel && a.accountId === c.accountId),
       ),
   );
@@ -204,6 +229,7 @@
     return catalog.some((a) => a.channel === c.channel && a.accountId === c.accountId);
   }
   function toggleChannel(c: { channel: string; accountId: string | null }) {
+    if (removingSender || isChannelOff(c.channel)) return;
     const k = chanKey(c);
     channels = chanSelected(c)
       ? channels.filter((x) => chanKey(x) !== k)
@@ -214,6 +240,34 @@
           { channel: c.channel, accountId: c.accountId },
         ];
     void saveChannels();
+  }
+
+  async function removeSender(sender: Chan) {
+    if (removingSender) return;
+    const remaining = $state.snapshot(channels).filter((item) => chanKey(item) !== chanKey(sender));
+    const clearLegacy =
+      remaining.length === 0 ||
+      (data.config?.channel === sender.channel && data.config?.accountId === sender.accountId);
+    removingSender = true;
+    try {
+      await saveStatus.run(async () => {
+        try {
+          await put({
+            ...(clearLegacy ? { channel: '', accountId: null } : {}),
+            channels: remaining,
+          });
+          channels = remaining;
+        } catch (cause) {
+          if (cause instanceof SaveOutcomeError && cause.outcome === 'committed-refreshing')
+            channels = remaining;
+          throw cause;
+        }
+      });
+    } catch {
+      // Keep the displayed sender and the shared save status when the write fails.
+    } finally {
+      removingSender = false;
+    }
   }
 
   function addStage() {
@@ -257,8 +311,13 @@
     }
   }
   $effect(() => {
-    // Fetch a first preview when AI personalization is turned on and none shown.
-    if (aiProactive && personalize.value && !previewText && !previewLoading) void regenerate();
+    // Attempt once on activation. Empty/refused responses must not schedule
+    // another automatic request; the Regenerate button owns explicit retries.
+    if (aiProactive && personalize.value) {
+      untrack(() => {
+        if (!previewText && !previewLoading) void regenerate();
+      });
+    }
   });
 </script>
 
@@ -346,6 +405,21 @@
     <Card padding="lg">
       <div class="t-label">{m.sched_rem_channels()}</div>
       <p class="t-caption mb-2">{m.sched_rem_channels_help()}</p>
+      {#each offSenders as sender (chanKey(sender))}
+        <div class="flex items-center gap-2">
+          <span class="t-caption" data-plugin-still-sends>
+            {stillSending
+              ? m.plugin_sender_still_sends({ channel: channelPluginDisplayName(sender.channel) })
+              : m.plugin_sender_off()}
+          </span>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={removingSender}
+            onclick={() => removeSender(sender)}>{m.plugin_remove_sender()}</Button
+          >
+        </div>
+      {/each}
       {#if savedSenderMissing}
         <p class="notice notice-warning" role="status">{m.sched_rem_notice_sender_missing()}</p>
       {/if}
@@ -362,6 +436,7 @@
               size="sm"
               type="button"
               class="chip {chanSelected(c) ? 'chip-on' : ''}"
+              disabled={removingSender}
               onclick={() => toggleChannel(c)}
               title={`${c.channel} · ${c.name ?? c.phone ?? c.accountId}`}
             >

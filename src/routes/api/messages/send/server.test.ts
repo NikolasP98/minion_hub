@@ -6,7 +6,15 @@ const claimPageSend = vi.fn();
 const ctx = { db: {}, tenantId: 'org-1', profileId: 'prof-1' };
 
 vi.mock('$server/auth/core-ctx', () => ({ getCoreCtx: async () => ctx }));
-vi.mock('$server/services/crm-send.service', () => ({ sendConversationMessage, sendFromPage }));
+vi.mock('$server/services/crm-send.service', async (original) => ({
+  ...(await original<typeof import('$server/services/crm-send.service')>()),
+  sendConversationMessage,
+  sendFromPage,
+}));
+vi.mock('$server/services/plugin-org.service', async (original) => ({
+  ...(await original<typeof import('$server/services/plugin-org.service')>()),
+  resolveOrgPluginState: async () => ({ target: { gatewayId: 'gw-uuid' }, off: [] }),
+}));
 vi.mock('$server/services/whatsapp-send-ledger', () => ({ claimPageSend }));
 
 const { POST } = await import('./+server');
@@ -14,7 +22,7 @@ const { POST } = await import('./+server');
 const clientId = '6f1c1f0e-2b8a-4c55-9a43-1d1f0c6c2a11';
 const post = (body: unknown) =>
   POST!({
-    locals: {},
+    locals: { user: { id: 'fixture-user', role: 'user' } },
     request: new Request('http://localhost/api/messages/send', {
       method: 'POST',
       body: JSON.stringify(body),
@@ -33,12 +41,13 @@ describe('POST /api/messages/send, the dock path (SC-06d)', () => {
       clientId: ' k1 ',
     });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true });
+    expect(await res.json()).toEqual({ ok: true, outcome: 'accepted' });
     expect(sendConversationMessage).toHaveBeenCalledWith(ctx, {
       channel: 'whatsapp',
       chatId: '+51911111111',
       text: 'hola',
       clientId: 'k1',
+      expectedGatewayId: 'gw-uuid',
     });
     expect(sendFromPage).not.toHaveBeenCalled();
     expect(claimPageSend).not.toHaveBeenCalled();

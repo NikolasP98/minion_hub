@@ -158,12 +158,15 @@ const NOT_RPC: Record<string, string> = {
   'hub.artifact.context.get': 'artifact iframe RPC answered by the hub API, never forwarded',
   'hub.navigate': 'assistant tool name (runs in the hub)',
   'hub.pages': 'assistant tool name (runs in the hub)',
+  'plugins.changed': 'Hub organization Realtime event',
   'plugins.controlCenter': 'plugin UI slot id',
   'plugins.users.list': 'plugin RPC answered by the hub API before forwarding',
 };
 
 /** Dotted template strings (`ns.${…}`) that are not RPCs, by file and prefix. */
 const NOT_RPC_TEMPLATES: Record<string, string> = {
+  'src/lib/state/config/config.svelte.ts channels.': 'gateway config path',
+  'src/lib/state/config/config.svelte.ts plugins.': 'gateway config path',
   'src/lib/utils/agent-settings-schema.ts agents.': 'gateway config path',
   'src/lib/components/agents/AgentSettingsPanel.svelte agents.': 'gateway config path',
   'src/routes/(app)/home/settings/+page.svelte agents.': 'gateway config path',

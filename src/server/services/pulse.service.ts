@@ -137,16 +137,29 @@ export async function getSettings(ctx: CoreCtx): Promise<PulseSettingsRow> {
   );
 }
 
-export async function saveSettings(ctx: CoreCtx, patch: Partial<typeof DEFAULT_SETTINGS>) {
-  return withOrgCore(ctx, (tx) =>
+export async function saveSettings(
+  ctx: CoreCtx,
+  patch: Partial<typeof DEFAULT_SETTINGS>,
+  checked?: Pick<PulseSettingsRow, 'enabled' | 'channels' | 'watch'>,
+): Promise<boolean> {
+  const rows = await withOrgCore(ctx, (tx) =>
     tx
       .insert(pulseSettings)
       .values({ orgId: ctx.tenantId, ...DEFAULT_SETTINGS, ...patch, updatedAt: new Date() })
       .onConflictDoUpdate({
         target: pulseSettings.orgId,
+        setWhere:
+          checked &&
+          and(
+            eq(pulseSettings.enabled, checked.enabled),
+            eq(pulseSettings.channels, checked.channels),
+            sql`${pulseSettings.watch} is not distinct from ${JSON.stringify(checked.watch)}::jsonb`,
+          ),
         set: { ...patch, updatedAt: new Date() },
-      }),
+      })
+      .returning({ orgId: pulseSettings.orgId }),
   );
+  return rows.length !== 0;
 }
 
 /** Bounded keyset history; pending feed/count semantics stay unchanged. */

@@ -25,6 +25,10 @@ vi.mock('$server/services/rbac.service', () => ({ requireOrgCapability: mocks.re
 vi.mock('$lib/server/gateway-rpc', () => ({ resolveOrgGatewayRpc: mocks.resolveDevGateway }));
 // upsertNotification inserts with on conflict (dedupe_key) do nothing (inbox.service), so
 // the same dedupeKey on a repeat refusal means no second row.
+vi.mock('$server/services/plugin-org.service', async (actual) => ({
+  ...(await actual<typeof import('$server/services/plugin-org.service')>()),
+  assertChannelOn: async () => {},
+}));
 vi.mock('$server/services/inbox/inbox.service', () => ({ upsertNotification: mocks.upsert }));
 
 const db = new PGlite();
@@ -270,9 +274,9 @@ describe('POST /api/gateway/whatsapp/claim', () => {
       const timeout = new Promise((resolve) => setTimeout(resolve, 2_000, 'timed out'));
       const answer = await Promise.race([dev('srv-dev-other', devOrg, foreign), timeout]);
       expect(answer).toEqual({ claimed: false });
-      // The held write is the asking side's; the holder side's waits behind it.
       expect(mocks.detached).toHaveLength(1);
-      expect(mocks.upsert).toHaveBeenCalledTimes(1);
+      // Both are started; on one database connection a stuck write can still hold the other.
+      expect(critical()).toEqual(refusedKeys);
       expect((await db.query('select 1 from whatsapp_dev_copy_claims')).rows).toEqual([]);
     });
 
@@ -600,6 +604,29 @@ describe('POST /api/gateway/whatsapp/claim', () => {
       expect(mocks.upsert).not.toHaveBeenCalled();
     });
 
+    it.each(['channel row', 'claim'])(
+      "a refusal by the other org's %s answers while its alert writes never finish",
+      async (heldBy) => {
+        if (heldBy === 'channel row') await channel(otherOrg, acmeGw);
+        else {
+          await db.exec(
+            `insert into gateway values ('${acmeGw}','srv-other','${otherOrg}','acme');`,
+          );
+          await call(
+            { action: 'claim', number, accountId: 'acme-wa' },
+            { serverId: 'srv-other', tenantCtx: { tenantId: otherOrg } },
+          );
+        }
+        mocks.upsert.mockReturnValue(new Promise(() => {}));
+        const timeout = new Promise((resolve) => setTimeout(resolve, 2_000, 'timed out'));
+        expect(await Promise.race([claim('srv-faces', '+51900000738'), timeout])).toEqual({
+          claimed: false,
+          holder: { gateway: 'another organization', accountId: '' },
+        });
+        expect(alerted().map((a) => a.org)).toEqual([org, otherOrg]);
+      },
+    );
+
     it("a claim another org's gateway already holds alerts both orgs", async () => {
       await db.exec(`insert into gateway values ('${acmeGw}','srv-other','${otherOrg}','acme');`);
       await call(
@@ -617,6 +644,7 @@ describe('POST /api/gateway/whatsapp/claim', () => {
         .mockRejectedValueOnce(new Error('db down'));
       const log = vi.spyOn(console, 'error').mockImplementation(() => {});
       expect((await claim('srv-faces', '+51900000738')).claimed).toBe(false);
+      await Promise.all(mocks.detached);
       expect(log).toHaveBeenCalledTimes(2);
       log.mockRestore();
     });

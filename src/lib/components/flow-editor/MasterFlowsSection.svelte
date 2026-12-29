@@ -57,7 +57,7 @@
             <p
               class="text-[length:var(--font-size-caption)] text-muted mt-1 leading-snug line-clamp-2"
             >
-              {flow.description}
+              {flow.cardSummary ?? flow.description}
             </p>
             {#if flow.tags?.length}
               <div class="flex flex-wrap gap-1 mt-2">

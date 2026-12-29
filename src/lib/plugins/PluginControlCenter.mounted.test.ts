@@ -6,6 +6,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, render } from '@testing-library/svelte';
 import { tick } from 'svelte';
+import { pluginNavState } from '$lib/state/plugin-nav.svelte';
 import { mountHostBridge } from './bridge-host';
 import PluginControlCenter from './PluginControlCenter.svelte';
 
@@ -21,12 +22,21 @@ vi.mock('./bridge-host', () => ({
 
 afterEach(() => {
   cleanup();
+  pluginNavState.scope = null;
+  pluginNavState.off = null;
   vi.unstubAllGlobals();
 });
 
 it('mounts the plugin iframe with an empty authToken and fetches no token', async () => {
   const fetchSpy = vi.fn(async (_url: RequestInfo | URL) => new Response('{}'));
   vi.stubGlobal('fetch', fetchSpy);
+  const scope = {
+    orgId: 'fixture-org',
+    gatewayId: 'fixture-gateway',
+    buildChannel: 'dev',
+  } as const;
+  pluginNavState.scope = scope;
+  pluginNavState.off = [];
   const { container } = render(PluginControlCenter, {
     entry: {
       pluginId: 'demo',
@@ -37,6 +47,7 @@ it('mounts the plugin iframe with an empty authToken and fetches no token', asyn
       status: 'loaded',
     } as never,
     gatewayBaseUrl: 'https://gw.invalid',
+    scope,
   });
   await tick();
 

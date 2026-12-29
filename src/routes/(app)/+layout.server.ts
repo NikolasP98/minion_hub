@@ -27,8 +27,9 @@ import { inactiveSimulation } from '$lib/role-simulation';
 import { loadRoleSimulationState } from '$server/services/role-simulation.service';
 import { resolveBranding } from '$lib/branding';
 import { ALL_FEATURE_KEYS } from '$server/entitlements/evaluate';
+import { resolveOrgPluginState } from '$server/services/plugin-org.service';
+import { currentBuildChannel } from '$server/gateway-channel';
 import { costsResultEnabled } from '$server/services/costs-result-config';
-import { whatsAppPageActive } from '$server/services/whatsapp-page.service';
 
 const SLOW_LOAD_WARNING_MS = 3_000;
 
@@ -135,7 +136,10 @@ export const load: LayoutServerLoad = async ({
       tableConfig: {} as TableConfig,
       navConfig: EMPTY_NAV_CONFIG,
       entitlements: { plan: 'base', features: [] as string[] },
-      whatsappActive: false,
+      orgGateway: false,
+      pluginGatewayId: null,
+      pluginBuildChannel: currentBuildChannel(),
+      pluginsOff: null,
     };
   }
 
@@ -175,11 +179,9 @@ export const load: LayoutServerLoad = async ({
     roleSimulation.invalid ? 'invalid' : '',
   ].join(':');
 
-  // Spec 168 (item 118 review): the Home dock links to the WhatsApp page only when the
-  // persisted switch for this organisation's build-channel gateway is known to be on.
-  // Started here so it runs alongside the bundle below; a failed read (null) hides it.
-  const whatsappActive = shellCtx(locals)
-    .then((ctx) => (ctx ? whatsAppPageActive(ctx) : false))
+  const pluginBuildChannel = currentBuildChannel();
+  const pluginState = shellCtx(locals)
+    .then((ctx) => (ctx ? resolveOrgPluginState(ctx, { buildChannel: pluginBuildChannel }) : null))
     .catch(() => null);
   const [permissions, organizations, coreBundle] = await Promise.all([
     traceLayoutLoad('permissions', loadPermissionsForUser(locals, user.id)),
@@ -334,6 +336,7 @@ export const load: LayoutServerLoad = async ({
     }
   }
 
+  const plugins = await pluginState;
   return {
     user,
     branding,
@@ -367,6 +370,9 @@ export const load: LayoutServerLoad = async ({
     ),
     // Spec 043: resolved by the module guard; the full catalog when it did not run for this request.
     entitlements: locals.entitlements ?? { plan: 'base', features: [...ALL_FEATURE_KEYS] },
-    whatsappActive: await whatsappActive,
+    orgGateway: Boolean(plugins?.target),
+    pluginGatewayId: plugins?.target?.gatewayId ?? null,
+    pluginBuildChannel,
+    pluginsOff: plugins?.off ?? null,
   };
 };

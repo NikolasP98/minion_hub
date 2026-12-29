@@ -2,7 +2,7 @@
   import { Button, Card } from '$lib/components/ui';
   import { page } from '$app/state';
   import { goto, beforeNavigate } from '$app/navigation';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { conn } from '$lib/state/gateway/connection.svelte';
   import {
     configState,
@@ -14,6 +14,7 @@
     save,
     discard,
     restartState,
+    retireOffConfigChanges,
   } from '$lib/state/config/config.svelte';
   import { createHotkey } from '$lib/hotkeys';
   import {
@@ -36,6 +37,11 @@
   import * as m from '$lib/paraglide/messages';
   import { gatewayMethodAllowed } from '$lib/services/gateway/platform-admin-methods';
   import { SvelteSet } from 'svelte/reactivity';
+  import { pluginNavState } from '$lib/state/plugin-nav.svelte';
+
+  $effect.pre(() => {
+    if (pluginNavState.off?.length) untrack(retireOffConfigChanges);
+  });
 
   // ─── Non-admin redirect ───────────────────────────────────────────────
   // Gateway-config tabs (hosted on this legacy page) are admin-only.

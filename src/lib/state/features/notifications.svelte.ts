@@ -1,6 +1,8 @@
 import { updateState } from '$lib/state/gateway/update-state.svelte';
 import * as m from '$lib/paraglide/messages';
-import { toastInfo } from '$lib/state/ui/toast.svelte';
+import { toaster, toastInfo } from '$lib/state/ui/toast.svelte';
+import { isInboxKindHidden, pluginNavState, whatsappInboxOff } from '$lib/state/plugin-nav.svelte';
+import { WHATSAPP_INBOX_KINDS } from '$lib/plugins/channel-plugin';
 import { kindLabel } from '$lib/inbox/feed';
 import { pulse } from './pulse.svelte';
 
@@ -27,10 +29,14 @@ export const notifications = $state({
 let refreshInFlight: Promise<void> | null = null;
 /** False until the first inbox count lands, so page load never toasts the backlog. */
 let inboxPrimed = false;
+const TOAST_ID = 'inbox';
+const WHATSAPP_TOAST_ID = 'inbox-whatsapp';
 
 /** A poll tick saw the unread count grow: surface the newest row as a toast
  *  (the bell badge alone is easy to miss on a busy screen). */
 async function announceNewestUnread(): Promise<void> {
+  const view = pluginNavState.inboxView;
+  const whatsappOff = whatsappInboxOff();
   try {
     const res = await fetch('/api/inbox?limit=1');
     if (!res.ok) return;
@@ -38,8 +44,12 @@ async function announceNewestUnread(): Promise<void> {
     const row = data.items?.[0] as
       | { id: string; kind: string; title: string; href: string | null; readAt: string | null }
       | undefined;
-    if (!row || row.readAt) return;
+    if (!row || row.readAt || view !== pluginNavState.inboxView) return;
+    const whatsapp = WHATSAPP_INBOX_KINDS.includes(row.kind);
+    // The switch moved while this was under way: the feed shows it if it is still allowed.
+    if (whatsapp && (isInboxKindHidden(row.kind) || whatsappOff !== whatsappInboxOff())) return;
     toastInfo(row.title, kindLabel(row.kind), {
+      id: whatsapp ? WHATSAPP_TOAST_ID : TOAST_ID,
       duration: 8000,
       action: {
         label: m.inbox_open(),
@@ -60,16 +70,20 @@ let pollTimer: ReturnType<typeof setInterval> | null = null;
  *  + `/api/pulse/count`) — see `/api/shell/counts`. */
 async function runRefreshNotifications() {
   const publishPulseCount = pulse.beginCountRead();
+  const view = pluginNavState.inboxView;
   try {
     const res = await fetch('/api/shell/counts');
     if (res.ok) {
       const data = await res.json();
+      if (view !== pluginNavState.inboxView) return;
       notifications.pendingCount = data.joinRequests ?? 0;
-      const next = data.inbox ?? 0;
-      const grew = inboxPrimed && next > notifications.inboxUnreadCount;
-      notifications.inboxUnreadCount = next;
-      inboxPrimed = true;
-      if (grew) void announceNewestUnread();
+      // A missing inbox count failed to load: keep the last one until the next tick.
+      if (typeof data.inbox === 'number') {
+        const grew = inboxPrimed && data.inbox > notifications.inboxUnreadCount;
+        notifications.inboxUnreadCount = data.inbox;
+        inboxPrimed = true;
+        if (grew) void announceNewestUnread();
+      }
       publishPulseCount(data.pulse ?? 0);
       notifications.posPendingWork = typeof data.posPending === 'number' ? data.posPending : null;
       notifications.lastFetched = Date.now();
@@ -87,6 +101,19 @@ export function refreshNotifications(): Promise<void> {
     });
   }
   return refreshInFlight;
+}
+
+/** The view changed, or WhatsApp went on, off or unknown in it: close what no longer belongs and
+ *  count afresh. A count already under way may be older, and notices that return are not new. */
+export async function recountInbox(viewChanged: boolean): Promise<void> {
+  if (viewChanged) {
+    notifications.inboxUnreadCount = 0;
+    toaster.remove(TOAST_ID);
+  }
+  if (viewChanged || whatsappInboxOff()) toaster.remove(WHATSAPP_TOAST_ID);
+  await refreshInFlight;
+  inboxPrimed = false;
+  await refreshNotifications();
 }
 
 /** The daily feed's knock — client-side, once per org-local day (owner decision

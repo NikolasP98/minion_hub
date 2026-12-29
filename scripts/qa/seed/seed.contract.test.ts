@@ -37,6 +37,55 @@ describe.skipIf(!dbUrl)('QA seed matrix contract', () => {
   let libsql: LibsqlClient;
   let registered: ReadonlyMap<string, RowRef>;
 
+  it('seeds two full pages of On conversations and an interleaved WhatsApp population', async () => {
+    const org = matrixUuid('tenancy.org.business.plugins-off');
+    const ledger = await sql<{ channel: string; count: number }[]>`
+      select channel, count(distinct chat_id)::int as count from messages
+      where org_id = ${org} and client_id like 'qa-plugin-off-%'
+      group by channel order by channel`;
+    const threads = await sql<{ channel: string; count: number }[]>`
+      select channel, count(*)::int as count from crm_chat_threads
+      where org_id = ${org} group by channel order by channel`;
+    expect(ledger, 'W0 requires two full 25-row pages even after WhatsApp is excluded').toEqual([
+      { channel: 'telegram', count: 51 },
+      { channel: 'whatsapp', count: 51 },
+    ]);
+    expect(threads).toEqual(ledger);
+  });
+
+  it('pins plugin proof orgs, module flags, role grants and distinct fixture accounts', async () => {
+    const orgB = matrixUuid('tenancy.org.business.plugins-off');
+    const orgs = [ORG_BUSINESS, orgB];
+    const modules = await sql`
+      select org_id, module_id, enabled from app_modules
+      where org_id = any(${orgs}::text[]) and module_id in ('crm', 'scheduling', 'flows')`;
+    expect(modules).toHaveLength(6);
+    expect(modules.every((row) => row.enabled === true)).toBe(true);
+    const plans = await sql`
+      select org_id, plan_key from org_plans where org_id = any(${orgs}::uuid[])`;
+    expect(plans).toHaveLength(2);
+    expect(plans.every((row) => row.plan_key === 'premium')).toBe(true);
+
+    const grants = await sql`
+      select role_key, module, can_view, can_manage from permission_rules
+      where org_id = ${orgB} and ((role_key = 'staff' and module = 'crm')
+        or (role_key = 'admin' and module in ('settings', 'users'))
+        or (role_key = 'manager' and module = 'crm'))`;
+    expect(grants).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ role_key: 'staff', module: 'crm', can_view: false }),
+        expect.objectContaining({ role_key: 'manager', module: 'crm', can_view: true }),
+        expect.objectContaining({ role_key: 'admin', module: 'settings', can_manage: true }),
+        expect.objectContaining({ role_key: 'admin', module: 'users', can_manage: true }),
+      ]),
+    );
+    const accounts = await sql<{ org_id: string; account_id: string }[]>`
+      select distinct org_id, account_id from messages where org_id = any(${orgs}::text[])
+        and client_id like 'qa-plugin-off-%' and channel = 'whatsapp'`;
+    expect(accounts).toHaveLength(2);
+    expect(new Set(accounts.map((row) => row.account_id)).size).toBe(2);
+  });
+
   it('stock recovery seed is terminal and agrees with the released reservation', async () => {
     const rows = await sql`select i.state,j.status,a.status as accrual_status
       from stock_work_intents i join bg_jobs j on j.id=i.job_id
