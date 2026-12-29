@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { runWithRequestCapabilities } from '$server/auth/effective-authority';
+import { buildCapabilities } from '$server/services/rbac.service';
 
 const mocks = vi.hoisted(() => ({
   upsertAgents: vi.fn(),
@@ -35,6 +37,15 @@ vi.mock('$server/services/marketplace.service', () => ({
 
 import { POST } from './+server';
 
+const tenantCtx = { tenantId: 'org-a' } as NonNullable<App.Locals['tenantCtx']>;
+const member = {
+  id: 'user-1',
+  supabaseId: 'profile-1',
+  email: 'member@example.test',
+  displayName: null,
+  role: 'user',
+} as const;
+
 function event(locals: Record<string, unknown> = {}) {
   return {
     locals,
@@ -46,6 +57,17 @@ function event(locals: Record<string, unknown> = {}) {
   } as never;
 }
 
+function installAs(role: 'admin' | 'viewer') {
+  return runWithRequestCapabilities(
+    {
+      orgId: tenantCtx.tenantId,
+      profileId: member.supabaseId,
+      capabilities: buildCapabilities([role], []),
+    },
+    () => POST(event({ user: member, tenantCtx })),
+  );
+}
+
 describe('POST /api/marketplace/install server scoping', () => {
   beforeEach(() => {
     for (const m of Object.values(mocks)) m.mockReset();
@@ -53,7 +75,7 @@ describe('POST /api/marketplace/install server scoping', () => {
 
   test.each(['own', 'none'] as const)('server scope %s installs', async (scope) => {
     mocks.serverScope.mockResolvedValue(scope);
-    const res = await POST(event());
+    const res = await installAs('admin');
     expect(res.status).toBe(200);
     expect(mocks.upsertAgents).toHaveBeenCalledOnce();
     expect(mocks.recordInstall).toHaveBeenCalledOnce();
@@ -61,16 +83,28 @@ describe('POST /api/marketplace/install server scoping', () => {
 
   test("another organization's server id is 404 with no server row, agent or install written", async () => {
     mocks.serverScope.mockResolvedValue('foreign');
-    await expect(POST(event())).rejects.toMatchObject({ status: 404 });
+    await expect(installAs('admin')).rejects.toMatchObject({ status: 404 });
     expect(mocks.insert).not.toHaveBeenCalled();
     expect(mocks.upsertAgents).not.toHaveBeenCalled();
     expect(mocks.recordInstall).not.toHaveBeenCalled();
   });
 
-  test('a gateway token for a different server id is 404', async () => {
-    mocks.serverScope.mockResolvedValue('foreign');
-    await expect(POST(event({ serverId: 'other-server' }))).rejects.toMatchObject({ status: 404 });
-    expect(mocks.serverScope).toHaveBeenCalledWith(expect.anything(), 'server-1', 'other-server');
+  test('requires marketplace manage to install an agent', async () => {
+    mocks.serverScope.mockResolvedValue('own');
+    await expect(installAs('viewer')).rejects.toMatchObject({
+      status: 403,
+      body: { message: 'marketplace: manage required' },
+    });
+    expect(mocks.insert).not.toHaveBeenCalled();
     expect(mocks.upsertAgents).not.toHaveBeenCalled();
+    expect(mocks.recordInstall).not.toHaveBeenCalled();
+  });
+
+  test('requires a signed-in member to install an agent', async () => {
+    await expect(POST(event({ serverId: 'other-server' }))).rejects.toMatchObject({ status: 401 });
+    expect(mocks.serverScope).not.toHaveBeenCalled();
+    expect(mocks.insert).not.toHaveBeenCalled();
+    expect(mocks.upsertAgents).not.toHaveBeenCalled();
+    expect(mocks.recordInstall).not.toHaveBeenCalled();
   });
 });

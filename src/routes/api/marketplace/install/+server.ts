@@ -12,9 +12,11 @@ import { serverScope } from '$server/auth/server-scope';
 import { captureServerEvent } from '$lib/server/posthog';
 import { requestIdentity, distinctIdFor, correlationId } from '$lib/server/observability-context';
 import { requireFeature } from '$server/services/entitlements.service';
+import { requireOrgCapability } from '$server/services/rbac.service';
 
 export const POST: RequestHandler = async ({ locals, request, route }) => {
   await requireFeature(locals, 'marketplace');
+  await requireOrgCapability(locals, 'marketplace', 'manage');
   const tenantCtx = await getTenantCtx(locals);
   if (!tenantCtx) throw error(401, 'No tenant configured');
   // The marketplace catalog + installs live on the relational-core (Supabase) DB.
@@ -51,9 +53,6 @@ export const POST: RequestHandler = async ({ locals, request, route }) => {
   // `serverId` comes from the body: it may be new (created below) or the caller's
   // own, but never a server that belongs to another organization (or, for a gateway
   // token, another server). 404, not 403, so foreign ids stay indistinguishable.
-  // TODO(handoff): this route is gated by the `marketplace` entitlement only (which
-  // merely logs unless ENTITLEMENTS_ENFORCED=true), no capability check; see meta
-  // proposals/2026-11-19-hub-opinionated-erp-standards.md.
   const scope = await serverScope(tenantCtx, serverId, locals.serverId);
   if (scope === 'foreign') throw error(404, 'Not found');
 
