@@ -46,7 +46,7 @@ export async function assistantProductRanking(
     unidentifiedLineCount: 0,
     wholeBusinessCoverage: 'not_established',
   };
-  if (metric === 'margin') {
+  if (metric === 'margin' || (metric === 'revenue' && options.allowCost === false)) {
     return {
       ...base,
       status: 'unavailable' as const,

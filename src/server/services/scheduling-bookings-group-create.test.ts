@@ -8,6 +8,11 @@ import { createMockDb } from '$server/test-utils/mock-db';
 const computeSlotsMock = vi.fn<(input: unknown) => Array<{ start: Date; resourceIds: string[] }>>(
   () => [],
 );
+// The native scheduling suite exercises the real closure query and transaction lock.
+vi.mock('$server/scheduling/booking-closures', async (original) => ({
+  ...(await original<typeof import('$server/scheduling/booking-closures')>()),
+  checkAgendaPlacement: vi.fn(),
+}));
 vi.mock('$server/scheduling/slots', async (importOriginal) => {
   const actual = await importOriginal<typeof import('$server/scheduling/slots')>();
   return { ...actual, computeSlots: (input: unknown) => computeSlotsMock(input) };

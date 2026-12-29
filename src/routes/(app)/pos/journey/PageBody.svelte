@@ -35,7 +35,6 @@
   import {
     calendarLoadDays,
     calendarWindowScope,
-    closureOver,
   } from '$lib/components/scheduling/calendar-window';
   import AppointmentSummary from '$lib/components/scheduling/journey/AppointmentSummary.svelte';
   import JourneySteps from '$lib/components/scheduling/journey/JourneySteps.svelte';
@@ -58,6 +57,7 @@
   import * as m from '$lib/paraglide/messages';
   import { phone } from '$lib/state/ui/phone.svelte';
   import { toastError, toastSuccess } from '$lib/state/ui/toast.svelte';
+  import { overlappingClosures } from '$lib/time/closures';
   import { dateKeyAddDays, instantDateKey } from '$lib/time/zoned';
   import { formatTime } from '$lib/utils/format';
 
@@ -197,13 +197,11 @@
   let rows = $state<VisitRow[]>([]);
   let drawer = $state<BookingDetailDrawer | null>(null);
   let calendar = $state<BookingCalendar | null>(null);
-  // TODO(handoff): both closed-hours warnings here (this and `closedHere`) read the page's own
-  // `closureOver`; use the shared rule instead once hub issue 1280 is on master.
+  /** A notice only: the form and the detail panel ask before they write into closed hours. */
+  const closureAt = (start: string, end: string) =>
+    overlappingClosures(cal.closures, Date.parse(start), Date.parse(end))[0];
   const closedNow = $derived(
-    closureOver(
-      cal.closures,
-      detail && { start: detail.booking.startTime, end: detail.booking.endTime },
-    ),
+    detail ? closureAt(detail.booking.startTime, detail.booking.endTime) : undefined,
   );
 
   const selectedBooking = $derived(
@@ -274,7 +272,7 @@
   let freeSlots = $state<{ start: string; end: string }[]>([]);
   let pickedSlot = $state<{ start: string; end: string } | null>(null);
   /** Closed hours are never offered, but staff may still press one: say so, do not refuse. */
-  const closedHere = $derived(closureOver(cal.closures, pickedSlot));
+  const closedHere = $derived(pickedSlot ? closureAt(pickedSlot.start, pickedSlot.end) : undefined);
   function startAdd(prefill: Partial<Add> = {}) {
     bookingId = null;
     unbooked = null;

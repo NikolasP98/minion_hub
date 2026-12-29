@@ -32,6 +32,7 @@
   <PageBody padding="compact">
     <BookingCreateForm
       eventTypes={data.eventTypes}
+      resources={data.resources}
       kinds={data.kinds}
       tags={data.tags}
       contact={data.contact}

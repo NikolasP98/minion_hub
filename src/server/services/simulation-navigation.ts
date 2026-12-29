@@ -1,4 +1,5 @@
 import { canonicalPath, localizePath } from '$lib/canonical-path';
+import { customPagesEnabled, isCustomPagePath } from '$lib/custom-pages/availability';
 import { availableLanguageTags } from '$lib/paraglide/runtime';
 import { SCREEN_DESIGN_MANIFEST } from '$lib/routes/route-design-manifest';
 import {
@@ -69,6 +70,7 @@ function evaluateTarget(
   ctx: SimulationNavigationContext,
 ): boolean {
   if (!ctx.capabilities.roles.length && ctx.platformRole !== 'admin') return false;
+  if (isCustomPagePath(target) && !customPagesEnabled()) return false;
   if (ctx.availability && isAppRouteBlocked(target, ctx.availability)) return false;
   const decide = () =>
     explicit ??

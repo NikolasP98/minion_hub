@@ -101,6 +101,7 @@ beforeAll(async () => {
     create table sched_bookings (id uuid primary key, org_id text, status text, start_time timestamptz,
       end_time timestamptz, attendee_name text, crm_contact_id uuid, metadata jsonb default '{}',
       event_type_id uuid, resource_id uuid, updated_at timestamptz default now());
+    create table sched_closures (org_id text, starts_at timestamptz, ends_at timestamptz);
     create table sched_event_types (id uuid, org_id text, title text);
     create table sched_resources (id uuid, org_id text, name text, timezone text);
     create table crm_contacts (id uuid, custom_fields jsonb default '{}');
@@ -135,7 +136,7 @@ afterAll(() => pg.close());
 const at = (ms: number) => new Date(Date.now() + ms).toISOString();
 async function seed() {
   await pg.exec(`
-    truncate sched_bookings, sched_event_types, sched_resources, sched_reminders, messages,
+    truncate sched_bookings, sched_closures, sched_event_types, sched_resources, sched_reminders, messages,
       sched_reconfirm_cases, sched_reconfirm_events, crm_activities, app_notifications;`);
   await pg.query(
     `insert into sched_bookings values ($1,$2,'pending',$3,$4,'Ana',null,'{}',$5,$6,now())`,
@@ -266,8 +267,12 @@ describe('will_come accepts the booking inside the settle transaction', () => {
     partOfDay: null,
   };
 
-  it('control: an unchanged pending booking is accepted and the client is told', async () => {
+  it('accepts an unchanged pending booking after its agenda time has closed', async () => {
     await openAndAsk();
+    await pg.query(
+      'insert into sched_closures select org_id, start_time, end_time from sched_bookings where id = $1',
+      [B1],
+    );
     await inbound('sí voy a ir', 60_000);
     h.inferAnswer.mockResolvedValue(willCome);
     await advanceAnswers(ctx, new Date());

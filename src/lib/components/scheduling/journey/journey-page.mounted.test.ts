@@ -17,6 +17,11 @@ vi.mock('$app/state', async (original) => {
   const { reactivePage } = await import('../__fixtures__/reactive-page.svelte');
   return { ...actual, page: reactivePage({ ...actual.page }) };
 });
+// The service picker draws its rows only in a browser.
+vi.mock('$app/environment', async (original) => ({
+  ...(await original<typeof import('$app/environment')>()),
+  browser: true,
+}));
 const { default: JourneyPage } =
   await import('../../../../routes/(app)/pos/journey/PageBody.svelte');
 
@@ -110,9 +115,30 @@ const detailOf = (id: string) => {
 };
 const posSettings = { methods: [], paymentPolicyRevision: 'a'.repeat(64), shiftMode: 'manual' };
 const writes: string[] = [];
+/** Closed on the fixture day from 16:00 to 20:00; the server refuses it until staff confirm. */
+const CLOSURE = {
+  id: 'closure-1',
+  groupId: 'g1',
+  groupSize: 1,
+  start: at(DAY, '16:00'),
+  end: at(DAY, '20:00'),
+  reason: 'Staff training',
+};
+type Placement = { start: string; confirmedClosureIds?: string[] };
+const placements: Placement[] = [];
+/** What the stubbed server really wrote. */
+const accepted: Placement[] = [];
+const place = (init: RequestInit) => {
+  const body = JSON.parse(String(init.body)) as Placement;
+  placements.push(body);
+  if (!body.confirmedClosureIds?.includes(CLOSURE.id))
+    return Response.json({ code: 'agenda_closed', closures: [CLOSURE] }, { status: 409 });
+  accepted.push(body);
+  return Response.json({ booking: { id: 'valeria', startTime: body.start } });
+};
 
 beforeEach(() => {
-  writes.length = 0;
+  writes.length = placements.length = accepted.length = 0;
   page.data = {
     activeOrgId: 'org-a',
     user: { id: 'user-a' },
@@ -124,6 +150,9 @@ beforeEach(() => {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (init?.method && init.method !== 'GET') writes.push(`${init.method} ${url}`);
+      if (init?.method === 'PATCH' || (init?.method === 'POST' && url === '/api/pos/appointments'))
+        return place(init);
+      if (url.includes('/slots?')) return Response.json({ slots: [] });
       if (url === '/api/stock/bins')
         return Response.json([{ itemId: 'i1', warehouseId: 'w1', qty: '12' }]);
       if (url.endsWith('/complete'))
@@ -156,11 +185,13 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   page.data = {};
 });
 
-const mount = () => render(JourneyPage, { data: data(), posSettings } as never);
+const mount = (more = {}) =>
+  render(JourneyPage, { data: { ...data(), ...more }, posSettings } as never);
 const list = () => screen.getByRole('listbox', { name: 'Clients' });
 const names = () =>
   within(list())
@@ -260,4 +291,87 @@ describe('appointment journey page', () => {
     expect(within(trail).queryAllByRole('button')).toHaveLength(0);
     expect(trail.textContent).toContain('Your role cannot do this step');
   });
+});
+
+describe('placing a visit in closed agenda hours', () => {
+  const typeTime = (input: HTMLElement, value: string) =>
+    fireEvent.input(input, { target: { value } });
+  const warning = async () => {
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('Staff training');
+    expect(accepted).toEqual([]);
+    return within(dialog);
+  };
+
+  /** Rosa, first service, Leiva, 16:00: a time typed by staff over the closed hours. */
+  async function bookClosed() {
+    // happy-dom has no layout: the service picker's virtual rows need a height.
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.tagName === 'TR' ? 44 : 480;
+    });
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(800);
+    const { container } = mount({ closures: [CLOSURE] });
+    await fireEvent.click(client('Rosa'));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Book an appointment' }));
+    await fireEvent.click(screen.getByRole('button', { name: /Add service/ }));
+    const row = await waitFor(() => {
+      const found = [...document.querySelectorAll('tbody tr[data-row-index]')].find((tr) =>
+        tr.textContent?.includes('Consulta inicial'),
+      );
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    await fireEvent.dblClick(row);
+    await fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    await fireEvent.click(screen.getByRole('combobox', { name: 'Team' }));
+    const leiva = await waitFor(() => {
+      const found = [...document.querySelectorAll('[data-part="item"]')].find((el) =>
+        el.textContent?.includes('Leiva'),
+      );
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    await fireEvent.click(leiva);
+    // The agenda gives the day, the form the time.
+    const column = container.querySelector<HTMLElement>(`[data-col-key*="${DAY}"]`)!;
+    await fireEvent.click(column, { detail: 1 });
+    await fireEvent.click(container.querySelector('.override-box input[type="checkbox"]')!);
+    await typeTime(container.querySelector('.override-box input[type="time"]')!, '16:00');
+    await waitFor(() => expect(container.textContent).toContain('The agenda is closed'));
+    await fireEvent.click(screen.getByRole('button', { name: 'Confirm booking' }));
+    return warning();
+  }
+
+  /** Valeria from 15:00 to 16:30 through "More details"; the visit is an hour long. */
+  async function moveClosed() {
+    mount({ closures: [CLOSURE] });
+    await fireEvent.click(client('Valeria'));
+    await fireEvent.click(await screen.findByRole('button', { name: /Change date, time/ }));
+    await typeTime(document.querySelector('.edit-box input[type="time"]')!, '16:30');
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    return warning();
+  }
+
+  for (const [what, attempt, start] of [
+    ['a new appointment', bookClosed, '16:00'],
+    ['a moved appointment', moveClosed, '16:30'],
+  ] as const) {
+    it(`${what}: staff confirm and the same write goes through`, async () => {
+      const dialog = await attempt();
+      await fireEvent.click(dialog.getByRole('button', { name: 'Continue anyway' }));
+      await waitFor(() => expect(accepted).toHaveLength(1));
+      expect(placements[0].start).toBe(at(DAY, start));
+      expect(accepted[0]).toEqual({ ...placements[0], confirmedClosureIds: [CLOSURE.id] });
+    });
+
+    it(`${what}: cancelling the warning writes nothing`, async () => {
+      const dialog = await attempt();
+      await fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      expect(placements).toHaveLength(1);
+      expect(accepted).toEqual([]);
+    });
+  }
 });
