@@ -14,6 +14,11 @@ import { crmContacts } from '$server/db/pg-crm-schema';
 const computeSlotsMock = vi.fn<
   (input: { rangeStart: Date }) => Array<{ start: Date; resourceIds: string[] }>
 >((input) => [{ start: input.rangeStart, resourceIds: ['staff-1'] }]);
+// The native scheduling suite exercises the real closure query and transaction lock.
+vi.mock('$server/scheduling/booking-closures', async (original) => ({
+  ...(await original<typeof import('$server/scheduling/booking-closures')>()),
+  checkAgendaPlacement: vi.fn(),
+}));
 vi.mock('$server/scheduling/slots', () => ({
   computeSlots: (input: { rangeStart: Date }) => computeSlotsMock(input),
 }));

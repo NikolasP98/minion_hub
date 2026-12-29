@@ -21,7 +21,7 @@
   import type { CalendarBooking, CalendarResource } from './calendar-window';
   import { groupBookings, type BookingBox } from './booking-groups';
   import { servicesTitle } from './visit';
-  import type { MoveOpts } from './move-conflict';
+  import type { MoveOpts, MoveResult } from './move-conflict';
   import { BOOKING_STATUSES, bookingStatusLabel } from './booking-status';
   import { calendarBoxStatus, isLiveBookingStatus, TO_CLOSE } from './booking-lifecycle';
   import { PROP_PREFIX, type BookingCustomValues } from './kit/booking-custom-values.svelte';
@@ -61,7 +61,7 @@
       id: string,
       next: { start: string; end: string; resourceId: string },
       opts?: MoveOpts,
-    ) => Promise<unknown> | void;
+    ) => Promise<MoveResult | void> | void;
   } = $props();
 
   const prop = $derived(
@@ -136,13 +136,18 @@
       toastError(m.sched_status_final());
       return false;
     }
-    if (axisKind === 'staff')
-      await onstaff?.(
+    if (axisKind === 'staff') {
+      const result = await onstaff?.(
         id,
         { start: box.start, end: box.end, resourceId: columnId },
         visit ? { group: true } : undefined,
       );
-    else if (visit) await onvisitstatus?.(id, columnId);
+      if (result?.closures?.length) {
+        toastError(m.cal_closure_title());
+        return false;
+      }
+      if (result?.conflicts?.length) return false;
+    } else if (visit) await onvisitstatus?.(id, columnId);
     else await onstatus?.(id, columnId);
     return true;
   }

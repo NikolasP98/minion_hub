@@ -1,3 +1,4 @@
+import { BookingClosedError } from '$server/scheduling/booking-closures';
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PgDialect } from 'drizzle-orm/pg-core';
@@ -64,6 +65,7 @@ const caseRow = (over: Record<string, unknown> = {}) => ({
   offered_slots: [],
   since: '2026-11-25T14:30:00Z',
   start_time: START,
+  end_time: '2026-11-27T23:15:00.000Z',
   status: 'pending',
   group_id: null,
   event_type_id: 'et1',
@@ -149,7 +151,11 @@ describe('advanceAnswers: the offer', () => {
     expect(r).toMatchObject({ answered: 1, offered: 1 });
     const [, eventTypeId, from, to, opts] = h.slots.mock.calls[0]!;
     expect(eventTypeId).toBe('et1');
-    expect(opts).toMatchObject({ pinnedResourceId: 'res1', excludeBookingId: 'b1' });
+    expect(opts).toMatchObject({
+      pinnedResourceId: 'res1',
+      excludeBookingId: 'b1',
+      existingVisitLength: 60,
+    });
     expect((from as Date).toISOString()).toBe('2026-11-30T05:00:00.000Z'); // Monday 00:00 Lima
     expect((to as Date).toISOString()).toBe('2026-12-01T05:00:00.000Z');
     expect(h.send).toHaveBeenCalledTimes(1);
@@ -226,6 +232,14 @@ describe('advanceAnswers: the pick', () => {
     expect(stmts('delete from sched_reminders')).toHaveLength(0);
     expect(stmts('set result =')[0]!.params).toContain('wants_other_date');
     expect(closings()).toHaveLength(1);
+  });
+
+  it('tells the client the offered time has closed without changing the booking', async () => {
+    h.move.mockRejectedValueOnce(new BookingClosedError([]));
+    expect(await advanceAnswers(ctx, NOW)).toMatchObject({ rescheduled: 0 });
+    expect(h.setStatus).not.toHaveBeenCalled();
+    expect(stmts('delete from sched_reminders')).toHaveLength(0);
+    expect(closings()[0]?.[3]).toBe('La agenda está cerrada en ese horario. Elige otra hora.');
   });
 
   it('a pick below the confidence floor, or of nothing offered, moves nothing', async () => {
