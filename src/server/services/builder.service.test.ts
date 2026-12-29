@@ -222,6 +222,39 @@ describe('setAgentBuiltSkills', () => {
 });
 
 describe('updateBuiltTool', () => {
+  it('locks a draft row and writes without requiring published-edit authorization', async () => {
+    const { db } = createMockDb();
+    const lockRow = vi.fn().mockResolvedValue([{ status: 'draft' }]);
+    vi.mocked(db.select).mockReturnValueOnce({
+      from: () => ({ where: () => ({ for: lockRow }) }),
+    } as never);
+    const authorizePublishedEdit = vi.fn();
+
+    await updateBuiltTool({ db: db as never, tenantId: 't1' }, 'tool-1', {
+      name: 'Updated tool',
+      authorizePublishedEdit,
+    });
+
+    expect(lockRow).toHaveBeenCalledExactlyOnceWith('update');
+    expect(authorizePublishedEdit).not.toHaveBeenCalled();
+    expect(db.update).toHaveBeenCalledOnce();
+  });
+
+  it('ignores an unknown tool without authorizing or writing an edit', async () => {
+    const { db, resolveSequence } = createMockDb();
+    resolveSequence([[]]);
+    const authorizePublishedEdit = vi.fn();
+
+    await expect(
+      updateBuiltTool({ db: db as never, tenantId: 't1' }, 'missing-tool', {
+        name: 'Updated tool',
+        authorizePublishedEdit,
+      }),
+    ).resolves.toBeUndefined();
+    expect(authorizePublishedEdit).not.toHaveBeenCalled();
+    expect(db.update).not.toHaveBeenCalled();
+  });
+
   it('checks published-edit authorization before writing a published tool', async () => {
     const { db, resolveSequence } = createMockDb();
     resolveSequence([[{ status: 'published' }]]);

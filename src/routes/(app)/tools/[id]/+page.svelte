@@ -399,7 +399,8 @@ echo "{\\"ok\\": true, \\"input\\": \\"\${MINION_TOOL_INPUT}\\"}"
     void envVars;
     void permModule;
     void permAction;
-    if (!loading && !isGatewayTool && !notFound) scheduleSave();
+    if (!loading && !isGatewayTool && !notFound && (isAdmin || status !== 'published'))
+      scheduleSave();
   });
 </script>
 

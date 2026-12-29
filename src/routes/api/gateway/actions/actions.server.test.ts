@@ -856,9 +856,15 @@ describe('POST /api/gateway/actions/tool-save', () => {
     const [, toolId, input] = mockUpdateBuiltTool.mock.calls[0] as [
       unknown,
       string,
-      { executionConfig?: string },
+      { authorizePublishedEdit: () => void; executionConfig?: string },
     ];
     expect(toolId).toBe('tool1');
+    expect(input.authorizePublishedEdit).toThrow(
+      expect.objectContaining({
+        status: 403,
+        body: { message: expect.stringContaining('Changing a published tool') },
+      }),
+    );
     expect(JSON.parse(input.executionConfig!)).toEqual({
       other: 'keep-me',
       permission: { module: 'projects', action: 'view' },
@@ -891,7 +897,7 @@ describe('POST /api/gateway/actions/tool-save', () => {
       ),
     ).rejects.toMatchObject({
       status: 403,
-      body: { message: expect.stringContaining('tool editor') },
+      body: { message: expect.stringMatching(/Save it without publish first.*tool editor/) },
     });
     expect(mockCreateBuiltTool).not.toHaveBeenCalled();
     expect(mockUpdateBuiltTool).not.toHaveBeenCalled();
@@ -918,7 +924,7 @@ describe('POST /api/gateway/actions/tool-save', () => {
       ),
     ).rejects.toMatchObject({
       status: 403,
-      body: { message: expect.stringContaining('tool editor') },
+      body: { message: expect.stringMatching(/Changing a published tool.*tool editor/) },
     });
     expect(mockCreateBuiltTool).not.toHaveBeenCalled();
     expect(mockUpdateBuiltTool).not.toHaveBeenCalled();

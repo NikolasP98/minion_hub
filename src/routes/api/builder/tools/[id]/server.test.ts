@@ -70,6 +70,11 @@ describe('PUT /api/builder/tools/:id', () => {
     const response = await PUT(event(role, { name: 'Updated tool' }));
     expect(response.status).toBe(200);
     expect(mocks.updateBuiltTool).toHaveBeenCalledOnce();
+    const options = mocks.updateBuiltTool.mock.calls[0][2] as {
+      authorizePublishedEdit: () => void;
+    };
+    if (role === 'admin') expect(options.authorizePublishedEdit).not.toThrow();
+    else expect(options.authorizePublishedEdit).toThrow(expect.objectContaining({ status: 403 }));
     expect(mocks.publishBuiltTool).not.toHaveBeenCalled();
   });
 
