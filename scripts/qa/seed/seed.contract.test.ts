@@ -29,6 +29,7 @@ import {
   SIMULATION_OWNER_TWO_ORGS,
   userId,
 } from './tenancy';
+import { registerBuiltToolsServerWrites } from './built-tools-server-writes.contract';
 
 const dbUrl = testDatabaseUrl();
 const MATRIX_BY_ID = matrixById();
@@ -458,3 +459,5 @@ describe.skipIf(!dbUrl)('QA seed matrix contract', () => {
     expect(after).toBe(before);
   }, 120_000);
 });
+
+registerBuiltToolsServerWrites();
