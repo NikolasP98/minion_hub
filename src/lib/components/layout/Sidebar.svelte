@@ -80,7 +80,9 @@
   const moduleMode = $derived(navMode.isModule);
   const moduleItems = $derived(navMode.activeModule?.items ?? []);
   const isSettings = $derived(settingsLayer.isOpen);
-  const topItems = $derived(utilityLinks(canViewPath, page.data.qaLoansLink));
+  const topItems = $derived(
+    utilityLinks((href) => !moduleMode && canViewPath(href), page.data.qaLoansLink),
+  );
 
   // The user's chosen landing page (right-click → Set as home). Falls back to
   // /home. Stored per-user in Supabase prefs (section "landingPage").
@@ -293,7 +295,7 @@
 
   <!-- Top utility row: Reliability + Marketplace. Active item expands inline.
        Hidden in module mode — those surfaces are the Platform module there. -->
-  {#if topItems.length && !moduleMode && !isSettings}
+  {#if topItems.length && !isSettings}
     <div class="top-row {collapsed ? 'is-collapsed' : ''}">
       {#each topItems as t (t.href)}
         {@const active = canonicalPath(page.url.pathname).startsWith(t.href)}
