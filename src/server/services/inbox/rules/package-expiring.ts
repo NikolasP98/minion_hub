@@ -51,6 +51,7 @@ async function usedCount(tx: CoreTx, grantId: string): Promise<number> {
 
 export const packageExpiringRule: Rule = {
   key: 'package.expiring',
+  toggleId: 'pos',
   async evaluate(ctx: CoreCtx, now: Date): Promise<RuleResult> {
     const tz = await resolveOrgTimezone(ctx);
     const today = grantToday(tz, now);

@@ -10,10 +10,14 @@ const mocks = vi.hoisted(() => ({
   ctx: vi.fn(),
   view: vi.fn(),
   mask: vi.fn(),
+  listModuleStates: vi.fn(),
   env: { PUBLIC_CUSTOM_PAGES_ENABLED: 'true' },
 }));
 vi.mock('$env/dynamic/public', () => ({ env: mocks.env }));
 vi.mock('$server/auth/core-ctx', () => ({ getCoreCtx: mocks.ctx, requireCoreCtx: mocks.ctx }));
+vi.mock('$server/services/modules.service', () => ({
+  listModuleStates: mocks.listModuleStates,
+}));
 vi.mock('$server/db/with-org-core', () => ({
   withOrgCore: (_scope: unknown, fn: (tx: unknown) => unknown) => fn({ execute: mocks.execute }),
 }));
@@ -77,6 +81,7 @@ beforeEach(() => {
   mocks.env.PUBLIC_CUSTOM_PAGES_ENABLED = 'true';
   mocks.view.mockResolvedValue(true);
   mocks.mask.mockResolvedValue(false);
+  mocks.listModuleStates.mockResolvedValue({});
   mocks.ctx.mockResolvedValue({ db: {}, tenantId: 'fixture-a', profileId: actor.user.supabaseId });
 });
 
@@ -216,6 +221,16 @@ describe('custom-page routes through actual storage/compiler functions', () => {
     mocks.view.mockResolvedValue(false);
     const response = await post(command);
     expect(response.status).toBe(403);
+    expect(mocks.execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns a typed 404 for a table over a switched-off dataset', async () => {
+    mocks.execute.mockResolvedValue([]).mockResolvedValueOnce([saved]);
+    mocks.listModuleStates.mockResolvedValue({ finances: false, pos: false });
+    const response = await post({ kind: 'load', revision: 2, componentId: 'products' });
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toEqual({ error: 'module_disabled' });
+    // The first statement loads the page. The dataset query must never run.
     expect(mocks.execute).toHaveBeenCalledTimes(1);
   });
 

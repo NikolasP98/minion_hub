@@ -105,6 +105,7 @@ export function reconfirmDraft(orgId: string, c: ReconfirmCaseRow): Draft | null
  */
 export const appointmentReconfirmRule: Rule = {
   key: KIND,
+  toggleId: 'scheduling',
   async evaluate(ctx: CoreCtx, now: Date): Promise<RuleResult> {
     await closeStaleCases(ctx, now);
 

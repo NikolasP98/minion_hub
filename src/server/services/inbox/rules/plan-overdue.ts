@@ -48,6 +48,7 @@ async function paidToDate(tx: CoreTx, planId: string): Promise<string> {
 
 export const planOverdueRule: Rule = {
   key: 'plan.overdue',
+  toggleId: 'pos',
   async evaluate(ctx: CoreCtx, now: Date): Promise<RuleResult> {
     const tz = await resolveOrgTimezone(ctx);
     const today = zonedDateKey(now, tz);

@@ -9,5 +9,6 @@ export interface RuleResult {
 
 export interface Rule {
   key: string;
+  toggleId?: string;
   evaluate(ctx: CoreCtx, now: Date): Promise<RuleResult>;
 }

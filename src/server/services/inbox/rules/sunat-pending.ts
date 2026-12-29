@@ -37,6 +37,7 @@ export function pendingBody(s: SunatPendingSummary): string {
  */
 export const sunatPendingRule: Rule = {
   key: 'pos.sunat_pending',
+  toggleId: 'pos',
   async evaluate(ctx: CoreCtx, now: Date): Promise<RuleResult> {
     return withOrgCore(ctx, async (tx) => {
       const settings = await getPosSettingsInTx(tx, ctx.tenantId);

@@ -85,8 +85,10 @@ export async function dispatchPageCommand(
     const { columns, rows, limited } = result;
     return { kind: 'rows', componentId: table.id, value: { columns, rows, limited } };
   } catch (cause) {
-    if (cause instanceof SandboxQueryError && cause.status === 403)
-      throw new PageCommandError('dataset_forbidden', 403);
+    if (cause instanceof SandboxQueryError) {
+      if (cause.status === 404) throw new PageCommandError('module_disabled', 404);
+      if (cause.status === 403) throw new PageCommandError('dataset_forbidden', 403);
+    }
     throw cause;
   }
 }

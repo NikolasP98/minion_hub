@@ -3,13 +3,15 @@
  * the pure query compiler, and CRUD for the user-authored elements.
  *
  * Every read goes through the SAME gates as the human UI path —
- * `hasOrgCapability(module,'view')`, `resolveOwnerScope`, `shouldMaskSensitive`
+ * the organization module switch, `hasOrgCapability(module,'view')`,
+ * `resolveOwnerScope`, `shouldMaskSensitive`
  * and `withOrgCore` (RLS) — so one generic endpoint stays exactly as safe as
  * the bespoke routes it replaces.
  */
 import { sql } from 'drizzle-orm';
 import { requireCoreCtx, type CoreCtx } from '$server/auth/core-ctx';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
+import { listModuleStates } from '$server/services/modules.service';
 import {
   hasOrgCapability,
   resolveOwnerScope,
@@ -37,11 +39,19 @@ export interface QueryResult {
   elapsedMs: number;
 }
 
-/** The datasets whose RBAC module the caller may `view`. */
+function isDatasetEnabled(dataset: Dataset, states: Record<string, boolean>): boolean {
+  return dataset.toggleIds.some((toggleId) => states[toggleId] !== false);
+}
+
+/** Enabled datasets whose RBAC module the caller may `view`. */
 export async function listDatasets(locals: App.Locals) {
+  const states = await listModuleStates(await requireCoreCtx(locals));
   const allowed: ReturnType<typeof datasetCatalogEntry>[] = [];
   for (const dataset of DATASETS) {
-    if (await hasOrgCapability(locals, dataset.module, 'view')) {
+    if (
+      isDatasetEnabled(dataset, states) &&
+      (await hasOrgCapability(locals, dataset.module, 'view'))
+    ) {
       allowed.push(datasetCatalogEntry(dataset));
     }
   }
@@ -51,9 +61,21 @@ export async function listDatasets(locals: App.Locals) {
 /** Every dataset's schema (ids, columns, types; never rows) for callers without a user (spec 136 MCP). */
 export const datasetCatalog = () => DATASETS.map(datasetCatalogEntry);
 
-async function requireDatasetView(locals: App.Locals, spec: QuerySpec): Promise<Dataset> {
+async function requireDatasetView(
+  locals: App.Locals,
+  spec: QuerySpec,
+): Promise<{ dataset: Dataset; ctx: CoreCtx }> {
   const dataset = findDataset(spec?.dataset);
   if (!dataset) throw new SandboxQueryError('unknown dataset', 'dataset');
+  const ctx = await requireCoreCtx(locals);
+  const states = await listModuleStates(ctx);
+  if (!isDatasetEnabled(dataset, states)) {
+    throw new SandboxQueryError(
+      'This module is switched off for this organization.',
+      'dataset',
+      404,
+    );
+  }
   if (!(await hasOrgCapability(locals, dataset.module, 'view'))) {
     throw new SandboxQueryError(
       `Your role does not permit 'view' on ${dataset.module}.`,
@@ -61,12 +83,11 @@ async function requireDatasetView(locals: App.Locals, spec: QuerySpec): Promise<
       403,
     );
   }
-  return dataset;
+  return { dataset, ctx };
 }
 
 export async function runQuery(locals: App.Locals, spec: QuerySpec): Promise<QueryResult> {
-  const dataset = await requireDatasetView(locals, spec);
-  const ctx = await requireCoreCtx(locals);
+  const { dataset, ctx } = await requireDatasetView(locals, spec);
 
   // Record-level scoping uses the REGISTRY's owner expression, not the column
   // name rbac.service reports — the registry is the only identifier source.

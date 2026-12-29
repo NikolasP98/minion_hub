@@ -24,6 +24,7 @@ function body(provider: string): string {
 
 export const financeSyncFailedRule: Rule = {
   key: 'finance.sync_failed',
+  toggleId: 'finances',
   async evaluate(ctx: CoreCtx, _now: Date): Promise<RuleResult> {
     return withOrgCore(ctx, async (tx) => {
       const sources = await tx

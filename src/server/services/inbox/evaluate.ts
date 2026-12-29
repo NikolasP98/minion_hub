@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import { getCoreDb } from '$server/db/pg-client';
 import { insertNotifications, resolveByKeys } from '$server/services/inbox/inbox.service';
 import { INBOX_RULES } from '$server/services/inbox/rules';
+import { listModuleStates } from '$server/services/modules.service';
 import type { CoreCtx } from '$server/auth/core-ctx';
 
 /** Orgs with any scheduling or POS data — the practical stand-in for "POS or
@@ -24,14 +25,16 @@ export interface EvaluateOrgResult {
   error?: string;
 }
 
-/** Run every registered rule for one org. Never throws — a rule's own failure
+/** Run enabled rules for one org. Never throws — a rule's own failure
  *  (or the whole org's) is caught and reported, never allowed to abort the
  *  tick for the next org (DoD: per-org isolation). */
 async function evaluateOrg(ctx: CoreCtx, now: Date): Promise<EvaluateOrgResult> {
   let upserted = 0;
   let resolved = 0;
   try {
+    const states = await listModuleStates(ctx);
     for (const rule of INBOX_RULES) {
+      if (rule.toggleId && states[rule.toggleId] === false) continue;
       try {
         const { upserts, resolve } = await rule.evaluate(ctx, now);
         // One transaction per rule; rows whose key already exists are skipped.
