@@ -80,6 +80,7 @@ export function capsToLegacyPermissions(caps: Capabilities): string[] {
   add('flows:view', caps.can('flows', 'view'));
   for (const action of FLOW_WRITE_ACTIONS) add(`flows:${action}`, caps.can('flows', action));
   add('marketplace:view', caps.can('marketplace', 'view'));
+  add('marketplace:manage', caps.can('marketplace', 'manage'));
   add('crm:view', caps.can('crm', 'view'));
   add('finance:view', caps.can('finance', 'view'));
   add('sales:view', caps.can('sales', 'view'));

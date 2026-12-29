@@ -6,12 +6,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as m from '$lib/paraglide/messages';
 import CatalogHarness from './__fixtures__/CatalogHarness.svelte';
 
+const pageData = vi.hoisted(() => ({
+  hosts: { servers: [{ id: 'host-a', name: 'Test host', url: 'ws://fixture.invalid' }] },
+  permissions: { permissions: ['marketplace:view', 'marketplace:manage'] },
+}));
+
 vi.mock('$app/environment', () => ({ browser: true, building: false, dev: true }));
 vi.mock('$app/state', () => ({
   page: {
     params: { slug: 'agent-a' },
     url: new URL('http://fixture.invalid/marketplace/agents/agent-a'),
-    data: {},
+    data: pageData,
   },
 }));
 vi.mock('$lib/services/gateway-rpc', () => ({ sendInstall: vi.fn() }));
@@ -21,6 +26,7 @@ afterEach(() => {
   cleanup();
   clients.splice(0).forEach((client) => client.clear());
   vi.unstubAllGlobals();
+  pageData.permissions.permissions = ['marketplace:view', 'marketplace:manage'];
 });
 const agent = (id: string) => ({
   id,
@@ -180,6 +186,29 @@ describe('mounted marketplace catalog queries', () => {
     await fireEvent.click(view.getByRole('button', { name: 'Retry' }));
     await view.findByRole('heading', { name: 'Synthetic agent-a', level: 1 });
   });
+  it.each([
+    { permissions: ['marketplace:view', 'marketplace:manage'], disabled: false },
+    { permissions: ['marketplace:view'], disabled: true },
+  ])(
+    'sets Hire disabled to $disabled for the member permissions',
+    async ({ permissions, disabled }) => {
+      pageData.permissions.permissions = permissions;
+      vi.stubGlobal(
+        'fetch',
+        vi
+          .fn()
+          .mockResolvedValue(
+            Response.json({ agent: { ...agent('agent-a'), soulMd: 'Verified content' } }),
+          ),
+      );
+      const view = await mount(true);
+      await view.findByRole('option', { name: /Test host/ });
+      expect(
+        view.getByRole('button', { name: /Hire Synthetic agent-a/i }).hasAttribute('disabled'),
+      ).toBe(disabled);
+    },
+  );
+
   it('shows a stale-document warning and blocks hiring until documents are ready', async () => {
     vi.stubGlobal(
       'fetch',

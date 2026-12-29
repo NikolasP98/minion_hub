@@ -95,6 +95,7 @@ describe('POST /api/marketplace/install server scoping', () => {
       status: 403,
       body: { message: 'marketplace: manage required' },
     });
+    expect(mocks.serverScope).not.toHaveBeenCalled();
     expect(mocks.insert).not.toHaveBeenCalled();
     expect(mocks.upsertAgents).not.toHaveBeenCalled();
     expect(mocks.recordInstall).not.toHaveBeenCalled();

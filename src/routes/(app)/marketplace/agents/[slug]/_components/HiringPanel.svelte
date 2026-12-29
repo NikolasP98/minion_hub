@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { canAct } from '$lib/access/can.svelte';
   import { hostsState } from '$lib/state/features/hosts.svelte';
   import {
     installAgent,
@@ -104,7 +105,10 @@
     variant="primary"
     size="lg"
     onclick={handleHire}
-    disabled={hostsState.hosts.length === 0 || hireSuccess || agent.documentState !== 'ready'}
+    disabled={hostsState.hosts.length === 0 ||
+      hireSuccess ||
+      agent.documentState !== 'ready' ||
+      !canAct('marketplace', 'manage')}
     loading={isHiring}
     class="hire-cta-btn"
   >
