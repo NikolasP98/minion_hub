@@ -268,8 +268,7 @@ try {
     true,
   );
   await test('only the two package roles hold any package metadata privilege', () =>
-    assertPackageMetadataPrivileges(owner),
-  );
+    assertPackageMetadataPrivileges(owner));
   await test('trusted SET-only memberships; untrusted sessions cannot switch', async () => {
     const memberships =
       await owner`select r.rolname,m.admin_option,m.inherit_option,m.set_option from pg_auth_members m join pg_roles r on r.oid=m.roleid join pg_roles u on u.oid=m.member where u.rolname='postgres' and r.rolname like 'package_metadata_%'`;
