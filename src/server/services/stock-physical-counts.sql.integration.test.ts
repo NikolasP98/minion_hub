@@ -194,8 +194,17 @@ describe('periodic physical counts against native PostgreSQL', () => {
   });
   it('current role removal suppresses notices despite a stale capability cache and restore admits them', async () => {
     expect(await unreadCount(ctx())).toBeGreaterThan(0);
-    await owner`update organization_members set role='viewer' where organization_id=${org} and profile_id=${person}`;
+    await owner`update organization_members set role='member' where organization_id=${org} and profile_id=${person}`;
+    await owner`insert into member_roles values(${org},${person},'viewer')`;
     expect(await unreadCount(ctx())).toBe(0);
+    const [open] =
+      await owner`select id from stk_count_occurrences where org_id=${org} and confirmed_at is null limit 1`;
+    await expect(observe(open.id)).rejects.toMatchObject({ status: 403 });
+    await owner`update member_roles set role_key='staff' where org_id=${org} and profile_id=${person}`;
+    expect(await unreadCount(ctx())).toBeGreaterThan(0);
+    await expect(createCountSchedule(ctx(), plan())).rejects.toMatchObject({ status: 403 });
+    expect((await observe(open.id)).confirmed_by).toBe(person);
+    await owner`delete from member_roles where org_id=${org} and profile_id=${person}`;
     await owner`update organization_members set role='owner' where organization_id=${org} and profile_id=${person}`;
     expect(await unreadCount(ctx())).toBeGreaterThan(0);
   });

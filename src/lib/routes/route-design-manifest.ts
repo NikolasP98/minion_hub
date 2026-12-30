@@ -559,8 +559,12 @@ export const ROUTE_DESIGN_MANIFEST: readonly RouteDesignMeta[] = [
   }),
   screen('/socials/settings', 'Social settings', 'socials', 'form-settings'),
 
-  // Stock (8)
+  // Stock (10)
   screen('/stock', 'Stock', 'stock', 'dashboard'),
+  screen('/stock/counts', 'Physical counts', 'stock', 'collection'),
+  screen('/stock/counts/[id]', 'Physical count observation', 'stock', 'form-settings', {
+    fixtureId: 'stock-count-detail',
+  }),
   screen('/stock/commitments', 'Stock commitments', 'stock', 'collection'),
   screen('/stock/entries', 'Stock entries', 'stock', 'collection'),
   screen('/stock/entries/[id]', 'Stock entry', 'stock', 'record-detail', {

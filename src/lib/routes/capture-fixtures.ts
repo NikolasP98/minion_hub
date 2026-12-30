@@ -33,9 +33,16 @@ function fixture(definition: CaptureFixtureDefinition): CaptureFixture {
   };
 }
 
+export const STOCK_COUNT_CAPTURE_ID = '2c6781d8-85cf-5753-90fd-2253a9c55953';
+
 export const CUSTOM_PAGE_CAPTURE_ID = '00000000-0000-4000-8000-000000000214';
 
 const definitions = [
+  {
+    id: 'stock-count-detail',
+    params: { id: STOCK_COUNT_CAPTURE_ID },
+    description: 'Synthetic manual physical count observation, independent of stock adjustments.',
+  },
   {
     id: 'custom-page-detail',
     params: { id: CUSTOM_PAGE_CAPTURE_ID },

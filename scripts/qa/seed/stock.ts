@@ -10,6 +10,7 @@
  * violation; this module only hands it the exact invoiceId to collide with
  * (`CHAIN_INVOICE_ID` below).
  */
+import { STOCK_COUNT_CAPTURE_ID } from '../../../src/lib/routes/capture-fixtures';
 import { matrixUuid, humanId } from './ids';
 import { ORG_BUSINESS, ORG_MODULES_OFF, userId } from './tenancy';
 import { PRODUCT_TRACKED, PRODUCT_RAW_MATERIAL_LINK, PRODUCT_CONSUMPTION_2_ITEMS } from './catalog';
@@ -59,6 +60,23 @@ export async function seed(ctx: SeedContext): Promise<void> {
       table: 'stk_count_schedules',
       where: { id: schedule },
     });
+    if (suffix === 'a') {
+      const lines = JSON.stringify([
+        {
+          itemId: item,
+          name: 'Synthetic count item',
+          uom: 'unit',
+          systemQty: '0',
+          countedQty: null,
+        },
+      ]);
+      await sql`insert into stk_count_occurrences(id,org_id,schedule_id,warehouse_id,due_at,opened_at,lines,alert_capability)
+        values(${STOCK_COUNT_CAPTURE_ID},${org},${schedule},${warehouse},${now.toISOString()},${now.toISOString()},${lines}::jsonb,'stock:edit') on conflict(id) do nothing`;
+      register('stock.periodic.occurrence.a', {
+        table: 'stk_count_occurrences',
+        where: { id: STOCK_COUNT_CAPTURE_ID },
+      });
+    }
   }
   const createdBy = userId('tenancy.user.owner');
 

@@ -55,6 +55,11 @@ export const GATEWAY_SESSION_AUTHORITY_MATRIX: readonly MatrixEntry[] = ['a', 'b
 
 export const MATRIX: readonly MatrixEntry[] = [
   {
+    id: 'stock.periodic.occurrence.a',
+    domain: 'stock',
+    why: 'Stable unconfirmed observation for the count detail capture and local staff journey',
+  },
+  {
     id: 'tenancy.user.counts-two-orgs',
     domain: 'tenancy',
     why: 'Signed-in periodic-count journey across two synthetic business organizations, one with Stock Off',
