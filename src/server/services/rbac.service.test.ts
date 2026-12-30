@@ -524,7 +524,7 @@ describe('wouldRemoveLastOwner — multi-role last-owner guard', () => {
 });
 
 describe('apiWriteCapability — central hooks write guard mapping', () => {
-  it('count schedule writes require management while count confirmation requires edit', () => {
+  test('count schedule writes require management while count confirmation requires edit', () => {
     expect(apiWriteCapability('/api/stock/count-schedules', 'POST')).toEqual({
       module: 'stock',
       action: 'manage',

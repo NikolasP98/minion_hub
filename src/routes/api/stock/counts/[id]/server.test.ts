@@ -48,7 +48,7 @@ describe('physical count capability HTTP boundary', () => {
     expect(calls.confirm).not.toHaveBeenCalled();
   });
   it('denies the write before calling the capability when the role is insufficient', async () => {
-    calls.gate.mockRejectedValueOnce(error(403));
+    calls.gate.mockImplementationOnce(() => error(403));
     await expect(POST(event(body))).rejects.toMatchObject({ status: 403 });
     expect(calls.confirm).not.toHaveBeenCalled();
   });
