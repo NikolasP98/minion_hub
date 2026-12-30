@@ -8,6 +8,7 @@ import { nextSerialId } from './naming-series';
 import { recordAudit } from './activity.service';
 import { lockNavigationPolicy } from './nav-policy-lock';
 import { registerNotifCandidateSource } from './notif.service';
+import { lowStockInTx } from './stock-low';
 import {
   consumeUnlockInTx,
   hasLockPolicyRow,
@@ -395,7 +396,7 @@ export interface ItemOnHandInfo {
  * On-hand quantity + valuation per item, summed across every warehouse bin
  * (already in the item's stock uom — `stk_bins.qty` is never a
  * consumption-uom value) in one query. Feeds the items list's On-hand /
- * Value columns and low-stock indicator; kept out of `listItems` for the
+ * Value columns; kept out of `listItems` for the
  * same reason as `itemSupplyInfo` above. `elsewhere` stays empty without a
  * `defaultWarehouseId`.
  */
@@ -426,6 +427,12 @@ export function itemOnHandInfo(
       ]),
     );
   });
+}
+
+/** Items at or below their reorder level, by the one rule in `lowStockInTx`. */
+export async function listLowStock(ctx: CoreCtx) {
+  const rows = await withOrgCore(ctx, (tx) => lowStockInTx(tx, ctx.tenantId));
+  return rows.map((r) => ({ ...r, qty: Number(r.qty), reorderLevel: Number(r.reorderLevel) }));
 }
 
 export interface ItemUomInfo {
@@ -1900,17 +1907,16 @@ export async function rebuildBins(ctx: CoreCtx, itemId?: string): Promise<Rebuil
 // ponytail ceiling: a bin alerts once and stays claimed even if it recovers
 // above reorder_level and dips again; re-arming needs a recovery marker or a
 // ledger scan, add if someone hits it.
-registerNotifCandidateSource('stk_reorder', async (tx, orgId) => {
-  const rows = (await tx.execute(sql`
-    select b.item_id || ':' || b.warehouse_id as id, i.code as item_code, i.name as item_name,
-           w.name as warehouse_name, b.qty, i.reorder_level
-    from stk_bins b
-    join stk_items i on i.id = b.item_id and i.org_id = b.org_id
-    join stk_warehouses w on w.id = b.warehouse_id and w.org_id = b.org_id
-    where b.org_id = ${orgId} and i.reorder_level is not null and b.qty <= i.reorder_level
-  `)) as unknown as Array<Record<string, unknown>>;
-  return rows;
-});
+registerNotifCandidateSource('stk_reorder', async (tx, orgId) =>
+  (await lowStockInTx(tx, orgId)).map((r) => ({
+    id: `${r.itemId}:${r.warehouseId}`,
+    item_code: r.itemCode,
+    item_name: r.itemName,
+    warehouse_name: r.warehouseName,
+    qty: r.qty,
+    reorder_level: r.reorderLevel,
+  })),
+);
 
 // ── Consumption map (P5.1) — fin_product → stk_items consumed per unit ─────
 

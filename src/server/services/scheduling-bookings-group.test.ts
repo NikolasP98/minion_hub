@@ -5,6 +5,11 @@ import { createMockDb } from '$server/test-utils/mock-db';
 // Same mock style as scheduling-bookings-reschedule.test.ts: isolate the service
 // from the slot engine and the side-effect hooks it never reaches on a time-only
 // change.
+// The native scheduling suite exercises the real closure query and transaction lock.
+vi.mock('$server/scheduling/booking-closures', async (original) => ({
+  ...(await original<typeof import('$server/scheduling/booking-closures')>()),
+  checkAgendaPlacement: vi.fn(),
+}));
 vi.mock('./scheduling-slots.service', () => ({ serviceRulesOf: () => undefined }));
 vi.mock('$server/events/emit', () => ({ emitHubEvent: async () => {} }));
 vi.mock('./stock-accruals.service', () => ({

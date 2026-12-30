@@ -7,12 +7,16 @@ const f = vi.hoisted(() => ({
   bootstrap: vi.fn(),
   workforce: vi.fn(),
   supabase: vi.fn(),
+  begin: vi.fn(),
+  endSessions: vi.fn(),
   publicEnv: {} as Record<string, string | undefined>,
 }));
 vi.mock('$env/dynamic/private', () => ({ env: f.privateEnv }));
 vi.mock('./organization-bootstrap.service', () => ({ bootstrapOrganization: f.bootstrap }));
 vi.mock('$lib/server/workforce-fetch', () => ({ workforceClientForOrg: f.workforce }));
 vi.mock('$server/supabase', () => ({ supabaseAdmin: f.supabase }));
+vi.mock('$server/db/pg-pool', () => ({ getPgClient: () => ({ begin: f.begin }) }));
+vi.mock('$server/auth/end-member-sessions', () => ({ endMemberSessions: f.endSessions }));
 vi.mock('$env/dynamic/public', () => ({ env: f.publicEnv }));
 vi.mock('$server/services/gateway-jwt.service', () => ({
   issueGatewayJwt: f.issue,
@@ -144,12 +148,26 @@ describe('branding creation before external effects', () => {
     expect(f.supabase).not.toHaveBeenCalled();
     delete f.privateEnv.ORG_ROLE_TEMPLATES_ENABLED;
   });
-  it.each(['create', 'existing', 'race'])(
-    'legacy %s writes prefix only in the inserted candidate',
-    async (mode) => {
+  it.each([
+    { mode: 'create', previous: [], revokes: false },
+    { mode: 'existing', previous: [], revokes: false },
+    { mode: 'race', previous: [], revokes: false },
+    { mode: 'existing', previous: [{ role: 'member', assigned: false }], revokes: true },
+    { mode: 'existing', previous: [{ role: 'owner', assigned: true }], revokes: false },
+  ])(
+    'legacy $mode preserves the stored prefix and revocation is $revokes',
+    async ({ mode, previous, revokes }) => {
       const inserted: Record<string, unknown>[] = [];
       let lookups = 0;
       const existing = { id: 'o', name: 'Faces', slug: 'faces', hub_name: 'Original' };
+      const sql = vi
+        .fn()
+        .mockResolvedValue([])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce(previous);
+      f.begin.mockImplementation(async (operation: (tx: typeof sql) => Promise<boolean>) =>
+        operation(sql),
+      );
       f.supabase.mockImplementation(() => ({
         from: (table: string) => {
           const chain = {
@@ -167,9 +185,8 @@ describe('branding creation before external effects', () => {
               mode === 'race'
                 ? { data: null, error: { code: '23505' } }
                 : { data: inserted.at(-1), error: null },
-            upsert: async () => ({ error: null }),
           };
-          expect(['organizations', 'organization_members', 'member_roles']).toContain(table);
+          expect(table).toBe('organizations');
           return chain;
         },
       }));
@@ -183,6 +200,10 @@ describe('branding creation before external effects', () => {
       });
       expect(inserted).toHaveLength(mode === 'existing' ? 0 : 1);
       if (inserted.length) expect(inserted[0]).toMatchObject({ name: 'Faces', hub_name: 'New' });
+      expect(result.steps.find((step) => step.id === 'membership')?.status).toBe('complete');
+      expect(result.steps.find((step) => step.id === 'rbac')?.status).toBe('complete');
+      if (revokes) expect(f.endSessions).toHaveBeenCalledWith('p');
+      else expect(f.endSessions).not.toHaveBeenCalled();
     },
   );
 });

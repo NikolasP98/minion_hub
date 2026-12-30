@@ -1,3 +1,9 @@
+import { BookingClosedError } from '$server/scheduling/booking-closures';
+import {
+  confirmedClosureIdsSchema,
+  staffClosureConfirmation,
+  staffClosureRefusal,
+} from '$server/api/booking-closure';
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from '@sveltejs/kit';
 import { z } from 'zod';
@@ -13,6 +19,7 @@ import {
 import { rethrowPosError } from '../../_errors';
 
 const postSchema = z.object({
+  confirmedClosureIds: confirmedClosureIdsSchema,
   eventTypeId: z.string().min(1).max(200),
   /** One start instant per occurrence; the service sorts them and assigns
    *  series_index in chronological order. */
@@ -55,6 +62,7 @@ export const POST: RequestHandler = async ({ locals, request }) => {
       crmContactId: b.crmContactId ?? null,
       preferredResourceId: b.resourceId ?? null,
       source: 'internal',
+      confirmedClosureIds: staffClosureConfirmation(locals, b.confirmedClosureIds),
       bypassRules: true,
       consumption: b.consumption ?? null,
       packageGrantId: b.packageGrantId ?? null,
@@ -66,6 +74,7 @@ export const POST: RequestHandler = async ({ locals, request }) => {
     });
     return json({ bookings, seriesId: bookings[0]?.seriesId ?? null });
   } catch (e) {
+    if (e instanceof BookingClosedError) return staffClosureRefusal(e);
     if (e instanceof SlotUnavailableError) throw error(409, 'slot unavailable');
     rethrowPosError(e);
   }

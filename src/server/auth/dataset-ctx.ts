@@ -1,6 +1,10 @@
 import { error } from '@sveltejs/kit';
 import { getCoreCtx, type CoreCtx } from './core-ctx';
-import { resolveCapabilities, type Module } from '$server/services/rbac.service';
+import {
+  requireOrgCapability,
+  resolveCapabilities,
+  type Module,
+} from '$server/services/rbac.service';
 import { isDenied, type DatasetDenied } from '$lib/permissions';
 
 export { isDenied, type DatasetDenied };
@@ -53,7 +57,19 @@ export async function viewableModules(
  * convert them (page body -> PageBody.svelte + marker slot) if page roles ever expose them to roles
  * without the module's view. Tracked in the S5 PR body / meta proposal.
  */
-export async function requireDataset(locals: App.Locals, module: Module): Promise<CoreCtx> {
+export async function requireDataset(
+  locals: App.Locals,
+  module: Module,
+  action: 'view' | 'manage' = 'view',
+): Promise<CoreCtx> {
+  // Management-only surfaces already use the explicit manage grant. Do not
+  // widen that grant into view for any other surface, or require both grants.
+  if (action === 'manage') {
+    await requireOrgCapability(locals, module, action);
+    const ctx = await getCoreCtx(locals);
+    if (!ctx) throw error(401, 'Authentication required');
+    return ctx;
+  }
   const c = await datasetCtx(locals, module);
   if (isDenied(c)) throw error(403, `${module}: view required`);
   return c;

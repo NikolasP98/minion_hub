@@ -1,3 +1,5 @@
+import type { ClosureWarning } from './kit/closure-confirmation';
+
 /**
  * The reschedule conflict a move can come back with, and the one human line the
  * calendar's conflict dialog shows per clash.
@@ -39,6 +41,7 @@ export interface MovePropertyWrite {
 export interface MoveOpts {
   /** "Move anyway" — land the move despite the reported clash. */
   overrideConflicts?: boolean;
+  confirmedClosureIds?: string[];
   /** "Merge" — join the visit this booking id belongs to instead of moving. */
   mergeWith?: string;
   /** "Separate" — leave the merged visit, restoring the pre-merge duration. */
@@ -54,6 +57,7 @@ export interface MoveOpts {
 /** What the route hands back: nothing when it landed, the 409's clashes when not. */
 export interface MoveResult {
   conflicts?: MoveConflict[];
+  closures?: ClosureWarning[];
 }
 
 /**

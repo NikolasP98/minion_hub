@@ -244,6 +244,54 @@ describe('AppointmentForm — slot lookup failures', () => {
     expect(fetchMock.mock.calls.every(([input]) => String(input).includes('/slots?'))).toBe(true);
   });
 
+  it('warns about a closed manual time and creates the booking only after confirmation', async () => {
+    const requests: Array<Record<string, unknown>> = [];
+    const closure = {
+      id: 'closure-1',
+      start: '2026-10-03T14:00:00Z',
+      end: '2026-10-03T19:00:00Z',
+      reason: 'Staff training',
+    };
+    const onbooked = vi.fn();
+    fetchMock.mockImplementation((_input, init) => {
+      if (init?.method !== 'POST') return Response.json({ slots: [] });
+      const body = JSON.parse(String(init.body));
+      requests.push(body);
+      return body.confirmedClosureIds
+        ? Response.json({ booking: { id: 'manual-b', startTime: '2026-10-03T15:00:00Z' } })
+        : Response.json({ code: 'agenda_closed', closures: [closure] }, { status: 409 });
+    });
+    const view = render(AppointmentForm, {
+      props: {
+        eventTypes,
+        resources: [{ id: 'r1', name: 'Room 1' }],
+        ...temporalProps,
+        initialDate: '2026-10-03',
+        initialResourceId: 'r1',
+        initialCustomerName: 'Synthetic client',
+        eventTypeId: 'e1',
+        canBook: true,
+        onbooked,
+        oncancel: vi.fn(),
+      },
+    });
+    await view.findByText('No times available — try another day.');
+    await fireEvent.click(view.container.querySelector('input[type="checkbox"]')!);
+    await fireEvent.input(view.container.querySelector('input[type="time"]')!, {
+      target: { value: '10:00' },
+    });
+    await fireEvent.click(view.getByRole('button', { name: 'Confirm booking' }));
+    expect(await view.findByRole('alertdialog')).toBeTruthy();
+    expect(view.getByText(/Staff training/)).toBeTruthy();
+    expect(onbooked).not.toHaveBeenCalled();
+    await fireEvent.click(view.getByRole('button', { name: 'Continue anyway' }));
+    await waitFor(() => expect(onbooked).toHaveBeenCalledTimes(1));
+    expect(requests).toEqual([
+      expect.objectContaining({ start: '2026-10-03T15:00:00.000Z', overrideConflicts: true }),
+      { ...requests[0], confirmedClosureIds: [closure.id] },
+    ]);
+  });
+
   it('cancels a manual override captured before the organization scope changes', async () => {
     const baseProps = {
       eventTypes,

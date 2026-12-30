@@ -16,12 +16,13 @@
   import DataTable, { type EditDraft } from '$lib/components/data-table/DataTable.svelte';
   import type { FilterGroup, FilterValue } from '$lib/components/data-table/filters';
   import type { RowSaveResult } from '$lib/components/data-table/row-save';
+  import { toastError } from '$lib/state/ui/toast.svelte';
   import * as m from '$lib/paraglide/messages';
   import { DEFAULT_STATUS_TONES } from './BookingCalendar.svelte';
   import type { CalendarBooking, CalendarResource } from './calendar-window';
   import { groupBookings, type BookingBox } from './booking-groups';
   import { servicesTitle } from './visit';
-  import type { MoveOpts } from './move-conflict';
+  import type { MoveOpts, MoveResult } from './move-conflict';
   import { bookingStatusLabel } from './booking-status';
   import { calendarBoxStatus } from './booking-lifecycle';
   import { bookingBoxColumns } from './booking-columns';
@@ -63,7 +64,7 @@
       id: string,
       next: { start: string; end: string; resourceId: string },
       opts?: MoveOpts,
-    ) => Promise<unknown> | void;
+    ) => Promise<MoveResult | void> | void;
     /** Filter state, bindable so the hosting page can share ONE filter with
      *  its other views of the same bookings (the calendar and the board). */
     filters?: Record<string, FilterValue>;
@@ -83,12 +84,18 @@
       if (visit) await onvisitstatus?.(id, draft.status);
       else await onstatus?.(id, draft.status);
     }
-    if (draft.staff !== undefined && draft.staff !== box.lead.resourceId && draft.staff)
-      await onstaff?.(
+    if (draft.staff !== undefined && draft.staff !== box.lead.resourceId && draft.staff) {
+      const result = await onstaff?.(
         id,
         { start: box.start, end: box.end, resourceId: draft.staff },
         visit ? { group: true } : undefined,
       );
+      if (result?.closures?.length) {
+        toastError(m.cal_closure_title());
+        return false;
+      }
+      if (result?.conflicts?.length) return false;
+    }
     return true;
   }
 
