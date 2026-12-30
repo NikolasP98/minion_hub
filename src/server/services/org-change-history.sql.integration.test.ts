@@ -35,7 +35,9 @@ import { advanceJob } from './finance-sync.service';
 import { getConnector, registerConnector } from '$server/finance/connector';
 import { mapSusiiSale } from '$server/finance/connectors/susii-mapper';
 
-vi.mock('./finance-secrets', () => ({ decryptCreds: () => ({ username: 'invented', password: 'invented' }) }));
+vi.mock('./finance-secrets', () => ({
+  decryptCreds: () => ({ username: 'invented', password: 'invented' }),
+}));
 vi.mock('./party.service', () => ({ reconcileParties: async () => undefined }));
 import { pruneChangeHistory } from './change-history-retention';
 import type { CanonicalInvoice } from '$server/finance/connector';
@@ -122,7 +124,15 @@ describe.runIf(Boolean(databaseUrl))('org change history (spec 207 slice 1)', ()
       qty numeric not null default 1, updated_at timestamptz not null default now())`);
     // The finance tables as the service names them: every Drizzle column, no other constraint
     // than the upsert targets.
-    for (const table of [finClients, finInvoices, finInvoiceItems, finPayments, finProducts, finSources, finSyncJobs] as PgTable[]) {
+    for (const table of [
+      finClients,
+      finInvoices,
+      finInvoiceItems,
+      finPayments,
+      finProducts,
+      finSources,
+      finSyncJobs,
+    ] as PgTable[]) {
       const { name, columns } = getTableConfig(table);
       const cols = columns.map((c) =>
         c.name === 'id'
@@ -136,7 +146,9 @@ describe.runIf(Boolean(databaseUrl))('org change history (spec 207 slice 1)', ()
       alter column created_at set default now(), alter column updated_at set default now(),
       alter column cancel_requested set default false, alter column processed set default 0`);
     await client!.unsafe(`create unique index on fin_sources (org_id, provider)`);
-    await client!.unsafe(`create unique index on fin_sync_jobs (org_id, provider) where status in ('queued', 'running')`);
+    await client!.unsafe(
+      `create unique index on fin_sync_jobs (org_id, provider) where status in ('queued', 'running')`,
+    );
     await client!.unsafe(`create unique index on fin_clients (org_id, provider, provider_ref)`);
     await client!.unsafe(`create unique index on fin_invoices (org_id, provider, provider_ref)`);
     await client!.unsafe(
@@ -327,93 +339,144 @@ describe.runIf(Boolean(databaseUrl))('org change history (spec 207 slice 1)', ()
     const owner = '00000000-0000-4000-8000-00000000000c';
     const ctx = () => ({ db: drizzle(client!) as never, tenantId: owner });
     const customer = { id: 'customer-test', name: 'Original', document_number: '12345678' };
-    const susii = (overrides: Record<string, unknown> = {}) => mapSusiiSale({
-      id: 'sale-test', number: '17', document_set: [{ document_name: 'BX01-17' }],
-      client: customer,
-      items: [{ id: 1, code: 'test', price: 10, quantity: 1 }],
-      payments: [{ id: 1, amount: 10 }],
-      ...overrides,
-    });
+    const susii = (overrides: Record<string, unknown> = {}) =>
+      mapSusiiSale({
+        id: 'sale-test',
+        number: '17',
+        document_set: [{ document_name: 'BX01-17' }],
+        client: customer,
+        items: [{ id: 1, code: 'test', price: 10, quantity: 1 }],
+        payments: [{ id: 1, amount: 10 }],
+        ...overrides,
+      });
     const sire: CanonicalInvoice = {
-      ...susii(), provider: 'sunat-sire', providerRef: 'sire-test', items: [],
-      payments: [], client: null, metadata: { state: 'valid' },
+      ...susii(),
+      provider: 'sunat-sire',
+      providerRef: 'sire-test',
+      items: [],
+      payments: [],
+      client: null,
+      metadata: { state: 'valid' },
     };
 
     beforeEach(async () => {
-      for (const table of ['fin_invoice_items', 'fin_payments', 'fin_invoices', 'fin_clients', 'fin_sync_jobs', 'fin_sources']) {
+      for (const table of [
+        'fin_invoice_items',
+        'fin_payments',
+        'fin_invoices',
+        'fin_clients',
+        'fin_sync_jobs',
+        'fin_sources',
+      ]) {
         await client!.unsafe(`delete from ${table} where org_id = $1`, [owner]);
       }
     });
 
-    it.each([false, true])('keeps one visible invoice with detail when both providers overlap (SUNAT first: %s)', async (sunatFirst) => {
-      const applicationName = `${schema}_peer`;
-      const peer = postgres(databaseUrl!, {
-        max: 1, prepare: false,
-        connection: { search_path: schema, application_name: applicationName },
-      });
-      const writer = postgres(databaseUrl!, { max: 1, prepare: false, connection: { search_path: schema } });
-      let ready!: () => void;
-      let release!: () => void;
-      const wrote = new Promise<void>((resolve) => { ready = resolve; });
-      const barrier = new Promise<void>((resolve) => { release = resolve; });
-      const first = drizzle(writer).transaction(async (tx) => {
-        const db = { transaction: (fn: (value: unknown) => Promise<unknown>) => fn(tx) };
-        await upsertInvoicesBatch({ db: db as never, tenantId: owner }, [sunatFirst ? sire : susii()]);
-        ready();
-        await barrier;
-      });
-      let second: Promise<void> | undefined;
-      try {
-        await Promise.race([wrote, first]);
-        let finished = false;
-        second = upsertInvoicesBatch({ db: drizzle(peer) as never, tenantId: owner }, [sunatFirst ? susii() : sire])
-          .finally(() => { finished = true; });
-        void second.catch(() => {});
-        let waiting = false;
-        for (let attempt = 0; attempt < 100 && !finished && !waiting; attempt++) {
-          const [state] = await client!`select wait_event from pg_stat_activity where application_name = ${applicationName}`;
-          waiting = state?.wait_event === 'advisory';
-          if (!waiting && !finished) await new Promise((resolve) => setTimeout(resolve, 20));
-        }
-        expect(finished || waiting, 'second writer reached PostgreSQL while the first held its transaction').toBe(true);
-      } finally {
-        release();
+    it.each([false, true])(
+      'keeps one visible invoice with detail when both providers overlap (SUNAT first: %s)',
+      async (sunatFirst) => {
+        const applicationName = `${schema}_peer`;
+        const peer = postgres(databaseUrl!, {
+          max: 1,
+          prepare: false,
+          connection: { search_path: schema, application_name: applicationName },
+        });
+        const writer = postgres(databaseUrl!, {
+          max: 1,
+          prepare: false,
+          connection: { search_path: schema },
+        });
+        let ready!: () => void;
+        let release!: () => void;
+        const wrote = new Promise<void>((resolve) => {
+          ready = resolve;
+        });
+        const barrier = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const first = drizzle(writer).transaction(async (tx) => {
+          const db = { transaction: (fn: (value: unknown) => Promise<unknown>) => fn(tx) };
+          await upsertInvoicesBatch({ db: db as never, tenantId: owner }, [
+            sunatFirst ? sire : susii(),
+          ]);
+          ready();
+          await barrier;
+        });
+        let second: Promise<void> | undefined;
         try {
-          await Promise.all([first, second]);
+          await Promise.race([wrote, first]);
+          let finished = false;
+          second = upsertInvoicesBatch({ db: drizzle(peer) as never, tenantId: owner }, [
+            sunatFirst ? susii() : sire,
+          ]).finally(() => {
+            finished = true;
+          });
+          void second.catch(() => {});
+          let waiting = false;
+          for (let attempt = 0; attempt < 100 && !finished && !waiting; attempt++) {
+            const [state] =
+              await client!`select wait_event from pg_stat_activity where application_name = ${applicationName}`;
+            waiting = state?.wait_event === 'advisory';
+            if (!waiting && !finished) await new Promise((resolve) => setTimeout(resolve, 20));
+          }
+          expect(
+            finished || waiting,
+            'second writer reached PostgreSQL while the first held its transaction',
+          ).toBe(true);
         } finally {
-          await Promise.all([writer.end({ timeout: 1 }), peer.end({ timeout: 1 })]);
+          release();
+          try {
+            await Promise.all([first, second]);
+          } finally {
+            await Promise.all([writer.end({ timeout: 1 }), peer.end({ timeout: 1 })]);
+          }
         }
-      }
-      const [result] = await client!`select count(*)::int as invoices,
+        const [result] = await client!`select count(*)::int as invoices,
         (select count(*)::int from fin_invoice_items where org_id = ${owner}) as items,
         (select count(*)::int from fin_payments where org_id = ${owner}) as payments
         from fin_invoices where org_id = ${owner} and not shadowed`;
-      expect(result).toEqual({ invoices: 1, items: 1, payments: 1 });
-    }, 15_000);
+        expect(result).toEqual({ invoices: 1, items: 1, payments: 1 });
+      },
+      15_000,
+    );
 
     it('retains the SUNAT overlay when a Susii page is replayed', async () => {
       await upsertInvoicesBatch(ctx(), [susii()]);
       await upsertInvoicesBatch(ctx(), [sire]);
       await upsertInvoicesBatch(ctx(), [susii()]);
-      const [invoice] = await client!`select metadata -> 'sourceOverlays' -> 'sunat-sire' ->> 'providerRef' as ref
+      const [invoice] =
+        await client!`select metadata -> 'sourceOverlays' -> 'sunat-sire' ->> 'providerRef' as ref
         from fin_invoices where org_id = ${owner} and provider = 'susii'`;
       expect(invoice?.ref).toBe('sire-test');
     });
 
     it('preserves curated customer and invoice fields, using the mapped previous blank', async () => {
-      await upsertInvoicesBatch(ctx(), [susii({ client: { ...customer, document_number: '00000000' } })]);
+      await upsertInvoicesBatch(ctx(), [
+        susii({ client: { ...customer, document_number: '00000000' } }),
+      ]);
       await client!`update fin_clients set name = 'Curated', doc_number = '98765432' where org_id = ${owner}`;
       await client!`update fin_invoices set number = 'local-17', client_name = 'Curated', client_doc_number = '98765432'
         where org_id = ${owner}`;
-      await upsertInvoicesBatch(ctx(), [susii({ number: '18', total: 11, client: { ...customer, name: 'Changed' } })]);
-      const [invoice] = await client!`select number, client_name, client_doc_number, total from fin_invoices where org_id = ${owner}`;
-      const [person] = await client!`select name, doc_number from fin_clients where org_id = ${owner}`;
-      expect(invoice).toMatchObject({ number: 'local-17', client_name: 'Curated', client_doc_number: '98765432', total: '11' });
+      await upsertInvoicesBatch(ctx(), [
+        susii({ number: '18', total: 11, client: { ...customer, name: 'Changed' } }),
+      ]);
+      const [invoice] =
+        await client!`select number, client_name, client_doc_number, total from fin_invoices where org_id = ${owner}`;
+      const [person] =
+        await client!`select name, doc_number from fin_clients where org_id = ${owner}`;
+      expect(invoice).toMatchObject({
+        number: 'local-17',
+        client_name: 'Curated',
+        client_doc_number: '98765432',
+        total: '11',
+      });
       expect(person).toMatchObject({ name: 'Curated', doc_number: '98765432' });
     });
 
     const connection = (businessId: number) => ({
-      config: { businessId }, secretRefs: { ciphertext: 'fixture', iv: 'fixture' }, enabled: true,
+      config: { businessId },
+      secretRefs: { ciphertext: 'fixture', iv: 'fixture' },
+      enabled: true,
     });
 
     it('refuses a fetched page when its job was cancelled before commit', async () => {
@@ -421,7 +484,8 @@ describe.runIf(Boolean(databaseUrl))('org change history (spec 207 slice 1)', ()
       const job = await enqueueJob(ctx(), 'susii');
       const connector = getConnector('susii')!;
       registerConnector({
-        ...connector, count: undefined,
+        ...connector,
+        count: undefined,
         async *pullPages() {
           await client!`update fin_sync_jobs set status = 'cancelled' where id = ${job.id}`;
           yield { invoices: [susii()], cursor: null };
@@ -432,7 +496,8 @@ describe.runIf(Boolean(databaseUrl))('org change history (spec 207 slice 1)', ()
       } finally {
         registerConnector(connector);
       }
-      const [state] = await client!`select status, processed from fin_sync_jobs where id = ${job.id}`;
+      const [state] =
+        await client!`select status, processed from fin_sync_jobs where id = ${job.id}`;
       expect(state).toEqual({ status: 'cancelled', processed: 0 });
       expect(await client!`select id from fin_invoices where org_id = ${owner}`).toHaveLength(0);
     });

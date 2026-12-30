@@ -28,7 +28,7 @@ export class SusiiClient {
         void res.body?.cancel().catch(() => {});
         return { ok: false as const, status: res.status };
       }
-      return { ok: true as const, status: res.status, body: await res.json() as T };
+      return { ok: true as const, status: res.status, body: (await res.json()) as T };
     } finally {
       clearTimeout(t);
     }
@@ -47,13 +47,19 @@ export class SusiiClient {
         const res = await this.fetchOnce<T>(url, init);
         if (res.status === 429 || res.status >= 500) {
           lastErr = new Error(`susii ${res.status}`);
-          if (attempt < RETRY_BACKOFF_MS.length) { await sleep(RETRY_BACKOFF_MS[attempt]); continue; }
+          if (attempt < RETRY_BACKOFF_MS.length) {
+            await sleep(RETRY_BACKOFF_MS[attempt]);
+            continue;
+          }
           return res; // exhausted — let the caller treat as a failure
         }
         return res;
       } catch (e) {
         lastErr = e; // timeout (AbortError) or network failure
-        if (attempt < RETRY_BACKOFF_MS.length) { await sleep(RETRY_BACKOFF_MS[attempt]); continue; }
+        if (attempt < RETRY_BACKOFF_MS.length) {
+          await sleep(RETRY_BACKOFF_MS[attempt]);
+          continue;
+        }
         throw lastErr instanceof Error ? lastErr : new Error('susii request failed');
       }
     }
@@ -97,18 +103,27 @@ export class SusiiClient {
       throw new Error('invalid Susii paging address');
     }
     const business = page.searchParams.getAll('business');
-    if (page.origin !== target.origin || page.pathname !== target.pathname ||
-      page.username || page.password || page.hash ||
-      business.length > 1 || (business.length === 1 && business[0] !== String(businessId))) {
+    if (
+      page.origin !== target.origin ||
+      page.pathname !== target.pathname ||
+      page.username ||
+      page.password ||
+      page.hash ||
+      business.length > 1 ||
+      (business.length === 1 && business[0] !== String(businessId))
+    ) {
       throw new Error('invalid Susii paging address');
     }
     if (!business.length) page.searchParams.set('business', String(businessId));
     return page.toString();
   }
 
-  async *salesPages(
-    opts: { businessId: number; since?: string; pageSize?: number; cursor?: string | null },
-  ): AsyncIterable<{ results: unknown[]; next: string | null }> {
+  async *salesPages(opts: {
+    businessId: number;
+    since?: string;
+    pageSize?: number;
+    cursor?: string | null;
+  }): AsyncIterable<{ results: unknown[]; next: string | null }> {
     let next: string | null = opts.cursor ?? this.buildSalesUrl(opts);
     let first = true;
     while (next) {

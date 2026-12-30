@@ -58,19 +58,33 @@ export async function enqueueJob(ctx: CoreCtx, provider: string): Promise<FinSyn
     return withOrgCore(ctx, async (tx) => {
       await lockFinanceImport(tx, ctx.tenantId);
       const source = and(eq(finSyncJobs.orgId, ctx.tenantId), eq(finSyncJobs.provider, provider));
-      const [active] = await tx.select().from(finSyncJobs)
-        .where(and(source, inArray(finSyncJobs.status, ACTIVE))).limit(1);
+      const [active] = await tx
+        .select()
+        .from(finSyncJobs)
+        .where(and(source, inArray(finSyncJobs.status, ACTIVE)))
+        .limit(1);
       if (active) return active;
-      const [latest] = await tx.select().from(finSyncJobs)
-        .where(source).orderBy(desc(finSyncJobs.createdAt), desc(finSyncJobs.id)).limit(1);
+      const [latest] = await tx
+        .select()
+        .from(finSyncJobs)
+        .where(source)
+        .orderBy(desc(finSyncJobs.createdAt), desc(finSyncJobs.id))
+        .limit(1);
       const failed = latest?.status === 'failed' && latest.pageCursor ? latest : null;
-      const [job] = await tx.insert(finSyncJobs).values({
-        orgId: ctx.tenantId, provider, status: 'queued',
-        ...(failed && {
-          startedAt: failed.startedAt, pageCursor: failed.pageCursor,
-          processed: failed.processed, total: failed.total,
-        }),
-      }).returning();
+      const [job] = await tx
+        .insert(finSyncJobs)
+        .values({
+          orgId: ctx.tenantId,
+          provider,
+          status: 'queued',
+          ...(failed && {
+            startedAt: failed.startedAt,
+            pageCursor: failed.pageCursor,
+            processed: failed.processed,
+            total: failed.total,
+          }),
+        })
+        .returning();
       return job;
     });
   }
@@ -140,10 +154,13 @@ export async function heartbeat(
         heartbeatAt: sql`now()`,
         updatedAt: sql`now()`,
       })
-      .where(and(
-        eq(finSyncJobs.id, jobId), eq(finSyncJobs.orgId, ctx.tenantId),
-        or(ne(finSyncJobs.provider, 'susii'), eq(finSyncJobs.status, 'running')),
-      )),
+      .where(
+        and(
+          eq(finSyncJobs.id, jobId),
+          eq(finSyncJobs.orgId, ctx.tenantId),
+          or(ne(finSyncJobs.provider, 'susii'), eq(finSyncJobs.status, 'running')),
+        ),
+      ),
   );
 }
 
@@ -189,10 +206,13 @@ export async function finishJob(
         heartbeatAt: sql`now()`,
         updatedAt: sql`now()`,
       })
-      .where(and(
-        eq(finSyncJobs.id, jobId), eq(finSyncJobs.orgId, ctx.tenantId),
-        or(ne(finSyncJobs.provider, 'susii'), eq(finSyncJobs.status, 'running')),
-      )),
+      .where(
+        and(
+          eq(finSyncJobs.id, jobId),
+          eq(finSyncJobs.orgId, ctx.tenantId),
+          or(ne(finSyncJobs.provider, 'susii'), eq(finSyncJobs.status, 'running')),
+        ),
+      ),
   );
 }
 
@@ -204,32 +224,55 @@ type SusiiStep =
 export function commitSusiiStep(ctx: CoreCtx, expected: FinSyncJob, step: SusiiStep) {
   return withOrgCore(ctx, async (tx) => {
     await lockFinanceImport(tx, ctx.tenantId);
-    const where = and(eq(finSyncJobs.id, expected.id), eq(finSyncJobs.orgId, ctx.tenantId),
-      eq(finSyncJobs.provider, 'susii'));
+    const where = and(
+      eq(finSyncJobs.id, expected.id),
+      eq(finSyncJobs.orgId, ctx.tenantId),
+      eq(finSyncJobs.provider, 'susii'),
+    );
     const [current] = await tx.select().from(finSyncJobs).where(where).for('update');
-    if (current?.status !== 'running' || current.pageCursor !== expected.pageCursor ||
-      current.heartbeatAt?.getTime() !== expected.heartbeatAt?.getTime()) return null;
+    if (
+      current?.status !== 'running' ||
+      current.pageCursor !== expected.pageCursor ||
+      current.heartbeatAt?.getTime() !== expected.heartbeatAt?.getTime()
+    )
+      return null;
 
     const now = new Date();
-    const status = current.cancelRequested ? 'cancelled'
-      : 'error' in step ? 'failed'
-      : step.page?.cursor ? 'running' : 'succeeded';
+    const status = current.cancelRequested
+      ? 'cancelled'
+      : 'error' in step
+        ? 'failed'
+        : step.page?.cursor
+          ? 'running'
+          : 'succeeded';
     const page = !current.cancelRequested && 'page' in step ? step.page : undefined;
     if ('page' in step && page) await upsertInvoicesBatch(ctx, page.invoices, step.productMap, tx);
-    const [updated] = await tx.update(finSyncJobs).set({
-      status, updatedAt: now, heartbeatAt: now,
-      ...(status !== 'running' ? { finishedAt: now } : {}),
-      ...('error' in step && status === 'failed' ? { error: step.error } : {}),
-      ...('total' in step && !current.cancelRequested ? { total: step.total } : {}),
-      ...(page ? { pageCursor: page.cursor, processed: current.processed + page.invoices.length } : {}),
-    }).where(where).returning();
+    const [updated] = await tx
+      .update(finSyncJobs)
+      .set({
+        status,
+        updatedAt: now,
+        heartbeatAt: now,
+        ...(status !== 'running' ? { finishedAt: now } : {}),
+        ...('error' in step && status === 'failed' ? { error: step.error } : {}),
+        ...('total' in step && !current.cancelRequested ? { total: step.total } : {}),
+        ...(page
+          ? { pageCursor: page.cursor, processed: current.processed + page.invoices.length }
+          : {}),
+      })
+      .where(where)
+      .returning();
 
     if (status === 'succeeded' || status === 'failed') {
-      await tx.update(finSources).set({
-        ...(status === 'succeeded' && 'watermark' in step ? { watermark: step.watermark } : {}),
-        lastStatus: status === 'succeeded' ? 'success' : 'failed',
-        lastSyncAt: now, updatedAt: now,
-      }).where(and(eq(finSources.orgId, ctx.tenantId), eq(finSources.provider, 'susii')));
+      await tx
+        .update(finSources)
+        .set({
+          ...(status === 'succeeded' && 'watermark' in step ? { watermark: step.watermark } : {}),
+          lastStatus: status === 'succeeded' ? 'success' : 'failed',
+          lastSyncAt: now,
+          updatedAt: now,
+        })
+        .where(and(eq(finSources.orgId, ctx.tenantId), eq(finSources.provider, 'susii')));
     }
     return updated;
   });

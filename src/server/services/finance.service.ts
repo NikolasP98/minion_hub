@@ -95,7 +95,9 @@ export function loadProductMap(ctx: CoreCtx): Promise<Map<string, string>> {
 // One namespace for both providers, including a Susii job's checkpoint and
 // connection replacement. The lock lasts through the surrounding commit.
 export function lockFinanceImport(tx: CoreTx, orgId: string) {
-  return tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`finance-import:${orgId}`}, 0))`);
+  return tx.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended(${`finance-import:${orgId}`}, 0))`,
+  );
 }
 
 /** Upsert a whole page of canonical invoices in ONE org-scoped transaction using
@@ -154,7 +156,9 @@ export async function upsertInvoicesBatch(
         if (!row.documentId) continue;
         const previousId = targetByDocument.get(row.documentId);
         if (previousId) {
-          throw new Error(`ambiguous SUSII document identity: ${row.documentId} (invoices ${previousId}, ${row.id})`);
+          throw new Error(
+            `ambiguous SUSII document identity: ${row.documentId} (invoices ${previousId}, ${row.id})`,
+          );
         }
         targetByDocument.set(row.documentId, row.id);
       }
@@ -241,7 +245,9 @@ export async function upsertInvoicesBatch(
     // Snapshot the source values before refreshing the client row. Susii sale
     // metadata omits the client, so compare the stored invoice's own fields to
     // the previous mapped client, including the provider's blank sentinel.
-    const susiiRefs = pending.filter((inv) => inv.provider === 'susii').map((inv) => inv.providerRef);
+    const susiiRefs = pending
+      .filter((inv) => inv.provider === 'susii')
+      .map((inv) => inv.providerRef);
     if (susiiRefs.length) {
       const prior = await tx
         .select({
@@ -253,15 +259,17 @@ export async function upsertInvoicesBatch(
           clientMetadata: finClients.metadata,
         })
         .from(finInvoices)
-        .leftJoin(finClients, and(
-          eq(finClients.orgId, finInvoices.orgId),
-          eq(finClients.id, finInvoices.clientId),
-        ))
-        .where(and(
-          eq(finInvoices.orgId, ctx.tenantId),
-          eq(finInvoices.provider, 'susii'),
-          inArray(finInvoices.providerRef, susiiRefs),
-        ));
+        .leftJoin(
+          finClients,
+          and(eq(finClients.orgId, finInvoices.orgId), eq(finClients.id, finInvoices.clientId)),
+        )
+        .where(
+          and(
+            eq(finInvoices.orgId, ctx.tenantId),
+            eq(finInvoices.provider, 'susii'),
+            inArray(finInvoices.providerRef, susiiRefs),
+          ),
+        );
       const byRef = new Map(prior.map((row) => [row.ref, row]));
       pending = pending.map((invoice) => {
         const previous = invoice.provider === 'susii' ? byRef.get(invoice.providerRef) : undefined;
@@ -269,14 +277,16 @@ export async function upsertInvoicesBatch(
         const raw = previous.metadata as Record<string, unknown> | null;
         const client = mapSusiiClient(previous.clientMetadata);
         const lastNumber = raw?.number == null ? null : String(raw.number);
-        const lastName = client?.name ?? (raw?.client_name == null ? null : String(raw.client_name));
+        const lastName =
+          client?.name ?? (raw?.client_name == null ? null : String(raw.client_name));
         return {
           ...invoice,
           number: previous.number === lastNumber ? invoice.number : previous.number,
           clientName: previous.name === lastName ? invoice.clientName : previous.name,
-          clientDocNumber: previous.document === (client?.docNumber ?? null)
-            ? invoice.clientDocNumber
-            : previous.document,
+          clientDocNumber:
+            previous.document === (client?.docNumber ?? null)
+              ? invoice.clientDocNumber
+              : previous.document,
         };
       });
     }
@@ -287,13 +297,19 @@ export async function upsertInvoicesBatch(
     const clientIdByRef = new Map<string, string>();
     if (clients.size) {
       const susiiClientRefs = [...clients.values()]
-        .filter((client) => client?.provider === 'susii').map((client) => client!.providerRef);
+        .filter((client) => client?.provider === 'susii')
+        .map((client) => client!.providerRef);
       if (susiiClientRefs.length) {
-        const previousClients = await tx.select().from(finClients).where(and(
-          eq(finClients.orgId, ctx.tenantId),
-          eq(finClients.provider, 'susii'),
-          inArray(finClients.providerRef, susiiClientRefs),
-        ));
+        const previousClients = await tx
+          .select()
+          .from(finClients)
+          .where(
+            and(
+              eq(finClients.orgId, ctx.tenantId),
+              eq(finClients.provider, 'susii'),
+              inArray(finClients.providerRef, susiiClientRefs),
+            ),
+          );
         for (const previous of previousClients) {
           const incoming = clients.get(previous.providerRef);
           if (incoming?.provider !== 'susii') continue;
@@ -301,8 +317,10 @@ export async function upsertInvoicesBatch(
           clients.set(previous.providerRef, {
             ...incoming,
             name: previous.name === (source?.name ?? null) ? incoming.name : previous.name,
-            docNumber: previous.docNumber === (source?.docNumber ?? null)
-              ? incoming.docNumber : previous.docNumber,
+            docNumber:
+              previous.docNumber === (source?.docNumber ?? null)
+                ? incoming.docNumber
+                : previous.docNumber,
           });
         }
       }
@@ -884,22 +902,36 @@ export async function upsertSource(
     let businessChanged = false;
     if (provider === 'susii') {
       await lockFinanceImport(tx, ctx.tenantId);
-      const [existing] = await tx.select({ config: finSources.config }).from(finSources)
+      const [existing] = await tx
+        .select({ config: finSources.config })
+        .from(finSources)
         .where(and(eq(finSources.orgId, ctx.tenantId), eq(finSources.provider, provider)));
       const oldBusiness = (existing?.config as Record<string, unknown> | undefined)?.businessId;
       businessChanged = !!existing && String(oldBusiness) !== String(data.config.businessId);
-      const sourceJobs = and(eq(finSyncJobs.orgId, ctx.tenantId), eq(finSyncJobs.provider, provider));
+      const sourceJobs = and(
+        eq(finSyncJobs.orgId, ctx.tenantId),
+        eq(finSyncJobs.provider, provider),
+      );
       if (businessChanged || !data.enabled) {
-        await tx.update(finSyncJobs).set({
-          status: 'cancelled', cancelRequested: true, finishedAt: new Date(), updatedAt: new Date(),
-        }).where(and(sourceJobs, inArray(finSyncJobs.status, ['queued', 'running'])));
+        await tx
+          .update(finSyncJobs)
+          .set({
+            status: 'cancelled',
+            cancelRequested: true,
+            finishedAt: new Date(),
+            updatedAt: new Date(),
+          })
+          .where(and(sourceJobs, inArray(finSyncJobs.status, ['queued', 'running'])));
       }
       if (businessChanged) {
-        await tx.update(finSyncJobs).set({ pageCursor: null })
+        await tx
+          .update(finSyncJobs)
+          .set({ pageCursor: null })
           .where(and(sourceJobs, eq(finSyncJobs.status, 'failed')));
       }
     }
-    await tx.insert(finSources)
+    await tx
+      .insert(finSources)
       .values({ orgId: ctx.tenantId, provider, ...data, updatedAt: new Date() })
       .onConflictDoUpdate({
         target: [finSources.orgId, finSources.provider],

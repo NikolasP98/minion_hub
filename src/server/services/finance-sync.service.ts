@@ -172,12 +172,17 @@ async function advanceSusiiJob(
       secrets: { username, password },
       since: overlapSince(source.watermark),
     };
-    const total = expected.total ?? await connector.count?.(pull).catch(() => null) ?? null;
+    const total = expected.total ?? (await connector.count?.(pull).catch(() => null)) ?? null;
     const productMap = await loadProductMap(ctx);
     for await (const page of connector.pullPages({ ...pull, cursor: expected.pageCursor })) {
-      const current = await retryOnPoolDrop(() => commitSusiiStep(ctx, expected, {
-        page, total, productMap, watermark,
-      }));
+      const current = await retryOnPoolDrop(() =>
+        commitSusiiStep(ctx, expected, {
+          page,
+          total,
+          productMap,
+          watermark,
+        }),
+      );
       if (!current || current.status === 'cancelled') return;
       expected = current;
       if (current.status === 'succeeded') {

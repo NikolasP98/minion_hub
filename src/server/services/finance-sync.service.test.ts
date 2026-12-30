@@ -17,7 +17,7 @@ const finishJob = vi.fn<(c: unknown, id: string, status: string, o?: unknown) =>
 );
 vi.mock('./finance-sync-jobs.service', () => ({
   STALE_MS: 90_000,
-  claimJobForAdvance: async () => await claimJob() ? getJobById() : null,
+  claimJobForAdvance: async () => ((await claimJob()) ? getJobById() : null),
   getJobById: (...a: unknown[]) => getJobById(),
   heartbeat: (
     c: unknown,
@@ -26,7 +26,8 @@ vi.mock('./finance-sync-jobs.service', () => ({
   ) => heartbeat(c, id, patch),
   isCancelRequested: (...a: unknown[]) => isCancelRequested(),
   commitSusiiStep: vi.fn(async (_ctx, job, step) => ({
-    ...job, status: step.error ? 'failed' : step.page?.cursor ? 'running' : 'succeeded',
+    ...job,
+    status: step.error ? 'failed' : step.page?.cursor ? 'running' : 'succeeded',
   })),
   finishJob: (c: unknown, id: string, status: string, o?: unknown) => finishJob(c, id, status, o),
   enqueueJob: vi.fn(),
@@ -343,18 +344,28 @@ vi.mock('./party.service', () => ({ reconcileParties }));
 describe('Susii worker', () => {
   function susiiJob(watermark: string | null, enabled = true) {
     getSource.mockResolvedValue({
-      provider: 'susii', enabled, watermark, config: { businessId: 1 },
+      provider: 'susii',
+      enabled,
+      watermark,
+      config: { businessId: 1 },
       secretRefs: { ciphertext: 'fixture', iv: 'fixture' },
     });
     getJobById.mockResolvedValue({
-      id: 'susii-job', provider: 'susii', status: 'running', processed: 0, total: 1,
-      pageCursor: null, startedAt: new Date(), heartbeatAt: new Date(),
+      id: 'susii-job',
+      provider: 'susii',
+      status: 'running',
+      processed: 0,
+      total: 1,
+      pageCursor: null,
+      startedAt: new Date(),
+      heartbeatAt: new Date(),
     });
     pages.push({ invoices: [], cursor: null });
   }
 
   it.each([null, '2020-01-01T00:00:00.000Z'])(
-    'uses the full Susii history or watermark during daily sync (%s)', async (watermark) => {
+    'uses the full Susii history or watermark during daily sync (%s)',
+    async (watermark) => {
       susiiJob(watermark);
       await advanceJob(ctx, 'susii-job', { budgetMs: 1000, recentWindowMs: 7 * 86_400_000 });
       expect(pullArgs[0].since).toBe(watermark ? '2019-12-31T23:55:00.000Z' : undefined);
