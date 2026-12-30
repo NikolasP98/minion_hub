@@ -18,7 +18,7 @@
   let observedAt = $state(
     new Date(initialTime.getTime() - initialTime.getTimezoneOffset() * 60000)
       .toISOString()
-      .slice(0, 19),
+      .slice(0, 23),
   );
   let consent = $state(false);
   let busy = $state(false);
