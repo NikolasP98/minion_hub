@@ -18,19 +18,20 @@ export async function projectCountNotice(
   tx: CoreTx,
   event: PhysicalCountEvent,
   capability: 'stock:edit' | 'stock:manage',
-): Promise<void> {
+): Promise<boolean> {
   physicalCountEventSchema.parse(event);
   if (!admitRelationships(countNotificationRelationships, [stockCountRelationships]).available)
     throw new Error('count_provider_unavailable');
   if (event.type !== 'stock.physical_count.due' || event.schemaVersion !== 1)
     throw new Error('count_event_unsupported');
-  await tx.execute(sql`insert into app_notifications
+  const inserted = await tx.execute(sql`insert into app_notifications
     (scope,org_id,capability,kind,severity,title,body,href,subject_type,subject_id,dedupe_key,data)
     values ('role',${event.orgId},${capability},'stock.physical_count.due','warning',
       ${`${m.count_title()} · ${m.count_due()}`},${m.count_observation_only()},
       ${`/stock/counts/${event.occurrenceId}`},'stock_count_occurrence',${event.occurrenceId},
       ${countNoticeKey(event.orgId, event.occurrenceId)},${JSON.stringify({ schemaVersion: 1, dueAt: event.dueAt })}::jsonb)
-    on conflict (dedupe_key) where dedupe_key is not null do nothing`);
+    on conflict (dedupe_key) where dedupe_key is not null do nothing returning id`);
+  return inserted.length > 0;
 }
 export async function resolveCountNotice(
   tx: CoreTx,

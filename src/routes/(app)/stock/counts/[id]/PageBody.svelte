@@ -73,6 +73,7 @@
       void confirm();
     }}
   >
+    <p class="t-body">{m.stock_field_warehouse()}: {data.occurrence.warehouse_name}</p>
     {#each data.occurrence.lines as line, index (line.itemId)}
       <FormField
         label={`${line.name} · ${line.uom}`}

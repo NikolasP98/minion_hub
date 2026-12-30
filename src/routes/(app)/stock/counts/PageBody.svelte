@@ -25,6 +25,7 @@
   type Occurrence = (typeof data.occurrences)[number];
   const columns = $derived<DataColumn<Occurrence>[]>([
     { key: 'id', label: m.count_title(), custom: true },
+    { key: 'warehouse_name', label: m.stock_field_warehouse(), custom: true },
     { key: 'due_at', label: m.count_first_due(), custom: true },
     { key: 'state', label: m.stock_col_status(), custom: true },
   ]);
@@ -98,6 +99,7 @@
       >
         {#snippet cell(row: Occurrence, col: DataColumn<Occurrence>)}
           {#if col.key === 'id'}<a href={`/stock/counts/${row.id}`}>{m.count_open()}</a>
+          {:else if col.key === 'warehouse_name'}{row.warehouse_name}
           {:else if col.key === 'due_at'}<span class="tabular-nums"
               >{new Date(row.due_at).toLocaleString(appLocale())}</span
             >

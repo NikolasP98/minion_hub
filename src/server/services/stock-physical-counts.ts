@@ -49,6 +49,8 @@ export interface CountOccurrence {
   confirmed_by: string | null;
   alert_capability: 'stock:edit' | 'stock:manage';
 }
+export type CountDetail = CountOccurrence & { warehouse_name: string };
+
 async function admit(tx: CoreTx, ctx: CoreCtx, action: 'view' | 'edit' | 'manage' | null) {
   const guard = await lockStockWrite(tx, ctx);
   try {
@@ -134,20 +136,20 @@ export async function listCountSchedules(ctx: CoreCtx): Promise<CountSchedule[]>
     );
   });
 }
-export async function listCountOccurrences(ctx: CoreCtx): Promise<CountOccurrence[]> {
+export async function listCountOccurrences(ctx: CoreCtx): Promise<CountDetail[]> {
   return withOrgCore(ctx, async (tx) => {
     await admit(tx, ctx, 'view');
-    return tx.execute<CountOccurrence & Record<string, unknown>>(
-      sql`select * from stk_count_occurrences where org_id=${ctx.tenantId} order by confirmed_at nulls first,due_at,id limit 100`,
+    return tx.execute<CountDetail & Record<string, unknown>>(
+      sql`select o.*,w.name as warehouse_name from stk_count_occurrences o join stk_warehouses w on w.org_id=o.org_id and w.id=o.warehouse_id where o.org_id=${ctx.tenantId} order by o.confirmed_at nulls first,o.due_at,o.id limit 100`,
     );
   });
 }
-export async function getCountOccurrence(ctx: CoreCtx, id: string): Promise<CountOccurrence> {
+export async function getCountOccurrence(ctx: CoreCtx, id: string): Promise<CountDetail> {
   if (!z.uuid().safeParse(id).success) throw error(404, 'Count not found');
   return withOrgCore(ctx, async (tx) => {
     await admit(tx, ctx, 'view');
-    const rows = await tx.execute<CountOccurrence & Record<string, unknown>>(
-      sql`select * from stk_count_occurrences where org_id=${ctx.tenantId} and id=${id}::uuid`,
+    const rows = await tx.execute<CountDetail & Record<string, unknown>>(
+      sql`select o.*,w.name as warehouse_name from stk_count_occurrences o join stk_warehouses w on w.org_id=o.org_id and w.id=o.warehouse_id where o.org_id=${ctx.tenantId} and o.id=${id}::uuid`,
     );
     if (!rows[0]) throw error(404, 'Count not found');
     return rows[0];
@@ -201,12 +203,12 @@ export async function reconcilePhysicalCounts(ctx: CoreCtx, now = new Date()): P
         );
         await emitHubEvent(tx, eventFor(ctx, occurrence, 'stock.physical_count.due'));
       }
-      await projectCountNotice(
+      const inserted = await projectCountNotice(
         tx,
         eventFor(ctx, occurrence, 'stock.physical_count.due'),
         occurrence.alert_capability,
       );
-      projected++;
+      if (inserted) projected++;
     }
     return projected;
   });

@@ -33,7 +33,9 @@ async function evaluateOrg(ctx: CoreCtx, now: Date): Promise<EvaluateOrgResult> 
   try {
     for (const rule of INBOX_RULES) {
       try {
-        const { upserts, resolve } = await rule.evaluate(ctx, now);
+        const { upserts, resolve, committed } = await rule.evaluate(ctx, now);
+        upserted += committed?.upserted ?? 0;
+        resolved += committed?.resolved ?? 0;
         // One transaction per rule; rows whose key already exists are skipped.
         if (upserts.length > 0) upserted += await insertNotifications(ctx, upserts);
         if (resolve.length > 0) {

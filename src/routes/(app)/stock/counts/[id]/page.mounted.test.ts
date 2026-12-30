@@ -22,6 +22,7 @@ it('renders the authoritative confirmed quantity after another staff member conf
     id: 'count-a',
     schedule_id: 'schedule-a',
     warehouse_id: 'warehouse-a',
+    warehouse_name: 'Synthetic warehouse A',
     due_at: new Date(),
     opened_at: new Date(),
     revision: 1,

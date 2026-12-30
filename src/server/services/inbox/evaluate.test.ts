@@ -32,6 +32,17 @@ beforeEach(() => {
 });
 
 describe('evaluateInboxRules — per-org isolation', () => {
+  it('reports atomic source and notice writes without replaying them in a later transaction', async () => {
+    mocks.getCoreDb.mockReturnValue(dbWithOrgRows([ORG_A]));
+    mocks.rule.mockResolvedValue({
+      upserts: [],
+      resolve: [],
+      committed: { upserted: 1, resolved: 0 },
+    });
+    const [result] = await evaluateInboxRules(new Date());
+    expect(result.upserted).toBe(1);
+    expect(mocks.insertNotifications).not.toHaveBeenCalled();
+  });
   it('one org throwing does not stop the next org from running', async () => {
     mocks.getCoreDb.mockReturnValue(dbWithOrgRows([ORG_A, ORG_B]));
     mocks.rule.mockImplementation(async (ctx: { tenantId: string }) => {
