@@ -513,8 +513,14 @@ export function getModules(data: ModuleNavData = {}): ModuleDef[] {
         p.startsWith('/capabilities') ||
         p.startsWith('/flow-editor') ||
         p.startsWith('/prompt') ||
-        p.startsWith('/brains'),
-      items: sectionItems('agents', data),
+        p.startsWith('/brains') ||
+        own('/workforce')(p),
+      items: [
+        ...sectionItems('agents', data).filter((item) => item.href !== '/workforce'),
+        ...(data.orgKind === 'personal'
+          ? []
+          : grouped(getAreaItems('workforce', data), m.nav_workforce())),
+      ],
     },
     {
       id: 'scheduling',
@@ -565,7 +571,7 @@ export function getModules(data: ModuleNavData = {}): ModuleDef[] {
       label: m.nav_operations(),
       icon: FolderKanban,
       href: '/work',
-      matcher: (p) => p.startsWith('/work') || p.startsWith('/pulse'),
+      matcher: (p) => own('/work')(p) || own('/pulse')(p),
       items: [
         {
           id: 'work',
@@ -581,7 +587,6 @@ export function getModules(data: ModuleNavData = {}): ModuleDef[] {
           icon: Activity,
           matcher: own('/pulse'),
         },
-        ...grouped(getAreaItems('workforce', data), m.nav_workforce()),
       ],
     },
     {

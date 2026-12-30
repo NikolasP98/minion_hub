@@ -240,7 +240,7 @@ export const ROUTES: RouteMeta[] = [
   },
 
   // ── Workforce (the "Kanban" plugin) — palette + titles only ──────────────
-  // Reached via the Operations → Kanban plugin entry and the KanbanNavRail
+  // Reached via the Agents → Workforce entry and the KanbanNavRail
   // icon sub-nav inside the /workforce shell. inNav:false keeps them out of
   // the primary rail; inPalette:true keeps them as ⌘K page commands.
   {

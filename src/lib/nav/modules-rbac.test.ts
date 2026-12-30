@@ -21,6 +21,21 @@ const UNIVERSAL = new Set(['/home', '/overview']);
 const ctx = (perms: string[]) => ({ authenticated: true, permissions: new Set(perms) });
 
 describe('module registry ↔ RBAC', () => {
+  it('selects Agents for Workforce paths and keeps the Projects access policy', () => {
+    const modules = getModules({ orgKind: 'business' });
+    const agents = modules.find((mod) => mod.id === 'agents');
+    const operations = modules.find((mod) => mod.id === 'operations');
+    expect(agents?.matcher('/workforce/projects')).toBe(true);
+    expect(operations?.matcher('/workforce/projects')).toBe(false);
+    expect(operations?.matcher('/work')).toBe(true);
+    expect(agents?.items.filter(({ href }) => href === '/workforce')).toHaveLength(1);
+    expect(agents?.items.some(({ href }) => href === '/workforce/projects')).toBe(true);
+    expect(canAccessRoute('/workforce', ctx(['agents:view']))).toBe(false);
+    expect(canAccessRoute('/workforce', ctx(['projects:view', 'projects.dashboard:view']))).toBe(
+      true,
+    );
+  });
+
   it('gates every module page behind a permission or capability', () => {
     const ungated = ALL_ITEMS.filter(
       (it) => !UNIVERSAL.has(it.href) && routeAccessPolicyIdForPath(it.href) === 'authenticated',
