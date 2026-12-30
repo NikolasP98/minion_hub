@@ -159,7 +159,7 @@ it('queues every source and completes the unaffected SUNAT import before a hangi
   }
 });
 
-it('settles failure alerts after all import attempts', async () => {
+it('alerts for a failed SUNAT import before a hanging Susii pull and defers queue failures', async () => {
   testEnv.FINANCE_ALERT_TO = '#finance';
   testEnv.FINANCE_ALERT_CHANNEL = 'fixture';
   listEnabledSources.mockResolvedValue([
@@ -168,16 +168,42 @@ it('settles failure alerts after all import attempts', async () => {
     { orgId: 'susii-last', provider: 'susii' },
   ]);
   enqueueJob
-    .mockRejectedValueOnce(new Error('queue failure'))
+    .mockRejectedValueOnce(new Error('fixture queue failure'))
     .mockResolvedValueOnce({ id: 'sunat-job' })
     .mockResolvedValueOnce({ id: 'susii-job' });
   getJobById
-    .mockResolvedValueOnce({ status: 'failed' })
+    .mockResolvedValueOnce({ status: 'failed', error: 'fixture SUNAT failure' })
     .mockResolvedValueOnce({ status: 'succeeded' });
-  const response = await GET(req());
-  expect(await response.json()).toEqual({ started: 1, failed: 2 });
-  expect(gatewayCall).toHaveBeenCalledTimes(2);
-  expect(gatewayCall.mock.invocationCallOrder[0]).toBeGreaterThan(
-    advanceJob.mock.invocationCallOrder[1]!,
+  let releaseSusii!: () => void;
+  const hanging = new Promise<void>((resolve) => {
+    releaseSusii = resolve;
+  });
+  let reachedSusii!: () => void;
+  const startedSusii = new Promise<void>((resolve) => {
+    reachedSusii = resolve;
+  });
+  advanceJob.mockImplementation(async (_ctx, jobId) => {
+    if (jobId === 'susii-job') {
+      reachedSusii();
+      await hanging;
+    }
+  });
+
+  const run = GET(req());
+  try {
+    await startedSusii;
+    expect(gatewayCall).toHaveBeenCalledExactlyOnceWith(
+      'channels.send',
+      expect.objectContaining({ text: expect.stringContaining('fixture SUNAT failure') }),
+    );
+  } finally {
+    releaseSusii();
+    await run;
+  }
+  expect(await (await run).json()).toEqual({ started: 1, failed: 2 });
+  expect(gatewayCall).toHaveBeenNthCalledWith(
+    2,
+    'channels.send',
+    expect.objectContaining({ text: expect.stringContaining('fixture queue failure') }),
   );
 });

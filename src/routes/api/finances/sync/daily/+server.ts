@@ -113,7 +113,7 @@ export const GET: RequestHandler = async ({ request }) => {
 
   const sources = await listEnabledSources();
   const ready: Array<{ orgId: string; provider: string; jobId: string }> = [];
-  const failures: Array<{ orgId: string; provider: string; reason: string }> = [];
+  const queueFailures: Array<{ orgId: string; provider: string; reason: string }> = [];
   let started = 0;
 
   // Persist every job before any provider call can exhaust the invocation.
@@ -123,37 +123,44 @@ export const GET: RequestHandler = async ({ request }) => {
       const job = await enqueueJob(ctx, source.provider);
       ready.push({ ...source, jobId: job.id });
     } catch (e) {
-      failures.push({ ...source, reason: e instanceof Error ? e.message : String(e) });
+      queueFailures.push({ ...source, reason: e instanceof Error ? e.message : String(e) });
     }
   }
 
   // A slow Susii pull must not come before any SUNAT import.
   ready.sort((a, b) => Number(b.provider === 'sunat-sire') - Number(a.provider === 'sunat-sire'));
+  let failed = queueFailures.length;
   for (const s of ready) {
     const ctx = { db: getCoreDb(), tenantId: s.orgId };
+    let failure: string | undefined;
     try {
       await advanceJob(ctx, s.jobId, { budgetMs: 50_000, recentWindowMs: ONE_WEEK_MS });
       const finished = await getJobById(ctx, s.jobId);
       if (finished?.status === 'failed') {
-        failures.push({ ...s, reason: finished.error ?? 'unknown error' });
-        continue; // don't count a failed sync as started, and skip reconcile
-      }
-      // Susii links customers at successful job completion, including tick.
-      if (s.provider !== 'susii') {
-        try {
-          await reconcileParties(ctx);
-        } catch (e) {
-          console.error('[finance-sync] daily reconcileParties failed', s.orgId, e);
+        failure = finished.error ?? 'unknown error';
+      } else {
+        // Susii links customers at successful job completion, including tick.
+        if (s.provider !== 'susii') {
+          try {
+            await reconcileParties(ctx);
+          } catch (e) {
+            console.error('[finance-sync] daily reconcileParties failed', s.orgId, e);
+          }
         }
+        started++;
       }
-      started++;
     } catch (e) {
       console.error('[finance-sync] daily advanceJob failed', s.orgId, s.provider, e);
-      failures.push({ ...s, reason: e instanceof Error ? e.message : String(e) });
+      failure = e instanceof Error ? e.message : String(e);
+    }
+    if (failure !== undefined) {
+      failed++;
+      // Deliver the alert before another import can use up the invocation.
+      await alertSyncFailure(s.orgId, s.provider, failure);
     }
   }
-  for (const { orgId, provider, reason } of failures) {
+  for (const { orgId, provider, reason } of queueFailures) {
     await alertSyncFailure(orgId, provider, reason);
   }
-  return json({ started, failed: failures.length });
+  return json({ started, failed });
 };
