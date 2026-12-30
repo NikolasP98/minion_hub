@@ -69,7 +69,7 @@
         if (!res.ok) return { status: 'failed' as const };
         command.acknowledge();
         await invalidate('stock:counts');
-        return { status: 'succeeded' as const };
+        return { status: 'succeeded' as const, value: await res.json() };
       });
       failure = result.status !== 'succeeded';
       if (!failure) {

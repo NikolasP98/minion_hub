@@ -47,7 +47,7 @@
           if (!res.ok) return { status: 'failed' as const };
           command.acknowledge();
           await invalidate('stock:counts');
-          return { status: 'succeeded' as const };
+          return { status: 'succeeded' as const, value: await res.json() };
         },
       );
       if (data.occurrence.id === owner) failure = result.status !== 'succeeded';
@@ -95,7 +95,7 @@
         >{#snippet children(props)}<DateInput
             {...props}
             kind="datetime-local"
-            step="0.001"
+            step={0.001}
             bind:value={observedAt}
           />{/snippet}</FormField
       >
