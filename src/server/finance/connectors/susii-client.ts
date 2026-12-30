@@ -11,6 +11,8 @@ const PAGE_DELAY_MS = 300;
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+type SusiiResponse<T> = { ok: true; status: number; body: T } | { ok: false; status: number };
+
 export class SusiiClient {
   private token: string | null = null;
   private readonly base: string;
@@ -19,16 +21,16 @@ export class SusiiClient {
   }
 
   /** fetch + AbortController timeout. Throws on timeout (AbortError) or network error. */
-  private async fetchOnce<T>(url: string, init?: RequestInit) {
+  private async fetchOnce<T>(url: string, init?: RequestInit): Promise<SusiiResponse<T>> {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
     try {
       const res = await fetch(url, { ...init, signal: ctrl.signal, redirect: 'error' });
       if (!res.ok) {
         void res.body?.cancel().catch(() => {});
-        return { ok: false as const, status: res.status };
+        return { ok: false, status: res.status };
       }
-      return { ok: true as const, status: res.status, body: (await res.json()) as T };
+      return { ok: true, status: res.status, body: (await res.json()) as T };
     } finally {
       clearTimeout(t);
     }
@@ -40,7 +42,7 @@ export class SusiiClient {
    * (non-retryable). After the backoff schedule is exhausted, the last error/response
    * surfaces so advanceJob fails the page with the cursor preserved (resume retries it).
    */
-  private async fetchRetry<T>(url: string, init?: RequestInit) {
+  private async fetchRetry<T>(url: string, init?: RequestInit): Promise<SusiiResponse<T>> {
     let lastErr: unknown;
     for (let attempt = 0; attempt <= RETRY_BACKOFF_MS.length; attempt++) {
       try {
@@ -76,7 +78,7 @@ export class SusiiClient {
     this.token = res.body.key;
   }
 
-  private async authedGet<T>(url: string) {
+  private async authedGet<T>(url: string): Promise<SusiiResponse<T>> {
     if (!this.token) await this.login();
     let res = await this.fetchRetry<T>(url, { headers: { Authorization: `Token ${this.token}` } });
     if (res.status === 401) {
