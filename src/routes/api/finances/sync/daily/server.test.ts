@@ -118,3 +118,42 @@ describe('GET /api/finances/sync/daily — factory monitor webhook', () => {
     expect(gatewayCall).not.toHaveBeenCalled();
   });
 });
+
+it('queues every source and completes the unaffected SUNAT import before a hanging Susii pull', async () => {
+  listEnabledSources.mockResolvedValue([
+    { orgId: 'susii-organization', provider: 'susii' },
+    { orgId: 'sunat-organization', provider: 'sunat-sire' },
+  ]);
+  enqueueJob.mockImplementation(async (ctx, provider) => ({ id: `${ctx.tenantId}:${provider}` }));
+  getJobById.mockResolvedValue({ status: 'succeeded' });
+  let releaseSusii!: () => void;
+  const hanging = new Promise<void>((resolve) => {
+    releaseSusii = resolve;
+  });
+  let reachedSusii!: () => void;
+  const startedSusii = new Promise<void>((resolve) => {
+    reachedSusii = resolve;
+  });
+  advanceJob.mockImplementation(async (_ctx, jobId) => {
+    if (jobId === 'susii-organization:susii') {
+      reachedSusii();
+      await hanging;
+    }
+  });
+
+  const run = GET(req());
+  try {
+    await startedSusii;
+    expect(enqueueJob).toHaveBeenCalledTimes(2);
+    expect(getJobById).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: 'sunat-organization' }),
+      'sunat-organization:sunat-sire',
+    );
+    expect(advanceJob.mock.invocationCallOrder[0]).toBeGreaterThan(
+      enqueueJob.mock.invocationCallOrder[1]!,
+    );
+  } finally {
+    releaseSusii();
+    await run;
+  }
+});

@@ -106,17 +106,32 @@ export const GET: RequestHandler = async ({ request }) => {
   const secret = env.CRON_SECRET;
   if (!secret || request.headers.get('authorization') !== `Bearer ${secret}`) throw error(401);
 
-  // Every enabled provider — post-cutover that is 'sunat-sire' (susii is
-  // disabled and skipped by the enabled filter).
   const sources = await listEnabledSources();
+  const ready: Array<{ orgId: string; provider: string; jobId: string }> = [];
+  const failures: Array<{ orgId: string; provider: string; reason: string }> = [];
   let started = 0;
-  let failed = 0;
-  for (const s of sources) {
+
+  // Persist every job before any provider call can exhaust the invocation.
+  for (const source of sources) {
+    const ctx = { db: getCoreDb(), tenantId: source.orgId };
+    try {
+      const job = await enqueueJob(ctx, source.provider);
+      ready.push({ ...source, jobId: job.id });
+    } catch (e) {
+      failures.push({ ...source, reason: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  // A slow Susii pull must not come before any SUNAT import.
+  ready.sort((a, b) => Number(b.provider === 'sunat-sire') - Number(a.provider === 'sunat-sire'));
+  for (const { orgId, provider, reason } of failures)
+    await alertSyncFailure(orgId, provider, reason);
+  let failed = failures.length;
+  for (const s of ready) {
     const ctx = { db: getCoreDb(), tenantId: s.orgId };
     try {
-      const job = await enqueueJob(ctx, s.provider);
-      await advanceJob(ctx, job.id, { budgetMs: 50_000, recentWindowMs: ONE_WEEK_MS });
-      const finished = await getJobById(ctx, job.id);
+      await advanceJob(ctx, s.jobId, { budgetMs: 50_000, recentWindowMs: ONE_WEEK_MS });
+      const finished = await getJobById(ctx, s.jobId);
       if (finished?.status === 'failed') {
         failed++;
         await alertSyncFailure(s.orgId, s.provider, finished.error ?? 'unknown error');

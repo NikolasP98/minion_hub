@@ -289,7 +289,7 @@ export async function findResumableJobs(
         and(eq(finSyncJobs.status, 'running'), lt(finSyncJobs.heartbeatAt, staleClause)),
       ),
     )
-    .orderBy(finSyncJobs.createdAt)
+    .orderBy(sql`coalesce(${finSyncJobs.heartbeatAt}, ${finSyncJobs.createdAt})`, finSyncJobs.id)
     .limit(limit);
   return rows;
 }
