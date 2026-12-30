@@ -14,7 +14,8 @@ vi.mock('@minion-stack/cache', () => ({
   tags: { tenantDomain: () => [] },
   invalidateTags: async () => {},
 }));
-vi.mock('$server/db/pg-client', () => ({
+vi.mock('$server/db/pg-client', async (load) => ({
+  serializeRawDates: (await load<typeof import('$server/db/pg-client')>()).serializeRawDates,
   getOrgTransactionDb: (db: unknown) => db,
   getCoreDb: () => {
     throw new Error('No unscoped application pool in native test');
@@ -34,6 +35,7 @@ import {
   getCountOccurrence,
 } from './stock-physical-counts';
 import { listFeed, unreadCount } from './inbox/inbox.service';
+import { serializeRawDates } from '$server/db/pg-client';
 const migration = (name: string) =>
   readFileSync(new URL(`../../../supabase/migrations/${name}`, import.meta.url), 'utf8');
 let fixture: Awaited<ReturnType<typeof openDisposablePostgres>>;
@@ -110,6 +112,7 @@ beforeAll(async () => {
   await owner`insert into stk_bins values(${org},${item},${wh},10)`;
   client = postgres(childUrl, { max: 5, prepare: false });
   db = drizzle(client);
+  serializeRawDates(client);
 }, 30000);
 beforeEach(async () => {
   cache.stockKeys = ['stock:view', 'stock:edit', 'stock:manage'];
