@@ -18,6 +18,7 @@ export interface ModuleDefinition {
   id: string;
   appPrefixes: readonly string[];
   toggleId?: string;
+  defaultOff?: boolean;
   kinds?: readonly OrgKind[];
   requires?: readonly string[];
   slots?: readonly ModuleSlotId[];
@@ -46,11 +47,12 @@ export function manifestFrom<const M extends readonly ModuleFacts[]>(
   mods: M,
 ): { [K in M[number]['id']]: ModuleAvailability } {
   return Object.fromEntries(
-    mods.map(({ id, appPrefixes, toggleId, kinds, requires }) => [
+    mods.map(({ id, appPrefixes, toggleId, defaultOff, kinds, requires }) => [
       id,
       {
         appPrefixes,
         ...(toggleId !== undefined && { toggleId }),
+        ...(defaultOff !== undefined && { defaultOff }),
         ...(kinds !== undefined && { kinds }),
         ...(requires !== undefined && { requires }),
       } satisfies ModuleAvailability,

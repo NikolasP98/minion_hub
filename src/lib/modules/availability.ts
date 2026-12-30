@@ -36,6 +36,8 @@ export type ModuleAvailability = {
   appPrefixes: readonly string[];
   /** `app_modules` toggle id this module reads via modules.service. Absent = never gated by a toggle today. */
   toggleId?: string;
+  /** Require an explicit On row for this toggle. */
+  defaultOff?: boolean;
   /** Org kinds this module is available for. Absent = both kinds. */
   kinds?: readonly OrgKind[];
   /** Other module ids that must ALSO be available (composite gates, e.g. /pos/appointments). */
@@ -194,21 +196,33 @@ function resolvedKind(kind: OrgKind | undefined | null): OrgKind {
   return kind === 'personal' ? 'personal' : 'business';
 }
 
-/** Pure page/navigation predicate. Unknown module ids are unmanaged → always available. */
-export function isModuleAvailable(moduleId: string, ctx: ModuleAvailabilityContext): boolean {
-  const entry = MODULE_MANIFEST[moduleId as ModuleId] as ModuleAvailability | undefined;
-  if (!entry) return true;
-  if (entry.kinds && !(entry.kinds as readonly OrgKind[]).includes(resolvedKind(ctx.kind)))
-    return false;
-  const app = appOfModule(moduleId);
-  if (app && ctx.apps && !ctx.apps.includes(app)) return false;
-  if (entry.toggleId && ctx.moduleStates[entry.toggleId] === false) return false;
-  if (entry.requires) {
-    for (const dep of entry.requires) {
-      if (!isModuleAvailable(dep, ctx)) return false;
-    }
+/** Resolve a declared module and its dependencies from a trusted switch snapshot. */
+export function resolveModuleAvailability(
+  moduleId: string,
+  ctx: ModuleAvailabilityContext,
+  manifest: Readonly<Record<string, ModuleAvailability>> = MODULE_MANIFEST,
+): boolean {
+  function visit(id: string, ancestors: ReadonlySet<string>): boolean {
+    if (ancestors.has(id) || !Object.hasOwn(manifest, id)) return false;
+    const entry = manifest[id];
+    if (entry.kinds && !entry.kinds.includes(resolvedKind(ctx.kind))) return false;
+    const app = appOfModule(id);
+    if (app && ctx.apps && !ctx.apps.includes(app)) return false;
+    const state =
+      entry.toggleId && Object.hasOwn(ctx.moduleStates, entry.toggleId)
+        ? ctx.moduleStates[entry.toggleId]
+        : undefined;
+    if (entry.defaultOff ? state !== true : state === false) return false;
+    if (!entry.requires?.length) return true;
+    const path = new Set([...ancestors, id]);
+    return entry.requires.every((dependency) => visit(dependency, path));
   }
-  return true;
+  return visit(moduleId, new Set());
+}
+
+/** Unmanaged pages retain their existing behavior. Declared entries use the shared resolver. */
+export function isModuleAvailable(moduleId: string, ctx: ModuleAvailabilityContext): boolean {
+  return !Object.hasOwn(MODULE_MANIFEST, moduleId) || resolveModuleAvailability(moduleId, ctx);
 }
 
 /**
