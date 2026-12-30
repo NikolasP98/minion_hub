@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDisposablePostgres } from '../../../scripts/qc/disposable-postgres';
 import type { CoreCtx } from '$server/auth/core-ctx';
 vi.mock('@minion-stack/cache', () => ({
@@ -27,6 +27,7 @@ vi.mock('./rbac.service', async (load) => ({
 }));
 import {
   createCountSchedule,
+  updateCountSchedule,
   reconcilePhysicalCounts,
   confirmPhysicalCount,
   getCountOccurrence,
@@ -109,6 +110,18 @@ beforeAll(async () => {
   client = postgres(childUrl, { max: 5, prepare: false });
   db = drizzle(client);
 }, 30000);
+beforeEach(async () => {
+  // Fixture-owner reset only; app_ledger has no TRUNCATE grant and confirmed receipts remain immutable.
+  await owner.unsafe(
+    'truncate stk_count_occurrences,stk_count_schedules,app_notification_reads,app_notifications',
+  );
+  await owner`delete from app_modules`;
+  await owner`delete from member_roles`;
+  await owner`update organization_members set role='owner'`;
+  await owner`update stk_bins set qty=10`;
+  await owner`update stk_items set archived_at=null`;
+  await owner`update stk_warehouses set archived_at=null`;
+});
 afterAll(async () => {
   await client?.end();
   await owner?.end();
@@ -183,6 +196,30 @@ describe('periodic physical counts against native PostgreSQL', () => {
         .resolved_at,
     ).not.toBeNull();
   });
+  it('schedule updates affect future occurrences and never replace the open selection', async () => {
+    const laterItem = randomUUID();
+    await owner`insert into stk_items(id,org_id,name,uom) values(${laterItem},${org},'Synthetic later selection','unit')`;
+    const p = await createCountSchedule(ctx(), plan());
+    await reconcilePhysicalCounts(ctx(), at);
+    const [opened] =
+      await owner`select id,lines from stk_count_occurrences where schedule_id=${p.id}`;
+    await updateCountSchedule(
+      ctx(),
+      p.id,
+      plan({ itemIds: [laterItem], intervalDays: 3, firstDueAt: '2027-01-01T00:00:00Z' }),
+    );
+    await reconcilePhysicalCounts(ctx(), new Date('2026-12-02Z'));
+    const [unchanged] =
+      await owner`select id,lines from stk_count_occurrences where schedule_id=${p.id}`;
+    expect(unchanged).toEqual(opened);
+    await observe(opened.id);
+    await reconcilePhysicalCounts(ctx(), new Date('2026-12-04T10:00:00Z'));
+    const rows =
+      await owner`select id,lines from stk_count_occurrences where schedule_id=${p.id} and confirmed_at is null`;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].id).not.toBe(opened.id);
+    expect(rows[0].lines[0].itemId).toBe(laterItem);
+  });
   it('Stock Off hides the feed and badge and restore reuses the same overdue occurrence', async () => {
     const p = await createCountSchedule(ctx(), plan());
     await reconcilePhysicalCounts(ctx(), at);
@@ -192,7 +229,7 @@ describe('periodic physical counts against native PostgreSQL', () => {
     await owner`insert into app_modules values(${org},'stock',false)`;
     expect((await listFeed(ctx())).items).toHaveLength(0);
     expect(await unreadCount(ctx())).toBe(0);
-    await expect(observe(o.id)).rejects.toThrow();
+    await expect(observe(o.id)).rejects.toMatchObject({ status: 404 });
     expect(await reconcilePhysicalCounts(ctx(), new Date('2026-12-29Z'))).toBe(0);
     await owner`update app_modules set enabled=true where org_id=${org}`;
     await reconcilePhysicalCounts(ctx(), new Date('2026-12-29Z'));
@@ -202,12 +239,14 @@ describe('periodic physical counts against native PostgreSQL', () => {
     expect(await unreadCount(ctx())).toBe(before);
   });
   it('current role removal suppresses notices despite a stale capability cache and restore admits them', async () => {
+    await createCountSchedule(ctx(), plan());
+    await reconcilePhysicalCounts(ctx(), at);
     expect(await unreadCount(ctx())).toBeGreaterThan(0);
     await owner`update organization_members set role='member' where organization_id=${org} and profile_id=${person}`;
     await owner`insert into member_roles values(${org},${person},'viewer')`;
     expect(await unreadCount(ctx())).toBe(0);
     const [open] =
-      await owner`select id from stk_count_occurrences where org_id=${org} and confirmed_at is null limit 1`;
+      await owner`select id from stk_count_occurrences where org_id=${org} and confirmed_at is null order by opened_at,id limit 1`;
     await expect(observe(open.id)).rejects.toMatchObject({ status: 403 });
     await owner`update member_roles set role_key='staff' where org_id=${org} and profile_id=${person}`;
     expect(await unreadCount(ctx())).toBeGreaterThan(0);
@@ -215,9 +254,12 @@ describe('periodic physical counts against native PostgreSQL', () => {
     expect((await observe(open.id)).confirmed_by).toBe(person);
     await owner`delete from member_roles where org_id=${org} and profile_id=${person}`;
     await owner`update organization_members set role='owner' where organization_id=${org} and profile_id=${person}`;
-    expect(await unreadCount(ctx())).toBeGreaterThan(0);
+    expect(await unreadCount(ctx())).toBe(0);
+    expect(await unreadCount(ctx(org, second))).toBe(0);
   });
   it('another organization cannot query, confirm, select or project the count', async () => {
+    await createCountSchedule(ctx(), plan());
+    await reconcilePhysicalCounts(ctx(), at);
     const [o] = await owner`select id from stk_count_occurrences where org_id=${org} limit 1`;
     await expect(getCountOccurrence(ctx(other), o.id)).rejects.toMatchObject({ status: 404 });
     await expect(
@@ -232,6 +274,19 @@ describe('periodic physical counts against native PostgreSQL', () => {
       createCountSchedule(ctx(other), plan({ warehouseId: otherWh })),
     ).rejects.toMatchObject({ status: 400 });
     expect((await listFeed(ctx(other))).items).toHaveLength(0);
+    await expect(createCountSchedule(ctx(), plan({ warehouseId: otherWh }))).rejects.toMatchObject({
+      status: 404,
+    });
+    await expect(createCountSchedule(ctx(), plan({ itemIds: [item, item] }))).rejects.toMatchObject(
+      { status: 400 },
+    );
+    await owner`update stk_items set archived_at=now() where id=${item}`;
+    await expect(createCountSchedule(ctx(), plan())).rejects.toMatchObject({ status: 400 });
+    await owner`update stk_items set archived_at=null where id=${item}`;
+    await owner`update stk_warehouses set archived_at=now() where id=${wh}`;
+    await expect(createCountSchedule(ctx(), plan())).rejects.toMatchObject({ status: 404 });
+    await owner`update stk_warehouses set archived_at=null where id=${wh}`;
+
     await db.transaction(async (tx) => {
       await tx.execute(
         sql`select set_config('role','app_ledger',true),set_config('app.current_org_id',${other},true)`,
