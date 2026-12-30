@@ -27,6 +27,9 @@ export interface SoldUnits {
   usedElsewhere: Record<string, number>;
 }
 
+/** What a service completed earlier in the same visit will take: no movement of it exists yet. */
+export type PlannedUse = { bookingId: string; itemId: string; qty: number };
+
 const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const followedLine = sql<string | null>`${schedBookings.metadata} -> 'followUpOf' ->> 'lineId'`;
 
@@ -35,6 +38,7 @@ async function soldUnitsInTx(
   tx: CoreTx,
   ctx: CoreCtx,
   booking: { id: string; productId: string },
+  planned: readonly PlannedUse[],
 ): Promise<{
   units: number;
   issuedAtSale: boolean;
@@ -75,6 +79,18 @@ async function soldUnitsInTx(
   if (!(units > 0)) return null;
 
   const others = lines.flatMap((s) => (s.line.bookingId ? [s.line.bookingId] : []));
+  const otherAppointments = and(
+    eq(schedBookings.orgId, orgId),
+    ne(schedBookings.id, booking.id),
+    eq(schedBookings.productId, booking.productId),
+    or(
+      others.length ? inArray(schedBookings.id, others) : undefined,
+      inArray(
+        followedLine,
+        lines.map((s) => s.line.id),
+      ),
+    ),
+  );
   const used = await tx
     .select({
       itemId: stkEntryLines.itemId,
@@ -98,21 +114,21 @@ async function soldUnitsInTx(
       and(eq(stkEntryLines.entryId, stkEntries.id), eq(stkEntryLines.orgId, orgId)),
     )
     .innerJoin(stkItems, and(eq(stkItems.id, stkEntryLines.itemId), eq(stkItems.orgId, orgId)))
-    .where(
-      and(
-        eq(schedBookings.orgId, orgId),
-        ne(schedBookings.id, booking.id),
-        eq(schedBookings.productId, booking.productId),
-        or(
-          others.length ? inArray(schedBookings.id, others) : undefined,
-          inArray(
-            followedLine,
-            lines.map((s) => s.line.id),
-          ),
-        ),
-      ),
-    )
+    .where(otherAppointments)
     .groupBy(stkEntryLines.itemId);
+  if (planned.length) {
+    const ids = [...new Set(planned.map((p) => p.bookingId))];
+    const sharing = await tx
+      .select({ id: schedBookings.id })
+      .from(schedBookings)
+      .where(and(otherAppointments, inArray(schedBookings.id, ids)));
+    for (const { bookingId, itemId, qty } of planned) {
+      if (!sharing.some((s) => s.id === bookingId)) continue;
+      const row = used.find((u) => u.itemId === itemId);
+      if (row) row.qty += qty;
+      else used.push({ itemId, qty, slack: 0 });
+    }
+  }
   // The charged appointment carries its own mark (spec 133); a follow-up of a bundle does not.
   const issuedAtSale =
     !charging.length &&
@@ -135,9 +151,15 @@ export async function proposeSoldUnitsInTx(
   warehouseId: string | null,
   open: { itemId: string; qty: string; qtyConsumption: string; unitsPerStockUom: string | null }[],
   defaults: { itemId: string; qtyPerUnit: string }[],
+  planned: readonly PlannedUse[] = [],
 ): Promise<SoldUnits | null> {
   if (!booking.productId || !(open.length || defaults.length)) return null;
-  const sold = await soldUnitsInTx(tx, ctx, { id: booking.id, productId: booking.productId });
+  const sold = await soldUnitsInTx(
+    tx,
+    ctx,
+    { id: booking.id, productId: booking.productId },
+    planned,
+  );
   if (!sold) return null;
   const recipe = new Map(
     (

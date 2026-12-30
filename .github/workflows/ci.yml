@@ -649,6 +649,7 @@ jobs:
           PUBLIC_POSTHOG_HOST=https://posthog.invalid
           PUBLIC_POSTHOG_KEY=ci
           PUBLIC_DEFAULT_ORG_SLUG=faces-sculptors
+          HUB_COSTS_RESULT_214_ORG_IDS=76bbbc27-7770-5786-9e6f-372543b3405b,00000000-0000-4000-8000-000000000100
           EOF
 
       - name: Apply libsql (drizzle) migrations for the app's SQLite-family DB
@@ -905,6 +906,13 @@ jobs:
           E2E_BASE_URL: http://127.0.0.1:5199
         run: bun scripts/qa/settings-navigation-smoke.ts
 
+      - name: CRM business description — save, organization switch, read-only role
+        timeout-minutes: 6
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/qa-playwright-browsers
+          E2E_BASE_URL: http://127.0.0.1:5199
+        run: bun scripts/qa/crm-business-description-smoke.ts
+
       - name: Page conformance sweep — bounded matrix + ledger compare
         # Budget per spec 014 FR-009; the matrix is sized by T012 against this cap.
         timeout-minutes: 15
@@ -933,6 +941,14 @@ jobs:
             test-results/ui-audit/home-crm-dock/*.png
           if-no-files-found: error
 
+      # Adds its own appointments and stock, so it runs after the page sweep.
+      - name: Complete a three-service visit in one request
+        timeout-minutes: 5
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/qa-playwright-browsers
+          E2E_BASE_URL: http://127.0.0.1:5199
+        run: bun scripts/qa/complete-visit-smoke.ts
+
       - name: Retain the conformance run artifacts, summary and failing screenshots
         if: always()
         uses: actions/upload-artifact@v4
@@ -944,6 +960,8 @@ jobs:
             test-results/ui-audit/summary.html
             test-results/ui-audit/failing/*.png
             test-results/ui-audit/settings-navigation/**
+            test-results/ui-audit/crm-business-description/**
+            test-results/ui-audit/complete-visit/**
             test-results/a11y/report.json
           if-no-files-found: ignore
 

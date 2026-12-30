@@ -1,6 +1,7 @@
 import type { PageServerLoad } from './$types';
 import { datasetCtx, isDenied } from '$server/auth/dataset-ctx';
 import { listItems, itemSupplyInfo, itemOnHandInfo } from '$server/services/stock.service';
+import { resolveDefaultWarehouse } from '$server/services/stock-accruals.service';
 import { isLowStock, distinctUoms } from '$server/services/stock.logic';
 import { getInheritedItemTags } from '$server/services/tag-links.service';
 import { listTags } from '$server/services/crm-contacts.service';
@@ -18,7 +19,7 @@ export const load: PageServerLoad = async ({ locals, depends, url }) => {
   const [items, supply, onHand, stockTags] = await Promise.all([
     listItems(ctx, { includeArchived }),
     itemSupplyInfo(ctx),
-    itemOnHandInfo(ctx),
+    resolveDefaultWarehouse(ctx).then((id) => itemOnHandInfo(ctx, id)),
     isDenied(crm) ? Promise.resolve([]) : listTags(crm, 'stock'),
   ]);
   // Own stock tags + the ones a recipe inherits from its ingredients.
@@ -56,6 +57,7 @@ export const load: PageServerLoad = async ({ locals, depends, url }) => {
           lastRestockCost: supply.get(i.id)?.lastRestockCost ?? null,
           lastSupplierName: supply.get(i.id)?.supplierName ?? null,
           qtyOnHand,
+          qtyElsewhere: hand?.elsewhere ?? [],
           stockValue: hand?.value ?? 0,
           reorderLevel,
           lowStock: isLowStock(qtyOnHand, reorderLevel),

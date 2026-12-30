@@ -9,6 +9,7 @@ import { recentNameFixes } from '$server/services/crm-cleanup.service';
 import { getOpenRouterModel } from '$server/llm';
 import { DEFAULT_AI_MODEL } from '$server/default-ai-model';
 import { requireFeature } from '$server/services/entitlements.service';
+import { resolveBusinessContext } from '$server/services/crm-settings.service';
 
 const reviewItemSchema = z.object({
   i: z.number(),
@@ -73,15 +74,16 @@ export const POST: RequestHandler = async ({ locals, request }) => {
         .join('\n')}\n`
     : '';
 
-  const prompt = `You are cleaning a CRM contact list for a Peruvian aesthetics clinic. Most names are Spanish.
+  const business = await resolveBusinessContext(ctx);
+  const prompt = `You are cleaning a CRM contact list for ${business}.
 For each row, decide the best DISPLAY NAME. Rules:
-- Proper Spanish capitalization (particles de/la/del/los lowercase mid-name; accents kept).
+- Proper capitalization for the name's language (in Spanish names: particles de/la/del/los lowercase mid-name; accents kept).
 - Remove decorative/vanity symbols and emoji that are NOT part of the name ("~~Gabi~~"→"Gabi", "Shioko<3"→"Shioko", "K&ARA"→"Kara").
 - But REPLACE a symbol/digit that stands in for a letter ("Miigu£l"→"Miguel", "Ęţşøņ"→"Etson", "ALEX4NDER"→"Alexander", "A1dair"→"Aldair"). Do NOT strip legitimate Spanish accents.
 - Infer word boundaries in run-together names ("Melissabastosm"→"Melissa Bastos M.", "Fresiamurguiavilchez"→"Fresia Murguia Vilchez", "Mateoarriola065"→"Mateo Arriola"). Drop trailing digit noise.
 - Trim leading/trailing whitespace.
 - If the value is an email address, derive a plausible human name from the local-part ONLY (do not invent surnames); action="adjust".
-- If it clearly is NOT a person's name (a sentence, a company disclaimer, gibberish, or a note like "es su prima de la paciente" / "no tiene número"), set name to "" and action="flag". These need a human.
+- If it clearly is NOT a person's name (a sentence, a company disclaimer, gibberish, or a note like "es prima de la cliente" / "no tiene número"), set name to "" and action="flag". These need a human.
 - If the rule_proposed is already correct, action="keep" and name=rule_proposed.
 - Otherwise action="adjust" with your corrected name.
 ${examplesBlock}Return ONLY a JSON array, one object per input index, shape:

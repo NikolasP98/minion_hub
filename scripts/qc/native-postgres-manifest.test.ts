@@ -65,6 +65,26 @@ export function validateNativePostgresOwnership(
 }
 
 describe('native PostgreSQL ownership manifest', () => {
+  it('admits exact L01-L08 once to principal and excludes L1 from ordinary discovery', () => {
+    const file = 'src/server/services/gateway-session-authority.sql.integration.test.ts';
+    const owners = Object.entries(NATIVE_POSTGRES_MANIFEST).flatMap(([lane, rows]) =>
+      rows.filter((r) => r.file === file).map((row) => ({ lane, row })),
+    );
+    expect(owners).toHaveLength(1);
+    expect(owners[0].lane).toBe('principal');
+    expect(owners[0].row).toMatchObject({ minimumAssertions: 8, exactAssertions: true });
+    expect(owners[0].row.requiredBehaviors).toEqual([
+      'gateway session authority L01 exact certified binding',
+      'gateway session authority L02 restart and lost reply',
+      'gateway session authority L03 owner and delegate admission',
+      'gateway session authority L04 identity provenance and canonical target refusal',
+      'gateway session authority L05 explicit session grants',
+      'gateway session authority L06 transaction and revocation ordering',
+      'gateway session authority L07 revisions and current reads after restart',
+      'gateway session authority L08 schema seed and guarded rollback',
+    ]);
+    expect(isOrdinaryVitestNativeExclusion(file)).toBe(true);
+  });
   it('matches every file excluded by the ordinary Vitest native policy exactly once', async () => {
     const discovered = sourceFiles('src')
       .map((file) => path.relative(process.cwd(), file).replaceAll('\\', '/'))

@@ -27,6 +27,7 @@ import { inactiveSimulation } from '$lib/role-simulation';
 import { loadRoleSimulationState } from '$server/services/role-simulation.service';
 import { resolveBranding } from '$lib/branding';
 import { ALL_FEATURE_KEYS } from '$server/entitlements/evaluate';
+import { costsResultEnabled } from '$server/services/costs-result-config';
 import { whatsAppPageActive } from '$server/services/whatsapp-page.service';
 
 const SLOW_LOAD_WARNING_MS = 3_000;
@@ -347,6 +348,7 @@ export const load: LayoutServerLoad = async ({
     // the subtree layouts use, which is what the nav was missing.
     schedulingEnabled: locals.moduleStates?.scheduling ?? true,
     stockEnabled: locals.moduleStates?.stock ?? true,
+    costsResultEnabled: costsResultEnabled(locals.tenantCtx.tenantId),
     moduleStates: locals.moduleStates ?? {},
     ...appAvailability,
     workspaces,
