@@ -12,6 +12,7 @@ const PAGE_DELAY_MS = 300;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 type SusiiResponse<T> = { ok: true; status: number; body: T } | { ok: false; status: number };
+type SalesPage = { results?: unknown[]; next?: string | null };
 
 export class SusiiClient {
   private token: string | null = null;
@@ -131,7 +132,7 @@ export class SusiiClient {
     while (next) {
       if (!first) await sleep(PAGE_DELAY_MS); // pace requests to avoid rate-limiting
       first = false;
-      const res = await this.authedGet<{ results?: unknown[]; next?: string | null }>(
+      const res: SusiiResponse<SalesPage> = await this.authedGet<SalesPage>(
         this.salesPageAddress(next, opts.businessId),
       );
       if (!res.ok) throw new Error(`susii sales fetch failed: ${res.status}`);
