@@ -242,9 +242,8 @@ export async function upsertInvoicesBatch(
       return;
     }
 
-    // Snapshot the source values before refreshing the client row. Susii sale
-    // metadata omits the client, so compare the stored invoice's own fields to
-    // the previous mapped client, including the provider's blank sentinel.
+    // Read corrections before upserting clients, which are shared across invoices and pages.
+    const preservedClientIds = new Map<string, string | null>();
     const susiiRefs = pending
       .filter((inv) => inv.provider === 'susii')
       .map((inv) => inv.providerRef);
@@ -256,7 +255,14 @@ export async function upsertInvoicesBatch(
           name: finInvoices.clientName,
           document: finInvoices.clientDocNumber,
           metadata: finInvoices.metadata,
-          clientMetadata: finClients.metadata,
+          clientId: finInvoices.clientId,
+          client: {
+            provider: finClients.provider,
+            ref: finClients.providerRef,
+            name: finClients.name,
+            document: finClients.docNumber,
+            metadata: finClients.metadata,
+          },
         })
         .from(finInvoices)
         .leftJoin(
@@ -272,21 +278,53 @@ export async function upsertInvoicesBatch(
         );
       const byRef = new Map(prior.map((row) => [row.ref, row]));
       pending = pending.map((invoice) => {
-        const previous = invoice.provider === 'susii' ? byRef.get(invoice.providerRef) : undefined;
-        if (!previous) return invoice;
-        const raw = previous.metadata as Record<string, unknown> | null;
-        const client = mapSusiiClient(previous.clientMetadata);
+        if (invoice.provider !== 'susii') return invoice;
+        // Save Susii's normalized values before applying the local edits.
+        const susiiCustomer = {
+          ref: invoice.client?.providerRef ?? null,
+          name: invoice.clientName,
+          document: invoice.clientDocNumber,
+        };
+        const metadata = { ...invoice.metadata, susiiCustomer };
+        const previous = byRef.get(invoice.providerRef);
+        if (!previous) return { ...invoice, metadata };
+
+        const raw = previous.metadata as {
+          number?: unknown;
+          susiiCustomer?: typeof susiiCustomer;
+        } | null;
+        const lastCustomer = raw?.susiiCustomer;
+        const linkedClient = previous.client;
+        // A legacy invoice has no source snapshot. Only a matching correction on
+        // its customer row provides evidence that its customer fields were edited.
+        const legacySource =
+          !lastCustomer && linkedClient?.provider === 'susii'
+            ? mapSusiiClient(linkedClient.metadata)
+            : null;
+        const reassigned =
+          lastCustomer &&
+          (lastCustomer.ref !== (linkedClient?.ref ?? null) ||
+            (linkedClient && linkedClient.provider !== 'susii'));
+        const keepName = lastCustomer
+          ? previous.name !== lastCustomer.name
+          : legacySource &&
+            previous.name === linkedClient?.name &&
+            previous.name !== legacySource.name;
+        const keepDocument = lastCustomer
+          ? previous.document !== lastCustomer.document
+          : legacySource &&
+            previous.document === linkedClient?.document &&
+            previous.document !== legacySource.docNumber;
+        if (reassigned || keepName || keepDocument) {
+          preservedClientIds.set(invoice.providerRef, previous.clientId);
+        }
         const lastNumber = raw?.number == null ? null : String(raw.number);
-        const lastName =
-          client?.name ?? (raw?.client_name == null ? null : String(raw.client_name));
         return {
           ...invoice,
+          metadata,
           number: previous.number === lastNumber ? invoice.number : previous.number,
-          clientName: previous.name === lastName ? invoice.clientName : previous.name,
-          clientDocNumber:
-            previous.document === (client?.docNumber ?? null)
-              ? invoice.clientDocNumber
-              : previous.document,
+          clientName: reassigned || keepName ? previous.name : invoice.clientName,
+          clientDocNumber: reassigned || keepDocument ? previous.document : invoice.clientDocNumber,
         };
       });
     }
@@ -391,7 +429,12 @@ export async function upsertInvoicesBatch(
           number: inv.number,
           documentId: inv.documentId,
           issuedAt: inv.issuedAt ? new Date(inv.issuedAt) : null,
-          clientId: inv.client ? (clientIdByRef.get(inv.client.providerRef) ?? null) : null,
+          clientId:
+            inv.provider === 'susii' && preservedClientIds.has(inv.providerRef)
+              ? (preservedClientIds.get(inv.providerRef) ?? null)
+              : inv.client
+                ? (clientIdByRef.get(inv.client.providerRef) ?? null)
+                : null,
           clientName: inv.clientName,
           clientDocType: inv.clientDocType,
           clientDocNumber: inv.clientDocNumber,
@@ -428,7 +471,9 @@ export async function upsertInvoicesBatch(
           seller: sql`excluded.seller`,
           note: sql`excluded.note`,
           metadata: sql`case
-            when excluded.provider = 'susii' and ${finInvoices.metadata} ? 'sourceOverlays'
+            when excluded.provider = 'susii'
+              and ${finInvoices.documentId} is not distinct from excluded.document_id
+              and ${finInvoices.metadata} ? 'sourceOverlays'
               then coalesce(excluded.metadata, '{}'::jsonb)
                 || jsonb_build_object('sourceOverlays', ${finInvoices.metadata} -> 'sourceOverlays')
             else excluded.metadata end`,

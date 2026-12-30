@@ -30,7 +30,12 @@ vi.mock('$server/db/with-org-core', () => ({
 vi.mock('$server/events/emit', () => ({ emitHubEvent: async () => undefined }));
 
 import { upsertInvoicesBatch, upsertSource } from './finance.service';
-import { enqueueJob } from './finance-sync-jobs.service';
+import {
+  claimJobForAdvance,
+  commitSusiiStep,
+  enqueueJob,
+  getJobById,
+} from './finance-sync-jobs.service';
 import { advanceJob } from './finance-sync.service';
 import { getConnector, registerConnector } from '$server/finance/connector';
 import { mapSusiiSale } from '$server/finance/connectors/susii-mapper';
@@ -450,28 +455,104 @@ describe.runIf(Boolean(databaseUrl))('org change history (spec 207 slice 1)', ()
       expect(invoice?.ref).toBe('sire-test');
     });
 
-    it('preserves curated customer and invoice fields, using the mapped previous blank', async () => {
-      await upsertInvoicesBatch(ctx(), [
-        susii({ client: { ...customer, document_number: '00000000' } }),
-      ]);
-      await client!`update fin_clients set name = 'Curated', doc_number = '98765432' where org_id = ${owner}`;
-      await client!`update fin_invoices set number = 'local-17', client_name = 'Curated', client_doc_number = '98765432'
-        where org_id = ${owner}`;
-      await upsertInvoicesBatch(ctx(), [
-        susii({ number: '18', total: 11, client: { ...customer, name: 'Changed' } }),
-      ]);
+    it('drops the SUNAT overlay when the Susii document number changes', async () => {
+      await upsertInvoicesBatch(ctx(), [susii()]);
+      await upsertInvoicesBatch(ctx(), [sire]);
+      await upsertInvoicesBatch(ctx(), [susii({ document_set: [{ document_name: 'BX01-18' }] })]);
       const [invoice] =
-        await client!`select number, client_name, client_doc_number, total from fin_invoices where org_id = ${owner}`;
-      const [person] =
-        await client!`select name, doc_number from fin_clients where org_id = ${owner}`;
-      expect(invoice).toMatchObject({
-        number: 'local-17',
-        client_name: 'Curated',
-        client_doc_number: '98765432',
-        total: '11',
-      });
-      expect(person).toMatchObject({ name: 'Curated', doc_number: '98765432' });
+        await client!`select document_id, metadata -> 'sourceOverlays' -> 'sunat-sire' as overlay
+        from fin_invoices where org_id = ${owner} and provider = 'susii'`;
+      expect(invoice).toEqual({ document_id: 'BX01-18', overlay: null });
     });
+
+    it.each([false, true])(
+      'refreshes both sales for one customer across two pages (legacy invoices: %s)',
+      async (legacy) => {
+        for (const id of ['sale-a', 'sale-b']) {
+          await upsertInvoicesBatch(ctx(), [
+            susii({ id, client: { ...customer, document_number: '00000000' } }),
+          ]);
+        }
+        if (legacy) {
+          await client!`update fin_invoices set metadata = '{}' where org_id = ${owner}`;
+        }
+        // Each page advances the shared customer row before the next page is saved.
+        for (const id of ['sale-a', 'sale-b']) {
+          await upsertInvoicesBatch(ctx(), [
+            susii({ id, client: { ...customer, name: 'Updated name' } }),
+          ]);
+        }
+        const invoices =
+          await client!`select provider_ref, client_name, client_doc_number from fin_invoices
+          where org_id = ${owner} order by provider_ref`;
+        expect(invoices).toEqual([
+          { provider_ref: 'sale-a', client_name: 'Updated name', client_doc_number: '12345678' },
+          { provider_ref: 'sale-b', client_name: 'Updated name', client_doc_number: '12345678' },
+        ]);
+      },
+    );
+
+    it('keeps an invoice manually reassigned to a different customer', async () => {
+      await upsertInvoicesBatch(ctx(), [
+        susii(),
+        susii({ id: 'other-sale', client: { ...customer, id: 'other-customer' } }),
+      ]);
+      // Equal names and documents alone cannot identify who the invoice was assigned to.
+      const [other] =
+        await client!`select id from fin_clients where org_id = ${owner} and provider_ref = 'other-customer'`;
+      await client!`update fin_invoices set client_id = ${other!.id} where org_id = ${owner} and provider_ref = 'sale-test'`;
+      const refreshed = susii({
+        client: { ...customer, name: 'Source name', document_number: '87654321' },
+      });
+      for (const _ of [1, 2]) await upsertInvoicesBatch(ctx(), [refreshed]);
+      const [invoice] =
+        await client!`select client_id, client_name, client_doc_number from fin_invoices
+        where org_id = ${owner} and provider_ref = 'sale-test'`;
+      expect(invoice).toEqual({
+        client_id: other!.id,
+        client_name: 'Original',
+        client_doc_number: '12345678',
+      });
+    });
+
+    it('refreshes invoice-only customer edits on a legacy invoice', async () => {
+      await upsertInvoicesBatch(ctx(), [susii()]);
+      await client!`update fin_invoices set metadata = '{}', client_name = 'Old edit',
+        client_doc_number = '98765432' where org_id = ${owner}`;
+      await upsertInvoicesBatch(ctx(), [susii({ client: { ...customer, name: 'Updated name' } })]);
+      const [invoice] =
+        await client!`select client_name, client_doc_number from fin_invoices where org_id = ${owner}`;
+      expect(invoice).toEqual({ client_name: 'Updated name', client_doc_number: '12345678' });
+    });
+
+    it.each([false, true])(
+      'preserves curated customer and invoice fields (legacy invoice: %s)',
+      async (legacy) => {
+        await upsertInvoicesBatch(ctx(), [
+          susii({ client: { ...customer, document_number: '00000000' } }),
+        ]);
+        if (legacy) {
+          await client!`update fin_invoices set metadata = '{"number":"17"}' where org_id = ${owner}`;
+        }
+        await client!`update fin_clients set name = 'Curated', doc_number = '98765432' where org_id = ${owner}`;
+        await client!`update fin_invoices set number = 'local-17', client_name = 'Curated', client_doc_number = '98765432'
+        where org_id = ${owner}`;
+        await upsertInvoicesBatch(ctx(), [
+          susii({ number: '18', total: 11, client: { ...customer, name: 'Changed' } }),
+        ]);
+        const [invoice] =
+          await client!`select number, client_name, client_doc_number, total from fin_invoices where org_id = ${owner}`;
+        const [person] =
+          await client!`select name, doc_number from fin_clients where org_id = ${owner}`;
+        expect(invoice).toMatchObject({
+          number: 'local-17',
+          client_name: 'Curated',
+          client_doc_number: '98765432',
+          total: '11',
+        });
+        expect(person).toMatchObject({ name: 'Curated', doc_number: '98765432' });
+      },
+    );
 
     const connection = (businessId: number) => ({
       config: { businessId },
@@ -499,6 +580,170 @@ describe.runIf(Boolean(databaseUrl))('org change history (spec 207 slice 1)', ()
       const [state] =
         await client!`select status, processed from fin_sync_jobs where id = ${job.id}`;
       expect(state).toEqual({ status: 'cancelled', processed: 0 });
+      expect(await client!`select id from fin_invoices where org_id = ${owner}`).toHaveLength(0);
+    });
+
+    const pageTwo = 'https://susii.example/v1/sales/sales/?business=1&page=2';
+    const watermark = '2026-11-30T00:00:00.000Z';
+    const sinceDate = '2026-11-29T23:55:00.000Z';
+
+    async function enableSusiiWithWatermark() {
+      await upsertSource(ctx(), 'susii', connection(1));
+      await client!`update fin_sources set watermark = ${watermark} where org_id = ${owner}`;
+    }
+
+    const sourceState = async () => {
+      const [source] =
+        await client!`select watermark, last_status from fin_sources where org_id = ${owner} and provider = 'susii'`;
+      return source;
+    };
+
+    it('restarts from the old date limit after two failures at the same page address', async () => {
+      await enableSusiiWithWatermark();
+      const connector = getConnector('susii')!;
+      const requested: Array<[string | null | undefined, string | undefined]> = [];
+      registerConnector({
+        ...connector,
+        count: async () => 2,
+        async *pullPages({ cursor, since }) {
+          requested.push([cursor, since]);
+          if (requested.length === 1) yield { invoices: [susii()], cursor: pageTwo };
+          if (requested.length <= 2) throw new Error('Page unavailable');
+          yield { invoices: [susii(), susii({ id: 'sale-two' })], cursor: null };
+        },
+      });
+      try {
+        for (const _ of [1, 2]) {
+          const job = await enqueueJob(ctx(), 'susii');
+          await advanceJob(ctx(), job.id, { budgetMs: 10_000 });
+          expect(await getJobById(ctx(), job.id)).toMatchObject({
+            status: 'failed',
+            pageCursor: pageTwo,
+            processed: 1,
+          });
+          expect(await sourceState()).toEqual({ watermark, last_status: 'failed' });
+        }
+        const third = await enqueueJob(ctx(), 'susii');
+        expect(third).toMatchObject({
+          pageCursor: null,
+          processed: 0,
+          total: null,
+          startedAt: null,
+        });
+        await advanceJob(ctx(), third.id, { budgetMs: 10_000 });
+        expect(await getJobById(ctx(), third.id)).toMatchObject({
+          status: 'succeeded',
+          processed: 2,
+        });
+        expect(requested).toEqual([
+          [null, sinceDate],
+          [pageTwo, sinceDate],
+          [null, sinceDate],
+        ]);
+        expect(await client!`select id from fin_invoices where org_id = ${owner}`).toHaveLength(2);
+      } finally {
+        registerConnector(connector);
+      }
+    });
+
+    it('saves page one and completes a failed import by fetching page two on the next job', async () => {
+      await enableSusiiWithWatermark();
+      const first = await enqueueJob(ctx(), 'susii');
+      const connector = getConnector('susii')!;
+      let checkpoint: Awaited<ReturnType<typeof getJobById>> = null;
+      const requested: Array<[string | null | undefined, string | undefined]> = [];
+      const count = vi.fn(async () => 2);
+      registerConnector({
+        ...connector,
+        count,
+        async *pullPages({ cursor, since }) {
+          requested.push([cursor, since]);
+          if (!cursor) {
+            yield { invoices: [susii()], cursor: pageTwo };
+            checkpoint = await getJobById(ctx(), first.id);
+            throw new Error('Page unavailable');
+          }
+          yield { invoices: [susii({ id: 'sale-two' })], cursor: null };
+        },
+      });
+      try {
+        await advanceJob(ctx(), first.id, { budgetMs: 10_000 });
+        const failed = await getJobById(ctx(), first.id);
+        expect(failed).toMatchObject({
+          status: 'failed',
+          pageCursor: pageTwo,
+          processed: 1,
+          total: 2,
+        });
+        expect(checkpoint).toMatchObject({
+          status: 'running',
+          pageCursor: pageTwo,
+          processed: 1,
+          total: 2,
+        });
+        expect(failed?.startedAt).toBeInstanceOf(Date);
+        expect(await sourceState()).toEqual({ watermark, last_status: 'failed' });
+        expect(
+          await client!`select provider_ref from fin_invoices where org_id = ${owner}`,
+        ).toEqual([{ provider_ref: 'sale-test' }]);
+
+        const resumed = await enqueueJob(ctx(), 'susii');
+        expect(resumed.id).not.toBe(first.id);
+        await advanceJob(ctx(), resumed.id, { budgetMs: 10_000 });
+        expect(await getJobById(ctx(), resumed.id)).toMatchObject({
+          status: 'succeeded',
+          pageCursor: null,
+          processed: 2,
+          total: 2,
+          startedAt: failed!.startedAt,
+        });
+        expect(
+          await commitSusiiStep(ctx(), checkpoint!, {
+            page: { invoices: [susii({ id: 'outdated-sale' })], cursor: null },
+            total: 3,
+            productMap: new Map(),
+            watermark,
+          }),
+        ).toBeNull();
+        expect(await getJobById(ctx(), first.id)).toEqual(failed);
+        expect(await sourceState()).toEqual({
+          watermark: failed!.startedAt!.toISOString(),
+          last_status: 'success',
+        });
+        expect(requested).toEqual([
+          [null, sinceDate],
+          [pageTwo, sinceDate],
+        ]);
+        expect(count).toHaveBeenCalledTimes(1);
+        expect(
+          await client!`select provider_ref from fin_invoices where org_id = ${owner}
+          order by provider_ref`,
+        ).toEqual([{ provider_ref: 'sale-test' }, { provider_ref: 'sale-two' }]);
+      } finally {
+        registerConnector(connector);
+      }
+    });
+
+    it('rejects an outdated worker at the saved page without changing progress or invoices', async () => {
+      await enableSusiiWithWatermark();
+      const job = await enqueueJob(ctx(), 'susii');
+      expect(await claimJobForAdvance(ctx(), job.id)).not.toBeNull();
+      await client!`update fin_sync_jobs set page_cursor = ${pageTwo}, processed = 1, total = 2,
+        heartbeat_at = now() - interval '10 minutes' where id = ${job.id}`;
+      const outdated = (await getJobById(ctx(), job.id))!;
+      const current = (await claimJobForAdvance(ctx(), job.id))!;
+      expect(current.pageCursor).toBe(outdated.pageCursor);
+      expect(current.heartbeatAt).not.toEqual(outdated.heartbeatAt);
+      const step = {
+        page: { invoices: [susii()], cursor: null },
+        total: 2,
+        productMap: new Map<string, string>(),
+        watermark: current.startedAt!.toISOString(),
+      };
+      expect(await commitSusiiStep(ctx(), outdated, step)).toBeNull();
+      expect(await commitSusiiStep(ctx(), { ...current, pageCursor: null }, step)).toBeNull();
+      expect(await getJobById(ctx(), job.id)).toEqual(current);
+      expect(await sourceState()).toMatchObject({ watermark });
       expect(await client!`select id from fin_invoices where org_id = ${owner}`).toHaveLength(0);
     });
 

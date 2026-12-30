@@ -3,7 +3,7 @@ import { createMockDb } from '$server/test-utils/mock-db';
 import {
   enqueueJob,
   getActiveJob,
-  claimJob,
+  claimJobForAdvance,
   requestCancel,
   isCancelRequested,
 } from './finance-sync-jobs.service';
@@ -46,16 +46,16 @@ describe('enqueueJob', () => {
   });
 });
 
-describe('claimJob', () => {
-  it('returns true when the update claims a row', async () => {
+describe('claimJobForAdvance', () => {
+  it('returns the row claimed by the update', async () => {
     const { db, resolve } = createMockDb();
     resolve([{ id: 'job-1' }]); // update().returning() → one row
-    expect(await claimJob(ctx(db), 'job-1')).toBe(true);
+    expect(await claimJobForAdvance(ctx(db), 'job-1')).toEqual({ id: 'job-1' });
   });
-  it('returns false when no row was claimable', async () => {
+  it('returns null when no row was claimable', async () => {
     const { db, resolve } = createMockDb();
     resolve([]); // update().returning() → none
-    expect(await claimJob(ctx(db), 'job-1')).toBe(false);
+    expect(await claimJobForAdvance(ctx(db), 'job-1')).toBeNull();
   });
 });
 

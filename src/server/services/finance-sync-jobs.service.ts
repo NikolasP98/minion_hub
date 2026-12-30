@@ -64,13 +64,16 @@ export async function enqueueJob(ctx: CoreCtx, provider: string): Promise<FinSyn
         .where(and(source, inArray(finSyncJobs.status, ACTIVE)))
         .limit(1);
       if (active) return active;
-      const [latest] = await tx
+      const [latest, prior] = await tx
         .select()
         .from(finSyncJobs)
         .where(source)
         .orderBy(desc(finSyncJobs.createdAt), desc(finSyncJobs.id))
-        .limit(1);
-      const failed = latest?.status === 'failed' && latest.pageCursor ? latest : null;
+        .limit(2);
+      // Replaying from the source watermark lets a job recover from a dead page address.
+      const retryFailed = prior?.status === 'failed' && prior.pageCursor === latest?.pageCursor;
+      const failed =
+        latest?.status === 'failed' && latest.pageCursor && !retryFailed ? latest : null;
       const [job] = await tx
         .insert(finSyncJobs)
         .values({
@@ -108,12 +111,7 @@ export async function enqueueJob(ctx: CoreCtx, provider: string): Promise<FinSyn
   }
 }
 
-/** Flip queued→running, or re-claim a running job whose heartbeat is stale. */
-export async function claimJob(ctx: CoreCtx, jobId: string): Promise<boolean> {
-  return (await claimJobForAdvance(ctx, jobId)) !== null;
-}
-
-/** Give the worker the exact row version its atomic claim acquired. */
+/** Claim a queued or stale job and return the row version the worker owns. */
 export function claimJobForAdvance(ctx: CoreCtx, jobId: string): Promise<FinSyncJob | null> {
   return withOrgCore(ctx, async (tx) => {
     const [job] = await tx
@@ -154,13 +152,7 @@ export async function heartbeat(
         heartbeatAt: sql`now()`,
         updatedAt: sql`now()`,
       })
-      .where(
-        and(
-          eq(finSyncJobs.id, jobId),
-          eq(finSyncJobs.orgId, ctx.tenantId),
-          or(ne(finSyncJobs.provider, 'susii'), eq(finSyncJobs.status, 'running')),
-        ),
-      ),
+      .where(and(eq(finSyncJobs.id, jobId), eq(finSyncJobs.orgId, ctx.tenantId))),
   );
 }
 
