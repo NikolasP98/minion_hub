@@ -356,8 +356,8 @@ describe.runIf(Boolean(databaseUrl))('org change history (spec 207 slice 1)', ()
       let release!: () => void;
       const wrote = new Promise<void>((resolve) => { ready = resolve; });
       const barrier = new Promise<void>((resolve) => { release = resolve; });
-      const first = writer.begin(async (tx) => {
-        const db = { transaction: (fn: (value: unknown) => Promise<unknown>) => fn(drizzle(tx)) };
+      const first = drizzle(writer).transaction(async (tx) => {
+        const db = { transaction: (fn: (value: unknown) => Promise<unknown>) => fn(tx) };
         await upsertInvoicesBatch({ db: db as never, tenantId: owner }, [sunatFirst ? sire : susii()]);
         ready();
         await barrier;
