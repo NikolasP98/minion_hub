@@ -2,9 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { getDynamicPluginsSections } from "$lib/components/layout/sections";
 
 describe("getDynamicPluginsSections", () => {
-  it("surfaces built-in CRM under Marketing and Kanban under Operations when no control centers", () => {
+  it("surfaces built-in CRM under Marketing and My Work under Operations without control centers", () => {
     const sections = getDynamicPluginsSections([]);
-    // Display order: Marketing (CRM), Operations (Workforce, Scheduling), Finance
+    // Display order: Marketing (CRM), Operations (My Work, Scheduling), Finance
     // (builtin Finances), Customer Support (builtin Support).
     expect(sections.map((s) => s.id)).toEqual([
       "plugins:marketing",
@@ -22,11 +22,10 @@ describe("getDynamicPluginsSections", () => {
     // No orgKind passed => resolves to 'business', and ORG_KIND_POLICY hides
     // 'pulse' for business orgs (org-kind.ts:9). This list is the BUSINESS view;
     // /pulse is asserted by the personal-kind case, not here.
-    expect(operations?.items.map((i) => i.href)).toEqual(["/work", "/workforce", "/scheduling", "/stock", "/pos"]);
+    expect(operations?.items.map((i) => i.href)).toEqual(["/work", "/scheduling", "/stock", "/pos"]);
     expect(operations?.items[0]?.label).toBe("My Work");
-    expect(operations?.items[1]?.label).toBe("Workforce");
-    expect(operations?.items[2]?.label).toBe("Scheduling");
-    expect(operations?.items[3]?.label).toBe("Stock");
+    expect(operations?.items[1]?.label).toBe("Scheduling");
+    expect(operations?.items[2]?.label).toBe("Stock");
     const finance = sections.find((s) => s.id === "plugins:finance");
     expect(finance?.items.map((i) => i.href)).toEqual(["/finances", "/sales", "/memberships"]);
     const support = sections.find((s) => s.id === "plugins:customer-support");
@@ -106,7 +105,7 @@ describe("getDynamicPluginsSections", () => {
     expect(sections.find((s) => s.id === "plugins:tool")?.items.map((i) => i.href)).toEqual([
       "/plugins/x",
     ]);
-    // Built-in items (CRM/Kanban) are unaffected by per-org plugin state.
+    // Built-in CRM is unaffected by unrelated per-org plugin state.
     expect(sections.find((s) => s.id === "plugins:marketing")?.items[0]?.href).toBe("/crm");
   });
 
