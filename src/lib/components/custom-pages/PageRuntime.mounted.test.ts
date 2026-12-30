@@ -46,15 +46,20 @@ afterEach(() => {
 it.each([
   ['en', 'This module is switched off for this organization.', 'Retry'],
   ['es', 'Este módulo está desactivado para esta organización.', 'Reintentar'],
-] as const)('shows a localized module refusal with no Retry in %s', async (language, message, retry) => {
-  setLanguageTag(() => language);
-  vi.stubGlobal('fetch', async () => Response.json({ error: 'module_disabled' }, { status: 404 }));
+] as const)(
+  'shows a localized module refusal with no Retry in %s',
+  async (language, message, retry) => {
+    setLanguageTag(() => language);
+    vi.stubGlobal('fetch', async () =>
+      Response.json({ error: 'module_disabled' }, { status: 404 }),
+    );
 
-  const view = render(PageRuntime, { id: 'page-a', revision: 2, document });
+    const view = render(PageRuntime, { id: 'page-a', revision: 2, document });
 
-  expect(await view.findByText(message)).toBeTruthy();
-  expect(view.queryByRole('button', { name: retry })).toBeNull();
-});
+    expect(await view.findByText(message)).toBeTruthy();
+    expect(view.queryByRole('button', { name: retry })).toBeNull();
+  },
+);
 
 it('keeps Retry for a transient read failure', async () => {
   vi.stubGlobal('fetch', async () => Response.json({ error: 'read_failed' }, { status: 503 }));

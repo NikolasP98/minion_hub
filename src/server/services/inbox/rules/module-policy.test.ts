@@ -56,6 +56,9 @@ it.each(['pos', 'scheduling'] as const)(
     expect(evaluatedOrgs(shiftOpenAfterHoursRule.evaluate)).toEqual(
       off === 'pos' ? ['org-b'] : ['org-a', 'org-b'],
     );
-    expect(mocks.listModuleStates.mock.calls.map(([ctx]) => ctx.tenantId)).toEqual(['org-a', 'org-b']);
+    expect(mocks.listModuleStates.mock.calls.map(([ctx]) => ctx.tenantId)).toEqual([
+      'org-a',
+      'org-b',
+    ]);
   },
 );

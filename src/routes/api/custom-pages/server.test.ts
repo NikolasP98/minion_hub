@@ -243,7 +243,11 @@ describe('custom-page routes through actual storage/compiler functions', () => {
 
     mocks.execute.mockClear();
     mocks.execute.mockResolvedValueOnce([saved]);
-    mocks.ctx.mockResolvedValue({ db: {}, tenantId: 'fixture-b', profileId: actor.user.supabaseId });
+    mocks.ctx.mockResolvedValue({
+      db: {},
+      tenantId: 'fixture-b',
+      profileId: actor.user.supabaseId,
+    });
     const denied = await post(command);
     expect(denied.status).toBe(404);
     await expect(denied.json()).resolves.toEqual({ error: 'module_disabled' });
