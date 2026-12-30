@@ -1,10 +1,13 @@
 import { eq } from 'drizzle-orm';
+import { error } from '@sveltejs/kit';
+import { OperatorAuthorityError } from '$server/auth/active-operator-principal';
 import { invalidateTags, tags } from '@minion-stack/cache';
 import { versionedRead } from './org-data-version';
 import { withOrgCore } from '$server/db/with-org-core';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { appModules } from '$server/db/pg-modules-schema';
 import { lockNavigationPolicy } from './nav-policy-lock';
+import { resolveFreshOperatorCapabilitiesForWriteInTransaction } from './rbac.service';
 
 const moduleTags = (orgId: string) => tags.tenantDomain(orgId, 'modules');
 
@@ -37,10 +40,36 @@ export async function setModuleEnabled(
   ctx: CoreCtx,
   moduleId: string,
   enabled: boolean,
+  options: { requireOrganizationAdministrator?: boolean } = {},
 ): Promise<void> {
   await withOrgCore(ctx, async (tx) => {
-    // Authority-only writer: the org authority lock (never the stock gate), so an absent row cannot flip mid-correction.
-    await lockNavigationPolicy(tx, ctx.tenantId);
+    if (options.requireOrganizationAdministrator) {
+      if (!ctx.profileId) throw error(403, 'Organization administrator required');
+      // The authority bridge acquires its locks in Stock → organization order.
+      // Check current membership and restrictions before accepting the switch write.
+      const authority = await resolveFreshOperatorCapabilitiesForWriteInTransaction(
+        tx,
+        ctx.tenantId,
+        ctx.profileId,
+      ).catch((cause: unknown) => {
+        if (
+          cause instanceof OperatorAuthorityError &&
+          (cause.code === 'operator_principal_inactive' || cause.code === 'operator_scope_invalid')
+        ) {
+          throw error(403, 'Organization administrator required');
+        }
+        throw cause;
+      });
+      if (
+        (authority.membershipRole !== 'owner' && authority.membershipRole !== 'admin') ||
+        !authority.capabilities.can('settings', 'manage')
+      ) {
+        throw error(403, 'Organization administrator with settings:manage required');
+      }
+    } else {
+      // Preserve the original navigation-policy lock for platform and internal callers.
+      await lockNavigationPolicy(tx, ctx.tenantId);
+    }
     await tx
       .insert(appModules)
       .values({ orgId: ctx.tenantId, moduleId, enabled, updatedAt: new Date() })
