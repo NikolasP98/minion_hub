@@ -137,7 +137,7 @@ afterAll(async () => {
 describe('periodic physical counts against native PostgreSQL', () => {
   it('a failed core projection rolls back and retry creates one occurrence and notice', async () => {
     const p = await createCountSchedule(ctx(), plan());
-    await owner.unsafe(`create function qc_fail_count_notice() returns trigger language plpgsql as $$begin raise exception 'synthetic_projection_unavailable';end$$;
+    await owner.unsafe(`create function qc_fail_count_notice() returns trigger language plpgsql as $$begin raise exception 'synthetic_projection_unavailable';end;$$;
       create trigger qc_fail_count_notice before insert on app_notifications for each row execute function qc_fail_count_notice()`);
     try {
       await expect(reconcilePhysicalCounts(ctx(), at)).rejects.toThrow();
@@ -160,6 +160,23 @@ describe('periodic physical counts against native PostgreSQL', () => {
       await owner`select id from stk_count_occurrences where schedule_id=${p.id}`,
     ).toHaveLength(1);
     expect(await owner`select id from app_notifications`).toHaveLength(1);
+    const [opened] = await owner`select id from stk_count_occurrences where schedule_id=${p.id}`;
+    await owner.unsafe(`create function qc_fail_count_resolution() returns trigger language plpgsql as $$begin raise exception 'synthetic_resolution_unavailable';end;$$;
+      create trigger qc_fail_count_resolution before update on app_notifications for each row execute function qc_fail_count_resolution()`);
+    try {
+      await expect(observe(opened.id)).rejects.toThrow();
+      expect((await getCountOccurrence(ctx(), opened.id)).confirmed_at).toBeNull();
+      expect(
+        (await owner`select next_due_at from stk_count_schedules where id=${p.id}`)[0].next_due_at,
+      ).toEqual(at);
+      expect((await owner`select resolved_at from app_notifications`)[0].resolved_at).toBeNull();
+    } finally {
+      await owner.unsafe(
+        'drop trigger qc_fail_count_resolution on app_notifications;drop function qc_fail_count_resolution()',
+      );
+    }
+    expect((await observe(opened.id)).confirmed_by).toBe(person);
+    expect((await owner`select resolved_at from app_notifications`)[0].resolved_at).not.toBeNull();
   });
 
   it('concurrent and duplicate ticks create one occurrence and one shared notice', async () => {

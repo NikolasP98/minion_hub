@@ -55,13 +55,13 @@ export async function seed(ctx: SeedContext): Promise<void> {
     await sql`insert into stk_warehouses(id,org_id,name) values(${warehouse},${org},'Synthetic count warehouse') on conflict(id) do nothing`;
     await sql`insert into stk_items(id,org_id,code,name,uom) values(${item},${org},${`COUNT-${suffix}`},'Synthetic count item','unit') on conflict(id) do nothing`;
     await sql`insert into stk_count_schedules(id,org_id,warehouse_id,name,item_ids,interval_days,next_due_at,created_by)
-      values(${schedule},${org},${warehouse},'Synthetic periodic count',${JSON.stringify([item])}::jsonb,7,${now.toISOString()},${userId('tenancy.user.counts-two-orgs')}) on conflict(id) do nothing`;
+      values(${schedule},${org},${warehouse},'Synthetic periodic count',${sql.json([item])}::jsonb,7,${now.toISOString()},${userId('tenancy.user.counts-two-orgs')}) on conflict(id) do nothing`;
     register(`stock.periodic.schedule.${suffix}`, {
       table: 'stk_count_schedules',
       where: { id: schedule },
     });
     if (suffix === 'a') {
-      const lines = JSON.stringify([
+      const lines = [
         {
           itemId: item,
           name: 'Synthetic count item',
@@ -69,9 +69,9 @@ export async function seed(ctx: SeedContext): Promise<void> {
           systemQty: '0',
           countedQty: null,
         },
-      ]);
+      ];
       await sql`insert into stk_count_occurrences(id,org_id,schedule_id,warehouse_id,due_at,opened_at,lines,alert_capability)
-        values(${STOCK_COUNT_CAPTURE_ID},${org},${schedule},${warehouse},${now.toISOString()},${now.toISOString()},${lines}::jsonb,'stock:edit') on conflict(id) do nothing`;
+        values(${STOCK_COUNT_CAPTURE_ID},${org},${schedule},${warehouse},${now.toISOString()},${now.toISOString()},${sql.json(lines)}::jsonb,'stock:edit') on conflict(id) do nothing`;
       register('stock.periodic.occurrence.a', {
         table: 'stk_count_occurrences',
         where: { id: STOCK_COUNT_CAPTURE_ID },

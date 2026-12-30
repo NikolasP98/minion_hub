@@ -15,6 +15,9 @@ const UUID = {
   ticket: '00000000-0000-4000-8000-000000000205',
   stockItem: '00000000-0000-4000-8000-000000000206',
   stockEntry: '00000000-0000-4000-8000-000000000207',
+  stockCount: '00000000-0000-4000-8000-000000000215',
+  stockCountSchedule: '00000000-0000-4000-8000-000000000216',
+  stockCountWarehouse: '00000000-0000-4000-8000-000000000217',
   metaConnection: '00000000-0000-4000-8000-000000000208',
   metaAsset: '00000000-0000-4000-8000-000000000209',
   metaPostInsight: '00000000-0000-4000-8000-000000000210',
@@ -71,6 +74,9 @@ const REQUIRED_SCHEMA: ReadonlyArray<readonly [table: string, columns: string]> 
   ],
   ['stk_items', 'id,org_id,code,name,uom,is_stock_item,valuation_method'],
   ['stk_entries', 'id,org_id,human_id,type,status,note,created_by'],
+  ['stk_warehouses', 'id,org_id,name'],
+  ['stk_count_schedules', 'id,org_id,warehouse_id,item_ids,interval_days,next_due_at,created_by'],
+  ['stk_count_occurrences', 'id,org_id,schedule_id,warehouse_id,due_at,opened_at,lines'],
   ['meta_connections', 'id,org_id,kind,fb_user_id,status,connected_by'],
   ['meta_assets', 'id,org_id,connection_id,kind,external_id,name,enabled'],
   [
@@ -186,7 +192,12 @@ async function provisionPersona(
 async function seedCoreRows(admin: SupabaseClient, ownerId: string): Promise<void> {
   const now = new Date().toISOString();
   const today = now.slice(0, 10);
-  const rows: Array<{ table: string; conflict?: string; row: Record<string, unknown> }> = [
+  const rows: Array<{
+    table: string;
+    conflict?: string;
+    ignoreDuplicates?: boolean;
+    row: Record<string, unknown>;
+  }> = [
     {
       table: 'brains',
       row: {
@@ -348,6 +359,47 @@ async function seedCoreRows(admin: SupabaseClient, ownerId: string): Promise<voi
       },
     },
     {
+      table: 'stk_warehouses',
+      row: { id: UUID.stockCountWarehouse, org_id: AUDIT_ORG_ID, name: 'Audit count warehouse' },
+    },
+    {
+      table: 'stk_count_schedules',
+      ignoreDuplicates: true,
+      row: {
+        id: UUID.stockCountSchedule,
+        org_id: AUDIT_ORG_ID,
+        warehouse_id: UUID.stockCountWarehouse,
+        name: 'Audit physical count',
+        item_ids: [UUID.stockItem],
+        interval_days: 30,
+        next_due_at: now,
+        created_by: ownerId,
+      },
+    },
+    {
+      table: 'stk_count_occurrences',
+      // Confirmed observations are immutable; seeding never rewrites an existing receipt.
+      ignoreDuplicates: true,
+      row: {
+        id: UUID.stockCount,
+        org_id: AUDIT_ORG_ID,
+        schedule_id: UUID.stockCountSchedule,
+        warehouse_id: UUID.stockCountWarehouse,
+        due_at: now,
+        opened_at: now,
+        alert_capability: 'stock:edit',
+        lines: [
+          {
+            itemId: UUID.stockItem,
+            name: 'UI Audit Item',
+            uom: 'unit',
+            systemQty: '0',
+            countedQty: null,
+          },
+        ],
+      },
+    },
+    {
       table: 'meta_connections',
       row: {
         id: UUID.metaConnection,
@@ -459,7 +511,12 @@ async function seedCoreRows(admin: SupabaseClient, ownerId: string): Promise<voi
   for (const fixture of rows) {
     await must(
       `fixture table ${fixture.table}`,
-      admin.from(fixture.table).upsert(fixture.row, { onConflict: fixture.conflict ?? 'id' }),
+      admin
+        .from(fixture.table)
+        .upsert(fixture.row, {
+          onConflict: fixture.conflict ?? 'id',
+          ignoreDuplicates: fixture.ignoreDuplicates ?? false,
+        }),
     );
   }
 }
@@ -499,6 +556,7 @@ function dynamicFixtures() {
       'ui-audit-campaign',
     ),
     one('social-post-detail', '/socials/posts/[postId]', 'postId', 'ui-audit-post'),
+    one('stock-count-detail', '/stock/counts/[id]', 'id', UUID.stockCount),
     one('stock-entry-detail', '/stock/entries/[id]', 'id', UUID.stockEntry),
     one('stock-item-detail', '/stock/items/[id]', 'id', UUID.stockItem),
     one('support-ticket-detail', '/support/[id]', 'id', UUID.ticket),
