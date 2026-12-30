@@ -36,6 +36,8 @@ const migration = (name: string) =>
   readFileSync(new URL(`../../../supabase/migrations/${name}`, import.meta.url), 'utf8');
 let fixture: Awaited<ReturnType<typeof openDisposablePostgres>>;
 let owner: postgres.Sql;
+let childName: string;
+let childUrl: string;
 let client: postgres.Sql;
 let db: ReturnType<typeof drizzle>;
 const org = randomUUID(),
@@ -72,11 +74,16 @@ async function observe(id: string, quantity = '9') {
 }
 beforeAll(async () => {
   fixture = await openDisposablePostgres();
-  owner = fixture.owner;
+  childName = `minion_qc_stock_count_${randomUUID().replace(/-/g, '')}`;
+  await fixture.owner.unsafe(`create database ${childName}`);
+  await fixture.owner.unsafe(`comment on database ${childName} is 'minion-360-disposable:v1'`);
+  const url = new URL(process.env.MINION_QC_DATABASE_URL!);
+  url.pathname = '/' + childName;
+  childUrl = url.href;
+  owner = postgres(childUrl, { max: 1, prepare: false });
   // This fixture database is independently owned, marked and loopback-only; no shared QA tables.
   await owner.unsafe(`
-    drop schema public cascade;create schema public;
-    do $$ begin if not exists(select 1 from pg_roles where rolname='app_ledger') then create role app_ledger nologin;end if;end $$;
+    do $$ begin if not exists(select 1 from pg_roles where rolname='app_ledger') then create role app_ledger nologin noinherit nosuperuser nobypassrls;end if;end $$;
     grant usage on schema public to app_ledger;
     create table organizations(id uuid primary key,status text,role_model text,default_role_key text);
     create table profiles(id uuid primary key,deletion_pending boolean default false);
@@ -99,11 +106,13 @@ beforeAll(async () => {
   await owner`insert into stk_warehouses values(${wh},${org},'Synthetic A',null),(${otherWh},${other},'Synthetic B',null)`;
   await owner`insert into stk_items(id,org_id,name,uom) values(${item},${org},'Synthetic item A','unit'),(${otherItem},${other},'Synthetic item B','unit')`;
   await owner`insert into stk_bins values(${org},${item},${wh},10)`;
-  client = postgres(process.env.MINION_QC_DATABASE_URL!, { max: 5, prepare: false });
+  client = postgres(childUrl, { max: 5, prepare: false });
   db = drizzle(client);
 }, 30000);
 afterAll(async () => {
   await client?.end();
+  await owner?.end();
+  if (childName) await fixture.owner.unsafe(`drop database if exists ${childName} with (force)`);
   await fixture?.close();
 });
 
