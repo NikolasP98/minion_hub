@@ -3,6 +3,7 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import type postgres from 'postgres';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
+const access = vi.hoisted(() => ({ stockView: true }));
 // Cache layers are network clients; the native fixture has none.
 vi.mock('@minion-stack/cache', () => ({
   cached: (_key: unknown, _opts: unknown, fn: () => unknown) => fn(),
@@ -23,12 +24,13 @@ vi.mock('../../routes/api/gateway/_shared/action-auth', () => ({
   requireAssistantCapability: async (locals: { ctx: { profileId: string } }) => ({
     ctx: locals.ctx,
     principalId: locals.ctx.profileId,
+    capabilities: { can: () => access.stockView },
   }),
   agentActor: async (id: string) => ({ id, name: 'Agent' }),
 }));
 vi.mock('$server/services/modules.service', () => ({ isModuleEnabled: async () => true }));
 vi.mock('$server/services/rbac.service', () => ({
-  hasOrgCapability: async () => true,
+  hasOrgCapability: async () => access.stockView,
   shouldMaskSensitive: async () => false,
 }));
 
@@ -1082,6 +1084,41 @@ describe('complete a whole visit against PostgreSQL', () => {
     expect(all.map((f) => [f.status, f.openItems])).toEqual(w.ids.map(() => ['completed', []]));
     expect(await binQty(w)).toBe(5 - qty);
   });
+
+  it.each([
+    ['the first service first', false],
+    ['the follow-up first', true],
+  ])('a follow-up charged by its own line keeps its own unit: %s', async (_case, followUpFirst) => {
+    const w = await sharedSale(2);
+    await owner`insert into public.pos_ticket_lines(org_id,ticket_id,kind,fin_product_id,booking_id,description,qty,unit_price,total)
+      select org_id, ticket_id, kind, fin_product_id, ${w.ids[2]}, 'Lips A again', 1, unit_price, unit_price
+      from public.pos_ticket_lines where booking_id = ${w.ids[0]}`;
+    const ids = followUpFirst ? w.ids.toReversed() : w.ids;
+    const res = await postVisit(w, confirmed(await servicesOf(w, ids)));
+    expect(res.status).toBe(200);
+    expect(await binQty(w)).toBe(2); // 5 - 3 sold
+  });
+
+  it.each([
+    ['the first service first', false],
+    ['the follow-up first', true],
+  ])(
+    'a service without a reservation, confirmed without rows, leaves its units to the follow-up: %s',
+    async (_case, followUpFirst) => {
+      const w = await sharedSale(2);
+      await owner`delete from public.stk_accruals where source_id = ${w.ids[0]}`;
+      const ids = followUpFirst ? w.ids.toReversed() : w.ids;
+      access.stockView = false; // this person sees no rows, so none are sent
+      try {
+        const services = await servicesOf(w, ids);
+        expect(services.map((s) => s.lines)).toEqual([null, null, null]);
+        expect((await postVisit(w, services)).status).toBe(200);
+      } finally {
+        access.stockView = true;
+      }
+      expect(await binQty(w)).toBe(3); // 5 - 2 sold
+    },
+  );
 
   it('fewer on the shelf than sold: the visit completes, names the service and proposes no more', async () => {
     const w = await sharedSale(2);

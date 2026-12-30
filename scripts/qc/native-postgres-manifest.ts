@@ -868,7 +868,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/booking-completion.sql.integration.test.ts',
-      minimumAssertions: 38,
+      minimumAssertions: 42,
       exactAssertions: true,
       requiredBehaviors: [
         'booking completion freshness against PostgreSQL old dialog after a service correction: 409 completion_stale, no status, log, draft, release or ledger',
@@ -908,6 +908,10 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'complete a whole visit against PostgreSQL services sharing one sale deduct it once: 2 sold, as proposed without rows',
         'complete a whole visit against PostgreSQL services sharing one sale deduct it once: 2 sold, the follow-up first',
         'complete a whole visit against PostgreSQL services sharing one sale deduct it once: 1 sold, as proposed without rows',
+        'complete a whole visit against PostgreSQL a follow-up charged by its own line keeps its own unit: the first service first',
+        'complete a whole visit against PostgreSQL a follow-up charged by its own line keeps its own unit: the follow-up first',
+        'complete a whole visit against PostgreSQL a service without a reservation, confirmed without rows, leaves its units to the follow-up: the first service first',
+        'complete a whole visit against PostgreSQL a service without a reservation, confirmed without rows, leaves its units to the follow-up: the follow-up first',
         'complete a whole visit against PostgreSQL fewer on the shelf than sold: the visit completes, names the service and proposes no more',
       ],
     },

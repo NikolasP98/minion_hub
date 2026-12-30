@@ -266,14 +266,17 @@ async function completionFactsInTx(
   };
 }
 
-/** The rows a service will issue as proposed; none when its movement exists or left with the sale. */
-function plannedUse(f: CompletionFacts): PlannedUse[] {
+/**
+ * What a service will issue as proposed; none when its movement exists or left with the sale.
+ * Recipe rows without a reservation are issued only when the person sees and sends rows.
+ */
+function plannedUse(f: CompletionFacts, withRows: boolean): PlannedUse[] {
   if (f.entry || f.saleMark) return [];
   const reserved = new Set(f.open.map((a) => a.itemId));
   return [
     ...f.open.map((a) => ({ itemId: a.itemId, qty: Number(a.qtyConsumption) })),
     ...f.defaults
-      .filter((d) => !reserved.has(d.itemId))
+      .filter((d) => withRows && !reserved.has(d.itemId))
       .map((d) => ({ itemId: d.itemId, qty: Number(d.qtyPerUnit) })),
   ].map((row) => ({ bookingId: f.booking.id, ...row }));
 }
@@ -334,7 +337,7 @@ export function previewCompletion(
     const planned: PlannedUse[] = [];
     for (const id of opts.after ?? []) {
       const earlier = await completionFactsInTx(tx, ctx, id, false, planned);
-      if (earlier) planned.push(...plannedUse(earlier));
+      if (earlier) planned.push(...plannedUse(earlier, opts.stockRows));
     }
     const f = await completionFactsInTx(tx, ctx, bookingId, false, planned);
     if (!f) return null;
@@ -454,7 +457,7 @@ export function completeBookings(
     for (const input of inputs) {
       const f = await step(input, () => confirmedFactsInTx(tx, ctx, input, visit, planned));
       facts.set(input, f);
-      if (f) planned.push(...plannedUse(f));
+      if (f) planned.push(...plannedUse(f, input.lines != null));
     }
     const results: (RealizeResult | null)[] = [];
     for (const input of inputs) {

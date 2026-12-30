@@ -10,7 +10,7 @@
  * follow-ups that name it (`metadata.followUpOf.lineId`). A second appointment
  * with neither link cannot be told apart from an unrelated one.
  */
-import { and, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne, notExists, or, sql } from 'drizzle-orm';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import type { CoreTx } from '$server/db/with-org-core';
 import { posTicketLines, posTickets } from '$server/db/pg-pos-schema';
@@ -52,21 +52,22 @@ async function soldUnitsInTx(
     .limit(1);
   const followed = own?.lineId && UUID.test(own.lineId) ? own.lineId : null;
   // Instalments pay a plan and a package session is one unit by definition: both keep the default.
+  const countedLine = and(
+    eq(posTicketLines.orgId, orgId),
+    eq(posTicketLines.kind, 'service'),
+    eq(posTicketLines.finProductId, booking.productId),
+    isNull(posTicketLines.planId),
+    isNull(posTicketLines.redemptionId),
+    eq(posTickets.status, 'submitted'),
+  );
+  const lineTicket = and(eq(posTickets.id, posTicketLines.ticketId), eq(posTickets.orgId, orgId));
   const sold = await tx
     .select({ line: posTicketLines, stockEntryId: posTickets.stockEntryId })
     .from(posTicketLines)
-    .innerJoin(
-      posTickets,
-      and(eq(posTickets.id, posTicketLines.ticketId), eq(posTickets.orgId, orgId)),
-    )
+    .innerJoin(posTickets, lineTicket)
     .where(
       and(
-        eq(posTicketLines.orgId, orgId),
-        eq(posTicketLines.kind, 'service'),
-        eq(posTicketLines.finProductId, booking.productId),
-        isNull(posTicketLines.planId),
-        isNull(posTicketLines.redemptionId),
-        eq(posTickets.status, 'submitted'),
+        countedLine,
         or(
           eq(posTicketLines.bookingId, booking.id),
           followed ? eq(posTicketLines.id, followed) : undefined,
@@ -85,9 +86,19 @@ async function soldUnitsInTx(
     eq(schedBookings.productId, booking.productId),
     or(
       others.length ? inArray(schedBookings.id, others) : undefined,
-      inArray(
-        followedLine,
-        lines.map((s) => s.line.id),
+      and(
+        inArray(
+          followedLine,
+          lines.map((s) => s.line.id),
+        ),
+        // A follow-up charged by its own line uses that sale, not this one.
+        notExists(
+          tx
+            .select({ id: posTicketLines.id })
+            .from(posTicketLines)
+            .innerJoin(posTickets, lineTicket)
+            .where(and(countedLine, eq(posTicketLines.bookingId, schedBookings.id))),
+        ),
       ),
     ),
   );
