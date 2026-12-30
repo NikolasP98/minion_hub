@@ -44,6 +44,7 @@ import {
   findResumableJobs,
   listEnabledSources,
 } from './finance-sync-jobs.service';
+import { insertNotifications } from './inbox/inbox.service';
 import { setModuleEnabled } from './modules.service';
 import { loadFinanceSettingsContributions } from '$server/modules/finance-settings.server';
 import { advanceJob } from './finance-sync.service';
@@ -163,6 +164,9 @@ describe.runIf(Boolean(databaseUrl))('org change history (spec 207 slice 1)', ()
       alter column created_at set default now(), alter column updated_at set default now(),
       alter column cancel_requested set default false, alter column processed set default 0`);
     await client!.unsafe(`create unique index on app_modules (org_id, module_id)`);
+    await client!.unsafe(
+      `create unique index on app_notifications (dedupe_key) where dedupe_key is not null`,
+    );
     await client!.unsafe(`create unique index on fin_sources (org_id, provider)`);
     await client!.unsafe(
       `create unique index on fin_sync_jobs (org_id, provider) where status in ('queued', 'running')`,
@@ -796,6 +800,22 @@ describe.runIf(Boolean(databaseUrl))('org change history (spec 207 slice 1)', ()
           }),
         ).toBeNull();
         await expect(enqueueJob(ctx(), 'susii')).rejects.toMatchObject({ status: 404 });
+        expect(
+          await insertNotifications(ctx(), [
+            {
+              scope: 'role',
+              orgId: owner,
+              capability: 'finance:manage',
+              kind: 'finance.sync_failed',
+              severity: 'critical',
+              title: 'Synthetic failure drafted before switch-off',
+              subjectType: 'fin_source',
+              subjectId: 'susii',
+              dedupeKey: 'stale-susii-notice',
+            },
+          ]),
+        ).toBe(0);
+
         expect(
           await client!`select provider_ref, shadowed from fin_invoices where org_id = ${owner}`,
         ).toEqual([{ provider_ref: 'sale-test', shadowed: false }]);
