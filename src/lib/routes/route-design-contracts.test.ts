@@ -28,6 +28,9 @@ import {
 } from '$server/ui-audit/route-contract-filesystem';
 
 const projectRoot = process.cwd();
+// The disposable Loans screens belong in the filesystem inventory but are not
+// registered Hub screens or production capture targets.
+const qaOnlyPatterns = new Set(['/home/loans-qa', '/home/loans-qa/[id]']);
 
 describe('route design contracts', () => {
   it('retains the existing Appearance settings surface without adding another page', () => {
@@ -44,20 +47,24 @@ describe('route design contracts', () => {
     ).toHaveLength(1);
   });
   it('covers the complete filesystem inventory with valid metadata', () => {
-    const endpoints = discoverPageEndpoints(projectRoot);
+    const patterns = discoverPageEndpoints(projectRoot).map((endpoint) => endpoint.pattern);
+    expect(new Set(patterns.filter((pattern) => qaOnlyPatterns.has(pattern)))).toEqual(
+      qaOnlyPatterns,
+    );
+    const endpoints = patterns.filter((pattern) => !qaOnlyPatterns.has(pattern));
     expect(endpoints).toHaveLength(ROUTE_CONTRACT_EXPECTATIONS.endpoints);
     expect(ROUTE_DESIGN_MANIFEST).toHaveLength(ROUTE_CONTRACT_EXPECTATIONS.endpoints);
     expect(SCREEN_DESIGN_MANIFEST).toHaveLength(ROUTE_CONTRACT_EXPECTATIONS.screens);
     expect(REDIRECT_DESIGN_MANIFEST).toHaveLength(ROUTE_CONTRACT_EXPECTATIONS.redirects);
     expect(CAPTURE_FIXTURE_IDS).toHaveLength(ROUTE_CONTRACT_EXPECTATIONS.fixtures);
     expect(validateRouteDesignManifest()).toEqual([]);
-    expect(validateFilesystemRouteCoverage(endpoints.map((endpoint) => endpoint.pattern))).toEqual(
-      [],
-    );
+    expect(validateFilesystemRouteCoverage(endpoints)).toEqual([]);
   });
 
   it('detects filesystem routes that are not registered', () => {
-    const patterns = discoverPageEndpoints(projectRoot).map((endpoint) => endpoint.pattern);
+    const patterns = discoverPageEndpoints(projectRoot)
+      .map((endpoint) => endpoint.pattern)
+      .filter((pattern) => !qaOnlyPatterns.has(pattern));
     const issues = validateFilesystemRouteCoverage([...patterns, '/audit/unregistered']);
     expect(issues).toContainEqual(
       expect.objectContaining({ code: 'filesystem.unregistered', subject: '/audit/unregistered' }),

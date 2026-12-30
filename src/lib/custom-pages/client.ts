@@ -12,6 +12,7 @@ export class CustomPageClientError extends Error {
   constructor(
     readonly code: string,
     readonly field?: string,
+    readonly status?: number,
   ) {
     super(code);
   }
@@ -41,6 +42,7 @@ export async function sendPageCommand(
             ? 'not_found'
             : 'request_failed',
       parsed.success ? parsed.data.field : undefined,
+      response.status,
     );
   }
   const parsed = result.safeParse(raw);

@@ -184,6 +184,7 @@ describe('(app)/+layout.server load', () => {
       brainAgentIds: [],
       tableConfig: {},
       navConfig: { version: 1, sections: [], builtinSections: {}, builtin: {} },
+      qaLoansLink: null,
       // The guard did not run for this request: full catalog, as before plans existed (spec 043).
       entitlements: { plan: 'base', features: ['ai', 'ai.chat', 'ai.proactive', 'marketplace'] },
       whatsappActive: true,

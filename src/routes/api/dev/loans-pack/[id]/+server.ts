@@ -3,12 +3,14 @@ import { pageCommand } from '$lib/custom-pages/document';
 import { dispatchPageCommand, PageCommandError } from '$server/custom-pages/commands';
 import { readPageCommand } from '$server/custom-pages/read-command';
 import { requireQaLoansPage } from '$server/custom-pages/qa-loans.service';
+import { requireDevBackend } from '$server/dev-backend';
 import type { RequestHandler } from './$types';
 
 const headers = { 'cache-control': 'private, no-store' };
 
 export const POST: RequestHandler = async ({ locals, url, params, request }) => {
   try {
+    requireDevBackend(locals);
     const { ctx, canReadFinance } = await requireQaLoansPage(locals, url, params.id);
     const parsed = pageCommand.safeParse(await readPageCommand(request));
     if (!parsed.success || parsed.data.kind !== 'load')

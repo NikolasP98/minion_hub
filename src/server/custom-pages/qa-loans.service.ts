@@ -15,7 +15,7 @@ import { shellCtx } from '$server/auth/dataset-ctx';
 import { getOrgTransactionDb } from '$server/db/pg-client';
 import { appNavConfig } from '$server/db/pg-schema/nav-config';
 import { withOrgCore, withOrgCoreTransaction, type CoreTx } from '$server/db/with-org-core';
-import { isDevQaLoginAvailable } from '$server/dev-backend';
+import { isLoopbackRequestUrl } from '$server/dev-backend';
 import { lockNavigationPolicy } from '$server/services/nav-policy-lock';
 import { resolveFreshCapabilitiesReadOnlyInTransaction } from '$server/services/rbac.service';
 import { isSimulating } from '$server/auth/effective-authority';
@@ -39,16 +39,25 @@ interface Install extends Record<string, unknown> {
   approved_by: string;
   approved_at: Date;
   revoked_at: Date | null;
+  offered_version: string | null;
+  offered_digest: string | null;
 }
 
 const navKey = 'home';
 
+export function isQaLoansFixtureBackend(locals: App.Locals): boolean {
+  return (
+    locals.backend === 'dev' &&
+    new URL(process.env.SUPABASE_DB_URL ?? 'http://localhost').pathname === '/loans_pack_qa'
+  );
+}
+
 export function qaLoansAvailable(locals: App.Locals, url: URL): boolean {
   return (
     process.env.HUB_QA_LOANS_PACK === '1' &&
-    isDevQaLoginAvailable(locals, url) &&
     !customPagesEnabled() &&
-    new URL(process.env.SUPABASE_DB_URL ?? 'http://localhost').pathname === '/loans_pack_qa'
+    isQaLoansFixtureBackend(locals) &&
+    isLoopbackRequestUrl(url)
   );
 }
 
@@ -68,7 +77,8 @@ export function withoutQaLoansEntries(config: NavConfig): NavConfig {
 // Off service after their runtime contracts land (Feature #2021, Hub Task #1727).
 async function readInstall(tx: CoreTx, ctx: CoreCtx): Promise<Install | undefined> {
   const [row] = await tx.execute<Install>(sql`
-    select page_id::text, nav_id, visibility, version, digest, approved_by, approved_at, revoked_at
+    select page_id::text, nav_id, visibility, version, digest, approved_by, approved_at, revoked_at,
+           offered_version, offered_digest
     from loans_fixture.installs where org_id = ${ctx.tenantId} and module_id = ${QA_LOANS_MODULE}
   `);
   return row;
@@ -82,10 +92,32 @@ async function readMenu(tx: CoreTx, orgId: string): Promise<NavConfig> {
   return normalizeNavConfig(row?.value);
 }
 
+/** Keep the installed entry and its grant key when replacing the editable menu under its lock. */
+export async function preserveQaLoansEntry(tx: CoreTx, ctx: CoreCtx, config: NavConfig) {
+  const current = await readMenu(tx, ctx.tenantId);
+  if (withoutQaLoansEntries(current) === current) return config;
+  const install = await readInstall(tx, ctx);
+  const entry = current.builtinSections[navKey]?.find((page) => page.id === install?.nav_id);
+  if (!install || !entry || entry.target !== QA_LOANS_PATH + '/' + install.page_id)
+    error(409, 'The pack menu changed.');
+  const pages = config.builtinSections[navKey] ?? [];
+  if (pages.length >= NAV_LIMITS.pages) error(409, 'The menu is full.');
+  if (
+    config.sections.some((section) => section.id === entry.id) ||
+    navPageKeys(config).some((page) => page.key === 'page:' + entry.id)
+  )
+    error(409, 'A menu ID is already in use.');
+  return { ...config, builtinSections: { ...config.builtinSections, [navKey]: [...pages, entry] } };
+}
+
 export async function readQaLoansOffer(ctx: CoreCtx) {
   const install = await withOrgCore(ctx, (tx) => readInstall(tx, ctx));
   return {
     release: QA_LOANS_RELEASE,
+    offeredRelease:
+      install && install.offered_version !== null && install.offered_digest !== null
+        ? { version: install.offered_version, digest: install.offered_digest }
+        : null,
     visibility: install?.visibility ?? null,
     supported: !!install && isSupportedQaLoansRelease(install),
   };

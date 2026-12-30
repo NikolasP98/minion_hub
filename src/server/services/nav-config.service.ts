@@ -5,6 +5,7 @@ import { withOrgCore, withOrgCoreTransaction } from '$server/db/with-org-core';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { appNavConfig } from '$server/db/pg-schema/nav-config';
 import { normalizeNavConfig, navPageKeys, type NavConfig } from '$lib/nav/custom-sections';
+import { preserveQaLoansEntry } from '$server/custom-pages/qa-loans.service';
 import { lockNavigationPolicy } from './nav-policy-lock';
 
 /**
@@ -30,27 +31,33 @@ export async function readNavConfig(ctx: CoreCtx): Promise<NavConfig> {
 }
 
 /** Replace and prune atomically under the same lock as contextual/legacy policy writes. */
-export async function writeNavConfig(ctx: CoreCtx, config: NavConfig): Promise<NavConfig> {
+export async function writeNavConfig(
+  ctx: CoreCtx,
+  config: NavConfig,
+  keepQaLoansEntry = false,
+): Promise<NavConfig> {
   // TODO(handoff): use getOrgTransactionDb(ctx.db).transaction here (pg-pool.ts requires the RLS client for SET LOCAL).
   await ctx.db.transaction(async (tx) => {
     await lockNavigationPolicy(tx, ctx.tenantId);
     // Preserve non-bypass RLS on the navigation document while the privileged
     // outer transaction serializes catalog/policy administration. Both phases
     // commit together; nested scope restoration is owned by the shared helper.
-    await withOrgCoreTransaction(ctx, tx, async (scoped) => {
+    const stored = await withOrgCoreTransaction(ctx, tx, async (scoped) => {
+      const next = keepQaLoansEntry ? await preserveQaLoansEntry(scoped, ctx, config) : config;
       await scoped
         .insert(appNavConfig)
-        .values({ orgId: ctx.tenantId, value: config })
+        .values({ orgId: ctx.tenantId, value: next })
         .onConflictDoUpdate({
           target: appNavConfig.orgId,
-          set: { value: config, updatedAt: new Date() },
+          set: { value: next, updatedAt: new Date() },
         });
+      return next;
     });
     const { pruneRemovedNavigationPolicies, assertOrganizationAccessRecoverableDrizzle } =
       await import('./section-access.service');
     await pruneRemovedNavigationPolicies(tx, ctx, [
-      ...navPageKeys(config).map((page) => page.key),
-      ...config.sections.map((section) => `section:${section.id}`),
+      ...navPageKeys(stored).map((page) => page.key),
+      ...stored.sections.map((section) => `section:${section.id}`),
     ]);
     await assertOrganizationAccessRecoverableDrizzle(tx, ctx.tenantId);
   });

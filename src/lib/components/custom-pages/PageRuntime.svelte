@@ -62,7 +62,9 @@
       if (ac.signal.aborted) return;
       if (
         e instanceof CustomPageClientError &&
-        ['dataset_forbidden', 'forbidden', 'not_found', 'revision_conflict'].includes(e.code)
+        (e.status === 401 ||
+          e.status === 403 ||
+          ['dataset_forbidden', 'forbidden', 'not_found', 'revision_conflict'].includes(e.code))
       )
         rows.delete(tableId);
       failures.set(

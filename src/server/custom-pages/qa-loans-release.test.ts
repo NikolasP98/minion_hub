@@ -10,9 +10,8 @@ describe('local Loans pack admission', () => {
     revoked_at: null,
   };
 
-  it('serves an exact approved release while a later offer waits', () => {
-    const waiting = { ...approved, offered: { version: '2', digest: 'new-offer' } };
-    expect(isApprovedQaLoansInstall(waiting)).toBe(true);
+  it('serves the supported release with explicit approval', () => {
+    expect(isApprovedQaLoansInstall(approved)).toBe(true);
   });
 
   it.each([

@@ -24,10 +24,15 @@ create table loans_fixture.installs (
   revoked_at timestamptz,
   installed_by uuid not null,
   installed_at timestamptz not null default now(),
+  offered_version text,
+  offered_digest text check (offered_digest ~ '^[0-9a-f]{64}$'),
+  check ((offered_version is null) = (offered_digest is null)),
   primary key (org_id, module_id)
 );
 revoke all on loans_fixture.installs from public, anon, authenticated, service_role;
-grant select, insert on loans_fixture.installs to app_ledger;
+grant select on loans_fixture.installs to app_ledger;
+grant insert (org_id, module_id, page_id, nav_id, visibility, version, digest, approved_by, installed_by)
+  on loans_fixture.installs to app_ledger;
 grant update (visibility) on loans_fixture.installs to app_ledger;
 alter table loans_fixture.installs enable row level security;
 alter table loans_fixture.installs force row level security;
