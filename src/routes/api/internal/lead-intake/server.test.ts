@@ -181,31 +181,49 @@ describe('marketing contact intake against disposable PostgreSQL', () => {
     expect(identities.rows).toEqual([{ channel: 'email', external_id: firstLead.email }]);
   });
 
-  it('matches repeated email case-insensitively and appends the new message', async () => {
+  it('matches repeated email case-insensitively and keeps submitted changes in the note only', async () => {
     const email = 'repeat@example.test';
+    const followUp = {
+      name: 'Changed Name',
+      phone: '+51 987 654 320',
+      company: 'Changed Studio',
+      message: 'One follow-up.',
+    };
     await expectSaved(await submit({ ...firstLead, email, phone: '' }));
     await expectSaved(
       await submit({
         ...firstLead,
+        ...followUp,
         email: email.toUpperCase(),
-        name: 'Changed Name',
-        message: 'One follow-up.',
       }),
     );
     const { rows } = await client.query(
       `
-      select c.display_name, count(a.id)::int as entries
+      select c.display_name, c.custom_fields, count(a.id)::int as entries
       from crm_contacts c join crm_activities a on a.contact_id = c.id
       where c.org_id = $1 and c.custom_fields->>'email' = $2
       group by c.id
     `,
       [org, email],
     );
-    expect(rows).toEqual([{ display_name: firstLead.name, entries: 2 }]);
-    expect(
-      (await client.query("select body from crm_activities where body like '%One follow-up.%'"))
-        .rows,
-    ).toHaveLength(1);
+    expect(rows).toEqual([
+      {
+        display_name: firstLead.name,
+        custom_fields: { email, company: firstLead.company },
+        entries: 2,
+      },
+    ]);
+    const { rows: notes } = await client.query<{ body: string }>(
+      `
+      select a.body from crm_activities a join crm_contacts c on c.id = a.contact_id
+      where c.org_id = $1 and c.custom_fields->>'email' = $2 and a.body like $3
+    `,
+      [org, email, '%' + followUp.message + '%'],
+    );
+    expect(notes).toHaveLength(1);
+    expect(notes[0].body).toContain('Submitted name: ' + followUp.name);
+    expect(notes[0].body).toContain('Submitted phone: ' + followUp.phone);
+    expect(notes[0].body).toContain('Submitted company: ' + followUp.company);
   });
 
   it('preserves the full established contact row and its identities on an email match', async () => {

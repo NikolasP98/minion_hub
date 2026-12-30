@@ -116,14 +116,19 @@ export async function saveSiteLead(orgId: string, lead: SiteLead): Promise<boole
     }
 
     const label = 'Contact form submission from the website (unverified)';
-    const submittedPhone = lead.phone && !phone ? `Submitted phone: ${lead.phone}` : '';
+    const submittedName = created ? '' : `Submitted name: ${lead.name}`;
+    const submittedPhone =
+      lead.phone && (!created || !phone) ? `Submitted phone: ${lead.phone}` : '';
+    const submittedCompany = !created && lead.company ? `Submitted company: ${lead.company}` : '';
     const [activity] = await tx
       .insert(crmActivities)
       .values({
         orgId,
         contactId,
         kind: 'note',
-        body: [label, lead.message, submittedPhone].filter(Boolean).join('\n\n'),
+        body: [label, lead.message, submittedName, submittedPhone, submittedCompany]
+          .filter(Boolean)
+          .join('\n\n'),
         data: { source },
       })
       .returning({ id: crmActivities.id });

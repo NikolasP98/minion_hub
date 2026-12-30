@@ -45,6 +45,7 @@ describe('kindLabel', () => {
       'pos.sunat_pending',
       'crm.dni_pending',
       'crm.birthday',
+      'crm.site_contact_form',
       'daily.feed',
       'app.update',
     ]) {
