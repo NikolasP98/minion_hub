@@ -74,6 +74,7 @@ async function requireDatasetView(
       'This module is switched off for this organization.',
       'dataset',
       404,
+      'module_disabled',
     );
   }
   if (!(await hasOrgCapability(locals, dataset.module, 'view'))) {

@@ -84,7 +84,12 @@ export const MAX_IN_VALUES = 100;
 export class SandboxQueryError extends Error {
   readonly field: string;
   readonly status: 400 | 403 | 404;
-  constructor(message: string, field: string, status: 400 | 403 | 404 = 400) {
+  constructor(
+    message: string,
+    field: string,
+    status: 400 | 403 | 404 = 400,
+    readonly code?: 'module_disabled',
+  ) {
     super(message);
     this.name = 'SandboxQueryError';
     this.field = field;

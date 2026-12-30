@@ -24,7 +24,12 @@
   let values = $state<Record<string, string | undefined>>({});
   const rows = new SvelteMap<string, RowResult>();
   const pending = new SvelteMap<string, AbortController>();
-  const failures = new SvelteMap<string, string>();
+  const failureMessage = {
+    dataset_forbidden: m.custom_pages_dataset_forbidden,
+    module_disabled: m.custom_pages_module_disabled,
+    read_failed: m.custom_pages_read_failed,
+  };
+  const failures = new SvelteMap<string, keyof typeof failureMessage>();
   let announcement = $state('');
 
   function exampleFor(table: PageTable): RowResult {
@@ -58,12 +63,12 @@
       rows.set(tableId, result.value);
       if (command.kind === 'invoke') announcement = m.custom_pages_refreshed();
     } catch (e) {
-      if (ac.signal.aborted) return;
+      if (ac.signal.aborted || expectedPage !== id || command.revision !== revision) return;
+      const code = e instanceof CustomPageClientError ? e.code : undefined;
+      if (code === 'module_disabled') rows.delete(tableId);
       failures.set(
         tableId,
-        e instanceof CustomPageClientError && e.code === 'dataset_forbidden'
-          ? m.custom_pages_dataset_forbidden()
-          : m.custom_pages_read_failed(),
+        code === 'dataset_forbidden' || code === 'module_disabled' ? code : 'read_failed',
       );
     } finally {
       if (pending.get(tableId) === ac) pending.delete(tableId);
@@ -146,8 +151,8 @@
           </p>
         {/if}
         {#if failure}
-          <p class="failure t-body" role="status">{failure}</p>
-          {#if !result}
+          <p class="failure t-body" role="status">{failureMessage[failure]()}</p>
+          {#if !result && failure !== 'module_disabled'}
             <Button size="sm" onclick={() => void load(component.id)}
               >{m.custom_pages_retry()}</Button
             >

@@ -45,6 +45,7 @@ function visitFunded(orgId: string, anchorId: SQL, anchorMeta: SQL): SQL {
 export const visitUnpaidRule: Rule = {
   key: 'visit.unpaid',
   toggleId: 'pos',
+  requires: ['scheduling'],
   async evaluate(ctx: CoreCtx, now: Date): Promise<RuleResult> {
     const orgId = ctx.tenantId;
     return withOrgCore(ctx, async (tx) => {

@@ -10,5 +10,7 @@ export interface RuleResult {
 export interface Rule {
   key: string;
   toggleId?: string;
+  /** Other module switches that must also be on. */
+  requires?: readonly string[];
   evaluate(ctx: CoreCtx, now: Date): Promise<RuleResult>;
 }

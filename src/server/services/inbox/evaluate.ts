@@ -34,7 +34,14 @@ async function evaluateOrg(ctx: CoreCtx, now: Date): Promise<EvaluateOrgResult> 
   try {
     const states = await listModuleStates(ctx);
     for (const rule of INBOX_RULES) {
-      if (rule.toggleId && states[rule.toggleId] === false) continue;
+      // TODO(handoff): Skipped rules leave open items visible. Hide them and their unread
+      // counts while off in the inbox follow-up from minion-meta#2017.
+      if (
+        (rule.toggleId && states[rule.toggleId] === false) ||
+        rule.requires?.some((id) => states[id] === false)
+      ) {
+        continue;
+      }
       try {
         const { upserts, resolve } = await rule.evaluate(ctx, now);
         // One transaction per rule; rows whose key already exists are skipped.

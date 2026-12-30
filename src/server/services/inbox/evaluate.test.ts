@@ -79,6 +79,24 @@ describe('evaluateInboxRules — per-org isolation', () => {
     expect(mocks.insertNotifications).toHaveBeenCalledTimes(1);
   });
 
+  it('stops evaluation when the switch read fails and continues with the next org', async () => {
+    mocks.getCoreDb.mockReturnValue(dbWithOrgRows([ORG_A, ORG_B]));
+    mocks.listModuleStates.mockRejectedValueOnce(new Error('switch read failed'));
+    mocks.rule.mockResolvedValue({ upserts: [], resolve: [] });
+    const now = new Date('2026-10-10T12:00:00Z');
+
+    expect(await evaluateInboxRules(now)).toMatchObject([
+      { orgId: ORG_A, ok: false, upserted: 0, resolved: 0, error: 'switch read failed' },
+      { orgId: ORG_B, ok: true },
+    ]);
+    expect(mocks.rule).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ tenantId: ORG_B }),
+      now,
+    );
+    expect(mocks.insertNotifications).not.toHaveBeenCalled();
+    expect(mocks.resolveByKeys).not.toHaveBeenCalled();
+  });
+
   it('resolves dedupe keys the rule reports as cleared', async () => {
     mocks.getCoreDb.mockReturnValue(dbWithOrgRows([ORG_A]));
     mocks.rule.mockResolvedValue({ upserts: [], resolve: ['stale-key'] });

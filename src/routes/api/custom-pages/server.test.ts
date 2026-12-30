@@ -224,14 +224,32 @@ describe('custom-page routes through actual storage/compiler functions', () => {
     expect(mocks.execute).toHaveBeenCalledTimes(1);
   });
 
-  it('returns a typed 404 for a table over a switched-off dataset', async () => {
-    mocks.execute.mockResolvedValue([]).mockResolvedValueOnce([saved]);
-    mocks.listModuleStates.mockResolvedValue({ finances: false, pos: false });
-    const response = await post({ kind: 'load', revision: 2, componentId: 'products' });
-    expect(response.status).toBe(404);
-    await expect(response.json()).resolves.toEqual({ error: 'module_disabled' });
-    // The first statement loads the page. The dataset query must never run.
+  it('keeps a shared table readable in one org and returns a typed 404 in another', async () => {
+    mocks.listModuleStates.mockImplementation(async ({ tenantId }: { tenantId: string }) => ({
+      finances: false,
+      pos: tenantId === 'fixture-a',
+    }));
+    mocks.execute
+      .mockResolvedValueOnce([saved])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ code: 'A-01', category: 'Supplies' }]);
+    const command = { kind: 'load', revision: 2, componentId: 'products' };
+    const allowed = await post(command);
+    expect(allowed.status).toBe(200);
+    await expect(allowed.json()).resolves.toMatchObject({
+      value: { rows: [{ code: 'A-01', category: 'Supplies' }] },
+    });
+    expect(sqlAt(2).params).toContain('fixture-a');
+
+    mocks.execute.mockClear();
+    mocks.execute.mockResolvedValueOnce([saved]);
+    mocks.ctx.mockResolvedValue({ db: {}, tenantId: 'fixture-b', profileId: actor.user.supabaseId });
+    const denied = await post(command);
+    expect(denied.status).toBe(404);
+    await expect(denied.json()).resolves.toEqual({ error: 'module_disabled' });
+    // The off org looks up its page but runs no dataset query.
     expect(mocks.execute).toHaveBeenCalledTimes(1);
+    expect(sqlAt(0).params).toContain('fixture-b');
   });
 
   it('rejects PII as a filter and masks permitted display fields for restricted viewers', async () => {
