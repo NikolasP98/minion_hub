@@ -16,7 +16,10 @@ vi.mock('$lib/access/can.svelte', () => ({ canAct: () => true, canViewPath: () =
 vi.mock('$lib/services/actions/context', () => ({ useActions: () => ({ runCommand: vi.fn() }) }));
 import PageBody from './PageBody.svelte';
 type Data = ComponentProps<typeof PageBody>['data'];
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 it('renders the authoritative confirmed quantity after another staff member confirms over a local draft', async () => {
   const occurrence = {
     id: 'count-a',
@@ -56,4 +59,32 @@ it('renders the authoritative confirmed quantity after another staff member conf
   expect(confirmed.value).toBe('7');
   expect(confirmed.disabled).toBe(true);
   expect(view.queryByRole('checkbox')).toBeNull();
+});
+
+it('retains milliseconds so the default observation time cannot precede a just-opened count', () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-30T10:00:00.950Z'));
+  const opened = new Date('2026-12-30T10:00:00.900Z');
+  const occurrence = {
+    id: 'count-now',
+    schedule_id: 'schedule-now',
+    warehouse_id: 'warehouse-now',
+    warehouse_name: 'Synthetic warehouse',
+    due_at: opened,
+    opened_at: opened,
+    revision: 1,
+    confirmed_at: null,
+    confirmed_by: null,
+    observed_at: null,
+    alert_capability: 'stock:edit' as const,
+    lines: [
+      { itemId: 'item-now', name: 'Synthetic item', uom: 'unit', systemQty: '0', countedQty: null },
+    ],
+  };
+  const view = render(PageBody, { data: { occurrence } as Data });
+  const field = view.container.querySelector('input[type="datetime-local"]') as HTMLInputElement;
+  expect(field).not.toBeNull();
+  const time = new Date(field.value).getTime();
+  expect(time).toBeGreaterThanOrEqual(opened.getTime());
+  expect(time).toBeLessThanOrEqual(Date.now());
 });

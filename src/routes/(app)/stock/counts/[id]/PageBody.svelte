@@ -95,7 +95,7 @@
         >{#snippet children(props)}<DateInput
             {...props}
             kind="datetime-local"
-            step="1"
+            step="0.001"
             bind:value={observedAt}
           />{/snippet}</FormField
       >
