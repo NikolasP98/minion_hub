@@ -69,8 +69,7 @@ async function resolveReaderScope(
 ): Promise<{ capabilityKeys: string[]; countVisible: boolean }> {
   if (!ctx.profileId) throw error(401, 'Authentication required');
   const keys = await listOrgCapabilityKeys(ctx.tenantId, ctx.profileId);
-  if (!keys.some((key) => key.startsWith('stock:')))
-    return { capabilityKeys: keys, countVisible: false };
+  // Refresh even an empty cache: a new role grant must make an existing count visible.
   const { resolveFreshOperatorCapabilitiesForWriteInTransaction } = await import('../rbac.service');
   let current: Awaited<ReturnType<typeof resolveFreshOperatorCapabilitiesForWriteInTransaction>>;
   try {

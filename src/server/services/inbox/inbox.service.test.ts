@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   listOrgCapabilityKeys: vi.fn(),
+  fresh: vi.fn(),
   selectResults: [] as unknown[][],
   insertValues: vi.fn(),
 }));
@@ -38,6 +39,7 @@ vi.mock('$server/db/with-org-core', () => ({
 }));
 vi.mock('$server/services/rbac.service', () => ({
   listOrgCapabilityKeys: mocks.listOrgCapabilityKeys,
+  resolveFreshOperatorCapabilitiesForWriteInTransaction: mocks.fresh,
 }));
 
 import { markRead } from './inbox.service';
@@ -48,6 +50,7 @@ const ctx = { tenantId: 'org-1', profileId: 'profile-1', db: {} } as CoreCtx;
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.listOrgCapabilityKeys.mockResolvedValue([]);
+  mocks.fresh.mockResolvedValue({ capabilities: { can: () => false } });
 });
 
 describe('markRead', () => {
@@ -80,4 +83,11 @@ describe('markRead', () => {
 
     await expect(markRead(ctx, 'missing-id')).rejects.toMatchObject({ status: 404 });
   });
+});
+
+it('refreshes newly granted Stock authority even when the capability cache contains no Stock keys', async () => {
+  mocks.selectResults = [[{ id: 'clicked-id', href: null }], []];
+  mocks.fresh.mockResolvedValue({ capabilities: { can: () => true } });
+  await markRead(ctx, 'clicked-id');
+  expect(mocks.fresh).toHaveBeenCalledWith(expect.anything(), 'org-1', 'profile-1');
 });

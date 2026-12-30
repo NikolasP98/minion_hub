@@ -20,10 +20,11 @@ vi.mock('$server/db/pg-client', () => ({
     throw new Error('No unscoped application pool in native test');
   },
 }));
+const cache = vi.hoisted(() => ({ stockKeys: ['stock:view', 'stock:edit', 'stock:manage'] }));
 vi.mock('./rbac.service', async (load) => ({
   ...(await load<typeof import('./rbac.service')>()),
   // Deliberately stale cache: the production reader must narrow these using fresh authority.
-  listOrgCapabilityKeys: async () => ['stock:view', 'stock:edit', 'stock:manage'],
+  listOrgCapabilityKeys: async () => cache.stockKeys,
 }));
 import {
   createCountSchedule,
@@ -111,6 +112,7 @@ beforeAll(async () => {
   db = drizzle(client);
 }, 30000);
 beforeEach(async () => {
+  cache.stockKeys = ['stock:view', 'stock:edit', 'stock:manage'];
   // Fixture-owner reset only; app_ledger has no TRUNCATE grant and confirmed receipts remain immutable.
   await owner.unsafe(
     'truncate stk_count_occurrences,stk_count_schedules,app_notification_reads,app_notifications',
@@ -248,6 +250,7 @@ describe('periodic physical counts against native PostgreSQL', () => {
     const [open] =
       await owner`select id from stk_count_occurrences where org_id=${org} and confirmed_at is null order by opened_at,id limit 1`;
     await expect(observe(open.id)).rejects.toMatchObject({ status: 403 });
+    cache.stockKeys = []; // A stale denied cache must not suppress a fresh role grant.
     await owner`update member_roles set role_key='staff' where org_id=${org} and profile_id=${person}`;
     expect(await unreadCount(ctx())).toBeGreaterThan(0);
     await expect(createCountSchedule(ctx(), plan())).rejects.toMatchObject({ status: 403 });
