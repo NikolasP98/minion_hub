@@ -70,6 +70,7 @@ export const MODULE_SUBRESOURCES: Readonly<Record<string, readonly SubResource[]
     { key: 'stock.items', label: 'Items', route: '/stock/items' },
     { key: 'stock.entries', label: 'Entries', route: '/stock/entries' },
     { key: 'stock.warehouses', label: 'Warehouses', route: '/stock/warehouses' },
+    { key: 'stock.counts', label: 'Physical counts', route: '/stock/counts' },
     { key: 'stock.commitments', label: 'Commitments', route: '/stock/commitments' },
   ],
   projects: [dashboard('projects', '/workforce')],

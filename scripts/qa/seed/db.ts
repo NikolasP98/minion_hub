@@ -133,6 +133,8 @@ export const SEEDED_TABLES: readonly string[] = [
   'stk_ledger',
   'stk_bins',
   'stk_accruals',
+  'stk_count_schedules',
+  'stk_count_occurrences',
   'stk_counts',
   'stk_count_lines',
   'fin_invoices',

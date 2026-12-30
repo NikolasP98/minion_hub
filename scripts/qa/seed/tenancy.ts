@@ -166,6 +166,12 @@ interface UserSpec {
 
 const USERS: UserSpec[] = [
   {
+    id: 'tenancy.user.counts-two-orgs',
+    systemRole: 'owner',
+    legacyRole: 'owner',
+    orgs: [ORG_BUSINESS, ORG_MODULES_OFF],
+  },
+  {
     id: 'tenancy.user.access-manager',
     systemRole: 'custom-qa-access',
     legacyRole: 'member',

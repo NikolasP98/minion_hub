@@ -806,6 +806,19 @@ export const NATIVE_POSTGRES_MANIFEST = {
   ],
   'qa-native': [
     {
+      file: 'src/server/services/stock-physical-counts.sql.integration.test.ts',
+      minimumAssertions: 7,
+      requiredBehaviors: [
+        'periodic physical counts against native PostgreSQL concurrent and duplicate ticks create one occurrence and one shared notice',
+        'periodic physical counts against native PostgreSQL movement during counting is retained and explicit confirmation resolves all readers without posting',
+        'periodic physical counts against native PostgreSQL an exact confirmation retry returns its immutable receipt while a changed retry conflicts',
+        'periodic physical counts against native PostgreSQL competing confirmation and tick cannot reopen the notice',
+        'periodic physical counts against native PostgreSQL Stock Off hides the feed and badge and restore reuses the same overdue occurrence',
+        'periodic physical counts against native PostgreSQL current role removal suppresses notices despite a stale capability cache and restore admits them',
+        'periodic physical counts against native PostgreSQL another organization cannot query, confirm, select or project the count',
+      ],
+    },
+    {
       file: 'src/server/services/stock-work-recovery.sql.integration.test.ts',
       minimumAssertions: 55,
       requiredBehaviors: [

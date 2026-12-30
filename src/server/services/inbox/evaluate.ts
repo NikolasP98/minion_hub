@@ -10,7 +10,7 @@ import type { CoreCtx } from '$server/auth/core-ctx';
 async function listEvaluableOrgIds(): Promise<string[]> {
   const db = getCoreDb();
   const rows = (await db.execute(
-    sql`select org_id from sched_resources union select org_id from pos_shifts`,
+    sql`select org_id from sched_resources union select org_id from pos_shifts union select org_id from stk_count_schedules where enabled`,
   )) as unknown as Array<{ org_id: string }>;
   return [...new Set(rows.map((r) => r.org_id))];
 }

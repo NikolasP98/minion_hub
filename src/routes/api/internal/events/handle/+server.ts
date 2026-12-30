@@ -10,6 +10,8 @@ import { processOrgNotifications } from '$server/services/notif.service';
 // (side effect) — needed here too since this route may cold-start independently
 // of the notifications tick route.
 import '$server/services/stock.service';
+import { physicalCountEventSchema } from '$lib/stock/physical-count-contracts';
+import { reconcilePhysicalCounts } from '$server/services/stock-physical-counts';
 
 // Loosely typed on purpose — `type` drives the switch below; unknown types are
 // forward-compat (200 {ignored:true}), not a validation error. Per-type field
@@ -24,31 +26,36 @@ const hubEventBody = z.object({ type: z.string(), orgId: z.string() }).passthrou
  * may redeliver on reconnect, so every branch here must be idempotent.
  */
 export const POST: RequestHandler = async ({ request }) => {
-	const authHeader = request.headers.get('Authorization') ?? '';
-	const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
-	// FAIL CLOSED: /api/internal/* bypasses user auth, so an unset HUB_API_TOKEN
-	// must refuse rather than admit the internet.
-	const expectedToken = env.HUB_API_TOKEN ?? '';
-	if (!expectedToken || token !== expectedToken) throw error(401, 'Unauthorized');
+  const authHeader = request.headers.get('Authorization') ?? '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
+  // FAIL CLOSED: /api/internal/* bypasses user auth, so an unset HUB_API_TOKEN
+  // must refuse rather than admit the internet.
+  const expectedToken = env.HUB_API_TOKEN ?? '';
+  if (!expectedToken || token !== expectedToken) throw error(401, 'Unauthorized');
 
-	const event = await parseBody(request, hubEventBody);
-	const ctx = { db: getCoreDb(), tenantId: event.orgId };
+  const event = await parseBody(request, hubEventBody);
+  const ctx = { db: getCoreDb(), tenantId: event.orgId };
 
-	switch (event.type) {
-		case 'finance.invoices_upserted':
-			// Idempotent: invalidateTags just re-clears already-clear cache tags.
-			await bustFinanceCache(ctx);
-			return json({ ok: true });
-		case 'booking.created':
-		case 'ticket.status_changed':
-		case 'stock.entry_submitted':
-			// No dedicated queue table — instant-run the same rule engine the cron
-			// tick drains; notifLog's onConflictDoNothing dedup makes a redelivered
-			// event (or an overlapping cron pass) a no-op. Also gets stk_reorder an
-			// instant nudge instead of waiting for the next tick.
-			await processOrgNotifications(ctx, new Date());
-			return json({ ok: true });
-		default:
-			return json({ ignored: true });
-	}
+  switch (event.type) {
+    case 'stock.physical_count.due':
+    case 'stock.physical_count.confirmed':
+      if (!physicalCountEventSchema.safeParse(event).success) return json({ ignored: true });
+      await reconcilePhysicalCounts(ctx);
+      return json({ ok: true });
+    case 'finance.invoices_upserted':
+      // Idempotent: invalidateTags just re-clears already-clear cache tags.
+      await bustFinanceCache(ctx);
+      return json({ ok: true });
+    case 'booking.created':
+    case 'ticket.status_changed':
+    case 'stock.entry_submitted':
+      // No dedicated queue table — instant-run the same rule engine the cron
+      // tick drains; notifLog's onConflictDoNothing dedup makes a redelivered
+      // event (or an overlapping cron pass) a no-op. Also gets stk_reorder an
+      // instant nudge instead of waiting for the next tick.
+      await processOrgNotifications(ctx, new Date());
+      return json({ ok: true });
+    default:
+      return json({ ignored: true });
+  }
 };

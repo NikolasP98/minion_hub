@@ -46,7 +46,7 @@ const r = appNotificationReads;
  *  the explicit org_id branch below) ∪ role where the reader holds the
  *  capability in THIS org ∪ user = the reader. Shared by listFeed, unreadCount
  *  and the per-id guard markRead/dismiss use before writing read state. */
-function visibilityPredicate(profileId: string, capabilityKeys: string[]) {
+function visibilityPredicate(profileId: string, capabilityKeys: string[], countVisible = false) {
   const roleBranch =
     capabilityKeys.length > 0
       ? and(eq(a.scope, 'role'), inArray(a.capability, capabilityKeys))
@@ -54,14 +54,50 @@ function visibilityPredicate(profileId: string, capabilityKeys: string[]) {
   return or(
     eq(a.scope, 'global'),
     eq(a.scope, 'org'),
-    roleBranch,
+    and(
+      roleBranch,
+      sql`(${a.kind} <> 'stock.physical_count.due' or (${countVisible} and
+      not exists (select 1 from app_modules cm where cm.org_id=${a.orgId} and cm.module_id='stock' and not cm.enabled)
+      and exists(select 1 from stk_count_occurrences co join stk_count_schedules cs on cs.org_id=co.org_id and cs.id=co.schedule_id
+        join stk_warehouses cw on cw.org_id=co.org_id and cw.id=co.warehouse_id and cw.archived_at is null
+        where co.org_id=${a.orgId} and co.id::text=${a.subjectId} and co.confirmed_at is null and cs.enabled)
+    ))`,
+    ),
     and(eq(a.scope, 'user'), eq(a.profileId, profileId)),
   );
 }
 
-async function resolveReaderScope(ctx: CoreCtx): Promise<string[]> {
+async function resolveReaderScope(
+  ctx: CoreCtx,
+  tx: CoreTx,
+): Promise<{ capabilityKeys: string[]; countVisible: boolean }> {
   if (!ctx.profileId) throw error(401, 'Authentication required');
-  return listOrgCapabilityKeys(ctx.tenantId, ctx.profileId);
+  const keys = await listOrgCapabilityKeys(ctx.tenantId, ctx.profileId);
+  if (!keys.some((key) => key.startsWith('stock:')))
+    return { capabilityKeys: keys, countVisible: false };
+  const { resolveFreshOperatorCapabilitiesForWriteInTransaction } = await import('../rbac.service');
+  let current: Awaited<ReturnType<typeof resolveFreshOperatorCapabilitiesForWriteInTransaction>>;
+  try {
+    current = await resolveFreshOperatorCapabilitiesForWriteInTransaction(
+      tx,
+      ctx.tenantId,
+      ctx.profileId,
+    );
+  } catch (e) {
+    if (e && typeof e === 'object' && 'code' in e && e.code === 'operator_principal_inactive')
+      throw error(403, 'Stock membership required');
+    throw e;
+  }
+  const result = keys.filter((key) => !key.startsWith('stock:'));
+  if (current.capabilities.can('stock', 'view')) {
+    for (const action of ['view', 'create', 'edit', 'delete', 'export', 'manage'] as const)
+      if (current.capabilities.can('stock', action)) result.push(`stock:${action}`);
+  }
+  return {
+    capabilityKeys: result,
+    countVisible:
+      current.capabilities.can('stock', 'view') && current.capabilities.can('stock.counts', 'view'),
+  };
 }
 
 /** `expires_at`-aware "still active" filter — an expired row leaves the feed
@@ -84,10 +120,10 @@ export async function listFeed(
 ): Promise<{ items: FeedItem[]; nextCursor: string | null }> {
   const limit = Math.min(Math.max(opts.limit ?? 20, 1), 100);
   return withOrgCore(ctx, async (tx) => {
-    const capabilityKeys = await resolveReaderScope(ctx);
+    const { capabilityKeys, countVisible } = await resolveReaderScope(ctx, tx);
     const conditions = [
       or(isNull(a.orgId), eq(a.orgId, ctx.tenantId)),
-      visibilityPredicate(ctx.profileId!, capabilityKeys),
+      visibilityPredicate(ctx.profileId!, capabilityKeys, countVisible),
       notExpired,
     ];
     if (!opts.includeResolved) conditions.push(isNull(a.resolvedAt));
@@ -127,7 +163,7 @@ export async function listFeed(
 
 export async function unreadCount(ctx: CoreCtx): Promise<number> {
   return withOrgCore(ctx, async (tx) => {
-    const capabilityKeys = await resolveReaderScope(ctx);
+    const { capabilityKeys, countVisible } = await resolveReaderScope(ctx, tx);
     const [row] = await tx
       .select({ count: sql<number>`count(*)` })
       .from(a)
@@ -135,7 +171,7 @@ export async function unreadCount(ctx: CoreCtx): Promise<number> {
       .where(
         and(
           or(isNull(a.orgId), eq(a.orgId, ctx.tenantId)),
-          visibilityPredicate(ctx.profileId!, capabilityKeys),
+          visibilityPredicate(ctx.profileId!, capabilityKeys, countVisible),
           notExpired,
           isNull(a.resolvedAt),
           isNull(r.readAt),
@@ -150,7 +186,7 @@ export async function unreadCount(ctx: CoreCtx): Promise<number> {
  *  markRead/dismiss share so a caller can't toggle read state on a row outside
  *  their scope tiers (an id is guessable; visibility must still be enforced). */
 async function assertVisible(tx: CoreTx, ctx: CoreCtx, notificationId: string): Promise<void> {
-  const capabilityKeys = await resolveReaderScope(ctx);
+  const { capabilityKeys, countVisible } = await resolveReaderScope(ctx, tx);
   const [row] = await tx
     .select({ id: a.id })
     .from(a)
@@ -158,7 +194,7 @@ async function assertVisible(tx: CoreTx, ctx: CoreCtx, notificationId: string): 
       and(
         eq(a.id, notificationId),
         or(isNull(a.orgId), eq(a.orgId, ctx.tenantId)),
-        visibilityPredicate(ctx.profileId!, capabilityKeys),
+        visibilityPredicate(ctx.profileId!, capabilityKeys, countVisible),
       ),
     )
     .limit(1);
@@ -188,10 +224,10 @@ async function upsertRead(
 export async function markRead(ctx: CoreCtx, notificationId: string): Promise<string[]> {
   if (!ctx.profileId) throw error(401, 'Authentication required');
   return withOrgCore(ctx, async (tx) => {
-    const capabilityKeys = await resolveReaderScope(ctx);
+    const { capabilityKeys, countVisible } = await resolveReaderScope(ctx, tx);
     const visible = and(
       or(isNull(a.orgId), eq(a.orgId, ctx.tenantId)),
-      visibilityPredicate(ctx.profileId!, capabilityKeys),
+      visibilityPredicate(ctx.profileId!, capabilityKeys, countVisible),
     );
     const [clicked] = await tx
       .select({ id: a.id, href: a.href })
@@ -228,7 +264,7 @@ export async function dismiss(ctx: CoreCtx, notificationId: string): Promise<voi
 export async function readAll(ctx: CoreCtx): Promise<number> {
   if (!ctx.profileId) throw error(401, 'Authentication required');
   return withOrgCore(ctx, async (tx) => {
-    const capabilityKeys = await resolveReaderScope(ctx);
+    const { capabilityKeys, countVisible } = await resolveReaderScope(ctx, tx);
     const visible = await tx
       .select({ id: a.id })
       .from(a)
@@ -236,7 +272,7 @@ export async function readAll(ctx: CoreCtx): Promise<number> {
       .where(
         and(
           or(isNull(a.orgId), eq(a.orgId, ctx.tenantId)),
-          visibilityPredicate(ctx.profileId!, capabilityKeys),
+          visibilityPredicate(ctx.profileId!, capabilityKeys, countVisible),
           notExpired,
           isNull(a.resolvedAt),
           isNull(r.readAt),

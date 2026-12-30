@@ -15,6 +15,7 @@ export type ModuleSlotId = 'crm.contact.grid';
 export type ModuleContributionId = 'offers';
 
 export interface ModuleDefinition {
+  relationships?: import('./relationships').ModuleRelationships;
   id: string;
   appPrefixes: readonly string[];
   toggleId?: string;
