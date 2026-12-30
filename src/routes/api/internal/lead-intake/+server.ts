@@ -2,23 +2,23 @@ import { timingSafeEqual } from 'node:crypto';
 import { json } from '@sveltejs/kit';
 import { env } from '$env/dynamic/private';
 import { z } from 'zod';
+import { sqlStateOf } from '$server/auth/active-operator-principal';
 import { checkSharedRateLimit } from '$server/auth/shared-rate-limit';
 import { saveSiteLead } from '$server/services/site-lead-intake.service';
 import type { RequestHandler } from './$types';
 
 const keyPattern = /^[A-Za-z0-9_-]{43}$/;
 const orgIdSchema = z.uuid();
-const phone = z
-  .string()
-  .trim()
-  .max(40)
-  .regex(/^[+0-9 ().-]*$/)
-  .transform((value) => value.replace(/\D/g, ''))
-  .refine((digits) => !digits || (digits.length >= 7 && digits.length <= 15));
+// Keep this dot-atom and DNS-label rule in sync with the Site relay.
+const emailPattern =
+  /^[a-z0-9!#$%&'*+/=?^_\x60{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_\x60{|}~-]+)*@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 const submissionSchema = z.strictObject({
   name: z.string().trim().min(1).max(200),
-  email: z.string().trim().toLowerCase().max(320).pipe(z.email()),
-  phone: phone.default(''),
+  email: z.string().trim().toLowerCase().max(320).regex(emailPattern),
+  phone: z.preprocess(
+    (value) => (typeof value === 'string' ? value.trim().slice(0, 40) : ''),
+    z.string(),
+  ),
   company: z.string().trim().max(200).default(''),
   message: z.string().trim().max(2000).default(''),
 });
@@ -51,9 +51,12 @@ export const POST: RequestHandler = async ({ request }) => {
       return refuse(503, 'intake_not_configured');
     }
     return json({ ok: true }, { headers: noStore });
-  } catch {
-    // Query errors can include the submitted data.
-    console.error('[lead-intake] could not save website submission');
+  } catch (error) {
+    // Query errors can include submitted data. Log only the SQLSTATE.
+    console.error(
+      '[lead-intake] could not save website submission',
+      sqlStateOf(error) ?? 'unknown',
+    );
     return refuse(503, 'intake_unavailable');
   }
 };

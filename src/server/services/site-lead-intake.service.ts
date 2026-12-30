@@ -1,12 +1,14 @@
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { sqlStateOf } from '$server/auth/active-operator-principal';
 import { getCoreDb } from '$server/db/pg-client';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { crmActivities, crmContactIdentities, crmContacts } from '$server/db/pg-crm-schema';
 import { parties } from '$server/db/pg-party-schema';
 import { bustCrmList } from './crm-contacts.service';
-import { isUniqueViolation } from './pos/db-errors';
+import { upsertNotification } from './inbox/inbox.service';
 
 const source = 'site_contact_form';
+class EmailAlreadyClaimed extends Error {}
 
 interface SiteLead {
   name: string;
@@ -17,7 +19,7 @@ interface SiteLead {
 }
 
 async function findByEmail(tx: CoreTx, orgId: string, email: string) {
-  const matches = await tx
+  const [match] = await tx
     .select({ id: crmContacts.id })
     .from(crmContacts)
     .leftJoin(parties, and(eq(parties.id, crmContacts.partyId), eq(parties.orgId, orgId)))
@@ -37,12 +39,18 @@ async function findByEmail(tx: CoreTx, orgId: string, email: string) {
       )`,
       ),
     )
-    .limit(2);
-  if (matches.length > 1) throw new Error('Ambiguous contact email');
-  return matches[0]?.id;
+    .orderBy(asc(crmContacts.createdAt), asc(crmContacts.id))
+    .limit(1)
+    .for('share', { of: crmContacts });
+  return match?.id;
 }
 
-async function createContact(tx: CoreTx, orgId: string, lead: SiteLead) {
+function phoneDigits(value: string): string | null {
+  const compact = value.normalize('NFKC').replace(/[\s\p{Dash_Punctuation}\p{Cf}().]/gu, '');
+  return /^\+?[0-9]{7,15}$/.test(compact) ? compact.replace(/^\+/, '') : null;
+}
+
+async function createContact(tx: CoreTx, orgId: string, lead: SiteLead, phone: string | null) {
   return tx.transaction(async (savepoint) => {
     const [contact] = await savepoint
       .insert(crmContacts)
@@ -52,38 +60,32 @@ async function createContact(tx: CoreTx, orgId: string, lead: SiteLead) {
         source,
         customFields: {
           email: lead.email,
-          ...(lead.phone ? { phone: lead.phone } : {}),
+          ...(phone ? { telefono: phone } : {}),
           ...(lead.company ? { company: lead.company } : {}),
         },
       })
       .returning({ id: crmContacts.id });
-    // The unique tenant/email identity serializes competing registrations.
-    // A loser rolls back the contact insert with this savepoint.
-    await savepoint.insert(crmContactIdentities).values({
-      orgId,
-      contactId: contact.id,
-      channel: 'email',
-      externalId: lead.email,
-    });
-    if (lead.phone) {
-      // A supplied phone is a contact field, not proof of a WhatsApp identity.
-      // If the phone is already registered, leave that identity where it is.
-      await savepoint
-        .insert(crmContactIdentities)
-        .values({
-          orgId,
-          contactId: contact.id,
-          channel: 'phone',
-          externalId: lead.phone,
-        })
-        .onConflictDoNothing({
-          target: [
-            crmContactIdentities.orgId,
-            crmContactIdentities.channel,
-            crmContactIdentities.externalId,
-          ],
-        });
-    }
+    // A deleted record keeps its history. Only its email reservation may move.
+    // A live owner wins a competing claim and this savepoint discards the candidate.
+    const [claimed] = await savepoint
+      .insert(crmContactIdentities)
+      .values({ orgId, contactId: contact.id, channel: 'email', externalId: lead.email })
+      .onConflictDoUpdate({
+        target: [
+          crmContactIdentities.orgId,
+          crmContactIdentities.channel,
+          crmContactIdentities.externalId,
+        ],
+        set: { contactId: contact.id, handle: null },
+        setWhere: sql`exists (
+          select 1 from crm_contacts c
+          where c.org_id = ${orgId} and c.id = ${crmContactIdentities.contactId}
+            and c.deleted_at is not null
+          for share
+        )`,
+      })
+      .returning({ id: crmContactIdentities.id });
+    if (!claimed) throw new EmailAlreadyClaimed();
     return contact.id;
   });
 }
@@ -97,33 +99,56 @@ export async function saveSiteLead(orgId: string, lead: SiteLead): Promise<boole
   `);
   if (!org) return false;
 
-  const created = await withOrgCore({ db, tenantId: orgId }, async (tx) => {
+  const ctx = { db, tenantId: orgId };
+  const phone = phoneDigits(lead.phone);
+  const { created, contactId, activityId } = await withOrgCore(ctx, async (tx) => {
     let contactId = await findByEmail(tx, orgId, lead.email);
     let created = false;
     if (!contactId) {
       try {
-        contactId = await createContact(tx, orgId, lead);
+        contactId = await createContact(tx, orgId, lead, phone);
         created = true;
       } catch (err) {
-        const cause = err instanceof Error ? err.cause : undefined;
-        if (!isUniqueViolation(err) && !isUniqueViolation(cause)) throw err;
+        if (!(err instanceof EmailAlreadyClaimed)) throw err;
         contactId = await findByEmail(tx, orgId, lead.email);
         if (!contactId) throw err;
       }
     }
 
     const label = 'Contact form submission from the website (unverified)';
-    await tx.insert(crmActivities).values({
-      orgId,
-      contactId,
-      kind: 'note',
-      body: lead.message ? `${label}\n\n${lead.message}` : label,
-      data: { source },
-    });
-    return created;
+    const submittedPhone = lead.phone && !phone ? `Submitted phone: ${lead.phone}` : '';
+    const [activity] = await tx
+      .insert(crmActivities)
+      .values({
+        orgId,
+        contactId,
+        kind: 'note',
+        body: [label, lead.message, submittedPhone].filter(Boolean).join('\n\n'),
+        data: { source },
+      })
+      .returning({ id: crmActivities.id });
+    return { created, contactId, activityId: activity.id };
   });
 
   // The submission has committed. A cache failure must not cause a false failure.
   if (created) await bustCrmList(orgId).catch(() => {});
+  try {
+    await upsertNotification(ctx, {
+      scope: 'role',
+      orgId,
+      capability: 'crm:manage',
+      kind: 'crm.site_contact_form',
+      title: 'Nuevo envío del formulario de contacto',
+      href: `/crm/${contactId}`,
+      subjectType: 'crm_contact',
+      subjectId: contactId,
+      dedupeKey: `site-contact-form:${activityId}`,
+    });
+  } catch (error) {
+    console.warn(
+      '[lead-intake] could not notify about website submission',
+      sqlStateOf(error) ?? 'unknown',
+    );
+  }
   return true;
 }
