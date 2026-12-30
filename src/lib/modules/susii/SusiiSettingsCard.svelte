@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Button, Card, Input, ProgressBar } from '$lib/components/ui';
+  import { Plug } from 'lucide-svelte';
+  import { Button, Card, Input, ProgressBar, iconSizes } from '$lib/components/ui';
   import { ApiError, fetchJson } from '$lib/api/fetch-json';
   import type { FinanceSettingsContribution } from '$lib/modules/finances/settings';
   import * as m from '$lib/paraglide/messages';
@@ -120,7 +121,13 @@
   <section data-testid="susii-finance-settings" aria-labelledby="{uid}-title">
     <Card padding="md">
       {#snippet header()}
-        <h2 id="{uid}-title" class="t-title">{m.fin_susii_title()}</h2>
+        <h2
+          id="{uid}-title"
+          class="t-caption flex items-center gap-2 font-semibold uppercase tracking-wide text-[var(--color-text-secondary)]"
+        >
+          <Plug size={iconSizes.sm} aria-hidden="true" />
+          {m.fin_susii_title()}
+        </h2>
       {/snippet}
 
       <div class="grid gap-4 min-w-0">
@@ -208,10 +215,14 @@
                     total: financeSync.total,
                   })}
             />
-          {:else}
+          {:else if financeSync.statusReadSuccessfully && financeSync.status === null && !lastSync}
             <p class="t-caption">{m.fin_susii_no_import()}</p>
           {/if}
-          {#if financeSync.error}
+          {#if financeSync.status === 'failed'}
+            <p role="status" class="t-caption text-[var(--color-danger-fg)]">
+              {m.fin_susii_import_failed()}
+            </p>
+          {:else if financeSync.error}
             <p role="status" class="t-caption text-[var(--color-danger-fg)]">{financeSync.error}</p>
           {/if}
           {#if canEdit}

@@ -205,11 +205,14 @@ async function advanceSusiiJob(
       await bustFinanceCache(ctx);
     }
   } catch (error) {
+    const knownError = error instanceof SusiiResponseError || error instanceof SusiiPagingError;
+    if (!knownError) {
+      console.error('[finance-sync] Susii import failed', {
+        type: error instanceof Error ? error.constructor.name : typeof error,
+      });
+    }
     await commitSusiiStep(ctx, expected, {
-      error:
-        error instanceof SusiiResponseError || error instanceof SusiiPagingError
-          ? error.message
-          : 'Susii import failed.',
+      error: knownError ? error.message : 'Susii import failed.',
     });
   }
 }

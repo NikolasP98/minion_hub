@@ -387,3 +387,15 @@ describe('Susii worker', () => {
     expect(reconcileParties).not.toHaveBeenCalled();
   });
 });
+
+it('logs only the type of an unexpected Susii failure', async () => {
+  getJobById.mockResolvedValue({ id: 'j1', provider: 'susii', pageCursor: null, total: 2 });
+  loadProductMap.mockRejectedValueOnce(new TypeError('fixture data that must remain private'));
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    await advanceJob(ctx, 'j1', { budgetMs: Infinity });
+    expect(log.mock.calls).toEqual([['[finance-sync] Susii import failed', { type: 'TypeError' }]]);
+  } finally {
+    log.mockRestore();
+  }
+});

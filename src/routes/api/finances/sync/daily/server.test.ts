@@ -158,3 +158,26 @@ it('queues every source and completes the unaffected SUNAT import before a hangi
     await run;
   }
 });
+
+it('settles failure alerts after all import attempts', async () => {
+  testEnv.FINANCE_ALERT_TO = '#finance';
+  testEnv.FINANCE_ALERT_CHANNEL = 'fixture';
+  listEnabledSources.mockResolvedValue([
+    { orgId: 'queue-failure', provider: 'susii' },
+    { orgId: 'sunat-first', provider: 'sunat-sire' },
+    { orgId: 'susii-last', provider: 'susii' },
+  ]);
+  enqueueJob
+    .mockRejectedValueOnce(new Error('queue failure'))
+    .mockResolvedValueOnce({ id: 'sunat-job' })
+    .mockResolvedValueOnce({ id: 'susii-job' });
+  getJobById
+    .mockResolvedValueOnce({ status: 'failed' })
+    .mockResolvedValueOnce({ status: 'succeeded' });
+  const response = await GET(req());
+  expect(await response.json()).toEqual({ started: 1, failed: 2 });
+  expect(gatewayCall).toHaveBeenCalledTimes(2);
+  expect(gatewayCall.mock.invocationCallOrder[0]).toBeGreaterThan(
+    advanceJob.mock.invocationCallOrder[1]!,
+  );
+});

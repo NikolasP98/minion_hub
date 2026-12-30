@@ -4,14 +4,19 @@ import type { CommandContext, CommandOutcome } from '$lib/services/actions/defin
 import type { ActionRuntime } from '$lib/services/actions/runtime.svelte';
 
 type SyncState = {
+  statusReadSuccessfully: boolean;
   active: boolean;
   status: string | null;
   total: number | null;
   processed: number;
   error: string | null;
 };
-type SyncStatus = SyncState & { jobId?: string | null; finishedAt?: string | null };
+type SyncStatus = Omit<SyncState, 'statusReadSuccessfully'> & {
+  jobId?: string | null;
+  finishedAt?: string | null;
+};
 const initial = (): SyncState => ({
+  statusReadSuccessfully: false,
   active: false,
   status: null,
   total: null,
@@ -50,6 +55,7 @@ export function createFinanceSync() {
     discovering = false;
   }
   function apply(d: SyncStatus) {
+    s.statusReadSuccessfully = true;
     finishedAt = d.finishedAt ?? null;
     s.active = d.active ?? false;
     s.status = d.status ?? null;
@@ -167,6 +173,9 @@ export function createFinanceSync() {
     get active() {
       return s.active;
     },
+    get statusReadSuccessfully() {
+      return s.statusReadSuccessfully;
+    },
     get status() {
       return s.status;
     },
@@ -204,8 +213,11 @@ export function createFinanceSync() {
           });
         }
       } catch (error) {
-        if (token === generation && error instanceof ApiError && error.status === 404) withdraw();
-        /* A background discovery failure does not overwrite known server state. */
+        if (token === generation) {
+          if (error instanceof ApiError && error.status === 404) withdraw();
+          else s.statusReadSuccessfully = false;
+        }
+        /* A background discovery failure does not overwrite the last known job. */
       } finally {
         if (token === generation) discovering = false;
       }

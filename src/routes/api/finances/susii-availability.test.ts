@@ -120,3 +120,20 @@ describe('Susii is withdrawn for the organization that only uses SUNAT', () => {
     expect(payload.source).not.toHaveProperty('secretRefs');
   });
 });
+
+it.each([
+  ['start', startJob, '/sync'],
+  ['stop', stopJob, '/sync/cancel'],
+] as const)('refuses %s for a viewer without finance edit', async (_, run, path) => {
+  mocks.auth.mockRejectedValueOnce({ status: 403 });
+  await expect(
+    run(event(`/api/finances${path}`, 'POST', { provider: 'susii' }, 'susii-organization')),
+  ).rejects.toMatchObject({ status: 403 });
+  expect(mocks.auth).toHaveBeenCalledWith(
+    expect.objectContaining({ tenantId: 'susii-organization' }),
+    'finance',
+    'edit',
+  );
+  expect(mocks.enqueue).not.toHaveBeenCalled();
+  expect(mocks.cancel).not.toHaveBeenCalled();
+});

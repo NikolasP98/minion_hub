@@ -102,11 +102,10 @@ async function postFactoryMonitor(orgId: string, provider: string, reason: strin
 
 /**
  * GET /api/finances/sync/daily — external-scheduler entrypoint (run once/day, 3am).
- * Enqueues + advances a bounded 1-WEEK-window sync for every enabled source, across
- * all orgs. Never does a full history sweep — that stays a manual action on
- * /finances/settings. Any run that doesn't finish in-budget is picked up by the
- * per-minute `/tick` (the persisted cursor already encodes the window). Authenticates
- * via `Authorization: Bearer $CRON_SECRET`, same as `/tick`.
+ * Queues all enabled sources, then advances SUNAT first with a one-week window
+ * and Susii from its watermark. The follow-up resumes a saved cursor. A SUNAT
+ * job that never started has no saved window, so the follow-up uses its watermark.
+ * Authentication uses the same Authorization bearer secret as /tick.
  */
 export const GET: RequestHandler = async ({ request }) => {
   const secret = env.CRON_SECRET;
@@ -130,17 +129,13 @@ export const GET: RequestHandler = async ({ request }) => {
 
   // A slow Susii pull must not come before any SUNAT import.
   ready.sort((a, b) => Number(b.provider === 'sunat-sire') - Number(a.provider === 'sunat-sire'));
-  for (const { orgId, provider, reason } of failures)
-    await alertSyncFailure(orgId, provider, reason);
-  let failed = failures.length;
   for (const s of ready) {
     const ctx = { db: getCoreDb(), tenantId: s.orgId };
     try {
       await advanceJob(ctx, s.jobId, { budgetMs: 50_000, recentWindowMs: ONE_WEEK_MS });
       const finished = await getJobById(ctx, s.jobId);
       if (finished?.status === 'failed') {
-        failed++;
-        await alertSyncFailure(s.orgId, s.provider, finished.error ?? 'unknown error');
+        failures.push({ ...s, reason: finished.error ?? 'unknown error' });
         continue; // don't count a failed sync as started, and skip reconcile
       }
       // Susii links customers at successful job completion, including tick.
@@ -154,9 +149,11 @@ export const GET: RequestHandler = async ({ request }) => {
       started++;
     } catch (e) {
       console.error('[finance-sync] daily advanceJob failed', s.orgId, s.provider, e);
-      failed++;
-      await alertSyncFailure(s.orgId, s.provider, e instanceof Error ? e.message : String(e));
+      failures.push({ ...s, reason: e instanceof Error ? e.message : String(e) });
     }
   }
-  return json({ started, failed });
+  for (const { orgId, provider, reason } of failures) {
+    await alertSyncFailure(orgId, provider, reason);
+  }
+  return json({ started, failed: failures.length });
 };

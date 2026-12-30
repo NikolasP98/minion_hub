@@ -16,8 +16,6 @@
   const refresh = () => invalidate('finance:settings-contributions');
 </script>
 
-<svelte:window onfocus={refresh} />
-
 {#key page.data.activeOrgId}
   {#each contributions as contribution (contribution.id)}
     {@const Card = cards[contribution.id]}
