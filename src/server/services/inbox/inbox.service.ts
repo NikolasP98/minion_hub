@@ -1,3 +1,4 @@
+import { stockCountReadV1 } from '$server/modules/stock-counts.capabilities';
 import { error } from '@sveltejs/kit';
 import { and, desc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
@@ -56,12 +57,7 @@ function visibilityPredicate(profileId: string, capabilityKeys: string[], countV
     eq(a.scope, 'org'),
     and(
       roleBranch,
-      sql`(${a.kind} <> 'stock.physical_count.due' or (${countVisible} and
-      not exists (select 1 from app_modules cm where cm.org_id=${a.orgId} and cm.module_id='stock' and not cm.enabled)
-      and exists(select 1 from stk_count_occurrences co join stk_count_schedules cs on cs.org_id=co.org_id and cs.id=co.schedule_id
-        join stk_warehouses cw on cw.org_id=co.org_id and cw.id=co.warehouse_id and cw.archived_at is null
-        where co.org_id=${a.orgId} and co.id::text=${a.subjectId} and co.confirmed_at is null and cs.enabled)
-    ))`,
+      sql`(${a.kind} <> 'stock.physical_count.due' or (${countVisible} and (${stockCountReadV1.noticeEligible(a.orgId, a.subjectId)})))`,
     ),
     and(eq(a.scope, 'user'), eq(a.profileId, profileId)),
   );

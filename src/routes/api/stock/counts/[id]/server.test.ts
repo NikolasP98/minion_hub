@@ -3,11 +3,9 @@ import { error } from '@sveltejs/kit';
 const calls = vi.hoisted(() => ({ gate: vi.fn(), ctx: vi.fn(), get: vi.fn(), confirm: vi.fn() }));
 vi.mock('$server/auth/core-ctx', () => ({ requireCoreCtx: calls.ctx }));
 vi.mock('$server/services/rbac.service', () => ({ requireOrgCapability: calls.gate }));
-vi.mock('$server/services/stock-physical-counts', async () => ({
-  countEntryInput: (await import('$lib/stock/physical-count-contracts'))
-    .physicalCountConfirmationSchema,
-  confirmPhysicalCount: calls.confirm,
-  getCountOccurrence: calls.get,
+vi.mock('$server/modules/stock-counts.capabilities', () => ({
+  stockCountReadV1: { execute: calls.get },
+  stockCountConfirmV1: { execute: calls.confirm },
 }));
 import { GET, POST } from './+server';
 const id = '10000000-0000-4000-8000-000000000001';
