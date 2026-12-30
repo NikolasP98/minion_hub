@@ -84,13 +84,19 @@ import {
   accrueConsumption,
   accrualSummaryForSources,
   planBookingReservationInTx,
+  planBookingAccrualSnapshotInTx,
   releaseAccruals,
   replaceOpenBookingReservationInTx,
   type AccrualLineInput,
   type AccrualSourceSummary,
 } from './stock-accruals.service';
 import { isModuleEnabled } from './modules.service';
-import { findEntryBySourceInTx, lockStockWrite, type StockWriteGuard } from './stock.service';
+import {
+  findEntryBySourceInTx,
+  lockStockWrite,
+  StockError,
+  type StockWriteGuard,
+} from './stock.service';
 import { lineIssuedAtSaleInTx } from './pos.service';
 import {
   chargingSaleInTx,
@@ -110,6 +116,7 @@ import { paymentArrived } from './pos/never-arrived';
 import { minorToDecimal } from '$lib/money/decimal';
 import { reportStoredMoneyFailure } from './pos/telemetry';
 import { recordAuditInTx, type FieldChange } from './activity.service';
+import { admitStockWorkInTx } from './stock-work-intents.service';
 import {
   getGrant,
   redeemSessionInTx,
@@ -336,6 +343,8 @@ export interface CreateBookingInput {
 /** Where one occurrence lands, plus the series bookkeeping it carries. */
 interface OccurrenceOpts {
   start: Date;
+  /** A sold line can reserve several service units (explicit consumption is already total). */
+  stockQuantity?: number;
   /** An in-place assistant move must not conflict with the row it is moving. */
   excludeBookingIds?: string[];
   /** Shared by every occurrence of one series; null for a standalone booking. */
@@ -709,6 +718,38 @@ async function bookOccurrenceInTx(
     changedBy: input.actor?.id ?? ctx.profileId ?? null,
   });
   await emitHubEvent(tx, { type: 'booking.created', orgId: ctx.tenantId, bookingId: row.id });
+  if (row.productId) {
+    let rows: Awaited<ReturnType<typeof planBookingAccrualSnapshotInTx>> = [];
+    let resolutionFailed = false;
+    try {
+      // Read the accepted creation basis in the same owning transaction.
+      rows = await planBookingAccrualSnapshotInTx(tx, ctx, {
+        source: 'booking',
+        sourceId: row.id,
+        finProductId: row.productId,
+        lines: input.consumption ?? null,
+        quantity: occ.stockQuantity ?? 1,
+      });
+    } catch (error) {
+      // A domain recipe refusal preserves booking acceptance for explicit
+      // follow-up. Unexpected SQL failure cannot admit an unfrozen basis: like
+      // failed intent admission, it rolls the owning transaction back.
+      if (!(error instanceof StockError)) throw error;
+      resolutionFailed = true;
+    }
+    await admitStockWorkInTx(
+      tx,
+      ctx,
+      { source: 'booking', sourceId: row.id },
+      {
+        kind: 'booking_accrue',
+        eventTypeId: row.eventTypeId,
+        productId: row.productId,
+        rows,
+        ...(resolutionFailed ? { resolutionFailed: true } : {}),
+      },
+    );
+  }
   return { row, created: true };
 }
 
@@ -993,7 +1034,7 @@ export async function bookAndLinkTicketLine(
       tx,
       ctx,
       { ...input, attendeePhone },
-      { start: input.start, today },
+      { start: input.start, today, stockQuantity: Number(line.qty) || 1 },
     );
 
     const [claimed] = await tx
@@ -1403,6 +1444,13 @@ export async function setBookingStatusInTx(
           ),
         ),
       );
+  if (RELEASING.has(status))
+    await admitStockWorkInTx(
+      tx,
+      ctx,
+      { source: 'booking', sourceId: id },
+      { kind: 'booking_release' },
+    );
 }
 
 /**
@@ -3546,9 +3594,8 @@ export async function patchBooking(
   patch: BookingPatch,
 ): Promise<SchedBooking> {
   const row = await withOrgCore(ctx, (tx) => patchBookingInTx(tx, ctx, id, patch));
-  // TODO(handoff): Admit stock release durably with the booking commit; process
-  // loss between commit and this best-effort call can strand accruals. See meta
-  // proposals/2026-09-12-hub-booking-stock-postcommit-recovery.md.
+  // Durable admission occurs inside setBookingStatusInTx. This is only the
+  // existing fail-soft fast path; the job worker recovers an interrupted call.
   if (patch.status !== undefined && RELEASING.has(patch.status)) {
     try {
       await releaseAccruals(ctx, 'booking', id);
@@ -3741,6 +3788,12 @@ async function deleteBookingRowInTx(
   await tx
     .delete(schedBookings)
     .where(and(eq(schedBookings.id, id), eq(schedBookings.orgId, ctx.tenantId)));
+  await admitStockWorkInTx(
+    tx,
+    ctx,
+    { source: 'booking', sourceId: id },
+    { kind: 'booking_release' },
+  );
 }
 
 /**

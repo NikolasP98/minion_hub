@@ -19,7 +19,7 @@ export const stockServer = defineServerModule({
         'left join lateral (',
         'select coalesce(sum(b.qty), 0) as qty_on_hand,',
         'coalesce(sum(b.qty * b.valuation_rate), 0) as valuation',
-        'from stk_bins b where b.org_id = t.org_id and b.item_id = t.id',
+        'from stk_cost_bins_report_v1 b where b.org_id = t.org_id and b.item_id = t.id',
         ') bins on true',
       ].join(' '),
       orgColumn: 't.org_id',

@@ -216,84 +216,86 @@ describe('mounted POS payment policy recovery', () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it('retires later refresh and navigation effects when scope changes after commit', async () => {
-    const firstRefresh = deferred<void>();
-    const secondRefresh = vi.fn().mockResolvedValue(undefined);
-    const onReady = vi.fn();
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
-      response(
-        {
-          ok: true,
-          ticket: { id: 'ticket-a', humanId: 'T-A' },
-          stockWarning: null,
-        },
-        201,
-      ),
-    );
-    const view = render(PaymentPolicyRecoveryHarness, {
-      props: {
-        actorId: 'actor-a',
-        orgId: 'org-a',
-        revision: REVISION_A,
-        reload: vi.fn().mockResolvedValue(undefined),
-        fetcher,
-        postCommitRefreshes: [() => firstRefresh.promise, secondRefresh],
-        onPostCommitReady: onReady,
-      },
-    });
+  const committed = () =>
+    vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        response({ ok: true, ticket: { id: 'ticket-a', humanId: 'T-A' }, stockWarning: null }, 201),
+      );
+  const baseProps = {
+    actorId: 'actor-a',
+    orgId: 'org-a',
+    revision: REVISION_A,
+    reload: () => Promise.resolve(),
+  };
+
+  it('opens the next step first, then refreshes once', async () => {
+    const opening = deferred<void>();
+    const refreshing = deferred<void>();
+    const onPostCommitOpen = vi.fn(() => opening.promise);
+    const postCommitRefresh = vi.fn(() => refreshing.promise);
+    const props = { ...baseProps, fetcher: committed(), onPostCommitOpen, postCommitRefresh };
+    const view = render(PaymentPolicyRecoveryHarness, { props: { ...props, pageData: {} } });
+
+    await fireEvent.click(view.getByRole('button', { name: 'Finish sale' }));
+    await waitFor(() => expect(onPostCommitOpen).toHaveBeenCalledTimes(1));
+    // A reload started while the step opens would cancel that navigation.
+    expect(postCommitRefresh).not.toHaveBeenCalled();
+
+    // New page data for the same actor and organization does not retire the sale.
+    await view.rerender({ ...props, pageData: {} });
+    opening.resolve();
+    await waitFor(() => expect(postCommitRefresh).toHaveBeenCalledTimes(1));
+    await view.rerender({ ...props, pageData: {} });
+    refreshing.resolve();
+    await waitFor(() => expect(view.getByTestId('repair-status').textContent).toBe('current'));
+    expect(postCommitRefresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('retires the refresh when scope changes after commit', async () => {
+    const opening = deferred<void>();
+    const postCommitRefresh = vi.fn().mockResolvedValue(undefined);
+    const props = {
+      ...baseProps,
+      fetcher: committed(),
+      onPostCommitOpen: () => opening.promise,
+      postCommitRefresh,
+    };
+    const view = render(PaymentPolicyRecoveryHarness, { props });
 
     await fireEvent.click(view.getByRole('button', { name: 'Finish sale' }));
     await waitFor(() => expect(view.getByTestId('committed-receipt').textContent).toBe('ticket-a'));
-    await view.rerender({
-      actorId: 'actor-b',
-      orgId: 'org-b',
-      revision: REVISION_B,
-      reload: vi.fn().mockResolvedValue(undefined),
-      fetcher,
-      postCommitRefreshes: [() => firstRefresh.promise, secondRefresh],
-      onPostCommitReady: onReady,
-    });
-    firstRefresh.resolve();
+    await view.rerender({ ...props, actorId: 'actor-b', orgId: 'org-b', revision: REVISION_B });
+    opening.resolve();
 
     await waitFor(() => expect(view.getByTestId('repair-status').textContent).toBe('stale'));
-    expect(secondRefresh).not.toHaveBeenCalled();
-    expect(onReady).not.toHaveBeenCalled();
+    expect(postCommitRefresh).not.toHaveBeenCalled();
     expect(view.queryByRole('alert')).toBeNull();
-    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(props.fetcher).toHaveBeenCalledTimes(1);
   });
 
-  it('reports a committed refresh failure without replay or navigation', async () => {
-    const onReady = vi.fn();
-    const refreshError = new Error('route failed after commit');
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
-      response(
-        {
-          ok: true,
-          ticket: { id: 'ticket-committed', humanId: 'T-COMMITTED' },
-          stockWarning: null,
-        },
-        201,
-      ),
-    );
-    const view = render(PaymentPolicyRecoveryHarness, {
-      props: {
-        actorId: 'actor-a',
-        orgId: 'org-a',
-        revision: REVISION_A,
-        reload: vi.fn().mockResolvedValue(undefined),
-        fetcher,
-        postCommitRefreshes: [vi.fn().mockRejectedValue(refreshError)],
-        onPostCommitReady: onReady,
-      },
-    });
+  it('reports a committed refresh failure without replay, on a page that already moved on', async () => {
+    const refreshing = deferred<void>();
+    const onPostCommitOpen = vi.fn().mockResolvedValue(undefined);
+    const props = {
+      ...baseProps,
+      fetcher: committed(),
+      onPostCommitOpen,
+      postCommitRefresh: () => refreshing.promise,
+    };
+    const view = render(PaymentPolicyRecoveryHarness, { props: { ...props, pageData: {} } });
 
     await fireEvent.click(view.getByRole('button', { name: 'Finish sale' }));
+    await waitFor(() => expect(view.getByTestId('committed-receipt').textContent).toBe('ticket-a'));
+    // Part of the refresh landed, then it failed: the failure is still reported.
+    await view.rerender({ ...props, pageData: {} });
+    refreshing.reject(new Error('route failed after commit'));
+
     await waitFor(() =>
       expect(view.getByTestId('repair-status').textContent).toBe('committed-refreshing'),
     );
-    expect(view.getByTestId('committed-receipt').textContent).toBe('ticket-committed');
     expect(view.getByRole('alert').textContent).toContain('Do not submit again');
-    expect(onReady).not.toHaveBeenCalled();
-    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(onPostCommitOpen).toHaveBeenCalledTimes(1);
+    expect(props.fetcher).toHaveBeenCalledTimes(1);
   });
 });

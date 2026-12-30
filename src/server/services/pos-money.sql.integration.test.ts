@@ -221,12 +221,33 @@ beforeAll(async () => {
       fx_mode text NOT NULL DEFAULT 'auto', fx_manual_rate numeric, fx_auto_rate numeric,
       fx_source text, fx_updated_at timestamptz, updated_at timestamptz NOT NULL DEFAULT now()
     );
+    CREATE TABLE stk_entries (
+      id uuid PRIMARY KEY, org_id text NOT NULL, human_id text, type text NOT NULL, status text NOT NULL,
+      party_id uuid, note text, posted_at timestamptz, physical_at timestamptz, created_by text,
+      metadata jsonb, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now()
+    );
+    CREATE TABLE stk_entry_lines (org_id text, entry_id uuid, item_id uuid, qty numeric, from_warehouse_id uuid);
+    CREATE TABLE stk_ledger (org_id text, entry_id uuid, item_id uuid, warehouse_id uuid, qty_delta numeric);
+    CREATE TABLE stk_counts (org_id text, id uuid, status text, counted_at timestamptz);
+    CREATE TABLE stk_count_lines (org_id text, id uuid, count_id uuid, item_id uuid, warehouse_id uuid);
+    CREATE TABLE stk_checkpoint_skips (
+      org_id text, entry_id uuid, count_line_id uuid, item_id uuid, warehouse_id uuid,
+      qty_delta numeric, phase text, physical_at timestamptz
+    );
   `);
   const periodLocksMigration = readFileSync(
     new URL('../../../supabase/migrations/20261015120000_pos_period_locks.sql', import.meta.url),
     'utf8',
   );
   await owner.unsafe(periodLocksMigration.replaceAll('public.', `"${fixtureSchema}".`));
+  // Voiding a sale also closes its unfinished stock work.
+  for (const file of [
+    '20261221120000_stock_work_intents.sql',
+    '20261226010000_stock_work_intents_sale_check.sql',
+  ]) {
+    const url = new URL(`../../../supabase/migrations/${file}`, import.meta.url);
+    await owner.unsafe(readFileSync(url, 'utf8').replaceAll('public.', `"${fixtureSchema}".`));
+  }
   await owner.unsafe(`
     GRANT USAGE ON SCHEMA "${fixtureSchema}" TO app_ledger;
     GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "${fixtureSchema}" TO app_ledger;
@@ -573,7 +594,7 @@ async function seedCashTicket() {
   return { shiftId, ticketId };
 }
 
-/** Two voids queued behind a held ticket row lock, released together. */
+/** One void queued behind a held ticket row, the other behind the stock gate the first one holds. */
 async function raceTwoVoids(ticketId: string, refund: 'cash' | 'credit') {
   const holderReady = deferred();
   const releaseHolder = deferred();
@@ -587,7 +608,7 @@ async function raceTwoVoids(ticketId: string, refund: 'cash' | 'credit') {
     voidTicket(independentCtx(), ticketId, { id: ACTOR, name: 'Fixture actor' }, { refund }),
   );
   try {
-    await waitForRowLockWaiters(2);
+    await waitForRowLockWaiters(2, ['tuple', 'transactionid', 'advisory']);
     releaseHolder.resolve();
     await holder;
     return await Promise.allSettled(voids);

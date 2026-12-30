@@ -1003,12 +1003,17 @@ export const BUSINESS_KNOWLEDGE_DOMAINS: readonly BusinessKnowledgeDomainDefinit
 export const BUSINESS_KNOWLEDGE_EXCLUDED_TABLES: Readonly<Record<string, string>> = {
   meta_connections: 'contains encrypted access tokens and granted OAuth scopes',
   fin_sources: 'contains connector configuration and secret references',
+  fin_costs: 'salaries and other operating costs; only finance:manage may read them',
   fin_sync_jobs: 'background-job state, cursors, and errors',
   meta_sync_jobs: 'background-job state, cursors, and errors',
   bg_jobs: 'generic background-job infrastructure',
   pulse_dispatches: 'owner-private immutable admission and remote acceptance evidence',
   stk_ledger:
     'append-only valuation event stream; normalized stock entities and balances are indexed instead',
+  stk_cost_restatement_drafts: 'private reviewed valuation intents, never indexed',
+  stk_cost_activations: 'operator activation receipts and release evidence, never indexed',
+  stk_cost_active_items: 'internal activation roster, never indexed',
+  stk_cost_value_overlays: 'explicit sensitive operational comparison only, never indexed',
   doc_audit_log: 'high-volume field-level audit deltas',
   notif_log: 'notification delivery audit and recipient data',
   sched_reminders: 'notification delivery audit and recipient data',
@@ -1649,6 +1654,8 @@ export function businessTableQueryText(
   const occurredAt = definition.occurredAtExpression ?? 'null::timestamptz';
   const updatedAt = definition.updatedAtExpression ?? occurredAt;
   const fieldSql = fields.map((field) => `'${assertSqlIdentifier(field)}'`).join(', ');
+  // Same columns as the table; the rate stays the posted one after a cost correction.
+  const relation = table === 'stk_bins' ? 'public.stk_cost_bins_report_v1' : table;
   return `
     select '${table}:' || (${idExpression}) as external_id,
       (${cursorExpression}) as cursor_id,
@@ -1661,7 +1668,7 @@ export function businessTableQueryText(
       ), '{}'::jsonb) as payload,
       (${occurredAt})::timestamptz as occurred_at,
       (${updatedAt})::timestamptz as source_updated_at
-    from ${table} r
+    from ${relation} r
     where r.${orgColumn}::text = current_setting('app.current_org_id', true)
       ${sharedCorpusPredicate(table)}
       ${cursorPredicate(definition, afterCursor)}

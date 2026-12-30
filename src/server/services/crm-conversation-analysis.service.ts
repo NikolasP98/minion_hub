@@ -13,6 +13,7 @@ import {
   syncConversationIndex,
   type SyncedConvo,
 } from './crm-conversation-vectors.service';
+import { resolveBusinessContext } from './crm-settings.service';
 
 /**
  * CRM Conversation Intelligence (spec 2026-07-17, §2 WP-A + §6) — the
@@ -58,8 +59,10 @@ const EXTRACT_TIMEOUT_MS = 45_000;
 /** One cheap LLM call: extract intent/pain-points/over-answered verdict from a
  *  single conversation's initial window (chunkConversation's first ~1500-tok
  *  chunk — chronological start, so it IS "the initial window + agent replies"). */
-async function extractOne(text: string): Promise<AnalysisResult> {
-  const prompt = `You analyze ONE customer-service conversation for a Peruvian aesthetics clinic (mostly Spanish, WhatsApp/Instagram/Telegram DMs). Extract a structured judgment about it.
+async function extractOne(text: string, business: string): Promise<AnalysisResult> {
+  // TODO(handoff): the answer language is fixed to Spanish for every organization; it needs its own
+  // setting, because saved results are grouped by their text (NikolasP98/minion-meta#1911).
+  const prompt = `You analyze ONE customer-service conversation (WhatsApp/Instagram/Telegram DMs) of ${business}. Extract a structured judgment about it.
 
 Return ONLY a JSON object (no prose, no markdown fences) matching this shape:
 {
@@ -211,7 +214,10 @@ export async function analyzeConversationsTick(
 
   // Phase 2 (out-of-tx): the actual LLM calls — network-bound, concurrency-
   // limited, no DB handle involved so a slow model call can't hold a txn open.
-  const outcomes = await mapWithConcurrency(targets, CONCURRENCY, (t) => extractOne(t.text));
+  const business = await resolveBusinessContext(ctx);
+  const outcomes = await mapWithConcurrency(targets, CONCURRENCY, (t) =>
+    extractOne(t.text, business),
+  );
   const successes: { convo: SyncedConvo; result: AnalysisResult }[] = [];
   let failed = 0;
   outcomes.forEach((o, i) => {

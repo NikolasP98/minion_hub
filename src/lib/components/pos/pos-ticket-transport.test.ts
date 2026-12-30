@@ -42,6 +42,21 @@ describe('POS ticket transport', () => {
     expect(body).toEqual({ ...request, paymentPolicyRevision: REVISION });
   });
 
+  it('keeps what a short sale took and which movement took it', async () => {
+    const stockWarning = {
+      message: 'short',
+      entryId: 'entry-1',
+      items: [{ itemName: 'Widget', requested: 3, available: 2, deducted: 2 }],
+    };
+    const fetcher = vi
+      .fn()
+      .mockResolvedValue(
+        jsonResponse({ ok: true, ticket: { id: 't-1', humanId: null }, stockWarning }),
+      );
+    const result = await submitPosTicket({ request, paymentPolicyRevision: REVISION, fetcher });
+    expect(result.stockWarning).toEqual(stockWarning);
+  });
+
   it('rejects an unavailable revision before dispatch', async () => {
     const fetcher = vi.fn();
     await expect(

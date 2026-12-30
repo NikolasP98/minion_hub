@@ -48,7 +48,6 @@
     component: AgentRow,
     tags: ['autodocs'],
     argTypes: { selected: { control: 'boolean' }, compact: { control: 'boolean' } },
-    // EChartsSparkline appends a hex alpha to `color`, so pass the resolved accent hex.
     args: {
       agent,
       selected: false,

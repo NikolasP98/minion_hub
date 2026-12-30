@@ -13,6 +13,12 @@ import {
   sql,
 } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
+import {
+  admitStockWorkInTx,
+  closeVoidedSaleStockWorkInTx,
+  refuseStockBusy,
+  settleStockWorkInTx,
+} from './stock-work-intents.service';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { versionedRead } from './org-data-version';
 import type { CoreCtx } from '$server/auth/core-ctx';
@@ -51,13 +57,11 @@ import {
 import {
   createSourcedIssue,
   createSourcedIssueInTx,
-  findEntryBySource,
   findEntryBySourceInTx,
   getEntry,
   getEntryInTx,
   submitEntry,
   submitEntryInTx,
-  cancelEntry,
   cancelEntryInTx,
   createEntryInTx,
   lockBinsInTx,
@@ -911,10 +915,9 @@ export interface SubmitTicketInput {
   note?: string | null;
   actor: Actor;
   /** Manager/owner override (rbac 'pos'/'manage', enforced by the route):
-   *  submit even when a tracked line lacks stock. The short line(s) are
-   *  excluded from the stock issue (never partially negative — stock.service
-   *  has no negative-issue support, see ALLOW_NEGATIVE_STOCK_V1) and recorded
-   *  in the returned stockWarning; every in-stock line still issues. */
+   *  submit even when a tracked line lacks stock. A short item leaves with what
+   *  is available (never below zero, see ALLOW_NEGATIVE_STOCK_V1); the missing
+   *  rest is recorded in the returned stockWarning. */
   allowNegativeStock?: boolean;
   /** Revision returned by settings/preview. Required for every committing sale. */
   paymentPolicyRevision?: string;
@@ -928,12 +931,17 @@ export interface StockShortfallLine {
   itemCode: string;
   requested: number;
   available: number;
+  /** What the sale took, set once its stock posted. A stored warning without it
+   *  predates partial deduction: nothing of the item left. */
+  deducted?: number;
 }
 
 export interface StockWarning {
   code: string;
   message: string;
   draftEntryId?: string;
+  /** The movement that did leave: a short sale has one unless nothing was available. */
+  entryId?: string;
   /** Per-line detail when code is 'negative_stock' / 'insufficient_stock'. */
   items?: StockShortfallLine[];
 }
@@ -1361,9 +1369,9 @@ async function checkStockShortfallsTx(
     .where(and(eq(stkItems.orgId, ctx.tenantId), inArray(stkItems.id, itemIds)));
   const availableByItem = new Map(bins.map((b) => [b.itemId, Number(b.qty)]));
   const itemById = new Map(items.map((i) => [i.id, i]));
-  const shortfalls: StockShortfallLine[] = [];
+  // One item can arrive on two lines (stock uom and consumption uom): they share its stock.
+  const requestedByItem = new Map<string, number>();
   for (const l of issueLines) {
-    const available = availableByItem.get(l.itemId) ?? 0;
     const item = itemById.get(l.itemId);
     // Bins are kept in STOCK uom; a recipe line arrives in CONSUMPTION uom
     // (5 ml of a 500 ml box), so convert before comparing — same conversion
@@ -1380,10 +1388,16 @@ async function checkStockShortfallsTx(
             ),
           )
         : l.qty;
+    requestedByItem.set(l.itemId, round4((requestedByItem.get(l.itemId) ?? 0) + requested));
+  }
+  const shortfalls: StockShortfallLine[] = [];
+  for (const [itemId, requested] of requestedByItem) {
+    const available = availableByItem.get(itemId) ?? 0;
+    const item = itemById.get(itemId);
     if (requested > available) {
       shortfalls.push({
-        itemId: l.itemId,
-        itemName: item?.name ?? l.itemId,
+        itemId,
+        itemName: item?.name ?? itemId,
         itemCode: item?.code ?? '',
         requested,
         available,
@@ -1391,6 +1405,12 @@ async function checkStockShortfallsTx(
     }
   }
   return shortfalls;
+}
+
+/** The stored shortage of a sale whose movement already left: a repeat post must keep it. */
+function keptShortage(ticket: PosTicket, entryId: string): StockWarning | null {
+  const warning = ticket.stockWarning as StockWarning | null;
+  return warning?.items?.length ? { ...warning, code: 'negative_stock', entryId } : null;
 }
 
 /** Per-line customer choices, tolerant of legacy rows and hand-written JSON. */
@@ -1481,6 +1501,28 @@ export async function postTicketStockInTx(
   ticketId: string,
   actor: Actor,
 ): Promise<{ entryId: string | null; stockWarning: StockWarning | null }> {
+  const result = await postTicketStockBodyInTx(tx, ctx, guard, ticketId, actor);
+  // TODO(handoff): since #1678 a sale charged short keeps its warning after its stock is posted, so its
+  // stock work stays blocked until the sale is voided, and a stock cost correction refuses for that
+  // organization until then. minion-meta proposals/2026-12-27-hub-short-sale-keeps-stock-work-open.md
+  await settleStockWorkInTx(
+    tx,
+    ctx,
+    'pos',
+    ticketId,
+    result.stockWarning ? 'blocked' : 'settled',
+    result.stockWarning?.code ?? null,
+  );
+  return result;
+}
+
+async function postTicketStockBodyInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  guard: StockWriteGuard,
+  ticketId: string,
+  actor: Actor,
+): Promise<{ entryId: string | null; stockWarning: StockWarning | null }> {
   assertStockWriteGuard(tx, ctx, guard);
   // TODO(handoff): no two-backend native test of poster-vs-void (job-stock fixture has no POS tables);
   // see meta proposals/2026-11-14-hub-till-corrections-followups.md.
@@ -1496,34 +1538,37 @@ export async function postTicketStockInTx(
     // rebuild, not a posted sale: fall through and post again (spec 120).
     const stamped = await getEntryInTx(tx, ctx, ticket.stockEntryId);
     if (stamped && stamped.entry.status !== 'cancelled') {
+      const stockWarning = keptShortage(ticket, ticket.stockEntryId);
       if (ticket.stockWarning)
         await stampTicketStockInTx(tx, ctx, ticketId, {
           stockEntryId: ticket.stockEntryId,
-          stockWarning: null,
+          stockWarning,
         });
-      return { entryId: ticket.stockEntryId, stockWarning: null };
+      return { entryId: ticket.stockEntryId, stockWarning };
     }
   }
 
   const existing = await findEntryBySourceInTx(tx, ctx, 'pos', ticketId);
   if (existing?.status === 'submitted') {
-    await stampTicketStockInTx(tx, ctx, ticketId, {
-      stockEntryId: existing.id,
-      stockWarning: null,
-    });
-    return { entryId: existing.id, stockWarning: null };
+    const stockWarning = keptShortage(ticket, existing.id);
+    await stampTicketStockInTx(tx, ctx, ticketId, { stockEntryId: existing.id, stockWarning });
+    return { entryId: existing.id, stockWarning };
   }
   if (existing?.status === 'draft') {
     try {
       const { entry: submitted } = await submitEntryInTx(tx, ctx, guard, existing.id, actor);
-      await stampTicketStockInTx(tx, ctx, ticketId, {
-        stockEntryId: submitted.id,
-        stockWarning: null,
-      });
-      return { entryId: submitted.id, stockWarning: null };
+      const stockWarning = keptShortage(ticket, submitted.id);
+      await stampTicketStockInTx(tx, ctx, ticketId, { stockEntryId: submitted.id, stockWarning });
+      return { entryId: submitted.id, stockWarning };
     } catch (e) {
       if (!(e instanceof StockError)) throw e;
-      const warning: StockWarning = { code: e.code, message: e.message, draftEntryId: existing.id };
+      const items = (ticket.stockWarning as StockWarning | null)?.items;
+      const warning: StockWarning = {
+        code: e.code,
+        message: e.message,
+        draftEntryId: existing.id,
+        ...(items && { items }),
+      };
       await stampTicketStockInTx(tx, ctx, ticketId, { stockEntryId: null, stockWarning: warning });
       return { entryId: null, stockWarning: warning };
     }
@@ -1549,29 +1594,35 @@ export async function postTicketStockInTx(
   // Never drop the whole entry for one short item (F-partial-stock-shortfall).
   // submitTicket already refused the sale up front on a shortfall it could
   // see; this is a FRESH check, right before the actual issue, under the
-  // stock gate, so a line that only went short in the race window is excluded
-  // here rather than aborting the single all-or-nothing entry.
+  // stock gate, so a line that only went short in the race window is cut to
+  // what is available here rather than aborting the single all-or-nothing entry.
   // TODO(handoff): the ticket (money) and the stock issue are still two
   // transactions; the gate narrows that window for corrections but closing it
   // fully means moving the issue into the ticket-insert transaction.
-  const shortfalls = await checkStockShortfallsTx(tx, ctx, issueLines, warehouseId);
-  const filteredIssueLines = shortfalls.length
-    ? issueLines.filter((l) => !shortfalls.some((s) => s.itemId === l.itemId))
-    : issueLines;
+  const shortfalls = (await checkStockShortfallsTx(tx, ctx, issueLines, warehouseId)).map((s) => ({
+    ...s,
+    // Rounded DOWN to the stock precision: rounding up would go below zero.
+    deducted: Math.max(0, Math.floor(s.available * 10000 + 1e-6) / 10000),
+  }));
+  // Whatever is on the shelf leaves; the rest stays flagged on the sale (owner, 24 Dec 2026).
+  const coveredIssueLines = [
+    ...issueLines.filter((l) => !shortfalls.some((s) => s.itemId === l.itemId)),
+    ...shortfalls.filter((s) => s.deducted > 0).map((s) => ({ itemId: s.itemId, qty: s.deducted })),
+  ];
   const shortfallWarning: StockWarning | null = shortfalls.length
     ? {
         code: 'negative_stock',
         message: `sold below available stock: ${shortfalls
           .map(
             (s) =>
-              `${s.itemName} (${s.itemCode}): requested ${s.requested}, available ${s.available}`,
+              `${s.itemName} (${s.itemCode}): sold ${s.requested}, deducted ${s.deducted}, missing ${round4(s.requested - s.deducted)}`,
           )
           .join('; ')}`,
         items: shortfalls,
       }
     : null;
 
-  if (!filteredIssueLines.length) {
+  if (!coveredIssueLines.length) {
     await stampTicketStockInTx(tx, ctx, ticketId, {
       stockEntryId: null,
       stockWarning: shortfallWarning,
@@ -1584,7 +1635,7 @@ export async function postTicketStockInTx(
       source: 'pos',
       sourceId: ticketId,
       warehouseId,
-      lines: filteredIssueLines,
+      lines: coveredIssueLines,
       partyId: ticket.partyId,
       note: ticket.humanId,
       submit: true,
@@ -1592,16 +1643,18 @@ export async function postTicketStockInTx(
       metadata: { ticketId },
     });
     const { entry } = await submitEntryInTx(tx, ctx, guard, draft.id, actor);
-    await stampTicketStockInTx(tx, ctx, ticketId, {
-      stockEntryId: entry.id,
-      stockWarning: shortfallWarning,
-    });
-    return { entryId: entry.id, stockWarning: shortfallWarning };
+    const stockWarning = shortfallWarning && { ...shortfallWarning, entryId: entry.id };
+    await stampTicketStockInTx(tx, ctx, ticketId, { stockEntryId: entry.id, stockWarning });
+    return { entryId: entry.id, stockWarning };
   } catch (e) {
     if (!(e instanceof StockError)) throw e;
     // ponytail: no follow-up lookup to recover a draftEntryId left behind by a
     // refused submit — the next post finds the draft itself via the source lookup above.
-    const warning: StockWarning = { code: e.code, message: e.message };
+    const warning: StockWarning = {
+      code: e.code,
+      message: e.message,
+      ...(shortfalls.length && { items: shortfalls }),
+    };
     await stampTicketStockInTx(tx, ctx, ticketId, { stockEntryId: null, stockWarning: warning });
     return { entryId: null, stockWarning: warning };
   }
@@ -2486,10 +2539,10 @@ async function validateCustomerAdmissionInTx(
 }
 
 /**
- * Submit a ticket: money commits first (one tx — ticket + lines + payments +
- * humanId + event), stock is post-commit and fail-soft (mirrors the accrual
- * hook in scheduling-bookings.service.ts:299) — a stock hiccup degrades to a
- * stockWarning on the returned ticket, it never fails the sale.
+ * Submit a ticket: ticket, lines, payments, humanId, event and prospective
+ * stock intent commit together. Stock posting remains post-commit and
+ * fail-soft: a posting hiccup returns stockWarning and leaves durable recovery,
+ * while a domain refusal retains its explicit retry policy.
  */
 export async function submitTicket(
   ctx: CoreCtx,
@@ -2548,8 +2601,7 @@ export async function submitTicket(
   // this is a SNAPSHOT read purely to decide refuse-vs-proceed; postTicketStock
   // (post-commit) re-checks fresh right before it actually issues, so a line
   // that only goes short in the race window between here and there (or under
-  // an override) is excluded there too, never silently dropping every other
-  // line with it. ----
+  // an override) leaves with what is available there, and the rest is flagged. ----
   if (await isModuleEnabled(ctx, 'stock')) {
     const candidateWarehouseId = await resolveDefaultWarehouse(ctx);
     if (candidateWarehouseId) {
@@ -2579,7 +2631,7 @@ export async function submitTicket(
     // A sale waiting on a closing shift fails after 5 s instead of stalling the pooled connection.
     await tx.execute(sql`set local lock_timeout = '5s'`);
     const serviceChangeGuard = input.lines.some((line) => line.bookingServiceChange)
-      ? await lockStockWrite(tx, ctx)
+      ? await lockStockWrite(tx, ctx).catch(refuseStockBusy)
       : null;
     const lockedSettings = await getPosSettingsInTx(tx, ctx.tenantId);
     if (input.paymentPolicyRevision !== lockedSettings.paymentPolicyRevision)
@@ -2772,6 +2824,15 @@ export async function submitTicket(
       ticketId: row.id,
       total: minorToDecimal(moneyMinor(lockedMoney.total)),
     } as unknown as Parameters<typeof emitHubEvent>[1]);
+    await admitStockWorkInTx(
+      tx,
+      ctx,
+      { source: 'pos', sourceId: row.id },
+      {
+        kind: 'pos_post',
+        actorId: input.actor.id ?? ctx.profileId ?? null,
+      },
+    );
     return row;
   }).catch((e: unknown) => {
     // Unique violation on the client id: a concurrent first attempt won.
@@ -2928,15 +2989,62 @@ async function packageReversalPlan(
 export type VoidRefund = 'cash' | 'credit' | 'none';
 
 /**
+ * The stock half of a void, inside its transaction: cancel the issue the sale names and any other one
+ * still posted for it. A refusal (thrown before a write) becomes the warning; anything else undoes all.
+ */
+async function returnSaleStockInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  guard: StockWriteGuard,
+  ticketId: string,
+  stampedId: string | null,
+  actor: Actor,
+): Promise<StockWarning | null> {
+  const live = await findEntryBySourceInTx(tx, ctx, 'pos', ticketId);
+  const ids = new Set([
+    ...(stampedId ? [stampedId] : []),
+    ...(live?.status === 'submitted' ? [live.id] : []),
+  ]);
+  let warning: StockWarning | null = null;
+  for (const entryId of ids) {
+    try {
+      await cancelEntryInTx(tx, ctx, guard, entryId, actor, { checkRecordLock: true });
+      await recordAuditInTx(tx, ctx, {
+        refType: 'stk_entry',
+        refId: entryId,
+        op: 'workflow',
+        changes: [{ field: 'status', label: 'Cancel', old: 'submitted', new: 'cancelled' }],
+        actor,
+      });
+    } catch (e) {
+      if (!(e instanceof StockError)) throw e;
+      // Already cancelled by hand: that is the reversal we wanted, not a failure to warn about.
+      const [entry] =
+        e.code === 'not_submitted'
+          ? await tx
+              .select({ status: stkEntries.status })
+              .from(stkEntries)
+              .where(and(eq(stkEntries.id, entryId), eq(stkEntries.orgId, ctx.tenantId)))
+          : [];
+      if (entry?.status !== 'cancelled')
+        warning = { code: 'void_stock_failed', message: e.message };
+    }
+  }
+  return warning;
+}
+
+/**
  * Void guard order: not_found → already_void → reconciled (invoice already
  * points at this ticket) → no_party (credit refund on an anonymous ticket) →
  * no_open_shift (cash refund, the actor has no open shift) → package_in_use →
- * cancel the linked stock entry (StockError degrades to a stored
- * void_stock_failed warning but the void PROCEEDS) → reverse redemptions +
- * cancel grants + write opposing ledger rows + write the refund + mark void,
- * in one transaction. The ticket's own shift may already be closed (spec
- * 2026-10-13 I5); the refund says where the money went (I4): `cash` (default,
- * the till handed it back) → one negative `pos_payments` row per original
+ * in one transaction: cancel the stock entry of the sale (a StockError degrades
+ * to a stored void_stock_failed warning but the void PROCEEDS) + reverse
+ * redemptions + cancel grants + write opposing ledger rows + write the refund +
+ * mark void + close its stock work. So stock never comes back for a sale that
+ * stays charged, or the other way round, without that warning. The month and the
+ * invoice are checked again under the locks. The ticket's own shift may already
+ * be closed (spec 2026-10-13 I5); the refund says where the money went (I4):
+ * `cash` (default, the till handed it back) → one negative `pos_payments` row per original
  * method in the ACTOR's open shift; `credit` → a `pos_client_ledger` refund
  * row for the ticket's party; `none` → nothing. `neverArrived` names payments
  * that never came in: they are marked (`pos/never-arrived.ts`), stop counting
@@ -2952,13 +3060,15 @@ export async function voidTicket(
   const neverArrived = opts.neverArrived ?? [];
   const ticket = await loadTicketRow(ctx, id);
   if (!ticket) throw new PosError('ticket not found', 'not_found');
+  id = ticket.id; // the stored spelling: stock work and stock entries compare it as text
   if (ticket.status === 'void') throw new PosError('ticket already void', 'already_void');
+  const periodClosed = () => new PosError('Periodo cerrado por contabilidad', 'period_locked');
+  const reconciled = () => new PosError('ticket is reconciled to an invoice', 'reconciled');
   // Same guard order as `assertTicketMutable` (T4): the accountant's lock
   // outranks every other refusal but "already void".
   if (await withOrgCore(ctx, (tx) => isTicketPeriodLocked(tx, ctx.tenantId, ticket.submittedAt)))
-    throw new PosError('Periodo cerrado por contabilidad', 'period_locked');
-  if (ticket.invoiceProviderRef)
-    throw new PosError('ticket is reconciled to an invoice', 'reconciled');
+    throw periodClosed();
+  if (ticket.invoiceProviderRef) throw reconciled();
   if (refund === 'credit' && !ticket.partyId)
     throw new PosError('ticket has no party to credit', 'no_party');
 
@@ -2972,9 +3082,8 @@ export async function voidTicket(
       .limit(1)
       .for('share');
   const noOpenShift = () => new PosError('no open shift for the refund', 'no_open_shift');
-  // Preflight only: refusing here keeps the stock cancel below from running
-  // for a void that cannot complete. The money transaction re-reads it.
-  // In `auto` mode (spec 148) the money transaction opens the shift instead.
+  // Preflight only: the void transaction re-reads it.
+  // In `auto` mode (spec 148) the void transaction opens the shift instead.
   let shiftSettings: { shiftMode: 'manual' | 'auto'; methods: PosSettings['methods'] } = {
     shiftMode: 'manual',
     methods: [],
@@ -2987,16 +3096,12 @@ export async function voidTicket(
     if (shiftSettings.shiftMode !== 'auto') throw noOpenShift();
   }
 
-  // ponytail: read once, BEFORE the stock cancel, so a package_in_use refusal
-  // never leaves a cancelled stock entry behind on a ticket that stays live.
-  // The residual window (a booking redeeming one of these grants between this
-  // read and the tx below) is milliseconds wide and costs a re-void at worst;
-  // re-checking inside the tx is the upgrade if it ever bites.
+  // ponytail: read once, before the void transaction. The residual window (a
+  // booking redeeming one of these grants between this read and the tx below) is
+  // milliseconds wide; re-checking inside the tx is the upgrade if it ever bites.
   const reversal = await withOrgCore(ctx, async (tx) => {
     const plan = await packageReversalPlan(tx, ctx.tenantId, id);
-    // Reject corrupt historical money before the external stock cancellation.
-    // The money transaction validates again; this preflight is not a lock or
-    // a claim that the separate stock/void race (HS-021) has been resolved.
+    // Reject corrupt historical money early; the void transaction validates again.
     const ledger = await tx
       .select({ amount: posClientLedger.amount, currency: posClientLedger.currency })
       .from(posClientLedger)
@@ -3016,47 +3121,35 @@ export async function voidTicket(
     return plan;
   });
 
-  let stockWarning: StockWarning | null = null;
-  if (ticket.stockEntryId) {
-    const stockEntryId = ticket.stockEntryId;
-    try {
-      await cancelEntry(ctx, stockEntryId, actor);
-    } catch (e) {
-      if (!(e instanceof StockError)) throw e;
-      // A concurrent void may have cancelled it first: that is the reversal we
-      // wanted, not a failure to warn staff about.
-      const [entry] =
-        e.code === 'not_submitted'
-          ? await withOrgCore(ctx, (tx) =>
-              tx
-                .select({ status: stkEntries.status })
-                .from(stkEntries)
-                .where(and(eq(stkEntries.id, stockEntryId), eq(stkEntries.orgId, ctx.tenantId))),
-            )
-          : [];
-      if (entry?.status !== 'cancelled')
-        stockWarning = { code: 'void_stock_failed', message: e.message };
-    }
-  }
-
   const reason = `void of ${ticket.humanId}`;
   const refundClient = { partyId: ticket.partyId, crmContactId: ticket.crmContactId };
-  const [row] = await withOrgCore(ctx, async (tx) => {
-    // Lock order: ticket FOR UPDATE → refund shift FOR SHARE → identity → wallets.
+  const { voided, stockWarning } = await withOrgCore(ctx, async (tx) => {
+    // Lock order: stock gate → ticket FOR UPDATE → refund shift FOR SHARE → identity → wallets.
+    // The gate comes first, as in the stock job, and before the limit: a void waits for stock as before.
+    const guard = await lockStockWrite(tx, ctx);
     await tx.execute(sql`SET LOCAL lock_timeout = '5s'`);
     // The decisive "already void" check: a concurrent void waits here and then
     // sees the winner's committed status, before writing anything.
     const [locked] = await tx
-      .select({ status: posTickets.status })
+      .select({
+        status: posTickets.status,
+        stockEntryId: posTickets.stockEntryId,
+        invoiceProviderRef: posTickets.invoiceProviderRef,
+        periodLocked: periodLockExists(ctx.tenantId, posTickets.submittedAt),
+      })
       .from(posTickets)
       .where(and(eq(posTickets.id, id), eq(posTickets.orgId, ctx.tenantId)))
       .for('update');
     if (locked?.status !== 'submitted') throw new PosError('ticket already void', 'already_void');
+    // Again, now that nothing can change: the month may have closed, or the invoice arrived, while this waited.
+    if (locked.periodLocked) throw periodClosed();
+    if (locked.invoiceProviderRef) throw reconciled();
     const shift =
       refund === 'cash'
         ? await lockedOpenShiftInTx(tx, ctx.tenantId, actor.id, shiftSettings)
         : undefined;
     if (refund === 'cash' && !shift) throw noOpenShift();
+    const stockWarning = await returnSaleStockInTx(tx, ctx, guard, id, locked.stockEntryId, actor);
     // A contact-only historical row follows the current active bridge for
     // wallet ownership. Freeze that bridge before deriving any wallet key, then
     // acquire the complete sorted wallet-lock set before writing a reversal.
@@ -3212,7 +3305,8 @@ export async function voidTicket(
         status: 'void',
         voidedAt: new Date(),
         voidedBy: actor.id,
-        ...(stockWarning ? { stockWarning } : {}),
+        // Null clears an earlier shortage: nothing is missing from a sale that was undone.
+        stockWarning,
       })
       .where(
         and(
@@ -3223,6 +3317,7 @@ export async function voidTicket(
       )
       .returning();
     if (!updated.length) throw new PosError('ticket already void', 'already_void');
+    await closeVoidedSaleStockWorkInTx(tx, ctx, id);
     // Un-paying an instalment reopens a settled plan (plan rows lock last).
     const planLines = await tx
       .select({ planId: posTicketLines.planId })
@@ -3233,29 +3328,11 @@ export async function voidTicket(
       ctx.tenantId,
       planLines.flatMap((l) => (l.planId ? [l.planId] : [])),
     );
-    return updated;
+    return { voided: updated[0]!, stockWarning };
   });
-  // The poster locks the ticket row, so a post either committed before the void's lock (found here)
-  // or sees `void` and refuses. This lookup still catches a post that committed between the first
-  // read of the ticket above and the money transaction. The void is committed: this never fails it.
-  try {
-    const live = await findEntryBySource(ctx, 'pos', id);
-    const alreadyFailed = stockWarning && live?.id === ticket.stockEntryId;
-    if (live?.status === 'submitted' && !alreadyFailed) await cancelEntry(ctx, live.id, actor);
-  } catch (e) {
-    const warning: StockWarning = {
-      code: 'void_stock_failed',
-      message: e instanceof Error ? e.message : String(e),
-    };
-    await withOrgCore(ctx, (tx) =>
-      tx
-        .update(posTickets)
-        .set({ stockWarning: warning })
-        .where(and(eq(posTickets.id, id), eq(posTickets.orgId, ctx.tenantId))),
-    ).catch(() => {});
-    return { ...row, stockWarning: warning };
-  }
   // Spec 133: only a reversed movement hands supplies back to the appointments it carried.
+  // TODO(handoff): this runs after the commit and a failure is only logged, so the appointment stays
+  // without its reservation. See minion-meta proposals/2026-12-25-hub-void-appointment-supplies.md.
   if (!stockWarning) {
     try {
       const cleared = await withOrgCore(ctx, (tx) => clearSaleMarksInTx(tx, ctx.tenantId, id));
@@ -3264,7 +3341,7 @@ export async function voidTicket(
       console.error('[pos] restoring appointment consumption after void failed (void stands)', e);
     }
   }
-  return row;
+  return voided;
 }
 
 /**
