@@ -3164,11 +3164,6 @@ export async function voidTicket(
       .from(posPayments)
       .where(and(eq(posPayments.orgId, ctx.tenantId), eq(posPayments.ticketId, id)));
     payments.forEach(checkedPayment);
-    const arrived = await markNeverArrivedInTx(tx, ctx, id, payments, {
-      paymentIds: neverArrived,
-      reason: opts.reason,
-      actor,
-    });
     const walletLocks = new Map<string, { clientKey: string; currency: string }>();
     for (const entry of ledgerRows) {
       checkedLedger(entry);
@@ -3198,6 +3193,14 @@ export async function voidTicket(
       return left < right ? -1 : left > right ? 1 : 0;
     }))
       await lockCanonicalWallet(tx, ctx.tenantId, owned, owned.currency);
+
+    // After the wallets: this locks the till of each payment, and a sale paid with credit
+    // locks its wallet before a till.
+    const arrived = await markNeverArrivedInTx(tx, ctx, id, payments, {
+      paymentIds: neverArrived,
+      reason: opts.reason,
+      actor,
+    });
 
     for (const redemptionId of reversal.redemptionIds)
       await reverseRedemptionInTx(tx, ctx.tenantId, redemptionId, { reason, actor });
@@ -3627,7 +3630,8 @@ export async function getTicket(
       shiftStatus: shift?.status ?? 'closed',
       periodLocked,
       moneyReturned:
-        ticket.status === 'void' && (await moneyReturnedInTx(tx, ctx.tenantId, id, payments)),
+        ticket.status === 'void' &&
+        (await moneyReturnedInTx(tx, ctx.tenantId, ticket.id, payments)),
     };
   });
   if (!found) return null;

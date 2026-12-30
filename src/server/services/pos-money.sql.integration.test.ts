@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type postgres from 'postgres';
+import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import * as schemaTypes from '@minion-stack/db/pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -1782,6 +1783,51 @@ describe('native payments that never arrived', () => {
       });
     } finally {
       await owner`DELETE FROM pos_period_locks WHERE org_id=${ORG}`;
+    }
+  });
+
+  it('a sale id in capitals finds the credit already returned', async () => {
+    const sale = await seedSale('open', { plin: 100 });
+    await voidTicket(ctx, sale.ticketId, fixtureActor, { refund: 'credit' });
+    const id = sale.ticketId.toUpperCase();
+    await expect(
+      markPaymentsNeverArrived(ctx, id, {
+        paymentIds: [sale.paymentIds.plin],
+        actor: fixtureActor,
+      }),
+    ).rejects.toMatchObject({ code: 'money_returned' });
+    expect(await neverArrivedRows(sale.ticketId)).toEqual([]);
+  });
+
+  it('a void waiting for the credit of its client does not hold the till of a marked payment', async () => {
+    const sale = await seedSale('open', { plin: 60, card: 40 });
+    const ready = deferred();
+    const askTill = deferred();
+    // What a sale paid with credit does: first the credit, then the till.
+    const other = withOrgCore(independentCtx(), async (tx) => {
+      await lockPosIdentityShared(tx, ORG);
+      const { clientKey } = await resolveWalletIdentity(tx, ORG, client, { lock: false });
+      await lockPosWalletExclusive(tx, ORG, clientKey, 'PEN');
+      ready.resolve();
+      await askTill.promise;
+      return tx.execute(
+        sql`SELECT status FROM pos_shifts WHERE id=${sale.saleShift} FOR UPDATE NOWAIT`,
+      );
+    });
+    await ready.promise;
+    const voiding = voidTicket(independentCtx(), sale.ticketId, fixtureActor, {
+      refund: 'credit',
+      neverArrived: [sale.paymentIds.plin],
+    });
+    try {
+      await waitForAdvisoryWaiters(1);
+      askTill.resolve();
+      expect(await other).toMatchObject([{ status: 'open' }]);
+      expect((await voiding).status).toBe('void');
+      expect(await read(sale)).toMatchObject({ saleTill: 40, credit: 40 });
+    } finally {
+      askTill.resolve();
+      await Promise.allSettled([other, voiding]);
     }
   });
 

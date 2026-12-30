@@ -204,7 +204,7 @@ export async function moneyReturnedInTx(
  */
 export async function markPaymentsNeverArrived(
   ctx: CoreCtx,
-  ticketId: string,
+  id: string,
   input: {
     paymentIds: string[];
     reason?: string;
@@ -214,11 +214,12 @@ export async function markPaymentsNeverArrived(
   await withOrgCore(ctx, async (tx) => {
     await tx.execute(sql`set local lock_timeout = '5s'`);
     const [ticket] = await tx
-      .select({ status: posTickets.status, submittedAt: posTickets.submittedAt })
+      .select({ id: posTickets.id, status: posTickets.status, submittedAt: posTickets.submittedAt })
       .from(posTickets)
-      .where(and(eq(posTickets.id, ticketId), eq(posTickets.orgId, ctx.tenantId)))
+      .where(and(eq(posTickets.id, id), eq(posTickets.orgId, ctx.tenantId)))
       .for('update');
     if (!ticket) throw new PosError('ticket not found', 'not_found');
+    const ticketId = ticket.id; // the stored spelling: a returned credit is found by it as text
     if (ticket.status !== 'void')
       throw new PosError('only a void sale can be marked afterwards', 'not_void');
     if (await isTicketPeriodLocked(tx, ctx.tenantId, ticket.submittedAt))

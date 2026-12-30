@@ -352,7 +352,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/pos-money.sql.integration.test.ts',
-      minimumAssertions: 72,
+      minimumAssertions: 74,
       requiredBehaviors: [
         'native POS decimal and schedule boundaries persists rounded principal and reconciled dates through the real service and RLS transaction',
         'native POS decimal and schedule boundaries rejects bad dates, subcent rows, oversized and mismatched schedules without inserting a plan',
@@ -395,6 +395,8 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'native payments that never arrived marks the payment of a sale already voided without a refund, open till, once',
         'native payments that never arrived marks the payment of a sale already voided without a refund, closed till, once',
         'native payments that never arrived refuses to mark a live sale, returned money, client credit, a foreign payment or a locked month',
+        'native payments that never arrived a sale id in capitals finds the credit already returned',
+        'native payments that never arrived a void waiting for the credit of its client does not hold the till of a marked payment',
         'native payments that never arrived store credit always arrives: it cannot be marked, and nothing of the void is written',
         'native payments that never arrived client credit spent on a sale comes back once: all credit, returned',
         'native payments that never arrived client credit spent on a sale comes back once: all credit, kept as credit',

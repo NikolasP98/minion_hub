@@ -92,6 +92,7 @@ import {
   openShift,
   getPosSettings,
   postTicketStock,
+  getTicket,
   voidTicket,
 } from './pos.service';
 import {
@@ -978,22 +979,31 @@ describe.skipIf(Boolean(childDatabase))('prospective stock recovery', () => {
         { id: w.profile, name: null },
         { refund: 'credit', neverArrived: [String(plin!.id)] },
       );
-    await owner.unsafe(`create function fixture_fail_void() returns trigger language plpgsql as $$
-        begin raise exception 'fixture void failure'; end $$;
-      create trigger fixture_fail_void after update on stock_work_intents
-        for each row execute function fixture_fail_void()`);
-    try {
-      await expect(undo()).rejects.toThrow();
-    } finally {
-      await owner.unsafe('drop function fixture_fail_void() cascade');
+    for (const on of [
+      'update on pos_payments', // the mark
+      'insert on pos_client_ledger', // the spent credit comes back
+      "insert on pos_client_ledger for each row when (new.kind = 'refund')", // the new credit
+      'update on stock_work_intents',
+    ]) {
+      await owner.unsafe(`create function fixture_fail_void() returns trigger language plpgsql as $$
+          begin raise exception 'fixture void failure'; end $$;
+        create trigger fixture_fail_void after ${on.includes('for each') ? on : `${on} for each row`}
+          execute function fixture_fail_void()`);
+      try {
+        await expect(undo(), on).rejects.toThrow();
+      } finally {
+        await owner.unsafe('drop function fixture_fail_void() cascade');
+      }
+      expect(await state(), on).toEqual(before);
     }
-    expect(await state()).toEqual(before);
     expect((await undo()).stockWarning).toBeNull();
     // 1 of credit comes back and the cash becomes 1 more; the Plin payment becomes nothing.
     const after = { ...undone, paid: 3, credit: 6, marked: ['plin'] };
     expect(await state()).toEqual(after);
     await expect(undo()).rejects.toMatchObject({ code: 'already_void' });
     expect(await state()).toEqual(after);
+    for (const id of [s.id, s.id.toUpperCase()])
+      expect((await getTicket(w.ctx, id))?.moneyReturned, id).toBe(true);
   });
 
   it('a void that finds its stock work busy changes nothing, and succeeds when sent again', async () => {
