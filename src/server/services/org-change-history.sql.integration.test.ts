@@ -134,7 +134,7 @@ describe.runIf(Boolean(databaseUrl))('org change history (spec 207 slice 1)', ()
     await client!.unsafe(`alter table fin_invoices alter column shadowed set default false`);
     await client!.unsafe(`alter table fin_sync_jobs
       alter column created_at set default now(), alter column updated_at set default now(),
-      alter column cancel_requested set default false`);
+      alter column cancel_requested set default false, alter column processed set default 0`);
     await client!.unsafe(`create unique index on fin_sources (org_id, provider)`);
     await client!.unsafe(`create unique index on fin_sync_jobs (org_id, provider) where status in ('queued', 'running')`);
     await client!.unsafe(`create unique index on fin_clients (org_id, provider, provider_ref)`);

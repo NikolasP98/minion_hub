@@ -1,7 +1,8 @@
 // src/server/services/finance.service.ts
 import { and, eq, desc, sql, inArray } from 'drizzle-orm';
-import { withOrgCore } from '$server/db/with-org-core';
+import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { lockStockWrite } from './stock.service';
+import { mapSusiiClient } from '$server/finance/connectors/susii-mapper';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import {
   finInvoices,
@@ -11,6 +12,7 @@ import {
   finSources,
   finProducts,
   finSettings,
+  finSyncJobs,
 } from '$server/db/pg-finance-schema';
 import { docAuditLog } from '$server/db/pg-activity-schema';
 import type { CanonicalInvoice } from '$server/finance/connector';
@@ -90,6 +92,12 @@ export function loadProductMap(ctx: CoreCtx): Promise<Map<string, string>> {
   });
 }
 
+// One namespace for both providers, including a Susii job's checkpoint and
+// connection replacement. The lock lasts through the surrounding commit.
+export function lockFinanceImport(tx: CoreTx, orgId: string) {
+  return tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`finance-import:${orgId}`}, 0))`);
+}
+
 /** Upsert a whole page of canonical invoices in ONE org-scoped transaction using
  *  set-based multi-row statements. ~100× fewer round-trips than per-invoice.
  *
@@ -106,6 +114,7 @@ export async function upsertInvoicesBatch(
   ctx: CoreCtx,
   invoices: CanonicalInvoice[],
   productMap: Map<string, string> = new Map(),
+  lockedTransaction?: CoreTx,
 ): Promise<void> {
   if (invoices.length === 0) return;
   // Dedupe invoices by providerRef (last-wins) to prevent ON CONFLICT DO UPDATE
@@ -113,7 +122,7 @@ export async function upsertInvoicesBatch(
   const invMap = new Map<string, CanonicalInvoice>();
   for (const inv of invoices) invMap.set(inv.providerRef, inv);
   const deduped = [...invMap.values()];
-  await withOrgCore(ctx, async (tx) => {
+  const write = async (tx: CoreTx) => {
     let pending = deduped;
     const overlays: Array<{ targetId: string; invoice: CanonicalInvoice }> = [];
     let overlaysChanged = 0;
@@ -143,8 +152,9 @@ export async function upsertInvoicesBatch(
       const targetByDocument = new Map<string, string>();
       for (const row of existing) {
         if (!row.documentId) continue;
-        if (targetByDocument.has(row.documentId)) {
-          throw new Error(`ambiguous SUSII document identity: ${row.documentId}`);
+        const previousId = targetByDocument.get(row.documentId);
+        if (previousId) {
+          throw new Error(`ambiguous SUSII document identity: ${row.documentId} (invoices ${previousId}, ${row.id})`);
         }
         targetByDocument.set(row.documentId, row.id);
       }
@@ -228,11 +238,74 @@ export async function upsertInvoicesBatch(
       return;
     }
 
+    // Snapshot the source values before refreshing the client row. Susii sale
+    // metadata omits the client, so compare the stored invoice's own fields to
+    // the previous mapped client, including the provider's blank sentinel.
+    const susiiRefs = pending.filter((inv) => inv.provider === 'susii').map((inv) => inv.providerRef);
+    if (susiiRefs.length) {
+      const prior = await tx
+        .select({
+          ref: finInvoices.providerRef,
+          number: finInvoices.number,
+          name: finInvoices.clientName,
+          document: finInvoices.clientDocNumber,
+          metadata: finInvoices.metadata,
+          clientMetadata: finClients.metadata,
+        })
+        .from(finInvoices)
+        .leftJoin(finClients, and(
+          eq(finClients.orgId, finInvoices.orgId),
+          eq(finClients.id, finInvoices.clientId),
+        ))
+        .where(and(
+          eq(finInvoices.orgId, ctx.tenantId),
+          eq(finInvoices.provider, 'susii'),
+          inArray(finInvoices.providerRef, susiiRefs),
+        ));
+      const byRef = new Map(prior.map((row) => [row.ref, row]));
+      pending = pending.map((invoice) => {
+        const previous = invoice.provider === 'susii' ? byRef.get(invoice.providerRef) : undefined;
+        if (!previous) return invoice;
+        const raw = previous.metadata as Record<string, unknown> | null;
+        const client = mapSusiiClient(previous.clientMetadata);
+        const lastNumber = raw?.number == null ? null : String(raw.number);
+        const lastName = client?.name ?? (raw?.client_name == null ? null : String(raw.client_name));
+        return {
+          ...invoice,
+          number: previous.number === lastNumber ? invoice.number : previous.number,
+          clientName: previous.name === lastName ? invoice.clientName : previous.name,
+          clientDocNumber: previous.document === (client?.docNumber ?? null)
+            ? invoice.clientDocNumber
+            : previous.document,
+        };
+      });
+    }
+
     // 1. Clients (dedupe by providerRef within the page).
     const clients = new Map<string, CanonicalInvoice['client']>();
     for (const inv of pending) if (inv.client) clients.set(inv.client.providerRef, inv.client);
     const clientIdByRef = new Map<string, string>();
     if (clients.size) {
+      const susiiClientRefs = [...clients.values()]
+        .filter((client) => client?.provider === 'susii').map((client) => client!.providerRef);
+      if (susiiClientRefs.length) {
+        const previousClients = await tx.select().from(finClients).where(and(
+          eq(finClients.orgId, ctx.tenantId),
+          eq(finClients.provider, 'susii'),
+          inArray(finClients.providerRef, susiiClientRefs),
+        ));
+        for (const previous of previousClients) {
+          const incoming = clients.get(previous.providerRef);
+          if (incoming?.provider !== 'susii') continue;
+          const source = mapSusiiClient(previous.metadata);
+          clients.set(previous.providerRef, {
+            ...incoming,
+            name: previous.name === (source?.name ?? null) ? incoming.name : previous.name,
+            docNumber: previous.docNumber === (source?.docNumber ?? null)
+              ? incoming.docNumber : previous.docNumber,
+          });
+        }
+      }
       const rows = await tx
         .insert(finClients)
         .values(
@@ -336,10 +409,11 @@ export async function upsertInvoicesBatch(
           status: sql`excluded.status`,
           seller: sql`excluded.seller`,
           note: sql`excluded.note`,
-          // TODO(handoff): this replaces metadata whole, so a SUSII re-sync wipes
-          // metadata.sourceOverlays.sunat-sire until the next SIRE run re-links it (and logs a
-          // fresh change). Unreachable while SUSII is off. Meta proposals/2026-12-17-org-change-history-open-ends.md item 7.
-          metadata: sql`excluded.metadata`,
+          metadata: sql`case
+            when excluded.provider = 'susii' and ${finInvoices.metadata} ? 'sourceOverlays'
+              then coalesce(excluded.metadata, '{}'::jsonb)
+                || jsonb_build_object('sourceOverlays', ${finInvoices.metadata} -> 'sourceOverlays')
+            else excluded.metadata end`,
           syncedAt: sql`excluded.synced_at`,
         },
       })
@@ -442,6 +516,11 @@ export async function upsertInvoicesBatch(
       created,
       updated: invRows.length - created + overlaysChanged,
     });
+  };
+  if (lockedTransaction) return write(lockedTransaction);
+  return withOrgCore(ctx, async (tx) => {
+    await lockFinanceImport(tx, ctx.tenantId);
+    await write(tx);
   });
 }
 
@@ -801,21 +880,39 @@ export async function upsertSource(
   provider: string,
   data: { config: Record<string, unknown>; secretRefs: Record<string, unknown>; enabled: boolean },
 ) {
-  await withOrgCore(ctx, (tx) =>
-    tx
-      .insert(finSources)
+  await withOrgCore(ctx, async (tx) => {
+    let businessChanged = false;
+    if (provider === 'susii') {
+      await lockFinanceImport(tx, ctx.tenantId);
+      const [existing] = await tx.select({ config: finSources.config }).from(finSources)
+        .where(and(eq(finSources.orgId, ctx.tenantId), eq(finSources.provider, provider)));
+      const oldBusiness = (existing?.config as Record<string, unknown> | undefined)?.businessId;
+      businessChanged = !!existing && String(oldBusiness) !== String(data.config.businessId);
+      const sourceJobs = and(eq(finSyncJobs.orgId, ctx.tenantId), eq(finSyncJobs.provider, provider));
+      if (businessChanged || !data.enabled) {
+        await tx.update(finSyncJobs).set({
+          status: 'cancelled', cancelRequested: true, finishedAt: new Date(), updatedAt: new Date(),
+        }).where(and(sourceJobs, inArray(finSyncJobs.status, ['queued', 'running'])));
+      }
+      if (businessChanged) {
+        await tx.update(finSyncJobs).set({ pageCursor: null })
+          .where(and(sourceJobs, eq(finSyncJobs.status, 'failed')));
+      }
+    }
+    await tx.insert(finSources)
       .values({ orgId: ctx.tenantId, provider, ...data, updatedAt: new Date() })
       .onConflictDoUpdate({
         target: [finSources.orgId, finSources.provider],
         set: {
           ...data,
+          ...(businessChanged ? { watermark: null, lastSyncAt: null, lastStatus: null } : {}),
           lastProbeAt: null,
           lastProbeStatus: null,
           lastProbeMessage: null,
           updatedAt: new Date(),
         },
-      }),
-  );
+      });
+  });
 }
 
 export async function setSourceProbe(

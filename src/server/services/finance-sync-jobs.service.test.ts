@@ -17,6 +17,7 @@ describe('enqueueJob', () => {
     const { db, resolveSequence } = createMockDb();
     resolveSequence([
       [],                                                            // getActiveJob → none
+      [],                                                            // no resumable Susii job
       [{ id: 'job-new', orgId: 'org-1', provider: 'susii', status: 'queued' }], // insert().returning()
     ]);
     const job = await enqueueJob(ctx(db), 'susii');
@@ -26,13 +27,13 @@ describe('enqueueJob', () => {
 
   it('returns the racing active job when insert throws a unique-violation (23505)', async () => {
     // Simulate: getActiveJob → none (check), insert → unique-violation, getActiveJob → now exists
-    const raceJob = { id: 'job-race', orgId: 'org-1', provider: 'susii', status: 'running' };
+    const raceJob = { id: 'job-race', orgId: 'org-1', provider: 'sunat-sire', status: 'running' };
     const { db, resolveSequence } = createMockDb();
     // Sequence: [] for the initial getActiveJob select, [raceJob] for the catch-path getActiveJob select
     resolveSequence([[], [raceJob]]);
     const uniqueViolation = Object.assign(new Error('unique violation'), { code: '23505' });
     (db.insert as ReturnType<typeof vi.fn>).mockImplementation(() => { throw uniqueViolation; });
-    const job = await enqueueJob(ctx(db), 'susii');
+    const job = await enqueueJob(ctx(db), 'sunat-sire');
     expect(job.id).toBe('job-race');
   });
 });

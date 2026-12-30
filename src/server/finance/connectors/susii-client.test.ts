@@ -16,7 +16,7 @@ describe('SusiiClient', () => {
     const pages: Array<{ results: unknown[]; next: string | null }> = [];
     for await (const page of c.salesPages({ businessId: 5922 })) pages.push(page);
     expect(pages.map((p) => p.results).flat()).toEqual([{ id: 1 }, { id: 2 }]);
-    expect(pages[0].next).toBe('https://api.susii.com/v1/sales/sales/?page=2');
+    expect(pages[0].next).toBe('https://api.susii.com/v1/sales/sales/?page=2&business=5922');
     expect(pages[1].next).toBeNull();
     expect((fetchMock.mock.calls[1][1] as RequestInit).headers).toMatchObject({ Authorization: 'Token TOK' });
   });
@@ -29,8 +29,8 @@ describe('SusiiClient', () => {
     const pages = [];
     for await (const p of c.salesPages({ businessId: 5922, cursor: 'https://api.susii.com/v1/sales/sales/?page=3' })) pages.push(p);
     expect(pages[0].results).toEqual([{ id: 7 }]);
-    // first authed GET hit the cursor URL verbatim
-    expect(fetchMock.mock.calls[1][0]).toBe('https://api.susii.com/v1/sales/sales/?page=3');
+    // The cursor keeps its page and receives the selected business scope.
+    expect(fetchMock.mock.calls[1][0]).toBe('https://api.susii.com/v1/sales/sales/?page=3&business=5922');
   });
 
   it('count() reads DRF count from a page_size=1 probe', async () => {

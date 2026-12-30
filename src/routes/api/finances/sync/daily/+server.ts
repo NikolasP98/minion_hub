@@ -122,16 +122,13 @@ export const GET: RequestHandler = async ({ request }) => {
         await alertSyncFailure(s.orgId, s.provider, finished.error ?? 'unknown error');
         continue; // don't count a failed sync as started, and skip reconcile
       }
-      // Freshly-synced payers need their party + CRM contact minted, or they
-      // sit in finances but in nobody's CRM. `syncSource` does this for manual
-      // runs; this cron path calls advanceJob directly, so without it every
-      // customer who first buys overnight drifts out of the CRM until someone
-      // syncs by hand. Idempotent + guarded so a reconcile failure can't fail
-      // the sync that already succeeded.
-      try {
-        await reconcileParties(ctx);
-      } catch (e) {
-        console.error('[finance-sync] daily reconcileParties failed', s.orgId, e);
+      // Susii links customers at successful job completion, including tick.
+      if (s.provider !== 'susii') {
+        try {
+          await reconcileParties(ctx);
+        } catch (e) {
+          console.error('[finance-sync] daily reconcileParties failed', s.orgId, e);
+        }
       }
       started++;
     } catch (e) {
