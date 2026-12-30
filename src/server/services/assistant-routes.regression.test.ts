@@ -1,7 +1,8 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-vi.mock('$lib/permissions', () => ({ SENSITIVE_FIELD_LEVEL: 1 }));
 vi.mock('$server/services/assistant-product-ranking.service', () => ({
-  assistantProductRanking: async () => ({ metric: 'revenue', status: 'available', groups: [] }),
+  assistantProductRanking: vi
+    .fn()
+    .mockResolvedValue({ metric: 'revenue', status: 'available', groups: [] }),
 }));
 const fixture = vi.hoisted(() => ({
   allowed: true,
@@ -30,18 +31,19 @@ vi.mock('$server/services/scheduling-bookings.service', () => ({
   listBookings: async (...args: unknown[]) => (await fixture.list(...args)).bookings,
   SlotUnavailableError: class extends Error {},
 }));
-vi.mock('$server/services/finance.service', () => ({
+vi.mock('$server/services/finance.service', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$server/services/finance.service')>()),
   getFinSettings: async () => ({ timezone: 'America/Lima' }),
   financeSummary: fixture.summary,
   revenueSeries: fixture.series,
   topProducts: fixture.products,
   topClients: fixture.clients,
-  maskFinanceSummary: () => ({ masked: true }),
 }));
 import { POST } from '../../routes/api/gateway/actions/booking-create/+server';
 import { GET as bookings } from '../../routes/api/gateway/query/bookings/+server';
 import { GET as finance } from '../../routes/api/gateway/query/finance/+server';
 import { parseAssistantPeriod } from './assistant-period';
+import { assistantProductRanking } from './assistant-product-ranking.service';
 import { parsePeriod } from '../../lib/finance/period';
 const url = (params = '') => new URL('https://fixture.invalid/?' + params);
 const event = (params = '') => ({ locals: {}, url: url(params) }) as never;
@@ -87,7 +89,11 @@ beforeEach(() => {
     truncated: false,
     mode: 'list',
   });
-  fixture.summary.mockResolvedValue({ cost: 999 });
+  fixture.summary.mockResolvedValue({
+    totalNet: 500,
+    totalDiscount: 12,
+    futureSensitiveAmount: 999,
+  });
   fixture.series.mockResolvedValue([]);
   fixture.products.mockResolvedValue([]);
   fixture.clients.mockResolvedValue([]);
@@ -211,6 +217,22 @@ describe('C05 actual agent parser and finance route', () => {
       { bucket: '2030-01', revenue: 500, opCost: 123, discount: 12, gross: 488 },
     ]);
   });
+  it('sets the cache policy on the Finance response', async () => {
+    fixture.fieldLevel = 1;
+    const response = await finance(event());
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+  });
+  it('uses viewer permissions for Finance projections and ranking', async () => {
+    fixture.products.mockResolvedValue([{ name: 'Fixture', qty: 2, revenue: 42 }]);
+    const response = await (await finance(event())).json();
+    expect(response.summary).toEqual({ totalNet: 500, sensitiveMasked: true });
+    expect(response.products).toEqual([{ name: 'Fixture', qty: 2 }]);
+    expect(assistantProductRanking).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ metric: 'revenue', allowCost: false }),
+    );
+  });
   it.each([
     'from=not-a-date',
     'to=2030-02-30',
@@ -246,7 +268,7 @@ describe('C05 actual agent parser and finance route', () => {
       undefined,
       { timezone: 'America/Lima' },
     );
-    expect(result.summary).toEqual({ masked: true });
+    expect(result.summary).toMatchObject({ totalNet: 500, sensitiveMasked: true });
   });
   it('handles DST day boundaries using the native timezone helper', () => {
     expect(

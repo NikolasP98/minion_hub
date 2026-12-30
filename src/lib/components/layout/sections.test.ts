@@ -4,11 +4,12 @@ import type { PluginUiManifestOccupant } from '$lib/plugins/plugin-types';
 import { isAppRouteBlocked } from '$lib/modules/route-guard';
 
 describe('getSections — core nav taxonomy', () => {
-  it('exposes Organization (Home/Overview/Team/Sandbox) and Agents groups', () => {
+  it('exposes Organization, including legacy Sandbox with Custom pages switched off, and Agents groups', () => {
     const ids = getSections().map((s) => s.id);
     expect(ids).toEqual(['organization', 'agents']);
     const org = getSections().find((s) => s.id === 'organization');
     expect(org?.items.map((i) => i.href)).toEqual(['/home', '/overview', '/team', '/sandbox']);
+    expect(org?.items.find((i) => i.href === '/home')?.matcher('/home/pages')).toBe(false);
   });
 
   it('includes Agent Builder (/flow-editor) in the Agents section', () => {
@@ -81,13 +82,13 @@ describe('personal-org nav gating', () => {
 });
 
 describe('getSections — personal org (R2)', () => {
-  it('drops /team but keeps Home/Overview/Sandbox, relabels the group "My Space"', () => {
+  it('drops /team but keeps page entry points and relabels the group "My Space"', () => {
     const org = getSections('personal').find((s) => s.id === 'organization');
     expect(org?.items.map((i) => i.href)).toEqual(['/home', '/overview', '/sandbox']);
     expect(org?.label).toBe('My Space');
   });
 
-  it('business orgs are unaffected (Home/Overview/Team/Sandbox, "Organization" label)', () => {
+  it('business orgs retain Team, Sandbox and the Organization label', () => {
     const org = getSections('business').find((s) => s.id === 'organization');
     expect(org?.items.map((i) => i.href)).toEqual(['/home', '/overview', '/team', '/sandbox']);
     expect(org?.label).toBe('Organization');
@@ -124,10 +125,13 @@ describe('getNavSections — personal org regrouping (R2)', () => {
     const secs = getNavSections('personal', [], {});
     const mySpace = secs.find((s) => s.id === 'organization');
     expect(mySpace?.label).toBe('My Space');
-    expect(mySpace?.items.map((i) => i.href)).toEqual(
-      expect.arrayContaining(['/home', '/overview', '/pulse', '/work']),
-    );
-    expect(mySpace?.items).toHaveLength(5);
+    expect(mySpace?.items.map((i) => i.href).sort()).toEqual([
+      '/home',
+      '/overview',
+      '/pulse',
+      '/sandbox',
+      '/work',
+    ]);
     // no separate "plugins:my-space" section leaks through
     expect(secs.find((s) => s.id === 'plugins:my-space')).toBeUndefined();
   });

@@ -18,7 +18,11 @@ export const stockServer = defineServerModule({
         'stk_items t',
         'left join lateral (',
         'select coalesce(sum(b.qty), 0) as qty_on_hand,',
-        'coalesce(sum(b.qty * b.valuation_rate), 0) as valuation',
+        'coalesce(sum(b.qty * b.valuation_rate), 0) as valuation,',
+        // The warehouse `defaultWarehouseInTx` picks.
+        'coalesce(sum(b.qty) filter (where b.warehouse_id = (',
+        'select w.id from stk_warehouses w where w.org_id = t.org_id and w.archived_at is null',
+        'order by w.is_default desc, w.created_at limit 1)), 0) as qty_default_warehouse',
         'from stk_cost_bins_report_v1 b where b.org_id = t.org_id and b.item_id = t.id',
         ') bins on true',
       ].join(' '),
@@ -30,9 +34,12 @@ export const stockServer = defineServerModule({
         col('name', 'text', 'Item name'),
         col('uom', 'text', 'Unit of measure'),
         col('item_group', 'text', 'Item group / family'),
-        col('reorder_level', 'number', 'Quantity at which to reorder'),
+        col('reorder_level', 'number', 'Reorder when qty_default_warehouse is at or below this'),
         col('qty_on_hand', 'number', 'Sum of stk_bins.qty across warehouses', {
           expr: 'bins.qty_on_hand',
+        }),
+        col('qty_default_warehouse', 'number', 'Quantity in the default warehouse only', {
+          expr: 'bins.qty_default_warehouse',
         }),
         col('valuation', 'number', 'Sum of qty * valuation_rate across warehouses', {
           expr: 'bins.valuation',

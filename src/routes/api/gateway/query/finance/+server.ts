@@ -15,6 +15,7 @@ import {
   topProducts,
   topClients,
 } from '$server/services/finance.service';
+import { financeProductQuantities, maskFinanceSeries } from '$server/services/finance-visibility';
 
 /**
  * GET /api/gateway/query/finance?agentId=personal-<uuid>[&orgId=][&from=][&to=][&bucket=][&range=all][&metric=][&limit=]
@@ -36,8 +37,8 @@ import {
  * POS-only sales are excluded and unidentified rows are disclosed separately.
  * Revenue groups keep currencies separate; coverage and boundary ties are
  * disclosed. Margin is unavailable without attributed product costs, including
- * for principals with sensitive-field access. Legacy products remains the
- * revenue-selected top 15 and cannot prove quantity or margin.
+ * for principals with sensitive-field access. Viewer permissions determine
+ * the product projection and available ranking metrics.
  * period contains resolved instants, while periodSemantics discloses mode,
  * timezone, calendarFrom/calendarTo and bound inclusivity. Dashboard parsing
  * and callers using the default revenueSeries timezone retain their own rules.
@@ -60,10 +61,10 @@ export const GET: RequestHandler = async ({ locals, url }) => {
   if (!Number.isInteger(limit) || limit < 1 || limit > 100)
     throw error(400, 'limit: expected integer 1..100');
 
-  const [rawSummary, series, products, clients, ranking] = await Promise.all([
+  const [rawSummary, series, rawProducts, clients, ranking] = await Promise.all([
     financeSummary(ctx, period),
     revenueSeries(ctx, period, undefined, undefined, { timezone }),
-    topProducts(ctx, period, { limit: 15 }),
+    topProducts(ctx, period, { limit: 15, quantityOnly: maskCost }),
     topClients(ctx, period, { limit: 10 }),
     assistantProductRanking(ctx, period, {
       metric: metric as AssistantRankingMetric,
@@ -72,26 +73,20 @@ export const GET: RequestHandler = async ({ locals, url }) => {
     }),
   ]);
   const summary = maskCost ? maskFinanceSummary(rawSummary) : rawSummary;
-  // Match maskFinanceSummary's cost/discount/gross boundary in every bucket;
-  // otherwise a caller could reconstruct hidden totals from the series.
-  const visibleSeries = maskCost
-    ? series.map((row) => ({
-        ...row,
-        opCost: null,
-        discount: null,
-        gross: null,
-        sensitiveMasked: true,
-      }))
-    : series;
-  return json({
-    period,
-    periodSemantics,
-    summary,
-    series: visibleSeries,
-    products,
-    clients,
-    ranking,
-    legacyProductsSemantics:
-      'Revenue-selected invoice items only; use ranking for the requested metric and coverage.',
-  });
+  const visibleSeries = maskCost ? maskFinanceSeries(series, null) : series;
+  return json(
+    {
+      period,
+      periodSemantics,
+      summary,
+      series: visibleSeries,
+      products: maskCost ? financeProductQuantities(rawProducts) : rawProducts,
+      clients,
+      ranking,
+      legacyProductsSemantics: maskCost
+        ? 'Quantity-selected invoice items only; monetary line-item totals are restricted.'
+        : 'Revenue-selected invoice items only; use ranking for the requested metric and coverage.',
+    },
+    { headers: { 'cache-control': 'private, no-store' } },
+  );
 };

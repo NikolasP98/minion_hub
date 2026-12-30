@@ -15,6 +15,7 @@ import { getTableConfig } from 'drizzle-orm/pg-core';
 import {
   schedBookingStatusLog,
   schedBookings,
+  schedClosures,
   schedEventTypes,
   schedResources,
 } from '$server/db/pg-scheduling-schema';
@@ -77,6 +78,7 @@ const rules = {
 beforeAll(async () => {
   for (const table of [
     schedBookings,
+    schedClosures,
     schedBookingStatusLog,
     schedEventTypes,
     schedResources,

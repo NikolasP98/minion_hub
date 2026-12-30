@@ -18,7 +18,13 @@ import {
   Store,
   Activity,
 } from 'lucide-svelte';
-import { ROUTES, SECTION_META, type SectionId, type SectionTone } from '$lib/nav/routes';
+import {
+  ROUTES,
+  SECTION_META,
+  routeIsAvailable,
+  type SectionId,
+  type SectionTone,
+} from '$lib/nav/routes';
 import { resolvePluginIcon } from '$lib/plugins/icon-map';
 import type { PluginUiManifestOccupant } from '$lib/plugins/plugin-types';
 import { isModuleVisibleForKind } from '$lib/org-kind';
@@ -70,7 +76,7 @@ export type Section = {
 
 /** Map the core route registry entries flagged inNav for a section → SectionItem[]. */
 function routeItems(section: SectionId): SectionItem[] {
-  return ROUTES.filter((r) => r.inNav && r.section === section).map((r) => ({
+  return ROUTES.filter((r) => r.inNav && r.section === section && routeIsAvailable(r)).map((r) => ({
     href: r.path,
     label: r.title(),
     icon: r.icon,

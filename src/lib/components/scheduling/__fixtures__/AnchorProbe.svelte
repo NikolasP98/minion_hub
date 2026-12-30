@@ -13,21 +13,41 @@
 </script>
 
 <script lang="ts">
+  import { groupBookings, type BookingBox } from '../booking-groups';
+  import type { CalendarBooking } from '../calendar-window';
   import { onDestroy } from 'svelte';
   import { Button } from '$lib/components/ui';
   let {
     anchor,
     onanchor,
     ondate,
+    bookings = [],
+    oncontextmenu,
   }: {
     anchor?: CalendarAnchor;
     onanchor?: (a: CalendarAnchor) => void;
     ondate: (date: string, opts?: { silent?: boolean }) => void;
+    bookings?: CalendarBooking[];
+    oncontextmenu?: (box: BookingBox, at: { x: number; y: number }) => void;
     [key: string]: unknown;
   } = $props();
+  const visit = $derived(groupBookings(bookings).find((box) => box.members.length > 1));
   onDestroy(() => onanchor?.(PROBE_ANCHOR));
+
+  export function displayMenu() {
+    return null;
+  }
+
+  export function pickDisplay() {
+    return false;
+  }
 </script>
 
 <div data-probe data-anchor={JSON.stringify(anchor ?? null)}>
   <Button variant="ghost" data-probe-ondate onclick={() => ondate('2026-09-15')}>ondate</Button>
+  {#if oncontextmenu && visit}
+    <Button variant="ghost" onclick={() => oncontextmenu?.(visit, { x: 5, y: 5 })}>
+      Open visit menu
+    </Button>
+  {/if}
 </div>

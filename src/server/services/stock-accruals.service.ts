@@ -45,6 +45,7 @@ import { operationalIssueValues, totalOperationalIssue } from './stock-cost-oper
 import { memoRequest } from '$server/db/request-memo';
 import { isLiveBookingStatus } from '$lib/components/scheduling/booking-lifecycle';
 import { liveSaleMarkInTx, type SaleStockMark } from './pos/sale-appointments';
+import { defaultWarehouseInTx } from './stock-low';
 import {
   readBookingStockWorkInTx,
   settleStockWorkInTx,
@@ -65,18 +66,11 @@ import {
   type InvoicePreviewLine,
 } from './stock.service';
 
+export { defaultWarehouseInTx };
+
 export interface AccrualLineInput {
   itemId: string;
   qtyConsumption: number;
-}
-
-export async function defaultWarehouseInTx(tx: CoreTx, orgId: string): Promise<string | null> {
-  const rows = await tx
-    .select({ id: stkWarehouses.id, isDefault: stkWarehouses.isDefault })
-    .from(stkWarehouses)
-    .where(and(eq(stkWarehouses.orgId, orgId), isNull(stkWarehouses.archivedAt)))
-    .orderBy(asc(stkWarehouses.createdAt));
-  return rows.find((w) => w.isDefault)?.id ?? rows[0]?.id ?? null;
 }
 
 /** Org's flagged default warehouse, else the earliest-created, else null.
