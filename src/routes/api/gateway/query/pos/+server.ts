@@ -49,6 +49,7 @@ export const GET: RequestHandler = async ({ locals, url }) => {
     if (capabilities.can('stock', 'view')) return json({ mode, tickets });
     return json({
       mode,
+      stockVisible: false,
       tickets: tickets.map(({ stockWarning: _stockWarning, ...ticket }) => ticket),
     });
   }

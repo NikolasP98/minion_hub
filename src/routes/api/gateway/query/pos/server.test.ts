@@ -58,6 +58,7 @@ describe('assistant POS list and the stock view permission', () => {
   it('omits stock warnings from the sales list without stock view', async () => {
     expect(await query('tickets', false)).toEqual({
       mode: 'tickets',
+      stockVisible: false,
       tickets: [{ id: 't1', humanId: 'POS-1' }, { id: 't2' }],
     });
     expect(mocks.authorize).toHaveBeenCalledWith(expect.anything(), expect.any(URL), 'pos', 'view');
