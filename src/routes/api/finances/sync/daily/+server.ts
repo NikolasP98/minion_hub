@@ -7,6 +7,7 @@ import {
   getJobById,
   listEnabledSources,
 } from '$server/services/finance-sync-jobs.service';
+import { isSusiiEnabled } from '$server/services/finance-availability';
 import { advanceJob } from '$server/services/finance-sync.service';
 import { reconcileParties } from '$server/services/party.service';
 import { gatewayCall } from '$lib/server/gateway-rpc';
@@ -35,6 +36,11 @@ const MONITOR_WEBHOOK_TIMEOUT_MS = 5_000;
  * it is fixed. Add state only if a real incident proves that is noise.
  */
 async function alertSyncFailure(orgId: string, provider: string, reason: string): Promise<void> {
+  if (
+    provider === 'susii' &&
+    !(await isSusiiEnabled({ db: getCoreDb(), tenantId: orgId }).catch(() => false))
+  )
+    return;
   const to = env.FINANCE_ALERT_TO;
   const channel = env.FINANCE_ALERT_CHANNEL;
   if (!to || !channel) {

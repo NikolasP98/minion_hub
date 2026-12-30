@@ -97,7 +97,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/org-change-history.sql.integration.test.ts',
-      minimumAssertions: 25,
+      minimumAssertions: 28,
       requiredBehaviors: [
         'org change history (spec 207 slice 1) agenda row trigger an insert, update and delete each write one row with the right images, transaction and actor',
         'org change history (spec 207 slice 1) agenda row trigger a no-op update and an update of only updated_at write nothing',
@@ -123,6 +123,9 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'org change history (spec 207 slice 1) safe invoice import saves page one and completes a failed import by fetching page two on the next job',
         'org change history (spec 207 slice 1) safe invoice import rejects an outdated worker at the saved page without changing progress or invoices',
         'org change history (spec 207 slice 1) safe invoice import refuses a fetched page when its job was cancelled before commit',
+        'org change history (spec 207 slice 1) safe invoice import withdraws Susii and fences a fetched page when susii is turned off',
+        'org change history (spec 207 slice 1) safe invoice import withdraws Susii and fences a fetched page when finances is turned off',
+        'org change history (spec 207 slice 1) safe invoice import keeps the SUNAT-only organization working and selects follow-up by oldest activity',
         'org change history (spec 207 slice 1) safe invoice import continues a failed Susii cursor only until the source changes business',
       ],
     },

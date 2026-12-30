@@ -7,6 +7,11 @@ import { withOrgCore } from '$server/db/with-org-core';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { appModules } from '$server/db/pg-modules-schema';
 import { lockNavigationPolicy } from './nav-policy-lock';
+import {
+  cancelSusiiJobs,
+  lockFinanceImport,
+  resolveSusiiSyncNotices,
+} from './finance-availability';
 import { resolveFreshOperatorCapabilitiesForWriteInTransaction } from './rbac.service';
 
 const moduleTags = (orgId: string) => tags.tenantDomain(orgId, 'modules');
@@ -70,6 +75,8 @@ export async function setModuleEnabled(
       // Preserve the original navigation-policy lock for platform and internal callers.
       await lockNavigationPolicy(tx, ctx.tenantId);
     }
+    const withdrawSusii = !enabled && (moduleId === 'finances' || moduleId === 'susii');
+    if (withdrawSusii) await lockFinanceImport(tx, ctx.tenantId);
     await tx
       .insert(appModules)
       .values({ orgId: ctx.tenantId, moduleId, enabled, updatedAt: new Date() })
@@ -77,6 +84,10 @@ export async function setModuleEnabled(
         target: [appModules.orgId, appModules.moduleId],
         set: { enabled, updatedAt: new Date() },
       });
+    if (withdrawSusii) {
+      await cancelSusiiJobs(tx, ctx.tenantId);
+      await resolveSusiiSyncNotices(tx, ctx.tenantId);
+    }
   });
   await invalidateTags([...moduleTags(ctx.tenantId)]);
 }

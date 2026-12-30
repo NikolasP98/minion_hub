@@ -53,6 +53,7 @@ vi.mock('./finance.service', async (importOriginal) => {
   };
 });
 
+vi.mock('./finance-availability', () => ({ isSusiiEnabled: async () => true }));
 vi.mock('./finance-secrets', () => ({ decryptCreds: () => ({ username: 'u', password: 'p' }) }));
 
 // A fake connector registered for provider 'fake'.

@@ -3,6 +3,7 @@ import { and, eq, desc, sql, inArray } from 'drizzle-orm';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { lockStockWrite } from './stock.service';
 import { mapSusiiClient } from '$server/finance/connectors/susii-mapper';
+import { cancelSusiiJobs, lockFinanceImport, requireFinanceProvider } from './finance-availability';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import {
   finInvoices,
@@ -90,14 +91,6 @@ export function loadProductMap(ctx: CoreCtx): Promise<Map<string, string>> {
       order by is_alias desc`)) as unknown as Array<{ code: string; id: string }>;
     return new Map(rows.map((r) => [String(r.code), String(r.id)]));
   });
-}
-
-// One namespace for both providers, including a Susii job's checkpoint and
-// connection replacement. The lock lasts through the surrounding commit.
-export function lockFinanceImport(tx: CoreTx, orgId: string) {
-  return tx.execute(
-    sql`select pg_advisory_xact_lock(hashtextextended(${`finance-import:${orgId}`}, 0))`,
-  );
 }
 
 /** Upsert a whole page of canonical invoices in ONE org-scoped transaction using
@@ -947,6 +940,7 @@ export async function upsertSource(
     let businessChanged = false;
     if (provider === 'susii') {
       await lockFinanceImport(tx, ctx.tenantId);
+      await requireFinanceProvider(ctx, provider, tx);
       const [existing] = await tx
         .select({ config: finSources.config })
         .from(finSources)
@@ -957,17 +951,7 @@ export async function upsertSource(
         eq(finSyncJobs.orgId, ctx.tenantId),
         eq(finSyncJobs.provider, provider),
       );
-      if (businessChanged || !data.enabled) {
-        await tx
-          .update(finSyncJobs)
-          .set({
-            status: 'cancelled',
-            cancelRequested: true,
-            finishedAt: new Date(),
-            updatedAt: new Date(),
-          })
-          .where(and(sourceJobs, inArray(finSyncJobs.status, ['queued', 'running'])));
-      }
+      if (businessChanged || !data.enabled) await cancelSusiiJobs(tx, ctx.tenantId);
       if (businessChanged) {
         await tx
           .update(finSyncJobs)
@@ -997,8 +981,12 @@ export async function setSourceProbe(
   provider: string,
   probe: { status: 'valid' | 'invalid' | 'unavailable'; message: string },
 ) {
-  await withOrgCore(ctx, (tx) =>
-    tx
+  await withOrgCore(ctx, async (tx) => {
+    if (provider === 'susii') {
+      await lockFinanceImport(tx, ctx.tenantId);
+      await requireFinanceProvider(ctx, provider, tx);
+    }
+    await tx
       .update(finSources)
       .set({
         lastProbeAt: new Date(),
@@ -1006,8 +994,8 @@ export async function setSourceProbe(
         lastProbeMessage: probe.message.slice(0, 300),
         updatedAt: new Date(),
       })
-      .where(and(eq(finSources.orgId, ctx.tenantId), eq(finSources.provider, provider))),
-  );
+      .where(and(eq(finSources.orgId, ctx.tenantId), eq(finSources.provider, provider)));
+  });
 }
 
 export async function setSourceSync(

@@ -10,6 +10,8 @@ import {
   finSources,
   finSyncJobs,
 } from '$server/db/pg-finance-schema';
+import { appModules } from '$server/db/pg-modules-schema';
+import { appNotifications } from '$server/db/pg-inbox-schema';
 import { testDatabaseUrl } from '$server/test-utils/test-db-url';
 import postgres from 'postgres';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -27,6 +29,10 @@ vi.mock('$server/db/with-org-core', () => ({
     fn: (tx: unknown) => Promise<unknown>,
   ) => scope.db.transaction(fn),
 }));
+vi.mock('$server/db/pg-client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$server/db/pg-client')>()),
+  getCoreDb: () => drizzle(client!),
+}));
 vi.mock('$server/events/emit', () => ({ emitHubEvent: async () => undefined }));
 
 import { upsertInvoicesBatch, upsertSource } from './finance.service';
@@ -35,7 +41,11 @@ import {
   commitSusiiStep,
   enqueueJob,
   getJobById,
+  findResumableJobs,
+  listEnabledSources,
 } from './finance-sync-jobs.service';
+import { setModuleEnabled } from './modules.service';
+import { loadFinanceSettingsContributions } from '$server/modules/finance-settings.server';
 import { advanceJob } from './finance-sync.service';
 import { getConnector, registerConnector } from '$server/finance/connector';
 import { mapSusiiSale } from '$server/finance/connectors/susii-mapper';
@@ -137,6 +147,8 @@ describe.runIf(Boolean(databaseUrl))('org change history (spec 207 slice 1)', ()
       finProducts,
       finSources,
       finSyncJobs,
+      appModules,
+      appNotifications,
     ] as PgTable[]) {
       const { name, columns } = getTableConfig(table);
       const cols = columns.map((c) =>
@@ -150,6 +162,7 @@ describe.runIf(Boolean(databaseUrl))('org change history (spec 207 slice 1)', ()
     await client!.unsafe(`alter table fin_sync_jobs
       alter column created_at set default now(), alter column updated_at set default now(),
       alter column cancel_requested set default false, alter column processed set default 0`);
+    await client!.unsafe(`create unique index on app_modules (org_id, module_id)`);
     await client!.unsafe(`create unique index on fin_sources (org_id, provider)`);
     await client!.unsafe(
       `create unique index on fin_sync_jobs (org_id, provider) where status in ('queued', 'running')`,
@@ -372,9 +385,13 @@ describe.runIf(Boolean(databaseUrl))('org change history (spec 207 slice 1)', ()
         'fin_clients',
         'fin_sync_jobs',
         'fin_sources',
+        'app_modules',
+        'app_notifications',
       ]) {
         await client!.unsafe(`delete from ${table} where org_id = $1`, [owner]);
       }
+      await client!`insert into app_modules (org_id, module_id, enabled)
+        values (${owner}, 'susii', true)`;
     });
 
     it.each([false, true])(
@@ -745,6 +762,84 @@ describe.runIf(Boolean(databaseUrl))('org change history (spec 207 slice 1)', ()
       expect(await getJobById(ctx(), job.id)).toEqual(current);
       expect(await sourceState()).toMatchObject({ watermark });
       expect(await client!`select id from fin_invoices where org_id = ${owner}`).toHaveLength(0);
+    });
+
+    it.each(['susii', 'finances'])(
+      'withdraws Susii and fences a fetched page when %s is turned off',
+      async (moduleId) => {
+        await upsertSource(ctx(), 'susii', connection(1));
+        const job = await enqueueJob(ctx(), 'susii');
+        const running = (await claimJobForAdvance(ctx(), job.id))!;
+        await upsertInvoicesBatch(ctx(), [susii()]);
+        await client!`insert into app_notifications (org_id, kind, subject_id)
+          values (${owner}, 'finance.sync_failed', 'susii'), (${owner}, 'finance.sync_failed', 'sunat-sire')`;
+        expect(await loadFinanceSettingsContributions(ctx())).toEqual([
+          {
+            id: 'susii',
+            connection: expect.objectContaining({ hasCredentials: true, businessId: 1 }),
+          },
+        ]);
+
+        await setModuleEnabled(ctx(), moduleId, false);
+
+        expect(await loadFinanceSettingsContributions(ctx())).toEqual([]);
+        expect(await getJobById(ctx(), job.id)).toMatchObject({
+          status: 'cancelled',
+          processed: 0,
+        });
+        expect(
+          await commitSusiiStep(ctx(), running, {
+            page: { invoices: [susii({ id: 'unsaved' })], cursor: null },
+            watermark: '2026-12-30T00:00:00.000Z',
+            total: 1,
+            productMap: new Map(),
+          }),
+        ).toBeNull();
+        await expect(enqueueJob(ctx(), 'susii')).rejects.toMatchObject({ status: 404 });
+        expect(
+          await client!`select provider_ref, shadowed from fin_invoices where org_id = ${owner}`,
+        ).toEqual([{ provider_ref: 'sale-test', shadowed: false }]);
+        expect(
+          await client!`select subject_id, (resolved_at is not null) as resolved
+          from app_notifications where org_id = ${owner} order by subject_id`,
+        ).toEqual([
+          { subject_id: 'sunat-sire', resolved: false },
+          { subject_id: 'susii', resolved: true },
+        ]);
+      },
+    );
+
+    it('keeps the SUNAT-only organization working and selects follow-up by oldest activity', async () => {
+      const sunatOrg = '00000000-0000-4000-8000-00000000000d';
+      const sunatCtx = { ...ctx(), tenantId: sunatOrg };
+      await upsertSource(ctx(), 'susii', connection(1));
+      await upsertSource(sunatCtx, 'sunat-sire', connection(2));
+      // Represent a legacy enabled Susii source with no opt-in at all.
+      await client!`insert into fin_sources (org_id, provider, enabled)
+        values (${sunatOrg}, 'susii', true)`;
+      expect(await loadFinanceSettingsContributions(sunatCtx)).toEqual([]);
+      expect(await listEnabledSources()).toEqual(
+        expect.arrayContaining([
+          { orgId: owner, provider: 'susii' },
+          { orgId: sunatOrg, provider: 'sunat-sire' },
+        ]),
+      );
+      expect(await listEnabledSources()).not.toContainEqual({ orgId: sunatOrg, provider: 'susii' });
+      const recentlyActive = await enqueueJob(ctx(), 'susii');
+      const oldest = await enqueueJob(sunatCtx, 'sunat-sire');
+      await client!`update fin_sync_jobs set created_at = now() - interval '1 day',
+        heartbeat_at = now() - interval '6 minutes', status = 'running' where id = ${recentlyActive.id}`;
+      await client!`update fin_sync_jobs set created_at = now() - interval '10 minutes' where id = ${oldest.id}`;
+      await client!`insert into fin_sync_jobs (org_id, provider, status, created_at)
+        values (${sunatOrg}, 'susii', 'queued', now() - interval '2 days')`;
+      expect((await findResumableJobs(2)).map((job) => job.jobId)).toEqual([
+        oldest.id,
+        recentlyActive.id,
+      ]);
+      await upsertInvoicesBatch(sunatCtx, [sire]);
+      expect(
+        await client!`select provider, shadowed from fin_invoices where org_id = ${sunatOrg}`,
+      ).toEqual([{ provider: 'sunat-sire', shadowed: false }]);
     });
 
     it('continues a failed Susii cursor only until the source changes business', async () => {

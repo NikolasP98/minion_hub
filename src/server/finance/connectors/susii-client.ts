@@ -14,17 +14,35 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 type SusiiResponse<T> = { ok: true; status: number; body: T } | { ok: false; status: number };
 type SalesPage = { results?: unknown[]; next?: string | null };
 
+export class SusiiResponseError extends Error {
+  constructor(
+    readonly operation: 'login' | 'sales',
+    readonly status: number,
+  ) {
+    super(`susii ${operation === 'login' ? 'login' : 'sales fetch'} failed: ${status}`);
+  }
+}
+
+export class SusiiPagingError extends Error {
+  constructor() {
+    super('invalid Susii paging address');
+  }
+}
+
 export class SusiiClient {
   private token: string | null = null;
   private readonly base: string;
-  constructor(private creds: { username: string; password: string; baseUrl?: string }) {
+  constructor(
+    private creds: { username: string; password: string; baseUrl?: string },
+    private probeOnly = false,
+  ) {
     this.base = creds.baseUrl ?? DEFAULT_BASE;
   }
 
   /** fetch + AbortController timeout. Throws on timeout (AbortError) or network error. */
   private async fetchOnce<T>(url: string, init?: RequestInit): Promise<SusiiResponse<T>> {
     const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
+    const t = setTimeout(() => ctrl.abort(), this.probeOnly ? 5_000 : REQUEST_TIMEOUT_MS);
     try {
       const res = await fetch(url, { ...init, signal: ctrl.signal, redirect: 'error' });
       if (!res.ok) {
@@ -44,6 +62,7 @@ export class SusiiClient {
    * surfaces so advanceJob fails the page with the cursor preserved (resume retries it).
    */
   private async fetchRetry<T>(url: string, init?: RequestInit): Promise<SusiiResponse<T>> {
+    if (this.probeOnly) return this.fetchOnce<T>(url, init);
     let lastErr: unknown;
     for (let attempt = 0; attempt <= RETRY_BACKOFF_MS.length; attempt++) {
       try {
@@ -75,14 +94,14 @@ export class SusiiClient {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ username: this.creds.username, password: this.creds.password }),
     });
-    if (!res.ok) throw new Error(`susii login failed: ${res.status}`);
+    if (!res.ok) throw new SusiiResponseError('login', res.status);
     this.token = res.body.key;
   }
 
   private async authedGet<T>(url: string): Promise<SusiiResponse<T>> {
     if (!this.token) await this.login();
     let res = await this.fetchRetry<T>(url, { headers: { Authorization: `Token ${this.token}` } });
-    if (res.status === 401) {
+    if (res.status === 401 && !this.probeOnly) {
       await this.login();
       res = await this.fetchRetry<T>(url, { headers: { Authorization: `Token ${this.token}` } });
     }
@@ -103,7 +122,7 @@ export class SusiiClient {
     try {
       page = new URL(next, target);
     } catch {
-      throw new Error('invalid Susii paging address');
+      throw new SusiiPagingError();
     }
     const business = page.searchParams.getAll('business');
     if (
@@ -115,7 +134,7 @@ export class SusiiClient {
       business.length > 1 ||
       (business.length === 1 && business[0] !== String(businessId))
     ) {
-      throw new Error('invalid Susii paging address');
+      throw new SusiiPagingError();
     }
     if (!business.length) page.searchParams.set('business', String(businessId));
     return page.toString();
@@ -135,7 +154,7 @@ export class SusiiClient {
       const res: SusiiResponse<SalesPage> = await this.authedGet<SalesPage>(
         this.salesPageAddress(next, opts.businessId),
       );
-      if (!res.ok) throw new Error(`susii sales fetch failed: ${res.status}`);
+      if (!res.ok) throw new SusiiResponseError('sales', res.status);
       next = res.body.next ? this.salesPageAddress(res.body.next, opts.businessId) : null;
       yield { results: res.body.results ?? [], next };
     }
@@ -144,6 +163,7 @@ export class SusiiClient {
   async count(opts: { businessId: number; since?: string }): Promise<number | null> {
     const url = this.buildSalesUrl({ ...opts, pageSize: 1 });
     const res = await this.authedGet<{ count?: number }>(url);
+    if (!res.ok && this.probeOnly) throw new SusiiResponseError('sales', res.status);
     return res.ok && typeof res.body.count === 'number' ? res.body.count : null;
   }
 }

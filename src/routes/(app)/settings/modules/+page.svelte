@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { invalidateAll } from '$app/navigation';
   import type { PageData } from './$types';
   import { Blocks } from 'lucide-svelte';
   import { iconSizes, PageHeader, Toggle } from '$lib/components/ui';
@@ -12,6 +13,10 @@
   let finEnabled = $state(
     // svelte-ignore state_referenced_locally
     data.modules['finances'] ?? true,
+  );
+  let susiiEnabled = $state(
+    // svelte-ignore state_referenced_locally
+    data.modules['susii'] === true,
   );
   let crmEnabled = $state(
     // svelte-ignore state_referenced_locally
@@ -30,6 +35,11 @@
     data.modules['sales'] ?? true,
   );
   let moduleBusy = $state<string | null>(null);
+  $effect(() => {
+    const { modules } = data;
+    finEnabled = modules.finances ?? true;
+    susiiEnabled = modules.susii === true;
+  });
   let moduleMsg = $state<{ id: string; ok: boolean; text: string } | null>(null);
 
   async function setModule(moduleId: string, enabled: boolean) {
@@ -44,9 +54,11 @@
       if (res.ok) {
         setPluginEnabled(moduleId, enabled);
         void queryClient.invalidateQueries({ queryKey: MODULES_QUERY_KEY });
+        if (moduleId === 'finances' || moduleId === 'susii') await invalidateAll();
       } else {
         moduleMsg = { id: moduleId, ok: false, text: m.fin_module_error() };
         if (moduleId === 'finances') finEnabled = !enabled;
+        if (moduleId === 'susii') susiiEnabled = !enabled;
         if (moduleId === 'crm') crmEnabled = !enabled;
         if (moduleId === 'scheduling') schedEnabled = !enabled;
         if (moduleId === 'support') supportEnabled = !enabled;
@@ -55,6 +67,7 @@
     } catch {
       moduleMsg = { id: moduleId, ok: false, text: m.fin_module_error() };
       if (moduleId === 'finances') finEnabled = !enabled;
+      if (moduleId === 'susii') susiiEnabled = !enabled;
       if (moduleId === 'crm') crmEnabled = !enabled;
       if (moduleId === 'scheduling') schedEnabled = !enabled;
       if (moduleId === 'support') supportEnabled = !enabled;
@@ -96,6 +109,24 @@
             ariaLabel={m.fin_module_finances()}
             pending={moduleBusy === 'finances'}
             onchange={(v) => setModule('finances', v)}
+            size="md"
+          />
+        </div>
+
+        <div class="mod-row ps-4">
+          <div class="mod-info">
+            <span class="mod-label">{m.fin_susii_title()}</span>
+            <span class="t-caption">{m.fin_susii_switch_help()}</span>
+          </div>
+          <Toggle
+            checked={finEnabled && susiiEnabled}
+            ariaLabel={m.fin_susii_title()}
+            disabled={!finEnabled || moduleBusy !== null}
+            pending={moduleBusy === 'susii'}
+            onchange={(value) => {
+              susiiEnabled = value;
+              void setModule('susii', value);
+            }}
             size="md"
           />
         </div>

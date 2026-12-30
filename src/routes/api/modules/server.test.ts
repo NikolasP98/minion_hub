@@ -6,7 +6,11 @@ const { readAuthority, values, tx } = vi.hoisted(() => {
   const values = vi.fn(() => ({ onConflictDoUpdate: async () => undefined }));
   return {
     values,
-    tx: { insert: () => ({ values }), execute: async () => [] },
+    tx: {
+      insert: () => ({ values }),
+      execute: async () => [],
+      update: () => ({ set: () => ({ where: async () => undefined }) }),
+    },
     readAuthority: vi.fn(),
   };
 });
@@ -38,7 +42,7 @@ function put(org = ownOrg, role = 'user', extra: Record<string, unknown> = {}) {
     request: new Request('http://localhost/api/modules', {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ moduleId: 'finances', enabled: false, ...extra }),
+      body: JSON.stringify({ moduleId: 'susii', enabled: false, ...extra }),
     }),
   } as Parameters<typeof PUT>[0]);
 }
@@ -53,7 +57,7 @@ describe('organization module switch saves', () => {
       expect((await put()).status).toBe(200);
       expect(readAuthority).toHaveBeenCalledWith(tx, ownOrg, actor);
       expect(values).toHaveBeenCalledWith(
-        expect.objectContaining({ orgId: ownOrg, enabled: false }),
+        expect.objectContaining({ orgId: ownOrg, enabled: false, moduleId: 'susii' }),
       );
     },
   );

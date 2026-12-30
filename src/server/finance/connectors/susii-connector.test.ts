@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { susiiConnector } from './susii-connector';
+import { probeSusiiCredentials, susiiConnector } from './susii-connector';
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -39,5 +39,33 @@ describe('susiiConnector.count', () => {
       .mockResolvedValueOnce(jsonResponse({ key: 'TOK' }))
       .mockResolvedValueOnce(jsonResponse({ count: 42, next: null, results: [] }));
     expect(await susiiConnector.count!(opts)).toBe(42);
+  });
+});
+
+describe('probeSusiiCredentials', () => {
+  it('uses a count read for the selected business without fetching more pages', async () => {
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(jsonResponse({ key: 'fixture-token' }))
+      .mockResolvedValueOnce(jsonResponse({ count: 42, next: '/unused' }));
+    expect(await probeSusiiCredentials(opts.config, () => opts.secrets)).toMatchObject({
+      status: 'valid',
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    const [read, init] = fetch.mock.calls[1]!;
+    expect(new URL(String(read)).searchParams.get('business')).toBe('17');
+    expect(new URL(String(read)).searchParams.get('page_size')).toBe('1');
+    expect(init?.method).toBeUndefined();
+  });
+
+  it('classifies refused business access without returning the provider response', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(jsonResponse({ key: 'fixture-token' }))
+      .mockResolvedValueOnce(jsonResponse({ detail: 'fixture-sensitive-provider-response' }, 403));
+    const probe = await probeSusiiCredentials(opts.config, () => opts.secrets);
+    expect(probe).toEqual({
+      status: 'invalid',
+      message: 'Susii refused the login or access to this business.',
+    });
   });
 });

@@ -5,7 +5,13 @@ import { getCoreDb } from '$server/db/pg-client';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { finSources, finSyncJobs, type FinSyncJob } from '$server/db/pg-finance-schema';
 import type { PullPage } from '$server/finance/connector';
-import { lockFinanceImport, upsertInvoicesBatch } from './finance.service';
+import { upsertInvoicesBatch } from './finance.service';
+import {
+  cancelSusiiJobs,
+  isSusiiEnabled,
+  lockFinanceImport,
+  requireFinanceProvider,
+} from './finance-availability';
 
 export const STALE_MS = 5 * 60_000; // 5min — wide enough that a slow page (per-page heartbeat) is never mistaken for a dead worker; cron still resumes truly-dead jobs
 const ACTIVE = ['queued', 'running'];
@@ -57,6 +63,7 @@ export async function enqueueJob(ctx: CoreCtx, provider: string): Promise<FinSyn
   if (provider === 'susii') {
     return withOrgCore(ctx, async (tx) => {
       await lockFinanceImport(tx, ctx.tenantId);
+      await requireFinanceProvider(ctx, provider, tx);
       const source = and(eq(finSyncJobs.orgId, ctx.tenantId), eq(finSyncJobs.provider, provider));
       const [active] = await tx
         .select()
@@ -168,6 +175,14 @@ export async function isCancelRequested(ctx: CoreCtx, jobId: string): Promise<bo
 }
 
 export async function requestCancel(ctx: CoreCtx, provider: string): Promise<void> {
+  if (provider === 'susii') {
+    await withOrgCore(ctx, async (tx) => {
+      await lockFinanceImport(tx, ctx.tenantId);
+      await requireFinanceProvider(ctx, provider, tx);
+      await cancelSusiiJobs(tx, ctx.tenantId);
+    });
+    return;
+  }
   await withOrgCore(ctx, (tx) =>
     tx
       .update(finSyncJobs)
@@ -229,6 +244,11 @@ export function commitSusiiStep(ctx: CoreCtx, expected: FinSyncJob, step: SusiiS
     )
       return null;
 
+    if (!(await isSusiiEnabled(ctx, tx))) {
+      await cancelSusiiJobs(tx, ctx.tenantId);
+      return null;
+    }
+
     const now = new Date();
     const status = current.cancelRequested
       ? 'cancelled'
@@ -289,9 +309,8 @@ export async function findResumableJobs(
         and(eq(finSyncJobs.status, 'running'), lt(finSyncJobs.heartbeatAt, staleClause)),
       ),
     )
-    .orderBy(sql`coalesce(${finSyncJobs.heartbeatAt}, ${finSyncJobs.createdAt})`, finSyncJobs.id)
-    .limit(limit);
-  return rows;
+    .orderBy(sql`coalesce(${finSyncJobs.heartbeatAt}, ${finSyncJobs.createdAt})`, finSyncJobs.id);
+  return (await availableSusiiRows(rows)).slice(0, limit);
 }
 
 /**
@@ -305,7 +324,7 @@ export async function listEnabledSources(
   // No provider ⇒ every enabled source (the daily cron syncs them all — it was
   // hardcoded to 'susii', which silently exempted 'sunat-sire' from any
   // scheduled sync after the SUNAT cutover).
-  return db
+  const rows = await db
     .select({ orgId: finSources.orgId, provider: finSources.provider })
     .from(finSources)
     .where(
@@ -313,4 +332,26 @@ export async function listEnabledSources(
         ? and(eq(finSources.provider, provider), eq(finSources.enabled, true))
         : eq(finSources.enabled, true),
     );
+  return availableSusiiRows(rows);
+}
+
+/** Apply the same switch decision before discovery hands work to either cron. */
+async function availableSusiiRows<T extends { orgId: string; provider: string }>(rows: T[]) {
+  const db = getCoreDb();
+  const availability = new Map<string, Promise<boolean>>();
+  for (const { orgId, provider } of rows) {
+    if (provider === 'susii' && !availability.has(orgId)) {
+      availability.set(
+        orgId,
+        isSusiiEnabled({ db, tenantId: orgId }).catch(() => {
+          console.error('[finance-sync] Susii module lookup failed', { orgId });
+          return false;
+        }),
+      );
+    }
+  }
+  const decisions = await Promise.all(
+    rows.map(({ orgId, provider }) => provider !== 'susii' || availability.get(orgId)!),
+  );
+  return rows.filter((_, index) => decisions[index]);
 }

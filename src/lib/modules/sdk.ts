@@ -11,8 +11,8 @@ import type { OrgKind } from '$lib/org-kind';
 import type { TableDef } from '$lib/tables/registry';
 import type { ModuleAvailability } from './availability';
 
-export type ModuleSlotId = 'crm.contact.grid';
-export type ModuleContributionId = 'offers';
+export type ModuleSlotId = 'crm.contact.grid' | 'finances.settings';
+export type ModuleContributionId = 'offers' | 'susii';
 
 export interface ModuleDefinition {
   id: string;

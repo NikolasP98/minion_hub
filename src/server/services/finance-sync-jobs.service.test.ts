@@ -8,6 +8,12 @@ import {
   isCancelRequested,
 } from './finance-sync-jobs.service';
 
+vi.mock('./finance-availability', () => ({
+  requireFinanceProvider: async () => {},
+  cancelSusiiJobs: async (tx: { update: () => void }) => tx.update(),
+  lockFinanceImport: async () => {},
+}));
+
 const ctx = (db: unknown) => ({ db: db as never, tenantId: 'org-1' });
 
 describe('enqueueJob', () => {

@@ -1,6 +1,8 @@
 import { isModuleVisibleForKind, type OrgKind } from '$lib/org-kind';
 import { appOfModule } from './apps';
 import { crmFacts } from './crm/facts';
+import { financesFacts } from './finances/facts';
+import { susiiFacts } from './susii/facts';
 import { posFacts } from './pos/facts';
 import { manifestFrom } from './sdk';
 import { stockFacts } from './stock/facts';
@@ -45,11 +47,7 @@ export type ModuleAvailability = {
 };
 
 export const MODULE_MANIFEST = {
-  ...manifestFrom([crmFacts]),
-  finances: {
-    appPrefixes: ['/finances'],
-    toggleId: 'finances',
-  },
+  ...manifestFrom([crmFacts, financesFacts, susiiFacts]),
   // /socials is the route; the toggle/module id is 'ads' (sections.ts:161
   // moduleId override, socials/+page.server.ts:38 isModuleEnabled('ads')).
   // Legacy /ads/* 301-redirects to /socials/* (ads/+page.server.ts) and is

@@ -3,6 +3,8 @@ import { retryOnPoolDrop } from '$server/db/pg-client';
 import { getConnector, type FinanceConnector, type PullOpts } from '$server/finance/connector';
 import type { FinSyncJob } from '$server/db/pg-finance-schema';
 import '$server/finance/connectors/susii-connector'; // self-registers the 'susii' connector
+import { SusiiPagingError, SusiiResponseError } from '$server/finance/connectors/susii-client';
+import { isSusiiEnabled } from './finance-availability';
 import '$server/finance/connectors/sunat-sire-connector'; // self-registers the 'sunat-sire' connector
 import {
   getSource,
@@ -40,6 +42,10 @@ export async function advanceJob(
   if (!job) return; // already actively running elsewhere, or terminal
   const provider = job.provider;
 
+  if (provider === 'susii' && !(await isSusiiEnabled(ctx))) {
+    await commitSusiiStep(ctx, job, { error: 'Susii is off.' });
+    return;
+  }
   const source = await getSource(ctx, provider);
   if (!source || !source.enabled) {
     await finishJob(ctx, jobId, 'failed', { error: 'source disabled or missing' });
@@ -200,7 +206,10 @@ async function advanceSusiiJob(
     }
   } catch (error) {
     await commitSusiiStep(ctx, expected, {
-      error: error instanceof Error ? error.message : 'sync failed',
+      error:
+        error instanceof SusiiResponseError || error instanceof SusiiPagingError
+          ? error.message
+          : 'Susii import failed.',
     });
   }
 }

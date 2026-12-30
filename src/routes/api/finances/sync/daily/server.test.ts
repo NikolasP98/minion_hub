@@ -14,6 +14,7 @@ vi.mock('$server/services/finance-sync-jobs.service', () => ({
   enqueueJob: (...a: unknown[]) => enqueueJob(...a),
   getJobById: (...a: unknown[]) => getJobById(...a),
 }));
+vi.mock('$server/services/finance-availability', () => ({ isSusiiEnabled: async () => true }));
 vi.mock('$server/services/finance-sync.service', () => ({
   advanceJob: (...a: unknown[]) => advanceJob(...a),
 }));
