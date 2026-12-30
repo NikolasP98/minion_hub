@@ -807,8 +807,9 @@ export const NATIVE_POSTGRES_MANIFEST = {
   'qa-native': [
     {
       file: 'src/server/services/stock-physical-counts.sql.integration.test.ts',
-      minimumAssertions: 8,
+      minimumAssertions: 9,
       requiredBehaviors: [
+        'periodic physical counts against native PostgreSQL a failed core projection rolls back and retry creates one occurrence and notice',
         'periodic physical counts against native PostgreSQL schedule updates affect future occurrences and never replace the open selection',
         'periodic physical counts against native PostgreSQL concurrent and duplicate ticks create one occurrence and one shared notice',
         'periodic physical counts against native PostgreSQL movement during counting is retained and explicit confirmation resolves all readers without posting',

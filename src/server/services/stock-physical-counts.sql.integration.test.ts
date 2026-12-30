@@ -135,6 +135,33 @@ afterAll(async () => {
 });
 
 describe('periodic physical counts against native PostgreSQL', () => {
+  it('a failed core projection rolls back and retry creates one occurrence and notice', async () => {
+    const p = await createCountSchedule(ctx(), plan());
+    await owner.unsafe(`create function qc_fail_count_notice() returns trigger language plpgsql as $$begin raise exception 'synthetic_projection_unavailable';end$$;
+      create trigger qc_fail_count_notice before insert on app_notifications for each row execute function qc_fail_count_notice()`);
+    try {
+      await expect(reconcilePhysicalCounts(ctx(), at)).rejects.toThrow();
+      expect(
+        await owner`select id from stk_count_occurrences where schedule_id=${p.id}`,
+      ).toHaveLength(0);
+      expect(await owner`select id from app_notifications`).toHaveLength(0);
+      expect(
+        (await owner`select next_due_at from stk_count_schedules where id=${p.id}`)[0].next_due_at,
+      ).toEqual(at);
+      expect((await owner`select qty from stk_bins where org_id=${org}`)[0].qty).toBe('10');
+    } finally {
+      await owner.unsafe(
+        'drop trigger qc_fail_count_notice on app_notifications;drop function qc_fail_count_notice()',
+      );
+    }
+    expect(await reconcilePhysicalCounts(ctx(), at)).toBe(1);
+    expect(await reconcilePhysicalCounts(ctx(), at)).toBe(0);
+    expect(
+      await owner`select id from stk_count_occurrences where schedule_id=${p.id}`,
+    ).toHaveLength(1);
+    expect(await owner`select id from app_notifications`).toHaveLength(1);
+  });
+
   it('concurrent and duplicate ticks create one occurrence and one shared notice', async () => {
     const p = await createCountSchedule(ctx(), plan());
     await Promise.all([reconcilePhysicalCounts(ctx(), at), reconcilePhysicalCounts(ctx(), at)]);
