@@ -97,7 +97,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/org-change-history.sql.integration.test.ts',
-      minimumAssertions: 10,
+      minimumAssertions: 16,
       requiredBehaviors: [
         'org change history (spec 207 slice 1) agenda row trigger an insert, update and delete each write one row with the right images, transaction and actor',
         'org change history (spec 207 slice 1) agenda row trigger a no-op update and an update of only updated_at write nothing',
@@ -109,6 +109,12 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'org change history (spec 207 slice 1) connector audit repeat cleanup (Noise 3) deletes only rows whose value equals the one before, keeps every change, and a second run deletes 0',
         'org change history (spec 207 slice 1) row level security an org B session sees none of org A history, the app role cannot delete, and a function owner that cannot bypass RLS fails the migration',
         'org change history (spec 207 slice 1) retention: two years for every plan (Reglamento 29733 art. 46.3) keeps trigger rows inside two years whatever the plan window, deletes older ones, keeps app rows, and is idempotent',
+        'org change history (spec 207 slice 1) safe invoice import keeps one visible invoice with detail when both providers overlap (SUNAT first: false)',
+        'org change history (spec 207 slice 1) safe invoice import keeps one visible invoice with detail when both providers overlap (SUNAT first: true)',
+        'org change history (spec 207 slice 1) safe invoice import retains the SUNAT overlay when a Susii page is replayed',
+        'org change history (spec 207 slice 1) safe invoice import preserves curated customer and invoice fields, using the mapped previous blank',
+        'org change history (spec 207 slice 1) safe invoice import refuses a fetched page when its job was cancelled before commit',
+        'org change history (spec 207 slice 1) safe invoice import continues a failed Susii cursor only until the source changes business',
       ],
     },
     {

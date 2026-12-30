@@ -67,3 +67,38 @@ describe('SusiiClient', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 });
+
+describe('Susii paging input', () => {
+  it.each([
+    'https://other.example/v1/sales/sales/?business=1&page=2',
+    'https://susii.example/v1/sales/sales/?business=2&page=2',
+    'https://susii.example/v1/sales/sales/?business=1&business=2&page=2',
+  ])('refuses a next address outside the original sales scope', async (next) => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(jsonResponse({ key: 'fixture' }))
+      .mockResolvedValueOnce(jsonResponse({ next, results: [] }))
+      .mockResolvedValueOnce(jsonResponse({ next: null, results: [] }));
+    const client = new SusiiClient({ username: 'u', password: 'p', baseUrl: 'https://susii.example' });
+    const pull = async () => { for await (const _ of client.salesPages({ businessId: 1 })) {} };
+    await expect(pull()).rejects.toThrow(/paging/i);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('applies the timeout while reading a stalled body and retries the read', async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(jsonResponse({ key: 'fixture' }))
+      .mockImplementationOnce(async (_url, init) => new Response(new ReadableStream({
+        start(controller) {
+          init!.signal!.addEventListener('abort', () => controller.error(init!.signal!.reason));
+        },
+      })))
+      .mockResolvedValueOnce(jsonResponse({ count: 5 }));
+    const client = new SusiiClient({ username: 'u', password: 'p', baseUrl: 'https://susii.example' });
+    const result = client.count({ businessId: 1 });
+    const outcome = result.then((count) => ({ count }));
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(await Promise.race([outcome, Promise.resolve('pending')])).toEqual({ count: 5 });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+});
