@@ -80,11 +80,13 @@
         disabled={!editable}
         required
       >
-        {#snippet children(props)}<Input
-            {...props}
-            inputmode="decimal"
-            bind:value={entries[index].quantity}
-          />{/snippet}
+        {#snippet children(props)}
+          {#if confirmed}
+            <Input {...props} inputmode="decimal" value={line.countedQty ?? ''} />
+          {:else}
+            <Input {...props} inputmode="decimal" bind:value={entries[index].quantity} />
+          {/if}
+        {/snippet}
       </FormField>
     {/each}
     {#if editable}
