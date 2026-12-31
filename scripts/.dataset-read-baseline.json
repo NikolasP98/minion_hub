@@ -47,7 +47,6 @@
     "src/routes/api/finances/purchases/+server.ts": 1,
     "src/routes/api/finances/statement-imports/[id]/+server.ts": 1,
     "src/routes/api/finances/sync/daily/+server.ts": 1,
-    "src/routes/api/finances/sync/status/+server.ts": 1,
     "src/routes/api/finances/sync/tick/+server.ts": 1,
     "src/routes/api/gateway/channel-identities/+server.ts": 1,
     "src/routes/api/gateway/google-adc/+server.ts": 1,

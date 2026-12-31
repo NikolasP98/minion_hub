@@ -6,7 +6,7 @@
   import * as m from '$lib/paraglide/messages';
   import { tryUseActions } from '$lib/services/actions/context';
   import { financeSync } from '$lib/state/features/finance-sync.svelte';
-  import { appLocale } from '$lib/utils/format';
+  import { formatDate } from '$lib/utils/format';
 
   let {
     connection,
@@ -198,7 +198,14 @@
           {#if lastSync}
             <p class="t-caption">
               {m.fin_connector_last_sync()}
-              {new Date(lastSync).toLocaleString(appLocale())}
+              {formatDate(lastSync, {
+                year: 'numeric',
+                month: 'numeric',
+                day: 'numeric',
+                hour: 'numeric',
+                minute: 'numeric',
+                second: 'numeric',
+              })}
             </p>
           {/if}
           {#if financeSync.active || displayStatus}

@@ -61,6 +61,7 @@ const event = (path: string, method: string, body?: object, tenantId = 'sunat-or
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.auth.mockReset().mockResolvedValue(undefined);
   mocks.available.mockImplementation(async (ctx) => ctx.tenantId === 'susii-organization');
   mocks.source.mockResolvedValue({
     enabled: true,
@@ -103,9 +104,23 @@ describe('Susii is withdrawn for the organization that only uses SUNAT', () => {
     ).rejects.toMatchObject({ status: 404 });
   });
 
-  it('still returns SUNAT status and source for the same organization', async () => {
+  it('refuses SUNAT status before looking up a job when the member lacks finance view', async () => {
+    mocks.auth.mockRejectedValueOnce({ status: 403 });
+    mocks.job.mockResolvedValue({ id: jobId, provider: 'sunat-sire', status: 'succeeded' });
+    await expect(
+      readJob(event('/api/finances/sync/status?provider=sunat-sire', 'GET')),
+    ).rejects.toMatchObject({ status: 403 });
+    expect(mocks.job).not.toHaveBeenCalled();
+  });
+
+  it('still returns SUNAT status with finance view and the source for the same organization', async () => {
     mocks.job.mockResolvedValue({ id: jobId, provider: 'sunat-sire', status: 'succeeded' });
     const job = await readJob(event('/api/finances/sync/status?provider=sunat-sire', 'GET'));
+    expect(mocks.auth).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ tenantId: 'sunat-organization' }),
+      'finance',
+      'view',
+    );
     const source = await readSource(event('/api/finances/sources?provider=sunat-sire', 'GET'));
     expect(await job.json()).toMatchObject({ jobId, status: 'succeeded' });
     expect(await source.json()).toMatchObject({ source: { enabled: true, hasCredentials: true } });

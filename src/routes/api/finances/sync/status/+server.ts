@@ -10,6 +10,8 @@ import { getActiveJob, getLatestJob, getJobById } from '$server/services/finance
 export const GET: RequestHandler = async ({ locals, url }) => {
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401);
+  await requireOrgCapability(locals, 'finance', 'view');
+
   const provider = url.searchParams.get('provider');
   const jobId = url.searchParams.get('jobId');
   if (jobId !== null && !z.string().uuid().safeParse(jobId).success)
@@ -17,20 +19,15 @@ export const GET: RequestHandler = async ({ locals, url }) => {
   if (provider !== null && provider !== 'susii' && provider !== 'sunat-sire')
     throw error(400, 'Unsupported finance source provider.');
   if (!jobId && provider === null) throw error(400, 'Provide a finance source provider.');
-  if (provider === 'susii') {
-    await requireFinanceProvider(ctx, provider);
-    await requireOrgCapability(locals, 'finance', 'view');
-  }
+  if (provider === 'susii') await requireFinanceProvider(ctx, provider);
 
   const candidate =
     provider && !jobId
       ? ((await getActiveJob(ctx, provider)) ?? (await getLatestJob(ctx, provider)))
       : await getJobById(ctx, jobId!);
-  // The job ID alone carries no proof of provider or authorization.
-  if (candidate?.provider === 'susii' && provider !== 'susii') {
+  // An exact job lookup can discover a Susii job without an explicit provider.
+  if (candidate?.provider === 'susii' && provider !== 'susii')
     await requireFinanceProvider(ctx, candidate.provider);
-    await requireOrgCapability(locals, 'finance', 'view');
-  }
   const job = provider && candidate?.provider && candidate.provider !== provider ? null : candidate;
   return json({
     jobId: job?.id ?? null,
