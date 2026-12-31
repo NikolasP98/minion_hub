@@ -2,6 +2,8 @@
   import { invalidateAll } from '$app/navigation';
   import type { PageData } from './$types';
   import { Blocks } from 'lucide-svelte';
+  import { Toggle as SharedToggle, Spinner } from '@minion-stack/ui';
+  import { createOptimistic } from '$lib/utils/optimistic';
   import { iconSizes, PageHeader, Toggle } from '$lib/components/ui';
   import * as m from '$lib/paraglide/messages';
   import { setPluginEnabled, MODULES_QUERY_KEY } from '$lib/state/plugin-nav.svelte';
@@ -13,10 +15,6 @@
   let finEnabled = $state(
     // svelte-ignore state_referenced_locally
     data.modules['finances'] ?? true,
-  );
-  let susiiEnabled = $state(
-    // svelte-ignore state_referenced_locally
-    data.modules['susii'] === true,
   );
   let crmEnabled = $state(
     // svelte-ignore state_referenced_locally
@@ -35,14 +33,23 @@
     data.modules['sales'] ?? true,
   );
   let moduleBusy = $state<string | null>(null);
+  const susiiSwitch = createOptimistic<boolean>();
+  const getSusiiEnabled = () => finEnabled && susiiSwitch.get('susii', data.modules.susii === true);
+
+  async function setSusiiEnabled(enabled: boolean) {
+    if (!finEnabled || moduleBusy !== null || susiiSwitch.isPending('susii')) return;
+    // Keep the saved On state visible while the server withdraws Susii and its jobs.
+    const shownValue = enabled || data.modules.susii === true;
+    await susiiSwitch.run('susii', shownValue, () => setModule('susii', enabled));
+  }
+
   $effect(() => {
     const { modules } = data;
     finEnabled = modules.finances ?? true;
-    susiiEnabled = modules.susii === true;
   });
   let moduleMsg = $state<{ id: string; ok: boolean; text: string } | null>(null);
 
-  async function setModule(moduleId: string, enabled: boolean) {
+  async function setModule(moduleId: string, enabled: boolean): Promise<boolean> {
     moduleBusy = moduleId;
     moduleMsg = null;
     try {
@@ -55,10 +62,10 @@
         setPluginEnabled(moduleId, enabled);
         void queryClient.invalidateQueries({ queryKey: MODULES_QUERY_KEY });
         if (moduleId === 'finances' || moduleId === 'susii') await invalidateAll();
+        return true;
       } else {
         moduleMsg = { id: moduleId, ok: false, text: m.fin_module_error() };
         if (moduleId === 'finances') finEnabled = !enabled;
-        if (moduleId === 'susii') susiiEnabled = !enabled;
         if (moduleId === 'crm') crmEnabled = !enabled;
         if (moduleId === 'scheduling') schedEnabled = !enabled;
         if (moduleId === 'support') supportEnabled = !enabled;
@@ -67,7 +74,6 @@
     } catch {
       moduleMsg = { id: moduleId, ok: false, text: m.fin_module_error() };
       if (moduleId === 'finances') finEnabled = !enabled;
-      if (moduleId === 'susii') susiiEnabled = !enabled;
       if (moduleId === 'crm') crmEnabled = !enabled;
       if (moduleId === 'scheduling') schedEnabled = !enabled;
       if (moduleId === 'support') supportEnabled = !enabled;
@@ -75,6 +81,7 @@
     } finally {
       moduleBusy = null;
     }
+    return false;
   }
 </script>
 
@@ -118,17 +125,18 @@
             <span class="mod-label">{m.fin_susii_title()}</span>
             <span class="t-caption">{m.fin_susii_switch_help()}</span>
           </div>
-          <Toggle
-            checked={finEnabled && susiiEnabled}
-            ariaLabel={m.fin_susii_title()}
-            disabled={!finEnabled || moduleBusy !== null}
-            pending={moduleBusy === 'susii'}
-            onchange={(value) => {
-              susiiEnabled = value;
-              void setModule('susii', value);
-            }}
-            size="md"
-          />
+          <span class="inline-flex items-center gap-2">
+            <SharedToggle
+              bind:pressed={getSusiiEnabled, setSusiiEnabled}
+              label={m.fin_susii_title()}
+              disabled={!finEnabled || moduleBusy !== null || susiiSwitch.isPending('susii')}
+              aria-busy={susiiSwitch.isPending('susii') || undefined}
+              size="md"
+            />
+            {#if susiiSwitch.isPending('susii')}
+              <Spinner size="xs" />
+            {/if}
+          </span>
         </div>
 
         <div class="mod-row">
