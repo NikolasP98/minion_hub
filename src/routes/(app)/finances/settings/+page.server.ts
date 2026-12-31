@@ -1,14 +1,16 @@
 import type { PageServerLoad } from './$types';
 import { datasetCtx, isDenied } from '$server/auth/dataset-ctx';
 import { getSource, sourceHasCredentials, getFinSettings } from '$server/services/finance.service';
+import { loadFinanceSettingsContributions } from '$server/modules/finance-settings.server';
 import { listPeriodLocks, profileNames } from '$server/services/pos.service';
 
 export const load: PageServerLoad = async ({ locals, depends }) => {
   const ctx = await datasetCtx(locals, 'finance');
   if (isDenied(ctx)) return { finance: ctx }; // rendered by DataSource (spec 039)
   depends('finance:period-locks');
-  const [src, sunatSrc, settings, locks] = await Promise.all([
-    getSource(ctx, 'susii'),
+  depends('finance:settings-contributions');
+  const [contributions, sunatSrc, settings, locks] = await Promise.all([
+    loadFinanceSettingsContributions(ctx),
     getSource(ctx, 'sunat-sire'),
     getFinSettings(ctx),
     listPeriodLocks(ctx),
@@ -23,9 +25,7 @@ export const load: PageServerLoad = async ({ locals, depends }) => {
         ...l,
         lockedByName: l.lockedBy ? (lockerNames[l.lockedBy] ?? null) : null,
       })),
-      source: src
-        ? { ...src, secretRefs: undefined, hasCredentials: sourceHasCredentials(src) }
-        : null,
+      contributions,
       sunatSource: sunatSrc
         ? { ...sunatSrc, secretRefs: undefined, hasCredentials: sourceHasCredentials(sunatSrc) }
         : null,

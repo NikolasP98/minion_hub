@@ -7,6 +7,7 @@
   import { goto, invalidate } from '$lib/navigation';
   import { page } from '$app/state';
   import * as m from '$lib/paraglide/messages';
+  import { contactSourceLabel } from '$lib/components/crm/contact-source';
   import {
     ArrowLeft,
     Trash2,
@@ -1246,7 +1247,7 @@
     documentTitle={false}
     titleId="crm-contact-title"
     title={contactLabel(c.displayName)}
-    subtitle={c.source === 'manual' ? m.crm_manual_contact() : m.crm_harvested()}
+    subtitle={contactSourceLabel(c.source)}
   >
     {#snippet titleContent(headingId)}
       <h1 bind:this={contactTitle} id={headingId} tabindex="-1" class="t-heading truncate">

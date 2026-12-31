@@ -123,8 +123,10 @@ export const DATASETS: readonly Dataset[] = [
   {
     id: 'pos.payments',
     module: 'pos',
-    meaning: 'Payments tendered against point-of-sale tickets.',
-    from: 'pos_payments t',
+    meaning:
+      'Payments received for point-of-sale tickets. Refunds are negative rows; a payment marked as never received is left out.',
+    // Same rule as `paymentArrived` (services/pos/never-arrived.ts).
+    from: "(select * from pos_payments where metadata->'neverArrived' is null) t",
     orgColumn: 't.org_id',
     defaultOrder: 'paid_at desc',
     defaultColumns: ['method', 'amount', 'paid_at'],
