@@ -4,11 +4,14 @@ import { withOrgCore } from '$server/db/with-org-core';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { schedLinks, schedEventTypes } from '$server/db/pg-scheduling-schema';
 import type { SchedEventType } from '$server/db/pg-scheduling-schema';
+import { finProducts } from '$server/db/pg-finance-schema';
 import { getSlotsForEventType } from './scheduling-slots.service';
-import { createBooking } from './scheduling-bookings.service';
+import { createBooking, SlotUnavailableError } from './scheduling-bookings.service';
 import type { SchedBooking } from '$server/db/pg-scheduling-schema';
 import { isModuleEnabled } from './modules.service';
 import { bumpDoorStat } from './doors.service';
+import { siteLeadBookingContact } from './site-lead-intake.service';
+import { upsertNotification } from './inbox/inbox.service';
 import type { Attribution } from '$lib/doors/attribution';
 
 /**
@@ -39,7 +42,10 @@ export interface PublicLinkData {
 }
 
 /** Resolve a public scheduling link by slug → org-scoped ctx + its public event types. */
-export async function resolvePublicLink(slug: string): Promise<PublicLinkData | null> {
+export async function resolvePublicLink(
+  slug: string,
+  orgId?: string,
+): Promise<PublicLinkData | null> {
   const db = getCoreDb();
   // Bypass-RLS lookup: slug → org. Active, unexpired links only.
   const matches = await db
@@ -55,7 +61,7 @@ export async function resolvePublicLink(slug: string): Promise<PublicLinkData | 
       expiresAt: schedLinks.expiresAt,
     })
     .from(schedLinks)
-    .where(eq(schedLinks.slug, slug));
+    .where(and(eq(schedLinks.slug, slug), orgId ? eq(schedLinks.orgId, orgId) : undefined));
   const now = Date.now();
   const link = matches
     .filter((l) => l.active && (!l.expiresAt || l.expiresAt.getTime() > now))
@@ -95,17 +101,120 @@ export async function resolvePublicLink(slug: string): Promise<PublicLinkData | 
   };
 }
 
+// A standalone service has no catalog price. Services created in the current
+// Hub UI have a catalog row and must be explicitly priced at zero.
+async function isSiteSessionType(resolved: PublicLinkData, eventTypeId: string) {
+  const [service] = resolved.eventTypes;
+  if (
+    resolved.eventTypes.length !== 1 ||
+    service?.id !== eventTypeId ||
+    service.length !== 60 ||
+    service.requiresConfirmation
+  )
+    return false;
+  if (!service.productId) return true;
+
+  const productId = service.productId;
+  const [free] = await withOrgCore(resolved.ctx, (tx) =>
+    tx
+      .select({ id: finProducts.id })
+      .from(finProducts)
+      .where(
+        and(
+          eq(finProducts.id, productId),
+          eq(finProducts.orgId, resolved.ctx.tenantId),
+          eq(finProducts.active, true),
+          eq(finProducts.unitPrice, '0'),
+        ),
+      )
+      .limit(1),
+  );
+  return Boolean(free);
+}
+
+async function linkSlots(
+  resolved: PublicLinkData,
+  eventTypeId: string,
+  from: Date,
+  to: Date,
+  alignSlotStarts = false,
+) {
+  const result = await getSlotsForEventType(resolved.ctx, eventTypeId, from, to, {
+    pinnedResourceId: resolved.link.resourceId,
+    alignSlotStarts,
+  });
+  return (
+    result?.slots.map((s) => ({ start: s.start.toISOString(), end: s.end.toISOString() })) ?? null
+  );
+}
+
 /** Public slot lookup for one event type behind a link. */
 export async function publicSlots(slug: string, eventTypeId: string, from: Date, to: Date) {
   const resolved = await resolvePublicLink(slug);
-  if (!resolved) return null;
-  // The event type must belong to this link.
-  if (!resolved.eventTypes.some((e) => e.id === eventTypeId)) return null;
-  const result = await getSlotsForEventType(resolved.ctx, eventTypeId, from, to, {
-    pinnedResourceId: resolved.link.resourceId,
+  if (!resolved?.eventTypes.some((e) => e.id === eventTypeId)) return null;
+  return linkSlots(resolved, eventTypeId, from, to);
+}
+
+export async function siteSessionSlots(
+  slug: string,
+  orgId: string,
+  eventTypeId: string,
+  from: Date,
+  to: Date,
+) {
+  const resolved = await resolvePublicLink(slug, orgId);
+  if (!resolved || !(await isSiteSessionType(resolved, eventTypeId))) return null;
+  return linkSlots(resolved, eventTypeId, from, to, true);
+}
+
+async function notifyPublicBooking(ctx: CoreCtx, booking: SchedBooking) {
+  try {
+    await upsertNotification(ctx, {
+      scope: 'role',
+      orgId: ctx.tenantId,
+      capability: 'scheduling:manage',
+      kind: 'scheduling.booking.public',
+      title: 'Nueva reserva en línea',
+      href: '/scheduling/calendar',
+      subjectType: 'scheduling_booking',
+      subjectId: booking.id,
+      dedupeKey: `public-booking:${booking.id}`,
+    });
+  } catch {
+    // A failed inbox write must not turn a saved booking into a failed request.
+    console.warn('[scheduling] could not notify about a public booking');
+  }
+}
+
+export async function bookSiteSession(
+  slug: string,
+  orgId: string,
+  eventTypeId: string,
+  bookingRef: string,
+  start: string,
+) {
+  const resolved = await resolvePublicLink(slug, orgId);
+  if (!resolved || !(await isSiteSessionType(resolved, eventTypeId))) return null;
+  const contact = await siteLeadBookingContact(resolved.ctx, bookingRef);
+  if (!contact) return null;
+  const booking = await createBooking(resolved.ctx, {
+    uid: `site-session:${bookingRef}`,
+    eventTypeId,
+    start: new Date(start),
+    attendeeName: contact.displayName,
+    attendeeEmail: contact.email,
+    attendeePhone: contact.phone,
+    crmContactId: contact.id,
+    strictContactReference: true,
+    source: 'public_link',
+    preferredResourceId: resolved.link.resourceId,
+    alignSlotStarts: true,
   });
-  if (!result) return null;
-  return result.slots.map((s) => ({ start: s.start.toISOString(), end: s.end.toISOString() }));
+  if (booking.status !== 'accepted') throw new SlotUnavailableError();
+  if (!booking.replayed)
+    await bumpDoorStat(resolved.ctx, `book:${resolved.link.id}`, 'submissions');
+  await notifyPublicBooking(resolved.ctx, booking);
+  return booking;
 }
 
 export interface PublicBookInput {
