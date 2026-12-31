@@ -155,6 +155,7 @@ import {
 } from '$lib/catalog/taxonomy';
 
 import { PosError } from './pos/errors';
+import { plannedProductRowsInTx } from './scheduling-visit-products';
 import {
   assertLineBookingsInTx,
   clearSaleMarksInTx,
@@ -1964,27 +1965,7 @@ export async function planSaleVariantInTx(
   const movesStock = oldMap.size > 0 || newMap.size > 0;
 
   const visitRows = line.bookingId
-    ? await tx
-        .select({
-          id: schedBookingProducts.id,
-          bookingId: schedBookingProducts.bookingId,
-          productId: schedBookingProducts.productId,
-          qty: schedBookingProducts.qty,
-        })
-        .from(schedBookingProducts)
-        .where(
-          and(
-            eq(schedBookingProducts.orgId, ctx.tenantId),
-            // The product may have followed a new lead since the sale was made.
-            sql`(${schedBookingProducts.bookingId} = ${line.bookingId} or ${schedBookingProducts.bookingId} in (
-              select member.id from sched_bookings charged join sched_bookings member
-                on member.org_id = charged.org_id
-                and member.resource_id = charged.resource_id
-                and member.metadata ->> 'groupId' = charged.metadata ->> 'groupId'
-              where charged.org_id = ${ctx.tenantId} and charged.id = ${line.bookingId}))`,
-            inArray(schedBookingProducts.productId, [oldProductId, newProduct.id]),
-          ),
-        )
+    ? await plannedProductRowsInTx(tx, ctx.tenantId, line.bookingId, [oldProductId, newProduct.id])
     : [];
   const planned = visitRows.filter((r) => r.productId === oldProductId);
   const visitBookingId =

@@ -424,6 +424,12 @@ describe('ungroupBooking', () => {
       [members[0]], // the row being separated: the anchor itself
       members,
       [], // only the DETACHED row can clash
+      [], // a, b, c: re-laid
+      [],
+      [],
+      members.slice(1), // the visit that stays
+      [{ id: 'line-1', productId: 'prod-1' }], // what 'a' held
+      [], // not on any sale
     ]);
 
     const { destroyed } = await ungroupBooking(ctx(db), 'a');
@@ -501,6 +507,11 @@ describe('reorderVisit', () => {
         member('b', at(15), at(16), { groupId: 'g1', groupSeq: 1 }),
         member('c', at(15), at(16), { groupId: 'g1', groupSeq: 2 }),
       ],
+      [], // three stamps
+      [],
+      [],
+      [{ id: 'line-1', productId: 'prod-1' }], // what 'a' held
+      [], // not on any sale
     ]);
 
     const { reordered } = await reorderVisit(ctx(db), 'g1', ['c', 'a', 'b']);

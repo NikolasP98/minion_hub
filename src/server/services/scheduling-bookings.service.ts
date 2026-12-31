@@ -114,6 +114,11 @@ import {
 import { PosError } from './pos/errors';
 import { unlinkedServiceChargesInTx } from './pos/unlinked-charge';
 import { isUniqueViolation } from './pos/db-errors';
+import {
+  DuplicateVisitProductError,
+  moveVisitProductsInTx,
+  productPayersInTx,
+} from './scheduling-visit-products';
 import { checkedTicket, checkedPayment } from './pos/read-money';
 import { storedMoneyMinor, storedMinorNumber, requirePosCurrency } from './pos/money';
 import { getPosCurrencyInTx } from './pos/settings';
@@ -2567,8 +2572,37 @@ function selectGroupMembers(tx: CoreTx, ctx: CoreCtx, groupId: string, resourceI
         ...(resourceId ? [eq(schedBookings.resourceId, resourceId)] : []),
       ),
     )
+    .orderBy(asc(schedBookings.id))
     .for('update');
 }
+
+/** Every service of one visit in reading order, locked: cancelled ones too, because the first
+ *  of ALL of them keeps the planned products (`visitMembers`). */
+async function lockVisitInTx(tx: CoreTx, ctx: CoreCtx, groupId: string, resourceId: string) {
+  return sortGroupMembers(
+    await tx
+      .select({
+        id: schedBookings.id,
+        startTime: schedBookings.startTime,
+        endTime: schedBookings.endTime,
+        metadata: schedBookings.metadata,
+        status: schedBookings.status,
+      })
+      .from(schedBookings)
+      .where(
+        and(
+          eq(schedBookings.orgId, ctx.tenantId),
+          sql`${schedBookings.metadata} ->> 'groupId' = ${groupId}`,
+          eq(schedBookings.resourceId, resourceId),
+        ),
+      )
+      .orderBy(asc(schedBookings.id))
+      .for('update'),
+  );
+}
+
+const isLiveMember = (m: { status: string }) =>
+  (CONFLICT_STATUSES as readonly string[]).includes(m.status);
 
 /** `metadata.groupId` of one booking — how the `/group` route turns the dragged
  *  member's id into the visit `moveGroup` moves (400 when it is null). */
@@ -2855,7 +2889,8 @@ export async function ungroupBooking(
         .where(and(eq(schedBookings.id, id), eq(schedBookings.orgId, ctx.tenantId)));
       return { destroyed: false };
     }
-    const members = await selectGroupMembers(tx, ctx, groupId, row.resourceId);
+    const visit = await lockVisitInTx(tx, ctx, groupId, row.resourceId);
+    const members = visit.filter(isLiveMember);
     const byId = new Map(members.map((m) => [m.id, m]));
     if (!byId.has(id)) throw new Error('booking is not a member of this visit');
 
@@ -2866,10 +2901,6 @@ export async function ungroupBooking(
       plan.rows.filter((placement) => timeChanged(byId.get(placement.id)!, placement)),
       opts,
     );
-    // The anchor (spec Slice 4 item 1) carries the event's product lines.
-    // Detaching it while the container survives hands the lead spot to the
-    // next member, so its product lines must follow — see the move below.
-    const wasAnchor = sortGroupMembers(members)[0]?.id === id;
     const memberIds = members.map((m) => m.id);
     const conflicts: BookingConflict[] = [];
     if (!opts.overrideConflicts) await lockResourcesForWrite(tx, ctx.tenantId, [row.resourceId]);
@@ -2905,37 +2936,22 @@ export async function ungroupBooking(
         r.seq === null ? null : { groupId, seq: r.seq, length: groupLengthOf(byId.get(r.id)!) },
       );
 
-    if (wasAnchor && !plan.destroyed) {
-      const newAnchorId = plan.rows.find((r) => r.seq === 0)?.id;
-      if (newAnchorId) await moveProductsToAnchor(tx, ctx, id, newAnchorId);
-    }
+    // The first service (spec Slice 4 item 1) carries the event's product lines. A paid one goes
+    // with the booking its sale names, so it stays paid on whichever side that booking lands.
+    // The rest stay with the visit; when it ends, with its first live service.
+    const [first] = plan.destroyed
+      ? members
+      : await lockVisitInTx(tx, ctx, groupId, row.resourceId);
+    const home = first?.id ?? plan.rows.find((r) => r.seq === 0)!.id;
+    await moveVisitProductsInTx(
+      tx,
+      ctx.tenantId,
+      visit[0].id,
+      visit.map((m) => m.id),
+      (payer) => (payer && (plan.destroyed || payer === id) ? payer : home),
+    );
     return { destroyed: plan.destroyed };
   });
-}
-
-/** The event's product lines follow the lead. A product planned on both rows is
- *  refused: two quantities are neither merged nor dropped without the operator. */
-async function moveProductsToAnchor(
-  tx: CoreTx,
-  ctx: CoreCtx,
-  fromId: string,
-  toId: string,
-): Promise<void> {
-  if (fromId === toId) return;
-  try {
-    await tx
-      .update(schedBookingProducts)
-      .set({ bookingId: toId, updatedAt: new Date() })
-      .where(
-        and(
-          eq(schedBookingProducts.orgId, ctx.tenantId),
-          eq(schedBookingProducts.bookingId, fromId),
-        ),
-      );
-  } catch (e) {
-    if (isUniqueViolation(e)) throw new DuplicateVisitProductError();
-    throw e;
-  }
 }
 
 /**
@@ -2998,7 +3014,13 @@ export async function reorderVisit(
     for (const resourceId of new Set(members.map((m) => m.resourceId))) {
       const own = members.filter((m) => m.resourceId === resourceId);
       const newLead = ids.find((id) => own.some((m) => m.id === id))!;
-      await moveProductsToAnchor(tx, ctx, sortGroupMembers(own)[0].id, newLead);
+      await moveVisitProductsInTx(
+        tx,
+        ctx.tenantId,
+        sortGroupMembers(own)[0].id,
+        own.map((m) => m.id),
+        () => newLead,
+      );
     }
     return { reordered: ids.length };
   });
@@ -3197,13 +3219,23 @@ export async function removeServiceFromVisit(
     if (references.length) throw new BookingReferencedError(references);
 
     const groupId = groupIdOf(row.metadata);
-    const members = groupId ? await selectGroupMembers(tx, ctx, groupId, row.resourceId) : [];
+    const visit = groupId ? await lockVisitInTx(tx, ctx, groupId, row.resourceId) : [];
+    const members = visit.filter(isLiveMember);
     // I4: a visit always has ≥ 1 service. Computed BEFORE the delete — for an
     // ungrouped booking `members` is always `[]`, so `rest` is always `[]` too,
     // which refuses removing a single-service event's only service exactly the
     // same way (spec D9).
     const rest = sortGroupMembers(members.filter((m) => m.id !== row.id));
     if (rest.length === 0) throw new LastServiceError();
+
+    // Planned products go with their booking row (`on delete cascade`): hand them to a service
+    // that stays, before the delete. `rest` is live, unlike a cancelled first service. When the
+    // visit ends here, a paid one goes with the booking its sale names (as in `ungroupBooking`).
+    const visitIds = visit.map((m) => m.id);
+    for (const from of new Set([visit[0].id, row.id]))
+      await moveVisitProductsInTx(tx, ctx.tenantId, from, visitIds, (payer) =>
+        payer && payer !== row.id && rest.length === 1 ? payer : rest[0].id,
+      );
 
     await deleteBookingRowInTx(tx, ctx, row.id, row.status);
     if (!groupId) return { groupId: null, destroyed: false };
@@ -3239,6 +3271,10 @@ export async function removeServiceFromVisit(
         { id: m.id, ...window },
         { groupId, seq, length: groupLengthOf(m) },
       );
+    // A cancelled service can still come first in the visit that stays.
+    const [first] = await lockVisitInTx(tx, ctx, groupId, row.resourceId);
+    if (first && first.id !== rest[0].id)
+      await moveVisitProductsInTx(tx, ctx.tenantId, rest[0].id, visitIds, () => first.id);
     return { groupId, destroyed: false };
   });
   // Post-commit, fail-soft — mirrors `deleteBooking`.
@@ -3271,29 +3307,12 @@ export async function resolveAnchorBookingId(
     .limit(1);
   const groupId = row ? groupIdOf(row.metadata) : null;
   if (!groupId) return bookingId;
-  const members = await tx
-    .select({
-      id: schedBookings.id,
-      startTime: schedBookings.startTime,
-      endTime: schedBookings.endTime,
-      metadata: schedBookings.metadata,
-    })
-    .from(schedBookings)
-    .where(
-      and(
-        eq(schedBookings.orgId, ctx.tenantId),
-        sql`${schedBookings.metadata} ->> 'groupId' = ${groupId}`,
-        eq(schedBookings.resourceId, row!.resourceId),
-      ),
-    )
-    .orderBy(asc(schedBookings.id))
-    .for('update');
-  return sortGroupMembers(members)[0]?.id ?? bookingId;
+  const [first] = await lockVisitInTx(tx, ctx, groupId, row!.resourceId);
+  return first?.id ?? bookingId;
 }
 
 /** Products on the event, keyed by its anchor. `eventIds` are every service of
- *  the event: a ticket line keeps the booking that led it when it was charged,
- *  so a reorder must not make a paid product read as unpaid. Fail-soft like every other
+ *  the event, which is where `productPayersInTx` looks for the sale. Fail-soft like every other
  *  money facet on the detail (`visitForBooking`, `ticketRefsForBookings`):
  *  POS being off or absent must not cost the operator the list, but CORRUPT
  *  stored money stays visible (`rethrowFinancialReadFailure`). */
@@ -3326,26 +3345,13 @@ export async function visitProductsForAnchor(
       )
       .orderBy(asc(finProducts.name));
     if (!rows.length) return [];
-    const paidRows = await tx
-      .select({ productId: posTicketLines.finProductId })
-      .from(posTicketLines)
-      .innerJoin(posTickets, eq(posTickets.id, posTicketLines.ticketId))
-      .where(
-        and(
-          eq(posTicketLines.orgId, ctx.tenantId),
-          inArray(posTicketLines.bookingId, eventIds),
-          // A voided ticket un-charges its lines — same rule `visitForBooking`
-          // applies to service lines.
-          notInArray(sql<string>`${posTickets.status}`, ['void', 'voided']),
-        ),
-      );
-    const paidIds = new Set(paidRows.map((r) => r.productId).filter((id): id is string => !!id));
+    const payers = await productPayersInTx(tx, ctx.tenantId, anchorId, eventIds);
     return rows.map((r) => ({
       productId: r.productId,
       name: r.name,
       unitPrice: catalogPrice(r.unitPrice),
       qty: Number(r.qty),
-      paid: paidIds.has(r.productId),
+      paid: payers.has(r.productId),
     }));
   }).catch((e: unknown) => {
     rethrowFinancialReadFailure(e);
@@ -3785,14 +3791,7 @@ export class LastServiceError extends Error {
   }
 }
 
-/** Two services of one visit each plan the same product, so the lines cannot
- *  share a lead. `_handlers.ts` maps this to 409 `duplicate_product`. */
-export class DuplicateVisitProductError extends Error {
-  constructor() {
-    super('the same product is planned on two services of this visit');
-    this.name = 'DuplicateVisitProductError';
-  }
-}
+export { DuplicateVisitProductError };
 
 /**
  * What still points at these bookings, in BULK (five queries for any number of
