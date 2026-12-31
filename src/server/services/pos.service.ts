@@ -121,6 +121,14 @@ import {
 } from './pos-accounts.service';
 import { createGrantsForTicketLine, reverseRedemptionInTx } from './pos-packages.service';
 import { expiryFrom, grantToday, toAmount, type PackageEdge } from './pos-accounts.logic';
+import {
+  assertCanMarkNeverArrived,
+  markNeverArrivedInTx,
+  moneyReturnedInTx,
+  neverArrivedMark,
+  outsideMoneyMinor,
+  paymentArrived,
+} from './pos/never-arrived';
 import { emitHubEvent } from '$server/events/emit';
 // Emission runtime imports only focused POS leaves, so this dependency does
 // not point back through the public service barrel.
@@ -230,10 +238,11 @@ export interface ShiftSummary {
   unemitted: number;
 }
 
-/** Per-method payment sums for one shift. EVERY row counts, whatever its
- *  ticket's status: a void states where the money went with its own refund
+/** Per-method payment sums for one shift. EVERY row that arrived counts, whatever
+ *  its ticket's status: a void states where the money went with its own refund
  *  row (`voidTicket`, spec 2026-10-13 I4), so a cash refund nets to zero in
- *  the same shift and shows as `-X` in a later one. */
+ *  the same shift and shows as `-X` in a later one. A payment marked "never
+ *  arrived" (`paymentArrived`) counts nowhere. */
 async function paymentsByMethod(
   tx: CoreTx,
   orgId: string,
@@ -242,7 +251,7 @@ async function paymentsByMethod(
   const rows = await tx
     .select({ method: posPayments.method, amount: posPayments.amount })
     .from(posPayments)
-    .where(and(eq(posPayments.orgId, orgId), eq(posPayments.shiftId, shiftId)));
+    .where(and(eq(posPayments.orgId, orgId), eq(posPayments.shiftId, shiftId), paymentArrived));
   const totals = new Map<string, bigint>();
   for (const row of rows)
     totals.set(row.method, (totals.get(row.method) ?? 0n) + storedMoneyMinor(row.amount));
@@ -260,14 +269,17 @@ export interface PaymentRow {
    *  the shift that ISSUED the refund, which is not necessarily the ticket's
    *  own shift, and it is never "how this ticket was paid". */
   refund: boolean;
+  /** Marked as never received: it counts in no total. `after_close` = its till's
+   *  saved closing totals still include it, so the page shows the correction. */
+  neverArrived: 'before_close' | 'after_close' | null;
   /** When the row posted — the history page's calendar views bucket by this. */
   at: Date;
 }
 
 /** Every payment row touching a set of tickets or a set of shifts, in ONE
  *  query — the history table needs both the per-ticket methods and the
- *  per-shift income. Same "every row counts, whatever the ticket's status"
- *  rule as `paymentsByMethod`, so a shift's totals here and at close agree. */
+ *  per-shift income. A payment that never arrived is returned with its mark, for
+ *  the reader to show and never to add up (`payments-fold.ts`). */
 export function listPaymentsFor(
   ctx: CoreCtx,
   opts: { ticketIds?: string[]; shiftIds?: string[] },
@@ -292,14 +304,18 @@ export function listPaymentsFor(
       .from(posPayments)
       .where(and(eq(posPayments.orgId, ctx.tenantId), or(...scope)))
       .orderBy(asc(posPayments.paidAt));
-    return rows.map((row) => ({
-      ticketId: row.ticketId,
-      shiftId: row.shiftId,
-      method: row.method,
-      amount: storedMinorNumber(storedMoneyMinor(row.amount)),
-      refund: (row.metadata as { kind?: string } | null)?.kind === 'refund',
-      at: row.at,
-    }));
+    return rows.map((row) => {
+      const mark = neverArrivedMark(row);
+      return {
+        ticketId: row.ticketId,
+        shiftId: row.shiftId,
+        method: row.method,
+        amount: storedMinorNumber(storedMoneyMinor(row.amount)),
+        refund: (row.metadata as { kind?: string } | null)?.kind === 'refund',
+        neverArrived: mark ? (mark.afterClose ? 'after_close' : 'before_close') : null,
+        at: row.at,
+      };
+    });
   });
 }
 
@@ -351,7 +367,9 @@ export function listShiftPayments(
       })
       .from(posPayments)
       .innerJoin(posTickets, eq(posTickets.id, posPayments.ticketId))
-      .where(and(eq(posPayments.orgId, ctx.tenantId), eq(posPayments.shiftId, shiftId)))
+      .where(
+        and(eq(posPayments.orgId, ctx.tenantId), eq(posPayments.shiftId, shiftId), paymentArrived),
+      )
       .orderBy(desc(posPayments.paidAt))
       .limit(opts.limit ?? 500);
     // Same checked projection as `checkedPayment` — a stored amount that has
@@ -413,6 +431,9 @@ async function closeShiftRowInTx(
   const tookCash = methods.some((m) => m.takesTendered && Object.hasOwn(byMethod, m.id));
   const counted = { ...input.counted };
   // Nobody counts a card or a transfer: the register's own total is the count.
+  // TODO(handoff): a refund of an earlier till's sale can leave such a method below zero.
+  // `checkedShift` then refuses the negative count, so this till cannot close until a new
+  // sale covers it. See minion-meta proposals/2026-12-24-hub-void-credit-open-ends.md.
   for (const method of methods)
     if (input.countedFromExpected || !method.takesTendered || !tookCash)
       counted[method.id] = expected[method.id] ?? 0;
@@ -3025,15 +3046,18 @@ async function returnSaleStockInTx(
  * be closed (spec 2026-10-13 I5); the refund says where the money went (I4):
  * `cash` (default, the till handed it back) → one negative `pos_payments` row per original
  * method in the ACTOR's open shift; `credit` → a `pos_client_ledger` refund
- * row for the ticket's party; `none` → nothing.
+ * row for the ticket's party; `none` → nothing. `neverArrived` names payments
+ * that never came in: they are marked (`pos/never-arrived.ts`), stop counting
+ * everywhere, and `refund` then covers only the rest.
  */
 export async function voidTicket(
   ctx: CoreCtx,
   id: string,
   actor: Actor,
-  opts: { refund?: VoidRefund } = {},
+  opts: { refund?: VoidRefund; neverArrived?: string[]; reason?: string } = {},
 ): Promise<PosTicket> {
   const refund = opts.refund ?? 'cash';
+  const neverArrived = opts.neverArrived ?? [];
   const ticket = await loadTicketRow(ctx, id);
   if (!ticket) throw new PosError('ticket not found', 'not_found');
   id = ticket.id; // the stored spelling: stock work and stock entries compare it as text
@@ -3093,6 +3117,7 @@ export async function voidTicket(
       .from(posPayments)
       .where(and(eq(posPayments.orgId, ctx.tenantId), eq(posPayments.ticketId, id)));
     payments.forEach(checkedPayment);
+    await assertCanMarkNeverArrived(tx, ctx.tenantId, payments, neverArrived);
     return plan;
   });
 
@@ -3169,6 +3194,14 @@ export async function voidTicket(
     }))
       await lockCanonicalWallet(tx, ctx.tenantId, owned, owned.currency);
 
+    // After the wallets: this locks the till of each payment, and a sale paid with credit
+    // locks its wallet before a till.
+    const arrived = await markNeverArrivedInTx(tx, ctx, id, payments, {
+      paymentIds: neverArrived,
+      reason: opts.reason,
+      actor,
+    });
+
     for (const redemptionId of reversal.redemptionIds)
       await reverseRedemptionInTx(tx, ctx.tenantId, redemptionId, { reason, actor });
     // Un-bill: the sessions this ticket charged for are free to be rung up on a
@@ -3224,11 +3257,9 @@ export async function voidTicket(
     }
     // The refund (I4). `metadata.voidOf === id` marks both forms as already
     // written, so a re-run never refunds twice.
-    const original = payments.filter(
-      (p) => !(p.metadata as Record<string, unknown> | null)?.voidOf,
-    );
+    const original = arrived.filter((p) => !(p.metadata as Record<string, unknown> | null)?.voidOf);
     const refunded =
-      original.length !== payments.length ||
+      original.length !== arrived.length ||
       ledgerRows.some((e) => (e.metadata as Record<string, unknown> | null)?.voidOf === id);
     if (refund === 'cash' && !refunded) {
       const byMethod = new Map<string, bigint>();
@@ -3246,8 +3277,14 @@ export async function voidTicket(
         }));
       if (rows.length) await tx.insert(posPayments).values(rows);
     }
+    // Only money from outside becomes new credit: the ledger reversal above already
+    // gave back the credit this sale spent.
     if (refund === 'credit' && !refunded) {
-      const total = original.reduce((sum, p) => sum + storedMoneyMinor(p.amount), 0n);
+      const { methods } = await getPosSettingsInTx(tx, ctx.tenantId, { lock: false });
+      const spent = ledgerRows
+        .filter((e) => e.kind === 'redemption')
+        .reduce((sum, e) => sum - storedMoneyMinor(e.amount), 0n);
+      const total = outsideMoneyMinor(payments, original, spent, methods);
       if (total > 0n)
         await addLedgerEntryInTx(
           tx,
@@ -3337,6 +3374,8 @@ export async function changePaymentMethod(
   requirePosCurrency(settings.currency);
   const target = settings.methods.find((method) => method.id === input.method && method.enabled);
   if (!target) throw new PosError('unknown or disabled payment method', 'invalid_method');
+  // TODO(handoff): moving a payment to or from client credit does not move the client's
+  // credit. See minion-meta proposals/2026-12-24-hub-void-credit-open-ends.md.
   const reason = input.reason.trim();
   if (!reason) throw new PosError('a reason is required', 'invalid_method');
 
@@ -3558,6 +3597,8 @@ export async function getTicket(
   shiftStatus: string;
   /** The accountant locked this ticket's month: no mutation is possible (T4). */
   periodLocked: boolean;
+  /** The void gave the money back (refund row or client credit); false while live. */
+  moneyReturned: boolean;
 } | null> {
   const found = await withOrgCore(ctx, async (tx) => {
     const [ticket] = await tx
@@ -3588,6 +3629,9 @@ export async function getTicket(
       payments: payments.map(checkedPayment),
       shiftStatus: shift?.status ?? 'closed',
       periodLocked,
+      moneyReturned:
+        ticket.status === 'void' &&
+        (await moneyReturnedInTx(tx, ctx.tenantId, ticket.id, payments)),
     };
   });
   if (!found) return null;
