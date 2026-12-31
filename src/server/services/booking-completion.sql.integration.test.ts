@@ -1572,7 +1572,7 @@ describe('complete a whole visit against PostgreSQL', () => {
     await owner`delete from public.stk_consumption where org_id = ${w.org}`;
     await owner`delete from public.stk_accruals where org_id = ${w.org}`;
     const before = await visitFacts(w);
-    const complete = () => groupRoute.POST(event(w, 'POST', { status: 'completed' }));
+    const complete = async () => groupRoute.POST(event(w, 'POST', { status: 'completed' }));
     await owner.unsafe(`create or replace function public.cmp_injected_failure() returns trigger
       language plpgsql as $$ begin raise exception 'injected failure'; end $$`);
     await owner.unsafe(`create trigger cmp_injected_failure before update on public.sched_bookings
