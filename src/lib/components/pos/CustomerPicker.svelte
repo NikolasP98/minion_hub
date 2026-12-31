@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { page } from '$app/state';
+  import { onDestroy, untrack } from 'svelte';
   import { isEffectCurrent } from '$lib/assistant/effect-lease';
   import { IdCard, Phone, UserPlus, Users, Wallet, X } from 'lucide-svelte';
   import {
@@ -69,28 +71,50 @@
   let crmContactId = $state<string | null>(null);
   /** Stale-write token for the phone/document edits; null until the party is read. */
   let partyUpdatedAt = $state<string | null>(null);
-  let contactResolveSeq = 0;
+  let selectionGeneration = $state(0);
+  type EditField = 'phone' | 'doc';
+  let editing = $state<EditField | null>(null);
+  let draft = $state('');
+  let editBusy = $state(false);
+  let editErr = $state<string | null>(null);
+  const orgId = $derived(page.data.activeOrgId);
+  const customerScope = () => [partyId, orgId, selectionGeneration] as const;
+  function stillSelected([id, org, generation]: ReturnType<typeof customerScope>) {
+    return partyId === id && orgId === org && selectionGeneration === generation;
+  }
+  function retireSelection() {
+    selectionGeneration = untrack(() => selectionGeneration) + 1;
+    partyUpdatedAt = null;
+    editBusy = false;
+    editing = null;
+    editErr = null;
+  }
+  $effect.pre(() => {
+    void partyId;
+    void orgId;
+    retireSelection();
+  });
+  onDestroy(() => { selectionGeneration++; });
   const canViewCrm = $derived(canAct('crm', 'view'));
 
   $effect(() => {
-    const id = partyId;
-    partyUpdatedAt = null;
+    const scope = customerScope();
+    const [id] = scope;
     if (!id || !canViewCrm) {
       crmContactId = null;
       return;
     }
-    const seq = ++contactResolveSeq;
     fetch(`/api/crm/parties/${id}`)
       .then((r) =>
         r.ok ? (r.json() as Promise<{ contactId: string | null; updatedAt?: string }>) : null,
       )
       .then((result) => {
-        if (seq !== contactResolveSeq) return;
+        if (!stillSelected(scope)) return;
         crmContactId = result?.contactId ?? null;
         partyUpdatedAt = result?.updatedAt ?? null;
       })
       .catch(() => {
-        if (seq === contactResolveSeq) crmContactId = null;
+        if (stillSelected(scope)) crmContactId = null;
       });
   });
 
@@ -153,6 +177,7 @@
 
   /** Select a party programmatically (assistant fill) — same path as a click. */
   export function pick(p: PartyOption) {
+    retireSelection();
     partyId = p.id;
     customerName = p.name ?? '—';
     phone = p.phone9 ?? null;
@@ -217,6 +242,7 @@
   }
 
   function clear() {
+    retireSelection();
     partyId = null;
     customerName = null;
     phone = null;
@@ -237,12 +263,7 @@
    * centrally) — NOT a second write path — and take the stored value back so
    * the binding matches what the spine now holds.
    */
-  type EditField = 'phone' | 'doc';
   const canEditParty = $derived(canAct('crm', 'edit'));
-  let editing = $state<EditField | null>(null);
-  let draft = $state('');
-  let editBusy = $state(false);
-  let editErr = $state<string | null>(null);
 
   function openEdit(field: EditField) {
     draft = '';
@@ -258,6 +279,7 @@
 
   async function saveEdit() {
     if (editBusy || !partyId || !editing) return;
+    const scope = customerScope();
     const field = editing;
     const typed = draft.trim();
     if (!typed) return;
@@ -281,6 +303,7 @@
         error?: string;
         current?: { phone9: string | null; docNumber: string | null; updatedAt: string };
       };
+      if (!stillSelected(scope)) return;
       if (res.status === 409 && j.error === 'stale' && j.current) {
         // Someone else edited this client meanwhile: show what the CRM holds now.
         phone = j.current.phone9;
@@ -303,9 +326,9 @@
       partyUpdatedAt = j.updatedAt ?? partyUpdatedAt;
       editing = null;
     } catch {
-      editErr = failed();
+      if (stillSelected(scope)) editErr = failed();
     } finally {
-      editBusy = false;
+      if (stillSelected(scope)) editBusy = false;
     }
   }
 
@@ -315,17 +338,18 @@
    * what the CRM holds, not what a payload happened to carry. One fetch per
    * party; a party that genuinely has no document stays blocking.
    */
-  let hydratedFor: string | null = null;
+  let hydratedFor: number | null = null;
   $effect(() => {
-    const id = partyId;
-    if (!id || (docNumber && phone) || hydratedFor === id) return;
-    hydratedFor = id;
+    const scope = customerScope();
+    const [id, , generation] = scope;
+    if (!id || (docNumber && phone) || hydratedFor === generation) return;
+    hydratedFor = generation;
     void (async () => {
       try {
         const res = await fetch(`/api/crm/parties/${id}`);
         if (!res.ok) return;
         const p = (await res.json()) as { docNumber: string | null; phone9: string | null };
-        if (partyId !== id) return;
+        if (!stillSelected(scope)) return;
         if (!docNumber && p.docNumber) docNumber = p.docNumber;
         if (!phone && p.phone9) phone = p.phone9;
       } catch {
