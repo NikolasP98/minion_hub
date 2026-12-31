@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
-import type { ComponentProps } from 'svelte';
+import { cleanup, fireEvent, render, waitFor, type RenderResult } from '@testing-library/svelte';
+import type { Component, ComponentProps } from 'svelte';
 import { tick } from 'svelte';
 import { page } from '$app/state';
 
@@ -337,11 +337,11 @@ describe('service edit revisions', () => {
     return edits;
   }
 
-  function save(view: ReturnType<typeof render>) {
-    return fireEvent.click(view.getByRole('button', { name: 'Save', exact: true }));
+  function save(view: Pick<RenderResult<Component>, 'getByRole'>) {
+    return fireEvent.click(view.getByRole('button', { name: 'Save' }));
   }
 
-  function changeSlug(view: ReturnType<typeof render>, value: string) {
+  function changeSlug(view: Pick<RenderResult<Component>, 'getByLabelText'>, value: string) {
     return fireEvent.input(view.getByLabelText('Slug', { exact: true }), { target: { value } });
   }
 
