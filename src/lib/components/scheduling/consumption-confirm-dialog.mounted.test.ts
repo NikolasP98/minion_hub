@@ -339,7 +339,8 @@ describe('ConsumptionConfirmDialog: completion freshness', () => {
       bookingId: 'm2',
       code: 'negative_stock',
       message: 'insufficient stock',
-      detail: { itemId: 'item-m2', item: 'Item m2', onHand: 0.05, requested: 0.2 },
+      draft: true,
+      items: [{ itemName: 'Item m2', unit: 'ml', needed: 20, left: 5, deducted: 0, missing: 20 }],
     };
     const v = visit(() =>
       Response.json({ ok: true, entryId: 'e1', stockWarning: short, stockWarnings: [short] }),
@@ -358,21 +359,18 @@ describe('ConsumptionConfirmDialog: completion freshness', () => {
   ])(
     'says what was left, deducted and missing for each short supply: %s',
     async (_name, bookingId, title) => {
-      const vial = {
-        itemId: 'item-m2',
-        itemName: 'Vial',
-        requested: 3,
-        available: 2,
-        deducted: 2,
-        unit: 'unit',
-        perStockUnit: 1,
-      };
-      const gel = { ...vial, itemName: 'Gel', requested: 0.2, available: 0.05, deducted: 0.05 };
+      const vial = { itemName: 'Vial', unit: 'unit', needed: 3, left: 2, deducted: 2, missing: 1 };
+      // Less than a hundredth, and less than the 4 places shown: neither reads as 0.
+      const gel = { itemName: 'Gel', unit: 'ml', needed: 5.004, left: 5, deducted: 5 };
       const short = {
         bookingId,
         code: 'negative_stock',
         message: 'server text',
-        items: [vial, { ...gel, unit: 'ml', perStockUnit: 100 }],
+        items: [
+          vial,
+          { ...gel, missing: 0.004 },
+          { ...gel, itemName: 'Oil', needed: 5.00004, missing: 0.00004 },
+        ],
       };
       const v = visit(() =>
         Response.json({ ok: true, entryId: 'e1', stockWarning: short, stockWarnings: [short] }),
@@ -380,7 +378,7 @@ describe('ConsumptionConfirmDialog: completion freshness', () => {
       await v.post();
       await waitFor(() => expect(v.oncompleted).toHaveBeenCalledOnce());
       expect(v.oncompleted.mock.calls[0]![0].stockWarning.message).toBe(
-        `${title}Vial: needs 3 unit, 2 left in stock. 2 deducted, 1 missing. Gel: needs 20 ml, 5 left in stock. 5 deducted, 15 missing.`,
+        `${title}Vial: needs 3 unit, 2 left in stock. 2 deducted, 1 missing. Gel: needs 5.004 ml, 5 left in stock. 5 deducted, 0.004 missing. Oil: needs 5 ml, 5 left in stock. 5 deducted, 0.00004 missing.`,
       );
     },
   );

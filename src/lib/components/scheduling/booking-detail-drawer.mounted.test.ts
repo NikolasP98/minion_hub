@@ -232,23 +232,42 @@ describe('BookingDetailDrawer acts on the booking it shows (spec 116 FR-008)', (
   });
 
   it('shows what a completed service is missing until a person closes it', async () => {
-    const item = { itemId: 'i', itemName: 'Vial', unit: 'unit', perStockUnit: 1 };
-    const items = [{ ...item, requested: 3, available: 2, deducted: 2 }];
+    const items = [{ itemName: 'Vial', unit: 'unit', needed: 3, left: 2, deducted: 2, missing: 1 }];
     net.details.A = detailOf('A', 'Ana', { stockShortages: [{ bookingId: 'A', items }] });
     const view = render(BookingDetailDrawer, props('A'));
     const alert = await view.findByRole('alert', { name: 'Missing stock' });
     // Everyone sees what is missing; only a stock editor can close it.
-    expect(within(alert).queryByRole('button', { name: 'Close' })).toBeNull();
+    expect(within(alert).queryByRole('button', { name: 'Mark as resolved' })).toBeNull();
     page.data = { ...page.data, permissions: { permissions: ['stock:edit'] } };
     onTestFinished(() => void (page.data = { ...page.data, permissions: null }));
     await tick();
     expect(alert.textContent).toContain('needs 3 unit, 2 left in stock. 2 deducted, 1 missing.');
-    await fireEvent.click(within(alert).getByRole('button', { name: 'Close' }));
-    const dialog = await view.findByRole('alertdialog', { name: 'Close the missing stock?' });
+    await fireEvent.click(within(alert).getByRole('button', { name: 'Mark as resolved' }));
+    const dialog = await view.findByRole('alertdialog', {
+      name: 'Mark the missing stock as resolved?',
+    });
     net.details.A = detailOf('A', 'Ana', { stockShortages: [] });
-    await fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Mark as resolved' }));
     await waitFor(() => expect(view.queryByRole('alert', { name: 'Missing stock' })).toBeNull());
     expect(net.writes).toEqual(['POST /api/stock/shortages/A']);
+  });
+
+  it('the resolve dialog closes when the drawer moves to another appointment', async () => {
+    const items = [{ itemName: 'Vial', unit: 'unit', needed: 3, left: 2, deducted: 2, missing: 1 }];
+    for (const id of ['A', 'B'])
+      net.details[id] = detailOf(id, id, { stockShortages: [{ bookingId: id, items }] });
+    page.data = { ...page.data, permissions: { permissions: ['stock:edit'] } };
+    onTestFinished(() => void (page.data = { ...page.data, permissions: null }));
+    const view = render(BookingDetailDrawer, props('A'));
+    const open = { name: 'Mark as resolved' };
+    await fireEvent.click(await view.findByRole('button', open));
+    await view.findByRole('alertdialog');
+    await view.rerender(props('B'));
+    await waitFor(() => expect(view.queryByRole('alertdialog')).toBeNull());
+    await fireEvent.click(await view.findByRole('button', open));
+    const dialog = await view.findByRole('alertdialog');
+    await fireEvent.click(within(dialog).getByRole('button', open));
+    await waitFor(() => expect(net.writes).toEqual(['POST /api/stock/shortages/B']));
   });
 
   it('startInReschedule opens the time editor once the detail has loaded, and only once', async () => {

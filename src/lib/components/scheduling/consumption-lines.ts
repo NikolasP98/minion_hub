@@ -44,45 +44,50 @@ export type CompletionLine = { itemId: string; qty: number; qtyConsumption: numb
 /** `POST …/bookings/[id]/complete` response (both the POS and scheduling paths). */
 export type CompleteResult = {
   ok: boolean;
-  entryId: string | null;
-  stockWarning: { code: string; message: string } | null;
+  /** Only for people with stock access, like `code` below. */
+  entryId?: string | null;
+  stockWarning: { code?: string; message: string } | null;
   /** Every service short of a supply; `stockWarning` is the first. `items`: what was left is
-   *  deducted and the rest is flagged. `detail`: an older draft that still cannot post. */
+   *  deducted and the rest is flagged. `draft`: an older draft that still cannot post. */
   stockWarnings?: {
     bookingId: string;
-    code: string;
+    code?: string;
     message: string;
-    detail?: { itemId?: string; item?: string; onHand?: number; requested?: number };
     items?: ShortageItem[];
+    draft?: boolean;
   }[];
 };
 
-/** One supply a completed service was short of, in stock units (`perStockUnit` → `unit`). */
+/** One supply a completed service was short of, in the unit staff use. */
 export type ShortageItem = {
-  itemId: string;
   itemName: string;
-  requested: number;
-  available: number;
-  deducted: number;
   unit: string;
-  perStockUnit: number;
+  needed: number;
+  left: number;
+  deducted: number;
+  missing: number;
 };
+
+/** A quantity to read: 4 places, but a smaller amount keeps its digits instead of showing 0. */
+export const shortageQty = (n: number): string =>
+  formatNumber(
+    n,
+    n && Math.abs(n) < 0.0001 ? { maximumSignificantDigits: 2 } : { maximumFractionDigits: 4 },
+  );
 
 /** "Vial: needs 3 unit, 2 left. 2 deducted, 1 missing." for each short supply. */
 export function shortageItemsText(items: readonly ShortageItem[]): string {
   return items
-    .map((i) => {
-      const qty = (stock: number) =>
-        formatNumber(stock * i.perStockUnit, { maximumFractionDigits: 2 });
-      return m.sched_stock_short_item({
+    .map((i) =>
+      m.sched_stock_short_item({
         item: i.itemName,
-        needed: qty(i.requested),
-        left: qty(i.available),
-        deducted: qty(i.deducted),
-        missing: qty(i.requested - i.deducted),
+        needed: shortageQty(i.needed),
+        left: shortageQty(i.left),
+        deducted: shortageQty(i.deducted),
+        missing: shortageQty(i.missing),
         unit: i.unit,
-      });
-    })
+      }),
+    )
     .join(' ');
 }
 

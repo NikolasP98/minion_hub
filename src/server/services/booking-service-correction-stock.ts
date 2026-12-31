@@ -18,7 +18,7 @@ import {
   type StockWriteGuard,
 } from './stock.service';
 import { binKey, round4 } from './stock.logic';
-import { clearBookingShortageInTx } from './stock-shortage';
+import { clearBookingShortageInTx, clearIssueCancelledInTx } from './stock-shortage';
 import {
   BookingCorrectionError,
   equalCorrectionQuantities,
@@ -356,6 +356,8 @@ export async function applyBookingCorrectionStockInTx(
     },
   );
   if (!action.issue) return { entryId: null, archivedAccruals };
+  // The corrected service issues its own supplies below: the reversed entry is settled.
+  await clearIssueCancelledInTx(tx, orgId, keep.id);
   const warehouseId = recipe[0]?.warehouseId;
   if (!warehouseId) refuse('no_warehouse');
   const entry = await createServiceIssueInTx(tx, ctx, guard, {

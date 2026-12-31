@@ -113,7 +113,7 @@ beforeAll(async () => {
   await client.exec(`CREATE ROLE app_ledger; CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
     CREATE TABLE fin_invoices (id uuid PRIMARY KEY, org_id text NOT NULL, provider_ref text);
     CREATE TABLE fin_products (id uuid PRIMARY KEY, org_id text NOT NULL, name text NOT NULL);
-    CREATE TABLE sched_bookings (id uuid PRIMARY KEY, org_id text NOT NULL, start_time timestamptz NOT NULL, product_id uuid, metadata jsonb NOT NULL DEFAULT '{}');
+    CREATE TABLE sched_bookings (id uuid PRIMARY KEY, org_id text NOT NULL, start_time timestamptz NOT NULL, product_id uuid, metadata jsonb NOT NULL DEFAULT '{}', status text NOT NULL DEFAULT 'completed');
     CREATE TABLE pos_ticket_lines (id uuid PRIMARY KEY, org_id text NOT NULL, booking_id uuid);
     CREATE TABLE stk_items (id uuid PRIMARY KEY, org_id text NOT NULL, units_per_stock_uom numeric, uom text, consumption_uom text, is_stock_item boolean default true,
       code text NOT NULL DEFAULT 'FIXTURE-ITEM', name text NOT NULL DEFAULT 'Fixture Item');

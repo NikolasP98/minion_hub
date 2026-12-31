@@ -177,10 +177,13 @@ try {
       .first()
       .click();
     await expect(warning).toBeInViewport({ ratio: 1 });
-    await warning.getByRole('button', { name: 'Close', exact: true }).click();
-    const ask = page.getByRole('alertdialog', { name: 'Close the missing stock?', exact: true });
+    await warning.getByRole('button', { name: 'Mark as resolved', exact: true }).click();
+    const ask = page.getByRole('alertdialog', {
+      name: 'Mark the missing stock as resolved?',
+      exact: true,
+    });
     await shot('close-missing');
-    await ask.getByRole('button', { name: 'Close', exact: true }).last().click();
+    await ask.getByRole('button', { name: 'Mark as resolved', exact: true }).click();
     await expect(warning).toHaveCount(0);
     await shot('closed');
     assert.deepEqual(await facts(), done, 'Closing moves no stock');

@@ -157,11 +157,13 @@ describe('POST /api/scheduling/bookings/[id]/complete', () => {
   });
 
   it('without stock access a short service says only what was left, never codes, ids or costs', async () => {
-    const items = [{ itemId: 'i1', itemName: 'S', requested: 3, available: 2, deducted: 2 }];
-    const flagged = { code: 'negative_stock', message: 'S: needed 3, 2 left', items };
+    const items = [{ itemName: 'S', unit: 'mL', needed: 3, left: 2, deducted: 2, missing: 1 }];
+    const flagged = { code: 'negative_stock', message: 'S: needs 3 mL, 2 mL left', items };
     const draft = {
       code: 'negative_stock',
-      message: 'insufficient stock for CODE-1 (S) in warehouse w1: 2 available',
+      message: 'S: needs 3 mL, 2 mL left',
+      items,
+      draft: true,
       draftEntryId: 'e1',
       detail: { itemId: 'i1', item: 'S', onHand: 2, requested: 3 },
     };
@@ -172,16 +174,19 @@ describe('POST /api/scheduling/bookings/[id]/complete', () => {
     ]);
     h.stockView = false;
     const services = ids.map((bookingId) => ({ bookingId, completionRevision: 'c1.x' }));
-    const { stockWarnings } = await (await visit(services)).json();
-    expect(stockWarnings).toEqual([
-      { bookingId: ids[0], ...flagged },
-      {
-        bookingId: ids[1],
-        code: 'negative_stock',
-        message: 'insufficient stock for S: 2 available',
-        detail: draft.detail,
-      },
-    ]);
+    const { message } = flagged;
+    const seen = [
+      { bookingId: ids[0], message, items },
+      { bookingId: ids[1], message, items, draft: true },
+    ];
+    expect(await (await visit(services)).json()).toEqual({
+      ok: true,
+      stockWarning: seen[0],
+      stockWarnings: seen,
+    });
+    h.stockView = true;
+    const full = await (await visit(services)).json();
+    expect(full).toMatchObject({ entryId: 'e9', stockWarnings: [flagged, draft] });
   });
 
   it('a blocked visit names the service, with the stock reason only for a stock reader', async () => {
@@ -192,15 +197,12 @@ describe('POST /api/scheduling/bookings/[id]/complete', () => {
       ),
     );
     const services = ids.map((bookingId) => ({ bookingId, completionRevision: 'c1.x' }));
-    const refusal = {
-      error: 'completion_blocked',
-      bookingId: ids[1],
-      reason: 'warehouse_archived',
-    };
+    const refusal = { error: 'completion_blocked', bookingId: ids[1] };
     const shown = await visit(services);
     expect(shown.status).toBe(409);
     expect(await shown.json()).toEqual({
       ...refusal,
+      reason: 'warehouse_archived',
       message: 'the warehouse is archived',
     });
     h.stockView = false;

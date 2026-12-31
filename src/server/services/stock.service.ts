@@ -26,7 +26,7 @@ import {
 } from './stock-checkpoints';
 import { settleCheckpointBookingAccruals } from './stock-booking-settlement';
 import { issuedAtSaleOf, liveSaleMarkInTx } from './pos/sale-appointments';
-import { clearBookingShortageInTx } from './stock-shortage';
+import { markIssueCancelledInTx } from './stock-shortage';
 import { emitHubEvent } from '$server/events/emit';
 import { stockReportBins } from '$server/db/pg-schema/stock-cost';
 import { listOperationalReversalLegs, rebuildOperationalBinsInTx } from './stock-cost-operational';
@@ -1708,8 +1708,7 @@ export async function cancelEntryInTx(
           eq(stkAccruals.realizedEntryId, id),
         ),
       );
-    // What left is back, so the rest of that issue is not missing either.
-    if (UUID_RE.test(source.sourceId)) await clearBookingShortageInTx(tx, orgId, source.sourceId);
+    if (UUID_RE.test(source.sourceId)) await markIssueCancelledInTx(tx, orgId, source.sourceId, id);
   }
   return updated;
 }

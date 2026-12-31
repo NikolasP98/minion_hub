@@ -99,8 +99,10 @@ import {
 } from './stock.service';
 import {
   openShortageOf,
-  readBookingShortageInTx,
-  type BookingShortageItem,
+  publicShortageItems,
+  readBookingStockMarksInTx,
+  withoutStockMarks,
+  type ShortageItem,
 } from './stock-shortage';
 import { lineIssuedAtSaleInTx } from './pos.service';
 import {
@@ -281,8 +283,7 @@ function editableBookingMetadata(metadata: Record<string, unknown> = {}): Record
   const editable = { ...metadata };
   delete editable.issuedAtSale;
   delete editable.issuedTwice;
-  delete editable.stockShortage;
-  return editable;
+  return withoutStockMarks({ metadata: editable }).metadata;
 }
 
 export interface CreateBookingInput {
@@ -869,10 +870,10 @@ export async function createBooking(
     bookOccurrenceInTx(tx, ctx, input, { start: input.start, today }),
   );
   if (created) await accrueForBooking(ctx, row, input.consumption ?? null);
-  if (!replayed) return row;
+  if (!replayed) return withoutStockMarks(row);
   // The stored booking stands as it is; say so when the retry's notes were reworded.
   const notesNotApplied = (row.notes ?? '').trim() !== (input.notes ?? '').trim();
-  return { ...row, replayed, ...(notesNotApplied ? { notesNotApplied } : {}) };
+  return { ...withoutStockMarks(row), replayed, ...(notesNotApplied ? { notesNotApplied } : {}) };
 }
 
 /** A booking these statuses mean "this appointment is gone" — a line pointing at
@@ -1070,7 +1071,7 @@ export async function bookAndLinkTicketLine(
 
   if (out.created && !marked)
     await accrueForBooking(ctx, out.booking, input.consumption ?? null, lineQty);
-  return out;
+  return { ...out, booking: withoutStockMarks(out.booking) };
 }
 
 export interface LinkTicketLineInput {
@@ -1166,7 +1167,7 @@ export async function linkTicketLineToBooking(
       console.error('[scheduling] releaseAccruals after link failed (link stands)', e);
     }
   }
-  return out;
+  return { ...out, booking: withoutStockMarks(out.booking) };
 }
 
 /** Hard cap on one series — a typo'd weekly course must not mint 10k rows. */
@@ -1299,15 +1300,16 @@ export async function queryAssistantBookings(
       .orderBy(desc(schedBookings.startTime), desc(schedBookings.id))
       .limit(limit);
     const total = rows[0]?.total ?? 0;
-    const bookings = rows.map(({ total: _total, statusCounts: _counts, ...b }) =>
-      opts.maskAttendeePii
+    const bookings = rows.map(({ total: _total, statusCounts: _counts, ...row }) => {
+      const b = withoutStockMarks(row);
+      return opts.maskAttendeePii
         ? {
             ...b,
             attendeeEmail: b.attendeeEmail ? maskPii(b.attendeeEmail) : b.attendeeEmail,
             attendeePhone: b.attendeePhone ? maskPii(b.attendeePhone) : b.attendeePhone,
           }
-        : b,
-    );
+        : b;
+    });
     return {
       bookings,
       total,
@@ -1333,7 +1335,7 @@ export async function listBookings(
       .where(and(...conds))
       .orderBy(desc(schedBookings.startTime))
       .limit(Math.min(opts.limit ?? 500, 2000));
-  });
+  }).then((found) => found.map(withoutStockMarks));
   if (!opts.maskAttendeePii) return rows;
   return rows.map((b) => ({
     ...b,
@@ -1719,10 +1721,10 @@ export async function updateBookingNotes(
       .set(set)
       .where(and(scope, staleGuard(schedBookings.updatedAt, expectedUpdatedAt)))
       .returning();
-    if (row) return row;
+    if (row) return withoutStockMarks(row);
     if (expectedUpdatedAt) {
       const [current] = await tx.select().from(schedBookings).where(scope).limit(1);
-      if (current) throw new StaleWriteError(current);
+      if (current) throw new StaleWriteError(withoutStockMarks(current));
     }
     return null;
   });
@@ -3482,7 +3484,7 @@ async function updateBookingInTx(
       }
       if (
         (await findEntryBySourceInTx(tx, ctx, 'booking', id)) ||
-        (await readBookingShortageInTx(tx, ctx.tenantId, id))
+        (await readBookingStockMarksInTx(tx, ctx.tenantId, id)).shortage
       )
         throw new BookingServiceCorrectionRequiredError();
       const [stockModule] = await tx
@@ -3937,7 +3939,7 @@ export interface BookingDetail {
   /** Open/realized/released rollup of this booking's stock accruals. */
   accrual: AccrualSourceSummary | null;
   /** The event's services that completed short of a supply and wait for a person. */
-  stockShortages: { bookingId: string; items: BookingShortageItem[] }[];
+  stockShortages: { bookingId: string; items: ShortageItem[] }[];
   /** POS tickets that charged this EVENT (`pos_ticket_lines.booking_id` of this
    *  booking, or of every member when it belongs to a visit), newest first —
    *  the "was it paid?" answer. Empty when unpaid or POS off. */
@@ -4196,7 +4198,7 @@ async function stockShortagesFor(ctx: CoreCtx, ids: string[]) {
   );
   return rows.flatMap((r) => {
     const shortage = openShortageOf(r.metadata);
-    return shortage ? [{ bookingId: r.id, items: shortage.items }] : [];
+    return shortage ? [{ bookingId: r.id, items: publicShortageItems(shortage.items) }] : [];
   });
 }
 

@@ -15,7 +15,7 @@
  * authorization and RLS — not a credential.
  */
 import { createHash } from 'node:crypto';
-import { and, asc, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { pendingBookingStockBasisInTx, settleStockWorkInTx } from './stock-work-intents.service';
 import {
   bookingDayCutoff,
@@ -57,7 +57,12 @@ import {
   type RealizeResult,
 } from './stock-accruals.service';
 import { checkpointsForEntry, stockCheckpointsEnabled } from './stock-checkpoints';
-import { clearBookingShortageInTx, readBookingShortageInTx } from './stock-shortage';
+import {
+  clearBookingShortageInTx,
+  clearIssueCancelledInTx,
+  readBookingStockMarksInTx,
+  untakenItems,
+} from './stock-shortage';
 import {
   cancelEntryInTx,
   findEntryBySourceInTx,
@@ -328,7 +333,7 @@ export interface CompleteBookingInput {
   actor: Actor;
 }
 
-/** One service of a visit was refused, so none of the visit was completed. `cause` says why. */
+/** A service was refused, so nothing was completed or saved. `cause` says why. */
 export class VisitRefusedError extends Error {
   constructor(
     readonly bookingId: string,
@@ -359,8 +364,8 @@ export async function completeBooking(
  * (`VisitRefusedError` names the one that refused). Each issue reads the bins the
  * previous one left, so services sharing an item are counted together. A short
  * service completes, alone or in a visit: what is left leaves and `stockWarning` names
- * the rest (owner, 2026-12-24 and 27); in a visit any other stock error refuses, unless that service was
- * already completed and only retries its draft.
+ * the rest (owner, 2026-12-24 and 27). Any other stock error refuses them all, one service
+ * or many, a retried older draft included.
  */
 export function completeBookings(
   ctx: CoreCtx,
@@ -372,10 +377,8 @@ export function completeBookings(
       return await run();
     } catch (e) {
       if (
-        visit &&
-        (e instanceof CompletionStaleError ||
-          e instanceof BookingTransitionError ||
-          e instanceof StockError)
+        e instanceof StockError ||
+        (visit && (e instanceof CompletionStaleError || e instanceof BookingTransitionError))
       )
         throw new VisitRefusedError(input.bookingId, e);
       throw e;
@@ -394,7 +397,7 @@ export function completeBookings(
     for (const input of inputs) {
       const f = facts.get(input);
       results.push(
-        f ? await step(input, () => completeConfirmedInTx(tx, ctx, guard, f, input, visit)) : null,
+        f ? await step(input, () => completeConfirmedInTx(tx, ctx, guard, f, input)) : null,
       );
     }
     return results;
@@ -427,7 +430,9 @@ async function confirmedFactsInTx(
 
 /** A flagged shortage leaves no stock work behind: nothing moves later. A refused draft does. */
 function stockWorkAfter({ stockWarning }: RealizeResult): ['blocked' | 'settled', string | null] {
-  return stockWarning && !stockWarning.items ? ['blocked', stockWarning.code] : ['settled', null];
+  return stockWarning && (stockWarning.draft || !stockWarning.items)
+    ? ['blocked', stockWarning.code]
+    : ['settled', null];
 }
 
 async function completeConfirmedInTx(
@@ -436,7 +441,6 @@ async function completeConfirmedInTx(
   guard: StockWriteGuard,
   f: CompletionFacts,
   input: CompleteBookingInput,
-  visit: boolean,
 ): Promise<RealizeResult> {
   const { booking } = f;
   if (booking.status !== 'completed')
@@ -461,7 +465,7 @@ async function completeConfirmedInTx(
     partyId: booking.partyId,
     note: `Booking: ${booking.title}`,
     actor: input.actor,
-    refuse: visit && booking.status !== 'completed',
+    refuse: true,
   });
   await settleStockWorkInTx(
     tx,
@@ -484,36 +488,71 @@ async function completeConfirmedInTx(
  */
 export function completeBookingByStatus(
   ctx: CoreCtx,
-  input: { bookingId: string; patch: BookingPatch & { status: 'completed' }; actor: Actor },
+  input: { bookingId: string; patch: StatusPatch; actor: Actor },
+) {
+  return withOrgCore(ctx, async (tx) =>
+    completeByStatusInTx(tx, ctx, await lockStockWrite(tx, ctx), input),
+  );
+}
+
+/** One service refused a visit-wide status, so none of the visit was completed. */
+export class VisitStatusRefusedError extends Error {
+  constructor(
+    readonly bookingId: string,
+    override readonly cause: unknown,
+  ) {
+    super('visit status refused');
+    this.name = 'VisitStatusRefusedError';
+  }
+}
+
+/** `completeBookingByStatus` for the services of a visit, in one transaction: all or none. */
+export function completeBookingsByStatus(
+  ctx: CoreCtx,
+  input: { bookingIds: readonly string[]; patch: StatusPatch; actor: Actor },
 ) {
   return withOrgCore(ctx, async (tx) => {
     const guard = await lockStockWrite(tx, ctx);
-    const before = await completionFactsInTx(tx, ctx, input.bookingId, true);
-    if (!before) throw new Error('booking not found');
-    const booking = await patchBookingInTx(tx, ctx, before.booking.id, input.patch, guard);
-    // Read after the patch: a service changed in the same body counts.
-    const after = await completionFactsInTx(tx, ctx, booking.id, false);
-    if (before.booking.status !== 'completed' && (after?.open.length || after?.defaults.length))
-      throw new ConsumptionConfirmationRequiredError([booking.id]);
-    const r = await realizeAccrualsInTx(tx, ctx, guard, {
-      source: 'booking',
-      sourceId: booking.id,
-      resumeOnly: true,
-      finProductId: booking.productId,
-      partyId: booking.partyId,
-      note: `Booking: ${booking.title}`,
-      actor: input.actor,
-    });
-    await settleStockWorkInTx(
-      tx,
-      ctx,
-      'booking',
-      booking.id,
-      ...stockWorkAfter(r),
-      'booking_accrue',
-    );
-    return { booking, stockWarning: r.stockWarning };
+    // Booking rows in ascending id order, as in `completeBookings`.
+    for (const id of [...input.bookingIds].sort()) await completionFactsInTx(tx, ctx, id, true);
+    const results: Awaited<ReturnType<typeof completeByStatusInTx>>[] = [];
+    for (const bookingId of input.bookingIds)
+      try {
+        results.push(await completeByStatusInTx(tx, ctx, guard, { ...input, bookingId }));
+      } catch (e) {
+        throw new VisitStatusRefusedError(bookingId, e);
+      }
+    return results;
   });
+}
+
+type StatusPatch = BookingPatch & { status: 'completed' };
+
+async function completeByStatusInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  guard: StockWriteGuard,
+  input: { bookingId: string; patch: StatusPatch; actor: Actor },
+) {
+  const before = await completionFactsInTx(tx, ctx, input.bookingId, true);
+  if (!before) throw new Error('booking not found');
+  const booking = await patchBookingInTx(tx, ctx, before.booking.id, input.patch, guard);
+  // Read after the patch: a service changed in the same body counts.
+  const after = await completionFactsInTx(tx, ctx, booking.id, false);
+  if (before.booking.status !== 'completed' && (after?.open.length || after?.defaults.length))
+    throw new ConsumptionConfirmationRequiredError([booking.id]);
+  const r = await realizeAccrualsInTx(tx, ctx, guard, {
+    source: 'booking',
+    sourceId: booking.id,
+    resumeOnly: true,
+    finProductId: booking.productId,
+    partyId: booking.partyId,
+    note: `Booking: ${booking.title}`,
+    actor: input.actor,
+    refuse: true,
+  });
+  await settleStockWorkInTx(tx, ctx, 'booking', booking.id, ...stockWorkAfter(r), 'booking_accrue');
+  return { booking, stockWarning: r.stockWarning };
 }
 
 /** Why a completion cannot be undone; the route turns each into a sentence. */
@@ -625,7 +664,7 @@ export function undoBookingCompletion(
     if (sale) throw new UndoCompletionError('issued_at_sale', { sale: sale.humanId });
 
     const entry = await findEntryBySourceInTx(tx, ctx, 'booking', booking.id);
-    const shortage = await readBookingShortageInTx(tx, orgId, booking.id);
+    const { shortage, cancelled } = await readBookingStockMarksInTx(tx, orgId, booking.id);
     let reopenIds: string[] = [];
     let stock: UndoCompletionStock = 'none';
     if (entry?.status === 'submitted') {
@@ -680,10 +719,15 @@ export function undoBookingCompletion(
         .where(and(eq(stkEntries.orgId, orgId), eq(stkEntries.id, entry.id)));
     }
 
-    if (shortage) {
-      // An item of which nothing was left was released, not realized: it reopens with the rest.
-      const untaken = shortage.items.filter((i) => !i.deducted).map((i) => i.itemId);
-      if (untaken.length)
+    if (shortage || cancelled) {
+      // Released, not realized: an item of which nothing was left, and every item of an entry
+      // someone cancelled before this undo. They reopen with the rest.
+      const untaken = [...untakenItems(shortage), ...(cancelled?.untaken ?? [])];
+      const released = [
+        ...(untaken.length ? [inArray(stkAccruals.itemId, untaken)] : []),
+        ...(cancelled ? [eq(stkAccruals.realizedEntryId, cancelled.entryId)] : []),
+      ];
+      if (released.length)
         reopenIds.push(
           ...(
             await tx
@@ -695,13 +739,15 @@ export function undoBookingCompletion(
                   eq(stkAccruals.source, 'booking'),
                   eq(stkAccruals.sourceId, booking.id),
                   eq(stkAccruals.status, 'released'),
-                  inArray(stkAccruals.itemId, untaken),
+                  or(...released),
                 ),
               )
           ).map((r) => r.id),
         );
       await clearBookingShortageInTx(tx, orgId, booking.id);
     }
+    // Also the mark this undo's own cancellation left.
+    await clearIssueCancelledInTx(tx, orgId, booking.id);
 
     // `setBookingStatusInTx` never reopens a closed booking: this is the one audited way back.
     const status = await statusBeforeCompletionInTx(tx, orgId, booking);

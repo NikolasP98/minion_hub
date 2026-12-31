@@ -41,12 +41,12 @@
   import CheckpointNote from '$lib/components/stock/CheckpointNote.svelte';
   import { gaugeMax } from '$lib/components/stock/stock-ui';
   import * as m from '$lib/paraglide/messages';
-  import { formatNumber } from '$lib/utils/format';
   import { z } from 'zod';
   import {
     completionLinesFor,
     mergeConsumptionRows,
     shortageItemsText,
+    shortageQty,
     type CompleteRefusal,
     type CompleteResult,
     type ConsumptionRow,
@@ -230,19 +230,18 @@
   /** One service's stock warning, a shortage in the unit the row is edited in. */
   function warningText(w: NonNullable<CompleteResult['stockWarnings']>[number]): string {
     const title = members.find((mb) => mb.bookingId === w.bookingId)?.title;
-    const d = w.detail;
     let text = w.items ? shortageItemsText(w.items) : w.message;
-    if (d?.item !== undefined && d.onHand !== undefined && d.requested !== undefined) {
-      const r = rows.find((row) => row.bookingId === w.bookingId && row.itemId === d.itemId);
-      const qty = (stock: number) =>
-        formatNumber(stock * (r?.unitsPerStockUom || 1), { maximumFractionDigits: 2 });
-      text = m.sched_complete_service_short_item({
-        item: d.item,
-        needed: qty(d.requested),
-        left: qty(d.onHand),
-        unit: r ? unitOf(r) : '',
-      });
-    }
+    if (w.items && w.draft)
+      text = w.items
+        .map((i) =>
+          m.sched_complete_service_short_item({
+            item: i.itemName,
+            needed: shortageQty(i.needed),
+            left: shortageQty(i.left),
+            unit: i.unit,
+          }),
+        )
+        .join(' ');
     return title ? `${title}: ${text}` : text;
   }
 

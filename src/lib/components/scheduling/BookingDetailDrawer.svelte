@@ -361,6 +361,9 @@
       eventTags = null;
       editScope = null;
     }
+    // It names the appointment it was opened for, never the next one.
+    closeShortageOpen = false;
+    closeShortageOf = null;
     if (!id) {
       detail = null;
       err = null;
@@ -2041,7 +2044,8 @@
     // The dialog's one save completed every live service: only the view is behind.
     await reloadDetail();
     // A shortage is read back with the appointment (`stockShortages`) and stays there.
-    const flagged = result.stockWarnings?.length && result.stockWarnings.every((w) => w.items);
+    const flagged =
+      result.stockWarnings?.length && result.stockWarnings.every((w) => w.items && !w.draft);
     stockNote = flagged ? null : (result.stockWarning?.message ?? null);
   }}
 />

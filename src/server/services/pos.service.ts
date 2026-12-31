@@ -178,6 +178,7 @@ import { checkedShift, computeExpected, moneyRecord } from './pos/shift-money';
 export { computeExpected } from './pos/shift-money';
 import {
   coverShortLinesInTx,
+  plainQty,
   stockShortfallsInTx,
   type StockShortfallLine,
 } from './stock-shortage';
@@ -1519,7 +1520,7 @@ async function postTicketStockBodyInTx(
         message: `sold below available stock: ${shortfalls
           .map(
             (s) =>
-              `${s.itemName} (${s.itemCode}): sold ${s.requested}, deducted ${s.deducted}, missing ${round4(s.requested - s.deducted)}`,
+              `${s.itemName} (${s.itemCode}): sold ${s.requested}, deducted ${s.deducted}, missing ${plainQty(s.requested - s.deducted)}`,
           )
           .join('; ')}`,
         items: shortfalls,

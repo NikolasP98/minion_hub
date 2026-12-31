@@ -807,7 +807,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
   'qa-native': [
     {
       file: 'src/server/services/stock-work-recovery.sql.integration.test.ts',
-      minimumAssertions: 55,
+      minimumAssertions: 57,
       requiredBehaviors: [
         'prospective stock recovery committed booking intent recovers from a fresh process without a user retry',
         'prospective stock recovery QA stock receipt seeds twice with native JSON object typing and no runnable job',
@@ -864,11 +864,13 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'sale short of stock shares one available amount between lines, recipes and components, with fractions',
         'sale short of stock gives a sale that went short after its check the same partial deduction, once',
         'sale short of stock keeps its stock work open until it is voided, which returns what left and closes it',
+        'sale short of stock rounds a crumb down for a forced sale too: what is flagged is what left',
+        'sale short of stock refuses an ordinary sale a crumb above the shelf',
       ],
     },
     {
       file: 'src/server/services/booking-completion.sql.integration.test.ts',
-      minimumAssertions: 29,
+      minimumAssertions: 45,
       exactAssertions: true,
       requiredBehaviors: [
         'booking completion freshness against PostgreSQL old dialog after a service correction: 409 completion_stale, no status, log, draft, release or ledger',
@@ -900,6 +902,22 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'complete a whole visit against PostgreSQL a service that changed, was cancelled or belongs elsewhere refuses the whole visit',
         'complete a whole visit against PostgreSQL a double click and a late retry complete and deduct once',
         'complete a whole visit against PostgreSQL a service completed short before keeps its own issue, and undo works for one service',
+        'a service short of a supply against PostgreSQL a crumb below 2 is rounded down: the flag says what moved, and stock never goes below zero',
+        'a service short of a supply against PostgreSQL a quantity in stock units is compared as it posts, not rounded first',
+        'a service short of a supply against PostgreSQL after the stock entry is cancelled by hand, confirming again deducts nothing; undo and complete does',
+        'a service short of a supply against PostgreSQL a quantity that rounds to zero refuses one service: nothing is saved',
+        'a service short of a supply against PostgreSQL two people complete a short treatment at the same time: one does, and 2 leave once',
+        'a service short of a supply against PostgreSQL another organization cannot close a flag that is still set',
+        'a service short of a supply against PostgreSQL without stock access the answers and the appointment carry quantities and the name only',
+        'a service short of a supply against PostgreSQL no list, edit or sale answer carries the stock marks of an appointment; its visit keys stay',
+        'a service short of a supply against PostgreSQL an older draft from two warehouses names what one of them lacks, without saying which',
+        'a service short of a supply against PostgreSQL a very small amount that is missing is not flagged as 0',
+        'a service short of a supply against PostgreSQL a supply that posts in full by itself also leaves in full beside one that is out',
+        'a service short of a supply against PostgreSQL two lines of one supply at the tolerance: posting refuses them, so the check calls it short',
+        'a service short of a supply against PostgreSQL an older draft with two such lines names the supply to someone without stock access',
+        'a service short of a supply against PostgreSQL asking for completed again refuses on an older draft that cannot post; another edit saves',
+        'complete a whole visit against PostgreSQL an older draft that cannot post for another reason refuses the visit it is retried with',
+        'complete a whole visit against PostgreSQL one status for the visit completes every service or none',
       ],
     },
     {
@@ -1555,7 +1573,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/stock-cost-restatement-rules.sql.integration.test.ts',
-      minimumAssertions: 38,
+      minimumAssertions: 40,
       exactAssertions: true,
       requiredBehaviors: [
         'activation is not included: the application role can read the journals and write none of them',
@@ -1596,6 +1614,8 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'a failure in the middle, with no correction active undoing leaves money, stock and estimate in agreement',
         'a failure in the middle, with no correction active correcting a service leaves money, stock and estimate in agreement',
         'a failure in the middle, with no correction active selling leaves money, stock and estimate in agreement',
+        'R2: cancelling after an activation a short service after an activation takes what the exact balance holds',
+        'R2: cancelling after an activation a balance of ordinary decimals posts, returns and moves as requested',
       ],
     },
     {
