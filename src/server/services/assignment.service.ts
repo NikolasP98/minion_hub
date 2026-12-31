@@ -23,6 +23,7 @@ import type { CoreCtx } from '$server/auth/core-ctx';
  * security allowlist: a rule's doc_type must be one of these.
  */
 type Meta = {
+  module: (typeof MY_WORK_MODULES)[number];
   table: typeof supportIssues | typeof crmContacts | typeof salesOrders;
   titleCol: 'subject' | 'displayName' | 'customerName';
   href: string;
@@ -30,13 +31,21 @@ type Meta = {
 };
 const DOC_META: Record<string, Meta> = {
   support_issue: {
+    module: 'support',
     table: supportIssues,
     titleCol: 'subject',
     href: '/support',
     openStatuses: ['open', 'replied', 'on_hold'],
   },
-  crm_contact: { table: crmContacts, titleCol: 'displayName', href: '/crm', openStatuses: null },
+  crm_contact: {
+    module: 'crm',
+    table: crmContacts,
+    titleCol: 'displayName',
+    href: '/crm',
+    openStatuses: null,
+  },
   sales_order: {
+    module: 'sales',
     table: salesOrders,
     titleCol: 'customerName',
     href: '/sales',
@@ -47,7 +56,12 @@ const DOC_META: Record<string, Meta> = {
 export function isDocTypeAllowed(t: string): boolean {
   return Object.prototype.hasOwnProperty.call(DOC_META, t);
 }
+/** The area whose permissions govern a doc type; null for a type outside the allowlist. */
+export function docTypeModule(t: string): Meta['module'] | null {
+  return isDocTypeAllowed(t) ? DOC_META[t].module : null;
+}
 export const DOC_TYPES = Object.keys(DOC_META);
+export const MY_WORK_MODULES = ['support', 'crm', 'sales'] as const;
 
 // ── Pure picker (the only non-trivial logic — tested) ─────────────────────────
 export interface PickResult {
@@ -111,8 +125,7 @@ export async function autoAssign(
   doc: { id: string } & Record<string, unknown>,
 ): Promise<string | null> {
   if (!isDocTypeAllowed(docType)) return null;
-  const module =
-    docType === 'crm_contact' ? 'crm' : docType === 'sales_order' ? 'sales' : 'support';
+  const { module } = DOC_META[docType];
   // Scoped creates already bind owner before insert; never let an assignment rule
   // send their record to another person or mutate the global round-robin cursor.
   if (simulatedMutationOwner(ctx, module, 'create')) return null;
@@ -171,8 +184,7 @@ export async function reassign(
   actor: { id: string | null; name: string | null; isAdmin: boolean },
 ): Promise<'ok' | 'not_found' | 'forbidden'> {
   if (!isDocTypeAllowed(docType)) return 'not_found';
-  const module =
-    docType === 'crm_contact' ? 'crm' : docType === 'sales_order' ? 'sales' : 'support';
+  const { module } = DOC_META[docType];
   simulatedOwnerAssignment(ctx, module, 'edit', newOwner);
   const scopedOwner = simulatedMutationOwner(ctx, module, 'edit');
   if (scopedOwner) {
@@ -214,6 +226,7 @@ export async function reassign(
 // ── Work queue (union read over owner_id columns) ─────────────────────────────
 export interface WorkItem {
   docType: string;
+  module: Meta['module'];
   id: string;
   humanId: string | null;
   title: string;
@@ -235,6 +248,7 @@ function toItem(
 ): WorkItem {
   return {
     docType,
+    module: DOC_META[docType].module,
     id: r.id,
     humanId: r.humanId,
     title: r.title ?? r.humanId ?? r.id,
@@ -249,15 +263,13 @@ function toItem(
 export async function listMyWork(
   ctx: CoreCtx,
   userId: string,
-  /** Spec 039: modules the caller's role can view; omitted = all (guarded API callers). A doc type
-   *  from a module outside the set is never read. */
-  viewable?: ReadonlySet<string>,
+  viewable: ReadonlySet<string>,
 ): Promise<WorkItem[]> {
-  const can = (m: string) => !viewable || viewable.has(m);
+  if (!viewable.size) return [];
   const none = Promise.resolve([] as never[]);
   return withOrgCore(ctx, async (tx) => {
     const [tickets, leads, orders] = await Promise.all([
-      !can('support')
+      !viewable.has('support')
         ? none
         : tx
             .select({
@@ -276,7 +288,7 @@ export async function listMyWork(
               ),
             )
             .limit(200),
-      !can('crm')
+      !viewable.has('crm')
         ? none
         : tx
             .select({
@@ -289,7 +301,7 @@ export async function listMyWork(
             .from(crmContacts)
             .where(and(eq(crmContacts.orgId, ctx.tenantId), eq(crmContacts.ownerId, userId)))
             .limit(200),
-      !can('sales')
+      !viewable.has('sales')
         ? none
         : tx
             .select({
