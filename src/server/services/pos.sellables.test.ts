@@ -6,11 +6,13 @@ import { createMockDb } from '$server/test-utils/mock-db';
 // ── finance-products.service mock (upsertProduct) ──
 const upsertProductMock = vi.fn<(ctx: unknown, p: unknown) => Promise<void>>();
 vi.mock('./finance-products.service', () => ({
-  upsertProduct: (ctx: unknown, p: unknown) => upsertProductMock(ctx, p),
+  upsertProductInTx: (_tx: unknown, ctx: unknown, p: unknown) => upsertProductMock(ctx, p),
 }));
 const ensureProductCategoryMock = vi.fn<(ctx: unknown, name: string) => Promise<void>>();
 vi.mock('./pos-categories.service', () => ({
-  ensureProductCategory: (ctx: unknown, name: string) => ensureProductCategoryMock(ctx, name),
+  bustProductCategories: vi.fn(),
+  ensureProductCategoryInTx: (_tx: unknown, ctx: unknown, name: string) =>
+    ensureProductCategoryMock(ctx, name),
 }));
 
 // ── stock.service mock — sellables slice only; ticket-flow exports are
@@ -34,15 +36,22 @@ vi.mock('./stock.service', () => ({
   submitEntry: vi.fn(),
   cancelEntry: vi.fn(),
   StockError: class StockError extends Error {},
-  createItem: (ctx: unknown, input: unknown) => createItemMock(ctx, input),
-  getItemUomInfo: (ctx: unknown, ids: string[]) => getItemUomInfoMock(ctx, ids),
-  setConsumption: (ctx: unknown, input: unknown, actor: unknown) =>
-    setConsumptionMock(ctx, input, actor),
-  deleteConsumption: (ctx: unknown, id: string) => deleteConsumptionMock(ctx, id),
-  listConsumption: (ctx: unknown, filters: unknown) => listConsumptionMock(ctx, filters),
+  createItemInTx: (_tx: unknown, ctx: unknown, input: unknown) => createItemMock(ctx, input),
+  getItemUomInfoInTx: (_tx: unknown, ctx: unknown, ids: string[]) => getItemUomInfoMock(ctx, ids),
+  setConsumptionInTx: (
+    _tx: unknown,
+    ctx: unknown,
+    _guard: unknown,
+    input: unknown,
+    actor: unknown,
+  ) => setConsumptionMock(ctx, input, actor),
+  deleteConsumptionInTx: (_tx: unknown, ctx: unknown, _guard: unknown, id: string) =>
+    deleteConsumptionMock(ctx, id),
+  listConsumptionInTx: (_tx: unknown, ctx: unknown, filters: unknown) =>
+    listConsumptionMock(ctx, filters),
   listAllComponentEdges: async () => [],
   listAllComponentEdgesInTx: async () => [],
-  lockStockWrite: vi.fn(),
+  lockStockWrite: async () => ({}),
   assertStockWriteGuard: vi.fn(),
   createSourcedIssueInTx: vi.fn(),
   findEntryBySourceInTx: vi.fn(),

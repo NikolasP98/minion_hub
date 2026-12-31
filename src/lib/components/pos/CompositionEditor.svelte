@@ -109,6 +109,13 @@
   let saving = $state<string[]>([]);
   let queue: Promise<void> = Promise.resolve();
   let pickerOpen = $state(false);
+  // Each save replaces a whole list, so a list that was not read cannot be written.
+  let unread = $state<Record<'package' | 'consumption', boolean>>({
+    package: false,
+    consumption: false,
+  });
+  const loadFailed = $derived(unread.package || unread.consumption);
+  let attempt = $state(0);
 
   const productById = $derived(new Map(sellables.map((s) => [s.productId, s])));
   const itemById = $derived(new Map(stockItems.map((i) => [i.id, i])));
@@ -146,7 +153,7 @@
     candidatesFor({ productId: sellable.productId, kind: parentKind }, sellables, stockItems, {
       stockEnabled,
       formatMoney,
-    }),
+    }).filter((c) => !unread[writePathFor(c.kind)]),
   );
 
   const kindLabel = (k: Kind) =>
@@ -182,6 +189,8 @@
   $effect(() => {
     const id = sellable.productId;
     const kind = parentKind;
+    void attempt;
+    let superseded = false;
     const hit = compositionCache.get(id);
     if (hit) {
       // Already loaded (by this instance or a prior one for the same row) —
@@ -189,49 +198,58 @@
       serviceRows = hit.serviceRows;
       consumptionRows = hit.consumptionRows;
       validity = hit.validity;
+      unread = { package: false, consumption: false };
       loading = false;
       return;
     }
     loading = true;
-    void (async () => {
+    /** The reply's JSON, or null when the read failed. */
+    const read = async (url: string) => {
       try {
-        const [pkg, cons] = await Promise.all([
-          kind === 'service'
-            ? fetch(`/api/pos/sellables/${id}/components`).then((r) => (r.ok ? r.json() : null))
-            : Promise.resolve(null),
-          stockEnabled
-            ? fetch(`/api/stock/consumption?finProductId=${id}`).then((r) => (r.ok ? r.json() : []))
-            : Promise.resolve([]),
-        ]);
-        serviceRows = (pkg?.components ?? []).map(
-          (c: { childProductId: string; qty: number | string }) => ({
-            childProductId: c.childProductId,
-            qty: Number(c.qty),
-          }),
-        );
-        validity = pkg?.packageValidityDays == null ? '' : String(pkg.packageValidityDays);
-        consumptionRows = (Array.isArray(cons) ? cons : []).map(
-          (c: { itemId: string; qtyPerUnit: number | string; note?: string | null }) => ({
-            itemId: c.itemId,
-            qtyPerUnit: Number(c.qtyPerUnit),
-            note: c.note ?? null,
-          }),
-        );
+        const res = await fetch(url);
+        return res.ok ? await res.json() : null;
       } catch {
-        serviceRows = [];
-        consumptionRows = [];
-      } finally {
-        loading = false;
+        return null;
       }
+    };
+    void (async () => {
+      const [pkg, recipe] = await Promise.all([
+        kind === 'service'
+          ? read(`/api/pos/sellables/${id}/components`)
+          : { components: [], packageValidityDays: null },
+        stockEnabled ? read(`/api/stock/consumption?finProductId=${id}`) : [],
+      ]);
+      if (superseded) return;
+      const cons = Array.isArray(recipe) ? recipe : null;
+      serviceRows = (pkg?.components ?? []).map(
+        (c: { childProductId: string; qty: number | string }) => ({
+          childProductId: c.childProductId,
+          qty: Number(c.qty),
+        }),
+      );
+      validity = pkg?.packageValidityDays == null ? '' : String(pkg.packageValidityDays);
+      consumptionRows = (cons ?? []).map(
+        (c: { itemId: string; qtyPerUnit: number | string; note?: string | null }) => ({
+          itemId: c.itemId,
+          qtyPerUnit: Number(c.qtyPerUnit),
+          note: c.note ?? null,
+        }),
+      );
+      unread = { package: !Array.isArray(pkg?.components), consumption: cons === null };
+      loading = false;
     })();
+    return () => {
+      superseded = true;
+    };
   });
 
   // Keep the cache in sync with settled state — covers both the fetch above
   // and every write below (add/setQty/remove/saveValidity all mutate these
   // $state vars directly). Guarded on `!loading` so the pre-fetch empty
-  // defaults never overwrite a real cached entry.
+  // defaults never overwrite a real cached entry, and on a failed read so the
+  // next expand tries again.
   $effect(() => {
-    if (loading) return;
+    if (loading || loadFailed) return;
     compositionCache.set(sellable.productId, {
       serviceRows,
       consumptionRows,
@@ -246,7 +264,9 @@
         ? m.pos_recipe_cycle()
         : d.code === 'package_service_consumption'
           ? m.pos_catalog_package_consumption_blocked()
-          : (d.error ?? m.data_table_save_failed()),
+          : d.code === 'bundle_nested'
+            ? m.pos_catalog_bundle_nested()
+            : (d.error ?? m.data_table_save_failed()),
     );
   }
 
@@ -375,11 +395,19 @@
   {#if loading}
     <Spinner />
   {:else}
-    {#if rows.length === 0}
+    {#if loadFailed}
+      <div class="add" role="alert">
+        <p class="t-caption">{m.pos_comp_load_failed()}</p>
+        <Button variant="outline" size="sm" onclick={() => (attempt += 1)}>
+          {m.common_retry()}
+        </Button>
+      </div>
+    {/if}
+    {#if rows.length === 0 && !loadFailed}
       <p class="t-caption dim">
         {parentKind === 'product' ? m.pos_comp_empty_product() : m.pos_comp_empty_service()}
       </p>
-    {:else}
+    {:else if rows.length}
       <ul class="rows">
         {#each rows as r (r.id)}
           <li class="row">
@@ -418,7 +446,12 @@
 
     {#if canEdit}
       <div class="add">
-        <Button variant="outline" size="sm" onclick={() => (pickerOpen = true)}>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={loadFailed && candidates.length === 0}
+          onclick={() => (pickerOpen = true)}
+        >
           <ListFilter size={iconSizes.sm} aria-hidden="true" />
           <span>{m.pos_comp_add()}</span>
         </Button>
