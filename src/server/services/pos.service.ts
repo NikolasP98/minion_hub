@@ -1236,7 +1236,9 @@ export async function lineIssuedAtSaleInTx(
       ? out.has(item.itemId)
         ? need
         : 0
-      : s.deductedByLine
+      : // shortcut: a short sale from before `deductedByLine` has no split, so this line counts as
+        // having got what left. It can never deduct twice; drop once those sales are scheduled.
+        s.deductedByLine
         ? Math.min(need, s.deductedByLine[line.id] ?? 0)
         : Math.min(need, s.deducted ?? 0);
     return { ...item, requested: need, left, missing: plainQty(need - left), perStockUnit };

@@ -1351,15 +1351,18 @@ const refusal = async (res: Response) => ({
 describe('a visit whose sale was short of supplies against PostgreSQL', () => {
   /** The service uses 5 of A (and 1 of B when `both`). A bundle charged without an appointment
    *  issues at the sale: 2 of A are on the shelf, so 2 leave. The appointment is linked after. */
-  async function soldShort(opts: { both?: boolean; aLeft?: number; goods?: boolean } = {}) {
+  async function soldShort(
+    opts: { both?: boolean; aLeft?: number; goods?: boolean; session?: boolean } = {},
+  ) {
     const w = await world();
     await owner`delete from public.stk_accruals where source_id = ${w.booking}`;
     await owner`update public.stk_consumption set qty_per_unit = 5 where fin_product_id = ${w.PA}`;
     if (opts.both)
       await owner`insert into public.stk_consumption(org_id,fin_product_id,item_id,qty_per_unit) values (${w.org},${w.PA},${w.B},1)`;
     await accrueConsumption(w.ctx, { source: 'booking', sourceId: w.booking, finProductId: w.PA });
-    await owner`insert into public.fin_product_components(org_id,bundle_product_id,child_product_id,qty)
-      values (${w.org}, ${w.PA}, ${w.PB}, 1)`;
+    if (!opts.session)
+      await owner`insert into public.fin_product_components(org_id,bundle_product_id,child_product_id,qty)
+        values (${w.org}, ${w.PA}, ${w.PB}, 1)`;
     const taken = 5 - (opts.aLeft ?? 2);
     const e = await createEntry(
       w.ctx,
@@ -1368,6 +1371,8 @@ describe('a visit whose sale was short of supplies against PostgreSQL', () => {
     );
     await submitEntry(w.ctx, e.id, actor(w.boss));
     const sale = await chargeOnSale(w, false);
+    if (opts.session)
+      await owner`update public.pos_ticket_lines set redemption_id = ${randomUUID()} where id = ${sale.lineId}`;
     if (opts.goods) {
       const [p] =
         await owner`insert into public.fin_products(org_id,code,name,unit_price,kind) values (${w.org},'PG','PG',10,'product') returning id`;
@@ -1414,6 +1419,17 @@ describe('a visit whose sale was short of supplies against PostgreSQL', () => {
     await complete(w);
     expect(await left(w, w.B)).toBe(4);
     expect(await binQty(w)).toBe(5);
+  });
+
+  it('a package session: the dialog offers the other 3 and nothing of what left in full', async () => {
+    const w = await soldShort({ both: true, session: true });
+    const res = await (scheduling as Route).GET!(event(w, 'GET'));
+    const shown = (await res.json()) as {
+      accruals: { itemId: string; qtyConsumption: number }[];
+      defaults: { itemId: string; qtyPerUnit: number }[];
+    };
+    expect(shown.accruals.map((a) => [a.itemId, a.qtyConsumption])).toEqual([[w.A, 3]]);
+    expect(shown.defaults.find((d) => d.itemId === w.B)?.qtyPerUnit).toBe(0);
   });
 
   it('undoing the visit returns only what the visit took', async () => {

@@ -936,7 +936,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/booking-completion.sql.integration.test.ts',
-      minimumAssertions: 75,
+      minimumAssertions: 76,
       exactAssertions: true,
       requiredBehaviors: [
         'booking completion freshness against PostgreSQL old dialog after a service correction: 409 completion_stale, no status, log, draft, release or ledger',
@@ -977,6 +977,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'a visit whose sale was short of supplies against PostgreSQL 2 of 5 left with the sale: the visit completes, takes nothing twice and flags the other 3',
         'a visit whose sale was short of supplies against PostgreSQL the shelf was filled before the visit: the other 3 leave, 5 in total, nothing is flagged',
         'a visit whose sale was short of supplies against PostgreSQL a supply that was out at the sale does not make the visit take the others again',
+        'a visit whose sale was short of supplies against PostgreSQL a package session: the dialog offers the other 3 and nothing of what left in full',
         'a visit whose sale was short of supplies against PostgreSQL undoing the visit returns only what the visit took',
         'a visit whose sale was short of supplies against PostgreSQL goods sold beside the service got the last units: the visit takes all it needs',
         'a visit whose sale was short of supplies against PostgreSQL voiding the sale before the visit reserves the whole service again',
