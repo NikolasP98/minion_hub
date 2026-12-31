@@ -42,6 +42,7 @@ function body(name: string | null, docNumber: string): string {
 
 export const crmDniPendingRule: Rule = {
   key: 'crm.dni_pending',
+  toggleId: 'crm',
   async evaluate(ctx: CoreCtx, now: Date): Promise<RuleResult> {
     return withOrgCore(ctx, async (tx) => {
       const candidates = await tx

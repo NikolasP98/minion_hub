@@ -138,6 +138,7 @@ async function lastActivity(tx: CoreTx, shift: { id: string; updatedAt: Date }):
 // after-hours-idle open shift. Add one to scripts/qa/seed/pos.ts to close this.
 export const shiftOpenAfterHoursRule: Rule = {
   key: 'shift.open_after_hours',
+  toggleId: 'pos',
   async evaluate(ctx: CoreCtx, now: Date): Promise<RuleResult> {
     const tz = await resolveOrgTimezone(ctx);
     const weekday = localWeekday(tz, now);

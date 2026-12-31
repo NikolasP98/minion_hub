@@ -10,10 +10,14 @@ const mocks = vi.hoisted(() => ({
   ctx: vi.fn(),
   view: vi.fn(),
   mask: vi.fn(),
+  listModuleStates: vi.fn(),
   env: { PUBLIC_CUSTOM_PAGES_ENABLED: 'true' },
 }));
 vi.mock('$env/dynamic/public', () => ({ env: mocks.env }));
 vi.mock('$server/auth/core-ctx', () => ({ getCoreCtx: mocks.ctx, requireCoreCtx: mocks.ctx }));
+vi.mock('$server/services/modules.service', () => ({
+  listModuleStates: mocks.listModuleStates,
+}));
 vi.mock('$server/db/with-org-core', () => ({
   withOrgCore: (_scope: unknown, fn: (tx: unknown) => unknown) => fn({ execute: mocks.execute }),
 }));
@@ -77,6 +81,7 @@ beforeEach(() => {
   mocks.env.PUBLIC_CUSTOM_PAGES_ENABLED = 'true';
   mocks.view.mockResolvedValue(true);
   mocks.mask.mockResolvedValue(false);
+  mocks.listModuleStates.mockResolvedValue({});
   mocks.ctx.mockResolvedValue({ db: {}, tenantId: 'fixture-a', profileId: actor.user.supabaseId });
 });
 
@@ -217,6 +222,38 @@ describe('custom-page routes through actual storage/compiler functions', () => {
     const response = await post(command);
     expect(response.status).toBe(403);
     expect(mocks.execute).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a shared table readable in one org and returns a typed 404 in another', async () => {
+    mocks.listModuleStates.mockImplementation(async ({ tenantId }: { tenantId: string }) => ({
+      finances: false,
+      pos: tenantId === 'fixture-a',
+    }));
+    mocks.execute
+      .mockResolvedValueOnce([saved])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ code: 'A-01', category: 'Supplies' }]);
+    const command = { kind: 'load', revision: 2, componentId: 'products' };
+    const allowed = await post(command);
+    expect(allowed.status).toBe(200);
+    await expect(allowed.json()).resolves.toMatchObject({
+      value: { rows: [{ code: 'A-01', category: 'Supplies' }] },
+    });
+    expect(sqlAt(2).params).toContain('fixture-a');
+
+    mocks.execute.mockClear();
+    mocks.execute.mockResolvedValueOnce([saved]);
+    mocks.ctx.mockResolvedValue({
+      db: {},
+      tenantId: 'fixture-b',
+      profileId: actor.user.supabaseId,
+    });
+    const denied = await post(command);
+    expect(denied.status).toBe(404);
+    await expect(denied.json()).resolves.toEqual({ error: 'module_disabled' });
+    // The off org looks up its page but runs no dataset query.
+    expect(mocks.execute).toHaveBeenCalledTimes(1);
+    expect(sqlAt(0).params).toContain('fixture-b');
   });
 
   it('rejects PII as a filter and masks permitted display fields for restricted viewers', async () => {

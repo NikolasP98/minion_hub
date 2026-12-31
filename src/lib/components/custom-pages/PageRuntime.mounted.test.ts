@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { CustomPageDocument } from '$lib/custom-pages/document';
 import { assertPattern } from '$lib/a11y/assert-pattern';
+import { setLanguageTag } from '$lib/paraglide/runtime';
 import PageRuntime from './PageRuntime.svelte';
 
 const document: CustomPageDocument = {
@@ -39,6 +40,31 @@ const apiRows = () =>
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  setLanguageTag(() => 'en');
+});
+
+it.each([
+  ['en', 'This module is switched off for this organization.', 'Retry'],
+  ['es', 'Este módulo está desactivado para esta organización.', 'Reintentar'],
+] as const)(
+  'shows a localized module refusal with no Retry in %s',
+  async (language, message, retry) => {
+    setLanguageTag(() => language);
+    vi.stubGlobal('fetch', async () =>
+      Response.json({ error: 'module_disabled' }, { status: 404 }),
+    );
+
+    const view = render(PageRuntime, { id: 'page-a', revision: 2, document });
+
+    expect(await view.findByText(message)).toBeTruthy();
+    expect(view.queryByRole('button', { name: retry })).toBeNull();
+  },
+);
+
+it('keeps Retry for a transient read failure', async () => {
+  vi.stubGlobal('fetch', async () => Response.json({ error: 'read_failed' }, { status: 503 }));
+  const view = render(PageRuntime, { id: 'page-a', revision: 2, document });
+  expect(await view.findByRole('button', { name: 'Retry' })).toBeTruthy();
 });
 
 it('filters by named Select without a request and resets state across page lifetimes', async () => {

@@ -28,6 +28,7 @@ function body(names: string[]): string {
 
 export const crmBirthdayRule: Rule = {
   key: 'crm.birthday',
+  toggleId: 'crm',
   async evaluate(ctx: CoreCtx, now: Date): Promise<RuleResult> {
     const tz = await resolveOrgTimezone(ctx);
     const today = orgLocalDateString(tz, now);

@@ -8465,6 +8465,7 @@
   "custom_pages_loading": "Loading rows…",
   "custom_pages_refreshed": "Rows refreshed.",
   "custom_pages_read_failed": "Could not load the rows. Try again.",
+  "custom_pages_module_disabled": "This module is switched off for this organization.",
   "custom_pages_dataset_forbidden": "Your role cannot read this dataset.",
   "custom_pages_retry": "Retry",
   "custom_pages_count": "Showing {shown} of {loaded} loaded rows.",

@@ -13,6 +13,7 @@ export const stockServer = defineServerModule({
     {
       id: 'stock.items',
       module: 'stock',
+      toggleIds: ['stock'],
       meaning: 'Stock items with their current on-hand quantity and valuation across all bins.',
       from: [
         'stk_items t',

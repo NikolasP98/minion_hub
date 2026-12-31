@@ -8,6 +8,7 @@ import { stockServer } from './stock.server';
 const STOCK_ITEMS_DATASET = {
   id: 'stock.items',
   module: 'stock',
+  toggleIds: ['stock'],
   meaning: 'Stock items with their current on-hand quantity and valuation across all bins.',
   from:
     'stk_items t left join lateral ( select coalesce(sum(b.qty), 0) as qty_on_hand, ' +

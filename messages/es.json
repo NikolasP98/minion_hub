@@ -8465,6 +8465,7 @@
   "custom_pages_loading": "Cargando filas…",
   "custom_pages_refreshed": "Filas actualizadas.",
   "custom_pages_read_failed": "No se pudieron cargar las filas. Vuelve a intentarlo.",
+  "custom_pages_module_disabled": "Este módulo está desactivado para esta organización.",
   "custom_pages_dataset_forbidden": "Tu rol no puede leer este conjunto de datos.",
   "custom_pages_retry": "Reintentar",
   "custom_pages_count": "Mostrando {shown} de {loaded} filas cargadas.",

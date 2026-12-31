@@ -44,6 +44,8 @@ function visitFunded(orgId: string, anchorId: SQL, anchorMeta: SQL): SQL {
 // close this out; see proposals/2026-10-10-hub-inbox-notifications-reminders.md.
 export const visitUnpaidRule: Rule = {
   key: 'visit.unpaid',
+  toggleId: 'pos',
+  requires: ['scheduling'],
   async evaluate(ctx: CoreCtx, now: Date): Promise<RuleResult> {
     const orgId = ctx.tenantId;
     return withOrgCore(ctx, async (tx) => {

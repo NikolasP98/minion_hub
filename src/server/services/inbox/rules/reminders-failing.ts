@@ -82,6 +82,7 @@ function unlinkedDraft(orgId: string, accounts: UnlinkedAccount[], now: Date): D
 
 export const remindersFailingRule: Rule = {
   key: 'reminders.failing',
+  toggleId: 'scheduling',
   async evaluate(ctx: CoreCtx, now: Date): Promise<RuleResult> {
     const config = await getReminderConfig(ctx);
     const { failed, open } = await withOrgCore(ctx, async (tx) => {

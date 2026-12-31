@@ -20,6 +20,7 @@ function binSubjectId(itemId: string, warehouseId: string): string {
 
 export const stockLowRule: Rule = {
   key: 'stock.low',
+  toggleId: 'stock',
   async evaluate(ctx: CoreCtx, _now: Date): Promise<RuleResult> {
     return withOrgCore(ctx, async (tx) => {
       const low = await lowStockInTx(tx, ctx.tenantId);

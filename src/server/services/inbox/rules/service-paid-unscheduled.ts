@@ -24,6 +24,8 @@ function body(description: string, customer: string | null): string {
 
 export const servicePaidUnscheduledRule: Rule = {
   key: 'service.paid_unscheduled',
+  toggleId: 'scheduling',
+  requires: ['pos'],
   async evaluate(ctx: CoreCtx, now: Date): Promise<RuleResult> {
     // Reuses the shared `/pos/accounts` + calendar-tray query (spec Slice 4) —
     // its `submittedAt` is already in the return shape, so the 3-day

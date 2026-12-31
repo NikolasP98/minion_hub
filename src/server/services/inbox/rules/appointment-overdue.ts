@@ -30,6 +30,7 @@ function body(client: string, when: string): string {
 
 export const appointmentOverdueRule: Rule = {
   key: 'appointment.overdue',
+  toggleId: 'scheduling',
   async evaluate(ctx: CoreCtx, now: Date): Promise<RuleResult> {
     return withOrgCore(ctx, async (tx) => {
       // Visit anchors only (groupSeq null/0) — a grouped visit gets ONE

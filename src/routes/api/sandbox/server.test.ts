@@ -1,6 +1,6 @@
 /**
  * Sandbox API routes, exercised THROUGH the real service and query compiler
- * with only the database and the RBAC resolver mocked — the negative controls
+ * with the database, module states and RBAC resolver mocked — the negative controls
  * SC-002 asks for (403 without the capability, 400 on an unknown column, the
  * limit clamp, the admin gate on element writes) are service behaviour, so
  * stubbing the service would have made them vacuous.
@@ -8,12 +8,16 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import type { SQL } from 'drizzle-orm';
+import type { CoreCtx } from '$server/auth/core-ctx';
+import { sandboxToolsFor } from '$server/mcp/sandbox-tools';
+import { DATASETS } from '$server/sandbox/datasets';
 
 const mocks = vi.hoisted(() => ({
   hasOrgCapability: vi.fn(),
   resolveOwnerScope: vi.fn(),
   shouldMaskSensitive: vi.fn(),
   requireCoreCtx: vi.fn(),
+  listModuleStates: vi.fn(),
   execute: vi.fn(),
 }));
 
@@ -33,6 +37,9 @@ vi.mock('$server/services/rbac.service', async () => ({
 
 vi.mock('$server/auth/core-ctx', () => ({
   requireCoreCtx: mocks.requireCoreCtx,
+}));
+vi.mock('$server/services/modules.service', () => ({
+  listModuleStates: mocks.listModuleStates,
 }));
 
 vi.mock('$server/db/with-org-core', () => ({
@@ -76,10 +83,92 @@ beforeEach(() => {
   mocks.resolveOwnerScope.mockResolvedValue({ scoped: false, column: null, profileId: null });
   mocks.shouldMaskSensitive.mockResolvedValue(false);
   mocks.requireCoreCtx.mockResolvedValue({ db: {}, tenantId: 'org-1', profileId: 'profile-1' });
+  mocks.listModuleStates.mockResolvedValue({});
   mocks.execute.mockResolvedValue([]);
 });
 
 describe('POST /api/sandbox/query', () => {
+  it.each([
+    ['member with view access', MEMBER],
+    ['platform admin', ADMIN],
+  ])('returns 404 before role or SQL checks when POS is off for a %s', async (_role, locals) => {
+    mocks.listModuleStates.mockResolvedValue({ pos: false });
+    const response = await queryPost(post(locals, { dataset: 'pos.tickets' }));
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toEqual({
+      error: 'This module is switched off for this organization.',
+      field: 'dataset',
+      code: 'module_disabled',
+    });
+    expect(mocks.listModuleStates).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ tenantId: 'org-1' }),
+    );
+    expect(mocks.hasOrgCapability).not.toHaveBeenCalled();
+    expect(mocks.execute).not.toHaveBeenCalled();
+  });
+
+  it('stops before authorization or SQL if the switch read fails', async () => {
+    mocks.listModuleStates.mockRejectedValueOnce(new Error('switch read failed'));
+    await expect(queryPost(post(MEMBER, { dataset: 'pos.tickets' }))).rejects.toThrow(
+      'switch read failed',
+    );
+    expect(mocks.hasOrgCapability).not.toHaveBeenCalled();
+    expect(mocks.execute).not.toHaveBeenCalled();
+  });
+
+  it('uses the same shared dataset policy for HTTP and signed-in MCP in two orgs', async () => {
+    const ctxA: CoreCtx = { db: {} as CoreCtx['db'], tenantId: 'org-1' };
+    const ctxB: CoreCtx = { db: {} as CoreCtx['db'], tenantId: 'org-2' };
+    mocks.requireCoreCtx.mockImplementation(async (locals: App.Locals) =>
+      locals === MEMBER ? ctxA : ctxB,
+    );
+    mocks.listModuleStates.mockImplementation(async (ctx: CoreCtx) => ({
+      finances: false,
+      pos: ctx.tenantId === ctxA.tenantId,
+    }));
+    const tools = sandboxToolsFor('user');
+    const query = tools.find((tool) => tool.name === 'sandbox_query')!;
+    const catalog = tools.find((tool) => tool.name === 'sandbox_datasets')!;
+    const spec = { dataset: 'finance.products', select: ['code'] };
+    const entry = expect.objectContaining({ id: spec.dataset });
+
+    expect((await queryPost(post(MEMBER, spec))).status).toBe(200);
+    expect((await queryPost(post(ADMIN, spec))).status).toBe(404);
+    await expect(query.call(spec, { ctx: ctxA, locals: MEMBER })).resolves.toMatchObject({
+      dataset: spec.dataset,
+    });
+    await expect(query.call(spec, { ctx: ctxB, locals: ADMIN })).rejects.toMatchObject({
+      status: 404,
+    });
+    await expect(catalog.call({}, { ctx: ctxA, locals: MEMBER })).resolves.toMatchObject({
+      datasets: expect.arrayContaining([entry]),
+    });
+    const offCatalog = await catalog.call({}, { ctx: ctxB, locals: ADMIN });
+    expect(offCatalog).toEqual({
+      datasets: expect.not.arrayContaining([entry]),
+    });
+    expect(mocks.hasOrgCapability).toHaveBeenCalledWith(MEMBER, 'finance', 'view');
+    expect(mocks.hasOrgCapability).not.toHaveBeenCalledWith(ADMIN, 'finance', 'view');
+    // Both successful calls used the org-a predicate. The denied calls ran no SQL.
+    const sql = statements();
+    expect(sql).toHaveLength(4);
+    expect(sql[1].params).toContain(ctxA.tenantId);
+    expect(sql[3].params).toContain(ctxA.tenantId);
+  });
+
+  it('serves finance.products with POS on and refuses it when both switches are off', async () => {
+    mocks.listModuleStates
+      .mockResolvedValueOnce({ finances: false, pos: true })
+      .mockResolvedValueOnce({ finances: false, pos: false });
+    const query = { dataset: 'finance.products' };
+
+    expect((await queryPost(post(MEMBER, query))).status).toBe(200);
+    expect(mocks.execute).toHaveBeenCalled();
+    mocks.execute.mockClear();
+    expect((await queryPost(post(MEMBER, query))).status).toBe(404);
+    expect(mocks.execute).not.toHaveBeenCalled();
+  });
+
   it('401s an unauthenticated caller before anything else runs', async () => {
     await expect(queryPost(post({}, { dataset: 'crm.contacts' }))).rejects.toMatchObject({
       status: 401,
@@ -238,6 +327,29 @@ describe('POST /api/sandbox/query', () => {
 });
 
 describe('GET /api/sandbox/datasets', () => {
+  it('assigns the actual dataset registry to the known switch IDs', () => {
+    expect(Object.fromEntries(DATASETS.map(({ id, toggleIds }) => [id, toggleIds]))).toEqual({
+      'crm.contacts': ['crm'],
+      'pos.tickets': ['pos'],
+      'pos.ticket_lines': ['pos'],
+      'pos.payments': ['pos'],
+      'finance.invoices': ['finances'],
+      'finance.products': ['finances', 'pos'],
+      'scheduling.bookings': ['scheduling'],
+      'stock.items': ['stock'],
+    });
+  });
+
+  it('omits POS datasets when POS is off and keeps a shared dataset with Finance on', async () => {
+    mocks.listModuleStates.mockResolvedValue({ pos: false, finances: true });
+    const response = await datasetsGet({ locals: MEMBER } as never);
+    const { datasets } = (await response.json()) as { datasets: Array<{ id: string }> };
+    const ids = datasets.map(({ id }) => id);
+    expect(ids.filter((id) => id.startsWith('pos.'))).toEqual([]);
+    expect(ids).toContain('finance.products');
+    expect(mocks.listModuleStates).toHaveBeenCalledTimes(1);
+  });
+
   it('returns only the datasets whose module the caller may view', async () => {
     mocks.hasOrgCapability.mockImplementation(
       async (_locals: unknown, module: string) => module === 'pos',

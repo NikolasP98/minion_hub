@@ -29,6 +29,8 @@ export interface Dataset {
   id: string;
   /** RBAC module gating `view` on this dataset. */
   module: Module;
+  /** Available when any of these organization switches is on. */
+  toggleIds: readonly string[];
   meaning: string;
   /** FROM + JOIN clause; the primary table is aliased `t`. */
   from: string;
@@ -47,6 +49,7 @@ export const DATASETS: readonly Dataset[] = [
   {
     id: 'crm.contacts',
     module: 'crm',
+    toggleIds: ['crm'],
     meaning: 'CRM contacts (customers and leads) of the organization.',
     from: 'crm_contacts t',
     orgColumn: 't.org_id',
@@ -65,6 +68,7 @@ export const DATASETS: readonly Dataset[] = [
   {
     id: 'pos.tickets',
     module: 'pos',
+    toggleIds: ['pos'],
     meaning: 'Point-of-sale tickets (sales); one row per ticket.',
     from: 'pos_tickets t',
     orgColumn: 't.org_id',
@@ -87,6 +91,7 @@ export const DATASETS: readonly Dataset[] = [
   {
     id: 'pos.ticket_lines',
     module: 'pos',
+    toggleIds: ['pos'],
     meaning:
       'Point-of-sale ticket lines (one row per item sold), joined to its ticket and catalog product.',
     from: [
@@ -123,6 +128,7 @@ export const DATASETS: readonly Dataset[] = [
   {
     id: 'pos.payments',
     module: 'pos',
+    toggleIds: ['pos'],
     meaning: 'Payments tendered against point-of-sale tickets.',
     from: 'pos_payments t',
     orgColumn: 't.org_id',
@@ -139,6 +145,7 @@ export const DATASETS: readonly Dataset[] = [
   {
     id: 'finance.invoices',
     module: 'finance',
+    toggleIds: ['finances'],
     meaning: 'Issued sales invoices / receipts.',
     from: 'fin_invoices t',
     orgColumn: 't.org_id',
@@ -159,6 +166,7 @@ export const DATASETS: readonly Dataset[] = [
   {
     id: 'finance.products',
     module: 'finance',
+    toggleIds: ['finances', 'pos'],
     meaning: 'Catalog of sellable products, services and packages.',
     from: 'fin_products t',
     orgColumn: 't.org_id',
@@ -176,6 +184,7 @@ export const DATASETS: readonly Dataset[] = [
   {
     id: 'scheduling.bookings',
     module: 'scheduling',
+    toggleIds: ['scheduling'],
     meaning: 'Calendar bookings (appointments).',
     from: [
       'sched_bookings t',
