@@ -646,12 +646,22 @@ describe('spec 037 nav-instance guards (target path + page grant + floor)', () =
 
 describe('a page the role may not view sends the member Home with a notice', () => {
   const HOME = '/es/home?notice=no-access';
-  type Visit = { method?: string; data?: boolean; accept?: string; org?: boolean; route?: string };
+  type Visit = {
+    method?: string;
+    data?: boolean;
+    accept?: string;
+    org?: boolean;
+    route?: string;
+    supabaseId?: string;
+  };
   /** One browser request: a document by default, `data` = client navigation or an invalidation. */
   async function visit(path: string, opts: Visit = {}) {
     const { method = 'GET', data = false, accept = 'text/html', org = true } = opts;
     mocks.identity.mockResolvedValue({
-      locals: { user, ...(org ? { tenantCtx: ctx, orgKind: 'business' } : {}) },
+      locals: {
+        user: { ...user, supabaseId: opts.supabaseId ?? user.supabaseId },
+        ...(org ? { tenantCtx: ctx, orgKind: 'business' } : {}),
+      },
       bypassGate: false,
     });
     const input = event(path, method);
@@ -693,7 +703,7 @@ describe('a page the role may not view sends the member Home with a notice', () 
   });
   it('a saved landing page the role may not open ends at Home, and Home opens', async () => {
     mocks.prefs.mockResolvedValue({ landingPage: '/overview', locale: { tag: 'es' } });
-    const landing = (await visit('/', { route: '/(app)' })).location!;
+    const landing = (await visit('/', { route: '/(app)', supabaseId: 'landing-member' })).location!;
     expect(landing).toBe('/es/overview');
     const next = (await visit(landing)).location!;
     expect(next).toBe(HOME);

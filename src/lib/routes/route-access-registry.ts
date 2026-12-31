@@ -180,6 +180,7 @@ const ROUTE_PERMISSION_PREFIXES: ReadonlyArray<readonly [string, string]> = [
   ['/socials', 'ads:view'],
   ['/pos', 'pos:view'],
   ['/pulse', 'pulse:view'],
+  ['/settings/pulse', 'pulse:view'],
   // "My Work" is the personal view over project tasks — same module as
   // /workforce (its writes already route to `projects` via API_WRITE_PREFIXES).
   ['/work', 'projects:view'],

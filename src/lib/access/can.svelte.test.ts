@@ -34,6 +34,7 @@ const pageData: {
       'marketplace:publish',
       'users:manage',
       'reliability:view',
+      'overview:view',
       'finance:view',
       'finance.dashboard:view',
     ],
@@ -275,6 +276,7 @@ describe('canViewPath + hasFeature — plan features', () => {
     pageData.user = { role: 'admin' };
     pageData.permissions = {
       permissions: [
+        'overview:view',
         'reliability:view',
         'reliability.dashboard:view',
         'marketplace:view',

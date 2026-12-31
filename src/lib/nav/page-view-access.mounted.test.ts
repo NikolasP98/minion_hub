@@ -120,7 +120,11 @@ describe('Overview is offered exactly to the roles its page lets in', () => {
       location: deniedHome,
     });
     await expect(
-      requireOrgCapability({ ...locals, deniedHome }, 'overview', 'view'),
+      requireOrgCapability(
+        { ...locals, user: { ...locals.user!, supabaseId: undefined }, deniedHome },
+        'overview',
+        'view',
+      ),
     ).rejects.toMatchObject({ status: 303, location: deniedHome });
   });
 
@@ -162,14 +166,16 @@ describe('Overview is offered exactly to the roles its page lets in', () => {
 });
 
 describe('page checks and route rules cannot drift apart', () => {
-  // Item 285 owns this page's rule; drop the entry when its rule and its load agree.
-  const ELSEWHERE = new Set(['/notifications']);
-  const loads = import.meta.glob('/src/routes/(app)/**/+page.server.ts', {
+  // Another change owns the notification pages; drop these when their rules and loads agree.
+  // The daily feed needs two modules (scheduling + pos), which one route rule cannot say.
+  const ELSEWHERE = new Set(['/notifications', '/notifications/daily']);
+  const loads = import.meta.glob('/src/routes/**/+page.server.ts', {
     query: '?raw',
     import: 'default',
     eager: true,
   }) as Record<string, string>;
   const checks = Object.entries(loads).flatMap(([file, source]) => {
+    if (!file.startsWith('/src/routes/(app)/')) return [];
     const route = file.slice('/src/routes'.length, -'/+page.server.ts'.length);
     const path = route.replace(/\/\([^/]*\)/g, '');
     return [...source.matchAll(/requireDataset\(\s*locals,\s*'(\w+)'/g)].map(
