@@ -9,7 +9,7 @@
   import StockItemPicker from '$lib/components/stock/StockItemPicker.svelte';
   import { canAct } from '$lib/access/can.svelte';
   import { useActions } from '$lib/services/actions/context';
-  import { appLocale } from '$lib/utils/format';
+  import { formatDate } from '$lib/utils/format';
   let { data }: { data: Granted<PageData['stock']> } = $props();
   const actions = useActions();
   let editing = $state<string | null>(null);
@@ -101,7 +101,7 @@
           {#if col.key === 'id'}<a href={`/stock/counts/${row.id}`}>{m.count_open()}</a>
           {:else if col.key === 'warehouse_name'}{row.warehouse_name}
           {:else if col.key === 'due_at'}<span class="tabular-nums"
-              >{new Date(row.due_at).toLocaleString(appLocale())}</span
+              >{formatDate(row.due_at, { dateStyle: 'short', timeStyle: 'short' })}</span
             >
           {:else}{countStateLabel(row)}{/if}
         {/snippet}

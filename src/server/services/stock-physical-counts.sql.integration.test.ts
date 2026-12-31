@@ -347,3 +347,87 @@ describe('periodic physical counts against native PostgreSQL', () => {
     });
   });
 });
+
+describe('historical due-time reschedule', () => {
+  it('refuses a confirmed due instant without changing history or blocking another schedule', async () => {
+    const p = await createCountSchedule(ctx(), plan());
+    await reconcilePhysicalCounts(ctx(), at);
+    const [o] = await owner`select id from stk_count_occurrences where schedule_id=${p.id}`;
+    await observe(o.id);
+    const before = await owner`select * from stk_count_occurrences where id=${o.id}`;
+    const notices = await owner`select * from app_notifications order by id`;
+    const bins = await owner`select * from stk_bins order by org_id,item_id,warehouse_id`;
+    const [schedule] = await owner`select * from stk_count_schedules where id=${p.id}`;
+    for (let retry = 0; retry < 2; retry++) {
+      await expect(
+        updateCountSchedule(ctx(), p.id, plan({ name: 'Rejected edit', intervalDays: 3 })),
+      ).rejects.toMatchObject({
+        status: 409,
+        body: { message: 'Count due time already confirmed; choose another due time' },
+      });
+    }
+    expect(await owner`select * from stk_count_schedules where id=${p.id}`).toEqual([schedule]);
+    const distinct = await createCountSchedule(ctx(), plan({ name: 'Distinct obligation' }));
+    const now = new Date(at.getTime() + 86400000);
+    const race = await Promise.allSettled([
+      updateCountSchedule(ctx(), p.id, plan()),
+      reconcilePhysicalCounts(ctx(), now),
+      reconcilePhysicalCounts(ctx(), now),
+    ]);
+    expect(race[0]).toMatchObject({ status: 'rejected', reason: { status: 409 } });
+    expect(race.slice(1)).toMatchObject([{ status: 'fulfilled' }, { status: 'fulfilled' }]);
+    expect(
+      race
+        .slice(1)
+        .map((r) => (r.status === 'fulfilled' ? r.value : -1))
+        .sort(),
+    ).toEqual([0, 1]);
+    expect(await reconcilePhysicalCounts(ctx(), now)).toBe(0);
+    expect(await owner`select * from stk_count_occurrences where id=${o.id}`).toEqual(before);
+    expect(await owner`select * from app_notifications where id=${notices[0].id}`).toEqual(notices);
+    expect(
+      await owner`select id from stk_count_occurrences where schedule_id=${distinct.id}`,
+    ).toHaveLength(1);
+    expect(await owner`select * from stk_bins order by org_id,item_id,warehouse_id`).toEqual(bins);
+  });
+  it('admits a distinct instant and repeated edits without merging a new obligation into history', async () => {
+    const p = await createCountSchedule(ctx(), plan());
+    await reconcilePhysicalCounts(ctx(), at);
+    const [old] = await owner`select id from stk_count_occurrences where schedule_id=${p.id}`;
+    await observe(old.id);
+    const before = await owner`select * from stk_count_occurrences where id=${old.id}`;
+    const next = new Date(at.getTime() + 86400000);
+    for (let i = 0; i < 2; i++)
+      await updateCountSchedule(ctx(), p.id, plan({ firstDueAt: next.toISOString() }));
+    const ticks = await Promise.all([
+      reconcilePhysicalCounts(ctx(), next),
+      reconcilePhysicalCounts(ctx(), next),
+    ]);
+    expect(ticks.sort()).toEqual([0, 1]);
+    const [open] =
+      await owner`select * from stk_count_occurrences where schedule_id=${p.id} and confirmed_at is null`;
+    expect(open.id).not.toBe(old.id);
+    expect(open.due_at).toEqual(next);
+    // A historical firstDueAt is irrelevant while open: retain this obligation and apply future config.
+    await updateCountSchedule(ctx(), p.id, plan({ intervalDays: 3 }));
+    expect(await reconcilePhysicalCounts(ctx(), next)).toBe(0);
+    expect(await owner`select * from stk_count_occurrences where id=${old.id}`).toEqual(before);
+    expect(await owner`select * from stk_count_occurrences where id=${open.id}`).toEqual([open]);
+    const receipt = await confirmPhysicalCount(
+      ctx(),
+      open.id,
+      {
+        revision: 1,
+        entries: [{ itemId: item, quantity: '9' }],
+        observedAt: new Date(next.getTime() + 1000).toISOString(),
+        confirm: true,
+      },
+      new Date(next.getTime() + 2000),
+    );
+    expect(receipt.confirmed_at).not.toBeNull();
+    expect(
+      (await owner`select next_due_at from stk_count_schedules where id=${p.id}`)[0].next_due_at,
+    ).toEqual(new Date(next.getTime() + 3 * 86400000));
+    expect((await owner`select qty from stk_bins where org_id=${org}`)[0].qty).toBe('10');
+  });
+});

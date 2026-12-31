@@ -112,6 +112,15 @@ async function saveCountSchedule(ctx: CoreCtx, raw: unknown, id?: string): Promi
     );
     if (items.length !== input.itemIds.length) throw error(400, 'Count selection unavailable');
     if (id) {
+      // Confirmed due instants are immutable identities, not reusable obligations.
+      // An open occurrence keeps its own due time; edits then configure future work.
+      const collision = await tx.execute(sql`select 1 from stk_count_occurrences c
+        where c.org_id=${ctx.tenantId} and c.schedule_id=${id}::uuid
+          and c.confirmed_at is not null and c.due_at=${new Date(input.firstDueAt)}
+          and not exists(select 1 from stk_count_occurrences o
+            where o.org_id=c.org_id and o.schedule_id=c.schedule_id and o.confirmed_at is null)`);
+      if (collision.length)
+        throw error(409, 'Count due time already confirmed; choose another due time');
       const rows = await tx.execute<
         CountSchedule & Record<string, unknown>
       >(sql`update stk_count_schedules s set name=${input.name},warehouse_id=${input.warehouseId}::uuid,item_ids=${JSON.stringify(input.itemIds)}::jsonb,interval_days=${input.intervalDays},alert_capability=${input.alertCapability},

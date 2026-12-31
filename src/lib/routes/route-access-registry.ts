@@ -129,6 +129,8 @@ export const ROUTE_ACCESS_POLICY_OVERRIDES: Readonly<Record<string, RouteAccessP
   // Holds salaries: `finance:view` (default staff) is not enough (spec 214).
   '/finances/result': 'org-capability:finance:manage',
   '/killswitches': 'capability:killswitches.view',
+  // TODO(handoff): inherited gate blocks the signed-in inbox page; resolve member-feed versus
+  // admin-review policy in minion-meta proposals/2026-12-30-periodic-count-draft-qualification-handoff.md.
   '/notifications': 'role:admin',
   '/orgs': 'capability:orgs.all',
   '/orgs/plans': 'capability:orgs.all',

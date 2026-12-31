@@ -28,8 +28,7 @@
   "ignoreCommand": "bash scripts/vercel-ignore-build.sh",
   "git": {
     "deploymentEnabled": {
-      "feat/item129-dev-copy-refusal-alert": false,
-      "feat/stock-periodic-count-contracts": false
+      "feat/item129-dev-copy-refusal-alert": false
     }
   }
 }

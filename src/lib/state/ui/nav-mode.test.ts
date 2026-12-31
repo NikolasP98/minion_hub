@@ -157,6 +157,7 @@ describe('navMode — mobile sheet is always module-scoped, for every role', () 
     'stock.items:view',
     'stock.warehouses:view',
     'stock.entries:view',
+    'stock.counts:view',
     'stock.commitments:view',
   ];
   // Same registry call Sidebar/Topbar both make (navModuleData() feeds it);
