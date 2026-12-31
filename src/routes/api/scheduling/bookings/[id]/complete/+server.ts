@@ -53,8 +53,8 @@ const postSchema = confirmedSchema.extend({
  * `completionRevision` binding them, read in one snapshot. Stock rows only for
  * callers who can already read stock (the old dialog's stock reads 404/403'd).
  */
-export const GET: RequestHandler = async ({ locals, params }) =>
-  completionPreviewResponse(locals, await requireSchedulingRead(locals), params.id!);
+export const GET: RequestHandler = async ({ locals, params, url }) =>
+  completionPreviewResponse(locals, await requireSchedulingRead(locals), params.id!, url);
 
 /**
  * POST /api/scheduling/bookings/[id]/complete { completionRevision, lines?, warehouseId? }
