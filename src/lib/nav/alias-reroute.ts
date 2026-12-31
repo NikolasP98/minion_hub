@@ -1,4 +1,5 @@
 import { browser } from '$app/environment';
+import { canonicalPath } from '$lib/canonical-path';
 import type { NavConfig } from './custom-sections';
 
 /**
@@ -45,4 +46,21 @@ export async function resolveAliasPath(
   } catch {
     return undefined;
   }
+}
+
+/** Use navigation-time loading for the Finance dashboard. */
+export function shouldSkipFinancePreload(pathname: string): boolean {
+  let decoded: string;
+  try {
+    decoded = decodeURI(pathname);
+  } catch {
+    return false;
+  }
+  const path = canonicalPath(decoded).replace(/\/$/, '');
+  if (path === '/finances') return true;
+  const [, , instance, ...rest] = path.split('/');
+  if (!instance?.includes(INSTANCE_MARKER) || rest.length) return false;
+  const id = instance.slice(instance.lastIndexOf(INSTANCE_MARKER) + 1);
+  // Resolve unclassified links during navigation.
+  return !idCache.has(id) || idCache.get(id) === '/finances';
 }

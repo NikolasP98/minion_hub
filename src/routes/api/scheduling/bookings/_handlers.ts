@@ -1,3 +1,9 @@
+import { BookingClosedError } from '$server/scheduling/booking-closures';
+import {
+  confirmedClosureIdsSchema,
+  staffClosureConfirmation,
+  staffClosureRefusal,
+} from '$server/api/booking-closure';
 import { json, error } from '@sveltejs/kit';
 import { z } from 'zod';
 import type { CoreCtx } from '$server/auth/core-ctx';
@@ -146,6 +152,7 @@ const postSchema = z.object({
   metadata: z.record(z.string(), z.unknown()).optional(),
   forceResourceId: z.string().max(200).optional(),
   overrideConflicts: z.boolean().optional(),
+  confirmedClosureIds: confirmedClosureIdsSchema,
   consumption: z
     .array(z.object({ itemId: z.string().min(1), qtyConsumption: z.number().positive() }))
     .nullable()
@@ -181,6 +188,7 @@ export async function createBookingResponse(
       consumption: b.consumption ?? null,
       forceResourceId: b.forceResourceId ?? undefined,
       overrideConflicts: b.overrideConflicts ?? undefined,
+      confirmedClosureIds: staffClosureConfirmation(locals, b.confirmedClosureIds),
       packageGrantId: b.packageGrantId ?? null,
       paymentPlanId: b.paymentPlanId ?? null,
       clientNote: b.clientNote ?? null,
@@ -199,6 +207,7 @@ export async function createBookingResponse(
     const booking = await createBooking(ctx, { ...shared, eventTypeId: b.eventTypeId });
     return json({ booking });
   } catch (e) {
+    if (e instanceof BookingClosedError) return staffClosureRefusal(e);
     if (e instanceof BookingConflictError)
       throw error(409, { message: e.message, code: 'slot_unavailable' });
     if (e instanceof SlotUnavailableError)
@@ -277,6 +286,7 @@ const patchSchema = z
      *  after its conflict dialog. Mirrors the create path's own flag; a move
      *  names its target resource explicitly, so no `forceResourceId` is needed. */
     overrideConflicts: z.boolean().optional(),
+    confirmedClosureIds: confirmedClosureIdsSchema,
     /** Custom-column writes committed WITH the move (HC-011). */
     properties: propertiesSchema,
   })
@@ -337,7 +347,9 @@ export async function applyBookingStatus(
   id: string,
   input: z.infer<typeof patchSchema>,
 ): Promise<ApplyBookingStatusResult> {
-  const { scope, reason, properties: propertyInput, ...fields } = input;
+  const { scope, reason, properties: propertyInput, confirmedClosureIds, ...fields } = input;
+  const closureConfirmation = staffClosureConfirmation(locals, confirmedClosureIds);
+  const closurePatch = closureConfirmation ? { confirmedClosureIds: closureConfirmation } : {};
   // Cancellation is a separate command (it can reach the rest of a series).
   // A subsequent refused service patch must never leave a cancelled booking.
   if (
@@ -373,6 +385,7 @@ export async function applyBookingStatus(
       bookingId: id,
       patch: {
         ...fields,
+        ...closurePatch,
         status: 'completed',
         ...(properties.length ? { properties } : {}),
         ...opts,
@@ -388,6 +401,7 @@ export async function applyBookingStatus(
     // the exact patch shape it had.
     booking = await patchBooking(ctx, id, {
       ...rest,
+      ...closurePatch,
       ...(properties.length ? { properties } : {}),
       ...opts,
     });
@@ -408,6 +422,7 @@ async function statusFailureResponse(
   prefix = '',
   extra?: Record<string, unknown>,
 ): Promise<Response> {
+  if (e instanceof BookingClosedError) return staffClosureRefusal(e);
   if (e instanceof StockError)
     return json(
       {
@@ -527,8 +542,16 @@ export async function patchBookingResponse(
  * for exactly that reason.
  */
 const groupBodySchema = z.union([
-  z.object({ withId: z.string().min(1).max(200), overrideConflicts: z.boolean().optional() }),
-  z.object({ detach: z.literal(true), overrideConflicts: z.boolean().optional() }),
+  z.object({
+    withId: z.string().min(1).max(200),
+    overrideConflicts: z.boolean().optional(),
+    confirmedClosureIds: confirmedClosureIdsSchema,
+  }),
+  z.object({
+    detach: z.literal(true),
+    overrideConflicts: z.boolean().optional(),
+    confirmedClosureIds: confirmedClosureIdsSchema,
+  }),
   z.object({
     move: z.object({
       start: z.coerce.date(),
@@ -536,6 +559,7 @@ const groupBodySchema = z.union([
       resourceId: z.string().max(200).optional(),
     }),
     overrideConflicts: z.boolean().optional(),
+    confirmedClosureIds: confirmedClosureIdsSchema,
     /** Custom-column writes committed WITH the move, one per member (HC-011). */
     properties: z
       .array(propertyWriteSchema.required({ recordId: true }))
@@ -551,8 +575,9 @@ const groupBodySchema = z.union([
   z.object({
     addEventTypeId: z.string().min(1).max(200),
     overrideConflicts: z.boolean().optional(),
+    confirmedClosureIds: confirmedClosureIdsSchema,
   }),
-  z.object({ removeService: z.literal(true) }),
+  z.object({ removeService: z.literal(true), confirmedClosureIds: confirmedClosureIdsSchema }),
   // Products on the event (spec 2026-10-10-hub-catalog-service-unification
   // §Slice 4) — the drawer's "Productos" add/remove/qty, resolved to the
   // visit's anchor regardless of which member `id` names.
@@ -616,8 +641,15 @@ export async function groupBookingResponse(
     if (refused) return refused;
   }
   try {
+    const confirmation = {
+      confirmedClosureIds: staffClosureConfirmation(
+        locals,
+        'confirmedClosureIds' in body ? body.confirmedClosureIds : undefined,
+      ),
+    };
     if ('detach' in body) {
       const { destroyed } = await ungroupBooking(ctx, id, {
+        ...confirmation,
         overrideConflicts: body.overrideConflicts,
       });
       return json({ ok: true, groupId: null, destroyed });
@@ -625,6 +657,7 @@ export async function groupBookingResponse(
     if ('move' in body) {
       const { moved } = await moveGroup(ctx, moveGroupId!, {
         ...body.move,
+        ...confirmation,
         overrideConflicts: body.overrideConflicts,
         properties: body.properties,
       });
@@ -636,12 +669,13 @@ export async function groupBookingResponse(
     }
     if ('addEventTypeId' in body) {
       const added = await addServiceToVisit(ctx, id, body.addEventTypeId, {
+        ...confirmation,
         overrideConflicts: body.overrideConflicts,
       });
       return json({ ok: true, ...added });
     }
     if ('removeService' in body) {
-      const removed = await removeServiceFromVisit(ctx, id);
+      const removed = await removeServiceFromVisit(ctx, id, confirmation);
       return json({ ok: true, ...removed });
     }
     if ('addProductId' in body) {
@@ -657,10 +691,12 @@ export async function groupBookingResponse(
       return json({ ok: true });
     }
     const { groupId } = await groupBookingWith(ctx, id, body.withId, {
+      ...confirmation,
       overrideConflicts: body.overrideConflicts,
     });
     return json({ ok: true, groupId });
   } catch (e) {
+    if (e instanceof BookingClosedError) return staffClosureRefusal(e);
     if (e instanceof CustomPropertyError) return propertyRefusal(e);
     if (e instanceof BookingConflictError) {
       // A merge grows the container window, a move relocates it and a separate

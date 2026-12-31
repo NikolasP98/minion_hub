@@ -1,3 +1,9 @@
+import { BookingClosedError } from '$server/scheduling/booking-closures';
+import {
+  confirmedClosureIdsSchema,
+  staffClosureConfirmation,
+  staffClosureRefusal,
+} from '$server/api/booking-closure';
 import type { RequestHandler } from '@sveltejs/kit';
 import { json, error } from '@sveltejs/kit';
 import { z } from 'zod';
@@ -20,6 +26,7 @@ const linkSchema = z.object({
 });
 
 const postSchema = z.object({
+  confirmedClosureIds: confirmedClosureIdsSchema,
   lineId: z.string().uuid(),
   bookingId: z.never().optional(),
   eventTypeId: z.string().min(1).max(200),
@@ -97,6 +104,7 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
       // the rolling period. Slot, conflict and resource-availability validation
       // are untouched.
       source: 'internal',
+      confirmedClosureIds: staffClosureConfirmation(locals, b.confirmedClosureIds),
       bypassRules: true,
       consumption: b.consumption ?? null,
       forceResourceId: b.forceResourceId ?? undefined,
@@ -112,6 +120,7 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
     // the SAME appointment back, not a second one.
     return json({ booking, created });
   } catch (e) {
+    if (e instanceof BookingClosedError) return staffClosureRefusal(e);
     if (e instanceof SlotUnavailableError)
       return handlePosError(new PosError('slot unavailable', 'slot_unavailable'));
     if (e instanceof Error && e.message === 'overrideConflicts requires forceResourceId')

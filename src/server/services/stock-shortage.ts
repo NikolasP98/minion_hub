@@ -222,7 +222,7 @@ export function withoutStockMarks<T extends { metadata: unknown }>(booking: T): 
   return { ...booking, metadata: booking.metadata && metadata };
 }
 
-function shortageOf(metadata: unknown): BookingShortage | null {
+export function shortageOf(metadata: unknown): BookingShortage | null {
   const s = (metadata as { stockShortage?: BookingShortage } | null)?.stockShortage;
   return Array.isArray(s?.items) && s.items.length ? s : null;
 }

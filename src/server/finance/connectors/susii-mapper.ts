@@ -26,7 +26,7 @@ const docNumber = (v: unknown): string | null => {
   return s != null && /^(\d)\1*$/.test(s) ? null : s;
 };
 
-function mapClient(raw: unknown): CanonicalClient | null {
+export function mapSusiiClient(raw: unknown): CanonicalClient | null {
   if (!raw || typeof raw !== 'object') return null;
   const c = raw as Record<string, unknown>;
   return {
@@ -93,7 +93,7 @@ function derivedTotal(sale: Record<string, unknown>, items: CanonicalLineItem[])
 
 /** Map a SUSII `/v1/sales/sales/` result into the canonical invoice shape. */
 export function mapSusiiSale(sale: Record<string, unknown>): CanonicalInvoice {
-  const client = mapClient(sale.client);
+  const client = mapSusiiClient(sale.client);
   const status = sale.is_active === false ? 'void' : sale.is_paid === true ? 'paid' : 'pending';
   // CORE fields are lifted out; the WHOLE raw sale is kept in metadata minus the
   // big nested arrays (those become first-class items/payments).

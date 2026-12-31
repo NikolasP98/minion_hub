@@ -70,6 +70,11 @@ import { finInvoices, finProducts } from '$server/db/pg-finance-schema';
 import { salesOrders } from '$server/db/pg-sales-schema';
 import { stkAccruals, stkCorrections } from '$server/db/pg-schema/stock';
 import { computeSlots, intervalsOverlap } from '$server/scheduling/slots';
+import {
+  checkAgendaPlacement,
+  timeChanged,
+  type ClosureConfirmation,
+} from '$server/scheduling/booking-closures';
 import type { ResourceAvailability, BusyInterval } from '$server/scheduling/slots';
 import { serviceRulesOf } from './scheduling-slots.service';
 import { getCaseForBooking } from './reconfirm.service';
@@ -119,6 +124,7 @@ import { isUniqueViolation } from './pos/db-errors';
 import { checkedTicket, checkedPayment } from './pos/read-money';
 import { storedMoneyMinor, storedMinorNumber, requirePosCurrency } from './pos/money';
 import { getPosCurrencyInTx } from './pos/settings';
+import { paymentArrived } from './pos/never-arrived';
 import { minorToDecimal } from '$lib/money/decimal';
 import { reportStoredMoneyFailure } from './pos/telemetry';
 import { recordAuditInTx, type FieldChange } from './activity.service';
@@ -286,7 +292,7 @@ function editableBookingMetadata(metadata: Record<string, unknown> = {}): Record
   return withoutStockMarks({ metadata: editable }).metadata;
 }
 
-export interface CreateBookingInput {
+export interface CreateBookingInput extends ClosureConfirmation {
   eventTypeId: string;
   start: Date;
   attendeeName?: string | null;
@@ -344,6 +350,17 @@ export interface CreateBookingInput {
    *  model re-calls a timed-out tool with a new call id, so the request itself is the key.
    *  Notes are not compared (a retry usually rewords them) and are never rewritten. */
   replayDuplicate?: boolean;
+}
+
+function createClosureConfirmation(
+  input: Pick<
+    CreateBookingInput,
+    'source' | 'strictContactReference' | 'replayDuplicate' | 'confirmedClosureIds'
+  >,
+): ClosureConfirmation | undefined {
+  if (input.source === 'public_link' || input.strictContactReference || input.replayDuplicate)
+    return undefined;
+  return input;
 }
 
 /** Where one occurrence lands, plus the series bookkeeping it carries. */
@@ -426,6 +443,15 @@ async function prepareOccurrenceInTx(
   candidateIds = active.map((r) => r.id);
   if (!candidateIds.length) throw new SlotUnavailableError();
 
+  if (lock && !input.overrideConflicts) await lockResourcesForWrite(tx, ctx.tenantId, candidateIds);
+  // A replay returns the existing receipt even if that time was since closed.
+  const replay =
+    lock && !input.overrideConflicts && input.replayDuplicate
+      ? await findReplayInTx(tx, ctx, input, et.id)
+      : null;
+  if (replay) return { et, start, end, chosen: replay.resourceId, replay };
+  await checkAgendaPlacement(tx, ctx.tenantId, [{ start, end }], createClosureConfirmation(input));
+
   let chosen: string;
   if (input.overrideConflicts) {
     // Walk-in override: event type + forced resource existence/active are already
@@ -434,11 +460,6 @@ async function prepareOccurrenceInTx(
     // interval by every future computeSlots call (no special-casing needed there).
     chosen = candidateIds[0];
   } else {
-    if (lock) await lockResourcesForWrite(tx, ctx.tenantId, candidateIds);
-    // After the lock, so a concurrent repeat waits for the first call's commit and finds it.
-    const replay =
-      lock && input.replayDuplicate ? await findReplayInTx(tx, ctx, input, et.id) : null;
-    if (replay) return { et, start, end, chosen: replay.resourceId, replay };
     const availability = await loadAvailability(tx, ctx.tenantId, candidateIds);
     if (availability.length) {
       const dates = availability
@@ -1201,6 +1222,24 @@ export async function createBookingSeries(
   const seriesId = globalThis.crypto.randomUUID();
 
   const rows = await withOrgCore(ctx, async (tx) => {
+    const [eventType] = await tx
+      .select({ length: schedEventTypes.length })
+      .from(schedEventTypes)
+      .where(
+        and(
+          eq(schedEventTypes.orgId, ctx.tenantId),
+          eq(schedEventTypes.id, input.eventTypeId),
+          eq(schedEventTypes.active, true),
+        ),
+      )
+      .limit(1);
+    if (!eventType) throw new SlotUnavailableError();
+    await checkAgendaPlacement(
+      tx,
+      ctx.tenantId,
+      slots.map((start) => ({ start, end: new Date(+start + eventType.length * MS_PER_MIN) })),
+      createClosureConfirmation(input),
+    );
     const out: SchedBooking[] = [];
     for (let i = 0; i < slots.length; i++) {
       const { row, created } = await bookOccurrenceInTx(
@@ -1741,7 +1780,7 @@ export async function getBooking(ctx: CoreCtx, id: string): Promise<SchedBooking
   return row ?? null;
 }
 
-export interface RescheduleBookingInput {
+export interface RescheduleBookingInput extends ClosureConfirmation {
   start: Date;
   end: Date;
   /** Move to a different resource too (drag onto another staff column). Omit to
@@ -1886,6 +1925,7 @@ async function rescheduleBookingInTx(
   }
 
   if (!input.overrideConflicts) await lockResourcesForWrite(tx, ctx.tenantId, [resourceId]);
+  if (timeChanged(existing, input)) await checkAgendaPlacement(tx, ctx.tenantId, [input], input);
   const conflicts = await findBookingConflicts(tx, ctx, {
     resourceId,
     start: input.start,
@@ -2622,7 +2662,7 @@ export async function groupBookingWith(
   ctx: CoreCtx,
   id: string,
   withId: string,
-  opts: { overrideConflicts?: boolean } = {},
+  opts: ClosureConfirmation & { overrideConflicts?: boolean } = {},
 ): Promise<{ groupId: string }> {
   if (id === withId) throw new Error('cannot merge a booking with itself');
   return withOrgCore(ctx, async (tx) => {
@@ -2649,6 +2689,8 @@ export async function groupBookingWith(
 
     const { window, stamps } = planGroupMerge(members, moved);
     if (!opts.overrideConflicts) await lockResourcesForWrite(tx, ctx.tenantId, [target.resourceId]);
+    if ([...members, moved].some((member) => timeChanged(member, window)))
+      await checkAgendaPlacement(tx, ctx.tenantId, [window], opts);
     const conflicts = await findBookingConflicts(tx, ctx, {
       resourceId: target.resourceId,
       start: window.start,
@@ -2706,7 +2748,7 @@ async function writeBookingProperties(
   }
 }
 
-export interface MoveGroupInput {
+export interface MoveGroupInput extends ClosureConfirmation {
   start: Date;
   end: Date;
   /** Move the whole visit to another staff column too. */
@@ -2761,6 +2803,8 @@ export async function moveGroup(
     const ordered = sortGroupMembers(members);
     const resourceId = input.resourceId ?? ordered[0].resourceId;
     if (!input.overrideConflicts) await lockResourcesForWrite(tx, ctx.tenantId, [resourceId]);
+    if (ordered.some((member) => timeChanged(member, input)))
+      await checkAgendaPlacement(tx, ctx.tenantId, [input], input);
     const conflicts = await findBookingConflicts(tx, ctx, {
       resourceId,
       start: input.start,
@@ -2804,7 +2848,7 @@ export async function moveGroup(
 export async function ungroupBooking(
   ctx: CoreCtx,
   id: string,
-  opts: { overrideConflicts?: boolean } = {},
+  opts: ClosureConfirmation & { overrideConflicts?: boolean } = {},
 ): Promise<{ destroyed: boolean }> {
   return withOrgCore(ctx, async (tx) => {
     const [row] = await tx
@@ -2831,6 +2875,12 @@ export async function ungroupBooking(
     if (!byId.has(id)) throw new Error('booking is not a member of this visit');
 
     const plan = planGroupSeparate(members, id);
+    await checkAgendaPlacement(
+      tx,
+      ctx.tenantId,
+      plan.rows.filter((placement) => timeChanged(byId.get(placement.id)!, placement)),
+      opts,
+    );
     // The anchor (spec Slice 4 item 1) carries the event's product lines.
     // Detaching it while the container survives hands the lead spot to the
     // next member, so its product lines must follow — see the move below.
@@ -2984,7 +3034,7 @@ export async function addServiceToVisit(
   ctx: CoreCtx,
   bookingId: string,
   eventTypeId: string,
-  opts: { overrideConflicts?: boolean } = {},
+  opts: ClosureConfirmation & { overrideConflicts?: boolean } = {},
 ): Promise<{ groupId: string; booking: { id: string }; members: number }> {
   const row = await withOrgCore(ctx, async (tx) => {
     const [anchor] = await tx
@@ -3051,6 +3101,7 @@ export async function addServiceToVisit(
         kindId: et.kindId ?? anchor.kindId,
         source: 'internal',
         bypassRules: true,
+        confirmedClosureIds: opts.confirmedClosureIds,
       },
       { groupId, seq: newStamp.seq, length: et.length },
       { start: window.start, windowLength },
@@ -3088,6 +3139,7 @@ export async function addServiceToVisit(
       });
       if (conflicts.length) throw new BookingConflictError(conflictMessage(conflicts), conflicts);
     }
+
     return { added, groupId, members: members.length + 1 };
   });
 
@@ -3115,6 +3167,7 @@ export async function addServiceToVisit(
 export async function removeServiceFromVisit(
   ctx: CoreCtx,
   memberId: string,
+  confirmation: ClosureConfirmation = {},
 ): Promise<{ removed: string; groupId: string | null; destroyed: boolean }> {
   const out = await withOrgCore(ctx, async (tx) => {
     const [row] = await tx
@@ -3148,18 +3201,16 @@ export async function removeServiceFromVisit(
 
     // A cancelled member is not in `members` (CONFLICT_STATUSES only) and must
     // not be dragged into a re-lay either — it keeps whatever window it had.
-    if (rest.length <= 1) {
-      for (const m of rest)
-        await writeGroupMember(
-          tx,
-          ctx,
-          {
-            id: m.id,
-            start: m.startTime,
-            end: new Date(m.startTime.getTime() + groupLengthOf(m) * MS_PER_MIN),
-          },
-          null,
-        );
+    if (rest.length === 1) {
+      const member = rest[0];
+      const placement = {
+        id: member.id,
+        start: member.startTime,
+        end: new Date(+member.startTime + groupLengthOf(member) * MS_PER_MIN),
+      };
+      if (timeChanged(member, placement))
+        await checkAgendaPlacement(tx, ctx.tenantId, [placement], confirmation);
+      await writeGroupMember(tx, ctx, placement, null);
       return { groupId, destroyed: true };
     }
 
@@ -3169,11 +3220,14 @@ export async function removeServiceFromVisit(
       windowStart + MIN_GROUP_WINDOW_MIN * MS_PER_MIN,
       windowEnd - groupLengthOf(row) * MS_PER_MIN,
     );
+    const window = { start: new Date(windowStart), end: new Date(end) };
+    if (rest.some((member) => timeChanged(member, window)))
+      await checkAgendaPlacement(tx, ctx.tenantId, [window], confirmation);
     for (const [seq, m] of rest.entries())
       await writeGroupMember(
         tx,
         ctx,
-        { id: m.id, start: new Date(windowStart), end: new Date(end) },
+        { id: m.id, ...window },
         { groupId, seq, length: groupLengthOf(m) },
       );
     return { groupId, destroyed: false };
@@ -3586,15 +3640,16 @@ async function updateBookingInTx(
   return row;
 }
 
-export type BookingPatch = UpdateBookingInput & {
-  start?: Date;
-  end?: Date;
-  status?: string;
-  /** Land a clashing move anyway — the calendar's "Move anyway". */
-  overrideConflicts?: boolean;
-  /** Custom-column writes committed with this patch (`recordId` = `id`). */
-  properties?: BookingPropertyWrite[];
-} & StatusChangeOpts;
+export type BookingPatch = UpdateBookingInput &
+  ClosureConfirmation & {
+    start?: Date;
+    end?: Date;
+    status?: string;
+    /** Land a clashing move anyway — the calendar's "Move anyway". */
+    overrideConflicts?: boolean;
+    /** Custom-column writes committed with this patch (`recordId` = `id`). */
+    properties?: BookingPropertyWrite[];
+  } & StatusChangeOpts;
 
 /** Apply a complete PATCH in one transaction; failure rolls back every field.
  * Stock accrual release happens only after that transaction commits. */
@@ -3645,6 +3700,7 @@ export async function patchBookingInTx(
       end: patch.end,
       resourceId: patch.resourceId,
       overrideConflicts: patch.overrideConflicts,
+      confirmedClosureIds: patch.confirmedClosureIds,
     });
   }
   const updated = await updateBookingInTx(
@@ -4273,7 +4329,13 @@ async function ticketRefsForBookings(ctx: CoreCtx, ids: string[]): Promise<Booki
           tendered: posPayments.tendered,
         })
         .from(posPayments)
-        .where(and(eq(posPayments.orgId, ctx.tenantId), inArray(posPayments.ticketId, ticketIds)))
+        .where(
+          and(
+            eq(posPayments.orgId, ctx.tenantId),
+            inArray(posPayments.ticketId, ticketIds),
+            paymentArrived,
+          ),
+        )
         .orderBy(asc(posPayments.paidAt)),
       tx
         .select({

@@ -42,6 +42,7 @@ import {
 } from '$server/db/pg-schema/stock';
 import { withOrgCore, withOrgCoreTransaction, type CoreTx } from '$server/db/with-org-core';
 import { recordAuditInTx } from './activity.service';
+import { proposeSoldUnitsInTx, type PlannedUse } from './booking-sold-units';
 import { chargingSaleInTx, liveSaleMarkInTx } from './pos/sale-appointments';
 import {
   BookingTransitionError,
@@ -106,8 +107,17 @@ const itemDisplay = {
   diagramEnabled: stkItems.diagramEnabled,
 };
 
-/** Everything a completion's effect depends on, read from one transaction. */
-async function completionFactsInTx(tx: CoreTx, ctx: CoreCtx, bookingId: string, lock: boolean) {
+/**
+ * Everything a completion's effect depends on, read from one transaction. `planned`:
+ * what the services completed before this one in the same visit will take.
+ */
+async function completionFactsInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  bookingId: string,
+  lock: boolean,
+  planned: readonly PlannedUse[] = [],
+) {
   const orgId = ctx.tenantId;
   if (!UUID.test(bookingId)) return null; // a malformed id must not poison the transaction
   const bookingQuery = tx
@@ -206,11 +216,16 @@ async function completionFactsInTx(tx: CoreTx, ctx: CoreCtx, bookingId: string, 
     }
   }
   const saleMark = await liveSaleMarkInTx(tx, orgId, booking.id);
+  const marks = await readBookingStockMarksInTx(tx, orgId, booking.id);
   const warehouseId = open[0]?.warehouseId ?? (await defaultWarehouseInTx(tx, orgId));
   const checkpoints =
     !saleMark && stockCheckpointsEnabled(orgId)
       ? await bookingStockCheckpointsInTx(tx, orgId, booking.id, open)
       : null;
+  // Rewrites the row quantities, so the revision below binds the proposal to the live sale.
+  const sold = saleMark
+    ? null
+    : await proposeSoldUnitsInTx(tx, ctx, booking, warehouseId, open, defaults, planned);
   const canonical = JSON.stringify([
     REVISION_VERSION,
     orgId,
@@ -244,7 +259,36 @@ async function completionFactsInTx(tx: CoreTx, ctx: CoreCtx, bookingId: string, 
       : null,
   ]);
   const revision = `${REVISION_VERSION}.${createHash('sha256').update(canonical).digest('hex')}`;
-  return { booking, open, defaults, saleMark, warehouseId, checkpoints, revision, pendingBasis };
+  return {
+    booking,
+    open,
+    defaults,
+    saleMark,
+    warehouseId,
+    checkpoints,
+    revision,
+    pendingBasis,
+    sold,
+    entry,
+    /** Completed short or its entry cancelled: `realizeAccrualsInTx` issues nothing more. */
+    stockSettled: Boolean(marks.shortage || marks.cancelled),
+  };
+}
+
+/**
+ * What a service will issue as proposed; none when its movement exists, left with the sale, was
+ * cancelled, or nothing was left for it (its shortage already counts as used).
+ * Recipe rows without a reservation are issued only when the person sees and sends rows.
+ */
+function plannedUse(f: CompletionFacts, withRows: boolean): PlannedUse[] {
+  if (f.entry || f.saleMark || f.stockSettled) return [];
+  const reserved = new Set(f.open.map((a) => a.itemId));
+  return [
+    ...f.open.map((a) => ({ itemId: a.itemId, qty: Number(a.qtyConsumption) })),
+    ...f.defaults
+      .filter((d) => withRows && !reserved.has(d.itemId))
+      .map((d) => ({ itemId: d.itemId, qty: Number(d.qtyPerUnit) })),
+  ].map((row) => ({ bookingId: f.booking.id, ...row }));
 }
 
 /** One owned REPEATABLE READ READ ONLY transaction (same pattern as `withMovementSnapshot`). */
@@ -291,10 +335,21 @@ export type CompletionPreview = NonNullable<Awaited<ReturnType<typeof previewCom
  * The rows the completion dialog shows and the revision that binds them, from
  * one snapshot. `stockRows: false` (stock module off or no stock access) keeps
  * today's visibility: no rows, the revision still binds the hidden facts.
+ * `after`: the services of the visit that `completeBookings` completes before this
+ * one, in that order; one sharing their sale proposes only what they leave.
  */
-export function previewCompletion(ctx: CoreCtx, bookingId: string, opts: { stockRows: boolean }) {
+export function previewCompletion(
+  ctx: CoreCtx,
+  bookingId: string,
+  opts: { stockRows: boolean; after?: readonly string[] },
+) {
   return withCompletionSnapshot(ctx, async (tx) => {
-    const f = await completionFactsInTx(tx, ctx, bookingId, false);
+    const planned: PlannedUse[] = [];
+    for (const id of opts.after ?? []) {
+      const earlier = await completionFactsInTx(tx, ctx, id, false, planned);
+      if (earlier) planned.push(...plannedUse(earlier, opts.stockRows));
+    }
+    const f = await completionFactsInTx(tx, ctx, bookingId, false, planned);
     if (!f) return null;
     const show = opts.stockRows;
     return {
@@ -316,6 +371,8 @@ export function previewCompletion(ctx: CoreCtx, bookingId: string, opts: { stock
         show && !f.saleMark
           ? f.defaults.map((d) => ({ ...displayRow(d), qtyPerUnit: Number(d.qtyPerUnit) }))
           : [],
+      /** Set when the sale changed the proposed quantities: units sold, and what was already used. */
+      sold: show ? f.sold : null,
       ...(show && f.checkpoints ? { checkpoints: f.checkpoints } : {}),
       /** Stock is visible and this service has nothing to deduct: no reservation and no recipe. */
       noRecipe: show && !f.saleMark && !f.open.length && !f.defaults.length,
@@ -388,11 +445,28 @@ export function completeBookings(
     const guard = await lockStockWrite(tx, ctx);
     const facts = new Map<CompleteBookingInput, CompletionFacts | null>();
     // Booking rows in ascending id order, like a sale (`assertLineBookingsInTx`).
-    const byId = [...inputs].sort((a, b) =>
-      a.bookingId.toLowerCase() < b.bookingId.toLowerCase() ? -1 : 1,
-    );
-    for (const input of byId)
-      facts.set(input, await step(input, () => confirmedFactsInTx(tx, ctx, input, visit)));
+    if (visit)
+      await tx
+        .select({ id: schedBookings.id })
+        .from(schedBookings)
+        .where(
+          and(
+            eq(schedBookings.orgId, ctx.tenantId),
+            inArray(
+              schedBookings.id,
+              inputs.map((i) => i.bookingId).filter((id) => UUID.test(id)),
+            ),
+          ),
+        )
+        .orderBy(asc(schedBookings.id))
+        .for('update');
+    // Then in the order the visit was shown: services sharing a sale split its quantity that way.
+    const planned: PlannedUse[] = [];
+    for (const input of inputs) {
+      const f = await step(input, () => confirmedFactsInTx(tx, ctx, input, visit, planned));
+      facts.set(input, f);
+      if (f) planned.push(...plannedUse(f, input.lines != null));
+    }
     const results: (RealizeResult | null)[] = [];
     for (const input of inputs) {
       const f = facts.get(input);
@@ -412,8 +486,9 @@ async function confirmedFactsInTx(
   ctx: CoreCtx,
   input: CompleteBookingInput,
   visit: boolean,
+  planned: readonly PlannedUse[],
 ): Promise<CompletionFacts | null> {
-  const f = await completionFactsInTx(tx, ctx, input.bookingId, true);
+  const f = await completionFactsInTx(tx, ctx, input.bookingId, true, planned);
   if (!f) {
     if (visit) throw new CompletionStaleError();
     return null;
@@ -450,12 +525,15 @@ async function completeConfirmedInTx(
     sourceId: booking.id,
     lines:
       input.lines ??
-      (f.pendingBasis
-        ? f.open.map((row) => ({
-            itemId: row.itemId,
-            qty: Number(row.qty),
-            qtyConsumption: Number(row.qtyConsumption),
-          }))
+      // "As proposed" (an agent, or a caller who cannot see stock): the rows the preview shows.
+      (f.pendingBasis || (f.sold && f.open.length)
+        ? f.open
+            .map((row) => ({
+              itemId: row.itemId,
+              qty: Number(row.qty),
+              qtyConsumption: Number(row.qtyConsumption),
+            }))
+            .filter((l) => !f.sold || l.qty > 0)
         : null),
     ...(input.expectedCheckpointItems
       ? { expectedCheckpointItems: input.expectedCheckpointItems }

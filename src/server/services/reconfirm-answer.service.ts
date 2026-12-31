@@ -10,6 +10,8 @@
  * Never log message text or phone numbers; ids and error names only.
  */
 import { sql } from 'drizzle-orm';
+import * as m from '$lib/paraglide/messages';
+import { BookingClosedError } from '$server/scheduling/booking-closures';
 import { withOrgCore } from '$server/db/with-org-core';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import {
@@ -62,6 +64,7 @@ interface AnswerCase {
   offered_slots: Array<{ start: string; resourceId: string }>;
   since: string;
   start_time: string;
+  end_time?: string;
   status: string;
   group_id: string | null;
   event_type_id: string;
@@ -119,7 +122,7 @@ export async function acceptOfferedSlot(
   pick: number,
   inboundAt: Date,
   summary: string | null = null,
-): Promise<'rescheduled' | 'slot_taken'> {
+): Promise<'rescheduled' | 'slot_taken' | 'agenda_closed'> {
   try {
     return await withOrgCore(ctx, async (tx) => {
       const c = rows(
@@ -175,6 +178,7 @@ export async function acceptOfferedSlot(
       return 'rescheduled' as const;
     });
   } catch (e) {
+    if (e instanceof BookingClosedError) return 'agenda_closed';
     if (
       e instanceof SlotUnavailableError ||
       e instanceof BookingConflictError ||
@@ -201,7 +205,7 @@ export async function advanceAnswers(ctx: CoreCtx, now: Date, cap = 25): Promise
     await withOrgCore(ctx, (tx) =>
       tx.execute(sql`
         select c.id, c.booking_id, c.agent_state, c.channel, c.account_id, c.recipient, c.opened_at,
-               c.offered_slots, b.start_time, b.status, b.metadata->>'groupId' as group_id,
+               c.offered_slots, b.start_time, b.end_time, b.status, b.metadata->>'groupId' as group_id,
                b.event_type_id, b.resource_id, b.updated_at, b.attendee_name,
                et.title as service_title, r.name as staff_name, r.timezone,
                greatest(coalesce(c.last_inbound_at, c.opened_at),
@@ -367,8 +371,17 @@ async function handleAnswer(
         }),
         now,
       );
-    } else if (await settle(ctx, c, 'wants_other_date', newest, { summary }))
-      await close('wants_other_date');
+    } else if (await settle(ctx, c, 'wants_other_date', newest, { summary })) {
+      if (r === 'agenda_closed')
+        await sendAgentMessage(
+          ctx,
+          msgCtx,
+          'closing',
+          m.sched_agenda_closed_client({}, { languageTag: config.locale === 'en' ? 'en' : 'es' }),
+          now,
+        );
+      else await close('wants_other_date');
+    }
     return;
   }
   if (c.agent_state === 'offered') {
@@ -385,6 +398,7 @@ async function handleAnswer(
           now,
           pinnedResourceId: c.resource_id,
           excludeBookingId: c.booking_id,
+          existingVisitLength: c.end_time ? (+new Date(c.end_time) - +start) / 60_000 : undefined,
         })
       : null;
     const picked = found ? pickOfferSlots(found.slots, ans.partOfDay, c.timezone, 3, now) : [];

@@ -3,6 +3,7 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import type postgres from 'postgres';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
+const access = vi.hoisted(() => ({ stock: true }));
 // Cache layers are network clients; the native fixture has none.
 vi.mock('@minion-stack/cache', () => ({
   cached: (_key: unknown, _opts: unknown, fn: () => unknown) => fn(),
@@ -19,8 +20,15 @@ vi.mock('$server/auth/core-ctx', () => ({
 vi.mock('$server/auth/scheduling-read', () => ({
   requireSchedulingRead: async (locals: { ctx: unknown }) => locals.ctx,
 }));
+vi.mock('../../routes/api/gateway/_shared/action-auth', () => ({
+  requireAssistantCapability: async (locals: { ctx: { profileId: string } }) => ({
+    ctx: locals.ctx,
+    principalId: locals.ctx.profileId,
+    capabilities: { can: () => access.stock },
+  }),
+  agentActor: async (id: string) => ({ id, name: 'Agent' }),
+}));
 vi.mock('$server/services/modules.service', () => ({ isModuleEnabled: async () => true }));
-const access = vi.hoisted(() => ({ stock: true }));
 vi.mock('$server/services/rbac.service', () => ({
   hasOrgCapability: async () => access.stock,
   shouldMaskSensitive: async () => false,
@@ -33,6 +41,7 @@ import { plainQty } from './stock-shortage';
 import * as scheduling from '../../routes/api/scheduling/bookings/[id]/complete/+server';
 import * as pos from '../../routes/api/pos/appointments/[id]/complete/+server';
 import * as shortages from '../../routes/api/stock/shortages/[bookingId]/+server';
+import * as gateway from '../../routes/api/gateway/actions/booking-complete/+server';
 import * as bookingRoute from '../../routes/api/scheduling/bookings/[id]/+server';
 import * as listRoute from '../../routes/api/scheduling/bookings/+server';
 import * as notesRoute from '../../routes/api/scheduling/bookings/[id]/notes/+server';
@@ -156,9 +165,11 @@ function event(
   method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
   body?: unknown,
   ctx: CoreCtx = w.ctx,
+  query = '',
 ) {
   return {
     locals: { user: { id: 'u1', displayName: 'Staff' }, ctx },
+    url: new URL(`http://hub.test/complete${query}`),
     params: { id: w.booking },
     request: new Request('http://hub.test/complete', {
       method,
@@ -170,15 +181,17 @@ function event(
 }
 
 /** What the dialog shows: the route preview when it exists (null on a build without one). */
-async function preview(w: World, route: Route = scheduling as Route) {
+async function preview(w: World, route: Route = scheduling as Route, after: string[] = []) {
   if (!route.GET) return null;
-  const res = await route.GET(event(w, 'GET'));
+  const query = after.length ? `?after=${after.join(',')}` : '';
+  const res = await route.GET(event(w, 'GET', undefined, w.ctx, query));
   expect(res.status).toBe(200);
   return (await res.json()) as {
     completionRevision: string;
     productId: string;
     noRecipe: boolean;
-    accruals: { itemId: string; qtyConsumption: number }[];
+    accruals: { itemId: string; qty: number; qtyConsumption: number }[];
+    sold: { units: number; usedElsewhere: Record<string, number> } | null;
   };
 }
 
@@ -461,7 +474,7 @@ const binQty = async (w: World) =>
   );
 
 /** A submitted sale whose service line charges the booking (`linked` false: a bundle line). */
-async function chargeOnSale(w: World, linked = true) {
+async function chargeOnSale(w: World, linked = true, qty = 1) {
   const [shift] =
     await owner`insert into public.pos_shifts(org_id,status,opened_by) values (${w.org},'open',${w.boss}) returning id`;
   const [ticket] =
@@ -469,7 +482,7 @@ async function chargeOnSale(w: World, linked = true) {
       values (${w.org}, 'POS-U-1', ${shift!.id}, 1150, 1150, ${w.boss}) returning id, human_id`;
   const [line] =
     await owner`insert into public.pos_ticket_lines(org_id,ticket_id,kind,fin_product_id,booking_id,description,qty,unit_price,total)
-      values (${w.org}, ${ticket!.id}, 'service', ${w.PA}, ${linked ? w.booking : null}, 'Lips A', 1, 1150, 1150) returning id`;
+      values (${w.org}, ${ticket!.id}, 'service', ${w.PA}, ${linked ? w.booking : null}, 'Lips A', ${qty}, 1150, ${1150 * qty}) returning id`;
   return {
     ticketId: String(ticket!.id),
     humanId: String(ticket!.human_id),
@@ -1051,6 +1064,238 @@ describe('a service short of a supply against PostgreSQL', () => {
   });
 });
 
+describe('a completion proposes the quantity sold against PostgreSQL', () => {
+  /** Another appointment of the same client for the same service, optionally tied to a sale line. */
+  async function sibling(w: World, lineId: string | null): Promise<World> {
+    const [b] =
+      await owner`insert into public.sched_bookings(org_id,uid,event_type_id,resource_id,start_time,end_time,status,title,product_id,metadata)
+        select org_id, ${randomUUID()}, event_type_id, resource_id, now() + interval '1 day', now() + interval '25 hours', 'accepted', 'Lips A again', product_id,
+          ${owner.json(lineId ? { followUpOf: { lineId } } : {})}
+        from public.sched_bookings where id = ${w.booking} returning id`;
+    const booking = String(b!.id);
+    await accrueConsumption(w.ctx, { source: 'booking', sourceId: booking, finProductId: w.PA });
+    return { ...w, booking };
+  }
+  const proposed = async (w: World, route?: Route) => {
+    const p = await preview(w, route);
+    return { n: p?.accruals.map((a) => a.qtyConsumption), sold: p?.sold };
+  };
+  const confirmAs = async (w: World, qty: number) => {
+    const p = await preview(w);
+    const lines = qty > 0 ? [{ itemId: w.A, qty, qtyConsumption: qty }] : [];
+    const res = await scheduling.POST(
+      event(w, 'POST', { completionRevision: p?.completionRevision, lines }),
+    );
+    expect(res.status).toBe(200);
+  };
+  const askGateway = (w: World, body: object) =>
+    gateway.POST({
+      ...(event(w, 'POST', { bookingId: w.booking, ...body }) as object),
+      url: new URL('http://hub.test/api/gateway/actions/booking-complete'),
+    } as never);
+
+  it('created, charged with quantity 2, completed: every entry point proposes 2 and issues 2 once', async () => {
+    const w = await world();
+    expect(await proposed(w)).toEqual({ n: [1], sold: null }); // never charged: as before
+    const before = await preview(w);
+    await chargeOnSale(w, true, 2);
+    const want = { n: [2], sold: { units: 2, usedElsewhere: {} } };
+    expect(await proposed(w)).toEqual(want);
+    expect(await proposed(w, pos as Route)).toEqual(want);
+    // The window opened before the charge showed 1: it cannot complete on that.
+    const old = await scheduling.POST(
+      event(w, 'POST', { completionRevision: before?.completionRevision, lines: null }),
+    );
+    expect(old.status).toBe(409);
+    // The agent confirms without lines: "as proposed".
+    const asked = (await (await askGateway(w, { confirm: false })).json()) as {
+      preview: { completionRevision: string; accruals: { qtyConsumption: number }[] };
+    };
+    expect(asked.preview.accruals.map((a) => a.qtyConsumption)).toEqual([2]);
+    const done = await askGateway(w, {
+      confirm: true,
+      completionRevision: asked.preview.completionRevision,
+    });
+    expect(done.status).toBe(200);
+    expect(await facts(w)).toMatchObject({ entries: ['submitted'], ledger: [[w.A, -2]] });
+    expect(await binQty(w)).toBe(3);
+  });
+
+  it('two sold, one used per visit: the follow-up of that sale proposes only what is left', async () => {
+    const w = await world();
+    const sale = await chargeOnSale(w, true, 2);
+    const again = await sibling(w, sale.lineId);
+    expect((await proposed(again)).n).toEqual([2]); // both still unused
+    await confirmAs(w, 1); // staff correct the first visit to the one syringe used
+    expect(await proposed(again)).toEqual({
+      n: [1],
+      sold: { units: 2, usedElsewhere: { [w.A]: 1 } },
+    });
+    await confirmAs(again, 1);
+    expect(await binQty(w)).toBe(3);
+    const third = await sibling(w, sale.lineId);
+    expect((await proposed(third)).n).toEqual([0]);
+    // Confirming "as proposed" issues nothing more.
+    const p = await preview(third);
+    await scheduling.POST(event(third, 'POST', { completionRevision: p?.completionRevision }));
+    expect((await facts(third)).entries).toEqual([]);
+    expect(await binQty(w)).toBe(3);
+  });
+
+  it('a follow-up of a sale whose supplies left with it proposes nothing more', async () => {
+    const w = await world();
+    // A bundle charged without an appointment issues at the sale (spec 133).
+    await owner`insert into public.fin_product_components(org_id,bundle_product_id,child_product_id,qty)
+      values (${w.org}, ${w.PA}, ${w.PB}, 1)`;
+    const sale = await chargeOnSale(w, false, 2);
+    const e = await createEntry(
+      w.ctx,
+      { type: 'issue', lines: [{ itemId: w.A, qty: 2, fromWarehouseId: w.wh }] },
+      actor(w.boss),
+    );
+    await submitEntry(w.ctx, e.id, actor(w.boss));
+    await owner`update public.pos_tickets set stock_entry_id = ${e.id} where id = ${sale.ticketId}`;
+    expect(await proposed(await sibling(w, sale.lineId))).toEqual({
+      n: [0],
+      sold: { units: 2, usedElsewhere: { [w.A]: 2 } },
+    });
+  });
+
+  it('undoing the other visit gives its units back to the proposal', async () => {
+    const w = await world();
+    const sale = await chargeOnSale(w, true, 2);
+    const again = await sibling(w, sale.lineId);
+    await confirmAs(again, 1);
+    expect((await proposed(w)).n).toEqual([1]);
+    expect((await scheduling.DELETE(event(again, 'DELETE'))).status).toBe(200);
+    expect((await proposed(w)).n).toEqual([2]);
+  });
+
+  it('units on a visit whose movement is still a draft count as used, once', async () => {
+    const w = await world();
+    const sale = await chargeOnSale(w, true, 2);
+    const again = await sibling(w, sale.lineId);
+    const stock = (qty: number) =>
+      owner`update public.stk_bins set qty = ${qty} where org_id = ${w.org} and item_id = ${w.A}`;
+    const oneLeft = { n: [1], sold: { units: 2, usedElsewhere: { [w.A]: 1 } } };
+    await stock(0);
+    await confirmAs(again, 1);
+    expect(await proposed(w)).toEqual(oneLeft);
+    // Undone, the draft no longer counts.
+    expect((await scheduling.DELETE(event(again, 'DELETE'))).status).toBe(200);
+    expect((await proposed(w)).n).toEqual([2]);
+    // A draft left by an earlier version still waits for stock.
+    await owner`update public.sched_bookings set status = 'completed' where id = ${w.booking}`;
+    await createEntry(
+      w.ctx,
+      {
+        type: 'issue',
+        lines: [{ itemId: w.A, qty: 1, fromWarehouseId: w.wh }],
+        metadata: { source: 'booking', sourceId: w.booking },
+      },
+      actor(w.boss),
+    );
+    expect(await proposed(again)).toEqual(oneLeft);
+    await stock(10);
+    await confirmAs(again, 1);
+    const p = await preview(w);
+    const retry = await scheduling.POST(
+      event(w, 'POST', { completionRevision: p?.completionRevision }),
+    );
+    expect(retry.status).toBe(200);
+    expect(await binQty(w)).toBe(8);
+    // Posting the draft did not count it a second time.
+    expect((await proposed(again)).sold).toEqual(oneLeft.sold);
+    expect((await proposed(await sibling(w, sale.lineId))).sold?.usedElsewhere).toEqual({
+      [w.A]: 2,
+    });
+  });
+
+  it.each([
+    ['part of it was left', 1, 5],
+    ['nothing was left', 1, 0],
+    ['nothing was left, 10 per service from a box of 300', 300, 0],
+  ])('what a short visit is missing counts as used, once: %s', async (_case, unitsPerBox, left) => {
+    const w = await world();
+    const perUnit = unitsPerBox === 300 ? 10 : 6;
+    await owner`update public.stk_items set units_per_stock_uom = ${unitsPerBox}, consumption_uom = 'u' where id = ${w.A}`;
+    await owner`update public.stk_consumption set qty_per_unit = ${perUnit} where org_id = ${w.org} and fin_product_id = ${w.PA}`;
+    await owner`update public.stk_bins set qty = ${left} where org_id = ${w.org} and item_id = ${w.A}`;
+    await accrueConsumption(w.ctx, { source: 'booking', sourceId: w.booking, finProductId: w.PA });
+    const sale = await chargeOnSale(w, true, 2);
+    const again = await sibling(w, sale.lineId);
+    await confirmAs(w, perUnit);
+    expect(await flag(w)).not.toBeNull();
+    const oneLeft = { units: 2, usedElsewhere: { [w.A]: perUnit } };
+    expect(await proposed(again)).toEqual({ n: [perUnit], sold: oneLeft });
+    // Named as an earlier service of the same visit, it still counts once.
+    expect((await preview(again, undefined, [w.booking]))?.sold).toEqual(oneLeft);
+    expect((await scheduling.DELETE(event(w, 'DELETE'))).status).toBe(200);
+    expect((await proposed(again)).n).toEqual([2 * perUnit]);
+  });
+
+  it.each([
+    ['0.125 per service', 0.125, 1],
+    ['10 per service from a box of 300', 10, 300],
+  ])('small quantities keep their exact remainder: %s', async (_case, perUnit, unitsPerBox) => {
+    const w = await world();
+    await owner`update public.stk_items set units_per_stock_uom = ${unitsPerBox}, consumption_uom = 'u' where id = ${w.A}`;
+    await owner`update public.stk_consumption set qty_per_unit = ${perUnit} where org_id = ${w.org} and fin_product_id = ${w.PA}`;
+    await accrueConsumption(w.ctx, { source: 'booking', sourceId: w.booking, finProductId: w.PA });
+    const sale = await chargeOnSale(w, true, 2);
+    const again = await sibling(w, sale.lineId);
+    await confirmAs(w, perUnit);
+    expect(await proposed(again)).toEqual({
+      n: [perUnit],
+      sold: { units: 2, usedElsewhere: { [w.A]: perUnit } },
+    });
+  });
+
+  it('an edited sale is followed; a void sale, another service, an instalment or a package session is not', async () => {
+    const w = await world();
+    const { ticketId, lineId } = await chargeOnSale(w, true, 2);
+    const set = (patch: postgres.Row) =>
+      owner`update public.pos_ticket_lines set ${owner(patch)} where id = ${lineId}`;
+    const today = { n: [1], sold: null };
+    await set({ qty: 3 });
+    expect((await proposed(w)).n).toEqual([3]);
+    await set({ qty: 1 });
+    expect(await proposed(w)).toEqual(today);
+    await set({ qty: 2, fin_product_id: w.PB });
+    expect(await proposed(w)).toEqual(today);
+    await set({ fin_product_id: w.PA, plan_id: randomUUID() });
+    expect(await proposed(w)).toEqual(today);
+    await set({ plan_id: null, redemption_id: randomUUID() });
+    expect(await proposed(w)).toEqual(today);
+    await set({ redemption_id: null });
+    expect((await proposed(w)).n).toEqual([2]);
+    await owner`update public.pos_tickets set status = 'void' where id = ${ticketId}`;
+    expect(await proposed(w)).toEqual(today);
+  });
+
+  it('a reservation already at the sold quantity, or set by hand, is not multiplied', async () => {
+    const w = await world();
+    const reserve = (qtyConsumption: number) =>
+      accrueConsumption(w.ctx, {
+        source: 'booking',
+        sourceId: w.booking,
+        finProductId: w.PA,
+        lines: [{ itemId: w.A, qtyConsumption }],
+      });
+    await chargeOnSale(w, true, 2);
+    await reserve(2); // what scheduling a sold line already reserves
+    expect((await proposed(w)).n).toEqual([2]);
+    await reserve(0.5);
+    expect(await proposed(w)).toEqual({ n: [0.5], sold: { units: 2, usedElsewhere: {} } });
+  });
+
+  it('an untied second appointment keeps its own default', async () => {
+    const w = await world();
+    await chargeOnSale(w, true, 2);
+    expect(await proposed(await sibling(w, null))).toEqual({ n: [1], sold: null });
+  });
+});
+
 /** Three services of one visit: A, then B, then A again (two services share item A). */
 async function visitWorld() {
   const w = await world();
@@ -1080,8 +1325,8 @@ type Service = {
 /** What the dialog sends for these services after reading each one. */
 async function servicesOf(w: Visit, ids: readonly string[] = w.ids): Promise<Service[]> {
   return Promise.all(
-    ids.map(async (id) => {
-      const p = await preview({ ...w, booking: id });
+    ids.map(async (id, i) => {
+      const p = await preview({ ...w, booking: id }, undefined, ids.slice(0, i));
       return {
         bookingId: id,
         completionRevision: p?.completionRevision,
@@ -1345,5 +1590,99 @@ describe('complete a whole visit against PostgreSQL', () => {
     expect(await visitFacts(w)).toEqual(before);
     expect((await complete()).status).toBe(200);
     expect((await visitFacts(w)).map((f) => f.status)).toEqual(w.ids.map(() => 'completed'));
+  });
+
+  /** The first service is charged with `qty`; the third is a follow-up of that same sale line. */
+  async function sharedSale(qty: number) {
+    const w = await visitWorld();
+    const { lineId } = await chargeOnSale(w, true, qty);
+    await owner`update public.sched_bookings
+      set metadata = metadata || ${owner.json({ followUpOf: { lineId } })} where id = ${w.ids[2]}`;
+    return w;
+  }
+  /** Zero rows are dropped by the dialog. */
+  const confirmed = (services: Service[]) =>
+    services.map((s) => ({ ...s, lines: s.lines?.filter((l) => l.qty > 0) ?? null }));
+
+  it.each([
+    ['2 sold, rows confirmed', 2, false, false],
+    ['2 sold, as proposed without rows', 2, true, false],
+    ['2 sold, the follow-up first', 2, false, true],
+    ['1 sold, as proposed without rows', 1, true, false],
+  ])('services sharing one sale deduct it once: %s', async (_case, qty, bare, followUpFirst) => {
+    const w = await sharedSale(qty);
+    const ids = followUpFirst ? w.ids.toReversed() : w.ids;
+    const services = await servicesOf(w, ids);
+    expect(services.map((s) => s.lines?.map((l) => l.qty))).toEqual([[qty], [1], [0]]);
+    const res = await postVisit(
+      w,
+      bare ? services.map((s) => ({ ...s, lines: null })) : confirmed(services),
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ stockWarning: null });
+    const all = await visitFacts(w);
+    expect(all.map((f) => [f.status, f.openItems])).toEqual(w.ids.map(() => ['completed', []]));
+    expect(await binQty(w)).toBe(5 - qty);
+  });
+
+  it.each([
+    ['the first service first', false],
+    ['the follow-up first', true],
+  ])('a follow-up charged by its own line keeps its own unit: %s', async (_case, followUpFirst) => {
+    const w = await sharedSale(2);
+    await owner`insert into public.pos_ticket_lines(org_id,ticket_id,kind,fin_product_id,booking_id,description,qty,unit_price,total)
+      select org_id, ticket_id, kind, fin_product_id, ${w.ids[2]}, 'Lips A again', 1, unit_price, unit_price
+      from public.pos_ticket_lines where booking_id = ${w.ids[0]}`;
+    const ids = followUpFirst ? w.ids.toReversed() : w.ids;
+    const res = await postVisit(w, confirmed(await servicesOf(w, ids)));
+    expect(res.status).toBe(200);
+    expect(await binQty(w)).toBe(2); // 5 - 3 sold
+  });
+
+  it.each([
+    ['the first service first', false],
+    ['the follow-up first', true],
+  ])(
+    'a service without a reservation, confirmed without rows, leaves its units to the follow-up: %s',
+    async (_case, followUpFirst) => {
+      const w = await sharedSale(2);
+      await owner`delete from public.stk_accruals where source_id = ${w.ids[0]}`;
+      const ids = followUpFirst ? w.ids.toReversed() : w.ids;
+      access.stock = false; // this person sees no rows, so none are sent
+      try {
+        const services = await servicesOf(w, ids);
+        expect(services.map((s) => s.lines)).toEqual([null, null, null]);
+        expect((await postVisit(w, services)).status).toBe(200);
+      } finally {
+        access.stock = true;
+      }
+      expect(await binQty(w)).toBe(3); // 5 - 2 sold
+    },
+  );
+
+  it('fewer on the shelf than sold: the visit completes, names the service and proposes no more', async () => {
+    const w = await sharedSale(2);
+    await owner`update public.stk_bins set qty = 1 where org_id = ${w.org} and item_id = ${w.A}`;
+    const res = await postVisit(w, confirmed(await servicesOf(w)));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      stockWarnings: [
+        {
+          bookingId: w.ids[0],
+          code: 'negative_stock',
+          items: [{ needed: 2, left: 1, deducted: 1, missing: 1 }],
+        },
+      ],
+    });
+    expect((await visitFacts(w)).map((f) => [f.status, f.entries])).toEqual([
+      ['completed', ['submitted']],
+      ['completed', ['submitted']],
+      ['completed', []],
+    ]);
+    // Both units are counted once, not again as a service still to complete.
+    expect((await preview({ ...w, booking: w.ids[2] }, undefined, [w.ids[0]]))?.sold).toEqual({
+      units: 2,
+      usedElsewhere: { [w.A]: 2 },
+    });
   });
 });
