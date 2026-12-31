@@ -872,7 +872,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
   'qa-native': [
     {
       file: 'src/server/services/stock-work-recovery.sql.integration.test.ts',
-      minimumAssertions: 56,
+      minimumAssertions: 61,
       requiredBehaviors: [
         'prospective stock recovery committed booking intent recovers from a fresh process without a user retry',
         'prospective stock recovery QA stock receipt seeds twice with native JSON object typing and no runnable job',
@@ -896,6 +896,11 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'prospective stock recovery voiding a sale that posted part of its stock closes its work once that part is returned',
         'prospective stock recovery voiding keeps the stock work open while the issue of the sale is still posted',
         'prospective stock recovery voiding closes the work after it returns an issue the sale did not name',
+        'prospective stock recovery the scheduled run finishes a sale whose stock step failed, once, also when two runs overlap',
+        'prospective stock recovery the scheduled run ends leftover jobs of settled, replaced and missing work without moving stock',
+        'prospective stock recovery the scheduled run reaches a stock job behind 25 older jobs of another type and leaves those alone',
+        'prospective stock recovery the scheduled run reports a failed stock job, and finishes it in a later run',
+        'prospective stock recovery the scheduled run reports work that a stock rule refuses, and leaves it for a person',
         'prospective stock recovery voiding a sale before its stock job runs leaves nothing for the job to do',
         'prospective stock recovery the operator files list every stuck row and close only voided sales with no posted stock',
         'prospective stock recovery a void that fails at the stock reversal changes nothing, and succeeds when sent again',

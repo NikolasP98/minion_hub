@@ -16,8 +16,9 @@ import '$server/services/stock-work-jobs.service';
 
 /**
  * GET /api/jobs/tick — cron entrypoint for the GLOBAL background-job runtime.
- * Bearer $CRON_SECRET. Advances every resumable bg_jobs row within a budget so
- * long-running work (group chat, future jobs) survives navigation. Also runs
+ * Bearer $CRON_SECRET. The scheduled call finishes stock work (`booking_stock`)
+ * that a sale or booking saved and could not do at once; `?jobs=1` advances every
+ * resumable bg_jobs row. Both work within a budget. Also runs
  * the inbox evaluator (spec 2026-10-10-hub-inbox-notifications-reminders
  * Slice 2) — a per-org sweep, not a bg_jobs row, so it runs independently of
  * `runTick` and never lets one org's failure affect another's or the job
@@ -41,14 +42,14 @@ import '$server/services/stock-work-jobs.service';
 export const GET: RequestHandler = async ({ request }) => {
   const secret = env.CRON_SECRET;
   if (!secret || request.headers.get('authorization') !== `Bearer ${secret}`) throw error(401);
-  // A caller without ?jobs=1 must NOT advance bg_jobs: a Vercel cron that did on
-  // 2026-10-11 revived months of dormant brain-corpus jobs whose
-  // knowledge_documents writes saturated Postgres and timed out every login.
-  // bg_jobs advance only when a caller opts in (the netcup crontab tick).
+  // A caller without ?jobs=1, like the netcup crontab, advances stock jobs only. A
+  // Vercel cron that advanced every type on 2026-10-11 revived months of dormant
+  // brain-corpus jobs whose knowledge_documents writes saturated Postgres and timed
+  // out every login. Add a type here only after checking its waiting rows.
   const res =
     new URL(request.url).searchParams.get('jobs') === '1'
       ? await runTick(50_000)
-      : { advanced: 0, skipped: 'bg_jobs' as const };
+      : await runStockJobs();
   let inbox: Awaited<ReturnType<typeof evaluateInboxRules>> | { error: string };
   try {
     inbox = await evaluateInboxRules();
@@ -82,6 +83,17 @@ export const GET: RequestHandler = async ({ request }) => {
   if (!hasError(body)) await pingHeartbeat();
   return json(body);
 };
+
+// A failure is an `error` in the answer, so the heartbeat stays silent for that run.
+async function runStockJobs() {
+  try {
+    const { advanced, failed } = await runTick(50_000, ['booking_stock']);
+    return { advanced, ...(failed ? { failed, error: 'stock_jobs_failed' } : {}) };
+  } catch (err) {
+    console.error('[jobs/tick] stock jobs failed', err instanceof Error ? err.name : 'error');
+    return { advanced: 0, error: 'stock_jobs_failed' };
+  }
+}
 
 // True when any result, at any depth, carries a non-null `error` (sweep or per-org).
 function hasError(value: unknown): boolean {
