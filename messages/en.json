@@ -8468,5 +8468,7 @@
   "custom_pages_dataset_forbidden": "Your role cannot read this dataset.",
   "custom_pages_retry": "Retry",
   "custom_pages_count": "Showing {shown} of {loaded} loaded rows.",
-  "custom_pages_limited": "This result is capped. Filters apply only to the loaded rows."
+  "custom_pages_limited": "This result is capped. Filters apply only to the loaded rows.",
+  "crm_source_website_form": "Website form",
+  "crm_source_booking": "Booking"
 }

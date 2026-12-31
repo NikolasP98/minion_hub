@@ -8468,5 +8468,7 @@
   "custom_pages_dataset_forbidden": "Tu rol no puede leer este conjunto de datos.",
   "custom_pages_retry": "Reintentar",
   "custom_pages_count": "Mostrando {shown} de {loaded} filas cargadas.",
-  "custom_pages_limited": "El resultado tiene un límite. Los filtros solo se aplican a las filas cargadas."
+  "custom_pages_limited": "El resultado tiene un límite. Los filtros solo se aplican a las filas cargadas.",
+  "crm_source_website_form": "Formulario del sitio web",
+  "crm_source_booking": "Reserva"
 }

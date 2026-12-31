@@ -168,7 +168,7 @@ describe('marketing contact intake against disposable PostgreSQL', () => {
           company: firstLead.company,
         },
         kind: 'note',
-        body: expect.stringContaining(firstLead.message),
+        body: `Envío del formulario de contacto del sitio web (sin verificar)\n\n${firstLead.message}`,
         data: { source: 'site_contact_form' },
       },
     ]);
@@ -190,6 +190,12 @@ describe('marketing contact intake against disposable PostgreSQL', () => {
       message: 'One follow-up.',
     };
     await expectSaved(await submit({ ...firstLead, email, phone: '' }));
+    const oldNote = 'Contact form submission from the website (unverified)';
+    await client.query(
+      `update crm_activities set body = $1 where contact_id =
+        (select id from crm_contacts where org_id = $2 and custom_fields->>'email' = $3)`,
+      [oldNote, org, email],
+    );
     await expectSaved(
       await submit({
         ...firstLead,
@@ -221,9 +227,15 @@ describe('marketing contact intake against disposable PostgreSQL', () => {
       [org, email, '%' + followUp.message + '%'],
     );
     expect(notes).toHaveLength(1);
-    expect(notes[0].body).toContain('Submitted name: ' + followUp.name);
-    expect(notes[0].body).toContain('Submitted phone: ' + followUp.phone);
-    expect(notes[0].body).toContain('Submitted company: ' + followUp.company);
+    const previous = await client.query<{ body: string }>(
+      `select a.body from crm_activities a join crm_contacts c on c.id = a.contact_id
+       where c.org_id = $1 and c.custom_fields->>'email' = $2 and a.body = $3`,
+      [org, email, oldNote],
+    );
+    expect(previous.rows).toEqual([{ body: oldNote }]);
+    expect(notes[0].body).toContain('Nombre enviado: ' + followUp.name);
+    expect(notes[0].body).toContain('Teléfono enviado: ' + followUp.phone);
+    expect(notes[0].body).toContain('Empresa enviada: ' + followUp.company);
   });
 
   it('preserves the full established contact row and its identities on an email match', async () => {

@@ -115,11 +115,11 @@ export async function saveSiteLead(orgId: string, lead: SiteLead): Promise<boole
       }
     }
 
-    const label = 'Contact form submission from the website (unverified)';
-    const submittedName = created ? '' : `Submitted name: ${lead.name}`;
+    const label = 'Envío del formulario de contacto del sitio web (sin verificar)';
+    const submittedName = created ? '' : `Nombre enviado: ${lead.name}`;
     const submittedPhone =
-      lead.phone && (!created || !phone) ? `Submitted phone: ${lead.phone}` : '';
-    const submittedCompany = !created && lead.company ? `Submitted company: ${lead.company}` : '';
+      lead.phone && (!created || !phone) ? `Teléfono enviado: ${lead.phone}` : '';
+    const submittedCompany = !created && lead.company ? `Empresa enviada: ${lead.company}` : '';
     const [activity] = await tx
       .insert(crmActivities)
       .values({
