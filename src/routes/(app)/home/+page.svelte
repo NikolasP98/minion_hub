@@ -409,14 +409,23 @@
 
   const feedScope = $derived.by(() => {
     const host = getActiveHost();
-    return JSON.stringify([page.data.user?.id ?? '', page.data.activeOrgId ?? '', host?.id ?? '', host?.url ?? '']);
+    return JSON.stringify([
+      page.data.user?.id ?? '',
+      page.data.activeOrgId ?? '',
+      host?.id ?? '',
+      host?.url ?? '',
+    ]);
   });
   let displayedFeedScope: string | undefined;
 
   async function loadFeed() {
     const owner = captureGatewaySessionOwner();
     const scope = feedScope;
-    if (!owner || scope !== JSON.stringify([owner.actorId, owner.orgId, owner.hostId, owner.hostUrl])) return;
+    if (
+      !owner ||
+      scope !== JSON.stringify([owner.actorId, owner.orgId, owner.hostId, owner.hostUrl])
+    )
+      return;
     const request = ++feedRequest;
     const current = () => request === feedRequest && scope === feedScope && owner.current();
     loading = true;
@@ -453,7 +462,9 @@
     }
     loading = false;
     if (owner) untrack(() => void loadFeed());
-    return () => { feedRequest++; };
+    return () => {
+      feedRequest++;
+    };
   });
 
   // Hydrate the notes/todos panel from localStorage (idempotent).

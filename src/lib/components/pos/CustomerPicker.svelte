@@ -94,7 +94,9 @@
     void orgId;
     retireSelection();
   });
-  onDestroy(() => { selectionGeneration++; });
+  onDestroy(() => {
+    selectionGeneration++;
+  });
   const canViewCrm = $derived(canAct('crm', 'view'));
 
   $effect(() => {
