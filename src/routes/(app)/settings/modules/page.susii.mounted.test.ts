@@ -24,7 +24,10 @@ vi.mock('$lib/state/plugin-nav.svelte', () => ({
 }));
 
 type Data = ComponentProps<typeof Page>['data'];
-const data = (enabled: boolean) => ({ modules: { finances: true, susii: enabled } }) as Data;
+const data = (enabled: boolean) => {
+  const fixture: Pick<Data, 'modules'> = { modules: { finances: true, susii: enabled } };
+  return fixture as unknown as Data;
+};
 const toggle = () => screen.getByRole<HTMLButtonElement>('switch', { name: m.fin_susii_title() });
 const fetcher = vi.fn();
 beforeEach(() => {
