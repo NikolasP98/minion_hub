@@ -1050,6 +1050,8 @@ function appendExactLeg(
     throw new StockError('exact stock basis missing', 'cost_projection_conflict');
   const qty = stockDecimal(before.qty),
     rate = stockDecimal(before.rate);
+  // TODO(handoff): no tolerance here, so a bin corrected at 0.19999999999999998 refuses an issue of 0.2.
+  // Decide before the first activation: minion-meta proposals/2026-12-07-hub-audited-historical-stock-cost-restatement.md.
   if (qty.plus(qd).sign < 0)
     throw new StockError('insufficient stock for exact movement', 'negative_stock');
   const next = exactStockStep(qty, rate, qd, vd);
