@@ -1381,12 +1381,14 @@ describe('a visit whose sale was short of supplies against PostgreSQL', () => {
       await owner`insert into public.fin_product_components(org_id,bundle_product_id,child_product_id,qty)
         values (${w.org}, ${w.PA}, ${w.PB}, 1)`;
     const taken = 5 - (opts.aLeft ?? 2);
-    const e = await createEntry(
-      w.ctx,
-      { type: 'issue', lines: [{ itemId: w.A, qty: taken, fromWarehouseId: w.wh }] },
-      actor(w.boss),
-    );
-    await submitEntry(w.ctx, e.id, actor(w.boss));
+    if (taken > 0) {
+      const e = await createEntry(
+        w.ctx,
+        { type: 'issue', lines: [{ itemId: w.A, qty: taken, fromWarehouseId: w.wh }] },
+        actor(w.boss),
+      );
+      await submitEntry(w.ctx, e.id, actor(w.boss));
+    }
     const sale = await chargeOnSale(w, false);
     if (opts.session)
       await owner`update public.pos_ticket_lines set redemption_id = ${randomUUID()} where id = ${sale.lineId}`;
