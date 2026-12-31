@@ -307,6 +307,8 @@ export interface CreateBookingInput extends ClosureConfirmation {
   preferredResourceId?: string | null;
   /** Idempotency / reschedule ref. Generated when absent. */
   uid?: string;
+  /** Validate against slots aligned to the original availability window. */
+  alignSlotStarts?: boolean;
   /** Internal staff bookings bypass min-notice + rolling-period (still respect conflicts). */
   bypassRules?: boolean;
   /** Front-desk walk-in: narrow candidates to exactly this resource before slot
@@ -507,6 +509,7 @@ async function prepareOccurrenceInTx(
       rangeEnd: end,
       now: input.now ?? new Date(),
       serviceRules: serviceRulesOf(et),
+      alignSlotStarts: input.alignSlotStarts,
     });
     const match = slots.find((s) => s.start.getTime() === start.getTime());
     if (!match || !match.resourceIds.length) throw new SlotUnavailableError();
@@ -880,9 +883,22 @@ export async function createBooking(
   if (input.overrideConflicts && !input.forceResourceId)
     throw new Error('overrideConflicts requires forceResourceId');
   const today = await orgDateKey(ctx, input.packageGrantId);
-  const { row, created, replayed } = await withOrgCore(ctx, (tx) =>
-    bookOccurrenceInTx(tx, ctx, input, { start: input.start, today }),
-  );
+  const { row, created, replayed } = await withOrgCore(ctx, async (tx) => {
+    if (input.uid) {
+      // A retry must see the committed result before slot validation. Serialize
+      // one request even if two attempts choose different times or resources.
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${`minion:sched-booking-uid:v1:${ctx.tenantId}:${input.uid}`}::text, 0))`,
+      );
+      const [existing] = await tx
+        .select()
+        .from(schedBookings)
+        .where(and(eq(schedBookings.orgId, ctx.tenantId), eq(schedBookings.uid, input.uid)))
+        .limit(1);
+      if (existing) return { row: existing, created: false, replayed: true };
+    }
+    return bookOccurrenceInTx(tx, ctx, input, { start: input.start, today });
+  });
   if (created) await accrueForBooking(ctx, row, input.consumption ?? null);
   if (!replayed) return row;
   // The stored booking stands as it is; say so when the retry's notes were reworded.
