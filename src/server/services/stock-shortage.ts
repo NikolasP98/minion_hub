@@ -24,6 +24,8 @@ export interface StockShortfallLine {
   /** What the sale took, set once its stock posted. A stored warning without it
    *  predates partial deduction: nothing of the item left. */
   deducted?: number;
+  /** Set when several lines of the sale share the item: what of `deducted` each line got. */
+  deductedByLine?: Record<string, number>;
 }
 
 /** Without float noise (3 - 1.9999), and without rounding a small amount to 0. */
@@ -217,6 +219,7 @@ export function withoutStockMarks<T extends { metadata: unknown }>(booking: T): 
   const {
     stockShortage: _shortage,
     stockIssueCancelled: _cancelled,
+    issuedInPartAtSale: _part,
     ...metadata
   } = (booking.metadata ?? {}) as Record<string, unknown>;
   return { ...booking, metadata: booking.metadata && metadata };
@@ -319,6 +322,52 @@ export async function flagBookingShortageInTx(
   const shortage = { items: await shortageItemsInTx(tx, orgId, shortfalls) };
   await writeShortageInTx(tx, orgId, bookingId, shortage);
   return shortage;
+}
+
+/**
+ * The sale that had carried part of a COMPLETED appointment's supplies was voided, so that part is
+ * back on the shelf although the service used it: it joins what the appointment is missing.
+ */
+export async function addBookingShortageInTx(
+  tx: CoreTx,
+  orgId: string,
+  bookingId: string,
+  returned: readonly { itemId: string; qty: number }[],
+): Promise<void> {
+  const names = await tx
+    .select({ id: stkItems.id, name: stkItems.name })
+    .from(stkItems)
+    .where(
+      and(
+        eq(stkItems.orgId, orgId),
+        inArray(
+          stkItems.id,
+          returned.map((r) => r.itemId),
+        ),
+      ),
+    );
+  const added = await shortageItemsInTx(
+    tx,
+    orgId,
+    returned.map((r) => ({
+      itemId: r.itemId,
+      itemName: names.find((n) => n.id === r.itemId)?.name ?? r.itemId,
+      itemCode: '',
+      requested: r.qty,
+      available: 0,
+    })),
+  );
+  const { shortage } = await readBookingStockMarksInTx(tx, orgId, bookingId);
+  // A closed shortage was settled by a person; only what came back since is open.
+  const open = shortage && !shortage.closedAt ? shortage.items : [];
+  const items = [
+    ...open.map((i) => {
+      const more = added.find((a) => a.itemId === i.itemId)?.missing ?? 0;
+      return { ...i, needed: plainQty(i.needed + more), missing: plainQty(i.missing + more) };
+    }),
+    ...added.filter((a) => !open.some((i) => i.itemId === a.itemId)),
+  ];
+  if (items.length) await writeShortageInTx(tx, orgId, bookingId, { items });
 }
 
 export async function clearBookingShortageInTx(

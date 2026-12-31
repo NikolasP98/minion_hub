@@ -158,6 +158,7 @@ import { PosError } from './pos/errors';
 import {
   assertLineBookingsInTx,
   clearSaleMarksInTx,
+  type SalePartItem,
   markedLineIdsInTx,
 } from './pos/sale-appointments';
 import { validateTicketMoney } from './pos/ticket-money';
@@ -1111,26 +1112,108 @@ async function bundleProductIds(
   return new Set(rows.map((r) => r.id));
 }
 
+/** What left stock with the sale for one line. `items` is empty when all of it did. */
+export interface SaleLineIssue {
+  full: boolean;
+  items: SalePartItem[];
+  /** What did not leave, in both units. */
+  missing: (SalePartItem & { requested: number; itemName: string })[];
+}
+
+/** An aggregated issue in both units, per item. */
+async function issueQuantitiesInTx(tx: CoreTx, ctx: CoreCtx, issue: CreateIssueFromInvoiceLine[]) {
+  const ids = [...new Set(issue.map((l) => l.itemId))];
+  const items = ids.length
+    ? await tx
+        .select({
+          id: stkItems.id,
+          name: stkItems.name,
+          unitsPerStockUom: stkItems.unitsPerStockUom,
+        })
+        .from(stkItems)
+        .where(and(eq(stkItems.orgId, ctx.tenantId), inArray(stkItems.id, ids)))
+    : [];
+  return ids.map((itemId) => {
+    const item = items.find((i) => i.id === itemId);
+    const unitsPerStockUom = item?.unitsPerStockUom == null ? null : Number(item.unitsPerStockUom);
+    const qty = issue
+      .filter((l) => l.itemId === itemId)
+      .reduce(
+        (n, l) =>
+          n +
+          (l.qtyConsumption != null
+            ? consumptionToStockQty({ unitsPerStockUom }, l.qtyConsumption)
+            : l.qty),
+        0,
+      );
+    return {
+      itemId,
+      itemName: item?.name ?? itemId,
+      qty: round4(qty),
+      perStockUnit: unitsPerStockUom || 1,
+    };
+  });
+}
+
+/**
+ * What a short sale deducted, divided over its lines: goods handed over at the counter first,
+ * then the services in line order. Only needed when lines share the item.
+ */
+async function deductedPerLineInTx<T extends StockShortfallLine & { deducted: number }>(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  lines: readonly PosTicketLine[],
+  shortfalls: T[],
+): Promise<T[]> {
+  if (!shortfalls.length || lines.length < 2) return shortfalls;
+  const ordered = [...lines].sort(
+    (a, b) =>
+      Number(b.kind === 'product') - Number(a.kind === 'product') ||
+      a.lineNo - b.lineNo ||
+      a.id.localeCompare(b.id),
+  );
+  const needs: { id: string; need: Map<string, number> }[] = [];
+  for (const line of ordered) {
+    const own = await issueQuantitiesInTx(tx, ctx, await resolveIssueLinesTx(tx, ctx, [line]));
+    needs.push({ id: line.id, need: new Map(own.map((q) => [q.itemId, q.qty])) });
+  }
+  return shortfalls.map((s) => {
+    const sharing = needs.filter((n) => n.need.has(s.itemId));
+    if (sharing.length < 2) return s;
+    let left = s.deducted;
+    const deductedByLine: Record<string, number> = {};
+    for (const { id, need } of sharing) {
+      const got = Math.min(left, need.get(s.itemId)!);
+      deductedByLine[id] = plainQty(got);
+      left = plainQty(left - got);
+    }
+    return { ...s, deductedByLine };
+  });
+}
+
 /**
  * Did this sale line's recipe leave stock with the sale itself (spec 133 R6)?
- * A service line that is a package session or a bundle, whose sale's live
- * movement holds every stock item of its recipe. Re-derived from the movement,
- * not from the line's shape, so a line that was linked at submit (nothing
+ * A service line that is a package session or a bundle; null when nothing of it
+ * left. Re-derived from the sale's live movement and what the sale recorded as
+ * short, not from the line's shape, so a line that was linked at submit (nothing
  * issued then) and later lost its appointment to a cancel is not mistaken.
  */
 export async function lineIssuedAtSaleInTx(
   tx: CoreTx,
   ctx: CoreCtx,
-  ticket: { stockEntryId: string | null },
+  ticket: { stockEntryId: string | null; stockWarning: unknown },
   line: PosTicketLine,
-): Promise<boolean> {
+): Promise<SaleLineIssue | null> {
   if (line.kind !== 'service' || !line.finProductId || line.planId || !ticket.stockEntryId)
-    return false;
+    return null;
   if (!line.redemptionId && !(await bundleProductIds(tx, ctx, [line.finProductId])).size)
-    return false;
-  const recipe = await resolveIssueLinesTx(tx, ctx, [{ ...line, id: '', bookingId: null }]);
-  const items = new Set(recipe.map((r) => r.itemId));
-  if (!items.size) return false;
+    return null;
+  const recipe = await issueQuantitiesInTx(
+    tx,
+    ctx,
+    await resolveIssueLinesTx(tx, ctx, [{ ...line, id: '', bookingId: null }]),
+  );
+  if (!recipe.length) return null;
   const moved = await tx
     .select({ itemId: stkLedger.itemId })
     .from(stkLedger)
@@ -1146,7 +1229,38 @@ export async function lineIssuedAtSaleInTx(
       ),
     );
   const out = new Set(moved.map((m) => m.itemId));
-  return [...items].every((i) => out.has(i));
+  const short = (ticket.stockWarning as StockWarning | null)?.items ?? [];
+  const parts = recipe.map(({ perStockUnit, qty: need, ...item }) => {
+    const s = short.find((x) => x.itemId === item.itemId);
+    const left = !s
+      ? out.has(item.itemId)
+        ? need
+        : 0
+      : s.deductedByLine
+        ? Math.min(need, s.deductedByLine[line.id] ?? 0)
+        : Math.min(need, s.deducted ?? 0);
+    return { ...item, requested: need, left, missing: plainQty(need - left), perStockUnit };
+  });
+  if (parts.every((p) => p.missing <= 0)) return { full: true, items: [], missing: [] };
+  if (parts.every((p) => p.left <= 0)) return null;
+  const inBoth = (qty: number, perStockUnit: number) => ({
+    qty,
+    qtyConsumption: round4(qty * perStockUnit),
+  });
+  return {
+    full: false,
+    items: parts
+      .filter((p) => p.left > 0)
+      .map((p) => ({ itemId: p.itemId, ...inBoth(p.left, p.perStockUnit) })),
+    missing: parts
+      .filter((p) => p.missing > 0)
+      .map((p) => ({
+        itemId: p.itemId,
+        itemName: p.itemName,
+        requested: p.requested,
+        ...inBoth(p.missing, p.perStockUnit),
+      })),
+  };
 }
 
 function resolveIssueLines(
@@ -1529,12 +1643,9 @@ async function postTicketStockBodyInTx(
   // transactions; the gate narrows that window for corrections but closing it
   // fully means moving the issue into the ticket-insert transaction.
   // Whatever is on the shelf leaves; the rest stays flagged on the sale (owner, 24 Dec 2026).
-  const { lines: coveredIssueLines, shortfalls } = await coverShortLinesInTx(
-    tx,
-    ctx.tenantId,
-    issueLines,
-    warehouseId,
-  );
+  const covered = await coverShortLinesInTx(tx, ctx.tenantId, issueLines, warehouseId);
+  const coveredIssueLines = covered.lines;
+  const shortfalls = await deductedPerLineInTx(tx, ctx, lines, covered.shortfalls);
   const shortfallWarning: StockWarning | null = shortfalls.length
     ? {
         code: 'negative_stock',

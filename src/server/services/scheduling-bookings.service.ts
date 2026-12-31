@@ -103,7 +103,9 @@ import {
   type StockWriteGuard,
 } from './stock.service';
 import {
+  flagBookingShortageInTx,
   openShortageOf,
+  plainQty,
   publicShortageItems,
   readBookingStockMarksInTx,
   withoutStockMarks,
@@ -112,9 +114,8 @@ import {
 import { lineIssuedAtSaleInTx } from './pos.service';
 import {
   chargingSaleInTx,
-  issuedAtSaleOf,
-  issuedTwiceOf,
   sameClientInTx,
+  saleOwnsStockOf,
   writeSaleMarkInTx,
   type SaleStockMark,
 } from './pos/sale-appointments';
@@ -926,6 +927,7 @@ async function readSaleLineInTx(tx: CoreTx, ctx: CoreCtx, ticketId: string, line
       partyId: posTickets.partyId,
       crmContactId: posTickets.crmContactId,
       stockEntryId: posTickets.stockEntryId,
+      stockWarning: posTickets.stockWarning,
     })
     .from(posTickets)
     .where(and(eq(posTickets.orgId, ctx.tenantId), eq(posTickets.id, ticketId)))
@@ -952,20 +954,71 @@ async function readSaleLineInTx(tx: CoreTx, ctx: CoreCtx, ticketId: string, line
   return { ticket, line };
 }
 
-/** Spec 133 R6: the mark an appointment gets when this line's supplies already left with its sale. */
-async function saleMarkForLineInTx(
+/**
+ * Spec 133 R6: supplies of this line that left with its sale are not reserved or issued again.
+ * All of them left: the appointment is marked and issues nothing. A part left (a short sale): the
+ * appointment records that part and reserves only the rest, so its completion takes what is
+ * available of the rest and flags what is not. False when nothing left with the sale.
+ * The caller holds the stock gate, taken before the ticket row.
+ */
+async function settleSaleStockInTx(
   tx: CoreTx,
   ctx: CoreCtx,
-  ticket: { id: string; humanId: string | null; stockEntryId: string | null },
+  guard: StockWriteGuard,
+  ticket: {
+    id: string;
+    humanId: string | null;
+    stockEntryId: string | null;
+    stockWarning: unknown;
+  },
   line: PosTicketLine,
-): Promise<SaleStockMark | null> {
-  if (!(await lineIssuedAtSaleInTx(tx, ctx, ticket, line))) return null;
-  return {
+  booking: Pick<SchedBooking, 'id' | 'status' | 'productId'>,
+): Promise<'full' | 'part' | null> {
+  const issue = await lineIssuedAtSaleInTx(tx, ctx, ticket, line);
+  if (!issue) return null;
+  const mark: SaleStockMark = {
     ticketId: ticket.id,
     humanId: ticket.humanId ?? '',
     lineId: line.id,
     at: new Date().toISOString(),
   };
+  const completed = booking.status === 'completed';
+  const own = completed ? await findEntryBySourceInTx(tx, ctx, 'booking', booking.id) : null;
+  const twice = own?.status === 'submitted';
+  await writeSaleMarkInTx(tx, ctx.tenantId, booking.id, {
+    ...(issue.full
+      ? { issuedAtSale: mark }
+      : { issuedInPartAtSale: { ...mark, items: issue.items } }),
+    ...(twice ? { issuedTwice: mark } : {}),
+  });
+  if (issue.full) return 'full';
+  if (!completed) {
+    const rest = await planBookingAccrualSnapshotInTx(tx, ctx, {
+      source: 'booking',
+      sourceId: booking.id,
+      finProductId: booking.productId,
+      lines: issue.missing.map(({ itemId, qtyConsumption }) => ({ itemId, qtyConsumption })),
+    });
+    await replaceOpenBookingReservationInTx(tx, ctx, guard, booking.id, rest, {
+      archiveReleasedOverlap: true,
+    });
+  } else if (!twice) {
+    // Already completed without a movement of its own: nothing will issue the rest any more.
+    await flagBookingShortageInTx(
+      tx,
+      ctx.tenantId,
+      booking.id,
+      issue.missing.map(({ itemId, itemName, requested, qty }) => ({
+        itemId,
+        itemName,
+        itemCode: '',
+        requested,
+        available: 0,
+        deducted: plainQty(requested - qty),
+      })),
+    );
+  }
+  return 'part';
 }
 
 /**
@@ -1014,6 +1067,8 @@ export async function bookAndLinkTicketLine(
   let lineQty = 1;
   let marked = false;
   const out = await withOrgCore(ctx, async (tx): Promise<BookTicketLineResult> => {
+    // The stock gate comes before the ticket row, as when a sale posts its stock.
+    const guard = await lockStockWrite(tx, ctx);
     const { ticket, line } = await readSaleLineInTx(tx, ctx, input.ticketId, input.lineId);
 
     if (line.bookingId) {
@@ -1080,11 +1135,7 @@ export async function bookAndLinkTicketLine(
     if (!claimed) throw new PosError('line already scheduled', 'line_already_scheduled');
 
     // Spec 133: supplies that already left with the sale are not reserved or issued again.
-    const mark = await saleMarkForLineInTx(tx, ctx, ticket, line);
-    if (mark) {
-      await writeSaleMarkInTx(tx, ctx.tenantId, booked.row.id, { issuedAtSale: mark });
-      marked = true;
-    }
+    marked = Boolean(await settleSaleStockInTx(tx, ctx, guard, ticket, line, booked.row));
 
     lineQty = Number(line.qty) || 1;
     return { booking: booked.row, created: booked.created };
@@ -1113,6 +1164,7 @@ export interface LinkTicketLineInput {
  * the sale, the appointment is marked so its completion issues nothing; if it
  * was already completed with its own movement, `issuedTwice` records the
  * second deduction for a later stock correction (coordinator decision C2).
+ * When the sale was short, only the rest stays reserved (`settleSaleStockInTx`).
  * After commit, fail-soft: the marked appointment's open reservation is released.
  *
  * Idempotent: replaying the same link returns the same appointment.
@@ -1123,6 +1175,8 @@ export async function linkTicketLineToBooking(
 ): Promise<BookTicketLineResult> {
   let release = false;
   const out = await withOrgCore(ctx, async (tx): Promise<BookTicketLineResult> => {
+    // The stock gate comes before the ticket row, as when a sale posts its stock.
+    const guard = await lockStockWrite(tx, ctx);
     const { ticket, line } = await readSaleLineInTx(tx, ctx, input.ticketId, input.lineId);
     const [booking] = await tx
       .select()
@@ -1165,18 +1219,8 @@ export async function linkTicketLineToBooking(
       .returning({ id: posTicketLines.id });
     if (!claimed) throw new PosError('line already scheduled', 'line_already_scheduled');
 
-    const mark = await saleMarkForLineInTx(tx, ctx, ticket, line);
-    if (mark) {
-      const own =
-        booking.status === 'completed'
-          ? await findEntryBySourceInTx(tx, ctx, 'booking', booking.id)
-          : null;
-      await writeSaleMarkInTx(tx, ctx.tenantId, booking.id, {
-        issuedAtSale: mark,
-        ...(own?.status === 'submitted' ? { issuedTwice: mark } : {}),
-      });
-      release = booking.status !== 'completed';
-    }
+    const settled = await settleSaleStockInTx(tx, ctx, guard, ticket, line, booking);
+    release = settled === 'full' && booking.status !== 'completed';
     return { booking, created: false, linked: true };
   });
   if (release) {
@@ -3513,8 +3557,7 @@ async function updateBookingInTx(
       existing.invoiceId ||
       existing.packageGrantId ||
       existing.paymentPlanId ||
-      issuedAtSaleOf(existing.metadata) ||
-      issuedTwiceOf(existing.metadata) ||
+      saleOwnsStockOf(existing.metadata) ||
       (await chargingSaleInTx(tx, ctx.tenantId, id)) ||
       // A paid line that is not linked yet still pays for this visit (spec 149).
       (await unlinkedServiceChargesInTx(tx, ctx.tenantId, existing, existing.startTime)).length ===

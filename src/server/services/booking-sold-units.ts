@@ -17,6 +17,7 @@ import { posTicketLines, posTickets } from '$server/db/pg-pos-schema';
 import { stkEntries, stkEntryLines, stkItems } from '$server/db/pg-schema/stock';
 import { schedBookings } from '$server/db/pg-scheduling-schema';
 import { lineIssuedAtSaleInTx } from './pos.service';
+import { livePartMarkInTx } from './pos/sale-appointments';
 import { planAccrualRows } from './stock-accruals.service';
 import { shortageOf } from './stock-shortage';
 import { consumptionToStockQty, round4 } from './stock.logic';
@@ -63,7 +64,11 @@ async function soldUnitsInTx(
   );
   const lineTicket = and(eq(posTickets.id, posTicketLines.ticketId), eq(posTickets.orgId, orgId));
   const sold = await tx
-    .select({ line: posTicketLines, stockEntryId: posTickets.stockEntryId })
+    .select({
+      line: posTicketLines,
+      stockEntryId: posTickets.stockEntryId,
+      stockWarning: posTickets.stockWarning,
+    })
     .from(posTicketLines)
     .innerJoin(posTickets, lineTicket)
     .where(
@@ -78,7 +83,15 @@ async function soldUnitsInTx(
   const charging = sold.filter((s) => s.line.bookingId === booking.id);
   const lines = charging.length ? charging : sold;
   const units = lines.reduce((n, s) => n + Number(s.line.qty), 0);
-  if (!(units > 0)) return null;
+  // Its sale was short and issued a part: that part is used, whatever the kind of line.
+  const part = await livePartMarkInTx(tx, orgId, booking.id);
+  const withSale = (part?.items ?? []).map((i) => ({
+    itemId: i.itemId,
+    qty: i.qtyConsumption,
+    slack: 0,
+  }));
+  if (!(units > 0))
+    return withSale.length ? { units: 1, issuedAtSale: false, used: withSale } : null;
 
   const others = lines.flatMap((s) => (s.line.bookingId ? [s.line.bookingId] : []));
   const otherAppointments = and(
@@ -170,9 +183,13 @@ async function soldUnitsInTx(
     }
   }
   // The charged appointment carries its own mark (spec 133); a follow-up of a bundle does not.
-  const issuedAtSale =
-    !charging.length &&
-    (await Promise.all(lines.map((s) => lineIssuedAtSaleInTx(tx, ctx, s, s.line)))).some(Boolean);
+  const atSale = charging.length
+    ? []
+    : await Promise.all(lines.map((s) => lineIssuedAtSaleInTx(tx, ctx, s, s.line)));
+  const issuedAtSale = atSale.some((issue) => issue?.full);
+  for (const issue of atSale)
+    for (const i of issue?.items ?? []) add(i.itemId, i.qtyConsumption, 0);
+  for (const i of withSale) add(i.itemId, i.qty, 0);
   if (units === 1 && !used.length && !issuedAtSale) return null;
   return { units, issuedAtSale, used };
 }

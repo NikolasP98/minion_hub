@@ -11,6 +11,9 @@
  * sale writes `metadata.issuedAtSale` on that appointment. Completion of a
  * marked appointment issues nothing. `issuedTwice` records the case where the
  * appointment had already issued its own movement before the link.
+ *
+ * A sale that was short issued only PART of the line: `metadata.issuedInPartAtSale`
+ * says how much. That appointment reserves and issues the rest like any other.
  */
 import { and, eq, inArray, isNull, ne, notInArray, sql } from 'drizzle-orm';
 import { RETIRED_SERVICE_STATUS } from '$lib/components/scheduling/booking-lifecycle';
@@ -27,6 +30,14 @@ export interface SaleStockMark {
   lineId: string;
   at: string;
 }
+
+/** What a short sale did issue for its line: stock units, and the same in the recipe's unit. */
+export interface SalePartItem {
+  itemId: string;
+  qty: number;
+  qtyConsumption: number;
+}
+export type SalePartMark = SaleStockMark & { items: SalePartItem[] };
 
 /** An appointment that a cart or pending line may charge. */
 export interface AppointmentChoice {
@@ -75,6 +86,17 @@ export function issuedAtSaleOf(metadata: unknown): SaleStockMark | null {
 export function issuedTwiceOf(metadata: unknown): SaleStockMark | null {
   return asMark((metadata as { issuedTwice?: unknown } | null)?.issuedTwice);
 }
+
+/** `metadata.issuedInPartAtSale` of a booking row, or null. */
+export function issuedInPartOf(metadata: unknown): SalePartMark | null {
+  const raw = (metadata as { issuedInPartAtSale?: { items?: unknown } } | null)?.issuedInPartAtSale;
+  const mark = asMark(raw);
+  return mark && Array.isArray(raw?.items) ? { ...mark, items: raw.items as SalePartItem[] } : null;
+}
+
+/** The sale owns stock of this appointment, all of it or a part. */
+export const saleOwnsStockOf = (metadata: unknown): boolean =>
+  Boolean(issuedAtSaleOf(metadata) || issuedTwiceOf(metadata) || issuedInPartOf(metadata));
 
 /**
  * Same client: the same party, the same CRM contact, or a party-less booking
@@ -213,7 +235,29 @@ export async function liveSaleMarkInTx(
     .from(schedBookings)
     .where(and(eq(schedBookings.orgId, orgId), eq(schedBookings.id, bookingId)))
     .limit(1);
-  const mark = issuedAtSaleOf(b?.metadata);
+  return whileLineChargesInTx(tx, orgId, bookingId, issuedAtSaleOf(b?.metadata));
+}
+
+/** `liveSaleMarkInTx` for a sale that issued a part. */
+export async function livePartMarkInTx(
+  tx: CoreTx,
+  orgId: string,
+  bookingId: string,
+): Promise<SalePartMark | null> {
+  const [b] = await tx
+    .select({ metadata: schedBookings.metadata })
+    .from(schedBookings)
+    .where(and(eq(schedBookings.orgId, orgId), eq(schedBookings.id, bookingId)))
+    .limit(1);
+  return whileLineChargesInTx(tx, orgId, bookingId, issuedInPartOf(b?.metadata));
+}
+
+async function whileLineChargesInTx<T extends SaleStockMark>(
+  tx: CoreTx,
+  orgId: string,
+  bookingId: string,
+  mark: T | null,
+): Promise<T | null> {
   if (!mark) return null;
   const [line] = await tx
     .select({ bookingId: posTicketLines.bookingId })
@@ -238,7 +282,7 @@ export async function markedLineIdsInTx(
     .where(and(eq(schedBookings.orgId, orgId), inArray(schedBookings.id, [...byBooking.keys()])));
   const out = new Set<string>();
   for (const r of rows) {
-    const mark = issuedAtSaleOf(r.metadata);
+    const mark = issuedAtSaleOf(r.metadata) ?? issuedInPartOf(r.metadata);
     if (mark && mark.lineId === byBooking.get(r.id)) out.add(mark.lineId);
   }
   return out;
@@ -249,7 +293,11 @@ export async function writeSaleMarkInTx(
   tx: CoreTx,
   orgId: string,
   bookingId: string,
-  patch: { issuedAtSale: SaleStockMark; issuedTwice?: SaleStockMark },
+  patch: {
+    issuedAtSale?: SaleStockMark;
+    issuedInPartAtSale?: SalePartMark;
+    issuedTwice?: SaleStockMark;
+  },
 ): Promise<void> {
   await tx
     .update(schedBookings)
@@ -267,10 +315,19 @@ export async function clearSaleMarksInTx(
   tx: CoreTx,
   orgId: string,
   ticketId: string,
-): Promise<Array<{ id: string; status: string; productId: string | null; twice: boolean }>> {
+): Promise<
+  Array<{
+    id: string;
+    status: string;
+    productId: string | null;
+    twice: boolean;
+    /** The part that came back, when the sale had issued only a part. */
+    part: SalePartItem[] | null;
+  }>
+> {
   const named = and(
     eq(schedBookings.orgId, orgId),
-    sql`${schedBookings.metadata} -> 'issuedAtSale' ->> 'ticketId' = ${ticketId}`,
+    sql`${ticketId} in (${schedBookings.metadata} -> 'issuedAtSale' ->> 'ticketId', ${schedBookings.metadata} -> 'issuedInPartAtSale' ->> 'ticketId')`,
   );
   const rows = await tx
     .select({
@@ -285,13 +342,16 @@ export async function clearSaleMarksInTx(
   if (!rows.length) return [];
   await tx
     .update(schedBookings)
-    .set({ metadata: sql`${schedBookings.metadata} - 'issuedAtSale' - 'issuedTwice'` })
+    .set({
+      metadata: sql`${schedBookings.metadata} - 'issuedAtSale' - 'issuedInPartAtSale' - 'issuedTwice'`,
+    })
     .where(named);
   return rows.map((r) => ({
     id: r.id,
     status: r.status,
     productId: r.productId,
     twice: issuedTwiceOf(r.metadata) !== null,
+    part: issuedInPartOf(r.metadata)?.items ?? null,
   }));
 }
 

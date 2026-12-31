@@ -936,7 +936,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/booking-completion.sql.integration.test.ts',
-      minimumAssertions: 67,
+      minimumAssertions: 75,
       exactAssertions: true,
       requiredBehaviors: [
         'booking completion freshness against PostgreSQL old dialog after a service correction: 409 completion_stale, no status, log, draft, release or ledger',
@@ -974,6 +974,14 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'a completion proposes the quantity sold against PostgreSQL an edited sale is followed; a void sale, another service, an instalment or a package session is not',
         'a completion proposes the quantity sold against PostgreSQL a reservation already at the sold quantity, or set by hand, is not multiplied',
         'a completion proposes the quantity sold against PostgreSQL an untied second appointment keeps its own default',
+        'a visit whose sale was short of supplies against PostgreSQL 2 of 5 left with the sale: the visit completes, takes nothing twice and flags the other 3',
+        'a visit whose sale was short of supplies against PostgreSQL the shelf was filled before the visit: the other 3 leave, 5 in total, nothing is flagged',
+        'a visit whose sale was short of supplies against PostgreSQL a supply that was out at the sale does not make the visit take the others again',
+        'a visit whose sale was short of supplies against PostgreSQL undoing the visit returns only what the visit took',
+        'a visit whose sale was short of supplies against PostgreSQL goods sold beside the service got the last units: the visit takes all it needs',
+        'a visit whose sale was short of supplies against PostgreSQL voiding the sale before the visit reserves the whole service again',
+        'a visit whose sale was short of supplies against PostgreSQL voiding the sale after the visit flags the part that came back',
+        'a visit whose sale was short of supplies against PostgreSQL a sale that issued everything still leaves nothing to the visit',
         'complete a whole visit against PostgreSQL one request completes every service: one status log and one issue each',
         'complete a whole visit against PostgreSQL a failure in the middle changes nothing',
         'complete a whole visit against PostgreSQL a short service completes with the visit, exactly as it would alone, and is named',
