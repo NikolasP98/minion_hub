@@ -492,20 +492,28 @@ describe('ungroupBooking', () => {
 });
 
 describe('reorderVisit', () => {
-  it('restamps groupSeq to match the given order, touching nothing else', async () => {
+  it('restamps groupSeq to match the given order and leaves the times alone', async () => {
     const { db, resolveSequence } = createMockDb();
     const sets = captureUpdates(db);
-    resolveSequence([[{ id: 'a' }, { id: 'b' }, { id: 'c' }]]);
+    resolveSequence([
+      [
+        member('a', at(15), at(16), { groupId: 'g1', groupSeq: 0 }),
+        member('b', at(15), at(16), { groupId: 'g1', groupSeq: 1 }),
+        member('c', at(15), at(16), { groupId: 'g1', groupSeq: 2 }),
+      ],
+    ]);
 
     const { reordered } = await reorderVisit(ctx(db), 'g1', ['c', 'a', 'b']);
 
     expect(reordered).toBe(3);
-    expect(sets).toHaveLength(3);
-    expect(sets.map((s) => stampOf(s))).toEqual([
+    // Three stamps, then the event's product lines follow the new lead.
+    expect(sets).toHaveLength(4);
+    expect(sets.slice(0, 3).map((s) => stampOf(s))).toEqual([
       { groupSeq: 0 },
       { groupSeq: 1 },
       { groupSeq: 2 },
     ]);
+    expect(sets[3]).toMatchObject({ bookingId: 'c' });
     // Times are never part of the write.
     expect(sets.every((s) => s.startTime === undefined && s.endTime === undefined)).toBe(true);
   });

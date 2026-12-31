@@ -1863,6 +1863,8 @@ export interface SaleVariantPlan {
   checkpointPhysicalAt?: Date;
   checkpointByItem?: Record<string, string>;
   warehouseId: string | null;
+  /** The visit's booking that carries the planned products. */
+  visitBookingId: string | null;
   visitRows: { id: string; productId: string; qty: string }[];
 }
 
@@ -1965,6 +1967,7 @@ export async function planSaleVariantInTx(
     ? await tx
         .select({
           id: schedBookingProducts.id,
+          bookingId: schedBookingProducts.bookingId,
           productId: schedBookingProducts.productId,
           qty: schedBookingProducts.qty,
         })
@@ -1972,17 +1975,30 @@ export async function planSaleVariantInTx(
         .where(
           and(
             eq(schedBookingProducts.orgId, ctx.tenantId),
-            eq(schedBookingProducts.bookingId, line.bookingId),
+            // The product may have followed a new lead since the sale was made.
+            sql`(${schedBookingProducts.bookingId} = ${line.bookingId} or ${schedBookingProducts.bookingId} in (
+              select member.id from sched_bookings charged join sched_bookings member
+                on member.org_id = charged.org_id
+                and member.resource_id = charged.resource_id
+                and member.metadata ->> 'groupId' = charged.metadata ->> 'groupId'
+              where charged.org_id = ${ctx.tenantId} and charged.id = ${line.bookingId}))`,
             inArray(schedBookingProducts.productId, [oldProductId, newProduct.id]),
           ),
         )
     : [];
+  const planned = visitRows.filter((r) => r.productId === oldProductId);
+  const visitBookingId =
+    (planned.find((r) => r.bookingId === line.bookingId) ?? planned[0])?.bookingId ??
+    line.bookingId;
   const base = {
     ticket,
     line,
     oldProductId,
+    visitBookingId,
     newProduct: { id: newProduct.id, name: newProduct.name },
-    visitRows: visitRows.map((r) => ({ id: r.id, productId: r.productId, qty: String(r.qty) })),
+    visitRows: visitRows
+      .filter((r) => r.bookingId === visitBookingId)
+      .map((r) => ({ id: r.id, productId: r.productId, qty: String(r.qty) })),
     oldByItem: Object.fromEntries(oldMap),
     newByItem: Object.fromEntries(newMap),
   };
@@ -2138,13 +2154,13 @@ export async function applySaleVariantPlanInTx(
   if (!updated.length) throw new PosError('the line changed since it was read', 'line_changed');
 
   let visitProduct: SaleVariantEffects['visitProduct'] = null;
-  if (line.bookingId) {
+  if (plan.visitBookingId) {
     const fromRow = plan.visitRows.find((r) => r.productId === oldProductId) ?? null;
     const toRow = plan.visitRows.find((r) => r.productId === newProduct.id) ?? null;
     // moveVisitProduct changes nothing when the booking has no row for the old product ('absent').
-    await moveVisitProduct(tx, ctx.tenantId, line.bookingId, oldProductId, newProduct.id);
+    await moveVisitProduct(tx, ctx.tenantId, plan.visitBookingId, oldProductId, newProduct.id);
     visitProduct = {
-      bookingId: line.bookingId,
+      bookingId: plan.visitBookingId,
       action: !fromRow ? 'absent' : toRow ? 'merged' : 'moved',
       fromRow,
       toRow,
