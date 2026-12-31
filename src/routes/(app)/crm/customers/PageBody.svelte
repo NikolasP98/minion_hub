@@ -7,6 +7,7 @@
   import { invalidate, replaceState } from '$app/navigation';
   import { page } from '$app/state';
   import * as m from '$lib/paraglide/messages';
+  import { contactSourceLabel } from '$lib/components/crm/contact-source';
   import { formatMoney } from '$lib/utils/format';
   import { toastError } from '$lib/state/ui/toast.svelte';
   import {
@@ -1063,7 +1064,9 @@
           <div class="font-medium truncate max-w-[24rem]" title={contactLabel(c.display_name)}>
             <Highlight text={contactLabel(c.display_name)} query={url.search} />
           </div>
-          {#if c.source === 'manual'}<span class="t-caption">{m.crm_source_manual()}</span>{/if}
+          {#if c.source === 'manual' || c.source === 'site_contact_form' || c.source === 'booking'}
+            <span class="t-caption">{contactSourceLabel(c.source)}</span>
+          {/if}
         {:else if col.key === 'score'}
           <ScoreCell score={c.score} r={c.r_score} f={c.f_score} m={c.m_score} />
         {:else if col.key === 'stage'}
