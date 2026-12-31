@@ -50,10 +50,11 @@ vi.mock('$server/services/booking-completion.service', () => ({
 const { StockError } = await import('$server/services/stock.service');
 const { GET, POST } = await import('./+server');
 
-const event = (method: 'GET' | 'POST', body?: unknown) =>
+const event = (method: 'GET' | 'POST', body?: unknown, query = '') =>
   ({
     locals: { user: { id: 'u1' } },
     params: { id: 'b1' },
+    url: new URL(`http://x/complete${query}`),
     request: new Request('http://x', {
       method,
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -72,11 +73,15 @@ describe('GET /api/scheduling/bookings/[id]/complete', () => {
     const res = await GET(event('GET'));
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('no-store');
-    expect(h.previewCompletion).toHaveBeenCalledWith(expect.anything(), 'b1', { stockRows: true });
+    expect(h.previewCompletion).toHaveBeenCalledWith(expect.anything(), 'b1', {
+      stockRows: true,
+      after: [],
+    });
     h.stockView = false;
-    await GET(event('GET'));
+    await GET(event('GET', undefined, '?after=b2,b3'));
     expect(h.previewCompletion).toHaveBeenLastCalledWith(expect.anything(), 'b1', {
       stockRows: false,
+      after: ['b2', 'b3'],
     });
   });
 
