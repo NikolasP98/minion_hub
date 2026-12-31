@@ -19,7 +19,12 @@ const { default: Links } = await import('../../../routes/(app)/scheduling/links/
 const { default: EventTypes } =
   await import('../../../routes/(app)/scheduling/event-types/PageBody.svelte');
 
+const { default: EventTypeEditor } = await import('./EventTypeEditor.svelte');
+
 const fetchMock = vi.fn();
+const revision1 = new Date('2026-12-31T00:00:00.001Z');
+const revision2 = new Date('2026-12-31T00:00:00.002Z');
+const revision3 = new Date('2026-12-31T00:00:00.003Z');
 const link = {
   id: 'link-a',
   title: 'Consultation',
@@ -33,6 +38,20 @@ const eventType = {
   length: 30,
   resourceIds: [],
   productId: null,
+  description: null,
+  slotInterval: null,
+  beforeBuffer: 0,
+  afterBuffer: 0,
+  minimumBookingNotice: 60,
+  periodDays: 30,
+  schedulingType: null,
+  useCustomSchedule: false,
+  scheduleRules: [],
+  requiresConfirmation: false,
+  public: true,
+  active: true,
+  kindId: null,
+  updatedAt: revision1,
 };
 const linkData = () =>
   ({
@@ -41,9 +60,9 @@ const linkData = () =>
     resources: [],
     origin: 'http://localhost',
   }) as unknown as ComponentProps<typeof Links>['data'];
-const eventData = () =>
+const eventData = (overrides: Partial<typeof eventType> = {}) =>
   ({
-    eventTypes: [eventType],
+    eventTypes: [{ ...eventType, ...overrides }],
     services: [],
     resources: [],
     kinds: [],
@@ -297,5 +316,93 @@ describe('link creation from the production route', () => {
     await view.rerender({ data: { ...linkData(), eventTypes: [] } });
     await fireEvent.click(view.getByRole('button', { name: 'Save' }));
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('service edit revisions', () => {
+  type Edit = { slug: string; expectedUpdatedAt?: string };
+  function allowEdits() {
+    let current = revision1;
+    const edits: Edit[] = [];
+    fetchMock.mockImplementation(async (_url: string, options?: RequestInit) => {
+      if (options?.method !== 'PATCH')
+        return Response.json({ tags: [], attachments: [], files: [] });
+      const edit: Edit = JSON.parse(String(options.body));
+      edits.push(edit);
+      if (edit.expectedUpdatedAt !== current.toISOString())
+        return Response.json({ error: 'stale' }, { status: 409 });
+      current = current === revision1 ? revision2 : revision3;
+      return Response.json({ ok: true, updatedAt: current.toISOString() });
+    });
+    return edits;
+  }
+
+  function save(view: ReturnType<typeof render>) {
+    return fireEvent.click(view.getByRole('button', { name: 'Save', exact: true }));
+  }
+
+  function changeSlug(view: ReturnType<typeof render>, value: string) {
+    return fireEvent.input(view.getByLabelText('Slug', { exact: true }), { target: { value } });
+  }
+
+  it('takes the initial revision from the production Services page', async () => {
+    const edits = allowEdits();
+    const view = render(EventTypes, { data: eventData() });
+    await save(view);
+    await changeSlug(view, 'changed');
+    await save(view);
+    await waitFor(() => expect(edits).toHaveLength(1));
+    expect(edits[0]).toMatchObject({ slug: 'changed', expectedUpdatedAt: revision1.toISOString() });
+  });
+
+  it('retains the original draft revision if the list refreshes after reopening', async () => {
+    const edits = allowEdits();
+    const refresh = deferred<void>();
+    invalidate.mockReturnValueOnce(refresh.promise);
+    const view = render(EventTypes, { data: eventData() });
+    await save(view);
+    await changeSlug(view, 'first-save');
+    await save(view);
+    await waitFor(() => expect(invalidate).toHaveBeenCalled());
+    await waitFor(() => expect(view.queryByLabelText('Slug', { exact: true })).toBeNull());
+    await save(view);
+    await view.rerender({ data: eventData({ slug: 'first-save', updatedAt: revision2 }) });
+    refresh.resolve();
+    await tick();
+
+    expect((view.getByLabelText('Slug', { exact: true }) as HTMLInputElement).value).toBe(
+      'consultation',
+    );
+    await save(view);
+    await waitFor(() => expect(edits).toHaveLength(2));
+    expect(edits[1]).toMatchObject({
+      slug: 'consultation',
+      expectedUpdatedAt: revision1.toISOString(),
+    });
+    expect((await view.findByRole('alert')).textContent).toMatch(/record changed/i);
+  });
+
+  it('uses the acknowledged revision on a second save in the same editor', async () => {
+    const edits = allowEdits();
+    const onsaved = vi.fn();
+    const view = render(EventTypeEditor, {
+      props: {
+        eventType: { ...eventType },
+        resources: [],
+        products: [],
+        onsaved,
+        oncancel: vi.fn(),
+      },
+    });
+    await changeSlug(view, 'first-save');
+    await save(view);
+    await waitFor(() => expect(onsaved).toHaveBeenCalledTimes(1));
+    await changeSlug(view, 'second-save');
+    await save(view);
+    await waitFor(() => expect(onsaved).toHaveBeenCalledTimes(2));
+    expect(edits.map(({ slug, expectedUpdatedAt }) => ({ slug, expectedUpdatedAt }))).toEqual([
+      { slug: 'first-save', expectedUpdatedAt: revision1.toISOString() },
+      { slug: 'second-save', expectedUpdatedAt: revision2.toISOString() },
+    ]);
   });
 });

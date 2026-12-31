@@ -186,7 +186,7 @@
     const ownerKey = repairOwnerKey;
     const current = () =>
       actions?.scopeVersion === scopeVersion && repairOwnerKey === ownerKey && eventType === owner;
-    const payload = JSON.stringify({ ...f, expectedUpdatedAt: owner?.updatedAt });
+    const payload = JSON.stringify({ ...f, expectedUpdatedAt: f.updatedAt });
     const savedCallback = onsaved;
     let updatedAt: string | undefined;
     try {
@@ -230,7 +230,7 @@
           },
           onPrimaryCommitted: (savedId) => {
             if (!current()) return;
-            if (owner && updatedAt) owner.updatedAt = updatedAt;
+            if (owner && updatedAt) f.updatedAt = updatedAt;
             tagRepair = { savedId, tagIds: tagSnapshot };
           },
           onFollowupCommitted: () => {
