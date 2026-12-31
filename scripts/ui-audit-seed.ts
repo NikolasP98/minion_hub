@@ -511,12 +511,10 @@ async function seedCoreRows(admin: SupabaseClient, ownerId: string): Promise<voi
   for (const fixture of rows) {
     await must(
       `fixture table ${fixture.table}`,
-      admin
-        .from(fixture.table)
-        .upsert(fixture.row, {
-          onConflict: fixture.conflict ?? 'id',
-          ignoreDuplicates: fixture.ignoreDuplicates ?? false,
-        }),
+      admin.from(fixture.table).upsert(fixture.row, {
+        onConflict: fixture.conflict ?? 'id',
+        ignoreDuplicates: fixture.ignoreDuplicates ?? false,
+      }),
     );
   }
 }
