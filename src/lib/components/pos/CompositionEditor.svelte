@@ -103,6 +103,8 @@
     cacheHit?.consumptionRows ?? [],
   );
   let validity = $state(cacheHit?.validity ?? '');
+  /** The validity the server has: what a refused change goes back to. */
+  let storedValidity = cacheHit?.validity ?? '';
   let loading = $state(!cacheHit);
   // Writes queue instead of blocking: every edit lands, in order, and only the
   // rows still saving show a spinner.
@@ -197,7 +199,7 @@
       // seed from cache instead of flashing the spinner and re-fetching.
       serviceRows = hit.serviceRows;
       consumptionRows = hit.consumptionRows;
-      validity = hit.validity;
+      validity = storedValidity = hit.validity;
       unread = { package: false, consumption: false };
       loading = false;
       return;
@@ -227,7 +229,8 @@
           qty: Number(c.qty),
         }),
       );
-      validity = pkg?.packageValidityDays == null ? '' : String(pkg.packageValidityDays);
+      validity = storedValidity =
+        pkg?.packageValidityDays == null ? '' : String(pkg.packageValidityDays);
       consumptionRows = (cons ?? []).map(
         (c: { itemId: string; qtyPerUnit: number | string; note?: string | null }) => ({
           itemId: c.itemId,
@@ -274,6 +277,11 @@
   async function writeServices(next: typeof serviceRows, days?: number | null) {
     const previous = serviceRows;
     serviceRows = next;
+    const restore = () => {
+      serviceRows = previous;
+      // A newer number typed meanwhile has its own save queued.
+      if (days !== undefined && validityDays() === days) validity = storedValidity;
+    };
     let res: Response;
     try {
       res = await fetch(`/api/pos/sellables/${sellable.productId}/components`, {
@@ -285,14 +293,15 @@
         }),
       });
     } catch (error) {
-      serviceRows = previous;
+      restore();
       throw error;
     }
     if (!res.ok) {
-      serviceRows = previous;
+      restore();
       return failed(res);
     }
     serviceRows = next;
+    if (days !== undefined) storedValidity = days === null ? '' : String(days);
     onChanged();
   }
   async function writeConsumption(next: typeof consumptionRows) {
@@ -378,9 +387,13 @@
     });
   }
 
+  function validityDays(): number | null {
+    const days = Math.floor(Number(String(validity ?? '').trim()));
+    return days > 0 ? days : null;
+  }
   function saveValidity() {
-    const days = String(validity ?? '').trim() === '' ? null : Math.floor(Number(validity));
-    void run('validity', () => writeServices(serviceRows, days && days > 0 ? days : null));
+    const days = validityDays();
+    void run('validity', () => writeServices(serviceRows, days));
   }
 </script>
 

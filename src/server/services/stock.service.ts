@@ -2017,9 +2017,8 @@ export interface SetConsumptionInput {
  *  real stock item (not a service-only / non-stock row) and the fin_product
  *  belongs to this org — both are soft refs (no DB FK to fin_products), so
  *  this is the only place that catches a typo'd id. Logs the old→new
- *  qty_per_unit to doc_audit_log (best-effort, own tx — same convention as
- *  submitEntry/cancelEntry above); a no-op change (e.g. only `note` patched)
- *  emits nothing, per recordAuditInTx's own empty-changes guard. */
+ *  qty_per_unit to doc_audit_log in the same transaction: a failed audit entry
+ *  refuses the save. A no-op change (e.g. only `note` patched) emits nothing, per recordAuditInTx's own empty-changes guard. */
 export async function setConsumption(
   ctx: CoreCtx,
   input: SetConsumptionInput,

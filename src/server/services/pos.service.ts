@@ -3907,15 +3907,6 @@ export interface SellableInput {
   active?: boolean;
 }
 
-/**
- * Cross-module create wizard: product (upsertProduct — idempotent on code, so
- * a retried call after a partial failure is safe), then — for a product-kind
- * sellable with trackStock — a new stk_items row, then the recipe
- * (consumption rows, including the backing item's own row). SEQUENTIAL ctx-level calls, NOT one giant tx:
- * withOrgCore doesn't nest (same reason as the accrual hook in
- * stock-accruals.service.ts) — a failed item/consumption write after the
- * product commits is acceptable, re-running with the same input heals it.
- */
 /** A refused catalog save as the POS wire contract names it. The transaction is already rolled back. */
 function catalogSaveError(e: unknown, code: string): unknown {
   if (isCategoryForeignKeyViolation(e))

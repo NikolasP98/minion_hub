@@ -247,6 +247,31 @@ describe('CompositionEditor after a failed read', () => {
     });
   });
 
+  it.each([
+    ['refused', async () => ({ ok: false, status: 409, json: async () => ({ error: 'no' }) })],
+    ['lost', () => Promise.reject(new Error('offline'))],
+  ])(
+    'shows the stored validity again when a change is %s, also after reopening',
+    async (n, answer) => {
+      backend(new Set());
+      const read = globalThis.fetch;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((url: string, init?: RequestInit) => (init?.method ? answer() : read(url, init))),
+      );
+      const validity = (container: HTMLElement) =>
+        container.querySelector<HTMLInputElement>('input[min="1"]')!;
+      const first = open(`validity-${n}`);
+      await waitFor(() => expect(validity(first.container)?.value).toBe('90'));
+      const field = validity(first.container);
+      await fireEvent.input(field, { target: { value: '30' } });
+      await fireEvent.change(field);
+      await waitFor(() => expect(field.value).toBe('90'));
+      first.unmount();
+      expect(validity(open(`validity-${n}`).container).value).toBe('90');
+    },
+  );
+
   it('reads again when the row is opened again after a failure', async () => {
     const down = new Set(['components'] as const);
     backend(down);
