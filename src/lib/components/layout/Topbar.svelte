@@ -62,7 +62,7 @@
       ? item.activeWhen(page.url)
       : item.matcher(canonicalPath(page.url.pathname));
   }
-  const topItems = $derived(utilityLinks(canViewPath));
+  const topItems = $derived(utilityLinks(canViewPath, page.data.qaLoansLink));
   const isSettings = $derived(settingsLayer.isOpen);
   const actions = tryUseActions();
   const settingsBusy = $derived(

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const enforced = vi.hoisted(() => ({ list: [] as string[] }));
 vi.mock('$lib/permissions', async (orig) => ({
@@ -50,10 +50,24 @@ const doc = (over: Record<string, unknown> = {}, pageOver: Record<string, unknow
   builtin: {},
 });
 
-const put = (body: unknown) =>
+const loans = {
+  id: 'loan01',
+  kind: 'link',
+  slug: 'qa-loans',
+  label: 'Loans overview',
+  target: '/home/loans-qa/22222222-2222-4222-8222-222222222222',
+};
+
+const menuRequest = {
+  locals: {},
+  url: new URL('http://localhost/api/nav/config'),
+};
+
+const put = (body: unknown, url = menuRequest.url, backend?: App.Locals['backend']) =>
   config.PUT!({
-    locals: {},
-    request: new Request('http://localhost/api/nav/config', {
+    locals: { backend },
+    url,
+    request: new Request(url, {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
@@ -79,6 +93,10 @@ beforeEach(() => {
   getCoreCtx.mockResolvedValue({ tenantId: 'org-a' });
   writeNavConfig.mockImplementation(async (_ctx, c) => c);
   readNavConfig.mockResolvedValue(doc());
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 describe('PUT /api/nav/config', () => {
@@ -132,8 +150,56 @@ describe('PUT /api/nav/config', () => {
     expect(writeNavConfig).toHaveBeenCalledWith(
       expect.objectContaining({ tenantId: 'org-a' }),
       doc(),
+      false,
     );
     expect(invalidateRbac).toHaveBeenCalledWith('org-a');
+  });
+
+  it.each([false, true])(
+    'saves the ordinary menu when a Loans entry is stored (hidden: %s)',
+    async (hidden) => {
+      readNavConfig.mockResolvedValue({
+        ...doc(),
+        builtinSections: { home: [{ ...loans, ...(hidden ? { hidden: true } : {}) }] },
+      });
+      const response = await config.GET!(menuRequest as never);
+      const editable = await response.json();
+      editable.sections[0].label = 'Updated staff';
+      const saved = await put(editable);
+      expect(saved.status, await saved.clone().text()).toBe(200);
+      expect(await saved.json()).toMatchObject({ sections: [{ label: 'Updated staff' }] });
+    },
+  );
+
+  it('rejects a submitted runtime target even when its page and menu IDs are known', async () => {
+    const response = await put({ ...doc(), builtinSections: { home: [loans] } });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ issues: [{ code: 'target.invalid' }] });
+    expect(writeNavConfig).not.toHaveBeenCalled();
+  });
+
+  it.each(['localhost', 'loans-review.ts.net'])(
+    'preserves server-owned menu entries when saving from %s on the fixture backend',
+    async (hostname) => {
+      vi.stubEnv('SUPABASE_DB_URL', 'postgresql://127.0.0.1:54422/loans_pack_qa');
+      const url = new URL(`http://${hostname}/api/nav/config`);
+      expect((await put(doc(), url, 'dev')).status).toBe(200);
+      expect(writeNavConfig).toHaveBeenCalledWith(
+        expect.objectContaining({ tenantId: 'org-a' }),
+        doc(),
+        true,
+      );
+    },
+  );
+
+  it('does not select fixture preservation on a non-DEV backend', async () => {
+    vi.stubEnv('SUPABASE_DB_URL', 'postgresql://127.0.0.1:54422/loans_pack_qa');
+    expect((await put(doc(), menuRequest.url, 'prd')).status).toBe(200);
+    expect(writeNavConfig).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: 'org-a' }),
+      doc(),
+      false,
+    );
   });
 
   it('still answers 200 for a committed document when permission invalidation fails', async () => {

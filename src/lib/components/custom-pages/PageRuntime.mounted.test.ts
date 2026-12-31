@@ -80,6 +80,30 @@ it('aborts an in-flight table read when leaving the page', () => {
   expect(signal?.aborted).toBe(true);
 });
 
+it.each([
+  [401, 'Authentication required'],
+  [403, 'No active organization for this request'],
+])('clears loaded rows on a %i denial from the Hub hook', async (status, error) => {
+  const fetcher = vi
+    .fn<() => Promise<Response>>()
+    .mockResolvedValueOnce(apiRows())
+    .mockResolvedValueOnce(Response.json({ error }, { status }));
+  vi.stubGlobal('fetch', fetcher);
+  const view = render(PageRuntime, {
+    id: 'page-a',
+    revision: 1,
+    document,
+    commandEndpoint: '/api/dev/loans-pack/page-a',
+  });
+  await view.findByText('Lamp');
+  window.dispatchEvent(new Event('focus'));
+  await waitFor(() => {
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(view.queryByText('Lamp')).toBeNull();
+    expect(view.queryByText('Gloves')).toBeNull();
+  });
+});
+
 it('preserves the named shared grid keyboard pattern', async () => {
   vi.stubGlobal('fetch', async () => apiRows());
   const view = render(PageRuntime, { id: 'page-a', revision: 1, document });
