@@ -1113,7 +1113,7 @@ async function bundleProductIds(
 }
 
 /** What left stock with the sale for one line. `items` is empty when all of it did. */
-export interface SaleLineIssue {
+interface SaleLineIssue {
   full: boolean;
   items: SalePartItem[];
   /** What did not leave, in both units. */

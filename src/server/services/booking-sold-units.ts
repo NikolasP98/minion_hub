@@ -143,8 +143,10 @@ async function soldUnitsInTx(
     .groupBy(stkEntryLines.itemId);
   const add = (itemId: string, qty: number, slack: number) => {
     const row = used.find((u) => u.itemId === itemId);
-    if (row) row.qty += qty;
-    else used.push({ itemId, qty, slack });
+    if (row) {
+      row.qty += qty;
+      row.slack += slack;
+    } else used.push({ itemId, qty, slack });
   };
   // Completed short: only what was left is in the entry above, but the service used all of it.
   const missing = (

@@ -1235,6 +1235,23 @@ describe('a completion proposes the quantity sold against PostgreSQL', () => {
     expect((await proposed(again)).n).toEqual([2 * perUnit]);
   });
 
+  it('two earlier visits, one of them short, leave the third its exact share', async () => {
+    const w = await world();
+    await owner`update public.stk_items set units_per_stock_uom = 300, consumption_uom = 'mL' where id = ${w.A}`;
+    await owner`update public.stk_consumption set qty_per_unit = 10 where org_id = ${w.org} and fin_product_id = ${w.PA}`;
+    await accrueConsumption(w.ctx, { source: 'booking', sourceId: w.booking, finProductId: w.PA });
+    const sale = await chargeOnSale(w, true, 3);
+    const second = await sibling(w, sale.lineId);
+    const third = await sibling(w, sale.lineId);
+    await confirmAs(w, 10); // stored as 0.0333 of a box: 9.99 mL
+    await owner`update public.stk_bins set qty = 0 where org_id = ${w.org} and item_id = ${w.A}`;
+    await confirmAs(second, 10); // nothing left: another 9.99 mL missing
+    expect(await proposed(third)).toEqual({
+      n: [10],
+      sold: { units: 3, usedElsewhere: { [w.A]: 20 } },
+    });
+  });
+
   it.each([
     ['0.125 per service', 0.125, 1],
     ['10 per service from a box of 300', 10, 300],
