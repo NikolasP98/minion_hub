@@ -73,12 +73,21 @@ describe('planTenderChange', () => {
       kind: 'in_place',
       metadata: {
         changedFrom: 'cash',
+        soldWith: 'cash',
         by: 'u1',
         byName: 'Ana',
         at: '2026-10-15T15:00:00.000Z',
         reason: 'Error de registro',
       },
     });
+  });
+
+  it.each([
+    ['a second change', { changedFrom: 'credit', soldWith: 'credit' }],
+    ['a payment changed once before soldWith existed', { changedFrom: 'credit' }],
+  ])('open shift: %s keeps the method at the sale', (_, metadata) => {
+    const plan = planTenderChange('open', { ...input, payment: { ...payment, metadata } });
+    expect(plan).toMatchObject({ metadata: { changedFrom: 'cash', soldWith: 'credit' } });
   });
 
   it('closed shift: writes a zero-net pair tagged with the original row (I1, I2)', () => {

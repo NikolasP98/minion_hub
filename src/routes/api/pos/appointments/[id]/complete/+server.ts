@@ -16,12 +16,12 @@ import {
  * without a scheduling role. Same preview, body and response as the scheduling
  * route.
  */
-export const GET: RequestHandler = async ({ locals, params }) => {
+export const GET: RequestHandler = async ({ locals, params, url }) => {
   requireAuth(locals); // read gate is central: /api/pos → pos:view
   const ctx = await getCoreCtx(locals);
   if (!ctx) throw error(401);
   if (!(await isModuleEnabled(ctx, 'scheduling'))) throw error(403, 'scheduling module disabled');
-  return completionPreviewResponse(locals, ctx, params.id!);
+  return completionPreviewResponse(locals, ctx, params.id!, url);
 };
 export const POST: RequestHandler = (event) => schedulingComplete(event);
 /** Undo a completion from the POS calendar; the central gate asks `pos:delete`. */

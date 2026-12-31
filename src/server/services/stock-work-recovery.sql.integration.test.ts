@@ -92,6 +92,7 @@ import {
   openShift,
   getPosSettings,
   postTicketStock,
+  getTicket,
   voidTicket,
 } from './pos.service';
 import {
@@ -944,6 +945,66 @@ describe.skipIf(Boolean(childDatabase))('prospective stock recovery', () => {
       expect(await books(w.org)).toEqual(undone);
     },
   );
+
+  it('a void with client credit and a payment that never arrived settles stock and money together, or not at all', async () => {
+    const w = await world(),
+      s = await sale(w),
+      party = randomUUID();
+    await s.charge(); // 1 in cash; 1 of client credit and 1 by Plin are added below
+    await blockWork(w.org);
+    await owner`insert into parties(id,org_id,name) values (${party},${w.org},'Fixture client')`;
+    await owner`update pos_tickets set party_id=${party},subtotal=3,total=3 where id=${s.id}`;
+    await owner`insert into pos_payments(org_id,ticket_id,shift_id,method,amount)
+      select org_id,ticket_id,shift_id,m,1 from pos_payments, unnest(array['credit','plin']) m where ticket_id=${s.id}`;
+    await owner`insert into pos_client_ledger(org_id,party_id,kind,amount,currency,ticket_id)
+      values (${w.org},${party},'topup',5,'PEN',null),(${w.org},${party},'redemption',-1,'PEN',${s.id})`;
+    const [plin] =
+      await owner`select id from pos_payments where ticket_id=${s.id} and method='plin'`;
+    const state = async () => ({
+      ...(await books(w.org)),
+      credit: Number(
+        (await owner`select sum(amount) as sum from pos_client_ledger where org_id=${w.org}`)[0]!
+          .sum,
+      ),
+      marked: (
+        await owner`select method from pos_payments where org_id=${w.org} and metadata ? 'neverArrived'`
+      ).map((p) => p.method),
+    });
+    const before = { ...charged, paid: 3, credit: 4, marked: [] };
+    expect(await state()).toEqual(before);
+    const undo = () =>
+      voidTicket(
+        w.ctx,
+        s.id,
+        { id: w.profile, name: null },
+        { refund: 'credit', neverArrived: [String(plin!.id)] },
+      );
+    for (const on of [
+      'update on pos_payments', // the mark
+      'insert on pos_client_ledger', // the spent credit comes back
+      "insert on pos_client_ledger for each row when (new.kind = 'refund')", // the new credit
+      'update on stock_work_intents',
+    ]) {
+      await owner.unsafe(`create function fixture_fail_void() returns trigger language plpgsql as $$
+          begin raise exception 'fixture void failure'; end $$;
+        create trigger fixture_fail_void after ${on.includes('for each') ? on : `${on} for each row`}
+          execute function fixture_fail_void()`);
+      try {
+        await expect(undo(), on).rejects.toThrow();
+      } finally {
+        await owner.unsafe('drop function fixture_fail_void() cascade');
+      }
+      expect(await state(), on).toEqual(before);
+    }
+    expect((await undo()).stockWarning).toBeNull();
+    // 1 of credit comes back and the cash becomes 1 more; the Plin payment becomes nothing.
+    const after = { ...undone, paid: 3, credit: 6, marked: ['plin'] };
+    expect(await state()).toEqual(after);
+    await expect(undo()).rejects.toMatchObject({ code: 'already_void' });
+    expect(await state()).toEqual(after);
+    for (const id of [s.id, s.id.toUpperCase()])
+      expect((await getTicket(w.ctx, id))?.moneyReturned, id).toBe(true);
+  });
 
   it('a void that finds its stock work busy changes nothing, and succeeds when sent again', async () => {
     const w = await world(),

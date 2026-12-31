@@ -1,15 +1,12 @@
 <script lang="ts">
   import { appLocale } from '$lib/utils/format';
   import { iconSizes, Badge, Button, NumberInput } from '$lib/components/ui';
-  import { invalidate, goto } from '$lib/navigation';
-  import { page } from '$app/state';
-  import { onMount } from 'svelte';
-  import { Building2, RefreshCw, Check, Plus } from 'lucide-svelte';
+  import { invalidate } from '$lib/navigation';
+  import { Building2, Check, Plus } from 'lucide-svelte';
   import { PageHeader } from '$lib/components/ui';
   import { AsyncBoundary, PageBody, PageShell } from '$lib/components/ui/foundations';
   import ChannelBrandIcon from '$lib/components/channels/ChannelBrandIcon.svelte';
   import { toastError, toastSuccess } from '$lib/state/ui/toast.svelte';
-  import { supabaseBrowser } from '$lib/supabase/client';
   import * as m from '$lib/paraglide/messages';
   import { createSaveStatus } from '$lib/records/save-status.svelte';
   import { fetchJson } from '$lib/api/fetch-json';
@@ -74,8 +71,6 @@
     if (!a.health.hasGmail) return { label: m.gmailch_healthNoGmail(), value: 'warning' };
     return { label: m.gmailch_healthOk(), value: 'success' };
   }
-  const needsReconnect = (a: GmailAccountRow) =>
-    a.health !== null && (!a.health.ok ? a.health.reason === 'revoked' : !a.health.hasGmail);
 
   async function toggleFeed(a: GmailAccountRow) {
     if (!a.identityId) return;
@@ -97,34 +92,6 @@
       busy = null;
     }
   }
-
-  // Same manual-linking flow as /account's Connected identities, returning
-  // here so the health pill re-probes with the fresh token.
-  async function reconnectGoogle() {
-    const supabase = supabaseBrowser();
-    const next = encodeURIComponent('/channels/gmail?linked=google');
-    await supabase.auth.linkIdentity({
-      provider: 'google',
-      options: {
-        redirectTo: `${window.location.origin}/auth/callback?next=${next}`,
-        queryParams: { access_type: 'offline', prompt: 'consent' },
-        scopes:
-          'email profile https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/calendar.events',
-      },
-    });
-  }
-
-  onMount(async () => {
-    if (page.url.searchParams.get('linked') !== 'google') return;
-    try {
-      await fetch(`/api/users/${data.userId}/identities/sync-google`, { method: 'POST' });
-      await goto('/channels/gmail', { replaceState: true, noScroll: true });
-      await invalidate('app:gmail-accounts');
-      toastSuccess(m.gmailch_reconnected());
-    } catch (e) {
-      toastError((e as Error).message);
-    }
-  });
 </script>
 
 <PageShell archetype="collection" scroll="page" labelledBy="gmail-channel-title">
@@ -137,14 +104,13 @@
   <PageBody width="content">
     <AsyncBoundary
       state={accounts.length === 0
-        ? { kind: 'empty', title: m.gmailch_empty() }
+        ? {
+            kind: 'empty',
+            title: m.gmailch_empty(),
+            description: m.gmailch_connectUnavailable(),
+          }
         : { kind: 'ready' }}
     >
-      {#snippet emptyAction()}
-        <Button variant="primary" size="sm" onclick={reconnectGoogle}>
-          <Plus size={iconSizes.sm} />{m.gmailch_connect()}
-        </Button>
-      {/snippet}
       <div class="account-list">
         {#each accounts as a (a.kind + a.email)}
           {@const pill = healthPill(a)}
@@ -169,15 +135,6 @@
               {#if (a.displayName ?? a.ownerName) !== null}
                 <p class="text-xs text-muted-foreground mt-0.5 truncate">{a.email}</p>
               {/if}
-              {#if needsReconnect(a)}
-                <p class="text-xs mt-1 warn-note">
-                  {#if a.kind === 'own'}
-                    {m.gmailch_reconnectHintOwn()}
-                  {:else}
-                    {m.gmailch_reconnectHintShared({ email: a.email })}
-                  {/if}
-                </p>
-              {/if}
             </div>
             <div class="flex items-center gap-2 self-center shrink-0">
               {#if a.kind === 'shared'}
@@ -192,16 +149,13 @@
                       size={iconSizes.sm}
                     />{m.gmailch_addToFeed()}{/if}
                 </Button>
-              {:else}
-                <Button variant="outline" size="sm" onclick={reconnectGoogle}>
-                  <RefreshCw size={iconSizes.sm} />{m.gmailch_reconnect()}
-                </Button>
               {/if}
             </div>
           </div>
         {/each}
       </div>
-      <p class="text-xs text-muted-foreground mt-4 max-w-xl">{m.gmailch_footnote()}</p>
+      <p class="text-xs text-muted-foreground mt-4 max-w-xl">{m.gmailch_connectUnavailable()}</p>
+      <p class="text-xs text-muted-foreground mt-2 max-w-xl">{m.gmailch_footnote()}</p>
     </AsyncBoundary>
 
     <!-- Processed-email ledger: summaries + tags + metadata, never contents. -->
@@ -280,9 +234,6 @@
     border-radius: var(--radius-md);
     background: color-mix(in srgb, var(--color-accent) 10%, transparent);
     flex-shrink: 0;
-  }
-  .warn-note {
-    color: var(--color-warning-fg);
   }
 
   /* ── Processed-email ledger ─────────────────────────────────────────── */
