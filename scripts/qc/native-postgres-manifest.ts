@@ -936,7 +936,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/booking-completion.sql.integration.test.ts',
-      minimumAssertions: 67,
+      minimumAssertions: 68,
       exactAssertions: true,
       requiredBehaviors: [
         'booking completion freshness against PostgreSQL old dialog after a service correction: 409 completion_stale, no status, log, draft, release or ledger',
@@ -969,6 +969,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'a completion proposes the quantity sold against PostgreSQL what a short visit is missing counts as used, once: part of it was left',
         'a completion proposes the quantity sold against PostgreSQL what a short visit is missing counts as used, once: nothing was left',
         'a completion proposes the quantity sold against PostgreSQL what a short visit is missing counts as used, once: nothing was left, 10 per service from a box of 300',
+        'a completion proposes the quantity sold against PostgreSQL two earlier visits, one of them short, leave the third its exact share',
         'a completion proposes the quantity sold against PostgreSQL small quantities keep their exact remainder: 0.125 per service',
         'a completion proposes the quantity sold against PostgreSQL small quantities keep their exact remainder: 10 per service from a box of 300',
         'a completion proposes the quantity sold against PostgreSQL an edited sale is followed; a void sale, another service, an instalment or a package session is not',
