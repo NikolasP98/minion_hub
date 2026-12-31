@@ -13,6 +13,7 @@
   import * as m from '$lib/paraglide/messages';
   import { tryUseActions } from '$lib/services/actions/context';
   import {
+    MutationRejected,
     requireOk,
     runCompoundMutation,
     runTrackedCommand,
@@ -205,7 +206,12 @@
               body: payload,
               signal,
             });
-            await requireOk(response, m.data_table_save_failed());
+            if (!response.ok) {
+              throw new MutationRejected(
+                response.status,
+                response.status === 409 ? m.asyncAction_conflict() : m.data_table_save_failed(),
+              );
+            }
             const result = (await response.json()) as { id?: string; updatedAt?: string };
             updatedAt = result.updatedAt;
             return owner?.id ?? result.id!;
