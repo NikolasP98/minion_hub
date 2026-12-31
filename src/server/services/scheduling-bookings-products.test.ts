@@ -186,7 +186,7 @@ describe('visitProductsForAnchor', () => {
         { productId: 'prod-1', qty: '2', name: 'Lip Defender', unitPrice: '45.00' },
         { productId: 'prod-2', qty: '1', name: 'Serum', unitPrice: null },
       ],
-      [{ productId: 'prod-1' }],
+      [{ productId: 'prod-1', bookingId: 'anchor-1' }],
     ]);
 
     const rows = await visitProductsForAnchor(ctx(db), 'anchor-1');
