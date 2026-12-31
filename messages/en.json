@@ -8489,5 +8489,6 @@
   "custom_pages_count": "Showing {shown} of {loaded} loaded rows.",
   "custom_pages_limited": "This result is capped. Filters apply only to the loaded rows.",
   "crm_source_website_form": "Website form",
-  "crm_source_booking": "Booking"
+  "crm_source_booking": "Booking",
+  "access_page_denied": "Your role in this organization can't open that page."
 }

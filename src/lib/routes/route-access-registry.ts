@@ -164,6 +164,9 @@ export const ROUTE_ACCESS_POLICY_OVERRIDES: Readonly<Record<string, RouteAccessP
 };
 
 const ROUTE_PERMISSION_PREFIXES: ReadonlyArray<readonly [string, string]> = [
+  // The load of these pages refuses a role without overview view; /home stays open to everyone.
+  ['/overview', 'overview:view'],
+  ['/home/settings', 'overview:view'],
   // business modules
   ['/crm', 'crm:view'],
   ['/finances', 'finance:view'],

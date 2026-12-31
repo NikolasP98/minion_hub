@@ -31,6 +31,7 @@
   import { canonicalPath } from '$lib/canonical-path';
   import { longpress } from '$lib/actions/longpress';
   import SectionAccessDialog from '$lib/components/navigation/SectionAccessDialog.svelte';
+  import { HOME_PATH } from '$lib/access/denied-page';
   import { pageAccessTarget, sectionAccessTargets } from '$lib/nav/section-access-context';
   import { iconSizes } from '$lib/components/ui/icon-sizes';
   import { toastError } from '$lib/state/ui/toast.svelte';
@@ -174,7 +175,7 @@
         if (p.hidden)
           out.push({ id: `show:page:${p.id}`, label: `${module} › ${p.label}`, icon: Eye });
     for (const [target, o] of Object.entries(config.builtin))
-      if (o.hidden)
+      if (o.hidden && target !== HOME_PATH)
         out.push({
           id: `show:builtin:${target}`,
           label: o.label ?? titleOf(target),
@@ -202,11 +203,12 @@
       out.push({ id: 'duplicate', label: m.nav_menu_duplicate(), icon: CopyPlus });
       out.push({ id: 'move', label: m.nav_menu_move(), icon: FolderInput });
       out.push({ id: 'rename', label: m.nav_menu_rename(), icon: Pencil });
-      out.push({
-        id: 'hide',
-        label: toggled(instance?.page.hidden ?? config.builtin[target]?.hidden),
-        icon: instance?.page.hidden || config.builtin[target]?.hidden ? Eye : EyeOff,
-      });
+      if (builtinTarget !== HOME_PATH)
+        out.push({
+          id: 'hide',
+          label: toggled(instance?.page.hidden ?? config.builtin[target]?.hidden),
+          icon: instance?.page.hidden || config.builtin[target]?.hidden ? Eye : EyeOff,
+        });
       if (instance?.page.kind === 'main')
         out.push({
           id: 'restore',

@@ -125,7 +125,7 @@ describe('canViewPath — section subpage gating', () => {
 
   test('ungated paths always show; subpage hidden when its sub view perm is absent', async () => {
     const { canViewPath } = await import('./can.svelte');
-    expect(canViewPath('/overview')).toBe(true); // ungated
+    expect(canViewPath('/home')).toBe(true); // ungated
     expect(canViewPath('/finances')).toBe(true); // finance:view present
     expect(canViewPath('/finances/invoices')).toBe(true); // no sub-resource → inherits finance:view
     expect(canViewPath('/finances/purchases')).toBe(false); // finance.purchases:view absent

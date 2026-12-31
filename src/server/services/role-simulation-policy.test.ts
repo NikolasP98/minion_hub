@@ -156,7 +156,7 @@ describe('documented catalog/navigation qualification envelope', () => {
         ctx: { nav, capabilities: buildCapabilities(['custom-empty'], rules) },
         orgId: 'o',
       }),
-    ).toBe('/es/account/home');
+    ).toBe('/es/home'); // a stored Home rule has no effect: Home is everyone's fallback
   });
 });
 

@@ -644,6 +644,88 @@ describe('spec 037 nav-instance guards (target path + page grant + floor)', () =
   });
 });
 
+describe('a page the role may not view sends the member Home with a notice', () => {
+  const HOME = '/es/home?notice=no-access';
+  type Visit = { method?: string; data?: boolean; accept?: string; org?: boolean; route?: string };
+  /** One browser request: a document by default, `data` = client navigation or an invalidation. */
+  async function visit(path: string, opts: Visit = {}) {
+    const { method = 'GET', data = false, accept = 'text/html', org = true } = opts;
+    mocks.identity.mockResolvedValue({
+      locals: { user, ...(org ? { tenantCtx: ctx, orgKind: 'business' } : {}) },
+      bypassGate: false,
+    });
+    const input = event(path, method);
+    input.request.headers.set('accept', accept);
+    Object.assign(input, {
+      isDataRequest: data,
+      route: { id: opts.route ?? `/(app)${path.replace(/^\/es/, '')}` },
+    });
+    const resolve = vi.fn(async () => new Response('ok'));
+    try {
+      const res = (await runHook({ event: input, resolve })) as Response;
+      return { status: res.status, location: res.headers.get('location'), locals: input.locals };
+    } catch (e) {
+      const { status, location = null } = e as { status?: number; location?: string | null };
+      if (!status) throw e;
+      expect(resolve).not.toHaveBeenCalled(); // the page never loaded: no denied data was read
+      return { status, location, locals: input.locals };
+    }
+  }
+  beforeEach(() => {
+    mocks.perms.mockReturnValue(['crm:view']);
+    mocks.explicit.mockReturnValue(undefined);
+  });
+
+  it('typed link or bookmark', async () => {
+    expect(await visit('/es/overview')).toMatchObject({ status: 303, location: HOME });
+    expect(await visit('/es/pos/sell')).toMatchObject({ status: 303, location: HOME });
+  });
+  it('client-side navigation, and the reload of the open page after an organization switch', async () => {
+    const refused = await visit('/es/overview', { data: true, accept: '*/*' });
+    expect(refused).toMatchObject({ status: 303, location: HOME });
+    mocks.perms.mockReturnValue(['overview:view']);
+    expect((await visit('/es/overview', { data: true, accept: '*/*' })).status).toBe(200);
+  });
+  it('an explicit page rule that denies', async () => {
+    mocks.perms.mockReturnValue(['pos:view', 'pos:create']);
+    mocks.explicit.mockReturnValue(false);
+    expect(await visit('/es/pos/sell')).toMatchObject({ status: 303, location: HOME });
+  });
+  it('a saved landing page the role may not open ends at Home, and Home opens', async () => {
+    mocks.prefs.mockResolvedValue({ landingPage: '/overview', locale: { tag: 'es' } });
+    const landing = (await visit('/', { route: '/(app)' })).location!;
+    expect(landing).toBe('/es/overview');
+    const next = (await visit(landing)).location!;
+    expect(next).toBe(HOME);
+    expect((await visit(next, { route: '/(app)/home' })).status).toBe(200);
+  });
+  it('Home never redirects to itself, whatever refuses it', async () => {
+    mocks.explicit.mockReturnValue(false);
+    const home = await visit('/es/home');
+    expect(home).toMatchObject({ status: 403, location: null });
+    expect(home.locals.deniedHome).toBeUndefined();
+  });
+  it('form actions, plain fetches and APIs keep their 403', async () => {
+    expect(await visit('/es/overview', { method: 'POST' })).toMatchObject({
+      status: 403,
+      location: null,
+    });
+    expect(await visit('/es/overview', { accept: '*/*' })).toMatchObject({
+      status: 403,
+      location: null,
+    });
+    mocks.hasCap.mockResolvedValue(false);
+    const api = await visit('/api/crm/contacts', { route: '/api/crm/contacts' });
+    expect(api).toMatchObject({ status: 403, location: null });
+    expect(api.locals.deniedHome).toBeUndefined();
+  });
+  it('a member of no organization keeps the existing screen', async () => {
+    const r = await visit('/es/overview', { org: false });
+    expect(r.location).toBeNull();
+    expect(r.locals.deniedHome).toBeUndefined();
+  });
+});
+
 // Spec 043 S3: the module guard resolves the UI entitlements once and 404s plan-gated pages.
 describe('plan-gated pages through the module guard', () => {
   async function open(path: string) {
