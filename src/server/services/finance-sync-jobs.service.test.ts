@@ -1,6 +1,18 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createMockDb } from '$server/test-utils/mock-db';
-import { enqueueJob, getActiveJob, claimJob, requestCancel, isCancelRequested } from './finance-sync-jobs.service';
+import {
+  enqueueJob,
+  getActiveJob,
+  claimJobForAdvance,
+  requestCancel,
+  isCancelRequested,
+} from './finance-sync-jobs.service';
+
+vi.mock('./finance-availability', () => ({
+  requireFinanceProvider: async () => {},
+  cancelSusiiJobs: async (tx: { update: () => void }) => tx.update(),
+  lockFinanceImport: async () => {},
+}));
 
 const ctx = (db: unknown) => ({ db: db as never, tenantId: 'org-1' });
 
@@ -16,7 +28,8 @@ describe('enqueueJob', () => {
   it('inserts a queued job when none is active', async () => {
     const { db, resolveSequence } = createMockDb();
     resolveSequence([
-      [],                                                            // getActiveJob → none
+      [], // getActiveJob → none
+      [], // no resumable Susii job
       [{ id: 'job-new', orgId: 'org-1', provider: 'susii', status: 'queued' }], // insert().returning()
     ]);
     const job = await enqueueJob(ctx(db), 'susii');
@@ -26,27 +39,29 @@ describe('enqueueJob', () => {
 
   it('returns the racing active job when insert throws a unique-violation (23505)', async () => {
     // Simulate: getActiveJob → none (check), insert → unique-violation, getActiveJob → now exists
-    const raceJob = { id: 'job-race', orgId: 'org-1', provider: 'susii', status: 'running' };
+    const raceJob = { id: 'job-race', orgId: 'org-1', provider: 'sunat-sire', status: 'running' };
     const { db, resolveSequence } = createMockDb();
     // Sequence: [] for the initial getActiveJob select, [raceJob] for the catch-path getActiveJob select
     resolveSequence([[], [raceJob]]);
     const uniqueViolation = Object.assign(new Error('unique violation'), { code: '23505' });
-    (db.insert as ReturnType<typeof vi.fn>).mockImplementation(() => { throw uniqueViolation; });
-    const job = await enqueueJob(ctx(db), 'susii');
+    (db.insert as ReturnType<typeof vi.fn>).mockImplementation(() => {
+      throw uniqueViolation;
+    });
+    const job = await enqueueJob(ctx(db), 'sunat-sire');
     expect(job.id).toBe('job-race');
   });
 });
 
-describe('claimJob', () => {
-  it('returns true when the update claims a row', async () => {
+describe('claimJobForAdvance', () => {
+  it('returns the row claimed by the update', async () => {
     const { db, resolve } = createMockDb();
     resolve([{ id: 'job-1' }]); // update().returning() → one row
-    expect(await claimJob(ctx(db), 'job-1')).toBe(true);
+    expect(await claimJobForAdvance(ctx(db), 'job-1')).toEqual({ id: 'job-1' });
   });
-  it('returns false when no row was claimable', async () => {
+  it('returns null when no row was claimable', async () => {
     const { db, resolve } = createMockDb();
     resolve([]); // update().returning() → none
-    expect(await claimJob(ctx(db), 'job-1')).toBe(false);
+    expect(await claimJobForAdvance(ctx(db), 'job-1')).toBeNull();
   });
 });
 

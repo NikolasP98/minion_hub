@@ -2,6 +2,7 @@ import { error } from '@sveltejs/kit';
 import { and, desc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { appNotifications, appNotificationReads } from '$server/db/pg-inbox-schema';
+import { isSusiiEnabled, lockFinanceImport } from '$server/services/finance-availability';
 import { listOrgCapabilityKeys } from '$server/services/rbac.service';
 import type { CoreCtx } from '$server/auth/core-ctx';
 
@@ -284,11 +285,21 @@ const INSERT_CHUNK = 1_000;
 export async function insertNotifications(ctx: CoreCtx, drafts: Draft[]): Promise<number> {
   if (drafts.length === 0) return 0;
   return withOrgCore(ctx, async (tx) => {
+    // The rule may have drafted a notice before a module switch withdrew Susii.
+    const isSusiiNotice = (draft: Draft) =>
+      draft.kind === 'finance.sync_failed' && draft.subjectId === 'susii';
+    let admitted = drafts;
+    if (drafts.some(isSusiiNotice)) {
+      await lockFinanceImport(tx, ctx.tenantId);
+      if (!(await isSusiiEnabled(ctx, tx))) {
+        admitted = drafts.filter((draft) => !isSusiiNotice(draft));
+      }
+    }
     let inserted = 0;
-    for (let i = 0; i < drafts.length; i += INSERT_CHUNK) {
+    for (let i = 0; i < admitted.length; i += INSERT_CHUNK) {
       const rows = await tx
         .insert(a)
-        .values(drafts.slice(i, i + INSERT_CHUNK).map(draftRow))
+        .values(admitted.slice(i, i + INSERT_CHUNK).map(draftRow))
         // Same partial-index target as upsertNotification (see there).
         .onConflictDoNothing({ target: a.dedupeKey, where: sql`${a.dedupeKey} is not null` })
         .returning({ id: a.id });

@@ -1,6 +1,9 @@
 <script lang="ts">
+  import { invalidateAll } from '$app/navigation';
   import type { PageData } from './$types';
   import { Blocks } from 'lucide-svelte';
+  import { Toggle as SharedToggle, Spinner } from '@minion-stack/ui';
+  import { createOptimistic } from '$lib/utils/optimistic';
   import { iconSizes, PageHeader, Toggle } from '$lib/components/ui';
   import * as m from '$lib/paraglide/messages';
   import { setPluginEnabled, MODULES_QUERY_KEY } from '$lib/state/plugin-nav.svelte';
@@ -30,9 +33,23 @@
     data.modules['sales'] ?? true,
   );
   let moduleBusy = $state<string | null>(null);
+  const susiiSwitch = createOptimistic<boolean>();
+  const getSusiiEnabled = () => finEnabled && susiiSwitch.get('susii', data.modules.susii === true);
+
+  async function setSusiiEnabled(enabled: boolean) {
+    if (!finEnabled || moduleBusy !== null || susiiSwitch.isPending('susii')) return;
+    // Keep the saved On state visible while the server withdraws Susii and its jobs.
+    const shownValue = enabled || data.modules.susii === true;
+    await susiiSwitch.run('susii', shownValue, () => setModule('susii', enabled));
+  }
+
+  $effect(() => {
+    const { modules } = data;
+    finEnabled = modules.finances ?? true;
+  });
   let moduleMsg = $state<{ id: string; ok: boolean; text: string } | null>(null);
 
-  async function setModule(moduleId: string, enabled: boolean) {
+  async function setModule(moduleId: string, enabled: boolean): Promise<boolean> {
     moduleBusy = moduleId;
     moduleMsg = null;
     try {
@@ -44,6 +61,8 @@
       if (res.ok) {
         setPluginEnabled(moduleId, enabled);
         void queryClient.invalidateQueries({ queryKey: MODULES_QUERY_KEY });
+        if (moduleId === 'finances' || moduleId === 'susii') await invalidateAll();
+        return true;
       } else {
         moduleMsg = { id: moduleId, ok: false, text: m.fin_module_error() };
         if (moduleId === 'finances') finEnabled = !enabled;
@@ -62,6 +81,7 @@
     } finally {
       moduleBusy = null;
     }
+    return false;
   }
 </script>
 
@@ -98,6 +118,25 @@
             onchange={(v) => setModule('finances', v)}
             size="md"
           />
+        </div>
+
+        <div class="mod-row ps-4">
+          <div class="mod-info">
+            <span class="mod-label">{m.fin_susii_title()}</span>
+            <span class="t-caption">{m.fin_susii_switch_help()}</span>
+          </div>
+          <span class="inline-flex items-center gap-2">
+            <SharedToggle
+              bind:pressed={getSusiiEnabled, setSusiiEnabled}
+              label={m.fin_susii_title()}
+              disabled={!finEnabled || moduleBusy !== null || susiiSwitch.isPending('susii')}
+              aria-busy={susiiSwitch.isPending('susii') || undefined}
+              size="md"
+            />
+            {#if susiiSwitch.isPending('susii')}
+              <Spinner size="xs" />
+            {/if}
+          </span>
         </div>
 
         <div class="mod-row">
