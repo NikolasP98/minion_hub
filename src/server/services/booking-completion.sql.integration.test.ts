@@ -1497,10 +1497,12 @@ describe('a visit whose sale was short of supplies against PostgreSQL', () => {
   );
 
   it('goods took the last units and the service was booked at the sale: a later visit takes all 5', async () => {
-    const w = await soldShort({ goods: true, linkedAtSale: true });
-    await receive(w, w.A, 10);
-    await complete(w);
-    expect(await binQty(w)).toBe(5);
+    for (const aLeft of [2, 1]) {
+      const w = await soldShort({ goods: true, linkedAtSale: true, aLeft }); // the goods need 2
+      await receive(w, w.A, 10);
+      await complete(w);
+      expect(await binQty(w)).toBe(5);
+    }
   });
 
   it('the stock entry of the sale is cancelled and posted again: only its own part leaves again', async () => {

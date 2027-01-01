@@ -1156,6 +1156,18 @@ async function issueQuantitiesInTx(tx: CoreTx, ctx: CoreCtx, issue: CreateIssueF
   });
 }
 
+/** Kept on the sale's movement: services whose appointment issues them, so nothing of them is in it.
+ *  One can lose that appointment later, and then looks like a line that issued at the sale. */
+function leftToVisits(
+  lines: readonly PosTicketLine[],
+  marked: ReadonlyMap<string, unknown>,
+): { leftToVisits?: string[] } {
+  const ids = lines
+    .filter((l) => l.kind === 'service' && l.bookingId && !marked.has(l.id))
+    .map((l) => l.id);
+  return ids.length ? { leftToVisits: ids } : {};
+}
+
 /**
  * What a short sale deducted, divided over its lines: goods handed over at the counter first,
  * then the services in line order. Every line that issues here is named, so one that issued
@@ -1203,7 +1215,8 @@ async function deductedPerLineInTx<T extends StockShortfallLine & { deducted: nu
  * A service line that is a package session or a bundle; null when nothing of it
  * left. Re-derived from the sale's live movement and what the sale recorded as
  * short, not from the line's shape, so a line that was linked at submit (nothing
- * issued then) and later lost its appointment to a cancel is not mistaken.
+ * issued then) and later lost its appointment to a cancel is not mistaken, even
+ * when goods of the same sale took the same supply (`leftToVisits`).
  */
 export async function lineIssuedAtSaleInTx(
   tx: CoreTx,
@@ -1222,7 +1235,7 @@ export async function lineIssuedAtSaleInTx(
   );
   if (!recipe.length) return null;
   const moved = await tx
-    .select({ itemId: stkLedger.itemId })
+    .select({ itemId: stkLedger.itemId, metadata: stkEntries.metadata })
     .from(stkLedger)
     .innerJoin(
       stkEntries,
@@ -1235,6 +1248,8 @@ export async function lineIssuedAtSaleInTx(
         eq(stkEntries.status, 'submitted'),
       ),
     );
+  const entry = moved[0]?.metadata as { leftToVisits?: string[] } | null | undefined;
+  if (entry?.leftToVisits?.includes(line.id)) return null;
   const out = new Set(moved.map((m) => m.itemId));
   const short = (ticket.stockWarning as StockWarning | null)?.items ?? [];
   const parts = recipe.map(({ perStockUnit, qty: need, ...item }) => {
@@ -1687,7 +1702,10 @@ async function postTicketStockBodyInTx(
       note: ticket.humanId,
       submit: true,
       actor,
-      metadata: { ticketId },
+      metadata: {
+        ticketId,
+        ...leftToVisits(lines, await markedLineIdsInTx(tx, ctx.tenantId, lines)),
+      },
     });
     const { entry } = await submitEntryInTx(tx, ctx, guard, draft.id, actor);
     const stockWarning = shortfallWarning && { ...shortfallWarning, entryId: entry.id };
@@ -2204,7 +2222,8 @@ export async function applySaleVariantPlanInTx(
       ...plan.frozenOriginal.map((l) => ({ itemId: l.itemId, warehouseId: l.fromWarehouseId })),
       ...plan.newLines.map((l) => ({ itemId: l.itemId, warehouseId: l.fromWarehouseId })),
     ]);
-    await cancelEntryInTx(tx, ctx, guard, plan.liveEntryId, opts.actor, { bins });
+    const reversed = await cancelEntryInTx(tx, ctx, guard, plan.liveEntryId, opts.actor, { bins });
+    const { leftToVisits: left } = (reversed?.metadata ?? {}) as { leftToVisits?: string[] };
     if (!plan.newLines.length) {
       await stampTicketStockInTx(tx, ctx, ticket.id, { stockEntryId: null, stockWarning: null });
     } else {
@@ -2225,6 +2244,7 @@ export async function applySaleVariantPlanInTx(
             ticketId: ticket.id,
             correctionOf: plan.liveEntryId,
             correctionOperationKey: opts.operationKey,
+            ...(left ? { leftToVisits: left } : {}),
           },
           lines: plan.newLines.map((l) => ({
             itemId: l.itemId,
