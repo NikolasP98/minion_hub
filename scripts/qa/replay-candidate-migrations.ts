@@ -56,9 +56,16 @@ assert(
 );
 // Observe the ledger independently of the candidate runner's patched driver.
 function readPostgres(query: string): string {
-  return execFileSync('psql', [url.href, '-XAt', '-v', 'ON_ERROR_STOP=1', '-c', query], {
+  return execFileSync('psql', ['-XAt', '-v', 'ON_ERROR_STOP=1', '-c', query], {
     encoding: 'utf8',
-    env: { PATH: process.env.PATH },
+    env: {
+      PATH: process.env.PATH,
+      PGHOST: url.hostname,
+      PGPORT: url.port,
+      PGDATABASE: 'postgres',
+      PGUSER: decodeURIComponent(url.username),
+      PGPASSWORD: decodeURIComponent(url.password),
+    },
   }).trim();
 }
 
@@ -85,7 +92,7 @@ for (const [version, file] of expected) {
 }
 
 // The workflow owns this database. The existing runner is its only migration writer here.
-const replay = Bun.spawn([process.execPath, '--no-env-file', 'scripts/db-migrate.ts'], {
+const replay = Bun.spawn([process.execPath, '--no-env-file', 'scripts/db-migrate.ts', '--qa-structured-error'], {
   cwd: root,
   env: { PATH: process.env.PATH, SUPABASE_DB_URL: url.href, FORCE_DB_MIGRATE: '1' },
   stdout: 'inherit',

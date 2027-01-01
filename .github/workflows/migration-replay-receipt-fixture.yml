@@ -1,0 +1,50 @@
+name: Disposable migration replay fixture
+on:
+  workflow_call:
+    inputs:
+      scenario:
+        type: string
+        required: true
+    outputs:
+      replay_sqlstate:
+        value: ${{ jobs.production-migration-compatibility.outputs.replay_sqlstate }}
+permissions:
+  contents: read
+jobs:
+  production-migration-compatibility:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    outputs:
+      replay_sqlstate: ${{ steps.replay.outputs.sqlstate }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Reproduce replay cases on disposable PostgreSQL
+        env:
+          POSTGRES_FIXTURE_IMAGE: postgres@sha256:3b0cda93be7c8dba2ed484d19393d93845dc3dafb88973e248ba8e6d99d784e1
+        run: |
+          set -euo pipefail
+          deps="$RUNNER_TEMP/item127-deps"
+          mkdir -p "$deps/patches" "$RUNNER_TEMP/item127-receipts"
+          cp patches/postgres@3.4.9.patch "$deps/patches/"
+          printf '%s\n' '{"dependencies":{"postgres":"3.4.9"},"patchedDependencies":{"postgres@3.4.9":"patches/postgres@3.4.9.patch"}}' > "$deps/package.json"
+          (cd "$deps" && bun install --ignore-scripts)
+          docker pull "$POSTGRES_FIXTURE_IMAGE"
+          bash scripts/qa/item127-hosted/replay.sh "$PWD" "$RUNNER_TEMP/item127-receipts" "$deps/node_modules" |
+            tee "$RUNNER_TEMP/item127-receipts/recovery-e7543-postgres-summary.log"
+          node scripts/qa/item127-hosted/consume.mjs "$PWD" "$RUNNER_TEMP/item127-receipts"
+      - name: Carry the typed replay step receipt across the reusable job
+        id: replay
+        env:
+          SCENARIO: ${{ inputs.scenario }}
+        run: |
+          case "$SCENARIO" in incompatible|transient|retry) ;; *) exit 2 ;; esac
+          dir="$RUNNER_TEMP/item127-receipts"
+          cat "$dir/recovery-e7543-$SCENARIO.output" >> "$GITHUB_OUTPUT"
+          code=$(awk -F '\t' -v scenario="$SCENARIO" '$1 == scenario { print $2 }' "$dir/recovery-e7543-postgres-summary.log")
+          test "$code" = 0 || test "$code" = 1
+          exit "$code"

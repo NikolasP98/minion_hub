@@ -1,0 +1,39 @@
+name: Migration recovery receipt probe
+on:
+  push:
+    branches: [ci/item-127-recovery-replay-probe]
+permissions:
+  contents: read
+jobs:
+  incompatible:
+    uses: ./.github/workflows/migration-replay-receipt-fixture.yml
+    with:
+      scenario: incompatible
+  transient:
+    uses: ./.github/workflows/migration-replay-receipt-fixture.yml
+    with:
+      scenario: transient
+  retry:
+    uses: ./.github/workflows/migration-replay-receipt-fixture.yml
+    with:
+      scenario: retry
+  settle:
+    needs: [incompatible, transient, retry]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify hosted reusable outputs and controller reconciliation
+        env:
+          INCOMPATIBLE_RESULT: ${{ needs.incompatible.result }}
+          INCOMPATIBLE_SQLSTATE: ${{ needs.incompatible.outputs.replay_sqlstate }}
+          TRANSIENT_RESULT: ${{ needs.transient.result }}
+          TRANSIENT_SQLSTATE: ${{ needs.transient.outputs.replay_sqlstate }}
+          RETRY_RESULT: ${{ needs.retry.result }}
+          RETRY_SQLSTATE: ${{ needs.retry.outputs.replay_sqlstate }}
+        run: |
+          node scripts/qa/item127-hosted/hosted-settle.mjs
+          node --test scripts/qa/migration-freshness*.test.mjs
