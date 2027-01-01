@@ -1,0 +1,26 @@
+name: Migration status authority fixture
+on:
+  push:
+    branches: [ci/item-127-recovery-status-probe]
+permissions: {}
+jobs:
+  publish-pending:
+    if: github.repository == 'NikolasP98/minion_hub'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      pull-requests: read
+      statuses: write
+    steps:
+      - name: Post pending to the exact disposable fixture merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pin=$(gh api repos/NikolasP98/minion_hub/pulls/1704 --jq '[.head.sha,.base.sha,.merge_commit_sha,.draft,.state]|@tsv')
+          expected=$'8e6d1dc2c5a8d601256c01c1333f9eca8871210e\t78b3d4209fbefa93d53e89967014c980d48be064\t63f355ba8465b20a5b570f7b91dfa636592a4f4d\ttrue\topen'
+          test "$pin" = "$expected"
+          gh api --method POST repos/NikolasP98/minion_hub/statuses/63f355ba8465b20a5b570f7b91dfa636592a4f4d \
+            -f context=production-migration-compatibility-freshness -f state=pending \
+            -f 'description=Disposable fixture pending for a synthetic stable receipt' \
+            -f target_url="https://github.com/NikolasP98/minion_hub/actions/runs/$GITHUB_RUN_ID" \
+            --jq '{id,state,context,producer:.creator.login,producer_id:.creator.id,target_url}'
