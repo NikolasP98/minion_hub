@@ -251,6 +251,12 @@ describe('switchBootData (F1 on server-rendered pages)', () => {
     expect(switchBootData(doc('kit.start(app, element);'))).toContain("'on' === 'off'");
   });
 
+  it('lets the client router request Finance dashboard data', () => {
+    expect(switchBootData(doc('kit.start(app, element);'), '/(app)/finances')).toContain(
+      "'off' === 'off'",
+    );
+  });
+
   it('matches what the installed SvelteKit writes into the page', async () => {
     const { readFileSync } = await import('node:fs');
     const render = readFileSync(

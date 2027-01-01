@@ -259,6 +259,7 @@
     shift={s}
     tickets={ticketsByShift.get(s.id) ?? []}
     methodTotals={data.methodTotals[s.id] ?? {}}
+    neverArrivedAfterClose={data.neverArrivedAfterClose[s.id] ?? {}}
     search={pageSearch}
     {readOnlyReview}
   />
@@ -306,7 +307,7 @@
             emptyMessage={m.pos_history_empty_shifts()}
             cells={{ opened: openedCell, closed: closedCell, total: totalCell, sunat: sunatCell }}
             expandedContent={shiftExpanded}
-            isExpandable={(s) => ticketsByShift.has(s.id)}
+            isExpandable={(s) => ticketsByShift.has(s.id) || !!data.methodTotals[s.id]}
             initialExpanded={initialExpandedIds}
           />
         {:else}
@@ -344,6 +345,7 @@
                 shift={s}
                 tickets={ticketsByShift.get(s.id) ?? []}
                 methodTotals={data.methodTotals[s.id] ?? {}}
+                neverArrivedAfterClose={data.neverArrivedAfterClose[s.id] ?? {}}
                 {readOnlyReview}
               />
             </section>

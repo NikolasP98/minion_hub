@@ -26,6 +26,7 @@ export async function staffSlotsResponse(ctx: CoreCtx, url: URL): Promise<Respon
   if (!result) throw error(404, 'event type not found');
   return json({
     resourceIds: result.resourceIds,
+    closures: result.closures,
     slots: result.slots.map((s) => ({
       start: s.start.toISOString(),
       end: s.end.toISOString(),

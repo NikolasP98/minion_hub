@@ -42,8 +42,10 @@ import {
 } from '$server/db/pg-schema/stock';
 import { withOrgCore, withOrgCoreTransaction, type CoreTx } from '$server/db/with-org-core';
 import { recordAuditInTx } from './activity.service';
+import { proposeSoldUnitsInTx, type PlannedUse } from './booking-sold-units';
 import { chargingSaleInTx, liveSaleMarkInTx } from './pos/sale-appointments';
 import {
+  BookingTransitionError,
   patchBookingInTx,
   setBookingStatusInTx,
   type BookingPatch,
@@ -62,6 +64,7 @@ import {
   lockStockWrite,
   StockError,
   type Actor,
+  type StockWriteGuard,
 } from './stock.service';
 
 /** Bump when the canonical fact list below changes: older revisions then refuse. */
@@ -98,8 +101,17 @@ const itemDisplay = {
   diagramEnabled: stkItems.diagramEnabled,
 };
 
-/** Everything a completion's effect depends on, read from one transaction. */
-async function completionFactsInTx(tx: CoreTx, ctx: CoreCtx, bookingId: string, lock: boolean) {
+/**
+ * Everything a completion's effect depends on, read from one transaction. `planned`:
+ * what the services completed before this one in the same visit will take.
+ */
+async function completionFactsInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  bookingId: string,
+  lock: boolean,
+  planned: readonly PlannedUse[] = [],
+) {
   const orgId = ctx.tenantId;
   if (!UUID.test(bookingId)) return null; // a malformed id must not poison the transaction
   const bookingQuery = tx
@@ -203,6 +215,10 @@ async function completionFactsInTx(tx: CoreTx, ctx: CoreCtx, bookingId: string, 
     !saleMark && stockCheckpointsEnabled(orgId)
       ? await bookingStockCheckpointsInTx(tx, orgId, booking.id, open)
       : null;
+  // Rewrites the row quantities, so the revision below binds the proposal to the live sale.
+  const sold = saleMark
+    ? null
+    : await proposeSoldUnitsInTx(tx, ctx, booking, warehouseId, open, defaults, planned);
   const canonical = JSON.stringify([
     REVISION_VERSION,
     orgId,
@@ -236,7 +252,33 @@ async function completionFactsInTx(tx: CoreTx, ctx: CoreCtx, bookingId: string, 
       : null,
   ]);
   const revision = `${REVISION_VERSION}.${createHash('sha256').update(canonical).digest('hex')}`;
-  return { booking, open, defaults, saleMark, warehouseId, checkpoints, revision, pendingBasis };
+  return {
+    booking,
+    open,
+    defaults,
+    saleMark,
+    warehouseId,
+    checkpoints,
+    revision,
+    pendingBasis,
+    sold,
+    entry,
+  };
+}
+
+/**
+ * What a service will issue as proposed; none when its movement exists or left with the sale.
+ * Recipe rows without a reservation are issued only when the person sees and sends rows.
+ */
+function plannedUse(f: CompletionFacts, withRows: boolean): PlannedUse[] {
+  if (f.entry || f.saleMark) return [];
+  const reserved = new Set(f.open.map((a) => a.itemId));
+  return [
+    ...f.open.map((a) => ({ itemId: a.itemId, qty: Number(a.qtyConsumption) })),
+    ...f.defaults
+      .filter((d) => withRows && !reserved.has(d.itemId))
+      .map((d) => ({ itemId: d.itemId, qty: Number(d.qtyPerUnit) })),
+  ].map((row) => ({ bookingId: f.booking.id, ...row }));
 }
 
 /** One owned REPEATABLE READ READ ONLY transaction (same pattern as `withMovementSnapshot`). */
@@ -283,10 +325,21 @@ export type CompletionPreview = NonNullable<Awaited<ReturnType<typeof previewCom
  * The rows the completion dialog shows and the revision that binds them, from
  * one snapshot. `stockRows: false` (stock module off or no stock access) keeps
  * today's visibility: no rows, the revision still binds the hidden facts.
+ * `after`: the services of the visit that `completeBookings` completes before this
+ * one, in that order; one sharing their sale proposes only what they leave.
  */
-export function previewCompletion(ctx: CoreCtx, bookingId: string, opts: { stockRows: boolean }) {
+export function previewCompletion(
+  ctx: CoreCtx,
+  bookingId: string,
+  opts: { stockRows: boolean; after?: readonly string[] },
+) {
   return withCompletionSnapshot(ctx, async (tx) => {
-    const f = await completionFactsInTx(tx, ctx, bookingId, false);
+    const planned: PlannedUse[] = [];
+    for (const id of opts.after ?? []) {
+      const earlier = await completionFactsInTx(tx, ctx, id, false, planned);
+      if (earlier) planned.push(...plannedUse(earlier, opts.stockRows));
+    }
+    const f = await completionFactsInTx(tx, ctx, bookingId, false, planned);
     if (!f) return null;
     const show = opts.stockRows;
     return {
@@ -308,6 +361,8 @@ export function previewCompletion(ctx: CoreCtx, bookingId: string, opts: { stock
         show && !f.saleMark
           ? f.defaults.map((d) => ({ ...displayRow(d), qtyPerUnit: Number(d.qtyPerUnit) }))
           : [],
+      /** Set when the sale changed the proposed quantities: units sold, and what was already used. */
+      sold: show ? f.sold : null,
       ...(show && f.checkpoints ? { checkpoints: f.checkpoints } : {}),
       /** Stock is visible and this service has nothing to deduct: no reservation and no recipe. */
       noRecipe: show && !f.saleMark && !f.open.length && !f.defaults.length,
@@ -325,62 +380,167 @@ export interface CompleteBookingInput {
   actor: Actor;
 }
 
+/** One service of a visit was refused, so none of the visit was completed. `cause` says why. */
+export class VisitRefusedError extends Error {
+  constructor(
+    readonly bookingId: string,
+    override readonly cause: CompletionStaleError | BookingTransitionError | StockError,
+  ) {
+    super(cause.message);
+    this.name = 'VisitRefusedError';
+  }
+}
+
 /**
  * The one completion command (scheduling, POS and gateway). Refuses a stale or
  * missing revision, rows outside the previewed items, or a warehouse other than
  * the previewed one, before any write. Returns null when the booking is not in
  * this org. A `BookingTransitionError` (closed booking) rolls back too.
  */
-export function completeBooking(
+export async function completeBooking(
   ctx: CoreCtx,
   input: CompleteBookingInput,
 ): Promise<RealizeResult | null> {
+  const [result] = await completeBookings(ctx, [input]);
+  return result ?? null;
+}
+
+/**
+ * `completeBooking` for a visit's services, in one transaction: every service is
+ * locked and checked before the first write, then all complete or none does
+ * (`VisitRefusedError` names the one that refused). Each issue reads the bins the
+ * previous one left, so services sharing an item are counted together. A shortage
+ * completes the service with a draft + `stockWarning`, alone or in a visit (owner,
+ * 2026-12-24); in a visit any other stock error refuses, unless that service was
+ * already completed and only retries its draft.
+ */
+export function completeBookings(
+  ctx: CoreCtx,
+  inputs: readonly CompleteBookingInput[],
+): Promise<(RealizeResult | null)[]> {
+  const visit = inputs.length > 1;
+  const step = async <T>(input: CompleteBookingInput, run: () => Promise<T>): Promise<T> => {
+    try {
+      return await run();
+    } catch (e) {
+      if (
+        visit &&
+        (e instanceof CompletionStaleError ||
+          e instanceof BookingTransitionError ||
+          e instanceof StockError)
+      )
+        throw new VisitRefusedError(input.bookingId, e);
+      throw e;
+    }
+  };
   return withOrgCore(ctx, async (tx) => {
     const guard = await lockStockWrite(tx, ctx);
-    const f = await completionFactsInTx(tx, ctx, input.bookingId, true);
-    if (!f) return null;
-    if (!input.completionRevision || input.completionRevision !== f.revision)
-      throw new CompletionStaleError();
-    const allowed = new Set([...f.open, ...f.defaults].map((r) => r.itemId));
-    if (input.lines?.some((l) => !allowed.has(l.itemId)))
-      throw new CompletionStaleError('a confirmed row is not part of this appointment: reload');
-    if (input.warehouseId && input.warehouseId !== f.warehouseId)
-      throw new CompletionStaleError('the warehouse changed: reload and confirm again');
-    const { booking } = f;
-    if (booking.status !== 'completed')
-      await setBookingStatusInTx(tx, ctx, booking.id, 'completed', { actor: input.actor });
-    const result = await realizeAccrualsInTx(tx, ctx, guard, {
-      source: 'booking',
-      sourceId: booking.id,
-      lines:
-        input.lines ??
-        (f.pendingBasis
-          ? f.open.map((row) => ({
+    const facts = new Map<CompleteBookingInput, CompletionFacts | null>();
+    // Booking rows in ascending id order, like a sale (`assertLineBookingsInTx`).
+    if (visit)
+      await tx
+        .select({ id: schedBookings.id })
+        .from(schedBookings)
+        .where(
+          and(
+            eq(schedBookings.orgId, ctx.tenantId),
+            inArray(
+              schedBookings.id,
+              inputs.map((i) => i.bookingId).filter((id) => UUID.test(id)),
+            ),
+          ),
+        )
+        .orderBy(asc(schedBookings.id))
+        .for('update');
+    // Then in the order the visit was shown: services sharing a sale split its quantity that way.
+    const planned: PlannedUse[] = [];
+    for (const input of inputs) {
+      const f = await step(input, () => confirmedFactsInTx(tx, ctx, input, visit, planned));
+      facts.set(input, f);
+      if (f) planned.push(...plannedUse(f, input.lines != null));
+    }
+    const results: (RealizeResult | null)[] = [];
+    for (const input of inputs) {
+      const f = facts.get(input);
+      results.push(
+        f ? await step(input, () => completeConfirmedInTx(tx, ctx, guard, f, input, visit)) : null,
+      );
+    }
+    return results;
+  });
+}
+
+type CompletionFacts = NonNullable<Awaited<ReturnType<typeof completionFactsInTx>>>;
+
+/** Locks the booking and checks the confirmation against its current facts; writes nothing. */
+async function confirmedFactsInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  input: CompleteBookingInput,
+  visit: boolean,
+  planned: readonly PlannedUse[],
+): Promise<CompletionFacts | null> {
+  const f = await completionFactsInTx(tx, ctx, input.bookingId, true, planned);
+  if (!f) {
+    if (visit) throw new CompletionStaleError();
+    return null;
+  }
+  if (!input.completionRevision || input.completionRevision !== f.revision)
+    throw new CompletionStaleError();
+  const allowed = new Set([...f.open, ...f.defaults].map((r) => r.itemId));
+  if (input.lines?.some((l) => !allowed.has(l.itemId)))
+    throw new CompletionStaleError('a confirmed row is not part of this appointment: reload');
+  if (input.warehouseId && input.warehouseId !== f.warehouseId)
+    throw new CompletionStaleError('the warehouse changed: reload and confirm again');
+  return f;
+}
+
+async function completeConfirmedInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  guard: StockWriteGuard,
+  f: CompletionFacts,
+  input: CompleteBookingInput,
+  visit: boolean,
+): Promise<RealizeResult> {
+  const { booking } = f;
+  if (booking.status !== 'completed')
+    await setBookingStatusInTx(tx, ctx, booking.id, 'completed', { actor: input.actor });
+  const result = await realizeAccrualsInTx(tx, ctx, guard, {
+    source: 'booking',
+    sourceId: booking.id,
+    lines:
+      input.lines ??
+      // "As proposed" (an agent, or a caller who cannot see stock): the rows the preview shows.
+      (f.pendingBasis || (f.sold && f.open.length)
+        ? f.open
+            .map((row) => ({
               itemId: row.itemId,
               qty: Number(row.qty),
               qtyConsumption: Number(row.qtyConsumption),
             }))
-          : null),
-      ...(input.expectedCheckpointItems
-        ? { expectedCheckpointItems: input.expectedCheckpointItems }
-        : {}),
-      warehouseId: f.warehouseId,
-      finProductId: booking.productId,
-      partyId: booking.partyId,
-      note: `Booking: ${booking.title}`,
-      actor: input.actor,
-    });
-    await settleStockWorkInTx(
-      tx,
-      ctx,
-      'booking',
-      booking.id,
-      result.stockWarning ? 'blocked' : 'settled',
-      result.stockWarning?.code ?? null,
-      'booking_accrue',
-    );
-    return result;
+            .filter((l) => !f.sold || l.qty > 0)
+        : null),
+    ...(input.expectedCheckpointItems
+      ? { expectedCheckpointItems: input.expectedCheckpointItems }
+      : {}),
+    warehouseId: f.warehouseId,
+    finProductId: booking.productId,
+    partyId: booking.partyId,
+    note: `Booking: ${booking.title}`,
+    actor: input.actor,
+    refuse: visit && booking.status !== 'completed',
   });
+  await settleStockWorkInTx(
+    tx,
+    ctx,
+    'booking',
+    booking.id,
+    result.stockWarning ? 'blocked' : 'settled',
+    result.stockWarning?.code ?? null,
+    'booking_accrue',
+  );
+  return result;
 }
 
 /**

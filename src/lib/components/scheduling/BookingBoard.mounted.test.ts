@@ -183,6 +183,28 @@ describe('BookingBoard "Move to…" keyboard path (HC-015)', () => {
     expect(columnOf(subjectWrap(view))).toBe('Cancelled');
   });
 
+  it('announces a closed agenda when a staff move is refused', async () => {
+    const onstaff = vi.fn(async () => ({
+      closures: [{ id: 'c1', start: SUBJECT.start, end: SUBJECT.end, reason: 'Training' }],
+    }));
+    const { view } = mount({ axis: 'staff', onstaff });
+    const trigger = subjectWrap(view).querySelector<HTMLElement>(
+      '[data-scope="menu"][data-part="trigger"]',
+    )!;
+    const target = RESOURCES.find((resource) => resource.id !== SUBJECT.resourceId)!;
+    trigger.focus();
+    await openAndWalkTo(trigger, target.name);
+    await fireEvent.keyDown(menuEl()!, { key: 'Enter' });
+    await settle();
+    await settle();
+    expect(onstaff).toHaveBeenCalledTimes(1);
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith('Agenda closed');
+    expect(live(view).textContent).toBe(`Could not move ${SUBJECT.attendeeName}`);
+    expect(columnOf(subjectWrap(view))).toBe(
+      RESOURCES.find((r) => r.id === SUBJECT.resourceId)?.name,
+    );
+  });
+
   it('HC-015B: a refused custom-column write announces the failure (one apply, no second write)', async () => {
     const apply = vi.fn(async () => ({
       ok: [],

@@ -20,9 +20,17 @@
  *      the move failed.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, waitFor, type RenderResult } from '@testing-library/svelte';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+  within,
+  type RenderResult,
+} from '@testing-library/svelte';
 import type { ComponentProps } from 'svelte';
 import { page } from '$app/state';
+import { assertPattern } from '$lib/a11y/assert-pattern';
 import { preferenceKey } from '$lib/state/ui/scoped-preference.svelte';
 import {
   EVENTS,
@@ -116,7 +124,8 @@ interface Net {
   puts: number;
   /** What the server holds for the subject — refetched after every command. */
   serverValue: string;
-  outcome: 'ok' | 'property' | 'conflict' | 'throw';
+  outcome: 'ok' | 'property' | 'conflict' | 'closure' | 'throw';
+  moved?: { start: string; end: string };
   hold: Hold | null;
 }
 let net: Net;
@@ -155,7 +164,15 @@ beforeEach(() => {
       if (url.startsWith('/api/tables/properties'))
         return json({ definitions: [definition], canManage: false, canEdit: true });
       if (url.startsWith('/api/scheduling/calendar'))
-        return json({ calendarScope, bookings: [], tagOptions: [] });
+        return json({
+          calendarScope,
+          bookings: net.moved
+            ? EVENTS.map((booking) =>
+                booking.id === SUBJECT ? { ...booking, ...net.moved } : booking,
+              )
+            : [],
+          tagOptions: [],
+        });
       if (
         url.startsWith('/api/scheduling/bookings/') &&
         net.outcome === 'throw' &&
@@ -165,6 +182,30 @@ beforeEach(() => {
       if (url.startsWith('/api/scheduling/bookings/') && method === 'PATCH') {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         net.patches.push({ url, body });
+        if (net.outcome === 'closure') {
+          if (
+            Array.isArray(body.confirmedClosureIds) &&
+            body.confirmedClosureIds.includes('closure-1')
+          ) {
+            net.serverValue = 'b';
+            net.moved = { start: String(body.start), end: String(body.end) };
+            return json({ booking: { id: SUBJECT } });
+          }
+          return json(
+            {
+              code: 'agenda_closed',
+              closures: [
+                {
+                  id: 'closure-1',
+                  start: hourLater(seeded.start),
+                  end: hourLater(seeded.end),
+                  reason: 'Staff training',
+                },
+              ],
+            },
+            409,
+          );
+        }
         const answer =
           net.outcome === 'ok'
             ? (() => {
@@ -300,6 +341,48 @@ const hourLater = (iso: string) => new Date(new Date(iso).getTime() + 3_600_000)
 const expectedWrite = { propertyId: PROP, recordId: SUBJECT, value: 'b', expectedVersion: VERSION };
 
 describe('reclassifying drag is one command (HC-011)', () => {
+  it('returns a closed drop to its original slot on cancel, then commits on confirmation', async () => {
+    net.outcome = 'closure';
+    const view = await mountWithLanes();
+    const opener = subjectBox(view);
+    const before = topOf(opener);
+    opener.focus();
+    await dragAcrossLane(view);
+    const warning = await view.findByRole('alertdialog');
+    expect(within(warning).getByText(/Staff training/)).toBeTruthy();
+    expect(topOf(subjectBox(view))).toBe(before);
+    await waitFor(() => expect(warning.contains(document.activeElement)).toBe(true));
+    await assertPattern(warning, 'alertdialog', {
+      opener,
+      press: (key) => {
+        expect(key).toBe('Escape');
+        // Happy-dom does not issue the native cancel event for Escape.
+        warning.dispatchEvent(new Event('cancel', { cancelable: true }));
+      },
+    });
+    await waitFor(() => expect(view.queryByRole('alertdialog')).toBeNull());
+    expect(net.patches).toHaveLength(1);
+    expect(topOf(subjectBox(view))).toBe(before);
+
+    await dragAcrossLane(view);
+    await view.findByRole('alertdialog');
+    await fireEvent.click(view.getByRole('button', { name: 'Continue anyway' }));
+    await waitFor(() => expect(net.patches).toHaveLength(3));
+    expect(net.patches[2].body).toEqual({
+      ...net.patches[1].body,
+      confirmedClosureIds: ['closure-1'],
+    });
+    const moved = net.moved;
+    expect(moved).toEqual({ start: hourLater(seeded.start), end: hourLater(seeded.end) });
+    // SvelteKit's invalidation stub does not re-run the route load in a mount.
+    await view.rerender({
+      data: data(
+        EVENTS.map((booking) => (booking.id === SUBJECT ? { ...booking, ...moved } : booking)),
+      ),
+    });
+    await waitFor(() => expect(topOf(subjectBox(view))).toBe(before + DEFAULT_PX_PER_HOUR));
+  });
+
   it('success: one PATCH with time + properties, overlay covers lane and time, both clear together', async () => {
     const view = await mountWithLanes();
     const before = topOf(subjectBox(view));

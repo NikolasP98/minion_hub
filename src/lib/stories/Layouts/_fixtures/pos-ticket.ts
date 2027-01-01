@@ -68,6 +68,7 @@ export const ticketData = {
     },
   ],
   creditPaymentIds: [],
+  usedCreditIds: [],
   emissions: [
     {
       id: 'e-1',

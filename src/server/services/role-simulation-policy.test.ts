@@ -71,6 +71,19 @@ describe('simulation complete authority containment', () => {
   });
 });
 describe('bounded simulation navigation', () => {
+  it('blocks disabled custom pages even when the platform admin has no availability snapshot', () => {
+    const ctx = {
+      nav: EMPTY_NAV_CONFIG,
+      capabilities: buildCapabilities(
+        ['fixture'],
+        [rule('fixture', 'settings', { can_manage: true })],
+      ),
+      platformRole: 'admin' as const,
+    };
+    expect(simulationRouteAllowed('/es/home/pages', ctx)).toBe(false);
+    expect(simulationRouteAllowed('/es/sandbox', ctx)).toBe(true);
+  });
+
   it.each([
     '//evil.invalid',
     '/\\evil.invalid',

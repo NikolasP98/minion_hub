@@ -32,20 +32,44 @@ const bodySchema = z.object({
  * POST /api/gateway/actions/booking-complete?agentId=personal-<uuid>[&orgId=]
  * body: { confirm, bookingId, completionRevision?, lines?, warehouseId? }
  *
- * confirm:false — returns the booking's open accrued consumption and the
+ * confirm:false — returns the booking's proposed consumption (following the
+ * quantity sold, `sold` says why) and the
  * `completionRevision` that binds it, for the agent to relay.
  * confirm:true — must echo that revision: `completeBooking` refuses a missing
  * or stale one (409 `completion_stale`, nothing written; preview again), then
  * marks the booking completed and realizes the stock in one transaction. A
  * short bin still completes with a draft + stockWarning.
+ *
+ * Without stock:view the booking completes the same way and the reply carries
+ * `stockVisible: false` in place of stock details (as `completionPreviewResponse`).
  */
 export const POST: RequestHandler = async ({ locals, url, request }) => {
-  const { ctx, principalId } = await requireAssistantCapability(locals, url, 'scheduling', 'edit');
+  const { ctx, principalId, capabilities } = await requireAssistantCapability(
+    locals,
+    url,
+    'scheduling',
+    'edit',
+  );
+  const stockRows = capabilities.can('stock', 'view');
   const b = await parseBody(request, bodySchema);
 
   if (!b.confirm) {
-    const preview = await previewCompletion(ctx, b.bookingId, { stockRows: true });
+    const preview = await previewCompletion(ctx, b.bookingId, { stockRows });
     if (!preview) throw error(404, 'booking not found');
+    if (!stockRows) {
+      const { bookingId, title: bookingTitle, status, completionRevision } = preview;
+      // No empty list: echoed back as `lines: []` it would confirm "nothing used".
+      return json({
+        preview: {
+          action: 'booking-complete',
+          bookingId,
+          bookingTitle,
+          status,
+          completionRevision,
+          stockVisible: false,
+        },
+      });
+    }
     return json({
       preview: {
         action: 'booking-complete',
@@ -54,6 +78,7 @@ export const POST: RequestHandler = async ({ locals, url, request }) => {
         status: preview.status,
         completionRevision: preview.completionRevision,
         accruals: preview.accruals,
+        sold: preview.sold,
       },
     });
   }
@@ -68,11 +93,13 @@ export const POST: RequestHandler = async ({ locals, url, request }) => {
       actor: await agentActor(principalId),
     });
   } catch (e) {
+    if (e instanceof CompletionStaleError && !stockRows) e = new CompletionStaleError();
     if (e instanceof BookingTransitionError || e instanceof CompletionStaleError)
       return json({ error: e.code, message: e.message }, { status: 409 });
     throw e;
   }
   if (!r) throw error(404, 'booking not found');
+  if (!stockRows) return json({ ok: true, stockVisible: false });
   return json({
     ok: true,
     entryId: r.entry?.id ?? null,

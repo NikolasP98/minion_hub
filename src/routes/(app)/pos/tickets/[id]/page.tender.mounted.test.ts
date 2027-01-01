@@ -48,6 +48,7 @@ const data = (patch: object) =>
     lines: [],
     payments: [payment('p-cash', 'cash')],
     creditPaymentIds: [],
+    usedCreditIds: [],
     emissions: [],
     methods: [
       { id: 'saldo', label: 'Store credit', storeCredit: true },
@@ -97,6 +98,21 @@ it('offers no change on a payment with store credit, and says why', () => {
   });
   expect(changeButtons()).toHaveLength(1);
   screen.getByText(m.pos_tender_store_credit());
+});
+
+it('offers "never arrived" by what the payment used, not by its method today', async () => {
+  const missing = () => screen.queryAllByRole('button', { name: m.pos_never_arrived_action() });
+  const view = (usedCreditIds: string[]) => ({
+    data: data({
+      ticket: { ...data({}).ticket, status: 'void' },
+      payments: [payment('p-outside', 'saldo')], // `saldo` is store credit today
+      usedCreditIds,
+    }),
+  });
+  const { rerender } = render(Ticket, view([]));
+  expect(missing()).toHaveLength(1);
+  await rerender(view(['p-outside']));
+  expect(missing()).toHaveLength(0);
 });
 
 it('says nothing about store credit when no method uses it', async () => {

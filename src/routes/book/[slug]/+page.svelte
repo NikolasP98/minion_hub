@@ -170,11 +170,16 @@
         }),
       });
       if (response.status === 409) {
+        const rejected = (await response.json().catch(() => null)) as { code?: string } | null;
         step = 'time';
         await loadWindow();
-        err = m.sched_book_unavailable();
+        err =
+          rejected?.code === 'agenda_closed'
+            ? m.sched_agenda_closed_client()
+            : m.sched_book_unavailable();
         return;
       }
+      if (response.status === 503) throw new Error(m.busy_try_again());
       if (!response.ok) throw new Error(`Booking request failed (${response.status})`);
       const result = (await response.json()) as { status?: string };
       doneStatus = result.status ?? 'accepted';

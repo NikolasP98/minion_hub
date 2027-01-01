@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import type { SparklineStyle } from '$lib/state/ui/sparkline-style.svelte';
+  import { chartColors, cssVar } from '$lib/utils/chart-colors';
 
   let {
     bins,
@@ -24,8 +25,11 @@
   let container: HTMLDivElement;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let chart: any = $state();
+  let chartColor: typeof import('echarts/core').color;
 
   function buildOption(b: number[], c: string, g: boolean, s: SparklineStyle) {
+    const variable = /^var\(\s*(--[\w-]+)\s*(?:,\s*(.+))?\)$/.exec(c);
+    if (variable) c = cssVar(variable[1], variable[2] ?? chartColors().accent);
     const shadowStyle = g ? { shadowBlur: 6, shadowColor: c } : {};
     let series: object;
 
@@ -64,8 +68,8 @@
             x2: 0,
             y2: 1,
             colorStops: [
-              { offset: 0, color: c + '55' },
-              { offset: 1, color: c + '00' },
+              { offset: 0, color: chartColor.modifyAlpha(c, 1 / 3) },
+              { offset: 1, color: chartColor.modifyAlpha(c, 0) },
             ],
           },
         },
@@ -85,6 +89,7 @@
   onMount(() => {
     let disposed = false;
     let ro: ResizeObserver | null = null;
+    let themeObserver: MutationObserver | null = null;
 
     Promise.all([
       import('echarts/core'),
@@ -94,16 +99,25 @@
     ]).then(([echarts, { LineChart, BarChart }, { GridComponent }, { CanvasRenderer }]) => {
       if (disposed) return;
       echarts.use([LineChart, BarChart, GridComponent, CanvasRenderer]);
+      chartColor = echarts.color;
       chart = echarts.init(container, null, { renderer: 'canvas' });
       ro = new ResizeObserver(() => {
         chart?.resize();
       });
       ro.observe(container);
+      themeObserver = new MutationObserver(() => {
+        chart?.setOption(buildOption(bins, color, glow, chartStyle), { notMerge: true });
+      });
+      themeObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['style', 'data-theme', 'data-minion-theme'],
+      });
     });
 
     return () => {
       disposed = true;
       ro?.disconnect();
+      themeObserver?.disconnect();
       chart?.dispose();
       chart = null;
     };

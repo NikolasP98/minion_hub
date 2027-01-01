@@ -20,6 +20,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseEnvFile } from './snapshot-env';
 import { SUPABASE_CLI_SPEC, spawnSupabaseCli } from './supabase-cli';
 import { OUTBOUND_SERVICE_ENV_KEYS } from './backend';
+import { ORG_BUSINESS } from './seed/tenancy';
 import { buildGatewayEnvVars, loadOrCreateGatewayToken } from './gateway';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -89,6 +90,8 @@ export function buildEnvQa(
     '',
     '# --- QA stack identity ---',
     'PUBLIC_DEFAULT_ORG_SLUG=faces-sculptors',
+    // Spec 214 is off by default; on for the seeded organizations (business, UI audit) so sweeps see it.
+    `HUB_COSTS_RESULT_214_ORG_IDS=${ORG_BUSINESS},00000000-0000-4000-8000-000000000100`,
     // Stable across `qa:up`/`qa:reset` reruns (see loadOrCreateEncryptionKey
     // below) so rows sealed by a previous run stay decryptable.
     `ENCRYPTION_KEY=${encryptionKey}`,

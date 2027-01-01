@@ -63,6 +63,89 @@ function slotResponse() {
 }
 
 describe('BookingCreateForm — submit readiness', () => {
+  it.each([
+    { name: 'writes after confirmation when working hours allow it', available: true },
+    { name: 'keeps the entered time and controls when working hours refuse it', available: false },
+  ])('$name', async ({ available }) => {
+    const closure = {
+      id: 'c1',
+      start: '2026-10-03T14:00:00.000Z',
+      end: '2026-10-03T19:00:00.000Z',
+      reason: 'Studio maintenance',
+    };
+    const writes: Record<string, unknown>[] = [];
+    fetchMock.mockImplementation(async (_input, init) => {
+      if (init?.method !== 'POST')
+        return Response.json({
+          resourceIds: ['r1'],
+          closures: [closure],
+          slots: available ? [{ start: closure.end, end: '2026-10-03T19:30:00.000Z' }] : [],
+        });
+      writes.push(JSON.parse(String(init.body)));
+      if (!writes.at(-1)?.confirmedClosureIds)
+        return Response.json({ code: 'agenda_closed', closures: [closure] }, { status: 409 });
+      return available
+        ? Response.json({ booking: { id: 'b1' } }, { status: 201 })
+        : Response.json(
+            { message: 'That time is no longer available. Please pick another.' },
+            { status: 409 },
+          );
+    });
+    const view = render(BookingCreateForm, {
+      props: {
+        eventTypes,
+        contact,
+        resources: [{ id: 'r1', name: 'Fixture staff' }],
+        timeZone: 'America/Lima',
+        mutationScope: 'scheduling:org-1',
+      },
+    });
+    await fireEvent.click(view.getByRole('button', { name: 'Select Consulta' }));
+    const manualButton = await view.findByRole('button', { name: 'Book a closed time' });
+    expect(Boolean(view.queryByRole('button', { name: '14:00' }))).toBe(available);
+    expect(view.queryByRole('button', { name: '10:00' })).toBeNull();
+    expect(view.getByText(/Studio maintenance/)).toBeTruthy();
+    await fireEvent.click(manualButton);
+    await fireEvent.input(view.getByLabelText('Start time'), { target: { value: '10:00' } });
+    const slotReads = () =>
+      fetchMock.mock.calls.filter(([url]) => String(url).startsWith('/api/scheduling/slots?'))
+        .length;
+    const readsBeforeSubmit = slotReads();
+    expect(readsBeforeSubmit).toBeGreaterThan(0);
+    await fireEvent.click(view.getByRole('button', { name: 'Confirm booking' }));
+    expect((await view.findByRole('alertdialog')).textContent).toContain('Studio maintenance');
+    expect(writes).toEqual([
+      expect.objectContaining({
+        start: '2026-10-03T15:00:00.000Z',
+        forceResourceId: 'r1',
+        attendeeName: contact.name,
+        eventTypeId: 'e1',
+      }),
+    ]);
+    expect(gotoMock).not.toHaveBeenCalled();
+    await fireEvent.click(view.getByRole('button', { name: 'Continue anyway' }));
+    if (available) {
+      await waitFor(() => expect(gotoMock).toHaveBeenCalledTimes(1));
+    } else {
+      expect((await view.findByRole('alert')).textContent).toContain(
+        'That time is no longer available',
+      );
+      expect(view.getByLabelText('Start time')).toHaveProperty('value', '10:00');
+      expect(view.getByRole('combobox', { name: 'Choose team members' })).toHaveProperty(
+        'value',
+        'r1',
+      );
+      expect(
+        view.getByRole('checkbox', {
+          name: 'Allow booking outside hours or over other appointments',
+        }),
+      ).toBeTruthy();
+      expect(slotReads()).toBe(readsBeforeSubmit);
+      expect(gotoMock).not.toHaveBeenCalled();
+    }
+    expect(writes[1]).toEqual({ ...writes[0], confirmedClosureIds: ['c1'] });
+  });
+
   it('keeps one primary write in flight while a slot reload settles', async () => {
     let resolvePost!: (response: Response) => void;
     const post = new Promise<Response>((resolve) => {

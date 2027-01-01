@@ -9,6 +9,7 @@ import {
   financeDataSpan,
   getFinSettings,
 } from '$server/services/finance.service';
+import { financeProductQuantities, maskFinanceSeries } from '$server/services/finance-visibility';
 import { shouldMaskSensitive } from '$server/services/rbac.service';
 import { parsePeriod, resolvePeriodWindow } from '$lib/finance/period';
 
@@ -32,13 +33,15 @@ export const load: PageServerLoad = async ({ locals, url, depends }) => {
   // Heavy body: the four aggregate queries. Streamed so the page shell paints
   // instantly with skeletons instead of blocking on this.
   async function computeData() {
-    const [rawSummary, series, products, clients] = await Promise.all([
+    const [rawSummary, rawSeries, rawProducts, clients] = await Promise.all([
       financeSummary(finCtx, period, locals.orgKind, locals.moduleStates),
       revenueSeries(finCtx, period, locals.orgKind, locals.moduleStates),
-      topProducts(finCtx, period, { limit: 15 }),
+      topProducts(finCtx, period, { limit: 15, quantityOnly: maskCost }),
       topClients(finCtx, period, { limit: 10 }),
     ]);
     const summary = maskCost ? maskFinanceSummary(rawSummary) : rawSummary;
+    const series = maskCost ? maskFinanceSeries(rawSeries, 0) : rawSeries;
+    const products = maskCost ? financeProductQuantities(rawProducts) : rawProducts;
     return { summary, series, products, clients, hasData: summary.invoiceCount > 0 };
   }
 

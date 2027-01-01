@@ -9,8 +9,9 @@ import {
   PULSE_FIXTURE_ORG as org,
   PULSE_FIXTURE_PROFILE as profile,
 } from '../test-utils/pulse-fixtures';
-const boundary = vi.hoisted(() => ({ pool: vi.fn(), admin: vi.fn() }));
+const boundary = vi.hoisted(() => ({ pool: vi.fn(), admin: vi.fn(), endSessions: vi.fn() }));
 vi.mock('$server/supabase', () => ({ supabaseAdmin: boundary.admin }));
+vi.mock('$server/auth/end-member-sessions', () => ({ endMemberSessions: boundary.endSessions }));
 vi.mock('$server/db/pg-pool', () => ({
   getPgClient: boundary.pool,
   getRlsPgClient: boundary.pool,
@@ -313,46 +314,32 @@ describe('registered Pulse worker uses one qualified local WebSocket and actual 
   });
 
   it('actual membership removal and account deletion callers cancel queued work before revocation', async () => {
+    const expectCancellationCommitted = async () => {
+      const [active] =
+        await fixture.pg`select count(*)::int as n from pulse_dispatches where actor_profile_id=${profile} and state='queued'`;
+      expect(active.n).toBe(0);
+    };
+    boundary.endSessions.mockImplementation(async () => {
+      await expectCancellationCommitted();
+    });
     const admin = {
       from: (table: string) => {
         if (table !== 'organization_members') throw new Error('Unexpected administrative table');
-        let deleting = false;
-        let removing: string[] | undefined;
-        const query = {
-          select: (_columns: string) => query,
-          delete: () => {
-            deleting = true;
-            return query;
-          },
-          eq: (_column: string, _id: string) => query,
-          in: (_column: string, ids: string[]) => {
-            removing = ids;
-            return query;
-          },
-          then: async (
-            resolve: (value: { data: { organization_id: string }[]; error: null }) => unknown,
-          ) => {
-            if (deleting) {
-              const [active] =
-                await fixture.pg`select count(*)::int as n from pulse_dispatches where actor_profile_id=${profile} and state='queued'`;
-              expect(active.n).toBe(0);
-              if (removing)
-                await fixture.pg`delete from organization_members where profile_id=${profile} and organization_id in ${fixture.pg(removing)}`;
-              else await fixture.pg`delete from organization_members where profile_id=${profile}`;
-              return resolve({ data: [], error: null });
-            }
-            const rows = await fixture.pg<
-              { organization_id: string }[]
-            >`select organization_id::text from organization_members where profile_id=${profile}`;
-            return resolve({ data: [...rows], error: null });
-          },
+        return {
+          delete: () => ({
+            eq: async (column: string, id: string) => {
+              expect(column).toBe('profile_id');
+              await fixture.pg`delete from organization_members where profile_id=${id}`;
+              return { error: null };
+            },
+          }),
         };
-        return query;
       },
       auth: {
         admin: {
           deleteUser: async (id: string) => {
             expect(id).toBe(profile);
+            await expectCancellationCommitted();
             return { error: null };
           },
         },
@@ -361,6 +348,7 @@ describe('registered Pulse worker uses one qualified local WebSocket and actual 
     boundary.admin.mockReturnValue(admin);
     const queued = await approve();
     await updateUserOrganizations({ db: {} as never, tenantId: org }, profile, []);
+    expect(boundary.endSessions).toHaveBeenCalledExactlyOnceWith(profile);
     expect((await getPulseReceipt(ctx(), queued.id)).dispatch?.state).toBe('canceled');
     await fixture.pg`insert into organization_members(organization_id,profile_id,role) values(${org},${profile},'owner')`;
     const deleted = await approve();

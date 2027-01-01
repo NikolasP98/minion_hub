@@ -7,6 +7,7 @@ import {
   getJobById,
   listEnabledSources,
 } from '$server/services/finance-sync-jobs.service';
+import { isSusiiEnabled } from '$server/services/finance-availability';
 import { advanceJob } from '$server/services/finance-sync.service';
 import { reconcileParties } from '$server/services/party.service';
 import { gatewayCall } from '$lib/server/gateway-rpc';
@@ -35,6 +36,11 @@ const MONITOR_WEBHOOK_TIMEOUT_MS = 5_000;
  * it is fixed. Add state only if a real incident proves that is noise.
  */
 async function alertSyncFailure(orgId: string, provider: string, reason: string): Promise<void> {
+  if (
+    provider === 'susii' &&
+    !(await isSusiiEnabled({ db: getCoreDb(), tenantId: orgId }).catch(() => false))
+  )
+    return;
   const to = env.FINANCE_ALERT_TO;
   const channel = env.FINANCE_ALERT_CHANNEL;
   if (!to || !channel) {
@@ -96,49 +102,65 @@ async function postFactoryMonitor(orgId: string, provider: string, reason: strin
 
 /**
  * GET /api/finances/sync/daily — external-scheduler entrypoint (run once/day, 3am).
- * Enqueues + advances a bounded 1-WEEK-window sync for every enabled source, across
- * all orgs. Never does a full history sweep — that stays a manual action on
- * /finances/settings. Any run that doesn't finish in-budget is picked up by the
- * per-minute `/tick` (the persisted cursor already encodes the window). Authenticates
- * via `Authorization: Bearer $CRON_SECRET`, same as `/tick`.
+ * Queues all enabled sources, then advances SUNAT first with a one-week window
+ * and Susii from its watermark. The follow-up resumes a saved cursor. A SUNAT
+ * job that never started has no saved window, so the follow-up uses its watermark.
+ * Authentication uses the same Authorization bearer secret as /tick.
  */
 export const GET: RequestHandler = async ({ request }) => {
   const secret = env.CRON_SECRET;
   if (!secret || request.headers.get('authorization') !== `Bearer ${secret}`) throw error(401);
 
-  // Every enabled provider — post-cutover that is 'sunat-sire' (susii is
-  // disabled and skipped by the enabled filter).
   const sources = await listEnabledSources();
+  const ready: Array<{ orgId: string; provider: string; jobId: string }> = [];
+  const queueFailures: Array<{ orgId: string; provider: string; reason: string }> = [];
   let started = 0;
-  let failed = 0;
-  for (const s of sources) {
-    const ctx = { db: getCoreDb(), tenantId: s.orgId };
+
+  // Persist every job before any provider call can exhaust the invocation.
+  for (const source of sources) {
+    const ctx = { db: getCoreDb(), tenantId: source.orgId };
     try {
-      const job = await enqueueJob(ctx, s.provider);
-      await advanceJob(ctx, job.id, { budgetMs: 50_000, recentWindowMs: ONE_WEEK_MS });
-      const finished = await getJobById(ctx, job.id);
+      const job = await enqueueJob(ctx, source.provider);
+      ready.push({ ...source, jobId: job.id });
+    } catch (e) {
+      queueFailures.push({ ...source, reason: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  // A slow Susii pull must not come before any SUNAT import.
+  ready.sort((a, b) => Number(b.provider === 'sunat-sire') - Number(a.provider === 'sunat-sire'));
+  let failed = queueFailures.length;
+  for (const s of ready) {
+    const ctx = { db: getCoreDb(), tenantId: s.orgId };
+    let failure: string | undefined;
+    try {
+      await advanceJob(ctx, s.jobId, { budgetMs: 50_000, recentWindowMs: ONE_WEEK_MS });
+      const finished = await getJobById(ctx, s.jobId);
       if (finished?.status === 'failed') {
-        failed++;
-        await alertSyncFailure(s.orgId, s.provider, finished.error ?? 'unknown error');
-        continue; // don't count a failed sync as started, and skip reconcile
+        failure = finished.error ?? 'unknown error';
+      } else {
+        // Susii links customers at successful job completion, including tick.
+        if (s.provider !== 'susii') {
+          try {
+            await reconcileParties(ctx);
+          } catch (e) {
+            console.error('[finance-sync] daily reconcileParties failed', s.orgId, e);
+          }
+        }
+        started++;
       }
-      // Freshly-synced payers need their party + CRM contact minted, or they
-      // sit in finances but in nobody's CRM. `syncSource` does this for manual
-      // runs; this cron path calls advanceJob directly, so without it every
-      // customer who first buys overnight drifts out of the CRM until someone
-      // syncs by hand. Idempotent + guarded so a reconcile failure can't fail
-      // the sync that already succeeded.
-      try {
-        await reconcileParties(ctx);
-      } catch (e) {
-        console.error('[finance-sync] daily reconcileParties failed', s.orgId, e);
-      }
-      started++;
     } catch (e) {
       console.error('[finance-sync] daily advanceJob failed', s.orgId, s.provider, e);
-      failed++;
-      await alertSyncFailure(s.orgId, s.provider, e instanceof Error ? e.message : String(e));
+      failure = e instanceof Error ? e.message : String(e);
     }
+    if (failure !== undefined) {
+      failed++;
+      // Deliver the alert before another import can use up the invocation.
+      await alertSyncFailure(s.orgId, s.provider, failure);
+    }
+  }
+  for (const { orgId, provider, reason } of queueFailures) {
+    await alertSyncFailure(orgId, provider, reason);
   }
   return json({ started, failed });
 };

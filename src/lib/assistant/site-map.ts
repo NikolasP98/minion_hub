@@ -23,6 +23,7 @@ export interface SitePage {
  */
 export const PAGE_KEYWORDS: Record<string, string> = {
   '/home': 'chat assistant asistente inicio',
+  '/home/pages': 'custom pages agent table filter páginas personalizadas',
   '/overview': 'dashboard resumen panel metrics kpis',
   '/work': 'tasks tareas pendientes my work',
   '/team':
@@ -61,6 +62,8 @@ export const PAGE_KEYWORDS: Record<string, string> = {
     'comprobantes comprobante boletas boleta facturas factura emitidas sunat ~pagos ~payments ~cobranzas',
   '/finances/purchases':
     'purchases compras compra facturas factura de compra proveedor proveedores supplier invoice bills ~expenses ~gastos ~egresos',
+  '/finances/result':
+    'resultado result profit ganancia utilidad perdida loss costos costs alquiler rent sueldos salaries luz agua',
   '/sales': 'ventas orders pedidos historial',
   '/pos/sell': 'pos sale venta vender cobrar caja checkout ticket customer cliente',
   '/pos/catalog':
