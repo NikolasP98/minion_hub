@@ -25,6 +25,7 @@ vi.mock('$server/services/rbac.service', () => ({
 }));
 
 import { getCoreDb } from '$server/db/pg-client';
+import { siteLeadBookingContact } from '$server/services/site-lead-intake.service';
 import { listFeed } from '$server/services/inbox/inbox.service';
 import { POST } from './+server';
 
@@ -55,7 +56,7 @@ beforeAll(async () => {
   await client.exec(`
     create role app_ledger nologin;
     create table organizations (id uuid primary key, status text not null default 'active');
-    create table parties (id uuid primary key, org_id text not null, email text);
+    create table parties (id uuid primary key, org_id text not null, email text, phone9 text);
     create table crm_contacts (
       id uuid primary key default gen_random_uuid(),
       org_id text not null,
@@ -144,7 +145,10 @@ function submit(body: unknown, token = key) {
 
 async function expectSaved(response: Response) {
   expect(response.status, await response.clone().text()).toBe(200);
-  await expect(response.json()).resolves.toEqual({ ok: true });
+  await expect(response.json()).resolves.toEqual({
+    ok: true,
+    bookingRef: expect.stringMatching(/^[0-9a-f-]{36}$/),
+  });
 }
 
 describe('marketing contact intake against disposable PostgreSQL', () => {
@@ -521,5 +525,76 @@ describe('marketing contact intake against disposable PostgreSQL', () => {
     } finally {
       await client.query('delete from public_rate_limits');
     }
+  });
+});
+
+it('returns a different opaque receipt for each saved submission of the same email', async () => {
+  const body = { ...firstLead, email: 'receipt@example.test' };
+  const first = await (await submit(body)).json();
+  const second = await (await submit(body)).json();
+  expect(first).toEqual({ ok: true, bookingRef: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+  expect(second).toEqual({ ok: true, bookingRef: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+  expect(first.bookingRef).not.toBe(second.bookingRef);
+});
+
+it('resolves the saved email contact even when another contact owns the submitted phone', async () => {
+  const phone = '+51 953 456 789';
+  const [{ id: phoneContact }] = (
+    await client.query<{ id: string }>(
+      'insert into crm_contacts (org_id, display_name) values ($1, $2) returning id',
+      [org, 'Phone Match'],
+    )
+  ).rows;
+  await client.query(
+    "insert into crm_contact_identities (org_id, contact_id, channel, external_id) values ($1,$2,'whatsapp',$3)",
+    [org, phoneContact, '+51953456789'],
+  );
+
+  const { bookingRef } = await (
+    await submit({ ...firstLead, email: 'existing@example.test', phone })
+  ).json();
+  const ctx = { db: getCoreDb(), tenantId: org };
+  await expect(siteLeadBookingContact(ctx, bookingRef)).resolves.toMatchObject({
+    id: existingId,
+    email: 'Existing@Example.test',
+    phone: '51987654321',
+  });
+  await expect(
+    siteLeadBookingContact({ ...ctx, tenantId: otherOrg }, bookingRef),
+  ).resolves.toBeNull();
+
+  await client.query(
+    "update crm_activities set created_at = now() - interval '31 minutes' where id = $1",
+    [bookingRef],
+  );
+  await expect(siteLeadBookingContact(ctx, bookingRef)).resolves.toBeNull();
+});
+
+it('resolves the organization’s party email and WhatsApp identity for a linked contact', async () => {
+  const email = 'party-booking@example.test';
+  const [{ id: partyId }] = (
+    await client.query<{ id: string }>(
+      'insert into parties (id, org_id, email, phone9) values (gen_random_uuid(), $1, $2, $3) returning id',
+      [org, email, '921234567'],
+    )
+  ).rows;
+  const [{ id: contactId }] = (
+    await client.query<{ id: string }>(
+      'insert into crm_contacts (org_id, party_id, display_name) values ($1, $2, $3) returning id',
+      [org, partyId, 'Linked Customer'],
+    )
+  ).rows;
+  await client.query(
+    "insert into crm_contact_identities (org_id, contact_id, channel, external_id) values ($1, $2, 'whatsapp', $3)",
+    [org, contactId, '51912345678@s.whatsapp.net'],
+  );
+
+  const { bookingRef } = await (await submit({ ...firstLead, email, phone: '' })).json();
+  await expect(
+    siteLeadBookingContact({ db: getCoreDb(), tenantId: org }, bookingRef),
+  ).resolves.toMatchObject({
+    id: contactId,
+    email,
+    phone: '51912345678',
   });
 });

@@ -171,11 +171,12 @@ describe('getBookingDetail financial read boundaries', () => {
     ]);
   });
   it('serves the catalog price of an UNGROUPED booking (own product wins; free = 0)', async () => {
-    // booking, event type, resource, history, then tickets [], products [], price.
+    // booking, event type, resource, history, then tickets [], shortages [], products [], price.
     const { db, resolveSequence } = createMockDb();
     resolveSequence([
       [{ ...booking, productId: 'p-own' }],
       [{ id: 'et1', productId: 'p-type' }],
+      [],
       [],
       [],
       [],

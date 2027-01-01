@@ -95,6 +95,16 @@ export function wouldGoNegative(bin: BinState, qtyDelta: number): boolean {
   return bin.qty + qtyDelta < -EPS;
 }
 
+/** Would posting refuse these issue lines of one item? Each takes from what the line before it left. */
+export function linesGoNegative(onHand: number, quantities: readonly number[]): boolean {
+  let bin: BinState = { qty: onHand, rate: 0 };
+  for (const qty of quantities) {
+    if (wouldGoNegative(bin, -qty)) return true;
+    bin = applyLedgerDelta(bin, -qty, 0);
+  }
+  return false;
+}
+
 // ── Entry-line validation ───────────────────────────────────────────────────
 
 /** Structural validation — returns error strings (empty = valid). Existence

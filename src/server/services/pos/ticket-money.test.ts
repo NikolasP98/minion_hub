@@ -87,7 +87,9 @@ describe('preview and sale money admission', () => {
         { method: 'wallet-b', amount: 1 },
       ],
     });
-    expect(validateTicketMoney(sale, { ...DEFAULT_POS_SETTINGS, methods }).creditPaid).toBe(2);
+    const money = validateTicketMoney(sale, { ...DEFAULT_POS_SETTINGS, methods });
+    expect(money.creditPaid).toBe(2);
+    expect(money.payments.map((p) => p.paidWithCredit)).toEqual([false, true, true]);
   });
 
   it.each([
