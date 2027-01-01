@@ -52,11 +52,22 @@ describe('personal-org nav gating', () => {
   });
 
   it('keeps them for business orgs', () => {
-    const secs = getDynamicPluginsSections([], {}, 'business');
+    const secs = getNavSections('business', []);
     const hrefs = secs.flatMap((s) => s.items.map((i) => i.href));
     expect(hrefs).toContain('/pos');
     expect(hrefs).toContain('/stock');
-    expect(hrefs).toContain('/workforce');
+    expect(hrefs.filter((href) => href === '/workforce')).toEqual(['/workforce']);
+    expect(secs.find((s) => s.id === 'agents')?.items.map((i) => i.href)).toContain('/workforce');
+    expect(getNavSections('personal', []).flatMap((s) => s.items.map((i) => i.href))).not.toContain(
+      '/workforce',
+    );
+  });
+
+  it('keeps Workforce hidden in business navigation when its switch is off', () => {
+    const sections = getNavSections('business', [], { workforce: false });
+    expect(sections.flatMap((section) => section.items.map((item) => item.href))).not.toContain(
+      '/workforce',
+    );
   });
 
   it('keeps them when orgKind is omitted (safe default)', () => {

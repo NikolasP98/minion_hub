@@ -107,7 +107,10 @@ function archetypeItem(archetype: AgentArchetype, label: string, icon: LucideIco
  * (matches `isModuleVisibleForKind`'s unknown-kind fallback), so existing
  * no-arg callers are unaffected.
  */
-export function getSections(orgKind?: 'business' | 'personal'): Section[] {
+export function getSections(
+  orgKind?: 'business' | 'personal',
+  enabledByModuleId: Readonly<Record<string, boolean>> = {},
+): Section[] {
   const agentItems: SectionItem[] = [
     archetypeItem('copilot', m.nav_copilots(), UserRound),
     {
@@ -123,6 +126,16 @@ export function getSections(orgKind?: 'business' | 'personal'): Section[] {
       matcher: (p) => p.startsWith('/agents/workshop'),
     },
     ...routeItems('agents'),
+    ...(isModuleVisibleForKind('workforce', orgKind) && enabledByModuleId.workforce !== false
+      ? [
+          {
+            href: '/workforce',
+            label: m.nav_workforce(),
+            icon: FolderKanban,
+            matcher: (p: string) => p === '/workforce' || p.startsWith('/workforce/'),
+          },
+        ]
+      : []),
   ];
   const isPersonal = orgKind === 'personal';
   // Same moduleId-derivation + isModuleVisibleForKind gate the dynamic
@@ -204,15 +217,6 @@ export const BUILTIN_PLUGIN_ITEMS: Array<{
       label: () => m.nav_myWork(),
       icon: Inbox,
       matcher: (p: string) => p === '/work' || p.startsWith('/work/'),
-    },
-  },
-  {
-    category: 'operations',
-    item: {
-      href: '/workforce',
-      label: () => m.nav_workforce(),
-      icon: FolderKanban,
-      matcher: (p: string) => p.startsWith('/workforce'),
     },
   },
   {
@@ -520,7 +524,7 @@ export function getNavSections(
   navConfig: NavConfig = EMPTY_NAV_CONFIG,
 ): Section[] {
   const custom = customSections(navConfig);
-  const staticSections = getSections(orgKind).map((s) => ({
+  const staticSections = getSections(orgKind, enabledByPluginId).map((s) => ({
     ...s,
     items: applyBuiltinOverrides(s.items, navConfig),
   }));
