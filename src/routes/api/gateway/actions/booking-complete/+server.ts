@@ -8,7 +8,9 @@ import {
   CompletionStaleError,
   completeBooking,
   previewCompletion,
+  VisitRefusedError,
 } from '$server/services/booking-completion.service';
+import { stockWarningFor } from '$server/services/stock-shortage';
 
 const bodySchema = z.object({
   confirm: z.boolean(),
@@ -38,10 +40,11 @@ const bodySchema = z.object({
  * confirm:true — must echo that revision: `completeBooking` refuses a missing
  * or stale one (409 `completion_stale`, nothing written; preview again), then
  * marks the booking completed and realizes the stock in one transaction. A
- * short bin still completes with a draft + stockWarning.
+ * short bin still completes: what is left leaves and stockWarning names the rest.
  *
  * Without stock:view the booking completes the same way and the reply carries
- * `stockVisible: false` in place of stock details (as `completionPreviewResponse`).
+ * `stockVisible: false` in place of stock details (as `completionPreviewResponse`),
+ * except what was short: name, needed, left, deducted and missing.
  */
 export const POST: RequestHandler = async ({ locals, url, request }) => {
   const { ctx, principalId, capabilities } = await requireAssistantCapability(
@@ -93,17 +96,24 @@ export const POST: RequestHandler = async ({ locals, url, request }) => {
       actor: await agentActor(principalId),
     });
   } catch (e) {
+    if (e instanceof VisitRefusedError)
+      return json(
+        { error: 'completion_blocked', ...(stockRows ? { message: e.message } : {}) },
+        { status: 409 },
+      );
     if (e instanceof CompletionStaleError && !stockRows) e = new CompletionStaleError();
     if (e instanceof BookingTransitionError || e instanceof CompletionStaleError)
       return json({ error: e.code, message: e.message }, { status: 409 });
     throw e;
   }
   if (!r) throw error(404, 'booking not found');
-  if (!stockRows) return json({ ok: true, stockVisible: false });
+  const stockWarning = stockWarningFor(r.stockWarning, stockRows);
+  if (!stockRows)
+    return json({ ok: true, stockVisible: false, ...(stockWarning ? { stockWarning } : {}) });
   return json({
     ok: true,
     entryId: r.entry?.id ?? null,
     realized: r.realized,
-    stockWarning: r.stockWarning,
+    stockWarning,
   });
 };

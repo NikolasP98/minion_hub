@@ -37,6 +37,7 @@ import {
 import { setModuleEnabled } from './modules.service';
 import { accrueConsumption, realizeAccruals } from './stock-accruals.service';
 import { setConsumption, updateWarehouse } from './stock.service';
+import { addProductToVisit, reorderVisit } from './scheduling-bookings.service';
 import { updateFinSettings } from './finance.service';
 import { getPosSettings, postTicketStock, setBundleComponent, submitTicket } from './pos.service';
 import type { CoreCtx } from '$server/auth/core-ctx';
@@ -1082,6 +1083,29 @@ describe('stock corrections against PostgreSQL', () => {
         await owner`select stock_entry_id, total::text, subtotal::text from public.pos_tickets where id=${t.ticketId}`
       )[0],
     ).toMatchObject({ stock_entry_id: entryBefore, total: '50', subtotal: '50' });
+
+    // A product planned on a visit follows the visit's new lead, and a swap on the
+    // sale made before that reorder still finds it.
+    const [et] =
+      await owner`insert into public.sched_event_types (org_id,title,slug,length) values (${wd.org},'Visit',${`v-${randomUUID()}`},30) returning id`;
+    const [staff] =
+      await owner`insert into public.sched_resources (org_id,name) values (${wd.org},'Staff') returning id`;
+    const group = randomUUID();
+    const members: string[] = [];
+    for (const groupSeq of [0, 1]) {
+      const [b] =
+        await owner`insert into public.sched_bookings (org_id,uid,event_type_id,resource_id,start_time,end_time,status,metadata)
+          values (${wd.org},${randomUUID()},${et.id},${staff.id},now(),now()+interval '1 hour','accepted',${owner.json({ groupId: group, groupSeq })}) returning id`;
+      members.push(String(b.id));
+    }
+    const [oldLead, newLead] = members;
+    await addProductToVisit(wd.ownerCtx, newLead, wd.PS1);
+    const planned = await sale(wd, [{ product: wd.PS1, booking: oldLead }]);
+    await reorderVisit(wd.ownerCtx, group, [newLead, oldLead]);
+    await applyVariant(posCtx, planned.lineIds[0], wd.PS1, wd.PS2);
+    expect(
+      await owner`select booking_id, product_id from public.sched_booking_products where org_id=${wd.org}`,
+    ).toEqual([{ booking_id: newLead, product_id: wd.PS2 }]);
 
     // The same POS-only actor cannot move stock: refused, nothing written.
     const t2 = await sale(wd, [{ product: wd.PM }]);

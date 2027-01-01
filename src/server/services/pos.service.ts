@@ -155,6 +155,7 @@ import {
 } from '$lib/catalog/taxonomy';
 
 import { PosError } from './pos/errors';
+import { plannedProductRowsInTx } from './scheduling-visit-products';
 import {
   assertLineBookingsInTx,
   clearSaleMarksInTx,
@@ -184,6 +185,13 @@ import {
 } from './pos/wallet-identity';
 import { checkedShift, computeExpected, moneyRecord } from './pos/shift-money';
 export { computeExpected } from './pos/shift-money';
+import {
+  coverShortLinesInTx,
+  plainQty,
+  stockShortfallsInTx,
+  type StockShortfallLine,
+} from './stock-shortage';
+export type { StockShortfallLine } from './stock-shortage';
 import type { Actor } from './pos/actor';
 export type { Actor } from './pos/actor';
 import {
@@ -925,17 +933,6 @@ export interface SubmitTicketInput {
   ticketId?: string;
 }
 
-export interface StockShortfallLine {
-  itemId: string;
-  itemName: string;
-  itemCode: string;
-  requested: number;
-  available: number;
-  /** What the sale took, set once its stock posted. A stored warning without it
-   *  predates partial deduction: nothing of the item left. */
-  deducted?: number;
-}
-
 export interface StockWarning {
   code: string;
   message: string;
@@ -1337,74 +1334,7 @@ function checkStockShortfalls(
   warehouseId: string,
 ): Promise<StockShortfallLine[]> {
   if (!issueLines.length) return Promise.resolve([]);
-  return withOrgCore(ctx, (tx) => checkStockShortfallsTx(tx, ctx, issueLines, warehouseId));
-}
-
-async function checkStockShortfallsTx(
-  tx: CoreTx,
-  ctx: CoreCtx,
-  issueLines: CreateIssueFromInvoiceLine[],
-  warehouseId: string,
-): Promise<StockShortfallLine[]> {
-  if (!issueLines.length) return [];
-  const itemIds = [...new Set(issueLines.map((l) => l.itemId))];
-  const bins = await tx
-    .select({ itemId: stkBins.itemId, qty: stkBins.qty })
-    .from(stkBins)
-    .where(
-      and(
-        eq(stkBins.orgId, ctx.tenantId),
-        eq(stkBins.warehouseId, warehouseId),
-        inArray(stkBins.itemId, itemIds),
-      ),
-    );
-  const items = await tx
-    .select({
-      id: stkItems.id,
-      name: stkItems.name,
-      code: stkItems.code,
-      unitsPerStockUom: stkItems.unitsPerStockUom,
-    })
-    .from(stkItems)
-    .where(and(eq(stkItems.orgId, ctx.tenantId), inArray(stkItems.id, itemIds)));
-  const availableByItem = new Map(bins.map((b) => [b.itemId, Number(b.qty)]));
-  const itemById = new Map(items.map((i) => [i.id, i]));
-  // One item can arrive on two lines (stock uom and consumption uom): they share its stock.
-  const requestedByItem = new Map<string, number>();
-  for (const l of issueLines) {
-    const item = itemById.get(l.itemId);
-    // Bins are kept in STOCK uom; a recipe line arrives in CONSUMPTION uom
-    // (5 ml of a 500 ml box), so convert before comparing — same conversion
-    // createSourcedIssue applies when it posts.
-    const requested =
-      l.qtyConsumption != null
-        ? round4(
-            consumptionToStockQty(
-              {
-                unitsPerStockUom:
-                  item?.unitsPerStockUom == null ? null : Number(item.unitsPerStockUom),
-              },
-              l.qtyConsumption,
-            ),
-          )
-        : l.qty;
-    requestedByItem.set(l.itemId, round4((requestedByItem.get(l.itemId) ?? 0) + requested));
-  }
-  const shortfalls: StockShortfallLine[] = [];
-  for (const [itemId, requested] of requestedByItem) {
-    const available = availableByItem.get(itemId) ?? 0;
-    const item = itemById.get(itemId);
-    if (requested > available) {
-      shortfalls.push({
-        itemId,
-        itemName: item?.name ?? itemId,
-        itemCode: item?.code ?? '',
-        requested,
-        available,
-      });
-    }
-  }
-  return shortfalls;
+  return withOrgCore(ctx, (tx) => stockShortfallsInTx(tx, ctx.tenantId, issueLines, warehouseId));
 }
 
 /** The stored shortage of a sale whose movement already left: a repeat post must keep it. */
@@ -1599,23 +1529,20 @@ async function postTicketStockBodyInTx(
   // TODO(handoff): the ticket (money) and the stock issue are still two
   // transactions; the gate narrows that window for corrections but closing it
   // fully means moving the issue into the ticket-insert transaction.
-  const shortfalls = (await checkStockShortfallsTx(tx, ctx, issueLines, warehouseId)).map((s) => ({
-    ...s,
-    // Rounded DOWN to the stock precision: rounding up would go below zero.
-    deducted: Math.max(0, Math.floor(s.available * 10000 + 1e-6) / 10000),
-  }));
   // Whatever is on the shelf leaves; the rest stays flagged on the sale (owner, 24 Dec 2026).
-  const coveredIssueLines = [
-    ...issueLines.filter((l) => !shortfalls.some((s) => s.itemId === l.itemId)),
-    ...shortfalls.filter((s) => s.deducted > 0).map((s) => ({ itemId: s.itemId, qty: s.deducted })),
-  ];
+  const { lines: coveredIssueLines, shortfalls } = await coverShortLinesInTx(
+    tx,
+    ctx.tenantId,
+    issueLines,
+    warehouseId,
+  );
   const shortfallWarning: StockWarning | null = shortfalls.length
     ? {
         code: 'negative_stock',
         message: `sold below available stock: ${shortfalls
           .map(
             (s) =>
-              `${s.itemName} (${s.itemCode}): sold ${s.requested}, deducted ${s.deducted}, missing ${round4(s.requested - s.deducted)}`,
+              `${s.itemName} (${s.itemCode}): sold ${s.requested}, deducted ${s.deducted}, missing ${plainQty(s.requested - s.deducted)}`,
           )
           .join('; ')}`,
         items: shortfalls,
@@ -1863,6 +1790,8 @@ export interface SaleVariantPlan {
   checkpointPhysicalAt?: Date;
   checkpointByItem?: Record<string, string>;
   warehouseId: string | null;
+  /** The visit's booking that carries the planned products. */
+  visitBookingId: string | null;
   visitRows: { id: string; productId: string; qty: string }[];
 }
 
@@ -1962,27 +1891,21 @@ export async function planSaleVariantInTx(
   const movesStock = oldMap.size > 0 || newMap.size > 0;
 
   const visitRows = line.bookingId
-    ? await tx
-        .select({
-          id: schedBookingProducts.id,
-          productId: schedBookingProducts.productId,
-          qty: schedBookingProducts.qty,
-        })
-        .from(schedBookingProducts)
-        .where(
-          and(
-            eq(schedBookingProducts.orgId, ctx.tenantId),
-            eq(schedBookingProducts.bookingId, line.bookingId),
-            inArray(schedBookingProducts.productId, [oldProductId, newProduct.id]),
-          ),
-        )
+    ? await plannedProductRowsInTx(tx, ctx.tenantId, line.bookingId, [oldProductId, newProduct.id])
     : [];
+  const planned = visitRows.filter((r) => r.productId === oldProductId);
+  const visitBookingId =
+    (planned.find((r) => r.bookingId === line.bookingId) ?? planned[0])?.bookingId ??
+    line.bookingId;
   const base = {
     ticket,
     line,
     oldProductId,
+    visitBookingId,
     newProduct: { id: newProduct.id, name: newProduct.name },
-    visitRows: visitRows.map((r) => ({ id: r.id, productId: r.productId, qty: String(r.qty) })),
+    visitRows: visitRows
+      .filter((r) => r.bookingId === visitBookingId)
+      .map((r) => ({ id: r.id, productId: r.productId, qty: String(r.qty) })),
     oldByItem: Object.fromEntries(oldMap),
     newByItem: Object.fromEntries(newMap),
   };
@@ -2066,9 +1989,9 @@ export async function planSaleVariantInTx(
           checkpointPhysicalAt,
         )
       : null;
-  const shortfalls = await checkStockShortfallsTx(
+  const shortfalls = await stockShortfallsInTx(
     tx,
-    ctx,
+    ctx.tenantId,
     [
       ...[...newEx.stockQtyByItem].map(([itemId, q]) => ({ itemId, qty: round4(q) })),
       ...[...newEx.consumptionQtyByItem].map(([itemId, q]) => ({
@@ -2138,13 +2061,13 @@ export async function applySaleVariantPlanInTx(
   if (!updated.length) throw new PosError('the line changed since it was read', 'line_changed');
 
   let visitProduct: SaleVariantEffects['visitProduct'] = null;
-  if (line.bookingId) {
+  if (plan.visitBookingId) {
     const fromRow = plan.visitRows.find((r) => r.productId === oldProductId) ?? null;
     const toRow = plan.visitRows.find((r) => r.productId === newProduct.id) ?? null;
     // moveVisitProduct changes nothing when the booking has no row for the old product ('absent').
-    await moveVisitProduct(tx, ctx.tenantId, line.bookingId, oldProductId, newProduct.id);
+    await moveVisitProduct(tx, ctx.tenantId, plan.visitBookingId, oldProductId, newProduct.id);
     visitProduct = {
-      bookingId: line.bookingId,
+      bookingId: plan.visitBookingId,
       action: !fromRow ? 'absent' : toRow ? 'merged' : 'moved',
       fromRow,
       toRow,

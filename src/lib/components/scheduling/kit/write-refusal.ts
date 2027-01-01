@@ -5,6 +5,7 @@ const CODES: Record<string, () => string> = {
   conflict: m.sched_detail_conflict,
   referenced: m.sched_detail_service_remove_blocked,
   last_service: m.sched_visit_last_service,
+  duplicate_product: m.sched_visit_duplicate_product,
 };
 
 /** Rule 7, client half: a refused write becomes one localised sentence, never a status number. */

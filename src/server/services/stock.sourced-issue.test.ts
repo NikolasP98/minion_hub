@@ -39,6 +39,7 @@ import {
   findEntryByInvoice,
   cancelEntry,
   createIssueFromInvoice,
+  createServiceIssue,
   lockStockWrite,
   submitEntry,
   updateEntry,
@@ -112,9 +113,9 @@ beforeAll(async () => {
   await client.exec(`CREATE ROLE app_ledger; CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
     CREATE TABLE fin_invoices (id uuid PRIMARY KEY, org_id text NOT NULL, provider_ref text);
     CREATE TABLE fin_products (id uuid PRIMARY KEY, org_id text NOT NULL, name text NOT NULL);
-    CREATE TABLE sched_bookings (id uuid PRIMARY KEY, org_id text NOT NULL, start_time timestamptz NOT NULL, product_id uuid, metadata jsonb NOT NULL DEFAULT '{}');
+    CREATE TABLE sched_bookings (id uuid PRIMARY KEY, org_id text NOT NULL, start_time timestamptz NOT NULL, product_id uuid, metadata jsonb NOT NULL DEFAULT '{}', status text NOT NULL DEFAULT 'completed');
     CREATE TABLE pos_ticket_lines (id uuid PRIMARY KEY, org_id text NOT NULL, booking_id uuid);
-    CREATE TABLE stk_items (id uuid PRIMARY KEY, org_id text NOT NULL, units_per_stock_uom numeric, is_stock_item boolean default true,
+    CREATE TABLE stk_items (id uuid PRIMARY KEY, org_id text NOT NULL, units_per_stock_uom numeric, uom text, consumption_uom text, is_stock_item boolean default true,
       code text NOT NULL DEFAULT 'FIXTURE-ITEM', name text NOT NULL DEFAULT 'Fixture Item');
     CREATE TABLE stk_warehouses (id uuid PRIMARY KEY, org_id text NOT NULL, archived_at timestamptz,
       created_at timestamptz not null default now(), name text not null default 'Almacén Principal');
@@ -229,6 +230,17 @@ describe('appointment stock checkpoint posting on embedded PostgreSQL', () => {
     }
   }
   const realize = () => realizeAccruals(ctx, { source: 'booking', sourceId: BOOKING, actor });
+  /** What a short completion left before partial deduction: the full issue, still a draft. */
+  const olderDraft = () =>
+    createServiceIssue(ctx, {
+      finProductId: PRODUCT,
+      quantity: 1,
+      warehouseId: WH,
+      lines: [ITEM, ITEM_OPEN].map((itemId) => ({ itemId, qty: 0, qtyConsumption: 2 })),
+      actor,
+      source: 'booking',
+      sourceId: BOOKING,
+    });
 
   it.each([true, false])(
     'replaces the open set, including an empty target recipe (%s mapped)',
@@ -399,6 +411,7 @@ describe('appointment stock checkpoint posting on embedded PostgreSQL', () => {
     vi.stubEnv('HUB_STOCK_CHECKPOINT_135_ORG_IDS', ORG);
     await fixture({ mixed: true });
     await client.query('update stk_bins set qty=0 where item_id=$1', [ITEM_OPEN]);
+    await olderDraft();
     const failed = await realize();
     expect(failed.stockWarning?.code).toBe('negative_stock');
     if (!failed.entry) throw new Error('expected the draft to be retained');
@@ -442,6 +455,7 @@ describe('appointment stock checkpoint posting on embedded PostgreSQL', () => {
     vi.stubEnv('HUB_STOCK_CHECKPOINT_135_ORG_IDS', ORG);
     await fixture({ mixed: true });
     await client.query('update stk_bins set qty=0 where item_id=$1', [ITEM_OPEN]);
+    await olderDraft();
     const failed = await realize();
     expect(failed.stockWarning?.code).toBe('negative_stock');
     if (!failed.entry) throw new Error('expected the pre-sale stock draft');

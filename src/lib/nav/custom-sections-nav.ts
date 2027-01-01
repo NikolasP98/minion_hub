@@ -3,6 +3,7 @@
  * Pure: reads the member's already-filtered `NavConfig`; never touches `$app`.
  */
 import { LayoutGrid } from 'lucide-svelte';
+import { HOME_PATH } from '$lib/access/denied-page';
 import { getSections, type Section, type SectionItem } from '$lib/components/layout/sections';
 import { resolvePluginIcon } from '$lib/plugins/icon-map';
 import {
@@ -95,7 +96,7 @@ export function customModules(config: NavConfig): ModuleDef[] {
 }
 
 /**
- * Drop moved mains and hidden built-ins, relabel, and (given `module`) append the
+ * Drop moved mains and hidden built-ins (never Home), relabel, and (given `module`) append the
  * instances placed into that module. Empty config returns an equal list.
  */
 export function applyBuiltinOverrides<T extends { href: string; label: string }>(
@@ -105,7 +106,7 @@ export function applyBuiltinOverrides<T extends { href: string; label: string }>
 ): T[] {
   const moved = movedTargets(config);
   const out = items
-    .filter((i) => !moved.has(i.href) && !config.builtin[i.href]?.hidden)
+    .filter((i) => !moved.has(i.href) && (i.href === HOME_PATH || !config.builtin[i.href]?.hidden))
     .map((i) => {
       const label = config.builtin[i.href]?.label;
       return label ? { ...i, label } : i;
