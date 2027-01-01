@@ -166,6 +166,7 @@ export async function getSlotsForEventType(
   opts: {
     now?: Date;
     pinnedResourceId?: string | null;
+    alignSlotStarts?: boolean;
     withEventTypeIds?: string[];
     /** A booking that must not block its own time (the reconfirmation agent offers slots for it). */
     excludeBookingId?: string;
@@ -275,6 +276,7 @@ export async function getSlotsForEventType(
       rangeEnd: to,
       now: opts.now ?? new Date(),
       serviceRules: serviceRulesOf(et),
+      alignSlotStarts: opts.alignSlotStarts,
     });
     return { eventType: et, resourceIds, slots, closures };
   });

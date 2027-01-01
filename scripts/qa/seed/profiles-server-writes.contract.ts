@@ -47,11 +47,7 @@ export function registerProfilesServerWrites() {
       });
       if (error || !data.user) throw error ?? new Error('QA user creation returned no user');
       id = data.user.id;
-      await syncGoogleLogin(service, () => ({ ciphertext: '', iv: '' }), {
-        user: data.user,
-        providerRefreshToken: null,
-        providerScope: null,
-      });
+      await syncGoogleLogin(service, { ...data.user, email });
       const login = await session.auth.signInWithPassword({ email, password: QA_PASSWORD });
       expect(login.error).toBeNull();
       expect(login.data.user?.id).toBe(id);

@@ -12,7 +12,7 @@ import { listSellables, getOpenShift, listTickets } from '$server/services/pos.s
  * `tickets` — recent tickets, optionally scoped to one shift; limit capped at 50.
  */
 export const GET: RequestHandler = async ({ locals, url }) => {
-  const { ctx } = await requireAssistantCapability(locals, url, 'pos', 'view');
+  const { ctx, capabilities } = await requireAssistantCapability(locals, url, 'pos', 'view');
   const mode = url.searchParams.get('mode');
 
   if (mode === 'sellables') {
@@ -46,7 +46,12 @@ export const GET: RequestHandler = async ({ locals, url }) => {
       shiftId: url.searchParams.get('shiftId') ?? undefined,
       limit,
     });
-    return json({ mode, tickets });
+    if (capabilities.can('stock', 'view')) return json({ mode, tickets });
+    return json({
+      mode,
+      stockVisible: false,
+      tickets: tickets.map(({ stockWarning: _stockWarning, ...ticket }) => ticket),
+    });
   }
 
   return json({ error: `unknown mode '${mode ?? ''}'` }, { status: 400 });
