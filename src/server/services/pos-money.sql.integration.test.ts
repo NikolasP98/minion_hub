@@ -1775,8 +1775,10 @@ describe('native payments that never arrived', () => {
     }
     const locked = await seedSale('open', { plin: 100 });
     await voidTicket(ctx, locked.ticketId, fixtureActor, { refund: 'none' });
-    const period = new Date().toISOString().slice(0, 7);
-    await owner`INSERT INTO pos_period_locks (org_id,period) VALUES (${ORG},${period})`;
+    // The month in Lima, as the code reads it: in UTC the next one starts five hours earlier.
+    await owner`INSERT INTO pos_period_locks (org_id,period)
+      SELECT org_id, to_char(submitted_at at time zone 'America/Lima','YYYY-MM')
+      FROM pos_tickets WHERE id=${locked.ticketId}`;
     try {
       await expect(mark(locked.ticketId, locked.paymentIds.plin)).rejects.toMatchObject({
         code: 'period_locked',

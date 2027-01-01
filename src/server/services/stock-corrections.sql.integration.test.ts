@@ -542,10 +542,11 @@ describe('stock corrections against PostgreSQL', () => {
     await owner.unsafe(
       `update public.org_lock_policy set days_enabled=false where org_id='${wd.org}'`,
     );
+    // Before this month in Lima: in UTC the month starts five hours earlier.
     const pastMonth = async (qty: number) => {
       const id = await receipt(qty);
       await owner.unsafe(
-        `update public.stk_entries set posted_at = date_trunc('month', now()) - interval '10 days' where id='${id}'`,
+        `update public.stk_entries set posted_at = (date_trunc('month', now() at time zone 'America/Lima') - interval '10 days') at time zone 'America/Lima' where id='${id}'`,
       );
       return id;
     };
