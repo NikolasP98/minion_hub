@@ -9,8 +9,7 @@ import {
   deleteBundleComponent,
   getPackageValidityDays,
   listBundleEdges,
-  setBundleComponent,
-  setPackageValidityDays,
+  replacePackage,
 } from '$server/services/pos.service';
 import { handlePosError } from '../../../_errors';
 import { syncEventTypeForSellable } from '$server/services/scheduling-catalog-sync';
@@ -73,22 +72,11 @@ export const PUT: RequestHandler = async ({ locals, params, request }) => {
   const body = await parseBody(request, putSchema);
   const bundleProductId = params.id as string;
   try {
-    if (body.packageValidityDays !== undefined)
-      await setPackageValidityDays(ctx, bundleProductId, body.packageValidityDays);
-    if (body.components) {
-      const existing = (await listBundleEdges(ctx)).filter(
-        (e) => e.bundleProductId === bundleProductId,
-      );
-      const keep = new Set(body.components.map((c) => c.childProductId));
-      for (const edge of existing)
-        if (!keep.has(edge.childProductId)) await deleteBundleComponent(ctx, edge.id);
-      for (const [i, c] of body.components.entries())
-        await setBundleComponent(ctx, { bundleProductId, ...c, lineNo: c.lineNo ?? i });
-      // A service becomes (or stops being) a package right here, and a package
-      // never carries a scheduling row (spec 2026-10-10 I3) — same sync the
-      // catalog save runs.
-      await syncEventTypeForSellable(ctx, bundleProductId);
-    }
+    await replacePackage(ctx, bundleProductId, body);
+    // A service becomes (or stops being) a package right here, and a package
+    // never carries a scheduling row (spec 2026-10-10 I3) — same sync the
+    // catalog save runs.
+    if (body.components) await syncEventTypeForSellable(ctx, bundleProductId);
     const edges = await listBundleEdges(ctx);
     return json({
       ok: true,
