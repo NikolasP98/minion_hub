@@ -936,7 +936,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
     },
     {
       file: 'src/server/services/booking-completion.sql.integration.test.ts',
-      minimumAssertions: 77,
+      minimumAssertions: 82,
       exactAssertions: true,
       requiredBehaviors: [
         'booking completion freshness against PostgreSQL old dialog after a service correction: 409 completion_stale, no status, log, draft, release or ledger',
@@ -979,6 +979,11 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'a visit whose sale was short of supplies against PostgreSQL the shelf was filled before the visit: the other 3 leave, 5 in total, nothing is flagged',
         'a visit whose sale was short of supplies against PostgreSQL a supply that was out at the sale does not make the visit take the others again',
         'a visit whose sale was short of supplies against PostgreSQL a package session: the dialog offers the other 3 and nothing of what left in full',
+        'a visit whose sale was short of supplies against PostgreSQL one sold treatment uses 5 in total over its visits, with the follow-up completed first',
+        'a visit whose sale was short of supplies against PostgreSQL one sold treatment uses 5 in total over its visits, with the charged visit completed first',
+        'a visit whose sale was short of supplies against PostgreSQL goods took the last units and the service was booked at the sale: a later visit takes all 5',
+        'a visit whose sale was short of supplies against PostgreSQL the stock entry of the sale is cancelled and posted again: only its own part leaves again',
+        'a visit whose sale was short of supplies against PostgreSQL the sale is voided and the completion undone: completing again takes all 5',
         'a visit whose sale was short of supplies against PostgreSQL undoing the visit returns only what the visit took',
         'a visit whose sale was short of supplies against PostgreSQL goods sold beside the service got the last units: the visit takes all it needs',
         'a visit whose sale was short of supplies against PostgreSQL voiding the sale before the visit reserves the whole service again',
