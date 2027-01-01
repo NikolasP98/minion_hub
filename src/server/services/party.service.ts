@@ -8,7 +8,7 @@ import {
   assertSimulatedRecordAccess,
   requireUnscopedSimulationMutation,
 } from '$server/auth/simulated-record-scope';
-import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import { invalidateTags, tags } from '@minion-stack/cache';
 import {
   canonicalSex,
@@ -823,10 +823,12 @@ export async function validatePendingDnis(
   error: number;
 }> {
   requireUnscopedSimulationMutation(ctx, 'crm', 'edit');
+  const claim = crypto.randomUUID();
   const claimed = (await withOrgCore(ctx, (tx) =>
     tx.execute(sql`
       update parties set
-        metadata = metadata || '{"dni_validation":{"status":"processing"}}'::jsonb,
+        metadata = metadata || jsonb_build_object('dni_validation',
+          jsonb_build_object('status', 'processing', 'claim', ${claim}::text)),
         updated_at = now()
       where id in (
         select id from parties
@@ -858,24 +860,27 @@ export async function validatePendingDnis(
     } else {
       status = 'mismatch';
     }
-    counts[status] += 1;
-    await withOrgCore(ctx, (tx) =>
-      tx.execute(sql`
+    const applied = await withOrgCore(ctx, async (tx) => {
+      const rows = await tx.execute(sql`
         update parties set
           dni_verified = ${status === 'verified'},
-          dob = coalesce(${dob}::date, dob),
+          dob = coalesce(dob, ${dob}::date),
           metadata = metadata || jsonb_build_object('dni_validation',
             jsonb_build_object('status', ${status}::text, 'checked_at', now(), 'api', 'perudevs')),
           updated_at = now()
-        where id = ${row.id}`),
-    );
-    // Verified → enrich identity fields from the registry (official full name +
-    // sex), so a newly-validated party carries the same data as the backfill.
-    if (status === 'verified' && result.status === 'found') {
-      await applyRegistryEnrichment(ctx, row.id, result.person);
-    }
+        where id = ${row.id} and org_id = ${ctx.tenantId} and doc_number = ${row.doc_number}
+          and metadata->'dni_validation'->>'status' = 'processing'
+          and metadata->'dni_validation'->>'claim' = ${claim}
+        returning id`);
+      if (!rows.length) return false;
+      if (status === 'verified' && result.status === 'found')
+        await applyRegistryEnrichmentInTx(tx, ctx, row.id, result.person);
+      return true;
+    });
+    if (applied) counts[status] += 1;
   }
-  if (claimed.length > 0) await invalidateTags([...tags.tenantDomain(ctx.tenantId, 'crm')]);
+  if (Object.values(counts).some((count) => count > 0))
+    await invalidateTags([...tags.tenantDomain(ctx.tenantId, 'crm')]);
   return { claimed: claimed.length, ...counts };
 }
 
@@ -888,7 +893,8 @@ export async function validatePendingDnis(
  * registry name never blanks an existing one. Sex stays canonical M/F in the DB;
  * localization to Hombre/Mujer happens in the UI.
  */
-export async function applyRegistryEnrichment(
+async function applyRegistryEnrichmentInTx(
+  tx: CoreTx,
   ctx: CoreCtx,
   partyId: string,
   person: {
@@ -899,7 +905,8 @@ export async function applyRegistryEnrichment(
     genero: string;
     codigo_verificacion: string;
   },
-): Promise<void> {
+  guard: SQL = sql`true`,
+): Promise<boolean> {
   const name = formatRegistryName(person);
   const registry = {
     nombres: person.nombres,
@@ -911,24 +918,24 @@ export async function applyRegistryEnrichment(
     captured_at: new Date().toISOString(),
   };
   const registryJson = JSON.stringify(registry);
-  await withOrgCore(ctx, async (tx) => {
-    await assertSimulatedPartyAccess(tx, ctx, partyId);
-    await tx.execute(sql`
+  const updated = await tx.execute(sql`
       update parties set
         name = coalesce(${name}, name),
         metadata = metadata || jsonb_build_object('dni_registry', ${registryJson}::jsonb),
         updated_at = now()
-      where id = ${partyId} and org_id = ${ctx.tenantId}`);
-    // The CRM customers table renders display_name, so the name overwrite must
-    // land there too, not only on the spine. Sex is read live from the party's
-    // dni_registry (canonical M/F, localized in the UI) — not written to the
-    // legacy Spanish custom_fields.sexo.
-    await tx.execute(sql`
-      update crm_contacts set
-        display_name = coalesce(${name}, display_name),
-        updated_at = now()
-      where party_id = ${partyId} and org_id = ${ctx.tenantId} and deleted_at is null`);
-  });
+      where id = ${partyId} and org_id = ${ctx.tenantId} and ${guard}
+      returning id`);
+  if (!updated.length) return false;
+  // The CRM customers table renders display_name, so the name overwrite must
+  // land there too, not only on the spine. Sex is read live from the party's
+  // dni_registry (canonical M/F, localized in the UI) — not written to the
+  // legacy Spanish custom_fields.sexo.
+  await tx.execute(sql`
+    update crm_contacts set
+      display_name = coalesce(${name}, display_name),
+      updated_at = now()
+    where party_id = ${partyId} and org_id = ${ctx.tenantId} and deleted_at is null`);
+  return true;
 }
 
 /**
@@ -984,13 +991,13 @@ export async function reenrichVerifiedDnis(
   requireUnscopedSimulationMutation(ctx, 'crm', 'edit');
   const rows = (await withOrgCore(ctx, (tx) =>
     tx.execute(sql`
-      select id, doc_number from parties
+      select id, doc_number, updated_at::text from parties
       where org_id = ${ctx.tenantId} and type = 'person'
         and dni_verified = true
         and doc_number ~ '^[0-9]{8}$'
         and metadata->'dni_registry' is null
       limit ${limit}`),
-  )) as unknown as { id: string; doc_number: string }[];
+  )) as unknown as { id: string; doc_number: string; updated_at: string }[];
 
   let enriched = 0;
   let gone = 0;
@@ -998,8 +1005,20 @@ export async function reenrichVerifiedDnis(
   for (const row of rows) {
     const result = await lookupDni(row.doc_number, apiKey);
     if (result.status === 'found') {
-      await applyRegistryEnrichment(ctx, row.id, result.person);
-      enriched += 1;
+      const applied = await withOrgCore(ctx, (tx) =>
+        applyRegistryEnrichmentInTx(
+          tx,
+          ctx,
+          row.id,
+          result.person,
+          sql`
+          doc_number = ${row.doc_number} and dni_verified
+          and updated_at = ${row.updated_at}::timestamptz
+          and metadata->'dni_registry' is null
+        `,
+        ),
+      );
+      if (applied) enriched += 1;
     } else if (result.status === 'not_found') {
       gone += 1; // verified earlier but registry no longer returns it — leave as-is
     } else {

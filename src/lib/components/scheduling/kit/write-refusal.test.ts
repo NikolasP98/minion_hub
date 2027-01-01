@@ -6,6 +6,7 @@ vi.mock('$lib/paraglide/messages', () => ({
   sched_detail_conflict: () => '<sched_detail_conflict>',
   sched_detail_service_remove_blocked: () => '<sched_detail_service_remove_blocked>',
   sched_visit_last_service: () => '<sched_visit_last_service>',
+  sched_visit_duplicate_product: () => '<sched_visit_duplicate_product>',
   sched_write_failed: () => '<sched_write_failed>',
 }));
 
@@ -33,6 +34,12 @@ describe('refusalMessage', () => {
       409,
       { error: 'last_service', message: 'x' },
       '<sched_visit_last_service>',
+    ],
+    [
+      '409 duplicate_product',
+      409,
+      { error: 'duplicate_product', message: 'x' },
+      '<sched_visit_duplicate_product>',
     ],
     [
       '409 conflict (POS shape)',

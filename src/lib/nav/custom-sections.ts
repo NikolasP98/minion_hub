@@ -234,9 +234,13 @@ export function moduleViewFloor(target: string): string | null {
   return best?.perm ?? null;
 }
 
+/** These pages have no "denied" slot: their load refuses the whole page, so a page grant alone cannot open them. */
+export const needsOverviewView = (target: string): boolean =>
+  moduleViewFloor(target) === 'overview:view';
+
 /** The module floor applies until spec 039 guards that module's reads itself. */
 export const floorApplies = (target: string): boolean =>
-  !(DATASET_ENFORCED as readonly string[]).includes(moduleOf(target));
+  needsOverviewView(target) || !(DATASET_ENFORCED as readonly string[]).includes(moduleOf(target));
 
 export function instanceAllowed(
   page: Pick<NavPage, 'id' | 'target'>,

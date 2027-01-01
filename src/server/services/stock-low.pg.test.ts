@@ -10,6 +10,7 @@ const orm = drizzle(client);
 // Production's postgres-js driver returns rows from `execute`; PGlite wraps them.
 const tx = {
   select: orm.select.bind(orm),
+  update: orm.update.bind(orm),
   execute: async (q: Parameters<typeof orm.execute>[0]) => (await orm.execute(q)).rows,
 };
 vi.mock('$server/db/with-org-core', async (original) => ({
@@ -22,7 +23,8 @@ vi.mock('./notif.service', () => ({
 }));
 
 import { stockLowRule } from './inbox/rules/stock-low';
-import { listLowStock } from './stock.service';
+import { defaultWarehouseInTx } from './stock-low';
+import { listLowStock, updateWarehouse } from './stock.service';
 import { stockServer } from '$server/modules/stock.server';
 
 const ORG = 'org-low';
@@ -38,9 +40,10 @@ beforeAll(async () => {
     );
     create table stk_warehouses (
       id uuid primary key, org_id text not null, name text not null,
-      is_default boolean not null default false, archived_at timestamptz,
-      created_at timestamptz not null default now()
+      parent_id uuid, is_default boolean not null default false, archived_at timestamptz,
+      created_at timestamptz not null default now(), updated_at timestamptz
     );
+    create unique index one_default on stk_warehouses (org_id) where is_default;
     create table stk_bins (
       org_id text not null, item_id uuid not null, warehouse_id uuid not null,
       qty numeric not null default 0, valuation_rate numeric not null default 0,
@@ -94,6 +97,36 @@ async function everywhere() {
   );
   return pages.map((p) => [p.itemCode, p.warehouseName, p.qty, p.reorderLevel]);
 }
+
+describe('the default warehouse after a refused change', () => {
+  const archive = (warehouse: string) =>
+    client.exec(`update stk_warehouses set archived_at = now() where id = '${warehouse}'`);
+  const current = () => defaultWarehouseInTx(tx as never, ORG);
+
+  it('stays when the new default no longer exists', async () => {
+    expect(await updateWarehouse(ctx, id(99), { isDefault: true })).toBeNull();
+    expect(await current()).toBe(MAIN); // not Loans, the oldest active one
+  });
+
+  it('stays when the new default is archived, or is archived by the same save', async () => {
+    const refused = { code: 'warehouse_archived' };
+    await expect(
+      updateWarehouse(ctx, LOANS, { isDefault: true, archived: true }),
+    ).rejects.toMatchObject(refused);
+    await archive(LOANS);
+    await expect(updateWarehouse(ctx, LOANS, { isDefault: true })).rejects.toMatchObject(refused);
+    const { rows } = await client.query(
+      `select id from stk_warehouses where org_id = '${ORG}' and is_default`,
+    );
+    expect(rows).toEqual([{ id: MAIN }]);
+  });
+
+  it('moves when one save restores the warehouse and makes it the default', async () => {
+    await archive(LOANS);
+    await updateWarehouse(ctx, LOANS, { isDefault: true, archived: false });
+    expect(await current()).toBe(LOANS);
+  });
+});
 
 describe('low stock compares the reorder level with the default warehouse', () => {
   it('level 5, 2 in the default warehouse and 10 on loan: low', async () => {
