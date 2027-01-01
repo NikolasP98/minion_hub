@@ -1,5 +1,6 @@
 import { error } from '@sveltejs/kit';
 import { getCoreCtx, type CoreCtx } from './core-ctx';
+import { refuseView } from './refuse-view';
 import {
   requireOrgCapability,
   resolveCapabilities,
@@ -52,7 +53,7 @@ export async function viewableModules(
 /**
  * `datasetCtx` for loads that cannot render a marker (settings/admin pages behind a capability gate,
  * layouts whose shape every page depends on): a denied dataset becomes a K3-shaped 403
- * (`<module>: view required`), exactly what the route guard already answers for these paths.
+ * (`<module>: view required`; Home with a notice on a page navigation), exactly what the route guard already answers for these paths.
  * TODO(handoff): spec 039 — these remaining loads still hard-403 instead of rendering `DataSource`;
  * convert them (page body -> PageBody.svelte + marker slot) if page roles ever expose them to roles
  * without the module's view. Tracked in the S5 PR body / meta proposal.
@@ -71,7 +72,7 @@ export async function requireDataset(
     return ctx;
   }
   const c = await datasetCtx(locals, module);
-  if (isDenied(c)) throw error(403, `${module}: view required`);
+  if (isDenied(c)) refuseView(locals, `${module}: view required`);
   return c;
 }
 
