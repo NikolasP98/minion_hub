@@ -378,6 +378,7 @@ describe('addServiceToVisit', () => {
       },
     ];
     const sequence = () => [
+      ...visitLock,
       [booking('b-a', start, at(30))],
       [et('et-b', 20)],
       ...memberInsertSequence('b-b', et('et-b', 20), at(50)),

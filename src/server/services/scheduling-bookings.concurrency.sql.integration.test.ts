@@ -661,7 +661,7 @@ describe.skipIf(!databaseUrl)('calendar writers against native PostgreSQL', () =
       await app!`insert into sched_bookings(id,org_id,uid,event_type_id,resource_id,start_time,end_time,
         status,metadata,source,created_at,updated_at)
         values(${id},${org},${id},${eventType},${R1},${slot.toISOString()},${later.toISOString()},'accepted',
-          ${app!.json({ groupId: group, groupSeq, groupLength: 40 })},'internal',now(),now())`;
+          ${JSON.stringify({ groupId: group, groupSeq, groupLength: 40 })}::jsonb,'internal',now(),now())`;
     const held = gate();
     const holding = gate();
     const holder = app!.begin(async (tx) => {
