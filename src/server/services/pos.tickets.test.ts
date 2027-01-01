@@ -1241,7 +1241,7 @@ describe('submitTicket — stock shortfall integrity', () => {
         requested: 5,
         available: 2,
         deducted: 2,
-        deductedByLine: expect.any(Object),
+        lines: expect.any(Object),
       },
     ]);
   });

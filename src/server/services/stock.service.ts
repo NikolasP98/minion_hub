@@ -26,6 +26,7 @@ import {
 } from './stock-checkpoints';
 import { settleCheckpointBookingAccruals } from './stock-booking-settlement';
 import { issuedAtSaleOf, liveSaleMarkInTx } from './pos/sale-appointments';
+import { clearSaleShortageInTx, restoreSaleShortageInTx } from './pos/sale-shortage';
 import { markIssueCancelledInTx } from './stock-shortage';
 import { emitHubEvent } from '$server/events/emit';
 import { stockReportBins } from '$server/db/pg-schema/stock-cost';
@@ -1465,6 +1466,8 @@ export async function submitEntryInTx(
     })
     .where(eq(stkEntries.id, id))
     .returning();
+  if (type === 'issue' && sourceMetadata?.source === 'booking')
+    await clearSaleShortageInTx(tx, ctx, String(sourceMetadata.sourceId), id);
   // Transactional — pg_notify only delivers on commit, so this rides the same
   // atomicity as the ledger/bin writes above (unlike recordAudit below, which
   // runs in its own tx per the codebase's existing convention).
@@ -1709,6 +1712,7 @@ export async function cancelEntryInTx(
         ),
       );
     if (UUID_RE.test(source.sourceId)) await markIssueCancelledInTx(tx, orgId, source.sourceId, id);
+    await restoreSaleShortageInTx(tx, ctx, source.sourceId, id);
   }
   return updated;
 }

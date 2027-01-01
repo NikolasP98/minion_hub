@@ -21,11 +21,12 @@ export interface StockShortfallLine {
   requested: number;
   /** What can leave: cut to 4 places, never below 0. */
   available: number;
-  /** What the sale took, set once its stock posted. A stored warning without it
+  /** What the sale took, and its visits since. A stored warning without it
    *  predates partial deduction: nothing of the item left. */
   deducted?: number;
-  /** On a sale of several lines: what of `deducted` each line that issued the item got. */
-  deductedByLine?: Record<string, number>;
+  /** Per sale line that asked for the item at the sale: what it got then, and what its visits took
+   *  since (`cleared`, see `pos/sale-shortage`). Absent on sales from before this split. */
+  lines?: Record<string, { needed: number; deducted: number; cleared?: number }>;
 }
 
 /** Without float noise (3 - 1.9999), and without rounding a small amount to 0. */
@@ -221,6 +222,7 @@ export function withoutStockMarks<T extends { metadata: unknown }>(booking: T): 
     stockShortage: _shortage,
     stockIssueCancelled: _cancelled,
     issuedInPartAtSale: _part,
+    saleShortageCleared: _cleared,
     ...metadata
   } = (booking.metadata ?? {}) as Record<string, unknown>;
   return { ...booking, metadata: booking.metadata && metadata };

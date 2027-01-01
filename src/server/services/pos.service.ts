@@ -161,6 +161,7 @@ import {
   type SalePartItem,
   markedLineIdsInTx,
 } from './pos/sale-appointments';
+import { saleShortageMessage } from './pos/sale-shortage';
 import { validateTicketMoney } from './pos/ticket-money';
 export { computeTicketTotals } from './pos/ticket-money';
 import { lockGrantSources, lockPosIdentityShared } from './pos/lock-key';
@@ -1166,7 +1167,12 @@ async function deductedPerLineInTx<T extends StockShortfallLine & { deducted: nu
   lines: readonly PosTicketLine[],
   shortfalls: T[],
 ): Promise<T[]> {
-  if (!shortfalls.length || lines.length < 2) return shortfalls;
+  if (!shortfalls.length) return shortfalls;
+  if (lines.length === 1)
+    return shortfalls.map((s) => ({
+      ...s,
+      lines: { [lines[0]!.id]: { needed: s.requested, deducted: s.deducted } },
+    }));
   const ordered = [...lines].sort(
     (a, b) =>
       Number(b.kind === 'product') - Number(a.kind === 'product') ||
@@ -1180,15 +1186,15 @@ async function deductedPerLineInTx<T extends StockShortfallLine & { deducted: nu
   }
   return shortfalls.map((s) => {
     let left = s.deducted;
-    const deductedByLine: Record<string, number> = {};
+    const byLine: NonNullable<StockShortfallLine['lines']> = {};
     for (const { id, need } of needs) {
       const wanted = need.get(s.itemId);
       if (wanted === undefined) continue;
       const got = Math.min(left, wanted);
-      deductedByLine[id] = plainQty(got);
+      byLine[id] = { needed: wanted, deducted: plainQty(got) };
       left = plainQty(left - got);
     }
-    return { ...s, deductedByLine };
+    return { ...s, lines: byLine };
   });
 }
 
@@ -1237,10 +1243,10 @@ export async function lineIssuedAtSaleInTx(
       ? out.has(item.itemId)
         ? need
         : 0
-      : // shortcut: a short sale from before `deductedByLine` has no split, so this line counts as
+      : // shortcut: a short sale from before `lines` has no split, so this line counts as
         // having got what left. It can never deduct twice; drop once those sales are scheduled.
-        s.deductedByLine
-        ? Math.min(need, s.deductedByLine[line.id] ?? 0)
+        s.lines
+        ? Math.min(need, s.lines[line.id]?.deducted ?? 0)
         : Math.min(need, s.deducted ?? 0);
     return { ...item, requested: need, left, missing: plainQty(need - left), perStockUnit };
   });
@@ -1658,12 +1664,7 @@ async function postTicketStockBodyInTx(
   const shortfallWarning: StockWarning | null = shortfalls.length
     ? {
         code: 'negative_stock',
-        message: `sold below available stock: ${shortfalls
-          .map(
-            (s) =>
-              `${s.itemName} (${s.itemCode}): sold ${s.requested}, deducted ${s.deducted}, missing ${plainQty(s.requested - s.deducted)}`,
-          )
-          .join('; ')}`,
+        message: saleShortageMessage(shortfalls),
         items: shortfalls,
       }
     : null;

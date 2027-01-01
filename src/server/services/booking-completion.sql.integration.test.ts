@@ -1374,6 +1374,8 @@ describe('a visit whose sale was short of supplies against PostgreSQL', () => {
       aLeft?: number;
       goods?: boolean;
       session?: boolean;
+      /** The same service sold twice: a second line that gets nothing. */
+      twin?: boolean;
       /** The line already had its appointment when the sale posted, and lost it since. */
       linkedAtSale?: boolean;
     } = {},
@@ -1399,6 +1401,9 @@ describe('a visit whose sale was short of supplies against PostgreSQL', () => {
     const sale = await chargeOnSale(w, Boolean(opts.linkedAtSale));
     if (opts.session)
       await owner`update public.pos_ticket_lines set redemption_id = ${randomUUID()} where id = ${sale.lineId}`;
+    if (opts.twin)
+      await owner`insert into public.pos_ticket_lines(org_id,ticket_id,kind,fin_product_id,description,qty,unit_price,total,line_no)
+        values (${w.org},${sale.ticketId},'service',${w.PA},'Lips A',1,1150,1150,1)`;
     if (opts.goods) {
       const [p] =
         await owner`insert into public.fin_products(org_id,code,name,unit_price,kind) values (${w.org},'PG','PG',10,'product') returning id`;
@@ -1406,6 +1411,8 @@ describe('a visit whose sale was short of supplies against PostgreSQL', () => {
       await owner`insert into public.pos_ticket_lines(org_id,ticket_id,kind,fin_product_id,description,qty,unit_price,total,line_no)
         values (${w.org},${sale.ticketId},'product',${p!.id},'PG',1,10,10,1)`;
     }
+    await owner`insert into public.stock_work_intents(org_id,source,source_id,revision,job_id,payload,state)
+      values (${w.org},'pos',${sale.ticketId},${randomUUID()},'fixture',${owner.json({ kind: 'pos_post' })},'pending')`;
     await postTicketStock(w.ctx, sale.ticketId, actor(w.boss));
     if (opts.linkedAtSale)
       await owner`update public.pos_ticket_lines set booking_id = null where id = ${sale.lineId}`;
@@ -1516,6 +1523,78 @@ describe('a visit whose sale was short of supplies against PostgreSQL', () => {
     expect(await binQty(w)).toBe(12);
     await complete(w);
     expect(await binQty(w)).toBe(7);
+  });
+
+  /** What the sale still says is missing of A, and whether its stock work is open. */
+  async function onSale(w: World & { sale: { ticketId: string } }) {
+    const [t] =
+      await owner`select stock_warning as warning, (select state from public.stock_work_intents i
+        where i.org_id = t.org_id and i.source = 'pos' and i.source_id = t.id::text) as work
+      from public.pos_tickets t where id = ${w.sale.ticketId}`;
+    const warning = t!.warning as {
+      message: string;
+      items: { requested: number; deducted: number }[];
+    } | null;
+    if (!warning) return { missing: 0, work: String(t!.work) };
+    const [item] = warning.items;
+    const missing = item!.requested - item!.deducted;
+    expect(warning.message).toContain(`missing ${missing}`);
+    return { missing, work: String(t!.work) };
+  }
+  const undo = async (w: World) =>
+    expect((await scheduling.DELETE(event(w, 'DELETE'))).status).toBe(200);
+
+  it('the visit clears its units from the warning of the sale, and undoing it brings them back', async () => {
+    const w = await soldShort();
+    expect(await onSale(w)).toEqual({ missing: 3, work: 'blocked' });
+    await receive(w, w.A, 10);
+    await complete(w);
+    expect(await onSale(w)).toEqual({ missing: 0, work: 'settled' });
+    await undo(w);
+    expect(await onSale(w)).toEqual({ missing: 3, work: 'blocked' });
+    // The paid line went back to the tray: linked again, it still knows that 2 left with the sale.
+    const next = { ...w, booking: randomUUID() };
+    await owner`insert into public.sched_bookings(id,org_id,uid,event_type_id,resource_id,start_time,end_time,status,title,product_id)
+      select ${next.booking}, org_id, ${randomUUID()}, event_type_id, resource_id, start_time, end_time, 'accepted', title, product_id
+      from public.sched_bookings where id = ${w.booking}`;
+    await linkTicketLineToBooking(w.ctx, { ...w.sale, bookingId: next.booking });
+    await complete(next);
+    expect(await binQty(w)).toBe(7);
+    expect(await onSale(w)).toEqual({ missing: 0, work: 'settled' });
+  });
+
+  it('a visit that takes 1 of the 3 leaves 2 on the warning, and resolving the visit changes nothing there', async () => {
+    const w = await soldShort();
+    await receive(w, w.A, 1);
+    await complete(w);
+    expect(await onSale(w)).toEqual({ missing: 2, work: 'blocked' });
+    expect((await close(w)).status).toBe(200);
+    expect(await onSale(w)).toEqual({ missing: 2, work: 'blocked' });
+    await undo(w);
+    expect(await onSale(w)).toEqual({ missing: 3, work: 'blocked' });
+  });
+
+  it('a second line short of the same supply stays on the warning', async () => {
+    const w = await soldShort({ twin: true });
+    expect(await onSale(w)).toEqual({ missing: 8, work: 'blocked' });
+    await receive(w, w.A, 10);
+    await complete(w);
+    expect(await onSale(w)).toEqual({ missing: 5, work: 'blocked' });
+    await undo(w);
+    expect(await onSale(w)).toEqual({ missing: 8, work: 'blocked' });
+  });
+
+  it('an older short sale is cleared only when it sold nothing else', async () => {
+    for (const [twin, missing] of [
+      [false, 0],
+      [true, 8],
+    ] as const) {
+      const w = await soldShort({ twin });
+      await owner`update public.pos_tickets set stock_warning = stock_warning #- '{items,0,lines}' where id = ${w.sale.ticketId}`;
+      await receive(w, w.A, 10);
+      await complete(w);
+      expect((await onSale(w)).missing).toBe(missing);
+    }
   });
 
   it('undoing the visit returns only what the visit took', async () => {
