@@ -88,7 +88,7 @@
     type CalendarItem,
     type EmailItem,
   } from '$lib/services/my-agent-rpc';
-  import { createConnectedFetch } from '$lib/state/async.svelte';
+  import { captureGatewaySessionOwner } from '$lib/services/gateway/session-owner.svelte';
   import { distinctProviders } from '$lib/components/my-agent/provider';
   import { dragContextIcon, type DragContextKind } from '$lib/utils/drag-context';
   import {
@@ -102,7 +102,7 @@
     Pencil,
     RotateCcw,
   } from 'lucide-svelte';
-  import { tick, onDestroy } from 'svelte';
+  import { tick, onDestroy, untrack } from 'svelte';
   import { page } from '$app/state';
   import { preferenceOwner } from '$lib/state/ui/scoped-preference.svelte';
   import { createPendingSubmissions } from '$lib/assistant/pending-submission';
@@ -125,7 +125,7 @@
   let emailItems = $state<EmailItem[]>([]);
   let loading = $state(false);
   let errorMsg = $state<string | null>(null);
-  let lastFetchedAt = $state<number | null>(null);
+  let feedRequest = 0;
 
   // Shared "now" for the feed cards — one ticking value so every event/email card
   // re-derives its relative time + proximity tier together (cheap, 30s cadence).
@@ -398,70 +398,74 @@
   // A single bottom-center handle (below both columns) drives the shared state.
   const hasFeed = $derived(calendarItems.length > 0 || emailItems.length > 0);
 
-  // Last-known feed snapshot, persisted so a revisit paints instantly instead
-  // of "Loading…" while the WS connects and the gateway (cold) shells out to
-  // gws. Stale-while-refresh: cached cards render at once, then the fresh RPC
-  // result silently replaces them.
-  const FEED_CACHE_KEY = 'minion:my-agent:feed-snapshot';
-  const FEED_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
   $effect(() => {
-    if (typeof localStorage === 'undefined' || lastFetchedAt !== null) return;
     try {
-      const raw = localStorage.getItem(FEED_CACHE_KEY);
-      if (!raw) return;
-      const snap = JSON.parse(raw) as {
-        observations?: ObservationRow[];
-        calendarItems?: CalendarItem[];
-        emailItems?: EmailItem[];
-        at?: number;
-      };
-      if (!snap.at || Date.now() - snap.at > FEED_CACHE_MAX_AGE_MS) return;
-      // Only seed while we still have nothing — never clobber fresh data.
-      if (lastFetchedAt === null) {
-        observations = snap.observations ?? [];
-        calendarItems = snap.calendarItems ?? [];
-        emailItems = snap.emailItems ?? [];
-      }
+      localStorage.removeItem('minion:my-agent:feed-snapshot');
+      localStorage.removeItem('minion:my-agent:observation-snapshot');
     } catch {
-      /* corrupt cache — ignore, the live fetch repopulates it */
+      // Storage can be disabled in the browser.
     }
   });
 
+  const feedScope = $derived.by(() => {
+    const host = getActiveHost();
+    return JSON.stringify([
+      page.data.user?.id ?? '',
+      page.data.activeOrgId ?? '',
+      host?.id ?? '',
+      host?.url ?? '',
+    ]);
+  });
+  let displayedFeedScope: string | undefined;
+
   async function loadFeed() {
+    const owner = captureGatewaySessionOwner();
+    const scope = feedScope;
+    if (
+      !owner ||
+      scope !== JSON.stringify([owner.actorId, owner.orgId, owner.hostId, owner.hostUrl])
+    )
+      return;
+    const request = ++feedRequest;
+    const current = () => request === feedRequest && scope === feedScope && owner.current();
     loading = true;
     errorMsg = null;
     try {
       const res = await getFeedToday();
+      if (!current()) return;
       observations = res.observations;
       calendarItems = res.calendarItems;
       emailItems = res.emailItems;
-      lastFetchedAt = Date.now();
-      try {
-        localStorage.setItem(
-          FEED_CACHE_KEY,
-          JSON.stringify({
-            observations: res.observations,
-            calendarItems: res.calendarItems,
-            emailItems: res.emailItems,
-            at: lastFetchedAt,
-          }),
-        );
-      } catch {
-        /* quota/unavailable — instant-paint cache is best-effort */
-      }
     } catch (err) {
-      errorMsg = err instanceof Error ? err.message : String(err);
+      if (current()) errorMsg = err instanceof Error ? err.message : String(err);
     } finally {
-      loading = false;
+      if (current()) loading = false;
     }
   }
 
-  // Fetch once the WS connection is up. Re-fetch if the connection drops + recovers.
-  const feedFetch = createConnectedFetch(
-    () => conn.connected,
-    () => void loadFeed(),
-  );
-  $effect(() => feedFetch.sync());
+  // A socket restart for the same viewer can refresh the feed in place.
+  // A viewer or gateway change also retires it while the socket is offline.
+  $effect.pre(() => {
+    const scope = feedScope;
+    const owner = captureGatewaySessionOwner();
+    feedRequest++;
+    if (scope !== displayedFeedScope) {
+      displayedFeedScope = scope;
+      observations = [];
+      calendarItems = [];
+      emailItems = [];
+      selectedEvent = null;
+      selectedEmail = null;
+      eventModalOpen = false;
+      emailModalOpen = false;
+      errorMsg = null;
+    }
+    loading = false;
+    if (owner) untrack(() => void loadFeed());
+    return () => {
+      feedRequest++;
+    };
+  });
 
   // Hydrate the notes/todos panel from localStorage (idempotent).
   $effect(() => {
@@ -1014,8 +1018,6 @@
         {/if}
 
         <section class="agenda" aria-label={m.common_today()}>
-          <!-- Cached snapshot (if any) always paints; the notes below only cover
-					     the truly-empty states so a revisit never blanks back to "Loading…". -->
           {#if feedEmpty && !conn.connected}
             <p class="state-note">{m.feed_connectGateway()}</p>
           {:else if feedEmpty && loading}
