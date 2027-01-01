@@ -69,12 +69,13 @@ const data = {
     },
   ],
   payments: [],
+  creditPaymentIds: [],
   emissions: [],
   methods: [],
   shiftStatus: 'open',
   periodLocked: false,
   moneyReturned: false,
-  storedValueMethods: [],
+  usedCreditIds: [],
   emissionMode: 'off',
   createdByName: null,
   invoiceId: null,
@@ -103,7 +104,8 @@ const paidSale = {
     { id: 'p1', method: 'plin', amount: '240.00', paidAt: '2026-11-14T15:00:00Z', metadata: {} },
   ],
   emissions: [],
-  methods: [{ id: 'plin', label: 'Plin', storedValue: false }],
+  methods: [{ id: 'plin', label: 'Plin' }],
+  usedCreditIds: [],
 };
 let swap: (body: Record<string, unknown>) => Response;
 let preview: () => Response;

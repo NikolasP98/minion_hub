@@ -9,6 +9,7 @@ import {
 } from '$server/db/pg-pos-schema';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { recordAuditInTx } from '../activity.service';
+import { creditSpentInTx, paidWithCredit, stampedCreditPayments } from './credit-payments';
 import { PosError } from './errors';
 import { storedMoneyMinor } from './money';
 import { isTicketPeriodLocked } from './period-locks';
@@ -56,27 +57,46 @@ function rowsToMark(payments: PosPayment[], paymentIds: string[]): PosPayment[] 
   return payments.filter((p) => chosen.has(p.id) || chosen.has(meta(p)?.correctionOf ?? ''));
 }
 
+type Methods = readonly { id: string; drawsOnCredit: boolean | null }[];
+
 /** A method that spends the client's credit. A retired legacy `credit` still is one. */
-export function isStoredValue(
-  method: string,
-  methods: readonly { id: string; drawsOnCredit: boolean | null }[],
-): boolean {
+function isStoredValue(method: string, methods: Methods): boolean {
   const policy = methods.find((m) => m.id === method);
   return policy ? policy.drawsOnCredit !== false : method === 'credit';
 }
 
 /**
+ * The original payments that used the client's credit, so they cannot fail to arrive.
+ * The rows that moved a payment to another method follow its answer. Only a credit sale
+ * without a valid stamp asks the settings of today, for the payment and those rows.
+ */
+export function usedCreditIds(
+  payments: Pick<PosPayment, 'id' | 'method' | 'amount' | 'metadata'>[],
+  spent: bigint,
+  methods: Methods,
+): string[] {
+  if (spent === 0n) return [];
+  const stamped = stampedCreditPayments(payments, spent);
+  if (stamped) return stamped.map((p) => p.id);
+  return payments
+    .filter((p) => isStoredValue(p.method, methods))
+    .map((p) => meta(p)?.correctionOf ?? p.id);
+}
+
+/**
  * The money from outside among the payments that arrived, for a sale that spent
- * `spent` of the client's credit. The ledger decides: a payment's method, and what
- * that method means, can change after the sale.
+ * `spent` of the client's credit. The stamps from the sale name the credit payments.
+ * A sale without them falls back to the ledger: a payment's method, and what that
+ * method means, can change after the sale.
  */
 export function outsideMoneyMinor(
   all: PosPayment[],
   arrived: PosPayment[],
   spent: bigint,
-  methods: readonly { id: string; drawsOnCredit: boolean | null }[],
+  methods: Methods,
 ): bigint {
   const sum = (rows: PosPayment[]) => rows.reduce((s, p) => s + storedMoneyMinor(p.amount), 0n);
+  if (stampedCreditPayments(all, spent)) return sum(arrived.filter((p) => !paidWithCredit(p)));
   const atLeast = sum(arrived) - spent;
   // Equal to `atLeast` unless a payment never arrived. Then the ledger cannot tell
   // which one the credit paid, so the method at the sale does, within the ledger's limit.
@@ -104,8 +124,10 @@ export async function assertCanMarkNeverArrived(
 ): Promise<PosPayment[]> {
   if (!paymentIds.length) return [];
   const rows = rowsToMark(payments, paymentIds);
+  const spent = await creditSpentInTx(tx, orgId, rows[0].ticketId);
   const { methods } = await getPosSettingsInTx(tx, orgId, { lock: false });
-  if (rows.some((p) => isStoredValue(p.method, methods)))
+  const usedCredit = usedCreditIds(payments, spent, methods);
+  if (paymentIds.some((id) => usedCredit.includes(id)))
     throw new PosError('store credit cannot fail to arrive', 'stored_value');
   return rows;
 }

@@ -227,6 +227,7 @@ export {
 import { isUniqueViolation } from './pos/db-errors';
 import { planOperationId } from './pos/plan-operation';
 export { isUniqueViolation } from './pos/db-errors';
+import { creditPaymentIds, creditSpentInTx } from './pos/credit-payments';
 import { assertTicketMutable, effectiveMethod, planTenderChange } from './pos/tender-correction';
 import { recordAuditInTx } from './activity.service';
 import { isTicketPeriodLocked, normalizePeriod, periodLockExists } from './pos/period-locks';
@@ -2712,6 +2713,7 @@ export async function submitTicket(
           method: p.method,
           amount: minorToDecimal(moneyMinor(p.amount)),
           tendered: p.tendered == null ? null : minorToDecimal(moneyMinor(p.tendered)),
+          metadata: p.paidWithCredit ? { paidWithCredit: true } : {},
         })),
       );
     }
@@ -3290,17 +3292,23 @@ export async function changePaymentMethod(
     canCorrectClosed: boolean;
   },
 ): Promise<{ path: 'open' | 'closed' }> {
-  const settings = await getPosSettings(ctx);
-  requirePosCurrency(settings.currency);
-  const target = settings.methods.find((method) => method.id === input.method && method.enabled);
-  if (!target) throw new PosError('unknown or disabled payment method', 'invalid_method');
-  // TODO(handoff): moving a payment to or from client credit does not move the client's
-  // credit. See minion-meta proposals/2026-12-24-hub-void-credit-open-ends.md.
+  // A change rewrites the method only: the client's credit would not move with it.
+  const storeCredit = () =>
+    new PosError(
+      'a payment cannot be changed to or from store credit: void the sale and charge it again',
+      'store_credit_change',
+    );
   const reason = input.reason.trim();
   if (!reason) throw new PosError('a reason is required', 'invalid_method');
 
   return withOrgCore(ctx, async (tx) => {
     await tx.execute(sql`set local lock_timeout = '5s'`);
+    // Settings before the ticket, as in a sale: what a method means cannot change under this.
+    const settings = await getPosSettingsInTx(tx, ctx.tenantId);
+    requirePosCurrency(settings.currency);
+    const target = settings.methods.find((method) => method.id === input.method && method.enabled);
+    if (!target) throw new PosError('unknown or disabled payment method', 'invalid_method');
+    if (target.drawsOnCredit !== false) throw storeCredit();
     const [ticket] = await tx
       .select()
       .from(posTickets)
@@ -3346,6 +3354,14 @@ export async function changePaymentMethod(
     );
     if (path === 'closed' && !input.canCorrectClosed)
       throw new PosError('correcting a closed shift needs pos:manage', 'manage_required');
+    const spent = await creditSpentInTx(tx, ctx.tenantId, ticketId);
+    if (spent > 0n) {
+      const payments = await tx
+        .select()
+        .from(posPayments)
+        .where(and(eq(posPayments.orgId, ctx.tenantId), eq(posPayments.ticketId, ticketId)));
+      if (creditPaymentIds(payments, spent).includes(paymentId)) throw storeCredit();
+    }
 
     // A closed shift may already carry pairs for this row: correct from where
     // the money sits now, never from the untouched original (I1).
