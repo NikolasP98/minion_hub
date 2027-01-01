@@ -397,11 +397,13 @@
       res.status,
       d.code === 'code_taken'
         ? m.pos_catalog_code_taken()
-        : d.code === 'kind_has_services'
-          ? m.pos_catalog_kind_has_services()
-          : d.code === 'package_service_consumption'
-            ? m.pos_catalog_package_consumption_blocked()
-            : (d.error ?? `Failed (${res.status})`),
+        : d.code === 'stock_code_taken'
+          ? m.pos_catalog_stock_code_taken()
+          : d.code === 'kind_has_services'
+            ? m.pos_catalog_kind_has_services()
+            : d.code === 'package_service_consumption'
+              ? m.pos_catalog_package_consumption_blocked()
+              : (d.error ?? `Failed (${res.status})`),
       d.code,
     );
   }

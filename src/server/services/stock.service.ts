@@ -5,7 +5,7 @@ import { appModules } from '$server/db/pg-modules-schema';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { memoRequest } from '$server/db/request-memo';
 import { nextSerialId } from './naming-series';
-import { recordAudit } from './activity.service';
+import { recordAudit, recordAuditInTx } from './activity.service';
 import { lockNavigationPolicy } from './nav-policy-lock';
 import { registerNotifCandidateSource } from './notif.service';
 import { lowStockInTx } from './stock-low';
@@ -449,19 +449,25 @@ export interface ItemUomInfo {
  *  only carry an itemId (the gateway `stock` query's `levels` mode). */
 export async function getItemUomInfo(ctx: CoreCtx, itemIds: string[]): Promise<ItemUomInfo[]> {
   if (!itemIds.length) return [];
-  const rows = await withOrgCore(ctx, (tx) =>
-    tx
-      .select({
-        itemId: stkItems.id,
-        uom: stkItems.uom,
-        consumptionUom: stkItems.consumptionUom,
-        unitsPerStockUom: stkItems.unitsPerStockUom,
-        subunitsPerStockUom: stkItems.subunitsPerStockUom,
-        diagramEnabled: stkItems.diagramEnabled,
-      })
-      .from(stkItems)
-      .where(and(eq(stkItems.orgId, ctx.tenantId), inArray(stkItems.id, itemIds))),
-  );
+  return withOrgCore(ctx, (tx) => getItemUomInfoInTx(tx, ctx, itemIds));
+}
+
+export async function getItemUomInfoInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  itemIds: string[],
+): Promise<ItemUomInfo[]> {
+  const rows = await tx
+    .select({
+      itemId: stkItems.id,
+      uom: stkItems.uom,
+      consumptionUom: stkItems.consumptionUom,
+      unitsPerStockUom: stkItems.unitsPerStockUom,
+      subunitsPerStockUom: stkItems.subunitsPerStockUom,
+      diagramEnabled: stkItems.diagramEnabled,
+    })
+    .from(stkItems)
+    .where(and(eq(stkItems.orgId, ctx.tenantId), inArray(stkItems.id, itemIds)));
   return rows.map((r) => ({
     ...r,
     unitsPerStockUom: r.unitsPerStockUom == null ? null : Number(r.unitsPerStockUom),
@@ -475,17 +481,23 @@ export type NewItemInput = Omit<
 >;
 
 export async function createItem(ctx: CoreCtx, input: NewItemInput): Promise<StkItem> {
+  return withOrgCore(ctx, (tx) => createItemInTx(tx, ctx, input));
+}
+
+export async function createItemInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  input: NewItemInput,
+): Promise<StkItem> {
   const err = validateItemUomConfig({
     consumptionUom: input.consumptionUom ?? null,
     unitsPerStockUom: input.unitsPerStockUom == null ? null : Number(input.unitsPerStockUom),
   });
   if (err) throw new StockError(err, 'invalid_uom_config');
-  const [row] = await withOrgCore(ctx, (tx) =>
-    tx
-      .insert(stkItems)
-      .values({ ...input, orgId: ctx.tenantId })
-      .returning(),
-  );
+  const [row] = await tx
+    .insert(stkItems)
+    .values({ ...input, orgId: ctx.tenantId })
+    .returning();
   return row;
 }
 
@@ -1957,39 +1969,45 @@ export function listConsumption(
   ctx: CoreCtx,
   filters: { finProductId?: string; itemId?: string } = {},
 ): Promise<ConsumptionRow[]> {
-  return withOrgCore(ctx, async (tx) => {
-    const conds = [eq(stkConsumption.orgId, ctx.tenantId)];
-    if (filters.finProductId) conds.push(eq(stkConsumption.finProductId, filters.finProductId));
-    if (filters.itemId) conds.push(eq(stkConsumption.itemId, filters.itemId));
-    const rows = await tx
-      .select({
-        id: stkConsumption.id,
-        finProductId: stkConsumption.finProductId,
-        productName: finProducts.name,
-        productCode: finProducts.code,
-        itemId: stkConsumption.itemId,
-        itemName: stkItems.name,
-        itemCode: stkItems.code,
-        uom: stkItems.uom,
-        consumptionUom: stkItems.consumptionUom,
-        unitsPerStockUom: stkItems.unitsPerStockUom,
-        subunitsPerStockUom: stkItems.subunitsPerStockUom,
-        diagramEnabled: stkItems.diagramEnabled,
-        qtyPerUnit: stkConsumption.qtyPerUnit,
-        note: stkConsumption.note,
-      })
-      .from(stkConsumption)
-      .innerJoin(finProducts, eq(finProducts.id, stkConsumption.finProductId))
-      .innerJoin(stkItems, eq(stkItems.id, stkConsumption.itemId))
-      .where(and(...conds))
-      .orderBy(asc(finProducts.name), asc(stkItems.name));
-    return rows.map((r) => ({
-      ...r,
-      qtyPerUnit: Number(r.qtyPerUnit),
-      unitsPerStockUom: r.unitsPerStockUom == null ? null : Number(r.unitsPerStockUom),
-      subunitsPerStockUom: r.subunitsPerStockUom == null ? null : Number(r.subunitsPerStockUom),
-    }));
-  });
+  return withOrgCore(ctx, (tx) => listConsumptionInTx(tx, ctx, filters));
+}
+
+export async function listConsumptionInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  filters: { finProductId?: string; itemId?: string },
+): Promise<ConsumptionRow[]> {
+  const conds = [eq(stkConsumption.orgId, ctx.tenantId)];
+  if (filters.finProductId) conds.push(eq(stkConsumption.finProductId, filters.finProductId));
+  if (filters.itemId) conds.push(eq(stkConsumption.itemId, filters.itemId));
+  const rows = await tx
+    .select({
+      id: stkConsumption.id,
+      finProductId: stkConsumption.finProductId,
+      productName: finProducts.name,
+      productCode: finProducts.code,
+      itemId: stkConsumption.itemId,
+      itemName: stkItems.name,
+      itemCode: stkItems.code,
+      uom: stkItems.uom,
+      consumptionUom: stkItems.consumptionUom,
+      unitsPerStockUom: stkItems.unitsPerStockUom,
+      subunitsPerStockUom: stkItems.subunitsPerStockUom,
+      diagramEnabled: stkItems.diagramEnabled,
+      qtyPerUnit: stkConsumption.qtyPerUnit,
+      note: stkConsumption.note,
+    })
+    .from(stkConsumption)
+    .innerJoin(finProducts, eq(finProducts.id, stkConsumption.finProductId))
+    .innerJoin(stkItems, eq(stkItems.id, stkConsumption.itemId))
+    .where(and(...conds))
+    .orderBy(asc(finProducts.name), asc(stkItems.name));
+  return rows.map((r) => ({
+    ...r,
+    qtyPerUnit: Number(r.qtyPerUnit),
+    unitsPerStockUom: r.unitsPerStockUom == null ? null : Number(r.unitsPerStockUom),
+    subunitsPerStockUom: r.subunitsPerStockUom == null ? null : Number(r.subunitsPerStockUom),
+  }));
 }
 
 /** Read a single mapping row by id (PATCH route needs the (finProductId, itemId)
@@ -2015,64 +2033,75 @@ export interface SetConsumptionInput {
  *  real stock item (not a service-only / non-stock row) and the fin_product
  *  belongs to this org — both are soft refs (no DB FK to fin_products), so
  *  this is the only place that catches a typo'd id. Logs the old→new
- *  qty_per_unit to doc_audit_log (best-effort, own tx — same convention as
- *  submitEntry/cancelEntry above); a no-op change (e.g. only `note` patched)
- *  emits nothing, per recordAudit's own empty-changes guard. */
+ *  qty_per_unit to doc_audit_log in the same transaction: a failed audit entry
+ *  refuses the save. A no-op change (e.g. only `note` patched) emits nothing, per recordAuditInTx's own empty-changes guard. */
 export async function setConsumption(
   ctx: CoreCtx,
   input: SetConsumptionInput,
   actor: Actor,
 ): Promise<StkConsumption> {
+  return withOrgCore(ctx, async (tx) =>
+    setConsumptionInTx(tx, ctx, await lockStockWrite(tx, ctx), input, actor),
+  );
+}
+
+/** `setConsumption` inside the caller's transaction, so a catalog save keeps its whole recipe or none. */
+export async function setConsumptionInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  guard: StockWriteGuard,
+  input: SetConsumptionInput,
+  actor: Actor,
+): Promise<StkConsumption> {
+  assertStockWriteGuard(tx, ctx, guard);
   if (!(Number.isFinite(input.qtyPerUnit) && input.qtyPerUnit >= 0))
     throw new StockError('qtyPerUnit must be >= 0', 'invalid_qty');
-  const { row, oldQtyPerUnit } = await withOrgCore(ctx, async (tx) => {
-    await lockStockWrite(tx, ctx);
-    const [item] = await tx
-      .select({ id: stkItems.id, isStockItem: stkItems.isStockItem })
-      .from(stkItems)
-      .where(and(eq(stkItems.id, input.itemId), eq(stkItems.orgId, ctx.tenantId)));
-    if (!item) throw new StockError('item not found', 'item_not_found');
-    if (!item.isStockItem) throw new StockError('item is not a stock item', 'not_stock_item');
+  const [item] = await tx
+    .select({ id: stkItems.id, isStockItem: stkItems.isStockItem })
+    .from(stkItems)
+    .where(and(eq(stkItems.id, input.itemId), eq(stkItems.orgId, ctx.tenantId)));
+  if (!item) throw new StockError('item not found', 'item_not_found');
+  if (!item.isStockItem) throw new StockError('item is not a stock item', 'not_stock_item');
 
-    const [product] = await tx
-      .select({ id: finProducts.id })
-      .from(finProducts)
-      .where(and(eq(finProducts.id, input.finProductId), eq(finProducts.orgId, ctx.tenantId)));
-    if (!product) throw new StockError('fin product not found', 'product_not_found');
+  const [product] = await tx
+    .select({ id: finProducts.id })
+    .from(finProducts)
+    .where(and(eq(finProducts.id, input.finProductId), eq(finProducts.orgId, ctx.tenantId)));
+  if (!product) throw new StockError('fin product not found', 'product_not_found');
 
-    const [existing] = await tx
-      .select({ qtyPerUnit: stkConsumption.qtyPerUnit })
-      .from(stkConsumption)
-      .where(
-        and(
-          eq(stkConsumption.orgId, ctx.tenantId),
-          eq(stkConsumption.finProductId, input.finProductId),
-          eq(stkConsumption.itemId, input.itemId),
-        ),
-      );
+  const [existing] = await tx
+    .select({ qtyPerUnit: stkConsumption.qtyPerUnit })
+    .from(stkConsumption)
+    .where(
+      and(
+        eq(stkConsumption.orgId, ctx.tenantId),
+        eq(stkConsumption.finProductId, input.finProductId),
+        eq(stkConsumption.itemId, input.itemId),
+      ),
+    );
 
-    const [row] = await tx
-      .insert(stkConsumption)
-      .values({
-        orgId: ctx.tenantId,
-        finProductId: input.finProductId,
-        itemId: input.itemId,
+  const [row] = await tx
+    .insert(stkConsumption)
+    .values({
+      orgId: ctx.tenantId,
+      finProductId: input.finProductId,
+      itemId: input.itemId,
+      qtyPerUnit: String(input.qtyPerUnit),
+      note: input.note ?? null,
+    })
+    .onConflictDoUpdate({
+      target: [stkConsumption.orgId, stkConsumption.finProductId, stkConsumption.itemId],
+      set: {
         qtyPerUnit: String(input.qtyPerUnit),
         note: input.note ?? null,
-      })
-      .onConflictDoUpdate({
-        target: [stkConsumption.orgId, stkConsumption.finProductId, stkConsumption.itemId],
-        set: {
-          qtyPerUnit: String(input.qtyPerUnit),
-          note: input.note ?? null,
-          updatedAt: new Date(),
-        },
-      })
-      .returning();
-    return { row, oldQtyPerUnit: existing ? Number(existing.qtyPerUnit) : null };
-  });
+        updatedAt: new Date(),
+      },
+    })
+    .returning();
 
-  await recordAudit(ctx, {
+  const oldQtyPerUnit = existing ? Number(existing.qtyPerUnit) : null;
+
+  await recordAuditInTx(tx, ctx, {
     refType: 'stk_consumption',
     refId: row.id,
     op: oldQtyPerUnit == null ? 'create' : 'update',
@@ -2093,14 +2122,23 @@ export async function setConsumption(
 }
 
 export async function deleteConsumption(ctx: CoreCtx, id: string): Promise<boolean> {
-  return withOrgCore(ctx, async (tx) => {
-    await lockStockWrite(tx, ctx);
-    const res = await tx
-      .delete(stkConsumption)
-      .where(and(eq(stkConsumption.id, id), eq(stkConsumption.orgId, ctx.tenantId)))
-      .returning({ id: stkConsumption.id });
-    return res.length > 0;
-  });
+  return withOrgCore(ctx, async (tx) =>
+    deleteConsumptionInTx(tx, ctx, await lockStockWrite(tx, ctx), id),
+  );
+}
+
+export async function deleteConsumptionInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  guard: StockWriteGuard,
+  id: string,
+): Promise<boolean> {
+  assertStockWriteGuard(tx, ctx, guard);
+  const res = await tx
+    .delete(stkConsumption)
+    .where(and(eq(stkConsumption.id, id), eq(stkConsumption.orgId, ctx.tenantId)))
+    .returning({ id: stkConsumption.id });
+  return res.length > 0;
 }
 
 // ── Invoice ↔ stock interconnect (P5.1) ──────────────────────────────────────
