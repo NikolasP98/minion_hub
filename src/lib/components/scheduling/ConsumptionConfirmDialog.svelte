@@ -28,6 +28,12 @@
    * sale that charges it (`issuedAtSale`) shows one line naming that sale in
    * place of its rows and posts none of them; the server issues nothing for it.
    *
+   * A member charged with more than one unit (`sold`) already comes with its
+   * quantities following the sale; the dialog says so ("Sold: 2") and shows
+   * what another appointment of that sale already used. Each member is read
+   * with the ones before it (`?after=`), so members of one visit that share a
+   * sale split its quantity instead of each proposing all of it.
+   *
    * A member the server reports as `noRecipe` (stock visible, nothing reserved,
    * no recipe on its service) is named with a link to its catalog entry:
    * completing it deducts nothing, and saying so beats a silent zero (FACES
@@ -41,11 +47,12 @@
   import CheckpointNote from '$lib/components/stock/CheckpointNote.svelte';
   import { gaugeMax } from '$lib/components/stock/stock-ui';
   import * as m from '$lib/paraglide/messages';
-  import { formatNumber } from '$lib/utils/format';
   import { z } from 'zod';
   import {
     completionLinesFor,
     mergeConsumptionRows,
+    shortageItemsText,
+    shortageQty,
     type CompleteRefusal,
     type CompleteResult,
     type ConsumptionRow,
@@ -89,6 +96,9 @@
   const anySold = $derived(Object.keys(soldWith).length > 0);
   /** bookingId → its service's product (null when unlinked) for members with nothing to deduct. */
   let noRecipe = $state<Record<string, string | null>>({});
+  type Sold = { units: number; usedElsewhere: Record<string, number> };
+  /** bookingId → the sale quantity its proposed rows follow. */
+  let sold = $state<Record<string, Sold>>({});
   const anyNoRecipe = $derived(Object.keys(noRecipe).length > 0);
   let loading = $state(false);
   let busy = $state(false);
@@ -116,6 +126,7 @@
     completionRevision: string;
     productId?: string | null;
     noRecipe?: boolean;
+    sold?: Sold | null;
     issuedAtSale: { humanId: string } | null;
     accruals: (PreviewRow & { qtyConsumption: number })[];
     defaults: (PreviewRow & { qtyPerUnit: number })[];
@@ -137,13 +148,19 @@
    * this dialog's possibly old `productId` prop). Rows and revision are only
    * ever replaced together.
    */
-  async function loadRows(id: string): Promise<{
+  async function loadRows(
+    id: string,
+    after: string[],
+  ): Promise<{
     rows: Omit<ConsumptionRow, 'bookingId'>[];
     soldWith: string | null;
     revision: string;
     noRecipe?: { productId: string | null };
+    sold?: Sold | null;
   }> {
-    const res = await fetcher(`${apiBase}/${id}/complete`);
+    const res = await fetcher(
+      `${apiBase}/${id}/complete${after.length ? `?after=${after.join(',')}` : ''}`,
+    );
     if (!res.ok) throw new Error(String(res.status));
     const p = (await res.json()) as Preview;
     if (p.issuedAtSale)
@@ -161,7 +178,7 @@
       p.accruals.map((a) => row(a, a.qtyConsumption)),
       p.defaults.map((d) => row(d, d.qtyPerUnit)),
     ).map((r) => ({ ...r, checkpoint: covered?.[r.itemId] }));
-    return { rows: merged, soldWith: null, revision: p.completionRevision };
+    return { rows: merged, soldWith: null, revision: p.completionRevision, sold: p.sold };
   }
 
   let gen = 0;
@@ -174,7 +191,13 @@
     void (async () => {
       try {
         const loaded = await Promise.all(
-          ms.map(async (mb) => ({ mb, ...(await loadRows(mb.bookingId)) })),
+          ms.map(async (mb, i) => ({
+            mb,
+            ...(await loadRows(
+              mb.bookingId,
+              ms.slice(0, i).map((before) => before.bookingId),
+            )),
+          })),
         );
         if (token !== gen) return;
         revisions = Object.fromEntries(loaded.map((l) => [l.mb.bookingId, l.revision]));
@@ -186,11 +209,15 @@
         noRecipe = Object.fromEntries(
           loaded.flatMap((l) => (l.noRecipe ? [[l.mb.bookingId, l.noRecipe.productId]] : [])),
         );
+        sold = Object.fromEntries(
+          loaded.flatMap((l) => (l.sold ? [[l.mb.bookingId, l.sold]] : [])),
+        );
       } catch {
         if (token !== gen) return;
         rows = [];
         soldWith = {};
         noRecipe = {};
+        sold = {};
         revisions = {};
         loadError = true;
       } finally {
@@ -205,6 +232,7 @@
       rows = [];
       soldWith = {};
       noRecipe = {};
+      sold = {};
       revisions = {};
       err = null;
       loadError = false;
@@ -226,22 +254,21 @@
         })
       : 0;
 
-  /** One visit service's stock warning, a shortage in the unit the row is edited in. */
+  /** One service's stock warning, a shortage in the unit the row is edited in. */
   function warningText(w: NonNullable<CompleteResult['stockWarnings']>[number]): string {
     const title = members.find((mb) => mb.bookingId === w.bookingId)?.title;
-    const d = w.detail;
-    let text = w.message;
-    if (d?.item !== undefined && d.onHand !== undefined && d.requested !== undefined) {
-      const r = rows.find((row) => row.bookingId === w.bookingId && row.itemId === d.itemId);
-      const qty = (stock: number) =>
-        formatNumber(stock * (r?.unitsPerStockUom || 1), { maximumFractionDigits: 2 });
-      text = m.sched_complete_service_short_item({
-        item: d.item,
-        needed: qty(d.requested),
-        left: qty(d.onHand),
-        unit: r ? unitOf(r) : '',
-      });
-    }
+    let text = w.items ? shortageItemsText(w.items) : w.message;
+    if (w.items && w.draft)
+      text = w.items
+        .map((i) =>
+          m.sched_complete_service_short_item({
+            item: i.itemName,
+            needed: shortageQty(i.needed),
+            left: shortageQty(i.left),
+            unit: i.unit,
+          }),
+        )
+        .join(' ');
     return title ? `${title}: ${text}` : text;
   }
 
@@ -288,7 +315,7 @@
       }
       if (!res.ok) throw new Error(String(res.status));
       const result = (await res.json()) as CompleteResult;
-      if (members.length > 1 && result.stockWarning && result.stockWarnings)
+      if (result.stockWarning && result.stockWarnings)
         result.stockWarning.message = result.stockWarnings.map(warningText).join(' ');
       // Host first, close second: the host's handler still needs to know WHICH
       // booking completed (it reads the same state that drives `bookingId`),
@@ -324,6 +351,7 @@
       {#if rows.length > 0}<p class="t-caption">{m.sched_complete_hint()}</p>{/if}
       {#each members as mb (mb.bookingId)}
         {@const memberRows = rows.filter((r) => r.bookingId === mb.bookingId)}
+        {@const memberSold = sold[mb.bookingId]}
         {#if soldWith[mb.bookingId]}
           {#if members.length > 1 && mb.title}
             <p class="t-label member-heading">{mb.title}</p>
@@ -337,14 +365,23 @@
           {#if members.length > 1 && mb.title}
             <p class="t-label member-heading">{mb.title}</p>
           {/if}
+          {#if memberSold}
+            <p class="t-caption">{m.sched_complete_sold({ qty: memberSold.units })}</p>
+          {/if}
           {#each memberRows as r (r.itemId)}
             {@const gMax = maxOf(r)}
+            {@const used = memberSold?.usedElsewhere[r.itemId]}
             <div class="line">
               <div class="line-text">
                 <span class="line-name">{r.itemName}</span>
                 <span class="t-caption"
                   >{m.sched_complete_expected({ qty: r.expected, unit: unitOf(r) })}</span
                 >
+                {#if used}
+                  <span class="t-caption"
+                    >{m.sched_complete_sold_used({ qty: used, unit: unitOf(r) })}</span
+                  >
+                {/if}
               </div>
               {#if r.checkpoint}
                 <CheckpointNote

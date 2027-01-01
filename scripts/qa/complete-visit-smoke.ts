@@ -2,7 +2,8 @@
 /**
  * Complete a three-service visit in a real browser on the disposable QA stack: a service that
  * changed refuses the whole visit, then one request completes all three although the second is
- * short of a supply, and the drawer names that service and the supply.
+ * short of a supply: what is left leaves, and the drawer names the service and what is missing
+ * until a person closes it.
  */
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -146,7 +147,10 @@ try {
     await shot('confirm-short');
     await confirm.click();
     await expect(dialog).toHaveCount(0);
-    const warning = page.getByText(/Visit two: not enough Smoke vial\. It needs 3 unit and 2 unit/);
+    const warning = page.getByRole('alert', { name: 'Missing stock', exact: true });
+    await expect(warning).toContainText(
+      'Visit two: Smoke vial: needs 3 unit, 2 left in stock. 2 deducted, 1 missing.',
+    );
     await expect(warning).toBeInViewport({ ratio: 1 });
     await shot('completed-with-warning');
     await page.setViewportSize({ width: 390, height: 844 });
@@ -156,10 +160,33 @@ try {
     const done = await facts();
     assert.deepEqual(done, {
       statuses: Array(3).fill('completed'),
-      issues: { submitted: 2, draft: 1 },
-      vials: 2,
+      issues: { submitted: 3 },
+      vials: 0,
       syringes: 4,
     });
+    const reserved = async () =>
+      (
+        await sql`select count(*)::int as n from stk_accruals where source_id = any(${bookings}) and status = 'open'`
+      )[0]!.n;
+    assert.equal(await reserved(), 0, 'Nothing stays reserved for the missing vial');
+
+    // The flag is on the appointment, not only in the answer; a person closes it, stock stays put.
+    await page.reload();
+    await page
+      .locator(bookings.map((b) => `.evt[data-booking-id="${b}"]`).join(','))
+      .first()
+      .click();
+    await expect(warning).toBeInViewport({ ratio: 1 });
+    await warning.getByRole('button', { name: 'Mark as resolved', exact: true }).click();
+    const ask = page.getByRole('alertdialog', {
+      name: 'Mark the missing stock as resolved?',
+      exact: true,
+    });
+    await shot('close-missing');
+    await ask.getByRole('button', { name: 'Mark as resolved', exact: true }).click();
+    await expect(warning).toHaveCount(0);
+    await shot('closed');
+    assert.deepEqual(await facts(), done, 'Closing moves no stock');
     await writeFile(`${out}/receipt.json`, JSON.stringify({ writes, done }, null, 2) + '\n');
     console.log(
       'Complete visit QA: refused as a whole, then completed in one request with one short service',

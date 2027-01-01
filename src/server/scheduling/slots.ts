@@ -69,6 +69,8 @@ export interface ComputeSlotsInput {
    *  where its availability AND a service window overlap (evaluated in the
    *  resource's own timezone). Empty/undefined = no service-level restriction. */
   serviceRules?: AvailabilityRule[];
+  /** Preserve the working window's cadence when busy time removes part of it. */
+  alignSlotStarts?: boolean;
 }
 
 export interface Slot {
@@ -208,16 +210,13 @@ function sliceSlots(
   lengthMin: number,
   stepMin: number,
   windowStart: number,
+  gridStart = interval.start,
 ): number[] {
   const starts: number[] = [];
   const lengthMs = lengthMin * MS_PER_MIN;
   const stepMs = stepMin * MS_PER_MIN;
-  let s = interval.start;
-  // Don't emit slots that would start before the allowed window.
-  if (s < windowStart) {
-    const stepsToSkip = Math.ceil((windowStart - s) / stepMs);
-    s += stepsToSkip * stepMs;
-  }
+  const firstFreeStart = Math.max(windowStart, interval.start);
+  let s = gridStart + Math.ceil((firstFreeStart - gridStart) / stepMs) * stepMs;
   while (s + lengthMs <= interval.end) {
     starts.push(s);
     s += stepMs;
@@ -294,17 +293,18 @@ export function computeSlots(input: ComputeSlotsInput): Slot[] {
         start: b.start.getTime() - beforeBuffer * MS_PER_MIN,
         end: b.end.getTime() + afterBuffer * MS_PER_MIN,
       }));
-    free = subtractIntervals(free, busy);
-
     const starts = new Set<number>();
-    for (const interval of free) {
+    for (const interval of subtractIntervals(free, busy)) {
       // Clamp interval to the window before slicing.
       const clamped: Interval = {
         start: Math.max(interval.start, windowStart),
         end: Math.min(interval.end, windowEnd),
       };
       if (clamped.end - clamped.start < length * MS_PER_MIN) continue;
-      for (const s of sliceSlots(interval, length, step, windowStart)) {
+      const gridStart = input.alignSlotStarts
+        ? free.find((window) => window.start <= interval.start && interval.end <= window.end)?.start
+        : undefined;
+      for (const s of sliceSlots(interval, length, step, windowStart, gridStart)) {
         if (s >= windowStart && s + length * MS_PER_MIN <= windowEnd) starts.add(s);
       }
     }

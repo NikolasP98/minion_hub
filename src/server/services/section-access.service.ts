@@ -38,6 +38,7 @@ import {
   aliasableTargets,
   floorApplies,
   moduleViewFloor,
+  needsOverviewView,
   type NavConfig,
 } from '$lib/nav/custom-sections';
 import { decideRouteAccess } from '$lib/routes/route-access-policies';
@@ -314,7 +315,8 @@ function viewAllowed(target: SectionAccessTarget, caps: Capabilities, rows: Poli
       permissions,
       orgCapabilities: permissions,
     }).allowed;
-  const floor = page && floorApplies(path) ? moduleViewFloor(path) : null;
+  const floor =
+    (page || needsOverviewView(path)) && floorApplies(path) ? moduleViewFloor(path) : null;
   return allowed && (!floor || permissions.has(floor));
 }
 function effectiveActions(

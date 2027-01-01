@@ -19,30 +19,50 @@ export interface FoldablePayment {
   method: string;
   amount: number;
   refund: boolean;
+  /** Marked as never received: shown on its ticket, added to no total. */
+  neverArrived?: 'before_close' | 'after_close' | null;
+}
+
+export interface TicketTender {
+  method: string;
+  amount: number;
+  neverArrived?: true;
 }
 
 export interface FoldedPayments {
   /** Ticket id → how it was paid, in payment order. */
-  byTicket: Map<string, { method: string; amount: number }[]>;
+  byTicket: Map<string, TicketTender[]>;
   /** Shift id → method → net amount the shift took. */
   methodTotals: Record<string, Record<string, number>>;
+  /** Shift id → method → what was marked as never received AFTER that shift
+   *  closed: its saved expected and counted totals still include it. */
+  neverArrivedAfterClose: Record<string, Record<string, number>>;
 }
 
 export function foldPayments(payments: readonly FoldablePayment[]): FoldedPayments {
-  const byTicket = new Map<string, { method: string; amount: number }[]>();
+  const byTicket = new Map<string, TicketTender[]>();
   const methodTotals: Record<string, Record<string, number>> = {};
+  const neverArrivedAfterClose: Record<string, Record<string, number>> = {};
   for (const p of payments) {
     if (!p.refund) {
       // Net per method: a closed-shift tender correction is a `-X old / +X new`
       // pair on a later shift (spec 2026-10-15 T3), and "how was this ticket
       // paid" must read as the corrected method, not three rows.
       const list = byTicket.get(p.ticketId) ?? [];
-      const same = list.find((row) => row.method === p.method);
+      const same = list.find(
+        (row) => row.method === p.method && !row.neverArrived === !p.neverArrived,
+      );
       if (same) same.amount += p.amount;
-      else list.push({ method: p.method, amount: p.amount });
+      else
+        list.push({
+          method: p.method,
+          amount: p.amount,
+          ...(p.neverArrived ? { neverArrived: true as const } : {}),
+        });
       byTicket.set(p.ticketId, list);
     }
-    const shift = (methodTotals[p.shiftId] ??= {});
+    if (p.neverArrived === 'before_close') continue;
+    const shift = ((p.neverArrived ? neverArrivedAfterClose : methodTotals)[p.shiftId] ??= {});
     shift[p.method] = (shift[p.method] ?? 0) + p.amount;
   }
   for (const [ticketId, list] of byTicket) {
@@ -50,7 +70,7 @@ export function foldPayments(payments: readonly FoldablePayment[]): FoldedPaymen
     if (kept.length) byTicket.set(ticketId, kept);
     else byTicket.delete(ticketId);
   }
-  return { byTicket, methodTotals };
+  return { byTicket, methodTotals, neverArrivedAfterClose };
 }
 
 /** A payment row stamped with when it happened — the calendar views need the
@@ -74,6 +94,7 @@ export interface DayTotal {
 export function dayTotals(payments: readonly TimedPayment[], tz: string): Record<string, DayTotal> {
   const days: Record<string, DayTotal> = {};
   for (const p of payments) {
+    if (p.neverArrived) continue;
     const key = instantDateKey(new Date(p.at), tz);
     const bucket = (days[key] ??= { total: 0, byMethod: {} });
     bucket.total += p.amount;

@@ -81,7 +81,13 @@ export function planTenderChange(path: MutationPath, input: TenderChangeInput): 
   if (path === 'open') {
     return {
       kind: 'in_place',
-      metadata: { ...current, changedFrom: payment.method, ...stamp },
+      metadata: {
+        ...current,
+        changedFrom: payment.method,
+        // The first method, kept through repeated changes: a void needs it.
+        soldWith: current.soldWith ?? current.changedFrom ?? payment.method,
+        ...stamp,
+      },
     };
   }
   const minor = storedMoneyMinor(payment.amount);

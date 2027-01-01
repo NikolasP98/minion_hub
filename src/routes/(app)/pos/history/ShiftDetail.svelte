@@ -21,12 +21,14 @@
     shift,
     tickets,
     methodTotals,
+    neverArrivedAfterClose = {},
     search = '',
     readOnlyReview = false,
   }: {
     shift: Shift;
     tickets: Ticket[];
     methodTotals: Record<string, number>;
+    neverArrivedAfterClose?: Record<string, number>;
     search?: string;
     readOnlyReview?: boolean;
   } = $props();
@@ -91,6 +93,7 @@
       <Badge variant="neutral" size="sm">
         <span class="capitalize">{p.method}</span>
         {#if t.payments.length > 1}<span class="tabular-nums">{formatMoney(p.amount)}</span>{/if}
+        {#if p.neverArrived}({m.pos_never_arrived_badge()}){/if}
       </Badge>
     {:else}
       <span class="dim">—</span>
@@ -99,7 +102,7 @@
 {/snippet}
 
 <div class="shift-detail">
-  <PaymentSummaryTable {total} {methodTotals} {expected} {counted} />
+  <PaymentSummaryTable {total} {methodTotals} {expected} {counted} {neverArrivedAfterClose} />
   <DataTable
     ariaLabel={m.pos_history_tab_tickets()}
     class="shift-table"
