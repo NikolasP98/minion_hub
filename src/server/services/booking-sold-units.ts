@@ -18,12 +18,13 @@ import { stkEntries, stkEntryLines, stkItems } from '$server/db/pg-schema/stock'
 import { schedBookings } from '$server/db/pg-scheduling-schema';
 import { lineIssuedAtSaleInTx } from './pos.service';
 import { planAccrualRows } from './stock-accruals.service';
+import { shortageOf } from './stock-shortage';
 import { consumptionToStockQty, round4 } from './stock.logic';
 
 export interface SoldUnits {
   units: number;
   /** itemId → consumption quantity already used for this sale: by its other
-   *  appointments (posted or still waiting for stock), or with the sale itself. */
+   *  appointments (posted, waiting in a draft, or missing at the completion), or with the sale. */
   usedElsewhere: Record<string, number>;
 }
 
@@ -127,6 +128,38 @@ async function soldUnitsInTx(
     .innerJoin(stkItems, and(eq(stkItems.id, stkEntryLines.itemId), eq(stkItems.orgId, orgId)))
     .where(otherAppointments)
     .groupBy(stkEntryLines.itemId);
+  const add = (itemId: string, qty: number, slack: number) => {
+    const row = used.find((u) => u.itemId === itemId);
+    if (row) {
+      row.qty += qty;
+      row.slack += slack;
+    } else used.push({ itemId, qty, slack });
+  };
+  // Completed short: only what was left is in the entry above, but the service used all of it.
+  const missing = (
+    await tx
+      .select({ metadata: schedBookings.metadata })
+      .from(schedBookings)
+      .where(and(otherAppointments, sql`${schedBookings.metadata} ? 'stockShortage'`))
+  ).flatMap((b) => shortageOf(b.metadata)?.items ?? []);
+  if (missing.length) {
+    const items = await tx
+      .select({ id: stkItems.id, perStockUnit: stkItems.unitsPerStockUom })
+      .from(stkItems)
+      .where(
+        and(
+          eq(stkItems.orgId, orgId),
+          inArray(
+            stkItems.id,
+            missing.map((i) => i.itemId),
+          ),
+        ),
+      );
+    for (const i of missing) {
+      const perStockUnit = items.find((item) => item.id === i.itemId)?.perStockUnit;
+      add(i.itemId, i.missing, 0.00005 * (Number(perStockUnit) || 1));
+    }
+  }
   if (planned.length) {
     const ids = [...new Set(planned.map((p) => p.bookingId))];
     const sharing = await tx
@@ -135,9 +168,7 @@ async function soldUnitsInTx(
       .where(and(otherAppointments, inArray(schedBookings.id, ids)));
     for (const { bookingId, itemId, qty } of planned) {
       if (!sharing.some((s) => s.id === bookingId)) continue;
-      const row = used.find((u) => u.itemId === itemId);
-      if (row) row.qty += qty;
-      else used.push({ itemId, qty, slack: 0 });
+      add(itemId, qty, 0);
     }
   }
   // The charged appointment carries its own mark (spec 133); a follow-up of a bundle does not.
