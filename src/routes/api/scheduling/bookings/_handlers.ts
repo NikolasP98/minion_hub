@@ -9,7 +9,7 @@ import { z } from 'zod';
 import * as m from '$lib/paraglide/messages';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { parseBody } from '$server/api/validate';
-import { shouldMaskSensitive } from '$server/services/rbac.service';
+import { hasOrgCapability, shouldMaskSensitive } from '$server/services/rbac.service';
 import {
   createBooking,
   createBookingGroup,
@@ -41,9 +41,16 @@ import {
 import { listAccruals } from '$server/services/stock-accruals.service';
 import {
   completeBookingByStatus,
+  completeBookingsByStatus,
   ConsumptionConfirmationRequiredError,
+  VisitStatusRefusedError,
 } from '$server/services/booking-completion.service';
-import { listConsumption } from '$server/services/stock.service';
+import { listConsumption, StockError } from '$server/services/stock.service';
+import {
+  stockWarningFor,
+  withoutStockMarks,
+  type BookingStockWarning,
+} from '$server/services/stock-shortage';
 import { CustomPropertyError } from '$server/services/custom-properties.service';
 import { requireCustomPropertyAccess } from '$server/services/custom-properties-access';
 import { authorizeCustomPropertyRecords } from '$server/services/custom-property-entities.service';
@@ -229,7 +236,10 @@ export async function bookingDetailResponse(
   });
   if (!detail) throw error(404, 'booking not found');
   const serviceCorrectionHint = await getBookingServiceCorrectionHint(ctx, detail.booking);
-  return json({ ...detail, serviceCorrectionHint });
+  // Costs and stock entries follow stock access; `stockShortages` holds quantities only.
+  const accrual = (await hasOrgCapability(locals, 'stock', 'view')) ? detail.accrual : null;
+  const booking = withoutStockMarks(detail.booking);
+  return json({ ...detail, booking, accrual, serviceCorrectionHint });
 }
 
 /** Trimmed nullable string: '' and missing both collapse to null (spec S5 —
@@ -289,7 +299,7 @@ const patchSchema = z
     message: 'at least one field is required',
   });
 
-type StockWarning = { code: string; message: string; draftEntryId?: string } | null;
+type StockWarning = BookingStockWarning | null;
 
 export interface ApplyBookingStatusResult {
   booking: Awaited<ReturnType<typeof patchBooking>> | null;
@@ -408,8 +418,24 @@ export async function applyBookingStatus(
  * another time" / "Merge". `prefix` names the member on a visit-wide change
  * (empty on the per-row path, which keeps its exact legacy body).
  */
-function statusFailureResponse(e: unknown, prefix = '', extra?: Record<string, unknown>): Response {
+async function statusFailureResponse(
+  locals: Locals,
+  e: unknown,
+  prefix = '',
+  extra?: Record<string, unknown>,
+): Promise<Response> {
   if (e instanceof BookingClosedError) return staffClosureRefusal(e);
+  if (e instanceof StockError)
+    return json(
+      {
+        error: 'completion_blocked',
+        ...((await hasOrgCapability(locals, 'stock', 'view'))
+          ? { message: prefix + e.message }
+          : {}),
+        ...extra,
+      },
+      { status: 409 },
+    );
   if (e instanceof ConsumptionConfirmationRequiredError)
     return json(
       {
@@ -429,6 +455,9 @@ function statusFailureResponse(e: unknown, prefix = '', extra?: Record<string, u
     return json({ error: e.code, message: prefix + e.message, ...extra }, { status: 409 });
   throw error(400, prefix + (e instanceof Error ? e.message : 'invalid'));
 }
+
+const visibleWarning = async (locals: Locals, warning: StockWarning) =>
+  warning && stockWarningFor(warning, await hasOrgCapability(locals, 'stock', 'view'));
 
 export async function patchBookingResponse(
   ctx: CoreCtx,
@@ -453,7 +482,7 @@ export async function patchBookingResponse(
     // The lane stage refused inside the transaction: the reschedule rolled back
     // with it, so the envelope names the stage.
     if (e instanceof CustomPropertyError) return propertyRefusal(e);
-    return statusFailureResponse(e);
+    return statusFailureResponse(locals, e);
   }
   // An empty cancel list means the id matched nothing — 404 raised OUTSIDE the
   // try so it isn't swallowed and re-raised as a 400.
@@ -461,7 +490,7 @@ export async function patchBookingResponse(
   return json({
     ok: true,
     cancelled: r.cancelled,
-    stockWarning: r.stockWarning,
+    stockWarning: await visibleWarning(locals, r.stockWarning),
     booking: r.booking
       ? {
           id: r.booking.id,
@@ -705,19 +734,18 @@ export async function groupBookingResponse(
 /**
  * `{ status }` — one status for every service of one event.
  *
- * Deliberately N sequential per-row `applyBookingStatus` calls, NOT one
- * transaction: each row's status change carries its own side effects (the
- * `sched_booking_status_log` row, a `completed`'s accrual realization, a
+ * `completed` is one transaction (`completeBookingsByStatus`): all or none.
+ *
+ * Every other status is N sequential per-row `applyBookingStatus` calls: each
+ * row's status change carries its own side effects (the status log row, a
  * cancel's package-session return), and those live in the per-row path. A
  * partial application is therefore REPORTED (`applied` / `skipped` next to the
  * failure's own 409/400), never rolled back — the operator sees exactly which
- * services moved and retries the rest, which is the honest answer for work that
- * has already touched stock and package balances.
+ * services moved and retries the rest.
  *
- * TODO(handoff): an all-or-nothing variant needs `setBookingStatus`,
- * `realizeAccruals` and the package reversal made transactional (one `tx`
- * threaded through all three) before it can be offered; until then the tray
- * must not promise atomicity.
+ * TODO(handoff): an all-or-nothing cancel needs `cancelBooking` and the package
+ * reversal threaded through one `tx`; until then the tray must not promise
+ * atomicity for the other statuses.
  */
 async function visitStatusResponse(
   ctx: CoreCtx,
@@ -747,7 +775,7 @@ async function visitStatusResponse(
       targets.map((m) => m.id),
     );
     if (need.length)
-      return statusFailureResponse(new ConsumptionConfirmationRequiredError(need), '', {
+      return statusFailureResponse(locals, new ConsumptionConfirmationRequiredError(need), '', {
         groupId,
         applied: [],
         skipped,
@@ -755,7 +783,40 @@ async function visitStatusResponse(
   }
 
   const applied: string[] = [];
-  const warnings: NonNullable<StockWarning>[] = [];
+  if (body.status === 'completed') {
+    const actor = {
+      id: ctx.profileId ?? null,
+      name: locals.user?.displayName ?? locals.user?.email ?? null,
+    };
+    let results: Awaited<ReturnType<typeof completeBookingsByStatus>>;
+    try {
+      results = await completeBookingsByStatus(ctx, {
+        bookingIds: targets.map((m) => m.id),
+        patch: { status: 'completed', reason: body.reason ?? null, actor },
+        actor,
+      });
+    } catch (e) {
+      if (!(e instanceof VisitStatusRefusedError)) throw e;
+      return statusFailureResponse(locals, e.cause, `${e.bookingId}: `, {
+        groupId,
+        applied,
+        skipped,
+      });
+    }
+    const warnings = [];
+    for (const r of results) {
+      const warning = await visibleWarning(locals, r.stockWarning);
+      if (warning) warnings.push(warning);
+    }
+    return json({
+      ok: true,
+      groupId,
+      applied: targets.map((m) => m.id),
+      skipped,
+      stockWarning: warnings[0] ?? null,
+      warnings: warnings.slice(1),
+    });
+  }
   for (const m of targets) {
     let r: ApplyBookingStatusResult;
     try {
@@ -766,20 +827,13 @@ async function visitStatusResponse(
     } catch (e) {
       // Stop at the first failure: the rest of the visit is untouched, and
       // `applied` says what already moved.
-      return statusFailureResponse(e, `${m.id}: `, { groupId, applied, skipped });
+      return statusFailureResponse(locals, e, `${m.id}: `, { groupId, applied, skipped });
     }
     // Raised OUTSIDE the try for the same reason as the per-row path's 404.
     if (body.status === 'cancelled' && !r.cancelled.length)
       throw error(404, `booking not found: ${m.id}`);
     applied.push(m.id);
-    if (r.stockWarning) warnings.push(r.stockWarning);
   }
-  return json({
-    ok: true,
-    groupId,
-    applied,
-    skipped,
-    stockWarning: warnings[0] ?? null,
-    warnings: warnings.slice(1),
-  });
+  // Only `completed` moves stock.
+  return json({ ok: true, groupId, applied, skipped, stockWarning: null, warnings: [] });
 }

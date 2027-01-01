@@ -26,6 +26,7 @@ import {
 } from './stock-checkpoints';
 import { settleCheckpointBookingAccruals } from './stock-booking-settlement';
 import { issuedAtSaleOf, liveSaleMarkInTx } from './pos/sale-appointments';
+import { markIssueCancelledInTx } from './stock-shortage';
 import { emitHubEvent } from '$server/events/emit';
 import { stockReportBins } from '$server/db/pg-schema/stock-cost';
 import { listOperationalReversalLegs, rebuildOperationalBinsInTx } from './stock-cost-operational';
@@ -975,19 +976,28 @@ export async function updateEntry(
 
 export async function deleteEntry(ctx: CoreCtx, id: string): Promise<boolean> {
   return withOrgCore(ctx, async (tx) => {
-    await lockStockWrite(tx, ctx);
-    const [cur] = await tx
-      .select({ status: stkEntries.status })
-      .from(stkEntries)
-      .where(and(eq(stkEntries.id, id), eq(stkEntries.orgId, ctx.tenantId)))
-      .for('update');
-    if (!cur) return false;
-    if (cur.status !== 'draft')
-      throw new StockError('only draft entries can be deleted', 'not_draft');
-    await tx.delete(stkEntryLines).where(eq(stkEntryLines.entryId, id));
-    await tx.delete(stkEntries).where(eq(stkEntries.id, id));
-    return true;
+    return deleteDraftEntryInTx(tx, ctx, await lockStockWrite(tx, ctx), id);
   });
+}
+
+export async function deleteDraftEntryInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  guard: StockWriteGuard,
+  id: string,
+): Promise<boolean> {
+  assertStockWriteGuard(tx, ctx, guard);
+  const [cur] = await tx
+    .select({ status: stkEntries.status })
+    .from(stkEntries)
+    .where(and(eq(stkEntries.id, id), eq(stkEntries.orgId, ctx.tenantId)))
+    .for('update');
+  if (!cur) return false;
+  if (cur.status !== 'draft')
+    throw new StockError('only draft entries can be deleted', 'not_draft');
+  await tx.delete(stkEntryLines).where(eq(stkEntryLines.entryId, id));
+  await tx.delete(stkEntries).where(eq(stkEntries.id, id));
+  return true;
 }
 
 // ── submit / cancel — the core invariant ────────────────────────────────────
@@ -1703,6 +1713,7 @@ export async function cancelEntryInTx(
           eq(stkAccruals.realizedEntryId, id),
         ),
       );
+    if (UUID_RE.test(source.sourceId)) await markIssueCancelledInTx(tx, orgId, source.sourceId, id);
   }
   return updated;
 }

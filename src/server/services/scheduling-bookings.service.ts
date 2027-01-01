@@ -102,6 +102,13 @@ import {
   StockError,
   type StockWriteGuard,
 } from './stock.service';
+import {
+  openShortageOf,
+  publicShortageItems,
+  readBookingStockMarksInTx,
+  withoutStockMarks,
+  type ShortageItem,
+} from './stock-shortage';
 import { lineIssuedAtSaleInTx } from './pos.service';
 import {
   chargingSaleInTx,
@@ -282,12 +289,12 @@ export async function lockResourcesForWrite(
     );
 }
 
-// Only POS may stamp or clear these keys: the completion decision trusts them.
+// Only POS and stock may stamp or clear these keys: the completion decision trusts them.
 function editableBookingMetadata(metadata: Record<string, unknown> = {}): Record<string, unknown> {
   const editable = { ...metadata };
   delete editable.issuedAtSale;
   delete editable.issuedTwice;
-  return editable;
+  return withoutStockMarks({ metadata: editable }).metadata;
 }
 
 export interface CreateBookingInput extends ClosureConfirmation {
@@ -898,10 +905,10 @@ export async function createBooking(
     return bookOccurrenceInTx(tx, ctx, input, { start: input.start, today });
   });
   if (created) await accrueForBooking(ctx, row, input.consumption ?? null);
-  if (!replayed) return row;
+  if (!replayed) return withoutStockMarks(row);
   // The stored booking stands as it is; say so when the retry's notes were reworded.
   const notesNotApplied = (row.notes ?? '').trim() !== (input.notes ?? '').trim();
-  return { ...row, replayed, ...(notesNotApplied ? { notesNotApplied } : {}) };
+  return { ...withoutStockMarks(row), replayed, ...(notesNotApplied ? { notesNotApplied } : {}) };
 }
 
 /** A booking these statuses mean "this appointment is gone" — a line pointing at
@@ -1099,7 +1106,7 @@ export async function bookAndLinkTicketLine(
 
   if (out.created && !marked)
     await accrueForBooking(ctx, out.booking, input.consumption ?? null, lineQty);
-  return out;
+  return { ...out, booking: withoutStockMarks(out.booking) };
 }
 
 export interface LinkTicketLineInput {
@@ -1195,7 +1202,7 @@ export async function linkTicketLineToBooking(
       console.error('[scheduling] releaseAccruals after link failed (link stands)', e);
     }
   }
-  return out;
+  return { ...out, booking: withoutStockMarks(out.booking) };
 }
 
 /** Hard cap on one series — a typo'd weekly course must not mint 10k rows. */
@@ -1346,15 +1353,16 @@ export async function queryAssistantBookings(
       .orderBy(desc(schedBookings.startTime), desc(schedBookings.id))
       .limit(limit);
     const total = rows[0]?.total ?? 0;
-    const bookings = rows.map(({ total: _total, statusCounts: _counts, ...b }) =>
-      opts.maskAttendeePii
+    const bookings = rows.map(({ total: _total, statusCounts: _counts, ...row }) => {
+      const b = withoutStockMarks(row);
+      return opts.maskAttendeePii
         ? {
             ...b,
             attendeeEmail: b.attendeeEmail ? maskPii(b.attendeeEmail) : b.attendeeEmail,
             attendeePhone: b.attendeePhone ? maskPii(b.attendeePhone) : b.attendeePhone,
           }
-        : b,
-    );
+        : b;
+    });
     return {
       bookings,
       total,
@@ -1380,7 +1388,7 @@ export async function listBookings(
       .where(and(...conds))
       .orderBy(desc(schedBookings.startTime))
       .limit(Math.min(opts.limit ?? 500, 2000));
-  });
+  }).then((found) => found.map(withoutStockMarks));
   if (!opts.maskAttendeePii) return rows;
   return rows.map((b) => ({
     ...b,
@@ -1766,10 +1774,10 @@ export async function updateBookingNotes(
       .set(set)
       .where(and(scope, staleGuard(schedBookings.updatedAt, expectedUpdatedAt)))
       .returning();
-    if (row) return row;
+    if (row) return withoutStockMarks(row);
     if (expectedUpdatedAt) {
       const [current] = await tx.select().from(schedBookings).where(scope).limit(1);
-      if (current) throw new StaleWriteError(current);
+      if (current) throw new StaleWriteError(withoutStockMarks(current));
     }
     return null;
   });
@@ -3598,7 +3606,10 @@ async function updateBookingInTx(
           );
         if (!service) throw new Error('invalid productId');
       }
-      if (await findEntryBySourceInTx(tx, ctx, 'booking', id))
+      if (
+        (await findEntryBySourceInTx(tx, ctx, 'booking', id)) ||
+        (await readBookingStockMarksInTx(tx, ctx.tenantId, id)).shortage
+      )
         throw new BookingServiceCorrectionRequiredError();
       const [stockModule] = await tx
         .select({ enabled: appModules.enabled })
@@ -4055,6 +4066,8 @@ export interface BookingDetail {
   } | null;
   /** Open/realized/released rollup of this booking's stock accruals. */
   accrual: AccrualSourceSummary | null;
+  /** The event's services that completed short of a supply and wait for a person. */
+  stockShortages: { bookingId: string; items: ShortageItem[] }[];
   /** POS tickets that charged this EVENT (`pos_ticket_lines.booking_id` of this
    *  booking, or of every member when it belongs to a visit), newest first —
    *  the "was it paid?" answer. Empty when unpaid or POS off. */
@@ -4300,6 +4313,20 @@ async function visitForBooking(ctx: CoreCtx, booking: SchedBooking): Promise<Boo
     rethrowFinancialReadFailure(e);
     console.error('[scheduling] visit lookup failed (detail stands)', e);
     return null;
+  });
+}
+
+/** Which of these bookings completed short of a supply and nobody has closed it yet. */
+async function stockShortagesFor(ctx: CoreCtx, ids: string[]) {
+  const rows = await withOrgCore(ctx, (tx) =>
+    tx
+      .select({ id: schedBookings.id, metadata: schedBookings.metadata })
+      .from(schedBookings)
+      .where(and(eq(schedBookings.orgId, ctx.tenantId), inArray(schedBookings.id, ids))),
+  );
+  return rows.flatMap((r) => {
+    const shortage = openShortageOf(r.metadata);
+    return shortage ? [{ bookingId: r.id, items: publicShortageItems(shortage.items) }] : [];
   });
 }
 
@@ -4605,6 +4632,7 @@ export async function getBookingDetail(
     console.error('[scheduling] ticket lookup failed (detail stands)', e);
     return [] as BookingTicketRef[];
   });
+  const stockShortages = await stockShortagesFor(ctx, eventIds);
   // The anchor (`visit`'s lead, or `id` itself when there is no visit) owns
   // the event's product lines, independent of which member was fetched.
   const anchorId = visit?.members[0]?.id ?? id;
@@ -4695,6 +4723,7 @@ export async function getBookingDetail(
         }
       : null,
     accrual: accruals[0] ?? null,
+    stockShortages,
     tickets,
     visit,
     products,

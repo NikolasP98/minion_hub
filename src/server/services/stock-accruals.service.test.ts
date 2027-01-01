@@ -270,6 +270,7 @@ describe('realizeAccruals', () => {
         },
       ], // open accruals
       [{ id: 'e1', orgId: 'org-1', status: 'submitted', type: 'issue' }], // findEntryBySource
+      [], // no shortage flagged on the booking
       [{ itemId: 'i1', qtyDelta: '-0.01', valueDelta: '-1' }], // ledger rows for e1
       [], // update accrual a1 → realized
     ]);
@@ -293,6 +294,7 @@ describe('realizeAccruals', () => {
         },
       ], // open accruals
       [{ id: 'e1', orgId: 'org-1', status: 'draft', type: 'issue' }], // findEntryBySource → draft
+      [], // no shortage flagged on the booking
       // submitEntry's internal sequence:
       [{ id: 'e1', orgId: 'org-1', status: 'draft', type: 'issue', humanId: null }], // entry for update
       [
@@ -332,6 +334,7 @@ describe('realizeAccruals', () => {
         },
       ], // open accruals
       [], // findEntryBySource → none (the race window)
+      [], // no shortage flagged on the booking
       // createServiceIssue's internal sequence:
       [{ id: 'p1', name: 'Botox' }], // product lookup
       [{ id: 'e-race' }], // dup guard FINDS the racing entry → StockError('duplicate_source')
@@ -387,6 +390,7 @@ describe('realizeAccruals — supplies already out with the sale (spec 133)', ()
     resolveSequence([
       [openRow],
       [{ id: 'e1', orgId: 'org-1', status: 'submitted', type: 'issue' }],
+      [], // no shortage flagged on the booking
       [{ itemId: 'i1', qtyDelta: '-1', valueDelta: '-1' }],
       [],
     ]);
