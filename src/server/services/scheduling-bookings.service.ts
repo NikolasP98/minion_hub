@@ -80,7 +80,7 @@ import { serviceRulesOf } from './scheduling-slots.service';
 import { getCaseForBooking } from './reconfirm.service';
 import type { ReconfirmCaseView } from './reconfirm.service';
 import { loadDayOffOverrides } from './hr.service';
-import { applyDayOffOverrides } from '$server/scheduling/day-off';
+import { applyDayOffOverrides, localDateSpan } from '$server/scheduling/day-off';
 import { zonedDateKey } from '$server/scheduling/tz';
 import { assertOrgEventKind, catalogPrice } from './scheduling.service';
 import { putCustomPropertyValueInTx } from './custom-properties.service';
@@ -121,6 +121,11 @@ import {
 import { PosError } from './pos/errors';
 import { unlinkedServiceChargesInTx } from './pos/unlinked-charge';
 import { isUniqueViolation } from './pos/db-errors';
+import {
+  DuplicateVisitProductError,
+  moveVisitProductsInTx,
+  productPayersInTx,
+} from './scheduling-visit-products';
 import { checkedTicket, checkedPayment } from './pos/read-money';
 import { storedMoneyMinor, storedMinorNumber, requirePosCurrency } from './pos/money';
 import { getPosCurrencyInTx } from './pos/settings';
@@ -464,18 +469,11 @@ async function prepareOccurrenceInTx(
   } else {
     const availability = await loadAvailability(tx, ctx.tenantId, candidateIds);
     if (availability.length) {
-      const dates = availability
-        .flatMap((res) => [
-          zonedDateKey(new Date(start.getTime() - et.beforeBuffer * MS_PER_MIN), res.timezone),
-          zonedDateKey(new Date(end.getTime() + et.afterBuffer * MS_PER_MIN), res.timezone),
-        ])
-        .sort();
       const dayOff = await loadDayOffOverrides(
         tx,
         ctx.tenantId,
         candidateIds,
-        dates[0],
-        dates[dates.length - 1],
+        ...localDateSpan(availability, start, end, et),
       );
       applyDayOffOverrides(availability, dayOff);
     }
@@ -2598,8 +2596,37 @@ function selectGroupMembers(tx: CoreTx, ctx: CoreCtx, groupId: string, resourceI
         ...(resourceId ? [eq(schedBookings.resourceId, resourceId)] : []),
       ),
     )
+    .orderBy(asc(schedBookings.id))
     .for('update');
 }
+
+/** Every service of one visit in reading order, locked: cancelled ones too, because the first
+ *  of ALL of them keeps the planned products (`visitMembers`). */
+async function lockVisitInTx(tx: CoreTx, ctx: CoreCtx, groupId: string, resourceId: string) {
+  return sortGroupMembers(
+    await tx
+      .select({
+        id: schedBookings.id,
+        startTime: schedBookings.startTime,
+        endTime: schedBookings.endTime,
+        metadata: schedBookings.metadata,
+        status: schedBookings.status,
+      })
+      .from(schedBookings)
+      .where(
+        and(
+          eq(schedBookings.orgId, ctx.tenantId),
+          sql`${schedBookings.metadata} ->> 'groupId' = ${groupId}`,
+          eq(schedBookings.resourceId, resourceId),
+        ),
+      )
+      .orderBy(asc(schedBookings.id))
+      .for('update'),
+  );
+}
+
+const isLiveMember = (m: { status: string }) =>
+  (CONFLICT_STATUSES as readonly string[]).includes(m.status);
 
 /** `metadata.groupId` of one booking — how the `/group` route turns the dragged
  *  member's id into the visit `moveGroup` moves (400 when it is null). */
@@ -2886,7 +2913,8 @@ export async function ungroupBooking(
         .where(and(eq(schedBookings.id, id), eq(schedBookings.orgId, ctx.tenantId)));
       return { destroyed: false };
     }
-    const members = await selectGroupMembers(tx, ctx, groupId, row.resourceId);
+    const visit = await lockVisitInTx(tx, ctx, groupId, row.resourceId);
+    const members = visit.filter(isLiveMember);
     const byId = new Map(members.map((m) => [m.id, m]));
     if (!byId.has(id)) throw new Error('booking is not a member of this visit');
 
@@ -2897,10 +2925,6 @@ export async function ungroupBooking(
       plan.rows.filter((placement) => timeChanged(byId.get(placement.id)!, placement)),
       opts,
     );
-    // The anchor (spec Slice 4 item 1) carries the event's product lines.
-    // Detaching it while the container survives hands the lead spot to the
-    // next member, so its product lines must follow — see the move below.
-    const wasAnchor = sortGroupMembers(members)[0]?.id === id;
     const memberIds = members.map((m) => m.id);
     const conflicts: BookingConflict[] = [];
     if (!opts.overrideConflicts) await lockResourcesForWrite(tx, ctx.tenantId, [row.resourceId]);
@@ -2936,25 +2960,20 @@ export async function ungroupBooking(
         r.seq === null ? null : { groupId, seq: r.seq, length: groupLengthOf(byId.get(r.id)!) },
       );
 
-    if (wasAnchor && !plan.destroyed) {
-      const newAnchorId = plan.rows.find((r) => r.seq === 0)?.id;
-      // TODO(handoff): if the new anchor already carries a product the old
-      // anchor also had (only reachable through a hand-written double-anchor
-      // state, never produced by this module), this update would violate
-      // sched_booking_products' (booking_id, product_id) unique index — merge
-      // qty instead of a plain move if that ever proves reachable.
-      if (newAnchorId && newAnchorId !== id) {
-        await tx
-          .update(schedBookingProducts)
-          .set({ bookingId: newAnchorId, updatedAt: new Date() })
-          .where(
-            and(
-              eq(schedBookingProducts.orgId, ctx.tenantId),
-              eq(schedBookingProducts.bookingId, id),
-            ),
-          );
-      }
-    }
+    // The first service (spec Slice 4 item 1) carries the event's product lines. A paid one goes
+    // with the booking its sale names, so it stays paid on whichever side that booking lands.
+    // The rest stay with the visit; when it ends, with its first live service.
+    const [first] = plan.destroyed
+      ? members
+      : await lockVisitInTx(tx, ctx, groupId, row.resourceId);
+    const home = first?.id ?? plan.rows.find((r) => r.seq === 0)!.id;
+    await moveVisitProductsInTx(
+      tx,
+      ctx.tenantId,
+      visit[0].id,
+      visit.map((m) => m.id),
+      (payer) => (payer && (plan.destroyed || payer === id) ? payer : home),
+    );
     return { destroyed: plan.destroyed };
   });
 }
@@ -2963,8 +2982,9 @@ export async function ungroupBooking(
  * Fan-deck drag-to-reorder (owner ask 2026-09-29: "dragging the fanned out
  * container events to reorder them" — the drag alternative to a Separate
  * button). Restamps `groupSeq` 0..n-1 to match `ids`' order, in one
- * transaction, touching NOTHING else — the shared window and every member's
- * own `groupLength` are untouched, so this can never itself throw a conflict.
+ * transaction; the event's product lines follow a new lead. The shared window
+ * and every member's own `groupLength` are untouched, so this can never itself
+ * throw a time conflict.
  *
  * `ids` must be exactly the visit's member ids, of ANY status: unlike
  * `selectGroupMembers` (which only locks CONFLICT_STATUSES rows for a
@@ -2981,7 +3001,13 @@ export async function reorderVisit(
 ): Promise<{ reordered: number }> {
   return withOrgCore(ctx, async (tx) => {
     const members = await tx
-      .select({ id: schedBookings.id })
+      .select({
+        id: schedBookings.id,
+        startTime: schedBookings.startTime,
+        endTime: schedBookings.endTime,
+        metadata: schedBookings.metadata,
+        resourceId: schedBookings.resourceId,
+      })
       .from(schedBookings)
       .where(
         and(
@@ -2989,6 +3015,7 @@ export async function reorderVisit(
           sql`${schedBookings.metadata} ->> 'groupId' = ${groupId}`,
         ),
       )
+      .orderBy(asc(schedBookings.id))
       .for('update');
     if (!members.length) throw new Error('visit not found');
     const memberIds = new Set(members.map((m) => m.id));
@@ -3007,6 +3034,18 @@ export async function reorderVisit(
           updatedAt: new Date(),
         })
         .where(and(eq(schedBookings.id, id), eq(schedBookings.orgId, ctx.tenantId)));
+    // One lead per resource, the way every reader resolves it (`visitMembers`).
+    for (const resourceId of new Set(members.map((m) => m.resourceId))) {
+      const own = members.filter((m) => m.resourceId === resourceId);
+      const newLead = ids.find((id) => own.some((m) => m.id === id))!;
+      await moveVisitProductsInTx(
+        tx,
+        ctx.tenantId,
+        sortGroupMembers(own)[0].id,
+        own.map((m) => m.id),
+        () => newLead,
+      );
+    }
     return { reordered: ids.length };
   });
 }
@@ -3204,13 +3243,23 @@ export async function removeServiceFromVisit(
     if (references.length) throw new BookingReferencedError(references);
 
     const groupId = groupIdOf(row.metadata);
-    const members = groupId ? await selectGroupMembers(tx, ctx, groupId, row.resourceId) : [];
+    const visit = groupId ? await lockVisitInTx(tx, ctx, groupId, row.resourceId) : [];
+    const members = visit.filter(isLiveMember);
     // I4: a visit always has ≥ 1 service. Computed BEFORE the delete — for an
     // ungrouped booking `members` is always `[]`, so `rest` is always `[]` too,
     // which refuses removing a single-service event's only service exactly the
     // same way (spec D9).
     const rest = sortGroupMembers(members.filter((m) => m.id !== row.id));
     if (rest.length === 0) throw new LastServiceError();
+
+    // Planned products go with their booking row (`on delete cascade`): hand them to a service
+    // that stays, before the delete. `rest` is live, unlike a cancelled first service. When the
+    // visit ends here, a paid one goes with the booking its sale names (as in `ungroupBooking`).
+    const visitIds = visit.map((m) => m.id);
+    for (const from of new Set([visit[0].id, row.id]))
+      await moveVisitProductsInTx(tx, ctx.tenantId, from, visitIds, (payer) =>
+        payer && payer !== row.id && rest.length === 1 ? payer : rest[0].id,
+      );
 
     await deleteBookingRowInTx(tx, ctx, row.id, row.status);
     if (!groupId) return { groupId: null, destroyed: false };
@@ -3246,6 +3295,10 @@ export async function removeServiceFromVisit(
         { id: m.id, ...window },
         { groupId, seq, length: groupLengthOf(m) },
       );
+    // A cancelled service can still come first in the visit that stays.
+    const [first] = await lockVisitInTx(tx, ctx, groupId, row.resourceId);
+    if (first && first.id !== rest[0].id)
+      await moveVisitProductsInTx(tx, ctx.tenantId, rest[0].id, visitIds, () => first.id);
     return { groupId, destroyed: false };
   });
   // Post-commit, fail-soft — mirrors `deleteBooking`.
@@ -3264,19 +3317,33 @@ export async function removeServiceFromVisit(
  *  regardless of which member `bookingId` names, mirroring `visitAnchorId`
  *  in `$lib/components/scheduling/visit.ts` — the client's own rule for the
  *  same write (services add/remove already resolve against `anchorId`
- *  client-side; this is the server-side equivalent for a direct API call). */
-export async function resolveAnchorBookingId(ctx: CoreCtx, bookingId: string): Promise<string> {
-  const { members } = await visitMembers(ctx, bookingId);
-  return members[0]?.id ?? bookingId;
+ *  client-side; this is the server-side equivalent for a direct API call).
+ *  Locks the members, so a reorder cannot change the lead under the write. */
+export async function resolveAnchorBookingId(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  bookingId: string,
+): Promise<string> {
+  const [row] = await tx
+    .select({ metadata: schedBookings.metadata, resourceId: schedBookings.resourceId })
+    .from(schedBookings)
+    .where(and(eq(schedBookings.id, bookingId), eq(schedBookings.orgId, ctx.tenantId)))
+    .limit(1);
+  const groupId = row ? groupIdOf(row.metadata) : null;
+  if (!groupId) return bookingId;
+  const [first] = await lockVisitInTx(tx, ctx, groupId, row!.resourceId);
+  return first?.id ?? bookingId;
 }
 
-/** Products on the event, keyed by its anchor. Fail-soft like every other
+/** Products on the event, keyed by its anchor. `eventIds` are every service of
+ *  the event, which is where `productPayersInTx` looks for the sale. Fail-soft like every other
  *  money facet on the detail (`visitForBooking`, `ticketRefsForBookings`):
  *  POS being off or absent must not cost the operator the list, but CORRUPT
  *  stored money stays visible (`rethrowFinancialReadFailure`). */
 export async function visitProductsForAnchor(
   ctx: CoreCtx,
   anchorId: string,
+  eventIds: string[] = [anchorId],
 ): Promise<VisitProductLine[]> {
   return withOrgCore(ctx, async (tx) => {
     const rows = await tx
@@ -3302,26 +3369,13 @@ export async function visitProductsForAnchor(
       )
       .orderBy(asc(finProducts.name));
     if (!rows.length) return [];
-    const paidRows = await tx
-      .select({ productId: posTicketLines.finProductId })
-      .from(posTicketLines)
-      .innerJoin(posTickets, eq(posTickets.id, posTicketLines.ticketId))
-      .where(
-        and(
-          eq(posTicketLines.orgId, ctx.tenantId),
-          eq(posTicketLines.bookingId, anchorId),
-          // A voided ticket un-charges its lines — same rule `visitForBooking`
-          // applies to service lines.
-          notInArray(sql<string>`${posTickets.status}`, ['void', 'voided']),
-        ),
-      );
-    const paidIds = new Set(paidRows.map((r) => r.productId).filter((id): id is string => !!id));
+    const payers = await productPayersInTx(tx, ctx.tenantId, anchorId, eventIds);
     return rows.map((r) => ({
       productId: r.productId,
       name: r.name,
       unitPrice: catalogPrice(r.unitPrice),
       qty: Number(r.qty),
-      paid: paidIds.has(r.productId),
+      paid: payers.has(r.productId),
     }));
   }).catch((e: unknown) => {
     rethrowFinancialReadFailure(e);
@@ -3345,8 +3399,8 @@ export async function addProductToVisit(
   qty = 1,
 ): Promise<void> {
   if (!(qty > 0)) throw new Error('qty must be greater than 0');
-  const anchorId = await resolveAnchorBookingId(ctx, bookingId);
   await withOrgCore(ctx, async (tx) => {
+    const anchorId = await resolveAnchorBookingId(tx, ctx, bookingId);
     const [product] = await tx
       .select({ id: finProducts.id })
       .from(finProducts)
@@ -3377,9 +3431,9 @@ export async function removeProductFromVisit(
   bookingId: string,
   productId: string,
 ): Promise<void> {
-  const anchorId = await resolveAnchorBookingId(ctx, bookingId);
-  await withOrgCore(ctx, (tx) =>
-    tx
+  await withOrgCore(ctx, async (tx) => {
+    const anchorId = await resolveAnchorBookingId(tx, ctx, bookingId);
+    await tx
       .delete(schedBookingProducts)
       .where(
         and(
@@ -3387,8 +3441,8 @@ export async function removeProductFromVisit(
           eq(schedBookingProducts.bookingId, anchorId),
           eq(schedBookingProducts.productId, productId),
         ),
-      ),
-  );
+      );
+  });
 }
 
 export async function setVisitProductQty(
@@ -3398,9 +3452,9 @@ export async function setVisitProductQty(
   qty: number,
 ): Promise<void> {
   if (!(qty > 0)) throw new Error('qty must be greater than 0');
-  const anchorId = await resolveAnchorBookingId(ctx, bookingId);
-  const rows = await withOrgCore(ctx, (tx) =>
-    tx
+  const rows = await withOrgCore(ctx, async (tx) => {
+    const anchorId = await resolveAnchorBookingId(tx, ctx, bookingId);
+    return tx
       .update(schedBookingProducts)
       .set({ qty: String(qty), updatedAt: new Date() })
       .where(
@@ -3410,8 +3464,8 @@ export async function setVisitProductQty(
           eq(schedBookingProducts.productId, productId),
         ),
       )
-      .returning({ id: schedBookingProducts.id }),
-  );
+      .returning({ id: schedBookingProducts.id });
+  });
   if (!rows.length) throw new Error('product not found on this event');
 }
 
@@ -3763,6 +3817,8 @@ export class LastServiceError extends Error {
     this.name = 'LastServiceError';
   }
 }
+
+export { DuplicateVisitProductError };
 
 /**
  * What still points at these bookings, in BULK (five queries for any number of
@@ -4580,7 +4636,7 @@ export async function getBookingDetail(
   // The anchor (`visit`'s lead, or `id` itself when there is no visit) owns
   // the event's product lines, independent of which member was fetched.
   const anchorId = visit?.members[0]?.id ?? id;
-  const products = await visitProductsForAnchor(ctx, anchorId);
+  const products = await visitProductsForAnchor(ctx, anchorId, eventIds);
   // One PK lookup, ungrouped only: a visit's members already carry their price.
   const priceProductId = visit ? null : (booking.productId ?? base.eventType?.productId ?? null);
   const unitPrice = priceProductId

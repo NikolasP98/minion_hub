@@ -74,6 +74,7 @@ class FakeBookingReferencedError extends Error {
 class FakeBookingTransitionError extends Error {
   readonly code = 'invalid_transition';
 }
+class FakeDuplicateVisitProductError extends Error {}
 class FakeLastServiceError extends Error {
   constructor() {
     super('a visit must keep at least one service');
@@ -100,6 +101,7 @@ vi.mock('$server/services/scheduling-bookings.service', () => ({
   BookingTransitionError: FakeBookingTransitionError,
   BookingReferencedError: FakeBookingReferencedError,
   LastServiceError: FakeLastServiceError,
+  DuplicateVisitProductError: FakeDuplicateVisitProductError,
   // Unrelated exports other handlers in this module need at import time.
   createBooking: vi.fn(),
   createBookingGroup: vi.fn(),
@@ -323,6 +325,16 @@ describe('groupBookingResponse', () => {
       error: 'last_service',
       message: 'a visit must keep at least one service',
     });
+  });
+
+  it('names a reorder refused over a product planned twice (409 duplicate_product)', async () => {
+    bookingGroupId.mockResolvedValue('g1');
+    reorderVisit.mockRejectedValue(new FakeDuplicateVisitProductError());
+
+    const res = await groupBookingResponse(ctx, locals, req({ reorder: ['b', 'a'] }), 'b1');
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: 'duplicate_product' });
   });
 
   it('{addProductId, qty} dispatches to addProductToVisit', async () => {

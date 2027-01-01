@@ -862,6 +862,7 @@ describe('updateWarehouse — default flag', () => {
   it('setting a default clears the previous one first (partial uniq would reject otherwise)', async () => {
     const { db, resolveSequence } = createMockDb();
     resolveSequence([
+      [{ isDefault: false, archivedAt: null }], // target select
       [], // clear-others update
       [{ id: 'w2', orgId: 'org-1', name: 'B', isDefault: true }], // update(...).returning()
     ]);
@@ -890,8 +891,8 @@ describe('updateWarehouse — archive / restore', () => {
     resolve([{ id: 'w2', orgId: 'org-1', name: 'B', archivedAt: null }]);
     const w = await updateWarehouse(ctx(db), 'w2', { archived: false });
     expect(w?.archivedAt).toBeNull();
-    // No guard selects — the only DB call is the update itself.
-    expect(db.select).not.toHaveBeenCalled();
+    // Only the target itself is read; the stock and sub-warehouse guards are not.
+    expect(db.select).toHaveBeenCalledTimes(1);
   });
 
   it('rejects archiving the default warehouse', async () => {

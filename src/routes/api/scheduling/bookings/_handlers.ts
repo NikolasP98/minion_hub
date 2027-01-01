@@ -6,6 +6,7 @@ import {
 } from '$server/api/booking-closure';
 import { json, error } from '@sveltejs/kit';
 import { z } from 'zod';
+import * as m from '$lib/paraglide/messages';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { parseBody } from '$server/api/validate';
 import { hasOrgCapability, shouldMaskSensitive } from '$server/services/rbac.service';
@@ -32,6 +33,7 @@ import {
   ACTIVE_STATUSES,
   BookingReferencedError,
   LastServiceError,
+  DuplicateVisitProductError,
   addProductToVisit,
   removeProductFromVisit,
   setVisitProductQty,
@@ -718,6 +720,12 @@ export async function groupBookingResponse(
     // Spec I4/D9: refusing to remove an event's last service.
     if (e instanceof LastServiceError) {
       return json({ error: 'last_service', message: e.message }, { status: 409 });
+    }
+    if (e instanceof DuplicateVisitProductError) {
+      return json(
+        { error: 'duplicate_product', message: m.sched_visit_duplicate_product() },
+        { status: 409 },
+      );
     }
     throw error(400, e instanceof Error ? e.message : 'invalid');
   }

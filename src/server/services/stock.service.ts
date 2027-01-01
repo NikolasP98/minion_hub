@@ -599,12 +599,17 @@ export async function updateWarehouse(
       if (wouldCreateCycle(all, id, rest.parentId))
         throw new StockError('would create a cycle in the warehouse tree', 'cycle');
     }
+    const [cur] = await tx
+      .select({ isDefault: stkWarehouses.isDefault, archivedAt: stkWarehouses.archivedAt })
+      .from(stkWarehouses)
+      .where(and(eq(stkWarehouses.id, id), eq(stkWarehouses.orgId, ctx.tenantId)));
+    if (!cur) return null;
+    if (rest.isDefault === true && (archived ?? cur.archivedAt != null))
+      throw new StockError(
+        'an archived warehouse cannot be the default. Restore it first.',
+        'warehouse_archived',
+      );
     if (archived === true) {
-      const [cur] = await tx
-        .select({ isDefault: stkWarehouses.isDefault })
-        .from(stkWarehouses)
-        .where(and(eq(stkWarehouses.id, id), eq(stkWarehouses.orgId, ctx.tenantId)));
-      if (!cur) return null;
       if (cur.isDefault)
         throw new StockError('cannot archive the default warehouse', 'default_warehouse');
       const [stock] = await tx

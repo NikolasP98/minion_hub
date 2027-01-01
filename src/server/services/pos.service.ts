@@ -155,6 +155,7 @@ import {
 } from '$lib/catalog/taxonomy';
 
 import { PosError } from './pos/errors';
+import { plannedProductRowsInTx } from './scheduling-visit-products';
 import {
   assertLineBookingsInTx,
   clearSaleMarksInTx,
@@ -1789,6 +1790,8 @@ export interface SaleVariantPlan {
   checkpointPhysicalAt?: Date;
   checkpointByItem?: Record<string, string>;
   warehouseId: string | null;
+  /** The visit's booking that carries the planned products. */
+  visitBookingId: string | null;
   visitRows: { id: string; productId: string; qty: string }[];
 }
 
@@ -1888,27 +1891,21 @@ export async function planSaleVariantInTx(
   const movesStock = oldMap.size > 0 || newMap.size > 0;
 
   const visitRows = line.bookingId
-    ? await tx
-        .select({
-          id: schedBookingProducts.id,
-          productId: schedBookingProducts.productId,
-          qty: schedBookingProducts.qty,
-        })
-        .from(schedBookingProducts)
-        .where(
-          and(
-            eq(schedBookingProducts.orgId, ctx.tenantId),
-            eq(schedBookingProducts.bookingId, line.bookingId),
-            inArray(schedBookingProducts.productId, [oldProductId, newProduct.id]),
-          ),
-        )
+    ? await plannedProductRowsInTx(tx, ctx.tenantId, line.bookingId, [oldProductId, newProduct.id])
     : [];
+  const planned = visitRows.filter((r) => r.productId === oldProductId);
+  const visitBookingId =
+    (planned.find((r) => r.bookingId === line.bookingId) ?? planned[0])?.bookingId ??
+    line.bookingId;
   const base = {
     ticket,
     line,
     oldProductId,
+    visitBookingId,
     newProduct: { id: newProduct.id, name: newProduct.name },
-    visitRows: visitRows.map((r) => ({ id: r.id, productId: r.productId, qty: String(r.qty) })),
+    visitRows: visitRows
+      .filter((r) => r.bookingId === visitBookingId)
+      .map((r) => ({ id: r.id, productId: r.productId, qty: String(r.qty) })),
     oldByItem: Object.fromEntries(oldMap),
     newByItem: Object.fromEntries(newMap),
   };
@@ -2064,13 +2061,13 @@ export async function applySaleVariantPlanInTx(
   if (!updated.length) throw new PosError('the line changed since it was read', 'line_changed');
 
   let visitProduct: SaleVariantEffects['visitProduct'] = null;
-  if (line.bookingId) {
+  if (plan.visitBookingId) {
     const fromRow = plan.visitRows.find((r) => r.productId === oldProductId) ?? null;
     const toRow = plan.visitRows.find((r) => r.productId === newProduct.id) ?? null;
     // moveVisitProduct changes nothing when the booking has no row for the old product ('absent').
-    await moveVisitProduct(tx, ctx.tenantId, line.bookingId, oldProductId, newProduct.id);
+    await moveVisitProduct(tx, ctx.tenantId, plan.visitBookingId, oldProductId, newProduct.id);
     visitProduct = {
-      bookingId: line.bookingId,
+      bookingId: plan.visitBookingId,
       action: !fromRow ? 'absent' : toRow ? 'merged' : 'moved',
       fromRow,
       toRow,
