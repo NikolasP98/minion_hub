@@ -1,6 +1,7 @@
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, isNull, sql } from 'drizzle-orm';
 import { sqlStateOf } from '$server/auth/active-operator-principal';
 import { getCoreDb } from '$server/db/pg-client';
+import type { CoreCtx } from '$server/auth/core-ctx';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { crmActivities, crmContactIdentities, crmContacts } from '$server/db/pg-crm-schema';
 import { parties } from '$server/db/pg-party-schema';
@@ -91,13 +92,13 @@ async function createContact(tx: CoreTx, orgId: string, lead: SiteLead, phone: s
 }
 
 /** Accept a website submission for the organization configured by the Hub operator. */
-export async function saveSiteLead(orgId: string, lead: SiteLead): Promise<boolean> {
+export async function saveSiteLead(orgId: string, lead: SiteLead): Promise<string | null> {
   const db = getCoreDb();
   // Validate the configured organization before opening a CRM transaction.
   const [org] = await db.execute(sql`
     select id from organizations where id = ${orgId}::uuid and status = 'active'
   `);
-  if (!org) return false;
+  if (!org) return null;
 
   const ctx = { db, tenantId: orgId };
   const phone = phoneDigits(lead.phone);
@@ -155,5 +156,53 @@ export async function saveSiteLead(orgId: string, lead: SiteLead): Promise<boole
       sqlStateOf(error) ?? 'unknown',
     );
   }
-  return true;
+  return activityId;
+}
+
+/** Resolve only a recent website submission in the link's own organization. */
+export async function siteLeadBookingContact(ctx: CoreCtx, bookingRef: string) {
+  const [contact] = await withOrgCore(ctx, (tx) =>
+    tx
+      .select({
+        id: crmContacts.id,
+        displayName: crmContacts.displayName,
+        email: sql<string | null>`coalesce(
+          nullif(btrim(${crmContacts.customFields}->>'email'), ''),
+          nullif(btrim(${crmContacts.customFields}->>'correo'), ''),
+          nullif(btrim(${parties.email}), ''),
+          (select nullif(btrim(i.external_id), '') from ${crmContactIdentities} i
+            where i.org_id = ${ctx.tenantId} and i.contact_id = ${crmContacts.id}
+              and i.channel = 'email'
+            order by i.created_at, i.id limit 1)
+        )`,
+        phone: sql<string | null>`coalesce(
+          nullif(btrim(${crmContacts.customFields}->>'telefono'), ''),
+          nullif(btrim(${crmContacts.customFields}->>'phone'), ''),
+          (select nullif(regexp_replace(split_part(i.external_id, '@', 1), '[^0-9]', '', 'g'), '')
+            from ${crmContactIdentities} i
+            where i.org_id = ${ctx.tenantId} and i.contact_id = ${crmContacts.id}
+              and i.channel = 'whatsapp' and i.external_id not like '%@lid'
+            order by i.created_at, i.id limit 1),
+          nullif(btrim(${parties.phone9}), '')
+        )`,
+      })
+      .from(crmActivities)
+      .innerJoin(
+        crmContacts,
+        and(eq(crmContacts.id, crmActivities.contactId), eq(crmContacts.orgId, ctx.tenantId)),
+      )
+      .leftJoin(parties, and(eq(parties.id, crmContacts.partyId), eq(parties.orgId, ctx.tenantId)))
+      .where(
+        and(
+          eq(crmActivities.orgId, ctx.tenantId),
+          eq(crmActivities.id, bookingRef),
+          eq(crmActivities.kind, 'note'),
+          sql`${crmActivities.data}->>'source' = ${source}`,
+          gt(crmActivities.createdAt, new Date(Date.now() - 30 * 60_000)),
+          isNull(crmContacts.deletedAt),
+        ),
+      )
+      .limit(1),
+  );
+  return contact ?? null;
 }

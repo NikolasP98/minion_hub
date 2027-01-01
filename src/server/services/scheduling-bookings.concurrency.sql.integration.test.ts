@@ -14,11 +14,19 @@ import {
   schedBookingStatusLog,
   schedEventTypes,
   schedEventTypeResources,
+  schedLinks,
   schedResources,
   schedSchedules,
   schedAvailability,
 } from '$server/db/pg-scheduling-schema';
-import { crmContacts, tagLinks } from '$server/db/pg-crm-schema';
+import {
+  crmActivities,
+  crmContactIdentities,
+  crmContacts,
+  tagLinks,
+} from '$server/db/pg-crm-schema';
+import { finProducts } from '$server/db/pg-finance-schema';
+import { parties } from '$server/db/pg-party-schema';
 import { posTicketLines, posTickets } from '$server/db/pg-pos-schema';
 import {
   schedReconfirmCases,
@@ -32,7 +40,17 @@ import { hrEmployees, hrHolidays, hrLeaveRequests, hrSettings } from '$server/db
 // Real withOrgCore, app_ledger role, RLS and scheduling SQL. Only unrelated effect adapters
 // are synthetic; `emitHubEvent` is also the pause point: it runs inside the booking
 // transaction after the insert, so a paused create holds its locks without committing.
-const hooks = vi.hoisted(() => ({ emit: vi.fn() }));
+const hooks = vi.hoisted(() => ({ emit: vi.fn(), notify: vi.fn() }));
+vi.mock('$server/db/pg-client', async (original) => ({
+  ...(await original<typeof import('$server/db/pg-client')>()),
+  getCoreDb: () => db,
+}));
+vi.mock('./modules.service', async (original) => ({
+  ...(await original<typeof import('./modules.service')>()),
+  isModuleEnabled: vi.fn(async (_ctx, moduleId) => moduleId === 'scheduling'),
+}));
+vi.mock('./doors.service', () => ({ bumpDoorStat: vi.fn() }));
+vi.mock('./inbox/inbox.service', () => ({ upsertNotification: hooks.notify }));
 vi.mock('$server/events/emit', () => ({ emitHubEvent: hooks.emit }));
 vi.mock('./finance.service', () => ({
   getFinSettings: async () => ({ timezone: 'America/Lima' }),
@@ -70,6 +88,7 @@ import {
   rescheduleAssistantBooking,
   rescheduleBooking,
 } from './scheduling-bookings.service';
+import { bookSiteSession, siteSessionSlots } from './scheduling-public.service';
 
 const databaseUrl = testDatabaseUrl();
 if (process.env.REQUIRE_QA_NATIVE_POSTGRES && !databaseUrl)
@@ -123,10 +142,15 @@ const tables = [
   schedBookingStatusLog,
   schedEventTypes,
   schedEventTypeResources,
+  schedLinks,
   schedResources,
   schedSchedules,
   schedAvailability,
   crmContacts,
+  crmActivities,
+  crmContactIdentities,
+  finProducts,
+  parties,
   hrEmployees,
   hrHolidays,
   hrLeaveRequests,
@@ -291,6 +315,150 @@ describe.skipIf(!databaseUrl)('calendar writers against native PostgreSQL', () =
       }),
     ).rejects.toMatchObject({ code: 'agenda_closed' });
     expect(await bookingsAt(slot)).toHaveLength(0);
+  });
+
+  it('returns one committed booking when the same receipt is retried with another time', async () => {
+    const uid = 'site-session:' + randomUUID();
+    const request: Partial<CreateBookingInput> = {
+      uid,
+      source: 'public_link',
+      crmContactId: contact,
+      strictContactReference: true,
+      forceResourceId: R1,
+    };
+    const first = await pausedCreate(slot, request);
+    const retry = createBooking(ctx, { ...request, eventTypeId: eventType, start: later });
+    expect(await blockedOrSettled(retry)).toBe('blocked');
+    first.release();
+    const [saved, replayed] = await Promise.all([first.done, retry]);
+    expect(replayed).toMatchObject({
+      id: saved.id,
+      startTime: slot,
+      crmContactId: contact,
+      replayed: true,
+    });
+    expect(await bookingsAt(slot)).toHaveLength(1);
+    expect(await bookingsAt(later)).toHaveLength(0);
+    expect(hooks.emit).toHaveBeenCalledOnce();
+  });
+
+  describe('Site booking through a public link', () => {
+    const slug = 'site-consultation';
+    const email = 'patient@example.test';
+    const phone = '51912345678';
+    let bookingRef: string;
+
+    function mondayAt(hourInLima: number, minute = 0) {
+      const date = new Date();
+      const daysUntilMonday = (8 - date.getUTCDay()) % 7 || 7;
+      date.setUTCDate(date.getUTCDate() + daysUntilMonday);
+      date.setUTCHours(hourInLima + 5, minute, 0, 0);
+      return date;
+    }
+
+    async function addLink(tenantId: string, id: string, serviceId: string) {
+      await app!`insert into sched_links(id,org_id,slug,title,event_type_ids,active,metadata,created_at,updated_at)
+        values(${id},${tenantId},${slug},'Website session',array[${serviceId}::uuid],true,'{}',now(),now())`;
+    }
+
+    function lookup(tenantId = org, serviceId = eventType) {
+      return siteSessionSlots(slug, tenantId, serviceId, mondayAt(9), mondayAt(14));
+    }
+
+    function book(start: Date, serviceId = eventType) {
+      return bookSiteSession(slug, org, serviceId, bookingRef, start.toISOString());
+    }
+
+    beforeEach(async () => {
+      hooks.notify.mockReset();
+      bookingRef = randomUUID();
+      await addLink(org, '70000000-0000-4000-8000-000000000002', eventType);
+      await app!`update crm_contacts set custom_fields=${JSON.stringify({ email, telefono: phone })}::jsonb
+        where id=${contact}`;
+      await app!`insert into crm_activities(id,org_id,contact_id,kind,data,created_at)
+        values(${bookingRef},${org},${contact},'note','{"source":"site_contact_form"}',now())`;
+      await app!`update sched_event_types set slot_interval=30, before_buffer=15, after_buffer=15
+        where id=${eventType}`;
+    });
+
+    it('resolves a shared link name within the configured organization for list and booking', async () => {
+      const otherOrg = 'other-fixture-org';
+      const otherService = '30000000-0000-4000-8000-000000000002';
+      await app!`insert into sched_event_types(id,org_id,slug,title,active,length,public)
+        values(${otherService},${otherOrg},'consult','Other session',true,60,true)`;
+      await addLink(otherOrg, '70000000-0000-4000-8000-000000000001', otherService);
+
+      await expect(lookup(org, otherService)).resolves.toBeNull();
+      await expect(book(mondayAt(9), otherService)).resolves.toBeNull();
+      await expect(lookup()).resolves.toContainEqual({
+        start: mondayAt(9).toISOString(),
+        end: mondayAt(10).toISOString(),
+      });
+      await expect(book(mondayAt(9))).resolves.toMatchObject({
+        orgId: org,
+        eventTypeId: eventType,
+      });
+    });
+
+    it('does not offer or book a priced service, and offers it once the price is zero', async () => {
+      const product = randomUUID();
+      await app!`insert into fin_products(id,org_id,unit_price,active)
+        values(${product},${org},10,true)`;
+      await app!`update sched_event_types set product_id=${product} where id=${eventType}`;
+      await expect(lookup()).resolves.toBeNull();
+      await expect(book(mondayAt(9))).resolves.toBeNull();
+
+      await app!`update fin_products set unit_price=0 where id=${product}`;
+      await expect(lookup()).resolves.not.toBeNull();
+    });
+
+    it.each([
+      { label: 'requires confirmation', confirmation: true, length: 60 },
+      { label: 'lasts less than one hour', confirmation: false, length: 30 },
+    ])('does not offer or book a service that $label', async ({ confirmation, length }) => {
+      await app!`update sched_event_types set requires_confirmation=${confirmation}, length=${length}
+        where id=${eventType}`;
+      await expect(lookup()).resolves.toBeNull();
+      await expect(book(mondayAt(9))).resolves.toBeNull();
+    });
+
+    it('persists contact details, creates a manager notice and writes only one booking for a replay', async () => {
+      const first = await book(mondayAt(9));
+      const retry = await book(mondayAt(13));
+      expect(first).toMatchObject({
+        attendeeEmail: email,
+        attendeePhone: phone,
+        crmContactId: contact,
+      });
+      expect(retry).toMatchObject({ id: first!.id, startTime: mondayAt(9), replayed: true });
+      expect(
+        await app!`select attendee_email, attendee_phone, crm_contact_id from sched_bookings`,
+      ).toEqual([{ attendee_email: email, attendee_phone: phone, crm_contact_id: contact }]);
+      expect(hooks.notify).toHaveBeenCalledWith(
+        expect.objectContaining({ tenantId: org }),
+        expect.objectContaining({
+          scope: 'role',
+          capability: 'scheduling:manage',
+          subjectId: first!.id,
+          title: 'Nueva reserva en línea',
+          dedupeKey: `public-booking:${first!.id}`,
+        }),
+      );
+    });
+
+    it('lists the first start after a 10:00 booking as 11:30', async () => {
+      await seedBooking(mondayAt(10));
+      const slots = await siteSessionSlots(slug, org, eventType, mondayAt(11), mondayAt(14));
+      expect(slots?.[0]?.start).toBe(mondayAt(11, 30).toISOString());
+    });
+
+    it('refuses 11:15 and accepts 11:30 after a 10:00 booking', async () => {
+      await seedBooking(mondayAt(10));
+      await expect(book(mondayAt(11, 15))).rejects.toBeInstanceOf(SlotUnavailableError);
+      await expect(book(mondayAt(11, 30))).resolves.toMatchObject({
+        startTime: mondayAt(11, 30),
+      });
+    });
   });
 
   it('requires a separate confirmation for staff using the conflict override', async () => {
