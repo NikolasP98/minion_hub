@@ -21,6 +21,7 @@ vi.mock('$server/services/brains.service', () => ({}));
 vi.mock('$server/services/brain-corpus-jobs.service', () => ({}));
 vi.mock('$server/services/brain-business-corpus-jobs.service', () => ({}));
 vi.mock('$server/services/finance-statements.service', () => ({}));
+vi.mock('$server/services/stock-work-jobs.service', () => ({}));
 
 import { GET } from './+server';
 

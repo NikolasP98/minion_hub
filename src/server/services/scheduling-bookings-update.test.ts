@@ -1,3 +1,4 @@
+import '$server/test-utils/stock-work-unit-boundary';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createMockDb } from '$server/test-utils/mock-db';
 
@@ -10,6 +11,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('./scheduling-slots.service', () => ({ serviceRulesOf: () => undefined }));
 vi.mock('$server/events/emit', () => ({ emitHubEvent: async () => {} }));
 vi.mock('./stock-accruals.service', () => ({
+  planBookingAccrualSnapshotInTx: async () => [],
   accrueConsumption: async () => 0,
   planBookingReservationInTx: async () => [],
   replaceOpenBookingReservationInTx: async () => undefined,
@@ -63,6 +65,7 @@ describe('updateBooking', () => {
       [], // no live charge
       [{ id: 'p-new' }], // target catalog service
       [], // no active issue or draft
+      [], // no shortage flagged
       [], // stock module enabled by default
       [], // update(schedBookings)...set(...) — result unused
       [], // recordAuditInTx insert(docAuditLog)
@@ -82,6 +85,7 @@ describe('updateBooking', () => {
       [{ productId: 'p-new' }],
       [],
       [{ id: 'p-explicit' }],
+      [],
       [],
       [],
       [],

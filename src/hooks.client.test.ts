@@ -43,6 +43,7 @@ beforeEach(() => {
   sdk.to = null;
   vi.stubGlobal('location', loc);
   vi.stubGlobal('window', { location: loc, posthog: sdk, requestIdleCallback: idle });
+  vi.stubGlobal('document', { addEventListener: vi.fn() });
   vi.stubGlobal('requestIdleCallback', idle);
   vi.stubGlobal('navigator', { onLine: true });
   const data = new Map<string, string>();
@@ -97,6 +98,21 @@ describe('client error reporting', () => {
       status: 500,
       route: event.route.id,
     });
+  });
+
+  it('masks all replay text and typed input, drops autocapture text and console logs, and keeps clicks and timings', async () => {
+    init();
+    idle.mock.calls[0][0]();
+    await vi.dynamicImportSettled();
+    const options = sdk.init.mock.calls[0][1];
+    expect(options).toMatchObject({
+      session_recording: { maskAllInputs: true, maskTextSelector: '*' },
+      mask_all_text: true,
+      enable_recording_console_log: false,
+      capture_performance: { web_vitals: true },
+    });
+    expect(options).not.toHaveProperty('autocapture', false);
+    expect(options).not.toHaveProperty('disable_session_recording', true);
   });
 
   it('uses a server preload node status and reports a typed error with the destination route template', async () => {

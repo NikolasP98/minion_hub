@@ -4,6 +4,7 @@ import { drizzle } from 'drizzle-orm/pglite';
 import { getTableConfig } from 'drizzle-orm/pg-core';
 import {
   schedBookings,
+  schedClosures,
   schedBookingStatusLog,
   schedEventTypes,
   schedEventTypeResources,
@@ -36,6 +37,7 @@ vi.mock('./custom-properties.service', () => ({ putCustomPropertyValueInTx: vi.f
 const effects = vi.hoisted(() => ({ emit: vi.fn(), accrue: vi.fn(), release: vi.fn() }));
 vi.mock('$server/events/emit', () => ({ emitHubEvent: effects.emit }));
 vi.mock('./stock-accruals.service', () => ({
+  planBookingAccrualSnapshotInTx: async () => [],
   accrueConsumption: effects.accrue,
   accrualSummaryForSources: vi.fn(),
   releaseAccruals: effects.release,
@@ -74,6 +76,7 @@ const targetStart = '2030-01-07T14:30:00.000Z'; // overlaps the ORIGINAL row
 const originalVersion = '2029-12-01T00:00:00.000Z';
 const tables = [
   schedBookings,
+  schedClosures,
   schedBookingStatusLog,
   schedEventTypes,
   schedEventTypeResources,

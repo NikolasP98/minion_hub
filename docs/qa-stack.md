@@ -62,8 +62,14 @@ processes and keep running. `--ttl`, `--no-seed`, `--fresh` all pass through
 to the same shared bring-up as `qa:up`.
 
 The Minion CLI wraps this as `minion run hub` (see the meta-repo's
-`@minion-stack/cli`); `minion run hub --prd` runs `bun run dev` instead,
-against the production backend.
+`@minion-stack/cli`); `minion run hub --prd` runs `bun run dev` instead.
+
+`bun run dev` (and `vite preview`, and Playwright's own `vite dev`) refuses to
+start when `SUPABASE_DB_URL`, `PUBLIC_SUPABASE_URL` or `TURSO_DB_URL` resolves
+to a host off this machine. Set `HUB_DB_TARGET=prod` to run against
+production on purpose (owner's OK only); the server then prints a warning
+naming each production endpoint. Unit tests drop such values before they run.
+See `scripts/qa/db-target.ts`.
 
 ## Ports
 

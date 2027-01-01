@@ -57,6 +57,8 @@ import {
   resolveCapabilities,
   type PermAction,
 } from '$server/services/rbac.service';
+import { refuseView } from '$server/auth/refuse-view';
+import { DENIED_PAGE_PARAM, DENIED_PAGE_VALUE, HOME_PATH } from '$lib/access/denied-page';
 import { loadPermissionsForUser } from '$server/services/permissions.service';
 import {
   decideRouteAccess,
@@ -373,6 +375,19 @@ interface RouteGuard {
 }
 
 /**
+ * Where a refused page view sends the member: Home in the same language, with a notice. Undefined
+ * for Home itself (never redirect to itself) and for anything that is not a person opening a page
+ * (form actions, fetches): those keep their 403. The refused address is not passed on.
+ */
+function deniedHomeFor({ url, request, isDataRequest }: Parameters<Handle>[0]['event']) {
+  const canonical = canonicalPath(url.pathname);
+  if (canonical === HOME_PATH || request.method !== 'GET') return undefined;
+  if (!isDataRequest && !request.headers.get('accept')?.includes('text/html')) return undefined;
+  const locale = url.pathname.slice(0, url.pathname.length - canonical.length);
+  return `${locale}${HOME_PATH}?${DENIED_PAGE_PARAM}=${DENIED_PAGE_VALUE}`;
+}
+
+/**
  * Spec 037 I1′/I1‴: an unknown path (`/staff/sell~k3x9q2`) resolves to the open
  * `authenticated` policy, so for a custom-nav instance the guards must evaluate
  * the TARGET path plus the instance's page grant `page:<id>:view`, and the
@@ -390,6 +405,8 @@ async function prepareRouteGuard(
   ) {
     return undefined;
   }
+  // Role simulation maps a refused page to its own screen (appHandle).
+  if (!event.locals.roleSimulation?.active) event.locals.deniedHome = deniedHomeFor(event);
   // Cached (2m) — the same resolver the layout bundle serves to the client.
   const permissions = await loadPermissionsForUser(event.locals, user.id);
   const granted = new Set(permissions.permissions);
@@ -406,7 +423,7 @@ async function prepareRouteGuard(
       if (floorApplies(hit.target)) {
         const floor = moduleViewFloor(hit.target);
         if (floor && !granted.has(floor))
-          throw error(403, 'You do not have access to this module.');
+          refuseView(event.locals, 'You do not have access to this module.');
       }
       const full = hit.target + hit.rest;
       // The page grant replaces the route decision for the target and for sub-paths under the
@@ -446,7 +463,8 @@ async function applyRouteAccessGuard(
   const user = event.locals.user;
   if (!user) return;
   if (event.locals.pageRule === true) return;
-  if (event.locals.pageRule === false) throw error(403, 'You do not have access to this module.');
+  if (event.locals.pageRule === false)
+    refuseView(event.locals, 'You do not have access to this module.');
   const routeAccess = decideRouteAccess(guard.path, {
     authenticated: true,
     role: user.role,
@@ -454,10 +472,8 @@ async function applyRouteAccessGuard(
     orgCapabilities: guard.granted,
   });
   if (!routeAccess.allowed) {
-    throw error(
-      routeAccess.deniedStatus,
-      routeAccess.deniedStatus === 404 ? 'Not found' : 'You do not have access to this module.',
-    );
+    if (routeAccess.deniedStatus === 404) throw error(404, 'Not found');
+    refuseView(event.locals, 'You do not have access to this module.');
   }
 }
 
@@ -961,7 +977,9 @@ const poolIdleHoldHandle: Handle = async ({ event, resolve }) => {
  * (`$lib/shell/screen-cache.ts`) stores and serves copies only under that server-asserted owner.
  */
 const screenOwnerHandle: Handle = async ({ event, resolve }) => {
-  const response = await resolve(event, { transformPageChunk: ({ html }) => switchBootData(html) });
+  const response = await resolve(event, {
+    transformPageChunk: ({ html }) => switchBootData(html, event.route.id),
+  });
   const user = event.locals.user;
   const orgId = event.locals.tenantCtx?.tenantId;
   if (!event.isDataRequest || !user || !orgId || !event.route.id) return response;

@@ -35,6 +35,7 @@ import { toastError } from '$lib/state/ui/toast.svelte';
 import * as m from '$lib/paraglide/messages';
 import type { MoveConflict, MoveOpts, MoveResult } from '../move-conflict';
 import { refusalMessage } from './write-refusal';
+import { readClosureWarning } from './closure-confirmation';
 
 export interface BookingMoverConfig {
   /** e.g. `/api/pos/appointments` or `/api/scheduling/bookings`. */
@@ -100,10 +101,15 @@ export function createBookingMover(config: BookingMoverConfig): BookingMover {
       {
         method: groupBody ? 'POST' : 'PATCH',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(groupBody ?? { ...next, ...props, ...override }),
+        body: JSON.stringify({
+          ...(groupBody ?? { ...next, ...props, ...override }),
+          confirmedClosureIds: opts?.confirmedClosureIds,
+        }),
       },
     );
     if (!res.ok) {
+      const closures = await readClosureWarning(res);
+      if (closures) return { closures };
       const j = (await res.json().catch(() => ({}))) as {
         error?: string;
         code?: string;

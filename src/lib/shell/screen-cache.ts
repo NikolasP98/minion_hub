@@ -42,10 +42,11 @@ export const SCREEN_ROUTE_HEADER = 'x-hub-screen-route';
  * F1 meets F5: a server-rendered page carries its data inline, so app.html's early data request
  * would be wasted there. SvelteKit writes `kit.start(app, element, {…hydrate…})` only into a
  * server-rendered document (`kit.start(app, element)` otherwise); the server sets app.html's
- * placeholder from that.
+ * placeholder from that. The Finance dashboard loads through the client router.
  */
-export function switchBootData(html: string): string {
-  return html.replace('%hub.bootData%', html.includes('kit.start(app, element, {') ? 'off' : 'on');
+export function switchBootData(html: string, routeId?: string | null): string {
+  const off = routeId === '/(app)/finances' || html.includes('kit.start(app, element, {');
+  return html.replace('%hub.bootData%', off ? 'off' : 'on');
 }
 
 /** 32-bit FNV-1a over UTF-16 code units, from `seed`. */

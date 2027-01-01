@@ -79,6 +79,8 @@ const MIGRATION_ROLES = [
   'notification_health_reader',
   'app_notification_worker',
   'notification_projection_finalizer',
+  'package_metadata_reader',
+  'package_metadata_writer',
 ] as const;
 
 export const AUDIENCE_RUNTIME_OWNER = '71000000-0000-4000-8000-000000000001';

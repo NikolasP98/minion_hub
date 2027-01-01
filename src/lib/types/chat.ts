@@ -27,6 +27,8 @@ export interface AgentChatState {
   loading: boolean;
   inputText: string;
   lastError: string | null;
+  /** The last run was stopped before any answer text; cleared by the next send. */
+  stoppedWithoutAnswer: boolean;
   /**
    * Live tool calls for the in-flight run, fed by gateway `agent` events
    * (stream:'tool', requires the `tool-events` client cap). Cleared on

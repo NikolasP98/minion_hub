@@ -60,12 +60,22 @@ const devId = randomUUID();
 const localPrdId = randomUUID();
 const incumbentId = randomUUID();
 const alternateId = randomUUID();
-const gatewayIds = [devId, localPrdId, incumbentId, alternateId];
+const foreignPrdId = randomUUID();
+const gatewayIds = [devId, localPrdId, incumbentId, alternateId, foreignPrdId];
 const devClientId = 'whatsapp:' + slot + ':' + marker;
 const prdClientId = 'whatsapp:' + ordinary + ':' + marker;
 const noticeKey = ['wa-dev-copy', incumbentId, digits].join(':');
-const refuseKey = (org: string) => ['wa-claim-refused', digits, localPrdId, org].join(':');
-const receiptKeys = [noticeKey, refuseKey(ORG_BUSINESS), refuseKey(ORG_PERSONAL)];
+const refuseKey = (gatewayId: string, org: string) =>
+  ['wa-claim-refused', digits, gatewayId, org].join(':');
+const receiptKeys = [
+  noticeKey,
+  ...[localPrdId, alternateId].flatMap((id) => [
+    refuseKey(id, ORG_BUSINESS),
+    refuseKey(id, ORG_PERSONAL),
+  ]),
+];
+const criticalNotices = async () =>
+  (await notices()).filter((notice) => notice.severity === 'critical');
 const tokens = new Map(gatewayIds.map((id) => [id, randomBytes(32).toString('base64url')]));
 const secrets = [...tokens.values()];
 let browser: Browser | undefined;
@@ -427,23 +437,38 @@ try {
   );
   await startTransport();
   await sql.begin(async (tx) => {
-    for (const [id, org, channel, label] of [
-      [devId, ORG_BUSINESS, 'dev', 'QA Dev pairing'],
-      [localPrdId, ORG_BUSINESS, 'prd', 'QA ordinary pairing'],
-      [incumbentId, ORG_PERSONAL, 'prd', 'QA incumbent'],
-      [alternateId, ORG_PERSONAL, 'dev', 'QA alternate'],
+    // A Dev copy needs the production holder in its own organisation, so the incumbent
+    // shares ORG_BUSINESS, unleased (a lease is one per organisation and channel).
+    // ORG_PERSONAL keeps a leased dev and prd pair for the foreign-organisation checks.
+    for (const [id, org, channel, label, leased] of [
+      [devId, ORG_BUSINESS, 'dev', 'QA Dev pairing', true],
+      [localPrdId, ORG_BUSINESS, 'prd', 'QA ordinary pairing', true],
+      [incumbentId, ORG_BUSINESS, 'prd', 'QA incumbent', false],
+      [alternateId, ORG_PERSONAL, 'dev', 'QA alternate', true],
+      [foreignPrdId, ORG_PERSONAL, 'prd', 'QA foreign organization', true],
     ] as const) {
       const secret = tokens.get(id);
       assert(secret);
       const sealed = sealSecret(secret);
       await tx.unsafe(
         'insert into gateway (id, org_id, name, url, token_ciphertext, token_iv, auth_mode, channel) values ($1,$2,$3,$4,$5,$6,$7,$8)',
-        [id, org, label, gatewayOrigin, sealed.ciphertext, sealed.iv, 'token', channel],
+        // url+org+channel is unique; the unleased incumbent is never dialled, so a path suffices.
+        [
+          id,
+          org,
+          label,
+          gatewayOrigin + (leased ? '' : '/' + id),
+          sealed.ciphertext,
+          sealed.iv,
+          'token',
+          channel,
+        ],
       );
-      await tx.unsafe(
-        "insert into gateway_lease (org_id,channel,gateway_id,expires_at,last_healthy_at) values ($1,$2,$3,now()+interval '15 minutes',now())",
-        [org, channel, id],
-      );
+      if (leased)
+        await tx.unsafe(
+          "insert into gateway_lease (org_id,channel,gateway_id,expires_at,last_healthy_at) values ($1,$2,$3,now()+interval '15 minutes',now())",
+          [org, channel, id],
+        );
     }
     const profiles = await tx.unsafe<{ id: string }[]>('select id from profiles where email = $1', [
       personaEmail(person.operator),
@@ -550,42 +575,53 @@ try {
   );
   await expect(panel.getByText('Scan with WhatsApp', { exact: true })).toBeVisible();
   assert.equal(await pattern.getAttribute('d'), currentPattern);
+  for (let i = 0; i < 2; i++)
+    assert.deepEqual(
+      await postResult(alternateId, 'claim', claimBody(altSlot, 'claim-dev-copy')),
+      { claimed: false },
+      "Another organisation's Dev gateway is refused without holder data",
+    );
+  await copyCount(0);
+  // One critical notice per side, deduplicated across the retry, masked to the last digits.
+  // The alerts finish after the refusal is answered.
+  await expect.poll(async () => (await criticalNotices()).length).toBe(2);
+  const devRefusal = await criticalNotices();
+  assert.deepEqual(
+    devRefusal.map((notice) => [notice.org_id, notice.dedupe_key]).sort(),
+    [
+      [ORG_BUSINESS, refuseKey(alternateId, ORG_BUSINESS)],
+      [ORG_PERSONAL, refuseKey(alternateId, ORG_PERSONAL)],
+    ].sort(),
+  );
+  assert(devRefusal.every((notice) => !notice.title.includes(digits)));
   assert.deepEqual(await postResult(devId, 'claim', claimBody(slot, 'claim-dev-copy')), {
     claimed: true,
     mode: 'dev-copy',
   });
-  assert.deepEqual(
-    await postResult(alternateId, 'claim', claimBody(altSlot, 'claim-dev-copy')),
-    { claimed: false },
-    'A second Dev claimant is refused without holder data',
-  );
   await primaryIntact();
   await copyCount(1);
-  const info = await notices();
+  const info = (await notices()).filter((notice) => notice.severity === 'info');
   assert.equal(info.length, 1);
   assert.equal(info[0]!.severity, 'info');
-  assert.equal(info[0]!.org_id, ORG_PERSONAL);
+  assert.equal(info[0]!.org_id, ORG_BUSINESS);
   assert(!info[0]!.title.includes(digits));
-  const foreignClaim = {
-    claimed: false,
-    holder: { gateway: 'another organization', accountId: '' },
-  };
+  const heldInOrg = { claimed: false, holder: { gateway: 'QA incumbent', accountId: ordinary } };
   for (let i = 0; i < 2; i++)
     assert.deepEqual(
       await postResult(localPrdId, 'claim', claimBody(ordinary, 'claim')),
-      foreignClaim,
+      heldInOrg,
     );
-  const critical = (await notices()).filter((notice) => notice.severity === 'critical');
   assert.deepEqual(
-    critical.map((notice) => notice.org_id).sort(),
-    [ORG_BUSINESS, ORG_PERSONAL].sort(),
+    await criticalNotices(),
+    devRefusal,
+    'A same-organisation duplicate raises no critical notice',
   );
   emit(second, 'channels.whatsapp.paired', { accountId: slot });
   await expect(panel.getByText('…' + digits.slice(-3), { exact: true })).toBeVisible();
   await expect(panel.getByText(digits, { exact: false })).toHaveCount(0);
   await witness(
     'one-masked-dev-copy',
-    { copies: 1, incumbentUnchanged: true, info: 1, criticalOrdinary: 2 },
+    { copies: 1, incumbentUnchanged: true, info: 1, criticalDevRefusal: 2, criticalOrdinary: 0 },
     page,
   );
 
@@ -640,7 +676,7 @@ try {
   );
   assert.deepEqual(
     [...persisted],
-    [{ client_id: prdClientId, gateway_id: incumbentId, org_id: ORG_PERSONAL }],
+    [{ client_id: prdClientId, gateway_id: incumbentId, org_id: ORG_BUSINESS }],
   );
   assert.equal(counts.sendRpc, 1);
   await witness(

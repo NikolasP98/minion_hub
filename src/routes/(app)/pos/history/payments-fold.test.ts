@@ -124,3 +124,26 @@ describe('shiftsOnDay', () => {
     expect(ids.size).toBe(0);
   });
 });
+
+describe('a payment that never arrived', () => {
+  const missing = { method: 'plin', amount: 60, neverArrived: 'after_close' as const };
+
+  it('is shown on its ticket and added to no total', () => {
+    const { byTicket, methodTotals, neverArrivedAfterClose } = foldPayments([
+      row({ method: 'plin', amount: 40 }),
+      row(missing),
+      row({ shiftId: 's2', method: 'plin', amount: 5, neverArrived: 'before_close' }),
+    ]);
+    expect(byTicket.get('t1')).toEqual([
+      { method: 'plin', amount: 40 },
+      { method: 'plin', amount: 65, neverArrived: true },
+    ]);
+    expect(methodTotals).toEqual({ s1: { plin: 40 } });
+    // Only the closed till needs the correction: the open one never counted it.
+    expect(neverArrivedAfterClose).toEqual({ s1: { plin: 60 } });
+  });
+
+  it('is left out of its day', () => {
+    expect(dayTotals([timedRow(missing)], 'America/Lima')).toEqual({});
+  });
+});

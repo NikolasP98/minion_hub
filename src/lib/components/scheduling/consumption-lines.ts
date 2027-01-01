@@ -9,6 +9,9 @@
  * the stock entry, so variance analysis has both numbers.
  */
 
+import * as m from '$lib/paraglide/messages';
+import { formatNumber } from '$lib/utils/format';
+
 export type ConsumptionCheckpoint = {
   countId: string;
   humanId: string;
@@ -18,7 +21,7 @@ export type ConsumptionCheckpoint = {
 
 export type ConsumptionRow = {
   /** Which visit member this row belongs to — a merged visit's dialog loads
-   *  every member's rows into one list and completes each separately. */
+   *  every member's rows into one list. */
   bookingId: string;
   itemId: string;
   itemName: string;
@@ -41,9 +44,52 @@ export type CompletionLine = { itemId: string; qty: number; qtyConsumption: numb
 /** `POST …/bookings/[id]/complete` response (both the POS and scheduling paths). */
 export type CompleteResult = {
   ok: boolean;
-  entryId: string | null;
-  stockWarning: { code: string; message: string } | null;
+  /** Only for people with stock access, like `code` below. */
+  entryId?: string | null;
+  stockWarning: { code?: string; message: string } | null;
+  /** Every service short of a supply; `stockWarning` is the first. `items`: what was left is
+   *  deducted and the rest is flagged. `draft`: an older draft that still cannot post. */
+  stockWarnings?: {
+    bookingId: string;
+    code?: string;
+    message: string;
+    items?: ShortageItem[];
+    draft?: boolean;
+  }[];
 };
+
+/** One supply a completed service was short of, in the unit staff use. */
+export type ShortageItem = {
+  itemName: string;
+  unit: string;
+  needed: number;
+  left: number;
+  deducted: number;
+  missing: number;
+};
+
+/** A quantity to read: 4 places, but a smaller amount keeps its digits instead of showing 0. */
+export const shortageQty = (n: number): string =>
+  formatNumber(
+    n,
+    n && Math.abs(n) < 0.0001 ? { maximumSignificantDigits: 2 } : { maximumFractionDigits: 4 },
+  );
+
+/** "Vial: needs 3 unit, 2 left. 2 deducted, 1 missing." for each short supply. */
+export function shortageItemsText(items: readonly ShortageItem[]): string {
+  return items
+    .map((i) =>
+      m.sched_stock_short_item({
+        item: i.itemName,
+        needed: shortageQty(i.needed),
+        left: shortageQty(i.left),
+        deducted: shortageQty(i.deducted),
+        missing: shortageQty(i.missing),
+        unit: i.unit,
+      }),
+    )
+    .join(' ');
+}
 
 /** Consumption UOM → stock UOM (10 ml out of a 50 ml bottle = 0.2 bottles). */
 export function stockQty(unitsPerStockUom: number | null, qtyConsumption: number): number {
@@ -84,8 +130,8 @@ export function mergeConsumptionRows<T extends { itemId: string }>(
 
 /**
  * `completionLines`, scoped to one visit member — the merged dialog's row
- * list carries every member's rows tagged with `bookingId` (one `/complete`
- * POST per member), so the split happens here, in one tested place, instead
+ * list carries every member's rows tagged with `bookingId`, so the split into
+ * the one POST's `services` happens here, in one tested place, instead
  * of inline in the component.
  */
 export function completionLinesFor(
@@ -95,17 +141,9 @@ export function completionLinesFor(
   return completionLines(rows.filter((r) => r.bookingId === bookingId));
 }
 
-/**
- * Merges the `/complete` responses of a multi-member visit into one result
- * for the host's `oncompleted`: the first stock warning wins (each is
- * already actionable on its own; concatenating messages would bury it), and
- * one failed `ok` fails the whole merge — same idea as `Promise.all`.
- */
-export function mergeCompleteResults(a: CompleteResult | null, b: CompleteResult): CompleteResult {
-  if (!a) return b;
-  return {
-    ok: a.ok && b.ok,
-    entryId: a.entryId ?? b.entryId,
-    stockWarning: a.stockWarning ?? b.stockWarning,
-  };
-}
+/** 409 of `POST …/complete`; `bookingId` names the refused service of a visit. */
+export type CompleteRefusal = {
+  error?: string;
+  bookingId?: string;
+  message?: string;
+};

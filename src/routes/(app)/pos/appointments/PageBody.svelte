@@ -1,4 +1,9 @@
 <script lang="ts">
+  import ClosureConfirmationDialog from '$lib/components/scheduling/kit/ClosureConfirmationDialog.svelte';
+  import { withClosureConfirmation } from '$lib/components/scheduling/kit/closure-confirmation';
+
+  let closureDialog: ClosureConfirmationDialog;
+
   import { rememberView } from '$lib/shell/remember-view.svelte';
   import type { PageData as LoadedPageData } from './$types';
   import type { Granted } from '$lib/permissions';
@@ -55,7 +60,6 @@
     eventServiceRows,
     calendarMenuEntries,
     cancelPaidTickets,
-    voidRefusalKey,
     type CalendarMenuEntry,
     type EventMenuDetail,
   } from '$lib/components/scheduling/calendar-context-menu';
@@ -76,7 +80,10 @@
   import FilterToolbar from '$lib/components/data-table/FilterToolbar.svelte';
   import { createBookingFilter } from '$lib/components/scheduling/kit/booking-filter.svelte';
   import { createBookingLifecycleDay } from '$lib/components/scheduling/kit/booking-lifecycle-day.svelte';
-  import type { BookingBox } from '$lib/components/scheduling/booking-groups';
+  import {
+    isInactiveMemberStatus,
+    type BookingBox,
+  } from '$lib/components/scheduling/booking-groups';
   import BookingTable from '$lib/components/scheduling/BookingTable.svelte';
   import BookingBoard from '$lib/components/scheduling/BookingBoard.svelte';
   import { isLiveBookingStatus } from '$lib/components/scheduling/booking-lifecycle';
@@ -100,7 +107,7 @@
   import { instantDateKey } from '$lib/time/zoned';
   import { resolveCalendarInstant } from '$lib/components/scheduling/calendar-time';
   import { dispatchSellChargeHandoff } from '$lib/components/pos/sell-charge-handoff';
-  import VoidRefundChoice, { type RefundChoice } from '$lib/components/pos/VoidRefundChoice.svelte';
+  import SaleVoidDialog from '$lib/components/pos/SaleVoidDialog.svelte';
   import { refusalBody, refusalMessage } from '$lib/components/scheduling/kit/write-refusal';
 
   /** Bottom room so the last row clears the "+" (56) and the assistant launcher (48 + 3 gaps). */
@@ -600,7 +607,8 @@
       toastError(start.kind === 'nonexistent' ? m.cal_time_nonexistent() : m.cal_time_invalid());
       return false;
     }
-    const post = (override: Record<string, unknown>) =>
+    const scope = { mutationScope, timeZone: data.orgTz };
+    const post = (confirmedClosureIds?: string[], force?: string) =>
       fetch(`/api/pos/tickets/${p.ticketId}/schedule`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -612,26 +620,30 @@
           attendeeName: p.customerName,
           partyId: p.partyId,
           crmContactId: p.crmContactId,
-          ...override,
+          confirmedClosureIds,
+          forceResourceId: force,
+          overrideConflicts: force ? true : undefined,
         }),
       });
-    let res = await post({});
+    // A ticket drop can use the existing walk-in fallback when the resource is
+    // unambiguous. Carry the closure answer across that fallback as well.
+    const force =
+      resourceId ?? (matches[0].resourceIds.length === 1 ? matches[0].resourceIds[0] : null);
     let overrode = false;
-    if (res.status === 409) {
-      // The slot failed availability/conflict validation — on orgs whose staff
-      // have no availability schedule (FACES: zero `sched_schedules` rows) that
-      // is EVERY slot, so the tray's walk-in override was the only way to book
-      // (owner 2026-10-10: "dragging should simply create the event"). A drop
-      // is the same explicit staff decision as ticking that override box, so
-      // retry with it when the resource is unambiguous: the column's staff, or
-      // the service's single assignee.
-      const force =
-        resourceId ?? (matches[0].resourceIds.length === 1 ? matches[0].resourceIds[0] : null);
-      if (force) {
-        res = await post({ forceResourceId: force, overrideConflicts: true });
-        overrode = res.ok;
-      }
-    }
+    const res = await withClosureConfirmation(
+      async (confirmedClosureIds) => {
+        const normal = await post(confirmedClosureIds);
+        if (!force || normal.status !== 409) return normal;
+        const refusal = (await refusalBody(normal.clone())) as { code?: string } | null;
+        if (refusal?.code !== 'slot_unavailable') return normal;
+        const forced = await post(confirmedClosureIds, force);
+        overrode = forced.ok;
+        return forced;
+      },
+      (closures) => closureDialog.ask(closures),
+      () => scope.mutationScope === mutationScope && scope.timeZone === data.orgTz,
+    );
+    if (!res) return false;
     if (res.status === 409) {
       toastError(m.pos_appt_drop_conflict());
       if (!silent) pickTime(p, day, time, resourceId, matches[0].id);
@@ -733,13 +745,16 @@
   let stockWarnings = $state<Record<string, string>>({}); // bookingId → message
 
   /** The clicked booking's visit siblings, if any (a status chip on a visit
-   *  completes the whole visit). Cancelled/rejected members are excluded —
-   *  `/complete` answers 400 for them; same filter as the drawer. */
+   *  completes the whole visit). Closed siblings are left alone: the visit is
+   *  completed all or none, and the server refuses a closed one. */
   function completeMembers(bookingId: string) {
     const b = cal.bookings.find((x) => x.id === bookingId);
     const group = b?.groupId ? cal.bookings.filter((x) => x.groupId === b.groupId) : b ? [b] : [];
     return group
-      .filter((mb) => mb.status !== 'cancelled' && mb.status !== 'rejected')
+      .filter(
+        (mb) =>
+          !isInactiveMemberStatus(mb.status) || (mb.id === bookingId && mb.status === 'no_show'),
+      )
       .map((mb) => ({
         bookingId: mb.id,
         productId: mb.productId ?? null,
@@ -849,11 +864,6 @@
         services: string[];
       }
   >();
-  /** The refund radio — cash is the owner's default (spec I3). */
-  let refund = $state<RefundChoice>('cash');
-  /** The void's own refusal, shown on the dialog's failure line instead of the
-   *  generic "could not void" (a 403 names the role; `no_open_shift` the till). */
-  let voidFailure = $state<string>();
   /** Voiding is `pos:manage` (what the route requires) — the entry is not offered below it. */
   const canVoid = $derived(canAct('pos', 'manage'));
 
@@ -944,12 +954,23 @@
    *  Sequential: each detach restores that member's own duration, and the
    *  server re-checks the window every time. */
   async function splitMembers(ids: string[]) {
+    const scope = { mutationScope, timeZone: data.orgTz };
+    const isCurrent = () => scope.mutationScope === mutationScope && scope.timeZone === data.orgTz;
+    const confirmedClosures = new Set<string>();
     for (const id of ids) {
-      const res = await fetch(`/api/pos/appointments/${id}/group`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ detach: true, overrideConflicts: true }),
-      });
+      const res = await withClosureConfirmation(
+        (confirmedClosureIds) =>
+          fetch(`/api/pos/appointments/${id}/group`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ detach: true, overrideConflicts: true, confirmedClosureIds }),
+          }),
+        (closures) => closureDialog.ask(closures),
+        isCurrent,
+        confirmedClosures,
+      );
+      if (!isCurrent()) return;
+      if (!res) break;
       if (!res.ok) {
         toastError(
           m.pos_appt_ctx_split_failed(),
@@ -984,40 +1005,9 @@
     }
   }
 
-  /** Whole-ticket void with the chosen refund (spec 2026-10-13 I3/I6), one
-   *  POST per ticket; a refusal (409: reconciled, no open shift…) toasts the
-   *  server's reason and stops — the dialog stays open on the failure line. */
-  async function voidTickets(tickets: { id: string }[], choice: RefundChoice) {
-    for (const t of tickets) {
-      const res = await fetch(`/api/pos/tickets/${t.id}/void`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ refund: choice }),
-      });
-      if (!res.ok) {
-        const j = (await res.json().catch(() => ({}))) as {
-          error?: string;
-          message?: string;
-          code?: string;
-        };
-        const key = voidRefusalKey(res.status, j);
-        const reason =
-          key === 'forbidden'
-            ? m.pos_appt_cancel_paid_forbidden()
-            : key === 'no_open_shift'
-              ? m.pos_appt_cancel_paid_no_shift()
-              : (j.error ?? j.message ?? `HTTP ${res.status}`);
-        voidFailure = reason;
-        toastError(m.pos_appt_cancel_paid_failed(), reason);
-        throw new Error(reason);
-      }
-    }
-  }
-
-  async function cancelPaid(c: Extract<NonNullable<typeof ctxConfirm>, { kind: 'cancel-paid' }>) {
-    voidFailure = undefined;
-    await voidTickets(c.tickets, refund);
-    if (c.id) await mover.setVisitStatus(c.id, 'cancelled', 'deleted');
+  /** The sales are void: cancel the visit they paid for (a tray line has none). */
+  async function cancelPaid(id: string | null) {
+    if (id) await mover.setVisitStatus(id, 'cancelled', 'deleted');
     else await refresh();
   }
 
@@ -1036,7 +1026,6 @@
     if (!entry || !at) return;
     if (at.tray) {
       if (entry.kind === 'cancel-paid') {
-        refund = 'cash';
         ctxConfirm = {
           kind: 'cancel-paid',
           id: null,
@@ -1071,7 +1060,6 @@
         ctxConfirm = { kind: 'delete', id: anchorId };
         return;
       case 'cancel-paid':
-        refund = 'cash';
         // TODO(handoff): the dialog names the VISIT's service titles, not every
         // line of the ticket (spec 2026-10-13 I6 wording) — a ticket's other
         // lines need a lines-by-ticket read the window payload does not carry.
@@ -1106,6 +1094,8 @@
     },
   );
 </script>
+
+<ClosureConfirmationDialog bind:this={closureDialog} timeZone={data.orgTz} />
 
 <svelte:head><title>{m.pos_nav_appointments()} · {m.nav_pos()}</title></svelte:head>
 
@@ -1617,16 +1607,20 @@
   />
 {:else if ctxConfirm?.kind === 'cancel-paid'}
   {@const c = ctxConfirm}
-  <ConfirmDialog
+  <SaleVoidDialog
     open
-    tone="danger"
+    tickets={c.tickets}
     title={m.pos_appt_cancel_paid_title()}
     message={c.id ? m.pos_appt_cancel_paid_message() : m.pos_appt_cancel_paid_tray_message()}
     confirmLabel={m.pos_appt_cancel_paid_confirm()}
-    failureMessage={voidFailure ?? m.pos_appt_cancel_paid_failed()}
-    onconfirm={() => cancelPaid(c)}
-    onconfirmed={() => (ctxConfirm = undefined)}
-    onclose={() => (ctxConfirm = undefined)}
+    onvoided={async () => {
+      await cancelPaid(c.id);
+      ctxConfirm = undefined;
+    }}
+    onclose={() => {
+      ctxConfirm = undefined;
+      void refresh();
+    }}
   >
     {#snippet details()}
       <dl class="void-facts">
@@ -1637,9 +1631,8 @@
           <dd>{c.services.join(', ')}</dd>
         {/if}
       </dl>
-      <VoidRefundChoice bind:value={refund} />
     {/snippet}
-  </ConfirmDialog>
+  </SaleVoidDialog>
 {/if}
 
 <BookingDetailDrawer
@@ -1844,7 +1837,7 @@
   .warn {
     color: var(--color-danger-fg);
   }
-  /* Cancel-paid dialog: the facts (tickets, services) and the refund choice. */
+  /* Cancel-paid dialog: the facts (tickets, services). */
   .void-facts {
     display: grid;
     grid-template-columns: max-content 1fr;

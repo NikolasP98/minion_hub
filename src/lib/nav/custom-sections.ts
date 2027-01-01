@@ -83,11 +83,18 @@ export function reservedSectionSlugs(): ReadonlySet<string> {
   return reserved;
 }
 
+/** Behind a per-organization release switch and holding salaries: no alias, no page grant (spec 214). */
+const NOT_ALIASABLE = new Set(['/finances/result']);
+
 /** Static in-app screens an alias page may point at. */
 export function aliasableTargets(): { pattern: string; title: string }[] {
   const pub = new Set<string>(PUBLIC_ROUTE_PATTERNS);
   return SCREEN_DESIGN_MANIFEST.filter(
-    (r) => !r.pattern.includes('[') && !pub.has(r.pattern) && !NON_APP_TARGETS.test(r.pattern),
+    (r) =>
+      !r.pattern.includes('[') &&
+      !pub.has(r.pattern) &&
+      !NON_APP_TARGETS.test(r.pattern) &&
+      !NOT_ALIASABLE.has(r.pattern),
   ).map((r) => ({ pattern: r.pattern, title: r.title() }));
 }
 
@@ -227,9 +234,13 @@ export function moduleViewFloor(target: string): string | null {
   return best?.perm ?? null;
 }
 
+/** These pages have no "denied" slot: their load refuses the whole page, so a page grant alone cannot open them. */
+export const needsOverviewView = (target: string): boolean =>
+  moduleViewFloor(target) === 'overview:view';
+
 /** The module floor applies until spec 039 guards that module's reads itself. */
 export const floorApplies = (target: string): boolean =>
-  !(DATASET_ENFORCED as readonly string[]).includes(moduleOf(target));
+  needsOverviewView(target) || !(DATASET_ENFORCED as readonly string[]).includes(moduleOf(target));
 
 export function instanceAllowed(
   page: Pick<NavPage, 'id' | 'target'>,

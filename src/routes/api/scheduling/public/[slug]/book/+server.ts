@@ -1,8 +1,12 @@
+import { BookingClosedError } from '$server/scheduling/booking-closures';
+import * as m from '$lib/paraglide/messages';
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from '@sveltejs/kit';
 import { z } from 'zod';
 import { parseBody } from '$server/api/validate';
-import { publicBook } from '$server/services/scheduling-public.service';
+import { siteLeadBookingOrg } from '$server/auth/site-lead-intake';
+import { bookSiteSession, publicBook } from '$server/services/scheduling-public.service';
+import { throwIfStockBusy } from '../../../_errors';
 import { SlotUnavailableError } from '$server/services/scheduling-bookings.service';
 import { attributionSchema } from '$lib/doors/attribution';
 import { checkRateLimit } from '$server/auth/rate-limit';
@@ -34,6 +38,12 @@ const publicBookSchema = z.object({
 });
 
 /** Public, unauthenticated booking creation behind a scheduling-link slug. */
+const siteSessionSchema = z.strictObject({
+  eventTypeId: z.uuid(),
+  bookingRef: z.uuidv4(),
+  start: z.iso.datetime(),
+});
+
 export const POST: RequestHandler = async (event) => {
   const { params, request } = event;
   let ip = 'unknown';
@@ -48,8 +58,24 @@ export const POST: RequestHandler = async (event) => {
       'Too many booking attempts from this address — please wait a minute and try again.',
     );
   }
-  const b = await parseBody(request, publicBookSchema);
   try {
+    const siteOrg = siteLeadBookingOrg(request);
+    if (siteOrg) {
+      const input = await parseBody(request, siteSessionSchema);
+      const session = await bookSiteSession(
+        params.slug!,
+        siteOrg,
+        input.eventTypeId,
+        input.bookingRef,
+        input.start,
+      );
+      if (!session) throw error(404, 'link or service not found');
+      return json(
+        { ok: true, eventTypeId: session.eventTypeId, start: session.startTime.toISOString() },
+        { headers: { 'cache-control': 'no-store' } },
+      );
+    }
+    const b = await parseBody(request, publicBookSchema);
     const booking = await publicBook(params.slug!, {
       eventTypeId: b.eventTypeId,
       start: b.start,
@@ -62,7 +88,10 @@ export const POST: RequestHandler = async (event) => {
     if (!booking) throw error(404, 'link or service not found');
     return json({ ok: true, uid: booking.uid, status: booking.status });
   } catch (e) {
+    if (e instanceof BookingClosedError)
+      throw error(409, { message: m.sched_agenda_closed_client(), code: e.code });
     if (e instanceof SlotUnavailableError) throw error(409, 'slot unavailable');
+    throwIfStockBusy(e);
     throw e;
   }
 };

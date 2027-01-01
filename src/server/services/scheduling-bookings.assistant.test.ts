@@ -1,9 +1,11 @@
+import '$server/test-utils/stock-work-unit-boundary';
 import { beforeAll, beforeEach, afterAll, describe, expect, it, vi } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
 import { getTableConfig } from 'drizzle-orm/pg-core';
 import {
   schedBookings,
+  schedClosures,
   schedBookingStatusLog,
   schedEventTypes,
   schedEventTypeResources,
@@ -12,6 +14,7 @@ import {
   schedAvailability,
 } from '../db/pg-scheduling-schema';
 import { crmContacts } from '../db/pg-crm-schema';
+import { finProducts } from '../db/pg-finance-schema';
 import { hrEmployees, hrHolidays, hrLeaveRequests, hrSettings } from '../db/pg-hr-schema';
 import type { CoreCtx } from '../auth/core-ctx';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -39,15 +42,16 @@ vi.mock('./tag-links.service', () => ({
   getTagLinks: vi.fn(),
   getContactTagsBulk: vi.fn(),
 }));
-vi.mock('./scheduling.service', () => ({
+vi.mock('./scheduling.service', async (original) => ({
+  ...(await original<typeof import('./scheduling.service')>()),
   assertOrgEventKind: vi.fn(),
-  catalogPrice: vi.fn(),
 }));
 vi.mock('./custom-properties.service', () => ({
   putCustomPropertyValueInTx: vi.fn(),
 }));
 vi.mock('$server/events/emit', () => ({ emitHubEvent: effects.emit }));
 vi.mock('./stock-accruals.service', () => ({
+  planBookingAccrualSnapshotInTx: async () => [],
   accrueConsumption: effects.accrual,
   accrualSummaryForSources: vi.fn(),
   releaseAccruals: vi.fn(),
@@ -70,14 +74,15 @@ vi.mock('./crm-contact-ensure', () => ({
   ensureCrmContact: effects.ensureContact,
 }));
 vi.mock('./finance.service', () => ({
-  getFinSettings: vi.fn(),
+  getFinSettings: async () => ({ timezone: 'America/Lima' }),
 }));
 vi.mock('./pos/settings', () => ({
-  getPosCurrencyInTx: vi.fn(),
+  getPosCurrencyInTx: async () => null,
 }));
 vi.mock('./pos-accounts.logic', () => ({
   grantToday: vi.fn(),
 }));
+import { assistantBookingOptions } from './assistant-booking-options.service';
 import { getSlotsForEventType } from './scheduling-slots.service';
 import { POST } from '../../routes/api/gateway/actions/booking-create/+server';
 import { GET } from '../../routes/api/gateway/query/bookings/+server';
@@ -113,6 +118,7 @@ const input = {
 };
 const tables = [
   schedBookings,
+  schedClosures,
   schedBookingStatusLog,
   schedEventTypes,
   schedEventTypeResources,
@@ -120,6 +126,7 @@ const tables = [
   schedSchedules,
   schedAvailability,
   crmContacts,
+  finProducts,
   hrEmployees,
   hrHolidays,
   hrLeaveRequests,
@@ -150,8 +157,8 @@ beforeEach(async () => {
     [service, ctx.tenantId, 'Synthetic Service'],
   );
   await pg.query(
-    'INSERT INTO sched_event_type_resources(event_type_id,resource_id) VALUES ($1,$2)',
-    [service, resource],
+    'INSERT INTO sched_event_type_resources(event_type_id,resource_id,org_id) VALUES ($1,$2,$3)',
+    [service, resource, ctx.tenantId],
   );
   await pg.query(
     "INSERT INTO sched_schedules(id,org_id,resource_id,timezone) VALUES ('50000000-0000-4000-8000-000000000001',$1,$2,'America/Lima')",
@@ -232,7 +239,7 @@ function recordApiEvidence(name: string, result: unknown) {
   writeFileSync(path.join(directory, name + '.json'), JSON.stringify(result, null, 2) + '\n');
 }
 
-async function bookingRequest(confirm: boolean, at = start) {
+async function bookingRequest(confirm: boolean, at = start, confirmedClosureIds?: string[]) {
   try {
     const response = await POST({
       locals: {},
@@ -242,6 +249,7 @@ async function bookingRequest(confirm: boolean, at = start) {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           confirm,
+          confirmedClosureIds,
           eventTypeId: service,
           resourceId: resource,
           crmContactId: contact,
@@ -259,6 +267,39 @@ async function bookingRequest(confirm: boolean, at = start) {
 }
 
 describe('assistant Request/Response to persisted SQL booking flow', () => {
+  it('refuses a closed time on preview and confirmation even when the body carries a staff acknowledgement', async () => {
+    const id = '80000000-0000-4000-8000-000000000001';
+    await pg.query(
+      'INSERT INTO sched_closures(id,org_id,group_id,starts_at,ends_at,reason) VALUES ($1,$2,$1,$3,$4,$5)',
+      [
+        id,
+        ctx.tenantId,
+        start.toISOString(),
+        new Date(+start + 60 * 60_000).toISOString(),
+        'Training',
+      ],
+    );
+    const options = await assistantBookingOptions(ctx, {
+      eventTypeId: service,
+      resourceId: resource,
+      date: '2030-01-07',
+      limit: 100,
+    });
+    expect(options.slots.some(({ start: offered }) => offered === start.toISOString())).toBe(false);
+    expect(options.slots.length).toBeGreaterThan(0);
+
+    for (const confirm of [false, true]) {
+      expect(await bookingRequest(confirm, start, [id])).toEqual({
+        status: 409,
+        body: {
+          code: 'agenda_closed',
+          message: 'The agenda is closed at that time. Please choose another time.',
+        },
+      });
+    }
+    expect((await pg.query('SELECT id FROM sched_bookings')).rows).toEqual([]);
+  });
+
   it.each(['leave', 'holiday'] as const)(
     'previews without reservation, rejects competing %s hours, then books an open dated override',
     async (kind) => {
@@ -377,6 +418,23 @@ describe('C03 native shared slot preflight', () => {
       expect(effects.emit).not.toHaveBeenCalled();
       expect(effects.ensureContact).not.toHaveBeenCalled();
       expect(effects.accrual).not.toHaveBeenCalled();
+    },
+  );
+  it.each(['leave', 'holiday'] as const)(
+    'a %s evening that is already tomorrow in UTC is not offered, and booking it is refused',
+    async (kind) => {
+      await pg.exec("UPDATE sched_availability SET end_time='22:00'");
+      // 20:00 to 21:00 on 7 January in Lima.
+      const from = new Date('2030-01-08T01:00:00Z');
+      const to = new Date('2030-01-08T02:00:00Z');
+      const offered = async () =>
+        (await getSlotsForEventType(ctx, service, from, to))?.slots.map((s) => s.start);
+      expect(await offered()).toEqual([from]);
+      await seedDayOff(kind);
+      expect(await offered()).toEqual([]);
+      await expect(createBooking(ctx, { ...input, start: from })).rejects.toThrow(
+        'slot no longer available',
+      );
     },
   );
   it.each(['leave', 'holiday'] as const)(

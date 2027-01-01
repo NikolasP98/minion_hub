@@ -1,4 +1,5 @@
 import type { OrgKind } from '$lib/org-kind';
+import { customPagesEnabled, isCustomPagePath } from '$lib/custom-pages/availability';
 import {
   MODULE_MANIFEST,
   featureForPath,
@@ -72,6 +73,7 @@ export type RouteGuardContext = ModuleAvailabilityContext & {
  * Unmapped paths and unmanaged module ids always pass.
  */
 export function isAppRouteBlocked(canonicalPath: string, ctx: RouteGuardContext): boolean {
+  if (isCustomPagePath(canonicalPath) && !customPagesEnabled()) return true;
   const feature = featureForPath(canonicalPath);
   if (feature && ctx.features && !ctx.features.includes(feature)) return true;
   const match = resolveModuleForPath(canonicalPath);

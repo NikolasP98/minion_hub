@@ -11,6 +11,8 @@ export const NO_APP_MODULES = [
   'teamSettings',
   // Composes POS and Scheduling, so it inherits their Clinic requirement.
   'posAppointments',
+  // Inherits Clinic through Finances.
+  'susii',
 ] as const satisfies readonly ModuleId[];
 
 type AppId = keyof typeof APPS;

@@ -116,7 +116,10 @@
     { key: 'item', label: m.stock_col_item(), custom: true, accessor: (r) => r.itemName },
     {
       key: 'qty',
-      label: m.stock_col_qty(),
+      // The warehouse the quantity is for: the total in the items list can be higher.
+      get label() {
+        return data.lowStock[0]?.warehouseName ?? m.stock_col_qty();
+      },
       align: 'right',
       numeric: true,
       custom: true,

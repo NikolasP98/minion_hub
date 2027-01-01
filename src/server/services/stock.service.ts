@@ -1,13 +1,14 @@
 import { StaleWriteError, staleGuard, nextWriteTimestamp } from './errors';
-import { and, asc, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, getTableColumns, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { appModules } from '$server/db/pg-modules-schema';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { memoRequest } from '$server/db/request-memo';
 import { nextSerialId } from './naming-series';
-import { recordAudit } from './activity.service';
+import { recordAudit, recordAuditInTx } from './activity.service';
 import { lockNavigationPolicy } from './nav-policy-lock';
 import { registerNotifCandidateSource } from './notif.service';
+import { lowStockInTx } from './stock-low';
 import {
   consumeUnlockInTx,
   hasLockPolicyRow,
@@ -25,7 +26,12 @@ import {
 } from './stock-checkpoints';
 import { settleCheckpointBookingAccruals } from './stock-booking-settlement';
 import { issuedAtSaleOf, liveSaleMarkInTx } from './pos/sale-appointments';
+import { markIssueCancelledInTx } from './stock-shortage';
 import { emitHubEvent } from '$server/events/emit';
+import { stockReportBins } from '$server/db/pg-schema/stock-cost';
+import { listOperationalReversalLegs, rebuildOperationalBinsInTx } from './stock-cost-operational';
+import { StockDecimal, stockDecimal } from './stock-exact-decimal';
+import { exactStockStep } from './stock-cost-replay.logic';
 import {
   stkItems,
   stkWarehouses,
@@ -323,7 +329,7 @@ export async function removeComponent(ctx: CoreCtx, id: string, actor: Actor): P
 }
 
 export interface ItemSupplyInfo {
-  /** Unit cost actually paid on the most recent receipt, in the item's stock uom. */
+  /** Posted unit cost of the most recent uncancelled receipt, in stock UOM. */
   lastRestockCost: number;
   lastRestockAt: string;
   supplierName: string | null;
@@ -335,8 +341,8 @@ export interface ItemSupplyInfo {
  * use for procurement data.
  *
  * Last restock cost is DERIVED, never stored: `value_delta / qty_delta` of the
- * most recent POSITIVE ledger movement is the rate actually paid on that
- * receipt. (`valuation_rate` would be wrong here — it is the resulting moving
+ * most recent positive posted receipt movement is its acquisition snapshot.
+ * The historical cost comparison does not rewrite it. (`valuation_rate` would be wrong here — it is the resulting moving
  * average after the receipt, not what this delivery cost.) Storing it would be
  * a denormalised copy free to drift from the ledger.
  */
@@ -381,32 +387,53 @@ export function itemSupplyInfo(ctx: CoreCtx): Promise<Map<string, ItemSupplyInfo
 
 export interface ItemOnHandInfo {
   qtyOnHand: number;
-  /** Σ(bin.qty × bin.valuationRate) across warehouses — what's on hand is worth. */
+  /** Σ(bin.qty × bin.valuationRate) across warehouses — what's on hand is worth, as posted. */
   value: number;
+  /** The part of `qtyOnHand` outside the default warehouse, named per warehouse. */
+  elsewhere: { warehouse: string; qty: number }[];
 }
 
 /**
  * On-hand quantity + valuation per item, summed across every warehouse bin
  * (already in the item's stock uom — `stk_bins.qty` is never a
  * consumption-uom value) in one query. Feeds the items list's On-hand /
- * Value columns and low-stock indicator; kept out of `listItems` for the
- * same reason as `itemSupplyInfo` above.
+ * Value columns; kept out of `listItems` for the
+ * same reason as `itemSupplyInfo` above. `elsewhere` stays empty without a
+ * `defaultWarehouseId`.
  */
-export function itemOnHandInfo(ctx: CoreCtx): Promise<Map<string, ItemOnHandInfo>> {
+export function itemOnHandInfo(
+  ctx: CoreCtx,
+  defaultWarehouseId: string | null = null,
+): Promise<Map<string, ItemOnHandInfo>> {
   return withOrgCore(ctx, async (tx) => {
     const rows = await tx
       .select({
-        itemId: stkBins.itemId,
-        onHand: sql<string>`coalesce(sum(${stkBins.qty}), 0)`,
-        value: sql<string>`coalesce(sum(${stkBins.qty} * ${stkBins.valuationRate}), 0)`,
+        itemId: stockReportBins.itemId,
+        onHand: sql<string>`coalesce(sum(${stockReportBins.qty}), 0)`,
+        value: sql<string>`coalesce(sum(${stockReportBins.qty} * ${stockReportBins.valuationRate}), 0)`,
+        elsewhere: sql<ItemOnHandInfo['elsewhere']>`coalesce(
+          jsonb_agg(jsonb_build_object('warehouse', ${stkWarehouses.name}, 'qty', ${stockReportBins.qty})
+            order by ${stkWarehouses.name})
+          filter (where ${stockReportBins.qty} <> 0 and ${stockReportBins.warehouseId} <> ${defaultWarehouseId}::uuid),
+          '[]'::jsonb)`,
       })
-      .from(stkBins)
-      .where(eq(stkBins.orgId, ctx.tenantId))
-      .groupBy(stkBins.itemId);
+      .from(stockReportBins)
+      .innerJoin(stkWarehouses, eq(stkWarehouses.id, stockReportBins.warehouseId))
+      .where(eq(stockReportBins.orgId, ctx.tenantId))
+      .groupBy(stockReportBins.itemId);
     return new Map(
-      rows.map((r) => [r.itemId, { qtyOnHand: Number(r.onHand), value: Number(r.value) }]),
+      rows.map((r) => [
+        r.itemId,
+        { qtyOnHand: Number(r.onHand), value: Number(r.value), elsewhere: r.elsewhere },
+      ]),
     );
   });
+}
+
+/** Items at or below their reorder level, by the one rule in `lowStockInTx`. */
+export async function listLowStock(ctx: CoreCtx) {
+  const rows = await withOrgCore(ctx, (tx) => lowStockInTx(tx, ctx.tenantId));
+  return rows.map((r) => ({ ...r, qty: Number(r.qty), reorderLevel: Number(r.reorderLevel) }));
 }
 
 export interface ItemUomInfo {
@@ -422,19 +449,25 @@ export interface ItemUomInfo {
  *  only carry an itemId (the gateway `stock` query's `levels` mode). */
 export async function getItemUomInfo(ctx: CoreCtx, itemIds: string[]): Promise<ItemUomInfo[]> {
   if (!itemIds.length) return [];
-  const rows = await withOrgCore(ctx, (tx) =>
-    tx
-      .select({
-        itemId: stkItems.id,
-        uom: stkItems.uom,
-        consumptionUom: stkItems.consumptionUom,
-        unitsPerStockUom: stkItems.unitsPerStockUom,
-        subunitsPerStockUom: stkItems.subunitsPerStockUom,
-        diagramEnabled: stkItems.diagramEnabled,
-      })
-      .from(stkItems)
-      .where(and(eq(stkItems.orgId, ctx.tenantId), inArray(stkItems.id, itemIds))),
-  );
+  return withOrgCore(ctx, (tx) => getItemUomInfoInTx(tx, ctx, itemIds));
+}
+
+export async function getItemUomInfoInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  itemIds: string[],
+): Promise<ItemUomInfo[]> {
+  const rows = await tx
+    .select({
+      itemId: stkItems.id,
+      uom: stkItems.uom,
+      consumptionUom: stkItems.consumptionUom,
+      unitsPerStockUom: stkItems.unitsPerStockUom,
+      subunitsPerStockUom: stkItems.subunitsPerStockUom,
+      diagramEnabled: stkItems.diagramEnabled,
+    })
+    .from(stkItems)
+    .where(and(eq(stkItems.orgId, ctx.tenantId), inArray(stkItems.id, itemIds)));
   return rows.map((r) => ({
     ...r,
     unitsPerStockUom: r.unitsPerStockUom == null ? null : Number(r.unitsPerStockUom),
@@ -448,17 +481,23 @@ export type NewItemInput = Omit<
 >;
 
 export async function createItem(ctx: CoreCtx, input: NewItemInput): Promise<StkItem> {
+  return withOrgCore(ctx, (tx) => createItemInTx(tx, ctx, input));
+}
+
+export async function createItemInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  input: NewItemInput,
+): Promise<StkItem> {
   const err = validateItemUomConfig({
     consumptionUom: input.consumptionUom ?? null,
     unitsPerStockUom: input.unitsPerStockUom == null ? null : Number(input.unitsPerStockUom),
   });
   if (err) throw new StockError(err, 'invalid_uom_config');
-  const [row] = await withOrgCore(ctx, (tx) =>
-    tx
-      .insert(stkItems)
-      .values({ ...input, orgId: ctx.tenantId })
-      .returning(),
-  );
+  const [row] = await tx
+    .insert(stkItems)
+    .values({ ...input, orgId: ctx.tenantId })
+    .returning();
   return row;
 }
 
@@ -572,12 +611,17 @@ export async function updateWarehouse(
       if (wouldCreateCycle(all, id, rest.parentId))
         throw new StockError('would create a cycle in the warehouse tree', 'cycle');
     }
+    const [cur] = await tx
+      .select({ isDefault: stkWarehouses.isDefault, archivedAt: stkWarehouses.archivedAt })
+      .from(stkWarehouses)
+      .where(and(eq(stkWarehouses.id, id), eq(stkWarehouses.orgId, ctx.tenantId)));
+    if (!cur) return null;
+    if (rest.isDefault === true && (archived ?? cur.archivedAt != null))
+      throw new StockError(
+        'an archived warehouse cannot be the default. Restore it first.',
+        'warehouse_archived',
+      );
     if (archived === true) {
-      const [cur] = await tx
-        .select({ isDefault: stkWarehouses.isDefault })
-        .from(stkWarehouses)
-        .where(and(eq(stkWarehouses.id, id), eq(stkWarehouses.orgId, ctx.tenantId)));
-      if (!cur) return null;
       if (cur.isDefault)
         throw new StockError('cannot archive the default warehouse', 'default_warehouse');
       const [stock] = await tx
@@ -753,7 +797,8 @@ export interface SubmitEntryOptions extends StockPostingOptions {
 export async function lockStockWrite(tx: CoreTx, ctx: CoreCtx): Promise<StockWriteGuard> {
   const orgId = ctx.tenantId.toLowerCase();
   await tx.execute(
-    sql`select pg_advisory_xact_lock(hashtextextended('minion:stock-write:v1:' || ${orgId}::text, 0))`,
+    sql`select set_config('app.stk_cost_projection_v3', ${orgId}, true)
+      from (select pg_advisory_xact_lock(hashtextextended('minion:stock-write:v1:' || ${orgId}::text, 0))) gate`,
   );
   await lockNavigationPolicy(tx, ctx.tenantId);
   const guard = {} as StockWriteGuard;
@@ -823,6 +868,8 @@ async function legBins(
   if (missing.length) {
     const extra = await lockBinsInTx(tx, ctx, guard, missing.map(parse));
     for (const [k, v] of extra.states) provided.states.set(k, v);
+    const own = lockedExactBins.get(provided.states);
+    for (const [k, v] of lockedExactBins.get(extra.states) ?? []) own?.set(k, v);
   }
   return provided.states;
 }
@@ -941,24 +988,37 @@ export async function updateEntry(
 
 export async function deleteEntry(ctx: CoreCtx, id: string): Promise<boolean> {
   return withOrgCore(ctx, async (tx) => {
-    await lockStockWrite(tx, ctx);
-    const [cur] = await tx
-      .select({ status: stkEntries.status })
-      .from(stkEntries)
-      .where(and(eq(stkEntries.id, id), eq(stkEntries.orgId, ctx.tenantId)))
-      .for('update');
-    if (!cur) return false;
-    if (cur.status !== 'draft')
-      throw new StockError('only draft entries can be deleted', 'not_draft');
-    await tx.delete(stkEntryLines).where(eq(stkEntryLines.entryId, id));
-    await tx.delete(stkEntries).where(eq(stkEntries.id, id));
-    return true;
+    return deleteDraftEntryInTx(tx, ctx, await lockStockWrite(tx, ctx), id);
   });
+}
+
+export async function deleteDraftEntryInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  guard: StockWriteGuard,
+  id: string,
+): Promise<boolean> {
+  assertStockWriteGuard(tx, ctx, guard);
+  const [cur] = await tx
+    .select({ status: stkEntries.status })
+    .from(stkEntries)
+    .where(and(eq(stkEntries.id, id), eq(stkEntries.orgId, ctx.tenantId)))
+    .for('update');
+  if (!cur) return false;
+  if (cur.status !== 'draft')
+    throw new StockError('only draft entries can be deleted', 'not_draft');
+  await tx.delete(stkEntryLines).where(eq(stkEntryLines.entryId, id));
+  await tx.delete(stkEntries).where(eq(stkEntries.id, id));
+  return true;
 }
 
 // ── submit / cancel — the core invariant ────────────────────────────────────
 
 type BinRow = { qty: string; valuationRate: string };
+
+type ExactBinState = { qty: string; rate: string; touched: boolean };
+const lockedExactBins = new WeakMap<Map<string, BinState>, Map<string, ExactBinState>>();
+const exactResidualFloor = stockDecimal('0.005');
 
 async function lockBins(
   tx: CoreTx,
@@ -966,6 +1026,8 @@ async function lockBins(
   keys: Iterable<string>,
 ): Promise<Map<string, BinState>> {
   const out = new Map<string, BinState>();
+  const exact = new Map<string, ExactBinState>();
+  lockedExactBins.set(out, exact);
   for (const key of [...new Set(keys)].sort()) {
     const [itemId, warehouseId] = key.split(':');
     const [row] = (await tx
@@ -983,6 +1045,11 @@ async function lockBins(
       key,
       row ? { qty: Number(row.qty), rate: Number(row.valuationRate) } : { ...EMPTY_BIN },
     );
+    exact.set(key, {
+      qty: String(row?.qty ?? '0'),
+      rate: String(row?.valuationRate ?? '0'),
+      touched: false,
+    });
   }
   return out;
 }
@@ -997,6 +1064,47 @@ function withResidual(
   return [row, { ...row, qtyDelta: '0', valueDelta: String(-residual) }];
 }
 
+function appendExactLeg(
+  bins: Map<string, BinState>,
+  key: string,
+  row: typeof stkLedger.$inferInsert,
+  qd: StockDecimal,
+  vd: StockDecimal,
+): Array<typeof stkLedger.$inferInsert> {
+  const snapshot = lockedExactBins.get(bins);
+  const before = snapshot?.get(key);
+  if (!snapshot || !before)
+    throw new StockError('exact stock basis missing', 'cost_projection_conflict');
+  const qty = stockDecimal(before.qty),
+    rate = stockDecimal(before.rate);
+  if (qty.plus(qd).sign < 0)
+    throw new StockError('insufficient stock for exact movement', 'negative_stock');
+  const next = exactStockStep(qty, rate, qd, vd);
+  const text = (v: StockDecimal) => {
+    const plain = v.toString();
+    if (plain.length > 96)
+      throw new StockError(
+        'movement outside exact stock precision domain',
+        'cost_projection_conflict',
+      );
+    return plain;
+  };
+  snapshot.set(key, { qty: text(next.qty), rate: text(next.rate), touched: true });
+  // Preserve the existing advisory-lock map API used by correction/POS callers.
+  // No Number below is persisted or used to price a cost-managed leg.
+  bins.set(key, { qty: Number(text(next.qty)), rate: Number(text(next.rate)) });
+  const movement = {
+    ...row,
+    qtyDelta: text(qd),
+    qtyAfter: text(next.qty),
+    valueDelta: text(vd),
+    valuationRate: text(next.rate),
+  };
+  return next.residual.abs().compare(exactResidualFloor) <= 0
+    ? [movement]
+    : [movement, { ...movement, qtyDelta: '0', valueDelta: text(next.residual.neg()) }];
+}
+
 async function writeBins(
   tx: CoreTx,
   orgId: string,
@@ -1007,12 +1115,16 @@ async function writeBins(
   for (const [key, bin] of bins) {
     if (wanted && !wanted.has(key)) continue;
     const [itemId, warehouseId] = key.split(':');
+    const exact = lockedExactBins.get(bins)?.get(key);
+    const values = exact?.touched
+      ? { qty: exact.qty, valuationRate: exact.rate }
+      : { qty: String(bin.qty), valuationRate: String(bin.rate) };
     await tx
       .insert(stkBins)
-      .values({ orgId, itemId, warehouseId, qty: String(bin.qty), valuationRate: String(bin.rate) })
+      .values({ orgId, itemId, warehouseId, ...values })
       .onConflictDoUpdate({
         target: [stkBins.orgId, stkBins.itemId, stkBins.warehouseId],
-        set: { qty: String(bin.qty), valuationRate: String(bin.rate), updatedAt: new Date() },
+        set: { ...values, updatedAt: new Date() },
       });
   }
 }
@@ -1119,7 +1231,12 @@ export async function submitEntryInTx(
 
   const itemIds = [...new Set(lines.map((l) => l.itemId))];
   const items = await tx
-    .select({ id: stkItems.id, code: stkItems.code, name: stkItems.name })
+    .select({
+      id: stkItems.id,
+      code: stkItems.code,
+      name: stkItems.name,
+      costManaged: sql<boolean>`exists (select from stk_cost_active_items c where c.org_id=${orgId} and c.item_id=${stkItems.id})`,
+    })
     .from(stkItems)
     .where(and(eq(stkItems.orgId, orgId), inArray(stkItems.id, itemIds)));
   const itemIdSet = new Set(items.map((i) => i.id));
@@ -1163,6 +1280,11 @@ export async function submitEntryInTx(
     }
   }
   if (type === 'exchange') {
+    if (items.some((item) => item.costManaged))
+      throw new StockError(
+        'exchange with a restated item is not supported',
+        'cost_projection_conflict',
+      );
     const code = validateExchange(lineLikes, entry.partyId);
     if (code) throw new StockError(code.replaceAll('_', ' '), code);
   }
@@ -1217,11 +1339,13 @@ export async function submitEntryInTx(
   if (options.postedAt) await assertPostedAtAdmissible(tx, orgId, options.postedAt, binKeys);
   const ledgerInserts: Array<typeof stkLedger.$inferInsert> = [];
   const skips: StockCheckpointSkip[] = [];
+  const sourceLine = new Map(lines.map((l) => [l.id, l]));
   /** Posts one line's legs into binMap/ledgerInserts; returns Σ valueDelta. */
   const postLine = (l: (typeof lineLikes)[number]): number => {
     let lineValue = 0;
     const legs = expandLine(type, l);
     let carryRate: number | null = null; // transfer: the out-leg's rateUsed feeds the in-leg
+    let exactCarry: StockDecimal | undefined;
     for (const leg of legs) {
       const key = binKey(l.itemId, leg.warehouseId);
       const checkpoint = checkpoints?.get(key);
@@ -1240,6 +1364,47 @@ export async function submitEntryInTx(
         continue;
       }
       const bin = binMap.get(key)!;
+      if (itemMap.get(l.itemId)?.costManaged) {
+        const binExact = lockedExactBins.get(binMap)?.get(key);
+        const line = sourceLine.get(l.id)!;
+        if (!binExact)
+          throw new StockError('exact stock basis missing', 'cost_projection_conflict');
+        const qty = stockDecimal(line.qty);
+        const qd = leg.qtyDelta < 0 ? qty.neg() : qty;
+        if (type === 'transfer' && qd.sign > 0 && !exactCarry)
+          throw new StockError('unpaired restated transfer leg', 'cost_projection_conflict');
+        const binRate = stockDecimal(binExact.rate);
+        const used =
+          qd.sign < 0
+            ? binRate
+            : type === 'transfer'
+              ? exactCarry!
+              : line.rate === null
+                ? binRate
+                : stockDecimal(line.rate);
+        if (type === 'transfer' && qd.sign < 0) exactCarry = used;
+        const vd = qd.times(used);
+        ledgerInserts.push(
+          ...appendExactLeg(
+            binMap,
+            key,
+            {
+              orgId,
+              itemId: l.itemId,
+              warehouseId: leg.warehouseId,
+              entryId: id,
+              qtyDelta: '0',
+              qtyAfter: '0',
+              valuationRate: '0',
+              valueDelta: '0',
+              ...(options.postedAt ? { postedAt: options.postedAt } : {}),
+            },
+            qd,
+            vd,
+          ),
+        );
+        continue;
+      }
       const rate = leg.rate ?? carryRate;
       if (leg.qtyDelta < 0 && !ALLOW_NEGATIVE_STOCK_V1 && wouldGoNegative(bin, leg.qtyDelta)) {
         const item = itemMap.get(l.itemId);
@@ -1253,6 +1418,7 @@ export async function submitEntryInTx(
       const { valueDelta, rateUsed } = computeLegValue(bin, leg.qtyDelta, rate);
       const { residual, ...next } = applyLedgerDelta(bin, leg.qtyDelta, valueDelta);
       binMap.set(key, next);
+      lockedExactBins.get(binMap)?.delete(key);
       lineValue += valueDelta;
       if (type === 'transfer' && leg.qtyDelta < 0) carryRate = rateUsed;
       ledgerInserts.push(
@@ -1416,11 +1582,7 @@ export async function cancelEntryInTx(
   }
 
   // Posting order: a residual row is reversed after the movement it corrected.
-  const origRows = await tx
-    .select()
-    .from(stkLedger)
-    .where(and(eq(stkLedger.entryId, id), eq(stkLedger.orgId, orgId)))
-    .orderBy(asc(stkLedger.id));
+  const origRows = await listOperationalReversalLegs(tx, orgId, id);
   if (!origRows.length) {
     const [priorSkip] = entry.physicalAt
       ? await tx
@@ -1459,24 +1621,48 @@ export async function cancelEntryInTx(
   const skips: StockCheckpointSkip[] = [];
   for (const r of origRows) {
     const key = binKey(r.itemId, r.warehouseId);
-    const qtyDelta = -Number(r.qtyDelta);
+    const qd = r.costManaged ? stockDecimal(r.qtyDelta).neg() : null;
+    const legacyQty = qd ? null : -Number(r.qtyDelta);
     const checkpoint = checkpoints?.get(key);
     if (originalTime && checkpoint) {
       // The residual paired with an absorbed movement must not post on its own.
-      if (qtyDelta !== 0)
+      if (qd ? qd.sign !== 0 : legacyQty !== 0)
         skips.push({
           orgId,
           entryId: id,
           countLineId: checkpoint.countLineId,
           itemId: r.itemId,
           warehouseId: r.warehouseId,
-          qtyDelta: String(qtyDelta),
+          qtyDelta: qd?.toString() ?? String(legacyQty),
           phase: 'cancel',
           physicalAt: originalTime,
         });
       continue;
     }
+    if (qd) {
+      ledgerInserts.push(
+        ...appendExactLeg(
+          binMap,
+          key,
+          {
+            orgId,
+            itemId: r.itemId,
+            warehouseId: r.warehouseId,
+            entryId: id,
+            qtyDelta: '0',
+            qtyAfter: '0',
+            valuationRate: '0',
+            valueDelta: '0',
+            ...(options.postedAt ? { postedAt: options.postedAt } : {}),
+          },
+          qd,
+          stockDecimal(r.valueDelta).neg(),
+        ),
+      );
+      continue;
+    }
     const bin = binMap.get(key)!;
+    const qtyDelta = legacyQty!;
     const valueDelta = -Number(r.valueDelta);
     if (qtyDelta < 0 && !ALLOW_NEGATIVE_STOCK_V1 && wouldGoNegative(bin, qtyDelta)) {
       throw new StockError(
@@ -1486,6 +1672,7 @@ export async function cancelEntryInTx(
     }
     const { residual, ...next } = applyLedgerDelta(bin, qtyDelta, valueDelta);
     binMap.set(key, next);
+    lockedExactBins.get(binMap)?.delete(key);
     ledgerInserts.push(
       ...withResidual(
         {
@@ -1538,23 +1725,26 @@ export async function cancelEntryInTx(
           eq(stkAccruals.realizedEntryId, id),
         ),
       );
+    if (UUID_RE.test(source.sourceId)) await markIssueCancelledInTx(tx, orgId, source.sourceId, id);
   }
   return updated;
 }
 
 // ── Queries: bins + ledger ───────────────────────────────────────────────────
 
+/** Stock figures as posted. Only a form that prices new movements asks for the `operational` rate. */
 export function getBins(
   ctx: CoreCtx,
-  filters: { itemId?: string; warehouseId?: string } = {},
+  filters: { itemId?: string; warehouseId?: string; basis?: 'operational' } = {},
 ): Promise<StkBin[]> {
   return withOrgCore(ctx, (tx) => {
-    const conds = [eq(stkBins.orgId, ctx.tenantId)];
-    if (filters.itemId) conds.push(eq(stkBins.itemId, filters.itemId));
-    if (filters.warehouseId) conds.push(eq(stkBins.warehouseId, filters.warehouseId));
+    const bins = filters.basis ? stkBins : stockReportBins;
+    const conds = [eq(bins.orgId, ctx.tenantId)];
+    if (filters.itemId) conds.push(eq(bins.itemId, filters.itemId));
+    if (filters.warehouseId) conds.push(eq(bins.warehouseId, filters.warehouseId));
     return tx
       .select()
-      .from(stkBins)
+      .from(bins)
       .where(and(...conds));
   });
 }
@@ -1579,7 +1769,7 @@ export function ledgerValueGaps(ctx: CoreCtx): Promise<LedgerValueGap[]> {
     const org = ctx.tenantId;
     const rows = (await tx.execute(sql`
       with sums as (
-        select item_id, warehouse_id, sum(value_delta) v from stk_ledger
+        select item_id, warehouse_id, sum(value_delta) v from stk_cost_ledger_v1
          where org_id = ${org} group by 1, 2
       ), gaps as (
         select coalesce(s.item_id, b.item_id) item_id, coalesce(s.warehouse_id, b.warehouse_id) warehouse_id,
@@ -1594,7 +1784,7 @@ export function ledgerValueGaps(ctx: CoreCtx): Promise<LedgerValueGap[]> {
                sum(l.value_delta) over (partition by l.item_id, l.warehouse_id order by l.id)
                  - l.qty_after * l.valuation_rate d,
                lead(l.entry_id) over (partition by l.item_id, l.warehouse_id order by l.id) next_entry
-          from stk_ledger l join bad o on o.item_id = l.item_id and o.warehouse_id = l.warehouse_id
+          from stk_cost_ledger_v1 l join bad o on o.item_id = l.item_id and o.warehouse_id = l.warehouse_id
          where l.org_id = ${org}
       ), first_off as (
         -- Judge an entry on its LAST row for the bin: between a movement and its own
@@ -1699,9 +1889,13 @@ export async function rebuildBins(ctx: CoreCtx, itemId?: string): Promise<Rebuil
     const conds = [eq(stkLedger.orgId, orgId)];
     if (itemId) conds.push(eq(stkLedger.itemId, itemId));
     const rows = await tx
-      .select()
+      .select({
+        ...getTableColumns(stkLedger),
+        corrected: sql<boolean>`exists (select from stk_cost_active_items c where c.org_id=${orgId})`,
+      })
       .from(stkLedger)
       .where(and(...conds));
+    if (rows[0]?.corrected) return rebuildOperationalBinsInTx(tx, orgId, itemId);
 
     const replay: LedgerReplayRow[] = rows.map((r) => ({
       itemId: r.itemId,
@@ -1741,17 +1935,16 @@ export async function rebuildBins(ctx: CoreCtx, itemId?: string): Promise<Rebuil
 // ponytail ceiling: a bin alerts once and stays claimed even if it recovers
 // above reorder_level and dips again; re-arming needs a recovery marker or a
 // ledger scan, add if someone hits it.
-registerNotifCandidateSource('stk_reorder', async (tx, orgId) => {
-  const rows = (await tx.execute(sql`
-    select b.item_id || ':' || b.warehouse_id as id, i.code as item_code, i.name as item_name,
-           w.name as warehouse_name, b.qty, i.reorder_level
-    from stk_bins b
-    join stk_items i on i.id = b.item_id and i.org_id = b.org_id
-    join stk_warehouses w on w.id = b.warehouse_id and w.org_id = b.org_id
-    where b.org_id = ${orgId} and i.reorder_level is not null and b.qty <= i.reorder_level
-  `)) as unknown as Array<Record<string, unknown>>;
-  return rows;
-});
+registerNotifCandidateSource('stk_reorder', async (tx, orgId) =>
+  (await lowStockInTx(tx, orgId)).map((r) => ({
+    id: `${r.itemId}:${r.warehouseId}`,
+    item_code: r.itemCode,
+    item_name: r.itemName,
+    warehouse_name: r.warehouseName,
+    qty: r.qty,
+    reorder_level: r.reorderLevel,
+  })),
+);
 
 // ── Consumption map (P5.1) — fin_product → stk_items consumed per unit ─────
 
@@ -1776,39 +1969,45 @@ export function listConsumption(
   ctx: CoreCtx,
   filters: { finProductId?: string; itemId?: string } = {},
 ): Promise<ConsumptionRow[]> {
-  return withOrgCore(ctx, async (tx) => {
-    const conds = [eq(stkConsumption.orgId, ctx.tenantId)];
-    if (filters.finProductId) conds.push(eq(stkConsumption.finProductId, filters.finProductId));
-    if (filters.itemId) conds.push(eq(stkConsumption.itemId, filters.itemId));
-    const rows = await tx
-      .select({
-        id: stkConsumption.id,
-        finProductId: stkConsumption.finProductId,
-        productName: finProducts.name,
-        productCode: finProducts.code,
-        itemId: stkConsumption.itemId,
-        itemName: stkItems.name,
-        itemCode: stkItems.code,
-        uom: stkItems.uom,
-        consumptionUom: stkItems.consumptionUom,
-        unitsPerStockUom: stkItems.unitsPerStockUom,
-        subunitsPerStockUom: stkItems.subunitsPerStockUom,
-        diagramEnabled: stkItems.diagramEnabled,
-        qtyPerUnit: stkConsumption.qtyPerUnit,
-        note: stkConsumption.note,
-      })
-      .from(stkConsumption)
-      .innerJoin(finProducts, eq(finProducts.id, stkConsumption.finProductId))
-      .innerJoin(stkItems, eq(stkItems.id, stkConsumption.itemId))
-      .where(and(...conds))
-      .orderBy(asc(finProducts.name), asc(stkItems.name));
-    return rows.map((r) => ({
-      ...r,
-      qtyPerUnit: Number(r.qtyPerUnit),
-      unitsPerStockUom: r.unitsPerStockUom == null ? null : Number(r.unitsPerStockUom),
-      subunitsPerStockUom: r.subunitsPerStockUom == null ? null : Number(r.subunitsPerStockUom),
-    }));
-  });
+  return withOrgCore(ctx, (tx) => listConsumptionInTx(tx, ctx, filters));
+}
+
+export async function listConsumptionInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  filters: { finProductId?: string; itemId?: string },
+): Promise<ConsumptionRow[]> {
+  const conds = [eq(stkConsumption.orgId, ctx.tenantId)];
+  if (filters.finProductId) conds.push(eq(stkConsumption.finProductId, filters.finProductId));
+  if (filters.itemId) conds.push(eq(stkConsumption.itemId, filters.itemId));
+  const rows = await tx
+    .select({
+      id: stkConsumption.id,
+      finProductId: stkConsumption.finProductId,
+      productName: finProducts.name,
+      productCode: finProducts.code,
+      itemId: stkConsumption.itemId,
+      itemName: stkItems.name,
+      itemCode: stkItems.code,
+      uom: stkItems.uom,
+      consumptionUom: stkItems.consumptionUom,
+      unitsPerStockUom: stkItems.unitsPerStockUom,
+      subunitsPerStockUom: stkItems.subunitsPerStockUom,
+      diagramEnabled: stkItems.diagramEnabled,
+      qtyPerUnit: stkConsumption.qtyPerUnit,
+      note: stkConsumption.note,
+    })
+    .from(stkConsumption)
+    .innerJoin(finProducts, eq(finProducts.id, stkConsumption.finProductId))
+    .innerJoin(stkItems, eq(stkItems.id, stkConsumption.itemId))
+    .where(and(...conds))
+    .orderBy(asc(finProducts.name), asc(stkItems.name));
+  return rows.map((r) => ({
+    ...r,
+    qtyPerUnit: Number(r.qtyPerUnit),
+    unitsPerStockUom: r.unitsPerStockUom == null ? null : Number(r.unitsPerStockUom),
+    subunitsPerStockUom: r.subunitsPerStockUom == null ? null : Number(r.subunitsPerStockUom),
+  }));
 }
 
 /** Read a single mapping row by id (PATCH route needs the (finProductId, itemId)
@@ -1834,64 +2033,75 @@ export interface SetConsumptionInput {
  *  real stock item (not a service-only / non-stock row) and the fin_product
  *  belongs to this org — both are soft refs (no DB FK to fin_products), so
  *  this is the only place that catches a typo'd id. Logs the old→new
- *  qty_per_unit to doc_audit_log (best-effort, own tx — same convention as
- *  submitEntry/cancelEntry above); a no-op change (e.g. only `note` patched)
- *  emits nothing, per recordAudit's own empty-changes guard. */
+ *  qty_per_unit to doc_audit_log in the same transaction: a failed audit entry
+ *  refuses the save. A no-op change (e.g. only `note` patched) emits nothing, per recordAuditInTx's own empty-changes guard. */
 export async function setConsumption(
   ctx: CoreCtx,
   input: SetConsumptionInput,
   actor: Actor,
 ): Promise<StkConsumption> {
+  return withOrgCore(ctx, async (tx) =>
+    setConsumptionInTx(tx, ctx, await lockStockWrite(tx, ctx), input, actor),
+  );
+}
+
+/** `setConsumption` inside the caller's transaction, so a catalog save keeps its whole recipe or none. */
+export async function setConsumptionInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  guard: StockWriteGuard,
+  input: SetConsumptionInput,
+  actor: Actor,
+): Promise<StkConsumption> {
+  assertStockWriteGuard(tx, ctx, guard);
   if (!(Number.isFinite(input.qtyPerUnit) && input.qtyPerUnit >= 0))
     throw new StockError('qtyPerUnit must be >= 0', 'invalid_qty');
-  const { row, oldQtyPerUnit } = await withOrgCore(ctx, async (tx) => {
-    await lockStockWrite(tx, ctx);
-    const [item] = await tx
-      .select({ id: stkItems.id, isStockItem: stkItems.isStockItem })
-      .from(stkItems)
-      .where(and(eq(stkItems.id, input.itemId), eq(stkItems.orgId, ctx.tenantId)));
-    if (!item) throw new StockError('item not found', 'item_not_found');
-    if (!item.isStockItem) throw new StockError('item is not a stock item', 'not_stock_item');
+  const [item] = await tx
+    .select({ id: stkItems.id, isStockItem: stkItems.isStockItem })
+    .from(stkItems)
+    .where(and(eq(stkItems.id, input.itemId), eq(stkItems.orgId, ctx.tenantId)));
+  if (!item) throw new StockError('item not found', 'item_not_found');
+  if (!item.isStockItem) throw new StockError('item is not a stock item', 'not_stock_item');
 
-    const [product] = await tx
-      .select({ id: finProducts.id })
-      .from(finProducts)
-      .where(and(eq(finProducts.id, input.finProductId), eq(finProducts.orgId, ctx.tenantId)));
-    if (!product) throw new StockError('fin product not found', 'product_not_found');
+  const [product] = await tx
+    .select({ id: finProducts.id })
+    .from(finProducts)
+    .where(and(eq(finProducts.id, input.finProductId), eq(finProducts.orgId, ctx.tenantId)));
+  if (!product) throw new StockError('fin product not found', 'product_not_found');
 
-    const [existing] = await tx
-      .select({ qtyPerUnit: stkConsumption.qtyPerUnit })
-      .from(stkConsumption)
-      .where(
-        and(
-          eq(stkConsumption.orgId, ctx.tenantId),
-          eq(stkConsumption.finProductId, input.finProductId),
-          eq(stkConsumption.itemId, input.itemId),
-        ),
-      );
+  const [existing] = await tx
+    .select({ qtyPerUnit: stkConsumption.qtyPerUnit })
+    .from(stkConsumption)
+    .where(
+      and(
+        eq(stkConsumption.orgId, ctx.tenantId),
+        eq(stkConsumption.finProductId, input.finProductId),
+        eq(stkConsumption.itemId, input.itemId),
+      ),
+    );
 
-    const [row] = await tx
-      .insert(stkConsumption)
-      .values({
-        orgId: ctx.tenantId,
-        finProductId: input.finProductId,
-        itemId: input.itemId,
+  const [row] = await tx
+    .insert(stkConsumption)
+    .values({
+      orgId: ctx.tenantId,
+      finProductId: input.finProductId,
+      itemId: input.itemId,
+      qtyPerUnit: String(input.qtyPerUnit),
+      note: input.note ?? null,
+    })
+    .onConflictDoUpdate({
+      target: [stkConsumption.orgId, stkConsumption.finProductId, stkConsumption.itemId],
+      set: {
         qtyPerUnit: String(input.qtyPerUnit),
         note: input.note ?? null,
-      })
-      .onConflictDoUpdate({
-        target: [stkConsumption.orgId, stkConsumption.finProductId, stkConsumption.itemId],
-        set: {
-          qtyPerUnit: String(input.qtyPerUnit),
-          note: input.note ?? null,
-          updatedAt: new Date(),
-        },
-      })
-      .returning();
-    return { row, oldQtyPerUnit: existing ? Number(existing.qtyPerUnit) : null };
-  });
+        updatedAt: new Date(),
+      },
+    })
+    .returning();
 
-  await recordAudit(ctx, {
+  const oldQtyPerUnit = existing ? Number(existing.qtyPerUnit) : null;
+
+  await recordAuditInTx(tx, ctx, {
     refType: 'stk_consumption',
     refId: row.id,
     op: oldQtyPerUnit == null ? 'create' : 'update',
@@ -1912,14 +2122,23 @@ export async function setConsumption(
 }
 
 export async function deleteConsumption(ctx: CoreCtx, id: string): Promise<boolean> {
-  return withOrgCore(ctx, async (tx) => {
-    await lockStockWrite(tx, ctx);
-    const res = await tx
-      .delete(stkConsumption)
-      .where(and(eq(stkConsumption.id, id), eq(stkConsumption.orgId, ctx.tenantId)))
-      .returning({ id: stkConsumption.id });
-    return res.length > 0;
-  });
+  return withOrgCore(ctx, async (tx) =>
+    deleteConsumptionInTx(tx, ctx, await lockStockWrite(tx, ctx), id),
+  );
+}
+
+export async function deleteConsumptionInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  guard: StockWriteGuard,
+  id: string,
+): Promise<boolean> {
+  assertStockWriteGuard(tx, ctx, guard);
+  const res = await tx
+    .delete(stkConsumption)
+    .where(and(eq(stkConsumption.id, id), eq(stkConsumption.orgId, ctx.tenantId)))
+    .returning({ id: stkConsumption.id });
+  return res.length > 0;
 }
 
 // ── Invoice ↔ stock interconnect (P5.1) ──────────────────────────────────────

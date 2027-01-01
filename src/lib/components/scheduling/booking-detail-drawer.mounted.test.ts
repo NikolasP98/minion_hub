@@ -9,7 +9,8 @@
  *      B's detail;
  *   3. completing a visit hands the dialog only its live members.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { tick } from 'svelte';
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
 
 vi.mock('$app/state', async (original) => {
@@ -17,6 +18,7 @@ vi.mock('$app/state', async (original) => {
   const { reactivePage } = await import('./__fixtures__/reactive-page.svelte');
   return { ...actual, page: reactivePage({ ...actual.page }) };
 });
+const { page } = await import('$app/state');
 const { default: BookingDetailDrawer } = await import('./BookingDetailDrawer.svelte');
 
 const TZ = 'America/Lima';
@@ -202,20 +204,70 @@ describe('BookingDetailDrawer acts on the booking it shows (spec 116 FR-008)', (
     // Confirming completes that member only, echoing the revision it was shown.
     const posted: unknown[] = [];
     net.writeReply = (method, url, body) => {
-      if (method === 'POST' && url.endsWith('/complete')) posted.push([url, body]);
-      return undefined;
+      posted.push([url, body]);
+      return Response.json({
+        ok: true,
+        entryId: null,
+        stockWarning: { code: 'negative_stock', message: 'not enough vials' },
+      });
     };
     const dialog = await view.findByRole('dialog', { name: 'Complete appointment' });
     const confirm = within(dialog).getByRole('button', { name: 'Mark completed' });
     await waitFor(() => expect(confirm.hasAttribute('disabled')).toBe(false));
     await fireEvent.click(confirm);
-    await waitFor(() => expect(posted).toHaveLength(1));
+    await waitFor(() =>
+      expect(view.queryByRole('dialog', { name: 'Complete appointment' })).toBeNull(),
+    );
+    // The whole visit is that one request: no visit-wide status call after it.
     expect(posted).toEqual([
       [
         '/api/scheduling/bookings/V1/complete',
         expect.objectContaining({ completionRevision: 'c1.rev' }),
       ],
     ]);
+    // A shortage is the first thing the drawer says, above the new status.
+    const alert = await view.findByRole('alert');
+    expect(alert.textContent).toContain('not enough vials');
+    expect(alert).toBe(view.container.ownerDocument.querySelector('.drawer')?.firstElementChild);
+  });
+
+  it('shows what a completed service is missing until a person closes it', async () => {
+    const items = [{ itemName: 'Vial', unit: 'unit', needed: 3, left: 2, deducted: 2, missing: 1 }];
+    net.details.A = detailOf('A', 'Ana', { stockShortages: [{ bookingId: 'A', items }] });
+    const view = render(BookingDetailDrawer, props('A'));
+    const alert = await view.findByRole('alert', { name: 'Missing stock' });
+    // Everyone sees what is missing; only a stock editor can close it.
+    expect(within(alert).queryByRole('button', { name: 'Mark as resolved' })).toBeNull();
+    page.data = { ...page.data, permissions: { permissions: ['stock:edit'] } };
+    onTestFinished(() => void (page.data = { ...page.data, permissions: null }));
+    await tick();
+    expect(alert.textContent).toContain('needs 3 unit, 2 left in stock. 2 deducted, 1 missing.');
+    await fireEvent.click(within(alert).getByRole('button', { name: 'Mark as resolved' }));
+    const dialog = await view.findByRole('alertdialog', {
+      name: 'Mark the missing stock as resolved?',
+    });
+    net.details.A = detailOf('A', 'Ana', { stockShortages: [] });
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Mark as resolved' }));
+    await waitFor(() => expect(view.queryByRole('alert', { name: 'Missing stock' })).toBeNull());
+    expect(net.writes).toEqual(['POST /api/stock/shortages/A']);
+  });
+
+  it('the resolve dialog closes when the drawer moves to another appointment', async () => {
+    const items = [{ itemName: 'Vial', unit: 'unit', needed: 3, left: 2, deducted: 2, missing: 1 }];
+    for (const id of ['A', 'B'])
+      net.details[id] = detailOf(id, id, { stockShortages: [{ bookingId: id, items }] });
+    page.data = { ...page.data, permissions: { permissions: ['stock:edit'] } };
+    onTestFinished(() => void (page.data = { ...page.data, permissions: null }));
+    const view = render(BookingDetailDrawer, props('A'));
+    const open = { name: 'Mark as resolved' };
+    await fireEvent.click(await view.findByRole('button', open));
+    await view.findByRole('alertdialog');
+    await view.rerender(props('B'));
+    await waitFor(() => expect(view.queryByRole('alertdialog')).toBeNull());
+    await fireEvent.click(await view.findByRole('button', open));
+    const dialog = await view.findByRole('alertdialog');
+    await fireEvent.click(within(dialog).getByRole('button', open));
+    await waitFor(() => expect(net.writes).toEqual(['POST /api/stock/shortages/B']));
   });
 
   it('startInReschedule opens the time editor once the detail has loaded, and only once', async () => {

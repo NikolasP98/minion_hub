@@ -151,7 +151,7 @@ export async function applyCheckoutBookingServiceChangesInTx(
         target: { productId: toProductId, title: eventType.title },
         now,
       });
-      await replaceOpenBookingReservationInTx(tx, ctx, guard, bookingId, plan.recipe);
+      await replaceOpenBookingReservationInTx(tx, ctx, guard, bookingId, plan.reservation);
     } catch (error) {
       if (error instanceof BookingCorrectionError || error instanceof StockError)
         return refuse('booking_service_not_allowed');

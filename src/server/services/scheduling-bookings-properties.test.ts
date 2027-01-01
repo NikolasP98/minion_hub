@@ -1,3 +1,4 @@
+import '$server/test-utils/stock-work-unit-boundary';
 /**
  * HC-011A/B — a booking move that carries a custom-column write is ONE
  * transaction: `patchBooking` / `moveGroup` apply `properties` through
@@ -14,6 +15,7 @@ import { getTableConfig } from 'drizzle-orm/pg-core';
 import {
   schedBookingStatusLog,
   schedBookings,
+  schedClosures,
   schedEventTypes,
   schedResources,
 } from '$server/db/pg-scheduling-schema';
@@ -29,6 +31,7 @@ vi.mock('$server/db/with-org-core', () => ({
 vi.mock('./scheduling-slots.service', () => ({ serviceRulesOf: () => undefined }));
 vi.mock('$server/events/emit', () => ({ emitHubEvent: async () => {} }));
 vi.mock('./stock-accruals.service', () => ({
+  planBookingAccrualSnapshotInTx: async () => [],
   accrueConsumption: vi.fn(),
   releaseAccruals: vi.fn(async () => 0),
   realizeAccruals: vi.fn(),
@@ -75,6 +78,7 @@ const rules = {
 beforeAll(async () => {
   for (const table of [
     schedBookings,
+    schedClosures,
     schedBookingStatusLog,
     schedEventTypes,
     schedResources,

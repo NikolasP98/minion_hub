@@ -1,3 +1,4 @@
+import '$server/test-utils/stock-work-unit-boundary';
 /**
  * Products on an event (spec 2026-10-10-hub-catalog-service-unification
  * §Slice 4): `addProductToVisit`, `removeProductFromVisit`, `setVisitProductQty`
@@ -10,6 +11,7 @@ import { createMockDb } from '$server/test-utils/mock-db';
 vi.mock('./scheduling-slots.service', () => ({ serviceRulesOf: () => undefined }));
 vi.mock('$server/events/emit', () => ({ emitHubEvent: async () => {} }));
 vi.mock('./stock-accruals.service', () => ({
+  planBookingAccrualSnapshotInTx: async () => [],
   accrueConsumption: async () => 0,
   accrualSummaryForSources: async () => [],
   releaseAccruals: async () => 0,
@@ -54,12 +56,12 @@ function captureChain(db: unknown, top: string, leaf: string) {
 const captureInserts = (db: unknown) => captureChain(db, 'insert', 'values');
 const captureUpdates = (db: unknown) => captureChain(db, 'update', 'set');
 
-/** `visitMembers`'s own row select (`metadata`, `resourceId`). */
+/** `resolveAnchorBookingId`'s own row select (`metadata`, `resourceId`). */
 const anchorRow = (groupId: string | null, seq: number | null = null) => ({
   metadata: groupId ? { groupId, groupSeq: seq } : null,
   resourceId: 'staff-1',
 });
-/** `visitMembers`'s member select, in whatever order the mock returns it —
+/** Its member select, in whatever order the mock returns it —
  *  `sortGroupMembers` inside the service re-orders by `groupSeq`. */
 const member = (id: string, groupId: string, seq: number, status = 'accepted') => ({
   id,
@@ -73,7 +75,7 @@ describe('resolveAnchorBookingId', () => {
   it('returns the booking itself when it is ungrouped', async () => {
     const { db, resolveSequence } = createMockDb();
     resolveSequence([[anchorRow(null)]]);
-    await expect(resolveAnchorBookingId(ctx(db), 'solo')).resolves.toBe('solo');
+    await expect(resolveAnchorBookingId(db as never, ctx(db), 'solo')).resolves.toBe('solo');
   });
 
   it('returns the visit lead (seq 0), not whichever member was passed', async () => {
@@ -82,7 +84,7 @@ describe('resolveAnchorBookingId', () => {
       [anchorRow('g1', 1)],
       [member('lead-x', 'g1', 0), member('member-y', 'g1', 1)],
     ]);
-    await expect(resolveAnchorBookingId(ctx(db), 'member-y')).resolves.toBe('lead-x');
+    await expect(resolveAnchorBookingId(db as never, ctx(db), 'member-y')).resolves.toBe('lead-x');
   });
 });
 
@@ -184,7 +186,7 @@ describe('visitProductsForAnchor', () => {
         { productId: 'prod-1', qty: '2', name: 'Lip Defender', unitPrice: '45.00' },
         { productId: 'prod-2', qty: '1', name: 'Serum', unitPrice: null },
       ],
-      [{ productId: 'prod-1' }],
+      [{ productId: 'prod-1', bookingId: 'anchor-1' }],
     ]);
 
     const rows = await visitProductsForAnchor(ctx(db), 'anchor-1');

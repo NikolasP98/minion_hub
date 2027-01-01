@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type postgres from 'postgres';
+import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import * as schemaTypes from '@minion-stack/db/pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -23,7 +24,25 @@ import { createGrantsForTicketLine } from './pos-packages.service';
 import { requireGrantSourceCurrencies } from './pos/grant-money';
 import { cancelPlanOperation, lookupOwnPlanOperation, planRequestHash } from './pos/plan-operation';
 import { resolveWalletIdentity, resolveWalletIdentityForAdmission } from './pos/wallet-identity';
-import { changePaymentMethod, closeShift, getPosSettingsInTx, voidTicket } from './pos.service';
+import {
+  changePaymentMethod,
+  closeShift,
+  getPosSettings,
+  getPosSettingsInTx,
+  listPaymentsFor,
+  listShiftPayments,
+  listShifts,
+  lockedOpenShiftInTx,
+  recordShiftCashCount,
+  shiftSummary,
+  submitTicket,
+  voidTicket,
+} from './pos.service';
+import { markPaymentsNeverArrived } from './pos/never-arrived';
+import { planTenderChange } from './pos/tender-correction';
+import { foldPayments } from '../../routes/(app)/pos/history/payments-fold';
+import { DATASETS } from '$server/sandbox/datasets';
+import { compile } from '$server/sandbox/query-compiler';
 import { lockGrantSources, lockPosIdentityShared, lockPosWalletExclusive } from './pos/lock-key';
 import { moneyNumber } from './pos/money';
 import { validateDueSchedule } from './pos/payment-plan-schedule';
@@ -59,6 +78,10 @@ const tables = [
   'pos_settings',
   'crm_contacts',
   'parties',
+  'app_modules',
+  'naming_series_counters',
+  'fin_product_components',
+  'fin_products',
 ];
 const input = (patch: Partial<PlanInput> = {}): PlanInput => {
   const value: PlanInput = {
@@ -168,6 +191,23 @@ beforeAll(async () => {
       op text NOT NULL DEFAULT 'update', changes jsonb NOT NULL DEFAULT '[]',
       occurred_at timestamptz NOT NULL DEFAULT now()
     );
+    -- submitTicket: module switches, the sale number and the package recipe.
+    CREATE TABLE app_modules (
+      org_id text NOT NULL, module_id text NOT NULL, enabled boolean NOT NULL DEFAULT true,
+      updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (org_id, module_id)
+    );
+    CREATE TABLE naming_series_counters (
+      org_id text NOT NULL, prefix text NOT NULL, n bigint NOT NULL DEFAULT 0,
+      updated_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (org_id, prefix)
+    );
+    CREATE TABLE fin_products (
+      id uuid PRIMARY KEY, org_id text NOT NULL, name text NOT NULL,
+      metadata jsonb NOT NULL DEFAULT '{}'
+    );
+    CREATE TABLE fin_product_components (
+      org_id text NOT NULL, bundle_product_id uuid NOT NULL, child_product_id uuid NOT NULL,
+      qty numeric NOT NULL DEFAULT 1
+    );
   `);
   const grantStart = migration.indexOf('create table if not exists public.pos_package_grants (');
   const grantEnd = migration.indexOf('--> statement-breakpoint', grantStart);
@@ -179,13 +219,40 @@ beforeAll(async () => {
   // 2026-10-15 T4) — the real DDL, plus the minimal fin_settings the month
   // resolution joins for the org's accounting timezone.
   await owner.unsafe(`
-    CREATE TABLE fin_settings (org_id text PRIMARY KEY, timezone text NOT NULL DEFAULT 'America/Lima');
+    CREATE TABLE fin_settings (
+      org_id text PRIMARY KEY, timezone text NOT NULL DEFAULT 'America/Lima',
+      currency text NOT NULL DEFAULT 'PEN', tax_rate numeric NOT NULL DEFAULT 0.18,
+      fx_base text NOT NULL DEFAULT 'USD', fx_quote text NOT NULL DEFAULT 'PEN',
+      fx_mode text NOT NULL DEFAULT 'auto', fx_manual_rate numeric, fx_auto_rate numeric,
+      fx_source text, fx_updated_at timestamptz, updated_at timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE TABLE stk_entries (
+      id uuid PRIMARY KEY, org_id text NOT NULL, human_id text, type text NOT NULL, status text NOT NULL,
+      party_id uuid, note text, posted_at timestamptz, physical_at timestamptz, created_by text,
+      metadata jsonb, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now()
+    );
+    CREATE TABLE stk_entry_lines (org_id text, entry_id uuid, item_id uuid, qty numeric, from_warehouse_id uuid);
+    CREATE TABLE stk_ledger (org_id text, entry_id uuid, item_id uuid, warehouse_id uuid, qty_delta numeric);
+    CREATE TABLE stk_counts (org_id text, id uuid, status text, counted_at timestamptz);
+    CREATE TABLE stk_count_lines (org_id text, id uuid, count_id uuid, item_id uuid, warehouse_id uuid);
+    CREATE TABLE stk_checkpoint_skips (
+      org_id text, entry_id uuid, count_line_id uuid, item_id uuid, warehouse_id uuid,
+      qty_delta numeric, phase text, physical_at timestamptz
+    );
   `);
   const periodLocksMigration = readFileSync(
     new URL('../../../supabase/migrations/20261015120000_pos_period_locks.sql', import.meta.url),
     'utf8',
   );
   await owner.unsafe(periodLocksMigration.replaceAll('public.', `"${fixtureSchema}".`));
+  // Voiding a sale also closes its unfinished stock work.
+  for (const file of [
+    '20261221120000_stock_work_intents.sql',
+    '20261226010000_stock_work_intents_sale_check.sql',
+  ]) {
+    const url = new URL(`../../../supabase/migrations/${file}`, import.meta.url);
+    await owner.unsafe(readFileSync(url, 'utf8').replaceAll('public.', `"${fixtureSchema}".`));
+  }
   await owner.unsafe(`
     GRANT USAGE ON SCHEMA "${fixtureSchema}" TO app_ledger;
     GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "${fixtureSchema}" TO app_ledger;
@@ -532,7 +599,7 @@ async function seedCashTicket() {
   return { shiftId, ticketId };
 }
 
-/** Two voids queued behind a held ticket row lock, released together. */
+/** One void queued behind a held ticket row, the other behind the stock gate the first one holds. */
 async function raceTwoVoids(ticketId: string, refund: 'cash' | 'credit') {
   const holderReady = deferred();
   const releaseHolder = deferred();
@@ -546,7 +613,7 @@ async function raceTwoVoids(ticketId: string, refund: 'cash' | 'credit') {
     voidTicket(independentCtx(), ticketId, { id: ACTOR, name: 'Fixture actor' }, { refund }),
   );
   try {
-    await waitForRowLockWaiters(2);
+    await waitForRowLockWaiters(2, ['tuple', 'transactionid', 'advisory']);
     releaseHolder.resolve();
     await holder;
     return await Promise.allSettled(voids);
@@ -1390,6 +1457,403 @@ describe('native plan operation admission', () => {
   });
 });
 
+describe('native payment change to or from store credit', () => {
+  const actor = { id: ACTOR, name: 'Fixture actor' };
+  const method = { enabled: true, takesTendered: false, drawsOnCredit: false };
+  const cash = { ...method, id: 'cash', label: 'Cash', takesTendered: true };
+  const card = { ...method, id: 'card', label: 'Card' };
+  const plin = { ...method, id: 'plin', label: 'Plin' };
+  const saldo = { ...method, id: 'saldo', label: 'Store credit', drawsOnCredit: true };
+  const all = [cash, card, plin, saldo];
+  const setMethods = (methods: object[]) =>
+    owner`INSERT INTO pos_settings (org_id,methods) VALUES (${ORG},${JSON.stringify(methods)}::text::jsonb)
+      ON CONFLICT (org_id) DO UPDATE SET methods=excluded.methods`;
+
+  interface Case {
+    paid: Record<string, number>;
+    /** What the sale took from the client's credit, as its ledger row says. */
+    spent: number;
+    from: string;
+    to: string;
+    /** The methods in settings when the change is asked for. */
+    now?: object[];
+    /** Payments that were already changed before the refusal existed, by their method now. */
+    was?: Record<string, { changedFrom: string }>;
+    /** The payments the sale stamped as paid with credit, by their method now. */
+    stamped?: string[];
+  }
+
+  /** A sale of 100 to a client with 100 of credit, then one change through the real service. */
+  async function change(sale: Case, till: 'open' | 'closed') {
+    const stamped = sale.stamped ?? (sale.spent ? ['saldo'] : []);
+    await owner`DELETE FROM pos_shifts WHERE org_id=${ORG}`;
+    const start = await creditBalance(ctx, client);
+    if (start !== 100)
+      await addLedgerEntry(ctx, { client, kind: 'adjustment', amount: 100 - start });
+    const ticketId = crypto.randomUUID();
+    const shiftId = crypto.randomUUID();
+    await owner`INSERT INTO pos_shifts (id,org_id,status,opened_by) VALUES (${shiftId},${ORG},${till},${ACTOR})`;
+    if (till === 'closed')
+      await owner`INSERT INTO pos_shifts (org_id,status,opened_by) VALUES (${ORG},'open',${ACTOR})`;
+    await owner`INSERT INTO pos_tickets (id,org_id,human_id,shift_id,party_id,status,subtotal,total,created_by)
+      VALUES (${ticketId},${ORG},${`T-${ticketId.slice(0, 8)}`},${shiftId},${client.partyId},'submitted',100,100,${ACTOR})`;
+    for (const [id, amount] of Object.entries(sale.paid))
+      await owner`INSERT INTO pos_payments (org_id,ticket_id,shift_id,method,amount,metadata)
+        VALUES (${ORG},${ticketId},${shiftId},${id},${amount},${JSON.stringify({
+          ...(stamped.includes(id) && { paidWithCredit: true }),
+          ...sale.was?.[id],
+        })}::text::jsonb)`;
+    if (sale.spent)
+      await withOrgCore(ctx, (tx) =>
+        addLedgerEntryInTx(tx, ORG, {
+          client,
+          kind: 'redemption',
+          amount: -sale.spent,
+          currency: 'PEN',
+          ticketId,
+        }),
+      );
+    await setMethods(sale.now ?? all);
+    const [payment] =
+      await owner`SELECT id FROM pos_payments WHERE ticket_id=${ticketId} AND method=${sale.from}`;
+    const written = async () => ({
+      payments:
+        await owner`SELECT * FROM pos_payments WHERE ticket_id=${ticketId} ORDER BY amount, method`,
+      ledger:
+        await owner`SELECT * FROM pos_client_ledger WHERE org_id=${ORG} ORDER BY created_at, id`,
+      audit: await owner`SELECT * FROM doc_audit_log WHERE ref_id=${ticketId}`,
+    });
+    const before = await written();
+    const result = await changePaymentMethod(ctx, ticketId, payment.id, {
+      method: sale.to,
+      reason: 'wrong method',
+      actor,
+      canCorrectClosed: true,
+    }).then(
+      ({ path }) => path,
+      (e: { code?: string }) => e.code,
+    );
+    const after = await written();
+    return {
+      result,
+      unchanged: JSON.stringify(after) === JSON.stringify(before),
+      payments: after.payments.map((p) => `${p.method} ${Number(p.amount)}`),
+      audited: after.audit.length,
+    };
+  }
+
+  /** Sold with 50 of credit (now cash) and 50 of Plin (now card): the last change alone
+   *  names the wrong one. */
+  const changedTwice = {
+    stamped: ['cash'],
+    was: { cash: { changedFrom: 'plin' }, card: { changedFrom: 'saldo' } },
+  };
+  /** After the sale the settings swapped what is credit and what is not. */
+  const swapped = {
+    paid: { saldo: 50, plin: 20, card: 30 },
+    spent: 50,
+    now: [
+      cash,
+      { ...saldo, drawsOnCredit: false },
+      { ...plin, drawsOnCredit: true },
+      { ...card, drawsOnCredit: true },
+    ],
+  };
+  const refused: [string, Case][] = [
+    ['cash to credit', { paid: { cash: 100 }, spent: 0, from: 'cash', to: 'saldo' }],
+    ['credit to cash', { paid: { saldo: 100 }, spent: 100, from: 'saldo', to: 'cash' }],
+    ['credit to Plin', { paid: { saldo: 100 }, spent: 100, from: 'saldo', to: 'plin' }],
+    [
+      'the credit part of a mixed payment',
+      { paid: { saldo: 40, cash: 60 }, spent: 40, from: 'saldo', to: 'card' },
+    ],
+    [
+      'the cash part of a mixed payment to credit',
+      { paid: { saldo: 40, cash: 60 }, spent: 40, from: 'cash', to: 'saldo' },
+    ],
+    [
+      'credit whose method was removed from settings',
+      {
+        paid: { saldo: 40, cash: 60 },
+        spent: 40,
+        from: 'saldo',
+        to: 'cash',
+        now: [cash, card, plin],
+      },
+    ],
+    [
+      'credit whose method no longer uses credit',
+      {
+        paid: { saldo: 100 },
+        spent: 100,
+        from: 'saldo',
+        to: 'cash',
+        now: [cash, { ...saldo, drawsOnCredit: false }],
+      },
+    ],
+    [
+      'credit that was already moved to cash',
+      {
+        paid: { cash: 100 },
+        spent: 100,
+        from: 'cash',
+        to: 'card',
+        was: { cash: { changedFrom: 'saldo' } },
+        stamped: ['cash'],
+      },
+    ],
+    [
+      'the credit part when both payments were changed twice',
+      { paid: { cash: 50, card: 50 }, spent: 50, from: 'cash', to: 'plin', ...changedTwice },
+    ],
+    [
+      'the credit part when settings swapped what uses credit',
+      { ...swapped, from: 'saldo', to: 'cash' },
+    ],
+    [
+      'the credit part of a sale without a stamp',
+      { paid: { saldo: 50, cash: 50 }, spent: 50, from: 'saldo', to: 'card', stamped: [] },
+    ],
+    [
+      'the cash part of a sale with credit but without a stamp',
+      { paid: { saldo: 50, cash: 50 }, spent: 50, from: 'cash', to: 'card', stamped: [] },
+    ],
+    [
+      'the old credit method nobody has set up yet',
+      {
+        paid: { cash: 100 },
+        spent: 0,
+        from: 'cash',
+        to: 'credit',
+        now: [cash, { id: 'credit', label: 'Credit', enabled: true, takesTendered: false }],
+      },
+    ],
+  ];
+  it.each(refused)('refuses %s and writes nothing', async (_name, sale) => {
+    for (const till of ['open', 'closed'] as const)
+      expect(await change(sale, till), till).toMatchObject({
+        result: 'store_credit_change',
+        unchanged: true,
+      });
+  });
+
+  const allowed: [string, Case, open: string[], closed: string[]][] = [
+    [
+      'cash to card',
+      { paid: { cash: 100 }, spent: 0, from: 'cash', to: 'card' },
+      ['card 100'],
+      ['card 100', 'cash -100', 'cash 100'],
+    ],
+    [
+      'the cash part of a sale that also used credit',
+      { paid: { saldo: 50, cash: 50 }, spent: 50, from: 'cash', to: 'card' },
+      ['card 50', 'saldo 50'],
+      ['card 50', 'cash -50', 'cash 50', 'saldo 50'],
+    ],
+    [
+      'the cash part when the credit method was removed from settings',
+      { paid: { saldo: 40, cash: 60 }, spent: 40, from: 'cash', to: 'card', now: [cash, card] },
+      ['card 60', 'saldo 40'],
+      ['card 60', 'cash -60', 'cash 60', 'saldo 40'],
+    ],
+    [
+      'a removed method next to a payment with credit',
+      { paid: { saldo: 40, plin: 60 }, spent: 40, from: 'plin', to: 'card', now: [card, saldo] },
+      ['card 60', 'saldo 40'],
+      ['card 60', 'plin -60', 'plin 60', 'saldo 40'],
+    ],
+    [
+      'a payment from before its method used credit',
+      {
+        paid: { plin: 100 },
+        spent: 0,
+        from: 'plin',
+        to: 'card',
+        now: [card, { ...plin, drawsOnCredit: true }],
+      },
+      ['card 100'],
+      ['card 100', 'plin -100', 'plin 100'],
+    ],
+    [
+      'the other part when both payments were changed twice',
+      { paid: { cash: 50, card: 50 }, spent: 50, from: 'card', to: 'plin', ...changedTwice },
+      ['cash 50', 'plin 50'],
+      ['card -50', 'card 50', 'cash 50', 'plin 50'],
+    ],
+    [
+      'the other part when settings swapped what uses credit',
+      { ...swapped, from: 'plin', to: 'cash' },
+      ['card 30', 'cash 20', 'saldo 50'],
+      ['card 30', 'cash 20', 'plin -20', 'plin 20', 'saldo 50'],
+    ],
+  ];
+  it.each(allowed)('still changes %s', async (_name, sale, open, closed) => {
+    for (const [till, payments] of [
+      ['open', open],
+      ['closed', closed],
+    ] as const) {
+      const done = await change(sale, till);
+      expect(done).toMatchObject({ result: till, audited: 1 });
+      expect(done.payments.sort()).toEqual(payments);
+    }
+  });
+
+  it('refuses a method that becomes store credit while the change waits for the settings', async () => {
+    await setMethods(all);
+    const { ticketId } = await seedCashTicket();
+    const [payment] = await owner`SELECT * FROM pos_payments WHERE ticket_id=${ticketId}`;
+    const ready = deferred();
+    const release = deferred();
+    const settingsChange = owner.begin(async (tx) => {
+      await tx`UPDATE pos_settings SET methods=${JSON.stringify([cash, { ...card, drawsOnCredit: true }])}::text::jsonb
+        WHERE org_id=${ORG}`;
+      ready.resolve();
+      await release.promise;
+    });
+    await ready.promise;
+    const correction = changePaymentMethod(independentCtx(), ticketId, payment.id, {
+      method: 'card',
+      reason: 'wrong method',
+      actor,
+      canCorrectClosed: true,
+    }).then(
+      () => 'changed',
+      (e: { code?: string }) => e.code,
+    );
+    try {
+      await waitForAdvisoryWaiters(1);
+    } finally {
+      release.resolve();
+      await settingsChange;
+    }
+    expect(await correction).toBe('store_credit_change');
+    expect(await owner`SELECT * FROM pos_payments WHERE ticket_id=${ticketId}`).toEqual([payment]);
+  });
+
+  it('a settings change waits for a payment change that waits for its sale, and both finish', async () => {
+    await setMethods(all);
+    const { ticketId } = await seedCashTicket();
+    const [payment] = await owner`SELECT id FROM pos_payments WHERE ticket_id=${ticketId}`;
+    const ready = deferred();
+    const release = deferred();
+    // Stands in for a void: it holds the sale and never asks for the settings lock.
+    const saleHolder = withOrgCore(independentCtx(), async (tx) => {
+      await tx.execute(sql`SELECT id FROM pos_tickets WHERE id=${ticketId} FOR UPDATE`);
+      ready.resolve();
+      await release.promise;
+    });
+    await ready.promise;
+    const correction = changePaymentMethod(independentCtx(), ticketId, payment.id, {
+      method: 'card',
+      reason: 'wrong method',
+      actor,
+      canCorrectClosed: true,
+    });
+    let settingsChange: Promise<unknown> = Promise.resolve();
+    try {
+      await waitForRowLockWaiters(1);
+      settingsChange = setMethods([cash, { ...card, drawsOnCredit: true }]).then(() => 'saved');
+      await waitForAdvisoryWaiters(1);
+    } finally {
+      release.resolve();
+      await saleHolder;
+    }
+    expect(await correction).toEqual({ path: 'open' });
+    expect(await settingsChange).toBe('saved');
+  });
+});
+
+describe('native shift close below zero', () => {
+  const actor = { id: ACTOR, name: 'Fixture actor' };
+  const setShiftMode = (mode: string) =>
+    owner`INSERT INTO pos_settings (org_id,shift_mode) VALUES (${ORG},${mode})`;
+  const openTill = async () => {
+    const id = crypto.randomUUID();
+    await owner`INSERT INTO pos_shifts (id,org_id,status,opened_by) VALUES (${id},${ORG},'open',${ACTOR})`;
+    return id;
+  };
+  async function sell(shiftId: string, paid: Record<string, number>) {
+    const id = crypto.randomUUID();
+    const total = Object.values(paid).reduce((sum, amount) => sum + amount, 0);
+    await owner`INSERT INTO pos_tickets (id,org_id,human_id,shift_id,status,subtotal,total,created_by)
+      VALUES (${id},${ORG},${`T-${id.slice(0, 8)}`},${shiftId},'submitted',${total},${total},${ACTOR})`;
+    for (const [method, amount] of Object.entries(paid))
+      await owner`INSERT INTO pos_payments (org_id,ticket_id,shift_id,method,amount)
+        VALUES (${ORG},${id},${shiftId},${method},${amount})`;
+    return id;
+  }
+  /** Yesterday's sale, its closed till, and today's till after the refund. */
+  async function refundNextDay(paid: Record<string, number>) {
+    await owner`DELETE FROM pos_shifts WHERE org_id=${ORG}`;
+    const ticketId = await sell(await openTill(), paid);
+    await closeShift(ctx, { counted: { cash: paid.cash ?? 0 }, actor });
+    const till = await openTill();
+    await voidTicket(ctx, ticketId, actor, { refund: 'cash' });
+    return till;
+  }
+  const stored = async (id: string) =>
+    (
+      await owner`SELECT status, expected, counted, cash_count_due FROM pos_shifts WHERE id=${id}`
+    )[0];
+
+  it.each([
+    ['nothing sold since', { plin: 100 }, {}, { plin: -100 }],
+    ['partly covered by new sales', { plin: 100 }, { plin: 30 }, { plin: -70 }],
+    ['fully covered by new sales', { plin: 100 }, { plin: 130 }, { plin: 30 }],
+    ['two methods below zero', { plin: 60, card: 40 }, {}, { plin: -60, card: -40 }],
+  ])('closes after a refund of yesterday: %s', async (_name, paid, sold, total) => {
+    const till = await refundNextDay(paid);
+    if (Object.keys(sold).length) await sell(till, sold);
+    const closed = await closeShift(ctx, { counted: {}, actor });
+    // The register's own total is the count of a method nobody counts.
+    expect(closed).toMatchObject({ id: till, status: 'closed', expected: total, counted: total });
+    expect(await stored(till)).toMatchObject({ status: 'closed', expected: total, counted: total });
+    // History reads the same record.
+    expect((await listShifts(ctx)).find((s) => s.id === till)).toMatchObject({
+      expected: total,
+      counted: total,
+    });
+  });
+
+  it('still refuses a negative count typed by a person', async () => {
+    const till = await refundNextDay({ cash: 50, plin: 50 });
+    await expect(closeShift(ctx, { counted: { cash: -50 }, actor })).rejects.toMatchObject({
+      code: 'invalid_amount',
+    });
+    expect((await stored(till)).status).toBe('open');
+    const closed = await closeShift(ctx, { counted: { cash: 0 }, actor });
+    expect(closed).toMatchObject({
+      expected: { cash: -50, plin: -50 },
+      counted: { cash: 0, plin: -50 },
+    });
+  });
+
+  it('keeps history readable after the first sale of the day closed that till', async () => {
+    await setShiftMode('auto');
+    const till = await refundNextDay({ plin: 100 });
+    await owner`UPDATE pos_shifts SET opened_at=now() - interval '2 days' WHERE id=${till}`;
+    const settings = await getPosSettings(ctx);
+    await withOrgCore(ctx, (tx) => lockedOpenShiftInTx(tx, ORG, ACTOR, settings));
+    expect((await listShifts(ctx)).find((s) => s.id === till)).toMatchObject({
+      status: 'closed',
+      expected: { plin: -100 },
+      counted: { plin: -100 },
+    });
+  });
+
+  it('closes automatically below zero, then takes only a nonnegative cash count', async () => {
+    const till = await refundNextDay({ cash: 50 });
+    await closeShift(ctx, { counted: {}, countedFromExpected: true, actor });
+    expect(await stored(till)).toMatchObject({ counted: { cash: -50 }, cash_count_due: true });
+    await expect(
+      recordShiftCashCount(ctx, till, { counted: { cash: -50 }, actor }),
+    ).rejects.toMatchObject({ code: 'invalid_amount' });
+    const saved = await recordShiftCashCount(ctx, till, { counted: { cash: 0 }, actor });
+    expect(saved).toMatchObject({ expected: { cash: -50 }, counted: { cash: 0 } });
+    expect((await stored(till)).cash_count_due).toBe(false);
+  });
+});
+
 describe('native shift close admission', () => {
   const actor = { id: ACTOR, name: 'Fixture actor' };
 
@@ -1505,6 +1969,836 @@ describe('native shift close admission', () => {
     } finally {
       releaseAudit.resolve();
       await Promise.allSettled([auditGate, correcting, closing]);
+    }
+  });
+});
+
+describe('native payments that never arrived', () => {
+  const PAID_AT = '2026-12-20T17:00:00Z';
+  type Till = 'open' | 'closed';
+
+  // One open till per person: a till left by another case would take the refund.
+  beforeEach(async () => {
+    await owner`DELETE FROM pos_shifts WHERE org_id=${ORG}`;
+  });
+
+  /** A sale paid with the given amounts. In `closed`, its till is closed with
+   *  saved totals and the actor has another till open now. */
+  async function seedSale(till: Till, paidWith: Record<string, number>) {
+    const saleShift = crypto.randomUUID();
+    const nowShift = till === 'open' ? saleShift : crypto.randomUUID();
+    const ticketId = crypto.randomUUID();
+    const total = Object.values(paidWith).reduce((sum, amount) => sum + amount, 0);
+    const saved = till === 'closed' ? JSON.stringify(paidWith) : null;
+    await owner`INSERT INTO pos_shifts (id,org_id,status,opened_by,closed_at,expected,counted)
+      VALUES (${saleShift},${ORG},${till},${ACTOR},${till === 'closed' ? PAID_AT : null},
+        ${saved}::text::jsonb,${saved}::text::jsonb)`;
+    if (till === 'closed')
+      await owner`INSERT INTO pos_shifts (id,org_id,status,opened_by) VALUES (${nowShift},${ORG},'open',${ACTOR})`;
+    await owner`INSERT INTO pos_tickets (id,org_id,human_id,shift_id,party_id,crm_contact_id,status,subtotal,total,currency,created_by)
+      VALUES (${ticketId},${ORG},${`T-${ticketId.slice(0, 8)}`},${saleShift},${client.partyId},${client.crmContactId},
+        'submitted',${total},${total},'PEN',${ACTOR})`;
+    const paymentIds: Record<string, string> = {};
+    for (const [method, amount] of Object.entries(paidWith)) {
+      paymentIds[method] = crypto.randomUUID();
+      await owner`INSERT INTO pos_payments (id,org_id,ticket_id,shift_id,method,amount,paid_at)
+        VALUES (${paymentIds[method]},${ORG},${ticketId},${saleShift},${method},${amount},${PAID_AT})`;
+    }
+    return { saleShift, nowShift, ticketId, paymentIds };
+  }
+
+  /** Every reader that adds up payments, and what the client is owed. */
+  async function read(sale: { saleShift: string; nowShift: string; ticketId: string }) {
+    const rows = await listPaymentsFor(ctx, { shiftIds: [sale.saleShift, sale.nowShift] });
+    const { methodTotals, neverArrivedAfterClose } = foldPayments(rows);
+    const dataset = DATASETS.find((d) => d.id === 'pos.payments')!;
+    const { sql: query } = compile(
+      { dataset: dataset.id, aggregate: [{ fn: 'sum', col: 'amount', as: 'income' }] },
+      dataset,
+      { orgId: ORG },
+    );
+    const [{ income }] = (await withOrgCore(ctx, (tx) => tx.execute(query))) as unknown as {
+      income: string | null;
+    }[];
+    const summary = await shiftSummary(ctx, sale.saleShift);
+    const [saved] =
+      await owner`SELECT expected, counted FROM pos_shifts WHERE id=${sale.saleShift}`;
+    // The till banner, the banner's income menu and the history page agree.
+    const listed = (await listShiftPayments(ctx, sale.saleShift)).reduce((s, p) => s + p.amount, 0);
+    const sum = (byMethod: Record<string, number> = {}) =>
+      Object.values(byMethod).reduce((s, amount) => s + amount, 0);
+    expect(sum(summary.byMethod)).toBe(listed);
+    expect(sum(methodTotals[sale.saleShift])).toBe(listed);
+    return {
+      saleTill: listed,
+      nowTill: sum(methodTotals[sale.nowShift]),
+      income: Number(income ?? 0),
+      credit: await creditBalance(ctx, client),
+      saved,
+      later: neverArrivedAfterClose[sale.saleShift] ?? {},
+    };
+  }
+
+  const neverArrivedRows = (ticketId: string) =>
+    owner`SELECT method, amount::text AS amount, metadata->'neverArrived' AS mark
+      FROM pos_payments WHERE ticket_id=${ticketId} AND metadata->'neverArrived' IS NOT NULL ORDER BY method`;
+
+  const cases = [
+    // [choice, till, void options, sale's till, till open now, income, client credit]
+    ['returned', 'open', { refund: 'cash' }, 0, 0, 0, 0],
+    ['returned', 'closed', { refund: 'cash' }, 100, -100, 0, 0],
+    ['kept as credit', 'open', { refund: 'credit' }, 100, 100, 100, 100],
+    ['kept as credit', 'closed', { refund: 'credit' }, 100, 0, 100, 100],
+    ['kept', 'open', { refund: 'none' }, 100, 100, 100, 0],
+    ['kept', 'closed', { refund: 'none' }, 100, 0, 100, 0],
+    ['never arrived', 'open', 'never', 0, 0, 0, 0],
+    ['never arrived', 'closed', 'never', 0, 0, 0, 0],
+  ] as const;
+  it.each(cases)(
+    'money %s, %s till: tills, income and client credit agree',
+    async (_choice, till, how, saleTill, nowTill, income, credit) => {
+      const sale = await seedSale(till, { plin: 100 });
+      const opts =
+        how === 'never' ? { refund: 'none' as const, neverArrived: [sale.paymentIds.plin] } : how;
+      await voidTicket(ctx, sale.ticketId, fixtureActor, opts);
+      const after = await read(sale);
+      expect(after).toMatchObject({ saleTill, nowTill, income, credit });
+      // What was counted at closing is never rewritten.
+      const saved = till === 'closed' ? { plin: 100 } : null;
+      expect(after.saved).toEqual({ expected: saved, counted: saved });
+      expect(after.later).toEqual(how === 'never' && till === 'closed' ? { plin: 100 } : {});
+      // The payment row itself is kept, with who said so and when.
+      const marks = await neverArrivedRows(sale.ticketId);
+      expect(marks).toEqual(
+        how === 'never'
+          ? [
+              {
+                method: 'plin',
+                amount: '100',
+                mark: {
+                  at: expect.any(String),
+                  by: ACTOR,
+                  byName: 'Fixture actor',
+                  afterClose: till === 'closed',
+                },
+              },
+            ]
+          : [],
+      );
+    },
+  );
+
+  it('mixed payment: the one that never arrived leaves the totals, the other is returned', async () => {
+    const sale = await seedSale('closed', { card: 40, plin: 60 });
+    await voidTicket(ctx, sale.ticketId, fixtureActor, {
+      refund: 'cash',
+      neverArrived: [sale.paymentIds.plin],
+      reason: 'no transfer in the bank',
+    });
+    expect(await read(sale)).toMatchObject({
+      saleTill: 40,
+      nowTill: -40,
+      income: 0,
+      credit: 0,
+      later: { plin: 60 },
+    });
+    expect(await neverArrivedRows(sale.ticketId)).toMatchObject([
+      { method: 'plin', mark: { reason: 'no transfer in the bank' } },
+    ]);
+  });
+
+  it('mixed payment: only the money that arrived becomes client credit', async () => {
+    const sale = await seedSale('open', { card: 40, plin: 60 });
+    await voidTicket(ctx, sale.ticketId, fixtureActor, {
+      refund: 'credit',
+      neverArrived: [sale.paymentIds.plin],
+    });
+    expect(await read(sale)).toMatchObject({ saleTill: 40, income: 40, credit: 40 });
+  });
+
+  it('a second void writes nothing, even with another answer', async () => {
+    const sale = await seedSale('open', { plin: 100 });
+    await voidTicket(ctx, sale.ticketId, fixtureActor, { refund: 'none' });
+    await expect(
+      voidTicket(ctx, sale.ticketId, fixtureActor, {
+        refund: 'cash',
+        neverArrived: [sale.paymentIds.plin],
+      }),
+    ).rejects.toMatchObject({ code: 'already_void' });
+    expect(await neverArrivedRows(sale.ticketId)).toEqual([]);
+    expect(await read(sale)).toMatchObject({ saleTill: 100, income: 100, credit: 0 });
+  });
+
+  it.each(['open', 'closed'] as const)(
+    'marks the payment of a sale already voided without a refund, %s till, once',
+    async (till) => {
+      const sale = await seedSale(till, { plin: 100 });
+      await voidTicket(ctx, sale.ticketId, fixtureActor, { refund: 'none' });
+      const mark = () =>
+        markPaymentsNeverArrived(independentCtx(), sale.ticketId, {
+          paymentIds: [sale.paymentIds.plin],
+          actor: fixtureActor,
+        });
+      await Promise.all([mark(), mark()]);
+      const [first] = await neverArrivedRows(sale.ticketId);
+      await mark();
+      expect(await neverArrivedRows(sale.ticketId)).toEqual([first]);
+      expect(
+        await owner`SELECT count(*)::int AS n FROM doc_audit_log WHERE ref_id=${sale.ticketId}`,
+      ).toEqual([{ n: 1 }]);
+      expect(await read(sale)).toMatchObject({
+        saleTill: 0,
+        income: 0,
+        credit: 0,
+        later: till === 'closed' ? { plin: 100 } : {},
+      });
+    },
+  );
+
+  it('refuses to mark a live sale, returned money, client credit, a foreign payment or a locked month', async () => {
+    const live = await seedSale('open', { plin: 100 });
+    const mark = (ticketId: string, paymentId: string) =>
+      markPaymentsNeverArrived(ctx, ticketId, { paymentIds: [paymentId], actor: fixtureActor });
+    await expect(mark(live.ticketId, live.paymentIds.plin)).rejects.toMatchObject({
+      code: 'not_void',
+    });
+    await owner`DELETE FROM pos_shifts WHERE org_id=${ORG}`;
+    for (const refund of ['cash', 'credit'] as const) {
+      const sale = await seedSale('open', { plin: 100 });
+      await voidTicket(ctx, sale.ticketId, fixtureActor, { refund });
+      await expect(mark(sale.ticketId, sale.paymentIds.plin)).rejects.toMatchObject({
+        code: 'money_returned',
+      });
+      await expect(mark(sale.ticketId, live.paymentIds.plin)).rejects.toMatchObject({
+        code: 'not_found',
+      });
+      await owner`DELETE FROM pos_shifts WHERE org_id=${ORG}`;
+    }
+    const locked = await seedSale('open', { plin: 100 });
+    await voidTicket(ctx, locked.ticketId, fixtureActor, { refund: 'none' });
+    const period = new Date().toISOString().slice(0, 7);
+    await owner`INSERT INTO pos_period_locks (org_id,period) VALUES (${ORG},${period})`;
+    try {
+      await expect(mark(locked.ticketId, locked.paymentIds.plin)).rejects.toMatchObject({
+        code: 'period_locked',
+      });
+    } finally {
+      await owner`DELETE FROM pos_period_locks WHERE org_id=${ORG}`;
+    }
+  });
+
+  it('a sale id in capitals finds the credit already returned', async () => {
+    const sale = await seedSale('open', { plin: 100 });
+    await voidTicket(ctx, sale.ticketId, fixtureActor, { refund: 'credit' });
+    const id = sale.ticketId.toUpperCase();
+    await expect(
+      markPaymentsNeverArrived(ctx, id, {
+        paymentIds: [sale.paymentIds.plin],
+        actor: fixtureActor,
+      }),
+    ).rejects.toMatchObject({ code: 'money_returned' });
+    expect(await neverArrivedRows(sale.ticketId)).toEqual([]);
+  });
+
+  it('a void waiting for the credit of its client does not hold the till of a marked payment', async () => {
+    const sale = await seedSale('open', { plin: 60, card: 40 });
+    const ready = deferred();
+    const askTill = deferred();
+    // What a sale paid with credit does: first the credit, then the till.
+    const other = withOrgCore(independentCtx(), async (tx) => {
+      await lockPosIdentityShared(tx, ORG);
+      const { clientKey } = await resolveWalletIdentity(tx, ORG, client, { lock: false });
+      await lockPosWalletExclusive(tx, ORG, clientKey, 'PEN');
+      ready.resolve();
+      await askTill.promise;
+      return tx.execute(
+        sql`SELECT status FROM pos_shifts WHERE id=${sale.saleShift} FOR UPDATE NOWAIT`,
+      );
+    });
+    await ready.promise;
+    const voiding = voidTicket(independentCtx(), sale.ticketId, fixtureActor, {
+      refund: 'credit',
+      neverArrived: [sale.paymentIds.plin],
+    });
+    try {
+      await waitForAdvisoryWaiters(1);
+      askTill.resolve();
+      expect(await other).toMatchObject([{ status: 'open' }]);
+      expect((await voiding).status).toBe('void');
+      expect(await read(sale)).toMatchObject({ saleTill: 40, credit: 40 });
+    } finally {
+      askTill.resolve();
+      await Promise.allSettled([other, voiding]);
+    }
+  });
+
+  it('store credit always arrives: it cannot be marked, and nothing of the void is written', async () => {
+    const sale = await seedCreditSale({ credit: 100 });
+    await expect(
+      voidTicket(ctx, sale.ticketId, fixtureActor, {
+        refund: 'none',
+        neverArrived: [sale.paymentIds.credit],
+      }),
+    ).rejects.toMatchObject({ code: 'stored_value' });
+    expect(await owner`SELECT status FROM pos_tickets WHERE id=${sale.ticketId}`).toEqual([
+      { status: 'submitted' },
+    ]);
+  });
+
+  /** A client who had exactly the credit this sale spends. */
+  async function seedCreditSale(paidWith: Record<string, number>, creditMethod = 'credit') {
+    const spent = paidWith[creditMethod];
+    await addLedgerEntry(ctx, { client, kind: 'topup', amount: spent, currency: 'PEN' });
+    const sale = await seedSale('open', paidWith);
+    await owner`INSERT INTO pos_client_ledger (org_id,party_id,crm_contact_id,kind,amount,currency,ticket_id)
+      VALUES (${ORG},${client.partyId},${client.crmContactId},'redemption',${-spent},'PEN',${sale.ticketId})`;
+    expect(await creditBalance(ctx, client)).toBe(0);
+    return sale;
+  }
+
+  const allCredit = { credit: 100 };
+  const half = { credit: 50, cash: 50 };
+  // Balance = credit spent on the sale, once, plus outside money kept as credit.
+  it.each([
+    // [case, paid with, refund, the cash never arrived, client balance, till by method]
+    ['all credit, returned', allCredit, 'cash', false, 100, { credit: 0 }],
+    ['all credit, kept as credit', allCredit, 'credit', false, 100, { credit: 100 }],
+    ['all credit, kept', allCredit, 'none', false, 100, { credit: 100 }],
+    ['half cash, returned', half, 'cash', false, 50, { credit: 0, cash: 0 }],
+    ['half cash, kept as credit', half, 'credit', false, 100, { credit: 50, cash: 50 }],
+    ['half cash, kept', half, 'none', false, 50, { credit: 50, cash: 50 }],
+    ['cash never arrived, rest returned', half, 'cash', true, 50, { credit: 0 }],
+    ['cash never arrived, rest kept as credit', half, 'credit', true, 50, { credit: 50 }],
+    ['cash never arrived, rest kept', half, 'none', true, 50, { credit: 50 }],
+  ] as const)(
+    'client credit spent on a sale comes back once: %s',
+    async (_case, paidWith, refund, cashMissing, balance, till) => {
+      const sale = await seedCreditSale(paidWith);
+      await voidTicket(ctx, sale.ticketId, fixtureActor, {
+        refund,
+        neverArrived: cashMissing ? [sale.paymentIds.cash] : [],
+      });
+      expect(await creditBalance(ctx, client)).toBe(balance);
+      expect((await shiftSummary(ctx, sale.saleShift)).byMethod).toEqual(till);
+    },
+  );
+
+  it('client credit spent on a sale comes back once when the org gave its credit method another id', async () => {
+    const method = { enabled: true, takesTendered: false, requiresCreditDecision: false };
+    const methods = JSON.stringify([
+      { ...method, id: 'saldo', label: 'Saldo', drawsOnCredit: true },
+      // Here `credit` is a credit CARD: outside money.
+      { ...method, id: 'credit', label: 'Tarjeta', drawsOnCredit: false },
+    ]);
+    await owner`INSERT INTO pos_settings (org_id,methods) VALUES (${ORG},${methods}::text::jsonb)`;
+    const sale = await seedCreditSale({ saldo: 60, credit: 40 }, 'saldo');
+    await voidTicket(ctx, sale.ticketId, fixtureActor, { refund: 'credit' });
+    expect(await creditBalance(ctx, client)).toBe(100);
+  });
+
+  it('a payment moved to another method after its till closed leaves both tills', async () => {
+    const sale = await seedSale('closed', { plin: 100 });
+    await changePaymentMethod(ctx, sale.ticketId, sale.paymentIds.plin, {
+      method: 'card',
+      reason: 'wrong tender',
+      actor: fixtureActor,
+      canCorrectClosed: true,
+    });
+    await voidTicket(ctx, sale.ticketId, fixtureActor, {
+      refund: 'none',
+      neverArrived: [sale.paymentIds.plin],
+    });
+    expect(await read(sale)).toMatchObject({ saleTill: 0, nowTill: 0, income: 0 });
+  });
+});
+
+describe('native client credit after a void', () => {
+  const PACKAGE = '30000000-0000-4000-8000-000000000001';
+  const SERVICE = '30000000-0000-4000-8000-000000000002';
+  const method = { enabled: true, takesTendered: false, drawsOnCredit: false };
+  const outside = [
+    { ...method, id: 'cash', label: 'Cash', takesTendered: true },
+    { ...method, id: 'plin', label: 'Plin' },
+  ];
+  const wallet = { ...method, id: 'saldo', label: 'Client credit', drawsOnCredit: true };
+  const setMethods = (methods: object[]) =>
+    owner`INSERT INTO pos_settings (org_id,methods) VALUES (${ORG},${JSON.stringify(methods)}::text::jsonb)
+      ON CONFLICT (org_id) DO UPDATE SET methods=excluded.methods`;
+  async function openTill() {
+    const id = crypto.randomUUID();
+    await owner`INSERT INTO pos_shifts (id,org_id,status,opened_by) VALUES (${id},${ORG},'open',${ACTOR})`;
+    return id;
+  }
+
+  beforeEach(async () => {
+    await owner`INSERT INTO app_modules (org_id,module_id,enabled) VALUES (${ORG},'stock',false)`;
+    await owner`INSERT INTO fin_products (id,org_id,name) VALUES (${PACKAGE},${ORG},'Package'),(${SERVICE},${ORG},'Service')`;
+    await owner`INSERT INTO fin_product_components (org_id,bundle_product_id,child_product_id,qty) VALUES (${ORG},${PACKAGE},${SERVICE},4)`;
+  });
+
+  interface Change {
+    from: string;
+    to: string | string[];
+    tillClosed?: true;
+    /** Written with SQL, as an older version left it: today a change with credit is refused. */
+    old?: true;
+  }
+  interface Sale {
+    paid: Record<string, number>;
+    package?: true;
+    /** After the sale: move the payment made with `from` to each method of `to`, in order. */
+    change?: Change[];
+    /** After the sale: the methods the settings now have. */
+    methods?: object[];
+    /** The payment, by its method at the sale, that the void marks as never arrived. */
+    missing?: string;
+  }
+
+  /** Rewrites the payment, or adds the two correction rows to `till` when its own till is closed. */
+  async function writeOldChange(paymentId: string, method: string, till: string | null) {
+    const [payment] = await owner`SELECT * FROM pos_payments WHERE id=${paymentId}`;
+    const now = new Date();
+    const plan = planTenderChange(till ? 'closed' : 'open', {
+      payment: payment as Parameters<typeof planTenderChange>[1]['payment'],
+      method,
+      reason: 'wrong method',
+      actor: fixtureActor,
+      now,
+    });
+    if (plan.kind === 'in_place')
+      await owner`UPDATE pos_payments SET method=${method}, metadata=${JSON.stringify(plan.metadata)}::text::jsonb
+        WHERE id=${paymentId}`;
+    else
+      for (const row of plan.rows)
+        await owner`INSERT INTO pos_payments (org_id,ticket_id,shift_id,method,amount,paid_at,metadata)
+          VALUES (${ORG},${payment.ticket_id},${till},${row.method},${row.amount},${now},${JSON.stringify(row.metadata)}::text::jsonb)`;
+  }
+
+  /** Sells for 100 to a client with 100 of credit, through the real service. */
+  async function sell(sale: Sale) {
+    await setMethods([...outside, wallet]);
+    await owner`DELETE FROM pos_shifts WHERE org_id=${ORG}`;
+    const till = await openTill();
+    const start = await creditBalance(ctx, client);
+    if (start !== 100)
+      await addLedgerEntry(ctx, { client, kind: 'adjustment', amount: 100 - start });
+    const { ticket } = await submitTicket(ctx, {
+      ...client,
+      actor: fixtureActor,
+      paymentPolicyRevision: (await getPosSettings(ctx)).paymentPolicyRevision,
+      lines: [
+        {
+          kind: 'service',
+          finProductId: sale.package ? PACKAGE : null,
+          description: 'Fixture',
+          qty: 1,
+          unitPrice: 100,
+        },
+      ],
+      payments: Object.entries(sale.paid).map(([id, amount]) => ({ method: id, amount })),
+    });
+    const paidWith = Object.fromEntries(
+      (await owner`SELECT method, id FROM pos_payments WHERE ticket_id=${ticket.id}`).map((p) => [
+        p.method,
+        p.id as string,
+      ]),
+    );
+    return { ticket, till, paidWith };
+  }
+
+  /** Sells, voids, and closes the till. Everything but an `old` change goes through
+   *  the real services. `credit` lists the balance before the sale, before the void
+   *  and after it. `stamped: false` is a sale of an older version. */
+  async function sellAndVoid(sale: Sale, refund: 'cash' | 'credit' | 'none', stamped = true) {
+    const { ticket, paidWith, ...sold } = await sell(sale);
+    let { till } = sold;
+    if (!stamped)
+      await owner`UPDATE pos_payments SET metadata = metadata - 'paidWithCredit' WHERE ticket_id=${ticket.id}`;
+    if (sale.change?.some((c) => c.tillClosed)) {
+      await closeShift(ctx, { counted: { cash: 0 }, actor: fixtureActor });
+      till = await openTill();
+    }
+    for (const change of sale.change ?? [])
+      for (const next of [change.to].flat())
+        if (change.old)
+          await writeOldChange(paidWith[change.from], next, change.tillClosed ? till : null);
+        else
+          await changePaymentMethod(ctx, ticket.id, paidWith[change.from], {
+            method: next,
+            reason: 'wrong method',
+            actor: fixtureActor,
+            canCorrectClosed: true,
+          });
+    if (sale.methods) await setMethods(sale.methods);
+    const credit = [100, await creditBalance(ctx, client)];
+    const state = async () => ({
+      credit: await creditBalance(ctx, client),
+      payments: (
+        await owner`SELECT method, amount::float8 AS amount FROM pos_payments
+          WHERE ticket_id=${ticket.id} ORDER BY amount DESC, method`
+      ).map((p) => `${p.method} ${p.amount}`),
+      grants: (
+        await owner`SELECT status FROM pos_package_grants WHERE source_ticket_id=${ticket.id}`
+      ).map((g) => g.status),
+    });
+    await voidTicket(ctx, ticket.id, fixtureActor, {
+      refund,
+      neverArrived: sale.missing ? [paidWith[sale.missing]] : [],
+    });
+    const after = await state();
+    for (const again of ['cash', 'credit', 'none'] as const)
+      await expect(
+        voidTicket(ctx, ticket.id, fixtureActor, { refund: again }),
+      ).rejects.toMatchObject({ code: 'already_void' });
+    expect(await state()).toEqual(after);
+    expect(after.grants).toEqual(sale.package ? ['cancelled'] : []);
+    const { byMethod } = await shiftSummary(ctx, till);
+    const closed = await closeShift(ctx, { counted: {}, actor: fixtureActor });
+    expect(closed.expected).toEqual({ cash: 0, ...byMethod });
+    return { credit: [...credit, after.credit], payments: after.payments, till: byMethod };
+  }
+
+  const cases: [string, Sale, Record<'cash' | 'credit' | 'none', object>][] = [
+    [
+      'paid with credit',
+      { paid: { saldo: 100 } },
+      {
+        cash: {
+          credit: [100, 0, 100],
+          payments: ['saldo 100', 'saldo -100'],
+          till: { saldo: 0 },
+        },
+        credit: {
+          credit: [100, 0, 100],
+          payments: ['saldo 100'],
+          till: { saldo: 100 },
+        },
+        none: {
+          credit: [100, 0, 100],
+          payments: ['saldo 100'],
+          till: { saldo: 100 },
+        },
+      },
+    ],
+    [
+      'paid half with credit, half cash',
+      { paid: { saldo: 50, cash: 50 } },
+      {
+        cash: {
+          credit: [100, 50, 100],
+          payments: ['cash 50', 'saldo 50', 'cash -50', 'saldo -50'],
+          till: { cash: 0, saldo: 0 },
+        },
+        credit: {
+          credit: [100, 50, 150],
+          payments: ['cash 50', 'saldo 50'],
+          till: { cash: 50, saldo: 50 },
+        },
+        none: {
+          credit: [100, 50, 100],
+          payments: ['cash 50', 'saldo 50'],
+          till: { cash: 50, saldo: 50 },
+        },
+      },
+    ],
+    [
+      'paid without credit',
+      { paid: { cash: 60, plin: 40 } },
+      {
+        cash: {
+          credit: [100, 100, 100],
+          payments: ['cash 60', 'plin 40', 'plin -40', 'cash -60'],
+          till: { cash: 0, plin: 0 },
+        },
+        credit: {
+          credit: [100, 100, 200],
+          payments: ['cash 60', 'plin 40'],
+          till: { cash: 60, plin: 40 },
+        },
+        none: {
+          credit: [100, 100, 100],
+          payments: ['cash 60', 'plin 40'],
+          till: { cash: 60, plin: 40 },
+        },
+      },
+    ],
+    [
+      'package paid half with credit',
+      { paid: { saldo: 50, cash: 50 }, package: true },
+      {
+        cash: { credit: [100, 50, 100], till: { cash: 0, saldo: 0 } },
+        credit: { credit: [100, 50, 150], till: { cash: 50, saldo: 50 } },
+        none: { credit: [100, 50, 100], till: { cash: 50, saldo: 50 } },
+      },
+    ],
+    [
+      'paid with credit, method changed to cash',
+      { paid: { saldo: 100 }, change: [{ from: 'saldo', to: 'cash', old: true }] },
+      {
+        cash: { credit: [100, 0, 100], till: { cash: 0 } },
+        credit: { credit: [100, 0, 100], till: { cash: 100 } },
+        none: { credit: [100, 0, 100], till: { cash: 100 } },
+      },
+    ],
+    [
+      'paid with credit, method changed to cash after the till closed',
+      {
+        paid: { saldo: 100 },
+        change: [{ from: 'saldo', to: 'cash', tillClosed: true, old: true }],
+      },
+      {
+        cash: { credit: [100, 0, 100], till: { cash: 0, saldo: -100 } },
+        credit: { credit: [100, 0, 100], till: { cash: 100, saldo: -100 } },
+        none: { credit: [100, 0, 100], till: { cash: 100, saldo: -100 } },
+      },
+    ],
+    [
+      'paid with cash, method changed to credit',
+      { paid: { cash: 100 }, change: [{ from: 'cash', to: 'saldo', old: true }] },
+      {
+        cash: { credit: [100, 100, 100], till: { saldo: 0 } },
+        credit: { credit: [100, 100, 200], till: { saldo: 100 } },
+        none: { credit: [100, 100, 100], till: { saldo: 100 } },
+      },
+    ],
+    [
+      'paid with credit, credit method removed from settings',
+      { paid: { saldo: 100 }, methods: outside },
+      {
+        cash: { credit: [100, 0, 100], till: { saldo: 0 } },
+        credit: { credit: [100, 0, 100], till: { saldo: 100 } },
+        none: { credit: [100, 0, 100], till: { saldo: 100 } },
+      },
+    ],
+    [
+      'paid with Plin, which the settings then made client credit',
+      { paid: { plin: 100 }, methods: [outside[0], { ...outside[1], drawsOnCredit: true }] },
+      {
+        cash: { credit: [100, 100, 100], till: { plin: 0 } },
+        credit: { credit: [100, 100, 200], till: { plin: 100 } },
+        none: { credit: [100, 100, 100], till: { plin: 100 } },
+      },
+    ],
+    [
+      'half with credit, the cash never arrived',
+      { paid: { saldo: 50, cash: 50 }, missing: 'cash' },
+      {
+        cash: { credit: [100, 50, 100], till: { saldo: 0 } },
+        credit: { credit: [100, 50, 100], till: { saldo: 50 } },
+        none: { credit: [100, 50, 100], till: { saldo: 50 } },
+      },
+    ],
+    [
+      'without credit, the cash never arrived',
+      { paid: { cash: 60, plin: 40 }, missing: 'cash' },
+      {
+        cash: { credit: [100, 100, 100], till: { plin: 0 } },
+        credit: { credit: [100, 100, 140], till: { plin: 40 } },
+        none: { credit: [100, 100, 100], till: { plin: 40 } },
+      },
+    ],
+    [
+      'half with credit changed to Plin, the cash never arrived',
+      {
+        paid: { saldo: 50, cash: 50 },
+        change: [{ from: 'saldo', to: 'plin', old: true }],
+        missing: 'cash',
+      },
+      {
+        cash: { credit: [100, 50, 100], till: { plin: 0 } },
+        credit: { credit: [100, 50, 100], till: { plin: 50 } },
+        none: { credit: [100, 50, 100], till: { plin: 50 } },
+      },
+    ],
+    [
+      'half with credit changed to cash and marked as never arrived',
+      {
+        paid: { saldo: 50, plin: 50 },
+        change: [{ from: 'saldo', to: 'cash', old: true }],
+        missing: 'saldo',
+      },
+      {
+        cash: { credit: [100, 50, 100], till: { plin: 0 } },
+        credit: { credit: [100, 50, 150], till: { plin: 50 } },
+        none: { credit: [100, 50, 100], till: { plin: 50 } },
+      },
+    ],
+    [
+      'half with a credit method since removed, marked as never arrived',
+      { paid: { saldo: 50, plin: 50 }, methods: outside, missing: 'saldo' },
+      {
+        cash: { credit: [100, 50, 100], till: { plin: 0 } },
+        credit: { credit: [100, 50, 150], till: { plin: 50 } },
+        none: { credit: [100, 50, 100], till: { plin: 50 } },
+      },
+    ],
+    [
+      'half with credit changed to Plin and then to cash, the other half never arrived',
+      {
+        paid: { saldo: 50, cash: 50 },
+        change: [{ from: 'saldo', to: ['plin', 'cash'], old: true }],
+        missing: 'cash',
+      },
+      {
+        cash: { credit: [100, 50, 100], till: { cash: 0 } },
+        credit: { credit: [100, 50, 100], till: { cash: 50 } },
+        none: { credit: [100, 50, 100], till: { cash: 50 } },
+      },
+    ],
+    [
+      'half with credit changed to cash and put back, the other half never arrived',
+      {
+        paid: { saldo: 50, plin: 50 },
+        change: [{ from: 'saldo', to: ['cash', 'saldo'], old: true }],
+        missing: 'plin',
+      },
+      {
+        cash: { credit: [100, 50, 100], till: { saldo: 0 } },
+        credit: { credit: [100, 50, 100], till: { saldo: 50 } },
+        none: { credit: [100, 50, 100], till: { saldo: 50 } },
+      },
+    ],
+    [
+      'Plin changed to credit and put back, the credit changed to cash and marked as never arrived',
+      {
+        paid: { saldo: 40, plin: 30, cash: 30 },
+        change: [
+          { from: 'plin', to: ['saldo', 'plin'], old: true },
+          { from: 'saldo', to: 'cash', old: true },
+        ],
+        missing: 'saldo',
+      },
+      {
+        cash: { credit: [100, 60, 100], till: { plin: 0, cash: 0 } },
+        credit: { credit: [100, 60, 160], till: { plin: 30, cash: 30 } },
+        none: { credit: [100, 60, 100], till: { plin: 30, cash: 30 } },
+      },
+    ],
+  ];
+  it.each(cases)('%s: comes back once for each answer', async (_name, sale, expected) => {
+    for (const stamped of [true, false]) {
+      // The stamp says this payment was the clinic's own credit, so it cannot be missing.
+      if (stamped && sale.missing === 'saldo') {
+        await expect(sellAndVoid(sale, 'none')).rejects.toMatchObject({ code: 'stored_value' });
+        expect(await creditBalance(ctx, client)).toBe(100 - sale.paid.saldo);
+        continue;
+      }
+      expect(
+        {
+          cash: await sellAndVoid(sale, 'cash', stamped),
+          credit: await sellAndVoid(sale, 'credit', stamped),
+          none: await sellAndVoid(sale, 'none', stamped),
+        },
+        stamped ? 'with a stamp' : 'without a stamp',
+      ).toMatchObject(expected);
+    }
+  });
+
+  it('credit whose method settings then made outside money comes back once when Plin never arrived', async () => {
+    const sale = {
+      paid: { saldo: 50, plin: 50 },
+      methods: [outside[0], { ...wallet, drawsOnCredit: false }],
+      missing: 'plin',
+    };
+    for (const refund of ['cash', 'credit', 'none'] as const)
+      expect((await sellAndVoid(sale, refund)).credit, refund).toEqual([100, 50, 100]);
+  });
+
+  it('a sale stamps the payment that spent client credit, and the stamp outlives settings', async () => {
+    const { ticket, paidWith } = await sell({ paid: { saldo: 50, plin: 20, cash: 30 } });
+    const stamps = async () =>
+      Object.fromEntries(
+        (
+          await owner`SELECT id, metadata->'paidWithCredit' AS stamp FROM pos_payments
+            WHERE ticket_id=${ticket.id}`
+        ).map((p) => [p.id, p.stamp]),
+      );
+    const sold = { [paidWith.saldo]: true, [paidWith.plin]: null, [paidWith.cash]: null };
+    expect(await stamps()).toEqual(sold);
+    await setMethods([
+      outside[0],
+      { ...outside[1], drawsOnCredit: true },
+      { ...wallet, drawsOnCredit: false },
+    ]);
+    const toCash = (paymentId: string) =>
+      changePaymentMethod(ctx, ticket.id, paymentId, {
+        method: 'cash',
+        reason: 'wrong method',
+        actor: fixtureActor,
+        canCorrectClosed: true,
+      });
+    await expect(toCash(paidWith.saldo)).rejects.toMatchObject({ code: 'store_credit_change' });
+    expect(await toCash(paidWith.plin)).toEqual({ path: 'open' });
+    expect(await stamps()).toEqual(sold);
+  });
+
+  const plinIsCreditNow = [outside[0], { ...outside[1], drawsOnCredit: true }, wallet];
+  it.each([
+    // [case, paid with, corrected to cash after the till closed, void first, rows marked]
+    ['corrected to cash', { saldo: 50, plin: 50 }, true, false, 3],
+    ['corrected to cash, sale already void', { saldo: 50, plin: 50 }, true, true, 3],
+    ['not corrected', { saldo: 50, plin: 50 }, false, false, 1],
+    ['on a sale without credit', { plin: 100 }, false, false, 1],
+  ] as const)(
+    'Plin that settings then made client credit can still be missing: %s',
+    async (_case, paid, corrected, voidFirst, marked) => {
+      const { ticket, paidWith } = await sell({ paid });
+      await closeShift(ctx, { counted: { cash: 0 }, actor: fixtureActor });
+      await openTill();
+      await setMethods(plinIsCreditNow);
+      if (corrected)
+        await changePaymentMethod(ctx, ticket.id, paidWith.plin, {
+          method: 'cash',
+          reason: 'wrong method',
+          actor: fixtureActor,
+          canCorrectClosed: true,
+        });
+      const voidMissing = (paymentId: string) =>
+        voidTicket(ctx, ticket.id, fixtureActor, { refund: 'credit', neverArrived: [paymentId] });
+      if (paidWith.saldo)
+        await expect(voidMissing(paidWith.saldo)).rejects.toMatchObject({ code: 'stored_value' });
+      if (voidFirst) {
+        await voidTicket(ctx, ticket.id, fixtureActor, { refund: 'none' });
+        await markPaymentsNeverArrived(ctx, ticket.id, {
+          paymentIds: [paidWith.plin],
+          actor: fixtureActor,
+        });
+      } else await voidMissing(paidWith.plin);
+      expect(await creditBalance(ctx, client)).toBe(100);
+      const marks = await owner`SELECT id, metadata->>'correctionOf' AS moved FROM pos_payments
+        WHERE ticket_id=${ticket.id} AND metadata->'neverArrived' IS NOT NULL`;
+      expect(marks).toHaveLength(marked);
+      expect(marks.every((p) => p.id === paidWith.plin || p.moved === paidWith.plin)).toBe(true);
+    },
+  );
+
+  it('client credit without a stamp still cannot be missing', async () => {
+    const { ticket, paidWith } = await sell({ paid: { saldo: 50, cash: 50 } });
+    await owner`UPDATE pos_payments SET metadata = metadata - 'paidWithCredit' WHERE ticket_id=${ticket.id}`;
+    await expect(
+      voidTicket(ctx, ticket.id, fixtureActor, {
+        refund: 'credit',
+        neverArrived: [paidWith.saldo],
+      }),
+    ).rejects.toMatchObject({ code: 'stored_value' });
+  });
+
+  it('a till below zero in a method nobody counts closes with that total', async () => {
+    await setMethods(outside);
+    const sale = { paid: { plin: 100 }, change: [{ from: 'plin', to: 'cash', tillClosed: true }] };
+    expect((await sellAndVoid(sale as Sale, 'none')).till).toEqual({ plin: -100, cash: 100 });
+    expect((await listShifts(ctx))[0]).toMatchObject({ status: 'closed', counted: { plin: -100 } });
+  });
+
+  it('a change to or from client credit is refused and leaves the balance as it was', async () => {
+    for (const [from, to, balance] of [
+      ['saldo', 'cash', 0],
+      ['cash', 'saldo', 100],
+    ] as const) {
+      await expect(
+        sellAndVoid({ paid: { [from]: 100 }, change: [{ from, to }] }, 'none'),
+      ).rejects.toMatchObject({ code: 'store_credit_change' });
+      expect(await creditBalance(ctx, client)).toBe(balance);
     }
   });
 });

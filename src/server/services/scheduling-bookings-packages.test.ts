@@ -1,3 +1,4 @@
+import '$server/test-utils/stock-work-unit-boundary';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createMockDb } from '$server/test-utils/mock-db';
 import { PosError } from './pos.service';
@@ -13,6 +14,11 @@ import { PosError } from './pos.service';
 const computeSlotsMock = vi.fn<
   (input: { rangeStart: Date }) => Array<{ start: Date; resourceIds: string[] }>
 >((input) => [{ start: input.rangeStart, resourceIds: ['staff-1'] }]);
+// The native scheduling suite exercises the real closure query and transaction lock.
+vi.mock('$server/scheduling/booking-closures', async (original) => ({
+  ...(await original<typeof import('$server/scheduling/booking-closures')>()),
+  checkAgendaPlacement: vi.fn(),
+}));
 vi.mock('$server/scheduling/slots', () => ({
   computeSlots: (input: { rangeStart: Date }) => computeSlotsMock(input),
 }));
@@ -50,6 +56,7 @@ vi.mock('$server/events/emit', () => ({ emitHubEvent: async () => {} }));
 
 const accrueMock = vi.fn<() => Promise<number>>(async () => 1);
 vi.mock('./stock-accruals.service', () => ({
+  planBookingAccrualSnapshotInTx: async () => [],
   accrueConsumption: () => accrueMock(),
   releaseAccruals: async () => 1,
   accrualSummaryForSources: async () => [],
@@ -147,6 +154,7 @@ describe('createBookingSeries', () => {
     const { db, resolveSequence } = createMockDb();
     const slots = [slotAt(1), slotAt(2), slotAt(3)];
     resolveSequence([
+      [{ length: 60 }], // Duration for the series closure preflight.
       ...occurrence(bookingRow('b-1', slots[0])),
       ...occurrence(bookingRow('b-2', slots[1])),
       ...occurrence(bookingRow('b-3', slots[2])),
@@ -169,6 +177,7 @@ describe('createBookingSeries', () => {
     const { db, resolveSequence } = createMockDb();
     const slots = [slotAt(1), slotAt(2), slotAt(3)];
     resolveSequence([
+      [{ length: 60 }], // Duration for the series closure preflight.
       ...occurrence(bookingRow('b-1', slots[0])),
       ...occurrence(bookingRow('b-2', slots[1])),
       ...occurrence(bookingRow('b-3', slots[2])),

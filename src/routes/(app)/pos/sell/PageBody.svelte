@@ -27,6 +27,7 @@
   import GroupByPicker from '$lib/components/data-table/GroupByPicker.svelte';
   import DataView from '$lib/components/data-view/DataView.svelte';
   import { createCardFields } from '$lib/components/data-view/card-fields.svelte';
+  import SaleVoidDialog from '$lib/components/pos/SaleVoidDialog.svelte';
   import SellableCard from '$lib/components/pos/SellableCard.svelte';
   import CardFieldsMenu from '$lib/components/pos/CardFieldsMenu.svelte';
   import { cardFieldCatalog, stockTone } from '$lib/pos/sellable-card-fields';
@@ -77,11 +78,17 @@
     paymentRowsState,
     remainingMoneyState,
   } from '$lib/components/pos/checkout-money';
+  import {
+    saleStockText,
+    shortageText,
+    type SaleStockWarning,
+  } from '$lib/components/pos/stock-shortage';
   import { createTenderRefitCoordinator } from '$lib/components/pos/tender-refit.svelte';
   import { billSessionOnCart } from '$lib/components/pos/sell-appointments';
   import { decimalToNumber } from '$lib/money/decimal';
   import PaymentStep from '$lib/components/pos/PaymentStep.svelte';
   import PlanScheduleWarning from '$lib/components/pos/PlanScheduleWarning.svelte';
+  import ReservationWarning from '$lib/components/pos/ReservationWarning.svelte';
   import ScheduleStep from '$lib/components/pos/ScheduleStep.svelte';
   import CustomerPicker from '$lib/components/pos/CustomerPicker.svelte';
   import DataTable, { type DataColumn } from '$lib/components/data-table/DataTable.svelte';
@@ -218,7 +225,7 @@
     if (next === 'cart') url.searchParams.delete('step');
     else url.searchParams.set('step', next);
     if (next === 'schedule' && opts.ticketId) url.searchParams.set('ticket', opts.ticketId);
-    void goto(`${url.pathname}${url.search}`, {
+    return goto(`${url.pathname}${url.search}`, {
       replaceState: opts.replaceState ?? false,
       keepFocus: true,
       noScroll: true,
@@ -228,8 +235,10 @@
   // cart emptied by a completed sale) falls back to the cart step. This one
   // REPLACES: it is a correction, not a step the cashier took, so Back must
   // not bounce off an unreachable pay step. Same for a ticket-less ?step=schedule.
+  // A completed sale opens its own next step, which this must not cancel.
+  let openingNextStep = $state(false);
   $effect(() => {
-    if (step === 'pay' && lines.length === 0 && !cartProjectionPending)
+    if (step === 'pay' && lines.length === 0 && !cartProjectionPending && !openingNextStep)
       goStep('cart', { replaceState: true });
     if (step === 'schedule' && !scheduleTicketId) goStep('cart', { replaceState: true });
   });
@@ -629,6 +638,9 @@
   // in the UI so the cashier can't even try. "Caja automática" (spec 148): the
   // sale opens the shift itself, so there is nothing to block on.
   const shiftOpen = $derived(!!page.data.openShift || posSettings.shiftMode === 'auto');
+  let reservationWarning = $state<ReturnType<typeof ReservationWarning>>();
+  // Not part of `submitting`: a disabled button could not take focus back from the dialog.
+  let checkingReservation = $state(false);
   const submitting = $derived(paymentPolicyRecovery.submitting);
   // First unmet precondition, in fix-order — shown ON the step's own button so
   // a disabled button is never silent (one blocker at a time, not a checklist).
@@ -691,7 +703,9 @@
     return null;
   });
   const chargeBlocker = $derived(cartBlocker ?? payBlocker);
-  const chargeDisabled = $derived(chargeBlocker != null || submitting);
+  // The void dialog is reachable from the pay step: Enter there must not charge.
+  let voidOpen = $state(false);
+  const chargeDisabled = $derived(chargeBlocker != null || submitting || voidOpen);
 
   // Enter settles the ticket once it is fully tendered — fires inside the
   // amount inputs too, which is where the cashier's hands already are.
@@ -699,7 +713,8 @@
     'Enter',
     () => void charge(),
     () => ({
-      enabled: step === 'pay' && !chargeDisabled,
+      // Off while the reservation warning is open: Enter belongs to its buttons.
+      enabled: step === 'pay' && !chargeDisabled && !checkingReservation,
       ignoreInputs: false,
       meta: { name: m.pos_pay_finish() },
     }),
@@ -792,7 +807,7 @@
   );
 
   // ── Submit ──
-  let stockBanner = $state<{ ticketId: string; message: string } | null>(null);
+  let stockBanner = $state<{ ticketId: string; warning: SaleStockWarning } | null>(null);
   // Preflight refusal (409 insufficient_stock) — distinct from stockBanner
   // (a post-commit warning on an already-charged ticket). canOverride mirrors
   // the server's own gate: allowNegativeStock requires 'pos:manage', so an
@@ -820,6 +835,7 @@
         action: { label: m.pos_sell_appt_open_agenda(), onClick: () => void goto(href) },
       });
     }
+    if (code === 'stock_busy') return toastError(m.busy_try_again());
     if (code === 'booking_other_client') return toastError(m.pos_sell_appt_other_client());
     if (code === 'booking_not_found' || code === 'booking_dead')
       return toastError(m.pos_sell_appt_gone());
@@ -860,7 +876,16 @@
     // — the ticket id lives in page memory only, so a reload after a lost reply
     // loses it and the next charge can still duplicate. Remaining fix: a durable
     // draft across reload, as plans do in `plan-open-persistence.ts`.
-    if (chargeDisabled) return;
+    if (chargeDisabled || checkingReservation) return;
+    checkingReservation = true;
+    const goOn = await reservationWarning?.passes({
+      partyId,
+      lines,
+      exceptTicketId: ticketAttempt?.id,
+    });
+    checkingReservation = false;
+    // The cart stayed editable meanwhile, so the charge is judged again.
+    if (goOn === false || chargeDisabled) return;
     const checkedCart = cartMoneyState(lines);
     const checkedPayments = paymentRowsState(payments);
     if (!checkedCart.ok || !checkedPayments.ok) return;
@@ -921,12 +946,12 @@
     const result = attempt.value;
     const successTitle = m.pos_sell_success({ humanId: result.ticket.humanId ?? '—' });
     if (result.stockWarning) {
-      toastWarning(successTitle, m.pos_stock_warning({ message: result.stockWarning.message }));
+      toastWarning(successTitle, saleStockText(result.stockWarning));
     } else {
       toastSuccess(successTitle);
     }
     stockBanner = result.stockWarning
-      ? { ticketId: result.ticket.id, message: result.stockWarning.message }
+      ? { ticketId: result.ticket.id, warning: result.stockWarning }
       : null;
     // Owner directive: a SERVICE invoice keeps going until a date is set.
     // Computed BEFORE the cart is cleared; a line that already carries a
@@ -934,6 +959,7 @@
     // at booking time) is already scheduled and never re-asks.
     const needsSchedule =
       data.schedulingEnabled && lines.some((l) => l.sellable.kind !== 'product' && !l.bookingId);
+    openingNextStep = true;
     lines = [];
     payments = [];
     partyId = null;
@@ -942,24 +968,22 @@
     customerDocNumber = null;
     await repairCommittedTicketView({
       owner: attempt.owner,
-      refreshes: [
-        () =>
-          checkedRefresh(
-            () => invalidate('pos:shift'),
-            () => page,
-          ),
-        () =>
-          checkedRefresh(
-            () => invalidate('pos:sell'),
-            () => page,
-          ),
-      ],
+      // REPLACES the pay step: Back from scheduling must reach the fresh cart,
+      // never a settled ticket's tender screen.
+      open: () =>
+        goStep(needsSchedule ? 'schedule' : 'cart', {
+          replaceState: true,
+          ticketId: result.ticket.id,
+        }).finally(() => (openingNextStep = false)),
+      // Same tick = one request for both.
+      refresh: () =>
+        checkedRefresh(
+          async () => {
+            await Promise.all([invalidate('pos:shift'), invalidate('pos:sell')]);
+          },
+          () => page,
+        ),
       onCommittedRefreshFailure: () => toastWarning(m.pos_sale_created_refresh_failed()),
-      onReady: () => {
-        // REPLACES the pay step: Back from scheduling must reach the fresh cart,
-        // never a settled ticket's tender screen.
-        if (needsSchedule) goStep('schedule', { replaceState: true, ticketId: result.ticket.id });
-      },
     });
   }
 
@@ -980,7 +1004,7 @@
           return j as {
             ok: true;
             entryId: string | null;
-            stockWarning: { message: string } | null;
+            stockWarning: SaleStockWarning | null;
           };
         })(),
         {
@@ -991,9 +1015,7 @@
           }),
         },
       );
-      stockBanner = result.stockWarning
-        ? { ticketId: id, message: result.stockWarning.message }
-        : null;
+      stockBanner = result.stockWarning ? { ticketId: id, warning: result.stockWarning } : null;
       await invalidate('pos:sell');
     } catch {
       /* toastAsync already surfaced */
@@ -1001,17 +1023,14 @@
   }
 
   // ── Recent sales + shift history (popovers next to the search bar) ──
-  async function voidTicketRow(id: string) {
-    if (!confirm(m.pos_void_confirm())) return;
-    const res = await fetch(`/api/pos/tickets/${id}/void`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ refund: 'cash' }),
-    });
-    if (res.ok) {
-      await invalidate('pos:sell');
-      await invalidate('pos:shift');
-    }
+  let voiding = $state<{ id: string }[]>([]);
+  function voidTicketRow(id: string) {
+    voiding = [{ id }];
+    voidOpen = true;
+  }
+  async function saleVoided() {
+    await invalidate('pos:sell');
+    await invalidate('pos:shift');
   }
 
   function fmtTime(d: string | Date): string {
@@ -1049,6 +1068,8 @@
     ].sort((a, b) => b.at.getTime() - a.at.getTime());
   }
 </script>
+
+<ReservationWarning bind:this={reservationWarning} timeZone={data.orgTz} />
 
 <svelte:head><title>{m.pos_nav_sell()} — {m.nav_pos()}</title></svelte:head>
 
@@ -1252,13 +1273,14 @@
                                         m.pos_pay_walk_in()}
                                     </PeekLink>
                                     <span class="aamount">{formatMoney(a.ticket.total)}</span>
-                                    {#each a.ticket.payments as p (p.method)}
+                                    {#each a.ticket.payments as p (`${p.method}:${!!p.neverArrived}`)}
                                       <span class="apay">
                                         <PeekLink
                                           href={`/pos/tickets/${a.ticket.id}`}
                                           mode="modal"
                                           title={m.pos_tender_change()}>{p.method}</PeekLink
                                         >
+                                        {#if p.neverArrived}({m.pos_never_arrived_badge()}){/if}
                                       </span>
                                     {/each}
                                     {#if a.ticket.status === 'void'}
@@ -1266,16 +1288,21 @@
                                         >{m.pos_voided()}</Badge
                                       >
                                     {:else if a.ticket.stockEntryId}
+                                      {@const short = shortageText(
+                                        a.ticket.stockWarning as SaleStockWarning | null,
+                                      )}
                                       <a
                                         href={`/stock/entries/${a.ticket.stockEntryId}`}
-                                        title={m.pos_sell_view_entry()}
-                                        class="stock-chip ok">✓</a
+                                        title={short ?? m.pos_sell_view_entry()}
+                                        class={['stock-chip', short ? 'warn' : 'ok']}
+                                        >{short ? '⚠' : '✓'}</a
                                       >
                                     {:else if a.ticket.stockWarning}
                                       <span
                                         class="stock-chip warn"
-                                        title={(a.ticket.stockWarning as { message: string })
-                                          .message}>⚠</span
+                                        title={saleStockText(
+                                          a.ticket.stockWarning as SaleStockWarning,
+                                        )}>⚠</span
                                       >
                                     {/if}
                                     {#if a.ticket.status !== 'void' && canAct('pos', 'manage')}
@@ -1474,10 +1501,13 @@
         <div class="cart-panel">
           {#if stockBanner}
             <div class="banner">
-              <span>{m.pos_stock_warning({ message: stockBanner.message })}</span>
-              <Button size="sm" variant="outline" onclick={retryStock}
-                >{m.pos_post_stock_retry()}</Button
-              >
+              <span>{saleStockText(stockBanner.warning)}</span>
+              <!-- Once a movement exists there is nothing left to post. -->
+              {#if !stockBanner.warning.entryId}
+                <Button size="sm" variant="outline" onclick={retryStock}
+                  >{m.pos_post_stock_retry()}</Button
+                >
+              {/if}
             </div>
           {/if}
           <div data-assist="pos_sale.customer">
@@ -1568,6 +1598,13 @@
     {/if}
   </PageBody>
 </PageShell>
+
+<SaleVoidDialog
+  bind:open={voidOpen}
+  tickets={voiding}
+  onvoided={saleVoided}
+  onclose={() => void saleVoided()}
+/>
 
 <style>
   /* Blocker text lives ON the charge button; long ones ("Set price: <name>")

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -9,6 +10,13 @@ const mocks = vi.hoisted(() => ({
   resolveDevGateway: vi.fn(),
   serverCtx: vi.fn(),
   requireCapability: vi.fn(),
+  // Work the route hands to Vercel's request lifecycle (`waitUntil`) after it answers.
+  detached: [] as Promise<unknown>[],
+  // Runs once right after the dev-copy claim statement, to move the holder mid-request.
+  afterDecision: undefined as undefined | (() => Promise<unknown>),
+}));
+vi.mock('@vercel/functions', () => ({
+  waitUntil: (work: Promise<unknown>) => mocks.detached.push(work),
 }));
 vi.mock('$server/auth/rate-limit', () => ({ checkRateLimit: mocks.limit }));
 vi.mock('$server/auth/effective-authority', () => ({ rejectSimulatedDelegation: vi.fn() }));
@@ -21,24 +29,41 @@ vi.mock('$server/services/inbox/inbox.service', () => ({ upsertNotification: moc
 
 const db = new PGlite();
 const pg = drizzle(db);
+const dialect = new PgDialect();
 // PGlite returns { rows }; production postgres-js returns the row array.
 vi.mock('$server/db/pg-client', () => ({
   getCoreDb: () => ({
-    execute: async (statement: Parameters<typeof pg.execute>[0]) =>
-      (await pg.execute(statement)).rows,
+    execute: async (statement: Parameters<typeof pg.execute>[0]) => {
+      const rows = (await pg.execute(statement)).rows;
+      const hook = mocks.afterDecision;
+      if (
+        hook &&
+        typeof statement !== 'string' &&
+        dialect.sqlToQuery(statement.getSQL()).sql.includes('insert into whatsapp_dev_copy_claims')
+      ) {
+        mocks.afterDecision = undefined;
+        await hook();
+      }
+      return rows;
+    },
   }),
 }));
 import { getCoreDb } from '$server/db/pg-client';
-import { POST as manualDevCopy } from '../../../servers/[id]/channels/whatsapp-dev-copies/+server';
+import {
+  GET as manualDevCopyList,
+  POST as manualDevCopy,
+} from '../../../servers/[id]/channels/whatsapp-dev-copies/+server';
 import { POST } from './+server';
 
 const org = '10000000-0000-4000-8000-000000000001';
 const faces = '30000000-0000-4000-8000-000000000001';
 const fallback = '30000000-0000-4000-8000-000000000002';
 const number = '+51 900 000 738';
+// A Dev gateway of another organisation, beside dev1/dev2 of the number's own org.
 const devOrg = '10000000-0000-4000-8000-000000000008';
 const dev1 = '30000000-0000-4000-8000-000000000008';
 const dev2 = '30000000-0000-4000-8000-000000000009';
+const devOther = '30000000-0000-4000-8000-000000000010';
 const copy1 = 'dev-copy-80000000-0000-4000-8000-000000000001';
 const copy2 = 'dev-copy-80000000-0000-4000-8000-000000000002';
 
@@ -91,20 +116,25 @@ beforeAll(async () => {
 afterAll(() => db.close());
 beforeEach(async () => {
   vi.clearAllMocks();
+  // Reset, not only clear: one test's failing writer must not reach the next test.
+  mocks.upsert.mockReset();
+  mocks.detached.length = 0;
+  mocks.afterDecision = undefined;
   mocks.limit.mockReturnValue(true);
   await db.exec(`truncate whatsapp_dev_copy_sends, whatsapp_dev_copy_claims, whatsapp_number_claims, account_custody; delete from gateway; delete from channels;
     insert into gateway values ('${faces}','srv-faces','${org}','faces'),
                                ('${fallback}','srv-default','${org}','default');
-    insert into gateway values ('${dev1}','srv-dev-one','${devOrg}','dev-one','dev'),
-                               ('${dev2}','srv-dev-two','${devOrg}','dev-two','dev');`);
+    insert into gateway values ('${dev1}','srv-dev-one','${org}','dev-one','dev'),
+                               ('${dev2}','srv-dev-two','${org}','dev-two','dev'),
+                               ('${devOther}','srv-dev-other','${devOrg}','dev-other','dev');`);
 });
 
 describe('POST /api/gateway/whatsapp/claim', () => {
-  it('allows one cross-org Dev copy without moving primary, disclosing the holder or emitting critical notices', async () => {
+  it('allows one same-org Dev copy without moving primary, disclosing the holder or emitting critical notices', async () => {
     await claim('srv-faces', 'primary-slot');
     const run = (serverId: string, accountId: string, action = 'claim-dev-copy') =>
-      call({ action, number, accountId }, { serverId, tenantCtx: { tenantId: devOrg } }).then(
-        (res) => res.json(),
+      call({ action, number, accountId }, { serverId, tenantCtx: { tenantId: org } }).then((res) =>
+        res.json(),
       );
     const [a, b] = await Promise.all([run('srv-dev-one', copy1), run('srv-dev-two', copy2)]);
     const [winner, winnerSlot] = a.claimed ? ['srv-dev-one', copy1] : ['srv-dev-two', copy2];
@@ -127,7 +157,7 @@ describe('POST /api/gateway/whatsapp/claim', () => {
 
   it('allows only a signed-in Dev manager to mint a one-time permit for one exact manual DM', async () => {
     await claim('srv-faces', 'primary-slot');
-    const devLocals = { serverId: 'srv-dev-one', tenantCtx: { tenantId: devOrg } };
+    const devLocals = { serverId: 'srv-dev-one', tenantCtx: { tenantId: org } };
     const result = await call({ action: 'claim-dev-copy', number, accountId: copy1 }, devLocals);
     expect(await result.json()).toEqual({ claimed: true, mode: 'dev-copy' });
     const text = { accountId: copy1, to: '12025550124', text: 'synthetic' };
@@ -137,7 +167,7 @@ describe('POST /api/gateway/whatsapp/claim', () => {
       db: getCoreDb(),
       gatewayId: dev1,
       profileId: 'fictional-profile',
-      tenantId: devOrg,
+      tenantId: org,
     });
     const run = (locals: object, body: object = text) =>
       manualDevCopy({
@@ -178,6 +208,245 @@ describe('POST /api/gateway/whatsapp/claim', () => {
     expect(await consume()).toEqual({ authorized: false });
   });
 
+  describe('a Dev copy needs the production holder in its own organisation', () => {
+    const dev = (serverId: string, tenantId: string, body: object) =>
+      call(body, { serverId, tenantCtx: { tenantId } }).then((res) => res.json());
+    const critical = () =>
+      mocks.upsert.mock.calls
+        .filter(([, draft]) => draft.severity === 'critical')
+        .map(([ctx, draft]) => ({ org: ctx.tenantId, key: draft.dedupeKey }));
+    const refusedKeys = [
+      { org: devOrg, key: `wa-claim-refused:51900000738:${devOther}:${devOrg}` },
+      { org, key: `wa-claim-refused:51900000738:${devOther}:${org}` },
+    ];
+    const copy3 = 'dev-copy-80000000-0000-4000-8000-000000000003';
+    const foreign = { action: 'claim-dev-copy', number, accountId: copy3 };
+    const settle = () => Promise.all(mocks.detached);
+
+    it("refuses another organisation's Dev gateway, grants the same org's, and a retry stays idempotent", async () => {
+      await claim('srv-faces', 'primary-slot');
+      expect(await dev('srv-dev-other', devOrg, foreign)).toEqual({ claimed: false });
+      expect(await dev('srv-dev-other', devOrg, foreign)).toEqual({ claimed: false });
+      expect((await db.query('select 1 from whatsapp_dev_copy_claims')).rows).toEqual([]);
+      await settle();
+      // Both refusals carry the same dedupe keys, so the inbox keeps one alert per side.
+      expect(critical()).toEqual([...refusedKeys, ...refusedKeys]);
+
+      const own = { action: 'claim-dev-copy', number, accountId: copy1 };
+      expect(await dev('srv-dev-one', org, own)).toEqual({ claimed: true, mode: 'dev-copy' });
+      expect(await dev('srv-dev-one', org, own)).toEqual({ claimed: true, mode: 'dev-copy' });
+      expect(await dev('srv-dev-other', devOrg, foreign)).toEqual({ claimed: false });
+      await settle();
+      expect(critical()).toEqual([...refusedKeys, ...refusedKeys, ...refusedKeys]);
+      expect(
+        (await db.query('select gateway_id, account_id from whatsapp_dev_copy_claims')).rows,
+      ).toEqual([{ gateway_id: dev1, account_id: copy1 }]);
+    });
+
+    it('alerts both organisations through the ordinary refused-claim alert, showing only the last digits', async () => {
+      await claim('srv-faces', 'primary-slot');
+      expect(await dev('srv-dev-other', devOrg, foreign)).toEqual({ claimed: false });
+      await settle();
+      expect(critical()).toEqual(refusedKeys);
+      const drafts = mocks.upsert.mock.calls.map(([, draft]) => draft);
+      for (const draft of drafts)
+        expect(draft).toMatchObject({
+          scope: 'role',
+          capability: 'channels:manage',
+          kind: 'channel.whatsapp_claim_refused',
+          href: '/settings?s=comms',
+          subjectId: '…738',
+        });
+      const shown = JSON.stringify(drafts.map((d) => [d.title, d.subjectId, d.data]));
+      expect(shown).not.toContain('900000738');
+      // The holder's gateway and account are never named, to either side or in the answer.
+      expect(shown).not.toContain('faces');
+      expect(shown).not.toContain('primary-slot');
+    });
+
+    it('answers the refusal while the alert writes are still held', async () => {
+      await claim('srv-faces', 'primary-slot');
+      mocks.upsert.mockReturnValue(new Promise(() => {}));
+      const timeout = new Promise((resolve) => setTimeout(resolve, 2_000, 'timed out'));
+      const answer = await Promise.race([dev('srv-dev-other', devOrg, foreign), timeout]);
+      expect(answer).toEqual({ claimed: false });
+      // The held write is the asking side's; the holder side's waits behind it.
+      expect(mocks.detached).toHaveLength(1);
+      expect(mocks.upsert).toHaveBeenCalledTimes(1);
+      expect((await db.query('select 1 from whatsapp_dev_copy_claims')).rows).toEqual([]);
+    });
+
+    it('a refusal whose alert writes both fail still answers, logging static context only', async () => {
+      await claim('srv-faces', 'primary-slot');
+      mocks.upsert
+        .mockRejectedValueOnce(new Error('down'))
+        .mockRejectedValueOnce(new Error('down'));
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      expect(await dev('srv-dev-other', devOrg, foreign)).toEqual({ claimed: false });
+      await settle();
+      expect(log.mock.calls).toEqual([
+        ['[whatsapp/claim] refused-claim alert failed', { side: 'asking', error: 'Error' }],
+        ['[whatsapp/claim] refused-claim alert failed', { side: 'holder', error: 'Error' }],
+      ]);
+      log.mockRestore();
+      expect((await db.query('select 1 from whatsapp_dev_copy_claims')).rows).toEqual([]);
+    });
+
+    it.each([
+      ['asking', 0],
+      ['holder', 1],
+    ] as const)(
+      "a failed %s-side write leaves the other side's alert and keeps bound values out of logs",
+      async (side, failing) => {
+        await claim('srv-faces', 'primary-slot');
+        // A driver error that echoes every bound parameter of the insert.
+        const leaky = new Error(
+          `duplicate key wa-claim-refused:51900000738:${devOther}:${org} ${devOrg} faces primary-slot ${copy3}`,
+        );
+        mocks.upsert.mockImplementation(async () => {
+          if (mocks.upsert.mock.calls.length === failing + 1) throw leaky;
+        });
+        const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        expect(await dev('srv-dev-other', devOrg, foreign)).toEqual({ claimed: false });
+        await settle();
+        expect(critical()).toEqual(refusedKeys);
+        expect(log.mock.calls).toEqual([
+          ['[whatsapp/claim] refused-claim alert failed', { side, error: 'Error' }],
+        ]);
+        const logged = JSON.stringify([log.mock.calls, warn.mock.calls]);
+        for (const secret of ['900000738', devOther, devOrg, org, 'faces', 'primary-slot', copy3])
+          expect(logged).not.toContain(secret);
+        log.mockRestore();
+        warn.mockRestore();
+      },
+    );
+
+    describe('a holder change after the refusal cannot redirect or invent the alert', () => {
+      const thirdOrg = '10000000-0000-4000-8000-000000000009';
+      const thirdPrd = '30000000-0000-4000-8000-000000000012';
+      const moveTo = (gateway: string | null) => async () => {
+        await db.query('delete from whatsapp_number_claims');
+        if (gateway)
+          await db.query(
+            `insert into whatsapp_number_claims (number, gateway_id, account_id) values ('51900000738', $1, 'third-wa')`,
+            [gateway],
+          );
+      };
+      beforeEach(() =>
+        db.exec(
+          `insert into gateway values ('${thirdPrd}','srv-third-prd','${thirdOrg}','third');`,
+        ),
+      );
+
+      it('the holder that refused is alerted even after the number moves to a third organisation', async () => {
+        await claim('srv-faces', 'primary-slot');
+        mocks.afterDecision = moveTo(thirdPrd);
+        expect(await dev('srv-dev-other', devOrg, foreign)).toEqual({ claimed: false });
+        await settle();
+        expect(critical()).toEqual(refusedKeys);
+      });
+
+      it('the holder that refused is alerted even after it releases the number', async () => {
+        await claim('srv-faces', 'primary-slot');
+        mocks.afterDecision = moveTo(null);
+        expect(await dev('srv-dev-other', devOrg, foreign)).toEqual({ claimed: false });
+        await settle();
+        expect(critical()).toEqual(refusedKeys);
+      });
+
+      it('a refusal that was not cross-organisation stays silent when a foreign holder arrives', async () => {
+        mocks.afterDecision = moveTo(thirdPrd);
+        expect(await dev('srv-dev-one', org, { ...foreign, accountId: copy1 })).toEqual({
+          claimed: false,
+        });
+        await settle();
+        expect(critical()).toEqual([]);
+      });
+    });
+
+    it('raises no critical alert for a same-organisation grant or for refusals that are not cross-organisation', async () => {
+      const unheld = { action: 'claim-dev-copy', number, accountId: copy1 };
+      expect(await dev('srv-dev-one', org, unheld)).toEqual({ claimed: false });
+      await claim('srv-faces', 'primary-slot');
+      expect(await dev('srv-dev-one', org, unheld)).toEqual({ claimed: true, mode: 'dev-copy' });
+      const second = { action: 'claim-dev-copy', number, accountId: copy2 };
+      expect(await dev('srv-dev-two', org, second)).toEqual({ claimed: false });
+      // A start-time check is not the claim path and stays silent.
+      const check = { action: 'check-dev-copy', number, accountId: copy2 };
+      expect(await dev('srv-dev-other', devOrg, check)).toEqual({ claimed: false });
+      await settle();
+      expect(critical()).toEqual([]);
+      expect(mocks.upsert).toHaveBeenCalledTimes(1);
+    });
+
+    it('an admitted copy stops working once another organisation holds the number, but can still be removed', async () => {
+      const otherPrd = '30000000-0000-4000-8000-000000000011';
+      await db.exec(
+        `insert into gateway values ('${otherPrd}','srv-other-prd','${devOrg}','acme');`,
+      );
+      await claim('srv-faces', 'primary-slot');
+      const own = { number, accountId: copy1 };
+      await dev('srv-dev-one', org, { ...own, action: 'claim-dev-copy' });
+      const text = { accountId: copy1, to: '12025550124', text: 'synthetic' };
+      const gatewayCall = vi.fn().mockResolvedValue({ ok: true });
+      mocks.resolveDevGateway.mockResolvedValue({ gatewayId: dev1, call: gatewayCall });
+      mocks.serverCtx.mockResolvedValue({
+        db: getCoreDb(),
+        gatewayId: dev1,
+        profileId: 'fictional-profile',
+        tenantId: org,
+      });
+      const human = {
+        authSessionId: 'synthetic-session',
+        user: { supabaseId: 'fixture' },
+        buildChannel: 'dev',
+      };
+      const send = () =>
+        manualDevCopy({
+          locals: human,
+          params: { id: dev1 },
+          request: new Request('http://localhost/dev-copy', {
+            method: 'POST',
+            body: JSON.stringify({ action: 'send', ...text }),
+          }),
+        } as never);
+      const list = () => manualDevCopyList({ locals: human, params: { id: dev1 } } as never);
+      await send();
+      const permit = gatewayCall.mock.calls[0][1];
+
+      // The production claim moves to another organisation after admission.
+      await call({ action: 'release', number, accountId: 'primary-slot' });
+      expect(
+        await dev('srv-other-prd', devOrg, { action: 'claim', number, accountId: 'acme-wa' }),
+      ).toEqual({ claimed: true });
+
+      // Soft, so each of the three uses reports on its own.
+      expect.soft(await dev('srv-dev-one', org, { ...own, action: 'check-dev-copy' })).toEqual({
+        claimed: false,
+      });
+      expect
+        .soft(await dev('srv-dev-one', org, { ...permit, action: 'consume-dev-copy-send' }))
+        .toEqual({ authorized: false });
+      await expect.soft(send()).rejects.toMatchObject({ status: 404 });
+      expect(gatewayCall).toHaveBeenCalledTimes(1);
+      // Still listed and releasable, so the operator can remove the linked device.
+      expect(await (await list()).json()).toEqual({
+        copies: [{ accountId: copy1, lastDigits: '738' }],
+      });
+
+      // With no holder left, a confirmed copy stays isolated (spec 199 FR-002).
+      await dev('srv-other-prd', devOrg, { action: 'release', number, accountId: 'acme-wa' });
+      expect(await dev('srv-dev-one', org, { ...own, action: 'check-dev-copy' })).toEqual({
+        claimed: true,
+        mode: 'dev-copy',
+      });
+      expect(await dev('srv-dev-one', org, { ...own, action: 'release-dev-copy' })).toEqual({
+        released: true,
+      });
+    });
+  });
+
   it('refuses an ordinary or production gateway asking for a Dev-only allowance', async () => {
     await claim('srv-faces', 'primary-slot');
     await expect(
@@ -188,7 +457,7 @@ describe('POST /api/gateway/whatsapp/claim', () => {
         { action: 'claim', number, accountId: copy1 },
         {
           serverId: 'srv-dev-one',
-          tenantCtx: { tenantId: devOrg },
+          tenantCtx: { tenantId: org },
         },
       ),
     ).rejects.toMatchObject({ status: 400 });

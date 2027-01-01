@@ -3,6 +3,7 @@
   import type { HelloOk } from '@minion-stack/shared';
   import Sidebar from '$lib/components/layout/Sidebar.svelte';
   import { gw } from '$lib/state/gateway/gateway-data.svelte';
+  import { conn } from '$lib/state/gateway/connection.svelte';
 
   // The shell sidebar is wired to page.data (org, permissions, nav config, hosts)
   // and module state; this is the admin business-org shape the layout load produces.
@@ -33,10 +34,10 @@
     preferences: { preferences: {} },
   };
 
-  // The footer shows the connected gateway's version (spec: owner 2026-12-10),
-  // `dev-` prefixed on the dev channel. Seed the handshake the label reads.
+  // Seed the connected gateway handshake the version label reads.
   const connectedTo = (version: string) => async () => {
     gw.hello = { server: { version, connId: 'conn-1' } } as HelloOk;
+    conn.connected = true;
   };
   const onChannel = (channel: 'dev' | 'prd') => ({
     sveltekit_experimental: {

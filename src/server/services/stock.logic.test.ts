@@ -4,6 +4,7 @@ import {
   applyLedgerDelta,
   computeLegValue,
   wouldGoNegative,
+  linesGoNegative,
   validateEntryLine,
   validateExchange,
   splitExchangeValue,
@@ -21,9 +22,7 @@ import {
   consumptionToStockQty,
   round4,
   validateItemUomConfig,
-  isLowStock,
   distinctUoms,
-  buildLowStockRows,
   EMPTY_BIN,
   RESIDUAL_EPS,
   type BinState,
@@ -119,6 +118,44 @@ describe('wouldGoNegative — the negative-stock guard', () => {
   });
   it('never blocks an incoming (positive) delta', () => {
     expect(wouldGoNegative({ qty: 0, rate: 0 }, 100)).toBe(false);
+  });
+});
+
+describe('linesGoNegative — the shortage check of a treatment', () => {
+  // Posting's rule, written out: each line leaves the running balance, refused below -1e-9.
+  const postingRefuses = (onHand: number, quantities: number[]) => {
+    let balance = onHand;
+    return quantities.some((q) => (balance -= q) < -1e-9);
+  };
+
+  it('agrees with posting on two lines of one supply exactly at the tolerance', () => {
+    expect(postingRefuses(1.199999999, [0.1, 1.1])).toBe(true);
+    expect(linesGoNegative(1.199999999, [0.1, 1.1])).toBe(true);
+  });
+
+  it('agrees with posting on random line sets around the tolerance (fixed seed)', () => {
+    let seed = 1709;
+    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    let refused = 0;
+    let sumDiffers = 0;
+    for (let i = 0; i < 20_000; i++) {
+      const quantities = Array.from(
+        { length: 1 + Math.floor(random() * 4) },
+        () => Math.ceil(random() * 30_000) / 10_000,
+      );
+      const sum = Math.round(quantities.reduce((a, b) => a + b, 0) * 1e4) / 1e4; // exact
+      const onHand = sum - 1e-9 + (random() - 0.5) * 4e-15;
+      const expected = postingRefuses(onHand, quantities);
+      if (expected) refused++;
+      if (expected !== onHand - sum < -1e-9) sumDiffers++;
+      expect(linesGoNegative(onHand, quantities), `${onHand}: ${quantities.join(' + ')}`).toBe(
+        expected,
+      );
+    }
+    // The sets do reach the edge: both answers occur, and comparing the sum would be wrong.
+    expect(refused).toBeGreaterThan(1000);
+    expect(refused).toBeLessThan(19_000);
+    expect(sumDiffers).toBeGreaterThan(100);
   });
 });
 
@@ -698,50 +735,6 @@ describe('explodeIssueRoots — POS quantity domains', () => {
     ]);
     expect(out.stockQtyByItem.size).toBe(0);
     expect([...out.consumptionQtyByItem]).toEqual([['serum', 10]]);
-  });
-});
-
-describe('isLowStock — items list low-stock indicator', () => {
-  it('flags on-hand at or below the reorder level', () => {
-    expect(isLowStock(5, 10)).toBe(true);
-    expect(isLowStock(10, 10)).toBe(true); // hitting the level exactly = reorder now
-  });
-
-  it('does not flag on-hand above the reorder level', () => {
-    expect(isLowStock(11, 10)).toBe(false);
-  });
-
-  it('never flags an item with no reorder level set', () => {
-    expect(isLowStock(0, null)).toBe(false);
-  });
-});
-
-describe('buildLowStockRows — one row per item, not per bin', () => {
-  it('does not double-flag an item stocked in two warehouses that together are not low', () => {
-    // Reorder 10, 6 in warehouse A + 6 in warehouse B — the OLD per-bin
-    // dashboard logic flagged this item twice (6 <= 10 in each bin) even
-    // though the item-level total (12) is above the reorder level.
-    const items = [{ id: 'item-1', code: 'SKU-1', name: 'Widget', reorderLevel: 10 }];
-    const onHand = new Map([['item-1', 12]]);
-    expect(buildLowStockRows(items, onHand)).toEqual([]);
-  });
-
-  it('flags an item whose summed on-hand is at or below its reorder level', () => {
-    const items = [{ id: 'item-1', code: 'SKU-1', name: 'Widget', reorderLevel: 10 }];
-    const onHand = new Map([['item-1', 4]]);
-    expect(buildLowStockRows(items, onHand)).toEqual([
-      { itemId: 'item-1', itemCode: 'SKU-1', itemName: 'Widget', qty: 4, reorderLevel: 10 },
-    ]);
-  });
-
-  it('treats an item with no on-hand row as zero, and skips items with no reorder level', () => {
-    const items = [
-      { id: 'item-1', code: 'SKU-1', name: 'Widget', reorderLevel: 0 },
-      { id: 'item-2', code: 'SKU-2', name: 'Gadget', reorderLevel: null },
-    ];
-    expect(buildLowStockRows(items, new Map())).toEqual([
-      { itemId: 'item-1', itemCode: 'SKU-1', itemName: 'Widget', qty: 0, reorderLevel: 0 },
-    ]);
   });
 });
 

@@ -1,7 +1,9 @@
 // src/server/services/finance.service.ts
 import { and, eq, desc, sql, inArray } from 'drizzle-orm';
-import { withOrgCore } from '$server/db/with-org-core';
+import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { lockStockWrite } from './stock.service';
+import { mapSusiiClient } from '$server/finance/connectors/susii-mapper';
+import { cancelSusiiJobs, lockFinanceImport, requireFinanceProvider } from './finance-availability';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import {
   finInvoices,
@@ -11,6 +13,7 @@ import {
   finSources,
   finProducts,
   finSettings,
+  finSyncJobs,
 } from '$server/db/pg-finance-schema';
 import { docAuditLog } from '$server/db/pg-activity-schema';
 import type { CanonicalInvoice } from '$server/finance/connector';
@@ -26,12 +29,27 @@ import { financeSummaryMetrics } from './finance-summary.logic';
 import { scopeData } from './base';
 
 const numStr = (n: number | null) => (n == null ? null : String(n));
+/** A stored numeric (string) equals an incoming amount. */
+const sameAmount = (stored: string | null | undefined, next: number | null) =>
+  stored === undefined
+    ? false
+    : stored === null
+      ? next == null
+      : next != null && Number(stored) === next;
 
 export function financeCacheTags(orgId: string) {
   return tags.tenantDomain(orgId, 'finances');
 }
 export function bustFinanceCache(ctx: CoreCtx) {
   return invalidateTags([...financeCacheTags(ctx.tenantId)]);
+}
+
+/** Drop cached cost estimates after a stock cost activation commits. */
+export function bustStockCostDomainCaches(ctx: CoreCtx) {
+  return invalidateTags([
+    ...financeCacheTags(ctx.tenantId),
+    ...tags.tenantDomain(ctx.tenantId, 'stock'),
+  ]);
 }
 
 /**
@@ -91,6 +109,7 @@ export async function upsertInvoicesBatch(
   ctx: CoreCtx,
   invoices: CanonicalInvoice[],
   productMap: Map<string, string> = new Map(),
+  lockedTransaction?: CoreTx,
 ): Promise<void> {
   if (invoices.length === 0) return;
   // Dedupe invoices by providerRef (last-wins) to prevent ON CONFLICT DO UPDATE
@@ -98,9 +117,10 @@ export async function upsertInvoicesBatch(
   const invMap = new Map<string, CanonicalInvoice>();
   for (const inv of invoices) invMap.set(inv.providerRef, inv);
   const deduped = [...invMap.values()];
-  await withOrgCore(ctx, async (tx) => {
+  const write = async (tx: CoreTx) => {
     let pending = deduped;
     const overlays: Array<{ targetId: string; invoice: CanonicalInvoice }> = [];
+    let overlaysChanged = 0;
     const sunatCandidates = deduped.filter(
       (inv) => inv.provider === 'sunat-sire' && inv.documentId != null,
     );
@@ -127,8 +147,11 @@ export async function upsertInvoicesBatch(
       const targetByDocument = new Map<string, string>();
       for (const row of existing) {
         if (!row.documentId) continue;
-        if (targetByDocument.has(row.documentId)) {
-          throw new Error(`ambiguous SUSII document identity: ${row.documentId}`);
+        const previousId = targetByDocument.get(row.documentId);
+        if (previousId) {
+          throw new Error(
+            `ambiguous SUSII document identity: ${row.documentId} (invoices ${previousId}, ${row.id})`,
+          );
         }
         targetByDocument.set(row.documentId, row.id);
       }
@@ -151,7 +174,10 @@ export async function upsertInvoicesBatch(
           ),
           sql`, `,
         );
-        await tx.execute(sql`
+        // Spec 207: only an overlay whose SUNAT data differs is written and logged. syncedAt
+        // alone is not a change (it used to log ~2,850 identical rows a day). `o` is the row
+        // before this statement, so `old` is the real previous providerRef.
+        const changed = (await tx.execute(sql`
           update fin_invoices as i
              set metadata = coalesce(i.metadata, '{}'::jsonb)
                    || jsonb_build_object(
@@ -160,27 +186,40 @@ export async function upsertInvoicesBatch(
                           || jsonb_build_object('sunat-sire', v.source)
                       ),
                  synced_at = now()
-            from (values ${overlayValues}) as v(id, source)
+            from (values ${overlayValues}) as v(id, source), fin_invoices as o
            where i.id = v.id
-             and i.org_id = ${ctx.tenantId}`);
-        await tx.insert(docAuditLog).values(
-          overlays.map(({ targetId, invoice }) => ({
-            orgId: ctx.tenantId,
-            refType: 'fin_invoice',
-            refId: targetId,
-            op: 'update',
-            changes: [
-              {
-                field: 'sourceOverlays.sunat-sire',
-                label: 'SUNAT SIRE source',
-                old: null,
-                new: invoice.providerRef,
-              },
-            ],
-            actorId: null,
-            actorName: 'connector:sunat-sire',
-          })),
-        );
+             and o.id = i.id
+             and i.org_id = ${ctx.tenantId}
+             and (o.metadata -> 'sourceOverlays' -> 'sunat-sire') - 'syncedAt'
+                   is distinct from v.source - 'syncedAt'
+          returning i.id, o.metadata -> 'sourceOverlays' -> 'sunat-sire' ->> 'providerRef' as old_ref`)) as unknown as Array<{
+          id: string;
+          old_ref: string | null;
+        }>;
+        const oldRefById = new Map([...changed].map((row) => [row.id, row.old_ref]));
+        overlaysChanged = oldRefById.size;
+        if (overlaysChanged > 0) {
+          await tx.insert(docAuditLog).values(
+            overlays
+              .filter(({ targetId }) => oldRefById.has(targetId))
+              .map(({ targetId, invoice }) => ({
+                orgId: ctx.tenantId,
+                refType: 'fin_invoice',
+                refId: targetId,
+                op: 'update',
+                changes: [
+                  {
+                    field: 'sourceOverlays.sunat-sire',
+                    label: 'SUNAT SIRE source',
+                    old: oldRefById.get(targetId) ?? null,
+                    new: invoice.providerRef,
+                  },
+                ],
+                actorId: null,
+                actorName: 'connector:sunat-sire',
+              })),
+          );
+        }
         const overlaidRefs = new Set(overlays.map(({ invoice }) => invoice.providerRef));
         pending = deduped.filter((inv) => !overlaidRefs.has(inv.providerRef));
       }
@@ -191,9 +230,96 @@ export async function upsertInvoicesBatch(
         type: 'finance.invoices_upserted',
         orgId: ctx.tenantId,
         created: 0,
-        updated: overlays.length,
+        updated: overlaysChanged,
       });
       return;
+    }
+
+    // Read corrections before upserting clients, which are shared across invoices and pages.
+    const preservedClientIds = new Map<string, string | null>();
+    const susiiRefs = pending
+      .filter((inv) => inv.provider === 'susii')
+      .map((inv) => inv.providerRef);
+    if (susiiRefs.length) {
+      const prior = await tx
+        .select({
+          ref: finInvoices.providerRef,
+          number: finInvoices.number,
+          name: finInvoices.clientName,
+          document: finInvoices.clientDocNumber,
+          metadata: finInvoices.metadata,
+          clientId: finInvoices.clientId,
+          client: {
+            provider: finClients.provider,
+            ref: finClients.providerRef,
+            name: finClients.name,
+            document: finClients.docNumber,
+            metadata: finClients.metadata,
+          },
+        })
+        .from(finInvoices)
+        .leftJoin(
+          finClients,
+          and(eq(finClients.orgId, finInvoices.orgId), eq(finClients.id, finInvoices.clientId)),
+        )
+        .where(
+          and(
+            eq(finInvoices.orgId, ctx.tenantId),
+            eq(finInvoices.provider, 'susii'),
+            inArray(finInvoices.providerRef, susiiRefs),
+          ),
+        );
+      const byRef = new Map(prior.map((row) => [row.ref, row]));
+      pending = pending.map((invoice) => {
+        if (invoice.provider !== 'susii') return invoice;
+        // Save Susii's normalized values before applying the local edits.
+        const susiiCustomer = {
+          ref: invoice.client?.providerRef ?? null,
+          name: invoice.clientName,
+          document: invoice.clientDocNumber,
+        };
+        const metadata = { ...invoice.metadata, susiiCustomer };
+        const previous = byRef.get(invoice.providerRef);
+        if (!previous) return { ...invoice, metadata };
+
+        const raw = previous.metadata as {
+          number?: unknown;
+          susiiCustomer?: typeof susiiCustomer;
+        } | null;
+        const lastCustomer = raw?.susiiCustomer;
+        const linkedClient = previous.client;
+        // A legacy invoice has no source snapshot. Only a matching correction on
+        // its customer row provides evidence that its customer fields were edited.
+        const legacySource =
+          !lastCustomer && linkedClient?.provider === 'susii'
+            ? mapSusiiClient(linkedClient.metadata)
+            : null;
+        const reassigned =
+          lastCustomer &&
+          (lastCustomer.ref !== (linkedClient?.ref ?? null) ||
+            (linkedClient && linkedClient.provider !== 'susii'));
+        const keepName = lastCustomer
+          ? previous.name !== lastCustomer.name
+          : legacySource &&
+            previous.name === linkedClient?.name &&
+            previous.name !== legacySource.name;
+        const keepDocument = lastCustomer
+          ? previous.document !== lastCustomer.document
+          : legacySource &&
+            previous.document === linkedClient?.document &&
+            previous.document !== legacySource.docNumber;
+        if (reassigned || keepName || keepDocument) {
+          preservedClientIds.set(invoice.providerRef, previous.clientId);
+        }
+        const lastNumber = raw?.number == null ? null : String(raw.number);
+        return {
+          ...invoice,
+          metadata,
+          number: previous.number === lastNumber ? invoice.number : previous.number,
+          clientName: reassigned || keepName ? previous.name : invoice.clientName,
+          clientDocNumber: reassigned || keepDocument ? previous.document : invoice.clientDocNumber,
+        };
+      });
     }
 
     // 1. Clients (dedupe by providerRef within the page).
@@ -201,6 +327,34 @@ export async function upsertInvoicesBatch(
     for (const inv of pending) if (inv.client) clients.set(inv.client.providerRef, inv.client);
     const clientIdByRef = new Map<string, string>();
     if (clients.size) {
+      const susiiClientRefs = [...clients.values()]
+        .filter((client) => client?.provider === 'susii')
+        .map((client) => client!.providerRef);
+      if (susiiClientRefs.length) {
+        const previousClients = await tx
+          .select()
+          .from(finClients)
+          .where(
+            and(
+              eq(finClients.orgId, ctx.tenantId),
+              eq(finClients.provider, 'susii'),
+              inArray(finClients.providerRef, susiiClientRefs),
+            ),
+          );
+        for (const previous of previousClients) {
+          const incoming = clients.get(previous.providerRef);
+          if (incoming?.provider !== 'susii') continue;
+          const source = mapSusiiClient(previous.metadata);
+          clients.set(previous.providerRef, {
+            ...incoming,
+            name: previous.name === (source?.name ?? null) ? incoming.name : previous.name,
+            docNumber:
+              previous.docNumber === (source?.docNumber ?? null)
+                ? incoming.docNumber
+                : previous.docNumber,
+          });
+        }
+      }
       const rows = await tx
         .insert(finClients)
         .values(
@@ -234,6 +388,29 @@ export async function upsertInvoicesBatch(
       for (const r of rows) clientIdByRef.set(r.providerRef, r.id);
     }
 
+    // Spec 207: the stored totals before the upsert, so a re-synced invoice is logged as an
+    // "update" only when its total moved, with the real old value.
+    const priorTotal = new Map(
+      (
+        await tx
+          .select({
+            provider: finInvoices.provider,
+            providerRef: finInvoices.providerRef,
+            total: finInvoices.total,
+          })
+          .from(finInvoices)
+          .where(
+            and(
+              eq(finInvoices.orgId, ctx.tenantId),
+              inArray(
+                finInvoices.providerRef,
+                pending.map((inv) => inv.providerRef),
+              ),
+            ),
+          )
+      ).map((row) => [`${row.provider}\u0000${row.providerRef}`, row.total]),
+    );
+
     // 2. Invoices (resolve client_id from step 1).
     const invRows = await tx
       .insert(finInvoices)
@@ -245,7 +422,12 @@ export async function upsertInvoicesBatch(
           number: inv.number,
           documentId: inv.documentId,
           issuedAt: inv.issuedAt ? new Date(inv.issuedAt) : null,
-          clientId: inv.client ? (clientIdByRef.get(inv.client.providerRef) ?? null) : null,
+          clientId:
+            inv.provider === 'susii' && preservedClientIds.has(inv.providerRef)
+              ? (preservedClientIds.get(inv.providerRef) ?? null)
+              : inv.client
+                ? (clientIdByRef.get(inv.client.providerRef) ?? null)
+                : null,
           clientName: inv.clientName,
           clientDocType: inv.clientDocType,
           clientDocNumber: inv.clientDocNumber,
@@ -281,7 +463,13 @@ export async function upsertInvoicesBatch(
           status: sql`excluded.status`,
           seller: sql`excluded.seller`,
           note: sql`excluded.note`,
-          metadata: sql`excluded.metadata`,
+          metadata: sql`case
+            when excluded.provider = 'susii'
+              and ${finInvoices.documentId} is not distinct from excluded.document_id
+              and ${finInvoices.metadata} ? 'sourceOverlays'
+              then coalesce(excluded.metadata, '{}'::jsonb)
+                || jsonb_build_object('sourceOverlays', ${finInvoices.metadata} -> 'sourceOverlays')
+            else excluded.metadata end`,
           syncedAt: sql`excluded.synced_at`,
         },
       })
@@ -296,13 +484,15 @@ export async function upsertInvoicesBatch(
     const invIdByRef = new Map(invRows.map((r) => [r.providerRef, r.id]));
     const invoiceIds = [...invIdByRef.values()];
 
-    // Audit trail: one set-based insert for the whole page, no per-row
-    // pre-image fetch (would defeat the batch optimization). `create` rows get
-    // no diff; `update` rows get a trivial diff off the upserted data itself.
-    await tx.insert(docAuditLog).values(
-      invRows.map((r) => {
-        const inv = invMap.get(r.providerRef);
-        return {
+    // Audit trail: one set-based insert for the whole page. `create` rows get no diff; an
+    // `update` row is written only when the total moved (a re-sync of an unchanged invoice
+    // used to log one row per invoice per run).
+    const auditRows = invRows.flatMap((r) => {
+      const inv = invMap.get(r.providerRef);
+      const old = inv ? priorTotal.get(`${inv.provider}\u0000${inv.providerRef}`) : undefined;
+      if (inv && !r.inserted && sameAmount(old, inv.total)) return [];
+      return [
+        {
           orgId: ctx.tenantId,
           refType: 'fin_invoice',
           refId: r.id,
@@ -310,12 +500,20 @@ export async function upsertInvoicesBatch(
           changes:
             r.inserted || !inv
               ? []
-              : [{ field: 'total', label: 'Total', old: null, new: inv.total }],
+              : [
+                  {
+                    field: 'total',
+                    label: 'Total',
+                    old: old == null ? null : Number(old),
+                    new: inv.total,
+                  },
+                ],
           actorId: null,
           actorName: `connector:${inv?.provider ?? 'connector'}`,
-        };
-      }),
-    );
+        },
+      ];
+    });
+    if (auditRows.length > 0) await tx.insert(docAuditLog).values(auditRows);
 
     // 3. Replace children for these invoices (set-based delete + multi-row insert).
     await tx.delete(finInvoiceItems).where(inArray(finInvoiceItems.invoiceId, invoiceIds));
@@ -372,8 +570,13 @@ export async function upsertInvoicesBatch(
       type: 'finance.invoices_upserted',
       orgId: ctx.tenantId,
       created,
-      updated: invRows.length - created + overlays.length,
+      updated: invRows.length - created + overlaysChanged,
     });
+  };
+  if (lockedTransaction) return write(lockedTransaction);
+  return withOrgCore(ctx, async (tx) => {
+    await lockFinanceImport(tx, ctx.tenantId);
+    await write(tx);
   });
 }
 
@@ -733,21 +936,44 @@ export async function upsertSource(
   provider: string,
   data: { config: Record<string, unknown>; secretRefs: Record<string, unknown>; enabled: boolean },
 ) {
-  await withOrgCore(ctx, (tx) =>
-    tx
+  await withOrgCore(ctx, async (tx) => {
+    let businessChanged = false;
+    if (provider === 'susii') {
+      await lockFinanceImport(tx, ctx.tenantId);
+      await requireFinanceProvider(ctx, provider, tx);
+      const [existing] = await tx
+        .select({ config: finSources.config })
+        .from(finSources)
+        .where(and(eq(finSources.orgId, ctx.tenantId), eq(finSources.provider, provider)));
+      const oldBusiness = (existing?.config as Record<string, unknown> | undefined)?.businessId;
+      businessChanged = !!existing && String(oldBusiness) !== String(data.config.businessId);
+      const sourceJobs = and(
+        eq(finSyncJobs.orgId, ctx.tenantId),
+        eq(finSyncJobs.provider, provider),
+      );
+      if (businessChanged || !data.enabled) await cancelSusiiJobs(tx, ctx.tenantId);
+      if (businessChanged) {
+        await tx
+          .update(finSyncJobs)
+          .set({ pageCursor: null })
+          .where(and(sourceJobs, eq(finSyncJobs.status, 'failed')));
+      }
+    }
+    await tx
       .insert(finSources)
       .values({ orgId: ctx.tenantId, provider, ...data, updatedAt: new Date() })
       .onConflictDoUpdate({
         target: [finSources.orgId, finSources.provider],
         set: {
           ...data,
+          ...(businessChanged ? { watermark: null, lastSyncAt: null, lastStatus: null } : {}),
           lastProbeAt: null,
           lastProbeStatus: null,
           lastProbeMessage: null,
           updatedAt: new Date(),
         },
-      }),
-  );
+      });
+  });
 }
 
 export async function setSourceProbe(
@@ -755,8 +981,12 @@ export async function setSourceProbe(
   provider: string,
   probe: { status: 'valid' | 'invalid' | 'unavailable'; message: string },
 ) {
-  await withOrgCore(ctx, (tx) =>
-    tx
+  await withOrgCore(ctx, async (tx) => {
+    if (provider === 'susii') {
+      await lockFinanceImport(tx, ctx.tenantId);
+      await requireFinanceProvider(ctx, provider, tx);
+    }
+    await tx
       .update(finSources)
       .set({
         lastProbeAt: new Date(),
@@ -764,8 +994,8 @@ export async function setSourceProbe(
         lastProbeMessage: probe.message.slice(0, 300),
         updatedAt: new Date(),
       })
-      .where(and(eq(finSources.orgId, ctx.tenantId), eq(finSources.provider, provider))),
-  );
+      .where(and(eq(finSources.orgId, ctx.tenantId), eq(finSources.provider, provider)));
+  });
 }
 
 export async function setSourceSync(
@@ -891,6 +1121,15 @@ export function financeDataSpan(ctx: CoreCtx, tz = 'UTC') {
   );
 }
 
+/** COGS = value of inventory consumed (issue-type ledger), scoped to the period by posted_at. */
+export const materialsUsed = (p: Pick<Period, 'from' | 'to'>) => sql`
+        select coalesce(-sum(l.value_delta::numeric),0)::float8 cogs
+        from stk_ledger l join stk_entries e on e.id = l.entry_id
+        where e.type = 'issue' and l.org_id = current_setting('app.current_org_id', true)
+          ${p.from ? sql`and l.posted_at >= ${p.from}` : sql``}
+          ${p.to ? sql`and l.posted_at < ${p.to}` : sql``}
+      `;
+
 /**
  * `kind`/`moduleStates` are optional and default to "stock effectively
  * enabled" (business-fallback kind + no toggle row) — existing 2-arg callers
@@ -922,17 +1161,10 @@ export function financeSummary(
                mode() within group (order by currency) currency
         from fin_invoices where ${periodWhere(p)}
       `)) as unknown as Array<Record<string, unknown>>;
-        // COGS = value of inventory consumed (issue-type ledger), same source as the
-        // revenue chart's op-cost band, scoped to the period by posted_at. Skipped
-        // entirely when stock isn't effectively enabled for this org.
+        // Same source as the revenue chart's op-cost band. Skipped entirely when stock
+        // isn't effectively enabled for this org.
         const [cg] = stockEnabled
-          ? ((await tx.execute(sql`
-        select coalesce(-sum(l.value_delta::numeric),0)::float8 cogs
-        from stk_ledger l join stk_entries e on e.id = l.entry_id
-        where e.type = 'issue' and l.org_id = current_setting('app.current_org_id', true)
-          ${p.from ? sql`and l.posted_at >= ${p.from}` : sql``}
-          ${p.to ? sql`and l.posted_at < ${p.to}` : sql``}
-      `)) as unknown as Array<{ cogs: number }>)
+          ? ((await tx.execute(materialsUsed(p))) as unknown as Array<{ cogs: number }>)
           : [{ cogs: 0 }];
         const net = Number(r.net),
           gross = Number(r.gross),
@@ -961,7 +1193,7 @@ export function financeSummary(
           voidCount: voids,
           currency: r.currency != null ? String(r.currency) : 'PEN',
           // Field-level: set true by maskFinanceSummary when cost/margin redacted.
-          sensitiveMasked: false,
+          sensitiveMasked: false as const,
         };
       }),
   );
@@ -970,22 +1202,21 @@ export function financeSummary(
 export type FinanceSummary = Awaited<ReturnType<typeof financeSummary>>;
 
 /**
- * Field-level (Phase 4) redaction of the finance summary: null the cost/margin
- * figures (discount, discount rate, gross) for callers below the finance
- * sensitive field level. Revenue/ticket/client counts stay visible. Applied
- * post-cache so the cache key stays role-agnostic.
+ * Project the summary fields available to the viewer.
  */
-export function maskFinanceSummary(s: FinanceSummary): FinanceSummary {
+export function maskFinanceSummary(s: FinanceSummary) {
   return {
-    ...s,
-    totalGross: 0,
-    totalDiscount: 0,
-    discountRate: 0,
-    // COGS + margin are cost data; tax stays visible (remittance, not margin).
-    totalCogs: 0,
-    netRevenue: 0,
-    marginRate: 0,
-    sensitiveMasked: true,
+    totalNet: s.totalNet,
+    totalTax: s.totalTax,
+    taxRate: s.taxRate,
+    avgTicket: s.avgTicket,
+    invoiceCount: s.invoiceCount,
+    uniqueClients: s.uniqueClients,
+    newClients: s.newClients,
+    voidCount: s.voidCount,
+    voidRate: s.voidRate,
+    currency: s.currency,
+    sensitiveMasked: true as const,
   };
 }
 
@@ -1072,17 +1303,22 @@ export function revenueSeries(
   );
 }
 
-export function topProducts(ctx: CoreCtx, p: Period, opts: { limit?: number } = {}) {
+export function topProducts(
+  ctx: CoreCtx,
+  p: Period,
+  opts: { limit?: number; quantityOnly?: boolean } = {},
+) {
   const limit = opts.limit ?? 15;
+  const quantityOnly = opts.quantityOnly ?? false;
   return cached(
-    ck(ctx.tenantId, `products-${limit}`, p),
+    ck(ctx.tenantId, `products-${quantityOnly ? 'quantity-' : ''}${limit}`, p),
     { ttl: '2m', swr: '30s', tags: ctags(ctx.tenantId) },
     () =>
       withOrgCore(ctx, async (tx) => {
         const rows = (await tx.execute(sql`
         select max(ii.product_id::text) product_id, max(ii.code) code,
                coalesce(max(p.name), max(ii.description)) name,
-               coalesce(sum(ii.total::numeric), 0)::float8 revenue,
+               ${quantityOnly ? sql`0::float8` : sql`coalesce(sum(ii.total::numeric), 0)::float8`} revenue,
                coalesce(sum(ii.quantity::numeric), 0)::float8 qty,
                count(*)::int lines
         from fin_invoice_items ii
@@ -1092,7 +1328,7 @@ export function topProducts(ctx: CoreCtx, p: Period, opts: { limit?: number } = 
           and inv.status is distinct from 'void'
           and (ii.product_id is not null or ii.code is not null)
         group by coalesce(ii.product_id::text, ii.code)
-        order by revenue desc
+        order by ${quantityOnly ? sql`qty` : sql`revenue`} desc
         limit ${limit}
       `)) as unknown as Array<Record<string, unknown>>;
         return rows.map((r) => ({

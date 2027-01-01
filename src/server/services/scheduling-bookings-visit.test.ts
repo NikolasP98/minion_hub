@@ -1,3 +1,4 @@
+import '$server/test-utils/stock-work-unit-boundary';
 /**
  * The services of ONE event (owner ask 2026-10-07: "events are separate from
  * treatments; an event can contain one or more services"): `addServiceToVisit`,
@@ -16,9 +17,15 @@ const mocks = vi.hoisted(() => ({
   ),
 }));
 
+// The native scheduling suite exercises the real closure query and transaction lock.
+vi.mock('$server/scheduling/booking-closures', async (original) => ({
+  ...(await original<typeof import('$server/scheduling/booking-closures')>()),
+  checkAgendaPlacement: vi.fn(),
+}));
 vi.mock('./scheduling-slots.service', () => ({ serviceRulesOf: () => undefined }));
 vi.mock('$server/events/emit', () => ({ emitHubEvent: async () => {} }));
 vi.mock('./stock-accruals.service', () => ({
+  planBookingAccrualSnapshotInTx: async () => [],
   accrueConsumption: async () => 0,
   accrualSummaryForSources: async () => [],
   releaseAccruals: (ctx: unknown, source: string, sourceId: string) =>

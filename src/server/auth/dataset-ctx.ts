@@ -1,6 +1,11 @@
 import { error } from '@sveltejs/kit';
 import { getCoreCtx, type CoreCtx } from './core-ctx';
-import { resolveCapabilities, type Module } from '$server/services/rbac.service';
+import { refuseView } from './refuse-view';
+import {
+  requireOrgCapability,
+  resolveCapabilities,
+  type Module,
+} from '$server/services/rbac.service';
 import { isDenied, type DatasetDenied } from '$lib/permissions';
 
 export { isDenied, type DatasetDenied };
@@ -48,14 +53,26 @@ export async function viewableModules(
 /**
  * `datasetCtx` for loads that cannot render a marker (settings/admin pages behind a capability gate,
  * layouts whose shape every page depends on): a denied dataset becomes a K3-shaped 403
- * (`<module>: view required`), exactly what the route guard already answers for these paths.
+ * (`<module>: view required`; Home with a notice on a page navigation), exactly what the route guard already answers for these paths.
  * TODO(handoff): spec 039 — these remaining loads still hard-403 instead of rendering `DataSource`;
  * convert them (page body -> PageBody.svelte + marker slot) if page roles ever expose them to roles
  * without the module's view. Tracked in the S5 PR body / meta proposal.
  */
-export async function requireDataset(locals: App.Locals, module: Module): Promise<CoreCtx> {
+export async function requireDataset(
+  locals: App.Locals,
+  module: Module,
+  action: 'view' | 'manage' = 'view',
+): Promise<CoreCtx> {
+  // Management-only surfaces already use the explicit manage grant. Do not
+  // widen that grant into view for any other surface, or require both grants.
+  if (action === 'manage') {
+    await requireOrgCapability(locals, module, action);
+    const ctx = await getCoreCtx(locals);
+    if (!ctx) throw error(401, 'Authentication required');
+    return ctx;
+  }
   const c = await datasetCtx(locals, module);
-  if (isDenied(c)) throw error(403, `${module}: view required`);
+  if (isDenied(c)) refuseView(locals, `${module}: view required`);
   return c;
 }
 

@@ -1,3 +1,4 @@
+import '$server/test-utils/stock-work-unit-boundary';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockDb } from '$server/test-utils/mock-db';
 import { PosError } from './pos/errors';
@@ -9,7 +10,10 @@ const { getGrant, getPlan, captureException } = vi.hoisted(() => ({
 }));
 vi.mock('./pos-packages.service', () => ({ getGrant }));
 vi.mock('./pos-accounts.service', () => ({ getPlan }));
-vi.mock('./stock-accruals.service', () => ({ accrualSummaryForSources: async () => [] }));
+vi.mock('./stock-accruals.service', () => ({
+  planBookingAccrualSnapshotInTx: async () => [],
+  accrualSummaryForSources: async () => [],
+}));
 vi.mock('./tag-links.service', () => ({
   getTagLinks: async () => new Map(),
   getContactTagsBulk: async () => new Map(),
@@ -167,11 +171,12 @@ describe('getBookingDetail financial read boundaries', () => {
     ]);
   });
   it('serves the catalog price of an UNGROUPED booking (own product wins; free = 0)', async () => {
-    // booking, event type, resource, history, then tickets [], products [], price.
+    // booking, event type, resource, history, then tickets [], shortages [], products [], price.
     const { db, resolveSequence } = createMockDb();
     resolveSequence([
       [{ ...booking, productId: 'p-own' }],
       [{ id: 'et1', productId: 'p-type' }],
+      [],
       [],
       [],
       [],

@@ -124,7 +124,9 @@ describe('computeSlots', () => {
       now: iso('2026-06-22T00:00:00Z'),
     });
     // Only ~24h ahead bookable → all slots within Jun 22–23.
-    expect(slots.every((s) => s.start.getTime() <= iso('2026-06-23T00:00:00Z').getTime())).toBe(true);
+    expect(slots.every((s) => s.start.getTime() <= iso('2026-06-23T00:00:00Z').getTime())).toBe(
+      true,
+    );
   });
 
   it('applies a single-date override over the weekly rule', () => {
@@ -235,7 +237,11 @@ describe('computeSlots', () => {
       serviceRules: [{ days: [1, 2, 3, 4, 5], startTime: '09:00', endTime: '12:00', date: null }],
     });
     // 09:00–12:00 Lima == 14:00–17:00 UTC → 3 one-hour slots.
-    expect(isos(slots)).toEqual(['2026-06-22T14:00:00.000Z', '2026-06-22T15:00:00.000Z', '2026-06-22T16:00:00.000Z']);
+    expect(isos(slots)).toEqual([
+      '2026-06-22T14:00:00.000Z',
+      '2026-06-22T15:00:00.000Z',
+      '2026-06-22T16:00:00.000Z',
+    ]);
   });
 
   it('serviceRules exclude a day the resource works', () => {
@@ -251,4 +257,86 @@ describe('computeSlots', () => {
     });
     expect(slots).toHaveLength(0);
   });
+});
+
+describe('agenda closures', () => {
+  const day = {
+    eventType: { length: 60, slotInterval: 15, beforeBuffer: 30, afterBuffer: 30 },
+    resources: [
+      {
+        ...weekday9to5(),
+        rules: [{ days: [1, 2], startTime: '00:00', endTime: '24:00', date: null }],
+      },
+    ],
+    bookings: [],
+    rangeStart: iso('2026-06-22T05:00:00Z'),
+    rangeEnd: iso('2026-06-24T05:00:00Z'),
+    now: iso('2026-06-01T00:00:00Z'),
+  };
+  const closure = {
+    start: iso('2026-06-22T09:00:00-05:00'),
+    end: iso('2026-06-22T14:00:00-05:00'),
+  };
+
+  it('filters the whole visit at half-open Lima boundaries without buffers', () => {
+    const starts = isos(computeSlots({ ...day, closures: [closure] }));
+    expect(starts).toContain('2026-06-22T13:00:00.000Z');
+    expect(starts).toContain('2026-06-22T19:00:00.000Z');
+    for (const time of ['13:30', '14:00', '15:00', '18:45']) {
+      expect(starts).not.toContain(`2026-06-22T${time}:00.000Z`);
+    }
+  });
+
+  it('checks the combined length of consecutive services', () => {
+    const start = '2026-06-22T13:30:00.000Z';
+    const input = { ...day, closures: [closure] };
+    expect(isos(computeSlots({ ...input, eventType: { length: 30 } }))).toContain(start);
+    expect(isos(computeSlots(input))).not.toContain(start);
+  });
+
+  it.each([false, true])(
+    'honors a closure crossing local midnight with separate rows: %s',
+    (split) => {
+      const start = iso('2026-06-22T23:00:00-05:00');
+      const midnight = iso('2026-06-23T00:00:00-05:00');
+      const end = iso('2026-06-23T01:00:00-05:00');
+      const closures = split
+        ? [
+            { start, end: midnight },
+            { start: midnight, end },
+          ]
+        : [{ start, end }];
+      expect(
+        isos(
+          computeSlots({
+            ...day,
+            rangeStart: iso('2026-06-22T23:30:00-05:00'),
+            closures,
+          }),
+        )[0],
+      ).toBe(end.toISOString());
+    },
+  );
+});
+
+it('keeps half-hour starts after a booking with a 15-minute buffer', () => {
+  const request = {
+    eventType: { length: 60, slotInterval: 30, beforeBuffer: 15, afterBuffer: 15 },
+    resources: [weekday9to5()],
+    rangeStart: iso('2026-06-22T00:00:00Z'),
+    rangeEnd: iso('2026-06-23T00:00:00Z'),
+    now: iso('2026-06-01T00:00:00Z'),
+    alignSlotStarts: true,
+  };
+  expect(isos(computeSlots({ ...request, bookings: [] })).slice(0, 3)).toEqual([
+    '2026-06-22T14:00:00.000Z',
+    '2026-06-22T14:30:00.000Z',
+    '2026-06-22T15:00:00.000Z',
+  ]);
+  const bookings = [
+    { resourceId: 'r1', start: iso('2026-06-22T15:00:00Z'), end: iso('2026-06-22T16:00:00Z') },
+  ];
+  const afterBooking = computeSlots({ ...request, bookings });
+  expect(isos(afterBooking)[0]).toBe('2026-06-22T16:30:00.000Z');
+  expect(isos(afterBooking)).not.toContain('2026-06-22T16:15:00.000Z');
 });

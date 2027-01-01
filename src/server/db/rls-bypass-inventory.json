@@ -337,7 +337,8 @@
   {
     "file": "src/server/auth/shared-rate-limit.ts",
     "calls": ["getCoreDb"],
-    "class": "todo"
+    "class": "todo",
+    "reason": "Maintains the shared public_rate_limits bookkeeping before tenant-scoped work. It upserts one counter by a bound hash of the caller's bucket key and reads its hit count. The authenticated site intake derives the key from a fixed namespace and the configured organization UUID. Periodic cleanup deletes counter rows older than one day across buckets."
   },
   {
     "file": "src/server/db/pg-crm-schema.ts",
@@ -685,6 +686,12 @@
     "class": "todo"
   },
   {
+    "file": "src/server/services/site-lead-intake.service.ts",
+    "calls": ["getCoreDb"],
+    "class": "org-scoped",
+    "reason": "Before starting RLS-scoped CRM work, reads only id from active organizations where id equals the bound Hub-configured UUID. The authenticated route supplies that UUID from private settings, and an absent row stops the intake. All CRM contact, identity, activity and inbox operations then use withOrgCore with that same UUID."
+  },
+  {
     "file": "src/server/services/stale-sends.service.ts",
     "calls": ["getCoreDb"],
     "class": "cross-org-by-design"
@@ -748,5 +755,10 @@
     "file": "src/server/services/org-data-version.ts",
     "calls": ["getCoreDb"],
     "class": "org-scoped"
+  },
+  {
+    "file": "src/server/services/stock-work-jobs.service.ts",
+    "calls": ["getCoreDb"],
+    "class": "cross-org-by-design"
   }
 ]

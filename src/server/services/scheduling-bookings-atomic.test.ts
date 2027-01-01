@@ -1,3 +1,4 @@
+import '$server/test-utils/stock-work-unit-boundary';
 import { beforeAll, afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { drizzle } from 'drizzle-orm/pglite';
@@ -5,6 +6,7 @@ import { getTableConfig } from 'drizzle-orm/pg-core';
 import {
   schedBookingStatusLog,
   schedBookings,
+  schedClosures,
   schedEventTypes,
   schedResources,
 } from '$server/db/pg-scheduling-schema';
@@ -27,6 +29,7 @@ vi.mock('$server/db/with-org-core', () => ({
 vi.mock('./scheduling-slots.service', () => ({ serviceRulesOf: () => undefined }));
 vi.mock('$server/events/emit', () => ({ emitHubEvent: async () => {} }));
 vi.mock('./stock-accruals.service', () => ({
+  planBookingAccrualSnapshotInTx: async () => [],
   accrueConsumption: vi.fn(),
   planBookingReservationInTx: effects.plan,
   replaceOpenBookingReservationInTx: effects.replace,
@@ -53,6 +56,7 @@ const end = new Date('2026-09-12T15:00:00Z');
 beforeAll(async () => {
   for (const table of [
     schedBookings,
+    schedClosures,
     schedBookingStatusLog,
     schedEventTypes,
     schedResources,

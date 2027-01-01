@@ -125,12 +125,16 @@ export const ROUTE_ACCESS_POLICY_OVERRIDES: Readonly<Record<string, RouteAccessP
   '/cloud/settings': 'org-capability:workspace:manage',
   '/cloud/terminal': 'org-capability:workspace:edit',
   '/config': 'capability:config.editor',
+  // Holds salaries: `finance:view` (default staff) is not enough (spec 214).
+  '/finances/result': 'org-capability:finance:manage',
   '/killswitches': 'capability:killswitches.view',
   '/notifications': 'role:admin',
   '/orgs': 'capability:orgs.all',
   '/orgs/plans': 'capability:orgs.all',
   // Sandbox POC: user-authored element code, admin only (spec 010 decision D6).
   '/sandbox': 'org-capability:settings:manage',
+  '/home/pages': 'org-capability:settings:manage',
+  '/home/pages/[id]': 'org-capability:settings:manage',
   // Write surfaces nested under a view-gated module: the module prefix and
   // MODULE_SUBRESOURCES both stop at `:view`, so without these overrides a
   // viewer (who has every `*:view` cap, including the subresource's) could
@@ -160,6 +164,9 @@ export const ROUTE_ACCESS_POLICY_OVERRIDES: Readonly<Record<string, RouteAccessP
 };
 
 const ROUTE_PERMISSION_PREFIXES: ReadonlyArray<readonly [string, string]> = [
+  // The load of these pages refuses a role without overview view; /home stays open to everyone.
+  ['/overview', 'overview:view'],
+  ['/home/settings', 'overview:view'],
   // business modules
   ['/crm', 'crm:view'],
   ['/finances', 'finance:view'],
@@ -173,6 +180,7 @@ const ROUTE_PERMISSION_PREFIXES: ReadonlyArray<readonly [string, string]> = [
   ['/socials', 'ads:view'],
   ['/pos', 'pos:view'],
   ['/pulse', 'pulse:view'],
+  ['/settings/pulse', 'pulse:view'],
   // "My Work" is the personal view over project tasks — same module as
   // /workforce (its writes already route to `projects` via API_WRITE_PREFIXES).
   ['/work', 'projects:view'],

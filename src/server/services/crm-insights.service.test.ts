@@ -12,6 +12,7 @@ vi.mock('$env/dynamic/private', () => ({
 vi.mock('ai', () => ({ generateObject: mocks.generateObject }));
 vi.mock('$server/db/with-org-core', () => ({ withOrgCore: mocks.withOrgCore }));
 vi.mock('$server/llm', () => ({ getOpenRouterModel: () => 'test-model' }));
+vi.mock('./crm-settings.service', () => ({ resolveBusinessContext: async () => 'a business' }));
 vi.mock('@minion-stack/cache', () => ({
   cached: vi.fn(),
   keys: { hub: vi.fn() },

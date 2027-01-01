@@ -136,7 +136,8 @@
     };
     // A deduction is "active" only when its band is visible.
     const taxActive = !hiddenBands[bandNames.tax];
-    const opActive = !hiddenBands[bandNames.op];
+    const showSensitive = !s.sensitiveMasked;
+    const opActive = showSensitive && !hiddenBands[bandNames.op];
     // Stable series identity for the net band (so ECharts morphs it vertically on
     // toggle instead of re-introing). The dynamic label is applied via legend.formatter.
     const netId = 'net-band';
@@ -180,6 +181,13 @@
         symbolSize: 4,
         smooth: true,
       });
+      const series = [
+        { ...area(c.warning), name: L.tax, data: taxData },
+        ...(showSensitive ? [{ ...area(c.purple), name: L.op, data: opCostData }] : []),
+        { ...area(c.info), name: netId, data: netData },
+        ...(showSensitive ? [{ ...area(c.success), name: L.discount, data: discountData }] : []),
+        { ...area(c.destructive), name: L.void, data: voidData },
+      ];
       return {
         grid: { left: 8, right: 18, top: 16, bottom: 30, containLabel: true },
         tooltip: {
@@ -204,7 +212,7 @@
         legend: {
           // Order = bottom→top of the stack. All bands (net included) are toggleable.
           // Net uses a stable id; formatter renders its dynamic label.
-          data: [L.tax, L.op, netId, L.discount, L.void],
+          data: series.map(({ name }) => name),
           bottom: 0,
           formatter: (name: string) => (name === netId ? netName : name),
           selected: {
@@ -217,13 +225,7 @@
         },
         xAxis: { type: 'category', data: xData, axisLabel: { hideOverlap: true } },
         yAxis: { type: 'value', axisLabel: { formatter: (v: number) => formatMoney(v) } },
-        series: [
-          { ...area(c.warning), name: L.tax, data: taxData },
-          { ...area(c.purple), name: L.op, data: opCostData },
-          { ...area(c.info), name: netId, data: netData },
-          { ...area(c.success), name: L.discount, data: discountData },
-          { ...area(c.destructive), name: L.void, data: voidData },
-        ],
+        series,
       } satisfies EChartsOption;
     })();
 
@@ -247,13 +249,14 @@
     } satisfies EChartsOption;
 
     const topProductsOpts = (() => {
-      const sorted = [...d.products]
-        .sort((a, b) => (prodMode === 'revenue' ? b.revenue - a.revenue : b.qty - a.qty))
-        .slice(0, 12);
+      const showRevenue = !s.sensitiveMasked && prodMode === 'revenue';
+      const productValue = (p: FinData['products'][number]) =>
+        showRevenue ? (p.revenue ?? 0) : p.qty;
+      const sorted = [...d.products].sort((a, b) => productValue(b) - productValue(a)).slice(0, 12);
       const fmt = (v: number) =>
-        prodMode === 'revenue' ? formatMoney(v) : Math.round(v).toLocaleString(appLocale());
+        showRevenue ? formatMoney(v) : Math.round(v).toLocaleString(appLocale());
       const fmtAxis = (v: number) =>
-        prodMode === 'revenue' ? moneyShort(v) : Math.round(v).toLocaleString(appLocale());
+        showRevenue ? moneyShort(v) : Math.round(v).toLocaleString(appLocale());
       return {
         grid: { left: 8, right: 24, top: 16, bottom: 24, containLabel: true },
         tooltip: { trigger: 'axis', valueFormatter: (v) => fmt(Number(v)) },
@@ -270,7 +273,7 @@
         series: [
           {
             type: 'bar',
-            data: sorted.map((p) => (prodMode === 'revenue' ? Math.round(p.revenue) : p.qty)),
+            data: sorted.map((p) => (showRevenue ? Math.round(productValue(p)) : productValue(p))),
           },
         ],
       } satisfies EChartsOption;
@@ -322,12 +325,16 @@
         label: m.fin_kpi_new_clients(),
         value: s.newClients.toLocaleString(appLocale()),
       },
-      {
-        id: 'k-discount',
-        label: m.fin_kpi_discount_rate(),
-        value: `${(s.discountRate * 100).toFixed(1)}%`,
-        href: '/finances/invoices?discounted=1',
-      },
+      ...(s.sensitiveMasked
+        ? []
+        : [
+            {
+              id: 'k-discount',
+              label: m.fin_kpi_discount_rate(),
+              value: pct(s.discountRate),
+              href: '/finances/invoices?discounted=1',
+            },
+          ]),
       {
         id: 'k-growth',
         label: m.fin_kpi_growth(),
@@ -417,10 +424,12 @@
         options={revenueOpts}
         height="330px"
         {onLegendToggle}
-        notMergeUpdate={false}
+        notMergeUpdate={view.s.sensitiveMasked}
         ariaLabel={m.fin_chart_revenue_area()}
       />
-      <p class="chart-note">{m.fin_chart_deduct_note()}</p>
+      {#if !view.s.sensitiveMasked}
+        <p class="chart-note">{m.fin_chart_deduct_note()}</p>
+      {/if}
     </div>
   {:else if id === 'avgticket'}
     <div class="card">
@@ -431,15 +440,19 @@
     <div class="card">
       <div class="card-h-row">
         <span class="card-h">{m.fin_chart_top_products()}</span>
-        <SegmentedControl
-          items={[
-            { value: 'revenue', label: m.fin_toggle_revenue() },
-            { value: 'qty', label: m.fin_toggle_qty() },
-          ]}
-          value={prodMode}
-          aria-label={m.fin_chart_top_products()}
-          onValueChange={(v) => (prodMode = v as 'revenue' | 'qty')}
-        />
+        {#if !view.s.sensitiveMasked}
+          <SegmentedControl
+            items={[
+              { value: 'revenue', label: m.fin_toggle_revenue() },
+              { value: 'qty', label: m.fin_toggle_qty() },
+            ]}
+            value={prodMode}
+            aria-label={m.fin_chart_top_products()}
+            onValueChange={(v) => (prodMode = v as 'revenue' | 'qty')}
+          />
+        {:else}
+          <span class="t-caption">{m.fin_toggle_qty()}</span>
+        {/if}
       </div>
       <Chart options={topProductsOpts} height="330px" ariaLabel={m.fin_chart_top_products()} />
     </div>

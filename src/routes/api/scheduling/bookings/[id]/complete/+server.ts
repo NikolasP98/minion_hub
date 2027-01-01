@@ -9,14 +9,18 @@ import { isModuleEnabled } from '$server/services/modules.service';
 import { BookingTransitionError } from '$server/services/scheduling-bookings.service';
 import {
   CompletionStaleError,
-  completeBooking,
+  completeBookings,
   undoBookingCompletion,
   UndoCompletionError,
+  VisitRefusedError,
 } from '$server/services/booking-completion.service';
+import { hasOrgCapability } from '$server/services/rbac.service';
+import { stockWarningFor } from '$server/services/stock-shortage';
+import { StockError } from '$server/services/stock.service';
 import * as m from '$lib/paraglide/messages';
 import { completionPreviewResponse } from './_preview';
 
-const postSchema = z.object({
+const confirmedSchema = z.object({
   /** From `GET` (the preview the person confirmed); missing ⇒ 409, never implied. */
   completionRevision: z.string().max(200).nullable().optional(),
   lines: z
@@ -32,6 +36,17 @@ const postSchema = z.object({
   warehouseId: z.string().max(200).nullable().optional(),
   expectedCheckpointItems: z.array(z.uuid()).max(1000).optional(),
 });
+const postSchema = confirmedSchema.extend({
+  /** A visit: its services, each with its own confirmation. The fields above are then unused. */
+  services: z
+    .array(confirmedSchema.extend({ bookingId: z.uuid() }))
+    .min(1)
+    .max(50)
+    .refine((all) => new Set(all.map((s) => s.bookingId.toLowerCase())).size === all.length, {
+      message: 'a service is listed twice',
+    })
+    .optional(),
+});
 
 /**
  * GET /api/scheduling/bookings/[id]/complete — the completion preview: the
@@ -39,16 +54,21 @@ const postSchema = z.object({
  * `completionRevision` binding them, read in one snapshot. Stock rows only for
  * callers who can already read stock (the old dialog's stock reads 404/403'd).
  */
-export const GET: RequestHandler = async ({ locals, params }) =>
-  completionPreviewResponse(locals, await requireSchedulingRead(locals), params.id!);
+export const GET: RequestHandler = async ({ locals, params, url }) =>
+  completionPreviewResponse(locals, await requireSchedulingRead(locals), params.id!, url);
 
 /**
  * POST /api/scheduling/bookings/[id]/complete { completionRevision, lines?, warehouseId? }
  * One transaction (`completeBooking`): under the stock gates and the booking
  * lock, a missing/stale revision answers 409 `completion_stale` before any
  * write; otherwise status → completed and the stock realize commit together. A
- * short bin still completes with a draft + `stockWarning`; a re-POST with a
- * fresh preview retries that exact draft. An unexpected failure rolls back all.
+ * short bin still completes: what is left leaves and `stockWarning.items` says
+ * what is missing; a re-POST with a fresh preview deducts nothing more. Any
+ * other stock problem answers 409 `completion_blocked` and saves nothing.
+ *
+ * `{ services: [{ bookingId, …same fields }] }` completes a visit in that one
+ * transaction (`completeBookings`): all or none. The 409 then carries the
+ * `bookingId` that refused, and `stockWarnings` the short services by `bookingId`.
  */
 export const POST: RequestHandler = async ({ locals, request, params }) => {
   requireAuth(locals); // capability gate is central: /api/scheduling → scheduling:edit
@@ -56,35 +76,75 @@ export const POST: RequestHandler = async ({ locals, request, params }) => {
   if (!ctx) throw error(401);
   if (!(await isModuleEnabled(ctx, 'scheduling'))) throw error(403, 'scheduling module disabled');
   const b = await parseBody(request, postSchema);
-  let r: Awaited<ReturnType<typeof completeBooking>>;
+  const id = params.id!;
+  if (b.services && !b.services.some((s) => s.bookingId === id))
+    throw error(400, 'the services do not include this booking');
+  const actor = {
+    id: ctx.profileId ?? null,
+    name: locals.user?.displayName ?? locals.user?.email ?? null,
+  };
+  let results: Awaited<ReturnType<typeof completeBookings>>;
   try {
-    r = await completeBooking(ctx, {
-      bookingId: params.id!,
-      completionRevision: b.completionRevision,
-      lines: b.lines ?? null,
-      warehouseId: b.warehouseId ?? null,
-      ...(b.expectedCheckpointItems ? { expectedCheckpointItems: b.expectedCheckpointItems } : {}),
-      actor: {
-        id: ctx.profileId ?? null,
-        name: locals.user?.displayName ?? locals.user?.email ?? null,
-      },
-    });
+    results = await completeBookings(
+      ctx,
+      (b.services ?? [{ ...b, bookingId: id }]).map((s) => ({
+        bookingId: s.bookingId,
+        completionRevision: s.completionRevision,
+        lines: s.lines ?? null,
+        warehouseId: s.warehouseId ?? null,
+        ...(s.expectedCheckpointItems
+          ? { expectedCheckpointItems: s.expectedCheckpointItems }
+          : {}),
+        actor,
+      })),
+    );
   } catch (e) {
+    if (e instanceof VisitRefusedError) return visitRefusal(locals, e);
     // The status owner refuses completing a closed booking (spec 116 FR-009).
     if (e instanceof BookingTransitionError || e instanceof CompletionStaleError)
       return json({ error: e.code, message: e.message }, { status: 409 });
     throw e;
   }
-  if (!r) throw error(404, 'booking not found');
-  const warning = r.stockWarning;
-  const stockWarning =
-    warning?.code === 'checkpoint_changed'
-      ? { ...warning, message: m.sched_complete_checkpoint_changed() }
-      : warning?.code === 'booking_date_required'
-        ? { ...warning, message: m.sched_complete_booking_date_required() }
-        : warning;
-  return json({ ok: true, entryId: r.entry?.id ?? null, stockWarning });
+  const done = results.filter((r) => r !== null);
+  if (!done.length) throw error(404, 'booking not found');
+  // Everyone who completes is told what was left. Anything else about stock needs stock access.
+  const stockView = await hasOrgCapability(locals, 'stock', 'view');
+  const stockWarnings = results.flatMap((r, i) => {
+    const warning = stockWarningFor(r?.stockWarning, stockView);
+    return warning ? [{ ...warning, bookingId: b.services?.[i]?.bookingId ?? id }] : [];
+  });
+  return json({
+    ok: true,
+    ...(stockView ? { entryId: done.find((r) => r.entry)?.entry?.id ?? null } : {}),
+    stockWarning: stockWarnings[0] ?? null,
+    stockWarnings,
+  });
 };
+
+/** Which service refused and why; the stock reason only for callers who can read stock. */
+async function visitRefusal(locals: App.Locals, { bookingId, cause }: VisitRefusedError) {
+  // A count posted since the dialog opened: the person must look again, like any other change.
+  if (cause.code === 'checkpoint_changed')
+    return json({ error: 'completion_stale', bookingId }, { status: 409 });
+  if (!(cause instanceof StockError))
+    return json({ error: cause.code, message: cause.message, bookingId }, { status: 409 });
+  const stockView = await hasOrgCapability(locals, 'stock', 'view');
+  const message =
+    cause.code === 'booking_date_required'
+      ? m.sched_complete_booking_date_required()
+      : stockView
+        ? cause.message
+        : null;
+  return json(
+    {
+      error: 'completion_blocked',
+      bookingId,
+      ...(stockView ? { reason: cause.code } : {}),
+      ...(message ? { message } : {}),
+    },
+    { status: 409 },
+  );
+}
 
 /**
  * DELETE /api/scheduling/bookings/[id]/complete — "Deshacer completado": the
@@ -107,7 +167,12 @@ export const DELETE: RequestHandler = async ({ locals, params }) => {
       },
     });
     if (!r) throw error(404, 'booking not found');
-    return json({ ok: true, ...r });
+    const { reversedEntryId, ...undone } = r;
+    return json({
+      ok: true,
+      ...undone,
+      ...((await hasOrgCapability(locals, 'stock', 'view')) ? { reversedEntryId } : {}),
+    });
   } catch (e) {
     if (!(e instanceof UndoCompletionError)) throw e;
     const message =
@@ -117,7 +182,9 @@ export const DELETE: RequestHandler = async ({ locals, params }) => {
           ? m.sched_undo_complete_issued_at_sale({ sale: e.detail.sale ?? '' })
           : e.code === 'counted_stock'
             ? m.sched_undo_complete_counted()
-            : m.sched_undo_complete_stock_refused({ reason: e.detail.reason ?? '' });
+            : (await hasOrgCapability(locals, 'stock', 'view'))
+              ? m.sched_undo_complete_stock_refused({ reason: e.detail.reason ?? '' })
+              : m.sched_undo_complete_blocked();
     return json({ error: e.code, message }, { status: 409 });
   }
 };

@@ -8,6 +8,7 @@ import { drizzle } from 'drizzle-orm/pglite';
 const h = vi.hoisted(() => ({
   db: null as unknown as { transaction: (fn: (tx: unknown) => unknown) => Promise<unknown> },
   send: vi.fn(),
+  testPhones: null as string[] | null,
 }));
 
 vi.mock('$server/db/with-org-core', () => ({
@@ -45,6 +46,7 @@ vi.mock('./reminder-config.service', async (orig) => ({
     accountId: null,
     personalize: false,
     inferConfirmation: false,
+    testPhones: h.testPhones,
     locale: 'es',
     fromName: 'FACES',
     negationWaitHours: 24,
@@ -142,12 +144,83 @@ const sentStages = () =>
   });
 
 beforeEach(async () => {
+  h.testPhones = null;
   await seed();
   h.send.mockReset();
   h.send.mockResolvedValue({ messageId: 'm' });
 });
 
 describe('first tick after a long pause', () => {
+  async function seedPageBoundary() {
+    await pg.exec('truncate sched_bookings, sched_reminders');
+    const now = new Date();
+    await pg.query(
+      `insert into sched_bookings
+       select ('00000000-0000-4000-8000-' || lpad(n::text,12,'0'))::uuid,
+         $1,'accepted',$2::timestamptz + interval '40 days' + n * interval '1 minute',
+         $2::timestamptz - interval '10 minutes','Fixture','+15555550100',null,null,$3,$4
+       from generate_series(1,201) n order by n desc`,
+      [ORG, now.toISOString(), ET, RES],
+    );
+    return now;
+  }
+
+  it('continues across equal-timestamp pages in booking-id order without duplicating sends', async () => {
+    const now = await seedPageBoundary();
+    await pg.query("update sched_bookings set start_time = $1::timestamptz + interval '40 days'", [
+      now.toISOString(),
+    ]);
+    expect(await processOrgReminders(ctx, now, 200)).toEqual({ sent: 200, failed: 0, skipped: 0 });
+    expect(h.send.mock.calls[0][1].idempotencyKey).toContain('000000000001-confirmation');
+    expect(h.send.mock.calls[199][1].idempotencyKey).toContain('000000000200-confirmation');
+    expect(await processOrgReminders(ctx, now, 200)).toEqual({ sent: 1, failed: 0, skipped: 0 });
+    expect(h.send.mock.calls[200][1].idempotencyKey).toContain('000000000201-confirmation');
+    expect(await processOrgReminders(ctx, now, 200)).toEqual({ sent: 0, failed: 0, skipped: 0 });
+    expect(h.send).toHaveBeenCalledTimes(201);
+  });
+
+  it('reaches booking 201 after 200 confirmations are handled, retaining dates and deduplication', async () => {
+    const now = await seedPageBoundary();
+    await pg.query(
+      `insert into sched_reminders (org_id,booking_id,stage,channel,recipient_role,status)
+       select org_id,id,'confirmation','whatsapp','client','sending'
+       from sched_bookings order by start_time,id limit 200`,
+    );
+    await pg.exec("update sched_reminders set status='sent'");
+    expect(await processOrgReminders(ctx, now)).toEqual({ sent: 1, failed: 0, skipped: 0 });
+    expect(h.send).toHaveBeenCalledOnce();
+    expect(h.send.mock.calls[0][1].idempotencyKey).toContain('000000000201-confirmation');
+    expect(await processOrgReminders(ctx, now)).toEqual({ sent: 0, failed: 0, skipped: 0 });
+    expect(h.send).toHaveBeenCalledOnce();
+    const counts = await pg.query<{ total: number; starts: number }>(
+      'select count(*)::int total,count(distinct start_time)::int starts from sched_bookings',
+    );
+    expect(counts.rows).toEqual([{ total: 201, starts: 201 }]);
+  });
+
+  it('continues past 200 future stage windows that have not opened', async () => {
+    const now = await seedPageBoundary();
+    await pg.exec(
+      "update sched_bookings set created_at=start_time where right(id::text,3) <> '201'",
+    );
+    expect(await processOrgReminders(ctx, now)).toEqual({ sent: 1, failed: 0, skipped: 0 });
+    expect(h.send.mock.calls[0][1].idempotencyKey).toContain('000000000201-confirmation');
+  });
+
+  it('continues past 200 recipients excluded by test mode without claiming their stages', async () => {
+    const now = await seedPageBoundary();
+    h.testPhones = ['15555550199'];
+    await pg.exec(
+      "update sched_bookings set attendee_phone='+15555550199' where right(id::text,3)='201'",
+    );
+    expect(await processOrgReminders(ctx, now)).toEqual({ sent: 1, failed: 0, skipped: 0 });
+    expect(h.send).toHaveBeenCalledOnce();
+    const { rows } = await pg.query<{ count: number }>(
+      'select count(*)::int count from sched_reminders',
+    );
+    expect(rows).toEqual([{ count: 1 }]);
+  });
+
   it('sends only the on-time stages and records every late one as skipped', async () => {
     const r = await processOrgReminders(ctx, new Date());
     expect(r).toEqual({ sent: 3, failed: 0, skipped: 6 });

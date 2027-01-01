@@ -23,6 +23,11 @@
 </script>
 
 <script lang="ts">
+  import ClosureConfirmationDialog from './kit/ClosureConfirmationDialog.svelte';
+  import { withClosureConfirmation } from './kit/closure-confirmation';
+
+  let closureDialog: ClosureConfirmationDialog;
+
   /**
    * Reusable "book an appointment" form. Lifted verbatim out of the
    * `/pos/appointments` modal (service picker, staff override, slot grid, stock
@@ -459,12 +464,21 @@
           context,
           attemptId: 'scheduling.appointment.create.write',
           mutate: async (signal) => {
-            const response = await fetch(requestEndpoint, {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify(requestBody),
-              signal,
-            });
+            const response = await withClosureConfirmation(
+              (confirmedClosureIds) =>
+                fetch(requestEndpoint, {
+                  method: 'POST',
+                  headers: { 'content-type': 'application/json' },
+                  body: JSON.stringify({ ...requestBody, confirmedClosureIds }),
+                  signal,
+                }),
+              (closures) => closureDialog.ask(closures),
+              () => requestIsCurrent() && !signal?.aborted,
+            );
+            if (!response) {
+              conflictCode = 'agenda_closed';
+              throw new MutationRejected(409, '');
+            }
             if (response.status === 409) {
               // The atomic POS endpoint answers `{error, code}`; a conflict there
               // is not always a slot, so only slot conflicts reload the grid.
@@ -482,7 +496,11 @@
                       : m.sched_book_unavailable();
               throw new MutationRejected(response.status, message);
             }
-            if (!response.ok) throw new MutationRejected(response.status, m.appt_new_failed());
+            if (!response.ok)
+              throw new MutationRejected(
+                response.status,
+                response.status === 503 ? m.busy_try_again() : m.appt_new_failed(),
+              );
             acceptedResponse = response;
             return response;
           },
@@ -622,6 +640,8 @@
     dirty = computedDirty;
   });
 </script>
+
+<ClosureConfirmationDialog bind:this={closureDialog} {timeZone} />
 
 <div class="appt-form">
   {#if lockCustomer && customerName}

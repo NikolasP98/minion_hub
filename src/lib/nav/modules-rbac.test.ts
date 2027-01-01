@@ -13,10 +13,10 @@ const ALL_ITEMS = getModules({ schedulingEnabled: true }).flatMap((mod) =>
 /**
  * Pages that are universal by design — see the "Deliberately NOT gated" note on
  * `requiredViewPermForPath` in $lib/permissions: personal preferences and the
- * landing pages everyone needs. Their org-config subroutes and write APIs gate
+ * landing page everyone needs. Their org-config subroutes and write APIs gate
  * themselves. Anything else reaching the `authenticated` fallback is a hole.
  */
-const UNIVERSAL = new Set(['/home', '/overview']);
+const UNIVERSAL = new Set(['/home']);
 
 const ctx = (perms: string[]) => ({ authenticated: true, permissions: new Set(perms) });
 
@@ -39,11 +39,11 @@ describe('module registry ↔ RBAC', () => {
       // (sub-resources inherit the module caps) — mirror that here.
       canAccessRoute(href, ctx(['stock:view', 'stock.dashboard:view'])),
     );
-    // Universal Home/Overview survive; personal Settings is offered by the avatar menu.
+    // Universal Home survives; personal Settings is offered by the avatar menu.
     expect(mods.map((mod) => mod.id)).toEqual(['stock', 'organization']);
     const byId = (id: string) => mods.find((mod) => mod.id === id)!.items.map((it) => it.href);
     expect(byId('stock').every((href) => href.startsWith('/stock'))).toBe(true);
-    expect(byId('organization')).toEqual(['/home', '/overview']);
+    expect(byId('organization')).toEqual(['/home']);
   });
 
   it('gates the WhatsApp chat by crm:view and its diagnostics by channels:view (spec 168 FR-01)', () => {

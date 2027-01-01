@@ -1,3 +1,4 @@
+import '$server/test-utils/stock-work-unit-boundary';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createMockDb } from '$server/test-utils/mock-db';
 
@@ -38,6 +39,7 @@ vi.mock('./stock.service', () => ({
   submitEntryInTx: vi.fn(),
 }));
 vi.mock('./stock-accruals.service', () => ({
+  planBookingAccrualSnapshotInTx: async () => [],
   resolveDefaultWarehouse: vi.fn(async () => null),
   defaultWarehouseInTx: vi.fn(async () => null),
 }));
@@ -777,7 +779,9 @@ describe('voidTicket — the refund', () => {
   it('credit: one ledger refund row for the ticket party, no payment row, till untouched', async () => {
     const { db, resolveSequence } = createMockDb();
     const inserts = recordInserts(db);
-    resolveSequence(sequence({ id: 't11', partyId: 'party-1' }, null, false));
+    const replies = sequence({ id: 't11', partyId: 'party-1' }, null, false);
+    replies.splice(-1, 0, []); // settings: which methods spend client credit (org defaults)
+    resolveSequence(replies);
     const result = await voidTicket(ctx(db), 't11', actor, { refund: 'credit' });
     expect(result.status).toBe('void');
     expect(inserts).toHaveLength(1);
