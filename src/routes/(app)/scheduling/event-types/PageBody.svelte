@@ -83,6 +83,7 @@
     if (!et) return null;
     return {
       id: et.id,
+      updatedAt: et.updatedAt,
       slug: et.slug,
       title: et.title,
       description: et.description,
