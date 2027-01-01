@@ -267,23 +267,27 @@ async function whileLineChargesInTx<T extends SaleStockMark>(
   return line?.bookingId === bookingId ? mark : null;
 }
 
-/** Of `lines`, the ids whose booking's mark names that very line (sale swap, spec 124). */
+/** Of `lines`, the ids whose booking's mark names that very line (sale swap, spec 124), with the
+ *  part the sale owns; null when it owns all of the line. */
 export async function markedLineIdsInTx(
   tx: CoreTx,
   orgId: string,
   lines: ReadonlyArray<{ id?: string | null; bookingId?: string | null }>,
-): Promise<Set<string>> {
+): Promise<Map<string, SalePartItem[] | null>> {
   const byBooking = new Map<string, string>();
   for (const l of lines) if (l.id && l.bookingId) byBooking.set(l.bookingId, l.id);
-  if (!byBooking.size) return new Set();
+  if (!byBooking.size) return new Map();
   const rows = await tx
     .select({ id: schedBookings.id, metadata: schedBookings.metadata })
     .from(schedBookings)
     .where(and(eq(schedBookings.orgId, orgId), inArray(schedBookings.id, [...byBooking.keys()])));
-  const out = new Set<string>();
+  const out = new Map<string, SalePartItem[] | null>();
   for (const r of rows) {
-    const mark = issuedAtSaleOf(r.metadata) ?? issuedInPartOf(r.metadata);
-    if (mark && mark.lineId === byBooking.get(r.id)) out.add(mark.lineId);
+    const full = issuedAtSaleOf(r.metadata);
+    const part = issuedInPartOf(r.metadata);
+    const lineId = byBooking.get(r.id);
+    if (full && full.lineId === lineId) out.set(lineId, null);
+    else if (part && part.lineId === lineId) out.set(lineId, part.items);
   }
   return out;
 }

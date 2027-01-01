@@ -89,7 +89,7 @@ vi.mock('./stock-accruals.service', () => ({
 // pos/sale-appointments.pg.test.ts; here only the wiring is asserted.
 const saleAppointments = vi.hoisted(() => ({
   assertLineBookings: vi.fn(async () => undefined),
-  markedLineIds: vi.fn(async () => new Set<string>()),
+  markedLineIds: vi.fn(async () => new Map<string, null>()),
   clearSaleMarks: vi.fn(async () => [] as unknown[]),
 }));
 vi.mock('./pos/sale-appointments', async (importOriginal) => ({
@@ -1241,6 +1241,7 @@ describe('submitTicket — stock shortfall integrity', () => {
         requested: 5,
         available: 2,
         deducted: 2,
+        deductedByLine: expect.any(Object),
       },
     ]);
   });
@@ -1915,7 +1916,7 @@ describe('spec 133 — where a redeemed service line takes its supplies', () => 
   it('the same line booked AFTER the sale (named by the mark) still counts as issued at the sale', async () => {
     const { db, resolveSequence } = createMockDb();
     listAllComponentEdgesMock.mockResolvedValue([]);
-    saleAppointments.markedLineIds.mockResolvedValueOnce(new Set(['line-1']));
+    saleAppointments.markedLineIds.mockResolvedValueOnce(new Map([['line-1', null]]));
     resolveSequence([recipe, [{ id: 'acido', unitsPerStockUom: null }]]);
     const out = await resolveIssueLinesInTx(db as never, ctx(db), {} as never, [
       svcLine({ redemptionId: 'red-1', bookingId: 'bkg-1' }),

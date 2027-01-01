@@ -24,7 +24,7 @@ export interface StockShortfallLine {
   /** What the sale took, set once its stock posted. A stored warning without it
    *  predates partial deduction: nothing of the item left. */
   deducted?: number;
-  /** Set when several lines of the sale share the item: what of `deducted` each line got. */
+  /** On a sale of several lines: what of `deducted` each line that issued the item got. */
   deductedByLine?: Record<string, number>;
 }
 
@@ -158,7 +158,8 @@ export async function coverShortLinesInTx(
  * read it as `ShortageItem`s; the item id is only for the server (`publicShortageItems`).
  */
 export interface BookingShortage {
-  items: (ShortageItem & { itemId: string })[];
+  /** `returned`: of `missing`, what a voided sale had taken and gave back. */
+  items: (ShortageItem & { itemId: string; returned?: number })[];
   /** A person closed it. It stays on record, so no repeat can deduct the rest later. */
   closedAt?: string;
   closedBy?: string | null;
@@ -174,7 +175,7 @@ export interface ShortageItem {
 }
 
 export const publicShortageItems = (items: BookingShortage['items']): ShortageItem[] =>
-  items.map(({ itemId: _id, ...item }) => item);
+  items.map(({ itemId: _id, returned: _returned, ...item }) => item);
 
 /** "Vial: needs 3 mL, 2 mL left. 2 mL deducted, 1 mL missing." */
 export const shortageMessage = (items: readonly ShortageItem[]) =>
@@ -362,10 +363,18 @@ export async function addBookingShortageInTx(
   const open = shortage && !shortage.closedAt ? shortage.items : [];
   const items = [
     ...open.map((i) => {
-      const more = added.find((a) => a.itemId === i.itemId)?.missing ?? 0;
-      return { ...i, needed: plainQty(i.needed + more), missing: plainQty(i.missing + more) };
+      const more = added.find((a) => a.itemId === i.itemId)?.missing;
+      if (!more) return i;
+      return {
+        ...i,
+        needed: plainQty(i.needed + more),
+        missing: plainQty(i.missing + more),
+        returned: plainQty((i.returned ?? 0) + more),
+      };
     }),
-    ...added.filter((a) => !open.some((i) => i.itemId === a.itemId)),
+    ...added
+      .filter((a) => !open.some((i) => i.itemId === a.itemId))
+      .map((a) => ({ ...a, returned: a.missing })),
   ];
   if (items.length) await writeShortageInTx(tx, orgId, bookingId, { items });
 }

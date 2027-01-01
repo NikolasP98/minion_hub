@@ -1157,7 +1157,8 @@ async function issueQuantitiesInTx(tx: CoreTx, ctx: CoreCtx, issue: CreateIssueF
 
 /**
  * What a short sale deducted, divided over its lines: goods handed over at the counter first,
- * then the services in line order. Only needed when lines share the item.
+ * then the services in line order. Every line that issues here is named, so one that issued
+ * nothing at the sale is not taken for the one that did.
  */
 async function deductedPerLineInTx<T extends StockShortfallLine & { deducted: number }>(
   tx: CoreTx,
@@ -1178,12 +1179,12 @@ async function deductedPerLineInTx<T extends StockShortfallLine & { deducted: nu
     needs.push({ id: line.id, need: new Map(own.map((q) => [q.itemId, q.qty])) });
   }
   return shortfalls.map((s) => {
-    const sharing = needs.filter((n) => n.need.has(s.itemId));
-    if (sharing.length < 2) return s;
     let left = s.deducted;
     const deductedByLine: Record<string, number> = {};
-    for (const { id, need } of sharing) {
-      const got = Math.min(left, need.get(s.itemId)!);
+    for (const { id, need } of needs) {
+      const wanted = need.get(s.itemId);
+      if (wanted === undefined) continue;
+      const got = Math.min(left, wanted);
       deductedByLine[id] = plainQty(got);
       left = plainQty(left - got);
     }
@@ -1319,6 +1320,12 @@ async function resolveIssueLinesTx(
   };
   for (const l of lines) {
     if (!issuesAtSale(l) || !l.finProductId) continue;
+    // A short sale owns only the part its appointment recorded; the visit issues the rest.
+    const part = l.id ? marked.get(l.id) : null;
+    if (part) {
+      accumulate(consumptionQtyByItem, new Map(part.map((i) => [i.itemId, i.qtyConsumption])));
+      continue;
+    }
     const exploded = explodeLineForIssue(l.finProductId, Number(l.qty), lineModifiersOf(l), res);
     accumulate(stockQtyByItem, exploded.stockQtyByItem);
     accumulate(consumptionQtyByItem, exploded.consumptionQtyByItem);

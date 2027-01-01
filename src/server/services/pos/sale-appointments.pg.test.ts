@@ -199,7 +199,9 @@ describe('the mark', () => {
       )
     ).rows[0].metadata;
     expect(meta.groupId).toBe('g-1');
-    expect(await markedLineIdsInTx(tx, ORG, [{ id: l, bookingId: a }])).toEqual(new Set([l]));
+    expect(await markedLineIdsInTx(tx, ORG, [{ id: l, bookingId: a }])).toEqual(
+      new Map([[l, null]]),
+    );
     await client.query('UPDATE pos_ticket_lines SET booking_id = NULL WHERE id = $1', [l]);
     expect(await liveSaleMarkInTx(tx, ORG, a)).toBeNull();
   });
