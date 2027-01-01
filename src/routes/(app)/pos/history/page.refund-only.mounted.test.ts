@@ -46,6 +46,7 @@ it('opens a till that only returned money, and not one without any payment', asy
       shift('no-payments', 'Luis', {}),
     ],
     methodTotals: { 'refund-only': { plin: -100 } },
+    neverArrivedAfterClose: {},
   } as unknown as ComponentProps<typeof PageBody>['data'];
   render(PageBody, { data });
   const row = (cashier: string) => screen.getByText(cashier).closest('tr')!;

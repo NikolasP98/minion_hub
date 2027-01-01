@@ -33,6 +33,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   return {
     scheduling: {
       orgTz: schedulingTimeZone(resources),
+      resources: resources.map(({ id, name }) => ({ id, name })),
       eventTypes: eventTypes.map((e) => ({
         id: e.id,
         title: e.title,

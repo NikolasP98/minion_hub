@@ -1,3 +1,5 @@
+import { BookingClosedError } from '$server/scheduling/booking-closures';
+import * as m from '$lib/paraglide/messages';
 import type { RequestHandler } from '@sveltejs/kit';
 import { json, error } from '@sveltejs/kit';
 import { z } from 'zod';
@@ -122,6 +124,8 @@ export const POST: RequestHandler = async ({ locals, url, request }) => {
       booking: bookingReceipt(result.booking, maskSensitive),
     });
   } catch (cause) {
+    if (cause instanceof BookingClosedError)
+      throw error(409, { message: m.sched_agenda_closed_client(), code: cause.code });
     if (cause instanceof AssistantRescheduleError) throw error(cause.status, cause.message);
     if (cause instanceof SlotUnavailableError || cause instanceof BookingConflictError)
       throw error(409, 'new slot unavailable');

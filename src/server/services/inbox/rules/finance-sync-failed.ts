@@ -3,6 +3,7 @@ import { withOrgCore } from '$server/db/with-org-core';
 import { finSources } from '$server/db/pg-finance-schema';
 import { appNotifications } from '$server/db/pg-inbox-schema';
 import type { CoreCtx } from '$server/auth/core-ctx';
+import { isSusiiEnabled } from '$server/services/finance-availability';
 import type { Rule, RuleResult } from './types';
 
 /** Pure boundary check: the source's last recorded sync outcome was a
@@ -32,6 +33,15 @@ export const financeSyncFailedRule: Rule = {
         .where(and(eq(finSources.orgId, ctx.tenantId), eq(finSources.enabled, true)));
 
       const failing = sources.filter((s) => isSyncFailed(s.lastStatus));
+      if (
+        failing.some((source) => source.provider === 'susii') &&
+        !(await isSusiiEnabled(ctx, tx))
+      ) {
+        failing.splice(
+          failing.findIndex((source) => source.provider === 'susii'),
+          1,
+        );
+      }
       const upserts: RuleResult['upserts'] = failing.map((s) => ({
         scope: 'role',
         orgId: ctx.tenantId,

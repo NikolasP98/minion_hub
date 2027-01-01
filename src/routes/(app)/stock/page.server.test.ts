@@ -5,6 +5,7 @@ const h = vi.hoisted(() => ({
   legacy: vi.fn(() => {
     throw new Error('getRecentLedger used');
   }),
+  lowStock: [{ itemId: 'item-1', qty: '2', reorderLevel: '5' }],
 }));
 vi.mock('$server/auth/dataset-ctx', () => ({
   datasetCtx: async () => ({ tenantId: 'org-1' }),
@@ -14,7 +15,7 @@ vi.mock('$server/services/stock.service', () => ({
   listItems: async () => [],
   listWarehouses: async () => [],
   getBins: async () => [],
-  itemOnHandInfo: async () => new Map(),
+  listLowStock: async () => h.lowStock,
   getStockDailyFlow: async () => [],
   ledgerValueGaps: async () => [],
   getRecentLedger: h.legacy,
@@ -42,7 +43,7 @@ describe('/stock overview loader', () => {
     expect(out.stock.recentMovements).toBe(recentMovements);
     expect(out.stock).not.toHaveProperty('recent');
     expect(out.stock).toHaveProperty('series');
-    expect(out.stock).toHaveProperty('lowStock');
+    expect(out.stock.lowStock).toEqual(h.lowStock);
     expect(out.stock.gaps).toEqual([]);
     expect(h.legacy).not.toHaveBeenCalled();
   });

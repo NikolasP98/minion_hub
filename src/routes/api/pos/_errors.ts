@@ -24,6 +24,10 @@ const STATUS_BY_CODE: Record<string, number> = {
   shift_already_open: 409,
   shift_closed: 409,
   already_void: 409,
+  // marking a payment as never received (pos/never-arrived.ts)
+  not_void: 409,
+  money_returned: 409,
+  stored_value: 409,
   reconciled: 409,
   duplicate_source: 409,
   // packages / plans / client credit (spec 2026-09-13-pos-scheduling-packages-
@@ -62,6 +66,8 @@ const STATUS_BY_CODE: Record<string, number> = {
   // submitTicket preflight refusal (F-partial-stock-shortfall): a tracked
   // line lacks stock and the caller didn't pass allowNegativeStock.
   insufficient_stock: 409,
+  // Nothing was stored; the same sale can be charged again in a few seconds.
+  stock_busy: 503,
   invalid_category: 422,
   // tender correction (spec 2026-10-15 shift-scoped edits): the shared guard
   // chain's refusals, in its order.

@@ -4,15 +4,18 @@ import { datasetsFrom } from './sdk.server';
 import { stockServer } from './stock.server';
 
 // Parity (spec 047 US3): the hand-written stock dataset as it was on master
-// 812a4b0a, with `col()` expanded.
+// 812a4b0a, with `col()` expanded, plus `qty_default_warehouse`.
 const STOCK_ITEMS_DATASET = {
   id: 'stock.items',
   module: 'stock',
   meaning: 'Stock items with their current on-hand quantity and valuation across all bins.',
   from:
     'stk_items t left join lateral ( select coalesce(sum(b.qty), 0) as qty_on_hand, ' +
-    'coalesce(sum(b.qty * b.valuation_rate), 0) as valuation ' +
-    'from stk_bins b where b.org_id = t.org_id and b.item_id = t.id ) bins on true',
+    'coalesce(sum(b.qty * b.valuation_rate), 0) as valuation, ' +
+    'coalesce(sum(b.qty) filter (where b.warehouse_id = ( ' +
+    'select w.id from stk_warehouses w where w.org_id = t.org_id and w.archived_at is null ' +
+    'order by w.is_default desc, w.created_at limit 1)), 0) as qty_default_warehouse ' +
+    'from stk_cost_bins_report_v1 b where b.org_id = t.org_id and b.item_id = t.id ) bins on true',
   orgColumn: 't.org_id',
   defaultOrder: 'name asc',
   defaultColumns: ['code', 'name', 'uom', 'qty_on_hand'],
@@ -21,12 +24,22 @@ const STOCK_ITEMS_DATASET = {
     { name: 'name', type: 'text', meaning: 'Item name' },
     { name: 'uom', type: 'text', meaning: 'Unit of measure' },
     { name: 'item_group', type: 'text', meaning: 'Item group / family' },
-    { name: 'reorder_level', type: 'number', meaning: 'Quantity at which to reorder' },
+    {
+      name: 'reorder_level',
+      type: 'number',
+      meaning: 'Reorder when qty_default_warehouse is at or below this',
+    },
     {
       name: 'qty_on_hand',
       type: 'number',
       meaning: 'Sum of stk_bins.qty across warehouses',
       expr: 'bins.qty_on_hand',
+    },
+    {
+      name: 'qty_default_warehouse',
+      type: 'number',
+      meaning: 'Quantity in the default warehouse only',
+      expr: 'bins.qty_default_warehouse',
     },
     {
       name: 'valuation',

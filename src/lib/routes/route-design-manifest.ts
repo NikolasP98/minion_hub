@@ -499,6 +499,7 @@ export const ROUTE_DESIGN_MANIFEST: readonly RouteDesignMeta[] = [
   screen('/finances/purchases/[id]', 'Purchase', 'business-operations', 'record-detail', {
     fixtureId: 'purchase-detail',
   }),
+  screen('/finances/result', 'Result', 'business-operations', 'collection'),
   screen('/finances/settings', 'Finance settings', 'business-operations', 'form-settings'),
   screen('/sales', 'Sales', 'business-operations', 'collection'),
   screen('/sales/[id]', 'Sales order', 'business-operations', 'record-detail', {
@@ -577,6 +578,11 @@ export const ROUTE_DESIGN_MANIFEST: readonly RouteDesignMeta[] = [
   // Platform, sessions, reliability and remote work (19)
   screen('/home', 'Home', 'immersive-workspaces', 'dashboard'),
   screen('/home/settings', 'Home settings', 'immersive-workspaces', 'form-settings'),
+  screen('/home/pages', 'Custom pages', 'organization', 'collection'),
+  screen('/home/pages/[id]', 'Custom page', 'organization', 'workspace-editor', {
+    fixtureId: 'custom-page-detail',
+    states: ['default'],
+  }),
   screen('/cloud', 'Cloud workspace', 'immersive-workspaces', 'dashboard'),
   screen('/cloud/gui', 'Cloud remote desktop', 'immersive-workspaces', 'terminal-remote-desktop'),
   screen('/cloud/settings', 'Cloud settings', 'immersive-workspaces', 'form-settings'),

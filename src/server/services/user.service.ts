@@ -1,4 +1,5 @@
 import { getCoreDb, getOrgTransactionDb } from '$server/db/pg-client';
+import { endMemberSessions } from '$server/auth/end-member-sessions';
 import { cancelPulseForOwnerTx } from './pulse-dispatch.store';
 import { sql as pulseSql } from 'drizzle-orm';
 import type { TenantContext } from './base';
@@ -196,26 +197,17 @@ export async function updateUserRole(_ctx: TenantContext, userId: string, role: 
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/**
- * Delete a user account entirely: revoke every org membership, then delete the
- * Supabase auth identity (profiles cascades). The auth delete is the actual
- * revocation — login is gated on auth.users, so removing only memberships would
- * leave the account able to sign back in.
- *
- * NOTE: this removes the account globally, including from other orgs. (A future
- * "remove from this org only" action would just delete the org_members row.)
- */
+/** Remove local-model memberships under the caller's organization policy locks. */
 async function protectNewModelMembershipRemoval(
   tx: Parameters<typeof cancelPulseForOwnerTx>[0],
   userId: string,
   orgIds: readonly string[],
   actorProfileId?: string | null,
 ) {
-  const { lockNavigationPolicy } = await import('./nav-policy-lock');
   const legacyIds: string[] = [];
+  let removed = false;
   const { assertOrganizationAccessRecoverableDrizzle } = await import('./section-access.service');
   for (const orgId of [...orgIds].sort()) {
-    await lockNavigationPolicy(tx, orgId);
     const [org] = await tx.execute<{ model: string } & Record<string, unknown>>(pulseSql`
       select to_jsonb(o)->>'role_model' as model from organizations o where id=${orgId}::uuid for share`);
     if (org?.model !== 'organization') {
@@ -228,17 +220,19 @@ async function protectNewModelMembershipRemoval(
     await tx.execute(
       pulseSql`delete from member_roles where org_id=${orgId}::uuid and profile_id=${userId}::uuid`,
     );
-    await tx.execute(
-      pulseSql`delete from organization_members where organization_id=${orgId}::uuid and profile_id=${userId}::uuid`,
+    const deleted = await tx.execute(
+      pulseSql`delete from organization_members where organization_id=${orgId}::uuid and profile_id=${userId}::uuid returning profile_id`,
     );
+    removed ||= deleted.length > 0;
     await assertOrganizationAccessRecoverableDrizzle(tx, orgId);
     await tx.execute(pulseSql`insert into doc_audit_log(org_id,ref_type,ref_id,actor_id,op,changes)
       values(${orgId},'member',${userId}::uuid,${actorProfileId ?? null}::uuid,'membership_remove',
       ${JSON.stringify([{ field: 'roles', old: oldRoles.map((r) => r.role_key), new: [] }])}::jsonb)`);
   }
-  return legacyIds;
+  return { legacyIds, removed };
 }
 
+/** Delete the Supabase auth identity and all of its organization memberships. */
 export async function deleteUser(
   _ctx: TenantContext,
   userId: string,
@@ -343,58 +337,52 @@ export async function updateUserOrganizations(
   orgIds: string[],
   actorProfileId?: string | null,
 ) {
-  const admin = supabaseAdmin();
-  const { data: current, error } = await admin
-    .from('organization_members')
-    .select('organization_id')
-    .eq('profile_id', userId);
-  if (error) throw error;
+  const removed = await getOrgTransactionDb(getCoreDb()).transaction(async (tx) => {
+    for (const profileId of [
+      ...new Set(actorProfileId ? [userId, actorProfileId] : [userId]),
+    ].sort())
+      await tx.execute(pulseSql`select pg_advisory_xact_lock(hashtextextended(${profileId},114))`);
 
-  const currentIds = new Set(
-    ((current ?? []) as Array<{ organization_id: string }>).map((c) => c.organization_id),
-  );
-  const desiredIds = new Set(orgIds);
+    const current = await tx.execute<{ organization_id: string }>(
+      pulseSql`select organization_id::text from organization_members where profile_id=${userId}::uuid`,
+    );
+    const currentIds = new Set(current.map((membership) => membership.organization_id));
+    const desiredIds = new Set(orgIds);
+    const toRemove = [...currentIds].filter((id) => !desiredIds.has(id)).sort();
+    const toAdd = [...desiredIds].filter((id) => !currentIds.has(id)).sort();
 
-  const toRemove = [...currentIds].filter((id) => !desiredIds.has(id));
-  const toAdd = [...desiredIds].filter((id) => !currentIds.has(id));
+    const { lockNavigationPolicy } = await import('./nav-policy-lock');
+    for (const orgId of [...toRemove, ...toAdd].sort()) await lockNavigationPolicy(tx, orgId);
 
-  if (toRemove.length > 0) {
-    let legacyRemovalIds: string[] = [];
-    await getOrgTransactionDb(getCoreDb()).transaction(async (tx) => {
-      await tx.execute(pulseSql`select pg_advisory_xact_lock(hashtextextended(${userId},114))`);
-      legacyRemovalIds = await protectNewModelMembershipRemoval(
-        tx,
-        userId,
-        toRemove,
-        actorProfileId,
+    const { legacyIds, removed } = await protectNewModelMembershipRemoval(
+      tx,
+      userId,
+      toRemove,
+      actorProfileId,
+    );
+    for (const tenantId of toRemove)
+      await cancelPulseForOwnerTx(tx, { tenantId, profileId: userId });
+
+    let legacyRemoved = false;
+    if (legacyIds.length > 0) {
+      const legacyOrgIds = pulseSql.join(
+        legacyIds.map((id) => pulseSql`${id}::uuid`),
+        pulseSql`, `,
       );
-      for (const tenantId of [...toRemove].sort())
-        await cancelPulseForOwnerTx(tx, { tenantId, profileId: userId });
-    });
-    if (legacyRemovalIds.length) {
-      const { error: delErr } = await admin
-        .from('organization_members')
-        .delete()
-        .eq('profile_id', userId)
-        .in('organization_id', legacyRemovalIds);
-      if (delErr) throw delErr;
+      const deleted = await tx.execute(pulseSql`
+        delete from organization_members
+        where profile_id=${userId}::uuid and organization_id in (${legacyOrgIds})
+        returning profile_id
+      `);
+      legacyRemoved = deleted.length > 0;
     }
-  }
-  if (toAdd.length > 0) {
-    await getOrgTransactionDb(getCoreDb()).transaction(async (tx) => {
-      for (const profileId of [
-        ...new Set([userId, ...(actorProfileId ? [actorProfileId] : [])]),
-      ].sort())
-        await tx.execute(
-          pulseSql`select pg_advisory_xact_lock(hashtextextended(${profileId},114))`,
-        );
+
+    if (toAdd.length > 0) {
       const [target] = await tx.execute<{ pending: boolean } & Record<string, unknown>>(
         pulseSql`select coalesce((to_jsonb(p)->>'deletion_pending')::boolean,false) as pending from profiles p where id=${userId}::uuid for share`,
       );
       if (!target || target.pending) throw new Error('Account is being deleted');
-      const { lockNavigationPolicy } = await import('./nav-policy-lock');
-      for (const orgId of [...toAdd].sort()) {
-        await lockNavigationPolicy(tx, orgId);
+      for (const orgId of toAdd) {
         const [org] = await tx.execute<
           { model: string; default_role_key: string; status: string } & Record<string, unknown>
         >(pulseSql`
@@ -402,7 +390,7 @@ export async function updateUserOrganizations(
           from organizations o where id=${orgId}::uuid for share`);
         if (org?.model !== 'organization') {
           await tx.execute(pulseSql`insert into organization_members(organization_id,profile_id,role)
-            values(${orgId}::uuid,${userId}::uuid,'member') on conflict(organization_id,profile_id) do update set role='member'`);
+            values(${orgId}::uuid,${userId}::uuid,'member') on conflict(organization_id,profile_id) do nothing`);
           continue;
         }
         if (!actorProfileId)
@@ -429,6 +417,10 @@ export async function updateUserOrganizations(
             ${JSON.stringify([{ field: 'roles', old: [], new: [role.key] }])}::jsonb)`);
         }
       }
-    });
+    }
+    return removed || legacyRemoved;
+  });
+  if (removed && userId.toLowerCase() !== actorProfileId?.toLowerCase()) {
+    await endMemberSessions(userId);
   }
 }

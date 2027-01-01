@@ -8,7 +8,7 @@
  * (`history`) and leaves `page.url` alone.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import type { ComponentProps } from 'svelte';
 import { page } from '$app/state';
 import {
@@ -19,6 +19,7 @@ import {
   KINDS,
   RESOURCES,
   TAG_OPTIONS,
+  VISIT_MEMBER_ID,
 } from '../../../../tests/fixtures/mobile-composition/seed';
 import { calendarWindowScope } from './calendar-window';
 
@@ -147,4 +148,105 @@ describe.each([
     expect(params.get('view')).toBe('day');
     expect(params.get('date')).toBe(FIXTURE_DAY);
   });
+});
+
+describe('POS visit menu closure confirmation', () => {
+  it.each([false, true])(
+    'stops on cancel and resumes all separations on confirm (%s)',
+    async (confirm) => {
+      const start = `/pos/appointments?date=${FIXTURE_DAY}`;
+      history.replaceState({}, '', start);
+      page.url = new URL(start, location.origin) as unknown as typeof page.url;
+      const visit = EVENTS.filter((row) => row.groupId === 'g-visit');
+      const bookings: typeof posData.bookings = [
+        ...visit,
+        { ...visit[1], id: 'third-service', groupSeq: 2 },
+      ].map((row) => ({
+        ...row,
+        attendeePhone: row.attendeePhone ?? null,
+        partyId: row.partyId ?? null,
+        productId: row.productId ?? null,
+        notes: row.notes ?? null,
+        checkup: row.checkup ?? false,
+        reconfirm: row.reconfirm ?? false,
+        groupId: row.groupId ?? null,
+        groupSeq: row.groupSeq ?? null,
+        groupLength: row.groupLength ?? null,
+        tags: row.tags ?? [],
+        kindId: row.kindId ?? null,
+        category: row.category ?? null,
+        categoryColor: row.categoryColor ?? null,
+        paid: false,
+        funding: 'cash' as const,
+        tickets: [],
+      }));
+      const originalFetch = vi.mocked(fetch).getMockImplementation()!;
+      const writes: Array<{ url: string; body: unknown }> = [];
+      vi.mocked(fetch).mockImplementation(async (input, init) => {
+        const url = String(input);
+        if (url.endsWith('/group')) {
+          writes.push({ url, body: JSON.parse(String(init?.body)) });
+          if (!String(init?.body).includes('closure-1')) {
+            return Response.json(
+              {
+                code: 'agenda_closed',
+                closures: [
+                  {
+                    id: 'closure-1',
+                    start: visit[0].start,
+                    end: visit[0].end,
+                    reason: 'Staff training',
+                  },
+                ],
+              },
+              { status: 409 },
+            );
+          }
+          return Response.json({ ok: true });
+        }
+        if (url.startsWith('/api/pos/appointments?')) {
+          return Response.json({
+            calendarScope,
+            bookings,
+            invoices: [],
+            accrualSummaries: [],
+            tagOptions: [],
+            closures: [],
+          });
+        }
+        return originalFetch(input, init);
+      });
+      const view = render(PosCalendar, { data: { ...posData, bookings } });
+      await fireEvent.click(await view.findByRole('button', { name: 'Open visit menu' }));
+      const split = await view.findByRole('menuitem', { name: 'Split' });
+      await fireEvent.keyDown(split, { key: 'ArrowRight' });
+      await fireEvent.click(await view.findByRole('menuitem', { name: 'Split all' }));
+      const warning = await view.findByRole('alertdialog');
+      expect(warning.textContent).toContain('Staff training');
+      expect(writes).toEqual([
+        {
+          url: `/api/pos/appointments/${VISIT_MEMBER_ID}/group`,
+          body: { detach: true, overrideConflicts: true },
+        },
+      ]);
+      await fireEvent.click(
+        within(warning).getByRole('button', { name: confirm ? 'Continue anyway' : 'Cancel' }),
+      );
+      await waitFor(() => expect(view.queryByRole('alertdialog')).toBeNull());
+      if (confirm) {
+        await waitFor(() => expect(writes).toHaveLength(3));
+        expect(writes[1]).toEqual({
+          url: writes[0].url,
+          body: { detach: true, overrideConflicts: true, confirmedClosureIds: ['closure-1'] },
+        });
+        expect(writes[2]).toEqual({
+          url: '/api/pos/appointments/third-service/group',
+          body: writes[1].body,
+        });
+      } else {
+        await settle();
+        expect(writes).toHaveLength(1);
+      }
+    },
+  );
 });

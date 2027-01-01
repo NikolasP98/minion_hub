@@ -9,6 +9,7 @@ import { testDatabaseUrl } from '$server/test-utils/test-db-url';
 import { withOrgCore } from '$server/db/with-org-core';
 import {
   schedBookings,
+  schedClosures,
   schedBookingStatusLog,
   schedEventTypes,
   schedEventTypeResources,
@@ -96,6 +97,7 @@ const start = new Date('2030-01-07T15:30:00Z');
 const ctx = { db: db as unknown as CoreCtx['db'], tenantId: org, profileId: profile };
 const tables = [
   schedBookings,
+  schedClosures,
   schedBookingStatusLog,
   schedEventTypes,
   schedEventTypeResources,

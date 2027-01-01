@@ -1,15 +1,26 @@
-import { registerConnector, type FinanceConnector, type CanonicalInvoice, type PullPage } from '../connector';
-import { SusiiClient } from './susii-client';
+import {
+  registerConnector,
+  type FinanceConnector,
+  type CanonicalInvoice,
+  type PullPage,
+} from '../connector';
+import { SusiiClient, SusiiResponseError } from './susii-client';
 import { mapSusiiSale } from './susii-mapper';
 
-function makeClient(config: Record<string, unknown>, secrets: Record<string, string>) {
+function makeClient(
+  config: Record<string, unknown>,
+  secrets: Record<string, string>,
+  probeOnly = false,
+) {
   const username = secrets.username;
   const password = secrets.password;
   const businessId = Number(config.businessId);
-  if (!username || !password || !Number.isFinite(businessId)) {
-    throw new Error('susii connector requires secrets.username, secrets.password, config.businessId');
+  if (!username || !password || !Number.isInteger(businessId) || businessId < 1) {
+    throw new Error(
+      'susii connector requires secrets.username, secrets.password, config.businessId',
+    );
   }
-  return { client: new SusiiClient({ username, password }), businessId };
+  return { client: new SusiiClient({ username, password }, probeOnly), businessId };
 }
 
 export const susiiConnector: FinanceConnector = {
@@ -31,5 +42,22 @@ export const susiiConnector: FinanceConnector = {
     return client.count({ businessId, since });
   },
 };
+
+/** Verify the saved login can read the selected business without importing. */
+export async function probeSusiiCredentials(
+  config: Record<string, unknown>,
+  credentials: () => Record<string, string>,
+): Promise<{ status: 'valid' | 'invalid' | 'unavailable'; message: string }> {
+  try {
+    const { client, businessId } = makeClient(config, credentials(), true);
+    const count = await client.count({ businessId });
+    if (count !== null) return { status: 'valid', message: 'Susii connection verified.' };
+  } catch (cause) {
+    if (cause instanceof SusiiResponseError && [400, 401, 403].includes(cause.status)) {
+      return { status: 'invalid', message: 'Susii refused the login or access to this business.' };
+    }
+  }
+  return { status: 'unavailable', message: 'Could not verify access to this Susii business.' };
+}
 
 registerConnector(susiiConnector);

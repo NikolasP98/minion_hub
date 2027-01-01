@@ -3,8 +3,6 @@
   import EChartsSparkline from '$lib/components/charts/EChartsSparkline.svelte';
   import { ACCENT_OPTIONS } from '$lib/themes/presets';
 
-  // The component appends a hex alpha to `color`, so it needs the resolved
-  // accent hex (what the settings preview passes), not a CSS variable.
   const accent = ACCENT_OPTIONS[0].value;
   const bins = Array.from({ length: 144 }, (_, i) => {
     const t = i / 143;
@@ -60,4 +58,8 @@
       {#each ACCENT_OPTIONS as opt (opt.id)}<EChartsSparkline {...args} color={opt.value} />{/each}
     </div>
   {/snippet}
+</Story>
+
+<Story name="Theme colour" args={{ color: 'var(--color-accent)' }}>
+  {#snippet template(args)}<div class="w-64"><EChartsSparkline {...args} /></div>{/snippet}
 </Story>

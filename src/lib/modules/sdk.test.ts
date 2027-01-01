@@ -36,6 +36,7 @@ describe('module SDK parity — stock', () => {
     expect(Object.keys(MODULE_MANIFEST)).toEqual([
       'crm',
       'finances',
+      'susii',
       'ads',
       'sales',
       'support',

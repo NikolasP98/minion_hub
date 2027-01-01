@@ -259,6 +259,7 @@
     shift={s}
     tickets={ticketsByShift.get(s.id) ?? []}
     methodTotals={data.methodTotals[s.id] ?? {}}
+    neverArrivedAfterClose={data.neverArrivedAfterClose[s.id] ?? {}}
     search={pageSearch}
     {readOnlyReview}
   />
@@ -344,6 +345,7 @@
                 shift={s}
                 tickets={ticketsByShift.get(s.id) ?? []}
                 methodTotals={data.methodTotals[s.id] ?? {}}
+                neverArrivedAfterClose={data.neverArrivedAfterClose[s.id] ?? {}}
                 {readOnlyReview}
               />
             </section>

@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import type { CoreTx } from '$server/db/with-org-core';
 import { stockWorkIntents } from '$server/db/pg-schema/stock-work-intents';
 import { appModules } from '$server/db/pg-modules-schema';
+import { sqlStateOf } from '$server/auth/active-operator-principal';
 import { enqueueJobInTransaction } from './bg-runtime';
+import { PosError } from './pos/errors';
 import type { PlannedAccrual } from './stock-accruals.service';
 
 export type StockWorkPayload =
@@ -21,16 +23,53 @@ export type StockWorkPayload =
 
 export type StockWorkIdentity = { source: 'booking' | 'pos'; sourceId: string; revision: string };
 
+/** Also keeps a cost correction out until this transaction ends, in the same statement. */
 export async function stockWorkEnabledInTx(tx: CoreTx, ctx: Pick<CoreCtx, 'tenantId'>) {
   const [module] = await tx
-    .select({ enabled: appModules.enabled })
-    .from(appModules)
-    .where(and(eq(appModules.orgId, ctx.tenantId), eq(appModules.moduleId, 'stock')));
+    .select({
+      enabled: sql<boolean>`coalesce((select ${appModules.enabled} from ${appModules} where ${and(eq(appModules.orgId, ctx.tenantId), eq(appModules.moduleId, 'stock'))}), true)`,
+      free: sql<boolean>`pg_try_advisory_xact_lock_shared(${costRestatementKey(ctx.tenantId)})`,
+    })
+    .from(sql`(select 1) admission`);
+  if (module?.free === false) await awaitCostRestatementInTx(tx, ctx.tenantId);
   return module?.enabled !== false;
+}
+
+const costRestatementKey = (orgId: string) =>
+  sql`hashtextextended('minion:stock-cost-source:v1:' || lower(${orgId}::text), 0)`;
+
+/** Turns a lock wait that ran out into the refusal the booking and till screens can show. */
+export function refuseStockBusy(error: unknown): never {
+  if (sqlStateOf(error) !== '55P03') throw error;
+  throw new PosError(
+    'The system is busy for a moment. Nothing was saved. Try again in a few seconds.',
+    'stock_busy',
+  );
+}
+
+/**
+ * A cost correction of this organization is running. Wait for it, at most 5 s, then keep the next one
+ * out until this transaction ends: after an activation the queued estimate must use the new rate.
+ * The caller gets a clear refusal and nothing is stored, so the same booking or sale can be sent again.
+ */
+async function awaitCostRestatementInTx(tx: CoreTx, orgId: string) {
+  const [before] = await tx.execute<{ timeout: string }>(
+    sql`select current_setting('lock_timeout') as timeout, set_config('lock_timeout', '5s', true)`,
+  );
+  await tx
+    .execute(sql`select pg_advisory_xact_lock_shared(${costRestatementKey(orgId)})`)
+    .catch(refuseStockBusy);
+  await tx.execute(sql`select set_config('lock_timeout', ${before?.timeout ?? '0'}, true)`);
 }
 
 const finite = z.string().refine((value) => Number.isFinite(Number(value)));
 const positive = finite.refine((value) => Number(value) > 0);
+// A position PostgreSQL cannot store is dropped: it must never cost the booking its estimate.
+const ledgerPosition = z
+  .string()
+  .refine((value) => /^\d{1,19}$/.test(value) && BigInt(value) < 2n ** 63n)
+  .optional()
+  .catch(undefined);
 // These are PostgreSQL identifiers, including existing imported UUID values;
 // do not impose a new UUID version/variant restriction on stored domain IDs.
 export const stockWorkIdSchema = z
@@ -56,6 +95,7 @@ export const stockWorkPayloadSchema = z.discriminatedUnion('kind', [
         qty: positive,
         estUnitCost: finite,
         estValue: finite,
+        ledgerPosition,
       }),
     ),
   }),
@@ -102,7 +142,8 @@ export async function pendingBookingStockBasisInTx(
     )
   )
     return null;
-  return { revision: intent.revision, rows: basis.rows, updatedAt: intent.updatedAt.toISOString() };
+  const rows = basis.rows.map(({ ledgerPosition: _internal, ...row }) => row);
+  return { revision: intent.revision, rows, updatedAt: intent.updatedAt.toISOString() };
 }
 
 /** Caller owns the canonical booking/ticket row. Admission and queue share that transaction. */
@@ -177,6 +218,46 @@ export async function settleStockWorkInTx(
         eq(stockWorkIntents.source, source),
         eq(stockWorkIntents.sourceId, sourceId),
         expectedKind ? sql`${stockWorkIntents.payload}->>'kind' = ${expectedKind}` : undefined,
+      ),
+    );
+}
+
+/** No stock of this sale is still out. The rule is in the function: the operator files use it too. */
+export async function saleStockIsBackInTx(
+  tx: CoreTx,
+  ctx: Pick<CoreCtx, 'tenantId'>,
+  ticketId: string,
+): Promise<boolean> {
+  const [row] = await tx.execute<{ back: boolean }>(
+    sql`select pos_sale_stock_is_back_v1(${ctx.tenantId}, ${ticketId}) as back`,
+  );
+  return row?.back === true;
+}
+
+/**
+ * A voided sale needs no more stock work once none of its stock is still out. The caller holds the row
+ * lock of the sale and has written the void, so nothing can post for it again. Otherwise the row stays
+ * for a person, blocked: a worker of an earlier version closes any row it finds pending.
+ */
+export async function closeVoidedSaleStockWorkInTx(
+  tx: CoreTx,
+  ctx: Pick<CoreCtx, 'tenantId'>,
+  ticketId: string,
+): Promise<void> {
+  const back = await saleStockIsBackInTx(tx, ctx, ticketId);
+  await tx
+    .update(stockWorkIntents)
+    .set({
+      state: back ? 'superseded' : 'blocked',
+      error: back ? null : sql`coalesce(${stockWorkIntents.error}, 'void_stock_out')`,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(stockWorkIntents.orgId, ctx.tenantId),
+        eq(stockWorkIntents.source, 'pos'),
+        eq(stockWorkIntents.sourceId, ticketId),
+        inArray(stockWorkIntents.state, ['pending', 'blocked']),
       ),
     );
 }
