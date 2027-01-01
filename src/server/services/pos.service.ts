@@ -439,9 +439,6 @@ async function closeShiftRowInTx(
   const tookCash = methods.some((m) => m.takesTendered && Object.hasOwn(byMethod, m.id));
   const counted = { ...input.counted };
   // Nobody counts a card or a transfer: the register's own total is the count.
-  // TODO(handoff): a refund of an earlier till's sale can leave such a method below zero.
-  // `checkedShift` then refuses the negative count, so this till cannot close until a new
-  // sale covers it. See minion-meta proposals/2026-12-24-hub-void-credit-open-ends.md.
   for (const method of methods)
     if (input.countedFromExpected || !method.takesTendered || !tookCash)
       counted[method.id] = expected[method.id] ?? 0;
@@ -675,7 +672,7 @@ export async function recordShiftCashCount(
       .limit(1)
       .for('update');
     if (!shift) throw new PosError('no cash count is owed for this shift', 'not_found');
-    const before = moneyRecord(shift.counted ?? {}, 'stored');
+    const before = moneyRecord(shift.counted ?? {}, 'stored', { signed: true });
     const counted = { ...before };
     for (const id of tendered) if (Object.hasOwn(typed, id)) counted[id] = typed[id];
     const [saved] = await tx

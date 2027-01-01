@@ -31,6 +31,9 @@ import {
   getPosSettingsInTx,
   listPaymentsFor,
   listShiftPayments,
+  listShifts,
+  lockedOpenShiftInTx,
+  recordShiftCashCount,
   shiftSummary,
   submitTicket,
   voidTicket,
@@ -1453,6 +1456,97 @@ describe('native plan operation admission', () => {
   });
 });
 
+describe('native shift close below zero', () => {
+  const actor = { id: ACTOR, name: 'Fixture actor' };
+  const setShiftMode = (mode: string) =>
+    owner`INSERT INTO pos_settings (org_id,shift_mode) VALUES (${ORG},${mode})`;
+  const openTill = async () => {
+    const id = crypto.randomUUID();
+    await owner`INSERT INTO pos_shifts (id,org_id,status,opened_by) VALUES (${id},${ORG},'open',${ACTOR})`;
+    return id;
+  };
+  async function sell(shiftId: string, paid: Record<string, number>) {
+    const id = crypto.randomUUID();
+    const total = Object.values(paid).reduce((sum, amount) => sum + amount, 0);
+    await owner`INSERT INTO pos_tickets (id,org_id,human_id,shift_id,status,subtotal,total,created_by)
+      VALUES (${id},${ORG},${`T-${id.slice(0, 8)}`},${shiftId},'submitted',${total},${total},${ACTOR})`;
+    for (const [method, amount] of Object.entries(paid))
+      await owner`INSERT INTO pos_payments (org_id,ticket_id,shift_id,method,amount)
+        VALUES (${ORG},${id},${shiftId},${method},${amount})`;
+    return id;
+  }
+  /** Yesterday's sale, its closed till, and today's till after the refund. */
+  async function refundNextDay(paid: Record<string, number>) {
+    await owner`DELETE FROM pos_shifts WHERE org_id=${ORG}`;
+    const ticketId = await sell(await openTill(), paid);
+    await closeShift(ctx, { counted: { cash: paid.cash ?? 0 }, actor });
+    const till = await openTill();
+    await voidTicket(ctx, ticketId, actor, { refund: 'cash' });
+    return till;
+  }
+  const stored = async (id: string) =>
+    (
+      await owner`SELECT status, expected, counted, cash_count_due FROM pos_shifts WHERE id=${id}`
+    )[0];
+
+  it.each([
+    ['nothing sold since', { plin: 100 }, {}, { plin: -100 }],
+    ['partly covered by new sales', { plin: 100 }, { plin: 30 }, { plin: -70 }],
+    ['fully covered by new sales', { plin: 100 }, { plin: 130 }, { plin: 30 }],
+    ['two methods below zero', { plin: 60, card: 40 }, {}, { plin: -60, card: -40 }],
+  ])('closes after a refund of yesterday: %s', async (_name, paid, sold, total) => {
+    const till = await refundNextDay(paid);
+    if (Object.keys(sold).length) await sell(till, sold);
+    const closed = await closeShift(ctx, { counted: {}, actor });
+    // The register's own total is the count of a method nobody counts.
+    expect(closed).toMatchObject({ id: till, status: 'closed', expected: total, counted: total });
+    expect(await stored(till)).toMatchObject({ status: 'closed', expected: total, counted: total });
+    // History reads the same record.
+    expect((await listShifts(ctx)).find((s) => s.id === till)).toMatchObject({
+      expected: total,
+      counted: total,
+    });
+  });
+
+  it('still refuses a negative count typed by a person', async () => {
+    const till = await refundNextDay({ cash: 50, plin: 50 });
+    await expect(closeShift(ctx, { counted: { cash: -50 }, actor })).rejects.toMatchObject({
+      code: 'invalid_amount',
+    });
+    expect((await stored(till)).status).toBe('open');
+    const closed = await closeShift(ctx, { counted: { cash: 0 }, actor });
+    expect(closed).toMatchObject({
+      expected: { cash: -50, plin: -50 },
+      counted: { cash: 0, plin: -50 },
+    });
+  });
+
+  it('keeps history readable after the first sale of the day closed that till', async () => {
+    await setShiftMode('auto');
+    const till = await refundNextDay({ plin: 100 });
+    await owner`UPDATE pos_shifts SET opened_at=now() - interval '2 days' WHERE id=${till}`;
+    const settings = await getPosSettings(ctx);
+    await withOrgCore(ctx, (tx) => lockedOpenShiftInTx(tx, ORG, ACTOR, settings));
+    expect((await listShifts(ctx)).find((s) => s.id === till)).toMatchObject({
+      status: 'closed',
+      expected: { plin: -100 },
+      counted: { plin: -100 },
+    });
+  });
+
+  it('closes automatically below zero, then takes only a nonnegative cash count', async () => {
+    const till = await refundNextDay({ cash: 50 });
+    await closeShift(ctx, { counted: {}, countedFromExpected: true, actor });
+    expect(await stored(till)).toMatchObject({ counted: { cash: -50 }, cash_count_due: true });
+    await expect(
+      recordShiftCashCount(ctx, till, { counted: { cash: -50 }, actor }),
+    ).rejects.toMatchObject({ code: 'invalid_amount' });
+    const saved = await recordShiftCashCount(ctx, till, { counted: { cash: 0 }, actor });
+    expect(saved).toMatchObject({ expected: { cash: -50 }, counted: { cash: 0 } });
+    expect((await stored(till)).cash_count_due).toBe(false);
+  });
+});
+
 describe('native shift close admission', () => {
   const actor = { id: ACTOR, name: 'Fixture actor' };
 
@@ -2012,13 +2106,9 @@ describe('native client credit after a void', () => {
       ).rejects.toMatchObject({ code: 'already_void' });
     expect(await state()).toEqual(after);
     expect(after.grants).toEqual(sale.package ? ['cancelled'] : []);
-    // Live totals first: a till below zero in a method nobody counts cannot close.
-    // TODO(handoff): that close should work. See the note in `closeShiftRowInTx`.
     const { byMethod } = await shiftSummary(ctx, till);
-    if (Object.values(byMethod).every((amount) => amount >= 0)) {
-      const closed = await closeShift(ctx, { counted: {}, actor: fixtureActor });
-      expect(closed.expected).toEqual({ cash: 0, ...byMethod });
-    }
+    const closed = await closeShift(ctx, { counted: {}, actor: fixtureActor });
+    expect(closed.expected).toEqual({ cash: 0, ...byMethod });
     return { credit: [...credit, after.credit], payments: after.payments, till: byMethod };
   }
 
@@ -2236,18 +2326,16 @@ describe('native client credit after a void', () => {
     }).toMatchObject(expected);
   });
 
-  // The two tests below show known faults, not wanted behaviour. When one is
-  // repaired, its test fails: write the wanted result then. See minion-meta
-  // proposals/2026-12-24-hub-void-credit-open-ends.md.
-  it('open end: a till below zero in a method nobody counts cannot close', async () => {
+  it('a till below zero in a method nobody counts closes with that total', async () => {
     await setMethods(outside);
     const sale = { paid: { plin: 100 }, change: [{ from: 'plin', to: 'cash', tillClosed: true }] };
     expect((await sellAndVoid(sale as Sale, 'none')).till).toEqual({ plin: -100, cash: 100 });
-    await expect(closeShift(ctx, { counted: {}, actor: fixtureActor })).rejects.toMatchObject({
-      code: 'invalid_stored_amount',
-    });
+    expect((await listShifts(ctx))[0]).toMatchObject({ status: 'closed', counted: { plin: -100 } });
   });
 
+  // This test shows a known fault, not wanted behaviour. When it is repaired, the
+  // test fails: write the wanted result then. See minion-meta
+  // proposals/2026-12-24-hub-void-credit-open-ends.md.
   it('open end: a payment moved to or from client credit leaves the balance as it was', async () => {
     // Both end with 100 of credit after a void, so read the balance before it.
     for (const [from, to, balance] of [

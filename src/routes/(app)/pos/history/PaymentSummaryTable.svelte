@@ -136,6 +136,8 @@
   }
   .pay-summary .num {
     text-align: right;
+    /* The minus of a negative amount must not wrap onto its own line. */
+    white-space: nowrap;
   }
   .pay-summary tbody tr:hover {
     background: var(--color-surface-2);

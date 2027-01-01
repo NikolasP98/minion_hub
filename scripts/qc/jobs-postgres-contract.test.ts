@@ -69,7 +69,7 @@ describe('marked jobs PostgreSQL lane admission', () => {
     ).toThrow('Missing admitted native fixture');
   });
   it('accepts only all admitted files with actual passing assertions', () => {
-    expect(assertJobsPostgresReport(report())).toEqual({ files: 24, passed: 401, skipped: 0 });
+    expect(assertJobsPostgresReport(report())).toEqual({ files: 24, passed: 408, skipped: 0 });
     expect(() =>
       assertJobsPostgresReport({
         ...report(),
