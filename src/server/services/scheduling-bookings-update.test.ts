@@ -161,10 +161,14 @@ describe('updateBooking', () => {
   });
 });
 
+/** `lockVisitsOfInTx`: which visits, then their rows. */
+const visitLock = [[], []];
+
 describe('deleteBooking', () => {
   it('hard-deletes an unreferenced booking and releases its open accruals', async () => {
     const { db, resolveSequence } = createMockDb();
     resolveSequence([
+      ...visitLock,
       [{ id: 'b1', status: 'accepted' }], // existing
       [], // pos_ticket_lines lookup — none
       [], // sales_orders lookup — none
@@ -185,6 +189,7 @@ describe('deleteBooking', () => {
   it('throws BookingReferencedError listing "ticket" when a POS ticket line references the booking', async () => {
     const { db, resolveSequence } = createMockDb();
     resolveSequence([
+      ...visitLock,
       [{ id: 'b1', status: 'accepted' }], // existing
       // `collectBookingReferences` is bulk — it selects the referencing rows'
       // booking_id and buckets by it, so the fixture carries that column.
@@ -204,6 +209,7 @@ describe('deleteBooking', () => {
   it('refuses a booking that has a reconfirmation case (no raw FK error)', async () => {
     const { db, resolveSequence } = createMockDb();
     resolveSequence([
+      ...visitLock,
       [{ id: 'b1', status: 'accepted' }], // existing
       [], // pos_ticket_lines
       [], // sales_orders

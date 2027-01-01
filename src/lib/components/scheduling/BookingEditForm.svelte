@@ -18,6 +18,7 @@
   import InvoicePickerField from '$lib/components/finances/InvoicePickerField.svelte';
   import type { CalKind, CalTag } from '$lib/components/scheduling/calendar/types';
   import { canAct } from '$lib/access/can.svelte';
+  import { refusalMessage } from '$lib/components/scheduling/kit/write-refusal';
   import { tryUseActions } from '$lib/services/actions/context';
   import {
     requireOk,
@@ -238,6 +239,7 @@
   // ── Delete ──
   let deleteOpen = $state(false);
   let referencedReasons = $state<string[] | null>(null);
+  let deleteRefusal = $state<string | null>(null);
   const REASON_LABEL: Record<string, () => string> = {
     ticket: m.sched_reference_ticket,
     order: m.sched_reference_order,
@@ -248,15 +250,17 @@
       ? m.sched_delete_referenced({
           reasons: referencedReasons.map((r) => (REASON_LABEL[r] ?? (() => r))()).join(', '),
         })
-      : m.sched_book_unavailable(),
+      : (deleteRefusal ?? m.sched_book_unavailable()),
   );
 
   async function confirmDelete() {
     referencedReasons = null;
+    deleteRefusal = null;
     const res = await fetch(`/api/scheduling/bookings/${booking.id}`, { method: 'DELETE' });
     if (res.status === 409) {
       const j = await res.json().catch(() => ({ references: [] }));
       referencedReasons = j.references ?? [];
+      if (j.error === 'duplicate_product') deleteRefusal = refusalMessage(res.status, j);
       throw new Error('referenced');
     }
     if (!res.ok) throw new Error(String(res.status));
