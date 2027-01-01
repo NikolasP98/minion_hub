@@ -4,6 +4,8 @@ import {
   narrowAdmittedCapabilities,
   currentRequestCapabilities,
 } from '$server/auth/effective-authority';
+import { HOME_PATH } from '$lib/access/denied-page';
+import { refuseView } from '$server/auth/refuse-view';
 import { z } from 'zod';
 import { cached, keys, invalidateTags, tags } from '@minion-stack/cache';
 import { supabaseAdmin } from '$server/supabase';
@@ -280,7 +282,8 @@ export function buildCapabilities(
     ownerScoped,
     fieldLevel,
     explicitView: (key) =>
-      roles.some((rk) => ovr.has(`${rk}:${key}`))
+      // Stored rules for Home have no effect: it is everyone's fallback page.
+      key !== `page:${HOME_PATH}` && roles.some((rk) => ovr.has(`${rk}:${key}`))
         ? roles.some((rk) => ovr.get(`${rk}:${key}`)?.view === true)
         : undefined,
   };
@@ -1100,7 +1103,7 @@ export function apiWriteCapability(
  * Gate a request on an RBAC capability in the caller's active org. Platform admins
  * (profiles.role='admin', incl. the dev AUTH_DISABLED bypass which has no
  * supabaseId) always pass; otherwise the user must hold the capability via their
- * org roles. Throws 401/403 SvelteKit errors. Returns the resolved caps on success.
+ * org roles. Throws 401/403 SvelteKit errors (a page navigation goes Home instead of 403). Returns the resolved caps on success.
  */
 export async function requireOrgCapability(
   locals: App.Locals,
@@ -1115,9 +1118,9 @@ export async function requireOrgCapability(
   // was wrong for every module (e.g. a staff member blocked on `stock: manage`
   // saw a roles-page error that had nothing to do with stock).
   const denied = `${module}: ${action} required`;
-  if (!user.supabaseId) throw error(403, denied);
+  if (!user.supabaseId) refuseView(locals, denied);
   const caps = await resolveCapabilities(locals.tenantCtx.tenantId, user.supabaseId);
-  if (!caps.can(module, action)) throw error(403, denied);
+  if (!caps.can(module, action)) refuseView(locals, denied);
   return caps;
 }
 
