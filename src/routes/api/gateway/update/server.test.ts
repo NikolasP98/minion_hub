@@ -7,7 +7,10 @@ vi.mock('$server/auth/authorize', () => ({
 
 const mockGatewayCall = vi.fn<(method: string, params: unknown) => Promise<unknown>>();
 vi.mock('$lib/server/gateway-rpc', () => ({
-  gatewayCall: (method: string, params: unknown) => mockGatewayCall(method, params),
+  findOrgGatewayRpc: async () => ({
+    gatewayId: 'gateway-a',
+    call: (method: string, params: unknown) => mockGatewayCall(method, params),
+  }),
 }));
 
 const mockFleetAvailability = vi.fn();
@@ -19,8 +22,10 @@ import { GET, POST } from './+server';
 
 function makeEvent(body?: unknown, role: 'admin' | 'user' = 'admin') {
   return {
-    locals: { user: { id: 'u1', role } },
-    request: { json: async () => body } as Request,
+    locals: { user: { id: 'u1', role }, orgId: 'org-a' },
+    request: {
+      json: async () => ({ orgId: 'org-a', gatewayId: 'gateway-a', ...(body as object) }),
+    } as Request,
   } as never;
 }
 
@@ -46,6 +51,8 @@ describe('GET /api/gateway/update', () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       current: '1.0.0',
+      orgId: 'org-a',
+      gatewayId: 'gateway-a',
       pending: null,
       lastResult: null,
       updateSource: 'package',
@@ -87,14 +94,14 @@ describe('POST /api/gateway/update', () => {
     expect(res.status).toBe(200);
   });
 
-  it('action=check resolves fleet image availability first', async () => {
+  it('action=check with fleet scope checks fleet image availability', async () => {
     mockFleetAvailability.mockResolvedValue({
       current: 'old',
       pending: null,
       updateSource: 'external-image',
       targetArtifact: { digest: 'sha256:current' },
     });
-    const res = await POST(makeEvent({ action: 'check' }));
+    const res = await POST(makeEvent({ action: 'check', scope: 'fleet' }));
     expect((await res.json()).updateSource).toBe('external-image');
     expect(mockFleetAvailability).toHaveBeenCalledWith(true);
     expect(mockGatewayCall).not.toHaveBeenCalled();
@@ -105,6 +112,20 @@ describe('POST /api/gateway/update', () => {
     const res = await POST(makeEvent({ action: 'run' }));
     expect(mockGatewayCall).toHaveBeenCalledWith('update.run', {});
     expect(res.status).toBe(200);
+  });
+
+  it.each([
+    { action: 'check', gatewayId: 'stale' },
+    { action: 'run', gatewayId: 'stale' },
+    { action: 'run', orgId: 'old-org' },
+    { action: 'run', gatewayId: undefined },
+  ])('refuses a stale or missing package target: %j', async (body) => {
+    await expect(POST(makeEvent(body))).rejects.toMatchObject({
+      status: 409,
+      body: { message: expect.stringMatching(/reload the page/i) },
+    });
+    expect(mockGatewayCall).not.toHaveBeenCalled();
+    expect(mockFleetAvailability).not.toHaveBeenCalled();
   });
 
   it('action=run: a socket error after dispatch answers accepted (the gateway is restarting)', async () => {

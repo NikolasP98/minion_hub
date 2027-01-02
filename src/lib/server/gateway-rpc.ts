@@ -29,7 +29,7 @@ import type { GatewayChannel } from '$server/services/gateway.pg.service';
 const DEFAULT_TIMEOUT_MS = 8000;
 
 /** Normalise http(s) → ws(s) so callers (or DB rows) can use either. */
-function toWsUrl(raw: string): string {
+export function toWsUrl(raw: string): string {
   if (raw.startsWith('http://')) return 'ws://' + raw.slice('http://'.length);
   if (raw.startsWith('https://')) return 'wss://' + raw.slice('https://'.length);
   return raw;
@@ -77,7 +77,8 @@ export async function resolveCredentialsForUser(
   profileId: string | undefined,
   orgId?: string | null,
   channel?: GatewayChannel,
-): Promise<{ url: string; token: string }> {
+  includeIdentity = false,
+): Promise<{ url: string; token: string; gatewayId?: string }> {
   rejectSimulatedDelegation();
   const chan = channel ?? currentBuildChannel();
   if (chan === 'dev') {
@@ -91,10 +92,15 @@ export async function resolveCredentialsForUser(
   //    Miss (org has no row for the channel) or error → fall through.
   if (orgId) {
     try {
-      const { resolveOrgChannelCredentials } =
-        await import('$server/services/gateway-lease.service');
-      const creds = await resolveOrgChannelCredentials(orgId, chan);
-      if (creds) return { url: toWsUrl(creds.url), token: creds.token };
+      const lease = await import('$server/services/gateway-lease.service');
+      if (includeIdentity) {
+        const target = await lease.resolveOrgChannelTarget(orgId, chan);
+        if (target)
+          return { url: toWsUrl(target.url), token: target.token, gatewayId: target.gatewayId };
+      } else {
+        const creds = await lease.resolveOrgChannelCredentials(orgId, chan);
+        if (creds) return { ...creds, url: toWsUrl(creds.url) };
+      }
     } catch (err) {
       console.warn('[gateway-rpc] org channel lease lookup failed, falling back', err);
     }
@@ -103,8 +109,10 @@ export async function resolveCredentialsForUser(
   if (profileId && orgId) {
     try {
       const { getUserGatewayCredentials } = await import('$server/services/gateway.pg.service');
-      const creds = await getUserGatewayCredentials(profileId, orgId, chan);
-      if (creds) return { url: toWsUrl(creds.url), token: creds.token };
+      const creds = includeIdentity
+        ? await getUserGatewayCredentials(profileId, orgId, chan, true)
+        : await getUserGatewayCredentials(profileId, orgId, chan);
+      if (creds) return { ...creds, url: toWsUrl(creds.url) };
     } catch (err) {
       // Wave 1: catch covers both the dynamic import() and getUserGatewayCredentials().
       // A PG runtime error is currently demoted to a warn + Turso fallback — acceptable
@@ -116,8 +124,10 @@ export async function resolveCredentialsForUser(
   // 2. PG system-wide fallback (no per-user link or no profile context).
   try {
     const { getSystemGatewayCredentials } = await import('$server/services/gateway.pg.service');
-    const creds = await getSystemGatewayCredentials(env.MINION_GATEWAY_PRIMARY_URL);
-    if (creds) return { url: toWsUrl(creds.url), token: creds.token };
+    const creds = includeIdentity
+      ? await getSystemGatewayCredentials(env.MINION_GATEWAY_PRIMARY_URL, true)
+      : await getSystemGatewayCredentials(env.MINION_GATEWAY_PRIMARY_URL);
+    if (creds) return { ...creds, url: toWsUrl(creds.url) };
   } catch (err) {
     console.warn('[gateway-rpc] PG system credential lookup failed, trying env fallback', err);
   }
@@ -298,9 +308,9 @@ async function gatewayCallWithCreds<T = unknown>(
 export async function gatewayCall<T = unknown>(
   method: string,
   params: Record<string, unknown> = {},
-  opts: { timeoutMs?: number } = {},
+  opts: { timeoutMs?: number; channel?: GatewayChannel } = {},
 ): Promise<T> {
-  const { url, token } = await resolveCredentials();
+  const { url, token } = await resolveCredentialsForUser(undefined, undefined, opts.channel);
   return gatewayCallWithCreds<T>(method, params, url, token, opts);
 }
 
@@ -348,7 +358,7 @@ export type OrgGatewayRpc = {
 export async function resolveOrgGatewayRpc(
   orgId: string,
   channel: GatewayChannel = currentBuildChannel(),
-): Promise<OrgGatewayRpc> {
+): Promise<OrgGatewayRpc & { url: string }> {
   const gateway = await findOrgGatewayRpc(orgId, channel);
   if (!gateway)
     throw new Error(`No gateway is assigned to this organization for the ${channel} channel.`);
@@ -359,13 +369,14 @@ export async function resolveOrgGatewayRpc(
 export async function findOrgGatewayRpc(
   orgId: string,
   channel: GatewayChannel = currentBuildChannel(),
-): Promise<OrgGatewayRpc | null> {
+): Promise<(OrgGatewayRpc & { url: string }) | null> {
   rejectSimulatedDelegation();
   const { resolveOrgChannelTarget } = await import('$server/services/gateway-lease.service');
   const target = await resolveOrgChannelTarget(orgId, channel);
   if (!target) return null;
   return {
     gatewayId: target.gatewayId,
+    url: target.url,
     serverId: target.serverId,
     call: <T = unknown>(method: string, params = {}, opts?: OrgRpcOptions) =>
       gatewayCallWithCreds<T>(method, params, toWsUrl(target.url), target.token, opts),
@@ -413,11 +424,15 @@ const HIDDEN_PLUGIN_IDS = new Set(['alert-watcher', 'alerts']);
 export async function pluginsUiList(
   profileId?: string | undefined,
   orgId?: string | undefined,
+  gateway?: OrgGatewayRpc,
 ): Promise<PluginUiManifestOccupant[]> {
-  const res = await gatewayCallAsUser<
+  type Manifest =
     | { entries?: PluginUiManifestOccupant[]; occupants?: PluginUiManifestOccupant[] }
-    | PluginUiManifestOccupant[]
-  >('plugins.ui.list', orgId ? { orgId } : {}, profileId, { orgId });
+    | PluginUiManifestOccupant[];
+  const params = orgId ? { orgId } : {};
+  const res = gateway
+    ? await gateway.call<Manifest>('plugins.ui.list', params)
+    : await gatewayCallAsUser<Manifest>('plugins.ui.list', params, profileId, { orgId });
   const raw = Array.isArray(res) ? res : (res?.entries ?? res?.occupants ?? []);
   return raw.filter((e) => !HIDDEN_PLUGIN_IDS.has(e.pluginId));
 }

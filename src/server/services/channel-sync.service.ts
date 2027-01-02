@@ -1,4 +1,4 @@
-import { getGatewayCredentialsById } from './gateway.pg.service';
+import { getDevGatewayCredentialsById } from './gateway.pg.service';
 /**
  * Channel DB-sourcing (#3). Two directions:
  *  - importGatewayChannels: gateway `config.get` -> upsert `channels` + `channel_bindings`
@@ -13,7 +13,7 @@ import { channels, channelBindings } from '@minion-stack/db/pg';
 import { newId } from '$server/db/utils';
 import { withOrgCore } from '$server/db/with-org-core';
 import { getCoreDb } from '$server/db/pg-client';
-import { gatewayCallToInstance, type OrgGatewayRpc } from '$lib/server/gateway-rpc';
+import { gatewayCall, gatewayCallToInstance, type OrgGatewayRpc } from '$lib/server/gateway-rpc';
 import { unwrapConfigSnapshot, reconcileOrgConfigSafe } from './org-config-sync.service';
 import type { ServerCtx } from '$server/auth/core-ctx';
 
@@ -141,11 +141,11 @@ function allOrgIds(config: GatewayConfig): string[] {
 export async function backfillAllGatewayChannels(
   gatewayId: string,
 ): Promise<{ orgs: number; imported: number; byOrg: Record<string, number> }> {
-  const creds = await getGatewayCredentialsById(gatewayId);
-  if (!creds) throw new Error('Gateway credentials are unavailable.');
-  const snap = await gatewayCallToInstance<{ config?: GatewayConfig } & GatewayConfig>(
-    creds.url,
-    creds.token,
+  const creds = await getDevGatewayCredentialsById(gatewayId);
+  const call: OrgGatewayRpc['call'] = creds
+    ? (method, params, opts) => gatewayCallToInstance(creds.url, creds.token, method, params, opts)
+    : (method, params, opts) => gatewayCall(method, params, { ...opts, channel: 'prd' });
+  const snap = await call<{ config?: GatewayConfig } & GatewayConfig>(
     'config.get',
     {},
     { timeoutMs: 5000 },

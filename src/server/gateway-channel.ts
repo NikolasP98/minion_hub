@@ -2,20 +2,12 @@
  * The caller's selected BUILD CHANNEL, ambient for the current request.
  *
  * Spec §D4 says a human picks the channel and the system picks the instance —
- * which only holds if the server knows which channel the human picked. The
- * browser's pick lives in sessionStorage (§D3), so it is invisible server-side;
- * the client mirrors it into a session cookie and this module carries it down
- * to `resolveCredentialsForUser` without threading a parameter through every
- * one of the dozens of `gatewayCallAsUser` call sites.
+ * which only holds if the Hub knows which channel the human picked. The browser
+ * writes a session cookie. After identity resolution a cookie-less request in a
+ * DEV-only organization uses DEV, as the browser did before.
  *
- * `AsyncLocalStorage` (already used by `$server/db/pg-client`) is what makes
- * that safe under concurrent requests — a module-level variable would leak one
- * user's channel into another's request.
- *
- * The default is `'prd'` and there is no path that defaults to `'dev'`: an
- * absent, malformed, or unknown cookie reads as `'prd'`, and asking for a
- * channel the org has no row for fails closed in `listChannelCandidates`
- * rather than falling back to the other channel.
+ * AsyncLocalStorage keeps the choice isolated across concurrent requests. Calls
+ * outside a request default to PRD unless explicitly scoped to another channel.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { GatewayChannel } from './services/gateway.pg.service';
@@ -26,7 +18,7 @@ const store = new AsyncLocalStorage<{
   authority?: () => { orgId: string | null; isAdmin: boolean };
 }>();
 
-/** The channel this request selected, or `'prd'`. Never `'dev'` by accident. */
+/** The channel selected for this request, or PRD outside a request. */
 export function currentBuildChannel(): GatewayChannel {
   return store.getStore()?.channel ?? 'prd';
 }

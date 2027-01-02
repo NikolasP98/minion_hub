@@ -16,7 +16,7 @@ import { gatewayCallToInstance } from '$lib/server/gateway-rpc';
 import { getCoreDb } from '$server/db/pg-client';
 
 vi.mock('./gateway.pg.service', () => ({
-  getGatewayCredentialsById: async () => ({ url: 'ws://fixture', token: 'fixture' }),
+  getDevGatewayCredentialsById: async () => ({ url: 'ws://fixture', token: 'fixture' }),
 }));
 vi.mock('$lib/server/gateway-rpc', () => ({ gatewayCallToInstance: vi.fn() }));
 vi.mock('$server/db/pg-client', () => ({ getCoreDb: vi.fn() }));

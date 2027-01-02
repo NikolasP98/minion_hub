@@ -32,6 +32,8 @@ const entry = (pluginId: string, title: string) => ({
 const data = (entries: ReturnType<typeof entry>[]) => ({
   entries,
   gatewayBaseUrl: 'http://gateway.invalid',
+  orgId: 'org-a',
+  gatewayId: 'gateway-a',
   hubOrigin: 'http://localhost',
 });
 
@@ -66,7 +68,12 @@ describe('Settings → Plugins toggle (spec 168 owner rule, item 118 review)', (
     await settle();
     await fireEvent.click(screen.getByLabelText(`${m.pluginsPage_disable()} WhatsApp`));
     await settle();
-    expect(api).toHaveBeenCalledWith('/api/plugins/whatsapp/toggle', expect.anything());
+    expect(api).toHaveBeenCalledWith(
+      '/api/plugins/whatsapp/toggle',
+      expect.objectContaining({
+        body: JSON.stringify({ enabled: false, gatewayId: 'gateway-a', orgId: 'org-a' }),
+      }),
+    );
     expect(navStore.setPluginEnabled).toHaveBeenCalledWith('whatsapp', false);
     expect(nav.invalidate).toHaveBeenCalledWith('app:plugins');
     expect(nav.invalidateAll).not.toHaveBeenCalled();

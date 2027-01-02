@@ -134,7 +134,25 @@ describe('avatar simulation interaction', () => {
   });
 });
 
-it('displays DEV status and preserves the profile menu keyboard contract', async () => {
+it('keeps DEV choices hidden from an organization owner without platform admin access', async () => {
+  harness.data = {
+    membership: { role: 'owner' },
+    hosts: {
+      activeChannel: 'dev',
+      channels: [{ channel: 'dev', serverId: 'first' }],
+      devGateways: [
+        { id: 'a', serverId: 'first', name: 'First DEV', url: 'wss://first' },
+        { id: 'b', serverId: 'second', name: 'Second DEV', url: 'wss://second' },
+      ],
+    },
+  };
+  render(ProfileMenu);
+  await fireEvent.click(screen.getByRole('button', { name: 'Account menu' }));
+  await screen.findByRole('menu');
+  expect(screen.queryByRole('menuitem', { name: /First DEV|Second DEV/ })).toBeNull();
+});
+
+it('displays DEV status for a platform administrator and preserves the profile menu keyboard contract', async () => {
   harness.admin = true;
   harness.data = {
     hosts: {

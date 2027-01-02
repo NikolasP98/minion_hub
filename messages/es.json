@@ -1,4 +1,5 @@
 {
+  "gateway_target_reload": "La selección del servidor cambió. Vuelve a cargar la página e inténtalo de nuevo.",
   "$schema": "https://inlang.com/schema/inlang-message-format",
   "a11y0_alerts": "Alertas",
   "a11y0_chartDataTable": "Ver los datos del gráfico como tabla",

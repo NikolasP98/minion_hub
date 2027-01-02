@@ -71,6 +71,7 @@ vi.mock('$server/ai-usage', () => ({
 }));
 vi.mock('$server/services/gateway.pg.service', () => ({
   isGatewayChannel: (channel: string) => ['prd', 'dev'].includes(channel),
+  listOrgChannels: async () => ['prd'],
 }));
 
 import { handle, handleError } from './hooks.server';

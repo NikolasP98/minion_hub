@@ -13,15 +13,20 @@ vi.mock('$server/auth/core-ctx', () => ({ getCoreCtx: m.getCoreCtx }));
 vi.mock('$server/services/org-config-sync.service', () => ({
   setPluginDisabledForOrg: m.setDisabled,
 }));
-vi.mock('$lib/server/gateway-rpc', () => ({ resolveOrgGatewayRpc: m.resolveGateway }));
+vi.mock('$lib/server/gateway-rpc', () => ({ findOrgGatewayRpc: m.resolveGateway }));
 
 import { POST } from './+server';
 
-const call = () =>
+const call = (
+  target: { orgId?: string; gatewayId?: string } = { orgId: 'org-a', gatewayId: 'gw-1' },
+) =>
   POST({
     locals: { user: { id: 'u', role: 'user' } },
     params: { id: 'whatsapp' },
-    request: new Request('http://x', { method: 'POST', body: JSON.stringify({ enabled: false }) }),
+    request: new Request('http://x', {
+      method: 'POST',
+      body: JSON.stringify({ enabled: false, ...target }),
+    }),
   } as unknown as Parameters<typeof POST>[0]);
 
 beforeEach(() => {
@@ -58,6 +63,19 @@ describe('POST /api/plugins/[id]/toggle (spec 045 N4)', () => {
     m.requireOrgCapability.mockResolvedValue(null);
     m.resolveGateway.mockRejectedValue(new Error('No assigned gateway'));
     expect((await call()).status).toBe(502);
+    expect(m.setDisabled).not.toHaveBeenCalled();
+    expect(m.gatewayCall).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { orgId: 'org-a', gatewayId: 'stale' },
+    { orgId: 'old-org', gatewayId: 'gw-1' },
+    { orgId: 'org-a' },
+  ])('refuses a stale or missing target before any write: %j', async (target) => {
+    m.requireOrgCapability.mockResolvedValue(null);
+    const res = await call(target);
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toMatch(/reload the page/i);
     expect(m.setDisabled).not.toHaveBeenCalled();
     expect(m.gatewayCall).not.toHaveBeenCalled();
   });

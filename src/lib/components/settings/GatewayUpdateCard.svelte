@@ -194,6 +194,16 @@
 
   let checking = $state(false);
   let statusError = $state<string | null>(null);
+  let updateTarget: { gatewayId?: string; orgId?: string; scope?: 'fleet' } = {};
+
+  function applyStatus(body: Parameters<typeof applyUpdateStatus>[0] & {
+    gatewayId?: string;
+    orgId?: string;
+    scope?: 'fleet';
+  }) {
+    updateTarget = { gatewayId: body.gatewayId, orgId: body.orgId, scope: body.scope };
+    applyUpdateStatus(body);
+  }
 
   // 401/403 = the user lacks platform-admin rights (the route is admin-gated),
   // NOT a gateway connectivity problem — show the right copy for each.
@@ -210,7 +220,7 @@
           : m.gateway_update_disconnected();
         return;
       }
-      applyUpdateStatus(await res.json());
+      applyStatus(await res.json());
       statusError = null;
     } catch {
       statusError = m.gateway_update_disconnected();
@@ -252,14 +262,18 @@
       const res = await fetch('/api/gateway/update', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ action: 'check' }),
+        body: JSON.stringify({ action: 'check', ...updateTarget }),
       });
       if (isNoPermission(res)) {
         toastError(m.gateway_update_noPermission());
         return;
       }
+      if (res.status === 409) {
+        toastError(m.gateway_target_reload());
+        return;
+      }
       if (!res.ok) throw new Error('check failed');
-      applyUpdateStatus(await res.json());
+      applyStatus(await res.json());
       statusError = null;
       if (!updateState.pending) toastSuccess(m.gateway_update_upToDate());
     } catch {

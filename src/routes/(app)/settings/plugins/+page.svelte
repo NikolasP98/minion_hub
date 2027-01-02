@@ -126,8 +126,12 @@
       const res = await fetch(`/api/plugins/${encodeURIComponent(entry.pluginId)}/toggle`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ enabled: next }),
+        body: JSON.stringify({ enabled: next, gatewayId: data.gatewayId, orgId: data.orgId }),
       });
+      if (res.status === 409) {
+        toggleError = m.gateway_target_reload();
+        return false;
+      }
       if (res.status === 403) {
         toggleError = m.pluginsPage_toggleForbidden();
         return false;

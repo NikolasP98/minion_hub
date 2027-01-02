@@ -456,6 +456,26 @@ export async function getGatewayCredentialsById(
   return { url: row.url, token };
 }
 
+/** Resolve an explicit DEV row. PRD uses the legacy system credential path. */
+export async function getDevGatewayCredentialsById(
+  gatewayId: string,
+): Promise<{ url: string; token: string } | null> {
+  const [row] = await getCoreDb()
+    .select({
+      url: gateway.url,
+      channel: channelExpr,
+      tokenCiphertext: gateway.tokenCiphertext,
+      tokenIv: gateway.tokenIv,
+    })
+    .from(gateway)
+    .where(eq(gateway.id, gatewayId))
+    .limit(1);
+  if (row?.channel !== 'dev') return null;
+  if (!row.tokenCiphertext) throw new Error('Gateway credentials are unavailable.');
+  const token = row.tokenIv ? decrypt(row.tokenCiphertext, row.tokenIv) : row.tokenCiphertext;
+  return { url: row.url, token };
+}
+
 /**
  * Return the URL + decrypted token for a user's default (or first) linked gateway.
  * Called by gateway-rpc to resolve per-user credentials from Postgres.
@@ -477,11 +497,13 @@ export async function getUserGatewayCredentials(
   profileId: string,
   orgId: string,
   channel: GatewayChannel = 'prd',
-): Promise<{ url: string; token: string } | null> {
+  includeIdentity = false,
+): Promise<{ url: string; token: string; gatewayId?: string } | null> {
   const db = getCoreDb();
   const rows = await db
     .select({
       url: gateway.url,
+      ...(includeIdentity ? { gatewayId: gateway.id } : {}),
       tokenCiphertext: gateway.tokenCiphertext,
       tokenIv: gateway.tokenIv,
     })
@@ -498,7 +520,7 @@ export async function getUserGatewayCredentials(
   // this guard, decrypt() throws ERR_CRYPTO_INVALID_IV on a plaintext row and the
   // caller silently falls back to a stale Turso token ("gateway token mismatch").
   const token = tokenIv ? decrypt(tokenCiphertext, tokenIv) : tokenCiphertext;
-  return { url, token };
+  return { url, token, ...(includeIdentity ? { gatewayId: rows[0].gatewayId } : {}) };
 }
 
 /**
@@ -517,10 +539,12 @@ export async function getUserGatewayCredentials(
  */
 export async function getSystemGatewayCredentials(
   preferredUrl?: string,
-): Promise<{ url: string; token: string } | null> {
+  includeIdentity = false,
+): Promise<{ url: string; token: string; gatewayId?: string } | null> {
   const rows = await getCoreDb()
     .select({
       url: gateway.url,
+      ...(includeIdentity ? { gatewayId: gateway.id } : {}),
       tokenCiphertext: gateway.tokenCiphertext,
       tokenIv: gateway.tokenIv,
     })
@@ -530,7 +554,7 @@ export async function getSystemGatewayCredentials(
   if (!tokened.length) return null;
   const row = (preferredUrl && tokened.find((r) => r.url === preferredUrl)) || tokened[0];
   const token = row.tokenIv ? decrypt(row.tokenCiphertext, row.tokenIv) : row.tokenCiphertext;
-  return { url: row.url, token };
+  return { url: row.url, token, ...(includeIdentity ? { gatewayId: row.gatewayId } : {}) };
 }
 
 /**
