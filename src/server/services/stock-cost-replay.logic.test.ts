@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { DraftBasis, DraftScope } from './stock-cost-restatement-draft.logic';
 import { deriveStockCostReplay, undoneIssueRefusal } from './stock-cost-replay.logic';
-import { stockDecimal } from './stock-exact-decimal';
+import { legacyDecimal, stockDecimal } from './stock-exact-decimal';
 import { totalOperationalIssue } from './stock-cost-operational';
+import { validateStockCostSourceClosure } from './stock-cost-source-closure.logic';
+import { applyLedgerDelta, computeLegValue, wouldGoNegative } from './stock.logic';
 
 const item = 'item',
   origin = 'origin',
@@ -462,5 +464,139 @@ describe('deterministic stock replay v4', () => {
       (row) => row.itemId,
     );
     expect(totals.get(item)).toEqual({ realizedQty: '1', realizedValue: '9007199254740993.0001' });
+  });
+});
+
+describe('the rounding remainder of posted quantities', () => {
+  type Document = { type: 'receipt' | 'issue'; quantities: number[]; rate?: number };
+  const receive = (qty: number, rate = 10): Document => ({
+    type: 'receipt',
+    quantities: [qty],
+    rate,
+  });
+  const issue = (...quantities: number[]): Document => ({ type: 'issue', quantities });
+
+  /** One warehouse, with quantities, values and rates from the functions that post stock. */
+  function posted(...documents: Document[]): DraftBasis {
+    const text = (n: number) => legacyDecimal(n)!.toString();
+    const base = history();
+    const basis: DraftBasis = {
+      ...base,
+      entries: [],
+      lines: [],
+      ledger: [],
+      accruals: [],
+      counts: [],
+    };
+    let bin = { qty: 0, rate: 0 };
+    for (const [i, { type, quantities, rate = null }] of documents.entries()) {
+      const id = i ? 'document' + (i + 1) : 'receipt';
+      const time = date(i + 1);
+      basis.entries.push({
+        ...base.entries[0],
+        id,
+        type,
+        created_at: time,
+        updated_at: time,
+        posted_at: time,
+      });
+      for (const [n, qty] of quantities.entries()) {
+        const incoming = type === 'receipt';
+        basis.lines.push({
+          ...base.lines[0],
+          id: 'line' + (basis.lines.length + 1),
+          entry_id: id,
+          qty: text(qty),
+          rate: rate === null ? null : text(rate),
+          line_no: n + 1,
+          from_warehouse_id: incoming ? null : origin,
+          to_warehouse_id: incoming ? origin : null,
+        });
+        const delta = incoming ? qty : -qty;
+        const { valueDelta } = computeLegValue(bin, delta, rate);
+        bin = applyLedgerDelta(bin, delta, valueDelta);
+        basis.ledger.push({
+          ...base.ledger[0],
+          id: String(basis.ledger.length + 1),
+          entry_id: id,
+          posted_at: time,
+          qty_delta: text(delta),
+          qty_after: text(bin.qty),
+          value_delta: text(valueDelta),
+          valuation_rate: text(bin.rate),
+        });
+      }
+    }
+    basis.bins = [{ ...base.bins[0], qty: text(bin.qty), valuation_rate: text(bin.rate) }];
+    return basis;
+  }
+  const corrected = (basis: DraftBasis) =>
+    Object.fromEntries(
+      deriveStockCostReplay([scope], basis).changes.map((c) => [c.kind + ':' + c.key, c.after]),
+    );
+
+  it.each([
+    ['two documents', [issue(0.1), issue(0.2)]],
+    ['two lines of one document', [issue(0.1, 0.2)]],
+  ])('corrects 0.3 received and 0.1 + 0.2 issued in %s', (_case, issues) => {
+    const basis = posted(receive(0.3), ...issues);
+    expect(basis.bins[0].qty).toBe('-0.000000000000000027755575615628914');
+    expect(() => validateStockCostSourceClosure(basis)).not.toThrow();
+    // Nothing is left, so the bin keeps its rate of 0.
+    expect(corrected(basis)).toEqual({
+      'line:line1': ['20'],
+      'ledger:1': ['6', '20'],
+      'ledger:2': ['-2', '20'],
+      'ledger:3': ['-4', '0'],
+    });
+  });
+
+  it('gives a later receipt its own exact rate', () => {
+    const rows = corrected(posted(receive(0.3), issue(0.1), issue(0.2), receive(10, 7)));
+    expect(Object.keys(rows)).toEqual(['line:line1', 'ledger:1', 'ledger:2', 'ledger:3']);
+  });
+
+  it('corrects a receipt that follows a remainder exactly', () => {
+    const basis = posted(receive(0.3), issue(0.1), issue(0.2), receive(10, 7), issue(4));
+    const later = { ...scope, receiptId: 'document4', receiptLineId: 'line4' };
+    expect(deriveStockCostReplay([later], basis).changes.map((c) => [c.key, c.after])).toEqual([
+      ['line4', ['20']],
+      ['4', ['200', '20']],
+      ['5', ['-80', '20']],
+      ['item:origin', ['20']],
+    ]);
+  });
+
+  it('counts a positive remainder as empty too', () => {
+    const basis = posted(receive(0.1), receive(0.2, 10), issue(0.3));
+    expect(basis.bins[0]).toMatchObject({
+      qty: '0.00000000000000005551115123125783',
+      valuation_rate: '0',
+    });
+    const rows = corrected(basis);
+    expect(rows['ledger:3'][1]).toBe('0');
+    expect(rows).not.toHaveProperty('bin:item:origin');
+  });
+
+  it('accepts what posting accepts and refuses the first quantity beyond it', () => {
+    const left = { qty: 0.3 - 0.1, rate: 10 };
+    const [inside, outside] = [0.2000000009, 0.2000000011];
+    expect([wouldGoNegative(left, -inside), wouldGoNegative(left, -outside)]).toEqual([
+      false,
+      true,
+    ]);
+    const basis = (last: number) => posted(receive(0.3), issue(0.1), issue(last));
+    expect(() => validateStockCostSourceClosure(basis(inside))).not.toThrow();
+    expect(corrected(basis(inside))['ledger:3']).toEqual(['-4.000000018', '0']);
+    expect(() => validateStockCostSourceClosure(basis(outside))).toThrow('unsupported_history');
+    expect(() => corrected(basis(outside))).toThrow('unsupported_history');
+  });
+
+  it('still refuses a quantity that posting would not have stored', () => {
+    const basis = posted(receive(0.3), issue(0.1), issue(0.2));
+    const ledger = basis.ledger.map((r) =>
+      r.id === '2' ? { ...r, qty_after: '0.2000000001' } : r,
+    );
+    expect(() => corrected({ ...basis, ledger })).toThrow('unsupported_history');
   });
 });
