@@ -1,0 +1,62 @@
+name: Production migration recovery
+
+on:
+  pull_request_target:
+    branches: [master]
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+  workflow_run:
+    workflows: [Hub stable deployment signal]
+    types: [completed]
+  schedule:
+    - cron: '13,43 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  select:
+    if: >-
+      github.repository == 'NikolasP98/minion_hub' &&
+      github.ref == 'refs/heads/master' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.event == 'deployment_status' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.conclusion == 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      deployments: read
+      pull-requests: read
+    outputs:
+      prs: ${{ steps.select.outputs.prs }}
+      present: ${{ steps.select.outputs.present }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Select the affected open Hub pull requests
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          SIGNAL_SOURCE: ${{ github.event.workflow_run.head_sha }}
+        run: node scripts/qa/migration-freshness-github.mjs list "$PR"
+
+  recover:
+    if: needs.select.outputs.present == 'true'
+    needs: select
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        pr: ${{ fromJSON(needs.select.outputs.prs) }}
+    permissions:
+      contents: read
+      deployments: read
+      pull-requests: read
+      statuses: write
+    uses: ./.github/workflows/production-migration-recover-pr.yml
+    with:
+      pr: ${{ matrix.pr }}

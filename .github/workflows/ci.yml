@@ -190,6 +190,9 @@ jobs:
       - name: Published migration immutability fixtures
         run: bash scripts/qa/test-published-migrations.sh
 
+      - name: Migration freshness controller fixtures
+        run: node --test scripts/qa/migration-freshness*.test.mjs
+
   crm-deposit-rule-postgres:
     runs-on: ubuntu-latest
     services:

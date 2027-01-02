@@ -113,14 +113,18 @@ its current successful Vercel status. The source must be in the Hub release bran
 `Production` records and other project labels cannot supply this receipt. The job fails if the
 current proof is missing, ambiguous, unsuccessful or changes during qualification.
 
-After rollout, require the `production-migration-compatibility` check from GitHub Actions for Hub
-`master` merges alongside the existing approval rule. The check runs on every pull request that
-can run Actions and explicitly reports when compatibility does not apply. For a PR that changes
-migrations or the compatibility harness, record the passing job URL, tested PR head and base, and
-successful stable deployment receipt. At admission, verify that replay and smoke ran and that those
-inputs match the current PR head, base branch tip and selected successful stable deployment.
-Requalify when any of those inputs changes. Supply separate release and compatibility evidence for
-the worker, Gateway and affected paths outside the smoke.
+The native `production-migration-compatibility` job remains optional and explicitly reports
+when compatibility does not apply. The recovery follow-up proposes one required status context,
+`production-migration-compatibility-freshness`, bound to the verified GitHub source alongside the
+existing approval rule. Keep it optional until the signed isolated proof verifies the producer
+binding and merge-box precedence and Home approves activation.
+
+For a PR that changes migrations or the compatibility harness, record the passing job URL, PR head,
+tested base, GitHub test merge, and successful stable deployment receipt. At admission, verify replay
+and smoke ran and those inputs still match. Hold admission when the exact tuple or status cannot be
+verified. A result on the source head alone cannot establish that GitHub blocks success on an obsolete
+test merge. Reconcile drift automatically against the latest verifiable merge. Supply separate release
+and compatibility evidence for the worker, Gateway and affected paths outside the smoke.
 
 Each migration waits at most 5 s for a table lock (`lock_timeout`, set in
 `scripts/db-migrate-core.ts`), is retried twice, then fails the build, so an `ALTER` stuck behind

@@ -1,0 +1,17 @@
+name: Hub stable deployment signal
+
+on: deployment_status
+permissions: {}
+
+jobs:
+  signal:
+    if: >-
+      github.repository == 'NikolasP98/minion_hub' &&
+      github.event.deployment.environment == 'Production – minion-hub' &&
+      github.event.deployment.creator.id == 35613825 &&
+      github.event.deployment_status.creator.id == 35613825 &&
+      github.event.deployment_status.state == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo 'Canonical Hub deployment status event received.'
