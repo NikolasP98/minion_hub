@@ -886,7 +886,7 @@
             box: ctxAt.box,
             canPay: canAct('pos', 'edit'),
             canEdit: canSchedule,
-            canVoid,
+            canVoid: canVoid && canAct('pos', 'edit'),
           }),
   );
 
@@ -1006,12 +1006,6 @@
     } catch (e) {
       toastError(m.pos_appt_ctx_load_failed(), e instanceof Error ? e.message : undefined);
     }
-  }
-
-  /** The sales are void: cancel the visit they paid for (a tray line has none). */
-  async function cancelPaid(id: string | null) {
-    if (id) await mover.setVisitStatus(id, 'cancelled', 'deleted');
-    else await refresh();
   }
 
   function runCtxEntry(item: ContextMenuItem) {
@@ -1621,7 +1615,8 @@
     message={c.id ? m.pos_appt_cancel_paid_message() : m.pos_appt_cancel_paid_tray_message()}
     confirmLabel={m.pos_appt_cancel_paid_confirm()}
     onvoided={async () => {
-      await cancelPaid(c.kind === 'void-missed' ? null : c.id);
+      if (c.kind === 'cancel-paid' && c.id) await mover.setVisitStatus(c.id, 'cancelled', 'deleted');
+      else await refresh();
       ctxConfirm = undefined;
     }}
     onclose={() => {

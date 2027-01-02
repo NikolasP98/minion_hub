@@ -134,3 +134,32 @@ it('asks for a confirmation, sends nothing when it is closed, and then voids and
     body: { status: 'cancelled' },
   });
 });
+
+it('voids a missed visit’s sale without a status-change request', async () => {
+  const view = render(Agenda, {
+    data: { ...data, bookings: bookings.map((booking) => ({ ...booking, status: 'no_show' })) },
+  });
+  await fireEvent.click(await view.findByRole('button', { name: 'Open visit menu' }));
+  await fireEvent.click(await view.findByRole('menuitem', { name: m.pos_void_action() }));
+
+  const dialog = within(await view.findByRole('alertdialog'));
+  expect(dialog.getByText(m.pos_appt_void_missed_message())).toBeTruthy();
+  expect(dialog.getByText('#POS-1')).toBeTruthy();
+  await fireEvent.click(await dialog.findByLabelText(new RegExp(m.pos_void_returned())));
+  expect(writes).toEqual([]);
+
+  await fireEvent.click(dialog.getByRole('button', { name: m.pos_void_action() }));
+  await waitFor(() => expect(view.queryByRole('alertdialog')).toBeNull());
+  expect(writes).toEqual([
+    {
+      url: '/api/pos/tickets/t1/void',
+      body: {
+        refund: 'cash',
+        paymentsRevision: 'r1',
+        purpose: 'appointment',
+        bookingId: expect.stringMatching(/./),
+        preserveMissedVisit: true,
+      },
+    },
+  ]);
+});

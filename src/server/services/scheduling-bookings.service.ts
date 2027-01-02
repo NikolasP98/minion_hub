@@ -28,7 +28,7 @@ import type {
   VisitReference,
   VisitProductLine,
 } from '$lib/components/scheduling/visit';
-import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
+import { withOrgCore } from '$server/db/with-org-core';
 import { appModules } from '$server/db/pg-modules-schema';
 import { StaleWriteError, staleGuard } from './errors';
 import { maskPii } from '$lib/pii';

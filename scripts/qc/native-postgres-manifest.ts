@@ -908,7 +908,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
   'qa-native': [
     {
       file: 'src/server/services/pos-void-sale.sql.integration.test.ts',
-      minimumAssertions: 47,
+      minimumAssertions: 49,
       requiredBehaviors: [
         'void a sale from its page saves the trimmed reason with the sale, who and when, and returns stock and cash once',
         'void a sale from its page refuses a missing, blank or too long reason',
