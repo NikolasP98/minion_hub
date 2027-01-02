@@ -1,5 +1,7 @@
 <script module lang="ts">
   import { defineMeta } from '@storybook/addon-svelte-csf';
+  import { expect, waitFor } from 'storybook/test';
+  import axe from 'axe-core';
   import WhatsAppPage from '../../../routes/(app)/channels/whatsapp/+page.svelte';
 
   // Spec 168 FR-01 and FR-08: the page states that are not a single bubble. The page fetches
@@ -87,6 +89,22 @@
   const none = { accountId: null, chatId: null };
   const data = (over: object = {}) => ({ channel: 'prd', gateway, selection: none, ...over });
 
+  const selectedNameContrast = async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+    // The page fetches asynchronously: an empty canvas must not pass the contrast check.
+    const selectedName = () => canvasElement.querySelector<HTMLElement>('.current .wa-row-name');
+    await waitFor(() => expect(selectedName()).toHaveTextContent(conversations[0].senderName));
+    const name = selectedName();
+    if (!name) throw new Error('selected conversation name was not rendered');
+    await expect(name).toBeVisible();
+    const result = await axe.run(name, { runOnly: ['color-contrast'] });
+    await expect(result.violations, JSON.stringify(result.violations)).toEqual([]);
+    await expect(result.incomplete, 'selected-name contrast must be measurable').toEqual([]);
+    await expect(
+      result.passes.find((rule) => rule.id === 'color-contrast')?.nodes.length,
+      'axe must measure the selected conversation name',
+    ).toBeGreaterThan(0);
+  };
+
   const { Story } = defineMeta({
     title: 'Channels/WhatsAppPage',
     component: WhatsAppPage,
@@ -103,6 +121,7 @@
   }}
   parameters={pageState({ accountId: front.accountId, chatId: '+51911111001' })}
   beforeEach={serve([front])}
+  play={selectedNameContrast}
 />
 
 <Story
