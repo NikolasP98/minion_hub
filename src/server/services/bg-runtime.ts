@@ -157,7 +157,11 @@ export async function cancelJobsByRef(refId: string): Promise<void> {
 /** Claim atomically and return the committed ownership generation. */
 type Selection = { tenantId: string; ownerProfileId: string; types: readonly string[] };
 
-async function claim(job: BgJob, selection?: Selection): Promise<Lease | null> {
+async function claim(
+  job: BgJob,
+  selection?: Selection,
+  types?: readonly string[],
+): Promise<Lease | null> {
   const now = Date.now();
   const [lease] = await getCoreDb()
     .update(bgJobs)
@@ -181,6 +185,7 @@ async function claim(job: BgJob, selection?: Selection): Promise<Lease | null> {
               inArray(bgJobs.type, [...selection.types]),
             ]
           : []),
+        types && inArray(bgJobs.type, [...types]),
         or(
           eq(bgJobs.status, 'queued'),
           and(eq(bgJobs.status, 'running'), lte(bgJobs.leaseUntil, now)),
@@ -285,7 +290,8 @@ async function advanceAdmittedJob(
   budgetMs: number,
   selection?: Selection,
   observedGeneration?: number,
-  stats?: { skipped: number },
+  stats?: { skipped: number; done: number },
+  types?: readonly string[],
 ): Promise<boolean> {
   const budgetNow = selection ? () => performance.now() : () => Date.now();
   const deadline = budgetNow() + budgetMs;
@@ -298,7 +304,7 @@ async function advanceAdmittedJob(
     return false;
   const handler = handlers.get(initial.type);
   if (!handler || (initial.status !== 'queued' && initial.status !== 'running')) return false;
-  const lease = await claim(initial, selection);
+  const lease = await claim(initial, selection, types);
   if (!lease) return false;
   let invoked = false;
   const pulse = heartbeat(lease);
@@ -463,6 +469,7 @@ async function advanceAdmittedJob(
       }
       if (result.done) {
         await finish(lease, result.error ? 'failed' : 'done', result.error);
+        if (stats && !result.error) stats.done += 1;
         return invoked;
       }
       if (!(await persistProgress(lease, result.cursor))) return invoked;
@@ -477,10 +484,14 @@ async function advanceAdmittedJob(
   }
 }
 
-/** Cron entrypoint: advance every resumable job within an overall budget. */
+/**
+ * Cron entrypoint: advance every resumable job within an overall budget. With `types`, only jobs of
+ * those types, and `failed` counts the started ones that did not end as done.
+ */
 export async function runTick(
   budgetMs = 50_000,
-): Promise<{ advanced: number; skippedByEntitlement?: number }> {
+  types?: readonly string[],
+): Promise<{ advanced: number; failed?: number; skippedByEntitlement?: number }> {
   if (quiescing) return { advanced: 0 };
   const db = getCoreDb();
   const now = Date.now();
@@ -489,6 +500,7 @@ export async function runTick(
     .from(bgJobs)
     .where(
       and(
+        types && inArray(bgJobs.type, [...types]),
         or(sql`${bgJobs.nextAttemptAt} is null`, lte(bgJobs.nextAttemptAt, now)),
         or(
           eq(bgJobs.status, 'queued'),
@@ -500,14 +512,25 @@ export async function runTick(
     .limit(20);
   const deadline = Date.now() + budgetMs;
   let advanced = 0;
-  const stats = { skipped: 0 };
+  const stats = { skipped: 0, done: 0 };
   for (const { id } of resumable) {
     if (quiescing || Date.now() >= deadline) break;
     const remaining = deadline - Date.now();
-    const work = advanceAdmittedJob(id, Math.min(remaining, 25_000), undefined, undefined, stats);
+    const work = advanceAdmittedJob(
+      id,
+      Math.min(remaining, 25_000),
+      undefined,
+      undefined,
+      stats,
+      types,
+    );
     if (await track(work)) advanced += 1;
   }
-  return { advanced, ...skippedField(stats.skipped) };
+  return {
+    advanced,
+    ...(types && { failed: advanced - stats.done }),
+    ...skippedField(stats.skipped),
+  };
 }
 
 /** Trusted, bounded Pulse-only admission. Predicates precede LIMIT and repeat at claim. */
@@ -552,7 +575,7 @@ export async function runSelectedTick(
     .orderBy(asc(bgJobs.updatedAt), asc(bgJobs.id))
     .limit(cap);
   let advanced = 0;
-  const stats = { skipped: 0 };
+  const stats = { skipped: 0, done: 0 };
   for (const candidate of candidates) {
     if (quiescing || performance.now() >= deadline) break;
     if (

@@ -79,7 +79,9 @@ export const SYSTEM_AUTOMATIONS: SystemAutomation[] = [
   // WhatsApp per form-door lead after the door's delay) — same route, no new
   // crontab line. Cadence re-verified on the box 2026-10-25: `15-59/30 * * * *`
   // (every 30 min since the 2026-10-12 netcup change), so a follow-up can go
-  // out up to 30 min after its delay.
+  // out up to 30 min after its delay. The crontab calls it without `?jobs=1`,
+  // so of the stored background jobs it finishes stock work (`booking_stock`)
+  // only.
   { path: '/api/jobs/tick', key: 'jobs', cadence: 'half_hourly', wiring: 'netcup' },
 
   // Box-local controller, not a hub API route — no path/allowlist entry
@@ -143,8 +145,8 @@ export const SYSTEM_AUTOMATIONS: SystemAutomation[] = [
   // and never restored. Their modules have no production usage yet; restore each
   // as a `health-gated-tick` case when it does, then flip it to `netcup`.
   // Removed from vercel.json crons 2026-10-12 (hub perf/debloat-a): the
-  // corpus jobs it enqueued are no longer consumed since the `/api/jobs/tick`
-  // cron was removed in hub #486. Route file kept in place.
+  // corpus jobs it enqueued are no longer consumed: the scheduled
+  // `/api/jobs/tick` advances stock jobs only. Route file kept in place.
   {
     path: '/api/brains/reconcile/tick',
     key: 'brains_reconcile',

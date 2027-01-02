@@ -74,6 +74,17 @@ vi.mock('./modules.service', () => ({
   isModuleEnabled: async (_ctx: unknown, module: string) =>
     module !== 'stock' || !boundary.stockDisabled,
 }));
+// The scheduled route: its other sweeps and job families have no part here.
+vi.mock('./inbox/evaluate', () => ({ evaluateInboxRules: async () => [] }));
+vi.mock('./doors-followup.service', () => ({ runDoorFollowUps: async () => ({}) }));
+vi.mock('./stale-sends.service', () => ({ reapStaleSends: async () => ({}) }));
+vi.mock('./booking-lifecycle-clock.service', () => ({ runBookingLifecycleClock: async () => [] }));
+vi.mock('./groupchat.service', () => ({}));
+vi.mock('./brains.service', () => ({}));
+vi.mock('./brain-corpus-jobs.service', () => ({}));
+vi.mock('./brain-business-corpus-jobs.service', () => ({}));
+vi.mock('./finance-statements.service', () => ({}));
+vi.mock('$env/dynamic/private', () => ({ env: { ...process.env, CRON_SECRET: 'fixture' } }));
 vi.mock('$lib/server/gateway-rpc', () => ({
   gatewayCallForOrg: vi.fn(() => {
     throw new Error('Providers are forbidden in this fixture');
@@ -105,6 +116,7 @@ import {
   type JobExecution,
 } from './bg-runtime';
 import { advanceStockWork } from './stock-work-jobs.service';
+import { GET as scheduledRun } from '../../routes/api/jobs/tick/+server';
 import { previewCompletion, completeBooking } from './booking-completion.service';
 import { withOrgCore } from '$server/db/with-org-core';
 import { admitStockWorkInTx } from './stock-work-intents.service';
@@ -1262,6 +1274,131 @@ describe.skipIf(Boolean(childDatabase))('prospective stock recovery', () => {
     await s.undo();
     expect(await onHand(w.org)).toBe(20);
     expect(await work(w.org)).toEqual(closed);
+  });
+
+  describe('the scheduled run', () => {
+    // The run is global: only the jobs a case makes may be waiting.
+    beforeEach(async () => {
+      await owner`update bg_jobs set status='done' where status in ('queued','running')`;
+    });
+    const tick = async (ctx?: CoreCtx, query = '') => {
+      const url = `http://hub.test/api/jobs/tick${query}`;
+      const request = new Request(url, { headers: { authorization: 'Bearer fixture' } });
+      const run = () => scheduledRun({ request } as never) as Promise<Response>;
+      return (await active.run(ctx?.db ?? fallback, run)).json();
+    };
+    const recovers = () => {
+      boundary.interrupt = false;
+      boundary.rejectStock = false;
+    };
+    const jobOf = async (id: string) =>
+      (
+        await owner`select status,attempts,lease_generation,updated_at from bg_jobs where id=${id}`
+      )[0];
+    const others = () =>
+      owner`select id,status,attempts,lease_generation,lease_until,updated_at,error from bg_jobs
+        where type='brain_corpus_conversations' and status<>'done' order by id`;
+    /** 25 older jobs of another type, five of them left running by a dead worker. */
+    async function olderJobs(org: string) {
+      await owner`insert into bg_jobs(id,tenant_id,type,status,lease_until,created_at,updated_at)
+        select 'older-' || gen_random_uuid(), ${org}, 'brain_corpus_conversations',
+          case when n<=5 then 'running' else 'queued' end, case when n<=5 then 1 end, n, n
+        from generate_series(1,25) n`;
+    }
+
+    it('finishes a sale whose stock step failed, once, also when two runs overlap', async () => {
+      const w = await world(),
+        s = await sale(w);
+      boundary.interrupt = true;
+      await s.charge();
+      recovers();
+      expect(await onHand(w.org)).toBe(20);
+      const runs = await Promise.all([
+        tick(context(w.org, w.profile)),
+        tick(context(w.org, w.profile)),
+      ]);
+      expect(runs.map((run) => run.advanced).sort()).toEqual([0, 1]);
+      expect(runs.map((run) => run.error)).toEqual([undefined, undefined]);
+      expect(await work(w.org)).toEqual([{ state: 'settled', error: null }]);
+      expect(await onHand(w.org)).toBe(19);
+      expect(await tick()).toMatchObject({ advanced: 0 });
+      expect(await onHand(w.org)).toBe(19);
+    });
+
+    it('ends leftover jobs of settled, replaced and missing work without moving stock', async () => {
+      const w = await world(),
+        settled = await sale(w);
+      await settled.charge();
+      const row = await booking(w),
+        replaced = await currentJob(w.org, row.id);
+      await setBookingStatus(w.ctx, row.id, 'cancelled');
+      expect(await currentJob(w.org, row.id)).not.toBe(replaced);
+      const lost = await booking(w),
+        missing = await currentJob(w.org, lost.id);
+      await owner`delete from stock_work_intents where org_id=${w.org} and source_id=${lost.id}`;
+      const jobs = [await currentJob(w.org, settled.id), replaced, missing];
+      for (const id of jobs) expect(await jobOf(id)).toMatchObject({ status: 'queued' });
+      const stock = () => owner`select
+        (select json_agg(l order by l.id) from stk_ledger l where org_id=${w.org}) as ledger,
+        (select json_agg(a order by a.id) from stk_accruals a where org_id=${w.org}) as accruals,
+        (select json_agg(b) from stk_bins b where org_id=${w.org}) as bins,
+        (select json_agg(e order by e.id) from stk_entries e where org_id=${w.org}) as entries`;
+      const before = await stock();
+      const result = await tick();
+      expect(result.advanced).toBe(4);
+      expect(result).not.toHaveProperty('error');
+      for (const id of jobs) expect(await jobOf(id)).toMatchObject({ status: 'done' });
+      expect(await stock()).toEqual(before);
+    });
+
+    it('reaches a stock job behind 25 older jobs of another type and leaves those alone', async () => {
+      const w = await world(),
+        s = await sale(w);
+      const advance = vi.fn(async () => ({ done: true }));
+      registerJobHandler({ type: 'brain_corpus_conversations', advance });
+      await olderJobs(w.org);
+      const before = await others();
+      expect(before).toHaveLength(25);
+      boundary.interrupt = true;
+      await s.charge();
+      recovers();
+      expect(await tick()).toMatchObject({ advanced: 1 });
+      expect(await onHand(w.org)).toBe(19);
+      expect(await others()).toEqual(before);
+      expect(advance).not.toHaveBeenCalled();
+      // The opt-in call still takes every type, oldest first, 20 at a time.
+      expect(await tick(undefined, '?jobs=1')).toMatchObject({ advanced: 20 });
+      expect(advance).toHaveBeenCalledTimes(20);
+      expect(await others()).toHaveLength(5);
+    });
+
+    it('reports a failed stock job, and finishes it in a later run', async () => {
+      const w = await world(),
+        s = await sale(w);
+      boundary.interrupt = true;
+      await s.charge();
+      const id = await currentJob(w.org, s.id);
+      // The database is still in trouble during the first run.
+      expect(await tick()).toMatchObject({ advanced: 1, failed: 1, error: 'stock_jobs_failed' });
+      expect(await jobOf(id)).toMatchObject({ status: 'running', attempts: 1 });
+      expect(await onHand(w.org)).toBe(20);
+      recovers();
+      await owner`update bg_jobs set lease_until=0 where id=${id}`;
+      expect(await tick()).not.toHaveProperty('error');
+      expect(await onHand(w.org)).toBe(19);
+    });
+
+    it('reports work that a stock rule refuses, and leaves it for a person', async () => {
+      const w = await world(),
+        s = await sale(w);
+      boundary.interrupt = true;
+      await s.charge();
+      recovers();
+      boundary.refusePosting = true;
+      expect(await tick()).toMatchObject({ advanced: 1, failed: 1, error: 'stock_jobs_failed' });
+      expect(await work(w.org)).toEqual([{ state: 'blocked', error: 'negative_stock' }]);
+      expect(await onHand(w.org)).toBe(20);
+    });
   });
 
   it('voiding a sale before its stock job runs leaves nothing for the job to do', async () => {
