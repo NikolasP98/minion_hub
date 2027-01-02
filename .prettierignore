@@ -12,6 +12,8 @@ src/paraglide
 drizzle/meta
 # Canonical notification bytes are enforced by lint:notifications.
 src/lib/notifications/catalog.manifest.json
+# Spec 212 frozen raw inputs; package-inventory.test.ts checks their byte ledger.
+src/lib/modules/package-fixtures/*.json
 # Prebuilt sandbox vendor bundle (bun run vendor:d3)
 static/vendor
 # Aria snapshots are written by the spec (tests/e2e/ui-audit/aria-snapshots.spec.ts)
