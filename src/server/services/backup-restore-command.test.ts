@@ -22,8 +22,8 @@ const input: RestoreCommandInput = {
   snapshotPath: `${base}/clinic gateway/2026-11-04T07-00-00-000Z`,
 };
 
-/** Runs the command under sh with stub binaries that record their argv, one arg per line. */
-function runWithStubs(command: string) {
+/** Runs the command under sh with stub binaries that record their argv; `exits` makes one fail. */
+function runWithStubs(command: string, exits: Record<string, number> = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'restore-cmd-'));
   const bin = join(dir, 'bin');
   mkdirSync(bin);
@@ -31,7 +31,7 @@ function runWithStubs(command: string) {
   for (const name of ['rsync', 'find', 'sudo', 'id']) {
     writeFileSync(
       join(bin, name),
-      `#!/bin/sh\nprintf '%s\\n' "${name}" >> "${log}"\nfor a in "$@"; do printf '  arg:%s\\n' "$a" >> "${log}"; done\n`,
+      `#!/bin/sh\nprintf '%s\\n' "${name}" >> "${log}"\nfor a in "$@"; do printf '  arg:%s\\n' "$a" >> "${log}"; done\nexit ${exits[name] ?? 0}\n`,
     );
     chmodSync(join(bin, name), 0o755);
   }
@@ -50,6 +50,16 @@ describe('buildRestoreCommand', () => {
     expect(calls).toContain(`arg:backup@backup.example.com:${input.snapshotPath}/`);
     expect(calls).toContain('arg:ssh -p 2222');
     expect(calls).toContain('arg:/home/minion-clinic/.minion/');
+  });
+
+  it.each([
+    ['rsync', 23, 23],
+    ['find', 1, 1],
+    ['sudo', 1, 0],
+  ])('ends with the right code when %s exits %i', (name, code, expected) => {
+    const { status, calls } = runWithStubs(buildRestoreCommand(input), { [name]: code });
+    expect(status).toBe(expected);
+    expect(calls.includes('sudo')).toBe(name === 'sudo');
   });
 
   it.each([

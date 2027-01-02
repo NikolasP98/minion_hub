@@ -37,7 +37,10 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
 
   const backupConfig = await getBackupConfig(ctx);
   if (!backupConfig?.backupHost) {
-    return json({ ok: false, error: 'No backup destination configured' }, { status: 400 });
+    return json(
+      { ok: false, code: 'backup_host_missing', error: 'No backup destination configured' },
+      { status: 400 },
+    );
   }
 
   const controller = new AbortController();
@@ -47,10 +50,15 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
   const sseStream = new ReadableStream({
     async start(sseController) {
       const reader = stream.getReader();
+      let exitCode: number | null = null;
       try {
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
+
+          const exitMatch = value.match(/\[Process exited with code (\d+)\]/);
+          if (exitMatch) exitCode = parseInt(exitMatch[1], 10);
+
           const lines = value.split('\n');
           for (const line of lines) {
             if (line.length > 0) {
@@ -60,7 +68,11 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
             }
           }
         }
-        sseController.enqueue(encoder.encode(`event: done\ndata: {}\n\n`));
+        // Anything but a clean exit (refused, not started, stopped) is a failed restore.
+        const status = exitCode === 0 ? 'complete' : 'failed';
+        sseController.enqueue(
+          encoder.encode(`event: done\ndata: ${JSON.stringify({ status })}\n\n`),
+        );
         sseController.close();
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Unknown error';

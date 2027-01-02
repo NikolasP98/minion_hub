@@ -125,7 +125,13 @@ async function tick() {
       const snapshotId = await createSnapshotRecord(ctx, sid, snapshotPath, timestamp);
 
       const controller = new AbortController();
-      const stream = runBackup(provisionConfig, backupConfig, latestPath, controller.signal);
+      const stream = runBackup(
+        provisionConfig,
+        backupConfig,
+        latestPath,
+        snapshotPath,
+        controller.signal,
+      );
       const reader = stream.getReader();
 
       let exitCode: number | null = null;
@@ -150,8 +156,9 @@ async function tick() {
         if (completed.length > backupConfig.retentionCount) {
           const toDelete = completed.slice(backupConfig.retentionCount);
           for (const old of toDelete) {
-            await deleteRemoteSnapshot(backupConfig, old.snapshotPath);
-            await deleteSnapshotRecord(ctx, old.id);
+            // A snapshot still on the host keeps its record; the next run tries again.
+            const removed = await deleteRemoteSnapshot(backupConfig, old.snapshotPath);
+            if (removed === 'deleted') await deleteSnapshotRecord(ctx, old.id);
           }
         }
       }

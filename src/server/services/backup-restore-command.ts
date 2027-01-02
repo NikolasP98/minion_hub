@@ -44,5 +44,6 @@ export function buildRestoreCommand(input: RestoreCommandInput): string {
   const permCmd = buildRemotePermissionCommand(minionUser);
   const restartCmd = `sudo -u ${minionUser} bash -c "XDG_RUNTIME_DIR=/run/user/$(id -u ${minionUser}) systemctl --user restart minion-gateway" 2>/dev/null || true`;
 
-  return `${rsyncCmd} && echo '--- Enforcing secure permissions ---' && ${permCmd} && echo '--- Restarting gateway ---' && ${restartCmd}`;
+  // Only the restart may fail: grouped, so its `|| true` cannot hide a failed copy or chmod.
+  return `${rsyncCmd} && echo '--- Enforcing secure permissions ---' && ${permCmd} && echo '--- Restarting gateway ---' && { ${restartCmd}; }`;
 }

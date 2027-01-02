@@ -8,6 +8,7 @@ import type { ProvisionConfig } from './provision.service';
 import { sshExec } from './provision.service';
 import { spawn } from 'node:child_process';
 import { buildRestoreCommand } from './backup-restore-command';
+import { shQuote } from './remote-shell';
 
 // ─── Types ──────────────────────────────────────────────────────────
 
@@ -188,6 +189,8 @@ export function runBackup(
   provisionConfig: ProvisionConfig,
   backupConfig: BackupConfig,
   latestSnapshotPath: string | null,
+  /** The path recorded for this backup: written exactly here, never recomputed. */
+  destPath: string,
   signal: AbortSignal,
 ): ReadableStream<string> {
   const serverId = provisionConfig.serverId;
@@ -207,10 +210,6 @@ export function runBackup(
   const backupHost = backupConfig.backupHost!;
   const backupUser = backupConfig.backupUser ?? 'root';
   const backupPort = backupConfig.backupPort ?? 22;
-  const basePath = backupConfig.backupBasePath ?? '/mnt/agent-data/backups';
-  const serverName = provisionConfig.agentName?.toLowerCase().replace(/\s+/g, '-') ?? serverId;
-  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const destPath = `${basePath}/${serverName}/${timestamp}`;
 
   // Build the rsync command to run ON the gateway server
   let rsyncCmd = `rsync -az --stats`;
@@ -390,20 +389,27 @@ export function runRestore(
 
 // ─── Delete snapshot from backup host ───────────────────────────────
 
+const FOLDER_MISSING = 'FOLDER_MISSING';
+
+/**
+ * Removing a folder that is not there succeeds, so look first: the files may be elsewhere.
+ * `missing` only when the base folder is there and the host says this one does not exist. A disk
+ * that is not mounted, or a folder the backup user may not open, is `failed`.
+ */
 export async function deleteRemoteSnapshot(
   backupConfig: BackupConfig,
   snapshotPath: string,
-): Promise<{ ok: boolean; message: string }> {
+): Promise<'deleted' | 'missing' | 'failed'> {
+  const path = shQuote(snapshotPath);
+  const base = shQuote(backupConfig.backupBasePath ?? '/mnt/agent-data/backups');
   const result = await sshExec(
     backupConfig.backupHost!,
     backupConfig.backupUser ?? 'root',
     backupConfig.backupPort ?? 22,
-    `rm -rf "${snapshotPath}"`,
+    `if [ -d ${path} ]; then rm -rf ${path}; else [ -d ${base} ] && LC_ALL=C ls -d ${path} 2>&1 | grep -q 'No such file or directory' && echo ${FOLDER_MISSING}; exit 1; fi`,
   );
-  return {
-    ok: result.ok,
-    message: result.ok ? 'Snapshot deleted.' : 'Failed to delete snapshot.',
-  };
+  if (result.ok) return 'deleted';
+  return result.stdout === FOLDER_MISSING ? 'missing' : 'failed';
 }
 
 // ─── Get disk usage for snapshot ────────────────────────────────────

@@ -7,7 +7,7 @@
   import { hostsState } from '$lib/state/features/hosts.svelte';
   import { iconSizes, Button, Badge, NumberInput } from '$lib/components/ui';
   import type { SemanticValue } from '@minion-stack/ui';
-  import { fetchJson } from '$lib/api/fetch-json';
+  import { ApiError, fetchJson } from '$lib/api/fetch-json';
   import { jsonMutation, mutationErrorMessage } from '$lib/api/json-mutation';
   import DataTable, { type DataColumn } from '$lib/components/data-table/DataTable.svelte';
   import { DatabaseBackup, Play, RotateCcw, Trash2, TestTube } from 'lucide-svelte';
@@ -79,6 +79,17 @@
 
   // ─── Confirm restore dialog ───────────────────────────────────
   let confirmRestore = $state<Snapshot | null>(null);
+
+  // The API answers in English with a code; the person reads it in their own language.
+  const BACKUP_ERRORS: Record<string, () => string> = {
+    backup_host_missing: m.backup_hostMissing,
+    backup_folder_missing: m.backup_folderMissing,
+    backup_delete_failed: m.backup_deleteFailed,
+  };
+  function backupError(body: unknown, fallback: string): string {
+    const code = (body as { code?: string } | null | undefined)?.code;
+    return BACKUP_ERRORS[code ?? '']?.() ?? fallback;
+  }
 
   // ─── Load backup config ───────────────────────────────────────
   async function loadConfig() {
@@ -185,7 +196,7 @@
       });
       if (!res.ok) {
         const err = await res.json();
-        logLines = [`Error: ${err.error}`];
+        logLines = [`Error: ${backupError(err, err.error)}`];
         running = false;
         runningAction = null;
         return;
@@ -206,6 +217,8 @@
     running = true;
     runningAction = 'restore';
     logLines = [];
+    snapshotError = null;
+    let complete = false;
 
     try {
       // INTENTIONAL RAW FETCH: successful response is an SSE stream consumed by readSSE.
@@ -216,16 +229,17 @@
       });
       if (!res.ok) {
         const err = await res.json();
-        logLines = [`Error: ${err.error}`];
+        logLines = [`Error: ${backupError(err, err.error)}`];
         running = false;
         runningAction = null;
         return;
       }
       confirmRestore = null;
-      await readSSE(res);
+      complete = (await readSSE(res)) === 'complete';
     } catch (e) {
       logLines = [...logLines, `Error: ${e}`];
     } finally {
+      if (!complete) snapshotError = m.backup_restoreFailed();
       running = false;
       runningAction = null;
     }
@@ -244,15 +258,20 @@
         },
       });
     } catch (e) {
-      snapshotError = mutationErrorMessage(e, m.backup_requestFailed());
+      snapshotError = backupError(
+        e instanceof ApiError ? e.details : null,
+        mutationErrorMessage(e, m.backup_requestFailed()),
+      );
     }
   }
 
   // ─── SSE reader ───────────────────────────────────────────────
-  async function readSSE(res: Response) {
+  /** Returns the status of the final event, or null when the stream ended without one. */
+  async function readSSE(res: Response): Promise<string | null> {
     const reader = res.body!.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
+    let status: string | null = null;
 
     while (true) {
       const { done, value } = await reader.read();
@@ -267,6 +286,7 @@
           if (line.startsWith('data: ')) {
             try {
               const data = JSON.parse(line.slice(6));
+              if (data.status) status = data.status;
               if (data.line) {
                 logLines = [...logLines, data.line];
                 requestAnimationFrame(() => {
@@ -280,6 +300,7 @@
         }
       }
     }
+    return status;
   }
 
   // ─── Format helpers ───────────────────────────────────────────

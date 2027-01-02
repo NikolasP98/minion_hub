@@ -23,7 +23,10 @@ export const POST: RequestHandler = async ({ locals, params }) => {
 
   const backupConfig = await getBackupConfig(ctx);
   if (!backupConfig?.backupHost) {
-    return json({ ok: false, error: 'No backup destination configured' }, { status: 400 });
+    return json(
+      { ok: false, code: 'backup_host_missing', error: 'No backup destination configured' },
+      { status: 400 },
+    );
   }
 
   // Find latest snapshot for --link-dest
@@ -40,7 +43,13 @@ export const POST: RequestHandler = async ({ locals, params }) => {
   const snapshotId = await createSnapshotRecord(ctx, params.id!, snapshotPath, timestamp);
 
   const controller = new AbortController();
-  const stream = runBackup(provisionConfig, backupConfig, latestPath, controller.signal);
+  const stream = runBackup(
+    provisionConfig,
+    backupConfig,
+    latestPath,
+    snapshotPath,
+    controller.signal,
+  );
 
   const encoder = new TextEncoder();
   const sseStream = new ReadableStream({
