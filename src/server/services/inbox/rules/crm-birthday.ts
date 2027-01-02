@@ -22,11 +22,13 @@ export function isBirthdayToday(dob: string | null, today: string): boolean {
 function title(): string {
   return 'Cumpleaños hoy';
 }
-function body(names: string[]): string {
-  return names.join(', ');
+/** A count, never names: a reader limited to their own clients must learn no other name here. */
+function body(count: number): string | null {
+  if (count === 0) return null;
+  return count === 1 ? '1 cliente cumple años hoy' : `${count} clientes cumplen años hoy`;
 }
 
-/** The notice names clients, so only roles that may view client records receive it. */
+/** The notice is about clients, so only roles that may view client records receive it. */
 const RECIPIENTS = { scope: 'role', capability: 'crm:view' } as const;
 
 export const crmBirthdayRule: Rule = {
@@ -37,7 +39,7 @@ export const crmBirthdayRule: Rule = {
 
     return withOrgCore(ctx, async (tx) => {
       const candidates = await tx
-        .select({ id: parties.id, name: parties.name, dob: parties.dob })
+        .select({ id: parties.id, dob: parties.dob })
         .from(parties)
         .where(and(eq(parties.orgId, ctx.tenantId), sql`${parties.dob} is not null`));
 
@@ -53,26 +55,39 @@ export const crmBirthdayRule: Rule = {
                 kind: 'crm.birthday',
                 severity: 'info',
                 title: title(),
-                body: body(birthdays.map((p) => p.name ?? '—')),
+                body: body(birthdays.length),
+                // The client list this links to shows each reader only the clients they may see.
                 href: '/crm/customers',
+                data: { count: birthdays.length },
                 subjectType: 'org_day',
                 subjectId: today,
                 dedupeKey,
               },
             ];
 
-      // Notices written before the recipients were narrowed went to the whole organization,
-      // and today's is never rewritten (insert-or-skip on the dedupe key): narrow them here.
-      await tx
-        .update(appNotifications)
-        .set(RECIPIENTS)
+      // Notices written in the earlier form went to the whole organization and held names, and
+      // today's is never rewritten (insert-or-skip on the dedupe key): rewrite them here, each
+      // with the count of clients whose birthday is the notice's day. Rows without a stored
+      // count are the earlier form.
+      // shortcut: one update per earlier notice (at most one a day per organization, first run
+      // only); batch it if a rule ever writes many rows a day.
+      const earlier = await tx
+        .select({ id: appNotifications.id, subjectId: appNotifications.subjectId })
+        .from(appNotifications)
         .where(
           and(
             eq(appNotifications.kind, 'crm.birthday'),
             eq(appNotifications.orgId, ctx.tenantId),
-            eq(appNotifications.scope, 'org'),
+            sql`${appNotifications.data}->>'count' is null`,
           ),
         );
+      for (const row of earlier) {
+        const count = candidates.filter((p) => isBirthdayToday(p.dob, row.subjectId ?? '')).length;
+        await tx
+          .update(appNotifications)
+          .set({ ...RECIPIENTS, body: body(count), data: { count } })
+          .where(eq(appNotifications.id, row.id));
+      }
 
       // Resolve: yesterday's (or earlier) birthday row — the dedupe key
       // carries the date, so a previous day's row is never re-matched by

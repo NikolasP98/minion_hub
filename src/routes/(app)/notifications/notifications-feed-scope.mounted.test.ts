@@ -49,19 +49,18 @@ async function finishResponse(pending: ReturnType<typeof deferredResponse>, body
 
 describe('Notifications current server feed', () => {
   it('keeps successful per-reader read and dismiss changes on the current feed', async () => {
-    const fetchMock = vi.fn(async () =>
-      new Response(JSON.stringify({ ids: ['a'], joinRequests: 0, inbox: 0, pulse: 0 }), {
-        status: 200,
-      }),
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ ids: ['a'], joinRequests: 0, inbox: 0, pulse: 0 }), {
+          status: 200,
+        }),
     );
     vi.stubGlobal('fetch', fetchMock);
     const current = data('org-a', [item('a', 'Current permitted notice')]);
     const view = render(Page, { data: current } as never);
 
     await fireEvent.click(view.getByRole('button', { name: 'Mark read' }));
-    await waitFor(() =>
-      expect(view.queryByRole('button', { name: 'Mark read' })).toBeNull(),
-    );
+    await waitFor(() => expect(view.queryByRole('button', { name: 'Mark read' })).toBeNull());
     await view.rerender({ data: current } as never);
     expect(view.queryByRole('button', { name: 'Mark read' })).toBeNull();
 
@@ -121,7 +120,10 @@ describe('Notifications current server feed', () => {
 
   it('does not restore the previous org feed when an older refetch finishes late', async () => {
     const pending = deferredResponse();
-    vi.stubGlobal('fetch', vi.fn(() => pending.promise));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => pending.promise),
+    );
     const view = render(Page, {
       data: data('org-a', [item('a', 'Old organization notice')]),
     } as never);
@@ -140,7 +142,10 @@ describe('Notifications current server feed', () => {
     'does not apply the previous reader %s result to the current reader',
     async (action) => {
       const pending = deferredResponse();
-      vi.stubGlobal('fetch', vi.fn(() => pending.promise));
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(() => pending.promise),
+      );
       const view = render(Page, {
         data: data('org-a', [item('shared-global-id', 'Previous reader notice')]),
       } as never);
