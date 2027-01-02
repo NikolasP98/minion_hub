@@ -103,13 +103,7 @@ describe('capsToLegacyPermissions — RBAC → legacy nav vocab', () => {
   });
   test('owner gets the full admin surface', () => {
     const p = permsFor('owner');
-    for (const perm of [
-      'settings:manage',
-      'users:remove',
-      'agents:delete',
-      'roles:manage',
-      'module:admin',
-    ]) {
+    for (const perm of ['settings:manage', 'users:remove', 'agents:delete', 'roles:manage']) {
       expect(p.has(perm)).toBe(true);
     }
   });
@@ -131,8 +125,6 @@ describe('capsToLegacyPermissions — RBAC → legacy nav vocab', () => {
       expect(p.has(v)).toBe(true);
     }
     // Nav groups still visible:
-    expect(p.has('module:admin')).toBe(true);
-    expect(p.has('module:operations')).toBe(true);
     // But NOT admin/destructive writes:
     expect(p.has('settings:manage')).toBe(false);
     expect(p.has('users:remove')).toBe(false);
@@ -145,7 +137,6 @@ describe('capsToLegacyPermissions — RBAC → legacy nav vocab', () => {
 
   test('viewer is business-read only — no platform nav', () => {
     const p = permsFor('viewer');
-    expect(p.has('module:admin')).toBe(false);
     expect(p.has('settings:view')).toBe(false);
     expect(p.has('agents:view')).toBe(false);
     expect(p.has('users:view')).toBe(false);

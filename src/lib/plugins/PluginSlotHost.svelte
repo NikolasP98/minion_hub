@@ -37,7 +37,7 @@
     No plugins installed for this slot ({def.label}).
   </div>
 {:else}
-  <!-- Layout: tabs is the only Phase A layout. cards/list fall back to tabs. -->
+  <!-- Plugin slots present occupants as tabs. -->
   <div class="flex flex-col">
     <div role="tablist" class="flex border-b border-border" aria-label={def.label}>
       {#each entries as entry, i (entry.pluginId + ':' + entry.entrypoint)}

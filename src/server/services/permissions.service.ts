@@ -41,7 +41,7 @@ export function derivePermissionsFromRole(role: string | undefined): Set<string>
 }
 
 /**
- * Bridge the RBAC capability engine to the legacy `resource:action` + `module:*`
+ * Bridge the RBAC capability engine to the legacy `resource:action`
  * permission vocabulary that the nav and page guards consume. Each legacy string
  * is mapped to the closest RBAC (module, action). Verified to preserve current
  * behaviour: owner/admin role → all perms (== old admin); manager → every `*:view`
@@ -111,10 +111,6 @@ export function capsToLegacyPermissions(caps: Capabilities): string[] {
     add(`${m}:export`, caps.can(m, 'export'));
     add(`${m}:manage`, caps.can(m, 'manage'));
   }
-  // nav module groups
-  add('module:operations', caps.can('agents', 'view') || caps.can('channels', 'view'));
-  add('module:workspace', caps.can('agents', 'view') || caps.can('workspace', 'view'));
-  add('module:admin', caps.can('settings', 'view') || caps.can('users', 'view'));
   return out;
 }
 
