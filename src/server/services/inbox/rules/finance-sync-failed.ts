@@ -7,9 +7,8 @@ import { isSusiiEnabled } from '$server/services/finance-availability';
 import type { Rule, RuleResult } from './types';
 
 /** Pure boundary check: the source's last recorded sync outcome was a
- *  failure. `finance.service.ts`'s `setSourceSync` only ever stores
- *  `'success' | 'failed'` into `lastStatus` (see `finance-sync.service.ts`
- *  call sites) — anything else (including null, never synced) is not a
+ *  failure. `commitSyncStep` (`finance-sync-jobs.service.ts`) only ever stores
+ *  `'success' | 'failed'` into `lastStatus` — anything else (including null, never synced) is not a
  *  failure. Exported for the unit test. */
 export function isSyncFailed(lastStatus: string | null): boolean {
   return lastStatus === 'failed';

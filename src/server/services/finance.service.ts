@@ -998,24 +998,6 @@ export async function setSourceProbe(
   });
 }
 
-export async function setSourceSync(
-  ctx: CoreCtx,
-  provider: string,
-  s: { watermark: string; status: string },
-) {
-  await withOrgCore(ctx, (tx) =>
-    tx
-      .update(finSources)
-      .set({
-        watermark: s.watermark,
-        lastStatus: s.status,
-        lastSyncAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(and(eq(finSources.orgId, ctx.tenantId), eq(finSources.provider, provider))),
-  );
-}
-
 /**
  * Effective invoice total: the stored `total` when real, else reconstructed as
  * Σ(line items) + tax − discount. Imported (SUSII) invoices leave `total` null/0

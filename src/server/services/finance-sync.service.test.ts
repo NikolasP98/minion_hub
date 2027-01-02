@@ -4,38 +4,29 @@ import { cached, keys, configureCache, MemoryBackend } from '@minion-stack/cache
 // Mock the collaborating services so advanceJob's control flow is isolated.
 const claimJob = vi.fn<() => Promise<boolean>>();
 const getJobById = vi.fn();
-const heartbeat = vi.fn<
-  (
-    c: unknown,
-    id: string,
-    patch: { processed: number; total?: number | null; pageCursor: string | null },
-  ) => Promise<void>
->(async () => {});
-const isCancelRequested = vi.fn<() => Promise<boolean>>(async () => false);
-const finishJob = vi.fn<(c: unknown, id: string, status: string, o?: unknown) => Promise<void>>(
-  async () => {},
+type Step = {
+  error?: string;
+  counted?: number;
+  page?: { invoices: unknown[]; cursor: string | null };
+};
+const committed = (_ctx: unknown, job: object, step: Step) => ({
+  ...job,
+  ...('counted' in step ? { total: step.counted } : {}),
+  status: step.error ? 'failed' : 'counted' in step || step.page?.cursor ? 'running' : 'succeeded',
+});
+const commitSyncStep = vi.fn(async (...a: Parameters<typeof committed>): Promise<unknown> =>
+  committed(...a),
 );
+const steps = () => commitSyncStep.mock.calls.map(([, , step]) => step);
 vi.mock('./finance-sync-jobs.service', () => ({
   STALE_MS: 90_000,
   claimJobForAdvance: async () => ((await claimJob()) ? getJobById() : null),
   getJobById: (...a: unknown[]) => getJobById(),
-  heartbeat: (
-    c: unknown,
-    id: string,
-    patch: { processed: number; total?: number | null; pageCursor: string | null },
-  ) => heartbeat(c, id, patch),
-  isCancelRequested: (...a: unknown[]) => isCancelRequested(),
-  commitSusiiStep: vi.fn(async (_ctx, job, step) => ({
-    ...job,
-    status: step.error ? 'failed' : step.page?.cursor ? 'running' : 'succeeded',
-  })),
-  finishJob: (c: unknown, id: string, status: string, o?: unknown) => finishJob(c, id, status, o),
+  commitSyncStep: (...a: Parameters<typeof committed>) => commitSyncStep(...a),
   enqueueJob: vi.fn(),
 }));
 
 const getSource = vi.fn();
-const setSourceSync = vi.fn<() => Promise<void>>(async () => {});
-const upsertInvoicesBatch = vi.fn<() => Promise<void>>(async () => {});
 const loadProductMap = vi.fn(async () => new Map());
 const bustFinanceCache = vi.fn(async () => {});
 vi.mock('./finance.service', async (importOriginal) => {
@@ -43,8 +34,6 @@ vi.mock('./finance.service', async (importOriginal) => {
   return {
     financeCacheTags: actual.financeCacheTags,
     getSource: (...a: unknown[]) => getSource(),
-    setSourceSync: (...a: unknown[]) => setSourceSync(),
-    upsertInvoicesBatch: (...a: unknown[]) => upsertInvoicesBatch(),
     loadProductMap: (...a: unknown[]) => loadProductMap(),
     bustFinanceCache: async (...a: Parameters<typeof actual.bustFinanceCache>) => {
       await bustFinanceCache();
@@ -88,7 +77,6 @@ beforeEach(() => {
   pages.length = 0;
   pullArgs.length = 0;
   claimJob.mockResolvedValue(true);
-  isCancelRequested.mockResolvedValue(false);
   getSource.mockResolvedValue({
     provider: 'fake',
     enabled: true,
@@ -110,16 +98,17 @@ describe('advanceJob', () => {
     });
     pages.push({ invoices: [{}, {}], cursor: 'c1' }, { invoices: [{}], cursor: null });
     await advanceJob(ctx, 'j1', { budgetMs: Infinity });
-    expect(upsertInvoicesBatch).toHaveBeenCalledTimes(2);
-    expect(setSourceSync).toHaveBeenCalled();
-    expect(finishJob).toHaveBeenCalledWith(ctx, 'j1', 'succeeded', undefined);
+    expect(steps()).toMatchObject([
+      { counted: 5 },
+      { page: pages[0], total: 5 },
+      { page: pages[1], watermark: expect.any(String) },
+    ]);
   });
 
   it('does nothing when the job cannot be claimed', async () => {
     claimJob.mockResolvedValue(false);
     await advanceJob(ctx, 'j1', { budgetMs: Infinity });
-    expect(upsertInvoicesBatch).not.toHaveBeenCalled();
-    expect(finishJob).not.toHaveBeenCalled();
+    expect(commitSyncStep).not.toHaveBeenCalled();
   });
 
   it('marks failed with "no credentials configured" when secretRefs is empty', async () => {
@@ -139,28 +128,28 @@ describe('advanceJob', () => {
       secretRefs: {},
     });
     await advanceJob(ctx, 'j1', { budgetMs: Infinity });
-    expect(finishJob).toHaveBeenCalledWith(ctx, 'j1', 'failed', {
-      error: 'no credentials configured',
-    });
+    expect(steps()).toEqual([{ error: 'no credentials configured' }]);
   });
 
-  it('cancels mid-stream when cancel is requested', async () => {
+  it.each([
+    ['was cancelled', { status: 'cancelled' }],
+    ['belongs to another worker', null],
+  ])('pulls no further page once the job %s', async (_name, answer) => {
     getJobById.mockResolvedValue({
       id: 'j1',
       provider: 'fake',
       processed: 0,
-      total: null,
+      total: 2,
       pageCursor: null,
       startedAt: new Date(),
     });
-    isCancelRequested.mockResolvedValue(true);
-    pages.push({ invoices: [{}], cursor: 'c1' });
+    commitSyncStep.mockResolvedValueOnce(answer);
+    pages.push({ invoices: [{}], cursor: 'c1' }, { invoices: [{}], cursor: null });
     await advanceJob(ctx, 'j1', { budgetMs: Infinity });
-    expect(finishJob).toHaveBeenCalledWith(ctx, 'j1', 'cancelled', undefined);
-    expect(upsertInvoicesBatch).not.toHaveBeenCalled();
+    expect(commitSyncStep).toHaveBeenCalledTimes(1);
   });
 
-  it('budget-exhaustion: persists cursor after first page and does not call finishJob', async () => {
+  it('budget-exhaustion: commits the first page and leaves the job running', async () => {
     getJobById.mockResolvedValue({
       id: 'j1',
       provider: 'fake',
@@ -172,16 +161,7 @@ describe('advanceJob', () => {
     pages.push({ invoices: [{}], cursor: 'c1' }, { invoices: [{}], cursor: 'c2' });
     // budgetMs: -1 → deadline = Date.now() - 1, guaranteed in the past so the deadline check fires after page 1
     await advanceJob(ctx, 'j1', { budgetMs: -1 });
-    // The per-page heartbeat after page 1 must carry pageCursor:'c1'
-    expect(heartbeat).toHaveBeenCalledWith(
-      expect.anything(),
-      'j1',
-      expect.objectContaining({ pageCursor: 'c1' }),
-    );
-    // Job left in 'running' state — finishJob must NOT have been called
-    expect(finishJob).not.toHaveBeenCalled();
-    // Only the first page's batch was upserted (budget expired before page 2)
-    expect(upsertInvoicesBatch).toHaveBeenCalledTimes(1);
+    expect(steps()).toMatchObject([{ counted: 5 }, { page: { cursor: 'c1' } }]);
   });
 
   it('makes a committed page visible through the real cache even when the job yields', async () => {
@@ -202,52 +182,30 @@ describe('advanceJob', () => {
     });
     pages.push({ invoices: [{}], cursor: 'next' }, { invoices: [{}], cursor: null });
     expect(await readSummary()).toBe(0);
-    upsertInvoicesBatch.mockImplementationOnce(async () => {
+    commitSyncStep.mockImplementationOnce(async (...a) => {
       committedCount = 1;
+      return committed(...a);
     });
     await advanceJob(ctx, 'j1', { budgetMs: -1 });
     expect(committedCount).toBe(1);
     expect(await readSummary()).toBe(1);
-    expect(finishJob).not.toHaveBeenCalled();
-    expect(upsertInvoicesBatch).toHaveBeenCalledTimes(1);
+    expect(commitSyncStep).toHaveBeenCalledTimes(1);
   });
 
-  it('invalidates a committed page even when its progress heartbeat fails', async () => {
+  it('a page that cannot be saved ends the job as failed', async () => {
     getJobById.mockResolvedValue({
       id: 'j1',
       provider: 'fake',
       processed: 0,
-      total: 1,
+      total: 5,
       pageCursor: null,
       startedAt: new Date(),
     });
-    pages.push({ invoices: [{}], cursor: 'next' });
-    heartbeat.mockRejectedValueOnce(new Error('progress unavailable'));
-    await advanceJob(ctx, 'j1', { budgetMs: Infinity });
-    expect(upsertInvoicesBatch).toHaveBeenCalledTimes(1);
-    expect(bustFinanceCache).toHaveBeenCalledTimes(1);
-    expect(finishJob).toHaveBeenCalledWith(ctx, 'j1', 'failed', { error: 'progress unavailable' });
-  });
-
-  it('batch upsert failure: calls finishJob with status failed', async () => {
-    getJobById.mockResolvedValue({
-      id: 'j1',
-      provider: 'fake',
-      processed: 0,
-      total: null,
-      pageCursor: null,
-      startedAt: new Date(),
-    });
-    upsertInvoicesBatch.mockRejectedValueOnce(new Error('boom'));
+    commitSyncStep.mockRejectedValueOnce(new Error('boom'));
     pages.push({ invoices: [{}, {}, {}, {}, {}], cursor: 'c1' });
     await advanceJob(ctx, 'j1', { budgetMs: Infinity });
     expect(bustFinanceCache).not.toHaveBeenCalled();
-    expect(finishJob).toHaveBeenCalledWith(
-      expect.anything(),
-      'j1',
-      'failed',
-      expect.objectContaining({ error: expect.any(String) }),
-    );
+    expect(steps().at(-1)).toEqual({ error: 'boom' });
   });
 });
 
@@ -383,7 +341,7 @@ describe('Susii worker', () => {
     susiiJob(null, false);
     await advanceJob(ctx, 'susii-job', { budgetMs: 1000 });
     expect(pullArgs).toHaveLength(0);
-    expect(upsertInvoicesBatch).not.toHaveBeenCalled();
+    expect(steps()).toEqual([{ error: 'source disabled or missing' }]);
     expect(reconcileParties).not.toHaveBeenCalled();
   });
 });

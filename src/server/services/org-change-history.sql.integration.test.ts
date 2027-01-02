@@ -38,7 +38,7 @@ vi.mock('$server/events/emit', () => ({ emitHubEvent: async () => undefined }));
 import { upsertInvoicesBatch, upsertSource } from './finance.service';
 import {
   claimJobForAdvance,
-  commitSusiiStep,
+  commitSyncStep,
   enqueueJob,
   getJobById,
   findResumableJobs,
@@ -719,7 +719,7 @@ describe.runIf(Boolean(databaseUrl))('org change history (spec 207 slice 1)', ()
           startedAt: failed!.startedAt,
         });
         expect(
-          await commitSusiiStep(ctx(), checkpoint!, {
+          await commitSyncStep(ctx(), checkpoint!, {
             page: { invoices: [susii({ id: 'outdated-sale' })], cursor: null },
             total: 3,
             productMap: new Map(),
@@ -761,8 +761,8 @@ describe.runIf(Boolean(databaseUrl))('org change history (spec 207 slice 1)', ()
         productMap: new Map<string, string>(),
         watermark: current.startedAt!.toISOString(),
       };
-      expect(await commitSusiiStep(ctx(), outdated, step)).toBeNull();
-      expect(await commitSusiiStep(ctx(), { ...current, pageCursor: null }, step)).toBeNull();
+      expect(await commitSyncStep(ctx(), outdated, step)).toBeNull();
+      expect(await commitSyncStep(ctx(), { ...current, pageCursor: null }, step)).toBeNull();
       expect(await getJobById(ctx(), job.id)).toEqual(current);
       expect(await sourceState()).toMatchObject({ watermark });
       expect(await client!`select id from fin_invoices where org_id = ${owner}`).toHaveLength(0);
@@ -792,7 +792,7 @@ describe.runIf(Boolean(databaseUrl))('org change history (spec 207 slice 1)', ()
           processed: 0,
         });
         expect(
-          await commitSusiiStep(ctx(), running, {
+          await commitSyncStep(ctx(), running, {
             page: { invoices: [susii({ id: 'unsaved' })], cursor: null },
             watermark: '2026-12-30T00:00:00.000Z',
             total: 1,
