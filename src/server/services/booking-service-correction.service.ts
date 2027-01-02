@@ -41,7 +41,7 @@ import { active } from './stock-corrections.service';
 import { canonicalJson, parseReason, sha256Hex } from './stock-corrections.logic';
 import { isTicketPeriodLocked } from './pos/period-locks';
 import { lockPosIdentityShared, lockPosSettingsShared } from './pos/lock-key';
-import { issuedAtSaleOf, issuedTwiceOf, sameClientInTx } from './pos/sale-appointments';
+import { sameClientInTx, saleOwnsStockOf } from './pos/sale-appointments';
 import { unlinkedServiceChargesInTx } from './pos/unlinked-charge';
 import { lineIssuedAtSaleInTx } from './pos.service';
 import type { Actor } from './pos/actor';
@@ -306,10 +306,8 @@ async function planSale(
   }
   const money = admitSalePrice(match, alreadyTarget, service.unitPrice);
   if (
-    issuedAtSaleOf(original.metadata) ||
-    issuedTwiceOf(original.metadata) ||
-    (replacement &&
-      (issuedAtSaleOf(replacement.metadata) || issuedTwiceOf(replacement.metadata))) ||
+    saleOwnsStockOf(original.metadata) ||
+    (replacement && saleOwnsStockOf(replacement.metadata)) ||
     (await lineIssuedAtSaleInTx(tx, ctx, ticket, line))
   )
     throw new BookingCorrectionError('manual_review', {
@@ -464,8 +462,7 @@ async function planInTx(
         (booking.invoiceId ||
           booking.packageGrantId ||
           booking.paymentPlanId ||
-          issuedAtSaleOf(booking.metadata) ||
-          issuedTwiceOf(booking.metadata)),
+          saleOwnsStockOf(booking.metadata)),
     )
   )
     throw new BookingCorrectionError('manual_review', { cause: 'unsupported_booking_ownership' });
