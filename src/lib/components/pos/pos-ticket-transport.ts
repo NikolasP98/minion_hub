@@ -12,6 +12,7 @@ export interface PosTicketRequest {
     unitPrice: number;
     discount: number;
     planId: string | null;
+    planRemaining?: number;
     redemptionId: string | null;
   }>;
   payments: Array<{ method: string; amount: number; tendered: number | null }>;
@@ -100,9 +101,11 @@ function rejection(body: unknown, status: number): PosTicketRejected {
       ? m.pos_plan_overpayment_err()
       : code === 'plan_settled'
         ? m.pos_plan_charge_settled_err()
-        : typeof value?.error === 'string'
-          ? value.error
-          : `Failed (${status})`;
+        : code === 'plan_balance_changed'
+          ? m.pos_plan_balance_changed_err()
+          : typeof value?.error === 'string'
+            ? value.error
+            : `Failed (${status})`;
   return new PosTicketRejected(status, detail, code, stockItems(value?.items));
 }
 

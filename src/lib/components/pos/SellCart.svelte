@@ -32,6 +32,8 @@
     redemptionId?: string | null;
     /** This line is an instalment toward `pos_payment_plans.id`. */
     planId?: string | null;
+    /** What the plan still owed when this instalment was added; the charge checks it. */
+    planRemaining?: number;
   }
 
   /** Only a line with NO price set blocks checkout. A price of 0 is a valid

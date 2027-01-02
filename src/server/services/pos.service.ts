@@ -900,6 +900,9 @@ export interface TicketLineInput {
   /** Instalment line: this line pays down `pos_payment_plans.id` (spec §3.4).
    *  The ticket still balances exactly — a plan is N fully-paid tickets. */
   planId?: string | null;
+  /** What the plan still owed when the line was added. A charge that finds
+   *  another balance is refused: the same part may already be paid. */
+  planRemaining?: number;
   /** This line is covered by a package session already drawn at booking time
    *  (`pos_package_redemptions.id`, spec §3.2). Such a line is priced at 0, as
    *  may any other line — a zero price is a valid value. */
@@ -2239,6 +2242,7 @@ async function assertPlansUsableInTx(
   tx: CoreTx,
   orgId: string,
   payments: ReadonlyMap<string, bigint>,
+  lines: readonly TicketLineInput[],
   identity: CanonicalWalletIdentity | null,
   currency: string,
 ): Promise<string[]> {
@@ -2275,6 +2279,15 @@ async function assertPlansUsableInTx(
       (sum, line) => sum + storedMoneyMinor(line.total),
       0n,
     );
+    if (
+      lines.some(
+        (line) =>
+          line.planId?.toLowerCase() === plan.id &&
+          line.planRemaining !== undefined &&
+          moneyMinor(line.planRemaining) !== principal - paid,
+      )
+    )
+      throw new PosError('The plan balance changed. Review the sale.', 'plan_balance_changed');
     const next = paid + (payments.get(plan.id) ?? 0n);
     if (next > principal)
       throw new PosError('This payment exceeds the remaining plan balance.', 'plan_overpayment');
@@ -2601,6 +2614,7 @@ export async function submitTicket(
       tx,
       ctx.tenantId,
       planPayments,
+      input.lines,
       canonicalClient,
       lockedSettings.currency,
     );

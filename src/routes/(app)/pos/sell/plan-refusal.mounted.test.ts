@@ -23,6 +23,11 @@ vi.mock('$app/navigation', () => ({
     page.url = new URL(path, 'http://localhost');
   },
 }));
+const toastErrorMock = vi.hoisted(() => vi.fn());
+vi.mock('$lib/state/ui/toast.svelte', async (original) => ({
+  ...(await original<typeof import('$lib/state/ui/toast.svelte')>()),
+  toastError: toastErrorMock,
+}));
 vi.mock('@sentry/sveltekit', () => ({ captureException: vi.fn(), captureMessage: vi.fn() }));
 // No plan is being opened; happy-dom has no IndexedDB to read that from.
 vi.mock('$lib/components/pos/plan-open-persistence', async (original) => ({
@@ -75,6 +80,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  toastErrorMock.mockClear();
   localStorage.clear();
   vi.unstubAllGlobals();
 });
@@ -157,4 +163,75 @@ it('removes a restored installment whose plan is already paid and keeps the othe
       { productId: product.productId, planId: null },
     ]),
   );
+}, 30_000);
+
+/** Three equal parts of 60: the amount due is the same before and after one is paid. */
+const planLeft = (remaining: number) => ({ ...openPlan, remaining });
+function storeInstallmentSeenAt(planRemaining: number) {
+  const [installment] = JSON.parse(localStorage.getItem('pos-cart-org-a')!);
+  localStorage.setItem('pos-cart-org-a', JSON.stringify([{ ...installment, planRemaining }]));
+}
+
+it('sends the balance an installment was added at and explains a part charged in another tab', async () => {
+  storeInstallmentSeenAt(180);
+  let paidElsewhere = false;
+  const charges: Array<{ lines: unknown[] }> = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/api/pos/accounts/')) return account([planLeft(paidElsewhere ? 120 : 180)]);
+      if (url.includes('/api/pos/tickets') && init?.method === 'POST') {
+        paidElsewhere = true;
+        charges.push(JSON.parse(String(init.body)));
+        return Response.json({ code: 'plan_balance_changed' }, { status: 409 });
+      }
+      return Response.json([]);
+    }),
+  );
+  render(PageBody, {
+    data: sellData,
+    posSettings: { ...posSettings, paymentPolicyRevision: 'a'.repeat(64) },
+  });
+  await screen.findByRole('button', {
+    name: m.pos_charge_blocked_remaining({ amount: formatMoney(60) }),
+  });
+  await fireEvent.click(screen.getByRole('button', { name: /Tarjeta/ }));
+  await fireEvent.click(await screen.findByRole('button', { name: m.pos_pay_finish() }));
+  await waitFor(() => expect(toastErrorMock).toHaveBeenCalled());
+  expect(charges).toHaveLength(1);
+  expect(charges[0]!.lines).toMatchObject([{ planId: 'plan-a', planRemaining: 180 }]);
+  expect(JSON.stringify(toastErrorMock.mock.calls[0])).toContain(m.pos_plan_balance_changed_err());
+}, 30_000);
+
+it('does not restore an installment whose charge went through before the page was reloaded', async () => {
+  storeInstallmentSeenAt(180);
+  page.url = new URL('http://localhost/pos/sell');
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) =>
+      String(input).includes('/api/pos/accounts/') ? account([planLeft(120)]) : Response.json([]),
+    ),
+  );
+  render(PageBody, { data: sellData, posSettings });
+  const discard = await screen.findByRole('button', { name: m.pos_plan_cart_discard() });
+  expect(discard.closest('[role=status]')?.textContent).toContain(m.pos_plan_cart_maybe_sold());
+  await fireEvent.click(discard);
+  expect(await screen.findByRole('button', { name: m.pos_charge_blocked_empty() })).toBeTruthy();
+}, 30_000);
+
+it('does not suggest a recorded sale when the account could not be read', async () => {
+  storeInstallmentSeenAt(180);
+  page.url = new URL('http://localhost/pos/sell');
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) =>
+      String(input).includes('/api/pos/accounts/')
+        ? new Response(null, { status: 503 })
+        : Response.json([]),
+    ),
+  );
+  render(PageBody, { data: sellData, posSettings });
+  const discard = await screen.findByRole('button', { name: m.pos_plan_cart_discard() });
+  expect(discard.closest('[role=status]')?.textContent).toContain(m.pos_plan_cart_restore_failed());
 }, 30_000);
