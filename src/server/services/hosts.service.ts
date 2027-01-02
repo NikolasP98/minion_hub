@@ -87,6 +87,11 @@ export async function loadHostsForUser(
       servers = await listGatewayHostsForUser(profileId, isAdmin, orgId);
     }
   }
+  // Keep the address used by the socket identical to the resolved DEV RPC address.
+  if (dev?.target) {
+    const { serverId, url } = dev.target;
+    servers = servers.map((host) => (host.id === serverId ? { ...host, url } : host));
+  }
   // Active org → assigned gateway (if it's among the user's visible hosts).
   const orgAssignedHostId = orgId ? (servers.find((s) => s.orgId === orgId)?.id ?? null) : null;
 
