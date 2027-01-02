@@ -291,6 +291,7 @@ const appHandle: Handle = async ({ event, resolve }) => {
         'orgId',
         'tenantCtx',
         'orgKind',
+        'memberships',
       ] as const)
         delete event.locals[key];
       return undefined;

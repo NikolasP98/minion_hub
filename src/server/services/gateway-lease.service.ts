@@ -34,6 +34,7 @@
 import { WebSocket } from 'ws';
 import { sql } from 'drizzle-orm';
 import { getCoreDb } from '$server/db/pg-client';
+import { memoRequest } from '$server/db/request-memo';
 import {
   listChannelCandidates,
   type ChannelCandidate,
@@ -283,12 +284,16 @@ async function pickChannelHolder(
   return { candidate: winner, healthy: lease?.healthy ?? null };
 }
 
-export async function resolveChannelEndpoint(
+/** What the page shows about a channel. Shared by the readers of ONE GET request; anything that
+ *  talks to the gateway resolves the holder itself (`resolveOrgChannel*`). */
+export function resolveChannelEndpoint(
   orgId: string | null,
   channel: GatewayChannel,
 ): Promise<ResolvedEndpoint | null> {
-  const held = await pickChannelHolder(orgId, channel);
-  return held && toEndpoint(held.candidate, channel, held.healthy);
+  return memoRequest(`channel-endpoint:${orgId}:${channel}`, async () => {
+    const held = await pickChannelHolder(orgId, channel);
+    return held && toEndpoint(held.candidate, channel, held.healthy);
+  });
 }
 
 /**
