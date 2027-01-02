@@ -17,12 +17,7 @@ import { resolveFreshOperatorCapabilitiesForWriteInTransaction } from '../rbac.s
 import { recordLockFor } from '../record-locks.service';
 import { isTicketPeriodLocked } from './period-locks';
 import { PosError } from './errors';
-import {
-  issuedAtSaleOf,
-  issuedTwiceOf,
-  sameClientInTx,
-  type SaleClient,
-} from './sale-appointments';
+import { saleOwnsStockOf, sameClientInTx, type SaleClient } from './sale-appointments';
 import type { Actor } from './actor';
 
 const refuse = (code: string, message = code): never => {
@@ -93,8 +88,7 @@ export async function applyCheckoutBookingServiceChangesInTx(
       booking.packageGrantId ||
       booking.paymentPlanId ||
       booking.invoiceId ||
-      issuedAtSaleOf(booking.metadata) ||
-      issuedTwiceOf(booking.metadata) ||
+      saleOwnsStockOf(booking.metadata) ||
       !(await sameClientInTx(tx, org, booking, client)) ||
       (await findEntryBySourceInTx(tx, ctx, 'booking', booking.id))
     )

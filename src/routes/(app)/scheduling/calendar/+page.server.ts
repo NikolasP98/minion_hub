@@ -4,7 +4,7 @@ import {
   listResources,
   listEventTypes,
   listEventKinds,
-  getResourceSchedule,
+  getResourceSchedules,
 } from '$server/services/scheduling.service';
 import { listProductCategories } from '$server/services/pos-categories.service';
 import { loadCalendarWindow } from '$server/services/calendar-window.service';
@@ -71,7 +71,10 @@ export const load: PageServerLoad = async ({ locals, depends, url, parent, cooki
   const [eventTypes, kinds, schedules] = await Promise.all([
     listEventTypes(ctx),
     listEventKinds(ctx),
-    Promise.all(activeResources.map((r) => getResourceSchedule(ctx, r.id))),
+    getResourceSchedules(
+      ctx,
+      activeResources.map((r) => r.id),
+    ),
   ]);
 
   const { bookings, tagOptions, closures } = await loadCalendarWindow(ctx, locals, {

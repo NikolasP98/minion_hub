@@ -443,6 +443,15 @@ describe('patchBookingResponse with properties', () => {
     expect(res.status).toBe(200);
   });
 
+  it.each([
+    ['plan-1', true],
+    [null, false],
+  ])('says whether the appointment still has a plan (%s)', async (paymentPlanId, expected) => {
+    patchBooking.mockResolvedValue({ ...booked, paymentPlanId });
+    const res = await patchBookingResponse(ctx, locals, req({ partyId: 'party-b' }, 'PATCH'), 'b1');
+    expect((await res.json()).booking).toMatchObject({ hasPaymentPlan: expected });
+  });
+
   it('refuses a write naming another record before any service call (400)', async () => {
     await expect(
       patchBookingResponse(

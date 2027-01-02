@@ -1,3 +1,4 @@
+import '$server/test-utils/stock-work-unit-boundary';
 import { randomUUID } from 'node:crypto';
 import { getSlotsForEventType } from './scheduling-slots.service';
 import postgres from 'postgres';
@@ -7,6 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { testDatabaseUrl } from '$server/test-utils/test-db-url';
 import {
+  schedBookingProducts,
   schedBookings,
   schedClosures,
   schedBookingStatusLog,
@@ -17,9 +19,22 @@ import {
   schedSchedules,
   schedAvailability,
 } from '$server/db/pg-scheduling-schema';
-import { crmActivities, crmContactIdentities, crmContacts } from '$server/db/pg-crm-schema';
+import {
+  crmActivities,
+  crmContactIdentities,
+  crmContacts,
+  tagLinks,
+} from '$server/db/pg-crm-schema';
 import { finProducts } from '$server/db/pg-finance-schema';
 import { parties } from '$server/db/pg-party-schema';
+import { posTicketLines, posTickets } from '$server/db/pg-pos-schema';
+import {
+  schedReconfirmCases,
+  schedReconfirmEvents,
+  schedReminders,
+} from '$server/db/pg-reminders-schema';
+import { salesOrders } from '$server/db/pg-sales-schema';
+import { stkAccruals } from '$server/db/pg-schema/stock';
 import { hrEmployees, hrHolidays, hrLeaveRequests, hrSettings } from '$server/db/pg-hr-schema';
 
 // Real withOrgCore, app_ledger role, RLS and scheduling SQL. Only unrelated effect adapters
@@ -66,6 +81,8 @@ import {
   patchBooking,
   type CreateBookingInput,
   lockResourcesForWrite,
+  removeServiceFromVisit,
+  reorderVisit,
   previewAssistantBooking,
   previewAssistantReschedule,
   rescheduleAssistantBooking,
@@ -138,6 +155,15 @@ const tables = [
   hrHolidays,
   hrLeaveRequests,
   hrSettings,
+  posTickets,
+  posTicketLines,
+  salesOrders,
+  schedBookingProducts,
+  schedReconfirmCases,
+  schedReconfirmEvents,
+  schedReminders,
+  stkAccruals,
+  tagLinks,
 ];
 let created = false;
 const releases = new Set<() => void>();
@@ -623,6 +649,36 @@ describe.skipIf(!databaseUrl)('calendar writers against native PostgreSQL', () =
     const [booking, move] = await reads;
     expect(booking.reservesSlot).toBe(false);
     expect(move.reservesSlot).toBe(false);
+  });
+
+  it('removing a service while another person reorders the same visit: both finish', async () => {
+    // A third transaction holds the visit's first row. The reorder queues on it, then the removal
+    // of the LAST service. Had the removal taken its own row first, the reorder would get the
+    // first two and wait for the third, while the removal waits for the first: a deadlock.
+    const ids = [1, 2, 3].map((n) => `60000000-0000-4000-8000-00000000000${n}`);
+    const group = randomUUID();
+    for (const [groupSeq, id] of ids.entries())
+      await app!`insert into sched_bookings(id,org_id,uid,event_type_id,resource_id,start_time,end_time,
+        status,metadata,source,created_at,updated_at)
+        values(${id},${org},${id},${eventType},${R1},${slot.toISOString()},${later.toISOString()},'accepted',
+          ${JSON.stringify({ groupId: group, groupSeq, groupLength: 40 })}::jsonb,'internal',now(),now())`;
+    const held = gate();
+    const holding = gate();
+    const holder = app!.begin(async (tx) => {
+      await tx`select id from sched_bookings where id=${ids[0]} for update`;
+      holding.open();
+      await held.opened;
+    });
+    await holding.opened;
+    const reorder = reorderVisit(ctx, group, [ids[1], ids[0], ids[2]]);
+    while ((await lockWaiters()) < 1) await new Promise((done) => setTimeout(done, 20));
+    const removal = removeServiceFromVisit(ctx, ids[2]);
+    while ((await lockWaiters()) < 2) await new Promise((done) => setTimeout(done, 20));
+    held.open();
+    const results = await Promise.allSettled([holder, reorder, removal]);
+    expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled', 'fulfilled']);
+    const left = await app!`select id from sched_bookings order by metadata->>'groupSeq'`;
+    expect(left.map((r) => r.id)).toEqual([ids[1], ids[0]]);
   });
 
   it('two writers locking overlapping resources in opposite input order both finish', async () => {

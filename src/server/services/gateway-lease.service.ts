@@ -34,6 +34,8 @@
 import { WebSocket } from 'ws';
 import { sql } from 'drizzle-orm';
 import { getCoreDb } from '$server/db/pg-client';
+import { currentDevGatewayPick } from '$server/gateway-channel';
+import { memoRequest } from '$server/db/request-memo';
 import {
   listChannelCandidates,
   type ChannelCandidate,
@@ -260,10 +262,26 @@ async function expireLease(
  * Returns `null` when the org has no row for the channel. That is the
  * fail-closed answer, not an error condition.
  */
+export function resolveDevGateway(orgId: string | null) {
+  return memoRequest(`dev-gateway:${orgId}`, async () => {
+    const candidates = orgId ? await listChannelCandidates(orgId, 'dev') : [];
+    const defaultTarget = candidates[0] ?? null;
+    const pick = currentDevGatewayPick(orgId);
+    const target =
+      pick === null ? defaultTarget : (candidates.find((row) => row.gatewayId === pick) ?? null);
+    return { candidates, target, defaultTarget, rejected: pick !== null && target === null };
+  });
+}
+
 async function pickChannelHolder(
   orgId: string | null,
   channel: GatewayChannel,
 ): Promise<{ candidate: ChannelCandidate; healthy: boolean | null } | null> {
+  if (channel === 'dev') {
+    const { target } = await resolveDevGateway(orgId);
+    return target ? { candidate: target, healthy: null } : null;
+  }
+
   if (!orgId) return null;
   const candidates = await listChannelCandidates(orgId, channel);
   if (!candidates.length) return null;
@@ -283,12 +301,16 @@ async function pickChannelHolder(
   return { candidate: winner, healthy: lease?.healthy ?? null };
 }
 
-export async function resolveChannelEndpoint(
+/** What the page shows about a channel. Shared by the readers of ONE GET request; anything that
+ *  talks to the gateway resolves the holder itself (`resolveOrgChannel*`). */
+export function resolveChannelEndpoint(
   orgId: string | null,
   channel: GatewayChannel,
 ): Promise<ResolvedEndpoint | null> {
-  const held = await pickChannelHolder(orgId, channel);
-  return held && toEndpoint(held.candidate, channel, held.healthy);
+  return memoRequest(`channel-endpoint:${orgId}:${channel}`, async () => {
+    const held = await pickChannelHolder(orgId, channel);
+    return held && toEndpoint(held.candidate, channel, held.healthy);
+  });
 }
 
 /**
@@ -337,6 +359,8 @@ export async function revalidateChannelLease(
   channel: GatewayChannel,
 ): Promise<ResolvedEndpoint | null> {
   if (!orgId) return null;
+  // DEV health is observed from the browser. Revalidation must never move its data target.
+  if (channel === 'dev') return resolveChannelEndpoint(orgId, channel);
   const candidates = await listChannelCandidates(orgId, channel);
   if (!candidates.length) return null;
 

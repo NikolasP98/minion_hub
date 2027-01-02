@@ -54,6 +54,8 @@ export interface FrozenPlanCartRow {
   bookingId: string | null;
   redemptionId: string | null;
   planId: string | null;
+  /** Absent in carts saved before the balance was kept. */
+  planRemaining?: number;
 }
 
 export type PlanOpenContinuation =
@@ -244,9 +246,11 @@ function validIntent(value: unknown): value is PlanOpenIntent {
 }
 
 function validCartRow(value: unknown): value is FrozenPlanCartRow {
+  if (!plainObject(value)) return false;
+  const { planRemaining, ...row } = value;
   if (
-    !plainObject(value) ||
-    !exactKeys(value, [
+    (planRemaining !== undefined && !Number.isFinite(planRemaining)) ||
+    !exactKeys(row, [
       'productId',
       'kind',
       'qty',
@@ -380,6 +384,7 @@ export function freezePlanCart(
     bookingId?: string | null;
     redemptionId?: string | null;
     planId?: string | null;
+    planRemaining?: number;
   }[],
 ): FrozenPlanCartRow[] {
   return rows.map((row) => ({
@@ -391,12 +396,16 @@ export function freezePlanCart(
     bookingId: row.bookingId ?? null,
     redemptionId: row.redemptionId ?? null,
     planId: row.planId ?? null,
+    ...(row.planRemaining === undefined ? {} : { planRemaining: row.planRemaining }),
   }));
 }
 
+/** Same lines to sell. The plan balance seen is not one of them: the charge checks it. */
 export function sameFrozenCart(
   left: readonly FrozenPlanCartRow[],
   right: readonly FrozenPlanCartRow[],
 ): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
+  const lines = (rows: readonly FrozenPlanCartRow[]) =>
+    JSON.stringify(rows, (key, value) => (key === 'planRemaining' ? undefined : value));
+  return lines(left) === lines(right);
 }

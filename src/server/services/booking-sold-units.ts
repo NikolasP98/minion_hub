@@ -17,6 +17,7 @@ import { posTicketLines, posTickets } from '$server/db/pg-pos-schema';
 import { stkEntries, stkEntryLines, stkItems } from '$server/db/pg-schema/stock';
 import { schedBookings } from '$server/db/pg-scheduling-schema';
 import { lineIssuedAtSaleInTx } from './pos.service';
+import { livePartMarkInTx } from './pos/sale-appointments';
 import { planAccrualRows } from './stock-accruals.service';
 import { shortageOf } from './stock-shortage';
 import { consumptionToStockQty, round4 } from './stock.logic';
@@ -44,6 +45,8 @@ async function soldUnitsInTx(
   units: number;
   issuedAtSale: boolean;
   used: { itemId: string; qty: number; slack: number }[];
+  /** Per item, of `used`: what other appointments took, when this one's sale took a part. */
+  byOthers: Map<string, { withSale: number; qty: number; slack: number }>;
 } | null> {
   const orgId = ctx.tenantId;
   const [own] = await tx
@@ -63,7 +66,11 @@ async function soldUnitsInTx(
   );
   const lineTicket = and(eq(posTickets.id, posTicketLines.ticketId), eq(posTickets.orgId, orgId));
   const sold = await tx
-    .select({ line: posTicketLines, stockEntryId: posTickets.stockEntryId })
+    .select({
+      line: posTicketLines,
+      stockEntryId: posTickets.stockEntryId,
+      stockWarning: posTickets.stockWarning,
+    })
     .from(posTicketLines)
     .innerJoin(posTickets, lineTicket)
     .where(
@@ -78,7 +85,33 @@ async function soldUnitsInTx(
   const charging = sold.filter((s) => s.line.bookingId === booking.id);
   const lines = charging.length ? charging : sold;
   const units = lines.reduce((n, s) => n + Number(s.line.qty), 0);
-  if (!(units > 0)) return null;
+  // Its sale was short and issued a part: that part is used, whatever the kind of line.
+  const part = await livePartMarkInTx(tx, orgId, booking.id);
+  // The sale keeps stock units to four decimals, so its part is exact to half of the last one.
+  const withSale = (part?.items ?? []).map((i) => ({
+    itemId: i.itemId,
+    qty: i.qtyConsumption,
+    slack: 0.0001 * (1 + i.qtyConsumption / i.qty),
+  }));
+  const othersOf = (used: { itemId: string; qty: number; slack: number }[]) =>
+    new Map(
+      withSale.map((i) => {
+        const other = used.find((u) => u.itemId === i.itemId);
+        return [
+          i.itemId,
+          { withSale: i.qty, qty: other?.qty ?? 0, slack: i.slack + (other?.slack ?? 0) },
+        ] as const;
+      }),
+    );
+  if (!(units > 0))
+    return withSale.length
+      ? {
+          units: 1,
+          issuedAtSale: false,
+          used: withSale.map((i) => ({ ...i, slack: 0 })),
+          byOthers: othersOf([]),
+        }
+      : null;
 
   const others = lines.flatMap((s) => (s.line.bookingId ? [s.line.bookingId] : []));
   const otherAppointments = and(
@@ -172,11 +205,16 @@ async function soldUnitsInTx(
     }
   }
   // The charged appointment carries its own mark (spec 133); a follow-up of a bundle does not.
-  const issuedAtSale =
-    !charging.length &&
-    (await Promise.all(lines.map((s) => lineIssuedAtSaleInTx(tx, ctx, s, s.line)))).some(Boolean);
+  const atSale = charging.length
+    ? []
+    : await Promise.all(lines.map((s) => lineIssuedAtSaleInTx(tx, ctx, s, s.line)));
+  const issuedAtSale = atSale.some((issue) => issue?.full);
+  for (const issue of atSale)
+    for (const i of issue?.items ?? []) add(i.itemId, i.qtyConsumption, 0);
+  const byOthers = othersOf(used);
+  for (const i of withSale) add(i.itemId, i.qty, 0);
   if (units === 1 && !used.length && !issuedAtSale) return null;
-  return { units, issuedAtSale, used };
+  return { units, issuedAtSale, used, byOthers };
 }
 
 const same = (a: number, b: number) => Math.abs(a - b) < 0.0001;
@@ -184,7 +222,8 @@ const same = (a: number, b: number) => Math.abs(a - b) < 0.0001;
 /**
  * Rewrites the quantities of a completion's rows (just read, never saved) to
  * recipe × units sold − used elsewhere. A reservation that is neither the
- * one-unit nor the sold-units default was set by a person: it stays.
+ * one-unit nor the sold-units default was set by a person: it stays. Neither was
+ * one that leaves out what a short sale took: other visits may have used that rest.
  */
 export async function proposeSoldUnitsInTx(
   tx: CoreTx,
@@ -232,8 +271,13 @@ export async function proposeSoldUnitsInTx(
   for (const row of open) {
     const perUnit = recipe.get(row.itemId);
     const reserved = Number(row.qtyConsumption);
-    if (perUnit == null || !(same(reserved, perUnit) || same(reserved, perUnit * units))) continue;
-    const n = left(row.itemId, perUnit);
+    if (perUnit == null) continue;
+    const other = sold.byOthers.get(row.itemId);
+    const isDefault = same(reserved, perUnit) || same(reserved, perUnit * units);
+    const isRest = other && Math.abs(reserved - (perUnit * units - other.withSale)) <= other.slack;
+    if (!isDefault && !isRest) continue;
+    const rest = reserved - (other?.qty ?? 0);
+    const n = isDefault ? left(row.itemId, perUnit) : rest <= other!.slack ? 0 : round4(rest);
     row.qtyConsumption = String(n);
     row.qty = String(
       round4(

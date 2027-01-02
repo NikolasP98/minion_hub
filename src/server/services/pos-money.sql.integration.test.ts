@@ -113,7 +113,7 @@ beforeAll(async () => {
     await owner.unsafe(migration.slice(start, end).replaceAll('public.', `"${fixtureSchema}".`));
   }
   await owner.unsafe(`
-    CREATE TABLE sched_bookings (id uuid PRIMARY KEY, org_id text NOT NULL, payment_plan_id uuid, updated_at timestamptz NOT NULL DEFAULT now());
+    CREATE TABLE sched_bookings (id uuid PRIMARY KEY, org_id text NOT NULL, party_id uuid, crm_contact_id uuid, payment_plan_id uuid, updated_at timestamptz NOT NULL DEFAULT now());
     CREATE TABLE pos_shifts (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id text NOT NULL,
       status text NOT NULL DEFAULT 'open', opened_by uuid, opened_at timestamptz NOT NULL DEFAULT now(),
@@ -291,7 +291,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await owner.unsafe(`TRUNCATE ${tables.join(', ')}, pos_plan_operation_cancellations CASCADE`);
-  await owner`INSERT INTO sched_bookings (id,org_id) VALUES (${BOOKING},${ORG}),(${FOREIGN_BOOKING},${OTHER})`;
+  await owner`INSERT INTO sched_bookings (id,org_id,party_id) VALUES (${BOOKING},${ORG},${client.partyId}),(${FOREIGN_BOOKING},${OTHER},${client.partyId})`;
   await owner`INSERT INTO parties (id,org_id,name) VALUES (${client.partyId},${ORG},'Fixture client'),(${ALT_PARTY},${ORG},'Alternate client'),(${OTHER_PARTY},${OTHER},'Other client')`;
   await owner`INSERT INTO crm_contacts (id,org_id,party_id,display_name) VALUES (${client.crmContactId},${ORG},${client.partyId},'Fixture contact'),(${OTHER_CONTACT},${OTHER},${OTHER_PARTY},'Other contact')`;
 });
@@ -2176,8 +2176,10 @@ describe('native payments that never arrived', () => {
     }
     const locked = await seedSale('open', { plin: 100 });
     await voidTicket(ctx, locked.ticketId, fixtureActor, { refund: 'none' });
-    const period = new Date().toISOString().slice(0, 7);
-    await owner`INSERT INTO pos_period_locks (org_id,period) VALUES (${ORG},${period})`;
+    // The month in Lima, as the code reads it: in UTC the next one starts five hours earlier.
+    await owner`INSERT INTO pos_period_locks (org_id,period)
+      SELECT org_id, to_char(submitted_at at time zone 'America/Lima','YYYY-MM')
+      FROM pos_tickets WHERE id=${locked.ticketId}`;
     try {
       await expect(mark(locked.ticketId, locked.paymentIds.plin)).rejects.toMatchObject({
         code: 'period_locked',

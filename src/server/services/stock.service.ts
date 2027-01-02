@@ -26,6 +26,7 @@ import {
 } from './stock-checkpoints';
 import { settleCheckpointBookingAccruals } from './stock-booking-settlement';
 import { issuedAtSaleOf, liveSaleMarkInTx } from './pos/sale-appointments';
+import { clearSaleShortageInTx, restoreSaleShortageInTx } from './pos/sale-shortage';
 import { markIssueCancelledInTx } from './stock-shortage';
 import { emitHubEvent } from '$server/events/emit';
 import { stockReportBins } from '$server/db/pg-schema/stock-cost';
@@ -1077,6 +1078,8 @@ function appendExactLeg(
     throw new StockError('exact stock basis missing', 'cost_projection_conflict');
   const qty = stockDecimal(before.qty),
     rate = stockDecimal(before.rate);
+  // TODO(handoff): no tolerance here, so a bin corrected at 0.19999999999999998 refuses an issue of 0.2.
+  // Decide before the first activation: minion-meta proposals/2026-12-07-hub-audited-historical-stock-cost-restatement.md.
   if (qty.plus(qd).sign < 0)
     throw new StockError('insufficient stock for exact movement', 'negative_stock');
   const next = exactStockStep(qty, rate, qd, vd);
@@ -1482,6 +1485,8 @@ export async function submitEntryInTx(
     })
     .where(eq(stkEntries.id, id))
     .returning();
+  if (type === 'issue' && sourceMetadata?.source === 'booking')
+    await clearSaleShortageInTx(tx, ctx, String(sourceMetadata.sourceId), id);
   // Transactional — pg_notify only delivers on commit, so this rides the same
   // atomicity as the ledger/bin writes above (unlike recordAudit below, which
   // runs in its own tx per the codebase's existing convention).
@@ -1726,6 +1731,7 @@ export async function cancelEntryInTx(
         ),
       );
     if (UUID_RE.test(source.sourceId)) await markIssueCancelledInTx(tx, orgId, source.sourceId, id);
+    await restoreSaleShortageInTx(tx, ctx, source.sourceId, id);
   }
   return updated;
 }

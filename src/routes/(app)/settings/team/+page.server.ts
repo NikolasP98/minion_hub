@@ -5,6 +5,7 @@ import {
   listRoleCatalog,
   getOrgMemberRolesAll,
   requireOrgCapability,
+  resolveMemberRoleKeys,
 } from '$server/services/rbac.service';
 import { loadOrganizationRolePolicy } from '$server/services/organization-role-policy';
 import { listPendingRequests } from '$server/services/join/requests.service';
@@ -73,8 +74,14 @@ export const load: PageServerLoad = async ({ locals, depends, parent }) => {
     ...u,
     email: u.email ?? '',
     role: (u.role === 'admin' ? 'admin' : 'user') as 'user' | 'admin',
-    // RBAC roles for THIS org (member_roles, multi-role); falls back to viewer if unassigned.
-    memberRoles: memberRoles.get(u.id) ?? (policy.roleModel === 'legacy' ? ['viewer'] : []),
+    // RBAC roles for THIS org (member_roles, multi-role); unassigned shows the role that counts.
+    memberRoles:
+      memberRoles.get(u.id) ??
+      resolveMemberRoleKeys(
+        [],
+        u.organizations.find((o) => o.id === ctx.tenantId)?.role,
+        policy.roleModel,
+      ),
     displayName: u.displayName ?? null,
     createdAt: u.createdAt ? new Date(u.createdAt).toISOString() : null,
   }));

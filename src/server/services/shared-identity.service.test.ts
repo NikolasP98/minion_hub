@@ -69,7 +69,39 @@ function makeAdmin() {
 
 vi.mock('$server/supabase', () => ({ supabaseAdmin: () => makeAdmin() }));
 
-import { listAvailableSharedIdentities, resolveFeedGoogleCredentials } from './shared-identity.service';
+// setIdentityShareable runs on the server PostgreSQL client. This stand-in
+// keeps one identity and commits a transaction's writes only when its callback
+// resolves, as PostgreSQL does.
+const pg = vi.hoisted(() => ({
+  identity: { shareable: true, account_type: 'service', subscriptions: 1 },
+  transactions: 0,
+  failDelete: false,
+}));
+vi.mock('$server/db/pg-pool', () => ({
+  getPgClient: () => ({
+    begin: async (run: (tx: unknown) => Promise<void>) => {
+      pg.transactions += 1;
+      const draft = { ...pg.identity };
+      await run(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const text = strings.join('?');
+        if (/^\s*select/i.test(text)) return [{ ...draft }];
+        if (/^\s*update/i.test(text)) draft.shareable = values[0] as boolean;
+        if (/^\s*delete/i.test(text)) {
+          if (pg.failDelete) throw new Error('delete refused');
+          draft.subscriptions = 0;
+        }
+        return [];
+      });
+      pg.identity = draft;
+    },
+  }),
+}));
+
+import {
+  listAvailableSharedIdentities,
+  resolveFeedGoogleCredentials,
+  setIdentityShareable,
+} from './shared-identity.service';
 
 const ORG_B = 'bbbbbbbb-0000-0000-0000-000000000002';
 const ORG_A = 'aaaaaaaa-0000-0000-0000-000000000001';
@@ -138,11 +170,20 @@ describe('resolveFeedGoogleCredentials', () => {
       ownerId === OWNER_B ? { email: 'ownerb@x.com', adc: { type: 'authorized_user' } } : null,
     );
 
-    const result = await resolveFeedGoogleCredentials({ db: {} as never, tenantId: ORG_B }, SUB, ORG_B);
+    const result = await resolveFeedGoogleCredentials(
+      { db: {} as never, tenantId: ORG_B },
+      SUB,
+      ORG_B,
+    );
 
     expect(result).toEqual([
       { email: 'me@x.com', adc: { type: 'authorized_user' }, shared: false },
-      { email: 'ownerb@x.com', adc: { type: 'authorized_user' }, shared: true, ownerName: 'Owner B' },
+      {
+        email: 'ownerb@x.com',
+        adc: { type: 'authorized_user' },
+        shared: true,
+        ownerName: 'Owner B',
+      },
     ]);
     expect(getGoogleCredentialFromSupabase).not.toHaveBeenCalledWith(OWNER_A);
   });
@@ -152,7 +193,32 @@ describe('resolveFeedGoogleCredentials', () => {
 
     const result = await resolveFeedGoogleCredentials({ db: {} as never, tenantId: ORG_B }, SUB);
 
-    expect(result).toEqual([{ email: 'me@x.com', adc: { type: 'authorized_user' }, shared: false }]);
+    expect(result).toEqual([
+      { email: 'me@x.com', adc: { type: 'authorized_user' }, shared: false },
+    ]);
     expect(getGoogleCredentialFromSupabase).not.toHaveBeenCalled();
+  });
+});
+
+describe('setIdentityShareable', () => {
+  const IDENTITY = '44444444-0000-0000-0000-000000000004';
+
+  beforeEach(() => {
+    pg.identity = { shareable: true, account_type: 'service', subscriptions: 1 };
+    pg.transactions = 0;
+    pg.failDelete = false;
+  });
+
+  it('un-share changes the flag and ends the subscriptions in one transaction', async () => {
+    await setIdentityShareable(IDENTITY, false);
+    expect(pg.transactions).toBe(1);
+    expect(pg.identity).toMatchObject({ shareable: false, subscriptions: 0 });
+  });
+
+  it('changes nothing and reports the error when ending the subscriptions fails', async () => {
+    pg.failDelete = true;
+    await expect(setIdentityShareable(IDENTITY, false)).rejects.toThrow('delete refused');
+    expect(pg.transactions).toBe(1);
+    expect(pg.identity).toMatchObject({ shareable: true, subscriptions: 1 });
   });
 });

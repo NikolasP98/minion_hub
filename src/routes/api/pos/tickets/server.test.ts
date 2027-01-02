@@ -72,6 +72,13 @@ describe('POST /api/pos/tickets', () => {
     expect(res.status).toBe(403);
   });
 
+  it('passes the plan balance an installment was added at to the sale', async () => {
+    mocks.submitTicket.mockResolvedValue({ ticket, stockWarning: null });
+    const line = { kind: 'service', description: 'X', qty: 1, unitPrice: 10, planRemaining: 30 };
+    await POST(post({ lines: [{ ...line, planId: TICKET_ID }] }));
+    expect(mocks.submitTicket.mock.calls[0][1].lines).toMatchObject([{ planRemaining: 30 }]);
+  });
+
   it('refuses an id that is not a UUID before the service runs', async () => {
     await expect(POST(post({ ticketId: 'not-a-uuid' }))).rejects.toMatchObject({ status: 400 });
     expect(mocks.submitTicket).not.toHaveBeenCalled();

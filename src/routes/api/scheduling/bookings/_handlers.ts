@@ -498,6 +498,7 @@ export async function patchBookingResponse(
           end: r.booking.endTime.toISOString(),
           resourceId: r.booking.resourceId,
           status: r.booking.status,
+          hasPaymentPlan: r.booking.paymentPlanId != null,
         }
       : null,
   });

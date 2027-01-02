@@ -2,38 +2,45 @@
  * The caller's selected BUILD CHANNEL, ambient for the current request.
  *
  * Spec §D4 says a human picks the channel and the system picks the instance —
- * which only holds if the server knows which channel the human picked. The
- * browser's pick lives in sessionStorage (§D3), so it is invisible server-side;
- * the client mirrors it into a session cookie and this module carries it down
- * to `resolveCredentialsForUser` without threading a parameter through every
- * one of the dozens of `gatewayCallAsUser` call sites.
+ * which only holds if the Hub knows which channel the human picked. The browser
+ * writes a session cookie. After identity resolution a cookie-less request in a
+ * DEV-only organization uses DEV, as the browser did before.
  *
- * `AsyncLocalStorage` (already used by `$server/db/pg-client`) is what makes
- * that safe under concurrent requests — a module-level variable would leak one
- * user's channel into another's request.
- *
- * The default is `'prd'` and there is no path that defaults to `'dev'`: an
- * absent, malformed, or unknown cookie reads as `'prd'`, and asking for a
- * channel the org has no row for fails closed in `listChannelCandidates`
- * rather than falling back to the other channel.
+ * AsyncLocalStorage keeps the choice isolated across concurrent requests. Calls
+ * outside a request default to PRD unless explicitly scoped to another channel.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { GatewayChannel } from './services/gateway.pg.service';
 
-/** Mirrors the client's `minion-dash-build-channel` sessionStorage key. Written
- *  by the browser (no Max-Age ⇒ dies with the browser session, matching the
- *  sessionStorage-only rule), read here. Not a security boundary: it selects
- *  among channels the org is already authorized for, and that authorization is
- *  re-checked server-side against `gateway.org_id`. */
-export const BUILD_CHANNEL_COOKIE = 'minion-build-channel';
+const store = new AsyncLocalStorage<{
+  channel: GatewayChannel;
+  devGatewayId: string | null;
+  authority?: () => { orgId: string | null; isAdmin: boolean };
+}>();
 
-const store = new AsyncLocalStorage<GatewayChannel>();
-
-/** The channel this request selected, or `'prd'`. Never `'dev'` by accident. */
+/** The channel selected for this request, or PRD outside a request. */
 export function currentBuildChannel(): GatewayChannel {
-  return store.getStore() ?? 'prd';
+  return store.getStore()?.channel ?? 'prd';
 }
 
-export function runWithBuildChannel<T>(channel: GatewayChannel, fn: () => T): T {
-  return store.run(channel, fn);
+export function currentDevGatewayPick(orgId: string | null): string | null {
+  const request = store.getStore();
+  const authority = request?.authority?.();
+  return authority?.isAdmin && authority.orgId === orgId ? (request?.devGatewayId ?? null) : null;
+}
+
+export function currentGatewayOrganization(): string | null {
+  return store.getStore()?.authority?.().orgId ?? null;
+}
+
+export function runWithBuildChannel<T>(
+  channel: GatewayChannel,
+  fn: () => T,
+  devGatewayId: string | null = null,
+  authority?: () => { orgId: string | null; isAdmin: boolean },
+): T {
+  return store.run(
+    { channel, devGatewayId: channel === 'dev' ? devGatewayId : null, authority },
+    fn,
+  );
 }

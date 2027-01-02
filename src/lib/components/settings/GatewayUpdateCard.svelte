@@ -1,6 +1,8 @@
 <script lang="ts">
   import { Button, ProgressBar, iconSizes } from '$lib/components/ui';
   import { adminOnlyPageHidden } from '$lib/services/gateway/platform-admin-methods';
+  import { page } from '$app/state';
+  import { gatewayTargetForDisplay } from '$lib/dev-gateway-selection';
   import { onMount } from 'svelte';
   import * as m from '$lib/paraglide/messages';
   import { gw } from '$lib/state/gateway/gateway-data.svelte';
@@ -194,6 +196,12 @@
 
   let checking = $state(false);
   let statusError = $state<string | null>(null);
+  let updateScope: 'fleet' | undefined;
+
+  function applyStatus(body: Parameters<typeof applyUpdateStatus>[0] & { scope?: 'fleet' }) {
+    updateScope = body.scope;
+    applyUpdateStatus(body);
+  }
 
   // 401/403 = the user lacks platform-admin rights (the route is admin-gated),
   // NOT a gateway connectivity problem — show the right copy for each.
@@ -210,7 +218,7 @@
           : m.gateway_update_disconnected();
         return;
       }
-      applyUpdateStatus(await res.json());
+      applyStatus(await res.json());
       statusError = null;
     } catch {
       statusError = m.gateway_update_disconnected();
@@ -247,19 +255,31 @@
 
   async function checkNow() {
     if (checking) return;
+    const target =
+      updateScope === 'fleet'
+        ? { scope: updateScope }
+        : gatewayTargetForDisplay(page.data, updateState.statusTarget);
+    if (!target) {
+      toastError(m.gateway_target_reload());
+      return;
+    }
     checking = true;
     try {
       const res = await fetch('/api/gateway/update', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ action: 'check' }),
+        body: JSON.stringify({ action: 'check', ...target }),
       });
       if (isNoPermission(res)) {
         toastError(m.gateway_update_noPermission());
         return;
       }
+      if (res.status === 409) {
+        toastError(m.gateway_target_reload());
+        return;
+      }
       if (!res.ok) throw new Error('check failed');
-      applyUpdateStatus(await res.json());
+      applyStatus(await res.json());
       statusError = null;
       if (!updateState.pending) toastSuccess(m.gateway_update_upToDate());
     } catch {

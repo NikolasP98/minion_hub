@@ -260,7 +260,7 @@ describe('organization branding native PostgreSQL', () => {
     await sql`update public.organizations set hub_name=${'x'.repeat(256)} where id=${id}::uuid`;
     await sql`update public.organizations set hub_name=null where id=${id}::uuid`;
   });
-  it('fresh owner membership permits both role models independently of the assigned role key', async () => {
+  it('the current owner decides in both role models', async () => {
     for (const model of ['legacy', 'organization']) {
       const id = await org(model);
       expect(await saveOrganizationBranding(locals(id), ' Clínica Faces ')).toMatchObject({
@@ -277,11 +277,23 @@ describe('organization branding native PostgreSQL', () => {
         });
         await sql`update public.permission_rules set can_manage=true,can_edit=false where org_id=${id}::uuid and module='settings'`;
       }
-      await sql`update public.organization_members set role='member' where organization_id=${id}::uuid and profile_id=${users[0]}::uuid`;
+      // Team says who the owner is; the organization model has no owner role there, so membership does.
+      const setOwner = async (yes: boolean) => {
+        if (model === 'legacy')
+          await sql`update public.member_roles set role_key=${yes ? 'owner' : 'admin'} where org_id=${id}::uuid and profile_id=${users[0]}::uuid`;
+        else
+          await sql`update public.organization_members set role=${yes ? 'owner' : 'member'} where organization_id=${id}::uuid and profile_id=${users[0]}::uuid`;
+      };
+      await setOwner(false);
+      expect(await loadOrganizationBrandingSettings(locals(id))).toMatchObject({
+        canEditBranding: false,
+      });
       await expect(saveOrganizationMetadata(locals(id), { name: 'Bypass' })).rejects.toMatchObject({
         status: 403,
       });
-      await sql`update public.organization_members set role='owner' where organization_id=${id}::uuid and profile_id=${users[0]}::uuid`;
+      await setOwner(true);
+      if (model === 'legacy')
+        await sql`update public.organization_members set role='member' where organization_id=${id}::uuid and profile_id=${users[0]}::uuid`;
       await saveOrganizationBranding(locals(id), null);
       await saveOrganizationMetadata(locals(id), { name: 'New Name' });
       expect((await loadOrganizationBrandingSettings(locals(id)))?.branding.name).toBe('New Name');

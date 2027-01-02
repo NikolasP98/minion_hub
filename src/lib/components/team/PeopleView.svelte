@@ -477,6 +477,8 @@
 
   // ── Access: optimistic member-role overrides (MemberAccessControls owns the calls)
   let roleOverrides = $state<Record<string, string[]>>({});
+  // Shown beside the roles: the side panel is a dialog and covers the page and its toasts.
+  let roleErrors = $state<Record<string, string>>({});
   const rolesOf = (mb: TeamMember) => roleOverrides[mb.id] ?? mb.memberRoles;
   const ownerCount = $derived(members.filter((mb) => rolesOf(mb).includes('owner')).length);
 </script>
@@ -739,9 +741,15 @@
             memberRoles={rolesOf(mb)}
             {rbacRoles}
             {ownerCount}
-            onChange={(roles) => (roleOverrides[mb.id] = roles)}
-            onError={(msg) => (error = msg)}
+            onChange={(roles) => {
+              roleOverrides[mb.id] = roles;
+              delete roleErrors[mb.id];
+            }}
+            onError={(msg) => (roleErrors[mb.id] = msg)}
           />
+          {#if roleErrors[mb.id]}
+            <p class="hr-alert" role="alert">{roleErrors[mb.id]}</p>
+          {/if}
         {:else}
           <p class="t-caption">{m.team_no_login()}</p>
         {/if}

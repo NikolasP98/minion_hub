@@ -119,6 +119,7 @@ import {
   settlePlanIfPaid,
   type ClientRef,
 } from './pos-accounts.service';
+import { paidLinesInTx } from './pos/accounts/plan-detail';
 import { createGrantsForTicketLine, reverseRedemptionInTx } from './pos-packages.service';
 import { expiryFrom, grantToday, toAmount, type PackageEdge } from './pos-accounts.logic';
 import {
@@ -159,8 +160,10 @@ import { plannedProductRowsInTx } from './scheduling-visit-products';
 import {
   assertLineBookingsInTx,
   clearSaleMarksInTx,
+  type SalePartItem,
   markedLineIdsInTx,
 } from './pos/sale-appointments';
+import { saleShortageMessage } from './pos/sale-shortage';
 import { validateTicketMoney } from './pos/ticket-money';
 export { computeTicketTotals } from './pos/ticket-money';
 import { lockGrantSources, lockPosIdentityShared } from './pos/lock-key';
@@ -899,6 +902,9 @@ export interface TicketLineInput {
   /** Instalment line: this line pays down `pos_payment_plans.id` (spec §3.4).
    *  The ticket still balances exactly — a plan is N fully-paid tickets. */
   planId?: string | null;
+  /** What the plan still owed when the line was added. A charge that finds
+   *  another balance is refused: the same part may already be paid. */
+  planRemaining?: number;
   /** This line is covered by a package session already drawn at booking time
    *  (`pos_package_redemptions.id`, spec §3.2). Such a line is priced at 0, as
    *  may any other line — a zero price is a valid value. */
@@ -1110,28 +1116,129 @@ async function bundleProductIds(
   return new Set(rows.map((r) => r.id));
 }
 
+/** What left stock with the sale for one line. `items` is empty when all of it did. */
+interface SaleLineIssue {
+  full: boolean;
+  items: SalePartItem[];
+  /** What did not leave, in both units. */
+  missing: (SalePartItem & { requested: number; itemName: string })[];
+}
+
+/** An aggregated issue in both units, per item. */
+async function issueQuantitiesInTx(tx: CoreTx, ctx: CoreCtx, issue: CreateIssueFromInvoiceLine[]) {
+  const ids = [...new Set(issue.map((l) => l.itemId))];
+  const items = ids.length
+    ? await tx
+        .select({
+          id: stkItems.id,
+          name: stkItems.name,
+          unitsPerStockUom: stkItems.unitsPerStockUom,
+        })
+        .from(stkItems)
+        .where(and(eq(stkItems.orgId, ctx.tenantId), inArray(stkItems.id, ids)))
+    : [];
+  return ids.map((itemId) => {
+    const item = items.find((i) => i.id === itemId);
+    const unitsPerStockUom = item?.unitsPerStockUom == null ? null : Number(item.unitsPerStockUom);
+    const qty = issue
+      .filter((l) => l.itemId === itemId)
+      .reduce(
+        (n, l) =>
+          n +
+          (l.qtyConsumption != null
+            ? consumptionToStockQty({ unitsPerStockUom }, l.qtyConsumption)
+            : l.qty),
+        0,
+      );
+    return {
+      itemId,
+      itemName: item?.name ?? itemId,
+      qty: round4(qty),
+      perStockUnit: unitsPerStockUom || 1,
+    };
+  });
+}
+
+/** Kept on the sale's movement: services whose appointment issues them, so nothing of them is in it.
+ *  One can lose that appointment later, and then looks like a line that issued at the sale. */
+function leftToVisits(
+  lines: readonly PosTicketLine[],
+  marked: ReadonlyMap<string, unknown>,
+): { leftToVisits?: string[] } {
+  const ids = lines
+    .filter((l) => l.kind === 'service' && l.bookingId && !marked.has(l.id))
+    .map((l) => l.id);
+  return ids.length ? { leftToVisits: ids } : {};
+}
+
+/**
+ * What a short sale deducted, divided over its lines: goods handed over at the counter first,
+ * then the services in line order. Every line that issues here is named, so one that issued
+ * nothing at the sale is not taken for the one that did.
+ */
+async function deductedPerLineInTx<T extends StockShortfallLine & { deducted: number }>(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  lines: readonly PosTicketLine[],
+  shortfalls: T[],
+): Promise<T[]> {
+  if (!shortfalls.length) return shortfalls;
+  if (lines.length === 1)
+    return shortfalls.map((s) => ({
+      ...s,
+      lines: { [lines[0]!.id]: { needed: s.requested, deducted: s.deducted } },
+    }));
+  const ordered = [...lines].sort(
+    (a, b) =>
+      Number(b.kind === 'product') - Number(a.kind === 'product') ||
+      a.lineNo - b.lineNo ||
+      a.id.localeCompare(b.id),
+  );
+  const needs: { id: string; need: Map<string, number> }[] = [];
+  for (const line of ordered) {
+    const own = await issueQuantitiesInTx(tx, ctx, await resolveIssueLinesTx(tx, ctx, [line]));
+    needs.push({ id: line.id, need: new Map(own.map((q) => [q.itemId, q.qty])) });
+  }
+  return shortfalls.map((s) => {
+    let left = s.deducted;
+    const byLine: NonNullable<StockShortfallLine['lines']> = {};
+    for (const { id, need } of needs) {
+      const wanted = need.get(s.itemId);
+      if (wanted === undefined) continue;
+      const got = Math.min(left, wanted);
+      byLine[id] = { needed: wanted, deducted: plainQty(got) };
+      left = plainQty(left - got);
+    }
+    return { ...s, lines: byLine };
+  });
+}
+
 /**
  * Did this sale line's recipe leave stock with the sale itself (spec 133 R6)?
- * A service line that is a package session or a bundle, whose sale's live
- * movement holds every stock item of its recipe. Re-derived from the movement,
- * not from the line's shape, so a line that was linked at submit (nothing
- * issued then) and later lost its appointment to a cancel is not mistaken.
+ * A service line that is a package session or a bundle; null when nothing of it
+ * left. Re-derived from the sale's live movement and what the sale recorded as
+ * short, not from the line's shape, so a line that was linked at submit (nothing
+ * issued then) and later lost its appointment to a cancel is not mistaken, even
+ * when goods of the same sale took the same supply (`leftToVisits`).
  */
 export async function lineIssuedAtSaleInTx(
   tx: CoreTx,
   ctx: CoreCtx,
-  ticket: { stockEntryId: string | null },
+  ticket: { stockEntryId: string | null; stockWarning: unknown },
   line: PosTicketLine,
-): Promise<boolean> {
+): Promise<SaleLineIssue | null> {
   if (line.kind !== 'service' || !line.finProductId || line.planId || !ticket.stockEntryId)
-    return false;
+    return null;
   if (!line.redemptionId && !(await bundleProductIds(tx, ctx, [line.finProductId])).size)
-    return false;
-  const recipe = await resolveIssueLinesTx(tx, ctx, [{ ...line, id: '', bookingId: null }]);
-  const items = new Set(recipe.map((r) => r.itemId));
-  if (!items.size) return false;
+    return null;
+  const recipe = await issueQuantitiesInTx(
+    tx,
+    ctx,
+    await resolveIssueLinesTx(tx, ctx, [{ ...line, id: '', bookingId: null }]),
+  );
+  if (!recipe.length) return null;
   const moved = await tx
-    .select({ itemId: stkLedger.itemId })
+    .select({ itemId: stkLedger.itemId, metadata: stkEntries.metadata })
     .from(stkLedger)
     .innerJoin(
       stkEntries,
@@ -1144,8 +1251,43 @@ export async function lineIssuedAtSaleInTx(
         eq(stkEntries.status, 'submitted'),
       ),
     );
+  const entry = moved[0]?.metadata as { leftToVisits?: string[] } | null | undefined;
+  if (entry?.leftToVisits?.includes(line.id)) return null;
   const out = new Set(moved.map((m) => m.itemId));
-  return [...items].every((i) => out.has(i));
+  const short = (ticket.stockWarning as StockWarning | null)?.items ?? [];
+  const parts = recipe.map(({ perStockUnit, qty: need, ...item }) => {
+    const s = short.find((x) => x.itemId === item.itemId);
+    const left = !s
+      ? out.has(item.itemId)
+        ? need
+        : 0
+      : // shortcut: a short sale from before `lines` has no split, so this line counts as
+        // having got what left. It can never deduct twice; drop once those sales are scheduled.
+        s.lines
+        ? Math.min(need, s.lines[line.id]?.deducted ?? 0)
+        : Math.min(need, s.deducted ?? 0);
+    return { ...item, requested: need, left, missing: plainQty(need - left), perStockUnit };
+  });
+  if (parts.every((p) => p.missing <= 0)) return { full: true, items: [], missing: [] };
+  if (parts.every((p) => p.left <= 0)) return null;
+  const inBoth = (qty: number, perStockUnit: number) => ({
+    qty,
+    qtyConsumption: round4(qty * perStockUnit),
+  });
+  return {
+    full: false,
+    items: parts
+      .filter((p) => p.left > 0)
+      .map((p) => ({ itemId: p.itemId, ...inBoth(p.left, p.perStockUnit) })),
+    missing: parts
+      .filter((p) => p.missing > 0)
+      .map((p) => ({
+        itemId: p.itemId,
+        itemName: p.itemName,
+        requested: p.requested,
+        ...inBoth(p.missing, p.perStockUnit),
+      })),
+  };
 }
 
 function resolveIssueLines(
@@ -1202,6 +1344,12 @@ async function resolveIssueLinesTx(
   };
   for (const l of lines) {
     if (!issuesAtSale(l) || !l.finProductId) continue;
+    // A short sale owns only the part its appointment recorded; the visit issues the rest.
+    const part = l.id ? marked.get(l.id) : null;
+    if (part) {
+      accumulate(consumptionQtyByItem, new Map(part.map((i) => [i.itemId, i.qtyConsumption])));
+      continue;
+    }
     const exploded = explodeLineForIssue(l.finProductId, Number(l.qty), lineModifiersOf(l), res);
     accumulate(stockQtyByItem, exploded.stockQtyByItem);
     accumulate(consumptionQtyByItem, exploded.consumptionQtyByItem);
@@ -1528,21 +1676,13 @@ async function postTicketStockBodyInTx(
   // transactions; the gate narrows that window for corrections but closing it
   // fully means moving the issue into the ticket-insert transaction.
   // Whatever is on the shelf leaves; the rest stays flagged on the sale (owner, 24 Dec 2026).
-  const { lines: coveredIssueLines, shortfalls } = await coverShortLinesInTx(
-    tx,
-    ctx.tenantId,
-    issueLines,
-    warehouseId,
-  );
+  const covered = await coverShortLinesInTx(tx, ctx.tenantId, issueLines, warehouseId);
+  const coveredIssueLines = covered.lines;
+  const shortfalls = await deductedPerLineInTx(tx, ctx, lines, covered.shortfalls);
   const shortfallWarning: StockWarning | null = shortfalls.length
     ? {
         code: 'negative_stock',
-        message: `sold below available stock: ${shortfalls
-          .map(
-            (s) =>
-              `${s.itemName} (${s.itemCode}): sold ${s.requested}, deducted ${s.deducted}, missing ${plainQty(s.requested - s.deducted)}`,
-          )
-          .join('; ')}`,
+        message: saleShortageMessage(shortfalls),
         items: shortfalls,
       }
     : null;
@@ -1565,7 +1705,10 @@ async function postTicketStockBodyInTx(
       note: ticket.humanId,
       submit: true,
       actor,
-      metadata: { ticketId },
+      metadata: {
+        ticketId,
+        ...leftToVisits(lines, await markedLineIdsInTx(tx, ctx.tenantId, lines)),
+      },
     });
     const { entry } = await submitEntryInTx(tx, ctx, guard, draft.id, actor);
     const stockWarning = shortfallWarning && { ...shortfallWarning, entryId: entry.id };
@@ -2078,7 +2221,8 @@ export async function applySaleVariantPlanInTx(
       ...plan.frozenOriginal.map((l) => ({ itemId: l.itemId, warehouseId: l.fromWarehouseId })),
       ...plan.newLines.map((l) => ({ itemId: l.itemId, warehouseId: l.fromWarehouseId })),
     ]);
-    await cancelEntryInTx(tx, ctx, guard, plan.liveEntryId, opts.actor, { bins });
+    const reversed = await cancelEntryInTx(tx, ctx, guard, plan.liveEntryId, opts.actor, { bins });
+    const { leftToVisits: left } = (reversed?.metadata ?? {}) as { leftToVisits?: string[] };
     if (!plan.newLines.length) {
       await stampTicketStockInTx(tx, ctx, ticket.id, { stockEntryId: null, stockWarning: null });
     } else {
@@ -2099,6 +2243,7 @@ export async function applySaleVariantPlanInTx(
             ticketId: ticket.id,
             correctionOf: plan.liveEntryId,
             correctionOperationKey: opts.operationKey,
+            ...(left ? { leftToVisits: left } : {}),
           },
           lines: plan.newLines.map((l) => ({
             itemId: l.itemId,
@@ -2237,11 +2382,13 @@ async function assertPlansUsable(ctx: CoreCtx, planIds: string[]): Promise<void>
 async function assertPlansUsableInTx(
   tx: CoreTx,
   orgId: string,
-  planIds: string[],
+  payments: ReadonlyMap<string, bigint>,
+  lines: readonly TicketLineInput[],
   identity: CanonicalWalletIdentity | null,
   currency: string,
-): Promise<void> {
-  if (!planIds.length) return;
+): Promise<string[]> {
+  const planIds = [...payments.keys()];
+  if (!planIds.length) return [];
   if (!identity) throw new PosError('plan payment needs an identified client', 'client_required');
   const rows = await tx
     .select({
@@ -2258,16 +2405,36 @@ async function assertPlansUsableInTx(
         walletOwnedPredicate(orgId, identity, posPaymentPlans),
       ),
     )
+    .orderBy(posPaymentPlans.id)
     .for('update');
   if (rows.length !== planIds.length) throw new PosError('plan not found', 'not_found');
+  const settled: string[] = [];
   for (const plan of rows) {
     const planCurrency = requirePosCurrency(plan.currency);
-    storedMinorNumber(storedMoneyMinor(plan.totalAmount, true));
+    const principal = storedMoneyMinor(plan.totalAmount, true);
     if (plan.status === 'cancelled') throw new PosError('plan is cancelled', 'plan_cancelled');
     if (plan.status === 'settled') throw new PosError('plan is settled', 'plan_settled');
     if (planCurrency !== currency)
       throw new PosError('plan currency does not match this sale', 'plan_currency_mismatch');
+    const paid = (await paidLinesInTx(tx, orgId, plan.id)).reduce(
+      (sum, line) => sum + storedMoneyMinor(line.total),
+      0n,
+    );
+    if (
+      lines.some(
+        (line) =>
+          line.planId?.toLowerCase() === plan.id &&
+          line.planRemaining !== undefined &&
+          moneyMinor(line.planRemaining) !== principal - paid,
+      )
+    )
+      throw new PosError('The plan balance changed. Review the sale.', 'plan_balance_changed');
+    const next = paid + (payments.get(plan.id) ?? 0n);
+    if (next > principal)
+      throw new PosError('This payment exceeds the remaining plan balance.', 'plan_overpayment');
+    if (next === principal) settled.push(plan.id);
   }
+  return settled;
 }
 
 /**
@@ -2505,7 +2672,7 @@ export async function submitTicket(
       expiryByProduct.set(productId, expiryFrom(today, spec.validityDays));
   }
   const planIds = [
-    ...new Set(input.lines.map((l) => l.planId).filter((v): v is string => Boolean(v))),
+    ...new Set(input.lines.flatMap((line) => (line.planId ? [line.planId.toLowerCase()] : []))),
   ];
   await assertPlansUsable(ctx, planIds);
   await assertRedemptionsUsable(ctx, [
@@ -2573,10 +2740,22 @@ export async function submitTicket(
       packages.size > 0;
     if (canonicalClient && walletMutation)
       await lockCanonicalWallet(tx, ctx.tenantId, canonicalClient, lockedSettings.currency);
-    await assertPlansUsableInTx(
+    // The first same-wallet checkout can commit while its retry waits for the
+    // wallet lock. Replay that receipt before re-checking the new balance.
+    if (clientTicketId && planIds.length && (await loadTicketRowInTx(tx, ctx, clientTicketId)))
+      return null;
+    const planPayments = new Map<string, bigint>();
+    for (const [index, line] of input.lines.entries()) {
+      if (!line.planId) continue;
+      const planId = line.planId.toLowerCase();
+      const total = moneyMinor(lockedMoney.lineTotals[index]);
+      planPayments.set(planId, (planPayments.get(planId) ?? 0n) + total);
+    }
+    const settledPlanIds = await assertPlansUsableInTx(
       tx,
       ctx.tenantId,
-      planIds,
+      planPayments,
+      input.lines,
       canonicalClient,
       lockedSettings.currency,
     );
@@ -2666,6 +2845,14 @@ export async function submitTicket(
       // contract, lineNo is.
       .returning({ id: posTicketLines.id, lineNo: posTicketLines.lineNo });
     const lineIdByNo = new Map(insertedLines.map((r) => [r.lineNo, r.id]));
+    if (settledPlanIds.length) {
+      await tx
+        .update(posPaymentPlans)
+        .set({ status: 'settled', settledAt: new Date() })
+        .where(
+          and(eq(posPaymentPlans.orgId, ctx.tenantId), inArray(posPaymentPlans.id, settledPlanIds)),
+        );
+    }
 
     // Back-link every drawn session to the line that bills it, in THIS
     // transaction — the atomic claim that stops one session being billed twice.
@@ -2771,7 +2958,7 @@ export async function submitTicket(
   // point (spec 2026-10-15 T2, `closeShift` → `emitShiftTickets`), which is
   // what lets an open shift's tickets take quick corrections. A customer who
   // needs the comprobante now gets it through `emitTicketNow`.
-  return { ticket, stockWarning: await afterTicketCommit(ctx, ticket.id, planIds, input.actor) };
+  return { ticket, stockWarning: await afterTicketCommit(ctx, ticket.id, input.actor) };
 }
 
 interface SubmitTicketResult {
@@ -2798,22 +2985,24 @@ async function replayedTicket(
 ): Promise<SubmitTicketResult> {
   // A ticket voided since its first answer comes back as it is now: void.
   if (ticket.status === 'void') return { ticket, stockWarning: null, replayed: true };
+  // Older checkouts could commit money before marking an installment plan settled.
+  // Keep their replay recovery while new checkouts settle in the money transaction.
   const lines = await withOrgCore(ctx, (tx) =>
     tx
       .select({ planId: posTicketLines.planId })
       .from(posTicketLines)
       .where(and(eq(posTicketLines.orgId, ctx.tenantId), eq(posTicketLines.ticketId, ticket.id))),
   );
-  const planIds = [...new Set(lines.map((l) => l.planId).filter((v): v is string => Boolean(v)))];
-  const stockWarning = await afterTicketCommit(ctx, ticket.id, planIds, actor);
+  const planIds = [...new Set(lines.flatMap((line) => (line.planId ? [line.planId] : [])))];
+  const stockWarning = await afterTicketCommit(ctx, ticket.id, actor, planIds);
   return { ticket, stockWarning, replayed: true };
 }
 
 async function afterTicketCommit(
   ctx: CoreCtx,
   ticketId: string,
-  planIds: string[],
   actor: Actor,
+  replayedPlanIds: string[] = [],
 ): Promise<StockWarning | null> {
   // ---- POST-COMMIT stock, fail-soft ----
   let stockWarning: StockWarning | null = null;
@@ -2830,11 +3019,7 @@ async function afterTicketCommit(
     };
   }
 
-  // ---- POST-COMMIT plan settlement, fail-soft ----
-  // Derived from the lines that just committed, so a failure here only leaves a
-  // fully-paid plan sitting at `open` until the next write recomputes it — it
-  // never un-takes the money.
-  for (const planId of planIds) {
+  for (const planId of replayedPlanIds) {
     try {
       await settlePlanIfPaid(ctx, planId);
     } catch (e) {

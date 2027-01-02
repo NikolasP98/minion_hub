@@ -190,6 +190,7 @@ export async function runPaymentPolicyTicketAttempt<T>(options: {
   recovery: PaymentPolicyRecovery;
   paymentPolicyRevision: string;
   submit: () => Promise<T>;
+  refreshPlanBalance?: () => Promise<unknown> | undefined;
 }): Promise<PaymentPolicyTicketAttempt<T>> {
   const attempt = options.recovery.captureAttempt();
   try {
@@ -215,6 +216,23 @@ export async function runPaymentPolicyTicketAttempt<T>(options: {
       options.recovery.releaseAttempt(attempt);
       if (admission === 'stale') return { status: 'rejected-stale', error };
       return { status: 'policy-changed' };
+    }
+    if (
+      options.refreshPlanBalance &&
+      error instanceof PosTicketRejected &&
+      (error.code === 'plan_overpayment' ||
+        error.code === 'plan_settled' ||
+        error.code === 'plan_balance_changed')
+    ) {
+      try {
+        await options.refreshPlanBalance();
+      } catch {
+        // A projection read failure does not change the rejected charge.
+      }
+      if (!options.recovery.isAttemptCurrent(attempt)) {
+        options.recovery.releaseAttempt(attempt);
+        return { status: 'rejected-stale', error };
+      }
     }
     options.recovery.releaseAttempt(attempt);
     return { status: 'rejected', error };

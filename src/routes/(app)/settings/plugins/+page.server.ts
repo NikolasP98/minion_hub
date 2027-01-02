@@ -1,5 +1,5 @@
 import type { PageServerLoad } from './$types';
-import { pluginsUiList, getGatewayHttpUrl } from '$lib/server/gateway-rpc';
+import { pluginsUiList, resolveOrgGatewayRpc, toHttpUrl } from '$lib/server/gateway-rpc';
 import { requireOrgCapability } from '$server/services/rbac.service';
 import type { PluginUiManifestOccupant } from '$lib/plugins/plugin-types';
 
@@ -21,10 +21,14 @@ export const load: PageServerLoad = async ({ url, locals }) => {
   // against the acting user's org. The hub→gateway connection uses an admin
   // token with no org claim, so pass the org explicitly.
   const orgId = locals.orgId ?? locals.tenantCtx?.tenantId ?? undefined;
+  let gatewayId: string | null = null;
   try {
-    const [all, baseUrl] = await Promise.all([pluginsUiList(undefined, orgId), getGatewayHttpUrl()]);
+    if (!orgId) throw new Error('No active organization.');
+    const gateway = await resolveOrgGatewayRpc(orgId);
+    const all = await pluginsUiList(undefined, orgId, gateway);
     entries = all.filter((entry) => entry.slot === 'settings.plugins');
-    gatewayBaseUrl = baseUrl;
+    gatewayBaseUrl = toHttpUrl(gateway.url).replace(/\/+$/, '');
+    gatewayId = gateway.gatewayId;
   } catch (err) {
     errorMessage = err instanceof Error ? err.message : String(err);
     errorKind = classifyError(errorMessage);
@@ -33,6 +37,8 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 
   return {
     entries,
+    orgId,
+    gatewayId,
     gatewayBaseUrl,
     error: errorMessage,
     errorKind,

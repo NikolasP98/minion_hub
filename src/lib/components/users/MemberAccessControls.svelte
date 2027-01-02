@@ -4,7 +4,7 @@
   // member-role mutations; the parent owns the list it patches via `onChange`.
   import { invalidate } from '$app/navigation';
   import { jsonMutation } from '$lib/api/json-mutation';
-  import { isMemberSessionError } from '$lib/api/member-access';
+  import { isMemberRoleNeededError, isMemberSessionError } from '$lib/api/member-access';
   import * as m from '$lib/paraglide/messages';
   import { Button, Popover, iconSizes } from '$lib/components/ui';
   import { X, Plus } from 'lucide-svelte';
@@ -50,9 +50,11 @@
       if (!isMemberSessionError(cause)) {
         onChange(prev);
         onError(
-          adding
-            ? m.users_errorAddRole({ status: 'unknown' })
-            : m.users_errorRemoveRole({ status: 'unknown' }),
+          isMemberRoleNeededError(cause)
+            ? cause.message
+            : adding
+              ? m.users_errorAddRole({ status: 'unknown' })
+              : m.users_errorRemoveRole({ status: 'unknown' }),
         );
         return;
       }

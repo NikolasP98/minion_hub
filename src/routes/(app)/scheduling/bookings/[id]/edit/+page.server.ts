@@ -43,6 +43,7 @@ export const load: PageServerLoad = async ({ locals, params }) => {
         kindId: booking.kindId,
         crmContactId: booking.crmContactId,
         partyId: booking.partyId,
+        hasPaymentPlan: booking.paymentPlanId != null,
         attendeeName: booking.attendeeName,
         attendeeEmail: booking.attendeeEmail,
         attendeePhone: booking.attendeePhone,

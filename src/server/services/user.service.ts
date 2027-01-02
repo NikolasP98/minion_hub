@@ -1,6 +1,7 @@
 import { getCoreDb, getOrgTransactionDb } from '$server/db/pg-client';
 import { endMemberSessions } from '$server/auth/end-member-sessions';
 import { cancelPulseForOwnerTx } from './pulse-dispatch.store';
+import { error as httpError } from '@sveltejs/kit';
 import { sql as pulseSql } from 'drizzle-orm';
 import type { TenantContext } from './base';
 import { supabaseAdmin } from '$server/supabase';
@@ -197,29 +198,68 @@ export async function updateUserRole(_ctx: TenantContext, userId: string, role: 
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Remove local-model memberships under the caller's organization policy locks. */
-async function protectNewModelMembershipRemoval(
+/** Refuse to remove the last owner while other members stay behind; the last member may leave. */
+async function keepLegacyOwner(
+  tx: Parameters<typeof cancelPulseForOwnerTx>[0],
+  userId: string,
+  orgId: string,
+) {
+  const { countsAsOwner } = await import('./rbac.service');
+  const members = await tx.execute<
+    { profile_id: string; role: string | null; keys: string[] } & Record<string, unknown>
+  >(pulseSql`
+    select m.profile_id::text,m.role,to_jsonb(array(
+        select r.role_key from member_roles r where r.org_id=m.organization_id and r.profile_id=m.profile_id
+      )) as keys
+    from organization_members m join profiles p on p.id=m.profile_id
+    where m.organization_id=${orgId}::uuid
+      and (m.profile_id=${userId}::uuid or not coalesce((to_jsonb(p)->>'deletion_pending')::boolean,false))`);
+  const isOwner = (row: (typeof members)[number]) => countsAsOwner(row.keys, row.role, 'legacy');
+  const others = members.filter((row) => row.profile_id !== userId.toLowerCase());
+  if (
+    others.length > 0 &&
+    !others.some(isOwner) &&
+    members.some((row) => row.profile_id === userId.toLowerCase() && isOwner(row))
+  )
+    throw httpError(400, "Cannot remove the organization's last owner.");
+}
+
+async function clearTeamRoles(
+  tx: Parameters<typeof cancelPulseForOwnerTx>[0],
+  userId: string,
+  orgId: string,
+) {
+  await tx.execute(
+    pulseSql`delete from member_roles where org_id=${orgId}::uuid and profile_id=${userId}::uuid`,
+  );
+}
+
+/** Remove memberships under the caller's organization policy locks. */
+async function removeMemberships(
   tx: Parameters<typeof cancelPulseForOwnerTx>[0],
   userId: string,
   orgIds: readonly string[],
   actorProfileId?: string | null,
 ) {
-  const legacyIds: string[] = [];
   let removed = false;
   const { assertOrganizationAccessRecoverableDrizzle } = await import('./section-access.service');
   for (const orgId of [...orgIds].sort()) {
     const [org] = await tx.execute<{ model: string } & Record<string, unknown>>(pulseSql`
       select to_jsonb(o)->>'role_model' as model from organizations o where id=${orgId}::uuid for share`);
     if (org?.model !== 'organization') {
-      legacyIds.push(orgId);
+      await keepLegacyOwner(tx, userId, orgId);
+      // The membership and its Team roles end in one step.
+      await clearTeamRoles(tx, userId, orgId);
+      const deleted = await tx.execute(
+        pulseSql`delete from organization_members where organization_id=${orgId}::uuid and profile_id=${userId}::uuid returning profile_id`,
+      );
+      removed ||= deleted.length > 0;
       continue;
     }
     const oldRoles = await tx.execute<{ role_key: string } & Record<string, unknown>>(
       pulseSql`select role_key from member_roles where org_id=${orgId}::uuid and profile_id=${userId}::uuid`,
     );
-    await tx.execute(
-      pulseSql`delete from member_roles where org_id=${orgId}::uuid and profile_id=${userId}::uuid`,
-    );
+    await clearTeamRoles(tx, userId, orgId);
     const deleted = await tx.execute(
       pulseSql`delete from organization_members where organization_id=${orgId}::uuid and profile_id=${userId}::uuid returning profile_id`,
     );
@@ -229,7 +269,7 @@ async function protectNewModelMembershipRemoval(
       values(${orgId},'member',${userId}::uuid,${actorProfileId ?? null}::uuid,'membership_remove',
       ${JSON.stringify([{ field: 'roles', old: oldRoles.map((r) => r.role_key), new: [] }])}::jsonb)`);
   }
-  return { legacyIds, removed };
+  return removed;
 }
 
 /** Delete the Supabase auth identity and all of its organization memberships. */
@@ -255,7 +295,7 @@ export async function deleteUser(
     // Policy readers hold org112 before FOR SHARE on member profiles.
     for (const row of memberships) await lockNavigationPolicy(tx, row.organization_id);
     await tx.execute(pulseSql`update profiles set deletion_pending=true where id=${userId}::uuid`);
-    await protectNewModelMembershipRemoval(
+    await removeMemberships(
       tx,
       userId,
       memberships.map((r) => r.organization_id),
@@ -354,28 +394,9 @@ export async function updateUserOrganizations(
     const { lockNavigationPolicy } = await import('./nav-policy-lock');
     for (const orgId of [...toRemove, ...toAdd].sort()) await lockNavigationPolicy(tx, orgId);
 
-    const { legacyIds, removed } = await protectNewModelMembershipRemoval(
-      tx,
-      userId,
-      toRemove,
-      actorProfileId,
-    );
+    const removed = await removeMemberships(tx, userId, toRemove, actorProfileId);
     for (const tenantId of toRemove)
       await cancelPulseForOwnerTx(tx, { tenantId, profileId: userId });
-
-    let legacyRemoved = false;
-    if (legacyIds.length > 0) {
-      const legacyOrgIds = pulseSql.join(
-        legacyIds.map((id) => pulseSql`${id}::uuid`),
-        pulseSql`, `,
-      );
-      const deleted = await tx.execute(pulseSql`
-        delete from organization_members
-        where profile_id=${userId}::uuid and organization_id in (${legacyOrgIds})
-        returning profile_id
-      `);
-      legacyRemoved = deleted.length > 0;
-    }
 
     if (toAdd.length > 0) {
       const [target] = await tx.execute<{ pending: boolean } & Record<string, unknown>>(
@@ -383,6 +404,8 @@ export async function updateUserOrganizations(
       );
       if (!target || target.pending) throw new Error('Account is being deleted');
       for (const orgId of toAdd) {
+        // A new membership starts without Team roles (same rule as `admit`).
+        await clearTeamRoles(tx, userId, orgId);
         const [org] = await tx.execute<
           { model: string; default_role_key: string; status: string } & Record<string, unknown>
         >(pulseSql`
@@ -418,7 +441,7 @@ export async function updateUserOrganizations(
         }
       }
     }
-    return removed || legacyRemoved;
+    return removed;
   });
   if (removed && userId.toLowerCase() !== actorProfileId?.toLowerCase()) {
     await endMemberSessions(userId);

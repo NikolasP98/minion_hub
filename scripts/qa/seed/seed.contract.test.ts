@@ -30,6 +30,7 @@ import {
   userId,
 } from './tenancy';
 import { registerBuiltToolsServerWrites } from './built-tools-server-writes.contract';
+import { registerSharedMailboxServerWrites } from './shared-mailbox-server-writes.contract';
 
 const dbUrl = testDatabaseUrl();
 const MATRIX_BY_ID = matrixById();
@@ -461,3 +462,4 @@ describe.skipIf(!dbUrl)('QA seed matrix contract', () => {
 });
 
 registerBuiltToolsServerWrites();
+registerSharedMailboxServerWrites();

@@ -1,9 +1,10 @@
+import { GATEWAY_TARGET_RELOAD, matchesGatewayTarget } from '$lib/dev-gateway-selection';
 import type { RequestHandler } from '@sveltejs/kit';
 import { json } from '@sveltejs/kit';
 import { getCoreCtx } from '$server/auth/core-ctx';
 import { setPluginDisabledForOrg } from '$server/services/org-config-sync.service';
 import { requireOrgCapability } from '$server/services/rbac.service';
-import { resolveOrgGatewayRpc } from '$lib/server/gateway-rpc';
+import { findOrgGatewayRpc } from '$lib/server/gateway-rpc';
 
 export const POST: RequestHandler = async ({ locals, params, request }) => {
   // `plugins.org.set` below runs with the org gateway's operator token, so the
@@ -19,18 +20,24 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
   const ctx = await getCoreCtx(locals);
   if (!ctx) return json({ error: 'no active organization' }, { status: 400 });
   const orgId = ctx.tenantId;
-  let body: { enabled?: boolean } = {};
+  let body: { enabled?: boolean; orgId?: unknown; gatewayId?: unknown } = {};
   try {
     body = await request.json();
   } catch {
     return json({ error: 'invalid json body' }, { status: 400 });
   }
-  if (typeof body.enabled !== 'boolean') {
+  if (typeof body?.enabled !== 'boolean') {
     return json({ error: 'enabled boolean required' }, { status: 400 });
   }
 
+  if (body.orgId !== orgId || typeof body.gatewayId !== 'string' || !body.gatewayId) {
+    return json({ error: GATEWAY_TARGET_RELOAD }, { status: 409 });
+  }
   try {
-    const gateway = await resolveOrgGatewayRpc(orgId);
+    const gateway = await findOrgGatewayRpc(orgId);
+    if (!gateway || !matchesGatewayTarget(body, orgId, gateway.gatewayId)) {
+      return json({ error: GATEWAY_TARGET_RELOAD }, { status: 409 });
+    }
     // DB is the source of truth (org-scope → DB). Write first, RLS-scoped to this
     // org. `disabled` is the inverse of `enabled`.
     await setPluginDisabledForOrg(ctx, gateway.gatewayId, pluginId, !body.enabled);

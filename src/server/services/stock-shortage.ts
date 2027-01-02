@@ -21,9 +21,12 @@ export interface StockShortfallLine {
   requested: number;
   /** What can leave: cut to 4 places, never below 0. */
   available: number;
-  /** What the sale took, set once its stock posted. A stored warning without it
+  /** What the sale took, and its visits since. A stored warning without it
    *  predates partial deduction: nothing of the item left. */
   deducted?: number;
+  /** Per sale line that asked for the item at the sale: what it got then, and what its visits took
+   *  since (`cleared`, see `pos/sale-shortage`). Absent on sales from before this split. */
+  lines?: Record<string, { needed: number; deducted: number; cleared?: number }>;
 }
 
 /** Without float noise (3 - 1.9999), and without rounding a small amount to 0. */
@@ -156,7 +159,8 @@ export async function coverShortLinesInTx(
  * read it as `ShortageItem`s; the item id is only for the server (`publicShortageItems`).
  */
 export interface BookingShortage {
-  items: (ShortageItem & { itemId: string })[];
+  /** `returned`: of `missing`, what a voided sale had taken and gave back. */
+  items: (ShortageItem & { itemId: string; returned?: number })[];
   /** A person closed it. It stays on record, so no repeat can deduct the rest later. */
   closedAt?: string;
   closedBy?: string | null;
@@ -172,7 +176,7 @@ export interface ShortageItem {
 }
 
 export const publicShortageItems = (items: BookingShortage['items']): ShortageItem[] =>
-  items.map(({ itemId: _id, ...item }) => item);
+  items.map(({ itemId: _id, returned: _returned, ...item }) => item);
 
 /** "Vial: needs 3 mL, 2 mL left. 2 mL deducted, 1 mL missing." */
 export const shortageMessage = (items: readonly ShortageItem[]) =>
@@ -217,6 +221,8 @@ export function withoutStockMarks<T extends { metadata: unknown }>(booking: T): 
   const {
     stockShortage: _shortage,
     stockIssueCancelled: _cancelled,
+    issuedInPartAtSale: _part,
+    saleShortageCleared: _cleared,
     ...metadata
   } = (booking.metadata ?? {}) as Record<string, unknown>;
   return { ...booking, metadata: booking.metadata && metadata };
@@ -319,6 +325,60 @@ export async function flagBookingShortageInTx(
   const shortage = { items: await shortageItemsInTx(tx, orgId, shortfalls) };
   await writeShortageInTx(tx, orgId, bookingId, shortage);
   return shortage;
+}
+
+/**
+ * The sale that had carried part of a COMPLETED appointment's supplies was voided, so that part is
+ * back on the shelf although the service used it: it joins what the appointment is missing.
+ */
+export async function addBookingShortageInTx(
+  tx: CoreTx,
+  orgId: string,
+  bookingId: string,
+  returned: readonly { itemId: string; qty: number }[],
+): Promise<void> {
+  const names = await tx
+    .select({ id: stkItems.id, name: stkItems.name })
+    .from(stkItems)
+    .where(
+      and(
+        eq(stkItems.orgId, orgId),
+        inArray(
+          stkItems.id,
+          returned.map((r) => r.itemId),
+        ),
+      ),
+    );
+  const added = await shortageItemsInTx(
+    tx,
+    orgId,
+    returned.map((r) => ({
+      itemId: r.itemId,
+      itemName: names.find((n) => n.id === r.itemId)?.name ?? r.itemId,
+      itemCode: '',
+      requested: r.qty,
+      available: 0,
+    })),
+  );
+  const { shortage } = await readBookingStockMarksInTx(tx, orgId, bookingId);
+  // A closed shortage was settled by a person; only what came back since is open.
+  const open = shortage && !shortage.closedAt ? shortage.items : [];
+  const items = [
+    ...open.map((i) => {
+      const more = added.find((a) => a.itemId === i.itemId)?.missing;
+      if (!more) return i;
+      return {
+        ...i,
+        needed: plainQty(i.needed + more),
+        missing: plainQty(i.missing + more),
+        returned: plainQty((i.returned ?? 0) + more),
+      };
+    }),
+    ...added
+      .filter((a) => !open.some((i) => i.itemId === a.itemId))
+      .map((a) => ({ ...a, returned: a.missing })),
+  ];
+  if (items.length) await writeShortageInTx(tx, orgId, bookingId, { items });
 }
 
 export async function clearBookingShortageInTx(

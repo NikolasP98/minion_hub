@@ -16,8 +16,11 @@ import {
   applyBookingServiceCorrection,
   previewBookingServiceCorrection,
 } from './booking-service-correction.service';
-import { applyExternalLock, grantUnlock } from './record-locks.service';
-import { canEditBookingServiceCorrectionWindow } from './pos/settings';
+import { applyExternalLock, grantUnlock, isOrgOwner, setLockPolicy } from './record-locks.service';
+import {
+  canEditBookingServiceCorrectionWindow,
+  setPosBookingServiceCorrectionWindow,
+} from './pos/settings';
 import { parseHookBody } from './record-locks.logic';
 import {
   applyStockCorrection,
@@ -193,6 +196,21 @@ describe('stock corrections against PostgreSQL', () => {
       ),
       'member may not edit the correction window',
     ).toBe(false);
+    // The role given in Team decides.
+    for (const [joinedAs, team, allowed] of [
+      ['member', 'admin', true],
+      ['owner', 'manager', false],
+    ] as const) {
+      const person = await addProfile(wd.org, joinedAs);
+      await owner`insert into member_roles(org_id,profile_id,role_key) values (${wd.org},${person},${team})`;
+      const as = ctxFor(wd.org, person);
+      expect(await canEditBookingServiceCorrectionWindow(as), `${joinedAs}, now ${team}`).toBe(
+        allowed,
+      );
+      const save = setPosBookingServiceCorrectionWindow(as, 48);
+      if (allowed) expect(await save).toMatchObject({ serviceCorrectionWindowHours: 48 });
+      else await expect(save).rejects.toMatchObject({ code: 'forbidden' });
+    }
   });
 
   it('charges a spec 149 checkout switch once without issuing its appointment stock at the till', async () => {
@@ -543,10 +561,11 @@ describe('stock corrections against PostgreSQL', () => {
     await owner.unsafe(
       `update public.org_lock_policy set days_enabled=false where org_id='${wd.org}'`,
     );
+    // Before this month in Lima: in UTC the month starts five hours earlier.
     const pastMonth = async (qty: number) => {
       const id = await receipt(qty);
       await owner.unsafe(
-        `update public.stk_entries set posted_at = date_trunc('month', now()) - interval '10 days' where id='${id}'`,
+        `update public.stk_entries set posted_at = (date_trunc('month', now() at time zone 'America/Lima') - interval '10 days') at time zone 'America/Lima' where id='${id}'`,
       );
       return id;
     };
@@ -1641,6 +1660,43 @@ describe('stock corrections against PostgreSQL', () => {
     ).not.toContain('owner_required');
     expect(await refusal(run(mgrCtx, request('10', '3')))).toBe('forbidden');
     expect(await bin(wd.org, fresh)).toBe('10');
+    // The owner role given in Team decides, not how the person joined.
+    const valued = randomUUID();
+    await owner`insert into public.stk_items(id,org_id,code,name) values (${valued},${wd.org},'V','V')`;
+    const valuedId = await receipt(valued, 10, 2);
+    const [valuedLine] =
+      await owner`select id from public.stk_entry_lines where entry_id=${valuedId}`;
+    const [base] = request('10', '3').replacement.lines;
+    const revalue = {
+      ...request('10', '3'),
+      sourceId: valuedId,
+      replacement: {
+        lines: [{ ...base!, originalLineId: valuedLine.id as string, itemId: valued }],
+      },
+    };
+    for (const [joinedAs, team, isOwner] of [
+      ['owner', 'admin', false],
+      ['member', 'owner', true],
+    ] as const) {
+      const who = `${joinedAs}, now ${team}`;
+      const person = await addProfile(wd.org, joinedAs);
+      await owner`insert into public.member_roles(org_id,profile_id,role_key) values (${wd.org},${person},${team})`;
+      const as = ctxFor(wd.org, person);
+      expect((await previewStockCorrection(as, revalue, 'typo')).eligible, who).toBe(isOwner);
+      expect(await isOrgOwner(as), who).toBe(isOwner);
+      const policy = setLockPolicy(
+        as,
+        { month: true, days: null, webhook: false },
+        { kind: 'person', id: person, name: who },
+      );
+      if (isOwner) {
+        expect(await run(as, revalue)).toMatchObject({ outcome: 'applied' });
+        expect(await policy).toMatchObject({ month: true });
+      } else {
+        await expect(policy).rejects.toMatchObject({ code: 'owner_required' });
+        expect(await refusal(run(as, revalue))).toBe('forbidden');
+      }
+    }
     // Locked current month: refused with zero effects.
     await owner.unsafe(
       `insert into public.pos_period_locks(org_id,period) values ('${wd.org}', to_char(now() at time zone 'America/Lima','YYYY-MM'))`,

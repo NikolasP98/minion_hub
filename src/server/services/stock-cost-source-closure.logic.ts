@@ -1,5 +1,11 @@
 import { type DraftBasis, DraftError } from './stock-cost-restatement-draft.logic';
-import { type StockDecimal, stockDecimal as d } from './stock-exact-decimal';
+import {
+  asLegacy,
+  legacyDecimal,
+  type StockDecimal,
+  stockDecimal as d,
+} from './stock-exact-decimal';
+import { EPS } from './stock.logic';
 
 type Entry = DraftBasis['entries'][number];
 type Item = DraftBasis['items'][number];
@@ -12,6 +18,17 @@ type Leg = { line: Line; wh: string; qty: StockDecimal };
 export function supported(test: unknown): asserts test {
   if (!test) throw new DraftError('unsupported_history');
 }
+
+// Posting accepts a balance down to -EPS (wouldGoNegative) and counts up to EPS as empty.
+const emptyQty = legacyDecimal(EPS)!;
+export const notNegativeQty = (qty: StockDecimal) => qty.plus(emptyQty).sign >= 0;
+export const isEmptyQty = (qty: StockDecimal) => qty.abs().compare(emptyQty) <= 0;
+
+/** `after` is the exact sum, or precisely what the float writer stored for it: 0.3 - 0.1 is kept
+ *  as 0.19999999999999998. */
+export const quantityCarries = (before: StockDecimal, delta: StockDecimal, after: StockDecimal) =>
+  before.plus(delta).compare(after) === 0 ||
+  legacyDecimal(asLegacy(before) + asLegacy(delta))?.compare(after) === 0;
 
 // Date alone truncates the microseconds that disambiguate adjacent PG events.
 export function stockCostInstant(value: string) {
@@ -102,10 +119,10 @@ function physicalRows(batch: Batch | undefined) {
     const value = d(row.value_delta);
     const earlier = endingQty.get(key);
     supported(
-      after.sign >= 0 &&
-        before.sign >= 0 &&
+      notNegativeQty(after) &&
+        notNegativeQty(before) &&
         d(row.valuation_rate).sign >= 0 &&
-        (!earlier || earlier.compare(before) === 0),
+        (!earlier || quantityCarries(earlier, delta, after)),
     );
     if (delta.sign !== 0) physical.push(row);
     else {
