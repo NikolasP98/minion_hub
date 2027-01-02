@@ -908,9 +908,10 @@ export const NATIVE_POSTGRES_MANIFEST = {
   'qa-native': [
     {
       file: 'src/server/services/stock-work-recovery.sql.integration.test.ts',
-      minimumAssertions: 74,
+      minimumAssertions: 75,
       requiredBehaviors: [
         'till and sales balances caps combined installment lines and serializes competing payments while replaying the winning ticket',
+        'till and sales balances takes an installment once when two tabs charge the same part',
         'till and sales balances checks the client before linking a plan and accepts a contact alias for the same party',
         'till and sales balances links an identified client’s plan to a walk-in visit',
         'till and sales balances unlinks a plan when its appointment moves to another client',

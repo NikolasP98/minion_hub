@@ -44,6 +44,7 @@ const STATUS_BY_CODE: Record<string, number> = {
   redemption_already_billed: 409,
   plan_settled: 409,
   plan_overpayment: 409,
+  plan_balance_changed: 409,
   plan_cancelled: 409,
   plan_currency_mismatch: 409,
   // the line exists, another booking already claimed it
