@@ -1,13 +1,18 @@
 import { error } from '@sveltejs/kit';
+import { normalizeInternalHref } from '$lib/utils/internal-href';
 import { and, desc, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
-import { appNotifications, appNotificationReads } from '$server/db/pg-inbox-schema';
+import {
+  appNotifications,
+  appNotificationReads,
+  type AppNotification,
+} from '$server/db/pg-inbox-schema';
 import { isSusiiEnabled, lockFinanceImport } from '$server/services/finance-availability';
 import { listOrgCapabilityKeys } from '$server/services/rbac.service';
 import type { CoreCtx } from '$server/auth/core-ctx';
 
-export type NotificationScope = 'global' | 'org' | 'role' | 'user';
-export type NotificationSeverity = 'info' | 'warning' | 'critical';
+export type NotificationScope = AppNotification['scope'];
+export type NotificationSeverity = AppNotification['severity'];
 
 export interface FeedItem {
   id: string;
@@ -24,7 +29,7 @@ export interface FeedItem {
 }
 
 export interface Draft {
-  scope: NotificationScope;
+  scope: Exclude<NotificationScope, 'global'>;
   orgId?: string | null;
   capability?: string | null;
   profileId?: string | null;
@@ -120,7 +125,7 @@ export async function listFeed(
     const page = rows.slice(0, limit);
     const nextCursor = rows.length > limit ? page[page.length - 1].createdAt.toISOString() : null;
     return {
-      items: page as unknown as FeedItem[],
+      items: page.map((row) => ({ ...row, href: normalizeInternalHref(row.href) })),
       nextCursor,
     };
   });
@@ -201,7 +206,10 @@ export async function markRead(ctx: CoreCtx, notificationId: string): Promise<st
       .limit(1);
     if (!clicked) throw error(404, 'Notification not found');
 
-    const sameTarget = clicked.href !== null ? eq(a.href, clicked.href) : eq(a.id, clicked.id);
+    const sameTarget =
+      clicked.href !== null && normalizeInternalHref(clicked.href) !== null
+        ? eq(a.href, clicked.href)
+        : eq(a.id, clicked.id);
     const toMark = await tx
       .select({ id: a.id })
       .from(a)
@@ -255,7 +263,9 @@ export async function readAll(ctx: CoreCtx): Promise<number> {
   });
 }
 
-function draftRow(draft: Draft) {
+type NotificationDraft = Omit<Draft, 'scope'> & { scope: NotificationScope };
+
+function draftRow(draft: NotificationDraft) {
   return {
     scope: draft.scope,
     orgId: draft.orgId ?? null,
@@ -265,7 +275,7 @@ function draftRow(draft: Draft) {
     severity: draft.severity ?? 'info',
     title: draft.title,
     body: draft.body ?? null,
-    href: draft.href ?? null,
+    href: normalizeInternalHref(draft.href ?? null),
     subjectType: draft.subjectType ?? null,
     subjectId: draft.subjectId ?? null,
     dedupeKey: draft.dedupeKey ?? null,
@@ -309,34 +319,35 @@ export async function insertNotifications(ctx: CoreCtx, drafts: Draft[]): Promis
   });
 }
 
-/** Producer API: insert-or-skip on the dedupe key, returning the row's id
- *  either way (the existing id on a conflict). `ctx.tenantId` scopes the
- *  insert's RLS check for org/role/user drafts; global drafts (orgId
- *  undefined) still run inside an org-scoped txn (any org works — RLS allows
- *  org_id is null regardless of the active GUC). */
-export async function upsertNotification(ctx: CoreCtx, draft: Draft): Promise<string> {
-  return withOrgCore(ctx, async (tx) => {
-    const [inserted] = await tx
-      .insert(a)
-      .values(draftRow(draft))
-      // `app_notifications_dedupe_key_uniq` is a PARTIAL unique index (`where
-      // dedupe_key is not null`) — Postgres only infers a partial index for
-      // ON CONFLICT when the target's WHERE matches the index predicate
-      // exactly; a bare `target` alone 500s with "no unique or exclusion
-      // constraint matching the ON CONFLICT specification" (found via the QA
-      // stack run, see PR). Mirrored in scripts/qa/seed/inbox.ts.
-      .onConflictDoNothing({ target: a.dedupeKey, where: sql`${a.dedupeKey} is not null` })
-      .returning({ id: a.id });
-    if (inserted) return inserted.id;
-    if (!draft.dedupeKey) throw error(500, 'upsertNotification conflict without a dedupe key');
-    const [existing] = await tx
-      .select({ id: a.id })
-      .from(a)
-      .where(eq(a.dedupeKey, draft.dedupeKey))
-      .limit(1);
-    if (!existing) throw error(500, 'upsertNotification lost its conflicting row');
-    return existing.id;
-  });
+async function insertOrGetNotification(tx: CoreTx, draft: NotificationDraft): Promise<string> {
+  const [inserted] = await tx
+    .insert(a)
+    .values(draftRow(draft))
+    // The conflict target must match the partial dedupe index predicate.
+    .onConflictDoNothing({ target: a.dedupeKey, where: sql`${a.dedupeKey} is not null` })
+    .returning({ id: a.id });
+  if (inserted) return inserted.id;
+  if (!draft.dedupeKey) throw error(500, 'upsertNotification conflict without a dedupe key');
+  const [existing] = await tx
+    .select({ id: a.id })
+    .from(a)
+    .where(and(eq(a.dedupeKey, draft.dedupeKey), eq(a.scope, draft.scope)))
+    .limit(1);
+  if (!existing) throw error(500, 'upsertNotification lost its conflicting row');
+  return existing.id;
+}
+
+/** Organization producer API. Retries with the same dedupe key return the existing id. */
+export function upsertNotification(ctx: CoreCtx, draft: Draft): Promise<string> {
+  return withOrgCore(ctx, (tx) => insertOrGetNotification(tx, draft));
+}
+
+/** Global publishing uses the trusted server transaction that owns the originating write. */
+export function upsertGlobalNotification(
+  tx: CoreTx,
+  draft: Omit<Draft, 'scope' | 'orgId' | 'capability' | 'profileId'>,
+): Promise<string> {
+  return insertOrGetNotification(tx, { ...draft, scope: 'global' });
 }
 
 /** Producer API: resolve every unresolved row for the given dedupe keys
@@ -347,7 +358,7 @@ export async function resolveByKeys(ctx: CoreCtx, keys: string[]): Promise<numbe
     const rows = await tx
       .update(a)
       .set({ resolvedAt: new Date() })
-      .where(and(inArray(a.dedupeKey, keys), isNull(a.resolvedAt)))
+      .where(and(eq(a.orgId, ctx.tenantId), inArray(a.dedupeKey, keys), isNull(a.resolvedAt)))
       .returning({ id: a.id });
     return rows.length;
   });
