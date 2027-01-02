@@ -15,7 +15,11 @@ import { moneyMinor, storedMoneyMinor, storedMinorNumber } from './pos/money';
 import { requireGrantSourceCurrencies } from './pos/grant-money';
 import { getFinSettings } from './finance.service';
 import type { ClientRef } from './pos-accounts.service';
-import { resolveWalletIdentity, walletOwnedPredicate } from './pos/wallet-identity';
+import {
+  resolvePersistedWalletLockOwner,
+  resolveWalletIdentity,
+  walletOwnedPredicate,
+} from './pos/wallet-identity';
 import {
   allocateGrants,
   grantStatus,
@@ -79,7 +83,12 @@ export interface CreateGrantsInput {
 
 export interface RedeemInput {
   grantId: string;
-  bookingId?: string | null;
+  booking?: {
+    id: string;
+    productId: string | null;
+    partyId: string | null;
+    crmContactId: string | null;
+  };
   ticketId?: string | null;
   ticketLineId?: string | null;
   actor?: Actor;
@@ -297,8 +306,25 @@ export async function redeemSessionInTx(
   input: RedeemInput,
   today: string,
 ): Promise<PosPackageRedemption> {
+  const bookingClient = input.booking
+    ? await resolveWalletIdentity(
+        tx,
+        orgId,
+        input.booking.partyId
+          ? { partyId: input.booking.partyId }
+          : { crmContactId: input.booking.crmContactId },
+      )
+    : null;
   const grant = await loadGrantInTx(tx, orgId, input.grantId, true);
   if (!grant) throw new PosError('grant not found', 'not_found');
+  if (input.booking && bookingClient) {
+    const grantClient = await resolvePersistedWalletLockOwner(tx, orgId, grant, { lock: false });
+    if (
+      input.booking.productId !== grant.serviceProductId ||
+      bookingClient.clientKey !== grantClient.clientKey
+    )
+      throw new PosError('Grant does not cover this appointment.', 'package_booking_mismatch');
+  }
   const used = (await usedByGrantInTx(tx, orgId, [grant.id])).get(grant.id) ?? 0;
   const status = grantStatus(
     { sessionsTotal: grant.sessionsTotal, used, expiresAt: grant.expiresAt, status: grant.status },
@@ -313,7 +339,7 @@ export async function redeemSessionInTx(
     .values({
       orgId,
       grantId: grant.id,
-      bookingId: input.bookingId ?? null,
+      bookingId: input.booking?.id ?? null,
       ticketId: input.ticketId ?? null,
       ticketLineId: input.ticketLineId ?? null,
       redeemedBy: input.actor?.id ?? null,
@@ -324,7 +350,7 @@ export async function redeemSessionInTx(
 
 export async function redeemSession(
   ctx: CoreCtx,
-  input: RedeemInput,
+  input: Omit<RedeemInput, 'booking'>,
 ): Promise<PosPackageRedemption> {
   const today = await orgToday(ctx);
   return withOrgCore(ctx, (tx) => redeemSessionInTx(tx, ctx.tenantId, input, today));

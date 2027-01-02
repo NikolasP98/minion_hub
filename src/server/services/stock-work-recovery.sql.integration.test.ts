@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CoreCtx } from '$server/auth/core-ctx';
 
 const boundary = vi.hoisted(() => ({
@@ -95,6 +95,8 @@ import {
   getTicket,
   voidTicket,
 } from './pos.service';
+import { createPlan, getPlan } from './pos-accounts.service';
+import { reconcileOrdersToInvoices, setOrderStatus } from './sales.service';
 import {
   advanceJob,
   registerJobHandler,
@@ -153,6 +155,12 @@ beforeAll(async () => {
 afterAll(async () => {
   await Promise.all(connections.map((connection) => connection.end({ timeout: 5 })));
   await child?.close();
+});
+afterEach(async () => {
+  // Every context opens its own connection; the server accepts about a hundred.
+  const finished = connections.filter((connection) => connection !== owner);
+  connections.splice(0, connections.length, ...connections.filter((c) => c === owner));
+  await Promise.all(finished.map((connection) => connection.end({ timeout: 5 })));
 });
 beforeEach(() => {
   boundary.interrupt = false;
@@ -216,6 +224,380 @@ async function booking(w: Awaited<ReturnType<typeof world>>, uid = randomUUID())
     attendeeName: 'Fixture',
   });
 }
+describe.skipIf(Boolean(childDatabase))('till and sales balances', () => {
+  async function client(org: string) {
+    const partyId = randomUUID();
+    const crmContactId = randomUUID();
+    await owner`insert into parties(id,org_id,name) values (${partyId},${org},'Fixture client')`;
+    await owner`insert into crm_contacts(id,org_id,party_id,display_name)
+      values (${crmContactId},${org},${partyId},'Fixture client')`;
+    return { partyId, crmContactId };
+  }
+
+  it('caps combined installment lines and serializes competing payments while replaying the winning ticket', async () => {
+    const w = await world();
+    boundary.stockDisabled = true;
+    const { partyId } = await client(w.org);
+    const actor = { id: w.profile, name: null };
+    const plan = await createPlan(w.ctx, {
+      client: { partyId },
+      title: 'Fixture',
+      totalAmount: 100,
+    });
+    await openShift(w.ctx, { openingFloat: {}, actor });
+    const { paymentPolicyRevision } = await getPosSettings(w.ctx);
+    const payment = (amounts: number[]) => ({
+      actor,
+      partyId,
+      paymentPolicyRevision,
+      ticketId: randomUUID(),
+      lines: amounts.map((unitPrice) => ({
+        kind: 'service' as const,
+        description: 'Installment',
+        qty: 1,
+        unitPrice,
+        planId: plan.id,
+      })),
+      payments: [{ method: 'cash', amount: amounts.reduce((sum, amount) => sum + amount, 0) }],
+    });
+    await submitTicket(w.ctx, payment([40]));
+    await expect(submitTicket(w.ctx, payment([30, 31]))).rejects.toMatchObject({
+      code: 'plan_overpayment',
+    });
+    const attempt = payment([60]);
+    const retry = context(w.org, w.profile);
+    const distinct = payment([60]);
+    const [first, same, other] = await Promise.allSettled([
+      submitTicket(w.ctx, attempt),
+      submitTicket(retry, attempt),
+      submitTicket(context(w.org, w.profile), distinct),
+    ]);
+    const winners = [first, same, other].flatMap((r) =>
+      r.status === 'fulfilled' ? [r.value] : [],
+    );
+    expect(new Set(winners.map((r) => r.ticket.id)).size).toBe(1);
+    if (other.status === 'fulfilled') {
+      expect(first.status).toBe('rejected');
+      expect(same.status).toBe('rejected');
+      await expect(submitTicket(retry, distinct)).resolves.toMatchObject({ replayed: true });
+    } else {
+      expect(first.status).toBe('fulfilled');
+      expect(same.status).toBe('fulfilled');
+      expect(winners.filter((r) => r.replayed)).toHaveLength(1);
+    }
+    expect(await getPlan(w.ctx, plan.id)).toMatchObject({
+      remaining: 0,
+      plan: { status: 'settled' },
+    });
+    expect(
+      await owner`select amount::text from pos_payments where org_id=${w.org} order by amount`,
+    ).toEqual([{ amount: '40.00' }, { amount: '60.00' }]);
+  });
+
+  it('checks the client before linking a plan and accepts a contact alias for the same party', async () => {
+    const w = await world();
+    const a = await client(w.org);
+    const b = await client(w.org);
+    const visit = await booking(w);
+    await owner`update sched_bookings set crm_contact_id=${a.crmContactId} where id=${visit.id}`;
+    const plan = { bookingId: visit.id, title: 'Fixture', totalAmount: 100 };
+    await expect(createPlan(w.ctx, { ...plan, client: b })).rejects.toMatchObject({
+      code: 'booking_other_client',
+    });
+    expect(await owner`select id from pos_payment_plans where org_id=${w.org}`).toHaveLength(0);
+    const linked = await createPlan(w.ctx, { ...plan, client: { partyId: a.partyId } });
+    expect(await owner`select payment_plan_id from sched_bookings where id=${visit.id}`).toEqual([
+      { payment_plan_id: linked.id },
+    ]);
+    const otherVisit = await createBooking(w.ctx, {
+      eventTypeId: w.eventType,
+      start: new Date('2030-01-07T16:00:00Z'),
+      forceResourceId: w.resource,
+      overrideConflicts: true,
+      attendeeName: 'Fixture',
+      partyId: b.partyId,
+      paymentPlanId: linked.id,
+    });
+    expect(otherVisit.paymentPlanId).toBeNull();
+  });
+
+  it('links an identified client’s plan to a walk-in visit', async () => {
+    const w = await world();
+    const b = await client(w.org);
+    const walkIn = await booking(w);
+    expect(walkIn).toMatchObject({ partyId: null, crmContactId: null });
+    const pending = createPlan(w.ctx, {
+      bookingId: walkIn.id,
+      title: 'Fixture',
+      totalAmount: 100,
+      client: b,
+    });
+    await expect(pending).resolves.toMatchObject({ bookingId: walkIn.id });
+    const walkInPlan = await pending;
+    expect(await owner`select payment_plan_id from sched_bookings where id=${walkIn.id}`).toEqual([
+      { payment_plan_id: walkInPlan.id },
+    ]);
+  });
+
+  it('unlinks a plan when its appointment moves to another client', async () => {
+    const w = await world();
+    const a = await client(w.org);
+    const b = await client(w.org);
+    const visit = await booking(w);
+    await owner`update sched_bookings set party_id=${a.partyId} where id=${visit.id}`;
+    const plan = await createPlan(w.ctx, {
+      bookingId: visit.id,
+      title: 'Fixture',
+      totalAmount: 100,
+      client: a,
+    });
+    const links = () => owner`select b.payment_plan_id, p.booking_id from sched_bookings b
+      join pos_payment_plans p on p.id=${plan.id} where b.id=${visit.id}`;
+    const linked = [{ payment_plan_id: plan.id, booking_id: visit.id }];
+    await patchBooking(w.ctx, visit.id, { crmContactId: a.crmContactId });
+    expect(await links()).toEqual(linked);
+    await patchBooking(w.ctx, visit.id, { partyId: b.partyId, crmContactId: null });
+    expect(await links()).toEqual([{ payment_plan_id: null, booking_id: null }]);
+  });
+
+  it('rolls back bookings funded by a grant for another client or service', async () => {
+    const w = await world();
+    boundary.stockDisabled = true;
+    const a = await client(w.org);
+    const b = await client(w.org);
+    const actor = { id: w.profile, name: null };
+    const shift = await openShift(w.ctx, { openingFloat: {}, actor });
+    const [{ id: sourceTicket }] =
+      await owner`insert into pos_tickets (org_id, shift_id, status, currency, subtotal, total)
+      values (${w.org}, ${shift.id}, 'submitted', 'PEN', 1, 1) returning id`;
+    const [{ id: sourceLine }] = await owner`insert into pos_ticket_lines
+      (org_id, ticket_id, kind, description, qty, unit_price, total)
+      values (${w.org}, ${sourceTicket}, 'product', 'Fixture', 1, 1, 1) returning id`;
+    const wrongProduct = randomUUID();
+    await owner`insert into fin_products(id,org_id,code,name,unit_price,kind)
+      values (${wrongProduct},${w.org},'OTHER','Another service',1,'product')`;
+    const grant = async (productId: string) => {
+      const [row] = await owner`insert into pos_package_grants
+        (org_id, party_id, source_ticket_id, source_line_id, package_product_id, service_product_id, sessions_total)
+        values (${w.org}, ${a.partyId}, ${sourceTicket}, ${sourceLine}, ${w.product}, ${productId}, 2)
+        returning id`;
+      return String(row!.id);
+    };
+    const wrongGrant = await grant(wrongProduct);
+    const rightGrant = await grant(w.product);
+    const bookWith = (packageGrantId: string, crmContactId: string) =>
+      createBooking(w.ctx, {
+        eventTypeId: w.eventType,
+        start: new Date('2030-01-07T15:00:00Z'),
+        forceResourceId: w.resource,
+        overrideConflicts: true,
+        attendeeName: 'Fixture',
+        crmContactId,
+        packageGrantId,
+      });
+    await expect(bookWith(rightGrant, b.crmContactId)).rejects.toMatchObject({
+      code: 'package_booking_mismatch',
+    });
+    await expect(bookWith(wrongGrant, a.crmContactId)).rejects.toMatchObject({
+      code: 'package_booking_mismatch',
+    });
+    expect(await owner`select id from sched_bookings where org_id=${w.org}`).toHaveLength(0);
+    expect(await owner`select id from pos_package_redemptions where org_id=${w.org}`).toHaveLength(
+      0,
+    );
+    const visit = await bookWith(rightGrant, a.crmContactId);
+    expect(
+      await owner`select grant_id from pos_package_redemptions where booking_id=${visit.id}`,
+    ).toEqual([{ grant_id: rightGrant }]);
+
+    // POS knows the party, but Agenda needs to create a phone contact for this visit.
+    // The stock fixture does not apply the CRM doors migration.
+    await owner`alter table crm_contacts add column if not exists first_touch jsonb`;
+    await owner`update crm_contacts set party_id=null where id=${a.crmContactId}`;
+    const phoneBooking = createBooking(w.ctx, {
+      eventTypeId: w.eventType,
+      start: new Date('2030-01-07T16:00:00Z'),
+      forceResourceId: w.resource,
+      overrideConflicts: true,
+      attendeeName: 'Fixture',
+      attendeePhone: '900000321',
+      partyId: a.partyId,
+      packageGrantId: rightGrant,
+    });
+    await expect(phoneBooking).resolves.toMatchObject({ partyId: a.partyId });
+    const phoneVisit = await phoneBooking;
+    expect(phoneVisit.crmContactId).toBeTruthy();
+    expect(
+      await owner`select party_id from crm_contacts where id=${phoneVisit.crmContactId}`,
+    ).toEqual([{ party_id: null }]);
+    expect(
+      await owner`select grant_id from pos_package_redemptions where booking_id=${phoneVisit.id}`,
+    ).toEqual([{ grant_id: rightGrant }]);
+  });
+
+  /** One client with orders and invoices; an invoice's reference is its key. Dates are Lima noon. */
+  async function invoiceWorld(
+    orders: Record<string, { at: string; total?: number | null; status?: string }>,
+    invoices: [ref: string, at: string, provider?: string, status?: string][],
+  ) {
+    const w = await world();
+    const { partyId } = await client(w.org);
+    const [{ id: clientId }] =
+      await owner`insert into fin_clients(org_id,party_id,provider,provider_ref)
+      values(${w.org},${partyId},'susii','test-client') returning id`;
+    const instant = (at: string) => (at.includes('T') ? at : `${at}T12:00:00-05:00`);
+    const ids: Record<string, string> = {};
+    for (const [name, order] of Object.entries(orders)) {
+      ids[name] = randomUUID();
+      await owner`insert into sales_orders(id,org_id,party_id,created_at,total,status) values
+        (${ids[name]},${w.org},${partyId},${instant(order.at)},
+         ${order.total === undefined ? 100 : order.total},${order.status ?? 'confirmed'})`;
+    }
+    for (const [ref, at, provider = 'susii', status = 'paid'] of invoices)
+      await owner`insert into fin_invoices(org_id,client_id,provider,provider_ref,issued_at,total,status)
+        values (${w.org},${clientId},${provider},${ref},${instant(at)},100,${status})`;
+    const sync = async () => {
+      await Promise.all([
+        reconcileOrdersToInvoices(w.ctx),
+        reconcileOrdersToInvoices(context(w.org, w.profile)),
+      ]);
+      const rows =
+        await owner`select id,status,invoice_provider_ref ref from sales_orders where org_id=${w.org}`;
+      return Object.fromEntries(
+        Object.entries(ids).map(([name, id]) => {
+          const row = rows.find((r) => r.id === id)!;
+          return [name, row.ref ?? row.status];
+        }),
+      );
+    };
+    return { w, ids, sync };
+  }
+
+  it('gives one invoice to the closest of two orders and changes nothing on a repeat', async () => {
+    const { w, sync } = await invoiceWorld(
+      { early: { at: '2026-12-01' }, late: { at: '2026-12-20' } },
+      [['INV-20', '2026-12-20']],
+    );
+    expect(await sync()).toEqual({ early: 'confirmed', late: 'INV-20' });
+    const before = await owner`select * from sales_orders where org_id=${w.org} order by id`;
+    expect(await sync()).toEqual({ early: 'confirmed', late: 'INV-20' });
+    expect(await owner`select * from sales_orders where org_id=${w.org} order by id`).toEqual(
+      before,
+    );
+  });
+
+  it.each([
+    ['earlier', ['INV-01', 'INV-20']],
+    ['later', ['INV-20', 'INV-01']],
+  ] as const)('gives two orders their own invoice, %s one read first', async (_, refs) => {
+    const { sync } = await invoiceWorld(
+      { early: { at: '2026-12-01' }, late: { at: '2026-12-20' } },
+      refs.map((ref) => [ref, `2026-12-${ref.slice(-2)}`]),
+    );
+    expect(await sync()).toEqual({ early: 'INV-01', late: 'INV-20' });
+  });
+
+  it('counts calendar days and gives an equal distance to the older order', async () => {
+    // Hours differ, but both orders and the invoice fall on the same Lima day.
+    const { sync } = await invoiceWorld(
+      {
+        near: { at: '2026-12-10T20:00:00-05:00' },
+        older: { at: '2026-12-10T08:00:00-05:00' },
+      },
+      [['INV-10', '2026-12-10T21:00:00-05:00']],
+    );
+    expect(await sync()).toEqual({ near: 'confirmed', older: 'INV-10' });
+  });
+
+  it('reads a SUNAT invoice date as that calendar day', async () => {
+    const { sync } = await invoiceWorld(
+      { before: { at: '2026-12-09' }, same: { at: '2026-12-10' } },
+      [['SIRE-10', '2026-12-10T00:00:00Z', 'sunat-sire']],
+    );
+    expect(await sync()).toEqual({ before: 'confirmed', same: 'SIRE-10' });
+  });
+
+  it('gives an evening order its SUNAT invoice of the same day', async () => {
+    const { sync } = await invoiceWorld(
+      { older: { at: '2026-12-01' }, evening: { at: '2026-12-10T20:00:00-05:00' } },
+      [['SIRE-10', '2026-12-10T00:00:00Z', 'sunat-sire']],
+    );
+    expect(await sync()).toEqual({ older: 'confirmed', evening: 'SIRE-10' });
+  });
+
+  it('leaves voided invoices out of matching', async () => {
+    const { sync } = await invoiceWorld(
+      { older: { at: '2026-12-01' }, billed: { at: '2026-12-10' } },
+      [
+        ['INV-VOID', '2026-12-10', 'susii', 'void'],
+        ['INV-NEW', '2026-12-10'],
+      ],
+    );
+    expect(await sync()).toEqual({ older: 'confirmed', billed: 'INV-NEW' });
+  });
+
+  it('puts an order with a fitting price before a closer one without a price', async () => {
+    const { sync } = await invoiceWorld(
+      { priced: { at: '2026-12-10' }, unpriced: { at: '2026-12-12', total: null } },
+      [['INV-12', '2026-12-12']],
+    );
+    expect(await sync()).toEqual({ priced: 'INV-12', unpriced: 'confirmed' });
+  });
+
+  it('lets an order invoiced by hand use up its invoice on every later sync', async () => {
+    const { w, ids, sync } = await invoiceWorld(
+      { early: { at: '2026-12-01' }, late: { at: '2026-12-20' } },
+      [],
+    );
+    await setOrderStatus(w.ctx, ids.late, 'invoiced');
+    expect(await sync()).toEqual({ early: 'confirmed', late: 'invoiced' });
+    await owner`insert into fin_invoices(org_id,client_id,provider,provider_ref,issued_at,total)
+      select ${w.org},id,'susii','INV-20','2026-12-20T12:00:00-05:00',100 from fin_clients where org_id=${w.org}`;
+    expect(await sync()).toEqual({ early: 'confirmed', late: 'invoiced' });
+    expect(await sync()).toEqual({ early: 'confirmed', late: 'invoiced' });
+  });
+
+  it('does not mark a reopened order again with the invoice staff rejected', async () => {
+    const { w, ids, sync } = await invoiceWorld(
+      { early: { at: '2026-12-01' }, late: { at: '2026-12-20' } },
+      [['INV-20', '2026-12-20']],
+    );
+    await sync();
+    await setOrderStatus(w.ctx, ids.late, 'confirmed');
+    await sync();
+    // The invoice stays reserved by the reopened order, so neither order takes it.
+    expect(
+      await owner`select status from sales_orders where org_id=${w.org} group by status`,
+    ).toEqual([{ status: 'confirmed' }]);
+  });
+
+  it('matches a new invoice to an order reopened with an old reference', async () => {
+    const w = await world();
+    const { partyId } = await client(w.org);
+    const [{ id: clientId }] =
+      await owner`insert into fin_clients(org_id,party_id,provider,provider_ref)
+      values(${w.org},${partyId},'susii','test-client') returning id`;
+    const reopenedId = randomUUID();
+    await owner`insert into sales_orders(id,org_id,party_id,total,status,invoice_provider_ref)
+      values (gen_random_uuid(),${w.org},${partyId},100,'invoiced','old-invoice'),
+        (${reopenedId},${w.org},${partyId},100,'invoiced','old-invoice')`;
+    await setOrderStatus(w.ctx, reopenedId, 'confirmed');
+    await owner`insert into fin_invoices(org_id,client_id,provider,provider_ref,issued_at,total)
+      values (${w.org},${clientId},'susii','correct-invoice',now(),100)`;
+    await Promise.all([
+      reconcileOrdersToInvoices(w.ctx),
+      reconcileOrdersToInvoices(context(w.org, w.profile)),
+    ]);
+    expect(
+      await owner`select status,invoice_provider_ref from sales_orders where org_id=${w.org}
+      order by invoice_provider_ref`,
+    ).toEqual([
+      { status: 'invoiced', invoice_provider_ref: 'correct-invoice' },
+      { status: 'invoiced', invoice_provider_ref: 'old-invoice' },
+    ]);
+  });
+});
+
 async function currentJob(org: string, sourceId: string) {
   const [intent] =
     await owner`select job_id from stock_work_intents where org_id=${org} and source_id=${sourceId}`;

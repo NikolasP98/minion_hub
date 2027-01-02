@@ -11,6 +11,7 @@ import {
 } from '$server/db/pg-pos-schema';
 import { schedBookings } from '$server/db/pg-scheduling-schema';
 import { getPosSettingsInTx } from './pos/settings';
+import { sameClientInTx } from './pos/sale-appointments';
 import type { Actor } from './pos/actor';
 import { admitPlanOperation } from './pos/plan-operation';
 import { PosError } from './pos/errors';
@@ -32,7 +33,7 @@ import {
   type CanonicalWalletIdentity,
 } from './pos/wallet-identity';
 import { clientKeyOf, requireClient, type ClientRef } from './pos/accounts/identity-key';
-import { planDetail, type PlanDetail } from './pos/accounts/plan-detail';
+import { paidLinesInTx, planDetail, type PlanDetail } from './pos/accounts/plan-detail';
 import type { CurrencyBalance } from './pos/accounts/types';
 import { UNBILLED_BOOKING_WHERE } from './pos/accounts/unbilled';
 export { clientKeyOf, parseClientKey, type ClientRef } from './pos/accounts/identity-key';
@@ -243,6 +244,29 @@ export async function createPlan(ctx: CoreCtx, input: PlanInput): Promise<PosPay
       throw new PosError('Wallet identity changed.', 'wallet_identity_changed');
     const currency = requirePosCurrency(input.currency ?? settings.currency);
     await lockCanonicalWallet(tx, ctx.tenantId, identity, currency);
+    const bookingScope = input.bookingId
+      ? and(eq(schedBookings.orgId, ctx.tenantId), eq(schedBookings.id, input.bookingId))
+      : undefined;
+    // Lock the appointment before checking its owner and adding either link.
+    if (bookingScope) {
+      const [booking] = await tx
+        .select({
+          partyId: schedBookings.partyId,
+          crmContactId: schedBookings.crmContactId,
+          paymentPlanId: schedBookings.paymentPlanId,
+        })
+        .from(schedBookings)
+        .where(bookingScope)
+        .for('update');
+      if (!booking) throw new PosError('booking not found', 'not_found');
+      if (
+        (booking.partyId || booking.crmContactId) &&
+        !(await sameClientInTx(tx, ctx.tenantId, booking, identity))
+      )
+        throw new PosError('booking belongs to another client', 'booking_other_client');
+      if (booking.paymentPlanId)
+        throw new PosError('booking already has a payment plan', 'booking_already_planned');
+    }
     const [plan] = await tx
       .insert(posPaymentPlans)
       .values({
@@ -265,37 +289,11 @@ export async function createPlan(ctx: CoreCtx, input: PlanInput): Promise<PosPay
       })
       .returning();
 
-    // The link is TWO columns and they must agree: `pos_payment_plans.booking_id`
-    // is how the plan finds its treatment, `sched_bookings.payment_plan_id` is
-    // what `getBookingDetail` reads to render "paying in instalments". Writing
-    // only the first left every booking looking unfunded in the drawer. Same
-    // transaction, so a plan can never exist half-linked.
-    //
-    // Org-scoped and `is null`-guarded: a foreign booking id is simply not
-    // updated (never someone else's row), and a booking already funded by
-    // another plan keeps its first plan rather than being silently re-pointed.
-    if (plan.bookingId) {
-      const linked = await tx
+    if (bookingScope) {
+      await tx
         .update(schedBookings)
         .set({ paymentPlanId: plan.id, updatedAt: new Date() })
-        .where(
-          and(
-            eq(schedBookings.orgId, ctx.tenantId),
-            eq(schedBookings.id, plan.bookingId),
-            isNull(schedBookings.paymentPlanId),
-          ),
-        )
-        .returning({ id: schedBookings.id });
-      if (!linked.length) {
-        const [exists] = await tx
-          .select({ paymentPlanId: schedBookings.paymentPlanId })
-          .from(schedBookings)
-          .where(and(eq(schedBookings.orgId, ctx.tenantId), eq(schedBookings.id, plan.bookingId)))
-          .limit(1);
-        // Rolls the plan insert back with it — both throws leave no orphan.
-        if (!exists) throw new PosError('booking not found', 'not_found');
-        throw new PosError('booking already has a payment plan', 'booking_already_planned');
-      }
+        .where(bookingScope);
     }
     return [plan];
   });
@@ -330,35 +328,6 @@ export function listPlans(
       const { scheduleIssue } = readDueSchedule(plan.dueSchedule, plan.totalAmount);
       return { ...plan, scheduleIssue };
     });
-  });
-}
-
-/**
- * Paid-to-date: the plan's ticket lines, excluding lines on voided tickets.
- * Derived on every read — that is the whole point (spec §2.2).
- */
-async function paidLinesInTx(
-  tx: CoreTx,
-  orgId: string,
-  planId: string,
-): Promise<{ total: string | null }[]> {
-  const rows = await tx
-    .select({ total: posTicketLines.total, currency: posTickets.currency })
-    .from(posTicketLines)
-    .innerJoin(
-      posTickets,
-      and(eq(posTickets.id, posTicketLines.ticketId), eq(posTickets.orgId, orgId)),
-    )
-    .where(
-      and(
-        eq(posTicketLines.orgId, orgId),
-        eq(posTicketLines.planId, planId),
-        notInArray(sql<string>`${posTickets.status}`, ['void', 'voided']),
-      ),
-    );
-  return rows.map(({ total, currency }) => {
-    requirePosCurrency(currency);
-    return { total };
   });
 }
 
