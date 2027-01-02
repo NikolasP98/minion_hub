@@ -10,7 +10,7 @@ import {
   shouldMaskSensitive,
 } from '$server/services/rbac.service';
 import {
-  getResourceSchedule,
+  getResourceSchedules,
   listEventTypes,
   listResources,
 } from '$server/services/scheduling.service';
@@ -177,11 +177,8 @@ export const load: PageServerLoad = async ({ locals, depends, parent }) => {
     ...employees.flatMap((e) => (e.resourceId ? [e.resourceId] : [])),
     ...resources.map((r) => r.id),
   ];
-  const schedules = Object.fromEntries(
-    await Promise.all(
-      scheduleIds.map(async (id) => [id, await getResourceSchedule(ctx, id)] as const),
-    ),
-  );
+  const scheduleRows = await getResourceSchedules(ctx, scheduleIds);
+  const schedules = Object.fromEntries(scheduleIds.map((id, i) => [id, scheduleRows[i] ?? null]));
 
   const employeeRows = employees.map((e) => ({
     id: e.id,

@@ -15,6 +15,8 @@ import { validateQaDatabaseUrl } from './qa-database-guard';
 /** Warm page-data requests, BEGIN/COMMIT included. Lower a number when a change saves calls; a
  *  higher one needs a reason in the pull request. */
 const BUDGET: Record<string, number> = { '/work': 30, '/scheduling/calendar': 32 };
+/** The agenda right after someone edits a schedule: the cached schedules are read again. */
+const AGENDA_AFTER_EDIT = 39;
 
 const base = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:5199';
 assert(['localhost', '127.0.0.1'].includes(new URL(base).hostname), 'Loopback synthetic QA only');
@@ -95,9 +97,10 @@ async function callsSoFar(): Promise<number> {
 }
 /** Database calls of one page-data request: the lowest of three, so a new connection's own
  *  start-up query never counts as growth. */
-async function databaseCalls(path: string): Promise<number> {
+async function databaseCalls(path: string, prepare?: () => Promise<unknown>): Promise<number> {
   const counts: number[] = [];
   for (let i = 0; i < 3; i += 1) {
+    await prepare?.();
     const before = await callsSoFar();
     const data = await firstLoad(path);
     assert(typeof data !== 'string', `${path} redirected to ${String(data)}`);
@@ -150,6 +153,15 @@ try {
     console.log(`${path}: ${count} database calls (budget ${budget})`);
     if (count > budget) over.push(`${path}: ${count} > ${budget}`);
   }
+  const edited = await databaseCalls(
+    '/scheduling/calendar',
+    () => sql`update sched_schedules set name = name where org_id = ${ORG_BUSINESS}`,
+  );
+  console.log(
+    `/scheduling/calendar after a schedule edit: ${edited} (budget ${AGENDA_AFTER_EDIT})`,
+  );
+  if (edited > AGENDA_AFTER_EDIT)
+    over.push(`agenda after an edit: ${edited} > ${AGENDA_AFTER_EDIT}`);
   assert.deepEqual(over, [], 'more database calls than the budget');
 
   let now = await shell();
