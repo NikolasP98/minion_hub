@@ -1,6 +1,8 @@
 <script lang="ts">
   import { Button, ProgressBar, iconSizes } from '$lib/components/ui';
   import { adminOnlyPageHidden } from '$lib/services/gateway/platform-admin-methods';
+  import { page } from '$app/state';
+  import { displayedGatewayTarget } from '$lib/dev-gateway-selection';
   import { onMount } from 'svelte';
   import * as m from '$lib/paraglide/messages';
   import { gw } from '$lib/state/gateway/gateway-data.svelte';
@@ -194,16 +196,10 @@
 
   let checking = $state(false);
   let statusError = $state<string | null>(null);
-  let updateTarget: { gatewayId?: string; orgId?: string; scope?: 'fleet' } = {};
+  let updateScope: 'fleet' | undefined;
 
-  function applyStatus(
-    body: Parameters<typeof applyUpdateStatus>[0] & {
-      gatewayId?: string;
-      orgId?: string;
-      scope?: 'fleet';
-    },
-  ) {
-    updateTarget = { gatewayId: body.gatewayId, orgId: body.orgId, scope: body.scope };
+  function applyStatus(body: Parameters<typeof applyUpdateStatus>[0] & { scope?: 'fleet' }) {
+    updateScope = body.scope;
     applyUpdateStatus(body);
   }
 
@@ -264,7 +260,10 @@
       const res = await fetch('/api/gateway/update', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ action: 'check', ...updateTarget }),
+        body: JSON.stringify({
+          action: 'check',
+          ...(updateScope === 'fleet' ? { scope: updateScope } : displayedGatewayTarget(page.data)),
+        }),
       });
       if (isNoPermission(res)) {
         toastError(m.gateway_update_noPermission());

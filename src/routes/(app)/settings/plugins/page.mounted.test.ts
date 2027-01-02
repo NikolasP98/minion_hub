@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as m from '$lib/paraglide/messages';
+import { displayedGatewayTarget } from '$lib/dev-gateway-selection';
 import { page } from '../../../../../tests/fixtures/pending-submission/page.svelte';
 
 vi.mock('$app/state', () => import('../../../../../tests/fixtures/pending-submission/page.svelte'));
@@ -53,6 +54,10 @@ beforeEach(() => {
   navStore.setPluginEnabled.mockClear();
   api.mockClear();
   answer = () => Response.json({ ok: true });
+  displayedGatewayTarget({
+    activeOrgId: 'org-a',
+    hosts: { activeChannel: 'dev', channels: [{ channel: 'dev', gatewayId: 'gateway-a' }] },
+  });
   page.url = new URL('http://localhost/settings/plugins');
   vi.stubGlobal('fetch', api);
 });
@@ -71,12 +76,30 @@ describe('Settings → Plugins toggle (spec 168 owner rule, item 118 review)', (
     expect(api).toHaveBeenCalledWith(
       '/api/plugins/whatsapp/toggle',
       expect.objectContaining({
-        body: JSON.stringify({ enabled: false, gatewayId: 'gateway-a', orgId: 'org-a' }),
+        body: JSON.stringify({ enabled: false, orgId: 'org-a', gatewayId: 'gateway-a' }),
       }),
     );
     expect(navStore.setPluginEnabled).toHaveBeenCalledWith('whatsapp', false);
     expect(nav.invalidate).toHaveBeenCalledWith('app:plugins');
     expect(nav.invalidateAll).not.toHaveBeenCalled();
+  });
+
+  it('uses the captured pair after refreshing the manifest and leaves a rejected toggle unsaved', async () => {
+    answer = () => Response.json({}, { status: 409 });
+    const view = render(PluginsPage, {
+      props: { data: data([entry('whatsapp', 'WhatsApp')]) as never },
+    });
+    await view.rerender({
+      data: { ...data([entry('whatsapp', 'Refreshed WhatsApp')]), gatewayId: 'gateway-b' } as never,
+    });
+    await fireEvent.click(screen.getByLabelText(`${m.pluginsPage_disable()} Refreshed WhatsApp`));
+    await settle();
+    expect(api.mock.lastCall?.[1]?.body).toBe(
+      JSON.stringify({ enabled: false, orgId: 'org-a', gatewayId: 'gateway-a' }),
+    );
+    expect(screen.getByRole('alert').textContent).toContain(m.gateway_target_reload());
+    expect(navStore.setPluginEnabled).not.toHaveBeenCalled();
+    expect(nav.invalidate).not.toHaveBeenCalled();
   });
 
   it('a refused toggle, or another plugin, leaves the layout bundle alone', async () => {

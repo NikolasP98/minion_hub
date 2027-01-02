@@ -21,6 +21,7 @@
   import { preferenceOwner } from '$lib/state/ui/scoped-preference.svelte';
   import { captureScroll, restoreScroll, type ScrollPosition } from '$lib/shell/scroll-memory';
   import { openRecord, isCurrentPeek } from '$lib/records/peek.svelte';
+  import { displayedGatewayTarget } from '$lib/dev-gateway-selection';
   import { page } from '$app/state';
   import { setInstanceMap } from '$lib/nav/alias-reroute';
   import { canonicalInstancePath, mainPathFor, type NavConfig } from '$lib/nav/custom-sections';
@@ -51,6 +52,12 @@
   import { wsConnect, wsDisconnect } from '$lib/services/gateway.svelte';
   import SimulationFrame from '$lib/components/layout/SimulationFrame.svelte';
   import { clearScreenCache, screenCacheState } from '$lib/shell/screen-cache.svelte';
+
+  // Capture before the first in-place refresh, even if no composer is mounted.
+  displayedGatewayTarget(page.data);
+  $effect.pre(() => {
+    displayedGatewayTarget(page.data);
+  });
 
   const simulation = $derived(
     (page.data as { roleSimulation?: RoleSimulationState }).roleSimulation ?? inactiveSimulation(),

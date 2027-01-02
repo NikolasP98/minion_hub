@@ -3,6 +3,7 @@
   import * as m from '$lib/paraglide/messages';
   import { invalidate, invalidateAll } from '$app/navigation';
   import { createOptimistic } from '$lib/utils/optimistic';
+  import { displayedGatewayTarget } from '$lib/dev-gateway-selection';
   import { page } from '$app/state';
   import {
     Puzzle,
@@ -126,7 +127,7 @@
       const res = await fetch(`/api/plugins/${encodeURIComponent(entry.pluginId)}/toggle`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ enabled: next, gatewayId: data.gatewayId, orgId: data.orgId }),
+        body: JSON.stringify({ enabled: next, ...displayedGatewayTarget(page.data) }),
       });
       if (res.status === 409) {
         toggleError = m.gateway_target_reload();

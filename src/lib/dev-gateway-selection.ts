@@ -19,15 +19,25 @@ export function matchesGatewayTarget(
   return !!gatewayId && expected.orgId === orgId && expected.gatewayId === gatewayId;
 }
 
+const documentTargets = new WeakMap<Document, Readonly<Required<GatewayTarget>>>();
+
+/** Bind mutations to the first complete target of this browser document. */
 export function displayedGatewayTarget(data: {
   activeOrgId?: string | null;
   hosts?: {
     activeChannel?: string;
     channels?: { channel: string; gatewayId?: string }[];
   };
-}): GatewayTarget {
+}): Readonly<GatewayTarget> {
+  if (typeof document === 'undefined') return {};
+  const captured = documentTargets.get(document);
+  if (captured) return captured;
+  const orgId = data.activeOrgId;
   const gatewayId = data.hosts?.channels?.find(
     (endpoint) => endpoint.channel === data.hosts?.activeChannel,
   )?.gatewayId;
-  return { orgId: data.activeOrgId ?? undefined, gatewayId };
+  if (!orgId || !gatewayId) return {};
+  const target = Object.freeze({ orgId, gatewayId });
+  documentTargets.set(document, target);
+  return target;
 }
