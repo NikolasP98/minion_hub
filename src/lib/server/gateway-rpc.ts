@@ -80,7 +80,7 @@ export async function resolveCredentialsForUser(
 ): Promise<{ url: string; token: string }> {
   rejectSimulatedDelegation();
   const chan = channel ?? currentBuildChannel();
-  if (chan === 'dev' && currentBuildChannel() === 'dev') {
+  if (chan === 'dev') {
     const { resolveOrgChannelCredentials } = await import('$server/services/gateway-lease.service');
     const creds = await resolveOrgChannelCredentials(orgId ?? currentGatewayOrganization(), chan);
     if (!creds) throw new Error('The selected DEV gateway is unavailable.');

@@ -2,8 +2,8 @@ import { sql } from 'drizzle-orm';
 import { timingSafeEqual } from 'node:crypto';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { decryptToken } from '$server/auth/crypto';
-import { currentBuildChannel, currentDevGatewayPick } from '$server/gateway-channel';
-import { resolveOrgChannelTarget } from './gateway-lease.service';
+import { currentBuildChannel } from '$server/gateway-channel';
+import { resolveDevGateway, resolveOrgChannelTarget } from './gateway-lease.service';
 
 type Target = NonNullable<Awaited<ReturnType<typeof resolveOrgChannelTarget>>>;
 type Transaction = Parameters<Parameters<CoreCtx['db']['transaction']>[0]>[0];
@@ -59,11 +59,7 @@ async function readAuthority(
   const a = Buffer.from(stored),
     b = Buffer.from(target.token);
   if (!a.length || a.length !== b.length || !timingSafeEqual(a, b)) throw conflict();
-  const pick = target.channel === 'dev' ? currentDevGatewayPick() : null;
-  if (pick !== null) {
-    // The row and membership above are locked for explicit selection too.
-    if (pick !== target.gatewayId) throw conflict();
-  } else {
+  if (target.channel === 'prd') {
     const leases = await tx.execute<{ gateway_id: string }>(sql`
       select gateway_id from gateway_lease
       where org_id = ${orgId}::uuid and channel = ${target.channel} for share
@@ -79,6 +75,14 @@ async function readAuthority(
   // TODO(handoff): A profile has one immutable gateway binding; concurrent multi-org
   // delegation needs a separate authority model. See meta proposals/2026-10-18-assistant-capability-failure-recovery.md.
   if (agent.gateway_id && agent.gateway_id !== target.gatewayId) throw conflict();
+  if (!agent.gateway_id && target.channel === 'dev') {
+    const { defaultTarget } = await resolveDevGateway(orgId);
+    if (defaultTarget?.gatewayId !== target.gatewayId) {
+      throw new PersonalAgentBindingError(
+        'Switch to the default DEV server before binding a personal agent.',
+      );
+    }
+  }
   return agent;
 }
 

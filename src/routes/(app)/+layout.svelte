@@ -283,10 +283,7 @@
     if (servers)
       untrack(() => {
         loadHosts();
-        if (
-          hostsState.activeChannel === 'dev' &&
-          (hostsState.devGatewayPickRejected || hostsState.devGatewayNeedsPick)
-        ) {
+        if (hostsState.activeChannel === 'dev' && hostsState.devGatewayPickRejected) {
           wsDisconnect({ persistWorkshop: false });
         }
       });

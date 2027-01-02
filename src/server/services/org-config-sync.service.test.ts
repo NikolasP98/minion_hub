@@ -12,12 +12,15 @@ import {
   ensureGatewayWhatsappAccount,
   reconcileOrgConfig,
 } from './org-config-sync.service';
-import { gatewayCall } from '$lib/server/gateway-rpc';
+import { gatewayCallToInstance } from '$lib/server/gateway-rpc';
 import { getCoreDb } from '$server/db/pg-client';
 
-vi.mock('$lib/server/gateway-rpc', () => ({ gatewayCall: vi.fn() }));
+vi.mock('./gateway.pg.service', () => ({
+  getGatewayCredentialsById: async () => ({ url: 'ws://fixture', token: 'fixture' }),
+}));
+vi.mock('$lib/server/gateway-rpc', () => ({ gatewayCallToInstance: vi.fn() }));
 vi.mock('$server/db/pg-client', () => ({ getCoreDb: vi.fn() }));
-const mockGatewayCall = vi.mocked(gatewayCall);
+const mockGatewayCall = vi.mocked(gatewayCallToInstance);
 
 describe('isDangerousEmptyWipe (org-isolation safety valve)', () => {
   it('blocks an empty DB view from wiping a populated gateway', () => {
@@ -28,14 +31,20 @@ describe('isDangerousEmptyWipe (org-isolation safety valve)', () => {
     expect(isDangerousEmptyWipe({}, {}, {}, {})).toBe(false);
   });
   it('allows a non-empty DB view (normal reconcile)', () => {
-    expect(isDangerousEmptyWipe({ whatsapp: { a: ['o1'] } }, {}, { whatsapp: { a: ['o2'] } }, {})).toBe(false);
+    expect(
+      isDangerousEmptyWipe({ whatsapp: { a: ['o1'] } }, {}, { whatsapp: { a: ['o2'] } }, {}),
+    ).toBe(false);
   });
 });
 
 describe('isBaseHashRace (reconcile retry signal)', () => {
   it('matches both gateway baseHash rejections', () => {
-    expect(isBaseHashRace(new Error('config base hash required; re-run config.get and retry'))).toBe(true);
-    expect(isBaseHashRace(new Error('config changed since last load; re-run config.get and retry'))).toBe(true);
+    expect(
+      isBaseHashRace(new Error('config base hash required; re-run config.get and retry')),
+    ).toBe(true);
+    expect(
+      isBaseHashRace(new Error('config changed since last load; re-run config.get and retry')),
+    ).toBe(true);
   });
   it('does NOT match unrelated errors (no false retry)', () => {
     expect(isBaseHashRace(new Error('fetch failed'))).toBe(false);
@@ -46,7 +55,10 @@ describe('isBaseHashRace (reconcile retry signal)', () => {
 
 describe('unwrapConfigSnapshot (config.get returns {config,hash} wrapper)', () => {
   it('returns the nested .config, not the wrapper (the importGatewayChannels bug)', () => {
-    const snapshot = { config: { channels: { accountOrgs: { whatsapp: { a: ['o1'] } } } }, hash: 'h1' };
+    const snapshot = {
+      config: { channels: { accountOrgs: { whatsapp: { a: ['o1'] } } } },
+      hash: 'h1',
+    };
     expect(unwrapConfigSnapshot(snapshot)).toEqual({
       channels: { accountOrgs: { whatsapp: { a: ['o1'] } } },
     });
@@ -81,9 +93,9 @@ describe('buildAccountOwners', () => {
   });
 
   it('skips rows with no account key', () => {
-    expect(buildAccountOwners([{ type: 'whatsapp', accountId: null, ownerProfileId: 'p1' }])).toEqual(
-      {},
-    );
+    expect(
+      buildAccountOwners([{ type: 'whatsapp', accountId: null, ownerProfileId: 'p1' }]),
+    ).toEqual({});
   });
 });
 
@@ -165,7 +177,7 @@ describe('ensureGatewayWhatsappAccount (additive registration on pair)', () => {
   beforeEach(() => mockGatewayCall.mockReset());
 
   function withSnapshot(accounts: Record<string, unknown>) {
-    mockGatewayCall.mockImplementation(async (method: string) => {
+    mockGatewayCall.mockImplementation(async (_url, _token, method) => {
       if (method === 'config.get')
         return { config: { channels: { whatsapp: { accounts } } }, hash: 'h1' };
       return undefined; // config.patch
@@ -176,19 +188,19 @@ describe('ensureGatewayWhatsappAccount (additive registration on pair)', () => {
     withSnapshot({ '+51906090526': { name: 'OFFICIAL' } });
     await ensureGatewayWhatsappAccount('gw', '+51992376833', 'FACES DEV');
 
-    const patch = mockGatewayCall.mock.calls.find((c) => c[0] === 'config.patch');
+    const patch = mockGatewayCall.mock.calls.find((c) => c[2] === 'config.patch');
     expect(patch).toBeTruthy();
-    expect(JSON.parse((patch![1] as { raw: string }).raw)).toEqual({
+    expect(JSON.parse((patch![3] as { raw: string }).raw)).toEqual({
       channels: { whatsapp: { accounts: { '+51992376833': { name: 'FACES DEV' } } } },
     });
-    expect((patch![1] as { baseHash: string }).baseHash).toBe('h1');
+    expect((patch![3] as { baseHash: string }).baseHash).toBe('h1');
   });
 
   it('is a no-op when the account already exists (never overwrites prod settings)', async () => {
     withSnapshot({ '+51992376833': { name: 'DEV', dmPolicy: 'open', allowFrom: ['*'] } });
     await ensureGatewayWhatsappAccount('gw', '+51992376833', 'whatever');
 
-    expect(mockGatewayCall.mock.calls.some((c) => c[0] === 'config.patch')).toBe(false);
+    expect(mockGatewayCall.mock.calls.some((c) => c[2] === 'config.patch')).toBe(false);
   });
 
   it('skips an empty accountId without calling the gateway', async () => {
@@ -214,11 +226,11 @@ describe('reconcileOrgConfig (Phase-4 ORG_CONFIG_PUSH flag)', () => {
   });
 
   it('unset (default) still pushes via config.patch — zero behavior change', async () => {
-    mockGatewayCall.mockImplementation(async (method: string) =>
+    mockGatewayCall.mockImplementation(async (_url, _token, method) =>
       method === 'config.get' ? { config: {}, hash: 'h1' } : undefined,
     );
     await reconcileOrgConfig('gw');
-    expect(mockGatewayCall.mock.calls.some((c) => c[0] === 'config.patch')).toBe(true);
+    expect(mockGatewayCall.mock.calls.some((c) => c[2] === 'config.patch')).toBe(true);
   });
 });
 
@@ -248,7 +260,10 @@ describe('replaceNested (accountOrgs type→account→orgs)', () => {
   });
 
   it('nulls a single account removed within a kept type', () => {
-    const patch = replaceNested({ whatsapp: { a: ['o1'], b: ['o2'] } }, { whatsapp: { a: ['o1'] } });
+    const patch = replaceNested(
+      { whatsapp: { a: ['o1'], b: ['o2'] } },
+      { whatsapp: { a: ['o1'] } },
+    );
     expect(patch).toEqual({ whatsapp: { a: ['o1'], b: null } });
   });
 

@@ -1,3 +1,5 @@
+import { listOrgChannels } from '$server/services/gateway.pg.service';
+import { BUILD_CHANNEL_COOKIE, DEV_GATEWAY_COOKIE } from '$lib/dev-gateway-selection';
 import type { RequestHandler } from '@sveltejs/kit';
 import { json, error } from '@sveltejs/kit';
 import { dev } from '$app/environment';
@@ -34,6 +36,12 @@ export const POST: RequestHandler = async ({ locals, request, cookies }) => {
   const resolved = await resolveSupabaseTenant(user.supabaseId, orgId);
   if (resolved?.orgId !== orgId) throw error(403, 'not a member of that organization');
 
+  const available = await listOrgChannels(orgId);
+  const channel = cookies.get(BUILD_CHANNEL_COOKIE) === 'dev' ? 'dev' : 'prd';
+  cookies.delete(DEV_GATEWAY_COOKIE, { path: '/' });
+  if (!available.includes(channel) && available[0]) {
+    cookies.set(BUILD_CHANNEL_COOKIE, available[0], { path: '/', sameSite: 'lax', secure: !dev });
+  }
   cookies.set('active_org', orgId, {
     path: '/',
     httpOnly: true,
@@ -42,5 +50,5 @@ export const POST: RequestHandler = async ({ locals, request, cookies }) => {
     maxAge: 60 * 60 * 24 * 365,
   });
 
-  return json({ ok: true, orgId });
+  return json({ ok: true, orgId, devPickDropped: channel === 'dev' && !available.includes('dev') });
 };

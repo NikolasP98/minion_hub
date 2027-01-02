@@ -1,3 +1,4 @@
+import { getGatewayCredentialsById } from './gateway.pg.service';
 /**
  * DB-authoritative org config → gateway sync.
  *
@@ -24,7 +25,7 @@ import { channels } from '@minion-stack/db/pg';
 import { getCoreDb } from '$server/db/pg-client';
 import { withOrgCore } from '$server/db/with-org-core';
 import { pluginOrgDisabled } from '$server/db/pg-plugin-org-schema';
-import { gatewayCall } from '$lib/server/gateway-rpc';
+import { gatewayCallToInstance } from '$lib/server/gateway-rpc';
 import { env } from '$env/dynamic/private';
 
 // Phase-4 cutover flag: unset or anything but 'off' → push as today (default ON).
@@ -176,8 +177,6 @@ export function replaceNestedScalar(
  * `replaceFlat`). Reads the gateway's current maps to compute deletions. Returns
  * the maps for logging/tests. Admin/infra only — the caller must gate access.
  *
- * ponytail: single-gateway deploy — `gatewayCall` targets the configured gateway
- * via system creds. For multi-gateway routing, thread per-gateway creds here.
  */
 export async function reconcileOrgConfig(gatewayId: string): Promise<{
   accountOrgs: AccountOrgsMap;
@@ -224,11 +223,17 @@ export async function reconcileOrgConfig(gatewayId: string): Promise<{
   // concurrent gateway.json writer between our config.get and config.patch loses
   // ~40% of the time, so retry: re-fetch the snapshot (fresh hash + current maps)
   // and re-patch. DB-derived maps are stable across attempts; only `cur`/`hash` move.
+  const creds = await getGatewayCredentialsById(gatewayId);
+  if (!creds) throw new Error('Gateway credentials are unavailable.');
   let lastErr: unknown;
   for (let attempt = 0; attempt < RECONCILE_MAX_ATTEMPTS; attempt += 1) {
     const snap =
-      (await gatewayCall<{ config?: GatewayMaps; hash?: string } & GatewayMaps>('config.get', {})) ??
-      {};
+      (await gatewayCallToInstance<{ config?: GatewayMaps; hash?: string } & GatewayMaps>(
+        creds.url,
+        creds.token,
+        'config.get',
+        {},
+      )) ?? {};
     const cur = unwrapConfigSnapshot<GatewayMaps>(snap);
     const curOrgDisabled = (cur.plugins?.orgDisabled ?? {}) as Record<string, unknown>;
     const curAccountOrgs = (cur.channels?.accountOrgs ?? {}) as Record<
@@ -247,15 +252,12 @@ export async function reconcileOrgConfig(gatewayId: string): Promise<{
     // from nothing; the real "org removed its last account" case leaves the
     // gateway already empty, so this only blocks the dangerous anomaly.
     if (isDangerousEmptyWipe(accountOrgs, orgDisabled, curAccountOrgs, curOrgDisabled)) {
-      console.warn(
-        '[org-config] refusing to wipe populated gateway from empty DB view',
-        gatewayId,
-      );
+      console.warn('[org-config] refusing to wipe populated gateway from empty DB view', gatewayId);
       return { accountOrgs, accountOwners, orgDisabled };
     }
 
     try {
-      await gatewayCall('config.patch', {
+      await gatewayCallToInstance(creds.url, creds.token, 'config.patch', {
         raw: JSON.stringify({
           channels: {
             accountOrgs: replaceNested(curAccountOrgs, accountOrgs),
@@ -336,23 +338,27 @@ export async function ensureGatewayWhatsappAccount(
   accountId: string,
   label: string,
 ): Promise<void> {
-  // ponytail: single-gateway deploy — gatewayId is accepted for parity with
-  // reconcileOrgConfig (future per-gateway creds routing), not yet used.
-  void gatewayId;
   const phone = accountId.trim();
   if (!phone) return;
 
+  const creds = await getGatewayCredentialsById(gatewayId);
+  if (!creds) throw new Error('Gateway credentials are unavailable.');
   let lastErr: unknown;
   for (let attempt = 0; attempt < RECONCILE_MAX_ATTEMPTS; attempt += 1) {
     const snap =
-      (await gatewayCall<{ hash?: string } & GatewayWhatsappMaps>('config.get', {})) ?? {};
+      (await gatewayCallToInstance<{ hash?: string } & GatewayWhatsappMaps>(
+        creds.url,
+        creds.token,
+        'config.get',
+        {},
+      )) ?? {};
     const cur = unwrapConfigSnapshot<GatewayWhatsappMaps>(snap);
     const accounts = cur.channels?.whatsapp?.accounts ?? {};
     // Additive: account already configured → leave its settings untouched.
     if (accounts[phone]) return;
 
     try {
-      await gatewayCall('config.patch', {
+      await gatewayCallToInstance(creds.url, creds.token, 'config.patch', {
         raw: JSON.stringify({
           channels: { whatsapp: { accounts: { [phone]: { name: label } } } },
         }),

@@ -412,6 +412,7 @@ describe('explicit DEV gateway picks', () => {
         await expect(resolveOrgChannelTarget(ORG, 'dev')).resolves.toBeNull();
       },
       pick,
+      () => ({ orgId: ORG, isAdmin: true }),
     );
     expect(candidates.mock.calls).toEqual([
       [ORG, 'dev'],
@@ -440,9 +441,22 @@ describe('explicit DEV gateway picks', () => {
           });
         },
         row.gatewayId,
+        () => ({ orgId: ORG, isAdmin: true }),
       );
     }
     expect(probe).not.toHaveBeenCalled();
+    expect(sqlLog).toHaveLength(0);
+  });
+
+  it('ignores a member pick and leaves both member and background resolution on the oldest row', async () => {
+    const { runWithBuildChannel } = await import('$server/gateway-channel');
+    const { resolveOrgChannelTarget } = await import('./gateway-lease.service');
+    const load = () => resolveOrgChannelTarget(ORG, 'dev');
+    results = [[{ gateway_id: B.gatewayId, live: true }]];
+    await expect(
+      runWithBuildChannel('dev', load, B.gatewayId, () => ({ orgId: ORG, isAdmin: false })),
+    ).resolves.toMatchObject({ gatewayId: A.gatewayId });
+    await expect(load()).resolves.toMatchObject({ gatewayId: A.gatewayId });
     expect(sqlLog).toHaveLength(0);
   });
 
@@ -450,7 +464,12 @@ describe('explicit DEV gateway picks', () => {
     const { runWithBuildChannel } = await import('$server/gateway-channel');
     const { resolveChannelEndpoint } = await import('./gateway-lease.service');
     const load = () =>
-      runWithBuildChannel('dev', () => resolveChannelEndpoint(ORG, 'dev'), B.gatewayId);
+      runWithBuildChannel(
+        'dev',
+        () => resolveChannelEndpoint(ORG, 'dev'),
+        B.gatewayId,
+        () => ({ orgId: ORG, isAdmin: true }),
+      );
     await expect(load()).resolves.toMatchObject({ serverId: B.serverId });
     candidates.mockResolvedValue([A]);
     await expect(load()).resolves.toBeNull();

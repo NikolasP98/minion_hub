@@ -7,7 +7,6 @@ import { navigating } from '$app/state';
 import { PUBLIC_POSTHOG_KEY, PUBLIC_POSTHOG_HOST } from '$env/static/public';
 import { isStaleChunkError, shouldReloadForStaleChunk } from '$lib/analytics/stale-chunk';
 import { track } from '$lib/analytics/track';
-import { installDevGatewayRequestScope } from '$lib/dev-gateway-selection';
 import { installScreenCache } from '$lib/shell/screen-cache.svelte';
 import { shouldSkipFinancePreload } from '$lib/nav/alias-reroute';
 
@@ -26,7 +25,6 @@ function analyticsEnabled(): boolean {
 export function init() {
   // Before the router's first data request (spec hub load speed F1/F2).
   installScreenCache();
-  installDevGatewayRequestScope();
   // Capture before the router's hover/tap handlers, including dynamically added links.
   const guardFinancePreload = (event: Event) => {
     const anchor = event.composedPath().find((node) => node instanceof HTMLAnchorElement);

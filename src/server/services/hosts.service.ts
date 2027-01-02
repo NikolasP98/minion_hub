@@ -1,13 +1,12 @@
 import {
   linkOrgGatewaysToUser,
   listGatewayHostsForUser,
-  listChannelCandidates,
   listOrgChannels,
   type GatewayChannel,
   type UserHostRow,
 } from './gateway.pg.service';
-import { currentBuildChannel, currentDevGatewayPick } from '$server/gateway-channel';
-import { resolveChannelEndpoint } from './gateway-lease.service';
+import { currentBuildChannel } from '$server/gateway-channel';
+import { resolveChannelEndpoint, resolveDevGateway } from './gateway-lease.service';
 import type { LoadCtx } from './types';
 
 /** What the browser is told about one build channel. Deliberately NOT the
@@ -25,8 +24,7 @@ export interface HostsLoadResult {
   authoritative: true;
   devGateways?: { id: string; serverId: string; name: string; url: string }[];
   devGatewayPickRejected?: boolean;
-  devGatewayNeedsPick?: boolean;
-  devGatewaySelected?: string;
+  activeChannel?: GatewayChannel;
   /** Host id (legacy server id) of the gateway currently ASSIGNED to the
    * caller's active org — per-org volume tenancy spec §3.4: `gateway.org_id`
    * is a mutable assignment (lease read-model), not ownership. Null when the
@@ -71,6 +69,7 @@ export async function loadHostsForUser(
     listGatewayHostsForUser(profileId, isAdmin, orgId),
     listOrgChannels(orgId),
   ]);
+  const dev = currentBuildChannel() === 'dev' ? await resolveDevGateway(orgId) : null;
   let servers = hosts;
   // Membership implies gateway access (owner rule, see linkOrgGatewaysToUser):
   // a member missing any of the org's channels gets linked to all org gateways
@@ -79,7 +78,10 @@ export async function loadHostsForUser(
     !isAdmin &&
     profileId &&
     orgId &&
-    orgChannels.some((channel) => !servers.some((s) => s.channel === channel))
+    (orgChannels.some((channel) => !servers.some((s) => s.channel === channel)) ||
+      (currentBuildChannel() === 'dev' &&
+        dev?.target &&
+        !servers.some((s) => s.id === dev.target?.serverId)))
   ) {
     if (await linkOrgGatewaysToUser(profileId, orgId)) {
       servers = await listGatewayHostsForUser(profileId, isAdmin, orgId);
@@ -95,25 +97,21 @@ export async function loadHostsForUser(
     .filter((r): r is NonNullable<typeof r> => r !== null)
     .map((r) => ({ channel: r.channel, serverId: r.serverId, healthy: r.healthy }));
 
+  const activeChannel = currentBuildChannel();
   const devOptions =
-    currentBuildChannel() === 'dev' && isAdmin && orgId
-      ? (await listChannelCandidates(orgId, 'dev')).map(({ gatewayId, serverId, name, url }) => ({
+    isAdmin && dev
+      ? dev.candidates.map(({ gatewayId, serverId, name, url }) => ({
           id: gatewayId,
           serverId,
           name,
           url,
         }))
       : undefined;
-  const picked =
-    currentDevGatewayPick() !== null ? channels.find((c) => c.channel === 'dev') : null;
-  const rejected = currentDevGatewayPick() !== null && !picked;
-  const needsPick = (devOptions?.length ?? 0) > 1 && !picked;
 
   return {
+    activeChannel,
     ...(devOptions ? { devGateways: devOptions } : {}),
-    ...(rejected ? { devGatewayPickRejected: true } : {}),
-    ...(needsPick ? { devGatewayNeedsPick: true } : {}),
-    ...(picked ? { devGatewaySelected: picked.serverId } : {}),
+    ...(dev?.rejected ? { devGatewayPickRejected: true } : {}),
     servers,
     authoritative: true,
     orgAssignedHostId,

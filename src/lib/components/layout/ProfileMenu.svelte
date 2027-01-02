@@ -1,15 +1,8 @@
 <script lang="ts">
   let { placement = 'bottom' }: { placement?: 'top' | 'bottom' | 'left' | 'right' } = $props();
   import { isAdmin, userState, logout } from '$lib/state/features/user.svelte';
-  import {
-    hostsState,
-    loadHosts,
-    selectChannel,
-    writeDevGatewayPick,
-  } from '$lib/state/features/hosts.svelte';
-  import { wsConnect, wsDisconnect } from '$lib/services/gateway.svelte';
+  import { hostsState, selectChannel } from '$lib/state/features/hosts.svelte';
   import { locale } from '$lib/state/ui/locale.svelte';
-  import { invalidateAll } from '$app/navigation';
   import { probeDevGateway, type DevGatewayStatus } from '$lib/services/dev-gateway-probe';
   import { page } from '$app/state';
   import * as m from '$lib/paraglide/messages';
@@ -33,7 +26,6 @@
   import { inactiveSimulation, type RoleSimulationState } from '$lib/role-simulation';
   import { transitionRoleSimulation } from '$lib/services/role-simulation-client';
   import { tryUseActions } from '$lib/services/actions/context';
-  import { clearScreenCache } from '$lib/shell/screen-cache.svelte';
   import { toastError } from '$lib/state/ui/toast.svelte';
 
   const actions = tryUseActions();
@@ -49,9 +41,7 @@
   const role = $derived(userState.role ?? '');
   const channels = $derived(hostsState.channels);
   const activeChannel = $derived(hostsState.activeChannel ?? channels[0]?.channel ?? null);
-  const devNeedsAttention = $derived(
-    hostsState.devGatewayPickRejected || hostsState.devGatewayNeedsPick,
-  );
+  const devNeedsAttention = $derived(hostsState.devGatewayPickRejected);
   const showBuildChannel = $derived(
     !simulation.active && isAdmin.value && (channels.length > 0 || devNeedsAttention),
   );
@@ -64,7 +54,6 @@
       : [],
   );
   let menuOpen = $state(false);
-  let switching = $state(false);
   let status = $state<Record<string, DevGatewayStatus>>({});
 
   $effect(() => {
@@ -131,7 +120,7 @@
             label: m.hosts_buildChannel(),
             icon: GitBranch,
             closeOnSelect: false,
-            disabled: switching || (channels.length < 2 && !devNeedsAttention),
+            disabled: !channels.some((entry) => entry.channel !== activeChannel),
           },
         ]
       : []),
@@ -142,20 +131,16 @@
       value: `dev-gateway:${gateway.id}`,
       label: gateway.name,
       closeOnSelect: false,
-      disabled: switching,
     })),
     { value: 'logout', label: m.profile_logout(), icon: LogOut, danger: true },
   ]);
 
   function onSelect(value: string) {
     if (value === 'language') locale.toggle();
-    else if (value === 'build-channel') void switchBuildChannel();
+    else if (value === 'build-channel') selectChannel(activeChannel === 'dev' ? 'prd' : 'dev');
     else if (value.startsWith('dev-gateway:')) {
       const gateway = devGateways.find((choice) => value === `dev-gateway:${choice.id}`);
-      if (gateway && !switching) {
-        writeDevGatewayPick(gateway.id);
-        void reloadGateway();
-      }
+      if (gateway) selectChannel('dev', gateway.id);
     } else if (value === 'logout') logout();
     else if (value === 'simulation-edit') {
       if (!simulationBusy && simulation.eligible && !simulation.invalid) simulationOpen = true;
@@ -180,34 +165,6 @@
     } finally {
       simulationBusy = false;
     }
-  }
-
-  async function reloadGateway() {
-    switching = true;
-    wsDisconnect();
-    clearScreenCache();
-    try {
-      await invalidateAll();
-      loadHosts();
-      void wsConnect();
-    } finally {
-      switching = false;
-    }
-  }
-
-  async function switchBuildChannel() {
-    if (switching) return;
-    const next = activeChannel === 'dev' ? 'prd' : 'dev';
-    if (!selectChannel(next)) return;
-    if (
-      next === 'dev' &&
-      (devNeedsAttention || hostsState.hosts?.filter((host) => host.channel === 'dev').length > 1)
-    ) {
-      await reloadGateway();
-      return;
-    }
-    wsDisconnect();
-    void wsConnect();
   }
 </script>
 

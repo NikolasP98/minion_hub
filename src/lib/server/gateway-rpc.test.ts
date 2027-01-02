@@ -184,7 +184,7 @@ describe('resolveCredentialsForUser', () => {
         await expect(resolveCredentialsForUser(undefined)).rejects.toThrow('selected DEV gateway');
       },
       'stale-pick',
-      () => 'org-A',
+      () => ({ orgId: 'org-A', isAdmin: true }),
     );
     expect(mockOrg).toHaveBeenCalledWith('org-A', 'dev');
     expect(mockUser).not.toHaveBeenCalled();
@@ -233,11 +233,13 @@ describe('resolveCredentialsForUser', () => {
     expect(mockUser).toHaveBeenCalledWith('p1', 'org-A', 'prd');
   });
 
-  it('honours an explicit dev selection end to end', async () => {
-    mockUser.mockResolvedValue({ url: 'wss://user-gw', token: 'user-tok' });
-    await resolveCredentialsForUser('p1', 'org-A', 'dev');
+  it('uses the organization DEV target for an explicit DEV call outside a request', async () => {
+    mockOrg.mockResolvedValue({ url: 'wss://org-gw', token: 'org-tok' });
+    await expect(resolveCredentialsForUser('p1', 'org-A', 'dev')).resolves.toMatchObject({
+      url: 'wss://org-gw',
+    });
     expect(mockOrg).toHaveBeenCalledWith('org-A', 'dev');
-    expect(mockUser).toHaveBeenCalledWith('p1', 'org-A', 'dev');
+    expect(mockUser).not.toHaveBeenCalled();
   });
 
   it('degrades an org-lookup failure to the fallback chain instead of throwing', async () => {

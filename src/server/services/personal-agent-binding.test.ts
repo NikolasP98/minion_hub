@@ -4,7 +4,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import type { CoreCtx } from '$server/auth/core-ctx';
 
 const mocks = vi.hoisted(() => ({ target: vi.fn(), rpc: vi.fn() }));
-vi.mock('./gateway-lease.service', () => ({ resolveOrgChannelTarget: mocks.target }));
+vi.mock('./gateway-lease.service', () => ({
+  resolveOrgChannelTarget: mocks.target,
+  resolveDevGateway: async () => ({ defaultTarget: { gatewayId: gateway } }),
+}));
 vi.mock('$lib/server/gateway-rpc', () => ({ gatewayCallToInstance: mocks.rpc }));
 import { runWithBuildChannel } from '$server/gateway-channel';
 import { activatePersonalAgent } from './personal-agent-provisioner';
@@ -74,7 +77,7 @@ beforeEach(async () => {
 });
 
 describe('verified personal-agent binding with real PostgreSQL transactions', () => {
-  it('verifies a selected DEV gateway without changing the organization lease', async () => {
+  it('verifies the default DEV gateway without changing the organization lease', async () => {
     await db.exec("update gateway set channel='dev'");
     mocks.target.mockResolvedValue({ ...target, channel: 'dev' });
     await runWithBuildChannel(
@@ -85,6 +88,13 @@ describe('verified personal-agent binding with real PostgreSQL transactions', ()
       gateway,
     );
     expect(await read()).toMatchObject({ gateway_id: gateway });
+  });
+  it('rejects a new binding on a non-default DEV gateway', async () => {
+    await db.exec(`update gateway set id = '${other}', channel = 'dev'`);
+    mocks.target.mockResolvedValue({ ...target, gatewayId: other, channel: 'dev' });
+    await expect(activatePersonalAgent(ctx, profile)).rejects.toThrow('default DEV server');
+    expect(mocks.rpc).not.toHaveBeenCalled();
+    expect(await read()).toMatchObject({ gateway_id: null });
   });
   it('repairs an active NULL binding after exact roster proof and preserves the legacy identity', async () => {
     await expect(activatePersonalAgent(ctx, profile)).resolves.toBe(agentId);

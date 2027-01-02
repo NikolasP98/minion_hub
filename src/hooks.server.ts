@@ -1,10 +1,4 @@
-import {
-  BUILD_CHANNEL_COOKIE,
-  DEV_GATEWAY_COOKIE,
-  DEV_GATEWAY_HEADER,
-  DEV_GATEWAY_UNSELECTED,
-  GATEWAY_PRODUCTION,
-} from '$lib/dev-gateway-selection';
+import { BUILD_CHANNEL_COOKIE, DEV_GATEWAY_COOKIE } from '$lib/dev-gateway-selection';
 // Hoist .env values into process.env at boot — server modules that read raw
 // `process.env` (e.g. ssrf-guard for vitest testability) see them in dev mode.
 // Must run before any server-only module is loaded; this import is first.
@@ -272,19 +266,16 @@ const UNPROTECTED_PREFIXES = [
  */
 const buildChannelHandle: Handle = ({ event, resolve }) => {
   const raw = event.cookies.get(BUILD_CHANNEL_COOKIE);
-  const tabPick = event.request.headers.get(DEV_GATEWAY_HEADER);
-  const requestedChannel = tabPick === null ? raw : tabPick === GATEWAY_PRODUCTION ? 'prd' : 'dev';
-  const channel = isGatewayChannel(requestedChannel) ? requestedChannel : 'prd';
+  const channel = isGatewayChannel(raw) ? raw : 'prd';
   event.locals.buildChannel = channel;
-  const devGatewayId =
-    channel === 'dev' && tabPick !== DEV_GATEWAY_UNSELECTED
-      ? (tabPick ?? event.cookies.get(DEV_GATEWAY_COOKIE) ?? null)
-      : null;
   return runWithBuildChannel(
     channel,
     () => resolve(event),
-    devGatewayId,
-    () => event.locals.orgId ?? event.locals.tenantCtx?.tenantId ?? null,
+    channel === 'dev' ? (event.cookies.get(DEV_GATEWAY_COOKIE) ?? null) : null,
+    () => ({
+      orgId: event.locals.orgId ?? event.locals.tenantCtx?.tenantId ?? null,
+      isAdmin: event.locals.user?.role === 'admin' && !event.locals.roleSimulation?.active,
+    }),
   );
 };
 

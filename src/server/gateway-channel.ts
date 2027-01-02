@@ -23,7 +23,7 @@ import type { GatewayChannel } from './services/gateway.pg.service';
 const store = new AsyncLocalStorage<{
   channel: GatewayChannel;
   devGatewayId: string | null;
-  organization?: () => string | null;
+  authority?: () => { orgId: string | null; isAdmin: boolean };
 }>();
 
 /** The channel this request selected, or `'prd'`. Never `'dev'` by accident. */
@@ -31,22 +31,24 @@ export function currentBuildChannel(): GatewayChannel {
   return store.getStore()?.channel ?? 'prd';
 }
 
-export function currentDevGatewayPick(): string | null {
-  return store.getStore()?.devGatewayId ?? null;
+export function currentDevGatewayPick(orgId: string | null): string | null {
+  const request = store.getStore();
+  const authority = request?.authority?.();
+  return authority?.isAdmin && authority.orgId === orgId ? (request?.devGatewayId ?? null) : null;
 }
 
 export function currentGatewayOrganization(): string | null {
-  return store.getStore()?.organization?.() ?? null;
+  return store.getStore()?.authority?.().orgId ?? null;
 }
 
 export function runWithBuildChannel<T>(
   channel: GatewayChannel,
   fn: () => T,
   devGatewayId: string | null = null,
-  organization?: () => string | null,
+  authority?: () => { orgId: string | null; isAdmin: boolean },
 ): T {
   return store.run(
-    { channel, devGatewayId: channel === 'dev' ? devGatewayId : null, organization },
+    { channel, devGatewayId: channel === 'dev' ? devGatewayId : null, authority },
     fn,
   );
 }
