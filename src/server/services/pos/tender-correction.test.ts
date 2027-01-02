@@ -90,6 +90,14 @@ describe('planTenderChange', () => {
     expect(plan).toMatchObject({ metadata: { changedFrom: 'cash', soldWith: 'credit' } });
   });
 
+  it('keeps the stamp of a payment made with credit, and gives it to no correction row', () => {
+    const stamped = { ...input, payment: { ...payment, metadata: { paidWithCredit: true } } };
+    expect(planTenderChange('open', stamped)).toMatchObject({ metadata: { paidWithCredit: true } });
+    const plan = planTenderChange('closed', stamped);
+    if (plan.kind !== 'correction') throw new Error('expected correction rows');
+    for (const row of plan.rows) expect(row.metadata).not.toHaveProperty('paidWithCredit');
+  });
+
   it('closed shift: writes a zero-net pair tagged with the original row (I1, I2)', () => {
     const plan = planTenderChange('closed', input);
     expect(plan.kind).toBe('correction');

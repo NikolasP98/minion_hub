@@ -164,6 +164,9 @@ export const ROUTE_ACCESS_POLICY_OVERRIDES: Readonly<Record<string, RouteAccessP
 };
 
 const ROUTE_PERMISSION_PREFIXES: ReadonlyArray<readonly [string, string]> = [
+  // The load of these pages refuses a role without overview view; /home stays open to everyone.
+  ['/overview', 'overview:view'],
+  ['/home/settings', 'overview:view'],
   // business modules
   ['/crm', 'crm:view'],
   ['/finances', 'finance:view'],
@@ -177,6 +180,7 @@ const ROUTE_PERMISSION_PREFIXES: ReadonlyArray<readonly [string, string]> = [
   ['/socials', 'ads:view'],
   ['/pos', 'pos:view'],
   ['/pulse', 'pulse:view'],
+  ['/settings/pulse', 'pulse:view'],
   // "My Work" is the personal view over project tasks — same module as
   // /workforce (its writes already route to `projects` via API_WRITE_PREFIXES).
   ['/work', 'projects:view'],
