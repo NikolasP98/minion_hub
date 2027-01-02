@@ -222,21 +222,7 @@ export const hostsState = {
   },
 };
 
-/** Remember whether a DEV pick had to go because the org has no dev channel;
- *  an org with one clears it, and an org without one keeps an earlier drop. */
-function noteDevPick(pick: BuildChannel | null, channels: ChannelEndpoint[]) {
-  if (channels.some((c) => c.channel === 'dev')) local.devPickDropped = false;
-  else if (pick === 'dev') local.devPickDropped = true;
-}
-
-/**
- * Switch build channel. Returns the instance the SERVER resolved for it, or
- * null if the org can't reach that channel — the client never picks an instance
- * and never invents one, which is the split that caused the all-day
- * intermittency (browser on an explicit host, server guessing separately).
- *
- * Caller reconnects; this only moves the pointer.
- */
+/** Persist the browser-session choice and start a fresh document with it. */
 export function selectChannel(channel: BuildChannel, gatewayId?: string): void {
   writeChannelCookie(channel);
   document.cookie = gatewayId
@@ -303,15 +289,13 @@ export function loadHosts(): void {
   // pinned sessions to hosts their org isn't assigned to.
   if (typeof localStorage !== 'undefined') localStorage.removeItem(LAST_HOST_KEY);
 
-  // Channel path (spec §D3). The server already resolved each channel the org
-  // has to exactly one instance, so picking a channel picks the connection.
-  // A this-session pick wins, but ONLY if the org still has that channel —
-  // validating against the server list is what keeps a stale pick from pinning
-  // an org to a channel it lost.
+  // The document's server load has already validated the session selection.
   const activeChannel = devGatewayData()?.activeChannel;
   if (activeChannel) {
     const channels = pageChannels();
-    noteDevPick(activeChannel, channels);
+    if (activeChannel === 'dev' || channels.some((entry) => entry.channel === 'dev')) {
+      local.devPickDropped = false;
+    }
     if (typeof sessionStorage !== 'undefined' && sessionStorage.getItem(DEV_DROPPED_KEY)) {
       local.devPickDropped = true;
       sessionStorage.removeItem(DEV_DROPPED_KEY);
