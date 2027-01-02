@@ -104,7 +104,7 @@ describe('route access authority', () => {
       permissions: new Set(['users:manage']),
     };
     expect(decideRouteAccess('/team', teamManager).allowed).toBe(false);
-    expect(decideRouteAccess('/notifications', teamManager).allowed).toBe(false);
+    expect(decideRouteAccess('/notifications', teamManager).allowed).toBe(true);
     const schedulingViewer = {
       ...authenticated,
       permissions: new Set(['scheduling:view']),

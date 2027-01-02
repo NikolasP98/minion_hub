@@ -9,10 +9,10 @@ const boundary = vi.hoisted(() => ({
   join: vi.fn(),
 }));
 vi.mock('$server/auth/authorize', () => ({ requireAuth: () => ({ id: 'authenticated' }) }));
-// The page reads through the spec 039 dataset boundary; its role check is covered by dataset-ctx tests.
+// The feed reads the org-shell handle and Pulse the spec 039 dataset boundary (dataset-ctx tests cover the role check).
 vi.mock('$server/auth/dataset-ctx', async () => ({
   datasetCtx: boundary.ctx,
-  requireDataset: boundary.ctx,
+  shellCtx: boundary.ctx,
   isDenied: (await import('$lib/permissions')).isDenied,
 }));
 vi.mock('$server/services/rbac.service', () => ({

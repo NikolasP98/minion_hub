@@ -1,4 +1,4 @@
-import { HOME_PATH } from '$lib/access/denied-page';
+import { ALWAYS_OPEN_PATHS } from '$lib/access/denied-page';
 import { canonicalPath } from '$lib/canonical-path';
 import { getModules } from './modules';
 import {
@@ -56,8 +56,8 @@ function pathname(href: string): string {
 /** Canonical data policy for one native nav screen; headings never fan out a grant. */
 function moduleTarget(href: string): string | null {
   const path = pathname(href);
-  // Home is open to everyone, so there is no access to offer.
-  if (path === HOME_PATH) return null;
+  // Home and Notifications are open to everyone, so there is no access to offer.
+  if (ALWAYS_OPEN_PATHS.has(path)) return null;
   const policy = routeAccessPolicyIdForPath(path);
   const match = /^(?:permission|capability|org-capability):([^:]+):/.exec(policy);
   const key = (match?.[1] ?? '').split('.')[0];
@@ -67,7 +67,7 @@ function moduleTarget(href: string): string | null {
 }
 export function pageAccessTarget(href: string, config: NavConfig): string | null {
   const path = pathname(href);
-  if (path === HOME_PATH) return null;
+  if (ALWAYS_OPEN_PATHS.has(path)) return null;
   const instance = resolveNavInstance(config, path);
   if (instance) return `page:${instance.page.id}`;
   return aliasableTargets().some((t) => t.pattern === path) ? `page:${path}` : null;

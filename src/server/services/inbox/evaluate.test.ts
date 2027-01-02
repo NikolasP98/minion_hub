@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   insertNotifications: vi.fn(),
   resolveByKeys: vi.fn(),
   rule: vi.fn(),
+  birthday: vi.fn(),
 }));
 
 vi.mock('$server/db/pg-client', () => ({ getCoreDb: mocks.getCoreDb }));
@@ -16,13 +17,19 @@ vi.mock('$server/services/inbox/rules', () => ({
   INBOX_RULES: [{ key: 'test.rule', evaluate: mocks.rule }],
 }));
 
+vi.mock('$server/services/inbox/rules/crm-birthday', () => ({
+  crmBirthdayRule: { key: 'crm.birthday', evaluate: mocks.birthday },
+}));
+
 import { evaluateInboxRules } from './evaluate';
 
 const ORG_A = 'org-a';
 const ORG_B = 'org-b';
 
 function dbWithOrgRows(orgIds: string[]) {
-  return { execute: vi.fn().mockResolvedValue(orgIds.map((org_id) => ({ org_id }))) };
+  return {
+    execute: vi.fn().mockResolvedValue(orgIds.map((org_id) => ({ org_id, run_all: true }))),
+  };
 }
 
 beforeEach(() => {
@@ -51,6 +58,22 @@ describe('evaluateInboxRules — per-org isolation', () => {
     expect(b.ok).toBe(true);
     expect(b.upserted).toBe(1);
     expect(mocks.insertNotifications).toHaveBeenCalledTimes(1);
+  });
+
+  it('repairs birthday notices in orgs that no longer have scheduling or POS data', async () => {
+    mocks.getCoreDb.mockReturnValue({
+      execute: vi.fn().mockResolvedValue([{ org_id: ORG_A, run_all: false }]),
+    });
+    mocks.birthday.mockResolvedValue({ upserts: [], resolve: [] });
+    const now = new Date();
+    await evaluateInboxRules(now);
+    expect(mocks.birthday).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: ORG_A }),
+      now,
+      true,
+    );
+    expect(mocks.rule).not.toHaveBeenCalled();
+    expect(mocks.insertNotifications).not.toHaveBeenCalled();
   });
 
   it('resolves dedupe keys the rule reports as cleared', async () => {
