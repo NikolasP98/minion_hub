@@ -22,6 +22,7 @@ const pageData: {
   entitlements?: { plan: string; features: string[] };
   orgApps?: readonly string[];
   costsResultEnabled?: boolean;
+  appointmentJourney?: boolean;
 } = {
   // Platform admins receive the full PERMISSIONS set (loadPermissionsForUser
   // short-circuit); users.manage + reliability.monitor are now permission-driven
@@ -151,6 +152,33 @@ describe('canViewPath: the result page (spec 214)', () => {
     expect(await offered(false, 'finance:manage')).toBe(false);
     expect(await offered(true)).toBe(false);
     expect(await offered(true, 'finance:manage')).toBe(true);
+  });
+});
+
+describe('canViewPath: the appointment test page', () => {
+  test('leaves no trace where it is off: not in page search, palette or menu', async () => {
+    const { canViewPath } = await import('./can.svelte');
+    const { searchPages, visiblePages } = await import('$lib/assistant/site-map');
+    const saved = pageData.permissions;
+    pageData.permissions = { permissions: ['pos:view', 'pos.appointments:view'] };
+    const found = () =>
+      searchPages('appointment', visiblePages(canViewPath)).some((p) => p.path === '/pos/journey');
+    try {
+      for (const off of [undefined, false]) {
+        pageData.appointmentJourney = off;
+        expect(canViewPath('/pos/appointments')).toBe(true);
+        expect(canViewPath('/pos/journey')).toBe(false);
+        expect(found()).toBe(false);
+      }
+      pageData.appointmentJourney = true;
+      expect(canViewPath('/pos/journey')).toBe(true);
+      expect(found()).toBe(true);
+      pageData.permissions = { permissions: ['crm:view'] };
+      expect(canViewPath('/pos/journey')).toBe(false);
+    } finally {
+      pageData.permissions = saved;
+      pageData.appointmentJourney = undefined;
+    }
   });
 });
 

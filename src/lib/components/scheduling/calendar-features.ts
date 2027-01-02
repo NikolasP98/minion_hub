@@ -6,8 +6,8 @@
  * default is what `/pos/appointments` — the surface the grid grew up on — does
  * today, so a caller that passes nothing keeps that behaviour exactly.
  *
- * `agenda` and `tapSummary` are default-OFF: they add a view / a touch
- * behaviour, so a surface has to ask for them.
+ * `agenda`, `tapSummary` and `createClick` are default-OFF: they add a view or
+ * a pointer behaviour, so a surface has to ask for them.
  */
 
 export const CALENDAR_FEATURE_DEFAULTS = {
@@ -18,6 +18,11 @@ export const CALENDAR_FEATURE_DEFAULTS = {
   createDrag: true,
   /** Double-click (or Enter) on empty grid space opens the create form. */
   createDblClick: true,
+  /** ONE click on empty grid space reports the time. Default-off: only for a
+   *  surface that is asking for a time at that moment. */
+  createClick: false,
+  /** The Day | Week | Month switcher in the desktop toolbar. */
+  viewSwitcher: true,
   /** The current-time rule. */
   nowLine: true,
   /** Shading outside the resources' working hours (needs `hours`). */

@@ -25,6 +25,17 @@ export function shortageText(warning: SaleStockWarning | null): string | null {
     .join('; ');
 }
 
+/** What a refused sale lacks, per item. */
+export function shortfallItems(
+  items: readonly { itemName: string; requested: number; available: number }[],
+): string {
+  return items
+    .map(({ itemName, requested, available }) =>
+      m.pos_stock_shortfall_item({ name: itemName, requested, available }),
+    )
+    .join('; ');
+}
+
 export function saleStockText(warning: SaleStockWarning): string {
   const items = shortageText(warning);
   return items ? m.pos_stock_short({ items }) : m.pos_stock_warning({ message: warning.message });

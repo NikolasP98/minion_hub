@@ -28,6 +28,7 @@ import { inactiveSimulation } from '$lib/role-simulation';
 import { loadRoleSimulationState } from '$server/services/role-simulation.service';
 import { resolveBranding } from '$lib/branding';
 import { ALL_FEATURE_KEYS } from '$server/entitlements/evaluate';
+import { appointmentJourneyEnabled } from '$server/services/appointment-journey-config';
 import { costsResultEnabled } from '$server/services/costs-result-config';
 import { whatsAppPageActive } from '$server/services/whatsapp-page.service';
 
@@ -361,6 +362,7 @@ export const load: LayoutServerLoad = async ({
     schedulingEnabled: locals.moduleStates?.scheduling ?? true,
     stockEnabled: locals.moduleStates?.stock ?? true,
     costsResultEnabled: costsResultEnabled(locals.tenantCtx.tenantId),
+    appointmentJourney: appointmentJourneyEnabled(locals.tenantCtx.tenantId),
     moduleStates: locals.moduleStates ?? {},
     ...appAvailability,
     workspaces,

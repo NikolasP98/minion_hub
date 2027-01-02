@@ -67,3 +67,18 @@
   )}
   globals={{ viewport: { value: 'phone', isRotated: false } }}
 />
+
+<!-- Inside a page: the host draws the frame and adds its own line under each row. -->
+<Story name="In a page, with a host line" beforeEach={serve({ accruals: [] }, recipe)}>
+  {#snippet template(args)}
+    <div class="max-w-sm">
+      <ConsumptionConfirmDialog {...args}>
+        {#snippet frame({ body, footer })}
+          {@render body()}
+          <div class="mt-3">{@render footer()}</div>
+        {/snippet}
+        {#snippet rowNote(row)}<span class="t-caption">12 → {12 - row.actual} left</span>{/snippet}
+      </ConsumptionConfirmDialog>
+    </div>
+  {/snippet}
+</Story>

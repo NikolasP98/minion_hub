@@ -2,6 +2,14 @@ import { inactiveSimulation } from '$lib/role-simulation';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 const telemetry = vi.hoisted(() => ({ capture: vi.fn() }));
 vi.mock('$app/environment', () => ({ building: false, dev: false, browser: false }));
+const journeyOrgs = vi.hoisted(() => ({ value: '' }));
+vi.mock('$env/dynamic/private', () => ({
+  env: {
+    get HUB_APPOINTMENT_JOURNEY_ORG_IDS() {
+      return journeyOrgs.value;
+    },
+  },
+}));
 vi.mock('$env/dynamic/public', () => ({ env: { PUBLIC_POSTHOG_KEY: 'synthetic-test-key' } }));
 vi.mock('posthog-node', () => ({
   PostHog: class {
@@ -163,6 +171,7 @@ describe('(app)/+layout.server load', () => {
       schedulingEnabled: true,
       stockEnabled: true,
       costsResultEnabled: false,
+      appointmentJourney: false,
       moduleStates: {},
       workspaces: [{ companyId: 'c1', role: 'admin', name: 'Acme' }],
       personalAgent: {
@@ -202,6 +211,24 @@ describe('(app)/+layout.server load', () => {
       'app:nav-config',
       'app:plugins',
     );
+  });
+
+  it('tells every page whether the organization has the appointment test page', async () => {
+    const flag = async () => {
+      const ev = makeEvent({
+        user: { id: 'u-1', email: 'a@b.com', role: 'admin', onboardedAt: '2026-01-01T00:00:00Z' },
+        session: { activeOrganizationId: 'tenant-x', id: 's1' },
+      }) as unknown as Parameters<typeof load>[0];
+      const tenant = (ev.locals as { tenantCtx: { tenantId: string } }).tenantCtx.tenantId;
+      return { tenant, on: ((await load(ev)) as Record<string, unknown>).appointmentJourney };
+    };
+    const { tenant, on } = await flag();
+    expect(on).toBe(false);
+    journeyOrgs.value = 'another-org';
+    expect((await flag()).on).toBe(false);
+    journeyOrgs.value = tenant;
+    expect((await flag()).on).toBe(true);
+    journeyOrgs.value = '';
   });
 
   it('returns the entitlements the module guard resolved (spec 043: Base = no features)', async () => {

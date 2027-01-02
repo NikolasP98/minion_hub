@@ -31,6 +31,7 @@ export const PREFIX_MODULES = {
   '/settings/pulse': 'pulse',
   '/pos': 'pos',
   '/pos/appointments': 'pos',
+  '/pos/journey': 'pos',
   '/stock': 'stock',
   '/workforce': 'projects',
   '/work': 'projects',

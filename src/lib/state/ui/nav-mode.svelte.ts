@@ -62,11 +62,13 @@ function writeSelection(value: Selection) {
 export function navModuleData(): ModuleNavData {
   const data = page.data as {
     schedulingEnabled?: boolean;
+    appointmentJourney?: boolean;
     activeOrgKind?: 'business' | 'personal';
     posPendingWork?: number;
   };
   return {
     schedulingEnabled: data?.schedulingEnabled,
+    appointmentJourney: data?.appointmentJourney,
     posPendingWork: posPendingWork(),
     orgKind: data?.activeOrgKind,
     navConfig: navConfig(),

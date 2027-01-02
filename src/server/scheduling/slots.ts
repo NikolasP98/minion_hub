@@ -16,6 +16,7 @@
  *      resource is free, tagged with who); collective → intersect (all free).
  */
 
+import { overlappingClosures } from '$lib/time/closures';
 import { zonedTimeToUtc, parseHmToMinutes, dateKeyDayOfWeek, zonedDateKey } from './tz';
 
 export interface AvailabilityRule {
@@ -111,14 +112,6 @@ export function intervalsOverlap(
   bEnd: number,
 ): boolean {
   return aStart < bEnd && bStart < aEnd;
-}
-
-export function overlappingClosures<T extends TimeWindow>(
-  closures: readonly T[],
-  start: number,
-  end: number,
-): T[] {
-  return closures.filter((closure) => intervalsOverlap(start, end, +closure.start, +closure.end));
 }
 
 /** Subtract `busy` intervals from `free` intervals (both in ms). */

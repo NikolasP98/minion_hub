@@ -344,7 +344,9 @@ describe('aliasableTargets / normalizeNavConfig', () => {
   it('includes app screens, excludes containers, dynamic and auth routes', () => {
     const t = aliasableTargets().map((x) => x.pattern);
     expect(t).toEqual(expect.arrayContaining(['/pos/sell', '/settings/roles']));
-    for (const bad of ['/pos', '/crm/[contactId]', '/login']) expect(t).not.toContain(bad);
+    // '/pos/journey' is a test page for named organizations only: no organization sees its name here.
+    for (const bad of ['/pos', '/crm/[contactId]', '/login', '/pos/journey'])
+      expect(t).not.toContain(bad);
   });
   it('reads {} / null as the empty config', () => {
     expect(normalizeNavConfig({})).toBe(EMPTY_NAV_CONFIG);

@@ -5,6 +5,7 @@
   import type { PosSettingsRead } from '$server/services/pos.service';
   import DataSource from '$lib/components/ui/DataSource.svelte';
   import { untrack } from 'svelte';
+  import { ticketFailureMessage } from '$lib/components/pos/ticket-failure';
   import { missingRequirements, type RequirementKind } from '$lib/pos/requirements';
   import { browser } from '$app/environment';
   import { page } from '$app/state';
@@ -81,6 +82,7 @@
   import {
     saleStockText,
     shortageText,
+    shortfallItems,
     type SaleStockWarning,
   } from '$lib/components/pos/stock-shortage';
   import { createTenderRefitCoordinator } from '$lib/components/pos/tender-refit.svelte';
@@ -823,12 +825,8 @@
 
   function reportTicketFailure(failure: unknown): void {
     const code = (failure as { code?: string } | undefined)?.code;
-    if (code === 'no_open_shift') return toastError(m.pos_no_open_shift());
-    if (code === 'insufficient_credit') return toastError(m.pos_acct_insufficient_credit());
-    if (code === 'package_requires_customer') return toastError(m.pos_pkg_requires_customer());
-    if (code === 'identity_document_required')
-      return toastError(m.pos_customer_identity_required());
-    if (code === 'phone_required') return toastError(m.pos_customer_phone_required());
+    const plain = ticketFailureMessage(code);
+    if (plain) return toastError(plain);
     // Spec 133: the server re-checks every appointment the cart claims.
     if (code === 'booking_already_charged') {
       const sale =
@@ -842,10 +840,6 @@
         action: { label: m.pos_sell_appt_open_agenda(), onClick: () => void goto(href) },
       });
     }
-    if (code === 'stock_busy') return toastError(m.busy_try_again());
-    if (code === 'booking_other_client') return toastError(m.pos_sell_appt_other_client());
-    if (code === 'booking_not_found' || code === 'booking_dead')
-      return toastError(m.pos_sell_appt_gone());
     if (code === 'price_change_not_allowed')
       return toastError(m.sched_correction_checkout_price(), undefined, {
         action: {
@@ -853,21 +847,11 @@
           onClick: () => void goto('/pos/history?review=service-correction'),
         },
       });
-    if (code === 'booking_service_not_allowed')
-      return toastError(m.sched_correction_error_manual());
     if (code === 'insufficient_stock') {
       const items =
         (failure as { items?: { itemName: string; requested: number; available: number }[] })
           .items ?? [];
-      const itemsText = items
-        .map((item) =>
-          m.pos_stock_shortfall_item({
-            name: item.itemName,
-            requested: item.requested,
-            available: item.available,
-          }),
-        )
-        .join('; ');
+      const itemsText = shortfallItems(items);
       shortfallBanner = { message: itemsText, canOverride: canAct('pos', 'manage') };
       return toastError(m.pos_stock_shortfall({ items: itemsText }));
     }

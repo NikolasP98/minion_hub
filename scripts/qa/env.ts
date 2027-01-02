@@ -90,6 +90,8 @@ export function buildEnvQa(
     '',
     '# --- QA stack identity ---',
     'PUBLIC_DEFAULT_ORG_SLUG=faces-sculptors',
+    // The per-org test page is on for the seeded organisations (business, UI audit), so sweeps see it.
+    `HUB_APPOINTMENT_JOURNEY_ORG_IDS=${ORG_BUSINESS},00000000-0000-4000-8000-000000000100`,
     // Spec 214 is off by default; on for the seeded organizations (business, UI audit) so sweeps see it.
     `HUB_COSTS_RESULT_214_ORG_IDS=${ORG_BUSINESS},00000000-0000-4000-8000-000000000100`,
     // Stable across `qa:up`/`qa:reset` reruns (see loadOrCreateEncryptionKey

@@ -361,6 +361,8 @@ export function previewCompletion(
       title: f.booking.title,
       productId: f.booking.productId,
       completionRevision: f.revision,
+      /** Where the supplies leave from, so a screen can show what is left there. */
+      warehouseId: show ? f.warehouseId : null,
       issuedAtSale: show && f.saleMark ? { humanId: f.saleMark.humanId } : null,
       accruals:
         show && !f.saleMark

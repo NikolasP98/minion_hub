@@ -22,6 +22,8 @@ describe('resolveFeatures', () => {
     ['datePicker', true],
     ['agenda', false],
     ['tapSummary', false],
+    ['createClick', false],
+    ['viewSwitcher', true],
   ];
 
   it.each(table)('%s defaults to %s', (flag, expected) => {

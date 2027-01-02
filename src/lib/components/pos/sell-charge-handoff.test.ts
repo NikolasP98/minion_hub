@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  appointmentChargeInput,
   createSellChargeHandoff,
   parseSellChargeHandoff,
   stageSellChargeHandoff,
@@ -262,5 +263,31 @@ describe('v4 — charging a voided sale again (meta spec 120)', () => {
           lines: [{ bookingId: 'b1', productId: 'service-a', title: 'x', unitPrice } as never],
         }),
       ).toBeNull();
+  });
+});
+
+describe('the cart one appointment opens in the till', () => {
+  it('has a line per service it owes, priced by its event type, plus its unpaid products', () => {
+    const event = {
+      booking: { attendeeName: 'Ana P.', attendeePhone: '900' },
+      partyId: 'party-a',
+      lines: [
+        { bookingId: 'b1', eventTypeId: 'e1', productId: null, title: '' },
+        { bookingId: 'b2', eventTypeId: 'e2', productId: 'own', title: 'Own title' },
+      ],
+      products: [{ bookingId: 'b1', productId: 'cream', title: 'Cream', qty: 2 }],
+    } as unknown as Parameters<typeof appointmentChargeInput>[0];
+    const types = [{ id: 'e1', title: 'Peel', productId: 'peel' }];
+    expect(appointmentChargeInput(event, 'plan-1', types)).toEqual({
+      lines: [
+        { bookingId: 'b1', productId: 'peel', title: 'Peel' },
+        { bookingId: 'b2', productId: 'own', title: 'Own title' },
+        { bookingId: 'b1', productId: 'cream', title: 'Cream', kind: 'product', qty: 2 },
+      ],
+      partyId: 'party-a',
+      customerName: 'Ana P.',
+      phone: '900',
+      planId: 'plan-1',
+    });
   });
 });

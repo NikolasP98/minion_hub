@@ -37,6 +37,8 @@ export type ConsumptionRow = {
   /** What the user confirms was consumed, in the consumption UOM. */
   actual: number;
   checkpoint?: ConsumptionCheckpoint;
+  /** The warehouse the completion takes it from (null when the server did not say). */
+  warehouseId?: string | null;
 };
 
 export type CompletionLine = { itemId: string; qty: number; qtyConsumption: number };
@@ -89,6 +91,14 @@ export function shortageItemsText(items: readonly ShortageItem[]): string {
       }),
     )
     .join(' ');
+}
+
+/** What a screen still has to say after a completion. Null when every service was only short: the
+ *  appointment itself carries that (`stockShortages`) until a person closes it. */
+export function stockNoteOf(result: CompleteResult): string | null {
+  const flagged =
+    result.stockWarnings?.length && result.stockWarnings.every((w) => w.items && !w.draft);
+  return flagged ? null : (result.stockWarning?.message ?? null);
 }
 
 /** Consumption UOM → stock UOM (10 ml out of a 50 ml bottle = 0.2 bottles). */

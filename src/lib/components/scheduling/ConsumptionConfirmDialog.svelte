@@ -40,7 +40,7 @@
    * 2026-12-17, two Botox services created without supplies).
    */
   import { RotateCcw } from 'lucide-svelte';
-  import { untrack } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
   import { Button, Link, NumberInput, Spinner, iconSizes } from '$lib/components/ui';
   import { Dialog } from '$lib/components/ui/foundations';
   import ConsumptionGauge from '$lib/components/stock/ConsumptionGauge.svelte';
@@ -76,6 +76,11 @@
     /** Completion succeeded — the host refreshes and surfaces `stockWarning`. */
     oncompleted: (result: CompleteResult) => void | Promise<void>;
     fetcher?: typeof fetch;
+    /** Where the form is drawn. Omit for the modal `Dialog`; pass it to put the same rows and
+     *  confirm button inside a page (which then has no Cancel: there is nothing to close). */
+    frame?: Snippet<[{ body: Snippet; footer: Snippet }]>;
+    /** Extra line under a row, for example what is left in stock. */
+    rowNote?: Snippet<[ConsumptionRow, readonly ConsumptionRow[]]>;
   };
 
   let {
@@ -86,6 +91,8 @@
     onclose,
     oncompleted,
     fetcher = (...args) => fetch(...args),
+    frame,
+    rowNote,
   }: Props = $props();
 
   const members = $derived(membersProp ?? (bookingId ? [{ bookingId, productId, title: '' }] : []));
@@ -124,6 +131,7 @@
   };
   type Preview = {
     completionRevision: string;
+    warehouseId?: string | null;
     productId?: string | null;
     noRecipe?: boolean;
     sold?: Sold | null;
@@ -173,7 +181,12 @@
         noRecipe: { productId: p.productId ?? null },
       };
     const covered = p.checkpoints === undefined ? null : checkpointsSchema.parse(p.checkpoints);
-    const row = (r: PreviewRow, qty: number) => ({ ...r, expected: qty, actual: qty });
+    const row = (r: PreviewRow, qty: number) => ({
+      ...r,
+      expected: qty,
+      actual: qty,
+      warehouseId: p.warehouseId ?? null,
+    });
     const merged = mergeConsumptionRows(
       p.accruals.map((a) => row(a, a.qtyConsumption)),
       p.defaults.map((d) => row(d, d.qtyPerUnit)),
@@ -330,13 +343,7 @@
   }
 </script>
 
-<!-- `md`, like the modal this replaced: a gauge row needs the width. -->
-<Dialog
-  open={bookingId !== null}
-  title={m.sched_complete_title()}
-  initialFocus=".complete-cancel"
-  {onclose}
->
+{#snippet body()}
   <div class="body">
     {#if loading}
       <div class="center"><Spinner /></div>
@@ -382,6 +389,7 @@
                     >{m.sched_complete_sold_used({ qty: used, unit: unitOf(r) })}</span
                   >
                 {/if}
+                {@render rowNote?.(r, rows)}
               </div>
               {#if r.checkpoint}
                 <CheckpointNote
@@ -391,36 +399,38 @@
                   count={r.checkpoint.humanId}
                 />
               {:else}
-                {#if gMax > 0}
-                  <ConsumptionGauge
-                    max={gMax}
-                    unit={unitOf(r)}
-                    bind:value={() => r.actual, (v) => (r.actual = v)}
-                  />
-                {:else}
-                  <NumberInput
-                    presentation="bare"
-                    class="qty"
-                    min={0}
-                    step="any"
-                    ariaLabel={r.itemName}
-                    binding="controlled"
-                    nativeValue={r.actual}
-                    oninput={(e) => (r.actual = Number(e.currentTarget.value) || 0)}
-                  />
-                  <span class="t-caption">{unitOf(r)}</span>
-                {/if}
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  class="reset-btn"
-                  title={m.sched_complete_reset()}
-                  aria-label={m.sched_complete_reset()}
-                  disabled={r.actual === r.expected}
-                  onclick={() => (r.actual = r.expected)}
-                >
-                  <RotateCcw size={iconSizes.sm} />
-                </Button>
+                <div class="line-qty">
+                  {#if gMax > 0}
+                    <ConsumptionGauge
+                      max={gMax}
+                      unit={unitOf(r)}
+                      bind:value={() => r.actual, (v) => (r.actual = v)}
+                    />
+                  {:else}
+                    <NumberInput
+                      presentation="bare"
+                      class="qty"
+                      min={0}
+                      step="any"
+                      ariaLabel={r.itemName}
+                      binding="controlled"
+                      nativeValue={r.actual}
+                      oninput={(e) => (r.actual = Number(e.currentTarget.value) || 0)}
+                    />
+                    <span class="t-caption">{unitOf(r)}</span>
+                  {/if}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    class="reset-btn"
+                    title={m.sched_complete_reset()}
+                    aria-label={m.sched_complete_reset()}
+                    disabled={r.actual === r.expected}
+                    onclick={() => (r.actual = r.expected)}
+                  >
+                    <RotateCcw size={iconSizes.sm} />
+                  </Button>
+                </div>
               {/if}
             </div>
           {/each}
@@ -456,17 +466,34 @@
       </p>
     {/if}
   </div>
-  {#snippet footer()}
-    <div class="acts">
-      <Button disabled={busy || loading || loadError || stale} loading={busy} onclick={confirm}>
-        {rows.some((row) => !row.checkpoint) ? m.sched_complete_confirm() : m.sched_mark_complete()}
-      </Button>
+{/snippet}
+
+{#snippet footer()}
+  <div class="acts">
+    <Button disabled={busy || loading || loadError || stale} loading={busy} onclick={confirm}>
+      {rows.some((row) => !row.checkpoint) ? m.sched_complete_confirm() : m.sched_mark_complete()}
+    </Button>
+    {#if !frame}
       <Button class="complete-cancel" variant="ghost" disabled={busy} onclick={onclose}
         >{m.sched_cancel()}</Button
       >
-    </div>
-  {/snippet}
-</Dialog>
+    {/if}
+  </div>
+{/snippet}
+
+{#if frame}
+  {@render frame({ body, footer })}
+{:else}
+  <!-- `md`, like the modal this replaced: a gauge row needs the width. -->
+  <Dialog
+    open={bookingId !== null}
+    title={m.sched_complete_title()}
+    initialFocus=".complete-cancel"
+    {onclose}
+    children={body}
+    {footer}
+  />
+{/if}
 
 <style>
   .body {
@@ -486,6 +513,12 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
+    gap: var(--space-3);
+  }
+  /* Wraps under the name as one unit where the form is narrow. */
+  .line-qty {
+    display: flex;
+    align-items: center;
     gap: var(--space-3);
   }
   .line-text {

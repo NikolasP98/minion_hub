@@ -1,3 +1,4 @@
+import type { PayableEvent } from '$lib/components/scheduling/visit';
 import type { StoredCustomer } from './customer-storage';
 import type { CartLine, SellCartSellable } from './SellCart.svelte';
 
@@ -51,6 +52,39 @@ export interface SellChargeHandoffInput {
   customerName?: string | null;
   phone?: string | null;
   planId?: string | null;
+}
+
+/** The cart one appointment opens in the till: a line per service it still owes (a visit member
+ *  carries no product of its own, so its event type's catalog product prices it) plus its unpaid
+ *  products. `planId`: the treatment is paid in instalments, so the till charges the next one. */
+export function appointmentChargeInput(
+  event: PayableEvent,
+  planId: string | null,
+  eventTypes: readonly { id: string; title: string; productId?: string | null }[],
+): SellChargeHandoffInput {
+  return {
+    lines: [
+      ...event.lines.map((l) => {
+        const et = eventTypes.find((e) => e.id === l.eventTypeId);
+        return {
+          bookingId: l.bookingId,
+          productId: l.productId ?? et?.productId ?? null,
+          title: l.title || (et?.title ?? ''),
+        };
+      }),
+      ...(event.products ?? []).map((p) => ({
+        bookingId: p.bookingId,
+        productId: p.productId,
+        title: p.title,
+        kind: 'product' as const,
+        qty: p.qty,
+      })),
+    ],
+    partyId: event.partyId,
+    customerName: event.booking.attendeeName ?? null,
+    phone: event.booking.attendeePhone ?? null,
+    planId,
+  };
 }
 
 export interface SellChargeHandoff {

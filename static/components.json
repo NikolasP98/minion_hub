@@ -341,6 +341,198 @@
       "replaces": ["direct Zag steps chrome in multi-step forms"]
     },
     {
+      "id": "navigation.step-trail",
+      "import": "import { StepTrail } from '$lib/components/ui';",
+      "source": "src/lib/components/ui/StepTrail.svelte",
+      "summary": "Vertical sequence of the steps left for one piece of work, with one step open in place.",
+      "keywords": ["steps", "checklist", "timeline", "what is next", "journey"],
+      "props": [
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "content",
+          "type": "Snippet<[StepTrailItem]>",
+          "required": true
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": true,
+          "description": "Accessible name of the sequence."
+        },
+        {
+          "name": "ontoggle",
+          "type": "(id: string) => void",
+          "required": false
+        },
+        {
+          "name": "open",
+          "type": "string",
+          "required": false,
+          "default": "null",
+          "description": "The one expanded step; the host decides which opens by itself."
+        },
+        {
+          "name": "steps",
+          "type": "readonly StepTrailItem[]",
+          "required": true
+        }
+      ],
+      "variants": {},
+      "states": ["done", "current", "upcoming", "expanded", "collapsed"],
+      "tokenRoles": ["color.accent", "color.on-accent", "color.border-strong", "color.surface-1"],
+      "a11y": {
+        "role": "named ordered list; the current item has aria-current=\"step\"",
+        "name": "required label names the sequence; each openable step title names its disclosure",
+        "keys": ["Enter or Space: open or close the focused step"],
+        "focus": "each openable step head is one tab stop; a step without content is plain text"
+      },
+      "do": ["Derive the states from the record, and say in `summary` why a step waits"],
+      "dont": ["Use for a wizard whose panels replace each other; that is Stepper"],
+      "example": "foundations-worksurface--step-trail",
+      "replaces": ["hand-made numbered step cards"]
+    },
+    {
+      "id": "collection.selectable-list",
+      "import": "import { SelectableList } from '$lib/components/ui';",
+      "source": "src/lib/components/ui/SelectableList.svelte",
+      "summary": "Plain list to pick one record from; the host draws the row.",
+      "keywords": ["list", "listbox", "master detail", "clients", "pick one"],
+      "props": [
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "empty",
+          "type": "Snippet<[]>",
+          "required": false,
+          "description": "Shown in place of the list when there is nothing in it."
+        },
+        {
+          "name": "getKey",
+          "type": "(item: unknown) => string",
+          "required": true,
+          "description": "Stable identity of an item; also what `selected` holds."
+        },
+        {
+          "name": "item",
+          "type": "Snippet<[unknown, { selected: boolean; }]>",
+          "required": true,
+          "description": "The row's content. No controls inside: a list row is one control."
+        },
+        {
+          "name": "items",
+          "type": "readonly unknown[]",
+          "required": true
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": true,
+          "description": "Accessible name of the list."
+        },
+        {
+          "name": "onselect",
+          "type": "(item: unknown) => void",
+          "required": true,
+          "description": "Click, tap, Enter or Space on a row. Moving with the arrows never selects."
+        },
+        {
+          "name": "selected",
+          "type": "string",
+          "required": false,
+          "default": "null",
+          "description": "Key of the selected item, or null. The host owns it."
+        }
+      ],
+      "variants": {},
+      "states": ["selected", "hover", "focus-visible", "empty"],
+      "tokenRoles": ["color.text-primary", "color.surface-2", "color.accent"],
+      "a11y": {
+        "role": "listbox with options",
+        "name": "required label describes the list; the row content names each option",
+        "keys": [
+          "Arrow Up/Down or Home/End: move without selecting",
+          "Enter or Space: select the focused row"
+        ],
+        "focus": "one tab stop: the last focused row, else the selected one, else the first"
+      },
+      "do": ["Keep the selection in the host and pass stable keys"],
+      "dont": [
+        "Put buttons or links inside a row",
+        "Use for columns or bulk actions; use DataTable"
+      ],
+      "example": "foundations-worksurface--selectable-list",
+      "replaces": ["hand-made lists of selectable buttons"]
+    },
+    {
+      "id": "layout.morph-panel",
+      "import": "import { MorphPanel } from '$lib/components/ui';",
+      "source": "src/lib/components/ui/MorphPanel.svelte",
+      "summary": "One surface that turns into another, growing out of an element of the first.",
+      "keywords": ["transition", "morph", "expand", "detail", "calendar to details"],
+      "props": [
+        {
+          "name": "base",
+          "type": "Snippet<[]>",
+          "required": true,
+          "description": "Stays mounted (scroll position, loaded data) and is inert while covered."
+        },
+        {
+          "name": "children",
+          "type": "Snippet<[]>",
+          "required": true,
+          "description": "Stays mounted until the closing motion ends."
+        },
+        {
+          "name": "class",
+          "type": "string",
+          "required": false,
+          "default": "''"
+        },
+        {
+          "name": "onclosed",
+          "type": "() => void",
+          "required": false,
+          "description": "The closing motion ended: the host may drop what the panel was showing."
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "required": true,
+          "description": "Shows the panel over the base. Flipping it mid-way turns the same motion around."
+        },
+        {
+          "name": "origin",
+          "type": "() => HTMLElement | null | undefined",
+          "required": false,
+          "description": "What the panel grows out of and shrinks back into; asked again on every change."
+        }
+      ],
+      "variants": {},
+      "states": ["open", "closed", "moving", "reduced-motion"],
+      "tokenRoles": ["color.surface-1", "motion.duration-slow", "motion.ease-standard"],
+      "a11y": {
+        "role": "none; the covered side is inert while the other one is open",
+        "name": "the host names both surfaces",
+        "keys": [],
+        "focus": "the host returns focus to the origin when it closes the panel"
+      },
+      "do": [
+        "Return the element that was opened from `origin`, and give the way back a visible control"
+      ],
+      "dont": ["Use for a layer above the page; that is Dialog or Sheet"],
+      "example": "foundations-worksurface--morph-panel",
+      "replaces": ["swapping two views with an {#if}"]
+    },
+    {
       "id": "navigation.tree-list",
       "import": "import { TreeList } from '$lib/components/ui';",
       "source": "src/lib/components/ui/TreeList.svelte",

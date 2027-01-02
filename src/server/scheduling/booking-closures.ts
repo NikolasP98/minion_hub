@@ -1,7 +1,8 @@
 import { and, asc, eq, gt, lt } from 'drizzle-orm';
 import { schedClosures } from '$server/db/pg-scheduling-schema';
 import type { CoreTx } from '$server/db/with-org-core';
-import { overlappingClosures, type TimeWindow } from './slots';
+import { overlappingClosures } from '$lib/time/closures';
+import type { TimeWindow } from './slots';
 
 export async function loadAgendaClosures(tx: CoreTx, orgId: string, from: Date, to: Date) {
   return tx
