@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { isHttpError, isRedirect } from '@sveltejs/kit';
 import type { ConversionPreview } from '$lib/custom-pages/conversion';
 import { customPageDocument, filterRows, rowResult } from '$lib/custom-pages/document';
 import { blockSpecSchema } from '$lib/sandbox/blocks/schema';
@@ -68,7 +69,7 @@ export async function previewSandboxConversion(
     );
     // The old table filters before applying its limit. Only show a candidate
     // when the complete snapshot fits even the old unfiltered table's bound.
-    if (snapshot.limited || snapshot.rows.length > source.limit) return manual;
+    if (snapshot.limited || snapshot.rows.length > source.limit) return { kind: 'large' };
     const types = snapshot.rows.map((row) => row[column]);
     if (types.some((value) => typeof value !== 'string' || !value || value !== value.trim()))
       return manual;
@@ -112,10 +113,12 @@ export async function previewSandboxConversion(
       document: document.data,
       source: { title: grid.element.title, spec: table, rows: original },
       snapshot: { rows: snapshot, values },
-      mapping: elements.map(({ id }) => ({ sourceId: id, componentId: address(id) })),
     };
   } catch (cause) {
     if (cause instanceof SandboxQueryError && cause.status === 403) return { kind: 'unavailable' };
-    throw cause;
+    if (isHttpError(cause) || isRedirect(cause)) throw cause;
+    // A timeout or other read failure is a line on the page, not an error page.
+    console.error('[custom-pages] conversion preview read failed', cause);
+    return { kind: 'failed' };
   }
 }

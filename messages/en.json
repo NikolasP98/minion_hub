@@ -8509,5 +8509,6 @@
   "custom_pages_conversion_original": "Original Sandbox page",
   "custom_pages_conversion_candidate": "Custom page preview",
   "custom_pages_conversion_manual": "This page needs a manual review before it can be converted.",
-  "custom_pages_conversion_empty": "There are no blocks in the default Sandbox page."
+  "custom_pages_conversion_empty": "There are no blocks in the default Sandbox page.",
+  "custom_pages_conversion_large": "This page can be converted, but the catalog has more rows than its table shows, so the preview cannot compare them."
 }

@@ -36,7 +36,6 @@ const conversion: ConversionPreview = {
     rows: { ...catalog, rows: rows.slice(1) },
   },
   snapshot: { rows: catalog, values: { category: 'Supplies' } },
-  mapping: [],
 };
 
 const target = document.querySelector('#fixture-app');

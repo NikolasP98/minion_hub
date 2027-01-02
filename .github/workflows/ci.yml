@@ -1026,7 +1026,7 @@ jobs:
           node --input-type=module <<'JS'
           import { readFileSync } from 'node:fs';
           const report = JSON.parse(readFileSync('test-results/custom-pages-postgres.json', 'utf8'));
-          if (report.numTotalTests < 6 || report.numPassedTests !== report.numTotalTests) {
+          if (report.numTotalTests < 7 || report.numPassedTests !== report.numTotalTests) {
             throw new Error('Custom Pages native PostgreSQL evidence is incomplete');
           }
           JS

@@ -30,14 +30,18 @@
     </section>
   </div>
 {:else if conversion.kind === 'manual'}
-  <p>{m.custom_pages_conversion_manual()}</p>
+  <p class="t-body">{m.custom_pages_conversion_manual()}</p>
   <ul class="list-disc ps-5">
     {#each conversion.blocks as block (block.id)}<li>{block.title}</li>{/each}
   </ul>
 {:else if conversion.kind === 'empty'}
-  <p>{m.custom_pages_conversion_empty()}</p>
+  <p class="t-body">{m.custom_pages_conversion_empty()}</p>
+{:else if conversion.kind === 'large'}
+  <p class="t-body">{m.custom_pages_conversion_large()}</p>
+{:else if conversion.kind === 'failed'}
+  <p class="t-body">{m.custom_pages_read_failed()}</p>
 {:else}
-  <p>{m.custom_pages_dataset_forbidden()}</p>
+  <p class="t-body">{m.custom_pages_dataset_forbidden()}</p>
 {/if}
 
 <style>
