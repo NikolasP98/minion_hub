@@ -20,6 +20,8 @@ export interface CanonicalOrganizationMembership {
   role: string;
   /** First-run org onboarding marker; null = the flow has not run yet. */
   onboarded_at: string | null;
+  /** Hub name for branding; only `loadCanonicalDirectory` reads it. */
+  hub_name?: string | null;
 }
 
 /**
@@ -65,6 +67,67 @@ export async function loadCanonicalProfile(profileId: string): Promise<Canonical
         }
       : null;
   }
+}
+
+/**
+ * The profile and its organizations in one statement, for the identity step of every signed-in
+ * request. Same rows, order and column-lag tolerance as the two reads around it.
+ */
+export async function loadCanonicalDirectory(profileId: string): Promise<{
+  profile: CanonicalProfile | null;
+  memberships: CanonicalOrganizationMembership[];
+}> {
+  type Row = CanonicalProfile & {
+    org_id: string | null;
+    org_name: string;
+    org_slug: string | null;
+    org_kind: string | null;
+    org_role: string;
+    org_onboarded_at: string | null;
+    org_hub_name: string | null;
+  };
+  let rows: Row[];
+  try {
+    rows = await getPgClient()<Row[]>`
+      select
+        p.id, p.email, p.display_name, p.role, p.avatar_url, p.created_at, p.username,
+        p.onboarded_at,
+        o.id as org_id, o.name as org_name, o.slug as org_slug, o.kind as org_kind,
+        m.role as org_role, o.onboarded_at as org_onboarded_at, o.hub_name as org_hub_name
+      from public.profiles p
+      left join public.organization_members m on m.profile_id = p.id
+      left join public.organizations o on o.id = m.organization_id
+      where p.id = ${profileId}::uuid
+      order by o.name asc, o.id asc
+    `;
+  } catch (error) {
+    if ((error as { code?: unknown })?.code !== '42703') throw error;
+    return {
+      profile: await loadCanonicalProfile(profileId),
+      memberships: await loadCanonicalMemberships(profileId),
+    };
+  }
+  const first = rows[0];
+  if (!first) return { profile: null, memberships: [] };
+  const { id, email, display_name, role, avatar_url, created_at, username, onboarded_at } = first;
+  return {
+    profile: { id, email, display_name, role, avatar_url, created_at, username, onboarded_at },
+    memberships: rows.flatMap((r) =>
+      r.org_id
+        ? [
+            {
+              id: r.org_id,
+              name: r.org_name,
+              slug: r.org_slug,
+              kind: r.org_kind,
+              role: r.org_role,
+              onboarded_at: r.org_onboarded_at,
+              hub_name: r.org_hub_name,
+            },
+          ]
+        : [],
+    ),
+  };
 }
 
 /** All canonical organizations for a profile, ordered for deterministic defaults. */

@@ -1,7 +1,9 @@
 import { findOrgGatewayRpc, type OrgGatewayRpc } from '$lib/server/gateway-rpc';
+import { rejectSimulatedDelegation } from '$server/auth/effective-authority';
 import { currentBuildChannel } from '$server/gateway-channel';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import type { GatewayChannel } from './gateway.pg.service';
+import { resolveChannelEndpoint } from './gateway-lease.service';
 import { isPluginDisabledForOrg } from './plugin-org.service';
 
 export interface WhatsAppPageGateway {
@@ -41,5 +43,7 @@ export async function resolveWhatsAppPageTarget(
  * gateway resolves for the organisation and its persisted WhatsApp switch is on.
  */
 export async function whatsAppPageActive(ctx: Pick<CoreCtx, 'db' | 'tenantId'>): Promise<boolean> {
-  return (await resolveWhatsAppPageTarget(ctx)).status === 'ok';
+  rejectSimulatedDelegation();
+  const gateway = await resolveChannelEndpoint(ctx.tenantId, currentBuildChannel());
+  return !!gateway && !(await isPluginDisabledForOrg(ctx, gateway.gatewayId, 'whatsapp'));
 }

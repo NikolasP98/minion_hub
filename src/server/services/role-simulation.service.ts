@@ -320,6 +320,14 @@ async function auditTransition(
     values(${input.orgId},'role_simulation',${input.generation}::uuid,${input.profileId}::uuid,${input.name},'simulation',
       ${JSON.stringify([{ field: 'role', old: input.oldRole, new: input.newRole }])}::jsonb,${input.newRole ?? input.oldRole},${input.generation}::uuid)`;
 }
+/** True when this request runs the (app) layout's server load, the one reader of the role catalog.
+ * A page change inside the app skips that load (SvelteKit's mask, one digit per layout: root, (app)). */
+function loadsAppShell(event: RequestEvent): boolean {
+  if (!event.isDataRequest || event.request.method !== 'GET') return false;
+  if (!event.route.id?.startsWith('/(app)')) return false;
+  const mask = new URL(event.request.url).searchParams.get('x-sveltekit-invalidated');
+  return !mask || mask[1] === '1';
+}
 /** One request snapshot. Capture it before guards; never leak it into real-member caches. */
 export async function admitRoleSimulation(
   event: RequestEvent,
@@ -366,6 +374,19 @@ export async function admitRoleSimulation(
         return_to: null,
         expires_at: null,
       };
+    }
+    // Same lock, same live session row: the layout needs no second admission of its own.
+    // An unavailable catalog (503) leaves this unset and the layout degrades as before.
+    if (orgId && inputs && loadsAppShell(event)) {
+      try {
+        locals.shellRoleSimulation = project(
+          row,
+          orgId,
+          await snapshot(tx, orgId, identity.profileId),
+        );
+      } catch (cause) {
+        if (!isHttpError(cause) || cause.status !== 503) throw cause;
+      }
     }
     let s: AuthoritySnapshot | undefined;
     try {
