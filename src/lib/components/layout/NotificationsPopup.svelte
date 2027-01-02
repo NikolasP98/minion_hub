@@ -29,10 +29,14 @@
     kind: string;
     severity: 'info' | 'warning' | 'critical';
     title: string;
+    body: string | null;
     href: string | null;
     createdAt: string;
     readAt: string | null;
   }
+
+  // Earlier birthday rows can still hold names while the scheduled rewrite rolls out.
+  const birthdayCountBody = /^(?:1 cliente cumple años hoy|[0-9]+ clientes cumplen años hoy)$/u;
 
   let {
     open = $bindable(false),
@@ -227,6 +231,9 @@
           >
             {row.title}
           </span>
+          {#if row.kind === 'crm.birthday' && row.body && birthdayCountBody.test(row.body)}
+            <span class="t-caption text-text-secondary">{row.body}</span>
+          {/if}
           <span class="text-[length:var(--font-size-telemetry)] text-muted-foreground truncate">
             {kindLabel(row.kind)} · {timeAgo(row.createdAt)}
           </span>
