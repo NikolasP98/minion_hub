@@ -83,6 +83,32 @@ describe('mounted POS payment policy recovery', () => {
     expect(view.getByTestId('policy-state').textContent).toBe('idle');
   });
 
+  it.each(['plan_overpayment', 'plan_settled'])(
+    'refreshes the current account once after %s without retrying checkout',
+    async (code) => {
+      const refreshPlanBalance = vi.fn(async () => undefined);
+      const reload = vi.fn(async () => undefined);
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response({ code }, 409));
+      const view = render(PaymentPolicyRecoveryHarness, {
+        props: {
+          actorId: 'actor-a',
+          orgId: 'org-a',
+          revision: REVISION_A,
+          reload,
+          fetcher,
+          refreshPlanBalance,
+        },
+      });
+
+      await fireEvent.click(view.getByRole('button', { name: 'Finish sale' }));
+      await waitFor(() => expect(view.getByTestId('last-attempt').textContent).toBe('rejected'));
+      expect(refreshPlanBalance).toHaveBeenCalledTimes(1);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(reload).not.toHaveBeenCalled();
+      expect(view.getByTestId('cart').textContent).toBe('Service A');
+    },
+  );
+
   it('suppresses an old reload completion after actor and organization replacement', async () => {
     const reload = deferred<void>();
     const fetcher = vi

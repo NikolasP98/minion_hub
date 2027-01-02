@@ -13,6 +13,7 @@ const STATUS_BY_CODE: Record<string, number> = {
   package_exhausted: 409,
   package_expired: 409,
   package_cancelled: 409,
+  package_booking_mismatch: 409,
   client_required: 400,
 };
 
