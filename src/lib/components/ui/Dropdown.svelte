@@ -41,6 +41,7 @@
     trigger: Snippet;
     items: DropdownItem[];
     onSelect?: (value: string) => void;
+    onOpenChange?: (open: boolean) => void;
     placement?: Placement;
     /** Optional custom item renderer (overrides the default row markup). */
     item?: Snippet<[{ item: DropdownItem; highlighted: boolean }]>;
@@ -52,6 +53,7 @@
     trigger,
     items,
     onSelect,
+    onOpenChange,
     placement = 'bottom',
     item: itemSnippet,
     class: cls = '',
@@ -62,6 +64,7 @@
   const service = useMachine(menu.machine as any, () => ({
     id: menuId,
     positioning: { placement: `${placement}-start` as any },
+    onOpenChange: ({ open }: { open: boolean }) => onOpenChange?.(open),
     onSelect({ value }: { value: string }) {
       onSelect?.(value);
     },

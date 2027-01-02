@@ -1,9 +1,11 @@
 <script lang="ts">
   let { placement = 'bottom' }: { placement?: 'top' | 'bottom' | 'left' | 'right' } = $props();
   import { isAdmin, userState, logout } from '$lib/state/features/user.svelte';
-  import { hostsState, selectChannel } from '$lib/state/features/hosts.svelte';
+  import { hostsState, loadHosts, selectChannel, writeDevGatewayPick } from '$lib/state/features/hosts.svelte';
   import { wsConnect, wsDisconnect } from '$lib/services/gateway.svelte';
   import { locale } from '$lib/state/ui/locale.svelte';
+  import { invalidateAll } from '$app/navigation';
+  import { probeDevGateway, type DevGatewayStatus } from '$lib/services/dev-gateway-probe';
   import { page } from '$app/state';
   import * as m from '$lib/paraglide/messages';
   import {
@@ -26,6 +28,7 @@
   import { inactiveSimulation, type RoleSimulationState } from '$lib/role-simulation';
   import { transitionRoleSimulation } from '$lib/services/role-simulation-client';
   import { tryUseActions } from '$lib/services/actions/context';
+  import { clearScreenCache } from '$lib/shell/screen-cache.svelte';
   import { toastError } from '$lib/state/ui/toast.svelte';
 
   const actions = tryUseActions();
@@ -41,7 +44,40 @@
   const role = $derived(userState.role ?? '');
   const channels = $derived(hostsState.channels);
   const activeChannel = $derived(hostsState.activeChannel ?? channels[0]?.channel ?? null);
-  const showBuildChannel = $derived(!simulation.active && isAdmin.value && channels.length > 0);
+  const devNeedsAttention = $derived(hostsState.devGatewayPickRejected || hostsState.devGatewayNeedsPick);
+  const showBuildChannel = $derived(
+    !simulation.active && isAdmin.value && (channels.length > 0 || devNeedsAttention),
+  );
+
+  const devGateways = $derived(
+    showBuildChannel && activeChannel === 'dev' &&
+      ((hostsState.devGateways?.length ?? 0) > 1 || hostsState.devGatewayPickRejected)
+      ? hostsState.devGateways ?? []
+      : [],
+  );
+  let menuOpen = $state(false);
+  let switching = $state(false);
+  let status = $state<Record<string, DevGatewayStatus>>({});
+
+  $effect(() => {
+    if (!menuOpen || !devGateways.length) return;
+    const controller = new AbortController();
+    const choices = devGateways;
+    const refresh = () => {
+      for (const gateway of choices) {
+        void probeDevGateway(gateway.url, controller.signal).then((result) => {
+          if (!controller.signal.aborted) status[gateway.id] = result;
+        });
+      }
+    };
+    status = {};
+    refresh();
+    const timer = setInterval(refresh, 5_000);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+    };
+  });
 
   // Account header + account link + preference toggles + logout. Language and
   // build channel stay open so their live badges update in place. Gateway
@@ -87,17 +123,32 @@
             label: m.hosts_buildChannel(),
             icon: GitBranch,
             closeOnSelect: false,
-            disabled: channels.length < 2,
+            disabled: switching || (channels.length < 2 && !devNeedsAttention),
           },
         ]
       : []),
+    ...(activeChannel === 'dev' && showBuildChannel && hostsState.devGatewayPickRejected
+      ? [{ value: 'dev-pick-rejected', label: m.hosts_devPickUnavailable(), disabled: true }]
+      : []),
+    ...devGateways.map((gateway) => ({
+      value: `dev-gateway:${gateway.id}`,
+      label: gateway.name,
+      closeOnSelect: false,
+      disabled: switching,
+    })),
     { value: 'logout', label: m.profile_logout(), icon: LogOut, danger: true },
   ]);
 
   function onSelect(value: string) {
     if (value === 'language') locale.toggle();
-    else if (value === 'build-channel') switchBuildChannel();
-    else if (value === 'logout') logout();
+    else if (value === 'build-channel') void switchBuildChannel();
+    else if (value.startsWith('dev-gateway:')) {
+      const gateway = devGateways.find((choice) => value === `dev-gateway:${choice.id}`);
+      if (gateway && !switching) {
+        writeDevGatewayPick(gateway.id);
+        void reloadGateway();
+      }
+    } else if (value === 'logout') logout();
     else if (value === 'simulation-edit') {
       if (!simulationBusy && simulation.eligible && !simulation.invalid) simulationOpen = true;
     } else if (value === 'simulation') {
@@ -123,17 +174,34 @@
     }
   }
 
-  function switchBuildChannel() {
-    if (channels.length < 2) return;
-    const currentIndex = channels.findIndex((channel) => channel.channel === activeChannel);
-    const next = channels[(currentIndex + 1) % channels.length];
-    if (!next || !selectChannel(next.channel)) return;
+  async function reloadGateway() {
+    switching = true;
+    wsDisconnect();
+    clearScreenCache();
+    try {
+      await invalidateAll();
+      loadHosts();
+      void wsConnect();
+    } finally {
+      switching = false;
+    }
+  }
+
+  async function switchBuildChannel() {
+    if (switching) return;
+    const next = activeChannel === 'dev' ? 'prd' : 'dev';
+    if (!selectChannel(next)) return;
+    if (next === 'dev' &&
+        (devNeedsAttention || hostsState.hosts?.filter((host) => host.channel === 'dev').length > 1)) {
+      await reloadGateway();
+      return;
+    }
     wsDisconnect();
     void wsConnect();
   }
 </script>
 
-<Dropdown {items} {onSelect} {placement} class="w-56 {placement === 'bottom' ? 'right-0' : ''}">
+<Dropdown {items} {onSelect} onOpenChange={(open) => (menuOpen = open)} {placement} class="w-56 {placement === 'bottom' ? 'right-0' : ''}">
   {#snippet trigger()}
     <span
       class="account-trigger flex items-center justify-center rounded-full hover:opacity-90 transition-opacity duration-[var(--duration-fast)] leading-none"
@@ -188,6 +256,23 @@
       <span class="simulation-finish">
         <Undo2 size={iconSizes.sm} aria-hidden="true" />
         <span>{m.roleSimulation_finish()}</span>
+      </span>
+    {:else if it.value.startsWith('dev-gateway:')}
+      {@const gatewayId = it.value.slice('dev-gateway:'.length)}
+      {@const gateway = devGateways.find((choice) => choice.id === gatewayId)}
+      {@const observed = status[gatewayId]}
+      <span class="min-w-0 flex-1">
+        <span class="block t-body">{it.label}</span>
+        <span class="block t-caption">
+          {observed?.answers === false
+            ? m.hosts_devNotAnswering()
+            : observed?.answers === true
+              ? m.hosts_devAnswering({ version: observed.version ?? m.hosts_devVersionUnknown() })
+              : m.hosts_devChecking()}
+          {#if gateway?.serverId === hostsState.activeHostId}
+            · {m.hosts_devSelected()}
+          {/if}
+        </span>
       </span>
     {:else if it.value === 'language' || it.value === 'build-channel'}
       {@const Icon = it.icon}

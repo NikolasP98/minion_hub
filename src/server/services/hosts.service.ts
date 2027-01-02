@@ -1,10 +1,12 @@
 import {
   linkOrgGatewaysToUser,
   listGatewayHostsForUser,
+  listChannelCandidates,
   listOrgChannels,
   type GatewayChannel,
   type UserHostRow,
 } from './gateway.pg.service';
+import { currentBuildChannel, currentDevGatewayPick } from '$server/gateway-channel';
 import { resolveChannelEndpoint } from './gateway-lease.service';
 import type { LoadCtx } from './types';
 
@@ -21,6 +23,10 @@ export interface ChannelEndpoint {
 export interface HostsLoadResult {
   servers: UserHostRow[];
   authoritative: true;
+  devGateways?: { id: string; serverId: string; name: string; url: string }[];
+  devGatewayPickRejected?: boolean;
+  devGatewayNeedsPick?: boolean;
+  devGatewaySelected?: string;
   /** Host id (legacy server id) of the gateway currently ASSIGNED to the
    * caller's active org — per-org volume tenancy spec §3.4: `gateway.org_id`
    * is a mutable assignment (lease read-model), not ownership. Null when the
@@ -89,7 +95,25 @@ export async function loadHostsForUser(
     .filter((r): r is NonNullable<typeof r> => r !== null)
     .map((r) => ({ channel: r.channel, serverId: r.serverId, healthy: r.healthy }));
 
+  const devOptions =
+    currentBuildChannel() === 'dev' && isAdmin && orgId
+      ? (await listChannelCandidates(orgId, 'dev')).map(({ gatewayId, serverId, name, url }) => ({
+          id: gatewayId,
+          serverId,
+          name,
+          url,
+        }))
+      : undefined;
+  const picked =
+    currentDevGatewayPick() !== null ? channels.find((c) => c.channel === 'dev') : null;
+  const rejected = currentDevGatewayPick() !== null && !picked;
+  const needsPick = (devOptions?.length ?? 0) > 1 && !picked;
+
   return {
+    ...(devOptions ? { devGateways: devOptions } : {}),
+    ...(rejected ? { devGatewayPickRejected: true } : {}),
+    ...(needsPick ? { devGatewayNeedsPick: true } : {}),
+    ...(picked ? { devGatewaySelected: picked.serverId } : {}),
     servers,
     authoritative: true,
     orgAssignedHostId,

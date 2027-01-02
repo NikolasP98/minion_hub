@@ -23,7 +23,7 @@ const env = process.env;
 
 import type { PluginUiManifestOccupant } from '$lib/plugins/plugin-types';
 import { hubBaseUrl } from '$server/config/urls';
-import { currentBuildChannel } from '$server/gateway-channel';
+import { currentBuildChannel, currentGatewayOrganization } from '$server/gateway-channel';
 import type { GatewayChannel } from '$server/services/gateway.pg.service';
 
 const DEFAULT_TIMEOUT_MS = 8000;
@@ -80,6 +80,12 @@ export async function resolveCredentialsForUser(
 ): Promise<{ url: string; token: string }> {
   rejectSimulatedDelegation();
   const chan = channel ?? currentBuildChannel();
+  if (chan === 'dev' && currentBuildChannel() === 'dev') {
+    const { resolveOrgChannelCredentials } = await import('$server/services/gateway-lease.service');
+    const creds = await resolveOrgChannelCredentials(orgId ?? currentGatewayOrganization(), chan);
+    if (!creds) throw new Error('The selected DEV gateway is unavailable.');
+    return { url: toWsUrl(creds.url), token: creds.token };
+  }
   // 0. The (org, channel) lease — ONE authority for which instance serves this
   //    org on this channel, shared with the endpoint the browser connects to.
   //    Miss (org has no row for the channel) or error → fall through.

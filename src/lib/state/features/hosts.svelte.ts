@@ -29,6 +29,28 @@ function writeChannelCookie(channel: BuildChannel | null) {
     : `${BUILD_CHANNEL_COOKIE}=; path=/; Max-Age=0; SameSite=Lax`;
 }
 
+const DEV_GATEWAY_COOKIE = 'minion-dev-gateway';
+
+export function writeDevGatewayPick(id: string | null) {
+  document.cookie =
+    id === null
+      ? `${DEV_GATEWAY_COOKIE}=; path=/; Max-Age=0; SameSite=Lax`
+      : `${DEV_GATEWAY_COOKIE}=${encodeURIComponent(id)}; path=/; SameSite=Lax`;
+}
+
+type DevGatewayChoice = Pick<Host, 'id' | 'name' | 'url'> & { serverId: string };
+
+function devGatewayData() {
+  return page.data.hosts as
+    | {
+        devGateways?: DevGatewayChoice[];
+        devGatewayPickRejected?: boolean;
+        devGatewayNeedsPick?: boolean;
+        devGatewaySelected?: string;
+      }
+    | undefined;
+}
+
 /**
  * Hosts now flow through the canonical (app)/+layout.server.ts bundle
  * into page.data. The localStorage cache is retained ONLY as a fast
@@ -175,6 +197,14 @@ export const hostsState = {
     return local.activeHostId;
   },
   set activeHostId(id: string | null) {
+    if (
+      local.activeChannel === 'dev' &&
+      id !== devGatewayData()?.devGatewaySelected &&
+      (devGatewayData()?.devGatewaySelected ||
+        hostsState.devGatewayPickRejected ||
+        hostsState.devGatewayNeedsPick)
+    )
+      return;
     local.activeHostId = id;
     if (id) saveLastActiveHost(id);
     else if (typeof sessionStorage !== 'undefined') {
@@ -188,6 +218,15 @@ export const hostsState = {
   },
   get activeChannel(): BuildChannel | null {
     return local.activeChannel;
+  },
+  get devGateways(): DevGatewayChoice[] {
+    return devGatewayData()?.devGateways ?? [];
+  },
+  get devGatewayNeedsPick(): boolean {
+    return devGatewayData()?.devGatewayNeedsPick ?? false;
+  },
+  get devGatewayPickRejected(): boolean {
+    return devGatewayData()?.devGatewayPickRejected ?? false;
   },
   get devPickDropped(): boolean {
     return local.devPickDropped;
@@ -209,18 +248,19 @@ function noteDevPick(pick: BuildChannel | null, channels: ChannelEndpoint[]) {
  *
  * Caller reconnects; this only moves the pointer.
  */
-export function selectChannel(channel: BuildChannel): string | null {
+export function selectChannel(channel: BuildChannel): boolean {
   const target = pageChannels().find((c) => c.channel === channel);
-  if (!target) return null;
+  const hasDevChoices = channel === 'dev' && hostsState.devGateways.length > 0;
+  if (!target && !hasDevChoices) return false;
   local.devPickDropped = false;
   local.activeChannel = channel;
   writeChannelCookie(channel);
+  if (channel === 'prd' && typeof document !== 'undefined') writeDevGatewayPick(null);
   if (typeof sessionStorage !== 'undefined') {
     sessionStorage.setItem(BUILD_CHANNEL_KEY, channel);
   }
-  local.activeHostId = target.serverId;
-  saveLastActiveHost(target.serverId);
-  return target.serverId;
+  hostsState.activeHostId = target?.serverId ?? null;
+  return true;
 }
 
 /**
@@ -233,7 +273,7 @@ export function selectChannel(channel: BuildChannel): string | null {
  */
 export async function revalidateChannel(): Promise<ChannelEndpoint | null> {
   const channel = local.activeChannel;
-  if (!channel) return null;
+  if (!channel || channel === 'dev') return null;
   try {
     const res = await fetch('/api/gateway/lease', {
       method: 'POST',
@@ -253,8 +293,15 @@ export async function revalidateChannel(): Promise<ChannelEndpoint | null> {
 }
 
 export function getActiveHost(): Host | null {
-  if (!local.activeHostId) return null;
-  return hostsState.hosts.find((h) => h.id === local.activeHostId) ?? null;
+  if (
+    local.activeChannel === 'dev' &&
+    (hostsState.devGatewayPickRejected || hostsState.devGatewayNeedsPick)
+  )
+    return null;
+  const id =
+    (local.activeChannel === 'dev' ? devGatewayData()?.devGatewaySelected : null) ??
+    local.activeHostId;
+  return id ? (hostsState.hosts.find((h) => h.id === id) ?? null) : null;
 }
 
 /**
@@ -280,9 +327,17 @@ export function loadHosts(): void {
   // A this-session pick wins, but ONLY if the org still has that channel —
   // validating against the server list is what keeps a stale pick from pinning
   // an org to a channel it lost.
+  if (
+    readChannelPick() !== 'prd' &&
+    (hostsState.devGatewayPickRejected || hostsState.devGatewayNeedsPick)
+  ) {
+    local.activeChannel = 'dev';
+    local.activeHostId = null;
+    return;
+  }
   const channels = pageChannels();
   if (channels.length > 0) {
-    const pick = readChannelPick();
+    const pick = readChannelPick() ?? (devGatewayData()?.devGatewaySelected ? 'dev' : null);
     noteDevPick(pick, channels);
     const chosen =
       channels.find((c) => c.channel === pick) ??
@@ -327,6 +382,7 @@ export function applyOrgAssignedHost(): boolean {
   const pick = readChannelPick();
   if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(BUILD_CHANNEL_KEY);
   writeChannelCookie(null);
+  if (typeof document !== 'undefined') writeDevGatewayPick(null);
   const channels = pageChannels();
   if (channels.length > 0) {
     noteDevPick(pick, channels);
@@ -348,6 +404,7 @@ export function applyOrgAssignedHost(): boolean {
 
 /** Return the org-assigned host without mutating the active connection pick. */
 export function getOrgAssignedHost(): Host | null {
+  if (local.activeChannel === 'dev') return getActiveHost();
   const orgHostId = pageOrgAssignedHostId();
   if (!orgHostId) return null;
   return hostsState.hosts.find((host) => host.id === orgHostId) ?? null;

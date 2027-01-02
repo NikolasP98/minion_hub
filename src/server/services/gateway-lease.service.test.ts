@@ -379,3 +379,80 @@ describe('personal-agent target selection', () => {
     expect(candidates).toHaveBeenCalledExactlyOnceWith(ORG, 'prd');
   });
 });
+
+describe('explicit DEV gateway picks', () => {
+  const unknown = '44444444-4444-4444-4444-444444444444';
+  const foreign = '55555555-5555-5555-5555-555555555555';
+  const production = '66666666-6666-6666-6666-666666666666';
+  const otherOrg = '77777777-7777-7777-7777-777777777777';
+
+  beforeEach(() => {
+    candidates.mockImplementation(async (org: string, channel: string) => {
+      if (org === otherOrg) return [{ ...A, gatewayId: foreign }];
+      if (org !== ORG) return [];
+      if (channel === 'prd') return [{ ...A, gatewayId: production }];
+      return [A, B];
+    });
+  });
+
+  it.each([
+    ['unknown', unknown],
+    ['foreign', foreign],
+    ['malformed', 'not-an-id'],
+    ['production', production],
+  ])('refuses a %s pick without using the default lease', async (_label, pick) => {
+    const { runWithBuildChannel } = await import('$server/gateway-channel');
+    const { resolveChannelEndpoint, resolveOrgChannelCredentials, resolveOrgChannelTarget } =
+      await import('./gateway-lease.service');
+    await runWithBuildChannel(
+      'dev',
+      async () => {
+        await expect(resolveChannelEndpoint(ORG, 'dev')).resolves.toBeNull();
+        await expect(resolveOrgChannelCredentials(ORG, 'dev')).resolves.toBeNull();
+        await expect(resolveOrgChannelTarget(ORG, 'dev')).resolves.toBeNull();
+      },
+      pick,
+    );
+    expect(candidates.mock.calls).toEqual([
+      [ORG, 'dev'],
+      [ORG, 'dev'],
+      [ORG, 'dev'],
+    ]);
+    expect(sqlLog).toHaveLength(0);
+  });
+
+  it('shares each selected target and keeps it when revalidating', async () => {
+    const { runWithBuildChannel } = await import('$server/gateway-channel');
+    const { resolveChannelEndpoint, resolveOrgChannelTarget, revalidateChannelLease } =
+      await import('./gateway-lease.service');
+    for (const row of [A, B]) {
+      await runWithBuildChannel(
+        'dev',
+        async () => {
+          await expect(resolveChannelEndpoint(ORG, 'dev')).resolves.toMatchObject({
+            serverId: row.serverId,
+          });
+          await expect(resolveOrgChannelTarget(ORG, 'dev')).resolves.toMatchObject({
+            url: row.url,
+          });
+          await expect(revalidateChannelLease(ORG, 'dev')).resolves.toMatchObject({
+            serverId: row.serverId,
+          });
+        },
+        row.gatewayId,
+      );
+    }
+    expect(probe).not.toHaveBeenCalled();
+    expect(sqlLog).toHaveLength(0);
+  });
+
+  it('rejects a stale pick once the selected server is removed', async () => {
+    const { runWithBuildChannel } = await import('$server/gateway-channel');
+    const { resolveChannelEndpoint } = await import('./gateway-lease.service');
+    const load = () =>
+      runWithBuildChannel('dev', () => resolveChannelEndpoint(ORG, 'dev'), B.gatewayId);
+    await expect(load()).resolves.toMatchObject({ serverId: B.serverId });
+    candidates.mockResolvedValue([A]);
+    await expect(load()).resolves.toBeNull();
+  });
+});

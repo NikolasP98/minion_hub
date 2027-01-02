@@ -34,6 +34,7 @@
 import { WebSocket } from 'ws';
 import { sql } from 'drizzle-orm';
 import { getCoreDb } from '$server/db/pg-client';
+import { currentBuildChannel, currentDevGatewayPick } from '$server/gateway-channel';
 import { memoRequest } from '$server/db/request-memo';
 import {
   listChannelCandidates,
@@ -269,6 +270,15 @@ async function pickChannelHolder(
   const candidates = await listChannelCandidates(orgId, channel);
   if (!candidates.length) return null;
 
+  if (channel === 'dev') {
+    const pick = currentDevGatewayPick();
+    if (pick !== null) {
+      const candidate = candidates.find((row) => row.gatewayId === pick);
+      return candidate ? { candidate, healthy: null } : null;
+    }
+    if (currentBuildChannel() === 'dev' && candidates.length > 1) return null;
+  }
+
   const lease = await readLease(orgId, channel);
   if (lease?.live) {
     const held = candidates.find((c) => c.gatewayId === lease.gatewayId);
@@ -342,6 +352,8 @@ export async function revalidateChannelLease(
   channel: GatewayChannel,
 ): Promise<ResolvedEndpoint | null> {
   if (!orgId) return null;
+  // DEV health is observed from the browser. Revalidation must never move its data target.
+  if (channel === 'dev') return resolveChannelEndpoint(orgId, channel);
   const candidates = await listChannelCandidates(orgId, channel);
   if (!candidates.length) return null;
 

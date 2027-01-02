@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm';
 import { timingSafeEqual } from 'node:crypto';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { decryptToken } from '$server/auth/crypto';
-import { currentBuildChannel } from '$server/gateway-channel';
+import { currentBuildChannel, currentDevGatewayPick } from '$server/gateway-channel';
 import { resolveOrgChannelTarget } from './gateway-lease.service';
 
 type Target = NonNullable<Awaited<ReturnType<typeof resolveOrgChannelTarget>>>;
@@ -59,11 +59,17 @@ async function readAuthority(
   const a = Buffer.from(stored),
     b = Buffer.from(target.token);
   if (!a.length || a.length !== b.length || !timingSafeEqual(a, b)) throw conflict();
-  const leases = await tx.execute<{ gateway_id: string }>(sql`
-    select gateway_id from gateway_lease
-    where org_id = ${orgId}::uuid and channel = ${target.channel} for share
-  `);
-  if (leases.length !== 1 || leases[0].gateway_id !== target.gatewayId) throw conflict();
+  const pick = target.channel === 'dev' ? currentDevGatewayPick() : null;
+  if (pick !== null) {
+    // The row and membership above are locked for explicit selection too.
+    if (pick !== target.gatewayId) throw conflict();
+  } else {
+    const leases = await tx.execute<{ gateway_id: string }>(sql`
+      select gateway_id from gateway_lease
+      where org_id = ${orgId}::uuid and channel = ${target.channel} for share
+    `);
+    if (leases.length !== 1 || leases[0].gateway_id !== target.gatewayId) throw conflict();
+  }
   const agents = await tx.execute<AgentSnapshot>(sql`
     select id, agent_id, gateway_id, provisioning_status, updated_at::text as updated_at from personal_agents
     where profile_id = ${profileId}::uuid for update

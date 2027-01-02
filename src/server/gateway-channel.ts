@@ -27,13 +27,35 @@ import type { GatewayChannel } from './services/gateway.pg.service';
  *  re-checked server-side against `gateway.org_id`. */
 export const BUILD_CHANNEL_COOKIE = 'minion-build-channel';
 
-const store = new AsyncLocalStorage<GatewayChannel>();
+export const DEV_GATEWAY_COOKIE = 'minion-dev-gateway';
+
+const store = new AsyncLocalStorage<{
+  channel: GatewayChannel;
+  devGatewayId: string | null;
+  organization?: () => string | null;
+}>();
 
 /** The channel this request selected, or `'prd'`. Never `'dev'` by accident. */
 export function currentBuildChannel(): GatewayChannel {
-  return store.getStore() ?? 'prd';
+  return store.getStore()?.channel ?? 'prd';
 }
 
-export function runWithBuildChannel<T>(channel: GatewayChannel, fn: () => T): T {
-  return store.run(channel, fn);
+export function currentDevGatewayPick(): string | null {
+  return store.getStore()?.devGatewayId ?? null;
+}
+
+export function currentGatewayOrganization(): string | null {
+  return store.getStore()?.organization?.() ?? null;
+}
+
+export function runWithBuildChannel<T>(
+  channel: GatewayChannel,
+  fn: () => T,
+  devGatewayId: string | null = null,
+  organization?: () => string | null,
+): T {
+  return store.run(
+    { channel, devGatewayId: channel === 'dev' ? devGatewayId : null, organization },
+    fn,
+  );
 }

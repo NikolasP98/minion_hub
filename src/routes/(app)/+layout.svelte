@@ -29,7 +29,7 @@
   import { DENIED_PAGE_PARAM, DENIED_PAGE_VALUE } from '$lib/access/denied-page';
   import { toastError } from '$lib/state/ui/toast.svelte';
   import { adminOnlyUrlHidden, canViewPath } from '$lib/access/can.svelte';
-  import { loadHosts } from '$lib/state/features/hosts.svelte';
+  import { hostsState, loadHosts } from '$lib/state/features/hosts.svelte';
   import { ensurePermissions } from '$lib/state/features/permissions.svelte';
   import { maybeRequestDailyKnock } from '$lib/state/features/notifications.svelte';
   import { hydratePluginNav } from '$lib/state/plugin-nav.svelte';
@@ -280,7 +280,13 @@
   // it again. Keyed on the server list so it re-runs on org switch too.
   $effect(() => {
     const servers = (page.data as { hosts?: { servers?: unknown[] } })?.hosts?.servers;
-    if (servers) loadHosts();
+    if (servers) untrack(() => {
+      loadHosts();
+      if (hostsState.activeChannel === 'dev' &&
+          (hostsState.devGatewayPickRejected || hostsState.devGatewayNeedsPick)) {
+        wsDisconnect({ persistWorkshop: false });
+      }
+    });
   });
 
   // The shell owns the page's one <main>; PageShell reads this and renders a plain block.

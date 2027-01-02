@@ -84,7 +84,11 @@ import {
   proxyResponseHeaders,
   safeClientAddress,
 } from '$server/http/proxy-headers';
-import { BUILD_CHANNEL_COOKIE, runWithBuildChannel } from '$server/gateway-channel';
+import {
+  BUILD_CHANNEL_COOKIE,
+  DEV_GATEWAY_COOKIE,
+  runWithBuildChannel,
+} from '$server/gateway-channel';
 import { isGatewayChannel } from '$server/services/gateway.pg.service';
 import { waitUntil } from '@vercel/functions';
 import { holdUntilPoolIdle } from '$server/db/pool-idle-hold';
@@ -267,7 +271,13 @@ const buildChannelHandle: Handle = ({ event, resolve }) => {
   const raw = event.cookies.get(BUILD_CHANNEL_COOKIE);
   const channel = isGatewayChannel(raw) ? raw : 'prd';
   event.locals.buildChannel = channel;
-  return runWithBuildChannel(channel, () => resolve(event));
+  const devGatewayId = channel === 'dev' ? (event.cookies.get(DEV_GATEWAY_COOKIE) ?? null) : null;
+  return runWithBuildChannel(
+    channel,
+    () => resolve(event),
+    devGatewayId,
+    () => event.locals.orgId ?? event.locals.tenantCtx?.tenantId ?? null,
+  );
 };
 
 const appHandle: Handle = async ({ event, resolve }) => {

@@ -175,6 +175,22 @@ describe('gateway-rpc helper', () => {
 });
 
 describe('resolveCredentialsForUser', () => {
+  it('refuses fallback credentials when a picked DEV gateway cannot be resolved', async () => {
+    mockUser.mockResolvedValue({ url: 'wss://user-gw', token: 'user-tok' });
+    mockSystem.mockResolvedValue({ url: 'wss://system-gw', token: 'system-tok' });
+    await runWithBuildChannel(
+      'dev',
+      async () => {
+        await expect(resolveCredentialsForUser(undefined)).rejects.toThrow('selected DEV gateway');
+      },
+      'stale-pick',
+      () => 'org-A',
+    );
+    expect(mockOrg).toHaveBeenCalledWith('org-A', 'dev');
+    expect(mockUser).not.toHaveBeenCalled();
+    expect(mockSystem).not.toHaveBeenCalled();
+  });
+
   it('org-assigned gateway wins when the active org has one', async () => {
     mockOrg.mockResolvedValue({ url: 'https://org-gw', token: 'org-tok' });
     mockUser.mockResolvedValue({ url: 'wss://user-gw', token: 'user-tok' });

@@ -6,7 +6,7 @@ import type { CoreCtx } from '$server/auth/core-ctx';
 const mocks = vi.hoisted(() => ({ target: vi.fn(), rpc: vi.fn() }));
 vi.mock('./gateway-lease.service', () => ({ resolveOrgChannelTarget: mocks.target }));
 vi.mock('$lib/server/gateway-rpc', () => ({ gatewayCallToInstance: mocks.rpc }));
-vi.mock('$server/gateway-channel', () => ({ currentBuildChannel: () => 'prd' }));
+import { runWithBuildChannel } from '$server/gateway-channel';
 import { activatePersonalAgent } from './personal-agent-provisioner';
 import {
   preparePersonalAgentBinding,
@@ -74,6 +74,18 @@ beforeEach(async () => {
 });
 
 describe('verified personal-agent binding with real PostgreSQL transactions', () => {
+  it('verifies a selected DEV gateway without changing the organization lease', async () => {
+    await db.exec("update gateway set channel='dev'");
+    mocks.target.mockResolvedValue({ ...target, channel: 'dev' });
+    await runWithBuildChannel(
+      'dev',
+      async () => {
+        await expect(activatePersonalAgent(ctx, profile)).resolves.toBe(agentId);
+      },
+      gateway,
+    );
+    expect(await read()).toMatchObject({ gateway_id: gateway });
+  });
   it('repairs an active NULL binding after exact roster proof and preserves the legacy identity', async () => {
     await expect(activatePersonalAgent(ctx, profile)).resolves.toBe(agentId);
     expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith(target.url, target.token, 'agents.list', {});
