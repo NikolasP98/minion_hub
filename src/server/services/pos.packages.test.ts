@@ -361,12 +361,11 @@ describe('submitTicket — instalment plans', () => {
       [], // settings re-read under the transaction lock
       [{ id: 'party-1' }], // canonical wallet identity
       [{ id: 'plan-1', status: 'open', currency: 'PEN', totalAmount: '200' }], // locked plan recheck
+      [], // no previous eligible payments
       [openShiftRow],
       [ticketRow({ subtotal: '100', total: '100' })],
       [{ id: 'line-1', lineNo: 0 }],
       [], // payments
-      [{ id: 'plan-1', status: 'open', totalAmount: '200', currency: 'PEN' }], // settlePlanIfPaid: load
-      [{ total: '100', currency: 'PEN' }], // paid lines over non-void tickets
     ]);
     await submitTicket(ctx(db), planLine(100));
     expect(updatedTables(db)).not.toContain(posPaymentPlans);
@@ -381,16 +380,12 @@ describe('submitTicket — instalment plans', () => {
       [], // settings re-read under the transaction lock
       [{ id: 'party-1' }], // canonical wallet identity
       [{ id: 'plan-1', status: 'open', currency: 'PEN', totalAmount: '200' }], // locked plan recheck
+      [{ total: '100', currency: 'PEN' }], // payment already committed
       [openShiftRow],
       [ticketRow({ id: 'ticket-2', subtotal: '100', total: '100' })],
       [{ id: 'line-2', lineNo: 0 }],
+      [], // plan status update inside checkout
       [], // payments
-      [{ id: 'plan-1', status: 'open', totalAmount: '200', currency: 'PEN' }],
-      [
-        { total: '100', currency: 'PEN' },
-        { total: '100', currency: 'PEN' },
-      ], // both instalments now counted
-      [{ id: 'plan-1', status: 'settled' }], // update returning
     ]);
     await submitTicket(ctx(db), planLine(100));
     expect(updatedTables(db)).toContain(posPaymentPlans);

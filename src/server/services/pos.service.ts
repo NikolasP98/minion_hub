@@ -119,6 +119,7 @@ import {
   settlePlanIfPaid,
   type ClientRef,
 } from './pos-accounts.service';
+import { paidLinesInTx } from './pos/accounts/plan-detail';
 import { createGrantsForTicketLine, reverseRedemptionInTx } from './pos-packages.service';
 import { expiryFrom, grantToday, toAmount, type PackageEdge } from './pos-accounts.logic';
 import {
@@ -2237,11 +2238,12 @@ async function assertPlansUsable(ctx: CoreCtx, planIds: string[]): Promise<void>
 async function assertPlansUsableInTx(
   tx: CoreTx,
   orgId: string,
-  planIds: string[],
+  payments: ReadonlyMap<string, bigint>,
   identity: CanonicalWalletIdentity | null,
   currency: string,
-): Promise<void> {
-  if (!planIds.length) return;
+): Promise<string[]> {
+  const planIds = [...payments.keys()];
+  if (!planIds.length) return [];
   if (!identity) throw new PosError('plan payment needs an identified client', 'client_required');
   const rows = await tx
     .select({
@@ -2258,16 +2260,27 @@ async function assertPlansUsableInTx(
         walletOwnedPredicate(orgId, identity, posPaymentPlans),
       ),
     )
+    .orderBy(posPaymentPlans.id)
     .for('update');
   if (rows.length !== planIds.length) throw new PosError('plan not found', 'not_found');
+  const settled: string[] = [];
   for (const plan of rows) {
     const planCurrency = requirePosCurrency(plan.currency);
-    storedMinorNumber(storedMoneyMinor(plan.totalAmount, true));
+    const principal = storedMoneyMinor(plan.totalAmount, true);
     if (plan.status === 'cancelled') throw new PosError('plan is cancelled', 'plan_cancelled');
     if (plan.status === 'settled') throw new PosError('plan is settled', 'plan_settled');
     if (planCurrency !== currency)
       throw new PosError('plan currency does not match this sale', 'plan_currency_mismatch');
+    const paid = (await paidLinesInTx(tx, orgId, plan.id)).reduce(
+      (sum, line) => sum + storedMoneyMinor(line.total),
+      0n,
+    );
+    const next = paid + (payments.get(plan.id) ?? 0n);
+    if (next > principal)
+      throw new PosError('This payment exceeds the remaining plan balance.', 'plan_overpayment');
+    if (next === principal) settled.push(plan.id);
   }
+  return settled;
 }
 
 /**
@@ -2505,7 +2518,7 @@ export async function submitTicket(
       expiryByProduct.set(productId, expiryFrom(today, spec.validityDays));
   }
   const planIds = [
-    ...new Set(input.lines.map((l) => l.planId).filter((v): v is string => Boolean(v))),
+    ...new Set(input.lines.flatMap((line) => (line.planId ? [line.planId.toLowerCase()] : []))),
   ];
   await assertPlansUsable(ctx, planIds);
   await assertRedemptionsUsable(ctx, [
@@ -2573,10 +2586,21 @@ export async function submitTicket(
       packages.size > 0;
     if (canonicalClient && walletMutation)
       await lockCanonicalWallet(tx, ctx.tenantId, canonicalClient, lockedSettings.currency);
-    await assertPlansUsableInTx(
+    // The first same-wallet checkout can commit while its retry waits for the
+    // wallet lock. Replay that receipt before re-checking the new balance.
+    if (clientTicketId && planIds.length && (await loadTicketRowInTx(tx, ctx, clientTicketId)))
+      return null;
+    const planPayments = new Map<string, bigint>();
+    for (const [index, line] of input.lines.entries()) {
+      if (!line.planId) continue;
+      const planId = line.planId.toLowerCase();
+      const total = moneyMinor(lockedMoney.lineTotals[index]);
+      planPayments.set(planId, (planPayments.get(planId) ?? 0n) + total);
+    }
+    const settledPlanIds = await assertPlansUsableInTx(
       tx,
       ctx.tenantId,
-      planIds,
+      planPayments,
       canonicalClient,
       lockedSettings.currency,
     );
@@ -2666,6 +2690,14 @@ export async function submitTicket(
       // contract, lineNo is.
       .returning({ id: posTicketLines.id, lineNo: posTicketLines.lineNo });
     const lineIdByNo = new Map(insertedLines.map((r) => [r.lineNo, r.id]));
+    if (settledPlanIds.length) {
+      await tx
+        .update(posPaymentPlans)
+        .set({ status: 'settled', settledAt: new Date() })
+        .where(
+          and(eq(posPaymentPlans.orgId, ctx.tenantId), inArray(posPaymentPlans.id, settledPlanIds)),
+        );
+    }
 
     // Back-link every drawn session to the line that bills it, in THIS
     // transaction — the atomic claim that stops one session being billed twice.
@@ -2771,7 +2803,7 @@ export async function submitTicket(
   // point (spec 2026-10-15 T2, `closeShift` → `emitShiftTickets`), which is
   // what lets an open shift's tickets take quick corrections. A customer who
   // needs the comprobante now gets it through `emitTicketNow`.
-  return { ticket, stockWarning: await afterTicketCommit(ctx, ticket.id, planIds, input.actor) };
+  return { ticket, stockWarning: await afterTicketCommit(ctx, ticket.id, input.actor) };
 }
 
 interface SubmitTicketResult {
@@ -2798,22 +2830,24 @@ async function replayedTicket(
 ): Promise<SubmitTicketResult> {
   // A ticket voided since its first answer comes back as it is now: void.
   if (ticket.status === 'void') return { ticket, stockWarning: null, replayed: true };
+  // Older checkouts could commit money before marking an installment plan settled.
+  // Keep their replay recovery while new checkouts settle in the money transaction.
   const lines = await withOrgCore(ctx, (tx) =>
     tx
       .select({ planId: posTicketLines.planId })
       .from(posTicketLines)
       .where(and(eq(posTicketLines.orgId, ctx.tenantId), eq(posTicketLines.ticketId, ticket.id))),
   );
-  const planIds = [...new Set(lines.map((l) => l.planId).filter((v): v is string => Boolean(v)))];
-  const stockWarning = await afterTicketCommit(ctx, ticket.id, planIds, actor);
+  const planIds = [...new Set(lines.flatMap((line) => (line.planId ? [line.planId] : [])))];
+  const stockWarning = await afterTicketCommit(ctx, ticket.id, actor, planIds);
   return { ticket, stockWarning, replayed: true };
 }
 
 async function afterTicketCommit(
   ctx: CoreCtx,
   ticketId: string,
-  planIds: string[],
   actor: Actor,
+  replayedPlanIds: string[] = [],
 ): Promise<StockWarning | null> {
   // ---- POST-COMMIT stock, fail-soft ----
   let stockWarning: StockWarning | null = null;
@@ -2830,11 +2864,7 @@ async function afterTicketCommit(
     };
   }
 
-  // ---- POST-COMMIT plan settlement, fail-soft ----
-  // Derived from the lines that just committed, so a failure here only leaves a
-  // fully-paid plan sitting at `open` until the next write recomputes it — it
-  // never un-takes the money.
-  for (const planId of planIds) {
+  for (const planId of replayedPlanIds) {
     try {
       await settlePlanIfPaid(ctx, planId);
     } catch (e) {

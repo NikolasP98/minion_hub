@@ -187,8 +187,14 @@ export async function orderCountForContact(ctx: CoreCtx, contactId: string): Pro
  * Status rollup (ERPNext-style): flip open Sales Orders to 'invoiced' when a
  * matching SUSII invoice appears. Matches by the shared party spine (the
  * fin_client → party link the backfill established), an issue date at/after the
- * order, and an amount within tolerance; the earliest unclaimed invoice wins.
- * Idempotent — only touches still-open orders and never reuses an invoice ref.
+ * order, and an amount within tolerance.
+ *
+ * Owner rule (2026-12-31): the order closest to the invoice date takes it, in
+ * calendar days. The closest pair is settled first, one invoice to one order; an
+ * order with a price goes before one without, and the older order wins a tie.
+ * An order staff set to 'invoiced' by hand stores no reference, so it competes
+ * too: it uses up its invoice and is never written to. An invoice an order
+ * already references is not matched again, also when that order was reopened.
  *
  * ponytail ceiling: a party+amount+window heuristic, not a line-item
  * reconciliation. SUSII invoices bundle taxes/multiple procedures, so the 5%
@@ -200,31 +206,59 @@ export async function reconcileOrdersToInvoices(ctx: CoreCtx): Promise<void> {
   const ownerId = simulatedMutationOwner(ctx, 'sales', 'edit');
   const ownership = ownerId ? sql`and so.owner_id=${ownerId}::uuid` : sql``;
   await withOrgCore(ctx, async (tx) => {
+    // A transaction-scoped org lock lets the next run see every committed
+    // claim before selecting candidates. All invoice claim writers use this path.
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${JSON.stringify(['sales-invoice-claim', ctx.tenantId])}, 0))`,
+    );
+    const pairs = (await tx.execute(sql`
+      select so.id as order_id, so.status, fi.provider_ref
+      from sales_orders so
+      join fin_clients fc on fc.org_id = so.org_id and fc.party_id = so.party_id
+      join fin_invoices fi on fi.org_id = so.org_id and fi.client_id = fc.id
+      cross join (select coalesce(
+        (select f.timezone from fin_settings f where f.org_id = ${ctx.tenantId}), 'America/Lima') as tz) o
+      -- Calendar days from order to invoice. SUNAT gives a date without a time, stored as midnight UTC.
+      cross join lateral (select
+        (fi.issued_at at time zone case fi.provider when 'sunat-sire' then 'UTC' else o.tz end)::date
+        - (so.created_at at time zone o.tz)::date as days) gap
+      where so.org_id = current_setting('app.current_org_id', true)
+        and (so.status in ('draft','confirmed')
+             or (so.status = 'invoiced' and so.invoice_provider_ref is null))
+        and so.party_id is not null
+        and fi.provider in ('susii', 'sunat-sire')
+        and fi.shadowed = false
+        and fi.status is distinct from 'void'
+        and gap.days between -1 and 60
+        and (so.total is null
+             or abs(coalesce(fi.total,0) - coalesce(so.total,0)) <= greatest(coalesce(so.total,0) * 0.05, 1))
+        and not exists (
+          select 1 from sales_orders s2
+          where s2.org_id = so.org_id and s2.invoice_provider_ref = fi.provider_ref
+        )
+      order by
+        so.total is null,
+        abs(gap.days),
+        so.created_at, so.id, fi.issued_at, fi.id
+    `)) as unknown as { order_id: string; status: OrderStatus; provider_ref: string }[];
+
+    const taken = new Set<string>();
+    const matches: { order_id: string; provider_ref: string }[] = [];
+    for (const { order_id, status, provider_ref } of pairs) {
+      if (taken.has(`order:${order_id}`) || taken.has(`invoice:${provider_ref}`)) continue;
+      taken.add(`order:${order_id}`).add(`invoice:${provider_ref}`);
+      if (status !== 'invoiced') matches.push({ order_id, provider_ref });
+    }
+    if (!matches.length) return;
     await tx.execute(sql`
-      with match as (
-        select distinct on (so.id) so.id as order_id, fi.provider_ref
-        from sales_orders so
-        join fin_clients fc on fc.org_id = so.org_id and fc.party_id = so.party_id
-        join fin_invoices fi on fi.org_id = so.org_id and fi.client_id = fc.id
-        where so.org_id = current_setting('app.current_org_id', true)
-          ${ownership}
-          and so.status in ('draft','confirmed') and so.party_id is not null
-          and fi.provider in ('susii', 'sunat-sire')
-          and fi.shadowed = false
-          and fi.issued_at >= so.created_at - interval '1 day'
-          and fi.issued_at <= so.created_at + interval '60 days'
-          and (so.total is null
-               or abs(coalesce(fi.total,0) - coalesce(so.total,0)) <= greatest(coalesce(so.total,0) * 0.05, 1))
-          and not exists (
-            select 1 from sales_orders s2
-            where s2.org_id = so.org_id and s2.invoice_provider_ref = fi.provider_ref
-          )
-        order by so.id, fi.issued_at asc
-      )
       update sales_orders so
       set status = 'invoiced', invoice_provider_ref = match.provider_ref, updated_at = now()
-      from match
-      where so.id = match.order_id ${ownership}
+      from jsonb_to_recordset(${JSON.stringify(matches)}::text::jsonb)
+        as match(order_id uuid, provider_ref text)
+      where so.id = match.order_id
+        and so.org_id = current_setting('app.current_org_id', true)
+        and so.status in ('draft','confirmed')
+        ${ownership}
     `);
   });
 }
