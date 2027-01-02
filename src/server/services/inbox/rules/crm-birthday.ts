@@ -1,10 +1,10 @@
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNull, or, sql } from 'drizzle-orm';
 import { withOrgCore } from '$server/db/with-org-core';
 import { parties } from '$server/db/pg-party-schema';
 import { appNotifications } from '$server/db/pg-inbox-schema';
 import { resolveOrgTimezone, orgLocalDateString } from '$server/services/inbox/daily-feed.service';
 import type { CoreCtx } from '$server/auth/core-ctx';
-import type { Rule, RuleResult } from './types';
+import type { RuleResult } from './types';
 
 /** Pure boundary check: `dob`'s month-day matches `today`'s (both
  *  'YYYY-MM-DD') — the year is irrelevant, only the anniversary matters.
@@ -31,9 +31,9 @@ function body(count: number): string | null {
 /** The notice is about clients, so only roles that may view client records receive it. */
 const RECIPIENTS = { scope: 'role', capability: 'crm:view' } as const;
 
-export const crmBirthdayRule: Rule = {
+export const crmBirthdayRule = {
   key: 'crm.birthday',
-  async evaluate(ctx: CoreCtx, now: Date): Promise<RuleResult> {
+  async evaluate(ctx: CoreCtx, now: Date, repairOnly = false): Promise<RuleResult> {
     const tz = await resolveOrgTimezone(ctx);
     const today = orgLocalDateString(tz, now);
 
@@ -46,7 +46,7 @@ export const crmBirthdayRule: Rule = {
       const birthdays = candidates.filter((p) => isBirthdayToday(p.dob, today));
       const dedupeKey = `crm-birthday:${ctx.tenantId}:${today}`;
       const upserts: RuleResult['upserts'] =
-        birthdays.length === 0
+        repairOnly || birthdays.length === 0
           ? []
           : [
               {
@@ -68,9 +68,8 @@ export const crmBirthdayRule: Rule = {
       // Notices written in the earlier form went to the whole organization and held names, and
       // today's is never rewritten (insert-or-skip on the dedupe key): rewrite them here, each
       // with the count of clients whose birthday is the notice's day. Rows without a stored
-      // count are the earlier form.
-      // shortcut: one update per earlier notice (at most one a day per organization, first run
-      // only); batch it if a rule ever writes many rows a day.
+      // count or with organization scope are rewritten.
+      // TODO(handoff): Remove the repair after rollout and postflight (Hub #1824).
       const earlier = await tx
         .select({ id: appNotifications.id, subjectId: appNotifications.subjectId })
         .from(appNotifications)
@@ -78,7 +77,7 @@ export const crmBirthdayRule: Rule = {
           and(
             eq(appNotifications.kind, 'crm.birthday'),
             eq(appNotifications.orgId, ctx.tenantId),
-            sql`${appNotifications.data}->>'count' is null`,
+            or(eq(appNotifications.scope, 'org'), sql`${appNotifications.data}->>'count' is null`),
           ),
         );
       for (const row of earlier) {
@@ -88,6 +87,8 @@ export const crmBirthdayRule: Rule = {
           .set({ ...RECIPIENTS, body: body(count), data: { count } })
           .where(eq(appNotifications.id, row.id));
       }
+
+      if (repairOnly) return { upserts, resolve: [] };
 
       // Resolve: yesterday's (or earlier) birthday row — the dedupe key
       // carries the date, so a previous day's row is never re-matched by
