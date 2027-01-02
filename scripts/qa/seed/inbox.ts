@@ -12,7 +12,9 @@
  * - inbox.notification.read    — scope user, 'tenancy.user.staff', with an
  *   app_notification_reads row (read_at set) for that same user.
  */
+import { releaseDayKey } from '../../../src/server/services/releases/release-day';
 import { matrixUuid } from './ids';
+import { RELEASE_QA_VERSION } from './release';
 import { ORG_BUSINESS, userId } from './tenancy';
 import type { SeedContext } from './db';
 
@@ -44,6 +46,12 @@ export async function seed(ctx: SeedContext): Promise<void> {
       (${NOTIF_READ}, 'user', ${ORG_BUSINESS}, null, ${staff}, 'daily.feed', 'info',
         'QA read notice (staff)', 'qa:inbox:read', null)
     on conflict (dedupe_key) where dedupe_key is not null do update set title = excluded.title
+  `;
+
+  const changelogHref = `/changelog#${releaseDayKey(RELEASE_QA_VERSION)}`;
+  await sql`
+    update app_notifications set href = ${changelogHref}
+    where id = ${NOTIF_GLOBAL} and href is distinct from ${changelogHref}
   `;
 
   await sql`

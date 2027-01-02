@@ -22,6 +22,8 @@ import { MODULES } from '../../../src/server/services/rbac.service';
 import { templateCaps } from '../../../src/server/services/role-templates';
 import { GRANT_HALF_USED, GRANT_EXHAUSTED } from './pos';
 import { CHAIN_INVOICE_ID } from './stock';
+import { NOTIF_GLOBAL } from './inbox';
+import { RELEASE_QA } from './release';
 import {
   ORG_BUSINESS,
   ORG_PERSONAL,
@@ -41,6 +43,14 @@ describe.skipIf(!dbUrl)('QA seed matrix contract', () => {
   let sql: ReturnType<typeof postgres>;
   let libsql: LibsqlClient;
   let registered: ReadonlyMap<string, RowRef>;
+
+  it('the global release notice links to its seeded changelog entry', async () => {
+    const [release] = await sql`select version from app_releases where id = ${RELEASE_QA}`;
+    const [notice] =
+      await sql`select scope, href from app_notifications where id = ${NOTIF_GLOBAL}`;
+    expect(release?.version).toBe('hub-v2026.10.10');
+    expect(notice).toEqual({ scope: 'global', href: `/changelog#${release.version}` });
+  });
 
   it('stock recovery seed is terminal and agrees with the released reservation', async () => {
     const rows = await sql`select i.state,j.status,a.status as accrual_status
