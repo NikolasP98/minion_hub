@@ -17,6 +17,7 @@
   import TagsField from '$lib/components/tags/TagsField.svelte';
   import InvoicePickerField from '$lib/components/finances/InvoicePickerField.svelte';
   import type { CalKind, CalTag } from '$lib/components/scheduling/calendar/types';
+  import { toastWarning } from '$lib/state/ui/toast.svelte';
   import { canAct } from '$lib/access/can.svelte';
   import { tryUseActions } from '$lib/services/actions/context';
   import {
@@ -36,6 +37,7 @@
     kindId: string | null;
     crmContactId: string | null;
     partyId: string | null;
+    hasPaymentPlan: boolean;
     attendeeName: string | null;
     attendeeEmail: string | null;
     attendeePhone: string | null;
@@ -199,6 +201,9 @@
           },
           onPrimaryCommitted: (saved) => {
             tagRepair = { saved, tagIds: tagSnapshot };
+            // Another client's visit cannot keep the plan, and no screen links it again.
+            if (booking.hasPaymentPlan && saved.hasPaymentPlan === false)
+              toastWarning(m.sched_plan_link_removed());
           },
           onFollowupCommitted: () => {
             tagRepair = null;

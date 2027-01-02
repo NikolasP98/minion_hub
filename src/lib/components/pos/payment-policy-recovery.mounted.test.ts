@@ -83,7 +83,7 @@ describe('mounted POS payment policy recovery', () => {
     expect(view.getByTestId('policy-state').textContent).toBe('idle');
   });
 
-  it.each(['plan_overpayment', 'plan_settled'])(
+  it.each(['plan_overpayment', 'plan_settled', 'plan_balance_changed'])(
     'refreshes the current account once after %s without retrying checkout',
     async (code) => {
       const refreshPlanBalance = vi.fn(async () => undefined);

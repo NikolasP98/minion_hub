@@ -65,6 +65,8 @@ interface SellSessionOptions {
   storage: () => SellChargeStorage | null;
   fetchAccount?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   restoreFailureMessage: () => string;
+  /** The account was read, but a saved instalment no longer fits it: the sale may be recorded. */
+  planChangedMessage: () => string;
   persistenceFailureMessage: () => string;
   onScopeChanged?: () => void;
 }
@@ -128,7 +130,14 @@ export function sellPlanInstalmentLine(plan: SellAccount['plans'][number]): Cart
     stockQty: null,
     hasMapping: false,
   };
-  return { sellable, qty: 1, unitPrice: amount, discount: 0, planId: plan.plan.id };
+  return {
+    sellable,
+    qty: 1,
+    unitPrice: amount,
+    discount: 0,
+    planId: plan.plan.id,
+    planRemaining: plan.remaining,
+  };
 }
 
 /**
@@ -365,7 +374,10 @@ export function createSellSessionCoordinator(options: SellSessionOptions) {
       cartProjectionPending = false;
       return;
     }
-    cartProjectionError = options.restoreFailureMessage();
+    cartProjectionError =
+      projected.status === 'blocked'
+        ? options.planChangedMessage()
+        : options.restoreFailureMessage();
     cartProjectionPending = true;
   }
 
