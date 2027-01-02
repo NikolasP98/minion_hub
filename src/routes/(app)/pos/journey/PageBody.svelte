@@ -42,6 +42,7 @@
   import {
     clientOfBooking,
     clientsOnDay,
+    oneRowEach,
     withOpenVisit,
     type JourneyClient,
     type OpenVisit,
@@ -159,12 +160,9 @@
       loadingMore = false;
     }
   }
-  const allClients = $derived.by(() => {
-    const known = new Set(data.clients.map((c) => c.key));
-    return withOpenVisit([...data.clients, ...more.filter((c) => !known.has(c.key))], openVisit);
-  });
   /** The appointment on screen, as the list showed it when it was opened. */
   let openVisit = $state.raw<OpenVisit | null>(null);
+  const allClients = $derived(withOpenVisit(oneRowEach([...data.clients, ...more]), openVisit));
   function visitOf(id: string): OpenVisit | null {
     const listed = allClients.find((c) => c.visits.some((v) => v.id === id));
     const visit = listed?.visits.find((v) => v.id === id);
@@ -194,6 +192,8 @@
     unbooked: null,
   });
   let detail = $state<BookingDetailPayload | null>(null);
+  /** "More details": also opens the rest of each service, under its line in the summary. */
+  let moreOpen = $state(false);
   let rows = $state<VisitRow[]>([]);
   let drawer = $state<BookingDetailDrawer | null>(null);
   let calendar = $state<BookingCalendar | null>(null);
@@ -228,6 +228,7 @@
     openVisit = visitOf(id);
     unbooked = null;
     bookingId = id;
+    if (shown.bookingId !== id) moreOpen = false;
     shown = { bookingId: id, unbooked: null };
   }
   function openClient(client: JourneyClient) {
@@ -250,6 +251,7 @@
     );
   }
   function panelClosed() {
+    moreOpen = false;
     shown = { bookingId: null, unbooked: null };
     detail = null;
     rows = [];
@@ -535,13 +537,13 @@
                 resources={data.resources}
                 timeZone={orgTz}
                 {mutationScope}
-                omit={['payment', 'stock', 'complete']}
+                omit={['payment', 'stock', 'complete', 'event']}
                 ondetail={(d, r) => {
                   detail = d;
                   rows = r;
                 }}
               >
-                {#snippet frame({ body, footer, notices })}
+                {#snippet frame({ body, footer, notices, serviceLine, productLine })}
                   {#if detail}
                     <AppointmentSummary
                       {detail}
@@ -551,11 +553,14 @@
                       currency={data.eventTypes.find((e) => e.id === detail?.booking.eventTypeId)
                         ?.currency ?? 'PEN'}
                       closed={closedNow?.reason ?? null}
+                      serviceLine={moreOpen ? serviceLine : undefined}
+                      productLine={moreOpen ? productLine : undefined}
                     />
                     {@render notices()}
                     {#key detail.booking.id}
                       <Collapsible
                         label={m.journey_more_details()}
+                        bind:open={moreOpen}
                         presentation="bare"
                         class="border-t border-[var(--color-border)] pt-2"
                         summaryClass="t-body cursor-pointer py-2"

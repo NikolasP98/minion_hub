@@ -17,9 +17,7 @@
   } from '$lib/components/ui';
   import { PageBody, PageShell } from '$lib/components/ui/foundations';
   import * as m from '$lib/paraglide/messages';
-  import { financeSync } from '$lib/state/features/finance-sync.svelte';
-  import { tryUseActions } from '$lib/services/actions/context';
-  const actions = tryUseActions();
+  import SettingsContributions from '$lib/modules/finances/SettingsContributions.svelte';
 
   // ── Accounting period locks (spec 2026-10-15 T4) ──
   let lockPeriod = $state('');
@@ -57,51 +55,7 @@
   type PageData = Granted<LoadedPageData['finance']>;
   let { data }: { data: PageData } = $props();
 
-  // ── Connector card ────────────────────────────────────────────────────────
-  // svelte-ignore state_referenced_locally
-  const src = data.source;
   const uid = $props.id();
-  let businessId = $state<string | number | null>(
-    // svelte-ignore state_referenced_locally
-    typeof (src?.config as Record<string, unknown> | null | undefined)?.businessId === 'number'
-      ? String((src?.config as Record<string, unknown>).businessId)
-      : '',
-  );
-  // svelte-ignore state_referenced_locally
-  const hasCredentials = $state(src?.hasCredentials ?? false);
-  let secretUsername = $state('');
-  let secretPassword = $state('');
-  let connectorEnabled = $state(
-    // svelte-ignore state_referenced_locally
-    src?.enabled ?? true,
-  );
-  let connectorBusy = $state(false);
-  let connectorMsg = $state<{ ok: boolean; text: string } | null>(null);
-
-  async function saveConnector() {
-    connectorBusy = true;
-    connectorMsg = null;
-    try {
-      const res = await fetch('/api/finances/sources', {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          provider: 'susii',
-          config: { businessId: businessId ? Number(businessId) : null },
-          username: secretUsername,
-          password: secretPassword,
-          enabled: connectorEnabled,
-        }),
-      });
-      connectorMsg = res.ok
-        ? { ok: true, text: m.fin_connector_saved() }
-        : { ok: false, text: m.fin_connector_error() };
-    } catch {
-      connectorMsg = { ok: false, text: m.fin_connector_error() };
-    } finally {
-      connectorBusy = false;
-    }
-  }
 
   // ── SUNAT (SIRE) connector card ─────────────────────────────────────────
   // svelte-ignore state_referenced_locally
@@ -365,7 +319,6 @@
   }
 
   onMount(() => {
-    financeSync.refresh('susii', actions);
     fetchSunatSyncStatus().then(() => {
       if (sunatSync.active) scheduleSunatPoll();
     });
@@ -407,89 +360,10 @@
 
   <PageBody padding="compact" scroll="region">
     <div class="grid gap-4 max-w-2xl">
-      <!-- ── Connector card ─────────────────────────────────────────────── -->
-      <section class="card">
-        <header class="card-h">
-          <Plug size={iconSizes.sm} />
-          <span>{m.fin_connector_card()}</span>
-        </header>
-
-        <div class="field">
-          <span class="t-caption">{m.fin_connector_provider()}</span>
-          <span class="mono-val">susii</span>
-        </div>
-
-        <label class="field">
-          <span id="{uid}-business-id" class="t-caption">{m.fin_connector_business_id()}</span>
-          <NumberInput
-            presentation="bare"
-            labelledBy="{uid}-business-id"
-            class="inp"
-            min={1}
-            binding="draft"
-            bind:draft={businessId}
-            placeholder={m.fin_connector_business_id_ph()}
-          />
-        </label>
-
-        {#if hasCredentials}
-          <p class="t-caption cred-hint">{m.fin_connector_credentials_hint()}</p>
-        {/if}
-
-        <label class="field">
-          <span class="t-caption">{m.fin_connector_secret_username()}</span>
-          <input class="inp" type="text" autocomplete="username" bind:value={secretUsername} />
-        </label>
-
-        <label class="field">
-          <span class="t-caption">{m.fin_connector_secret_password()}</span>
-          <input
-            class="inp"
-            type="password"
-            autocomplete="new-password"
-            bind:value={secretPassword}
-          />
-        </label>
-
-        <div class="field">
-          <Toggle bind:checked={connectorEnabled} label={m.fin_connector_enabled()} />
-        </div>
-
-        {#if src?.lastSyncAt}
-          <div class="meta-row">
-            <span class="t-caption">{m.fin_connector_last_sync()}</span>
-            <span class="mono-val">{new Date(src.lastSyncAt).toLocaleString(appLocale())}</span>
-          </div>
-        {/if}
-        {#if src?.lastStatus}
-          <div class="meta-row">
-            <span class="t-caption">{m.fin_connector_last_status()}</span>
-            <span class="mono-val">{src.lastStatus}</span>
-          </div>
-        {/if}
-        {#if src?.watermark}
-          <div class="meta-row">
-            <span class="t-caption">{m.fin_connector_watermark()}</span>
-            <span class="mono-val">{src.watermark}</span>
-          </div>
-        {/if}
-
-        {#if connectorMsg}
-          <p class={connectorMsg.ok ? 'ok-msg' : 'err-msg'}>{connectorMsg.text}</p>
-        {/if}
-
-        <div class="actions">
-          <Button
-            variant="primary"
-            size="sm"
-            onclick={saveConnector}
-            disabled={connectorBusy || !canAct('finance', 'edit')}
-            title={canAct('finance', 'edit') ? undefined : m.no_permission()}
-          >
-            {m.fin_connector_save()}
-          </Button>
-        </div>
-      </section>
+      <SettingsContributions
+        contributions={data.contributions}
+        canEdit={canAct('finance', 'edit')}
+      />
 
       <!-- ── SUNAT (SIRE) connector card ────────────────────────────────── -->
       <section class="card">
@@ -672,10 +546,6 @@
 
         {#if sunatSync.status === 'failed' && sunatSync.error}
           <p class="err-msg">{sunatSync.error}</p>
-        {/if}
-
-        {#if financeSync.outcomeUnknown}
-          <p class="err-msg">{m.fin_sync_unknown()}</p>
         {/if}
 
         <div class="actions sync-actions">
@@ -874,64 +744,6 @@
             </Button>
           </div>
         {/if}
-      </section>
-
-      <section class="card">
-        <header class="card-h">
-          <RefreshCw size={iconSizes.sm} />
-          <span>{m.fin_sync_card()}</span>
-        </header>
-
-        <p class="t-caption mb-3">{m.fin_sync_description()}</p>
-
-        {#if financeSync.active || financeSync.status}
-          <ProgressBar
-            class="mb-3"
-            value={financeSync.total == null ? null : financeSync.processed}
-            max={financeSync.total ?? 100}
-            label={syncStatusLabel(financeSync.status)}
-            detail={financeSync.total != null
-              ? `${m.fin_sync_progress({
-                  processed: financeSync.processed,
-                  total: financeSync.total,
-                })} · ${financeSync.percent}%`
-              : String(financeSync.processed)}
-          />
-        {/if}
-
-        {#if financeSync.error && !financeSync.outcomeUnknown}
-          <p class="err-msg">{financeSync.error}</p>
-        {/if}
-
-        {#if financeSync.outcomeUnknown}
-          <p class="err-msg">{m.fin_sync_unknown()}</p>
-        {/if}
-
-        <div class="actions sync-actions">
-          <Button
-            variant="outline"
-            size="sm"
-            onclick={() => financeSync.start('susii', actions)}
-            disabled={financeSync.active ||
-              financeSync.outcomeUnknown ||
-              !canAct('finance', 'edit')}
-            title={canAct('finance', 'edit') ? undefined : m.no_permission()}
-            loading={financeSync.active}
-          >
-            <RefreshCw size={iconSizes.sm} />
-            {financeSync.active ? m.fin_sync_running() : m.fin_sync_now()}
-          </Button>
-          {#if financeSync.outcomeUnknown}
-            <Button variant="ghost" size="sm" onclick={() => financeSync.refresh('susii', actions)}
-              >{m.fin_sync_check_status()}</Button
-            >
-          {/if}
-          {#if financeSync.active}
-            <Button variant="ghost" size="sm" onclick={() => financeSync.cancel('susii')}
-              >{m.fin_sync_cancel()}</Button
-            >
-          {/if}
-        </div>
       </section>
     </div>
   </PageBody>

@@ -3,6 +3,7 @@
  * booked. Names only: no phone, email or document leaves this read.
  */
 import { and, asc, eq, gte, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { withOrgCore } from '$server/db/with-org-core';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { isDenied, type DatasetDenied } from '$lib/permissions';
@@ -62,16 +63,19 @@ export async function listBookedClients(ctx: CoreCtx, from: Date): Promise<Journ
   );
 }
 
-/** One page of clients with nothing booked from `from` on, by name. Empty without CRM view. */
+/** One page of people with nothing booked from `from` on, by name. Empty without CRM view. A person
+ *  can have several contact records (one party): one row, and a visit on any of them counts. */
 export async function listUnbookedClients(
   crm: CoreCtx | DatasetDenied,
   opts: { from: Date; offset?: number; ownerId?: string },
 ): Promise<{ clients: JourneyClient[]; nextOffset: number | null }> {
   if (isDenied(crm)) return { clients: [], nextOffset: null };
   const offset = opts.offset ?? 0;
-  const rows = await withOrgCore(crm, (tx) =>
-    tx
-      .select({
+  const person = sql`coalesce(${crmContacts.partyId}, ${crmContacts.id})`;
+  const twin = alias(crmContacts, 'twin');
+  const rows = await withOrgCore(crm, (tx) => {
+    const people = tx
+      .selectDistinctOn([person], {
         contactId: crmContacts.id,
         partyId: crmContacts.partyId,
         name: crmContacts.displayName,
@@ -86,18 +90,27 @@ export async function listUnbookedClients(
           sql`not exists (${tx
             .select({ one: sql`1` })
             .from(schedBookings)
+            .leftJoin(
+              twin,
+              and(eq(twin.orgId, schedBookings.orgId), eq(twin.id, schedBookings.crmContactId)),
+            )
             .where(
               and(
                 upcomingWhere(crm.tenantId, opts.from),
-                sql`(${schedBookings.crmContactId} = ${crmContacts.id} or ${schedBookings.partyId} = ${crmContacts.partyId})`,
+                sql`(${schedBookings.crmContactId} = ${crmContacts.id} or ${crmContacts.partyId} in (${schedBookings.partyId}, ${twin.partyId}))`,
               ),
             )})`,
         ),
       )
-      .orderBy(asc(crmContacts.displayName), asc(crmContacts.id))
+      .orderBy(person, asc(crmContacts.displayName), asc(crmContacts.id))
+      .as('people');
+    return tx
+      .select()
+      .from(people)
+      .orderBy(asc(people.name), asc(people.contactId))
       .limit(PAGE + 1)
-      .offset(offset),
-  );
+      .offset(offset);
+  });
   return {
     clients: rows.slice(0, PAGE).map((r) => ({
       key: r.partyId ?? r.contactId,

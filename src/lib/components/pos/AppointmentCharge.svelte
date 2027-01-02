@@ -23,7 +23,7 @@
   import { invalidate } from '$lib/navigation';
   import { Button } from '$lib/components/ui';
   import * as m from '$lib/paraglide/messages';
-  import { toastError } from '$lib/state/ui/toast.svelte';
+  import { toastError, toastWarning } from '$lib/state/ui/toast.svelte';
   import { formatMoney } from '$lib/utils/format';
   import type { PosSettingsRead } from '$server/services/pos.service';
   import PaymentPanel, { type PaymentRow } from './PaymentPanel.svelte';
@@ -43,6 +43,7 @@
   } from './pos-ticket-transport';
   import ReservationWarning from './ReservationWarning.svelte';
   import { getShiftDialogs } from './shift-dialogs-context';
+  import { saleStockText, shortfallItems } from './stock-shortage';
   import { ticketFailureMessage } from './ticket-failure';
 
   interface Props {
@@ -88,6 +89,13 @@
     cart.ok && paid.ok && total > 0 && paid.value.paidMinor === cart.value.totalMinor,
   );
 
+  function refusalText(error: PosTicketRejected): string {
+    if (error.code === 'pos_settings_changed') return m.journey_charge_changed();
+    if (error.code === 'insufficient_stock' && error.items.length)
+      return m.pos_stock_shortfall({ items: shortfallItems(error.items) });
+    return ticketFailureMessage(error.code) ?? error.message;
+  }
+
   async function charge() {
     if (!settled || recovery.submitting || checkingReservation) return;
     failure = null;
@@ -129,6 +137,7 @@
     const intent = ticketAttemptFor(attempts.get(key) ?? null, request);
     attempts.set(key, intent);
     const ticketId = intent.id;
+    const orgId = page.data.activeOrgId;
     const attempt = await runPaymentPolicyTicketAttempt({
       recovery,
       paymentPolicyRevision,
@@ -136,25 +145,39 @@
     });
     if (attempt.status === 'committed' || attempt.status === 'committed-stale') {
       attempts.delete(key);
+      const { ticket, stockWarning } = attempt.value;
+      if (stockWarning)
+        toastWarning(
+          m.pos_sell_success({ humanId: ticket.humanId ?? '—' }),
+          saleStockText(stockWarning),
+        );
       await oncharged(attempt.value);
     } else if (attempt.status === 'policy-changed') {
       payments = [];
       failure = m.journey_charge_changed();
-    } else if (attempt.status === 'rejected') {
-      if (
-        attempt.error instanceof PosTicketRejected &&
-        attempt.error.code === 'booking_already_charged'
-      ) {
+    } else if (page.data.activeOrgId === orgId) {
+      const { error } = attempt;
+      if (error instanceof PosTicketRejected && error.code === 'booking_already_charged') {
         // Someone else charged it meanwhile: the re-read shows that sale's receipt here.
-        const sale = attempt.error.message.match(/POS-[\w.-]+/)?.[0] ?? '';
+        const sale = error.message.match(/POS-[\w.-]+/)?.[0] ?? '';
         toastError(m.pos_sell_appt_charged({ sale }));
         await oncharged(null);
-      } else if (attempt.error instanceof PosTicketRejected) {
-        failure = ticketFailureMessage(attempt.error.code) ?? attempt.error.message;
-      } else {
-        failure = m.journey_charge_unknown();
-        await oncharged(null);
+        return;
       }
+      const refused = error instanceof PosTicketRejected;
+      // The server refuses a second charge for a service, not for products alone (minion-meta issue 2101).
+      const unknown = request.lines.some((l) => l.kind === 'service')
+        ? m.journey_charge_unknown
+        : m.journey_charge_unknown_products;
+      const reason = refused ? refusalText(error) : unknown();
+      // Staff moved on to another client: this card is gone, so the reason names whose charge it was.
+      if (attempt.status === 'rejected-stale')
+        toastError(
+          m.journey_charge_check({ client: request.customerName ?? m.journey_unnamed() }),
+          reason,
+        );
+      else failure = reason;
+      if (!refused) await oncharged(null);
     }
   }
 </script>

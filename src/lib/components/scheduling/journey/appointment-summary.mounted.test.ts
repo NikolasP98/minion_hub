@@ -19,7 +19,12 @@ const row = (id: string, price: number | null, extra: Partial<VisitRow> = {}): V
   referenced: [],
   ...extra,
 });
-const show = (rows: VisitRow[], detail: object = {}, closed: string | null = null) =>
+const show = (
+  rows: VisitRow[],
+  detail: object = {},
+  closed: string | null = null,
+  today = '2026-09-08',
+) =>
   render(AppointmentSummary, {
     detail: {
       booking: {
@@ -37,7 +42,7 @@ const show = (rows: VisitRow[], detail: object = {}, closed: string | null = nul
     },
     rows,
     timeZone: 'America/Lima',
-    today: '2026-09-08',
+    today,
     currency: 'PEN',
     closed,
   } as never).container.textContent!.replace(/\s+/g, ' ');
@@ -53,6 +58,12 @@ describe('appointment summary', () => {
     ]);
     expect(text).toContain('Laser Cancelled');
     expect(text).toMatch(/Total \S*\s?350\.00/);
+  });
+
+  it('always says the date, and the year when it is another one', () => {
+    expect(show([row('Peel', 100)])).toMatch(/Today, Tue, Sep 8 at 15:00 – 16:00/);
+    cleanup();
+    expect(show([row('Peel', 100)], {}, null, '2025-12-31')).toContain('Tue, Sep 8, 2026 at 15:00');
   });
 
   it('says a price is missing, never zero, and gives no total then', () => {

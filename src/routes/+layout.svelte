@@ -27,6 +27,7 @@
   import { createActionRuntime } from '$lib/services/actions/runtime.svelte';
   import { provideActions } from '$lib/services/actions/context';
   import { createNavigationTracker } from '$lib/services/actions/navigation';
+  import { resolveModuleAvailability } from '$lib/modules/availability';
   import FinanceSyncMonitor from '$lib/components/finance/FinanceSyncMonitor.svelte';
   import DesktopTitlebar from '$lib/components/layout/DesktopTitlebar.svelte';
   import GlobalActivity from '$lib/components/layout/GlobalActivity.svelte';
@@ -56,6 +57,12 @@
     if (refresh) actions.start(navigationAction, refresh);
   });
 
+  const susiiEnabled = $derived(
+    resolveModuleAvailability('susii', {
+      kind: page.data.activeOrgKind,
+      moduleStates: page.data.moduleStates ?? {},
+    }),
+  );
   const isVoxelized = $derived(theme.preset.id === 'voxelized');
 
   // Deferred shell chrome (Toaster, HostsOverlay): mounted after first idle so
@@ -222,7 +229,7 @@
   <FinanceSyncMonitor
     {actions}
     scope={JSON.stringify([userState.user?.id, userState.orgId, hostsState.activeHostId])}
-    enabled={!!userState.user}
+    enabled={!!userState.user && susiiEnabled}
   />
   <GlobalActivity {actions} connecting={conn.connecting} />
 

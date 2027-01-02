@@ -1,8 +1,10 @@
 <script lang="ts">
   /**
    * The selected appointment at a glance: time, client, services, price. Everything else about it
-   * lives in the detail panel below; only what must stop the staff is said here as well.
+   * lives in the detail panel below, which repeats none of this; what belongs to one service
+   * (minutes, paid, its actions) opens under that service's own line.
    */
+  import type { Snippet } from 'svelte';
   import { Badge, Banner } from '$lib/components/ui';
   import * as m from '$lib/paraglide/messages';
   import { formatMoney, formatTime } from '$lib/utils/format';
@@ -10,7 +12,7 @@
   import { isInactiveMemberStatus } from '../booking-groups';
   import { bookingStatusLabel } from '../booking-status';
   import { visitHeaderStatus, type VisitRow } from '../visit';
-  import { whenInWords } from './when';
+  import { fullWhenInWords } from './when';
 
   interface Props {
     detail: BookingDetailPayload;
@@ -21,8 +23,12 @@
     currency: string;
     /** Why the agenda is closed at this time, if it is. */
     closed: string | null;
+    /** The rest of a service or product, drawn under its line. */
+    serviceLine?: Snippet<[VisitRow]>;
+    productLine?: Snippet<[BookingDetailPayload['products'][number]]>;
   }
-  let { detail, rows, timeZone, today, currency, closed }: Props = $props();
+  let { detail, rows, timeZone, today, currency, closed, serviceLine, productLine }: Props =
+    $props();
 
   const status = $derived(visitHeaderStatus(detail.visit?.members ?? [], detail.booking.status));
   const allOff = $derived(isInactiveMemberStatus(status));
@@ -35,6 +41,8 @@
     /** Cancelled inside a visit that goes on. */
     off: string | null;
     byPackage: boolean;
+    row?: VisitRow;
+    product?: BookingDetailPayload['products'][number];
   };
   const lines = $derived<Line[]>([
     ...rows.map((r) => ({
@@ -44,14 +52,17 @@
       currency: r.currency ?? currency,
       off: !allOff && isInactiveMemberStatus(r.status) ? bookingStatusLabel(r.status) : null,
       byPackage: r.funding === 'grant',
+      row: r,
     })),
     ...detail.products.map((p) => ({
-      key: `product:${p.productId}`,
+      // The shape `productLine` names its buttons after (`svc-title-p-…`).
+      key: `p-${p.productId}`,
       title: p.qty === 1 ? p.name : `${p.name} × ${p.qty}`,
       price: p.unitPrice === null ? null : p.unitPrice * p.qty,
       currency,
       off: null,
       byPackage: false,
+      product: p,
     })),
   ]);
   const counted = $derived(lines.filter((l) => !l.off && !l.byPackage));
@@ -88,7 +99,7 @@
   {/if}
 
   <p class="t-heading">
-    {whenInWords(detail.booking.startTime, timeZone, today)} – {formatTime(
+    {fullWhenInWords(detail.booking.startTime, timeZone, today)} – {formatTime(
       detail.booking.endTime,
       timeZone,
     )}
@@ -99,8 +110,13 @@
   <ul class="lines">
     {#each lines as line (line.key)}
       <li class:off={line.off}>
-        <span class="what">{line.title}</span>
+        <span class="what" id="svc-title-{line.key}">{line.title}</span>
         <span class="num">{line.off ?? priceText(line)}</span>
+        {#if line.row && serviceLine}
+          <div class="rest">{@render serviceLine(line.row)}</div>
+        {:else if line.product && productLine}
+          <div class="rest">{@render productLine(line.product)}</div>
+        {/if}
       </li>
     {/each}
     {#if lines.length > 1}
@@ -142,9 +158,12 @@
     font-size: var(--font-size-body);
   }
   .lines li {
-    display: flex;
-    justify-content: space-between;
-    gap: var(--space-4);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--space-4);
+  }
+  .rest {
+    grid-column: 1 / -1;
   }
   .what {
     min-width: 0;

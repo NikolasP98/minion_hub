@@ -5,7 +5,6 @@
     - text: Pages
     - option "My home Page" [selected]
     - option "Home Page"
-    - option "Overview Page"
     - option "Sandbox Page"
     - option "Notifications Page"
     - option "Changelog Page"

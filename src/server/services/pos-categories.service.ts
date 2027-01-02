@@ -2,7 +2,7 @@ import { and, asc, eq } from 'drizzle-orm';
 import { invalidateTags, tags } from '@minion-stack/cache';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { finProductCategories } from '$server/db/pg-finance-schema';
-import { withOrgCore } from '$server/db/with-org-core';
+import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { PRODUCT_CATEGORY_COLORS, type ProductCategoryColor } from '$lib/catalog/categories';
 import { bustFinanceCache } from './finance.service';
 import { StaleWriteError, staleGuard } from './errors';
@@ -45,7 +45,7 @@ function map(row: typeof finProductCategories.$inferSelect): ProductCategory {
   return { id: row.id, name: row.name, color: row.color, updatedAt: row.updatedAt };
 }
 
-async function bust(ctx: CoreCtx) {
+export async function bustProductCategories(ctx: CoreCtx) {
   await Promise.all([
     invalidateTags([...tags.tenantDomain(ctx.tenantId, 'pos')]),
     bustFinanceCache(ctx),
@@ -80,7 +80,7 @@ export async function createProductCategory(
         .values({ orgId: ctx.tenantId, name: input.name, color: input.color })
         .returning(),
     );
-    await bust(ctx);
+    await bustProductCategories(ctx);
     return map(row);
   } catch (error) {
     if (pgCode(error) === '23505')
@@ -91,16 +91,17 @@ export async function createProductCategory(
 
 /** Compatibility bridge for the existing catalog creation wizard and gateway
  * callers that intentionally create a sellable with a new category string.
- * Updates never call this, so a stale PATCH cannot resurrect a deleted option. */
-export async function ensureProductCategory(ctx: CoreCtx, name: string): Promise<void> {
-  const inserted = await withOrgCore(ctx, (tx) =>
-    tx
-      .insert(finProductCategories)
-      .values({ orgId: ctx.tenantId, name, color: PRODUCT_CATEGORY_COLORS[0] })
-      .onConflictDoNothing({ target: [finProductCategories.orgId, finProductCategories.name] })
-      .returning({ id: finProductCategories.id }),
-  );
-  if (inserted.length) await bust(ctx);
+ * Updates never call this, so a stale PATCH cannot resurrect a deleted option.
+ * Runs in the save's own transaction; call `bustProductCategories` after it commits. */
+export async function ensureProductCategoryInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  name: string,
+): Promise<void> {
+  await tx
+    .insert(finProductCategories)
+    .values({ orgId: ctx.tenantId, name, color: PRODUCT_CATEGORY_COLORS[0] })
+    .onConflictDoNothing({ target: [finProductCategories.orgId, finProductCategories.name] });
 }
 
 export async function updateProductCategory(
@@ -125,7 +126,7 @@ export async function updateProductCategory(
       return updated;
     });
     if (!row) throw new ProductCategoryError('category not found', 'not_found');
-    await bust(ctx);
+    await bustProductCategories(ctx);
     return map(row);
   } catch (error) {
     if (pgCode(error) === '23505')
@@ -141,6 +142,6 @@ export async function deleteProductCategory(ctx: CoreCtx, id: string): Promise<b
       .where(and(eq(finProductCategories.id, id), eq(finProductCategories.orgId, ctx.tenantId)))
       .returning({ id: finProductCategories.id }),
   );
-  if (rows.length) await bust(ctx);
+  if (rows.length) await bustProductCategories(ctx);
   return rows.length > 0;
 }

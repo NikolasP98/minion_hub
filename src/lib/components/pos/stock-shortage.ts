@@ -1,5 +1,4 @@
 import * as m from '$lib/paraglide/messages';
-import { round4 } from '$lib/components/stock/packaging-preview';
 
 export interface SaleStockWarning {
   message: string;
@@ -19,8 +18,20 @@ export function shortageText(warning: SaleStockWarning | null): string | null {
         name: itemName,
         sold: requested,
         deducted,
-        missing: round4(requested - deducted),
+        // Without float noise; rounding to 4 places would show a small amount as 0.
+        missing: Math.round((requested - deducted) * 1e10) / 1e10,
       }),
+    )
+    .join('; ');
+}
+
+/** What a refused sale lacks, per item. */
+export function shortfallItems(
+  items: readonly { itemName: string; requested: number; available: number }[],
+): string {
+  return items
+    .map(({ itemName, requested, available }) =>
+      m.pos_stock_shortfall_item({ name: itemName, requested, available }),
     )
     .join('; ');
 }

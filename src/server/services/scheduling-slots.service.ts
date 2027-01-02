@@ -14,7 +14,7 @@ import { computeSlots } from '$server/scheduling/slots';
 import { loadAgendaClosures, type AgendaClosure } from '$server/scheduling/booking-closures';
 import { LIVE_BOOKING_STATUSES } from '$lib/components/scheduling/booking-lifecycle';
 import { loadDayOffOverrides } from './hr.service';
-import { applyDayOffOverrides } from '$server/scheduling/day-off';
+import { applyDayOffOverrides, localDateSpan } from '$server/scheduling/day-off';
 import type {
   ResourceAvailability,
   BusyInterval,
@@ -166,6 +166,7 @@ export async function getSlotsForEventType(
   opts: {
     now?: Date;
     pinnedResourceId?: string | null;
+    alignSlotStarts?: boolean;
     withEventTypeIds?: string[];
     /** A booking that must not block its own time (the reconfirmation agent offers slots for it). */
     excludeBookingId?: string;
@@ -240,14 +241,15 @@ export async function getSlotsForEventType(
 
     const availability = await loadResourceAvailability(tx, ctx.tenantId, resourceIds);
     // HR: org holidays + approved leave = empty-range date overrides (day off) per resource.
-    const dayOff = await loadDayOffOverrides(
-      tx,
-      ctx.tenantId,
-      resourceIds,
-      from.toISOString().slice(0, 10),
-      to.toISOString().slice(0, 10),
-    );
-    applyDayOffOverrides(availability, dayOff);
+    if (availability.length) {
+      const dayOff = await loadDayOffOverrides(
+        tx,
+        ctx.tenantId,
+        resourceIds,
+        ...localDateSpan(availability, from, to, et),
+      );
+      applyDayOffOverrides(availability, dayOff);
+    }
     // Pad the busy lookup by the buffers so edge bookings are seen.
     const pad = (Math.max(et.beforeBuffer, et.afterBuffer) + visitLength) * 60_000;
     const busy = await loadBusy(
@@ -275,6 +277,7 @@ export async function getSlotsForEventType(
       rangeEnd: to,
       now: opts.now ?? new Date(),
       serviceRules: serviceRulesOf(et),
+      alignSlotStarts: opts.alignSlotStarts,
     });
     return { eventType: et, resourceIds, slots, closures };
   });

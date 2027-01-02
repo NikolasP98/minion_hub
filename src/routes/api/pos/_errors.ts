@@ -24,6 +24,10 @@ const STATUS_BY_CODE: Record<string, number> = {
   shift_already_open: 409,
   shift_closed: 409,
   already_void: 409,
+  // marking a payment as never received (pos/never-arrived.ts)
+  not_void: 409,
+  money_returned: 409,
+  stored_value: 409,
   reconciled: 409,
   duplicate_source: 409,
   // packages / plans / client credit (spec 2026-09-13-pos-scheduling-packages-
@@ -33,6 +37,8 @@ const STATUS_BY_CODE: Record<string, number> = {
   package_exhausted: 409,
   package_expired: 409,
   package_cancelled: 409,
+  // creating a tracked product: a stock item already uses the code
+  stock_code_taken: 409,
   // the pack already includes a service that consumes this insumo
   package_service_consumption: 409,
   redemption_already_billed: 409,
@@ -70,6 +76,7 @@ const STATUS_BY_CODE: Record<string, number> = {
   period_locked: 423,
   emitted: 409,
   same_method: 409,
+  store_credit_change: 409,
   invalid_method: 400,
   // a closed-shift correction needs `pos:manage`; the route passes what it holds
   manage_required: 403,

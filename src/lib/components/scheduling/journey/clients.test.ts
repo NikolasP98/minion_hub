@@ -4,6 +4,7 @@ import {
   clientOfBooking,
   clientsOnDay,
   groupJourneyClients,
+  oneRowEach,
   withOpenVisit,
   type JourneyBookingRow,
   type JourneyClient,
@@ -39,6 +40,14 @@ describe('client list order', () => {
       ['v', ['soon', 'late']],
       ['p-b', ['b']],
     ]);
+  });
+
+  it('one person is one row, and the row with the visit wins', () => {
+    const booked = {
+      ...idle('v'),
+      visits: [{ id: 'b', start: '2027-01-08T15:00:00Z', service: 'S' }],
+    };
+    expect(oneRowEach([booked, idle('a'), idle('v'), idle('a')])).toEqual([booked, idle('a')]);
   });
 
   it('reads the services of one visit as one line, in their order', () => {

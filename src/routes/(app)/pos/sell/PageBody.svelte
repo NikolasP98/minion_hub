@@ -28,6 +28,7 @@
   import GroupByPicker from '$lib/components/data-table/GroupByPicker.svelte';
   import DataView from '$lib/components/data-view/DataView.svelte';
   import { createCardFields } from '$lib/components/data-view/card-fields.svelte';
+  import SaleVoidDialog from '$lib/components/pos/SaleVoidDialog.svelte';
   import SellableCard from '$lib/components/pos/SellableCard.svelte';
   import CardFieldsMenu from '$lib/components/pos/CardFieldsMenu.svelte';
   import { cardFieldCatalog, stockTone } from '$lib/pos/sellable-card-fields';
@@ -81,6 +82,7 @@
   import {
     saleStockText,
     shortageText,
+    shortfallItems,
     type SaleStockWarning,
   } from '$lib/components/pos/stock-shortage';
   import { createTenderRefitCoordinator } from '$lib/components/pos/tender-refit.svelte';
@@ -703,7 +705,9 @@
     return null;
   });
   const chargeBlocker = $derived(cartBlocker ?? payBlocker);
-  const chargeDisabled = $derived(chargeBlocker != null || submitting);
+  // The void dialog is reachable from the pay step: Enter there must not charge.
+  let voidOpen = $state(false);
+  const chargeDisabled = $derived(chargeBlocker != null || submitting || voidOpen);
 
   // Enter settles the ticket once it is fully tendered — fires inside the
   // amount inputs too, which is where the cashier's hands already are.
@@ -840,15 +844,7 @@
       const items =
         (failure as { items?: { itemName: string; requested: number; available: number }[] })
           .items ?? [];
-      const itemsText = items
-        .map((item) =>
-          m.pos_stock_shortfall_item({
-            name: item.itemName,
-            requested: item.requested,
-            available: item.available,
-          }),
-        )
-        .join('; ');
+      const itemsText = shortfallItems(items);
       shortfallBanner = { message: itemsText, canOverride: canAct('pos', 'manage') };
       return toastError(m.pos_stock_shortfall({ items: itemsText }));
     }
@@ -1011,17 +1007,14 @@
   }
 
   // ── Recent sales + shift history (popovers next to the search bar) ──
-  async function voidTicketRow(id: string) {
-    if (!confirm(m.pos_void_confirm())) return;
-    const res = await fetch(`/api/pos/tickets/${id}/void`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ refund: 'cash' }),
-    });
-    if (res.ok) {
-      await invalidate('pos:sell');
-      await invalidate('pos:shift');
-    }
+  let voiding = $state<{ id: string }[]>([]);
+  function voidTicketRow(id: string) {
+    voiding = [{ id }];
+    voidOpen = true;
+  }
+  async function saleVoided() {
+    await invalidate('pos:sell');
+    await invalidate('pos:shift');
   }
 
   function fmtTime(d: string | Date): string {
@@ -1264,13 +1257,14 @@
                                         m.pos_pay_walk_in()}
                                     </PeekLink>
                                     <span class="aamount">{formatMoney(a.ticket.total)}</span>
-                                    {#each a.ticket.payments as p (p.method)}
+                                    {#each a.ticket.payments as p (`${p.method}:${!!p.neverArrived}`)}
                                       <span class="apay">
                                         <PeekLink
                                           href={`/pos/tickets/${a.ticket.id}`}
                                           mode="modal"
                                           title={m.pos_tender_change()}>{p.method}</PeekLink
                                         >
+                                        {#if p.neverArrived}({m.pos_never_arrived_badge()}){/if}
                                       </span>
                                     {/each}
                                     {#if a.ticket.status === 'void'}
@@ -1588,6 +1582,13 @@
     {/if}
   </PageBody>
 </PageShell>
+
+<SaleVoidDialog
+  bind:open={voidOpen}
+  tickets={voiding}
+  onvoided={saleVoided}
+  onclose={() => void saleVoided()}
+/>
 
 <style>
   /* Blocker text lives ON the charge button; long ones ("Set price: <name>")

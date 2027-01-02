@@ -57,6 +57,8 @@ export function quoteRoleIdentifier(value: string) {
       'app_notification_worker',
       'notification_projection_owner_bridge',
       'notification_projection_finalizer',
+      'package_metadata_reader',
+      'package_metadata_writer',
     ].includes(value) &&
     !/^minion_notification_(?:public_probe|membership)_[a-f0-9]{16}$/.test(value)
   ) {

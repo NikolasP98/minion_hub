@@ -208,6 +208,30 @@ describe('appointment journey page', () => {
     expect(steps()).toBeNull();
   });
 
+  it('two contact records of one person are one row, and the row with the appointment stays', async () => {
+    const again = { ...ROSA, name: 'Rosa again', contactId: 'c-rosa-2' };
+    const other = { ...ROSA, key: 'p-valeria', partyId: 'p-valeria', name: 'Valeria again' };
+    mount({ clients: [...data().clients, again, other] });
+    expect(names()).toEqual(['Mateo Q.', 'Valeria R.', 'Bruno A.', 'Rosa M.']);
+    await fireEvent.click(client('Valeria'));
+    await waitFor(() => expect(steps()).not.toBeNull());
+  });
+
+  it('"Show more clients" adds only people who are not listed yet', async () => {
+    const original = globalThis.fetch;
+    const sara = { ...ROSA, key: 'c-sara', partyId: null, contactId: 'c-sara', name: 'Sara' };
+    const clients = [ROSA, sara, { ...sara, name: 'Sara again' }];
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).startsWith('/api/pos/journey/clients?')
+        ? Promise.resolve(Response.json({ clients, nextOffset: null }))
+        : original(input, init),
+    );
+    mount({ nextOffset: 40 });
+    await fireEvent.click(screen.getByRole('button', { name: /more/i }));
+    await waitFor(() => expect(names()).toContain('Sara'));
+    expect(names()).toEqual(['Mateo Q.', 'Valeria R.', 'Bruno A.', 'Rosa M.', 'Sara']);
+  });
+
   it('a day filters the list; the same day or the chip clears it', async () => {
     const { container } = mount();
     const head = () =>
@@ -261,6 +285,144 @@ describe('appointment journey page', () => {
     const more = screen.getByText('More details').closest('details')!;
     expect(more.open).toBe(false);
     expect(more.textContent).toContain('Status history');
+    expect(summary.textContent).not.toContain('Unpaid');
+  });
+
+  it('"More details" repeats nothing of the summary and loses nothing', async () => {
+    const detail = detailOf('valeria');
+    Object.assign(detail.booking, {
+      crmContactId: 'c1',
+      attendeePhone: '+51900000101',
+      attendeeEmail: 'valeria@example.test',
+    });
+    const member = (id: string, seq: number, title: string, status = 'accepted') => ({
+      id,
+      seq,
+      eventTypeId: 'et0',
+      eventTypeTitle: title,
+      productId: null,
+      status,
+      minutes: 30,
+      paid: false,
+      price: 100,
+      paidAmount: 0,
+      currency: 'PEN',
+      funding: 'cash',
+      referenced: [],
+    });
+    Object.assign(detail, {
+      contact: { id: 'c1', displayName: 'Valeria Ramos', partyId: null },
+      visit: {
+        groupId: 'g1',
+        members: [
+          member('valeria', 0, 'Lip filler'),
+          member('second', 1, 'Skin booster', 'completed'),
+        ],
+      },
+      products: [{ productId: 'cream', name: 'Cream', qty: 2, unitPrice: 30, paid: false }],
+    });
+    const original = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
+      !init?.method && String(input).endsWith('/valeria')
+        ? Promise.resolve(Response.json(detail))
+        : original(input, init),
+    );
+    const { container } = mount();
+    await fireEvent.click(client('Valeria'));
+    const more = (await screen.findByText('More details')).closest('details')!;
+    more.open = true;
+    await fireEvent(more, new Event('toggle'));
+    const column = container.querySelector<HTMLElement>('.detail')!;
+    await waitFor(() => expect(column.textContent).toContain('Unpaid'));
+    const count = (text: string) => column.textContent!.split(text).length - 1;
+    for (const once of [
+      '15:00',
+      'Valeria R.',
+      'Valeria Ramos',
+      '+51900000101',
+      'valeria@example.test',
+      'Leiva',
+      'Cream × 2',
+      'Confirmed',
+      'Completed',
+      'Change date, time or team member',
+      'Add service',
+      'Add product',
+    ])
+      expect([once, count(once)]).toEqual([once, 1]);
+    for (const name of ['Lip filler', 'Skin booster']) {
+      expect(more.textContent).not.toContain(name);
+      // Once as the line, once as the hidden name of its menu.
+      expect(count(name)).toBe(2);
+      expect(column.textContent).toContain(`Actions for ${name}`);
+    }
+    expect(count('30 min')).toBe(2);
+    expect(within(column).getByRole('button', { name: 'Increase quantity' })).toBeTruthy();
+
+    // The page's copy of a row still finds its place in the visit.
+    await fireEvent.click(within(column).getByRole('button', { name: 'Actions for Skin booster' }));
+    const up = await screen.findByRole('menuitem', { name: 'Move up' });
+    await fireEvent.pointerMove(up, { pointerType: 'mouse' });
+    await fireEvent.click(up);
+    await waitFor(() => expect(writes).toEqual(['POST /api/pos/appointments/valeria/group']));
+  });
+
+  it('missing stock after completing is said once, outside "More details", and can be closed', async () => {
+    page.data = {
+      ...page.data,
+      permissions: { permissions: ['pos:view', 'pos:edit', 'stock:view', 'stock:edit'] },
+    };
+    const items = [
+      { itemName: 'Syringe', unit: 'unit', needed: 3, left: 2, deducted: 2, missing: 1 },
+    ];
+    const detail = detailOf('valeria');
+    const original = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === 'POST' && url.endsWith('/complete')) {
+        detail.booking.status = 'completed';
+        Object.assign(detail, { stockShortages: [{ bookingId: 'valeria', items }] });
+        const warning = { bookingId: 'valeria', message: 'short', items };
+        return Promise.resolve(
+          Response.json({ ok: true, stockWarning: warning, stockWarnings: [warning] }),
+        );
+      }
+      if (init?.method === 'POST' && url === '/api/stock/shortages/valeria') {
+        Object.assign(detail, { stockShortages: [] });
+        writes.push(`POST ${url}`);
+        return Promise.resolve(Response.json({ ok: true }));
+      }
+      return !init?.method && url.endsWith('/valeria')
+        ? Promise.resolve(Response.json(detail))
+        : original(input, init);
+    });
+    mount();
+    await fireEvent.click(client('Valeria'));
+    await waitFor(() => expect(steps()?.textContent).toContain('12 → 11 unit'));
+    await fireEvent.click(within(steps()!).getByRole('button', { name: /Complete|Confirm/ }));
+    const alert = await screen.findByRole('alert', { name: 'Missing stock' });
+    expect(alert.closest('details')).toBeNull();
+    expect(alert.textContent).toContain('2 deducted, 1 missing');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    await fireEvent.click(within(alert).getByRole('button', { name: 'Mark as resolved' }));
+    const dialog = await screen.findByRole('alertdialog');
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Mark as resolved' }));
+    await waitFor(() => expect(screen.queryByRole('alert', { name: 'Missing stock' })).toBeNull());
+    expect(writes).toEqual(['POST /api/stock/shortages/valeria']);
+  });
+
+  it('offers the appointment picker only when the client has more than one', async () => {
+    const second = { id: 'later', start: at(NEXT, '09:00'), service: 'Consulta inicial' };
+    const clients = data().clients.map((c) =>
+      c.name === 'Valeria R.' ? { ...c, visits: [...c.visits, second] } : c,
+    );
+    const { container } = mount({ clients });
+    const picker = () => within(container.querySelector('.detail')!).queryByText('Appointment');
+    await fireEvent.click(client('Mateo'));
+    await screen.findByText('More details');
+    expect(picker()).toBeNull();
+    await fireEvent.click(client('Valeria'));
+    await waitFor(() => expect(picker()).not.toBeNull());
   });
 
   it('an event on the calendar selects its client', async () => {

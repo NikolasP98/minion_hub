@@ -55,6 +55,12 @@ export function groupJourneyClients(rows: readonly JourneyBookingRow[]): Journey
   return [...clients.values()];
 }
 
+/** One row per person: the first stays, so booked rows go in before the ones without a visit. */
+export function oneRowEach(clients: readonly JourneyClient[]): JourneyClient[] {
+  const seen = new Set<string>();
+  return clients.filter((c) => !seen.has(c.key) && seen.add(c.key));
+}
+
 /** The clients booked on one day, by time. Cancelled, rejected and missed visits do not count. */
 export function clientsOnDay(
   bookings: readonly CalendarBooking[],

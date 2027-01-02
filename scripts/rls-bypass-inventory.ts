@@ -2,14 +2,14 @@
 /**
  * Inventory of files that reach the database outside the per-request RLS path
  * (`getCoreDb(` / `getDb(` / `supabaseAdmin(`). Spec 048 slice H2.
- *   bun scripts/rls-bypass-inventory.ts           print the JSON (keeps existing `class`)
+ *   bun scripts/rls-bypass-inventory.ts           print the JSON (keeps classification and rationale)
  *   bun scripts/rls-bypass-inventory.ts --check   exit 1 if it differs from the committed JSON
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export type BypassEntry = { file: string; calls: string[]; class: string };
+export type BypassEntry = { file: string; calls: string[]; class: string; reason?: string };
 
 const ROOT = join(fileURLToPath(import.meta.url), '..', '..');
 const INVENTORY = join(ROOT, 'src/server/db/rls-bypass-inventory.json');
@@ -42,18 +42,25 @@ function firstPassClass(file: string): string {
 }
 
 export function scanBypassSites(root = ROOT): BypassEntry[] {
-  const known = new Map<string, string>();
+  const known = new Map<string, BypassEntry>();
   const inv = join(root, 'src/server/db/rls-bypass-inventory.json');
   if (existsSync(inv))
-    for (const e of JSON.parse(readFileSync(inv, 'utf8')) as BypassEntry[])
-      known.set(e.file, e.class);
+    for (const e of JSON.parse(readFileSync(inv, 'utf8')) as BypassEntry[]) known.set(e.file, e);
   const out: BypassEntry[] = [];
   for (const abs of walk(join(root, 'src'))) {
     const file = relative(root, abs).split(sep).join('/');
     if (EXCLUDED.has(file)) continue;
     const text = readFileSync(abs, 'utf8');
     const calls = CALLS.filter((c) => text.includes(`${c}(`));
-    if (calls.length) out.push({ file, calls, class: known.get(file) ?? firstPassClass(file) });
+    const entry = known.get(file);
+    if (calls.length) {
+      out.push({
+        file,
+        calls,
+        class: entry?.class ?? firstPassClass(file),
+        ...(entry?.reason ? { reason: entry.reason } : {}),
+      });
+    }
   }
   return out.sort((a, b) => a.file.localeCompare(b.file));
 }

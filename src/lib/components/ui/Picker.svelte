@@ -234,10 +234,28 @@
     }
   }
 
+  function cancelLoad() {
+    clearTimeout(debounceTimer);
+    loadSequence += 1;
+  }
+
+  /** A remote row that answers an older search. A row created in this window is
+   *  listed for every search, so it stays pickable. */
+  function stale(row: T): boolean {
+    return (
+      Boolean(loadRows) &&
+      loading &&
+      !createdRows.some((created) => getRowId(created) === getRowId(row))
+    );
+  }
+
   function onSearchInput(event: Event) {
     q = (event.currentTarget as HTMLInputElement).value;
     if (!loadRows) return;
-    clearTimeout(debounceTimer);
+    // The rows on screen answer the previous search from this keystroke on, and
+    // so would a reply still on its way.
+    cancelLoad();
+    loading = true;
     debounceTimer = setTimeout(() => void runLoad(q), 250);
   }
 
@@ -257,13 +275,11 @@
       if (loadRows) void runLoad(q);
       focusSearch();
     }
+    if (!open && wasOpen) cancelLoad();
     wasOpen = open;
   });
 
-  onDestroy(() => {
-    clearTimeout(debounceTimer);
-    loadSequence += 1;
-  });
+  onDestroy(cancelLoad);
 
   const rowText = $derived(
     searchText ??
@@ -351,13 +367,13 @@
   }
 
   function disabled(row: T): boolean {
-    return rowAction(row) === 'blocked' || isRowDisabled?.(row) === true;
+    return rowAction(row) === 'blocked' || isRowDisabled?.(row) === true || stale(row);
   }
 
   /** One entry point for row activation, so click, double-click, and Enter/Space
       can never diverge on what a row does. */
   function toggle(row: T) {
-    if (isRowDisabled?.(row) === true) return;
+    if (isRowDisabled?.(row) === true || stale(row)) return;
     if (rowAction(row) === 'remove') {
       unpick(row);
       return;

@@ -22,6 +22,7 @@ const pageData: {
   entitlements?: { plan: string; features: string[] };
   orgApps?: readonly string[];
   costsResultEnabled?: boolean;
+  appointmentJourney?: boolean;
 } = {
   // Platform admins receive the full PERMISSIONS set (loadPermissionsForUser
   // short-circuit); users.manage + reliability.monitor are now permission-driven
@@ -34,6 +35,7 @@ const pageData: {
       'marketplace:publish',
       'users:manage',
       'reliability:view',
+      'overview:view',
       'finance:view',
       'finance.dashboard:view',
     ],
@@ -125,7 +127,7 @@ describe('canViewPath — section subpage gating', () => {
 
   test('ungated paths always show; subpage hidden when its sub view perm is absent', async () => {
     const { canViewPath } = await import('./can.svelte');
-    expect(canViewPath('/overview')).toBe(true); // ungated
+    expect(canViewPath('/home')).toBe(true); // ungated
     expect(canViewPath('/finances')).toBe(true); // finance:view present
     expect(canViewPath('/finances/invoices')).toBe(true); // no sub-resource → inherits finance:view
     expect(canViewPath('/finances/purchases')).toBe(false); // finance.purchases:view absent
@@ -150,6 +152,33 @@ describe('canViewPath: the result page (spec 214)', () => {
     expect(await offered(false, 'finance:manage')).toBe(false);
     expect(await offered(true)).toBe(false);
     expect(await offered(true, 'finance:manage')).toBe(true);
+  });
+});
+
+describe('canViewPath: the appointment test page', () => {
+  test('leaves no trace where it is off: not in page search, palette or menu', async () => {
+    const { canViewPath } = await import('./can.svelte');
+    const { searchPages, visiblePages } = await import('$lib/assistant/site-map');
+    const saved = pageData.permissions;
+    pageData.permissions = { permissions: ['pos:view', 'pos.appointments:view'] };
+    const found = () =>
+      searchPages('appointment', visiblePages(canViewPath)).some((p) => p.path === '/pos/journey');
+    try {
+      for (const off of [undefined, false]) {
+        pageData.appointmentJourney = off;
+        expect(canViewPath('/pos/appointments')).toBe(true);
+        expect(canViewPath('/pos/journey')).toBe(false);
+        expect(found()).toBe(false);
+      }
+      pageData.appointmentJourney = true;
+      expect(canViewPath('/pos/journey')).toBe(true);
+      expect(found()).toBe(true);
+      pageData.permissions = { permissions: ['crm:view'] };
+      expect(canViewPath('/pos/journey')).toBe(false);
+    } finally {
+      pageData.permissions = saved;
+      pageData.appointmentJourney = undefined;
+    }
   });
 });
 
@@ -275,6 +304,7 @@ describe('canViewPath + hasFeature — plan features', () => {
     pageData.user = { role: 'admin' };
     pageData.permissions = {
       permissions: [
+        'overview:view',
         'reliability:view',
         'reliability.dashboard:view',
         'marketplace:view',

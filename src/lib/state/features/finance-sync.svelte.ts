@@ -4,14 +4,19 @@ import type { CommandContext, CommandOutcome } from '$lib/services/actions/defin
 import type { ActionRuntime } from '$lib/services/actions/runtime.svelte';
 
 type SyncState = {
+  statusReadSuccessfully: boolean;
   active: boolean;
   status: string | null;
   total: number | null;
   processed: number;
   error: string | null;
 };
-type SyncStatus = SyncState & { jobId?: string | null };
+type SyncStatus = Omit<SyncState, 'statusReadSuccessfully'> & {
+  jobId?: string | null;
+  finishedAt?: string | null;
+};
 const initial = (): SyncState => ({
+  statusReadSuccessfully: false,
   active: false,
   status: null,
   total: null,
@@ -24,6 +29,17 @@ const POLL_MS = 1500;
 export function createFinanceSync() {
   let s = $state<SyncState>(initial());
   let submissionUnknown = $state(false);
+  let unavailable = $state(false);
+  let finishedAt = $state<string | null>(null);
+
+  function withdraw() {
+    stop();
+    s = initial();
+    submissionUnknown = false;
+    finishedAt = null;
+    unavailable = true;
+  }
+
   let generation = 0;
   let controller: AbortController | undefined;
   let monitoring = false;
@@ -39,6 +55,8 @@ export function createFinanceSync() {
     discovering = false;
   }
   function apply(d: SyncStatus) {
+    s.statusReadSuccessfully = true;
+    finishedAt = d.finishedAt ?? null;
     s.active = d.active ?? false;
     s.status = d.status ?? null;
     s.total = d.total == null ? null : Math.max(0, d.total);
@@ -91,6 +109,10 @@ export function createFinanceSync() {
         }
       } catch (error) {
         if (signal.aborted || token !== generation || (ctx && !ctx.isCurrent())) break;
+        if (error instanceof ApiError && error.status === 404) {
+          withdraw();
+          return { status: 'unknown', error };
+        }
         // A failed status read says nothing about whether the server job is running.
         s.error = error instanceof Error ? error.message : m.fin_sync_status_unavailable();
         if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
@@ -139,11 +161,20 @@ export function createFinanceSync() {
   }
 
   return {
+    get unavailable() {
+      return unavailable;
+    },
+    get finishedAt() {
+      return finishedAt;
+    },
     get outcomeUnknown() {
       return submissionUnknown;
     },
     get active() {
       return s.active;
+    },
+    get statusReadSuccessfully() {
+      return s.statusReadSuccessfully;
     },
     get status() {
       return s.status;
@@ -181,8 +212,12 @@ export function createFinanceSync() {
             return monitor(provider, d.jobId ?? undefined, token, signal, ctx);
           });
         }
-      } catch {
-        /* A background discovery failure does not overwrite known server state. */
+      } catch (error) {
+        if (token === generation) {
+          if (error instanceof ApiError && error.status === 404) withdraw();
+          else s.statusReadSuccessfully = false;
+        }
+        /* A background discovery failure does not overwrite the last known job. */
       } finally {
         if (token === generation) discovering = false;
       }
@@ -232,6 +267,10 @@ export function createFinanceSync() {
         } catch (error) {
           if (token !== generation || signal.aborted || (ctx && !ctx.isCurrent()))
             return { status: 'unknown' };
+          if (error instanceof ApiError && error.status === 404) {
+            withdraw();
+            return { status: 'unknown', error };
+          }
           const unknown = !(error instanceof ApiError) || error.status === 0 || error.status >= 500;
           submissionUnknown = unknown;
           s.active = false;
@@ -268,6 +307,10 @@ export function createFinanceSync() {
         // Polling owns canonical completion; acceptance of cancellation is not completion.
         if (!monitoring && token === generation) await this.refresh(provider);
       } catch (cause) {
+        if (token === generation && cause instanceof ApiError && cause.status === 404) {
+          withdraw();
+          return;
+        }
         if (token === generation)
           s.error = cause instanceof Error ? cause.message : m.fin_sync_error();
       }
@@ -276,6 +319,8 @@ export function createFinanceSync() {
     reset() {
       stop();
       submissionUnknown = false;
+      unavailable = false;
+      finishedAt = null;
       s = initial();
     },
   };

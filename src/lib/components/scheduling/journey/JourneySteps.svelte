@@ -12,7 +12,12 @@
   import type { AppointmentEventType } from '../AppointmentForm.svelte';
   import type { BookingDetailPayload } from '../BookingDetailDrawer.svelte';
   import { isInactiveMemberStatus } from '../booking-groups';
-  import { stockQty, type CompleteResult, type ConsumptionRow } from '../consumption-lines';
+  import {
+    stockNoteOf,
+    stockQty,
+    type CompleteResult,
+    type ConsumptionRow,
+  } from '../consumption-lines';
   import ConsumptionConfirmDialog from '../ConsumptionConfirmDialog.svelte';
   import {
     payableEventFrom,
@@ -181,9 +186,8 @@
   );
   let stockWarning = $state<{ id: string; message: string } | null>(null);
   async function completed(result: CompleteResult) {
-    stockWarning = result.stockWarning
-      ? { id: anchorId, message: result.stockWarning.message }
-      : null;
+    const message = stockNoteOf(result);
+    stockWarning = message ? { id: anchorId, message } : null;
     // The one save completed every service of the visit: only the view is behind.
     await onchanged();
   }
@@ -206,12 +210,23 @@
       .catch(() => {});
     return () => (stale = true);
   });
+  /** What the services above it leave on the shelf for this row. A supply a stock count already
+   *  covers takes nothing, so it has no "after". */
+  function leftFor(row: ConsumptionRow, all: readonly ConsumptionRow[]): number | undefined {
+    const onShelf = shelf[`${row.itemId}:${row.warehouseId}`];
+    if (onShelf === undefined || row.checkpoint) return undefined;
+    const taken = all
+      .slice(0, all.indexOf(row))
+      .filter((r) => r.itemId === row.itemId && r.warehouseId === row.warehouseId && !r.checkpoint)
+      .reduce((sum, r) => sum + stockQty(r.unitsPerStockUom, r.actual), 0);
+    return Math.max(0, onShelf - taken);
+  }
   const qty = (n: number) => formatNumber(n, { maximumFractionDigits: 2 });
   const amount = (n: number, uom: string) => `${qty(n)} ${uom}`;
 </script>
 
-{#snippet stockNote(row: ConsumptionRow)}
-  {@const before = shelf[`${row.itemId}:${row.warehouseId}`]}
+{#snippet stockNote(row: ConsumptionRow, all: readonly ConsumptionRow[])}
+  {@const before = leftFor(row, all)}
   {#if before !== undefined}
     {@const after = before - stockQty(row.unitsPerStockUom, row.actual)}
     {#if after < 0}
@@ -246,19 +261,22 @@
           text={m.journey_view_stock()}
         />
       {:else if step.id === 'complete'}
-        <ConsumptionConfirmDialog
-          bookingId={anchorId}
-          {members}
-          apiBase={API}
-          rowNote={canStock ? stockNote : undefined}
-          onclose={() => {}}
-          oncompleted={completed}
-        >
-          {#snippet frame({ body, footer })}
-            {@render body()}
-            {@render footer()}
-          {/snippet}
-        </ConsumptionConfirmDialog>
+        <!-- A service added or removed meanwhile is read again, with what it uses. -->
+        {#key members?.map((mb) => `${mb.bookingId}:${mb.productId}`).join() ?? anchorId}
+          <ConsumptionConfirmDialog
+            bookingId={anchorId}
+            {members}
+            apiBase={API}
+            rowNote={canStock ? stockNote : undefined}
+            onclose={() => {}}
+            oncompleted={completed}
+          >
+            {#snippet frame({ body, footer })}
+              {@render body()}
+              {@render footer()}
+            {/snippet}
+          </ConsumptionConfirmDialog>
+        {/key}
       {:else if step.id === 'charge' && step.charge === 'owed'}
         <AppointmentCharge
           lines={chargeLines}

@@ -76,6 +76,8 @@
       realizedValue: number;
       realizedEntryId: string | null;
     } | null;
+    /** Services that completed short of a supply, until a person closes it. */
+    stockShortages?: { bookingId: string; items: ShortageItem[] }[];
     tickets: Array<{
       ticketId: string;
       humanId: string | null;
@@ -111,8 +113,10 @@
     reconfirm?: ReconfirmCase | null;
   };
 
-  /** Parts a host may leave out because it shows them itself (the journey page's steps). */
-  export type BookingDetailPart = 'payment' | 'stock' | 'complete';
+  /** Parts a host may leave out because it shows them itself (the journey page's steps).
+   *  `event`: the time, the client's name and the service and product lines. The host draws
+   *  `serviceLine` and `productLine` under its own lines, so no fact or action is lost. */
+  export type BookingDetailPart = 'payment' | 'stock' | 'complete' | 'event';
 </script>
 
 <script lang="ts">
@@ -200,6 +204,7 @@
     type VisitProductLine,
   } from './visit';
   import { serviceColumns } from './service-picker-columns';
+  import { shortageItemsText, stockNoteOf, type ShortageItem } from './consumption-lines';
   import { track } from '$lib/analytics/track';
   import { refusalBody, refusalMessage } from './kit/write-refusal';
 
@@ -255,7 +260,18 @@
     startInReschedule?: boolean;
     /** Where the detail is drawn. Omit for the right-hand `Sheet`; pass it to put the
      *  same body and actions inside a page. Dialogs stay on top either way. */
-    frame?: Snippet<[{ body: Snippet; footer: Snippet; notices: Snippet; title: string }]>;
+    frame?: Snippet<
+      [
+        {
+          body: Snippet;
+          footer: Snippet;
+          notices: Snippet;
+          title: string;
+          serviceLine: Snippet<[VisitRow]>;
+          productLine: Snippet<[VisitProductLine]>;
+        },
+      ]
+    >;
     /** Parts the host renders itself; everything else stays. */
     omit?: readonly BookingDetailPart[];
     /** The loaded detail and its service rows; `null` while it loads or on a miss. */
@@ -286,7 +302,7 @@
   let detail = $state<Detail | null>(null);
   let loading = $state(false);
   let err = $state<string | null>(null);
-  /** The last completion left supplies in stock; shown on top, where the new status is read. */
+  /** What the last completion could not post; shown on top, where the new status is read. */
   let stockNote = $state<string | null>(null);
   let busy = $state(false);
 
@@ -380,6 +396,9 @@
       eventTags = null;
       editScope = null;
     }
+    // It names the appointment it was opened for, never the next one.
+    closeShortageOpen = false;
+    closeShortageOf = null;
     if (!id) {
       detail = null;
       err = null;
@@ -901,6 +920,21 @@
     await reloadDetail();
   }
 
+  // Close a flagged shortage: a person settled it in stock. Moves nothing.
+  const canCloseShortage = $derived(canAct('stock', 'edit'));
+  let closeShortageOpen = $state(false);
+  let closeShortageOf = $state<string | null>(null);
+  let closeShortageFailure = $state<string | null>(null);
+  async function confirmCloseShortage() {
+    closeShortageFailure = null;
+    const res = await fetch(`/api/stock/shortages/${closeShortageOf}`, { method: 'POST' });
+    if (!res.ok) {
+      closeShortageFailure = refusalMessage(res.status, await refusalBody(res));
+      throw new Error('refused'); // keeps ConfirmDialog open on failureMessage
+    }
+    await reloadDetail();
+  }
+
   // Add: the same service Picker the create form uses, filtered to active
   // event types not already in this visit. Loaded once per drawer open.
   type AddOption = { id: string; title: string; length?: number; active?: boolean };
@@ -981,6 +1015,7 @@
   //    convention as the Services section above, always written against
   //    `anchorId`. ──────────────────────────────────────────────────────
   const productRows = $derived(detail?.products ?? []);
+  const hostShowsEvent = $derived(omit.includes('event'));
   let productBusyId = $state<string | null>(null);
 
   type ProductOption = { productId: string; name: string; unitPrice: number | null };
@@ -1189,8 +1224,35 @@
   </div>
 {/snippet}
 
+<!-- What a completed service was short of, until a person closes it. -->
+{#snippet shortages(d: Detail)}
+  {#each d.stockShortages ?? [] as short (short.bookingId)}
+    {@const title = d.visit?.members.find((mb) => mb.id === short.bookingId)?.eventTypeTitle}
+    <Banner
+      tone="warning"
+      urgent
+      label={m.sched_stock_short_title()}
+      {@attach (el: HTMLElement) => el.scrollIntoView?.({ block: 'nearest' })}
+    >
+      {title ? `${title}: ` : ''}{shortageItemsText(short.items)}
+      {#if canCloseShortage}
+        <Button
+          size="sm"
+          variant="ghost"
+          onclick={() => {
+            closeShortageOf = short.bookingId;
+            closeShortageFailure = null;
+            closeShortageOpen = true;
+          }}>{m.sched_stock_short_close()}</Button
+        >
+      {/if}
+    </Banner>
+  {/each}
+{/snippet}
+
 <!-- What the last action did, or why it failed. A frame places it where it is seen. -->
 {#snippet notices()}
+  {#if frame && detail && detailIsCurrent}{@render shortages(detail)}{/if}
   {#if statusApplied}
     <p class="t-caption">
       {m.sched_detail_status_applied({
@@ -1201,6 +1263,142 @@
   {/if}
   {#if undoDone}<p class="t-caption" role="status">{undoDone}</p>{/if}
   {#if err}<p class="t-caption bad">{err}</p>{/if}
+{/snippet}
+
+{#snippet statusBadges()}
+  <span class="head-badges">
+    <Badge {...statusBadge(headDisplayStatus)}>
+      {statusLabel(headDisplayStatus)}
+    </Badge>
+    <!-- Derived from an open follow-up (spec 139), not a status: the appointment keeps its own. -->
+    {#if detail?.reconfirm?.open}
+      <Badge variant="semantic" value="warning">{m.sched_reconfirm_badge()}</Badge>
+    {/if}
+  </span>
+{/snippet}
+
+<!-- The second line of a service or product: what it adds to its name and price, and its actions. -->
+{#snippet serviceLine(row: VisitRow)}
+  {@const inactive = isInactiveMemberStatus(row.status)}
+  <!-- By id: a host may hand back its own copy of the row. -->
+  {@const idx = svcRows.findIndex((r) => r.id === row.id)}
+  <div class="svc-line2">
+    <div class="svc-meta">
+      <span class="t-caption svc-mins">
+        {m.cal_visit_member_length({ minutes: row.minutes })}
+      </span>
+      <!-- The host's own line already says a cancelled service inside a live event. -->
+      {#if !hostShowsEvent || (row.status !== headStatus && (!inactive || isInactiveMemberStatus(headStatus)))}
+        <Badge size="sm" {...statusBadge(row.status)}>{statusLabel(row.status)}</Badge>
+      {/if}
+      {#if row.status === 'accepted' && displayStatus(row.status, detail?.booking.startTime ?? '') === TO_CLOSE}
+        <span class="t-caption">{m.sched_correction_late_appointment()}</span>
+      {/if}
+      {#if hostShowsEvent && !row.paid && row.funding === 'plan'}
+        <Badge size="sm">{m.sched_detail_funding_plan()}</Badge>
+      {/if}
+      {#if row.paid}
+        <!-- The host's line has the list price, so the amount taken is said here, unless it is
+             the event's only line: then the host's own "Paid" says it. -->
+        {#if !hostShowsEvent || svcRows.length + productRows.length > 1 || !row.paidAmount}
+          <Badge size="sm" variant="semantic" value="success">
+            {hostShowsEvent
+              ? m.sched_detail_paid({
+                  value: formatMoney(row.paidAmount, row.currency ?? undefined),
+                })
+              : m.sched_detail_service_paid()}
+          </Badge>
+        {/if}
+      {:else}
+        <Badge size="sm">{m.sched_detail_service_unpaid()}</Badge>
+      {/if}
+    </div>
+    {#if canEdit}
+      <div class="svc-acts">
+        <BookingServiceActions
+          service={row.title}
+          busy={svcBusyId !== null}
+          first={idx === 0}
+          last={idx === svcRows.length - 1}
+          onlyService={svcRows.length <= 1}
+          removeBlocked={!canRemoveService(row.referenced)}
+          onreorder={(direction) => reorderService(idx, direction)}
+          onseparate={() => separateService(row)}
+          onremove={() => openRemove(row)}
+          oncorrect={canCorrectService && !inactive
+            ? () => startCorrection(row, 'in_place')
+            : undefined}
+          onadopt={canCorrectService &&
+          row.status === 'completed' &&
+          svcRows.some(
+            (member) => member.id !== row.id && ['accepted', 'completed'].includes(member.status),
+          )
+            ? () => startCorrection(row, 'adopt')
+            : undefined}
+          onundo={canUndoComplete && row.status === 'completed' ? () => openUndo(row) : undefined}
+        />
+      </div>
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet productLine(row: VisitProductLine)}
+  {@const rowBusy = productBusyId === row.productId}
+  <div class="svc-line2">
+    <div class="svc-meta">
+      {#if canEdit}
+        <div class="svc-qty">
+          <Button
+            shape="icon"
+            size="xs"
+            variant="ghost"
+            aria-label={m.sched_detail_product_qty_decrease()}
+            aria-describedby="svc-title-p-{row.productId}"
+            disabled={rowBusy || row.qty <= 1}
+            onclick={() => setProductQty(row.productId, row.qty - 1)}
+          >
+            −
+          </Button>
+          {#if !hostShowsEvent}<span class="t-caption">{row.qty}</span>{/if}
+          <Button
+            shape="icon"
+            size="xs"
+            variant="ghost"
+            aria-label={m.sched_detail_product_qty_increase()}
+            aria-describedby="svc-title-p-{row.productId}"
+            disabled={rowBusy}
+            onclick={() => setProductQty(row.productId, row.qty + 1)}
+          >
+            +
+          </Button>
+        </div>
+      {:else if !hostShowsEvent}
+        <span class="t-caption svc-mins">× {row.qty}</span>
+      {/if}
+      {#if row.paid}
+        <Badge size="sm" variant="semantic" value="success">
+          {m.sched_detail_service_paid()}
+        </Badge>
+      {:else}
+        <Badge size="sm">{m.sched_detail_service_unpaid()}</Badge>
+      {/if}
+    </div>
+    {#if canEdit}
+      <div class="svc-acts">
+        <Button
+          shape="icon"
+          size="xs"
+          variant="ghost"
+          aria-label={m.sched_detail_product_remove()}
+          aria-describedby="svc-title-p-{row.productId}"
+          disabled={rowBusy}
+          onclick={() => removeProduct(row.productId)}
+        >
+          <Trash2 size={iconSizes.xs} />
+        </Button>
+      </div>
+    {/if}
+  </div>
 {/snippet}
 
 {#snippet body()}
@@ -1221,27 +1419,27 @@
           {stockNote}
         </Banner>
       {/if}
+      {#if !frame}{@render shortages(d)}{/if}
       <!-- Identity: what, who for, when, where — plus the event's own tags,
            as one more fact row (client/service tags are inherited, read-only). -->
       <section class="blk">
-        <h4 class="t-label">{m.sched_detail_overview()}</h4>
-        <div class="head-row">
-          <!-- A visit's services, in order, " · "-joined: the event has no one
+        {#if !hostShowsEvent}
+          <h4 class="t-label">{m.sched_detail_overview()}</h4>
+          <div class="head-row">
+            <!-- A visit's services, in order, " · "-joined: the event has no one
                title of its own, and the full string stays readable on hover. -->
-          <h3 class="t-title head-title" title={headTitle}>{headTitle}</h3>
-          <span class="head-badges">
-            <Badge {...statusBadge(headDisplayStatus)}>
-              {statusLabel(headDisplayStatus)}
-            </Badge>
-            <!-- Derived from an open follow-up (spec 139), not a status: the appointment keeps its own. -->
-            {#if d.reconfirm?.open}
-              <Badge variant="semantic" value="warning">{m.sched_reconfirm_badge()}</Badge>
-            {/if}
-          </span>
-        </div>
+            <h3 class="t-title head-title" title={headTitle}>{headTitle}</h3>
+            {@render statusBadges()}
+          </div>
+        {/if}
         <dl class="facts">
-          <dt class="t-caption">{m.sched_booking_when()}</dt>
-          <dd>{fmtDateTime(d.booking.startTime)} – {fmtTime(d.booking.endTime)}</dd>
+          {#if hostShowsEvent}
+            <dt class="t-caption">{m.sched_booking_status()}</dt>
+            <dd>{@render statusBadges()}</dd>
+          {:else}
+            <dt class="t-caption">{m.sched_booking_when()}</dt>
+            <dd>{fmtDateTime(d.booking.startTime)} – {fmtTime(d.booking.endTime)}</dd>
+          {/if}
           <dt class="t-caption">{m.sched_booking_who()}</dt>
           <dd>
             {#if d.resource?.profileId}
@@ -1252,26 +1450,53 @@
               {d.resource?.name ?? '—'}
             {/if}
           </dd>
-          <dt class="t-caption">{m.sched_booking_attendee()}</dt>
-          <dd>
-            {#if d.booking.crmContactId}
-              <a
-                class="fact-link"
-                href={`/crm/${d.booking.crmContactId}`}
-                title={m.sched_detail_open_contact()}
-              >
-                {d.contact?.displayName ?? d.booking.attendeeName ?? '—'}
-              </a>
-            {:else}
-              {d.contact?.displayName ?? d.booking.attendeeName ?? '—'}
+          {#if hostShowsEvent}
+            {@const otherName =
+              d.booking.attendeeName && d.contact?.displayName !== d.booking.attendeeName
+                ? d.contact?.displayName
+                : null}
+            {#if d.booking.crmContactId || otherName}
+              <dt class="t-caption">{m.crm_col_contact()}</dt>
+              <dd>
+                {#if d.booking.crmContactId}
+                  <a class="fact-link" href={`/crm/${d.booking.crmContactId}`}
+                    >{otherName ?? m.sched_detail_open_contact()}</a
+                  >
+                {:else}
+                  {otherName}
+                {/if}
+              </dd>
             {/if}
-            {#if d.booking.attendeePhone}<span class="t-caption">
-                · {d.booking.attendeePhone}</span
-              >{/if}
-            {#if d.booking.attendeeEmail}<span class="t-caption">
-                · {d.booking.attendeeEmail}</span
-              >{/if}
-          </dd>
+            {#if d.booking.attendeePhone}
+              <dt class="t-caption">{m.sched_book_phone()}</dt>
+              <dd>{d.booking.attendeePhone}</dd>
+            {/if}
+            {#if d.booking.attendeeEmail}
+              <dt class="t-caption">{m.sched_book_email()}</dt>
+              <dd class="email">{d.booking.attendeeEmail}</dd>
+            {/if}
+          {:else}
+            <dt class="t-caption">{m.sched_booking_attendee()}</dt>
+            <dd>
+              {#if d.booking.crmContactId}
+                <a
+                  class="fact-link"
+                  href={`/crm/${d.booking.crmContactId}`}
+                  title={m.sched_detail_open_contact()}
+                >
+                  {d.contact?.displayName ?? d.booking.attendeeName ?? '—'}
+                </a>
+              {:else}
+                {d.contact?.displayName ?? d.booking.attendeeName ?? '—'}
+              {/if}
+              {#if d.booking.attendeePhone}<span class="t-caption">
+                  · {d.booking.attendeePhone}</span
+                >{/if}
+              {#if d.booking.attendeeEmail}<span class="t-caption">
+                  · {d.booking.attendeeEmail}</span
+                >{/if}
+            </dd>
+          {/if}
           <dt class="t-caption">{m.sched_detail_tags()}</dt>
           <dd class="tags-cell">
             <TagsField
@@ -1297,7 +1522,7 @@
         {#if isLive && canEdit}
           {#if editOpen}
             <div class="edit-box">
-              <div class="row">
+              <div class="row wrap">
                 <label class="fld">
                   <span class="t-caption">{m.sched_detail_edit_date()}</span>
                   <DateInput
@@ -1369,7 +1594,7 @@
            cases it (owner ask 2026-10-07: "a single event can contain one or
            more services… keep it simple for the users"). -->
       <section class="blk">
-        <h4 class="t-label">{m.sched_detail_services()}</h4>
+        {#if !hostShowsEvent}<h4 class="t-label">{m.sched_detail_services()}</h4>{/if}
         {#if canCorrectService && d.serviceCorrectionHint}
           {@const hint = d.serviceCorrectionHint}
           <div class="row wrap">
@@ -1389,80 +1614,36 @@
             </Button>
           </div>
         {/if}
-        <ul class="svc-list">
-          {#each svcRows as row, idx (row.id)}
-            {@const inactive = isInactiveMemberStatus(row.status)}
-            <li class="svc-row" class:is-inactive={inactive}>
-              <span class="t-caption svc-idx" aria-hidden="true">{idx + 1}</span>
-              <span class="t-body svc-title" id="svc-title-{row.id}" title={row.title}
-                >{row.title}</span
-              >
-              <!-- What this service costs, or took: the amount charged once it
+        {#if !hostShowsEvent}
+          <ul class="svc-list">
+            {#each svcRows as row, idx (row.id)}
+              {@const inactive = isInactiveMemberStatus(row.status)}
+              <li class="svc-row" class:is-inactive={inactive}>
+                <span class="t-caption svc-idx" aria-hidden="true">{idx + 1}</span>
+                <span class="t-body svc-title" id="svc-title-{row.id}" title={row.title}
+                  >{row.title}</span
+                >
+                <!-- What this service costs, or took: the amount charged once it
                    is paid, its list price while it is not, and the funding
                    source in place of a price when the till is not the payer. -->
-              <span class="t-body svc-money">
-                {#if row.paid}
-                  {formatMoney(row.paidAmount, row.currency ?? undefined)}
-                {:else if row.funding === 'grant'}
-                  {m.sched_detail_funding_grant()}
-                {:else if row.funding === 'plan'}
-                  {m.sched_detail_funding_plan()}
-                {:else if row.price !== null}
-                  {formatMoney(row.price, row.currency ?? undefined)}
-                {:else}
-                  —
-                {/if}
-              </span>
-              <div class="svc-line2">
-                <div class="svc-meta">
-                  <span class="t-caption svc-mins">
-                    {m.cal_visit_member_length({ minutes: row.minutes })}
-                  </span>
-                  <Badge size="sm" {...statusBadge(row.status)}>{statusLabel(row.status)}</Badge>
-                  {#if row.status === 'accepted' && displayStatus(row.status, d.booking.startTime) === TO_CLOSE}
-                    <span class="t-caption">{m.sched_correction_late_appointment()}</span>
-                  {/if}
+                <span class="t-body svc-money">
                   {#if row.paid}
-                    <Badge size="sm" variant="semantic" value="success">
-                      {m.sched_detail_service_paid()}
-                    </Badge>
+                    {formatMoney(row.paidAmount, row.currency ?? undefined)}
+                  {:else if row.funding === 'grant'}
+                    {m.sched_detail_funding_grant()}
+                  {:else if row.funding === 'plan'}
+                    {m.sched_detail_funding_plan()}
+                  {:else if row.price !== null}
+                    {formatMoney(row.price, row.currency ?? undefined)}
                   {:else}
-                    <Badge size="sm">{m.sched_detail_service_unpaid()}</Badge>
+                    —
                   {/if}
-                </div>
-                {#if canEdit}
-                  <div class="svc-acts">
-                    <BookingServiceActions
-                      service={row.title}
-                      busy={svcBusyId !== null}
-                      first={idx === 0}
-                      last={idx === svcRows.length - 1}
-                      onlyService={svcRows.length <= 1}
-                      removeBlocked={!canRemoveService(row.referenced)}
-                      onreorder={(direction) => reorderService(idx, direction)}
-                      onseparate={() => separateService(row)}
-                      onremove={() => openRemove(row)}
-                      oncorrect={canCorrectService && !inactive
-                        ? () => startCorrection(row, 'in_place')
-                        : undefined}
-                      onadopt={canCorrectService &&
-                      row.status === 'completed' &&
-                      svcRows.some(
-                        (member) =>
-                          member.id !== row.id && ['accepted', 'completed'].includes(member.status),
-                      )
-                        ? () => startCorrection(row, 'adopt')
-                        : undefined}
-                      onundo={canUndoComplete && row.status === 'completed'
-                        ? () => openUndo(row)
-                        : undefined}
-                    />
-                  </div>
-                {/if}
-              </div>
-            </li>
-          {/each}
-        </ul>
+                </span>
+                {@render serviceLine(row)}
+              </li>
+            {/each}
+          </ul>
+        {/if}
         {#each d.visit?.retired ?? [] as old (old.bookingId)}
           <details
             class="t-caption"
@@ -1480,7 +1661,7 @@
           </details>
         {/each}
         <div class="svc-foot">
-          {#if svcRows.length > 1}
+          {#if svcRows.length > 1 && !hostShowsEvent}
             <p class="t-caption svc-summary">
               {m.sched_detail_services_summary({
                 n: String(svcSummary.n),
@@ -1504,13 +1685,12 @@
            products to be added to events as well"). A plan, not a stock
            movement; stock issues at ticket submission, unchanged. -->
       <section class="blk">
-        <h4 class="t-label">{m.sched_detail_products()}</h4>
+        {#if !hostShowsEvent}<h4 class="t-label">{m.sched_detail_products()}</h4>{/if}
         {#if productRows.length === 0}
           <p class="t-caption">{m.sched_detail_products_empty()}</p>
-        {:else}
+        {:else if !hostShowsEvent}
           <ul class="svc-list">
             {#each productRows as row (row.productId)}
-              {@const rowBusy = productBusyId === row.productId}
               <li class="svc-row">
                 <!-- Same cells as a service row: the index slot stays empty and the
                      qty stepper opens the detail line, where a service shows its minutes. -->
@@ -1521,61 +1701,7 @@
                 <span class="t-body svc-money">
                   {row.unitPrice !== null ? formatMoney(row.unitPrice * row.qty) : '—'}
                 </span>
-                <div class="svc-line2">
-                  <div class="svc-meta">
-                    {#if canEdit}
-                      <div class="svc-qty">
-                        <Button
-                          shape="icon"
-                          size="xs"
-                          variant="ghost"
-                          aria-label={m.sched_detail_product_qty_decrease()}
-                          aria-describedby="svc-title-p-{row.productId}"
-                          disabled={rowBusy || row.qty <= 1}
-                          onclick={() => setProductQty(row.productId, row.qty - 1)}
-                        >
-                          −
-                        </Button>
-                        <span class="t-caption">{row.qty}</span>
-                        <Button
-                          shape="icon"
-                          size="xs"
-                          variant="ghost"
-                          aria-label={m.sched_detail_product_qty_increase()}
-                          aria-describedby="svc-title-p-{row.productId}"
-                          disabled={rowBusy}
-                          onclick={() => setProductQty(row.productId, row.qty + 1)}
-                        >
-                          +
-                        </Button>
-                      </div>
-                    {:else}
-                      <span class="t-caption svc-mins">× {row.qty}</span>
-                    {/if}
-                    {#if row.paid}
-                      <Badge size="sm" variant="semantic" value="success">
-                        {m.sched_detail_service_paid()}
-                      </Badge>
-                    {:else}
-                      <Badge size="sm">{m.sched_detail_service_unpaid()}</Badge>
-                    {/if}
-                  </div>
-                  {#if canEdit}
-                    <div class="svc-acts">
-                      <Button
-                        shape="icon"
-                        size="xs"
-                        variant="ghost"
-                        aria-label={m.sched_detail_product_remove()}
-                        aria-describedby="svc-title-p-{row.productId}"
-                        disabled={rowBusy}
-                        onclick={() => removeProduct(row.productId)}
-                      >
-                        <Trash2 size={iconSizes.xs} />
-                      </Button>
-                    </div>
-                  {/if}
-                </div>
+                {@render productLine(row)}
               </li>
             {/each}
           </ul>
@@ -2019,7 +2145,14 @@
 {/snippet}
 
 {#if frame}
-  {@render frame({ body, footer, notices, title: m.sched_detail_title() })}
+  {@render frame({
+    body,
+    footer,
+    notices,
+    title: m.sched_detail_title(),
+    serviceLine,
+    productLine,
+  })}
 {:else}
   <Sheet
     dirty={notesStatus.status !== 'idle' && notesStatus.status !== 'saved'}
@@ -2055,8 +2188,17 @@
   oncompleted={async (result) => {
     // The dialog's one save completed every live service: only the view is behind.
     await reloadDetail();
-    stockNote = result.stockWarning?.message ?? null;
+    stockNote = stockNoteOf(result);
   }}
+/>
+
+<ConfirmDialog
+  bind:open={closeShortageOpen}
+  title={m.sched_stock_short_close_title()}
+  message={m.sched_stock_short_close_body()}
+  confirmLabel={m.sched_stock_short_close()}
+  failureMessage={closeShortageFailure ?? m.sched_write_failed()}
+  onconfirm={confirmCloseShortage}
 />
 
 <Picker
@@ -2510,5 +2652,12 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
+  }
+  /* Side by side only while both fit whole: the time goes under the date in a narrow column. */
+  .edit-box .row > .fld {
+    flex: 1 1 max-content;
+  }
+  .email {
+    overflow-wrap: anywhere;
   }
 </style>

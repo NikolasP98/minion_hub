@@ -73,12 +73,29 @@ describe('planTenderChange', () => {
       kind: 'in_place',
       metadata: {
         changedFrom: 'cash',
+        soldWith: 'cash',
         by: 'u1',
         byName: 'Ana',
         at: '2026-10-15T15:00:00.000Z',
         reason: 'Error de registro',
       },
     });
+  });
+
+  it.each([
+    ['a second change', { changedFrom: 'credit', soldWith: 'credit' }],
+    ['a payment changed once before soldWith existed', { changedFrom: 'credit' }],
+  ])('open shift: %s keeps the method at the sale', (_, metadata) => {
+    const plan = planTenderChange('open', { ...input, payment: { ...payment, metadata } });
+    expect(plan).toMatchObject({ metadata: { changedFrom: 'cash', soldWith: 'credit' } });
+  });
+
+  it('keeps the stamp of a payment made with credit, and gives it to no correction row', () => {
+    const stamped = { ...input, payment: { ...payment, metadata: { paidWithCredit: true } } };
+    expect(planTenderChange('open', stamped)).toMatchObject({ metadata: { paidWithCredit: true } });
+    const plan = planTenderChange('closed', stamped);
+    if (plan.kind !== 'correction') throw new Error('expected correction rows');
+    for (const row of plan.rows) expect(row.metadata).not.toHaveProperty('paidWithCredit');
   });
 
   it('closed shift: writes a zero-net pair tagged with the original row (I1, I2)', () => {

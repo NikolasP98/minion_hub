@@ -388,6 +388,19 @@ jobs:
           path: test-results/crm-funnel-concurrent.json
           if-no-files-found: warn
 
+  package-metadata-postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.4
+      - name: Frozen install
+        run: bun install --frozen-lockfile
+      - name: Package metadata on an owned disposable PostgreSQL fixture
+        run: bun scripts/qc/package-metadata-native.ts
+
   jobs-stock-finance-postgres:
     runs-on: ubuntu-24.04
     timeout-minutes: 20

@@ -4,9 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { page } from '$app/state';
 import AppointmentCharge from './AppointmentCharge.svelte';
-import { toastError } from '$lib/state/ui/toast.svelte';
+import { toastError, toastWarning } from '$lib/state/ui/toast.svelte';
 
-vi.mock('$lib/state/ui/toast.svelte', () => ({ toastError: vi.fn() }));
+vi.mock('$lib/state/ui/toast.svelte', () => ({
+  toastError: vi.fn(),
+  toastWarning: vi.fn(),
+}));
 
 const method = (id: string, over: Record<string, unknown> = {}) => ({
   id,
@@ -53,6 +56,7 @@ const sold = () =>
 beforeEach(() => {
   sent = [];
   answers = [];
+  vi.clearAllMocks();
   page.data = { user: { id: 'u' }, activeOrgId: 'org-a', openShift: { id: 's' } };
   vi.stubGlobal(
     'fetch',
@@ -110,6 +114,78 @@ describe('AppointmentCharge', () => {
     await payWith(/^yape/);
     await waitFor(() => expect(p.oncharged).toHaveBeenCalledTimes(2));
     expect(sent[1].ticketId).toBe(sent[0].ticketId);
+  });
+
+  it('a lost answer for products alone promises nothing and points to the sales history', async () => {
+    answers = [
+      () => {
+        throw new TypeError('Failed to fetch');
+      },
+    ];
+    const cream = { kind: 'product', productId: 'p2', bookingId: `b${++next}`, title: 'Cream' };
+    render(AppointmentCharge, props({ lines: [{ ...cream, qty: 1, unitPrice: 30 }] }));
+    await payWith(/^yape/);
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).not.toContain('will not be charged twice');
+    expect(alert.textContent).toContain('sales history');
+  });
+
+  it('a sale whose stock could not be posted warns like the till', async () => {
+    answers = [
+      () =>
+        Response.json({
+          ok: true,
+          ticket: { id: 't1', humanId: 'POS-1' },
+          stockWarning: { message: 'no default warehouse' },
+        }),
+    ];
+    const p = props();
+    render(AppointmentCharge, p);
+    await payWith(/^yape/);
+    await waitFor(() => expect(p.oncharged).toHaveBeenCalledOnce());
+    expect(toastWarning).toHaveBeenCalledWith(
+      'Sale POS-1 recorded',
+      'Sale recorded; stock pending: no default warehouse',
+    );
+  });
+
+  const shortage = () =>
+    Response.json(
+      {
+        error: 'insufficient stock: raw server text',
+        code: 'insufficient_stock',
+        items: [{ itemName: 'Cream', requested: 2, available: 1 }],
+      },
+      { status: 409 },
+    );
+
+  it('too little stock is said in the words of the till', async () => {
+    answers = [shortage];
+    render(AppointmentCharge, props());
+    await payWith(/^yape/);
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe('Not enough stock: Cream: need 2, have 1');
+  });
+
+  it('a refusal that arrives after staff moved on is still said, with the client’s name', async () => {
+    let answer = (_: Response) => {};
+    vi.stubGlobal('fetch', (url: string) =>
+      url === '/api/pos/tickets'
+        ? new Promise<Response>((resolve) => (answer = resolve))
+        : Promise.resolve(Response.json({ reservation: null })),
+    );
+    const idle = answer;
+    const p = props();
+    render(AppointmentCharge, p);
+    await payWith(/^yape/);
+    await waitFor(() => expect(answer).not.toBe(idle));
+    cleanup();
+    answer(shortage());
+    await waitFor(() => expect(toastError).toHaveBeenCalledOnce());
+    expect(toastError).toHaveBeenCalledWith(
+      expect.stringContaining('Valeria R.'),
+      'Not enough stock: Cream: need 2, have 1',
+    );
   });
 
   it('a refusal says why and charges nothing', async () => {
