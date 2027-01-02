@@ -24,7 +24,9 @@ const postSchema = z
     bookingId: z.uuid().nullish(),
     preserveMissedVisit: z.literal(true).optional(),
   })
-  .refine((body) => !body.preserveMissedVisit || (body.purpose === 'appointment' && !!body.bookingId));
+  .refine(
+    (body) => !body.preserveMissedVisit || (body.purpose === 'appointment' && !!body.bookingId),
+  );
 
 /** POST /api/pos/tickets/:id/void */
 export const POST: RequestHandler = async ({ locals, params, request }) => {

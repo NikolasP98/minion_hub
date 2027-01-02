@@ -1022,7 +1022,9 @@ describe('void a sale from the other screens', () => {
       metadata: { voidPurpose: 'appointment' },
     });
     expect(await bookingStatus(bookingId)).toBe('no_show');
-    expect((await getTicket(w.ctx, id))?.lines.some((line) => line.bookingId === bookingId)).toBe(true);
+    expect((await getTicket(w.ctx, id))?.lines.some((line) => line.bookingId === bookingId)).toBe(
+      true,
+    );
     expect(await refunds(id)).toHaveLength(1);
     expect(
       await owner`select to_status from sched_booking_status_log where booking_id=${bookingId}`,
@@ -1052,8 +1054,9 @@ describe('void a sale from the other screens', () => {
       await expect(from(w, id, 'appointment', { bookingId })).rejects.toMatchObject({
         code: 'void_too_old',
       });
-      await expect(from(w, id, 'appointment', { bookingId, preserveMissedVisit: true }))
-        .rejects.toMatchObject({ code: 'void_missed_visit_changed' });
+      await expect(
+        from(w, id, 'appointment', { bookingId, preserveMissedVisit: true }),
+      ).rejects.toMatchObject({ code: 'void_missed_visit_changed' });
       expect((await row(id)).status).toBe('submitted');
       expect(await refunds(id)).toHaveLength(0);
     }

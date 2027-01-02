@@ -1615,7 +1615,8 @@
     message={c.id ? m.pos_appt_cancel_paid_message() : m.pos_appt_cancel_paid_tray_message()}
     confirmLabel={m.pos_appt_cancel_paid_confirm()}
     onvoided={async () => {
-      if (c.kind === 'cancel-paid' && c.id) await mover.setVisitStatus(c.id, 'cancelled', 'deleted');
+      if (c.kind === 'cancel-paid' && c.id)
+        await mover.setVisitStatus(c.id, 'cancelled', 'deleted');
       else await refresh();
       ctxConfirm = undefined;
     }}

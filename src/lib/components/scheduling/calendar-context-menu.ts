@@ -119,7 +119,10 @@ export function calendarMenuEntries(input: {
   if (!members.some(isActive)) {
     const entries: CalendarMenuEntry[] = [{ id: 'detail', kind: 'detail' }, ...sale];
     if (
-      sale.length && input.canEdit && input.canVoid && members.every((m) => m.status === 'no_show')
+      sale.length &&
+      input.canEdit &&
+      input.canVoid &&
+      members.every((m) => m.status === 'no_show')
     )
       entries.push({ id: 'void-missed', kind: 'void-missed', danger: true });
     return entries;

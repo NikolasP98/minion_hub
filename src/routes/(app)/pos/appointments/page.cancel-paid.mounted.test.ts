@@ -137,7 +137,10 @@ it('asks for a confirmation, sends nothing when it is closed, and then voids and
 
 it('voids a missed visit’s sale without a status-change request', async () => {
   const view = render(Agenda, {
-    data: { ...data, bookings: bookings.map((booking) => ({ ...booking, status: 'no_show' })) },
+    data: {
+      ...data,
+      bookings: data.bookings.map((booking) => ({ ...booking, status: 'no_show' })),
+    },
   });
   await fireEvent.click(await view.findByRole('button', { name: 'Open visit menu' }));
   await fireEvent.click(await view.findByRole('menuitem', { name: m.pos_void_action() }));
