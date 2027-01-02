@@ -279,6 +279,7 @@ describe('ConsumptionConfirmDialog: completion freshness', () => {
   /** A two-service visit whose POST answers `reply`. */
   function visit(reply: () => Response) {
     const posts: { url: string; body: unknown }[] = [];
+    const reads: string[] = [];
     const oncompleted = vi.fn();
     const onclose = vi.fn();
     const view = render(ConsumptionConfirmDialog, {
@@ -296,6 +297,7 @@ describe('ConsumptionConfirmDialog: completion freshness', () => {
           posts.push({ url, body: JSON.parse(String(init?.body)) });
           return reply();
         }
+        reads.push(url);
         const id = url.split('/').at(-2);
         return preview({
           completionRevision: `c1.${id}`,
@@ -313,13 +315,18 @@ describe('ConsumptionConfirmDialog: completion freshness', () => {
       await view.findByText('Item m2');
       await fireEvent.click(view.getByRole('button', { name: 'Complete & post stock' }));
     };
-    return { view, posts, post, oncompleted, onclose };
+    return { view, posts, reads, post, oncompleted, onclose };
   }
 
   it('a visit sends one request with the revision and rows of every service', async () => {
     const v = visit(() => Response.json({ ok: true, entryId: 'e1', stockWarning: null }));
     await v.post();
     await waitFor(() => expect(v.oncompleted).toHaveBeenCalledOnce());
+    // The second service is read after the first: a sale they share is not proposed twice.
+    expect(v.reads).toEqual([
+      '/api/pos/appointments/m1/complete',
+      '/api/pos/appointments/m2/complete?after=m1',
+    ]);
     const service = (id: string) => ({
       bookingId: id,
       completionRevision: `c1.${id}`,
@@ -339,7 +346,8 @@ describe('ConsumptionConfirmDialog: completion freshness', () => {
       bookingId: 'm2',
       code: 'negative_stock',
       message: 'insufficient stock',
-      detail: { itemId: 'item-m2', item: 'Item m2', onHand: 0.05, requested: 0.2 },
+      draft: true,
+      items: [{ itemName: 'Item m2', unit: 'ml', needed: 20, left: 5, deducted: 0, missing: 20 }],
     };
     const v = visit(() =>
       Response.json({ ok: true, entryId: 'e1', stockWarning: short, stockWarnings: [short] }),
@@ -351,6 +359,36 @@ describe('ConsumptionConfirmDialog: completion freshness', () => {
     );
     expect(v.onclose).toHaveBeenCalledOnce();
   });
+
+  it.each([
+    ['one service', 'm2', 'Lips: '],
+    ['another', 'm1', 'Control: '],
+  ])(
+    'says what was left, deducted and missing for each short supply: %s',
+    async (_name, bookingId, title) => {
+      const vial = { itemName: 'Vial', unit: 'unit', needed: 3, left: 2, deducted: 2, missing: 1 };
+      // Less than a hundredth, and less than the 4 places shown: neither reads as 0.
+      const gel = { itemName: 'Gel', unit: 'ml', needed: 5.004, left: 5, deducted: 5 };
+      const short = {
+        bookingId,
+        code: 'negative_stock',
+        message: 'server text',
+        items: [
+          vial,
+          { ...gel, missing: 0.004 },
+          { ...gel, itemName: 'Oil', needed: 5.00004, missing: 0.00004 },
+        ],
+      };
+      const v = visit(() =>
+        Response.json({ ok: true, entryId: 'e1', stockWarning: short, stockWarnings: [short] }),
+      );
+      await v.post();
+      await waitFor(() => expect(v.oncompleted).toHaveBeenCalledOnce());
+      expect(v.oncompleted.mock.calls[0]![0].stockWarning.message).toBe(
+        `${title}Vial: needs 3 unit, 2 left in stock. 2 deducted, 1 missing. Gel: needs 5.004 ml, 5 left in stock. 5 deducted, 0.004 missing. Oil: needs 5 ml, 5 left in stock. 5 deducted, 0.00004 missing.`,
+      );
+    },
+  );
 
   it('a refused visit names the service and the reason, and stays open', async () => {
     const v = visit(() =>
@@ -380,5 +418,35 @@ describe('ConsumptionConfirmDialog: completion freshness', () => {
       /Lips:\s+This appointment changed/,
     );
     expect(v.view.getByRole('button', { name: 'Retry' })).toBeTruthy();
+  });
+});
+
+describe('a sale of more than one unit', () => {
+  it('starts at the proposed quantity, says why, and stays editable', async () => {
+    const fetcher = vi.fn<typeof fetch>(async (_url, init) =>
+      isPost(init)
+        ? Response.json({ ok: true, entryId: 'e', stockWarning: null })
+        : preview({
+            accruals: [row('i1', 'Filler', { qtyConsumption: 1 })],
+            sold: { units: 2, usedElsewhere: { i1: 1 } },
+          }),
+    );
+    const view = render(ConsumptionConfirmDialog, {
+      bookingId: 'b1',
+      onclose: () => {},
+      oncompleted: () => {},
+      fetcher,
+    });
+    await view.findByText('Sold: 2');
+    view.getByText('Already used for this sale: 1 unit');
+    const qty = view.getByRole('spinbutton', { name: 'Filler' }) as HTMLInputElement;
+    expect(qty.value).toBe('1');
+    await fireEvent.input(qty, { target: { value: '2' } });
+    await fireEvent.click(view.getByRole('button', { name: 'Complete & post stock' }));
+    await waitFor(() => expect(fetcher.mock.calls.some(([, i]) => isPost(i))).toBe(true));
+    const [, post] = fetcher.mock.calls.find(([, i]) => isPost(i))!;
+    expect(JSON.parse(String(post!.body)).lines).toEqual([
+      { itemId: 'i1', qty: 2, qtyConsumption: 2 },
+    ]);
   });
 });

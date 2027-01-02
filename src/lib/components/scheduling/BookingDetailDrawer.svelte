@@ -83,6 +83,7 @@
     type VisitProductLine,
   } from './visit';
   import { serviceColumns } from './service-picker-columns';
+  import { shortageItemsText, type ShortageItem } from './consumption-lines';
   import { track } from '$lib/analytics/track';
   import { refusalBody, refusalMessage } from './kit/write-refusal';
 
@@ -163,6 +164,8 @@
       realizedValue: number;
       realizedEntryId: string | null;
     } | null;
+    /** Services that completed short of a supply, until a person closes it. */
+    stockShortages?: { bookingId: string; items: ShortageItem[] }[];
     tickets: Array<{
       ticketId: string;
       humanId: string | null;
@@ -269,7 +272,7 @@
   let detail = $state<Detail | null>(null);
   let loading = $state(false);
   let err = $state<string | null>(null);
-  /** The last completion left supplies in stock; shown on top, where the new status is read. */
+  /** What the last completion could not post; shown on top, where the new status is read. */
   let stockNote = $state<string | null>(null);
   let busy = $state(false);
 
@@ -363,6 +366,9 @@
       eventTags = null;
       editScope = null;
     }
+    // It names the appointment it was opened for, never the next one.
+    closeShortageOpen = false;
+    closeShortageOf = null;
     if (!id) {
       detail = null;
       err = null;
@@ -877,6 +883,21 @@
     await reloadDetail();
   }
 
+  // Close a flagged shortage: a person settled it in stock. Moves nothing.
+  const canCloseShortage = $derived(canAct('stock', 'edit'));
+  let closeShortageOpen = $state(false);
+  let closeShortageOf = $state<string | null>(null);
+  let closeShortageFailure = $state<string | null>(null);
+  async function confirmCloseShortage() {
+    closeShortageFailure = null;
+    const res = await fetch(`/api/stock/shortages/${closeShortageOf}`, { method: 'POST' });
+    if (!res.ok) {
+      closeShortageFailure = refusalMessage(res.status, await refusalBody(res));
+      throw new Error('refused'); // keeps ConfirmDialog open on failureMessage
+    }
+    await reloadDetail();
+  }
+
   // Add: the same service Picker the create form uses, filtered to active
   // event types not already in this visit. Loaded once per drawer open.
   type AddOption = { id: string; title: string; length?: number; active?: boolean };
@@ -1190,6 +1211,28 @@
           {stockNote}
         </Banner>
       {/if}
+      {#each d.stockShortages ?? [] as short (short.bookingId)}
+        {@const title = d.visit?.members.find((mb) => mb.id === short.bookingId)?.eventTypeTitle}
+        <Banner
+          tone="warning"
+          urgent
+          label={m.sched_stock_short_title()}
+          {@attach (el: HTMLElement) => el.scrollIntoView?.({ block: 'nearest' })}
+        >
+          {title ? `${title}: ` : ''}{shortageItemsText(short.items)}
+          {#if canCloseShortage}
+            <Button
+              size="sm"
+              variant="ghost"
+              onclick={() => {
+                closeShortageOf = short.bookingId;
+                closeShortageFailure = null;
+                closeShortageOpen = true;
+              }}>{m.sched_stock_short_close()}</Button
+            >
+          {/if}
+        </Banner>
+      {/each}
       <!-- Identity: what, who for, when, where — plus the event's own tags,
            as one more fact row (client/service tags are inherited, read-only). -->
       <section class="blk">
@@ -2014,8 +2057,20 @@
   oncompleted={async (result) => {
     // The dialog's one save completed every live service: only the view is behind.
     await reloadDetail();
-    stockNote = result.stockWarning?.message ?? null;
+    // A shortage is read back with the appointment (`stockShortages`) and stays there.
+    const flagged =
+      result.stockWarnings?.length && result.stockWarnings.every((w) => w.items && !w.draft);
+    stockNote = flagged ? null : (result.stockWarning?.message ?? null);
   }}
+/>
+
+<ConfirmDialog
+  bind:open={closeShortageOpen}
+  title={m.sched_stock_short_close_title()}
+  message={m.sched_stock_short_close_body()}
+  confirmLabel={m.sched_stock_short_close()}
+  failureMessage={closeShortageFailure ?? m.sched_write_failed()}
+  onconfirm={confirmCloseShortage}
 />
 
 <Picker

@@ -1,7 +1,10 @@
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { retryOnPoolDrop } from '$server/db/pg-client';
-import { getConnector } from '$server/finance/connector';
+import { getConnector, type FinanceConnector, type PullOpts } from '$server/finance/connector';
+import type { FinSyncJob } from '$server/db/pg-finance-schema';
 import '$server/finance/connectors/susii-connector'; // self-registers the 'susii' connector
+import { SusiiPagingError, SusiiResponseError } from '$server/finance/connectors/susii-client';
+import { isSusiiEnabled } from './finance-availability';
 import '$server/finance/connectors/sunat-sire-connector'; // self-registers the 'sunat-sire' connector
 import {
   getSource,
@@ -13,12 +16,13 @@ import {
 import { decryptCreds } from './finance-secrets';
 import { overlapSince, nowIso } from './finance-sync.helpers';
 import {
-  claimJob,
+  claimJobForAdvance,
   getJobById,
   heartbeat,
   isCancelRequested,
   finishJob,
   enqueueJob,
+  commitSusiiStep,
 } from './finance-sync-jobs.service';
 import { reconcileParties } from './party.service';
 import { reconcileOrdersToInvoices } from './sales.service';
@@ -34,11 +38,14 @@ export async function advanceJob(
   jobId: string,
   opts: { budgetMs: number; recentWindowMs?: number },
 ): Promise<void> {
-  if (!(await claimJob(ctx, jobId))) return; // already actively running elsewhere, or terminal
-  const job = await getJobById(ctx, jobId);
-  if (!job) return;
+  const job = await claimJobForAdvance(ctx, jobId);
+  if (!job) return; // already actively running elsewhere, or terminal
   const provider = job.provider;
 
+  if (provider === 'susii' && !(await isSusiiEnabled(ctx))) {
+    await commitSusiiStep(ctx, job, { error: 'Susii is off.' });
+    return;
+  }
   const source = await getSource(ctx, provider);
   if (!source || !source.enabled) {
     await finishJob(ctx, jobId, 'failed', { error: 'source disabled or missing' });
@@ -52,6 +59,10 @@ export async function advanceJob(
     return;
   }
   const refs = (source.secretRefs ?? {}) as Record<string, unknown>;
+  if (provider === 'susii') {
+    await advanceSusiiJob(ctx, job, source, connector, opts.budgetMs);
+    return;
+  }
   if (!refs.ciphertext || !refs.iv) {
     await setSourceSync(ctx, provider, { watermark: source.watermark ?? '', status: 'failed' });
     await finishJob(ctx, jobId, 'failed', { error: 'no credentials configured' });
@@ -148,6 +159,72 @@ export async function advanceJob(
   }
 }
 
+async function advanceSusiiJob(
+  ctx: CoreCtx,
+  job: FinSyncJob,
+  source: NonNullable<Awaited<ReturnType<typeof getSource>>>,
+  connector: FinanceConnector,
+  budgetMs: number,
+) {
+  const deadline = Date.now() + budgetMs;
+  let expected = job;
+  const watermark = job.startedAt?.toISOString() ?? nowIso();
+  try {
+    const refs = source.secretRefs as Record<string, unknown> | null;
+    if (!refs?.ciphertext || !refs.iv) throw new Error('no credentials configured');
+    const { username, password } = decryptCreds(String(refs.ciphertext), String(refs.iv));
+    const pull: PullOpts = {
+      config: source.config as Record<string, unknown>,
+      secrets: { username, password },
+      since: overlapSince(source.watermark),
+    };
+    const total = expected.total ?? (await connector.count?.(pull).catch(() => null)) ?? null;
+    const productMap = await loadProductMap(ctx);
+    for await (const page of connector.pullPages({ ...pull, cursor: expected.pageCursor })) {
+      const current = await retryOnPoolDrop(() =>
+        commitSusiiStep(ctx, expected, {
+          page,
+          total,
+          productMap,
+          watermark,
+        }),
+      );
+      if (!current || current.status === 'cancelled') return;
+      expected = current;
+      if (current.status === 'succeeded') {
+        await reconcileSusiiCustomers(ctx);
+        await bustFinanceCache(ctx);
+        return;
+      }
+      await bustFinanceCache(ctx);
+      if (Date.now() > deadline) return;
+    }
+    const final = await commitSusiiStep(ctx, expected, { total, productMap, watermark });
+    if (final?.status === 'succeeded') {
+      await reconcileSusiiCustomers(ctx);
+      await bustFinanceCache(ctx);
+    }
+  } catch (error) {
+    const knownError = error instanceof SusiiResponseError || error instanceof SusiiPagingError;
+    if (!knownError) {
+      console.error('[finance-sync] Susii import failed', {
+        type: error instanceof Error ? error.constructor.name : typeof error,
+      });
+    }
+    await commitSusiiStep(ctx, expected, {
+      error: knownError ? error.message : 'Susii import failed.',
+    });
+  }
+}
+
+async function reconcileSusiiCustomers(ctx: CoreCtx): Promise<void> {
+  try {
+    await reconcileParties(ctx);
+  } catch (error) {
+    console.error('[finance-sync] customer reconciliation failed', ctx.tenantId, error);
+  }
+}
+
 /** Convenience: enqueue + run to completion in-process, returning a summary. */
 export async function syncSource(ctx: CoreCtx, provider: string) {
   const job = await enqueueJob(ctx, provider);
@@ -158,7 +235,7 @@ export async function syncSource(ctx: CoreCtx, provider: string) {
   // ponytail: cron-resumed advanceJob() doesn't reconcile — the next harvest or
   // manual sync catches up; acceptable for a soft analytics link.
   if (status === 'success') {
-    await reconcileParties(ctx);
+    if (provider !== 'susii') await reconcileParties(ctx);
     // Status rollup: freshly-synced SUSII invoices may settle open Sales Orders.
     await reconcileOrdersToInvoices(ctx);
   }

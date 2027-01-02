@@ -421,6 +421,23 @@ describe('C03 native shared slot preflight', () => {
     },
   );
   it.each(['leave', 'holiday'] as const)(
+    'a %s evening that is already tomorrow in UTC is not offered, and booking it is refused',
+    async (kind) => {
+      await pg.exec("UPDATE sched_availability SET end_time='22:00'");
+      // 20:00 to 21:00 on 7 January in Lima.
+      const from = new Date('2030-01-08T01:00:00Z');
+      const to = new Date('2030-01-08T02:00:00Z');
+      const offered = async () =>
+        (await getSlotsForEventType(ctx, service, from, to))?.slots.map((s) => s.start);
+      expect(await offered()).toEqual([from]);
+      await seedDayOff(kind);
+      expect(await offered()).toEqual([]);
+      await expect(createBooking(ctx, { ...input, start: from })).rejects.toThrow(
+        'slot no longer available',
+      );
+    },
+  );
+  it.each(['leave', 'holiday'] as const)(
     '%s replaces dated working hours for preview, confirmation and slot listing',
     async (kind) => {
       await pg.exec('UPDATE sched_availability SET days=ARRAY[]::integer[]');

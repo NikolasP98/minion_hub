@@ -64,6 +64,18 @@ describe('resolveModuleForPath', () => {
   });
 });
 
+describe('Susii submodule', () => {
+  test('requires explicit consent, the parent switch, and no route of its own', () => {
+    const enabled = (states: Record<string, boolean>) =>
+      isModuleAvailable('susii', { kind: 'business', moduleStates: states });
+    expect(enabled({})).toBe(false);
+    expect(enabled({ finances: true, susii: false })).toBe(false);
+    expect(enabled({ finances: true, susii: true })).toBe(true);
+    expect(enabled({ finances: false, susii: true })).toBe(false);
+    expect(resolveModuleForPath('/susii')).toBeNull();
+  });
+});
+
 describe('spec 156 app availability', () => {
   test('both apps preserve every kind and module-switch combination', () => {
     const kinds: readonly (OrgKind | undefined)[] = ['business', 'personal', undefined];

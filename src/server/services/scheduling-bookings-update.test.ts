@@ -65,6 +65,7 @@ describe('updateBooking', () => {
       [], // no live charge
       [{ id: 'p-new' }], // target catalog service
       [], // no active issue or draft
+      [], // no shortage flagged
       [], // stock module enabled by default
       [], // update(schedBookings)...set(...) — result unused
       [], // recordAuditInTx insert(docAuditLog)
@@ -84,6 +85,7 @@ describe('updateBooking', () => {
       [{ productId: 'p-new' }],
       [],
       [{ id: 'p-explicit' }],
+      [],
       [],
       [],
       [],
