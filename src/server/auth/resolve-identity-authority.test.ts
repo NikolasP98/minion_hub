@@ -1,16 +1,18 @@
 import { PGlite } from '@electric-sql/pglite';
+import { drizzle } from 'drizzle-orm/pglite';
 import { SignJWT, jwtVerify } from 'jose';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const fixture = vi.hoisted(() => ({
   query: null as unknown,
+  core: null as unknown,
   token: '',
   verify: null as unknown,
 }));
 vi.mock('$env/dynamic/private', () => ({ env: {} }));
 vi.mock('$server/db/pg-pool', () => ({ getPgClient: () => fixture.query }));
 vi.mock('$server/db/client', () => ({ getDb: () => ({ synthetic: true }) }));
-vi.mock('$server/db/pg-client', () => ({ getCoreDb: vi.fn() }));
+vi.mock('$server/db/pg-client', () => ({ getCoreDb: () => fixture.core }));
 vi.mock('$server/auth/crypto', () => ({ decryptToken: vi.fn() }));
 vi.mock('$server/supabase', () => ({
   supabaseServer: () => ({
@@ -66,7 +68,9 @@ beforeAll(async () => {
     create table organizations (id uuid primary key, name text, slug text, kind text,
       onboarded_at timestamptz);
     create table organization_members (profile_id uuid, organization_id uuid, role text);
+    create table gateway (org_id uuid, channel text);
   `);
+  fixture.core = drizzle(db);
   fixture.query = async (parts: TemplateStringsArray, ...values: unknown[]) => {
     if (directoryUnavailable) throw new Error('directory unavailable');
     const text = parts.reduce(
@@ -229,6 +233,7 @@ describe('request authority through verified claims and canonical PostgreSQL', (
     await expect(selectOrganization(selection(orgA))).rejects.toMatchObject({ status: 403 });
     expect(set).not.toHaveBeenCalled();
     expect((await selectOrganization(selection(orgB))).status).toBe(200);
+    expect(request.deleted).toContain('minion-dev-gateway');
     expect(set).toHaveBeenCalledExactlyOnceWith(
       'active_org',
       orgB,

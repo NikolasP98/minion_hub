@@ -2899,7 +2899,7 @@
   "hosts_devNotAnswering": "Not answering",
   "hosts_devAnswering": "Answering · {version}",
   "hosts_devVersionUnknown": "Version unknown",
-  "hosts_devChecking": "Checking…",
+  "hosts_devChecking": "Checking server…",
   "hosts_devSelected": "Selected",
   "hosts_buildChannel": "Build channel",
   "hosts_cancel": "Cancel",

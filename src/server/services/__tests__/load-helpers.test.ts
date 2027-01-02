@@ -78,6 +78,7 @@ describe('loadHostsForUser', () => {
     expect(result).toEqual({
       servers: [{ id: 's1', name: 'host-1' }],
       authoritative: true,
+      activeChannel: 'prd',
       orgAssignedHostId: null,
       channels: [],
       defaultChannel: null,
@@ -93,6 +94,7 @@ describe('loadHostsForUser', () => {
     expect(result).toEqual({
       servers: [],
       authoritative: true,
+      activeChannel: 'prd',
       orgAssignedHostId: null,
       channels: [],
       defaultChannel: null,
