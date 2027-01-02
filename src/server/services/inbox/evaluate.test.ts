@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   insertNotifications: vi.fn(),
   resolveByKeys: vi.fn(),
   rule: vi.fn(),
+  otherRule: vi.fn(),
 }));
 
 vi.mock('$server/db/pg-client', () => ({ getCoreDb: mocks.getCoreDb }));
@@ -13,7 +14,10 @@ vi.mock('$server/services/inbox/inbox.service', () => ({
   resolveByKeys: mocks.resolveByKeys,
 }));
 vi.mock('$server/services/inbox/rules', () => ({
-  INBOX_RULES: [{ key: 'test.rule', evaluate: mocks.rule }],
+  INBOX_RULES: [
+    { key: 'test.rule', evaluate: mocks.rule },
+    { key: 'other.rule', evaluate: mocks.otherRule },
+  ],
 }));
 
 import { evaluateInboxRules } from './evaluate';
@@ -29,6 +33,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.insertNotifications.mockImplementation(async (_ctx, drafts: unknown[]) => drafts.length);
   mocks.resolveByKeys.mockResolvedValue(0);
+  mocks.otherRule.mockResolvedValue({ upserts: [], resolve: [] });
 });
 
 describe('evaluateInboxRules — per-org isolation', () => {
@@ -44,13 +49,37 @@ describe('evaluateInboxRules — per-org isolation', () => {
     expect(results).toHaveLength(2);
     const a = results.find((r) => r.orgId === ORG_A)!;
     const b = results.find((r) => r.orgId === ORG_B)!;
-    // Org A's rule threw, but evaluateOrg swallows a per-rule failure and still
-    // reports ok (the isolation boundary is the rule, caught inside the loop).
-    expect(a.ok).toBe(true);
+    // The failed rule is named; the org itself was still evaluated.
+    expect(a).toMatchObject({ ok: false, failedRules: ['test.rule'] });
+    expect(a.error).toBeUndefined();
     expect(a.upserted).toBe(0);
     expect(b.ok).toBe(true);
+    expect(b.failedRules).toBeUndefined();
     expect(b.upserted).toBe(1);
     expect(mocks.insertNotifications).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed rule does not stop the next rule of the same org', async () => {
+    mocks.getCoreDb.mockReturnValue(dbWithOrgRows([ORG_A]));
+    mocks.rule.mockRejectedValue(new Error('boom'));
+    mocks.otherRule.mockResolvedValue({ upserts: [{ dedupeKey: 'k' }], resolve: [] });
+
+    expect(await evaluateInboxRules(new Date())).toEqual([
+      { orgId: ORG_A, ok: false, upserted: 1, resolved: 0, failedRules: ['test.rule'] },
+    ]);
+  });
+
+  it('names every failed rule in the result and the log, and reports an org where all failed', async () => {
+    mocks.getCoreDb.mockReturnValue(dbWithOrgRows([ORG_A]));
+    mocks.rule.mockRejectedValue(new Error('boom'));
+    mocks.otherRule.mockRejectedValue(new Error('boom'));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    expect(await evaluateInboxRules(new Date())).toMatchObject([
+      { ok: false, failedRules: ['test.rule', 'other.rule'], error: 'all_rules_failed' },
+    ]);
+    expect(log.mock.calls.map((call) => call[2])).toEqual(['test.rule', 'other.rule']);
+    log.mockRestore();
   });
 
   it('resolves dedupe keys the rule reports as cleared', async () => {

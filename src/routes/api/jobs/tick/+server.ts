@@ -28,7 +28,7 @@ import '$server/services/stock-work-jobs.service';
  * hub worker; no Vercel cron calls it. NOTE: this path must also be in the
  * hooks.server.ts unauth allowlist.
  *
- * After a tick where nothing reported an error, it pings JOBS_TICK_HEARTBEAT_URL
+ * After a tick where no sweep failed as a whole, it pings JOBS_TICK_HEARTBEAT_URL
  * (an external dead-man check, like the gateway's BACKUP_HEARTBEAT_URL), so a
  * tick that stops running or keeps failing can alert off-box.
  */
@@ -79,16 +79,21 @@ export const GET: RequestHandler = async ({ request }) => {
     staleSends,
     ...(bookingLifecycle.length ? { bookingLifecycle } : {}),
   };
-  if (!hasError(body)) await pingHeartbeat();
+  const lanes = { jobs: res, inbox, followUps, staleSends, bookingLifecycle };
+  const failed = Object.entries(lanes).flatMap(([lane, result]) =>
+    laneFailed(result) ? lane : [],
+  );
+  if (failed.length) console.error('[jobs/tick] heartbeat withheld, failed:', failed.join(', '));
+  else await pingHeartbeat();
   return json(body);
 };
 
-// True when any result, at any depth, carries a non-null `error` (sweep or per-org).
-function hasError(value: unknown): boolean {
-  if (Array.isArray(value)) return value.some(hasError);
-  if (!value || typeof value !== 'object') return false;
-  const record = value as Record<string, unknown>;
-  return (record.error ?? null) !== null || Object.values(record).some(hasError);
+// A lane failed when it has an `error`, or when none of the orgs it tried worked. One broken org or
+// rule is named in the answer and the log, and does not silence the signal for everybody.
+function laneFailed(result: object): boolean {
+  if (Array.isArray(result)) return result.length > 0 && result.every(laneFailed);
+  const { error, errors, orgs } = result as { error?: unknown; errors?: number; orgs?: number };
+  return (error ?? null) !== null || (Number(errors) > 0 && errors === orgs);
 }
 
 // Unset = no ping. A failed ping is logged and never fails the tick.
