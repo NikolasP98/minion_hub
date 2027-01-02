@@ -1,3 +1,4 @@
+import { memoRequest } from '$server/db/request-memo';
 import { eq, and, or, sql, desc } from 'drizzle-orm';
 import { getCoreDb } from '$server/db/pg-client';
 import { encrypt, decrypt } from '$server/auth/crypto';
@@ -365,12 +366,14 @@ export async function listChannelCandidates(
  */
 export async function listOrgChannels(orgId: string | null): Promise<GatewayChannel[]> {
   if (!orgId) return [];
-  const rows = await getCoreDb()
-    .select({ channel: channelExpr })
-    .from(gateway)
-    .where(eq(gateway.orgId, orgId));
-  const present = new Set(rows.map((r) => (isGatewayChannel(r.channel) ? r.channel : 'prd')));
-  return (['prd', 'dev'] as const).filter((c) => present.has(c));
+  return memoRequest(`org-gateway-channels:${orgId}`, async () => {
+    const rows = await getCoreDb()
+      .select({ channel: channelExpr })
+      .from(gateway)
+      .where(eq(gateway.orgId, orgId));
+    const present = new Set(rows.map((r) => (isGatewayChannel(r.channel) ? r.channel : 'prd')));
+    return (['prd', 'dev'] as const).filter((c) => present.has(c));
+  });
 }
 
 /**
