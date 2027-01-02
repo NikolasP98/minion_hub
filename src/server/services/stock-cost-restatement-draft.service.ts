@@ -6,6 +6,7 @@ import { getOrgTransactionDb } from '$server/db/pg-client';
 import { type CoreTx, withOrgCoreTransaction } from '$server/db/with-org-core';
 import { recordAuditsInTx } from './activity.service';
 import {
+  holdsTeamRole,
   resolveFreshCapabilitiesReadOnlyInTransaction,
   resolveFreshOperatorCapabilitiesForWriteInTransaction,
   type FreshCapabilitySnapshot,
@@ -37,7 +38,7 @@ type Receipt = { draftId: string; payloadSha256: string; state: 'draft_only'; re
 
 export function requireCostOwner(caps: FreshCapabilitySnapshot) {
   if (
-    caps.membershipRole !== 'owner' ||
+    !holdsTeamRole(caps, 'owner') ||
     !caps.capabilities.can('stock', 'manage') ||
     !caps.capabilities.can('finance', 'view') ||
     caps.capabilities.fieldLevel('finance') < SENSITIVE_FIELD_LEVEL

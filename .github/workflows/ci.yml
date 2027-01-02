@@ -885,6 +885,11 @@ jobs:
           E2E_BASE_URL: http://127.0.0.1:5199
         run: bun scripts/qa/ssr-two-org-smoke.ts
 
+      - name: Smoke test — first load and agenda, database calls and next-request authority
+        env:
+          E2E_BASE_URL: http://127.0.0.1:5199
+        run: bun scripts/qa/first-load-smoke.ts
+
       - name: Smoke test — typed custom-column lifecycle and permissions
         env:
           E2E_BASE_URL: http://127.0.0.1:5199

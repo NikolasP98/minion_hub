@@ -100,10 +100,11 @@ export const load: LayoutServerLoad = async ({
   const user = requireAuth(locals);
   const roleSimulation = locals.roleSimulation?.active
     ? locals.roleSimulation
-    : await loadRoleSimulationState(locals).catch((cause: unknown) => {
+    : (locals.shellRoleSimulation ??
+      (await loadRoleSimulationState(locals).catch((cause: unknown) => {
         if (!isHttpError(cause) || cause.status !== 503) throw cause;
         return { ...(locals.roleSimulation ?? inactiveSimulation()), eligible: false, roles: [] };
-      });
+      })));
   const appAvailability: Pick<App.Locals, 'orgApps'> = { orgApps: locals.orgApps };
   const emptyHosts: HostsLoadResult = {
     servers: [],
@@ -183,7 +184,7 @@ export const load: LayoutServerLoad = async ({
     .catch(() => null);
   const [permissions, organizations, coreBundle] = await Promise.all([
     traceLayoutLoad('permissions', loadPermissionsForUser(locals, user.id)),
-    traceLayoutLoad('organizations', loadOrganizationsForUser(locals, user.id)),
+    traceLayoutLoad('organizations', loadOrganizationsForUser(locals, user.id, locals.memberships)),
     withCriticalCoreDb(() =>
       withCoreDbRecovery(() =>
         shareInflight(
@@ -251,10 +252,14 @@ export const load: LayoutServerLoad = async ({
   let activeOrgKind = locals.orgKind;
   if (activeOrgId) {
     try {
-      const tenant = await traceLayoutLoad(
-        'active-tenant-identity',
-        getTenant({ db: getDb(), tenantId: activeOrgId }),
-      );
+      const own = locals.memberships?.find((org) => org.id === activeOrgId);
+      const tenant =
+        own?.hub_name !== undefined
+          ? own
+          : await traceLayoutLoad(
+              'active-tenant-identity',
+              getTenant({ db: getDb(), tenantId: activeOrgId }),
+            );
       branding =
         tenant?.id === activeOrgId
           ? resolveBranding(tenant)

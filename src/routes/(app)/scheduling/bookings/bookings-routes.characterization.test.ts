@@ -50,7 +50,8 @@ vi.mock('$server/services/scheduling.service', () => ({
   listEventTypes: (ctx: unknown) => mocks.listEventTypes(ctx),
   // Event kinds feed the calendar's `kind` colour source; none in this fixture.
   listEventKinds: async () => [],
-  getResourceSchedule: (ctx: unknown, id: unknown) => mocks.getResourceSchedule(ctx, id),
+  getResourceSchedules: (ctx: unknown, ids: string[]) =>
+    Promise.all(ids.map((id) => mocks.getResourceSchedule(ctx, id))),
 }));
 vi.mock('$server/services/reconfirm.service', () => ({
   openCaseBookingIds: async () => new Set<string>(),

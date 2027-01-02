@@ -8,6 +8,7 @@
  *      flagged, and never a silent claim that state moved).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { withRequestMemo } from '$server/db/request-memo';
 
 const candidates = vi.fn();
 vi.mock('./gateway.pg.service', () => ({
@@ -104,6 +105,34 @@ describe('resolveChannelEndpoint — fail closed', () => {
     const { resolveChannelEndpoint } = await import('./gateway-lease.service');
     expect(await resolveChannelEndpoint(null, 'prd')).toBeNull();
     expect(candidates).not.toHaveBeenCalled();
+  });
+});
+
+describe('resolveChannelEndpoint — one read per GET request', () => {
+  const lease = (gatewayId: string) => [{ gateway_id: gatewayId, live: true, healthy: true }];
+
+  it('serves every display of one request from one read and reads again for the next request', async () => {
+    candidates.mockResolvedValue([A, B]);
+    results = [lease(A.gatewayId), lease(B.gatewayId)];
+    const { resolveChannelEndpoint } = await import('./gateway-lease.service');
+    const both = () =>
+      withRequestMemo(() =>
+        Promise.all([resolveChannelEndpoint(ORG, 'prd'), resolveChannelEndpoint(ORG, 'prd')]),
+      );
+    expect((await both()).map((r) => r?.serverId)).toEqual(['srv-a', 'srv-a']);
+    expect(candidates).toHaveBeenCalledTimes(1);
+    expect((await both()).map((r) => r?.serverId)).toEqual(['srv-b', 'srv-b']);
+  });
+
+  it('never serves a gateway call from the display read', async () => {
+    candidates.mockResolvedValue([A, B]);
+    results = [lease(A.gatewayId), lease(B.gatewayId)];
+    const { resolveChannelEndpoint, resolveOrgChannelTarget } =
+      await import('./gateway-lease.service');
+    await withRequestMemo(async () => {
+      expect((await resolveChannelEndpoint(ORG, 'prd'))?.serverId).toBe('srv-a');
+      expect((await resolveOrgChannelTarget(ORG, 'prd'))?.serverId).toBe('srv-b');
+    });
   });
 });
 

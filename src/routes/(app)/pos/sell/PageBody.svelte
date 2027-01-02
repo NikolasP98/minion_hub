@@ -183,6 +183,7 @@
     holdCartPersistence: () => holdCartPersistence,
     storage: browserStorage,
     restoreFailureMessage: m.pos_plan_cart_restore_failed,
+    planChangedMessage: m.pos_plan_cart_maybe_sold,
     persistenceFailureMessage: m.pos_cart_persistence_unavailable,
     onScopeChanged: () => {
       payments = [];
@@ -588,6 +589,12 @@
     });
   });
 
+  function discardPlanLines(): void {
+    sellSession.discardPlanLines(activeHandoff);
+    activeHandoff = null;
+    pendingPlanId = null;
+  }
+
   function retryCartProjection(): void {
     const currentPartyId = partyId;
     if (currentPartyId) void sellSession.refreshAccount(currentPartyId);
@@ -913,6 +920,7 @@
         unitPrice: checkedCart.value.lines[index].unitPrice,
         discount: checkedCart.value.lines[index].discount,
         planId: line.planId ?? null,
+        planRemaining: line.planRemaining,
         redemptionId: line.redemptionId ?? null,
       })),
       payments: payments.map((payment, index) => ({
@@ -926,10 +934,15 @@
     } satisfies PosTicketRequest;
     ticketAttempt = ticketAttemptFor(ticketAttempt, request);
     const ticketId = ticketAttempt.id;
+    const chargedPartyId = request.partyId;
     const attempt = await runPaymentPolicyTicketAttempt({
       recovery: paymentPolicyRecovery,
       paymentPolicyRevision,
       submit: () => submitPosTicket({ paymentPolicyRevision, request: { ...request, ticketId } }),
+      refreshPlanBalance: chargedPartyId
+        ? () =>
+            partyId === chargedPartyId ? sellSession.refreshAccount(chargedPartyId) : undefined
+        : undefined,
     });
     // Committed: the next charge is a new sale, even for an identical cart.
     if (attempt.status === 'committed' || attempt.status === 'committed-stale')
@@ -1132,6 +1145,9 @@
             {m.common_retry()}
           </Button>
         {/if}
+        <Button size="xs" variant="outline" onclick={discardPlanLines}>
+          {m.pos_plan_cart_discard()}
+        </Button>
       </div>
     {:else if sellSession.hydrated && cartProjectionPending}
       <div class="banner projection-banner" role="status">

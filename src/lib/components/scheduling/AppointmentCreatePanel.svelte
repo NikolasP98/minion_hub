@@ -108,17 +108,22 @@
   let grants = $state<GrantRow[]>([]);
   let grantPick = $state('');
   let grantsGen = 0;
+  let grantsPartyId = $state<string | null>(null);
 
   $effect(() => {
     const pid = partyId;
     grantPick = '';
     grants = [];
-    if (!pid) return;
     const token = ++grantsGen;
+    grantsPartyId = null;
+    if (!pid) return;
     fetch(`/api/pos/packages/grants?partyId=${encodeURIComponent(pid)}`)
       .then((r) => (r.ok ? r.json() : { grants: [] }))
       .then((j: { grants?: GrantRow[] }) => {
-        if (token === grantsGen) grants = j.grants ?? [];
+        if (token === grantsGen && pid === partyId) {
+          grants = j.grants ?? [];
+          grantsPartyId = pid;
+        }
       })
       .catch(() => {
         if (token === grantsGen) grants = [];
@@ -128,7 +133,14 @@
   // A grant is issued for ONE service, so it has nothing to redeem against in a
   // multi-procedure visit (`createBookingGroup` would only ever draw it for the
   // lead member). Offered again the moment the visit is back to one procedure.
-  const drawable = $derived(multiPicked ? [] : drawableGrants(grants));
+  const bookableServices = $derived(eventTypes.filter((service) => service.active !== false));
+  const drawable = $derived(
+    multiPicked || grantsPartyId !== partyId
+      ? []
+      : drawableGrants(grants).filter((entry) =>
+          bookableServices.some((service) => service.productId === entry.grant.serviceProductId),
+        ),
+  );
 
   // ── Paid treatment history (a checkup follows one of these) ──
   type Treatment = {
@@ -171,20 +183,32 @@
     if (free) eventTypeId = free.id;
   });
 
-  // Picking a grant preselects its service. Re-runs (harmlessly) whenever
-  // `drawable` changes too, since the pick's own membership can change.
+  // Set both when the operator selects a grant. A later change to the service
+  // or client invalidates the funding instead of changing the service back.
+  function selectGrant(id: string) {
+    const selected = drawable.find((entry) => entry.grant.id === id);
+    const service = bookableServices.find(
+      (entry) => entry.productId === selected?.grant.serviceProductId,
+    );
+    grantPick = service && selected ? selected.grant.id : '';
+    if (grantPick && service) eventTypeId = service.id;
+  }
+  const selectedProductId = $derived(
+    eventTypes.find((service) => service.id === eventTypeId)?.productId,
+  );
+  const fundedGrantId = $derived(
+    drawable.find(
+      (entry) => entry.grant.id === grantPick && entry.grant.serviceProductId === selectedProductId,
+    )?.grant.id ?? null,
+  );
   $effect(() => {
-    const id = grantPick;
-    if (!id) return;
-    const g = drawable.find((x) => x.grant.id === id);
-    const et = g && eventTypes.find((e) => e.productId === g.grant.serviceProductId);
-    if (et) eventTypeId = et.id;
+    if (grantPick && !fundedGrantId) grantPick = '';
   });
 
   const bookPayload = $derived(
     partyId
       ? {
-          packageGrantId: (multiPicked ? '' : grantPick) || null,
+          packageGrantId: fundedGrantId,
           partyId,
           ...(followUp
             ? {
@@ -259,7 +283,7 @@
   {#if drawable.length}
     <FormField label={m.appt_new_draw_from_package()}>
       {#snippet children(field)}
-        <Select {...field} bind:value={grantPick}>
+        <Select {...field} value={grantPick} onchange={(value) => selectGrant(String(value))}>
           <option value="">{m.appt_new_draw_pick()}</option>
           {#each drawable as g (g.grant.id)}
             <option value={g.grant.id}>

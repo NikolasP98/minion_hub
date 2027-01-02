@@ -27,7 +27,7 @@ export { resolveUserTenant } from '$server/auth/tenant';
 /** The subset of `App.Locals` that an identity provider populates. */
 type LocalsPatch = Pick<
   App.Locals,
-  'user' | 'session' | 'orgId' | 'tenantCtx' | 'serverId' | 'orgKind'
+  'user' | 'session' | 'orgId' | 'tenantCtx' | 'serverId' | 'orgKind' | 'memberships'
 >;
 
 export interface IdentityResolution {
@@ -255,7 +255,11 @@ async function resolveViaSupabase(event: RequestEvent): Promise<IdentityResoluti
   // An explicit selection that is no longer a membership must not silently
   // route an API mutation to another organization. Page navigation handles
   // recovery only during safe app-page navigation.
-  let supaTenant = await resolveSupabaseTenant(bridged.supabaseId, preferredOrgId);
+  let supaTenant = await resolveSupabaseTenant(
+    bridged.supabaseId,
+    preferredOrgId,
+    bridged.memberships,
+  );
   if (
     !supaTenant &&
     preferredOrgId !== null &&
@@ -264,7 +268,7 @@ async function resolveViaSupabase(event: RequestEvent): Promise<IdentityResoluti
   ) {
     // Resolve before module guards run, avoiding a join/home redirect loop.
     // API requests and form actions never enter this navigation-only branch.
-    supaTenant = await resolveSupabaseTenant(bridged.supabaseId);
+    supaTenant = await resolveSupabaseTenant(bridged.supabaseId, undefined, bridged.memberships);
     if (supaTenant) event.cookies.delete('active_org', { path: '/' });
   }
   const orgId = supaTenant?.orgId;
@@ -289,6 +293,8 @@ async function resolveViaSupabase(event: RequestEvent): Promise<IdentityResoluti
       orgId,
       tenantCtx,
       orgKind,
+      // Reads only: a form action can change memberships before its page loads again.
+      memberships: ['GET', 'HEAD'].includes(event.request.method) ? bridged.memberships : undefined,
     },
     bypassGate: false,
   };

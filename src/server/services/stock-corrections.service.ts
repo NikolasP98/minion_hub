@@ -25,6 +25,7 @@ import {
 import { posTicketLines } from '$server/db/pg-pos-schema';
 import { SENSITIVE_FIELD_LEVEL } from '$lib/permissions';
 import {
+  holdsTeamRole,
   resolveFreshCapabilitiesReadOnlyInTransaction,
   resolveFreshOperatorCapabilitiesForWriteInTransaction,
   type FreshCapabilitySnapshot,
@@ -180,7 +181,7 @@ function sourceAuthority(
   if (apply && (!can(caps, 'stock', 'manage') || !costAuthority(caps)))
     throw deny('needs stock management and cost access');
   // Corrections that change stock VALUE (rate) are owner-only (orchestrator decision 2).
-  if (apply && valueChange && caps.membershipRole !== 'owner')
+  if (apply && valueChange && !holdsTeamRole(caps, 'owner'))
     throw deny('only an owner may correct a stock value');
   return { costVisible: costAuthority(caps) };
 }
@@ -728,7 +729,7 @@ export async function previewStockCorrection(
     );
     const blockers: string[] = [];
     if (p.movesStock && !costVisible && !scope) blockers.push('cost_visibility_required');
-    if (p.valueChange && caps.membershipRole !== 'owner') blockers.push('owner_required');
+    if (p.valueChange && !holdsTeamRole(caps, 'owner')) blockers.push('owner_required');
     const d = describe(p, costVisible);
     return {
       schemaVersion: 1,

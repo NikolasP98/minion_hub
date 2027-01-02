@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 /**
  * One changelog entry — and one `app.update` notification — per DAY, not per
  * push (owner 2026-10-14: five "What's new in hub-v2026.10.15-n" in a row).
@@ -19,8 +21,19 @@ export interface ReleaseLike {
 }
 
 type Sections = Record<string, Record<string, string[]>>;
-type Pr = { number: number; title: string; url: string };
-const prsOf = (row: ReleaseLike): Pr[] => (Array.isArray(row.prs) ? (row.prs as Pr[]) : []);
+const releasePr = z.object({
+  number: z.number().int(),
+  title: z.string(),
+  url: z.url({ protocol: /^https?$/ }),
+});
+
+function prsOf(row: ReleaseLike): Array<z.infer<typeof releasePr>> {
+  if (!Array.isArray(row.prs)) return [];
+  return row.prs.flatMap((pr: unknown) => {
+    const result = releasePr.safeParse(pr);
+    return result.success ? [result.data] : [];
+  });
+}
 
 /** `hub-v2026.10.15-4` → `hub-v2026.10.15`; a bare tag is its own key. */
 export function releaseDayKey(version: string): string {

@@ -5,7 +5,7 @@ import {
   listResources,
   listEventTypes,
   listEventKinds,
-  getResourceSchedule,
+  getResourceSchedules,
 } from '$server/services/scheduling.service';
 import { listProductCategories } from '$server/services/pos-categories.service';
 import { listPendingSchedulingLines } from '$server/services/pos-accounts.service';
@@ -70,7 +70,10 @@ export const load: PageServerLoad = async ({ locals, depends, url, cookies }) =>
   const [eventTypes, kinds, schedules] = await Promise.all([
     listEventTypes(sched),
     listEventKinds(sched),
-    Promise.all(activeResources.map((r) => getResourceSchedule(sched, r.id))),
+    getResourceSchedules(
+      sched,
+      activeResources.map((r) => r.id),
+    ),
   ]);
 
   // These three are mutually independent (none consumes another's result) —

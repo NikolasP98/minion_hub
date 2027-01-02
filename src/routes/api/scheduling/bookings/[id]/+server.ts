@@ -1,12 +1,14 @@
 import { requireSchedulingRead } from '$server/auth/scheduling-read';
 import { json, error } from '@sveltejs/kit';
 import type { RequestHandler } from '@sveltejs/kit';
+import * as m from '$lib/paraglide/messages';
 import { getCoreCtx } from '$server/auth/core-ctx';
 import { requireAuth } from '$server/auth/authorize';
 import { isModuleEnabled } from '$server/services/modules.service';
 import {
   deleteBooking,
   BookingReferencedError,
+  DuplicateVisitProductError,
 } from '$server/services/scheduling-bookings.service';
 import { bookingDetailResponse, patchBookingResponse } from '../_handlers';
 
@@ -35,6 +37,11 @@ export const DELETE: RequestHandler = async ({ locals, params }) => {
     if (e instanceof BookingReferencedError) {
       return json({ error: 'referenced', references: e.references }, { status: 409 });
     }
+    if (e instanceof DuplicateVisitProductError)
+      return json(
+        { error: 'duplicate_product', message: m.sched_visit_duplicate_product() },
+        { status: 409 },
+      );
     throw error(400, e instanceof Error ? e.message : 'invalid');
   }
   return new Response(null, { status: 204 });

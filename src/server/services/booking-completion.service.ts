@@ -53,14 +53,17 @@ import {
 import {
   bookingStockCheckpointsInTx,
   defaultWarehouseInTx,
+  planBookingAccrualSnapshotInTx,
   realizeAccrualsInTx,
   releaseAccrualsInTx,
+  replaceOpenBookingReservationInTx,
   type RealizeResult,
 } from './stock-accruals.service';
 import { checkpointsForEntry, stockCheckpointsEnabled } from './stock-checkpoints';
 import {
   clearBookingShortageInTx,
   clearIssueCancelledInTx,
+  plainQty,
   readBookingStockMarksInTx,
   untakenItems,
 } from './stock-shortage';
@@ -731,6 +734,7 @@ export function undoBookingCompletion(
         id: schedBookings.id,
         status: schedBookings.status,
         startTime: schedBookings.startTime,
+        productId: schedBookings.productId,
       })
       .from(schedBookings)
       .where(and(eq(schedBookings.orgId, orgId), eq(schedBookings.id, input.bookingId)))
@@ -884,6 +888,35 @@ export function undoBookingCompletion(
           updatedAt: new Date(),
         })
         .where(and(eq(stkAccruals.orgId, orgId), inArray(stkAccruals.id, reopenIds)));
+    // The reservation left out what a sale had taken. That sale was voided since, so the next
+    // completion needs that part too.
+    const returned = (shortage?.items ?? []).filter((i) => i.returned);
+    if (returned.length) {
+      const open = await tx
+        .select({ itemId: stkAccruals.itemId, qtyConsumption: stkAccruals.qtyConsumption })
+        .from(stkAccruals)
+        .where(
+          and(
+            eq(stkAccruals.orgId, orgId),
+            eq(stkAccruals.source, 'booking'),
+            eq(stkAccruals.sourceId, booking.id),
+            eq(stkAccruals.status, 'open'),
+          ),
+        );
+      const needed = new Map(open.map((a) => [a.itemId, Number(a.qtyConsumption)]));
+      for (const i of returned)
+        needed.set(i.itemId, plainQty((needed.get(i.itemId) ?? 0) + i.returned!));
+      const rows = await planBookingAccrualSnapshotInTx(tx, ctx, {
+        source: 'booking',
+        sourceId: booking.id,
+        finProductId: booking.productId,
+        lines: [...needed].map(([itemId, qtyConsumption]) => ({ itemId, qtyConsumption })),
+      });
+      if (rows.length)
+        await replaceOpenBookingReservationInTx(tx, ctx, guard, booking.id, rows, {
+          archiveReleasedOverlap: true,
+        });
+    }
     return { outcome: 'slot', status, stock, reversedEntryId };
   });
 }

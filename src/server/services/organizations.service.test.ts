@@ -36,6 +36,25 @@ describe('loadOrganizationsForUser', () => {
     });
   });
 
+  it('uses the list the identity step already read, without a second read', async () => {
+    const result = await loadOrganizationsForUser(
+      { user: { supabaseId: 'profile-1' }, tenantCtx: { tenantId: 'org-a' } } as never,
+      'ignored',
+      [
+        {
+          id: 'org-a',
+          name: 'Alpha',
+          slug: null,
+          kind: 'business',
+          role: 'owner',
+          onboarded_at: null,
+        },
+      ],
+    );
+    expect(result).toMatchObject({ organizations: [{ id: 'org-a' }], activeOrgId: 'org-a' });
+    expect(loadCanonicalMemberships).not.toHaveBeenCalled();
+  });
+
   it('does not hide canonical database failures as an empty organization list', async () => {
     loadCanonicalMemberships.mockRejectedValueOnce(new Error('database unavailable'));
 

@@ -1,5 +1,6 @@
 import type { TenantContext } from './base';
 import { supabaseAdmin } from '$server/supabase';
+import { getPgClient } from '$server/db/pg-pool';
 import { getGoogleCredential } from './identity.service';
 import { getGoogleCredentialFromSupabase } from './supabase-credential';
 import type { GoogleAdc } from './identity-secrets';
@@ -22,6 +23,7 @@ import type { GoogleAdc } from './identity-secrets';
  *
  * All reads/writes go through the service role (`supabaseAdmin`), which bypasses
  * RLS; we enforce ownership/availability here in code, matching user.service.ts.
+ * `setIdentityShareable` uses the server PostgreSQL client, for its transaction.
  */
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -94,19 +96,24 @@ export async function listAvailableSharedIdentities(
       .eq('subscriber_profile_id', subscriberProfileId),
   ]);
   const ownerName = new Map<string, string | null>(
-    ((owners ?? []) as Array<{ id: string; display_name: string | null }>).map((o) => [o.id, o.display_name]),
+    ((owners ?? []) as Array<{ id: string; display_name: string | null }>).map((o) => [
+      o.id,
+      o.display_name,
+    ]),
   );
   const subscribedIds = new Set(
     ((subs ?? []) as Array<{ identity_id: string }>).map((s) => s.identity_id),
   );
 
-  return (identities as Array<{
-    id: string;
-    user_id: string;
-    provider: string;
-    external_id: string;
-    display_name: string | null;
-  }>).map((ui) => ({
+  return (
+    identities as Array<{
+      id: string;
+      user_id: string;
+      provider: string;
+      external_id: string;
+      display_name: string | null;
+    }>
+  ).map((ui) => ({
     identityId: ui.id,
     provider: ui.provider,
     externalId: ui.external_id,
@@ -130,16 +137,14 @@ export async function subscribeToIdentity(
     // Not shareable, not in a shared org, or owned by the caller.
     throw new Error('identity is not available to subscribe');
   }
-  const { error } = await supabaseAdmin()
-    .from('identity_subscriptions')
-    .upsert(
-      {
-        identity_id: identityId,
-        subscriber_profile_id: subscriberProfileId,
-        organization_id: match.organizationId,
-      },
-      { onConflict: 'identity_id,subscriber_profile_id' },
-    );
+  const { error } = await supabaseAdmin().from('identity_subscriptions').upsert(
+    {
+      identity_id: identityId,
+      subscriber_profile_id: subscriberProfileId,
+      organization_id: match.organizationId,
+    },
+    { onConflict: 'identity_id,subscriber_profile_id' },
+  );
   if (error) throw error;
 }
 
@@ -213,13 +218,15 @@ export async function listIdentitiesForAdmin(profileId: string): Promise<AdminId
     .select('id, provider, external_id, display_name, shareable')
     .eq('user_id', profileId);
   if (error) throw error;
-  return ((data ?? []) as Array<{
-    id: string;
-    provider: string;
-    external_id: string;
-    display_name: string | null;
-    shareable: boolean | null;
-  }>).map((r) => ({
+  return (
+    (data ?? []) as Array<{
+      id: string;
+      provider: string;
+      external_id: string;
+      display_name: string | null;
+      shareable: boolean | null;
+    }>
+  ).map((r) => ({
     id: r.id,
     provider: r.provider,
     externalId: r.external_id,
@@ -272,7 +279,9 @@ export async function resolveFeedGoogleCredentials(
     .select('identity_id')
     .eq('subscriber_profile_id', userId)
     .eq('organization_id', orgId);
-  const identityIds = [...new Set(((subs ?? []) as Array<{ identity_id: string }>).map((s) => s.identity_id))];
+  const identityIds = [
+    ...new Set(((subs ?? []) as Array<{ identity_id: string }>).map((s) => s.identity_id)),
+  ];
   if (identityIds.length === 0) return out;
 
   // Only still-shareable google identities qualify (authorization).
@@ -286,15 +295,26 @@ export async function resolveFeedGoogleCredentials(
   if (owners.length === 0) return out;
 
   const ownerIds = [...new Set(owners.map((o) => o.user_id))];
-  const { data: profs } = await admin.from('profiles').select('id, display_name').in('id', ownerIds);
+  const { data: profs } = await admin
+    .from('profiles')
+    .select('id, display_name')
+    .in('id', ownerIds);
   const nameById = new Map(
-    ((profs ?? []) as Array<{ id: string; display_name: string | null }>).map((p) => [p.id, p.display_name]),
+    ((profs ?? []) as Array<{ id: string; display_name: string | null }>).map((p) => [
+      p.id,
+      p.display_name,
+    ]),
   );
 
   for (const ownerId of ownerIds) {
     const cred = await getGoogleCredentialFromSupabase(ownerId).catch(() => null);
     if (cred) {
-      out.push({ email: cred.email, adc: cred.adc, shared: true, ownerName: nameById.get(ownerId) ?? null });
+      out.push({
+        email: cred.email,
+        adc: cred.adc,
+        shared: true,
+        ownerName: nameById.get(ownerId) ?? null,
+      });
     }
   }
   return out;
@@ -315,41 +335,32 @@ export async function setAccountType(
 /**
  * Admin: flip an identity's shareable flag. Guard — an identity may only be made
  * shareable when its owner is a `service` account (so personal identities can't
- * be exposed). Turning it OFF also removes any subscriptions to it (revocation).
+ * be exposed).
+ *
+ * One transaction: the flag and the subscriptions change together or not at
+ * all. Un-sharing ends every subscription (revocation); sharing again also ends
+ * leftovers, so an earlier opt-in never returns by itself.
  */
-export async function setIdentityShareable(
-  identityId: string,
-  shareable: boolean,
-): Promise<void> {
-  const admin = supabaseAdmin();
-  if (shareable) {
-    const { data: ui, error: uiErr } = await admin
-      .from('user_identities')
-      .select('user_id')
-      .eq('id', identityId)
-      .maybeSingle();
-    if (uiErr) throw uiErr;
-    const ownerId = (ui as { user_id: string } | null)?.user_id;
-    if (!ownerId) throw new Error('identity not found');
-    const { data: owner, error: oErr } = await admin
-      .from('profiles')
-      .select('account_type')
-      .eq('id', ownerId)
-      .maybeSingle();
-    if (oErr) throw oErr;
-    if ((owner as { account_type: string } | null)?.account_type !== 'service') {
+export async function setIdentityShareable(identityId: string, shareable: boolean): Promise<void> {
+  if (!UUID_RE.test(identityId)) throw new Error('identity not found');
+  await getPgClient().begin(async (tx) => {
+    const [identity] = await tx<Array<{ shareable: boolean; account_type: string }>>`
+      select i.shareable, p.account_type
+      from public.user_identities i
+      join public.profiles p on p.id = i.user_id
+      where i.id = ${identityId}::uuid
+      for update of i
+    `;
+    if (!identity) throw new Error('identity not found');
+    if (shareable && identity.account_type !== 'service') {
       throw new Error('only identities owned by a service account can be made shareable');
     }
-  }
-
-  const { error } = await admin
-    .from('user_identities')
-    .update({ shareable, updated_at: new Date().toISOString() })
-    .eq('id', identityId);
-  if (error) throw error;
-
-  // Revoke dependent subscriptions when un-sharing (FK has no trigger for this).
-  if (!shareable) {
-    await admin.from('identity_subscriptions').delete().eq('identity_id', identityId);
-  }
+    await tx`
+      update public.user_identities set shareable = ${shareable}, updated_at = now()
+      where id = ${identityId}::uuid
+    `;
+    if (!shareable || !identity.shareable) {
+      await tx`delete from public.identity_subscriptions where identity_id = ${identityId}::uuid`;
+    }
+  });
 }

@@ -45,9 +45,10 @@ import { settleCheckpointBookingAccruals } from './stock-booking-settlement';
 import { operationalIssueValues, totalOperationalIssue } from './stock-cost-operational';
 import { memoRequest } from '$server/db/request-memo';
 import { isLiveBookingStatus } from '$lib/components/scheduling/booking-lifecycle';
-import { liveSaleMarkInTx, type SaleStockMark } from './pos/sale-appointments';
+import { liveSaleMarkInTx, type SalePartItem, type SaleStockMark } from './pos/sale-appointments';
 import { defaultWarehouseInTx } from './stock-low';
 import {
+  addBookingShortageInTx,
   coverShortLinesInTx,
   flagBookingShortageInTx,
   publicShortageItems,
@@ -740,15 +741,36 @@ export function bookingIssuedAtSale(
  * consumption back. A live one reserves again (its released rows reopen, or
  * its recipe accrues); a completed one issues once now. One that already
  * issued its own (`twice`) gets nothing more. Cancelled ones stay released.
+ * When the sale had carried only a part, a completed one already issued or
+ * flagged the rest: the part that came back is flagged on it too.
  */
 export async function restoreAfterSaleVoid(
   ctx: CoreCtx,
-  bookings: { id: string; status: string; productId: string | null; twice: boolean }[],
+  bookings: {
+    id: string;
+    status: string;
+    productId: string | null;
+    twice: boolean;
+    part?: SalePartItem[] | null;
+  }[],
   actor: Actor,
 ): Promise<void> {
   for (const b of bookings) {
     if (b.twice || !b.productId || ['cancelled', 'rejected', 'no_show'].includes(b.status))
       continue;
+    const { part } = b;
+    if (part && b.status === 'completed') {
+      await withOrgCore(ctx, async (tx) => {
+        await lockStockWrite(tx, ctx);
+        const [now] = await tx
+          .select({ status: schedBookings.status })
+          .from(schedBookings)
+          .where(and(eq(schedBookings.orgId, ctx.tenantId), eq(schedBookings.id, b.id)))
+          .for('update');
+        if (now?.status === 'completed') await addBookingShortageInTx(tx, ctx.tenantId, b.id, part);
+      });
+      continue;
+    }
     const reopened = await withOrgCore(ctx, async (tx) => {
       await lockStockWrite(tx, ctx);
       return tx

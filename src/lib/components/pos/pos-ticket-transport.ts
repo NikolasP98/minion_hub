@@ -1,3 +1,4 @@
+import * as m from '$lib/paraglide/messages';
 import type { SaleStockWarning } from './stock-shortage';
 
 export interface PosTicketRequest {
@@ -11,6 +12,7 @@ export interface PosTicketRequest {
     unitPrice: number;
     discount: number;
     planId: string | null;
+    planRemaining?: number;
     redemptionId: string | null;
   }>;
   payments: Array<{ method: string; amount: number; tendered: number | null }>;
@@ -93,12 +95,18 @@ function stockItems(value: unknown): NonNullable<SaleStockWarning['items']> {
 
 function rejection(body: unknown, status: number): PosTicketRejected {
   const value = object(body);
-  return new PosTicketRejected(
-    status,
-    typeof value?.error === 'string' ? value.error : `Failed (${status})`,
-    typeof value?.code === 'string' ? value.code : null,
-    stockItems(value?.items),
-  );
+  const code = typeof value?.code === 'string' ? value.code : null;
+  const detail =
+    code === 'plan_overpayment'
+      ? m.pos_plan_overpayment_err()
+      : code === 'plan_settled'
+        ? m.pos_plan_charge_settled_err()
+        : code === 'plan_balance_changed'
+          ? m.pos_plan_balance_changed_err()
+          : typeof value?.error === 'string'
+            ? value.error
+            : `Failed (${status})`;
+  return new PosTicketRejected(status, detail, code, stockItems(value?.items));
 }
 
 export async function submitPosTicket(options: {

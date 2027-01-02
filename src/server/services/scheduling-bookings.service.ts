@@ -8,6 +8,7 @@ import {
   ne,
   inArray,
   notInArray,
+  or,
   gt,
   gte,
   isNull,
@@ -103,7 +104,9 @@ import {
   type StockWriteGuard,
 } from './stock.service';
 import {
+  flagBookingShortageInTx,
   openShortageOf,
+  plainQty,
   publicShortageItems,
   readBookingStockMarksInTx,
   withoutStockMarks,
@@ -112,12 +115,12 @@ import {
 import { lineIssuedAtSaleInTx } from './pos.service';
 import {
   chargingSaleInTx,
-  issuedAtSaleOf,
-  issuedTwiceOf,
   sameClientInTx,
+  saleOwnsStockOf,
   writeSaleMarkInTx,
   type SaleStockMark,
 } from './pos/sale-appointments';
+import { resolveWalletIdentity, walletOwnedPredicate } from './pos/wallet-identity';
 import { PosError } from './pos/errors';
 import { unlinkedServiceChargesInTx } from './pos/unlinked-charge';
 import { isUniqueViolation } from './pos/db-errors';
@@ -662,21 +665,12 @@ async function bookOccurrenceInTx(
         })
       )?.id ?? null;
 
-  // Same rule as crmContactId: a client-supplied plan id is a hint, not
-  // authority. A foreign/stale one is dropped rather than stored as a dangling
-  // pointer the drawer would then fail to resolve. (packageGrantId needs no
-  // check here — `redeemSessionInTx` loads the grant org-scoped and throws.)
-  let paymentPlanId: string | null = null;
-  if (input.paymentPlanId) {
-    const [plan] = await tx
-      .select({ id: posPaymentPlans.id })
-      .from(posPaymentPlans)
-      .where(
-        and(eq(posPaymentPlans.id, input.paymentPlanId), eq(posPaymentPlans.orgId, ctx.tenantId)),
-      )
-      .limit(1);
-    paymentPlanId = plan?.id ?? null;
-  }
+  // A supplied plan is a hint. Only stamp it when it exists for this client.
+  const paymentPlanId =
+    input.paymentPlanId &&
+    (await clientOwnsPlanInTx(tx, ctx.tenantId, input.paymentPlanId, { partyId, crmContactId }))
+      ? input.paymentPlanId
+      : null;
   const uid = input.uid ?? globalThis.crypto.randomUUID();
   const status = occ.status ?? (et.requiresConfirmation ? 'pending' : 'accepted');
 
@@ -732,7 +726,7 @@ async function bookOccurrenceInTx(
     await redeemSessionInTx(
       tx,
       ctx.tenantId,
-      { grantId: input.packageGrantId, bookingId: row.id, actor: input.actor },
+      { grantId: input.packageGrantId, booking: row, actor: input.actor },
       occ.today,
     );
   }
@@ -940,6 +934,7 @@ async function readSaleLineInTx(tx: CoreTx, ctx: CoreCtx, ticketId: string, line
       partyId: posTickets.partyId,
       crmContactId: posTickets.crmContactId,
       stockEntryId: posTickets.stockEntryId,
+      stockWarning: posTickets.stockWarning,
     })
     .from(posTickets)
     .where(and(eq(posTickets.orgId, ctx.tenantId), eq(posTickets.id, ticketId)))
@@ -966,20 +961,71 @@ async function readSaleLineInTx(tx: CoreTx, ctx: CoreCtx, ticketId: string, line
   return { ticket, line };
 }
 
-/** Spec 133 R6: the mark an appointment gets when this line's supplies already left with its sale. */
-async function saleMarkForLineInTx(
+/**
+ * Spec 133 R6: supplies of this line that left with its sale are not reserved or issued again.
+ * All of them left: the appointment is marked and issues nothing. A part left (a short sale): the
+ * appointment records that part and reserves only the rest, so its completion takes what is
+ * available of the rest and flags what is not. False when nothing left with the sale.
+ * The caller holds the stock gate, taken before the ticket row.
+ */
+async function settleSaleStockInTx(
   tx: CoreTx,
   ctx: CoreCtx,
-  ticket: { id: string; humanId: string | null; stockEntryId: string | null },
+  guard: StockWriteGuard,
+  ticket: {
+    id: string;
+    humanId: string | null;
+    stockEntryId: string | null;
+    stockWarning: unknown;
+  },
   line: PosTicketLine,
-): Promise<SaleStockMark | null> {
-  if (!(await lineIssuedAtSaleInTx(tx, ctx, ticket, line))) return null;
-  return {
+  booking: Pick<SchedBooking, 'id' | 'status' | 'productId'>,
+): Promise<'full' | 'part' | null> {
+  const issue = await lineIssuedAtSaleInTx(tx, ctx, ticket, line);
+  if (!issue) return null;
+  const mark: SaleStockMark = {
     ticketId: ticket.id,
     humanId: ticket.humanId ?? '',
     lineId: line.id,
     at: new Date().toISOString(),
   };
+  const completed = booking.status === 'completed';
+  const own = completed ? await findEntryBySourceInTx(tx, ctx, 'booking', booking.id) : null;
+  const twice = own?.status === 'submitted';
+  await writeSaleMarkInTx(tx, ctx.tenantId, booking.id, {
+    ...(issue.full
+      ? { issuedAtSale: mark }
+      : { issuedInPartAtSale: { ...mark, items: issue.items } }),
+    ...(twice ? { issuedTwice: mark } : {}),
+  });
+  if (issue.full) return 'full';
+  if (!completed) {
+    const rest = await planBookingAccrualSnapshotInTx(tx, ctx, {
+      source: 'booking',
+      sourceId: booking.id,
+      finProductId: booking.productId,
+      lines: issue.missing.map(({ itemId, qtyConsumption }) => ({ itemId, qtyConsumption })),
+    });
+    await replaceOpenBookingReservationInTx(tx, ctx, guard, booking.id, rest, {
+      archiveReleasedOverlap: true,
+    });
+  } else if (!twice) {
+    // Already completed without a movement of its own: nothing will issue the rest any more.
+    await flagBookingShortageInTx(
+      tx,
+      ctx.tenantId,
+      booking.id,
+      issue.missing.map(({ itemId, itemName, requested, qty }) => ({
+        itemId,
+        itemName,
+        itemCode: '',
+        requested,
+        available: 0,
+        deducted: plainQty(requested - qty),
+      })),
+    );
+  }
+  return 'part';
 }
 
 /**
@@ -1028,6 +1074,8 @@ export async function bookAndLinkTicketLine(
   let lineQty = 1;
   let marked = false;
   const out = await withOrgCore(ctx, async (tx): Promise<BookTicketLineResult> => {
+    // The stock gate comes before the ticket row, as when a sale posts its stock.
+    const guard = await lockStockWrite(tx, ctx);
     const { ticket, line } = await readSaleLineInTx(tx, ctx, input.ticketId, input.lineId);
 
     if (line.bookingId) {
@@ -1094,11 +1142,7 @@ export async function bookAndLinkTicketLine(
     if (!claimed) throw new PosError('line already scheduled', 'line_already_scheduled');
 
     // Spec 133: supplies that already left with the sale are not reserved or issued again.
-    const mark = await saleMarkForLineInTx(tx, ctx, ticket, line);
-    if (mark) {
-      await writeSaleMarkInTx(tx, ctx.tenantId, booked.row.id, { issuedAtSale: mark });
-      marked = true;
-    }
+    marked = Boolean(await settleSaleStockInTx(tx, ctx, guard, ticket, line, booked.row));
 
     lineQty = Number(line.qty) || 1;
     return { booking: booked.row, created: booked.created };
@@ -1127,6 +1171,7 @@ export interface LinkTicketLineInput {
  * the sale, the appointment is marked so its completion issues nothing; if it
  * was already completed with its own movement, `issuedTwice` records the
  * second deduction for a later stock correction (coordinator decision C2).
+ * When the sale was short, only the rest stays reserved (`settleSaleStockInTx`).
  * After commit, fail-soft: the marked appointment's open reservation is released.
  *
  * Idempotent: replaying the same link returns the same appointment.
@@ -1137,6 +1182,8 @@ export async function linkTicketLineToBooking(
 ): Promise<BookTicketLineResult> {
   let release = false;
   const out = await withOrgCore(ctx, async (tx): Promise<BookTicketLineResult> => {
+    // The stock gate comes before the ticket row, as when a sale posts its stock.
+    const guard = await lockStockWrite(tx, ctx);
     const { ticket, line } = await readSaleLineInTx(tx, ctx, input.ticketId, input.lineId);
     const [booking] = await tx
       .select()
@@ -1179,18 +1226,8 @@ export async function linkTicketLineToBooking(
       .returning({ id: posTicketLines.id });
     if (!claimed) throw new PosError('line already scheduled', 'line_already_scheduled');
 
-    const mark = await saleMarkForLineInTx(tx, ctx, ticket, line);
-    if (mark) {
-      const own =
-        booking.status === 'completed'
-          ? await findEntryBySourceInTx(tx, ctx, 'booking', booking.id)
-          : null;
-      await writeSaleMarkInTx(tx, ctx.tenantId, booking.id, {
-        issuedAtSale: mark,
-        ...(own?.status === 'submitted' ? { issuedTwice: mark } : {}),
-      });
-      release = booking.status !== 'completed';
-    }
+    const settled = await settleSaleStockInTx(tx, ctx, guard, ticket, line, booking);
+    release = settled === 'full' && booking.status !== 'completed';
     return { booking, created: false, linked: true };
   });
   if (release) {
@@ -2600,29 +2637,58 @@ function selectGroupMembers(tx: CoreTx, ctx: CoreCtx, groupId: string, resourceI
     .for('update');
 }
 
-/** Every service of one visit in reading order, locked: cancelled ones too, because the first
- *  of ALL of them keeps the planned products (`visitMembers`). */
-async function lockVisitInTx(tx: CoreTx, ctx: CoreCtx, groupId: string, resourceId: string) {
-  return sortGroupMembers(
-    await tx
-      .select({
-        id: schedBookings.id,
-        startTime: schedBookings.startTime,
-        endTime: schedBookings.endTime,
-        metadata: schedBookings.metadata,
-        status: schedBookings.status,
-      })
-      .from(schedBookings)
-      .where(
-        and(
-          eq(schedBookings.orgId, ctx.tenantId),
-          sql`${schedBookings.metadata} ->> 'groupId' = ${groupId}`,
-          eq(schedBookings.resourceId, resourceId),
+/**
+ * Locks the visits these bookings belong to, every row in id order. Taken before anything else, so
+ * no change to a visit holds one of its rows while it waits for another. Callers read the rows
+ * again afterwards: this only fixes the order.
+ */
+async function lockVisitsOfInTx(tx: CoreTx, ctx: CoreCtx, ids: string[]): Promise<void> {
+  const rows = await tx
+    .select({ metadata: schedBookings.metadata })
+    .from(schedBookings)
+    .where(and(eq(schedBookings.orgId, ctx.tenantId), inArray(schedBookings.id, ids)));
+  const groups = rows.flatMap((r) => groupIdOf(r.metadata) ?? []);
+  await tx
+    .select({ id: schedBookings.id })
+    .from(schedBookings)
+    .where(
+      and(
+        eq(schedBookings.orgId, ctx.tenantId),
+        or(
+          inArray(schedBookings.id, ids),
+          groups.length
+            ? inArray(sql<string>`${schedBookings.metadata} ->> 'groupId'`, groups)
+            : undefined,
         ),
-      )
-      .orderBy(asc(schedBookings.id))
-      .for('update'),
-  );
+      ),
+    )
+    .orderBy(asc(schedBookings.id))
+    .for('update');
+}
+
+/** Every service of one visit in reading order, locked: cancelled ones too, because the first
+ *  of them all keeps the planned products. One a correction retired is no service of the visit
+ *  any more, and the drawer leaves it out too (`visitForBooking`). */
+async function lockVisitInTx(tx: CoreTx, ctx: CoreCtx, groupId: string, resourceId: string) {
+  const rows = await tx
+    .select({
+      id: schedBookings.id,
+      startTime: schedBookings.startTime,
+      endTime: schedBookings.endTime,
+      metadata: schedBookings.metadata,
+      status: schedBookings.status,
+    })
+    .from(schedBookings)
+    .where(
+      and(
+        eq(schedBookings.orgId, ctx.tenantId),
+        sql`${schedBookings.metadata} ->> 'groupId' = ${groupId}`,
+        eq(schedBookings.resourceId, resourceId),
+      ),
+    )
+    .orderBy(asc(schedBookings.id))
+    .for('update');
+  return sortGroupMembers(rows.filter((r) => r.status !== RETIRED_SERVICE_STATUS));
 }
 
 const isLiveMember = (m: { status: string }) =>
@@ -2709,6 +2775,7 @@ export async function groupBookingWith(
 ): Promise<{ groupId: string }> {
   if (id === withId) throw new Error('cannot merge a booking with itself');
   return withOrgCore(ctx, async (tx) => {
+    await lockVisitsOfInTx(tx, ctx, [id, withId]);
     const rows = await tx
       .select()
       .from(schedBookings)
@@ -3013,6 +3080,8 @@ export async function reorderVisit(
         and(
           eq(schedBookings.orgId, ctx.tenantId),
           sql`${schedBookings.metadata} ->> 'groupId' = ${groupId}`,
+          // Replaced by a correction: no screen shows it, so `ids` cannot name it.
+          ne(schedBookings.status, RETIRED_SERVICE_STATUS),
         ),
       )
       .orderBy(asc(schedBookings.id))
@@ -3092,6 +3161,7 @@ export async function addServiceToVisit(
   opts: ClosureConfirmation & { overrideConflicts?: boolean } = {},
 ): Promise<{ groupId: string; booking: { id: string }; members: number }> {
   const row = await withOrgCore(ctx, async (tx) => {
+    await lockVisitsOfInTx(tx, ctx, [bookingId]);
     const [anchor] = await tx
       .select()
       .from(schedBookings)
@@ -3225,81 +3295,8 @@ export async function removeServiceFromVisit(
   confirmation: ClosureConfirmation = {},
 ): Promise<{ removed: string; groupId: string | null; destroyed: boolean }> {
   const out = await withOrgCore(ctx, async (tx) => {
-    const [row] = await tx
-      .select({
-        id: schedBookings.id,
-        status: schedBookings.status,
-        metadata: schedBookings.metadata,
-        resourceId: schedBookings.resourceId,
-        startTime: schedBookings.startTime,
-        endTime: schedBookings.endTime,
-      })
-      .from(schedBookings)
-      .where(and(eq(schedBookings.id, memberId), eq(schedBookings.orgId, ctx.tenantId)))
-      .for('update');
-    if (!row) throw new Error('booking not found');
-
-    const references = (await collectBookingReferences(tx, ctx, [row.id])).get(row.id) ?? [];
-    if (references.length) throw new BookingReferencedError(references);
-
-    const groupId = groupIdOf(row.metadata);
-    const visit = groupId ? await lockVisitInTx(tx, ctx, groupId, row.resourceId) : [];
-    const members = visit.filter(isLiveMember);
-    // I4: a visit always has ≥ 1 service. Computed BEFORE the delete — for an
-    // ungrouped booking `members` is always `[]`, so `rest` is always `[]` too,
-    // which refuses removing a single-service event's only service exactly the
-    // same way (spec D9).
-    const rest = sortGroupMembers(members.filter((m) => m.id !== row.id));
-    if (rest.length === 0) throw new LastServiceError();
-
-    // Planned products go with their booking row (`on delete cascade`): hand them to a service
-    // that stays, before the delete. `rest` is live, unlike a cancelled first service. When the
-    // visit ends here, a paid one goes with the booking its sale names (as in `ungroupBooking`).
-    const visitIds = visit.map((m) => m.id);
-    for (const from of new Set([visit[0].id, row.id]))
-      await moveVisitProductsInTx(tx, ctx.tenantId, from, visitIds, (payer) =>
-        payer && payer !== row.id && rest.length === 1 ? payer : rest[0].id,
-      );
-
-    await deleteBookingRowInTx(tx, ctx, row.id, row.status);
-    if (!groupId) return { groupId: null, destroyed: false };
-
-    // A cancelled member is not in `members` (CONFLICT_STATUSES only) and must
-    // not be dragged into a re-lay either — it keeps whatever window it had.
-    if (rest.length === 1) {
-      const member = rest[0];
-      const placement = {
-        id: member.id,
-        start: member.startTime,
-        end: new Date(+member.startTime + groupLengthOf(member) * MS_PER_MIN),
-      };
-      if (timeChanged(member, placement))
-        await checkAgendaPlacement(tx, ctx.tenantId, [placement], confirmation);
-      await writeGroupMember(tx, ctx, placement, null);
-      return { groupId, destroyed: true };
-    }
-
-    const windowStart = Math.min(...rest.map((m) => m.startTime.getTime()));
-    const windowEnd = Math.max(...rest.map((m) => m.endTime.getTime()));
-    const end = Math.max(
-      windowStart + MIN_GROUP_WINDOW_MIN * MS_PER_MIN,
-      windowEnd - groupLengthOf(row) * MS_PER_MIN,
-    );
-    const window = { start: new Date(windowStart), end: new Date(end) };
-    if (rest.some((member) => timeChanged(member, window)))
-      await checkAgendaPlacement(tx, ctx.tenantId, [window], confirmation);
-    for (const [seq, m] of rest.entries())
-      await writeGroupMember(
-        tx,
-        ctx,
-        { id: m.id, ...window },
-        { groupId, seq, length: groupLengthOf(m) },
-      );
-    // A cancelled service can still come first in the visit that stays.
-    const [first] = await lockVisitInTx(tx, ctx, groupId, row.resourceId);
-    if (first && first.id !== rest[0].id)
-      await moveVisitProductsInTx(tx, ctx.tenantId, rest[0].id, visitIds, () => first.id);
-    return { groupId, destroyed: false };
+    await lockVisitsOfInTx(tx, ctx, [memberId]);
+    return removeServiceInTx(tx, ctx, memberId, confirmation);
   });
   // Post-commit, fail-soft — mirrors `deleteBooking`.
   try {
@@ -3308,6 +3305,91 @@ export async function removeServiceFromVisit(
     console.error('[scheduling] releaseAccruals failed (removal stands)', e);
   }
   return { removed: memberId, ...out };
+}
+
+/** The caller holds the visit (`lockVisitsOfInTx`), so no sale can claim the service after the
+ *  reference check. `confirmation: null` asks nothing about closed times. */
+async function removeServiceInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  memberId: string,
+  confirmation: ClosureConfirmation | null,
+): Promise<{ groupId: string | null; destroyed: boolean }> {
+  const [row] = await tx
+    .select({
+      id: schedBookings.id,
+      status: schedBookings.status,
+      metadata: schedBookings.metadata,
+      resourceId: schedBookings.resourceId,
+      startTime: schedBookings.startTime,
+      endTime: schedBookings.endTime,
+    })
+    .from(schedBookings)
+    .where(and(eq(schedBookings.id, memberId), eq(schedBookings.orgId, ctx.tenantId)))
+    .for('update');
+  if (!row) throw new Error('booking not found');
+
+  const references = (await collectBookingReferences(tx, ctx, [row.id])).get(row.id) ?? [];
+  if (references.length) throw new BookingReferencedError(references);
+
+  const groupId = groupIdOf(row.metadata);
+  const visit = groupId ? await lockVisitInTx(tx, ctx, groupId, row.resourceId) : [];
+  const members = visit.filter(isLiveMember);
+  // I4: a visit always has ≥ 1 service. Computed BEFORE the delete — for an
+  // ungrouped booking `members` is always `[]`, so `rest` is always `[]` too,
+  // which refuses removing a single-service event's only service exactly the
+  // same way (spec D9).
+  const rest = sortGroupMembers(members.filter((m) => m.id !== row.id));
+  if (rest.length === 0) throw new LastServiceError();
+
+  // Planned products go with their booking row (`on delete cascade`): hand them to a service
+  // that stays, before the delete. `rest` is live, unlike a cancelled first service. When the
+  // visit ends here, a paid one goes with the booking its sale names (as in `ungroupBooking`).
+  const visitIds = visit.map((m) => m.id);
+  for (const from of new Set([visit[0].id, row.id]))
+    await moveVisitProductsInTx(tx, ctx.tenantId, from, visitIds, (payer) =>
+      payer && payer !== row.id && rest.length === 1 ? payer : rest[0].id,
+    );
+
+  await deleteBookingRowInTx(tx, ctx, row.id, row.status);
+  if (!groupId) return { groupId: null, destroyed: false };
+
+  // A cancelled member is not in `members` (CONFLICT_STATUSES only) and must
+  // not be dragged into a re-lay either — it keeps whatever window it had.
+  if (rest.length === 1) {
+    const member = rest[0];
+    const placement = {
+      id: member.id,
+      start: member.startTime,
+      end: new Date(+member.startTime + groupLengthOf(member) * MS_PER_MIN),
+    };
+    if (confirmation && timeChanged(member, placement))
+      await checkAgendaPlacement(tx, ctx.tenantId, [placement], confirmation);
+    await writeGroupMember(tx, ctx, placement, null);
+    return { groupId, destroyed: true };
+  }
+
+  const windowStart = Math.min(...rest.map((m) => m.startTime.getTime()));
+  const windowEnd = Math.max(...rest.map((m) => m.endTime.getTime()));
+  const end = Math.max(
+    windowStart + MIN_GROUP_WINDOW_MIN * MS_PER_MIN,
+    windowEnd - groupLengthOf(row) * MS_PER_MIN,
+  );
+  const window = { start: new Date(windowStart), end: new Date(end) };
+  if (confirmation && rest.some((member) => timeChanged(member, window)))
+    await checkAgendaPlacement(tx, ctx.tenantId, [window], confirmation);
+  for (const [seq, m] of rest.entries())
+    await writeGroupMember(
+      tx,
+      ctx,
+      { id: m.id, ...window },
+      { groupId, seq, length: groupLengthOf(m) },
+    );
+  // A cancelled service can still come first in the visit that stays.
+  const [first] = await lockVisitInTx(tx, ctx, groupId, row.resourceId);
+  if (first && first.id !== rest[0].id)
+    await moveVisitProductsInTx(tx, ctx.tenantId, rest[0].id, visitIds, () => first.id);
+  return { groupId, destroyed: false };
 }
 
 // ── Products on an event (spec 2026-10-10-hub-catalog-service-unification §Slice 4) ──
@@ -3331,8 +3413,9 @@ export async function resolveAnchorBookingId(
     .limit(1);
   const groupId = row ? groupIdOf(row.metadata) : null;
   if (!groupId) return bookingId;
-  const [first] = await lockVisitInTx(tx, ctx, groupId, row!.resourceId);
-  return first?.id ?? bookingId;
+  const visit = await lockVisitInTx(tx, ctx, groupId, row!.resourceId);
+  // It left the visit while this waited for the lock: the product goes with it.
+  return visit.some((m) => m.id === bookingId) ? visit[0].id : bookingId;
 }
 
 /** Products on the event, keyed by its anchor. `eventIds` are every service of
@@ -3520,6 +3603,39 @@ function serviceEditGate(tx: CoreTx, ctx: CoreCtx, patch: UpdateBookingInput) {
     : null;
 }
 
+async function clientOwnsPlanInTx(
+  tx: CoreTx,
+  orgId: string,
+  planId: string,
+  { partyId, crmContactId }: { partyId: string | null; crmContactId: string | null },
+  /** `lock: false` when the appointment row is already locked: that lock comes after this one. */
+  options: { lock?: boolean } = {},
+): Promise<boolean> {
+  if (!partyId && !crmContactId) return false;
+  const identity = await resolveWalletIdentity(
+    tx,
+    orgId,
+    partyId ? { partyId } : { crmContactId },
+    options,
+  ).catch((error: unknown) => {
+    if (error instanceof PosError && error.code === 'wallet_identity_unavailable') return null;
+    throw error;
+  });
+  if (!identity) return false;
+  const [plan] = await tx
+    .select({ id: posPaymentPlans.id })
+    .from(posPaymentPlans)
+    .where(
+      and(
+        eq(posPaymentPlans.id, planId),
+        eq(posPaymentPlans.orgId, orgId),
+        walletOwnedPredicate(orgId, identity, posPaymentPlans),
+      ),
+    )
+    .limit(1);
+  return Boolean(plan);
+}
+
 async function updateBookingInTx(
   tx: CoreTx,
   ctx: CoreCtx,
@@ -3583,8 +3699,7 @@ async function updateBookingInTx(
       existing.invoiceId ||
       existing.packageGrantId ||
       existing.paymentPlanId ||
-      issuedAtSaleOf(existing.metadata) ||
-      issuedTwiceOf(existing.metadata) ||
+      saleOwnsStockOf(existing.metadata) ||
       (await chargingSaleInTx(tx, ctx.tenantId, id)) ||
       // A paid line that is not linked yet still pays for this visit (spec 149).
       (await unlinkedServiceChargesInTx(tx, ctx.tenantId, existing, existing.startTime)).length ===
@@ -3660,6 +3775,23 @@ async function updateBookingInTx(
   if (patch.crmContactId !== undefined)
     setField('crmContactId', patch.crmContactId, existing.crmContactId);
   if (patch.partyId !== undefined) setField('partyId', patch.partyId, existing.partyId);
+  if (existing.paymentPlanId && ('partyId' in set || 'crmContactId' in set)) {
+    const client = {
+      partyId: patch.partyId === undefined ? existing.partyId : patch.partyId,
+      crmContactId: patch.crmContactId === undefined ? existing.crmContactId : patch.crmContactId,
+    };
+    // A plan may fund a visit without a client, never one of another client.
+    if (
+      (client.partyId || client.crmContactId) &&
+      !(await clientOwnsPlanInTx(tx, ctx.tenantId, existing.paymentPlanId, client, { lock: false }))
+    ) {
+      setField('paymentPlanId', null, existing.paymentPlanId);
+      await tx
+        .update(posPaymentPlans)
+        .set({ bookingId: null })
+        .where(and(eq(posPaymentPlans.orgId, ctx.tenantId), eq(posPaymentPlans.bookingId, id)));
+    }
+  }
   if (patch.eventTypeId !== undefined)
     setField('eventTypeId', patch.eventTypeId, existing.eventTypeId);
   if (productId !== undefined) setField('productId', productId, existing.productId);
@@ -3941,8 +4073,14 @@ async function deleteBookingRowInTx(
  */
 export async function deleteBooking(ctx: CoreCtx, id: string): Promise<void> {
   await withOrgCore(ctx, async (tx) => {
+    await lockVisitsOfInTx(tx, ctx, [id]);
     const [existing] = await tx
-      .select({ id: schedBookings.id, status: schedBookings.status })
+      .select({
+        id: schedBookings.id,
+        status: schedBookings.status,
+        metadata: schedBookings.metadata,
+        resourceId: schedBookings.resourceId,
+      })
       .from(schedBookings)
       .where(and(eq(schedBookings.id, id), eq(schedBookings.orgId, ctx.tenantId)))
       .limit(1)
@@ -3951,8 +4089,28 @@ export async function deleteBooking(ctx: CoreCtx, id: string): Promise<void> {
     if (existing.status === RETIRED_SERVICE_STATUS)
       throw new BookingTransitionError(existing.status, 'deleted');
 
+    const groupId = groupIdOf(existing.metadata);
+    const others = groupId
+      ? (await lockVisitInTx(tx, ctx, groupId, existing.resourceId)).filter((m) => m.id !== id)
+      : [];
+    // One service of a visit that goes on: the same removal as in the drawer. It only frees
+    // time, and this delete never asked about closed times.
+    if (isLiveMember(existing) && others.some(isLiveMember)) {
+      await removeServiceInTx(tx, ctx, id, null);
+      return;
+    }
+
     const references = (await collectBookingReferences(tx, ctx, [id])).get(id) ?? [];
     if (references.length) throw new BookingReferencedError(references);
+    // A cancelled service leaves the order and the times of the others alone.
+    if (!isLiveMember(existing) && others.length)
+      await moveVisitProductsInTx(
+        tx,
+        ctx.tenantId,
+        id,
+        [id, ...others.map((m) => m.id)],
+        () => others[0].id,
+      );
 
     await deleteBookingRowInTx(tx, ctx, id, existing.status);
   });
