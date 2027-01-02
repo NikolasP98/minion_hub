@@ -9,6 +9,7 @@
   import { onMount } from 'svelte';
   import { startPolling } from '$lib/utils/live-polling';
   import type { WorkforceWorkItem } from '$lib/workforce/work-queue';
+  import { canAct } from '$lib/access/can.svelte';
   import * as m from '$lib/paraglide/messages';
   import { jsonMutation, mutationErrorMessage } from '$lib/api/json-mutation';
 
@@ -199,7 +200,7 @@
                 <div class="spacer"></div>
                 {#if factory}
                   <a class="open-gate" href={it.href}>Open gate →</a>
-                {:else}
+                {:else if 'module' in it && canAct(it.module, 'edit')}
                   <Select
                     ariaLabel={m.common_assignee()}
                     size="sm"
