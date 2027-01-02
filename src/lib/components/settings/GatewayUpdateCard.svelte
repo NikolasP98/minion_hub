@@ -196,11 +196,13 @@
   let statusError = $state<string | null>(null);
   let updateTarget: { gatewayId?: string; orgId?: string; scope?: 'fleet' } = {};
 
-  function applyStatus(body: Parameters<typeof applyUpdateStatus>[0] & {
-    gatewayId?: string;
-    orgId?: string;
-    scope?: 'fleet';
-  }) {
+  function applyStatus(
+    body: Parameters<typeof applyUpdateStatus>[0] & {
+      gatewayId?: string;
+      orgId?: string;
+      scope?: 'fleet';
+    },
+  ) {
     updateTarget = { gatewayId: body.gatewayId, orgId: body.orgId, scope: body.scope };
     applyUpdateStatus(body);
   }
