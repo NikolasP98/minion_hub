@@ -5,6 +5,7 @@
   import { PageBody, PageShell } from '$lib/components/ui/foundations';
   import DataTable, { type DataColumn } from '$lib/components/data-table/DataTable.svelte';
   import type { PageSummary } from '$lib/custom-pages/document';
+  import ConversionComparison from '$lib/components/custom-pages/ConversionComparison.svelte';
   import * as m from '$lib/paraglide/messages';
   import type { PageData, ActionData } from './$types';
 
@@ -39,28 +40,37 @@
 <PageShell archetype="collection" labelledBy="custom-pages-title">
   <PageHeader
     titleId="custom-pages-title"
-    title={m.custom_pages_title()}
-    subtitle={m.custom_pages_subtitle()}
+    title={data.conversion ? m.custom_pages_conversion_title() : m.custom_pages_title()}
+    subtitle={data.conversion ? m.custom_pages_conversion_hint() : m.custom_pages_subtitle()}
   />
   <PageBody>
-    <form method="POST" use:enhance={submit} class="create" aria-label={m.custom_pages_create()}>
-      <Input
-        label={m.custom_pages_name()}
-        name="title"
-        maxlength={80}
-        required
-        error={form?.invalidTitle ? m.custom_pages_invalid_title() : undefined}
+    {#if data.conversion}
+      <a href="/home/pages" class="text-link">{m.custom_pages_title()}</a>
+      {#key data.conversion}
+        <ConversionComparison conversion={data.conversion} />
+      {/key}
+    {:else}
+      <a href="?conversion=preview" class="text-link">{m.custom_pages_conversion_title()}</a>
+      <form method="POST" use:enhance={submit} class="create" aria-label={m.custom_pages_create()}>
+        <Input
+          label={m.custom_pages_name()}
+          name="title"
+          maxlength={80}
+          required
+          error={form?.invalidTitle ? m.custom_pages_invalid_title() : undefined}
+        />
+        <Button type="submit" variant="primary" loading={creating}>{m.custom_pages_create()}</Button
+        >
+      </form>
+      <DataTable
+        variant="plain"
+        ariaLabel={m.custom_pages_title()}
+        data={data.pages}
+        {columns}
+        {cell}
+        getRowId={(row) => row.id}
       />
-      <Button type="submit" variant="primary" loading={creating}>{m.custom_pages_create()}</Button>
-    </form>
-    <DataTable
-      variant="plain"
-      ariaLabel={m.custom_pages_title()}
-      data={data.pages}
-      {columns}
-      {cell}
-      getRowId={(row) => row.id}
-    />
+    {/if}
   </PageBody>
 </PageShell>
 

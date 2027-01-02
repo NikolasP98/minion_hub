@@ -8516,5 +8516,13 @@
   "custom_pages_limited": "El resultado tiene un límite. Los filtros solo se aplican a las filas cargadas.",
   "crm_source_website_form": "Formulario del sitio web",
   "crm_source_booking": "Reserva",
-  "access_page_denied": "Tu rol en esta organización no puede abrir esa página."
+  "access_page_denied": "Tu rol en esta organización no puede abrir esa página.",
+  "custom_pages_conversion_title": "Previsualizar conversión de Sandbox",
+  "custom_pages_conversion_hint": "Comparación de solo lectura con una copia de las filas que puedes consultar.",
+  "custom_pages_conversion_match": "La categoría inicial muestra las mismas filas en ambas tablas.",
+  "custom_pages_conversion_original": "Página original de Sandbox",
+  "custom_pages_conversion_candidate": "Vista previa de la página personalizada",
+  "custom_pages_conversion_manual": "Esta página requiere una revisión manual antes de convertirla.",
+  "custom_pages_conversion_empty": "La página predeterminada de Sandbox no tiene bloques.",
+  "custom_pages_conversion_large": "Esta página se puede convertir, pero el catálogo tiene más filas de las que muestra su tabla, así que la vista previa no puede compararlas."
 }

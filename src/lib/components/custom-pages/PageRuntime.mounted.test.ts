@@ -68,6 +68,35 @@ it('shows only local sample rows in a draft and never enables its server action'
   expect(fetcher).not.toHaveBeenCalled();
 });
 
+it('filters a read-only snapshot by its Select and sends no request', async () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  const snapshot = {
+    rows: {
+      columns: [
+        { name: 'code', type: 'text' },
+        { name: 'category', type: 'text' },
+      ],
+      rows: [
+        { code: 'Lamp', category: 'Equipment' },
+        { code: 'Gloves', category: 'Supplies' },
+      ],
+      limited: false,
+    },
+    values: { category: 'Supplies' },
+  };
+  const view = render(PageRuntime, { id: '', revision: 1, document, snapshot });
+  expect(await view.findByText('Gloves')).toBeTruthy();
+  expect(view.queryByText('Lamp')).toBeNull();
+  expect(view.getByRole('button', { name: 'Refresh' }).hasAttribute('disabled')).toBe(true);
+  await fireEvent.change(view.getByRole('combobox', { name: 'Category' }), {
+    target: { value: 'Equipment' },
+  });
+  expect(await view.findByText('Lamp')).toBeTruthy();
+  expect(view.queryByText('Gloves')).toBeNull();
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
 it('aborts an in-flight table read when leaving the page', () => {
   const fetcher = vi.fn<(_url: string, _init: RequestInit) => Promise<Response>>(
     () => new Promise<Response>(() => {}),

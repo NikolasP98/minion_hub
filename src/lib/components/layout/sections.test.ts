@@ -2,8 +2,26 @@ import { describe, it, expect } from 'vitest';
 import { getSections, getDynamicPluginsSections, getNavSections } from './sections';
 import type { PluginUiManifestOccupant } from '$lib/plugins/plugin-types';
 import { isAppRouteBlocked } from '$lib/modules/route-guard';
+import { env } from '$env/dynamic/public';
+import { palettePageRoutes, routeTitle } from '$lib/nav/routes';
 
 describe('getSections — core nav taxonomy', () => {
+  it('gates Custom Pages in the business and personal menus, palette and typed route title', () => {
+    const previous = env.PUBLIC_CUSTOM_PAGES_ENABLED;
+    try {
+      for (const enabled of [false, true]) {
+        env.PUBLIC_CUSTOM_PAGES_ENABLED = String(enabled);
+        for (const kind of ['business', 'personal'] as const) {
+          const items = getSections(kind).flatMap((section) => section.items);
+          expect(items.some(({ href }) => href === '/home/pages')).toBe(enabled);
+        }
+        expect(palettePageRoutes().some(({ path }) => path === '/home/pages')).toBe(enabled);
+        expect(routeTitle('/home/pages')).toBe(enabled ? 'Custom pages' : null);
+      }
+    } finally {
+      env.PUBLIC_CUSTOM_PAGES_ENABLED = previous;
+    }
+  });
   it('exposes Organization, including legacy Sandbox with Custom pages switched off, and Agents groups', () => {
     const ids = getSections().map((s) => s.id);
     expect(ids).toEqual(['organization', 'agents']);

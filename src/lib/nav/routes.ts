@@ -375,7 +375,7 @@ export const ROUTES: RouteMeta[] = [
 export function routeTitle(pathname: string): string | null {
   let best: RouteMeta | null = null;
   for (const r of ROUTES) {
-    if (r.matcher(pathname) && (!best || r.path.length > best.path.length)) {
+    if (routeIsAvailable(r) && r.matcher(pathname) && (!best || r.path.length > best.path.length)) {
       best = r;
     }
   }
