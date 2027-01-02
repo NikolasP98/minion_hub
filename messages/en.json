@@ -1,4 +1,5 @@
 {
+  "gateway_target_reload": "The gateway selection changed. Reload the page and retry.",
   "$schema": "https://inlang.com/schema/inlang-message-format",
   "a11y0_alerts": "Alerts",
   "a11y0_chartDataTable": "View chart data as table",
@@ -2895,6 +2896,12 @@
   "hosts_addServer": "Add Server",
   "hosts_addTitle": "Add Host",
   "hosts_adding": "Adding...",
+  "hosts_devPickUnavailable": "Selected DEV server is unavailable",
+  "hosts_devNotAnswering": "Not answering",
+  "hosts_devAnswering": "Answering · {version}",
+  "hosts_devVersionUnknown": "Version unknown",
+  "hosts_devChecking": "Checking server…",
+  "hosts_devSelected": "Selected",
   "hosts_buildChannel": "Build channel",
   "hosts_cancel": "Cancel",
   "hosts_channelStateNotMoved": "Sessions (WhatsApp pairing) stay on the previous instance — failover restores service, not sessions.",

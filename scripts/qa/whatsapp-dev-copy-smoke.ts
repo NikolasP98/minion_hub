@@ -694,11 +694,9 @@ try {
 
   checkpoint = 'member, foreign organization and normal production pairing';
   const devSelection = { name: 'minion-build-channel', value: 'dev', url: base };
-  // The root layout is ssr: false, so goto resolves on the shell. The (app)
-  // layout load that links members to their org's gateways, and the client's
-  // rewrite of the build-channel cookie to the org default, both land later.
-  // Wait for both, then select Dev for the direct API reads (the menu switch
-  // is platform-admin only).
+  // Wait for the authenticated layout to settle and confirm the DEV panel is
+  // hidden on the default PRD channel. Then select DEV for the direct API
+  // reads because these personas cannot switch channels in the menu.
   const settledInDev = async (context: BrowserContext) => {
     const settled = await context.newPage();
     await settled.goto(settings);
@@ -708,11 +706,9 @@ try {
         .filter({ visible: true })
         .first(),
     ).toBeVisible();
-    await expect
-      .poll(
-        async () => (await context.cookies(base)).find((c) => c.name === devSelection.name)?.value,
-      )
-      .toBe('prd');
+    await expect(devPanel(settled)).toHaveCount(0);
+    const channelCookie = (await context.cookies(base)).find((c) => c.name === devSelection.name);
+    assert.equal(channelCookie?.value ?? 'prd', 'prd');
     await context.addCookies([devSelection]);
     return settled;
   };

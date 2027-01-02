@@ -1,3 +1,5 @@
+import { listOrgChannels } from '$server/services/gateway.pg.service';
+import { BUILD_CHANNEL_COOKIE, DEV_GATEWAY_COOKIE } from '$lib/dev-gateway-selection';
 // Hoist .env values into process.env at boot — server modules that read raw
 // `process.env` (e.g. ssrf-guard for vitest testability) see them in dev mode.
 // Must run before any server-only module is loaded; this import is first.
@@ -84,7 +86,7 @@ import {
   proxyResponseHeaders,
   safeClientAddress,
 } from '$server/http/proxy-headers';
-import { BUILD_CHANNEL_COOKIE, runWithBuildChannel } from '$server/gateway-channel';
+import { runWithBuildChannel } from '$server/gateway-channel';
 import { isGatewayChannel } from '$server/services/gateway.pg.service';
 import { waitUntil } from '@vercel/functions';
 import { holdUntilPoolIdle } from '$server/db/pool-idle-hold';
@@ -251,23 +253,27 @@ const UNPROTECTED_PREFIXES = [
   '/d/',
 ];
 
+function gatewayAuthority(locals: App.Locals) {
+  return {
+    orgId: locals.orgId ?? locals.tenantCtx?.tenantId ?? null,
+    isAdmin: locals.user?.role === 'admin' && !locals.roleSimulation?.active,
+  };
+}
+
 /**
- * Carry the caller's selected build channel for the whole request (spec §D4).
- *
- * The browser mirrors its sessionStorage pick into a session cookie; everything
- * downstream — layout loads, API handlers, `gatewayCallAsUser` — reads it via
- * `currentBuildChannel()` so the browser's WS and the server's RPC resolve to
- * the SAME instance. Them choosing independently is what produced the all-day
- * intermittency.
- *
- * Anything unrecognised is `'prd'`. There is no input that yields `'dev'` other
- * than the literal string, and an org without a dev row still cannot reach one.
+ * Carry the shared-cookie channel into the layout and RPC calls. After identity
+ * resolves, a request without a channel cookie can use the DEV-only org default.
  */
 const buildChannelHandle: Handle = ({ event, resolve }) => {
   const raw = event.cookies.get(BUILD_CHANNEL_COOKIE);
   const channel = isGatewayChannel(raw) ? raw : 'prd';
   event.locals.buildChannel = channel;
-  return runWithBuildChannel(channel, () => resolve(event));
+  return runWithBuildChannel(
+    channel,
+    () => resolve(event),
+    channel === 'dev' ? (event.cookies.get(DEV_GATEWAY_COOKIE) ?? null) : null,
+    () => gatewayAuthority(event.locals),
+  );
 };
 
 const appHandle: Handle = async ({ event, resolve }) => {
@@ -306,6 +312,19 @@ const appHandle: Handle = async ({ event, resolve }) => {
         )
           throw redirect(303, '/account/home');
         try {
+          if (event.locals.user && event.cookies.get(BUILD_CHANNEL_COOKIE) === undefined) {
+            const orgId = event.locals.orgId ?? event.locals.tenantCtx?.tenantId ?? null;
+            const channels = await listOrgChannels(orgId);
+            if (channels.length === 1 && channels[0] === 'dev') {
+              event.locals.buildChannel = 'dev';
+              return await runWithBuildChannel(
+                'dev',
+                () => runAppHandle(event, resolve, bypassGate),
+                event.cookies.get(DEV_GATEWAY_COOKIE) ?? null,
+                () => gatewayAuthority(event.locals),
+              );
+            }
+          }
           return await runAppHandle(event, resolve, bypassGate);
         } catch (cause) {
           if (

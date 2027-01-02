@@ -22,11 +22,11 @@ const boxMounted = () =>
 const dev = { channel: 'dev', serverId: 'srv-dev' };
 const prd = { channel: 'prd', serverId: 'srv-prd' };
 
-function orgWith(channels: Array<typeof dev>) {
+function orgWith(channels: Array<typeof dev>, activeChannel = 'prd') {
   page.data = {
     user: { id: 'u1', role: 'user' },
     activeOrgId: 'org-1',
-    hosts: { channels, defaultChannel: 'prd' },
+    hosts: { channels, activeChannel },
   };
 }
 
@@ -35,8 +35,9 @@ function mount(pick: 'dev' | null, channels: Array<typeof dev>) {
   sessionStorage.clear();
   orgWith([prd, dev]);
   hosts.loadHosts();
-  if (pick) sessionStorage.setItem('minion-dash-build-channel', pick);
-  orgWith(channels);
+  const hasDev = channels.includes(dev);
+  if (pick && !hasDev) sessionStorage.setItem('minion-dash-dev-unavailable', '1');
+  orgWith(channels, pick && hasDev ? 'dev' : 'prd');
   hosts.loadHosts();
   render(ChannelsTab);
 }
@@ -88,7 +89,8 @@ it('an org switch from a dev org to a prd-only org raises the flag; picking a ch
   mount('dev', [prd, dev]);
   expect(hosts.hostsState.devPickDropped).toBe(false);
   orgWith([prd]);
-  hosts.applyOrgAssignedHost();
+  sessionStorage.setItem('minion-dash-dev-unavailable', '1');
+  hosts.loadHosts();
   expect(hosts.hostsState.devPickDropped).toBe(true);
   hosts.selectChannel('prd');
   expect(hosts.hostsState.devPickDropped).toBe(false);

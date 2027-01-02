@@ -3,7 +3,7 @@ import { timingSafeEqual } from 'node:crypto';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { decryptToken } from '$server/auth/crypto';
 import { currentBuildChannel } from '$server/gateway-channel';
-import { resolveOrgChannelTarget } from './gateway-lease.service';
+import { resolveDevGateway, resolveOrgChannelTarget } from './gateway-lease.service';
 
 type Target = NonNullable<Awaited<ReturnType<typeof resolveOrgChannelTarget>>>;
 type Transaction = Parameters<Parameters<CoreCtx['db']['transaction']>[0]>[0];
@@ -59,11 +59,13 @@ async function readAuthority(
   const a = Buffer.from(stored),
     b = Buffer.from(target.token);
   if (!a.length || a.length !== b.length || !timingSafeEqual(a, b)) throw conflict();
-  const leases = await tx.execute<{ gateway_id: string }>(sql`
-    select gateway_id from gateway_lease
-    where org_id = ${orgId}::uuid and channel = ${target.channel} for share
-  `);
-  if (leases.length !== 1 || leases[0].gateway_id !== target.gatewayId) throw conflict();
+  if (target.channel === 'prd') {
+    const leases = await tx.execute<{ gateway_id: string }>(sql`
+      select gateway_id from gateway_lease
+      where org_id = ${orgId}::uuid and channel = ${target.channel} for share
+    `);
+    if (leases.length !== 1 || leases[0].gateway_id !== target.gatewayId) throw conflict();
+  }
   const agents = await tx.execute<AgentSnapshot>(sql`
     select id, agent_id, gateway_id, provisioning_status, updated_at::text as updated_at from personal_agents
     where profile_id = ${profileId}::uuid for update
@@ -73,6 +75,14 @@ async function readAuthority(
   // TODO(handoff): A profile has one immutable gateway binding; concurrent multi-org
   // delegation needs a separate authority model. See meta proposals/2026-10-18-assistant-capability-failure-recovery.md.
   if (agent.gateway_id && agent.gateway_id !== target.gatewayId) throw conflict();
+  if (!agent.gateway_id && target.channel === 'dev') {
+    const { defaultTarget } = await resolveDevGateway(orgId);
+    if (defaultTarget?.gatewayId !== target.gatewayId) {
+      throw new PersonalAgentBindingError(
+        'Switch to the default DEV server before binding a personal agent.',
+      );
+    }
+  }
   return agent;
 }
 

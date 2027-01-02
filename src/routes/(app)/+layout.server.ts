@@ -1,3 +1,4 @@
+import { currentBuildChannel, currentDevGatewayPick } from '$server/gateway-channel';
 import type { LayoutServerLoad } from './$types';
 import { redirect, isHttpError } from '@sveltejs/kit';
 import { requireAuth } from '$server/auth/authorize';
@@ -174,6 +175,12 @@ export const load: LayoutServerLoad = async ({
     roleSimulation.generation,
     roleSimulation.roleKey ?? '',
     roleSimulation.invalid ? 'invalid' : '',
+    ...(currentBuildChannel() === 'dev'
+      ? [
+          'dev',
+          JSON.stringify(currentDevGatewayPick(locals.orgId ?? locals.tenantCtx?.tenantId ?? null)),
+        ]
+      : []),
   ].join(':');
 
   // Spec 168 (item 118 review): the Home dock links to the WhatsApp page only when the

@@ -9,6 +9,12 @@ import { insertMessages, listScopedWhatsAppThread, type IngestRow } from './mess
 import { maskAccountId, usableWhatsAppAccounts } from './crm-channels.service';
 import { isPluginDisabledForOrg } from './plugin-org.service';
 import { classifySendResult, type SendCallResult } from './whatsapp-send-classify';
+import {
+  GatewayTargetChangedError,
+  matchesGatewayTarget,
+  type GatewayTarget,
+} from '$lib/dev-gateway-selection';
+import { hasSingleOrgGateway } from './gateway.pg.service';
 import { claimPageSend, finalizePageSend } from './whatsapp-send-ledger';
 
 /** The gateway accepted the message but the timeline (ledger) insert failed: it WAS sent. */
@@ -17,6 +23,21 @@ export class SentNotRecordedError extends Error {
     super('Message sent but not recorded on the timeline', { cause });
     this.name = 'SentNotRecordedError';
   }
+}
+
+async function resolveMessageGateway(ctx: CoreCtx, expected: GatewayTarget) {
+  if (expected.orgId === undefined && expected.gatewayId === undefined) {
+    if (await hasSingleOrgGateway(ctx.tenantId)) return resolveOrgGatewayRpc(ctx.tenantId);
+    throw new GatewayTargetChangedError();
+  }
+  if (expected.orgId !== ctx.tenantId || !expected.gatewayId) {
+    throw new GatewayTargetChangedError();
+  }
+  const gateway = await findOrgGatewayRpc(ctx.tenantId);
+  if (!gateway || !matchesGatewayTarget(expected, ctx.tenantId, gateway.gatewayId)) {
+    throw new GatewayTargetChangedError();
+  }
+  return gateway;
 }
 
 /** Build the outbound ledger row for a CRM-sent message. Pure → testable. */
@@ -69,10 +90,12 @@ export async function sendContactMessage(
   channel: string,
   text: string,
   clientId?: string,
-  opts?: { accountId?: string },
+  opts?: { accountId?: string; target?: GatewayTarget },
 ): Promise<{ ok: true }> {
   const body = text.trim();
   if (!body) throw new Error('Message text is required');
+
+  const displayedGateway = opts?.target && (await resolveMessageGateway(ctx, opts.target));
 
   // Recipient + originating account resolved together in one round-trip.
   const resolved = (await withOrgCore(ctx, (tx) =>
@@ -92,7 +115,7 @@ export async function sendContactMessage(
   const to = resolved[0]?.to;
   if (!to) throw new Error(`Contact has no ${channel} identity`);
   const accountId = opts?.accountId ?? resolved[0]?.account_id ?? null;
-  const gateway = await resolveOrgGatewayRpc(ctx.tenantId);
+  const gateway = displayedGateway ?? (await resolveOrgGatewayRpc(ctx.tenantId));
 
   await gateway.call('channels.send', {
     channel,
@@ -128,10 +151,18 @@ export async function sendContactMessage(
  */
 export async function sendConversationMessage(
   ctx: CoreCtx,
-  args: { channel: string; chatId: string; text: string; clientId?: string },
+  args: {
+    channel: string;
+    chatId: string;
+    text: string;
+    clientId?: string;
+    target?: GatewayTarget;
+  },
 ): Promise<{ ok: true }> {
   const body = args.text.trim();
   if (!body) throw new Error('Message text is required');
+
+  const displayedGateway = args.target && (await resolveMessageGateway(ctx, args.target));
 
   const resolved = (await withOrgCore(ctx, (tx) =>
     tx.execute(sql`
@@ -145,8 +176,8 @@ export async function sendConversationMessage(
   }>;
   if (resolved.length === 0) throw new Error('Unknown conversation');
   const accountId = resolved[0].account_id ?? null;
+  const gateway = displayedGateway ?? (await resolveOrgGatewayRpc(ctx.tenantId));
 
-  const gateway = await resolveOrgGatewayRpc(ctx.tenantId);
   await gateway.call('channels.send', {
     channel: args.channel,
     to: args.chatId,

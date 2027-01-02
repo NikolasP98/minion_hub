@@ -1,9 +1,14 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { assertPattern } from '$lib/a11y/assert-pattern';
 import { inactiveSimulation } from '$lib/role-simulation';
 
-const harness = vi.hoisted(() => ({ data: {} as Record<string, unknown>, transition: vi.fn() }));
+const harness = vi.hoisted(() => ({
+  data: {} as Record<string, unknown>,
+  admin: false,
+  transition: vi.fn(),
+}));
 vi.mock('$app/state', () => ({
   page: {
     get data() {
@@ -17,7 +22,11 @@ vi.mock('$lib/services/role-simulation-client', async (load) => ({
   transitionRoleSimulation: harness.transition,
 }));
 vi.mock('$lib/state/features/user.svelte', () => ({
-  isAdmin: { value: false },
+  isAdmin: {
+    get value() {
+      return harness.admin;
+    },
+  },
   userState: {
     user: { id: 'actor', email: 'actor@example.test', displayName: 'Actor' },
     role: 'user',
@@ -26,9 +35,14 @@ vi.mock('$lib/state/features/user.svelte', () => ({
 }));
 vi.mock('$lib/services/gateway.svelte', () => ({ wsConnect: vi.fn(), wsDisconnect: vi.fn() }));
 vi.mock('$lib/state/ui/toast.svelte', () => ({ toastError: vi.fn() }));
+vi.mock('$lib/services/dev-gateway-probe', () => ({
+  probeDevGateway: async (url: string) =>
+    url.endsWith('first') ? { answers: true, version: '1.2.3' } : { answers: false },
+}));
 import ProfileMenu from './ProfileMenu.svelte';
 
 beforeEach(() => {
+  harness.admin = false;
   harness.data = { hosts: { servers: [], channels: [] } };
   harness.transition.mockReset().mockResolvedValue(undefined);
   HTMLDialogElement.prototype.showModal = function () {
@@ -118,4 +132,41 @@ describe('avatar simulation interaction', () => {
       roleKey: 'staff',
     });
   });
+});
+
+it('keeps DEV choices hidden from an organization owner without platform admin access', async () => {
+  harness.data = {
+    membership: { role: 'owner' },
+    hosts: {
+      activeChannel: 'dev',
+      channels: [{ channel: 'dev', serverId: 'first' }],
+      devGateways: [
+        { id: 'a', serverId: 'first', name: 'First DEV', url: 'wss://first' },
+        { id: 'b', serverId: 'second', name: 'Second DEV', url: 'wss://second' },
+      ],
+    },
+  };
+  render(ProfileMenu);
+  await fireEvent.click(screen.getByRole('button', { name: 'Account menu' }));
+  await screen.findByRole('menu');
+  expect(screen.queryByRole('menuitem', { name: /First DEV|Second DEV/ })).toBeNull();
+});
+
+it('displays DEV status for a platform administrator and preserves the profile menu keyboard contract', async () => {
+  harness.admin = true;
+  harness.data = {
+    hosts: {
+      channels: [{ channel: 'dev', serverId: 'first' }],
+      devGateways: [
+        { id: 'a', serverId: 'first', name: 'First DEV', url: 'wss://first' },
+        { id: 'b', serverId: 'second', name: 'Second DEV', url: 'wss://second' },
+      ],
+    },
+  };
+  render(ProfileMenu);
+  const opener = screen.getByRole('button', { name: 'Account menu' });
+  await fireEvent.click(opener);
+  expect(await screen.findByRole('menuitem', { name: /First DEV.*Answering.*1.2.3/ })).toBeTruthy();
+  expect(screen.getByRole('menuitem', { name: /Second DEV.*Not answering/ })).toBeTruthy();
+  await assertPattern(screen.getByRole('menu'), 'menu', { opener });
 });

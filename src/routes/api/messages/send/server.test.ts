@@ -39,6 +39,7 @@ describe('POST /api/messages/send, the dock path (SC-06d)', () => {
       chatId: '+51911111111',
       text: 'hola',
       clientId: 'k1',
+      target: { orgId: undefined, gatewayId: undefined },
     });
     expect(sendFromPage).not.toHaveBeenCalled();
     expect(claimPageSend).not.toHaveBeenCalled();

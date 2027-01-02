@@ -6,6 +6,7 @@
   import type { Granted } from '$lib/permissions';
   import { goto, invalidate } from '$lib/navigation';
   import { page } from '$app/state';
+  import { displayedGatewayTarget } from '$lib/dev-gateway-selection';
   import * as m from '$lib/paraglide/messages';
   import { contactSourceLabel } from '$lib/components/crm/contact-source';
   import {
@@ -1414,6 +1415,7 @@
             rows={channelMsgs as never}
             contactId={c.id}
             channel={channelTab}
+            target={displayedGatewayTarget(page.data)}
             canSend={data.identities.some((i) => i.channel === channelTab)}
           />
         {:else}

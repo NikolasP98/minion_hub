@@ -1,4 +1,5 @@
 {
+  "gateway_target_reload": "La selección del servidor cambió. Vuelve a cargar la página e inténtalo de nuevo.",
   "$schema": "https://inlang.com/schema/inlang-message-format",
   "a11y0_alerts": "Alertas",
   "a11y0_chartDataTable": "Ver los datos del gráfico como tabla",
@@ -2895,6 +2896,12 @@
   "hosts_addServer": "Agregar servidor",
   "hosts_addTitle": "Agregar Host",
   "hosts_adding": "Agregando...",
+  "hosts_devPickUnavailable": "El servidor DEV seleccionado no está disponible",
+  "hosts_devNotAnswering": "No responde",
+  "hosts_devAnswering": "Responde · {version}",
+  "hosts_devVersionUnknown": "Versión desconocida",
+  "hosts_devChecking": "Comprobando el servidor…",
+  "hosts_devSelected": "Seleccionado",
   "hosts_buildChannel": "Canal de compilación",
   "hosts_cancel": "Cancelar",
   "hosts_channelStateNotMoved": "Las sesiones (vinculación de WhatsApp) permanecen en la instancia anterior — la conmutación restaura el servicio, no las sesiones.",

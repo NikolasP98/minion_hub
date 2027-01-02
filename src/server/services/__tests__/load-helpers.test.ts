@@ -21,7 +21,10 @@ const mockListOrgChannels = vi.fn<(orgId: string | null) => Promise<string[]>>()
 vi.mock('../gateway.pg.service', () => ({
   listGatewayHostsForUser: (profileId: string | null, isAdmin: boolean, orgId: string | null) =>
     mockListGatewayHostsForUser(profileId, isAdmin, orgId),
-  listOrgChannels: (orgId: string | null) => mockListOrgChannels(orgId),
+  getOrgGatewayInventory: async (orgId: string | null) => ({
+    channels: await mockListOrgChannels(orgId),
+    singleGateway: false,
+  }),
 }));
 vi.mock('../gateway-lease.service', () => ({
   resolveChannelEndpoint: vi.fn(async () => null),
@@ -78,6 +81,7 @@ describe('loadHostsForUser', () => {
     expect(result).toEqual({
       servers: [{ id: 's1', name: 'host-1' }],
       authoritative: true,
+      activeChannel: 'prd',
       orgAssignedHostId: null,
       channels: [],
       defaultChannel: null,
@@ -93,6 +97,7 @@ describe('loadHostsForUser', () => {
     expect(result).toEqual({
       servers: [],
       authoritative: true,
+      activeChannel: 'prd',
       orgAssignedHostId: null,
       channels: [],
       defaultChannel: null,

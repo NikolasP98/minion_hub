@@ -120,6 +120,7 @@ vi.mock('$server/services/user-preferences.service', () => ({
 }));
 vi.mock('$server/services/gateway.pg.service', () => ({
   isGatewayChannel: (channel: string) => ['prd', 'dev'].includes(channel),
+  listOrgChannels: async () => ['prd'],
 }));
 
 import { handle } from './hooks.server';
