@@ -8,12 +8,11 @@ import { MODULES, ACTIONS } from '$server/services/rbac.service';
 
 const PUBLISH_ADMIN_MESSAGE =
   'Publishing a tool is limited to platform admins. Save it without publish first. A platform admin can then publish it in the tool editor.';
-const EDIT_PUBLISHED_ADMIN_MESSAGE =
-  'This tool is published. Changing a published tool is limited to platform admins. A platform admin can change it in the tool editor.';
 
 const bodySchema = z.object({
   confirm: z.literal(true),
   id: z.string().min(1).max(200).optional(),
+  revision: z.string().min(1).max(200).optional(),
   name: z.string().min(1).max(200),
   description: z.string().max(2000).optional(),
   scriptLang: z.enum(['javascript', 'python', 'bash']),
@@ -35,9 +34,9 @@ function safeJsonObject(raw: unknown): Record<string, unknown> {
 
 /**
  * POST /api/gateway/actions/tool-save?agentId=personal-<uuid>[&orgId=]
- * Saves a custom tool draft. Requests to publish or change a published tool are refused.
+ * Saves a custom tool draft. Requests to publish are refused.
  *
- * Creates a draft when `id` is absent, otherwise updates an existing draft
+ * Creates a draft when `id` is absent, otherwise saves a draft of the existing tool
  * in the current organization (spec C14).
  * `permission` is merged into `executionConfig` (preserving any other keys
  * already stored there) since builtTools has no dedicated permission column
@@ -53,7 +52,6 @@ export const POST: RequestHandler = async ({ locals, url, request }) => {
 
   const envVars = b.envVars ? JSON.stringify(b.envVars) : undefined;
 
-  let toolId: string;
   if (!b.id) {
     const executionConfig = b.permission ? JSON.stringify({ permission: b.permission }) : undefined;
     const created = await createBuiltTool(ctx, {
@@ -64,30 +62,28 @@ export const POST: RequestHandler = async ({ locals, url, request }) => {
       envVars,
       executionConfig,
     });
-    toolId = created.id;
-  } else {
-    toolId = b.id;
-    const existing = await getBuiltTool(ctx, toolId);
-    if (!existing) throw error(404, 'tool not found');
-    if (existing.status === 'published') {
-      // Publishing a tool is a platform-admin action (owner decision, 29 December 2026).
-      throw error(403, EDIT_PUBLISHED_ADMIN_MESSAGE);
-    }
-    const executionConfig = b.permission
-      ? JSON.stringify({ ...safeJsonObject(existing.executionConfig), permission: b.permission })
-      : undefined;
-    await updateBuiltTool(ctx, toolId, {
-      authorizePublishedEdit: () => {
-        throw error(403, EDIT_PUBLISHED_ADMIN_MESSAGE);
-      },
+    return json({ ok: true, toolId: created.id, status: 'draft' });
+  }
+
+  const existing = await getBuiltTool(ctx, b.id);
+  if (!existing) throw error(404, 'Tool not found');
+  const executionConfig = b.permission
+    ? JSON.stringify({ ...safeJsonObject(existing.executionConfig), permission: b.permission })
+    : undefined;
+  const saved = await updateBuiltTool(
+    ctx,
+    b.id,
+    {
       name: b.name,
       scriptCode: b.scriptCode,
       scriptLang: b.scriptLang,
       ...(b.description !== undefined && { description: b.description }),
       ...(envVars !== undefined && { envVars }),
       ...(executionConfig !== undefined && { executionConfig }),
-    });
-  }
+    },
+    b.revision ?? existing.revision,
+  );
+  if (!saved) throw error(404, 'Tool not found');
 
-  return json({ ok: true, toolId, status: 'draft' });
+  return json({ ok: true, toolId: b.id, status: 'draft', revision: saved.revision });
 };

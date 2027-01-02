@@ -1,11 +1,11 @@
 import type { RequestHandler } from '@sveltejs/kit';
 import { json } from '@sveltejs/kit';
-import { eq, desc } from 'drizzle-orm';
 import { builtTools } from '@minion-stack/db/pg';
 import { cached, invalidateTags, keys, tags } from '@minion-stack/cache';
 import { newId } from '$server/db/utils';
 import { requireCoreCtx } from '$server/auth/core-ctx';
 import { requireOrgCapability } from '$server/services/rbac.service';
+import { listBuiltToolEditorViews } from '$server/services/builder.service';
 
 export const GET: RequestHandler = async ({ locals }) => {
   await requireOrgCapability(locals, 'tools', 'view');
@@ -16,12 +16,7 @@ export const GET: RequestHandler = async ({ locals }) => {
   const tools = await cached(
     keys.hub('builder', { t: ctx.tenantId, d: { resource: 'tools' } }),
     { ttl: '30m', tags: tags.tenantDomain(ctx.tenantId, 'builder') },
-    () =>
-      ctx.db
-        .select()
-        .from(builtTools)
-        .where(eq(builtTools.tenantId, ctx.tenantId))
-        .orderBy(desc(builtTools.updatedAt)),
+    () => listBuiltToolEditorViews(ctx),
   );
   return json({ tools });
 };

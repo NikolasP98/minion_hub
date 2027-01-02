@@ -38,7 +38,8 @@ export interface MatrixEntry {
     | 'release'
     | 'pulse'
     | 'doors'
-    | 'entitlements';
+    | 'entitlements'
+    | 'tools';
   readonly why: string;
 }
 
@@ -54,6 +55,12 @@ export const GATEWAY_SESSION_AUTHORITY_MATRIX: readonly MatrixEntry[] = ['a', 'b
 );
 
 export const MATRIX: readonly MatrixEntry[] = [
+  { id: 'tools.tool.published', domain: 'tools', why: 'Runtime retains published script content' },
+  {
+    id: 'tools.tool.draft',
+    domain: 'tools',
+    why: 'Editor loads separate revision and script content',
+  },
   ...['business', 'personal'].flatMap((kind) =>
     ['clinic', 'extras'].map((app) => ({
       id: `tenancy.org-app.${kind}.${app}`,

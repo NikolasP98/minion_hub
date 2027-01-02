@@ -858,9 +858,10 @@ describe('POST /api/gateway/actions/tool-save', () => {
     mockGetBuiltTool.mockResolvedValue({
       id: 'tool1',
       status: 'draft',
+      revision: 'before',
       executionConfig: JSON.stringify({ other: 'keep-me' }),
     });
-    mockUpdateBuiltTool.mockResolvedValue(undefined);
+    mockUpdateBuiltTool.mockResolvedValue({ revision: 'after', hasDraft: true });
     const res = await toolSavePOST(
       makeEvent('/api/gateway/actions/tool-save', {
         confirm: true,
@@ -873,21 +874,12 @@ describe('POST /api/gateway/actions/tool-save', () => {
     );
     expect(res.status).toBe(200);
     const body = (await res.json()) as { ok: boolean; toolId: string; status: string };
-    expect(body).toEqual({ ok: true, toolId: 'tool1', status: 'draft' });
+    expect(body).toEqual({ ok: true, toolId: 'tool1', status: 'draft', revision: 'after' });
     expect(mockCreateBuiltTool).not.toHaveBeenCalled();
     expect(mockUpdateBuiltTool).toHaveBeenCalledTimes(1);
-    const [, toolId, input] = mockUpdateBuiltTool.mock.calls[0] as [
-      unknown,
-      string,
-      { authorizePublishedEdit: () => void; executionConfig?: string },
-    ];
+    const [, toolId, input, revision] = mockUpdateBuiltTool.mock.calls[0];
     expect(toolId).toBe('tool1');
-    expect(input.authorizePublishedEdit).toThrow(
-      expect.objectContaining({
-        status: 403,
-        body: { message: expect.stringContaining('Changing a published tool') },
-      }),
-    );
+    expect(revision).toBe('before');
     expect(JSON.parse(input.executionConfig!)).toEqual({
       other: 'keep-me',
       permission: { module: 'projects', action: 'view' },
@@ -927,30 +919,60 @@ describe('POST /api/gateway/actions/tool-save', () => {
     expect(mockPublishBuiltTool).not.toHaveBeenCalled();
   });
 
-  it('directs agent changes to published tools to the tool editor', async () => {
+  it('saves a draft of a published tool with the requested revision', async () => {
     mockResolveAssistantPrincipal.mockResolvedValue({
       principalId: 'u1',
       orgId: 'org1',
       capabilities: makeCaps({ 'tools.manage': true }),
     });
-    mockGetBuiltTool.mockResolvedValue({ id: 'tool1', status: 'published' });
+    mockGetBuiltTool.mockResolvedValue({ id: 'tool1', status: 'published', revision: 'reviewed' });
+    mockUpdateBuiltTool.mockResolvedValue({ revision: 'after', hasDraft: true });
+
+    const response = await toolSavePOST(
+      makeEvent('/api/gateway/actions/tool-save', {
+        confirm: true,
+        id: 'tool1',
+        revision: 'reviewed',
+        name: 'My Tool v2',
+        scriptLang: 'javascript',
+        scriptCode: '// draft content',
+      }),
+    );
+    expect(await response.json()).toEqual({
+      ok: true,
+      toolId: 'tool1',
+      status: 'draft',
+      revision: 'after',
+    });
+    expect(mockUpdateBuiltTool).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ tenantId: 'org1' }),
+      'tool1',
+      { name: 'My Tool v2', scriptLang: 'javascript', scriptCode: '// draft content' },
+      'reviewed',
+    );
+    expect(mockCreateBuiltTool).not.toHaveBeenCalled();
+    expect(mockPublishBuiltTool).not.toHaveBeenCalled();
+  });
+
+  it('does not write when the requested tool is absent in the agent organization', async () => {
+    mockResolveAssistantPrincipal.mockResolvedValue({
+      principalId: 'u1',
+      orgId: 'org1',
+      capabilities: makeCaps({ 'tools.manage': true }),
+    });
+    mockGetBuiltTool.mockResolvedValue(null);
 
     await expect(
       toolSavePOST(
         makeEvent('/api/gateway/actions/tool-save', {
           confirm: true,
-          id: 'tool1',
-          name: 'My Tool v2',
+          id: 'foreign-tool',
+          name: 'Other tool',
           scriptLang: 'javascript',
-          scriptCode: 'console.log(2)',
+          scriptCode: '// draft content',
         }),
       ),
-    ).rejects.toMatchObject({
-      status: 403,
-      body: { message: expect.stringMatching(/Changing a published tool.*tool editor/) },
-    });
-    expect(mockCreateBuiltTool).not.toHaveBeenCalled();
+    ).rejects.toMatchObject({ status: 404 });
     expect(mockUpdateBuiltTool).not.toHaveBeenCalled();
-    expect(mockPublishBuiltTool).not.toHaveBeenCalled();
   });
 });

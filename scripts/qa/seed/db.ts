@@ -167,6 +167,8 @@ export const SEEDED_TABLES: readonly string[] = [
   'org_record_locks',
   'org_lock_events',
   'org_plans',
+  'built_tools',
+  'built_tool_drafts',
   'org_apps',
 ];
 

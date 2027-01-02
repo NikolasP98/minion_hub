@@ -46,41 +46,60 @@ describe('PUT /api/builder/tools/:id', () => {
     expect(mocks.publishBuiltTool).not.toHaveBeenCalled();
   });
 
-  it('lets a platform admin publish a tool', async () => {
-    const request = event('admin', { action: 'publish' });
-    const response = await PUT(request);
+  it('lets an organization tool manager save a draft of a published tool', async () => {
+    mocks.getBuiltTool.mockResolvedValue({ status: 'published', revision: 'reviewed' });
+    mocks.updateBuiltTool.mockResolvedValue({ revision: 'next', hasDraft: true });
+    const response = await PUT(event('user', { scriptCode: '// draft', revision: 'reviewed' }));
     expect(response.status).toBe(200);
-    expect(mocks.requireOrgCapability).toHaveBeenCalledWith(request.locals, 'tools', 'manage');
-    expect(mocks.publishBuiltTool).toHaveBeenCalledExactlyOnceWith(mocks.ctx, 'tool-1');
-  });
-
-  it('requires a platform admin to edit a published tool', async () => {
-    mocks.getBuiltTool.mockResolvedValue({ status: 'published' });
-    await expect(PUT(event('user', { name: 'Updated tool' }))).rejects.toMatchObject({
-      status: 403,
-    });
-    expect(mocks.updateBuiltTool).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    { role: 'user', status: 'draft' },
-    { role: 'admin', status: 'published' },
-  ] as const)('lets a $role with tools:manage edit a $status tool', async ({ role, status }) => {
-    mocks.getBuiltTool.mockResolvedValue({ status });
-    const response = await PUT(event(role, { name: 'Updated tool' }));
-    expect(response.status).toBe(200);
-    expect(mocks.updateBuiltTool).toHaveBeenCalledOnce();
-    const options = mocks.updateBuiltTool.mock.calls[0][2] as {
-      authorizePublishedEdit: () => void;
-    };
-    if (role === 'admin') expect(options.authorizePublishedEdit).not.toThrow();
-    else expect(options.authorizePublishedEdit).toThrow(expect.objectContaining({ status: 403 }));
+    expect(await response.json()).toMatchObject({ ok: true, revision: 'next', hasDraft: true });
+    expect(mocks.updateBuiltTool).toHaveBeenCalledExactlyOnceWith(
+      mocks.ctx,
+      'tool-1',
+      { scriptCode: '// draft' },
+      'reviewed',
+    );
     expect(mocks.publishBuiltTool).not.toHaveBeenCalled();
   });
 
+  it('lets a platform admin publish the reviewed revision', async () => {
+    mocks.publishBuiltTool.mockResolvedValue({ revision: 'published', hasDraft: false });
+    const request = event('admin', {
+      action: 'publish',
+      revision: 'reviewed',
+      scriptCode: '// ignored',
+    });
+    const response = await PUT(request);
+    expect(await response.json()).toEqual({ ok: true, revision: 'published', hasDraft: false });
+    expect(mocks.requireOrgCapability).toHaveBeenCalledWith(request.locals, 'tools', 'manage');
+    expect(mocks.publishBuiltTool).toHaveBeenCalledExactlyOnceWith(mocks.ctx, 'tool-1', 'reviewed');
+    expect(mocks.updateBuiltTool).not.toHaveBeenCalled();
+  });
+
+  it('requires a revision for draft saves and publication', async () => {
+    await expect(PUT(event('user', { name: 'Updated tool' }))).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(PUT(event('admin', { action: 'publish' }))).rejects.toMatchObject({ status: 400 });
+    expect(mocks.updateBuiltTool).not.toHaveBeenCalled();
+    expect(mocks.publishBuiltTool).not.toHaveBeenCalled();
+  });
+
+  it('denies staff without the tools manage right before writing', async () => {
+    mocks.requireOrgCapability.mockRejectedValue({ status: 403 });
+    await expect(
+      PUT(event('user', { revision: 'reviewed', name: 'Updated tool' })),
+    ).rejects.toMatchObject({ status: 403 });
+    expect(mocks.updateBuiltTool).not.toHaveBeenCalled();
+  });
+
   it('preserves the update response for an unknown tool', async () => {
-    mocks.getBuiltTool.mockResolvedValue(null);
-    const response = await PUT(event('user', { name: 'Updated tool' }));
-    expect(response.status).toBe(200);
+    const response = await PUT(event('user', { revision: 'reviewed', name: 'Updated tool' }));
+    expect(await response.json()).toEqual({ ok: true });
+  });
+
+  it('returns not found when the tool cannot be published in this tenant', async () => {
+    await expect(
+      PUT(event('admin', { action: 'publish', revision: 'reviewed' })),
+    ).rejects.toMatchObject({ status: 404 });
   });
 });

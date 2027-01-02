@@ -4,7 +4,10 @@ import {
   setChapterTools,
   setAgentBuiltSkills,
   updateBuiltTool,
+  publishBuiltTool,
 } from './builder.service';
+import { builtTools } from '@minion-stack/db/pg';
+import { builtToolDrafts } from '$server/db/pg-built-tool-drafts-schema';
 import { createMockDb } from '$server/test-utils/mock-db';
 
 beforeEach(() => {
@@ -221,55 +224,102 @@ describe('setAgentBuiltSkills', () => {
   });
 });
 
-describe('updateBuiltTool', () => {
-  it('locks a draft row and writes without requiring published-edit authorization', async () => {
-    const { db } = createMockDb();
-    const lockRow = vi.fn().mockResolvedValue([{ status: 'draft' }]);
+describe('custom tool revisions', () => {
+  const tool = {
+    id: 'tool-1',
+    status: 'published',
+    name: 'Live tool',
+    scriptCode: '// live',
+  };
+  const draft = { revision: 'reviewed', content: { name: 'Draft tool', scriptCode: '// draft' } };
+
+  it('locks the parent and saves the merged draft without updating the live row', async () => {
+    const { db, resolveSequence } = createMockDb();
+    resolveSequence([[draft]]);
+    const lockRow = vi.fn().mockResolvedValue([tool]);
     vi.mocked(db.select).mockReturnValueOnce({
       from: () => ({ where: () => ({ for: lockRow }) }),
     } as never);
-    const authorizePublishedEdit = vi.fn();
+    const upsert = vi.fn();
+    const values = vi.fn().mockReturnValue({ onConflictDoUpdate: upsert });
+    vi.mocked(db.insert).mockReturnValueOnce({ values } as never);
 
-    await updateBuiltTool({ db: db as never, tenantId: 't1' }, 'tool-1', {
-      name: 'Updated tool',
-      authorizePublishedEdit,
-    });
+    const result = await updateBuiltTool(
+      { db: db as never, tenantId: 't1' },
+      tool.id,
+      {
+        name: 'Revised draft',
+      },
+      'reviewed',
+    );
 
+    expect(result).toEqual({ revision: 'mock-id-00000001', hasDraft: true });
     expect(lockRow).toHaveBeenCalledExactlyOnceWith('update');
-    expect(authorizePublishedEdit).not.toHaveBeenCalled();
-    expect(db.update).toHaveBeenCalledOnce();
+    expect(db.update).not.toHaveBeenCalled();
+    expect(db.insert).toHaveBeenCalledExactlyOnceWith(builtToolDrafts);
+    expect(values).toHaveBeenCalledExactlyOnceWith({
+      toolId: tool.id,
+      revision: result?.revision,
+      content: { name: 'Revised draft', scriptCode: '// draft' },
+    });
+    expect(upsert).toHaveBeenCalledOnce();
   });
 
-  it('ignores an unknown tool without authorizing or writing an edit', async () => {
+  it('does not write a draft when the tool is outside the tenant or missing', async () => {
     const { db, resolveSequence } = createMockDb();
     resolveSequence([[]]);
-    const authorizePublishedEdit = vi.fn();
 
     await expect(
-      updateBuiltTool({ db: db as never, tenantId: 't1' }, 'missing-tool', {
-        name: 'Updated tool',
-        authorizePublishedEdit,
-      }),
+      updateBuiltTool(
+        { db: db as never, tenantId: 't1' },
+        'missing-tool',
+        {
+          name: 'Updated tool',
+        },
+        'reviewed',
+      ),
     ).resolves.toBeUndefined();
-    expect(authorizePublishedEdit).not.toHaveBeenCalled();
+    expect(db.insert).not.toHaveBeenCalled();
     expect(db.update).not.toHaveBeenCalled();
   });
 
-  it('checks published-edit authorization before writing a published tool', async () => {
+  it.each(['save', 'publish'] as const)('refuses a stale %s with no writes', async (action) => {
     const { db, resolveSequence } = createMockDb();
-    resolveSequence([[{ status: 'published' }]]);
-    const denied = new Error('Published edit denied');
-    const authorizePublishedEdit = vi.fn(() => {
-      throw denied;
-    });
+    resolveSequence([[tool], [draft]]);
+    const ctx = { db: db as never, tenantId: 't1' };
+    const write =
+      action === 'save'
+        ? updateBuiltTool(ctx, tool.id, { scriptCode: '// stale' }, 'stale')
+        : publishBuiltTool(ctx, tool.id, 'stale');
+
+    await expect(write).rejects.toMatchObject({ status: 409 });
+    expect(db.insert).not.toHaveBeenCalled();
+    expect(db.update).not.toHaveBeenCalled();
+  });
+
+  it('publishes the stored revision and advances the token with no draft content', async () => {
+    const { db, resolveSequence } = createMockDb();
+    resolveSequence([[tool], [draft]]);
+    const set = vi.fn().mockReturnValue({ where: vi.fn() });
+    vi.mocked(db.update).mockReturnValueOnce({ set } as never);
+    const values = vi.fn().mockReturnValue({ onConflictDoUpdate: vi.fn() });
+    vi.mocked(db.insert).mockReturnValueOnce({ values } as never);
 
     await expect(
-      updateBuiltTool({ db: db as never, tenantId: 't1' }, 'tool-1', {
-        name: 'Updated tool',
-        authorizePublishedEdit,
-      }),
-    ).rejects.toBe(denied);
-    expect(authorizePublishedEdit).toHaveBeenCalledOnce();
-    expect(db.update).not.toHaveBeenCalled();
+      publishBuiltTool({ db: db as never, tenantId: 't1' }, tool.id, 'reviewed'),
+    ).resolves.toEqual({ revision: 'mock-id-00000001', hasDraft: false });
+
+    expect(db.update).toHaveBeenCalledExactlyOnceWith(builtTools);
+    expect(set).toHaveBeenCalledExactlyOnceWith({
+      ...draft.content,
+      status: 'published',
+      publishedAt: expect.any(Date),
+      updatedAt: expect.any(Date),
+    });
+    expect(values).toHaveBeenCalledExactlyOnceWith({
+      toolId: tool.id,
+      revision: 'mock-id-00000001',
+      content: null,
+    });
   });
 });

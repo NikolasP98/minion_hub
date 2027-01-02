@@ -666,7 +666,7 @@ describe('apiWriteCapability — central hooks write guard mapping', () => {
     });
     expect(apiWriteCapability('/api/builder/tools/t1', 'PUT')).toEqual({
       module: 'tools',
-      action: 'edit',
+      action: 'manage',
     });
   });
   test('anonymous public booking is excluded', () => {

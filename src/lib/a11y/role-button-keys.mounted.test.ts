@@ -436,7 +436,7 @@ describe('HC-027 role="button" keyboard contract', () => {
       defaultCode: {},
       envVars: [{ key: 'A', value: '1', revealed: false }],
       envVarsExpanded: true,
-      isAdmin: true,
+      canEdit: true,
       variablesData: { system: [{ key: 'now', description: 'd' }], module: [], database: [] },
       schemaCatalog: null,
       onCodeChange: () => {},
