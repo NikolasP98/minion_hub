@@ -1068,6 +1068,16 @@ export function apiWriteCapability(
       ))
   )
     return { module: 'scheduling', action: 'create', anyOf: [{ module: 'pos', action: 'create' }] };
+  // My Work holds records of three areas; the route requires edit on the record's own area.
+  if (method === 'PATCH' && pathname === '/api/work/reassign')
+    return {
+      module: 'crm',
+      action: 'edit',
+      anyOf: [
+        { module: 'support', action: 'edit' },
+        { module: 'sales', action: 'edit' },
+      ],
+    };
   if (method === 'POST') {
     const readEndpoint = READ_POST_ENDPOINTS.find(([pattern]) => pattern.test(pathname));
     if (readEndpoint) return { module: readEndpoint[1], action: 'view' };
