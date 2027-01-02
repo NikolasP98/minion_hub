@@ -14,6 +14,7 @@ vi.mock('$server/services/finance-sync-jobs.service', () => ({
   enqueueJob: (...a: unknown[]) => enqueueJob(...a),
   getJobById: (...a: unknown[]) => getJobById(...a),
 }));
+vi.mock('$server/services/finance-availability', () => ({ isSusiiEnabled: async () => true }));
 vi.mock('$server/services/finance-sync.service', () => ({
   advanceJob: (...a: unknown[]) => advanceJob(...a),
 }));
@@ -117,4 +118,92 @@ describe('GET /api/finances/sync/daily — factory monitor webhook', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(gatewayCall).not.toHaveBeenCalled();
   });
+});
+
+it('queues every source and completes the unaffected SUNAT import before a hanging Susii pull', async () => {
+  listEnabledSources.mockResolvedValue([
+    { orgId: 'susii-organization', provider: 'susii' },
+    { orgId: 'sunat-organization', provider: 'sunat-sire' },
+  ]);
+  enqueueJob.mockImplementation(async (ctx, provider) => ({ id: `${ctx.tenantId}:${provider}` }));
+  getJobById.mockResolvedValue({ status: 'succeeded' });
+  let releaseSusii!: () => void;
+  const hanging = new Promise<void>((resolve) => {
+    releaseSusii = resolve;
+  });
+  let reachedSusii!: () => void;
+  const startedSusii = new Promise<void>((resolve) => {
+    reachedSusii = resolve;
+  });
+  advanceJob.mockImplementation(async (_ctx, jobId) => {
+    if (jobId === 'susii-organization:susii') {
+      reachedSusii();
+      await hanging;
+    }
+  });
+
+  const run = GET(req());
+  try {
+    await startedSusii;
+    expect(enqueueJob).toHaveBeenCalledTimes(2);
+    expect(getJobById).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: 'sunat-organization' }),
+      'sunat-organization:sunat-sire',
+    );
+    expect(advanceJob.mock.invocationCallOrder[0]).toBeGreaterThan(
+      enqueueJob.mock.invocationCallOrder[1]!,
+    );
+  } finally {
+    releaseSusii();
+    await run;
+  }
+});
+
+it('alerts for a failed SUNAT import before a hanging Susii pull and defers queue failures', async () => {
+  testEnv.FINANCE_ALERT_TO = '#finance';
+  testEnv.FINANCE_ALERT_CHANNEL = 'fixture';
+  listEnabledSources.mockResolvedValue([
+    { orgId: 'queue-failure', provider: 'susii' },
+    { orgId: 'sunat-first', provider: 'sunat-sire' },
+    { orgId: 'susii-last', provider: 'susii' },
+  ]);
+  enqueueJob
+    .mockRejectedValueOnce(new Error('fixture queue failure'))
+    .mockResolvedValueOnce({ id: 'sunat-job' })
+    .mockResolvedValueOnce({ id: 'susii-job' });
+  getJobById
+    .mockResolvedValueOnce({ status: 'failed', error: 'fixture SUNAT failure' })
+    .mockResolvedValueOnce({ status: 'succeeded' });
+  let releaseSusii!: () => void;
+  const hanging = new Promise<void>((resolve) => {
+    releaseSusii = resolve;
+  });
+  let reachedSusii!: () => void;
+  const startedSusii = new Promise<void>((resolve) => {
+    reachedSusii = resolve;
+  });
+  advanceJob.mockImplementation(async (_ctx, jobId) => {
+    if (jobId === 'susii-job') {
+      reachedSusii();
+      await hanging;
+    }
+  });
+
+  const run = GET(req());
+  try {
+    await startedSusii;
+    expect(gatewayCall).toHaveBeenCalledExactlyOnceWith(
+      'channels.send',
+      expect.objectContaining({ text: expect.stringContaining('fixture SUNAT failure') }),
+    );
+  } finally {
+    releaseSusii();
+    await run;
+  }
+  expect(await (await run).json()).toEqual({ started: 1, failed: 2 });
+  expect(gatewayCall).toHaveBeenNthCalledWith(
+    2,
+    'channels.send',
+    expect.objectContaining({ text: expect.stringContaining('fixture queue failure') }),
+  );
 });

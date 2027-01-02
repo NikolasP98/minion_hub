@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import { invalidate } from '$app/navigation';
-import { MEMBER_SESSIONS_NOT_ENDED } from '$lib/api/member-access';
+import { MEMBER_ROLE_NEEDED, MEMBER_SESSIONS_NOT_ENDED } from '$lib/api/member-access';
 import MemberAccessControls from './MemberAccessControls.svelte';
 
 vi.mock('$app/navigation', () => ({ invalidate: vi.fn() }));
@@ -45,4 +45,30 @@ it('keeps the saved role removal visible and shows the session error', async () 
   await waitFor(() => expect(onError).toHaveBeenCalledWith(message));
   expect(onChange.mock.calls).toEqual([[[]]]);
   expect(invalidate).toHaveBeenCalledWith('settings:team');
+});
+
+it('puts a refused role back and says to give another role first', async () => {
+  const message = 'Give this person another role first, then remove this one.';
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValue(Response.json({ code: MEMBER_ROLE_NEEDED, message }, { status: 400 })),
+  );
+  const onChange = vi.fn();
+  const onError = vi.fn();
+  const view = render(MemberAccessControls, {
+    userId: 'member',
+    platformRole: 'user',
+    memberRoles: ['owner'],
+    rbacRoles: [{ key: 'owner', name: 'Owner', rank: 100, description: null }],
+    ownerCount: 2,
+    onChange,
+    onError,
+  });
+
+  await fireEvent.click(view.getByRole('button', { name: 'Remove Owner' }));
+
+  await waitFor(() => expect(onError).toHaveBeenCalledWith(message));
+  expect(onChange.mock.calls).toEqual([[[]], [['owner']]]);
 });

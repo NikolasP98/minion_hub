@@ -67,6 +67,8 @@ export const ticketData = {
       metadata: null,
     },
   ],
+  creditPaymentIds: [],
+  usedCreditIds: [],
   emissions: [
     {
       id: 'e-1',
@@ -82,8 +84,8 @@ export const ticketData = {
   shiftStatus: 'open',
   periodLocked: false,
   methods: [
-    { id: 'cash', label: 'Efectivo' },
-    { id: 'card', label: 'Tarjeta' },
+    { id: 'cash', label: 'Efectivo', storeCredit: false },
+    { id: 'card', label: 'Tarjeta', storeCredit: false },
   ],
   emissionMode: 'shadow',
   voidedByName: null,
@@ -91,10 +93,12 @@ export const ticketData = {
     windowDays: 7,
     lastDay: '2026-09-17',
     tooOld: false,
+    inFuture: false,
     taxDocument: null,
     money: [{ method: 'cash', label: 'Efectivo', amount: 329, drawer: true }],
     creditUsed: 0,
-    creditMismatch: false,
+    moneyOutside: null,
+    paymentsRevision: 'r1',
     appointments: [],
   },
 } as unknown as TicketData;

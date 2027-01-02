@@ -25,5 +25,11 @@
       "schedule": "0 9 * * *"
     }
   ],
-  "ignoreCommand": "bash scripts/vercel-ignore-build.sh"
+  "ignoreCommand": "bash scripts/vercel-ignore-build.sh",
+  "git": {
+    "deploymentEnabled": {
+      "feat/item129-dev-copy-refusal-alert": false,
+      "fix/google-identity-only-1373": false
+    }
+  }
 }

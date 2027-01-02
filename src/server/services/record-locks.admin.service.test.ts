@@ -2,6 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   role: 'owner' as string | null,
+  snapshot() {
+    const held = this.role ? [this.role] : [];
+    return { roleModel: 'legacy', membershipRole: 'member', roles: held, realRoles: held };
+  },
   authority: null as Error | null,
   selects: [] as unknown[][],
   executes: [] as unknown[][],
@@ -24,14 +28,15 @@ vi.mock('$server/db/pg-client', () => ({
     transaction: (fn: (tx: unknown) => unknown) => fn({ execute: async () => [] }),
   }),
 }));
-vi.mock('./rbac.service', () => ({
+vi.mock('./rbac.service', async (original) => ({
+  ...(await original<typeof import('./rbac.service')>()),
   resolveFreshOperatorCapabilitiesForWriteInTransaction: async () => {
     if (h.authority) throw h.authority;
-    return { membershipRole: h.role };
+    return h.snapshot();
   },
   resolveFreshCapabilitiesReadOnlyInTransaction: async () => {
     if (h.authority) throw h.authority;
-    return { membershipRole: h.role };
+    return h.snapshot();
   },
 }));
 

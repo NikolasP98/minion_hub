@@ -24,6 +24,7 @@ vi.mock('$server/db/with-org-core', () => ({
     }),
 }));
 import { assistantProductRanking } from './assistant-product-ranking.service';
+import { topProducts } from './finance.service';
 
 const pg = new PGlite();
 const ctx = { db: drizzle(pg) as unknown as CoreCtx['db'], tenantId: 'fixture-org' };
@@ -164,4 +165,31 @@ describe('assistant product rankings execute the requested metric before the cap
       unidentifiedLineCount: 2,
     });
   });
+});
+
+it('selects available ranking metrics according to viewer permissions', async () => {
+  await line('configured-product', 2, 123.45);
+  const revenue = await assistantProductRanking(ctx, period, {
+    metric: 'revenue',
+    limit: 10,
+    allowCost: false,
+  });
+  expect(revenue).toMatchObject({ status: 'unavailable', groups: [] });
+  const quantity = await assistantProductRanking(ctx, period, {
+    metric: 'quantity',
+    limit: 10,
+    allowCost: false,
+  });
+  expect(quantity.groups[0].rows[0].value).toBe(2);
+});
+
+it('orders the Finance quantity projection by quantity', async () => {
+  await line('revenue-winner', 1, 123.45);
+  await line('quantity-winner', 5, 12.34);
+  expect(await topProducts(ctx, period, { limit: 1 })).toMatchObject([
+    { productId: 'revenue-winner', revenue: 123.45, qty: 1 },
+  ]);
+  expect(await topProducts(ctx, period, { limit: 1, quantityOnly: true })).toMatchObject([
+    { productId: 'quantity-winner', revenue: 0, qty: 5 },
+  ]);
 });

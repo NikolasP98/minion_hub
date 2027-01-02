@@ -20,6 +20,7 @@ import {
   stkAccruals,
   stkBins,
   stkConsumption,
+  stkEntryLines,
   stkItemComponents,
   stkItems,
   stkWarehouses,
@@ -44,8 +45,21 @@ import { settleCheckpointBookingAccruals } from './stock-booking-settlement';
 import { operationalIssueValues, totalOperationalIssue } from './stock-cost-operational';
 import { memoRequest } from '$server/db/request-memo';
 import { isLiveBookingStatus } from '$lib/components/scheduling/booking-lifecycle';
-import { liveSaleMarkInTx, type SaleStockMark } from './pos/sale-appointments';
+import { liveSaleMarkInTx, type SalePartItem, type SaleStockMark } from './pos/sale-appointments';
 import { defaultWarehouseInTx } from './stock-low';
+import {
+  addBookingShortageInTx,
+  coverShortLinesInTx,
+  flagBookingShortageInTx,
+  publicShortageItems,
+  readBookingStockMarksInTx,
+  shortageItemsInTx,
+  shortageMessage,
+  stockShortfallsInTx,
+  type BookingShortage,
+  type BookingStockWarning,
+  type StockShortfallLine,
+} from './stock-shortage';
 import {
   readBookingStockWorkInTx,
   settleStockWorkInTx,
@@ -56,6 +70,7 @@ import {
   assertStockWriteGuard,
   buildServiceIssuePreview,
   createServiceIssueInTx,
+  deleteDraftEntryInTx,
   findEntryBySourceInTx,
   lockStockWrite,
   submitEntryInTx,
@@ -290,7 +305,8 @@ export async function planBookingAccrualSnapshotInTx(
   return planAccrualRows(tx, ctx.tenantId, input, false);
 }
 
-async function planAccrualRows(
+/** Read-only: the reservation `input` would write. */
+export async function planAccrualRows(
   tx: CoreTx,
   orgId: string,
   input: AccrueInput,
@@ -703,15 +719,10 @@ export async function buildAccrualPreview(
 export interface RealizeResult {
   entry: StkEntry | null;
   realized: number;
-  /** Set when the issue could not POST (negative_stock etc). The draft entry
-   *  stands; accruals stay open; re-calling realizeAccruals retries it. */
-  stockWarning: {
-    code: string;
-    message: string;
-    draftEntryId?: string;
-    /** Facts for the client's own message (negative_stock: item, onHand, requested). */
-    detail?: StockError['details'];
-  } | null;
+  /** With `items` and no `draft`: the appointment was short, what was left is posted (`entry`, null
+   *  when nothing was) and the rest is flagged on it. Otherwise the issue could not POST: an older
+   *  draft stands (`draft`), accruals stay open and re-calling realizeAccruals retries it. */
+  stockWarning: BookingStockWarning | null;
   /** Spec 133: the appointment's supplies already left with this sale, so nothing was issued. */
   issuedAtSale?: SaleStockMark;
 }
@@ -730,15 +741,36 @@ export function bookingIssuedAtSale(
  * consumption back. A live one reserves again (its released rows reopen, or
  * its recipe accrues); a completed one issues once now. One that already
  * issued its own (`twice`) gets nothing more. Cancelled ones stay released.
+ * When the sale had carried only a part, a completed one already issued or
+ * flagged the rest: the part that came back is flagged on it too.
  */
 export async function restoreAfterSaleVoid(
   ctx: CoreCtx,
-  bookings: { id: string; status: string; productId: string | null; twice: boolean }[],
+  bookings: {
+    id: string;
+    status: string;
+    productId: string | null;
+    twice: boolean;
+    part?: SalePartItem[] | null;
+  }[],
   actor: Actor,
 ): Promise<void> {
   for (const b of bookings) {
     if (b.twice || !b.productId || ['cancelled', 'rejected', 'no_show'].includes(b.status))
       continue;
+    const { part } = b;
+    if (part && b.status === 'completed') {
+      await withOrgCore(ctx, async (tx) => {
+        await lockStockWrite(tx, ctx);
+        const [now] = await tx
+          .select({ status: schedBookings.status })
+          .from(schedBookings)
+          .where(and(eq(schedBookings.orgId, ctx.tenantId), eq(schedBookings.id, b.id)))
+          .for('update');
+        if (now?.status === 'completed') await addBookingShortageInTx(tx, ctx.tenantId, b.id, part);
+      });
+      continue;
+    }
     const reopened = await withOrgCore(ctx, async (tx) => {
       await lockStockWrite(tx, ctx);
       return tx
@@ -799,13 +831,14 @@ export interface RealizeInput {
   /** Only retry an existing draft/stamp a submitted entry; never create an issue
    *  or release (a bare status write confirmed no consumption). */
   resumeOnly?: boolean;
-  /** All-or-nothing visit: only a shortage may leave a draft + `stockWarning`, any other `StockError` is thrown. */
+  /** All or nothing: a shortage may leave a `stockWarning`, any other `StockError` is thrown. */
   refuse?: boolean;
 }
 
 /**
  * Completion path — a small idempotent state machine:
  *   no entry yet   → create draft issue (source-stamped) from lines/accruals
+ *   a new booking issue is short → post what is left, flag the rest, never retry it
  *   entry is draft → (re)try submitEntry; negative_stock → return stockWarning
  *   entry submitted→ stamp actuals from its ledger rows onto the open accruals
  * Accrued items missing from the final issue are released (superseded); items
@@ -855,12 +888,26 @@ export async function realizeAccrualsInTx(
       return { entry: null, realized: 0, stockWarning: null, issuedAtSale };
     }
   }
+  const { shortage: flagged, cancelled } =
+    input.source === 'booking'
+      ? await readBookingStockMarksInTx(tx, ctx.tenantId, input.sourceId)
+      : { shortage: null, cancelled: null };
+  // Nothing was left at the completion, or its entry was cancelled since: nothing leaves for it now.
+  if (!entry && (flagged || cancelled)) {
+    if (open.length) await releaseAccrualsInTx(tx, ctx, input.source, input.sourceId);
+    return { entry: null, realized: 0, stockWarning: shortageWarning(flagged) };
+  }
   if (!entry && input.resumeOnly) return { entry: null, realized: 0, stockWarning: null };
   // explicit [] = "confirmed nothing used": release, book nothing (null = realize as-is)
   if (!entry && Array.isArray(input.lines) && input.lines.length === 0) {
     await releaseAccrualsInTx(tx, ctx, input.source, input.sourceId);
     return { entry: null, realized: 0, stockWarning: null };
   }
+  /** Only for the issue made here: an older draft posts in full or stays. */
+  let issueAnew: ((rest: CreateIssueFromInvoiceLine[]) => Promise<StkEntry>) | null = null;
+  let requestedLines: CreateIssueFromInvoiceLine[] = [];
+  let issueWarehouse = '';
+  let shortage: BookingShortage | null = flagged;
   if (!entry) {
     const lines: CreateIssueFromInvoiceLine[] = input.lines?.length
       ? input.lines
@@ -875,18 +922,25 @@ export async function realizeAccrualsInTx(
     const warehouseId =
       input.warehouseId ?? open[0]?.warehouseId ?? (await defaultWarehouseInTx(tx, ctx.tenantId));
     if (!warehouseId) throw new StockError('no warehouse configured', 'no_warehouse');
-    try {
-      entry = await createServiceIssueInTx(tx, ctx, guard, {
+    const issue = (issueLines: CreateIssueFromInvoiceLine[]) =>
+      createServiceIssueInTx(tx, ctx, guard, {
         finProductId,
         quantity: 1,
         warehouseId,
         partyId: input.partyId ?? null,
         note: input.note ?? null,
-        lines,
+        lines: issueLines,
         actor: input.actor,
         source: input.source,
         sourceId: input.sourceId,
       });
+    if (input.source === 'booking') {
+      issueAnew = issue;
+      requestedLines = lines;
+      issueWarehouse = warehouseId;
+    }
+    try {
+      entry = await issue(lines);
     } catch (e) {
       if (e instanceof StockError && !input.refuse) {
         // Race (duplicate_source) or stale product — degrade like the submit
@@ -900,26 +954,60 @@ export async function realizeAccrualsInTx(
   if (entry.status === 'draft') {
     // ponytail: a draft left by an earlier failed attempt posts as-is; retry
     // lines don't rewrite it (adjust the draft in Stock → Entries if needed).
-    try {
-      entry = (
-        await submitEntryInTx(tx, ctx, guard, entry.id, input.actor, {
+    const submit = async (draft: StkEntry) =>
+      (
+        await submitEntryInTx(tx, ctx, guard, draft.id, input.actor, {
           expectedCheckpointItems: input.expectedCheckpointItems,
         })
       ).entry;
+    let refused: StockError | null = null;
+    try {
+      entry = await submit(entry);
     } catch (e) {
-      if (e instanceof StockError && (!input.refuse || e.code === 'negative_stock')) {
-        return {
-          entry,
-          realized: 0,
-          stockWarning: {
-            code: e.code,
-            message: e.message,
-            draftEntryId: entry.id,
-            detail: e.details,
-          },
-        };
+      if (!(e instanceof StockError) || (input.refuse && e.code !== 'negative_stock')) throw e;
+      refused = e;
+    }
+    if (refused && issueAnew && refused.code === 'negative_stock') {
+      const covered = await coverShortLinesInTx(
+        tx,
+        ctx.tenantId,
+        requestedLines,
+        issueWarehouse,
+        await countedItemsInTx(tx, ctx.tenantId, input.sourceId, requestedLines, issueWarehouse),
+      );
+      if (!covered.shortfalls.length) throw refused;
+      // The refusal came before any ledger write, so the full draft is simply replaced. A failure
+      // from here on is thrown: the flag may only say what really left.
+      await deleteDraftEntryInTx(tx, ctx, guard, entry.id);
+      const rest = covered.lines.length ? await submit(await issueAnew(covered.lines)) : null;
+      shortage = await flagBookingShortageInTx(
+        tx,
+        ctx.tenantId,
+        input.sourceId,
+        covered.shortfalls,
+      );
+      if (!rest) {
+        await releaseAccrualsInTx(tx, ctx, input.source, input.sourceId);
+        return { entry: null, realized: 0, stockWarning: shortageWarning(shortage) };
       }
-      throw e;
+      entry = rest;
+    } else if (refused) {
+      const items =
+        refused.code === 'negative_stock' && input.source === 'booking'
+          ? await draftShortageInTx(tx, ctx.tenantId, input.sourceId, entry.id)
+          : [];
+      return {
+        entry,
+        realized: 0,
+        stockWarning: {
+          code: refused.code,
+          message: items.length ? shortageMessage(items) : refused.message,
+          draftEntryId: entry.id,
+          detail: refused.details,
+          ...(items.length ? { items } : {}),
+          draft: true,
+        },
+      };
     }
   }
 
@@ -928,7 +1016,7 @@ export async function realizeAccrualsInTx(
     return {
       entry,
       realized: await settleCheckpointBookingAccruals(tx, ctx.tenantId, input.sourceId, entryId),
-      stockWarning: null,
+      stockWarning: shortageWarning(shortage),
     };
   const realized = await (async () => {
     const ledger = await operationalIssueValues(tx, ctx.tenantId, entryId);
@@ -958,7 +1046,59 @@ export async function realizeAccrualsInTx(
     }
     return n;
   })();
-  return { entry, realized, stockWarning: null };
+  return { entry, realized, stockWarning: shortageWarning(shortage) };
+}
+
+/** What the person is told: per item what was needed, left, deducted and missing. Null once closed. */
+function shortageWarning(shortage: BookingShortage | null): RealizeResult['stockWarning'] {
+  if (!shortage || shortage.closedAt) return null;
+  const items = publicShortageItems(shortage.items);
+  return { code: 'negative_stock', message: shortageMessage(items), items };
+}
+
+/** What an older draft that still cannot post is short of; none of it left. */
+async function draftShortageInTx(tx: CoreTx, orgId: string, bookingId: string, entryId: string) {
+  const lines = (
+    await tx
+      .select({
+        itemId: stkEntryLines.itemId,
+        qty: stkEntryLines.qty,
+        warehouseId: stkEntryLines.fromWarehouseId,
+      })
+      .from(stkEntryLines)
+      .where(and(eq(stkEntryLines.orgId, orgId), eq(stkEntryLines.entryId, entryId)))
+      // The order it posts in.
+      .orderBy(asc(stkEntryLines.lineNo))
+  ).map((l) => ({ ...l, qty: Number(l.qty) }));
+  const short: StockShortfallLine[] = [];
+  for (const warehouseId of new Set(lines.map((l) => l.warehouseId))) {
+    if (!warehouseId) continue;
+    const here = lines.filter((l) => l.warehouseId === warehouseId);
+    const counted = await countedItemsInTx(tx, orgId, bookingId, here, warehouseId);
+    const missing = await stockShortfallsInTx(tx, orgId, here, warehouseId, true);
+    short.push(...missing.filter((s) => !counted.has(s.itemId)));
+  }
+  return short.length ? publicShortageItems(await shortageItemsInTx(tx, orgId, short)) : [];
+}
+
+/** Items a stock count after the appointment already settled: their issue moves nothing. */
+async function countedItemsInTx(
+  tx: CoreTx,
+  orgId: string,
+  bookingId: string,
+  lines: readonly { itemId: string }[],
+  warehouseId: string,
+): Promise<Set<string>> {
+  if (!stockCheckpointsEnabled(orgId)) return new Set();
+  const booking = await checkpointBookingFacts(tx, orgId, bookingId);
+  if (!booking) return new Set();
+  const covered = await checkpointsForBins(
+    tx,
+    orgId,
+    lines.map((l) => binKey(l.itemId, warehouseId)),
+    booking.startTime,
+  );
+  return new Set([...covered.values()].map((c) => c.itemId));
 }
 
 export interface AccrualListRow extends StkAccrual {

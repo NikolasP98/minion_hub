@@ -50,10 +50,11 @@ vi.mock('$server/services/booking-completion.service', () => ({
 const { StockError } = await import('$server/services/stock.service');
 const { GET, POST } = await import('./+server');
 
-const event = (method: 'GET' | 'POST', body?: unknown) =>
+const event = (method: 'GET' | 'POST', body?: unknown, query = '') =>
   ({
     locals: { user: { id: 'u1' } },
     params: { id: 'b1' },
+    url: new URL(`http://x/complete${query}`),
     request: new Request('http://x', {
       method,
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -72,11 +73,15 @@ describe('GET /api/scheduling/bookings/[id]/complete', () => {
     const res = await GET(event('GET'));
     expect(res.status).toBe(200);
     expect(res.headers.get('cache-control')).toBe('no-store');
-    expect(h.previewCompletion).toHaveBeenCalledWith(expect.anything(), 'b1', { stockRows: true });
+    expect(h.previewCompletion).toHaveBeenCalledWith(expect.anything(), 'b1', {
+      stockRows: true,
+      after: [],
+    });
     h.stockView = false;
-    await GET(event('GET'));
+    await GET(event('GET', undefined, '?after=b2,b3'));
     expect(h.previewCompletion).toHaveBeenLastCalledWith(expect.anything(), 'b1', {
       stockRows: false,
+      after: ['b2', 'b3'],
     });
   });
 
@@ -156,6 +161,39 @@ describe('POST /api/scheduling/bookings/[id]/complete', () => {
     });
   });
 
+  it('without stock access a short service says only what was left, never codes, ids or costs', async () => {
+    const items = [{ itemName: 'S', unit: 'mL', needed: 3, left: 2, deducted: 2, missing: 1 }];
+    const flagged = { code: 'negative_stock', message: 'S: needs 3 mL, 2 mL left', items };
+    const draft = {
+      code: 'negative_stock',
+      message: 'S: needs 3 mL, 2 mL left',
+      items,
+      draft: true,
+      draftEntryId: 'e1',
+      detail: { itemId: 'i1', item: 'S', onHand: 2, requested: 3 },
+    };
+    const done = { entry: { id: 'e9', valuation: 77 }, realized: 1 };
+    h.completeBookings.mockResolvedValue([
+      { ...done, stockWarning: flagged },
+      { ...done, stockWarning: draft },
+    ]);
+    h.stockView = false;
+    const services = ids.map((bookingId) => ({ bookingId, completionRevision: 'c1.x' }));
+    const { message } = flagged;
+    const seen = [
+      { bookingId: ids[0], message, items },
+      { bookingId: ids[1], message, items, draft: true },
+    ];
+    expect(await (await visit(services)).json()).toEqual({
+      ok: true,
+      stockWarning: seen[0],
+      stockWarnings: seen,
+    });
+    h.stockView = true;
+    const full = await (await visit(services)).json();
+    expect(full).toMatchObject({ entryId: 'e9', stockWarnings: [flagged, draft] });
+  });
+
   it('a blocked visit names the service, with the stock reason only for a stock reader', async () => {
     h.completeBookings.mockRejectedValue(
       new FakeVisitRefusedError(
@@ -164,15 +202,12 @@ describe('POST /api/scheduling/bookings/[id]/complete', () => {
       ),
     );
     const services = ids.map((bookingId) => ({ bookingId, completionRevision: 'c1.x' }));
-    const refusal = {
-      error: 'completion_blocked',
-      bookingId: ids[1],
-      reason: 'warehouse_archived',
-    };
+    const refusal = { error: 'completion_blocked', bookingId: ids[1] };
     const shown = await visit(services);
     expect(shown.status).toBe(409);
     expect(await shown.json()).toEqual({
       ...refusal,
+      reason: 'warehouse_archived',
       message: 'the warehouse is archived',
     });
     h.stockView = false;

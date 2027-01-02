@@ -65,6 +65,8 @@ interface SellSessionOptions {
   storage: () => SellChargeStorage | null;
   fetchAccount?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   restoreFailureMessage: () => string;
+  /** The account was read, but a saved instalment no longer fits it: the sale may be recorded. */
+  planChangedMessage: () => string;
   persistenceFailureMessage: () => string;
   onScopeChanged?: () => void;
 }
@@ -128,7 +130,14 @@ export function sellPlanInstalmentLine(plan: SellAccount['plans'][number]): Cart
     stockQty: null,
     hasMapping: false,
   };
-  return { sellable, qty: 1, unitPrice: amount, discount: 0, planId: plan.plan.id };
+  return {
+    sellable,
+    qty: 1,
+    unitPrice: amount,
+    discount: 0,
+    planId: plan.plan.id,
+    planRemaining: plan.remaining,
+  };
 }
 
 /**
@@ -358,12 +367,47 @@ export function createSellSessionCoordinator(options: SellSessionOptions) {
     if (!ownsRequest(owner)) return;
     if (projected.status === 'ready') {
       options.replaceLines(projected.lines);
+      // Restored once: a later account read must not restore this cart again.
+      storedRows = [];
+      hasDeferredPlanCart = false;
       cartProjectionError = null;
       cartProjectionPending = false;
       return;
     }
-    cartProjectionError = options.restoreFailureMessage();
+    cartProjectionError =
+      projected.status === 'blocked'
+        ? options.planChangedMessage()
+        : options.restoreFailureMessage();
     cartProjectionPending = true;
+  }
+
+  /** Drop an instalment that cannot be restored, keep the other lines, and free the till. */
+  function discardPlanLines(claim: SellChargeClaim | null): void {
+    const stored = storedRows.flatMap((row) => {
+      if (row.planId) return [];
+      const one = projectStoredSellCart({
+        rows: [row],
+        sellables: options.sellables(),
+        expectedPartyId: null,
+      });
+      return one.status === 'ready' ? one.lines : [];
+    });
+    if (claim) {
+      const { storage } = storageAccess();
+      try {
+        if (storage?.getItem(claim.key) === claim.raw) storage.removeItem(claim.key);
+      } catch {
+        storageAccessFailed = true;
+      }
+    }
+    // A reply still on its way must not bring the instalment back.
+    currentRequestId = ++requestCounter;
+    options.replaceLines([...options.lines().filter((line) => !line.planId), ...stored]);
+    storedRows = [];
+    hasDeferredPlanCart = false;
+    adoptedHandoffPlan = null;
+    cartProjectionError = null;
+    cartProjectionPending = false;
   }
 
   async function refreshAccount(partyId: string): Promise<SellAccount | null> {
@@ -637,6 +681,7 @@ export function createSellSessionCoordinator(options: SellSessionOptions) {
     stageChargeHandoff,
     adoptChargeHandoff,
     finalizeChargeHandoff,
+    discardPlanLines,
     refreshAccount,
   };
 }

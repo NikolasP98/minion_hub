@@ -1,38 +1,56 @@
+import { createHash } from 'node:crypto';
 import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { finSettings } from '$server/db/pg-finance-schema';
 import {
-  posClientLedger,
   posEmissions,
   posPayments,
   posTicketLines,
+  posTickets,
+  type PosPayment,
   type PosTicket,
 } from '$server/db/pg-pos-schema';
 import { schedBookings } from '$server/db/pg-scheduling-schema';
-import { isPastVoidWindow, voidLastDay, VOID_REASON_MAX } from '$lib/pos/void-window';
+import {
+  isPastVoidWindow,
+  salePageRefusal,
+  voidLastDay,
+  VOID_REASON_MAX,
+  type SalePageRefusal,
+  type VoidPurpose,
+} from '$lib/pos/void-window';
+import { isLiveBookingStatus } from '$lib/components/scheduling/booking-lifecycle';
+import { creditSpentInTx } from './credit-payments';
 import { PosError } from './errors';
 import { storedMinorNumber, storedMoneyMinor } from './money';
+import { isStoredValue, neverArrivedMark, outsideMoneyMinor, usedCreditIds } from './never-arrived';
 import { getPosSettingsInTx } from './settings';
 
 /**
- * What decides whether a sale can be voided from its own page, and what its dialog
- * tells the person before they confirm. The page reads it; `voidTicket` reads it
- * again under the sale's lock and refuses on it, so the page is never the check.
+ * What decides whether a sale can be voided, and what the dialogs tell the person
+ * before they confirm. Every screen that voids reads it; `voidTicket` reads it again
+ * under the sale's lock and refuses on it, so a screen is never the check.
  */
 export interface SaleVoidState {
   windowDays: number;
   /** Last calendar day (org time zone) the sale can be voided, `YYYY-MM-DD`. */
   lastDay: string;
   tooOld: boolean;
-  /** `serie-number` of a real tax document that stands (or may yet be accepted). */
-  taxDocument: string | null;
+  /** The sale carries a date and time that has not come yet. */
+  inFuture: boolean;
+  /** A real tax document that stands, or one SUNAT has not answered yet. */
+  taxDocument: 'accepted' | 'pending' | null;
   /** What came in from outside, per method. `drawer` = cash handed over from the till. */
   money: { method: string; label: string; amount: number; drawer: boolean }[];
   /** Store credit the sale spent. Any void returns it to the client's balance. */
   creditUsed: number;
-  /** The payments no longer say the same as the credit ledger (a method was changed later). */
-  creditMismatch: boolean;
+  /**
+   * The outside total when payment methods no longer describe which money can be returned.
+   */
+  moneyOutside: number | null;
+  /** What the person confirms: the payments above as one value. The void sends it back. */
+  paymentsRevision: string;
 }
 
 export async function saleVoidStateInTx(
@@ -51,8 +69,8 @@ export async function saleVoidStateInTx(
   const lastDay = voidLastDay(ticket.submittedAt, voidWindowDays, timeZone);
 
   // 'beta' is SUNAT's test environment: those documents have no legal effect.
-  const [document] = await tx
-    .select({ serie: posEmissions.serie, correlativo: posEmissions.correlativo })
+  const documents = await tx
+    .select({ status: posEmissions.status })
     .from(posEmissions)
     .where(
       and(
@@ -61,23 +79,12 @@ export async function saleVoidStateInTx(
         ne(posEmissions.environment, 'beta'),
         inArray(posEmissions.status, ['accepted', 'pending']),
       ),
-    )
-    .limit(1);
-
-  const ledger = await tx
-    .select({ amount: posClientLedger.amount })
-    .from(posClientLedger)
-    .where(
-      and(
-        eq(posClientLedger.orgId, orgId),
-        eq(posClientLedger.ticketId, ticket.id),
-        eq(posClientLedger.kind, 'redemption'),
-      ),
     );
-  const creditUsed = ledger.reduce((sum, row) => sum - storedMoneyMinor(row.amount), 0n);
+
+  const creditUsed = await creditSpentInTx(tx, orgId, ticket.id);
 
   const payments = await tx
-    .select({ method: posPayments.method, amount: posPayments.amount })
+    .select()
     .from(posPayments)
     .where(
       and(
@@ -85,55 +92,181 @@ export async function saleVoidStateInTx(
         eq(posPayments.ticketId, ticket.id),
         sql`${posPayments.metadata}->>'voidOf' is null`,
       ),
-    );
-  const byMethod = new Map<string, bigint>();
-  for (const p of payments)
-    byMethod.set(p.method, (byMethod.get(p.method) ?? 0n) + storedMoneyMinor(p.amount));
-  const money: SaleVoidState['money'] = [];
-  let creditPaid = 0n;
-  for (const [id, minor] of byMethod) {
-    if (minor === 0n) continue;
-    const method = methods.find((m) => m.id === id);
-    if (method?.drawsOnCredit) creditPaid += minor;
-    else
-      money.push({
-        method: id,
-        label: method?.label ?? id,
-        amount: storedMinorNumber(minor),
-        drawer: method?.takesTendered ?? false,
-      });
-  }
+    )
+    .orderBy(posPayments.method, posPayments.id); // the digest needs one order
+  const arrived = payments.filter((p) => !neverArrivedMark(p));
+  const creditIds = new Set(usedCreditIds(payments, creditUsed, methods));
+  const net = (rows: PosPayment[]) => {
+    const byMethod = new Map<string, bigint>();
+    for (const p of rows)
+      byMethod.set(p.method, (byMethod.get(p.method) ?? 0n) + storedMoneyMinor(p.amount));
+    return [...byMethod].filter(([, minor]) => minor !== 0n);
+  };
+  const drawer = (id: string) => methods.find((m) => m.id === id)?.takesTendered ?? false;
+  const outsideRows = net(
+    arrived.filter((p) => {
+      const original = (p.metadata as { correctionOf?: string } | null)?.correctionOf ?? p.id;
+      return !creditIds.has(original);
+    }),
+  );
+  const money = outsideRows.map(([id, minor]) => ({
+    method: id,
+    label: methods.find((m) => m.id === id)?.label ?? id,
+    amount: storedMinorNumber(minor),
+    drawer: drawer(id),
+  }));
+  const outside = outsideMoneyMinor(payments, arrived, creditUsed, methods);
+  const moneyOutside =
+    outsideRows.every(([id]) => !isStoredValue(id, methods)) &&
+    outsideRows.reduce((sum, [, minor]) => sum + minor, 0n) === outside
+      ? null
+      : storedMinorNumber(outside);
+  /** Every method with its net amount, store credit too: each refund is recorded under its own. */
+  const paid = net(arrived).map(([id, minor]) => [id, storedMinorNumber(minor), drawer(id)]);
+  const now = new Date();
   return {
     windowDays: voidWindowDays,
     lastDay,
-    tooOld: isPastVoidWindow(lastDay, new Date(), timeZone),
-    taxDocument: document ? `${document.serie}-${document.correlativo}` : null,
+    tooOld: isPastVoidWindow(lastDay, now, timeZone),
+    inFuture: ticket.submittedAt > now,
+    taxDocument: documents.some((d) => d.status === 'accepted')
+      ? 'accepted'
+      : documents.length
+        ? 'pending'
+        : null,
     money,
     creditUsed: storedMinorNumber(creditUsed),
-    creditMismatch: creditPaid !== creditUsed,
+    moneyOutside,
+    // A digest: a sale can have any number of methods, and the request has a fixed limit.
+    paymentsRevision: createHash('sha256')
+      .update(JSON.stringify([paid, storedMinorNumber(creditUsed), money, moneyOutside]))
+      .digest('hex'),
   };
 }
 
-/** The refusals of a void from the page of a sale, beyond those every void has. */
-export async function assertSalePageVoidInTx(
+const REFUSAL: Record<SalePageRefusal, string> = {
+  period_locked: 'Periodo cerrado por contabilidad',
+  reconciled: 'ticket is reconciled to an invoice',
+  emitted: 'ticket has a tax document: requires a credit note',
+  emission_pending: 'the tax document of the ticket has no answer yet',
+  void_future_sale: 'the sale is dated in the future',
+  void_too_old: 'sale is past the void window',
+};
+
+/**
+ * The refusals every void has, from every screen. `outsideLimit` = the day limit does not
+ * reach this void (`voidScopeInTx`); nothing else can be left out.
+ */
+export async function assertVoidAllowedInTx(
   tx: CoreTx,
   orgId: string,
   ticket: { id: string; submittedAt: Date },
-  refund: 'cash' | 'credit' | 'none',
+  choice: {
+    /** Every request sends it (`voidTicket`). Absent only in calls inside the server. */
+    paymentsRevision?: string;
+    outsideLimit: boolean;
+  },
 ): Promise<void> {
   const state = await saleVoidStateInTx(tx, orgId, ticket);
-  if (state.tooOld) throw new PosError('sale is past the void window', 'void_too_old');
-  if (state.taxDocument)
-    throw new PosError('ticket has a tax document: requires a credit note', 'emitted');
-  // Any other choice would return the credit once from the ledger and once more as money.
-  if (state.creditMismatch && refund !== 'none')
-    throw new PosError('payments and store credit of the sale disagree', 'credit_mismatch');
-  // TODO(handoff): `credit` counts the store credit the sale spent as new money, so it would come
-  // back twice. minion_hub PR 1659 fixes that in `voidTicket`; remove this refusal (and the hint in
-  // SalePageVoidDialog) once it is on master. See minion-meta
-  // proposals/2026-12-27-hub-void-from-sale-page-open-ends.md.
-  if (state.creditUsed > 0 && refund === 'credit')
-    throw new PosError('the store credit used already returns by itself', 'credit_returns');
+  const refusal = salePageRefusal(choice.outsideLimit ? { ...state, tooOld: false } : state);
+  if (refusal) throw new PosError(REFUSAL[refusal], refusal);
+  // A payment was corrected after the person read what goes back, and how.
+  if (choice.paymentsRevision !== undefined && choice.paymentsRevision !== state.paymentsRevision)
+    throw new PosError('the payments of the sale changed', 'payments_changed');
+}
+
+/**
+ * Whether a void is outside the day limit, and the appointments it cancels. The caller only says
+ * what the void is for; this decides from the sale itself.
+ *
+ * `appointment`: the sale charged a live or cancelled appointment of the selected visit.
+ * The void cancels live matches in its own transaction. A follow-up sale can prove
+ * a detached line through that transaction's record. A service that was never
+ * booked, or was completed or missed, does not qualify.
+ *
+ * `recharge`: the sale holds a product and the till can be filled from it.
+ */
+// TODO(handoff): a `recharge` voids first and charges in a later request. One request should do both;
+// the sale keeps its purpose until then. See minion-meta
+// proposals/2026-12-27-hub-void-from-sale-page-open-ends.md.
+export async function voidScopeInTx(
+  tx: CoreTx,
+  orgId: string,
+  ticketId: string,
+  purpose: VoidPurpose,
+  visitIds: string[],
+): Promise<{ outsideLimit: boolean; cancelIds: string[] }> {
+  const inside = { outsideLimit: false, cancelIds: [] };
+  if (purpose !== 'appointment' && purpose !== 'recharge') return inside;
+  const lines = await tx
+    .select({
+      id: posTicketLines.id,
+      kind: posTicketLines.kind,
+      planId: posTicketLines.planId,
+      redemptionId: posTicketLines.redemptionId,
+      bookingId: posTicketLines.bookingId,
+      status: schedBookings.status,
+    })
+    .from(posTicketLines)
+    .leftJoin(
+      schedBookings,
+      and(eq(schedBookings.id, posTicketLines.bookingId), eq(schedBookings.orgId, orgId)),
+    )
+    .where(and(eq(posTicketLines.orgId, orgId), eq(posTicketLines.ticketId, ticketId)));
+  if (purpose === 'recharge')
+    return {
+      outsideLimit:
+        lines.some((l) => l.kind === 'product') && lines.every((l) => !l.planId && !l.redemptionId),
+      cancelIds: [],
+    };
+  const ofVisit = lines.filter((l) => l.bookingId && visitIds.includes(l.bookingId));
+  const live = ofVisit.filter((l) => l.status && isLiveBookingStatus(l.status));
+  if (live.length || ofVisit.some((l) => l.status === 'cancelled' || l.status === 'rejected'))
+    return {
+      outsideLimit: true,
+      cancelIds: [...new Set(live.map((l) => l.bookingId!))].sort(),
+    };
+
+  const detached = new Set(
+    lines.filter((l) => l.kind === 'service' && !l.bookingId).map((l) => l.id),
+  );
+  if (!visitIds.length || !detached.size) return inside;
+  const previous = await tx
+    .select({
+      bookingId: posTicketLines.bookingId,
+      followups: sql<unknown>`${posTickets.metadata}->'voidAppointmentFollowups'`,
+    })
+    .from(posTicketLines)
+    .innerJoin(
+      posTickets,
+      and(
+        eq(posTickets.id, posTicketLines.ticketId),
+        eq(posTickets.orgId, orgId),
+        eq(posTickets.status, 'void'),
+      ),
+    )
+    .innerJoin(
+      schedBookings,
+      and(
+        eq(schedBookings.id, posTicketLines.bookingId),
+        eq(schedBookings.orgId, orgId),
+        eq(schedBookings.status, 'cancelled'),
+      ),
+    )
+    .where(
+      and(
+        eq(posTicketLines.orgId, orgId),
+        inArray(posTicketLines.bookingId, visitIds),
+        sql`${posTickets.metadata} ? 'voidAppointmentFollowups'`,
+      ),
+    );
+  return {
+    outsideLimit: previous.some(({ bookingId, followups }) => {
+      const ids = (followups as Record<string, unknown> | null)?.[bookingId!];
+      return Array.isArray(ids) && ids.some((id) => typeof id === 'string' && detached.has(id));
+    }),
+    cancelIds: [],
+  };
 }
 
 /** Trimmed reason; required only where the person is asked for it. */

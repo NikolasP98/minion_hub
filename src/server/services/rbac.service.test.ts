@@ -132,7 +132,6 @@ import {
   apiWriteCapability,
   apiReadCapability,
   normalizeViewDependency,
-  wouldRemoveLastOwner,
   listRoleCatalog,
   createCustomRole,
   deleteCustomRole,
@@ -508,21 +507,6 @@ describe('fieldLevel — field-level (sensitive field) tier', () => {
   });
 });
 
-describe('wouldRemoveLastOwner — multi-role last-owner guard', () => {
-  test('blocks removing owner from the sole owner', () => {
-    expect(wouldRemoveLastOwner(['p1'], 'p1', 'owner')).toBe(true);
-  });
-  test('allows removing owner when another owner remains', () => {
-    expect(wouldRemoveLastOwner(['p1', 'p2'], 'p1', 'owner')).toBe(false);
-  });
-  test('ignores non-owner role removals entirely', () => {
-    expect(wouldRemoveLastOwner(['p1'], 'p1', 'manager')).toBe(false);
-  });
-  test('no-op when the profile is not an owner in the first place', () => {
-    expect(wouldRemoveLastOwner(['p2'], 'p1', 'owner')).toBe(false);
-  });
-});
-
 describe('apiWriteCapability — central hooks write guard mapping', () => {
   test.each(['/api/scheduling/links', '/api/scheduling/event-types'])(
     'preserves collection edit and item delete policy for %s',
@@ -612,10 +596,15 @@ describe('apiWriteCapability — central hooks write guard mapping', () => {
     });
   });
   test('work + workforce map to projects (no /api/work ↔ /api/workforce collision)', () => {
-    expect(apiWriteCapability('/api/work/reassign', 'PATCH')).toEqual({
-      module: 'projects',
-      action: 'edit',
-    });
+    for (const [path, method] of [
+      ['/api/work/tasks', 'PATCH'],
+      ['/api/work/reassign', 'POST'],
+      ['/api/work/reassign/other', 'PATCH'],
+    ])
+      expect(apiWriteCapability(path, method), `${method} ${path}`).toEqual({
+        module: 'projects',
+        action: 'edit',
+      });
     expect(apiWriteCapability('/api/workforce/anything', 'POST')).toEqual({
       module: 'projects',
       action: 'edit',
@@ -623,6 +612,16 @@ describe('apiWriteCapability — central hooks write guard mapping', () => {
     expect(apiWriteCapability('/api/workforce/factory-intake', 'POST')).toEqual({
       module: 'projects',
       action: 'edit',
+    });
+  });
+  test('reassigning in My Work takes edit on any one source area, not on projects', () => {
+    expect(apiWriteCapability('/api/work/reassign', 'PATCH')).toEqual({
+      module: 'crm',
+      action: 'edit',
+      anyOf: [
+        { module: 'support', action: 'edit' },
+        { module: 'sales', action: 'edit' },
+      ],
     });
   });
   test('org-config surfaces require settings:manage', () => {
@@ -694,6 +693,28 @@ describe('apiWriteCapability — central hooks write guard mapping', () => {
       module: 'pos',
       action: 'edit',
     });
+  });
+  test('voiding a sale and the till settings need pos:manage alone; the paths around them do not change', () => {
+    const id = '11111111-1111-4111-8111-111111111111';
+    const allowed = (caps: string[], path: string, method: string) => {
+      const need = apiWriteCapability(path, method)!;
+      return caps.includes(`${need.module}:${need.action}`);
+    };
+    for (const [path, method] of [
+      [`/api/pos/tickets/${id}/void`, 'POST'],
+      ['/api/pos/settings', 'PUT'],
+    ]) {
+      expect(allowed(['pos:view', 'pos:manage'], path, method)).toBe(true);
+      expect(allowed(['pos:view', 'pos:edit'], path, method)).toBe(false);
+    }
+    for (const [path, method] of [
+      [`/api/pos/tickets/${id}/void/x`, 'POST'],
+      [`/api/pos/tickets/${id}/schedule`, 'POST'],
+      [`/api/pos/tickets/${id}`, 'PATCH'],
+      ['/api/pos/settings/x', 'PUT'],
+      ['/api/pos/settings', 'PATCH'],
+    ])
+      expect(apiWriteCapability(path, method)).toEqual({ module: 'pos', action: 'edit' });
   });
 });
 
@@ -877,6 +898,11 @@ describe('stock corrections admission (spec 124)', () => {
       module: 'stock',
     });
     expect(apiWriteCapability('/api/stock/entries', 'POST')).toMatchObject({ module: 'stock' });
+    // Resolving missing stock: a person who only completes appointments is refused.
+    expect(apiWriteCapability('/api/stock/shortages/abc', 'POST')).toEqual({
+      module: 'stock',
+      action: 'edit',
+    });
     // Status GET: no central stock:view (service-level pos OR stock view); siblings keep the gate.
     expect(apiReadCapability('/api/stock/corrections')).toBeNull();
     expect(apiReadCapability('/api/stock/corrections/preview')).toMatchObject({ module: 'stock' });

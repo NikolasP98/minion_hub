@@ -14,6 +14,7 @@ import { createClient as createLibsqlClient, type Client as LibsqlClient } from 
 import { testDatabaseUrl } from '../../../src/server/test-utils/test-db-url';
 import { runSeed } from './index';
 import { countAllSeededRows, type RowRef } from './db';
+import { registerProfilesServerWrites } from './profiles-server-writes.contract';
 import { MATRIX, matrixById } from './matrix';
 import { resolveBranding } from '../../../src/lib/branding';
 import { matrixUuid } from './ids';
@@ -28,9 +29,13 @@ import {
   SIMULATION_OWNER_TWO_ORGS,
   userId,
 } from './tenancy';
+import { registerBuiltToolsServerWrites } from './built-tools-server-writes.contract';
+import { registerSharedMailboxServerWrites } from './shared-mailbox-server-writes.contract';
 
 const dbUrl = testDatabaseUrl();
 const MATRIX_BY_ID = matrixById();
+
+registerProfilesServerWrites();
 
 describe.skipIf(!dbUrl)('QA seed matrix contract', () => {
   let sql: ReturnType<typeof postgres>;
@@ -455,3 +460,6 @@ describe.skipIf(!dbUrl)('QA seed matrix contract', () => {
     expect(after).toBe(before);
   }, 120_000);
 });
+
+registerBuiltToolsServerWrites();
+registerSharedMailboxServerWrites();

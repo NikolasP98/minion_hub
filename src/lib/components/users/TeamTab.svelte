@@ -347,7 +347,7 @@
             {ownerCount}
             onChange={(roles) =>
               (users = users.map((x) => (x.id === u.id ? { ...x, memberRoles: roles } : x)))}
-            onError={(msg) => (error = msg)}
+            onError={(msg) => toastError(msg)}
           />
         {/snippet}
         {#snippet rosterCompanyCell(u: UserRow)}

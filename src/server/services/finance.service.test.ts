@@ -95,6 +95,8 @@ describe('upsertInvoicesBatch', () => {
     const { upsertInvoicesBatch } = await import('./finance.service');
     const { db, resolveSequence } = createMockDb();
     resolveSequence([
+      [], // previous Susii invoice snapshots
+      [], // previous Susii clients
       [{ providerRef: 'c1', id: 'cid1' }],
       [], // prior totals (spec 207)
       [
@@ -117,6 +119,8 @@ describe('upsertInvoicesBatch', () => {
     const { upsertInvoice } = await import('./finance.service');
     const { db, resolveSequence } = createMockDb();
     resolveSequence([
+      [], // previous Susii invoice snapshots
+      [], // previous Susii clients
       [{ providerRef: 'c1', id: 'cid1' }],
       [], // prior totals (spec 207)
       [{ providerRef: 'r1', id: 'iid1' }],
@@ -142,6 +146,8 @@ describe('upsertInvoicesBatch', () => {
     // Two invoices share providerRef 'r1' — after dedupe only one row reaches the DB insert.
     // The mock returns a single invoice row (not two), which is the expected behaviour.
     resolveSequence([
+      [], // previous Susii invoice snapshots
+      [], // previous Susii clients
       [{ providerRef: 'c1', id: 'cid1' }], // clients upsert
       [], // prior totals (spec 207)
       [{ providerRef: 'r1', id: 'iid1' }], // invoices upsert (deduped → 1 row)

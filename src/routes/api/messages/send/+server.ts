@@ -1,3 +1,4 @@
+import { GatewayTargetChangedError } from '$lib/dev-gateway-selection';
 import type { RequestHandler } from '@sveltejs/kit';
 import { json, error } from '@sveltejs/kit';
 import { z } from 'zod';
@@ -10,6 +11,8 @@ const postSchema = z.object({
   chatId: z.string().min(1).max(500),
   text: z.string().min(1).max(20_000),
   clientId: z.string().max(200).optional(),
+  orgId: z.string().max(200).optional(),
+  gatewayId: z.string().max(200).optional(),
 });
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -54,9 +57,13 @@ export const POST: RequestHandler = async ({ locals, request }) => {
         chatId: body.chatId.trim(),
         text: body.text,
         clientId: body.clientId?.trim() || undefined,
+        target: { orgId: body.orgId, gatewayId: body.gatewayId },
       }),
     );
   } catch (e) {
+    if (e instanceof GatewayTargetChangedError) {
+      return json({ code: 'gateway_changed', message: e.message }, { status: 409 });
+    }
     throw error(502, e instanceof Error ? e.message : 'Send failed');
   }
 };

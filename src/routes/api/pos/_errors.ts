@@ -1,4 +1,4 @@
-import { json } from '@sveltejs/kit';
+import { isHttpError, json } from '@sveltejs/kit';
 import { PosError } from '$server/services/pos/errors';
 import { reportStoredMoneyFailure } from '$server/services/pos/telemetry';
 
@@ -21,13 +21,18 @@ const STATUS_BY_CODE: Record<string, number> = {
   no_open_shift: 409,
   // voidTicket: a store-credit refund needs a party on the ticket
   no_party: 409,
-  // voidTicket from the page of a sale (services/pos/sale-void.ts)
+  // voidTicket, from every screen (services/pos/sale-void.ts)
   void_too_old: 409,
-  credit_mismatch: 409,
-  credit_returns: 409,
+  void_future_sale: 409,
+  emission_pending: 409,
+  payments_changed: 409,
   shift_already_open: 409,
   shift_closed: 409,
   already_void: 409,
+  // marking a payment as never received (pos/never-arrived.ts)
+  not_void: 409,
+  money_returned: 409,
+  stored_value: 409,
   reconciled: 409,
   duplicate_source: 409,
   // packages / plans / client credit (spec 2026-09-13-pos-scheduling-packages-
@@ -37,10 +42,14 @@ const STATUS_BY_CODE: Record<string, number> = {
   package_exhausted: 409,
   package_expired: 409,
   package_cancelled: 409,
+  // creating a tracked product: a stock item already uses the code
+  stock_code_taken: 409,
   // the pack already includes a service that consumes this insumo
   package_service_consumption: 409,
   redemption_already_billed: 409,
   plan_settled: 409,
+  plan_overpayment: 409,
+  plan_balance_changed: 409,
   plan_cancelled: 409,
   plan_currency_mismatch: 409,
   // the line exists, another booking already claimed it
@@ -74,6 +83,7 @@ const STATUS_BY_CODE: Record<string, number> = {
   period_locked: 423,
   emitted: 409,
   same_method: 409,
+  store_credit_change: 409,
   invalid_method: 400,
   // a closed-shift correction needs `pos:manage`; the route passes what it holds
   manage_required: 403,
@@ -100,4 +110,22 @@ export function handlePosError(e: unknown): Response {
     );
   }
   throw e;
+}
+
+/**
+ * An unexpected failure without the values of the request. A failed statement carries its bound
+ * values in the message, and PostgreSQL's `detail` repeats the whole row: what people typed would
+ * reach the server log and Sentry. Kept: the kind of error, its SQLSTATE and constraint, the frames.
+ */
+export function withoutBoundValues(e: unknown): unknown {
+  if (isHttpError(e) || !(e instanceof Error)) return e;
+  const source = (e.cause ?? e) as { code?: unknown; constraint_name?: unknown };
+  const safe = new Error(
+    [e.constructor.name, source.code, source.constraint_name]
+      .filter((part) => typeof part === 'string')
+      .join(' '),
+  );
+  const at = e.stack?.indexOf(e.message) ?? -1;
+  safe.stack = `Error: ${safe.message}${at < 0 ? '' : e.stack!.slice(at + e.message.length)}`;
+  return safe;
 }

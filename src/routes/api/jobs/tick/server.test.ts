@@ -34,6 +34,7 @@ const call = (qs = '') =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  h.runTick.mockResolvedValue({ advanced: 0, failed: 0 });
   h.inbox.mockResolvedValue([]);
   h.followUps.mockResolvedValue({ orgs: 1, sent: 1, failed: 0, skipped: 0, held: 0, errors: 0 });
   h.reap.mockResolvedValue({ reminders: 1, followups: 0, emissions: 2 });
@@ -54,10 +55,44 @@ describe('GET /api/jobs/tick — appointment lifecycle clock', () => {
   });
 });
 
+describe('GET /api/jobs/tick — background jobs', () => {
+  it('a call without the secret, or with a wrong one, gets 401 and runs nothing', async () => {
+    const refused: HeadersInit[] = [{}, { authorization: 'Bearer wrong' }];
+    for (const headers of refused)
+      for (const qs of ['', '?jobs=1'])
+        await expect(
+          GET({
+            request: new Request(`http://hub.test/api/jobs/tick${qs}`, { headers }),
+          } as never),
+        ).rejects.toMatchObject({ status: 401 });
+    expect(h.runTick).not.toHaveBeenCalled();
+    expect(h.inbox).not.toHaveBeenCalled();
+  });
+
+  it('the scheduled call advances stock jobs only; ?jobs=1 advances every type', async () => {
+    h.runTick.mockResolvedValue({ advanced: 2, failed: 0 });
+    const body = await (await call()).json();
+    expect(h.runTick.mock.calls).toEqual([[50_000, ['booking_stock']]]);
+    expect(body.advanced).toBe(2);
+    expect(body).not.toHaveProperty('error');
+    h.runTick.mockClear();
+    await call('?jobs=1');
+    expect(h.runTick.mock.calls).toEqual([[50_000]]);
+  });
+
+  it('a stock run that throws is reported and does not stop the sweeps', async () => {
+    h.runTick.mockRejectedValue(new Error('boom'));
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const body = await (await call()).json();
+    expect(body).toMatchObject({ advanced: 0, error: 'stock_jobs_failed', inbox: [] });
+    expect(body.followUps.sent).toBe(1);
+    err.mockRestore();
+  });
+});
+
 describe('GET /api/jobs/tick — door follow-ups (spec 041 S4)', () => {
   it('runs the follow-up sweep without ?jobs=1 and reports it', async () => {
     const body = await (await call()).json();
-    expect(h.runTick).not.toHaveBeenCalled();
     expect(h.followUps).toHaveBeenCalledTimes(1);
     expect(body.followUps.sent).toBe(1);
   });
@@ -122,6 +157,13 @@ describe('GET /api/jobs/tick — heartbeat (review finding 7)', () => {
     expect((await call()).status).toBe(200);
     expect(fetchMock).not.toHaveBeenCalled();
     err.mockRestore();
+  });
+
+  it('does not ping when a stock job failed', async () => {
+    h.runTick.mockResolvedValue({ advanced: 3, failed: 1 });
+    const body = await (await call()).json();
+    expect(body).toMatchObject({ advanced: 3, failed: 1, error: 'stock_jobs_failed' });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('does not ping when one org failed inside a sweep', async () => {

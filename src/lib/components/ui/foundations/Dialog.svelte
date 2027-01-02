@@ -35,6 +35,9 @@
     dismissible?: boolean;
     hideClose?: boolean;
     initialFocus?: string;
+    /** Selector of what receives focus when the control that opened the dialog is gone by the time
+     *  it closes (the action removed it). Must be focusable, e.g. `tabindex="-1"`. */
+    fallbackFocus?: string;
     /** The host considers its content unsaved regardless of local typing
      *  (e.g. a picker pick, a checkbox, a programmatic prefill). ORed with the
      *  dialog's own typed-input tracking. */
@@ -69,6 +72,7 @@
     dismissible = true,
     hideClose = false,
     initialFocus,
+    fallbackFocus,
     dirty = false,
     guardDismiss = true,
     backdrop = 'dim',
@@ -152,6 +156,8 @@
     const target = returnFocus;
     // TODO(handoff): native close plus this queued focus overwrites a one-shot opener redirect; meta proposals/2026-12-06-dialog-opener-redirect.md.
     if (target?.isConnected) queueMicrotask(() => target.focus());
+    else if (target && fallbackFocus)
+      queueMicrotask(() => document.querySelector<HTMLElement>(fallbackFocus)?.focus());
     returnFocus = null;
   }
 
@@ -161,7 +167,8 @@
     onclose?.(reason);
   }
 
-  function requestClose(reason: DialogCloseReason) {
+  /** Close as X and Escape do, discard question included: for a Close button in the footer. */
+  export function requestClose(reason: DialogCloseReason) {
     if (!open) return;
     if (guardDismiss && (dirty || touched)) {
       pendingCloseReason = reason;

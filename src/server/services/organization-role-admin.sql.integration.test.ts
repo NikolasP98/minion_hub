@@ -2,7 +2,7 @@ import { beforeAll, afterAll, beforeEach, describe, it, expect, vi } from 'vites
 import postgres from 'postgres';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { invalidateTags, tags } from '@minion-stack/cache';
-import { MEMBER_SESSIONS_NOT_ENDED } from '$lib/api/member-access';
+import { MEMBER_ROLE_NEEDED, MEMBER_SESSIONS_NOT_ENDED } from '$lib/api/member-access';
 import { ARRAY_TYPES } from '$server/db/pg-pool';
 const runtime = vi.hoisted(() => ({ client: null as unknown, postgrestCalls: 0 }));
 vi.mock('@minion-stack/cache', { spy: true });
@@ -438,6 +438,103 @@ suite('organization-local role administration (native PostgreSQL)', () => {
         expect(await db`select * from doc_audit_log`).toHaveLength(0);
       },
     );
+    it.each(['replace', 'add'] as const)(
+      'protects a last owner who has no Team role row during %s',
+      async (mode) => {
+        await legacyFixture();
+        await db`delete from member_roles where profile_id=${owner}`;
+        // A row of somebody who left the organization does not make them an owner.
+        await db`insert into member_roles(org_id,profile_id,role_key) values(${org},${asset},'owner')`;
+        const change = () =>
+          mutateOrganizationMemberRoles(org, owner, { mode, roleKey: 'admin' }, owner);
+        await expect(change()).rejects.toMatchObject({ status: 400 });
+        expect(await assignments()).toEqual([]);
+        // An owner whose account is being deleted does not count either.
+        await db`update member_roles set role_key='owner' where profile_id=${member}`;
+        await db`update profiles set deletion_pending=true where id=${member}`;
+        await expect(change()).rejects.toMatchObject({ status: 400 });
+        expect(await assignments()).toEqual([]);
+        expect(await db`select * from doc_audit_log`).toHaveLength(0);
+      },
+    );
+    it.each([
+      ['owner', 'owner'],
+      ['admin', 'admin'],
+      ['member', 'manager'],
+      ['owner', 'staff'],
+      ['member', 'staff'],
+    ])('refuses to take the only role when joined as %s and now %s', async (joined, role) => {
+      await legacyFixture();
+      await db`update member_roles set role_key='owner' where profile_id=${owner}`;
+      await db`update organization_members set role=${joined} where profile_id=${member}`;
+      for (const stored of [[role], []]) {
+        await db`delete from member_roles where profile_id=${member}`;
+        for (const key of stored)
+          await db`insert into member_roles(org_id,profile_id,role_key) values(${org},${member},${key})`;
+        await expect(removeMemberRole(org, member, role, owner)).rejects.toMatchObject({
+          status: 400,
+          body: { code: MEMBER_ROLE_NEEDED },
+        });
+        expect(await assignments(member)).toEqual(stored.map((role_key) => ({ role_key })));
+      }
+      expect(await db`select * from doc_audit_log`).toHaveLength(0);
+      // With another role first, the same removal works.
+      await db`insert into member_roles(org_id,profile_id,role_key) values(${org},${member},${role})`;
+      await addMemberRole(org, member, 'viewer', owner);
+      await removeMemberRole(org, member, role, owner);
+      expect(await assignments(member)).toEqual([{ role_key: 'viewer' }]);
+    });
+    it('still takes the only role when joining gives a lower one', async () => {
+      await legacyFixture();
+      await db`update member_roles set role_key='owner'`;
+      await db`update organization_members set role='member' where profile_id=${member}`;
+      await removeMemberRole(org, member, 'owner', owner);
+      expect(await assignments(member)).toEqual([]);
+    });
+    it('keeps one owner when two owners demote each other at the same moment', async () => {
+      await legacyFixture();
+      // One is owner by joining, the other by a Team role.
+      await db`delete from member_roles where profile_id=${owner}`;
+      await db`update member_roles set role_key='owner' where profile_id=${member}`;
+      await db`update organization_members set role='member' where profile_id=${member}`;
+      const results = await Promise.allSettled([
+        setMemberRole(org, member, 'admin', owner),
+        setMemberRole(org, owner, 'admin', member),
+      ]);
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      expect(results.find((r) => r.status === 'rejected')).toMatchObject({
+        reason: { status: 400 },
+      });
+      const roles = [await assignments(owner), await assignments(member)];
+      // Exactly one was demoted; the other kept the role they had.
+      expect([
+        [[{ role_key: 'admin' }], [{ role_key: 'owner' }]],
+        [[], [{ role_key: 'admin' }]],
+      ]).toContainEqual(roles);
+    });
+    it('lets one of two owners take another role', async () => {
+      await legacyFixture();
+      await db`delete from member_roles where profile_id=${owner}`;
+      await db`update member_roles set role_key='owner' where profile_id=${member}`;
+      await setMemberRole(org, owner, 'admin', member);
+      expect(await assignments()).toEqual([{ role_key: 'admin' }]);
+      // Now the other one is the last owner, by a stored role.
+      await expect(setMemberRole(org, member, 'admin', member)).rejects.toMatchObject({
+        status: 400,
+      });
+      // Two owners by a stored role, and one of them steps back.
+      await setMemberRole(org, owner, 'owner', member);
+      await setMemberRole(org, member, 'admin', owner);
+      expect(await assignments(member)).toEqual([{ role_key: 'admin' }]);
+    });
+    it('does not count owners in the organization model', async () => {
+      await db`insert into org_roles(org_id,key,name,rank)values(${org},'custom-other','Other',40)`;
+      await setMemberRole(org, owner, 'custom-other', member);
+      expect(await assignments()).toEqual([{ role_key: 'custom-other' }]);
+      const state = await db.begin((tx) => readOrganizationAdminState(tx, org));
+      expect(memberAuthority(state, owner).owner).toBe(true);
+      expect(memberAuthority(state, member).owner).toBe(false);
+    });
     it('rolls back replacement deletion when the new role insert fails', async () => {
       await legacyFixture();
       await db.unsafe(

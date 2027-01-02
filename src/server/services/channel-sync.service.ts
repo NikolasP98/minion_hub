@@ -1,3 +1,4 @@
+import { getDevGatewayCredentialsById } from './gateway.pg.service';
 /**
  * Channel DB-sourcing (#3). Two directions:
  *  - importGatewayChannels: gateway `config.get` -> upsert `channels` + `channel_bindings`
@@ -12,7 +13,7 @@ import { channels, channelBindings } from '@minion-stack/db/pg';
 import { newId } from '$server/db/utils';
 import { withOrgCore } from '$server/db/with-org-core';
 import { getCoreDb } from '$server/db/pg-client';
-import { gatewayCall, gatewayCallAsUser } from '$lib/server/gateway-rpc';
+import { gatewayCall, gatewayCallToInstance, type OrgGatewayRpc } from '$lib/server/gateway-rpc';
 import { unwrapConfigSnapshot, reconcileOrgConfigSafe } from './org-config-sync.service';
 import type { ServerCtx } from '$server/auth/core-ctx';
 
@@ -97,15 +98,14 @@ async function writeChannelRows(
  * Import the gateway's accounts for the acting org into the DB (idempotent upsert on
  * (tenant_id, gateway_id, type, account_id)). Returns the number of channels synced.
  */
-export async function importGatewayChannels(ctx: ServerCtx): Promise<{ imported: number }> {
-  // config.get returns a ConfigFileSnapshot { config, hash, … } — the config is
-  // nested under `.config`, so unwrap before reading channels/accountOrgs.
-  const snap = await gatewayCallAsUser<{ config?: GatewayConfig } & GatewayConfig>(
+export async function importGatewayChannels(
+  ctx: ServerCtx,
+  call: OrgGatewayRpc['call'],
+): Promise<{ imported: number }> {
+  const snap = await call<{ config?: GatewayConfig } & GatewayConfig>(
     'config.get',
     {},
-    ctx.profileId,
-    // orgId routes to the org's assigned gateway when one exists (tenancy §3.4).
-    { timeoutMs: 5000, orgId: ctx.tenantId },
+    { timeoutMs: 5000 },
   );
   const config = unwrapConfigSnapshot<GatewayConfig>(snap);
   const rows = gatewayConfigToChannelRows(config, ctx.tenantId);
@@ -141,7 +141,11 @@ function allOrgIds(config: GatewayConfig): string[] {
 export async function backfillAllGatewayChannels(
   gatewayId: string,
 ): Promise<{ orgs: number; imported: number; byOrg: Record<string, number> }> {
-  const snap = await gatewayCall<{ config?: GatewayConfig } & GatewayConfig>(
+  const creds = await getDevGatewayCredentialsById(gatewayId);
+  const call: OrgGatewayRpc['call'] = creds
+    ? (method, params, opts) => gatewayCallToInstance(creds.url, creds.token, method, params, opts)
+    : (method, params, opts) => gatewayCall(method, params, { ...opts, channel: 'prd' });
+  const snap = await call<{ config?: GatewayConfig } & GatewayConfig>(
     'config.get',
     {},
     { timeoutMs: 5000 },

@@ -11,9 +11,10 @@ import {
   schedBookings,
 } from '$server/db/pg-scheduling-schema';
 import { computeSlots } from '$server/scheduling/slots';
+import { loadAgendaClosures, type AgendaClosure } from '$server/scheduling/booking-closures';
 import { LIVE_BOOKING_STATUSES } from '$lib/components/scheduling/booking-lifecycle';
 import { loadDayOffOverrides } from './hr.service';
-import { applyDayOffOverrides } from '$server/scheduling/day-off';
+import { applyDayOffOverrides, localDateSpan } from '$server/scheduling/day-off';
 import type {
   ResourceAvailability,
   BusyInterval,
@@ -147,6 +148,7 @@ export interface SlotsResult {
   eventType: typeof schedEventTypes.$inferSelect;
   resourceIds: string[];
   slots: Slot[];
+  closures: AgendaClosure[];
 }
 
 /**
@@ -156,10 +158,6 @@ export interface SlotsResult {
  * container visit (`createBookingGroup`): the slot has to be as long as the
  * whole visit, and only a resource assigned to EVERY procedure can offer it.
  */
-// TODO(handoff): agenda closures (spec 147, `sched_closures`) are NOT subtracted here, so the
-// assistant and the public booking page can still offer a closed slot. Staff and the assistant
-// both book with source 'internal' + bypassRules, so this needs an explicit `respectClosures`
-// flag (closures unpadded by buffers). Ledger: proposals/2026-11-23-hub-agenda-closures-and-stock-count-followups.md.
 export async function getSlotsForEventType(
   ctx: CoreCtx,
   eventTypeId: string,
@@ -168,9 +166,12 @@ export async function getSlotsForEventType(
   opts: {
     now?: Date;
     pinnedResourceId?: string | null;
+    alignSlotStarts?: boolean;
     withEventTypeIds?: string[];
     /** A booking that must not block its own time (the reconfirmation agent offers slots for it). */
     excludeBookingId?: string;
+    /** A reschedule preserves the booked duration, even after a resize. */
+    existingVisitLength?: number;
   } = {},
 ): Promise<SlotsResult | null> {
   return withOrgCore(ctx, async (tx) => {
@@ -189,11 +190,14 @@ export async function getSlotsForEventType(
     ).map((r) => r.resourceId);
     if (opts.pinnedResourceId) resourceIds = resourceIds.filter((r) => r === opts.pinnedResourceId);
 
+    const closures = await loadAgendaClosures(tx, ctx.tenantId, from, to);
+
     // A container visit is ONE resource doing several procedures back-to-back, so
     // the offer is the INTERSECTION of the procedures' assignees, sized to the
     // sum of their lengths. The grid step stays the lead service's own (below),
     // so three 15-minute procedures are still offered every 15 minutes.
-    let visitLength = et.length;
+    let visitLength = opts.existingVisitLength ?? et.length;
+    if (!(visitLength > 0)) return { eventType: et, resourceIds, slots: [], closures };
     for (const extraId of opts.withEventTypeIds ?? []) {
       const [extra] = await tx
         .select({ id: schedEventTypes.id, length: schedEventTypes.length })
@@ -219,7 +223,7 @@ export async function getSlotsForEventType(
       resourceIds = resourceIds.filter((r) => assignees.has(r));
     }
 
-    if (!resourceIds.length) return { eventType: et, resourceIds, slots: [] };
+    if (!resourceIds.length) return { eventType: et, resourceIds, slots: [], closures };
 
     // Only active resources are bookable.
     const activeResources = await tx
@@ -233,18 +237,19 @@ export async function getSlotsForEventType(
         ),
       );
     resourceIds = activeResources.map((r) => r.id);
-    if (!resourceIds.length) return { eventType: et, resourceIds, slots: [] };
+    if (!resourceIds.length) return { eventType: et, resourceIds, slots: [], closures };
 
     const availability = await loadResourceAvailability(tx, ctx.tenantId, resourceIds);
     // HR: org holidays + approved leave = empty-range date overrides (day off) per resource.
-    const dayOff = await loadDayOffOverrides(
-      tx,
-      ctx.tenantId,
-      resourceIds,
-      from.toISOString().slice(0, 10),
-      to.toISOString().slice(0, 10),
-    );
-    applyDayOffOverrides(availability, dayOff);
+    if (availability.length) {
+      const dayOff = await loadDayOffOverrides(
+        tx,
+        ctx.tenantId,
+        resourceIds,
+        ...localDateSpan(availability, from, to, et),
+      );
+      applyDayOffOverrides(availability, dayOff);
+    }
     // Pad the busy lookup by the buffers so edge bookings are seen.
     const pad = (Math.max(et.beforeBuffer, et.afterBuffer) + visitLength) * 60_000;
     const busy = await loadBusy(
@@ -267,11 +272,13 @@ export async function getSlotsForEventType(
       },
       resources: availability,
       bookings: busy,
+      closures,
       rangeStart: from,
       rangeEnd: to,
       now: opts.now ?? new Date(),
       serviceRules: serviceRulesOf(et),
+      alignSlotStarts: opts.alignSlotStarts,
     });
-    return { eventType: et, resourceIds, slots };
+    return { eventType: et, resourceIds, slots, closures };
   });
 }

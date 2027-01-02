@@ -49,7 +49,7 @@ describe('pos schema column sets match their migrations', () => {
         'shift_mode',
         // Spec 149, 20261211120000_stk_booking_service_corrections.sql.
         'service_correction_window_hours',
-        // 20261228120000_pos_void_window_days.sql.
+        // 20270101120000_pos_void_window_days.sql.
         'void_window_days',
         'created_at',
         'updated_at',

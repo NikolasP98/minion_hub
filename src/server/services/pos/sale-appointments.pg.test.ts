@@ -9,6 +9,7 @@ import type { CoreTx } from '$server/db/with-org-core';
 import {
   chargingSaleInTx,
   clearSaleMarksInTx,
+  livePartMarkInTx,
   liveSaleMarkInTx,
   markedLineIdsInTx,
   sameClientInTx,
@@ -198,7 +199,9 @@ describe('the mark', () => {
       )
     ).rows[0].metadata;
     expect(meta.groupId).toBe('g-1');
-    expect(await markedLineIdsInTx(tx, ORG, [{ id: l, bookingId: a }])).toEqual(new Set([l]));
+    expect(await markedLineIdsInTx(tx, ORG, [{ id: l, bookingId: a }])).toEqual(
+      new Map([[l, null]]),
+    );
     await client.query('UPDATE pos_ticket_lines SET booking_id = NULL WHERE id = $1', [l]);
     expect(await liveSaleMarkInTx(tx, ORG, a)).toBeNull();
   });
@@ -234,13 +237,17 @@ describe('the mark', () => {
     const a = await booking(1, { meta: { issuedAtSale: mark, issuedTwice: mark, groupId: 'g' } });
     const b = await booking(2, { status: 'completed', meta: { issuedAtSale: mark } });
     await booking(3, { meta: { issuedAtSale: { ...mark, ticketId: uuid(999) } } });
+    const items = [{ itemId: uuid(70), qty: 2, qtyConsumption: 2 }];
+    const d = await booking(4, { meta: { issuedInPartAtSale: { ...mark, items } } });
     const cleared = await clearSaleMarksInTx(tx, ORG, t);
-    expect(cleared.map((c) => [c.id, c.twice]).sort()).toEqual(
+    expect(cleared.map((c) => [c.id, c.twice, c.part]).sort()).toEqual(
       [
-        [a, true],
-        [b, false],
+        [a, true, null],
+        [b, false, null],
+        [d, false, items],
       ].sort(),
     );
+    expect(await livePartMarkInTx(tx, ORG, d)).toBeNull();
     const left = (
       await client.query<{ id: string; metadata: Record<string, unknown> }>(
         "SELECT id, metadata FROM sched_bookings WHERE metadata ? 'issuedAtSale'",

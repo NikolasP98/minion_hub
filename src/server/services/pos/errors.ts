@@ -1,4 +1,4 @@
-import type { StockShortfallLine } from '../pos.service';
+import type { StockShortfallLine } from '../stock-shortage';
 
 /** One runtime identity for domain errors, independent of database services. */
 export class PosError extends Error {

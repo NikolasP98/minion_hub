@@ -694,7 +694,7 @@
     background: color-mix(in srgb, var(--color-accent) 10%, transparent);
   }
   .wa-row.current .wa-row-name {
-    color: var(--color-accent);
+    color: var(--color-link);
   }
   .wa-row-top {
     display: flex;

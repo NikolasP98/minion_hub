@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   upsert: vi.fn(),
   writeCap: vi.fn(),
   hasCap: vi.fn(),
+  requireCap: vi.fn(),
+  reassign: vi.fn(),
   cronEnv: { CRON_SECRET: 'synthetic-marketplace-cron' } as Record<string, string>,
   marketplaceSync: vi.fn(),
   navConfig: vi.fn(),
@@ -90,8 +92,12 @@ vi.mock('$server/services/rbac.service', async (original) => ({
     .apiReadCapability,
   apiWriteCapability: mocks.writeCap,
   hasOrgCapability: mocks.hasCap,
-  requireOrgCapability: async () => null,
+  requireOrgCapability: mocks.requireCap,
   resolveCapabilities: async () => ({ explicitView: mocks.explicit }),
+}));
+vi.mock('$server/services/assignment.service', async (original) => ({
+  ...(await original<typeof import('$server/services/assignment.service')>()),
+  reassign: mocks.reassign,
 }));
 vi.mock('$server/services/nav-config.service', () => ({ readNavConfig: mocks.navConfig }));
 vi.mock('$server/auth/core-ctx', () => ({ getCoreCtx: async () => ({ tenantId: 'member-org' }) }));
@@ -114,6 +120,7 @@ vi.mock('$server/services/user-preferences.service', () => ({
 }));
 vi.mock('$server/services/gateway.pg.service', () => ({
   isGatewayChannel: (channel: string) => ['prd', 'dev'].includes(channel),
+  listOrgChannels: async () => ['prd'],
 }));
 
 import { handle } from './hooks.server';
@@ -138,6 +145,7 @@ function runHook(input: Parameters<Handle>[0]) {
   );
 }
 import { POST } from './routes/api/servers/+server';
+import { PATCH as reassignWork } from './routes/api/work/reassign/+server';
 import { GET as marketplaceTick } from './routes/api/marketplace/sync/tick/+server';
 import { POST as marketplaceManualSync } from './routes/api/marketplace/sync/+server';
 
@@ -188,6 +196,7 @@ beforeEach(() => {
   mocks.upsert.mockResolvedValue('synthetic-server');
   mocks.writeCap.mockReturnValue(null);
   mocks.hasCap.mockResolvedValue(false);
+  mocks.requireCap.mockResolvedValue(null);
   mocks.moduleStates.mockReturnValue({});
   mocks.orgAppsRows.mockResolvedValue([{ app: 'clinic' }, { app: 'extras' }]);
   mocks.perms.mockReturnValue([]);
@@ -453,6 +462,45 @@ describe('identity output through the actual hook and server POST', () => {
     },
   );
 
+  it.each([
+    ['crm_contact', { crm: 'edit', projects: 'view' }, 200, true],
+    ['sales_order', { crm: 'edit', projects: 'view' }, 403, true],
+    ['crm_contact', { crm: 'view', projects: 'edit' }, 403, false],
+  ] as const)(
+    'reassigns %s in My Work with %o: %i (route reached: %s)',
+    async (docType, grants, status, reached) => {
+      const actual = await vi.importActual<typeof import('$server/services/rbac.service')>(
+        '$server/services/rbac.service',
+      );
+      const can = (module: string, action: string) =>
+        (grants as Record<string, string>)[module] === action;
+      mocks.writeCap.mockImplementation(actual.apiWriteCapability);
+      mocks.identity.mockResolvedValue({ locals: { user, tenantCtx: ctx }, bypassGate: false });
+      mocks.hasCap.mockImplementation(async (_l: unknown, module: string, action: string) =>
+        can(module, action),
+      );
+      mocks.requireCap.mockImplementation(async (_l: unknown, module: string, action: string) => {
+        if (!can(module, action)) throw error(403, `${module}: ${action} required`);
+      });
+      mocks.reassign.mockResolvedValue('ok');
+      const input = event('/api/work/reassign', 'PATCH');
+      input.request = new Request(input.url, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ docType, docId: 'fixture-doc', newOwner: 'colleague' }),
+      });
+      const resolve = vi.fn(async (ev: RequestEvent) =>
+        reassignWork(ev as Parameters<typeof reassignWork>[0]),
+      );
+      const answer = await Promise.resolve(runHook({ event: input, resolve })).catch(
+        (e: { status: number }) => e,
+      );
+      expect(answer.status).toBe(status);
+      expect(resolve).toHaveBeenCalledTimes(reached ? 1 : 0);
+      expect(mocks.reassign).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+    },
+  );
+
   it('passes the write gate when the role holds an anyOf alternative', async () => {
     mocks.identity.mockResolvedValue({ locals: { user, tenantCtx: ctx }, bypassGate: false });
     mocks.writeCap.mockReturnValue({
@@ -641,6 +689,98 @@ describe('spec 037 nav-instance guards (target path + page grant + floor)', () =
     mocks.perms.mockReturnValue([]);
     mocks.explicit.mockReturnValue(true);
     expect((await page('/es/pos/sell')).resolved).toBe(true);
+  });
+});
+
+describe('a page the role may not view sends the member Home with a notice', () => {
+  const HOME = '/es/home?notice=no-access';
+  type Visit = {
+    method?: string;
+    data?: boolean;
+    accept?: string;
+    org?: boolean;
+    route?: string;
+    supabaseId?: string;
+  };
+  /** One browser request: a document by default, `data` = client navigation or an invalidation. */
+  async function visit(path: string, opts: Visit = {}) {
+    const { method = 'GET', data = false, accept = 'text/html', org = true } = opts;
+    mocks.identity.mockResolvedValue({
+      locals: {
+        user: { ...user, supabaseId: opts.supabaseId ?? user.supabaseId },
+        ...(org ? { tenantCtx: ctx, orgKind: 'business' } : {}),
+      },
+      bypassGate: false,
+    });
+    const input = event(path, method);
+    input.request.headers.set('accept', accept);
+    Object.assign(input, {
+      isDataRequest: data,
+      route: { id: opts.route ?? `/(app)${path.replace(/^\/es/, '')}` },
+    });
+    const resolve = vi.fn(async () => new Response('ok'));
+    try {
+      const res = (await runHook({ event: input, resolve })) as Response;
+      return { status: res.status, location: res.headers.get('location'), locals: input.locals };
+    } catch (e) {
+      const { status, location = null } = e as { status?: number; location?: string | null };
+      if (!status) throw e;
+      expect(resolve).not.toHaveBeenCalled(); // the page never loaded: no denied data was read
+      return { status, location, locals: input.locals };
+    }
+  }
+  beforeEach(() => {
+    mocks.perms.mockReturnValue(['crm:view']);
+    mocks.explicit.mockReturnValue(undefined);
+  });
+
+  it('typed link or bookmark', async () => {
+    expect(await visit('/es/overview')).toMatchObject({ status: 303, location: HOME });
+    expect(await visit('/es/pos/sell')).toMatchObject({ status: 303, location: HOME });
+  });
+  it('client-side navigation, and the reload of the open page after an organization switch', async () => {
+    const refused = await visit('/es/overview', { data: true, accept: '*/*' });
+    expect(refused).toMatchObject({ status: 303, location: HOME });
+    mocks.perms.mockReturnValue(['overview:view']);
+    expect((await visit('/es/overview', { data: true, accept: '*/*' })).status).toBe(200);
+  });
+  it('an explicit page rule that denies', async () => {
+    mocks.perms.mockReturnValue(['pos:view', 'pos:create']);
+    mocks.explicit.mockReturnValue(false);
+    expect(await visit('/es/pos/sell')).toMatchObject({ status: 303, location: HOME });
+  });
+  it('a saved landing page the role may not open ends at Home, and Home opens', async () => {
+    mocks.prefs.mockResolvedValue({ landingPage: '/overview', locale: { tag: 'es' } });
+    const landing = (await visit('/', { route: '/(app)', supabaseId: 'landing-member' })).location!;
+    expect(landing).toBe('/es/overview');
+    const next = (await visit(landing)).location!;
+    expect(next).toBe(HOME);
+    expect((await visit(next, { route: '/(app)/home' })).status).toBe(200);
+  });
+  it('Home never redirects to itself, whatever refuses it', async () => {
+    mocks.explicit.mockReturnValue(false);
+    const home = await visit('/es/home');
+    expect(home).toMatchObject({ status: 403, location: null });
+    expect(home.locals.deniedHome).toBeUndefined();
+  });
+  it('form actions, plain fetches and APIs keep their 403', async () => {
+    expect(await visit('/es/overview', { method: 'POST' })).toMatchObject({
+      status: 403,
+      location: null,
+    });
+    expect(await visit('/es/overview', { accept: '*/*' })).toMatchObject({
+      status: 403,
+      location: null,
+    });
+    mocks.hasCap.mockResolvedValue(false);
+    const api = await visit('/api/crm/contacts', { route: '/api/crm/contacts' });
+    expect(api).toMatchObject({ status: 403, location: null });
+    expect(api.locals.deniedHome).toBeUndefined();
+  });
+  it('a member of no organization keeps the existing screen', async () => {
+    const r = await visit('/es/overview', { org: false });
+    expect(r.location).toBeNull();
+    expect(r.locals.deniedHome).toBeUndefined();
   });
 });
 

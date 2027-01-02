@@ -26,7 +26,7 @@
   } from '$lib/pos/requirements';
   import { createAutosave } from '$lib/records/autosave.svelte';
   import { createSaveStatus } from '$lib/records/save-status.svelte';
-  import { fetchJson } from '$lib/api/fetch-json';
+  import { ApiError, fetchJson } from '$lib/api/fetch-json';
   import { VOID_WINDOW_DAYS_MAX } from '$lib/pos/void-window';
   import { tryUseActions } from '$lib/services/actions/context';
   import SaveIndicator from '$lib/records/SaveIndicator.svelte';
@@ -240,7 +240,12 @@
       settingsUpdatedAt = result.settings.updatedAt;
       await invalidate('pos:settings');
     } catch (error) {
-      voidDaysError = error instanceof Error ? error.message : m.sched_write_failed();
+      if (error instanceof ApiError && error.status === 409) {
+        // Saved from an outdated page: take the current value and its token, then ask again.
+        await reviewSettings();
+        voidDaysDraft = String(data.settings.voidWindowDays);
+        voidDaysError = m.pos_sale_void_window_stale();
+      } else voidDaysError = error instanceof Error ? error.message : m.sched_write_failed();
     } finally {
       voidDaysBusy = false;
     }
@@ -601,13 +606,13 @@
       <header class="card-h">
         <span>{m.pos_sale_void_window()}</span>
       </header>
-      <p class="t-caption">{m.pos_sale_void_window_help()}</p>
-      <div class="flex flex-wrap items-center gap-2">
+      <div class="flex flex-wrap items-start gap-2">
         <Input
           inputmode="numeric"
           maxlength={3}
           aria-label={m.pos_sale_void_window()}
-          aria-invalid={!voidDaysValid}
+          helper={m.pos_sale_void_window_help()}
+          error={voidDaysValid ? undefined : m.pos_sale_void_window_err()}
           bind:value={voidDaysDraft}
           disabled={!canManage || voidDaysBusy}
         />

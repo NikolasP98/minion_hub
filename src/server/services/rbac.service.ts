@@ -4,6 +4,8 @@ import {
   narrowAdmittedCapabilities,
   currentRequestCapabilities,
 } from '$server/auth/effective-authority';
+import { HOME_PATH } from '$lib/access/denied-page';
+import { refuseView } from '$server/auth/refuse-view';
 import { z } from 'zod';
 import { cached, keys, invalidateTags, tags } from '@minion-stack/cache';
 import { supabaseAdmin } from '$server/supabase';
@@ -280,7 +282,8 @@ export function buildCapabilities(
     ownerScoped,
     fieldLevel,
     explicitView: (key) =>
-      roles.some((rk) => ovr.has(`${rk}:${key}`))
+      // Stored rules for Home have no effect: it is everyone's fallback page.
+      key !== `page:${HOME_PATH}` && roles.some((rk) => ovr.has(`${rk}:${key}`))
         ? roles.some((rk) => ovr.get(`${rk}:${key}`)?.view === true)
         : undefined,
   };
@@ -704,19 +707,6 @@ export async function getOrgMemberRolesAll(orgId: string): Promise<Map<string, s
 }
 
 /**
- * Pure guard for `removeMemberRole`: true when stripping `roleKey` from
- * `profileId` would leave the org with zero owners. `ownerProfileIds` is every
- * profile currently holding the `owner` role in the org.
- */
-export function wouldRemoveLastOwner(
-  ownerProfileIds: string[],
-  profileId: string,
-  roleKey: string,
-): boolean {
-  return roleKey === 'owner' && ownerProfileIds.includes(profileId) && ownerProfileIds.length <= 1;
-}
-
-/**
  * Add one role to a member without disturbing their other roles (multi-role
  * assignment). No-ops if they already hold it (PK is org_id+profile_id+role_key).
  */
@@ -901,6 +891,7 @@ const API_WRITE_PREFIXES: ReadonlyArray<readonly [string, Module]> = [
   // prefix is the central belt-and-suspenders if that is ever relaxed
   // (spec 010 D6 — a dedicated `sandbox` module comes with the non-POC slice).
   ['/api/sandbox', 'settings'],
+  ['/api/custom-pages', 'settings'],
   // Join links/requests are team-membership actions (the same capability that
   // gates /settings/team, /users/join-requests and the member-role endpoints
   // below) — not a workspace/org-config write, so 'users' fits better than
@@ -1057,6 +1048,16 @@ export function apiWriteCapability(
   ) {
     return { module: 'pos', action: 'create' };
   }
+  // Voiding a sale and the till settings are a manager's work: `pos:manage` alone, as the handlers
+  // and the buttons say. A role may hold it without `pos:edit`.
+  if (
+    (method === 'PUT' && pathname === '/api/pos/settings') ||
+    (method === 'POST' &&
+      /^\/api\/pos\/tickets\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/void$/i.test(
+        pathname,
+      ))
+  )
+    return { module: 'pos', action: 'manage' };
   // Closing / reopening the agenda (spec 147) is booking work: whoever may create an
   // appointment — from the scheduling calendar OR the POS one — may close and reopen.
   if (
@@ -1067,6 +1068,16 @@ export function apiWriteCapability(
       ))
   )
     return { module: 'scheduling', action: 'create', anyOf: [{ module: 'pos', action: 'create' }] };
+  // My Work holds records of three areas; the route requires edit on the record's own area.
+  if (method === 'PATCH' && pathname === '/api/work/reassign')
+    return {
+      module: 'crm',
+      action: 'edit',
+      anyOf: [
+        { module: 'support', action: 'edit' },
+        { module: 'sales', action: 'edit' },
+      ],
+    };
   if (method === 'POST') {
     const readEndpoint = READ_POST_ENDPOINTS.find(([pattern]) => pattern.test(pathname));
     if (readEndpoint) return { module: readEndpoint[1], action: 'view' };
@@ -1099,7 +1110,7 @@ export function apiWriteCapability(
  * Gate a request on an RBAC capability in the caller's active org. Platform admins
  * (profiles.role='admin', incl. the dev AUTH_DISABLED bypass which has no
  * supabaseId) always pass; otherwise the user must hold the capability via their
- * org roles. Throws 401/403 SvelteKit errors. Returns the resolved caps on success.
+ * org roles. Throws 401/403 SvelteKit errors (a page navigation goes Home instead of 403). Returns the resolved caps on success.
  */
 export async function requireOrgCapability(
   locals: App.Locals,
@@ -1114,9 +1125,9 @@ export async function requireOrgCapability(
   // was wrong for every module (e.g. a staff member blocked on `stock: manage`
   // saw a roles-page error that had nothing to do with stock).
   const denied = `${module}: ${action} required`;
-  if (!user.supabaseId) throw error(403, denied);
+  if (!user.supabaseId) refuseView(locals, denied);
   const caps = await resolveCapabilities(locals.tenantCtx.tenantId, user.supabaseId);
-  if (!caps.can(module, action)) throw error(403, denied);
+  if (!caps.can(module, action)) refuseView(locals, denied);
   return caps;
 }
 
@@ -1124,8 +1135,32 @@ export interface FreshCapabilitySnapshot {
   capabilities: Capabilities;
   roles: string[];
   membershipRole: string | null;
+  roleModel: OrganizationRoleModel;
   realCapabilities: Capabilities;
   realRoles: string[];
+}
+
+/**
+ * Does this person hold one of these roles in Team now? During a role preview the real and the
+ * previewed roles must both hold one. In the organization role model Team has no such roles (its keys
+ * are all `custom-*`), so there the membership still says who the owner or an administrator is.
+ */
+export function holdsTeamRole(
+  who: Pick<FreshCapabilitySnapshot, 'roleModel' | 'membershipRole' | 'roles' | 'realRoles'>,
+  ...wanted: ('owner' | 'admin')[]
+): boolean {
+  if (who.roleModel === 'organization') return wanted.some((role) => role === who.membershipRole);
+  return [who.realRoles, who.roles].every((held) => wanted.some((role) => held.includes(role)));
+}
+
+/** The same owner rule for a stored member row, for the guards that keep an organization's last owner. */
+export function countsAsOwner(
+  assignedRoleKeys: readonly string[],
+  membershipRole: string | null,
+  roleModel: OrganizationRoleModel,
+): boolean {
+  const roles = resolveMemberRoleKeys(assignedRoleKeys, membershipRole, roleModel);
+  return holdsTeamRole({ roleModel, membershipRole, roles, realRoles: roles }, 'owner');
 }
 
 /** Neutral input of the shared pure composer; legacy rows and bridge rows both normalize to it. */
@@ -1178,6 +1213,7 @@ function composeFreshCapabilities(
       : realCapabilities,
     roles: effective ? simulatedRoles : roles,
     membershipRole: input.membershipRole,
+    roleModel: policy.roleModel,
     realCapabilities,
     realRoles: roles,
   };
@@ -1242,6 +1278,7 @@ export async function resolveFreshCapabilitiesInTransaction(
       capabilities: buildCapabilities([], []),
       roles: [],
       membershipRole: null,
+      roleModel: 'legacy',
       realCapabilities: buildCapabilities([], []),
       realRoles: [],
     };

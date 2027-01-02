@@ -1,3 +1,4 @@
+import { memoRequest } from '$server/db/request-memo';
 import { eq, and, or, sql, desc } from 'drizzle-orm';
 import { getCoreDb } from '$server/db/pg-client';
 import { encrypt, decrypt } from '$server/auth/crypto';
@@ -358,19 +359,26 @@ export async function listChannelCandidates(
     }));
 }
 
-/**
- * Channels the org actually has rows for, in display order (prd first — it is
- * the safe default and the only channel FACES has). An org with one entry gets
- * no picker at all (spec §D2).
- */
+/** Complete org inventory, with build channels in display order. */
+export async function getOrgGatewayInventory(
+  orgId: string | null,
+): Promise<{ channels: GatewayChannel[]; singleGateway: boolean }> {
+  if (!orgId) return { channels: [], singleGateway: false };
+  return memoRequest(`org-gateway-inventory:${orgId}`, async () => {
+    const rows = await getCoreDb()
+      .select({ channel: channelExpr })
+      .from(gateway)
+      .where(eq(gateway.orgId, orgId));
+    const present = new Set(rows.map((r) => (isGatewayChannel(r.channel) ? r.channel : 'prd')));
+    return {
+      channels: (['prd', 'dev'] as const).filter((c) => present.has(c)),
+      singleGateway: rows.length === 1,
+    };
+  });
+}
+
 export async function listOrgChannels(orgId: string | null): Promise<GatewayChannel[]> {
-  if (!orgId) return [];
-  const rows = await getCoreDb()
-    .select({ channel: channelExpr })
-    .from(gateway)
-    .where(eq(gateway.orgId, orgId));
-  const present = new Set(rows.map((r) => (isGatewayChannel(r.channel) ? r.channel : 'prd')));
-  return (['prd', 'dev'] as const).filter((c) => present.has(c));
+  return (await getOrgGatewayInventory(orgId)).channels;
 }
 
 /**
@@ -456,6 +464,44 @@ export async function getGatewayCredentialsById(
   return { url: row.url, token };
 }
 
+/** Legacy message requests lack a target only on single-gateway organizations. */
+export async function hasSingleOrgGateway(orgId: string): Promise<boolean> {
+  const rows = await getCoreDb()
+    .select({ id: gateway.id })
+    .from(gateway)
+    .where(eq(gateway.orgId, orgId))
+    .limit(2);
+  return rows.length === 1;
+}
+
+export class GatewayRowMissingError extends Error {
+  constructor() {
+    super('The named gateway no longer exists.');
+  }
+}
+
+/** Resolve an explicit DEV row. PRD uses the legacy system credential path. */
+export async function getDevGatewayCredentialsById(
+  gatewayId: string,
+): Promise<{ url: string; token: string } | null> {
+  const [row] = await getCoreDb()
+    .select({
+      url: gateway.url,
+      channel: channelExpr,
+      tokenCiphertext: gateway.tokenCiphertext,
+      tokenIv: gateway.tokenIv,
+    })
+    .from(gateway)
+    .where(eq(gateway.id, gatewayId))
+    .limit(1);
+  if (!row) throw new GatewayRowMissingError();
+  if (row.channel === 'prd') return null;
+  if (row.channel !== 'dev') throw new Error('The named gateway has an unknown build channel.');
+  if (!row.tokenCiphertext) throw new Error('Gateway credentials are unavailable.');
+  const token = row.tokenIv ? decrypt(row.tokenCiphertext, row.tokenIv) : row.tokenCiphertext;
+  return { url: row.url, token };
+}
+
 /**
  * Return the URL + decrypted token for a user's default (or first) linked gateway.
  * Called by gateway-rpc to resolve per-user credentials from Postgres.
@@ -477,11 +523,13 @@ export async function getUserGatewayCredentials(
   profileId: string,
   orgId: string,
   channel: GatewayChannel = 'prd',
-): Promise<{ url: string; token: string } | null> {
+  includeIdentity = false,
+): Promise<{ url: string; token: string; gatewayId?: string } | null> {
   const db = getCoreDb();
   const rows = await db
     .select({
       url: gateway.url,
+      ...(includeIdentity ? { gatewayId: gateway.id } : {}),
       tokenCiphertext: gateway.tokenCiphertext,
       tokenIv: gateway.tokenIv,
     })
@@ -498,7 +546,7 @@ export async function getUserGatewayCredentials(
   // this guard, decrypt() throws ERR_CRYPTO_INVALID_IV on a plaintext row and the
   // caller silently falls back to a stale Turso token ("gateway token mismatch").
   const token = tokenIv ? decrypt(tokenCiphertext, tokenIv) : tokenCiphertext;
-  return { url, token };
+  return { url, token, ...(includeIdentity ? { gatewayId: rows[0].gatewayId } : {}) };
 }
 
 /**
@@ -517,10 +565,12 @@ export async function getUserGatewayCredentials(
  */
 export async function getSystemGatewayCredentials(
   preferredUrl?: string,
-): Promise<{ url: string; token: string } | null> {
+  includeIdentity = false,
+): Promise<{ url: string; token: string; gatewayId?: string } | null> {
   const rows = await getCoreDb()
     .select({
       url: gateway.url,
+      ...(includeIdentity ? { gatewayId: gateway.id } : {}),
       tokenCiphertext: gateway.tokenCiphertext,
       tokenIv: gateway.tokenIv,
     })
@@ -530,7 +580,7 @@ export async function getSystemGatewayCredentials(
   if (!tokened.length) return null;
   const row = (preferredUrl && tokened.find((r) => r.url === preferredUrl)) || tokened[0];
   const token = row.tokenIv ? decrypt(row.tokenCiphertext, row.tokenIv) : row.tokenCiphertext;
-  return { url: row.url, token };
+  return { url: row.url, token, ...(includeIdentity ? { gatewayId: row.gatewayId } : {}) };
 }
 
 /**

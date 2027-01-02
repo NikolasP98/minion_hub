@@ -169,6 +169,18 @@ export function formatDate(
   return dateFormatter(appLocale(), opts).format(d);
 }
 
+/** Date/time range labels share the active locale and formatter cache. */
+export function formatDateRange(
+  start: Date | string | number,
+  end: Date | string | number,
+  opts: Intl.DateTimeFormatOptions,
+): string {
+  const from = start instanceof Date ? start : new Date(start);
+  const to = end instanceof Date ? end : new Date(end);
+  if (!Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime())) return '—';
+  return dateFormatter(appLocale(), opts).formatRange(from, to);
+}
+
 const DATE_FORMATTER_CACHE_LIMIT = 64;
 const DATE_FORMATTERS = new Map<string, Intl.DateTimeFormat>();
 

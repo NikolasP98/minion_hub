@@ -68,6 +68,7 @@ export const MODULE_PERMISSIONS = (Object.keys(MODULES) as ModuleKey[]).map(
  * /workforce subtree.
  */
 export const BUSINESS_PERMISSIONS = [
+  'overview:view',
   'crm:view',
   'finance:view',
   'sales:view',
@@ -181,7 +182,7 @@ export const PERMISSIONS = [
  *
  * Deliberately NOT gated here: `/settings` (holds personal preferences everyone
  * needs; its org-config subroutes + write APIs gate themselves), `/team` + `/users`
- * (own RBAC guards via requireOrgCapability), `/home` + `/overview` (universal).
+ * (own RBAC guards via requireOrgCapability), `/home` (universal).
  * `/config` and `/orgs` stay platform-admin super-views.
  */
 export function requiredViewPermForPath(pathname: string): string | null {

@@ -300,6 +300,78 @@ describe('organization role lifecycle on PostgreSQL', () => {
     expect(await app`select * from member_roles where profile_id=${target}`).toHaveLength(1);
     expect(state.authDelete).not.toHaveBeenCalled();
   });
+  it('keeps the last legacy owner in an organization with other members', async () => {
+    await app`update organizations set role_model='legacy' where id=${org}`;
+    await app`delete from member_roles`;
+    for (const remove of [
+      () => updateUserOrganizations(ctx, ownerProfile, [], operator),
+      () => deleteUser(ctx, ownerProfile, operator),
+    ])
+      await expect(remove()).rejects.toMatchObject({ status: 400 });
+    expect(
+      await app`select role from organization_members where profile_id=${ownerProfile}`,
+    ).toHaveLength(1);
+    const [profile] = await app`select deletion_pending from profiles where id=${ownerProfile}`;
+    expect(profile.deletion_pending).toBe(false);
+    expect(state.authDelete).not.toHaveBeenCalled();
+    // Somebody who is not an owner can still leave.
+    await updateUserOrganizations(ctx, target, [], operator);
+    expect(await app`select * from organization_members where profile_id=${target}`).toHaveLength(
+      0,
+    );
+  });
+  it('lets a legacy owner leave when another owner stays or nobody else is left', async () => {
+    await app`update organizations set role_model='legacy' where id=${org}`;
+    await app`delete from member_roles`;
+    await app`insert into member_roles values(${org},${target},'owner',${operator})`;
+    await updateUserOrganizations(ctx, ownerProfile, [], operator);
+    await deleteUser(ctx, target, operator);
+    expect(await app`select * from organization_members`).toHaveLength(0);
+    expect(state.authDelete).toHaveBeenCalledWith(target);
+  });
+  it('starts a returning legacy member without Team roles', async () => {
+    const other = randomUUID();
+    await app`insert into organizations values(${other},'Other org','active','legacy',null)`;
+    await app`insert into organization_members values(${other},${target},'member')`;
+    await app`update organizations set role_model='legacy' where id=${org}`;
+    await app`update member_roles set role_key='owner'`;
+    await app`insert into member_roles values(${other},${target},'staff',${operator})`;
+    const roles = () =>
+      app`select org_id,profile_id,role_key from member_roles order by role_key`.then((rows) =>
+        rows.map((row) => ({ ...row })),
+      );
+    const kept = [
+      { org_id: org, profile_id: ownerProfile, role_key: 'owner' },
+      { org_id: other, profile_id: target, role_key: 'staff' },
+    ];
+
+    await updateUserOrganizations(ctx, target, [other], operator);
+    expect(await roles()).toEqual(kept);
+
+    // A Team role from before this membership.
+    await app`insert into member_roles values(${org},${target},'owner',${operator})`;
+    await updateUserOrganizations(ctx, target, [other, org], operator);
+    expect(await roles()).toEqual(kept);
+    expect(
+      await app`select role from organization_members where organization_id=${org} and profile_id=${target}`,
+    ).toEqual([expect.objectContaining({ role: 'member' })]);
+  });
+  it('clears the Team roles and membership of a deleted legacy account together', async () => {
+    await app`update organizations set role_model='legacy' where id=${org}`;
+    await app`update member_roles set role_key='owner'`;
+    state.authError = new Error('Synthetic GoTrue failure');
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await expect(deleteUser(ctx, target, operator)).rejects.toThrow('Synthetic GoTrue failure');
+    } finally {
+      log.mockRestore();
+    }
+    expect(await app`select * from member_roles where profile_id=${target}`).toHaveLength(0);
+    expect(await app`select * from organization_members where profile_id=${target}`).toHaveLength(
+      0,
+    );
+    expect(await app`select * from member_roles where profile_id=${ownerProfile}`).toHaveLength(1);
+  });
   it('retains the admission fence when GoTrue deletion fails after membership removal', async () => {
     state.authError = new Error('Synthetic GoTrue failure');
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});

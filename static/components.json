@@ -3473,6 +3473,11 @@
           "required": true
         },
         {
+          "name": "onOpenChange",
+          "type": "(open: boolean) => void",
+          "required": false
+        },
+        {
           "name": "onSelect",
           "type": "(value: string) => void",
           "required": false

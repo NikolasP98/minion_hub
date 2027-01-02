@@ -1,3 +1,5 @@
+import { BUILD_CHANNEL_COOKIE, DEV_GATEWAY_COOKIE } from '$lib/dev-gateway-selection';
+import { clearScreenCache } from '$lib/shell/screen-cache.svelte';
 import type { Host } from '$lib/types/host';
 import type { BuildChannel, ChannelEndpoint } from '$lib/types/host';
 import { uuid } from '@minion-stack/shared';
@@ -15,18 +17,39 @@ const LAST_HOST_KEY = 'minion-dash-last-host';
  *  server-resolved `channels` list on every load, so losing a channel silently
  *  drops the pick instead of black-holing the connection. */
 const BUILD_CHANNEL_KEY = 'minion-dash-build-channel';
-/** Server-visible mirror of the same pick (`$server/gateway-channel.ts`).
- *  sessionStorage never reaches the server, and a server that doesn't know the
- *  channel resolves its own instance — that independent choice is exactly the
- *  client/server split that caused the all-day intermittency. No Max-Age, so it
- *  dies with the browser session like the sessionStorage key it mirrors. */
-const BUILD_CHANNEL_COOKIE = 'minion-build-channel';
-
 function writeChannelCookie(channel: BuildChannel | null) {
   if (typeof document === 'undefined') return;
   document.cookie = channel
     ? `${BUILD_CHANNEL_COOKIE}=${channel}; path=/; SameSite=Lax`
     : `${BUILD_CHANNEL_COOKIE}=; path=/; Max-Age=0; SameSite=Lax`;
+}
+
+const DEV_DROPPED_KEY = 'minion-dash-dev-unavailable';
+
+function clearSavedHostChoice() {
+  localStorage.removeItem(LAST_HOST_KEY);
+  sessionStorage.removeItem(LAST_HOST_KEY);
+  sessionStorage.removeItem(BUILD_CHANNEL_KEY);
+  clearScreenCache();
+}
+
+export function reloadForOrganization(devPickDropped: boolean): void {
+  clearSavedHostChoice();
+  if (devPickDropped) sessionStorage.setItem(DEV_DROPPED_KEY, '1');
+  else sessionStorage.removeItem(DEV_DROPPED_KEY);
+  location.reload();
+}
+
+type DevGatewayChoice = Pick<Host, 'id' | 'name' | 'url'> & { serverId: string };
+
+function devGatewayData() {
+  return page.data.hosts as
+    | {
+        devGateways?: DevGatewayChoice[];
+        devGatewayPickRejected?: boolean;
+        activeChannel?: BuildChannel;
+      }
+    | undefined;
 }
 
 /**
@@ -156,12 +179,6 @@ function pageDefaultChannel(): BuildChannel | null {
   return data?.hosts?.defaultChannel ?? null;
 }
 
-function readChannelPick(): BuildChannel | null {
-  if (typeof sessionStorage === 'undefined') return null;
-  const raw = sessionStorage.getItem(BUILD_CHANNEL_KEY);
-  return raw === 'dev' || raw === 'prd' ? raw : null;
-}
-
 export const hostsState = {
   /** Authoritative on (app)/* via page.data; falls back to overlay /
    *  localStorage cache outside that scope or during transitions. */
@@ -175,6 +192,11 @@ export const hostsState = {
     return local.activeHostId;
   },
   set activeHostId(id: string | null) {
+    if (
+      local.activeChannel === 'dev' &&
+      id !== pageChannels().find((entry) => entry.channel === 'dev')?.serverId
+    )
+      return;
     local.activeHostId = id;
     if (id) saveLastActiveHost(id);
     else if (typeof sessionStorage !== 'undefined') {
@@ -189,38 +211,27 @@ export const hostsState = {
   get activeChannel(): BuildChannel | null {
     return local.activeChannel;
   },
+  get devGateways(): DevGatewayChoice[] {
+    return devGatewayData()?.devGateways ?? [];
+  },
+  get devGatewayPickRejected(): boolean {
+    return devGatewayData()?.devGatewayPickRejected ?? false;
+  },
   get devPickDropped(): boolean {
     return local.devPickDropped;
   },
 };
 
-/** Remember whether a DEV pick had to go because the org has no dev channel;
- *  an org with one clears it, and an org without one keeps an earlier drop. */
-function noteDevPick(pick: BuildChannel | null, channels: ChannelEndpoint[]) {
-  if (channels.some((c) => c.channel === 'dev')) local.devPickDropped = false;
-  else if (pick === 'dev') local.devPickDropped = true;
-}
-
-/**
- * Switch build channel. Returns the instance the SERVER resolved for it, or
- * null if the org can't reach that channel — the client never picks an instance
- * and never invents one, which is the split that caused the all-day
- * intermittency (browser on an explicit host, server guessing separately).
- *
- * Caller reconnects; this only moves the pointer.
- */
-export function selectChannel(channel: BuildChannel): string | null {
-  const target = pageChannels().find((c) => c.channel === channel);
-  if (!target) return null;
-  local.devPickDropped = false;
-  local.activeChannel = channel;
+/** Persist the browser-session choice and start a fresh document with it. */
+export function selectChannel(channel: BuildChannel, gatewayId?: string): void {
   writeChannelCookie(channel);
-  if (typeof sessionStorage !== 'undefined') {
-    sessionStorage.setItem(BUILD_CHANNEL_KEY, channel);
-  }
-  local.activeHostId = target.serverId;
-  saveLastActiveHost(target.serverId);
-  return target.serverId;
+  document.cookie = gatewayId
+    ? `${DEV_GATEWAY_COOKIE}=${encodeURIComponent(gatewayId)}; path=/; SameSite=Lax`
+    : `${DEV_GATEWAY_COOKIE}=; path=/; Max-Age=0; SameSite=Lax`;
+  clearSavedHostChoice();
+  local.devPickDropped = false;
+  sessionStorage.removeItem(DEV_DROPPED_KEY);
+  location.reload();
 }
 
 /**
@@ -233,7 +244,7 @@ export function selectChannel(channel: BuildChannel): string | null {
  */
 export async function revalidateChannel(): Promise<ChannelEndpoint | null> {
   const channel = local.activeChannel;
-  if (!channel) return null;
+  if (!channel || channel === 'dev') return null;
   try {
     const res = await fetch('/api/gateway/lease', {
       method: 'POST',
@@ -253,8 +264,11 @@ export async function revalidateChannel(): Promise<ChannelEndpoint | null> {
 }
 
 export function getActiveHost(): Host | null {
-  if (!local.activeHostId) return null;
-  return hostsState.hosts.find((h) => h.id === local.activeHostId) ?? null;
+  const id =
+    local.activeChannel === 'dev'
+      ? pageChannels().find((entry) => entry.channel === 'dev')?.serverId
+      : local.activeHostId;
+  return id ? (hostsState.hosts.find((h) => h.id === id) ?? null) : null;
 }
 
 /**
@@ -275,24 +289,26 @@ export function loadHosts(): void {
   // pinned sessions to hosts their org isn't assigned to.
   if (typeof localStorage !== 'undefined') localStorage.removeItem(LAST_HOST_KEY);
 
-  // Channel path (spec §D3). The server already resolved each channel the org
-  // has to exactly one instance, so picking a channel picks the connection.
-  // A this-session pick wins, but ONLY if the org still has that channel —
-  // validating against the server list is what keeps a stale pick from pinning
-  // an org to a channel it lost.
+  // The document's server load has already validated the session selection.
+  const activeChannel = devGatewayData()?.activeChannel;
+  if (activeChannel) {
+    const channels = pageChannels();
+    if (activeChannel === 'dev' || channels.some((entry) => entry.channel === 'dev')) {
+      local.devPickDropped = false;
+    }
+    if (typeof sessionStorage !== 'undefined' && sessionStorage.getItem(DEV_DROPPED_KEY)) {
+      local.devPickDropped = true;
+      sessionStorage.removeItem(DEV_DROPPED_KEY);
+    }
+    local.activeChannel = activeChannel;
+    local.activeHostId =
+      channels.find((entry) => entry.channel === activeChannel)?.serverId ?? null;
+    return;
+  }
   const channels = pageChannels();
   if (channels.length > 0) {
-    const pick = readChannelPick();
-    noteDevPick(pick, channels);
-    const chosen =
-      channels.find((c) => c.channel === pick) ??
-      channels.find((c) => c.channel === pageDefaultChannel()) ??
-      channels[0];
-    if (pick && pick !== chosen.channel && typeof sessionStorage !== 'undefined') {
-      sessionStorage.removeItem(BUILD_CHANNEL_KEY);
-    }
+    const chosen = channels.find((entry) => entry.channel === pageDefaultChannel()) ?? channels[0];
     local.activeChannel = chosen.channel;
-    writeChannelCookie(chosen.channel);
     local.activeHostId = chosen.serverId;
     return;
   }
@@ -314,40 +330,9 @@ export function loadHosts(): void {
   }
 }
 
-/**
- * Re-point at the active org's assigned host after an org switch (call after
- * invalidateAll so page.data is fresh). Clears the session manual pick — it
- * belonged to the previous org context. Returns true if the active host
- * changed (caller should reconnect exactly once — no reconnect loops).
- */
-export function applyOrgAssignedHost(): boolean {
-  // The channel pick belonged to the PREVIOUS org — the new org may not even
-  // have that channel (FACES is prd-only). Drop it and take the new org's
-  // default; keeping it is how an org gets pinned to a channel it lost.
-  const pick = readChannelPick();
-  if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(BUILD_CHANNEL_KEY);
-  writeChannelCookie(null);
-  const channels = pageChannels();
-  if (channels.length > 0) {
-    noteDevPick(pick, channels);
-    const chosen = channels.find((c) => c.channel === pageDefaultChannel()) ?? channels[0];
-    local.activeChannel = chosen.channel;
-    writeChannelCookie(chosen.channel);
-    if (chosen.serverId === local.activeHostId) return false;
-    local.activeHostId = chosen.serverId;
-    return true;
-  }
-
-  const orgHostId = pageOrgAssignedHostId();
-  if (!orgHostId || !hostsState.hosts.some((h) => h.id === orgHostId)) return false;
-  if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(LAST_HOST_KEY);
-  if (orgHostId === local.activeHostId) return false;
-  local.activeHostId = orgHostId;
-  return true;
-}
-
 /** Return the org-assigned host without mutating the active connection pick. */
 export function getOrgAssignedHost(): Host | null {
+  if (local.activeChannel === 'dev') return getActiveHost();
   const orgHostId = pageOrgAssignedHostId();
   if (!orgHostId) return null;
   return hostsState.hosts.find((host) => host.id === orgHostId) ?? null;

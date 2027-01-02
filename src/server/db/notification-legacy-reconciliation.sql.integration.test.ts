@@ -167,6 +167,8 @@ describe('notification legacy reconciliation against PostgreSQL', () => {
       'app_notification_worker',
       'notification_projection_owner_bridge',
       'notification_projection_finalizer',
+      'package_metadata_reader',
+      'package_metadata_writer',
     ];
     const rolesBefore = new Set(
       (

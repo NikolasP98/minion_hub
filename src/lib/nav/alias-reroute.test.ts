@@ -7,7 +7,7 @@ vi.mock('$app/environment', () => ({
   },
 }));
 
-import { resolveAliasPath, setInstanceMap } from './alias-reroute';
+import { resolveAliasPath, setInstanceMap, shouldSkipFinancePreload } from './alias-reroute';
 import type { NavConfig } from './custom-sections';
 
 const config: NavConfig = {
@@ -84,5 +84,28 @@ describe('resolveAliasPath', () => {
     const f = reply(404);
     expect(await resolveAliasPath('/staff/till~k3x9q2', f as never)).toBeUndefined();
     expect(f).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Finance data preload policy', () => {
+  it('selects preload behavior for dashboard links and aliases', () => {
+    setInstanceMap({
+      ...config,
+      sections: [
+        {
+          ...config.sections[0],
+          pages: [
+            ...config.sections[0].pages,
+            { id: 'finance123', slug: 'money', label: 'Money', kind: 'link', target: '/finances' },
+          ],
+        },
+      ],
+    });
+    expect(shouldSkipFinancePreload('/es/finances/')).toBe(true);
+    expect(shouldSkipFinancePreload('/es/fina%6Eces')).toBe(true);
+    expect(shouldSkipFinancePreload('/en/staff/money~finance123')).toBe(true);
+    expect(shouldSkipFinancePreload('/en/staff/cold~unknownid')).toBe(true);
+    expect(shouldSkipFinancePreload('/en/staff/till~k3x9q2')).toBe(false);
+    expect(shouldSkipFinancePreload('/finances/invoices')).toBe(false);
   });
 });

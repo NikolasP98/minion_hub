@@ -44,6 +44,8 @@
   import { canAct, canViewPath } from '$lib/access/can.svelte';
   import { Button, EmptyState, Spinner, iconSizes } from '$lib/components/ui';
   import { buttonKeys } from '$lib/a11y/button-keys';
+  import { displayedGatewayTarget } from '$lib/dev-gateway-selection';
+  import { toastError } from '$lib/state/ui/toast.svelte';
   import * as m from '$lib/paraglide/messages';
   import {
     MessagesSquare,
@@ -272,7 +274,8 @@
   async function sendReply() {
     const cache = scope;
     const c = selected;
-    const text = draft.trim();
+    const originalDraft = draft;
+    const text = originalDraft.trim();
     if (!cache.orgId || !isCurrent(cache) || !c || !text) return;
     const key = threadKey(c);
     const clientId = `omni-send:${c.chatId}:${Date.now()}-${sendSeq++}`;
@@ -292,8 +295,26 @@
       const res = await fetch('/api/messages/send', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ channel: c.channel, chatId: c.chatId, text, clientId }),
+        body: JSON.stringify({
+          channel: c.channel,
+          chatId: c.chatId,
+          text,
+          clientId,
+          ...displayedGatewayTarget(page.data),
+        }),
       });
+      if (res.status === 409 && isCurrent(cache)) {
+        toastError(m.gateway_target_reload());
+        if (selected && threadKey(selected) === key && !draft) {
+          const restored = (cache.threads.get(key) ?? optimistic).filter(
+            (row) => row.clientId !== clientId,
+          );
+          cache.threads.set(key, restored);
+          thread = restored;
+          draft = originalDraft;
+          return;
+        }
+      }
       if (!res.ok) throw new Error(String(res.status));
       if (!isCurrent(cache)) return;
       const settled = settleOptimisticMessage(

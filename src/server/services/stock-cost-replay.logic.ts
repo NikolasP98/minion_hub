@@ -7,12 +7,15 @@ import {
   type AccrualRefusal,
   stockCostSourceVersion,
 } from './stock-cost-restatement-draft.logic';
-import { StockDecimal, stockDecimal as d } from './stock-exact-decimal';
+import { asLegacy, legacyDecimal, StockDecimal, stockDecimal as d } from './stock-exact-decimal';
 import { applyLedgerDelta, computeLegValue, round4 } from './stock.logic';
 
 import {
   groupStockSourceBy as groupBy,
+  isEmptyQty,
+  notNegativeQty,
   orderStockSourceRows,
+  quantityCarries,
   stockCostInstant as instant,
   supported,
   validateStockCostSourceClosure,
@@ -40,20 +43,6 @@ type ReplayMeta = {
 
 const z = StockDecimal.zero;
 const residualFloor = d('0.005');
-// An old value must be either the exact nominal result or precisely the
-// serialized result from the previously deployed float writer. There is no
-// general numeric or CAS tolerance, including for stock quantities.
-function legacyDecimal(v: number) {
-  const m = String(v).match(/^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/);
-  if (!m) return null;
-  const [, sign, integer, fraction = '', exponent = '0'] = m;
-  const digits = integer + fraction;
-  const split = integer.length + Number(exponent);
-  if (split <= 0) return d(sign + '0.' + '0'.repeat(-split) + digits);
-  if (split >= digits.length) return d(sign + digits + '0'.repeat(split - digits.length));
-  return d(sign + digits.slice(0, split) + '.' + digits.slice(split));
-}
-const asLegacy = (v: StockDecimal) => Number(v.toString());
 const oldMoneyMatches = (actual: StockDecimal, nominal: StockDecimal, legacy?: number) =>
   qtyEqual(actual, nominal) ||
   (legacy !== undefined && legacyDecimal(legacy)?.compare(actual) === 0);
@@ -68,9 +57,9 @@ export function exactStockStep(
   vd: StockDecimal,
 ) {
   const after = qty.plus(qd);
-  supported(after.sign >= 0);
+  supported(notNegativeQty(after));
   const value = qty.times(rate).plus(vd);
-  const candidate = after.sign === 0 ? z : value.dividedBy(after);
+  const candidate = isEmptyQty(after) ? z : value.dividedBy(after);
   const rateAfter = candidate.sign < 0 ? rate : candidate;
   return { qty: after, rate: rateAfter, residual: value.minus(after.times(rateAfter)) };
 }
@@ -152,6 +141,7 @@ function checkCount(
       qtyEqual(counted.minus(system), d(row.qty_delta)) &&
       qtyEqual(counted, d(row.qty_after)),
   );
+  // TODO(handoff): a count after a rounded movement is refused here (asOf is the exact sum); same proposal.
   // TODO(handoff): corroborate real backfill source records independently.
   // A metadata link and reconciled quantities prove shape, not imported facts.
   // See minion-meta proposals/2026-12-07-hub-audited-historical-stock-cost-restatement.md.
@@ -371,7 +361,7 @@ function replayItem(
       v = d(r.value_delta),
       rate = d(r.valuation_rate);
     supported(i === 0 || instant(rows[i - 1].posted_at) <= instant(r.posted_at));
-    supported(qtyEqual(old.qty.plus(qd), qa) && qa.sign >= 0 && rate.sign >= 0);
+    supported(quantityCarries(old.qty, qd, qa) && notNegativeQty(qa) && rate.sign >= 0);
     const rawSum = old.postedSum.plus(v);
     if (i < start) {
       const frozen = { qty: qa, rate, postedSum: rawSum, revisedSum: rawSum };
@@ -467,9 +457,11 @@ function replayItem(
       : computeLegValue(legacyBin, asLegacy(qd), legacyIncomingRate).valueDelta;
     supported(oldMoneyMatches(v, oldExpected, legacyValue));
     const oldStep = exactStockStep(old.qty, old.rate, qd, v);
-    const nextStep = exactStockStep(current.qty, current.rate, qd, effective);
+    // A remainder has no value to average, so it must not touch the next corrected rate.
+    const held = isEmptyQty(current.qty) ? z : current.qty;
+    const nextStep = exactStockStep(held, current.rate, qd, effective);
     const legacyStep = applyLedgerDelta(legacyBin, asLegacy(qd), asLegacy(v));
-    supported(oldMoneyMatches(rate, oldStep.rate, legacyStep.rate) && qtyEqual(nextStep.qty, qa));
+    supported(oldMoneyMatches(rate, oldStep.rate, legacyStep.rate));
     const oldHasResidual = oldStep.residual.abs().compare(residualFloor) > 0;
     const nextHasResidual = nextStep.residual.abs().compare(residualFloor) > 0;
     supported(oldHasResidual === nextHasResidual);

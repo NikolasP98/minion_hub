@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
 import type { PageData as LoadedPageData } from './$types';
 import type { Granted } from '$lib/permissions';
+import * as m from '$lib/paraglide/messages';
 
 type PageData = Granted<LoadedPageData['pos']>;
 
@@ -200,5 +201,44 @@ describe('POS settings days to void a sale', () => {
       voidWindowDays: 0,
       expectedUpdatedAt: '2026-12-01T00:00:00.000Z',
     });
+  });
+
+  it('explains an empty or wrong number at the field, and an outdated page after a save', async () => {
+    const settings = {
+      ...baseSettings,
+      currency: 'PEN',
+      currencyIssue: null,
+      voidWindowDays: 7,
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ error: 'stale' }, { status: 409 })),
+    );
+    const props = (voidWindowDays: number) => ({
+      data: { settings: { ...settings, voidWindowDays }, series: [] } as unknown as PageData,
+    });
+    const view = render(SettingsPage, { props: props(7) });
+    const days = view.getByRole('textbox', { name: 'Days to void a sale' }) as HTMLInputElement;
+    const described = () =>
+      days
+        .getAttribute('aria-describedby')!
+        .split(' ')
+        .map((id) => document.getElementById(id)!.textContent)
+        .join(' ');
+    expect(described()).toContain(m.pos_sale_void_window_help());
+    for (const value of ['', '366']) {
+      await fireEvent.input(days, { target: { value } });
+      expect(days.getAttribute('aria-invalid')).toBe('true');
+      expect(described()).toContain(m.pos_sale_void_window_err());
+    }
+    await fireEvent.input(days, { target: { value: '3' } });
+    expect(described()).not.toContain(m.pos_sale_void_window_err());
+    invalidate.mockImplementationOnce(async () => {
+      await view.rerender(props(30));
+    });
+    await fireEvent.click(view.getByRole('button', { name: 'Save: Days to void a sale' }));
+    expect(await view.findByText(m.pos_sale_void_window_stale())).toBeTruthy();
+    expect(days.value).toBe('30');
   });
 });

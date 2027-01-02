@@ -8,6 +8,7 @@ import { PUBLIC_POSTHOG_KEY, PUBLIC_POSTHOG_HOST } from '$env/static/public';
 import { isStaleChunkError, shouldReloadForStaleChunk } from '$lib/analytics/stale-chunk';
 import { track } from '$lib/analytics/track';
 import { installScreenCache } from '$lib/shell/screen-cache.svelte';
+import { shouldSkipFinancePreload } from '$lib/nav/alias-reroute';
 
 function analyticsEnabled(): boolean {
   // A locally served production build can have a real key too.
@@ -24,6 +25,20 @@ function analyticsEnabled(): boolean {
 export function init() {
   // Before the router's first data request (spec hub load speed F1/F2).
   installScreenCache();
+  // Capture before the router's hover/tap handlers, including dynamically added links.
+  const guardFinancePreload = (event: Event) => {
+    const anchor = event.composedPath().find((node) => node instanceof HTMLAnchorElement);
+    if (
+      anchor?.origin === location.origin &&
+      anchor.getAttribute('data-sveltekit-preload-data') !== 'off' &&
+      shouldSkipFinancePreload(anchor.pathname)
+    ) {
+      anchor.setAttribute('data-sveltekit-preload-data', 'off');
+    }
+  };
+  for (const event of ['mousemove', 'mousedown', 'touchstart']) {
+    document.addEventListener(event, guardFinancePreload, { capture: true, passive: true });
+  }
   if (!analyticsEnabled()) return;
 
   // Defer to first idle: posthog-js is ~213KB and has no business on the

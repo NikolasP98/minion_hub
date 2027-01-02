@@ -10,10 +10,19 @@
    */
   import type { PageData as LoadedPageData } from './$types';
   import type { Granted } from '$lib/permissions';
-  import { PageHeader, Button, Badge, Modal, Select, Spinner, iconSizes } from '$lib/components/ui';
+  import {
+    PageHeader,
+    Button,
+    Badge,
+    Input,
+    Modal,
+    Select,
+    Spinner,
+    iconSizes,
+  } from '$lib/components/ui';
   import { invalidate } from '$app/navigation';
   import { canAct } from '$lib/access/can.svelte';
-  import { PageBody, PageShell } from '$lib/components/ui/foundations';
+  import { ConfirmDialog, PageBody, PageShell } from '$lib/components/ui/foundations';
   import DataTable, { type DataColumn } from '$lib/components/data-table/DataTable.svelte';
   import OverviewCard, { type OverviewFact } from '$lib/records/OverviewCard.svelte';
   import { ArrowLeft } from 'lucide-svelte';
@@ -28,11 +37,13 @@
   import {
     createSellChargeHandoff,
     dispatchSellChargeHandoff,
+    type SellChargeHandoffInput,
+    type SellChargeIdentity,
   } from '$lib/components/pos/sell-charge-handoff';
-  import VoidRefundChoice, { type RefundChoice } from '$lib/components/pos/VoidRefundChoice.svelte';
   import SalePageVoidDialog from '$lib/components/pos/SalePageVoidDialog.svelte';
+  import SaleVoidDialog, { type VoidedSale } from '$lib/components/pos/SaleVoidDialog.svelte';
+  import { saleFacts } from '$lib/components/pos/void-sale';
   import CorrectionFlow from '$lib/components/stock/CorrectionFlow.svelte';
-  import { voidRefusalKey } from '$lib/components/scheduling/calendar-context-menu';
   import { bookingHref } from '$lib/components/scheduling/kit/booking-href';
 
   type PageData = Granted<LoadedPageData['pos']>;
@@ -62,7 +73,12 @@
   // Open selling shift: `pos:edit` fixes the row in place with a preset reason.
   // Closed: `pos:manage` with a typed reason; the money moves as a zero-net
   // pair on the manager's open shift and this page shows that pair.
-  type PayMeta = { kind?: string; changedFrom?: string; reason?: string } | null;
+  type PayMeta = {
+    kind?: string;
+    changedFrom?: string;
+    reason?: string;
+    neverArrived?: { at: string; byName: string | null; reason?: string };
+  } | null;
   const meta = (p: Payment) => (p.metadata ?? null) as PayMeta;
   const shiftOpen = $derived(data.shiftStatus === 'open');
   const canCorrect = $derived(
@@ -73,9 +89,11 @@
       (shiftOpen ? canAct('pos', 'edit') : canAct('pos', 'manage')),
   );
   // ── "Anular venta": managers only, within the organization's days, with a reason ──
-  let voiding = $state(false);
+  let voidDialog = $state<SalePageVoidDialog>();
   const canVoid = $derived(!readOnlyReview && t.status !== 'void' && canAct('pos', 'manage'));
-  const voidReason = $derived((t.metadata as { voidReason?: string } | null)?.voidReason);
+  const voidNote = $derived(
+    t.metadata as { voidReason?: string; voidPurpose?: 'appointment' | 'recharge' } | null,
+  );
   const methodLabel = (id: string) => data.methods.find((x) => x.id === id)?.label ?? id;
   let editing = $state<Payment | null>(null);
   let newMethod = $state('');
@@ -84,7 +102,7 @@
   let err = $state<string | null>(null);
   function openCorrection(p: Payment) {
     editing = p;
-    newMethod = data.methods.find((x) => x.id !== p.method)?.id ?? '';
+    newMethod = data.methods.find((x) => x.id !== p.method && !x.storeCredit)?.id ?? '';
     reason = shiftOpen ? m.pos_tender_reason_preset() : '';
     err = null;
   }
@@ -93,6 +111,7 @@
     period_locked: m.pos_tender_err_period_locked,
     emitted: m.pos_tender_err_emitted,
     manage_required: m.pos_tender_err_manage,
+    store_credit_change: m.pos_tender_store_credit,
   };
   // "Emitir ahora" (spec 2026-10-15 T2): the shift close is the normal commit
   // point; this is for the customer who needs the comprobante on the spot.
@@ -158,7 +177,6 @@
   let swapping = $state<Line | null>(null);
   let swapChoices = $state<SwapCandidate[] | null>(null);
   let swapTo = $state('');
-  let swapBusy = $state(false);
   let swapErr = $state<string | null>(null);
   const SWAP_ERR: Record<string, () => string> = {
     price_differs: m.pos_swap_err_rering,
@@ -179,7 +197,6 @@
     swapErr = null;
     offerRering = false;
     rering = false;
-    refund = 'cash';
     reringTo = '';
     const res = await fetch('/api/pos/sellables');
     if (swapping?.id !== line.id) return; // closed or another line opened meanwhile
@@ -220,7 +237,6 @@
   const RERING = new Set(['price_differs', 'stock_drift', 'no_stock_entry', 'emitted']);
   let offerRering = $state(false);
   let rering = $state(false);
-  let refund = $state<RefundChoice>('cash');
   /** The product the wrong line becomes at the till; '' = the user picks it there. */
   let reringTo = $state('');
   let sellables = $state<SwapCandidate[]>([]);
@@ -229,14 +245,6 @@
   const canRering = $derived(
     !readOnlyReview && data.lines.every((l) => !l.planId && !l.redemptionId),
   );
-  const VOID_ERR: Record<string, () => string> = {
-    no_open_shift: m.pos_appt_cancel_paid_no_shift,
-    period_locked: m.pos_swap_err_period,
-    reconciled: m.pos_swap_err_reconciled,
-    no_party: m.pos_rering_err_no_party,
-    package_in_use: m.pos_rering_err_package,
-    already_void: m.pos_rering_err_already_void,
-  };
   /** The sale is void (or the flow cannot go on): leave only the message. */
   function endRering(message: string) {
     swapErr = message;
@@ -245,8 +253,10 @@
     swapTo = '';
     void invalidate('pos:ticket');
   }
-  async function voidAndRecharge() {
-    if (swapBusy || !swapping) return;
+  let voidOpen = $state(false);
+  let staged: { identity: SellChargeIdentity; input: SellChargeHandoffInput } | null = null;
+  function askVoid() {
+    if (voidOpen || !swapping) return;
     const wrong = swapping;
     const replacement = sellables.find((p) => p.productId === reringTo);
     const identity = { actorId: page.data.user.id, orgId: page.data.activeOrgId ?? '' };
@@ -280,40 +290,57 @@
       swapErr = m.pos_rering_err_prepare();
       return;
     }
-    swapBusy = true;
     swapErr = null;
-    try {
-      const res = await fetch(`/api/pos/tickets/${t.id}/void`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ refund }),
-      });
-      const body = (await res.json().catch(() => ({}))) as {
-        code?: string;
-        error?: string;
-        ticket?: { stockWarning?: unknown };
-      };
-      if (!res.ok) {
-        const message =
-          voidRefusalKey(res.status, body) === 'forbidden'
-            ? m.pos_appt_cancel_paid_forbidden()
-            : (VOID_ERR[body.code ?? '']?.() ?? m.pos_rering_err_void());
-        if (body.code === 'already_void') endRering(message);
-        else swapErr = message;
-        return;
-      }
-      // The old stock movement is still live: charging again would deduct twice.
-      if (body.ticket?.stockWarning) return endRering(m.pos_rering_err_stock());
-      dispatchSellChargeHandoff({
-        storage: () => localStorage,
-        identity,
-        input,
-        navigate: () => void goto('/pos/sell'),
-        onStorageFailure: () => endRering(m.pos_rering_err_storage()),
-      });
-    } finally {
-      swapBusy = false;
+    staged = { identity, input };
+    voidOpen = true;
+  }
+  function rechargeVoided([voided]: VoidedSale[]) {
+    if (!staged) return;
+    // Someone else voided it: what they did with the money is not ours to repeat.
+    if (!voided) return endRering(m.pos_rering_err_already_void());
+    // The old stock movement is still live: charging again would deduct twice.
+    if (voided.stockWarning) return endRering(m.pos_rering_err_stock());
+    dispatchSellChargeHandoff({
+      storage: () => localStorage,
+      ...staged,
+      navigate: () => void goto('/pos/sell'),
+      onStorageFailure: () => endRering(m.pos_rering_err_storage()),
+    });
+  }
+
+  // ── A payment that never arrived, found after the sale was voided ──
+  // The void kept its money counting; a manager marks it, the row stays.
+  const canMarkMissing = (p: Payment) =>
+    t.status === 'void' &&
+    !readOnlyReview &&
+    !data.moneyReturned &&
+    !data.periodLocked &&
+    !meta(p)?.kind &&
+    !meta(p)?.neverArrived &&
+    !data.usedCreditIds.includes(p.id) &&
+    canAct('pos', 'manage');
+  let missing = $state<Payment | null>(null);
+  let missingOpen = $state(false);
+  let missingReason = $state('');
+  let missingErr = $state('');
+  function openMissing(p: Payment) {
+    missing = p;
+    missingReason = '';
+    missingOpen = true;
+  }
+  async function markMissing() {
+    missingErr = m.pos_never_arrived_err();
+    const res = await fetch(`/api/pos/tickets/${t.id}/payments/never-arrived`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ paymentIds: [missing?.id], reason: missingReason.trim() }),
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { code?: string };
+      if (body.code === 'period_locked') missingErr = m.pos_swap_err_period();
+      throw new Error(missingErr);
     }
+    await invalidate('pos:ticket');
   }
 
   const lineColumns: DataColumn<Line>[] = [
@@ -439,7 +466,11 @@
           : m.pos_ticket_status_submitted()}
       </Badge>
       {#if canVoid}
-        <Button variant="outline" size="sm" type="button" onclick={() => (voiding = true)}
+        <Button
+          variant="outline"
+          size="sm"
+          type="button"
+          onclick={(event: MouseEvent) => voidDialog?.show(event.currentTarget as HTMLElement)}
           >{m.pos_sale_void_action()}</Button
         >
       {/if}
@@ -497,7 +528,11 @@
         </DataTable>
         {#if stockWarning}
           <p class="t-caption stock-warn" role="status">
-            {shortage ? m.pos_stock_short({ items: shortage }) : m.pos_ticket_stock_warning()}
+            {stockWarning.code === 'void_stock_failed'
+              ? m.pos_sale_void_err_stock()
+              : shortage
+                ? m.pos_stock_short({ items: shortage })
+                : m.pos_ticket_stock_warning()}
           </p>
         {/if}
       </section>
@@ -531,12 +566,24 @@
                       >
                     </span>
                   {/if}
-                  {#if canCorrect && meta(row)?.kind !== 'correction' && meta(row)?.kind !== 'refund'}
+                  {#if canCorrect && !data.creditPaymentIds.includes(row.id) && meta(row)?.kind !== 'correction' && meta(row)?.kind !== 'refund'}
                     <Button
                       variant="ghost"
                       size="xs"
                       type="button"
                       onclick={() => openCorrection(row)}>{m.pos_tender_change()}</Button
+                    >
+                  {/if}
+                  {#if meta(row)?.neverArrived}
+                    <Badge variant="semantic" value="warning" size="sm"
+                      >{m.pos_never_arrived_badge()}</Badge
+                    >
+                  {:else if canMarkMissing(row)}
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      type="button"
+                      onclick={() => openMissing(row)}>{m.pos_never_arrived_action()}</Button
                     >
                   {/if}
                 </span>
@@ -549,6 +596,25 @@
               {/if}
             {/snippet}
           </DataTable>
+          {#if canCorrect && data.creditPaymentIds.length > 0}
+            <p class="t-caption">{m.pos_tender_store_credit()}</p>
+          {/if}
+          {#each data.payments as p (p.id)}
+            {@const mark = meta(p)?.neverArrived}
+            {#if mark}
+              <p class="t-caption">
+                {[
+                  `${methodLabel(p.method)} ${money(p.amount)}`,
+                  m.pos_never_arrived_badge(),
+                  mark.byName,
+                  stamp(mark.at),
+                  mark.reason,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </p>
+            {/if}
+          {/each}
         </section>
       {/if}
 
@@ -594,8 +660,10 @@
 
     <div class="flex flex-col gap-4">
       {#if t.status === 'void'}
-        <section class="card">
-          <header class="card-h"><span>{m.pos_sale_void_card()}</span></header>
+        <section class="card" id="sale-voided" tabindex="-1" aria-labelledby="sale-voided-title">
+          <header class="card-h">
+            <span id="sale-voided-title">{m.pos_sale_void_card()}</span>
+          </header>
           <dl class="kv">
             {#if data.voidedByName}
               <div>
@@ -607,10 +675,16 @@
               <dt>{m.pos_sale_void_at()}</dt>
               <dd>{stamp(t.voidedAt)}</dd>
             </div>
-            {#if voidReason}
+            {#if voidNote?.voidPurpose === 'recharge'}
+              <div>
+                <dt>{m.pos_sale_void_for()}</dt>
+                <dd>{m.pos_sale_void_for_recharge()}</dd>
+              </div>
+            {/if}
+            {#if voidNote?.voidReason}
               <div>
                 <dt>{m.pos_tender_reason()}</dt>
-                <dd class="reason">{voidReason}</dd>
+                <dd class="reason">{voidNote.voidReason}</dd>
               </div>
             {/if}
           </dl>
@@ -666,20 +740,23 @@
   </PageBody>
 </PageShell>
 
-<SalePageVoidDialog
-  bind:open={voiding}
-  ticketId={t.id}
-  humanId={t.humanId}
-  currency={cur}
-  customerName={t.customerName}
-  hasParty={!!t.partyId}
-  periodLocked={data.periodLocked}
-  reconciled={!!t.invoiceProviderRef}
-  hasPlan={data.lines.some((l) => l.planId)}
-  testDocument={data.emissions.some((e) => e.environment === 'beta' && e.status === 'accepted')}
-  saleVoid={data.saleVoid}
-  onchanged={() => invalidate('pos:ticket')}
-/>
+{#key t.id}
+  <SalePageVoidDialog
+    bind:this={voidDialog}
+    ticketId={t.id}
+    humanId={t.humanId}
+    submittedAt={t.submittedAt}
+    stockEntryId={t.stockEntryId}
+    sale={saleFacts(data)}
+    periodLocked={data.periodLocked}
+    reconciled={!!t.invoiceProviderRef}
+    hasPlan={data.lines.some((l) => l.planId)}
+    testDocument={data.emissions.some((e) => e.environment === 'beta' && e.status === 'accepted')}
+    saleVoid={data.saleVoid}
+    onchanged={() => Promise.all([invalidate('pos:ticket'), invalidate('pos:shift')])}
+    fallbackFocus="#sale-voided"
+  />
+{/key}
 
 <Modal
   dirty={correctionDirty}
@@ -703,9 +780,12 @@
           bind:value={newMethod}
           options={data.methods
             .filter((x) => x.id !== editing?.method)
-            .map((x) => ({ value: x.id, label: x.label }))}
+            .map((x) => ({ value: x.id, label: x.label, disabled: x.storeCredit }))}
         />
       </label>
+      {#if data.methods.some((x) => x.storeCredit)}
+        <p class="t-caption">{m.pos_tender_store_credit()}</p>
+      {/if}
       <label class="field">
         <span class="lbl">{m.pos_tender_reason()}</span>
         <textarea bind:value={reason} rows="2" required></textarea>
@@ -746,7 +826,6 @@
               .map((p) => ({ value: p.productId, label: p.name })),
           ]}
         />
-        <VoidRefundChoice bind:value={refund} />
       {:else if swapChoices === null}
         <Spinner size="sm" />
       {:else if swapChoices.length}
@@ -810,13 +889,7 @@
   {/if}
   {#snippet footer()}
     {#if rering}
-      <Button
-        type="button"
-        variant="primary"
-        loading={swapBusy}
-        disabled={swapBusy}
-        onclick={voidAndRecharge}>{m.pos_rering_action()}</Button
-      >
+      <Button type="button" variant="primary" onclick={askVoid}>{m.pos_rering_action()}</Button>
     {:else if offerRering && canRering && canAct('pos', 'manage')}
       <Button
         type="button"
@@ -833,6 +906,32 @@
     {/if}
   {/snippet}
 </Modal>
+
+<SaleVoidDialog
+  bind:open={voidOpen}
+  tickets={[{ id: t.id }]}
+  purpose="recharge"
+  confirmLabel={m.pos_rering_action()}
+  onvoided={rechargeVoided}
+/>
+
+<ConfirmDialog
+  bind:open={missingOpen}
+  tone="danger"
+  title={m.pos_never_arrived_title()}
+  message={missing
+    ? m.pos_never_arrived_message({
+        payment: `${methodLabel(missing.method)} ${money(missing.amount)}`,
+      })
+    : ''}
+  confirmLabel={m.pos_never_arrived_confirm()}
+  failureMessage={missingErr}
+  onconfirm={markMissing}
+>
+  {#snippet details()}
+    <Input label={m.pos_void_reason()} bind:value={missingReason} maxlength={200} />
+  {/snippet}
+</ConfirmDialog>
 
 <style>
   .card {

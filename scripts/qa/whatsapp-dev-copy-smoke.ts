@@ -65,8 +65,17 @@ const gatewayIds = [devId, localPrdId, incumbentId, alternateId, foreignPrdId];
 const devClientId = 'whatsapp:' + slot + ':' + marker;
 const prdClientId = 'whatsapp:' + ordinary + ':' + marker;
 const noticeKey = ['wa-dev-copy', incumbentId, digits].join(':');
-const refuseKey = (org: string) => ['wa-claim-refused', digits, localPrdId, org].join(':');
-const receiptKeys = [noticeKey, refuseKey(ORG_BUSINESS), refuseKey(ORG_PERSONAL)];
+const refuseKey = (gatewayId: string, org: string) =>
+  ['wa-claim-refused', digits, gatewayId, org].join(':');
+const receiptKeys = [
+  noticeKey,
+  ...[localPrdId, alternateId].flatMap((id) => [
+    refuseKey(id, ORG_BUSINESS),
+    refuseKey(id, ORG_PERSONAL),
+  ]),
+];
+const criticalNotices = async () =>
+  (await notices()).filter((notice) => notice.severity === 'critical');
 const tokens = new Map(gatewayIds.map((id) => [id, randomBytes(32).toString('base64url')]));
 const secrets = [...tokens.values()];
 let browser: Browser | undefined;
@@ -566,19 +575,32 @@ try {
   );
   await expect(panel.getByText('Scan with WhatsApp', { exact: true })).toBeVisible();
   assert.equal(await pattern.getAttribute('d'), currentPattern);
-  assert.deepEqual(
-    await postResult(alternateId, 'claim', claimBody(altSlot, 'claim-dev-copy')),
-    { claimed: false },
-    "Another organisation's Dev gateway is refused without holder data",
-  );
+  for (let i = 0; i < 2; i++)
+    assert.deepEqual(
+      await postResult(alternateId, 'claim', claimBody(altSlot, 'claim-dev-copy')),
+      { claimed: false },
+      "Another organisation's Dev gateway is refused without holder data",
+    );
   await copyCount(0);
+  // One critical notice per side, deduplicated across the retry, masked to the last digits.
+  // The alerts finish after the refusal is answered.
+  await expect.poll(async () => (await criticalNotices()).length).toBe(2);
+  const devRefusal = await criticalNotices();
+  assert.deepEqual(
+    devRefusal.map((notice) => [notice.org_id, notice.dedupe_key]).sort(),
+    [
+      [ORG_BUSINESS, refuseKey(alternateId, ORG_BUSINESS)],
+      [ORG_PERSONAL, refuseKey(alternateId, ORG_PERSONAL)],
+    ].sort(),
+  );
+  assert(devRefusal.every((notice) => !notice.title.includes(digits)));
   assert.deepEqual(await postResult(devId, 'claim', claimBody(slot, 'claim-dev-copy')), {
     claimed: true,
     mode: 'dev-copy',
   });
   await primaryIntact();
   await copyCount(1);
-  const info = await notices();
+  const info = (await notices()).filter((notice) => notice.severity === 'info');
   assert.equal(info.length, 1);
   assert.equal(info[0]!.severity, 'info');
   assert.equal(info[0]!.org_id, ORG_BUSINESS);
@@ -589,14 +611,17 @@ try {
       await postResult(localPrdId, 'claim', claimBody(ordinary, 'claim')),
       heldInOrg,
     );
-  const critical = (await notices()).filter((notice) => notice.severity === 'critical');
-  assert.deepEqual(critical, [], 'A same-organisation duplicate raises no critical notice');
+  assert.deepEqual(
+    await criticalNotices(),
+    devRefusal,
+    'A same-organisation duplicate raises no critical notice',
+  );
   emit(second, 'channels.whatsapp.paired', { accountId: slot });
   await expect(panel.getByText('…' + digits.slice(-3), { exact: true })).toBeVisible();
   await expect(panel.getByText(digits, { exact: false })).toHaveCount(0);
   await witness(
     'one-masked-dev-copy',
-    { copies: 1, incumbentUnchanged: true, info: 1, criticalOrdinary: 0 },
+    { copies: 1, incumbentUnchanged: true, info: 1, criticalDevRefusal: 2, criticalOrdinary: 0 },
     page,
   );
 
@@ -669,11 +694,9 @@ try {
 
   checkpoint = 'member, foreign organization and normal production pairing';
   const devSelection = { name: 'minion-build-channel', value: 'dev', url: base };
-  // The root layout is ssr: false, so goto resolves on the shell. The (app)
-  // layout load that links members to their org's gateways, and the client's
-  // rewrite of the build-channel cookie to the org default, both land later.
-  // Wait for both, then select Dev for the direct API reads (the menu switch
-  // is platform-admin only).
+  // Wait for the authenticated layout to settle and confirm the DEV panel is
+  // hidden on the default PRD channel. Then select DEV for the direct API
+  // reads because these personas cannot switch channels in the menu.
   const settledInDev = async (context: BrowserContext) => {
     const settled = await context.newPage();
     await settled.goto(settings);
@@ -683,11 +706,9 @@ try {
         .filter({ visible: true })
         .first(),
     ).toBeVisible();
-    await expect
-      .poll(
-        async () => (await context.cookies(base)).find((c) => c.name === devSelection.name)?.value,
-      )
-      .toBe('prd');
+    await expect(devPanel(settled)).toHaveCount(0);
+    const channelCookie = (await context.cookies(base)).find((c) => c.name === devSelection.name);
+    assert.equal(channelCookie?.value ?? 'prd', 'prd');
     await context.addCookies([devSelection]);
     return settled;
   };

@@ -14,6 +14,11 @@ import { crmContacts } from '$server/db/pg-crm-schema';
 const computeSlotsMock = vi.fn<
   (input: { rangeStart: Date }) => Array<{ start: Date; resourceIds: string[] }>
 >((input) => [{ start: input.rangeStart, resourceIds: ['staff-1'] }]);
+// The native scheduling suite exercises the real closure query and transaction lock.
+vi.mock('$server/scheduling/booking-closures', async (original) => ({
+  ...(await original<typeof import('$server/scheduling/booking-closures')>()),
+  checkAgendaPlacement: vi.fn(),
+}));
 vi.mock('$server/scheduling/slots', () => ({
   computeSlots: (input: { rangeStart: Date }) => computeSlotsMock(input),
 }));
@@ -45,7 +50,10 @@ vi.mock('./modules.service', () => ({ isModuleEnabled: async () => true }));
 
 // Spec 133: whether the line's supplies left at the sale is pos.service's call
 // (proven there); here only what the booking does with the answer.
-const issuedAtSaleMock = vi.fn(async () => false);
+const issuedAtSaleMock = vi.fn(
+  async (): Promise<{ full: boolean; items: never[]; missing: never[] } | null> => null,
+);
+const allLeft = { full: true, items: [], missing: [] };
 vi.mock('./pos.service', () => ({
   lineIssuedAtSaleInTx: () => issuedAtSaleMock(),
 }));
@@ -63,7 +71,10 @@ vi.mock('./pos/sale-appointments', async (importOriginal) => ({
   chargingSaleInTx: () => chargingSaleMock(),
 }));
 const ownEntryMock = vi.fn(async (): Promise<{ status: string } | null> => null);
-vi.mock('./stock.service', () => ({ findEntryBySourceInTx: () => ownEntryMock() }));
+vi.mock('./stock.service', () => ({
+  findEntryBySourceInTx: () => ownEntryMock(),
+  lockStockWrite: async () => ({}),
+}));
 
 import { bookAndLinkTicketLine, linkTicketLineToBooking } from './scheduling-bookings.service';
 
@@ -273,7 +284,7 @@ describe('bookAndLinkTicketLine', () => {
   it('spec 133: a line whose supplies left at the sale marks the new appointment and reserves nothing', async () => {
     const { db, resolveSequence } = createMockDb();
     resolveSequence([...preamble(), ...occurrence(bookingRow('b-1')), [{ id: 'ln-1' }]]);
-    issuedAtSaleMock.mockResolvedValueOnce(true);
+    issuedAtSaleMock.mockResolvedValueOnce(allLeft);
 
     const out = await bookAndLinkTicketLine(ctx(db), input);
 
@@ -374,7 +385,7 @@ describe('linkTicketLineToBooking (spec 133 US3: "Usar la cita del …")', () =>
   it('supplies already out at the sale: live appointment is marked, no twice', async () => {
     const { db, resolveSequence } = createMockDb();
     resolveSequence([...preamble({ partyId: 'pt-1' }), [existing()], [{ id: 'ln-1' }]]);
-    issuedAtSaleMock.mockResolvedValueOnce(true);
+    issuedAtSaleMock.mockResolvedValueOnce(allLeft);
 
     await linkTicketLineToBooking(ctx(db), link);
 
@@ -391,7 +402,7 @@ describe('linkTicketLineToBooking (spec 133 US3: "Usar la cita del …")', () =>
       [existing({ status: 'completed' })],
       [{ id: 'ln-1' }],
     ]);
-    issuedAtSaleMock.mockResolvedValueOnce(true);
+    issuedAtSaleMock.mockResolvedValueOnce(allLeft);
     ownEntryMock.mockResolvedValueOnce({ status: 'submitted' });
 
     await linkTicketLineToBooking(ctx(db), link);

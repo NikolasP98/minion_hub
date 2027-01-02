@@ -1,12 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 let orgChannels: string[] = ['prd'];
+let singleGateway = true;
 const listGatewayHostsForUser = vi.fn();
 const linkOrgGatewaysToUser = vi.fn();
 vi.mock('./gateway.pg.service', () => ({
   listGatewayHostsForUser: (...a: unknown[]) => listGatewayHostsForUser(...a),
   linkOrgGatewaysToUser: (...a: unknown[]) => linkOrgGatewaysToUser(...a),
-  listOrgChannels: async () => orgChannels,
+  getOrgGatewayInventory: async () => ({
+    channels: orgChannels,
+    singleGateway,
+  }),
 }));
 vi.mock('./gateway-lease.service', () => ({ resolveChannelEndpoint: async () => null }));
 
@@ -24,6 +28,7 @@ const ctx = { user: { supabaseId: 'profile-1' }, orgId: 'org-1' } as never;
 
 beforeEach(() => {
   orgChannels = ['prd'];
+  singleGateway = true;
   listGatewayHostsForUser.mockReset();
   linkOrgGatewaysToUser.mockReset();
 });
@@ -38,6 +43,15 @@ describe('loadHostsForUser', () => {
     expect(linkOrgGatewaysToUser).toHaveBeenCalledWith('profile-1', 'org-1');
     expect(res.servers).toEqual([host]);
     expect(res.orgAssignedHostId).toBe('gw-1');
+    expect(res.singleGateway).toBe(true);
+  });
+
+  it('does not infer a singleton from one channel or one visible host', async () => {
+    singleGateway = false;
+    listGatewayHostsForUser.mockResolvedValueOnce([host]);
+
+    const res = await loadHostsForUser(ctx, 'user-1', 'user');
+    expect(res.singleGateway).toBeUndefined();
   });
 
   it('stays empty (no second list) when the org has no gateway to link', async () => {

@@ -1,7 +1,7 @@
 import * as m from '$lib/paraglide/messages';
-import { round4 } from '$lib/components/stock/packaging-preview';
 
 export interface SaleStockWarning {
+  code?: string;
   message: string;
   /** The movement that did leave, when one exists. */
   entryId?: string;
@@ -19,7 +19,8 @@ export function shortageText(warning: SaleStockWarning | null): string | null {
         name: itemName,
         sold: requested,
         deducted,
-        missing: round4(requested - deducted),
+        // Without float noise; rounding to 4 places would show a small amount as 0.
+        missing: Math.round((requested - deducted) * 1e10) / 1e10,
       }),
     )
     .join('; ');

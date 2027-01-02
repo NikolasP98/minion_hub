@@ -33,7 +33,14 @@ function fixture(definition: CaptureFixtureDefinition): CaptureFixture {
   };
 }
 
+export const CUSTOM_PAGE_CAPTURE_ID = '00000000-0000-4000-8000-000000000214';
+
 const definitions = [
+  {
+    id: 'custom-page-detail',
+    params: { id: CUSTOM_PAGE_CAPTURE_ID },
+    description: 'A persisted blank custom page in the disposable UI-audit organization.',
+  },
   {
     id: 'system-agent-detail',
     params: { id: 'audit-system-agent' },

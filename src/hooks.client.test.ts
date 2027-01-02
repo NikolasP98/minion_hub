@@ -43,6 +43,7 @@ beforeEach(() => {
   sdk.to = null;
   vi.stubGlobal('location', loc);
   vi.stubGlobal('window', { location: loc, posthog: sdk, requestIdleCallback: idle });
+  vi.stubGlobal('document', { addEventListener: vi.fn() });
   vi.stubGlobal('requestIdleCallback', idle);
   vi.stubGlobal('navigator', { onLine: true });
   const data = new Map<string, string>();

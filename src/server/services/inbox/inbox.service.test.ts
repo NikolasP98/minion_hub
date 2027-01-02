@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
  *  resolve the queued result for this call. */
 function chain(result: unknown[]) {
   const c: Record<string, unknown> = {};
-  for (const method of ['from', 'where', 'leftJoin', 'limit']) {
+  for (const method of ['from', 'where', 'leftJoin', 'orderBy', 'limit']) {
     c[method] = vi.fn(() => c);
   }
   c.then = (resolve: (rows: unknown[]) => unknown) => Promise.resolve(result).then(resolve);
@@ -40,7 +40,7 @@ vi.mock('$server/services/rbac.service', () => ({
   listOrgCapabilityKeys: mocks.listOrgCapabilityKeys,
 }));
 
-import { markRead } from './inbox.service';
+import { listFeed, markRead } from './inbox.service';
 import type { CoreCtx } from '$server/auth/core-ctx';
 
 const ctx = { tenantId: 'org-1', profileId: 'profile-1', db: {} } as CoreCtx;
@@ -79,5 +79,33 @@ describe('markRead', () => {
     mocks.selectResults = [[]];
 
     await expect(markRead(ctx, 'missing-id')).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe('listFeed destinations', () => {
+  it('returns only safe Hub paths to both inbox views', async () => {
+    mocks.selectResults = [
+      [
+        { href: '/changelog#hub-v2026.12.29' },
+        { href: '/scheduling/calendar?date=2026-12-29&booking=fixture' },
+        { href: 'https://example.invalid' },
+        { href: '//example.invalid' },
+        { href: '/archive/..//example.invalid' },
+        { href: '/\t/example.invalid' },
+        { href: null },
+      ],
+    ];
+
+    const { items } = await listFeed(ctx);
+
+    expect(items.map((item) => item.href)).toEqual([
+      '/changelog#hub-v2026.12.29',
+      '/scheduling/calendar?date=2026-12-29&booking=fixture',
+      null,
+      null,
+      null,
+      null,
+      null,
+    ]);
   });
 });

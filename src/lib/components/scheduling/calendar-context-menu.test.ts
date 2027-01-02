@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calendarMenuEntries, cancelPaidTickets, voidRefusalKey } from './calendar-context-menu';
+import { calendarMenuEntries, cancelPaidTickets } from './calendar-context-menu';
 import type { CalendarBooking } from './calendar-window';
 
 const member = (over: Partial<CalendarBooking> & { id: string }): CalendarBooking => ({
@@ -130,19 +130,6 @@ describe('calendarMenuEntries: void gate', () => {
 
   it('keeps delete on an unpaid event for a host who cannot void', () => {
     expect(kinds(box(member({ id: 'b1' })), { canVoid: false })).toEqual(['charge', 'delete']);
-  });
-});
-
-describe('voidRefusalKey', () => {
-  it("names the role for a 403 (SvelteKit's {message} body carries no code)", () => {
-    expect(voidRefusalKey(403, {})).toBe('forbidden');
-  });
-  it('names the missing register for no_open_shift', () => {
-    expect(voidRefusalKey(409, { code: 'no_open_shift' })).toBe('no_open_shift');
-  });
-  it('passes every other refusal through', () => {
-    expect(voidRefusalKey(409, { code: 'reconciled' })).toBe('other');
-    expect(voidRefusalKey(500, {})).toBe('other');
   });
 });
 

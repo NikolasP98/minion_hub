@@ -1,3 +1,5 @@
+import { listOrgChannels } from '$server/services/gateway.pg.service';
+import { BUILD_CHANNEL_COOKIE, DEV_GATEWAY_COOKIE } from '$lib/dev-gateway-selection';
 // Hoist .env values into process.env at boot — server modules that read raw
 // `process.env` (e.g. ssrf-guard for vitest testability) see them in dev mode.
 // Must run before any server-only module is loaded; this import is first.
@@ -57,6 +59,8 @@ import {
   resolveCapabilities,
   type PermAction,
 } from '$server/services/rbac.service';
+import { refuseView } from '$server/auth/refuse-view';
+import { DENIED_PAGE_PARAM, DENIED_PAGE_VALUE, HOME_PATH } from '$lib/access/denied-page';
 import { loadPermissionsForUser } from '$server/services/permissions.service';
 import {
   decideRouteAccess,
@@ -82,7 +86,7 @@ import {
   proxyResponseHeaders,
   safeClientAddress,
 } from '$server/http/proxy-headers';
-import { BUILD_CHANNEL_COOKIE, runWithBuildChannel } from '$server/gateway-channel';
+import { runWithBuildChannel } from '$server/gateway-channel';
 import { isGatewayChannel } from '$server/services/gateway.pg.service';
 import { waitUntil } from '@vercel/functions';
 import { holdUntilPoolIdle } from '$server/db/pool-idle-hold';
@@ -249,23 +253,27 @@ const UNPROTECTED_PREFIXES = [
   '/d/',
 ];
 
+function gatewayAuthority(locals: App.Locals) {
+  return {
+    orgId: locals.orgId ?? locals.tenantCtx?.tenantId ?? null,
+    isAdmin: locals.user?.role === 'admin' && !locals.roleSimulation?.active,
+  };
+}
+
 /**
- * Carry the caller's selected build channel for the whole request (spec §D4).
- *
- * The browser mirrors its sessionStorage pick into a session cookie; everything
- * downstream — layout loads, API handlers, `gatewayCallAsUser` — reads it via
- * `currentBuildChannel()` so the browser's WS and the server's RPC resolve to
- * the SAME instance. Them choosing independently is what produced the all-day
- * intermittency.
- *
- * Anything unrecognised is `'prd'`. There is no input that yields `'dev'` other
- * than the literal string, and an org without a dev row still cannot reach one.
+ * Carry the shared-cookie channel into the layout and RPC calls. After identity
+ * resolves, a request without a channel cookie can use the DEV-only org default.
  */
 const buildChannelHandle: Handle = ({ event, resolve }) => {
   const raw = event.cookies.get(BUILD_CHANNEL_COOKIE);
   const channel = isGatewayChannel(raw) ? raw : 'prd';
   event.locals.buildChannel = channel;
-  return runWithBuildChannel(channel, () => resolve(event));
+  return runWithBuildChannel(
+    channel,
+    () => resolve(event),
+    channel === 'dev' ? (event.cookies.get(DEV_GATEWAY_COOKIE) ?? null) : null,
+    () => gatewayAuthority(event.locals),
+  );
 };
 
 const appHandle: Handle = async ({ event, resolve }) => {
@@ -289,6 +297,7 @@ const appHandle: Handle = async ({ event, resolve }) => {
         'orgId',
         'tenantCtx',
         'orgKind',
+        'memberships',
       ] as const)
         delete event.locals[key];
       return undefined;
@@ -303,6 +312,19 @@ const appHandle: Handle = async ({ event, resolve }) => {
         )
           throw redirect(303, '/account/home');
         try {
+          if (event.locals.user && event.cookies.get(BUILD_CHANNEL_COOKIE) === undefined) {
+            const orgId = event.locals.orgId ?? event.locals.tenantCtx?.tenantId ?? null;
+            const channels = await listOrgChannels(orgId);
+            if (channels.length === 1 && channels[0] === 'dev') {
+              event.locals.buildChannel = 'dev';
+              return await runWithBuildChannel(
+                'dev',
+                () => runAppHandle(event, resolve, bypassGate),
+                event.cookies.get(DEV_GATEWAY_COOKIE) ?? null,
+                () => gatewayAuthority(event.locals),
+              );
+            }
+          }
           return await runAppHandle(event, resolve, bypassGate);
         } catch (cause) {
           if (
@@ -373,6 +395,19 @@ interface RouteGuard {
 }
 
 /**
+ * Where a refused page view sends the member: Home in the same language, with a notice. Undefined
+ * for Home itself (never redirect to itself) and for anything that is not a person opening a page
+ * (form actions, fetches): those keep their 403. The refused address is not passed on.
+ */
+function deniedHomeFor({ url, request, isDataRequest }: Parameters<Handle>[0]['event']) {
+  const canonical = canonicalPath(url.pathname);
+  if (canonical === HOME_PATH || request.method !== 'GET') return undefined;
+  if (!isDataRequest && !request.headers.get('accept')?.includes('text/html')) return undefined;
+  const locale = url.pathname.slice(0, url.pathname.length - canonical.length);
+  return `${locale}${HOME_PATH}?${DENIED_PAGE_PARAM}=${DENIED_PAGE_VALUE}`;
+}
+
+/**
  * Spec 037 I1′/I1‴: an unknown path (`/staff/sell~k3x9q2`) resolves to the open
  * `authenticated` policy, so for a custom-nav instance the guards must evaluate
  * the TARGET path plus the instance's page grant `page:<id>:view`, and the
@@ -390,6 +425,8 @@ async function prepareRouteGuard(
   ) {
     return undefined;
   }
+  // Role simulation maps a refused page to its own screen (appHandle).
+  if (!event.locals.roleSimulation?.active) event.locals.deniedHome = deniedHomeFor(event);
   // Cached (2m) — the same resolver the layout bundle serves to the client.
   const permissions = await loadPermissionsForUser(event.locals, user.id);
   const granted = new Set(permissions.permissions);
@@ -406,7 +443,7 @@ async function prepareRouteGuard(
       if (floorApplies(hit.target)) {
         const floor = moduleViewFloor(hit.target);
         if (floor && !granted.has(floor))
-          throw error(403, 'You do not have access to this module.');
+          refuseView(event.locals, 'You do not have access to this module.');
       }
       const full = hit.target + hit.rest;
       // The page grant replaces the route decision for the target and for sub-paths under the
@@ -446,7 +483,8 @@ async function applyRouteAccessGuard(
   const user = event.locals.user;
   if (!user) return;
   if (event.locals.pageRule === true) return;
-  if (event.locals.pageRule === false) throw error(403, 'You do not have access to this module.');
+  if (event.locals.pageRule === false)
+    refuseView(event.locals, 'You do not have access to this module.');
   const routeAccess = decideRouteAccess(guard.path, {
     authenticated: true,
     role: user.role,
@@ -454,10 +492,8 @@ async function applyRouteAccessGuard(
     orgCapabilities: guard.granted,
   });
   if (!routeAccess.allowed) {
-    throw error(
-      routeAccess.deniedStatus,
-      routeAccess.deniedStatus === 404 ? 'Not found' : 'You do not have access to this module.',
-    );
+    if (routeAccess.deniedStatus === 404) throw error(404, 'Not found');
+    refuseView(event.locals, 'You do not have access to this module.');
   }
 }
 
@@ -961,7 +997,9 @@ const poolIdleHoldHandle: Handle = async ({ event, resolve }) => {
  * (`$lib/shell/screen-cache.ts`) stores and serves copies only under that server-asserted owner.
  */
 const screenOwnerHandle: Handle = async ({ event, resolve }) => {
-  const response = await resolve(event, { transformPageChunk: ({ html }) => switchBootData(html) });
+  const response = await resolve(event, {
+    transformPageChunk: ({ html }) => switchBootData(html, event.route.id),
+  });
   const user = event.locals.user;
   const orgId = event.locals.tenantCtx?.tenantId;
   if (!event.isDataRequest || !user || !orgId || !event.route.id) return response;

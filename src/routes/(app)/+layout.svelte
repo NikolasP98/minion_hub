@@ -15,19 +15,22 @@
   import { MAIN_LANDMARK } from '$lib/components/ui/foundations/PageShell.svelte';
   import * as a11yMessages from '$lib/paraglide/messages';
   import { onMount, onDestroy, tick, untrack } from 'svelte';
-  import { beforeNavigate, afterNavigate, replaceState } from '$lib/navigation';
+  import { beforeNavigate, afterNavigate, goto, preloadData, replaceState } from '$lib/navigation';
   import { provideViewMemory } from '$lib/shell/view-context';
   import { viewKey } from '$lib/shell/view-memory';
   import { preferenceOwner } from '$lib/state/ui/scoped-preference.svelte';
   import { captureScroll, restoreScroll, type ScrollPosition } from '$lib/shell/scroll-memory';
   import { openRecord, isCurrentPeek } from '$lib/records/peek.svelte';
+  import { displayedGatewayTarget } from '$lib/dev-gateway-selection';
   import { page } from '$app/state';
   import { setInstanceMap } from '$lib/nav/alias-reroute';
   import { canonicalInstancePath, mainPathFor, type NavConfig } from '$lib/nav/custom-sections';
   import { navConfig } from '$lib/nav/nav-config.svelte';
   import { localizePath } from '$lib/canonical-path';
-  import { adminOnlyUrlHidden } from '$lib/access/can.svelte';
-  import { loadHosts } from '$lib/state/features/hosts.svelte';
+  import { DENIED_PAGE_PARAM, DENIED_PAGE_VALUE } from '$lib/access/denied-page';
+  import { toastError } from '$lib/state/ui/toast.svelte';
+  import { adminOnlyUrlHidden, canViewPath } from '$lib/access/can.svelte';
+  import { hostsState, loadHosts } from '$lib/state/features/hosts.svelte';
   import { ensurePermissions } from '$lib/state/features/permissions.svelte';
   import { maybeRequestDailyKnock } from '$lib/state/features/notifications.svelte';
   import { hydratePluginNav } from '$lib/state/plugin-nav.svelte';
@@ -49,6 +52,12 @@
   import { wsConnect, wsDisconnect } from '$lib/services/gateway.svelte';
   import SimulationFrame from '$lib/components/layout/SimulationFrame.svelte';
   import { clearScreenCache, screenCacheState } from '$lib/shell/screen-cache.svelte';
+
+  // Capture before the first in-place refresh, even if no composer is mounted.
+  displayedGatewayTarget(page.data);
+  $effect.pre(() => {
+    displayedGatewayTarget(page.data);
+  });
 
   const simulation = $derived(
     (page.data as { roleSimulation?: RoleSimulationState }).roleSimulation ?? inactiveSimulation(),
@@ -111,7 +120,38 @@
     settingsLayer.reconcile();
   });
   $effect.pre(() => setInstanceMap((page.data as { navConfig?: NavConfig }).navConfig));
-  beforeNavigate(() => {
+  /**
+   * A link the role may not open: stay on this page and say so. The client rule only decides whether
+   * to ask first; the server's answer decides, so a stale rule or a 404 still navigates as usual.
+   */
+  let answered = '';
+  async function askBeforeLeaving(url: URL) {
+    const epoch = navigationEpoch;
+    const result = await preloadData(url.href).catch(() => null);
+    if (epoch !== navigationEpoch) return;
+    if (
+      result?.type === 'redirect' &&
+      new URL(result.location, url).searchParams.get(DENIED_PAGE_PARAM) === DENIED_PAGE_VALUE
+    )
+      return toastError(a11yMessages.access_page_denied());
+    answered = url.href;
+    await goto(url);
+  }
+  beforeNavigate((navigation) => {
+    const to = navigation.to;
+    if (
+      to?.route.id?.startsWith('/(app)') &&
+      (navigation.type === 'link' || navigation.type === 'goto') &&
+      to.url.href !== answered &&
+      !page.error &&
+      !simulation.active &&
+      !canViewPath(to.url.pathname)
+    ) {
+      navigation.cancel();
+      void askBeforeLeaving(to.url);
+      return;
+    }
+    answered = '';
     // Capture the current successful URL even on the first leave after a hard
     // load, and after shallow query/hash updates that do not fire afterNavigate.
     settingsLayer.observe();
@@ -145,6 +185,15 @@
     replaceState(localizePath(fixed) + page.url.search + page.url.hash, page.state);
     return true;
   }
+  /** Say once why the server sent the member Home, and drop the marker so a reload stays quiet. */
+  function takeDeniedPageNotice(): boolean {
+    if (page.url.searchParams.get(DENIED_PAGE_PARAM) !== DENIED_PAGE_VALUE) return false;
+    toastError(a11yMessages.access_page_denied());
+    const url = new URL(page.url);
+    url.searchParams.delete(DENIED_PAGE_PARAM);
+    void goto(url, { replaceState: true, noScroll: true, keepFocus: true });
+    return true;
+  }
   // TODO(handoff): Qualify CRM/POS leave-return with an authenticated session
   // before release; the headless fixture proves shared primitives, not live
   // route loads. See meta proposal 2026-10-19-hub-module-state-keep-alive and
@@ -152,6 +201,7 @@
   afterNavigate(async (navigation) => {
     // Hydrating a server-rendered page fires 'enter' before the router starts, when
     // replaceState throws; onMount's timeout canonicalizes the first address instead.
+    if (navigation.type !== 'enter' && takeDeniedPageNotice()) return;
     const replaced = navigation.type !== 'enter' && replaceWithCanonicalAddress();
     settingsLayer.observe();
     if (replaced) return;
@@ -209,6 +259,7 @@
     // The first navigation event can precede this layout's mount. Capture the
     // successful initial workspace once the router is ready, after canonicalization.
     setTimeout(() => {
+      if (takeDeniedPageNotice()) return;
       replaceWithCanonicalAddress();
       settingsLayer.observe();
     });
@@ -236,7 +287,13 @@
   // it again. Keyed on the server list so it re-runs on org switch too.
   $effect(() => {
     const servers = (page.data as { hosts?: { servers?: unknown[] } })?.hosts?.servers;
-    if (servers) loadHosts();
+    if (servers)
+      untrack(() => {
+        loadHosts();
+        if (hostsState.activeChannel === 'dev' && hostsState.devGatewayPickRejected) {
+          wsDisconnect({ persistWorkshop: false });
+        }
+      });
   });
 
   // The shell owns the page's one <main>; PageShell reads this and renders a plain block.
