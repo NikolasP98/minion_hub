@@ -359,21 +359,26 @@ export async function listChannelCandidates(
     }));
 }
 
-/**
- * Channels the org actually has rows for, in display order (prd first — it is
- * the safe default and the only channel FACES has). An org with one entry gets
- * no picker at all (spec §D2).
- */
-export async function listOrgChannels(orgId: string | null): Promise<GatewayChannel[]> {
-  if (!orgId) return [];
-  return memoRequest(`org-gateway-channels:${orgId}`, async () => {
+/** Complete org inventory, with build channels in display order. */
+export async function getOrgGatewayInventory(
+  orgId: string | null,
+): Promise<{ channels: GatewayChannel[]; singleGateway: boolean }> {
+  if (!orgId) return { channels: [], singleGateway: false };
+  return memoRequest(`org-gateway-inventory:${orgId}`, async () => {
     const rows = await getCoreDb()
       .select({ channel: channelExpr })
       .from(gateway)
       .where(eq(gateway.orgId, orgId));
     const present = new Set(rows.map((r) => (isGatewayChannel(r.channel) ? r.channel : 'prd')));
-    return (['prd', 'dev'] as const).filter((c) => present.has(c));
+    return {
+      channels: (['prd', 'dev'] as const).filter((c) => present.has(c)),
+      singleGateway: rows.length === 1,
+    };
   });
+}
+
+export async function listOrgChannels(orgId: string | null): Promise<GatewayChannel[]> {
+  return (await getOrgGatewayInventory(orgId)).channels;
 }
 
 /**

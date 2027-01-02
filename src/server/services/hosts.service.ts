@@ -1,7 +1,7 @@
 import {
   linkOrgGatewaysToUser,
   listGatewayHostsForUser,
-  listOrgChannels,
+  getOrgGatewayInventory,
   type GatewayChannel,
   type UserHostRow,
 } from './gateway.pg.service';
@@ -26,6 +26,7 @@ export interface HostsLoadResult {
   devGateways?: { id: string; serverId: string; name: string; url: string }[];
   devGatewayPickRejected?: boolean;
   activeChannel?: GatewayChannel;
+  singleGateway?: boolean;
   /** Host id (legacy server id) of the gateway currently ASSIGNED to the
    * caller's active org — per-org volume tenancy spec §3.4: `gateway.org_id`
    * is a mutable assignment (lease read-model), not ownership. Null when the
@@ -66,9 +67,9 @@ export async function loadHostsForUser(
   // Resolve each of the org's channels to one instance. At most two (an org has
   // at most dev+prd) and no network — `resolveChannelEndpoint` is DB-only by
   // design; the WS probe lives on the failover path, not on every page load.
-  const [hosts, orgChannels] = await Promise.all([
+  const [hosts, { channels: orgChannels, singleGateway }] = await Promise.all([
     listGatewayHostsForUser(profileId, isAdmin, orgId),
-    listOrgChannels(orgId),
+    getOrgGatewayInventory(orgId),
   ]);
   const dev = currentBuildChannel() === 'dev' ? await resolveDevGateway(orgId) : null;
   let servers = hosts;
@@ -121,6 +122,7 @@ export async function loadHostsForUser(
 
   return {
     activeChannel,
+    ...(singleGateway ? { singleGateway } : {}),
     ...(devOptions ? { devGateways: devOptions } : {}),
     ...(dev?.rejected ? { devGatewayPickRejected: true } : {}),
     servers,

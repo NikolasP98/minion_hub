@@ -3,7 +3,7 @@
   import * as m from '$lib/paraglide/messages';
   import { invalidate, invalidateAll } from '$app/navigation';
   import { createOptimistic } from '$lib/utils/optimistic';
-  import { displayedGatewayTarget } from '$lib/dev-gateway-selection';
+  import { gatewayTargetForDisplay } from '$lib/dev-gateway-selection';
   import { page } from '$app/state';
   import {
     Puzzle,
@@ -121,13 +121,18 @@
   }
 
   async function toggleEnabled(entry: { pluginId: string; enabled?: boolean }) {
+    const target = gatewayTargetForDisplay(page.data, data);
+    if (!target) {
+      toggleError = m.gateway_target_reload();
+      return;
+    }
     const next = !effectiveEnabled(entry);
     toggleError = null;
     const ok = await enabledOpt.run(entry.pluginId, next, async () => {
       const res = await fetch(`/api/plugins/${encodeURIComponent(entry.pluginId)}/toggle`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ enabled: next, ...displayedGatewayTarget(page.data) }),
+        body: JSON.stringify({ enabled: next, ...target }),
       });
       if (res.status === 409) {
         toggleError = m.gateway_target_reload();

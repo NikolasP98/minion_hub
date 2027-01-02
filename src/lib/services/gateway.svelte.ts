@@ -1695,11 +1695,7 @@ async function confirmUpdateOutcomeViaStatus(
   try {
     const res = await fetch('/api/gateway/update');
     if (!res.ok) return;
-    const status = (await res.json()) as {
-      current?: string | null;
-      pending?: PendingUpdate | null;
-      lastResult?: UpdateApplyResult | null;
-    };
+    const status = (await res.json()) as Parameters<typeof applyUpdateStatus>[0];
     if (!current()) return;
     applyUpdateStatus(status);
     if (status.current === targetVersion) {

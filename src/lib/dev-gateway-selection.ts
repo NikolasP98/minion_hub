@@ -21,14 +21,17 @@ export function matchesGatewayTarget(
 
 const documentTargets = new WeakMap<Document, Readonly<Required<GatewayTarget>>>();
 
-/** Bind mutations to the first complete target of this browser document. */
-export function displayedGatewayTarget(data: {
+type GatewayLayoutData = {
   activeOrgId?: string | null;
   hosts?: {
     activeChannel?: string;
+    singleGateway?: boolean;
     channels?: { channel: string; gatewayId?: string }[];
   };
-}): Readonly<GatewayTarget> {
+};
+
+/** Bind mutations to the first complete target of this browser document. */
+export function displayedGatewayTarget(data: GatewayLayoutData): Readonly<GatewayTarget> {
   if (typeof document === 'undefined') return {};
   const captured = documentTargets.get(document);
   if (captured) return captured;
@@ -40,4 +43,26 @@ export function displayedGatewayTarget(data: {
   const target = Object.freeze({ orgId, gatewayId });
   documentTargets.set(document, target);
   return target;
+}
+
+/** Only act on instance data from the destination captured by this document. */
+export function gatewayTargetForDisplay(
+  data: GatewayLayoutData,
+  displayed: { orgId?: string | null; gatewayId?: string | null },
+): Readonly<GatewayTarget> | null {
+  const target = displayedGatewayTarget(data);
+  if (!target.orgId || !target.gatewayId) return null;
+  if (displayed.orgId && displayed.gatewayId) {
+    return matchesGatewayTarget(displayed, target.orgId, target.gatewayId) ? target : null;
+  }
+  // Old display payloads need the same single-gateway destination as before.
+  if (
+    data.hosts?.singleGateway &&
+    data.activeOrgId === target.orgId &&
+    (!displayed.orgId || displayed.orgId === target.orgId) &&
+    (!displayed.gatewayId || displayed.gatewayId === target.gatewayId)
+  ) {
+    return target;
+  }
+  return null;
 }

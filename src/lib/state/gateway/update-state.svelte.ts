@@ -5,6 +5,8 @@
  *  - the 'update.available' / 'update.applied' WS events (gateway.svelte.ts),
  *  - POST /api/gateway/update responses (Check now / Install & restart).
  */
+import type { GatewayTarget } from '$lib/dev-gateway-selection';
+
 export type PendingUpdate = {
   version: string;
   sha?: string;
@@ -39,6 +41,7 @@ export type UpdateProgress = {
 };
 
 export const updateState = $state({
+  statusTarget: {} as GatewayTarget,
   /** Full current version from update.status (e.g. 2026.7.10-dev.20260710220841). */
   current: null as string | null,
   pending: null as PendingUpdate | null,
@@ -133,14 +136,17 @@ export function setUpdateProgress(p: UpdateProgress | null): void {
  * returned by both GET /api/gateway/update and POST {action:'check'} — into
  * the store. Shared by the card's mount-fetch and its Check-now handler.
  */
-export function applyUpdateStatus(status: {
-  current?: string | null;
-  pending?: PendingUpdate | null;
-  lastResult?: UpdateApplyResult | null;
-  updateSource?: 'package' | 'external-image' | 'mixed';
-  targetArtifact?: { image?: string; digest?: string; version?: string } | null;
-  targetSource?: 'package' | 'external-image' | 'mixed';
-}): void {
+export function applyUpdateStatus(
+  status: {
+    current?: string | null;
+    pending?: PendingUpdate | null;
+    lastResult?: UpdateApplyResult | null;
+    updateSource?: 'package' | 'external-image' | 'mixed';
+    targetArtifact?: { image?: string; digest?: string; version?: string } | null;
+    targetSource?: 'package' | 'external-image' | 'mixed';
+  } & GatewayTarget,
+): void {
+  updateState.statusTarget = { orgId: status.orgId, gatewayId: status.gatewayId };
   if (status.current !== undefined) updateState.current = status.current;
   if (status.pending !== undefined) updateState.pending = status.pending;
   if (status.lastResult !== undefined) updateState.lastResult = status.lastResult;

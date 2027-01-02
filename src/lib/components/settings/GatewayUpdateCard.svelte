@@ -2,7 +2,7 @@
   import { Button, ProgressBar, iconSizes } from '$lib/components/ui';
   import { adminOnlyPageHidden } from '$lib/services/gateway/platform-admin-methods';
   import { page } from '$app/state';
-  import { displayedGatewayTarget } from '$lib/dev-gateway-selection';
+  import { gatewayTargetForDisplay } from '$lib/dev-gateway-selection';
   import { onMount } from 'svelte';
   import * as m from '$lib/paraglide/messages';
   import { gw } from '$lib/state/gateway/gateway-data.svelte';
@@ -255,15 +255,20 @@
 
   async function checkNow() {
     if (checking) return;
+    const target =
+      updateScope === 'fleet'
+        ? { scope: updateScope }
+        : gatewayTargetForDisplay(page.data, updateState.statusTarget);
+    if (!target) {
+      toastError(m.gateway_target_reload());
+      return;
+    }
     checking = true;
     try {
       const res = await fetch('/api/gateway/update', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          action: 'check',
-          ...(updateScope === 'fleet' ? { scope: updateScope } : displayedGatewayTarget(page.data)),
-        }),
+        body: JSON.stringify({ action: 'check', ...target }),
       });
       if (isNoPermission(res)) {
         toastError(m.gateway_update_noPermission());

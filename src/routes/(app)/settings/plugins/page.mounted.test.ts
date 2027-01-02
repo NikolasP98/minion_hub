@@ -52,7 +52,7 @@ beforeEach(() => {
   nav.invalidate.mockClear();
   nav.invalidateAll.mockClear();
   navStore.setPluginEnabled.mockClear();
-  api.mockClear();
+  api.mockReset().mockImplementation(async () => answer());
   answer = () => Response.json({ ok: true });
   displayedGatewayTarget({
     activeOrgId: 'org-a',
@@ -84,19 +84,28 @@ describe('Settings → Plugins toggle (spec 168 owner rule, item 118 review)', (
     expect(nav.invalidateAll).not.toHaveBeenCalled();
   });
 
-  it('uses the captured pair after refreshing the manifest and leaves a rejected toggle unsaved', async () => {
-    answer = () => Response.json({}, { status: 409 });
+  it('blocks a refreshed B manifest after routing switches from A to B and back to A', async () => {
+    let routedGateway = 'gateway-a';
+    let saved = 0;
+    api.mockImplementationOnce(async (_url, init) => {
+      if (JSON.parse(String(init?.body)).gatewayId === routedGateway) saved++;
+      return Response.json({ ok: true });
+    });
     const view = render(PluginsPage, {
       props: { data: data([entry('whatsapp', 'WhatsApp')]) as never },
     });
+    routedGateway = 'gateway-b';
     await view.rerender({
-      data: { ...data([entry('whatsapp', 'Refreshed WhatsApp')]), gatewayId: 'gateway-b' } as never,
+      data: {
+        ...data([entry('whatsapp', 'Refreshed WhatsApp')]),
+        gatewayId: routedGateway,
+      } as never,
     });
+    routedGateway = 'gateway-a';
     await fireEvent.click(screen.getByLabelText(`${m.pluginsPage_disable()} Refreshed WhatsApp`));
     await settle();
-    expect(api.mock.lastCall?.[1]?.body).toBe(
-      JSON.stringify({ enabled: false, orgId: 'org-a', gatewayId: 'gateway-a' }),
-    );
+    expect(api).not.toHaveBeenCalled();
+    expect(saved).toBe(0);
     expect(screen.getByRole('alert').textContent).toContain(m.gateway_target_reload());
     expect(navStore.setPluginEnabled).not.toHaveBeenCalled();
     expect(nav.invalidate).not.toHaveBeenCalled();
