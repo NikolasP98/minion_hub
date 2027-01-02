@@ -164,7 +164,12 @@ import {
   type SalePartItem,
   markedLineIdsInTx,
 } from './pos/sale-appointments';
-import { assertVoidAllowedInTx, checkedVoidReason, voidScopeInTx } from './pos/sale-void';
+import {
+  assertMissedVisitVoidInTx,
+  assertVoidAllowedInTx,
+  checkedVoidReason,
+  voidScopeInTx,
+} from './pos/sale-void';
 import type { VoidPurpose } from '$lib/pos/void-window';
 import { saleShortageMessage } from './pos/sale-shortage';
 import { validateTicketMoney } from './pos/ticket-money';
@@ -3201,15 +3206,18 @@ export async function voidTicket(
   // Loaded on use: the scheduling service imports this one.
   const scheduling =
     purpose === 'appointment' ? await import('./scheduling-bookings.service') : null;
+  const missedVoid = purpose === 'appointment' && opts.preserveMissedVisit === true;
   const assertAllowed = async (tx: CoreTx) => {
+    if (missedVoid) await assertMissedVisitVoidInTx(tx, ctx.tenantId, id, opts.bookingId, false);
     const visit =
-      scheduling && opts.bookingId ? await scheduling.visitMembers(ctx, opts.bookingId, tx) : null;
+      !missedVoid && scheduling && opts.bookingId
+        ? await scheduling.visitMembers(ctx, opts.bookingId, tx)
+        : null;
     const visitIds =
       visit && opts.bookingId ? [opts.bookingId, ...visit.members.map((member) => member.id)] : [];
-    const scope = await voidScopeInTx(tx, ctx.tenantId, id, purpose, visitIds, {
-      allMembersMissed: visit?.members.every((member) => member.status === 'no_show') ?? false,
-      preserveMissedVisit: opts.preserveMissedVisit ?? false,
-    });
+    const scope = missedVoid
+      ? { outsideLimit: true, cancelIds: [] }
+      : await voidScopeInTx(tx, ctx.tenantId, id, purpose, visitIds);
     await assertVoidAllowedInTx(
       tx,
       ctx.tenantId,
@@ -3508,6 +3516,7 @@ export async function voidTicket(
         })
         .where(and(eq(posTickets.id, id), eq(posTickets.orgId, ctx.tenantId)));
     }
+    if (missedVoid) await assertMissedVisitVoidInTx(tx, ctx.tenantId, id, opts.bookingId, true);
     return { voided: updated[0]!, stockWarning, cancelIds };
   });
   // Spec 133: only a reversed movement hands supplies back to the appointments it carried.

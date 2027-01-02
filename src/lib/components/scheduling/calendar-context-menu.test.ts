@@ -119,6 +119,7 @@ describe('calendarMenuEntries: the sale of a charged visit (spec 120)', () => {
     expect(kinds(box(missed), { canEdit: false })).toEqual(['detail', 'sale']);
     expect(kinds(box(missed), { canVoid: false })).toEqual(['detail', 'sale']);
     expect(kinds(box(missed, completed))).toEqual(['detail', 'sale']);
+    expect(kinds(box({ ...missed, groupId: 'group' }))).toEqual(['detail', 'sale']);
   });
 
   it('an active, charged visit offers its sale before the destructive entry', () => {

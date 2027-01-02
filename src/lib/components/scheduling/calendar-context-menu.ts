@@ -99,7 +99,7 @@ function isActive(m: Pick<CalendarBooking, 'status'>): boolean {
  * The menu for one event, in the owner's order: charge, split, then ONE
  * destructive entry — `delete` while the till took nothing, `cancel-paid`
  * (void the ticket(s), choose the refund, cancel the visit) once any service
- * is paid. A fully missed, charged visit can offer a sale-only void.
+ * is paid. An ungrouped, charged missed appointment can offer a sale-only void.
  */
 export function calendarMenuEntries(input: {
   box: Pick<BookingBox, 'members'>;
@@ -122,7 +122,9 @@ export function calendarMenuEntries(input: {
       sale.length &&
       input.canEdit &&
       input.canVoid &&
-      members.every((m) => m.status === 'no_show')
+      members.length === 1 &&
+      members[0]?.status === 'no_show' &&
+      !members[0].groupId
     )
       entries.push({ id: 'void-missed', kind: 'void-missed', danger: true });
     return entries;

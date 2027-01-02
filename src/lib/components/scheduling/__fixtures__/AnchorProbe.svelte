@@ -31,7 +31,8 @@
     oncontextmenu?: (box: BookingBox, at: { x: number; y: number }) => void;
     [key: string]: unknown;
   } = $props();
-  const visit = $derived(groupBookings(bookings).find((box) => box.members.length > 1));
+  const boxes = $derived(groupBookings(bookings));
+  const visit = $derived(boxes.find((box) => box.members.length > 1) ?? boxes[0]);
   onDestroy(() => onanchor?.(PROBE_ANCHOR));
 
   export function displayMenu() {

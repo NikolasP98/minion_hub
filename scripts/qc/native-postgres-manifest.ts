@@ -908,7 +908,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
   'qa-native': [
     {
       file: 'src/server/services/pos-void-sale.sql.integration.test.ts',
-      minimumAssertions: 49,
+      minimumAssertions: 51,
       requiredBehaviors: [
         'void a sale from its page saves the trimmed reason with the sale, who and when, and returns stock and cash once',
         'void a sale from its page refuses a missing, blank or too long reason',
@@ -952,6 +952,8 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'void a sale from the other screens an unscheduled service does not exempt a sale, including a sale with a completed booking',
         'void a sale from the other screens an old missed visit can be voided from the agenda but not the sale page',
         'void a sale from the other screens a missed status elsewhere does not exempt mixed or ambiguous ticket links',
+        'void a sale from the other screens a competing membership edit refuses the confirmed missed void and rolls it back',
+        'void a sale from the other screens a competing ticket link edit refuses the confirmed missed void and rolls it back',
         'void a sale from the other screens the second sale of a cancelled visit retains proof after its paid line returns to the tray',
         'void a sale from the other screens when the appointment cannot be cancelled the sale stays, with its money and stock',
         'void a sale from the other screens age exemptions never allow a future-dated sale to be voided',

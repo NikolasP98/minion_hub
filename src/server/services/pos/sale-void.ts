@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { and, eq, inArray, ne, sql } from 'drizzle-orm';
+import { sqlStateOf } from '$server/auth/active-operator-principal';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { withOrgCore, type CoreTx } from '$server/db/with-org-core';
 import { finSettings } from '$server/db/pg-finance-schema';
@@ -176,13 +177,63 @@ export async function assertVoidAllowedInTx(
 }
 
 /**
+ * A confirmed missed void has one anchor. Locking that row freezes its status and
+ * its ungrouped membership. Locks on every line freeze existing links, and the
+ * caller's ticket FOR UPDATE conflicts with the foreign key check for new lines.
+ * The decisive check is last in the write transaction. NOWAIT refuses competing
+ * booking or line writers without waiting in an inverted lock order.
+ */
+export async function assertMissedVisitVoidInTx(
+  tx: CoreTx,
+  orgId: string,
+  ticketId: string,
+  bookingId: string | null | undefined,
+  lock: boolean,
+): Promise<void> {
+  const changed = () =>
+    new PosError('the sale no longer has a proved missed visit', 'void_missed_visit_changed');
+  if (!bookingId) throw changed();
+  try {
+    const bookingQuery = tx
+      .select({ id: schedBookings.id })
+      .from(schedBookings)
+      .where(
+        and(
+          eq(schedBookings.orgId, orgId),
+          eq(schedBookings.id, bookingId),
+          eq(schedBookings.status, 'no_show'),
+          sql`nullif(${schedBookings.metadata} ->> 'groupId', '') is null`,
+        ),
+      );
+    const [booking] = await (lock ? bookingQuery.for('update', { noWait: true }) : bookingQuery);
+    if (!booking) throw changed();
+
+    const linesQuery = tx
+      .select({ bookingId: posTicketLines.bookingId })
+      .from(posTicketLines)
+      .where(and(eq(posTicketLines.orgId, orgId), eq(posTicketLines.ticketId, ticketId)))
+      .orderBy(posTicketLines.id);
+    const lines = await (lock ? linesQuery.for('update', { noWait: true }) : linesQuery);
+    if (
+      !lines.some((line) => line.bookingId === booking.id) ||
+      lines.some((line) => line.bookingId && line.bookingId !== booking.id)
+    )
+      throw changed();
+  } catch (error) {
+    if (sqlStateOf(error) === '55P03') throw changed();
+    throw error;
+  }
+}
+
+/**
  * Whether a void is outside the day limit, and the appointments it cancels. The caller only says
  * what the void is for; this decides from the sale itself.
  *
  * `appointment`: the sale charged a live or cancelled appointment of the selected visit.
  * The void cancels live matches in its own transaction. A follow-up sale can prove
  * a detached line through that transaction's record. A service that was never
- * booked, or was completed or missed, does not qualify.
+ * booked or was completed does not qualify here. The confirmed missed path
+ * proves its narrower eligibility separately and never cancels a booking.
  *
  * `recharge`: the sale holds a product and the till can be filled from it.
  */
@@ -195,7 +246,6 @@ export async function voidScopeInTx(
   ticketId: string,
   purpose: VoidPurpose,
   visitIds: string[],
-  options: { allMembersMissed: boolean; preserveMissedVisit: boolean },
 ): Promise<{ outsideLimit: boolean; cancelIds: string[] }> {
   const inside = { outsideLimit: false, cancelIds: [] };
   if (purpose !== 'appointment' && purpose !== 'recharge') return inside;
@@ -221,15 +271,6 @@ export async function voidScopeInTx(
       cancelIds: [],
     };
   const ofVisit = lines.filter((l) => l.bookingId && visitIds.includes(l.bookingId));
-  // The new exception requires a directly proved, unambiguous missed visit.
-  const missedVisit =
-    options.allMembersMissed &&
-    ofVisit.some((l) => l.status === 'no_show') &&
-    lines.every((l) => !l.bookingId || (visitIds.includes(l.bookingId) && l.status === 'no_show'));
-  if (missedVisit) return { outsideLimit: true, cancelIds: [] };
-  if (options.preserveMissedVisit)
-    throw new PosError('the sale no longer has a proved missed visit', 'void_missed_visit_changed');
-
   const live = ofVisit.filter((l) => l.status && isLiveBookingStatus(l.status));
   if (live.length || ofVisit.some((l) => l.status === 'cancelled' || l.status === 'rejected'))
     return {

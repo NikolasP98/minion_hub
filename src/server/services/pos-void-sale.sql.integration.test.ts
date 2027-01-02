@@ -1014,6 +1014,11 @@ describe('void a sale from the other screens', () => {
     await old(id);
 
     await refused(w, id, 'void_too_old');
+    await expect(from(w, id, 'appointment', { bookingId })).rejects.toMatchObject({
+      code: 'void_too_old',
+    });
+    expect((await row(id)).status).toBe('submitted');
+    expect(await refunds(id)).toHaveLength(0);
     await from(w, id, 'appointment', { bookingId, preserveMissedVisit: true });
 
     expect(await row(id)).toMatchObject({
@@ -1062,6 +1067,50 @@ describe('void a sale from the other screens', () => {
     }
     expect(await bookingStatus(completed)).toBe('completed');
   });
+
+  it.each(['membership', 'ticket link'] as const)(
+    'a competing %s edit refuses the confirmed missed void and rolls it back',
+    async (edit) => {
+      const w = await world();
+      const { book, charge } = await agenda(w);
+      const bookingId = await book();
+      const sibling = await book();
+      const id = await charge([bookingId]);
+      await setBookingStatus(w.ctx, bookingId, 'no_show', { actor: w.actor });
+      await setBookingStatus(w.ctx, sibling, 'no_show', { actor: w.actor });
+      await old(id);
+      const prior = await row(id);
+      const stock = await onHand(w);
+      const other = child.connect();
+      connections.push(other);
+      await other.begin(async (writer) => {
+        if (edit === 'membership') {
+          const groupId = randomUUID();
+          await writer`update sched_bookings
+            set metadata = jsonb_build_object('groupId', ${groupId}::text)
+            where id in (${bookingId}, ${sibling})`;
+        } else {
+          await writer`update pos_ticket_lines set booking_id = null where ticket_id = ${id}`;
+        }
+        // The probe can see the old links/status through MVCC. The decisive
+        // NOWAIT proof must refuse while the writer still holds its row locks.
+        await expect(
+          from(w, id, 'appointment', { bookingId, preserveMissedVisit: true }),
+        ).rejects.toMatchObject({ code: 'void_missed_visit_changed' });
+      });
+      // Once the competing edit commits, the changed proof still refuses.
+      await expect(
+        from(w, id, 'appointment', { bookingId, preserveMissedVisit: true }),
+      ).rejects.toMatchObject({ code: 'void_missed_visit_changed' });
+      expect(await row(id)).toEqual(prior);
+      expect(await refunds(id)).toHaveLength(0);
+      expect(await onHand(w)).toBe(stock);
+      expect(await bookingStatus(bookingId)).toBe('no_show');
+      expect(
+        await owner`select to_status from sched_booking_status_log where booking_id=${bookingId}`,
+      ).toEqual([{ to_status: 'no_show' }]);
+    },
+  );
 
   it('the second sale of a cancelled visit retains proof after its paid line returns to the tray', async () => {
     const w = await world();

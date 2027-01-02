@@ -139,7 +139,9 @@ it('voids a missed visit’s sale without a status-change request', async () => 
   const view = render(Agenda, {
     data: {
       ...data,
-      bookings: data.bookings.map((booking) => ({ ...booking, status: 'no_show' })),
+      bookings: data.bookings
+        .slice(0, 1)
+        .map((booking) => ({ ...booking, status: 'no_show', groupId: null })),
     },
   });
   await fireEvent.click(await view.findByRole('button', { name: 'Open visit menu' }));
