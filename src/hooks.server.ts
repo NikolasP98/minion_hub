@@ -1,7 +1,9 @@
 import {
+  BUILD_CHANNEL_COOKIE,
   DEV_GATEWAY_COOKIE,
   DEV_GATEWAY_HEADER,
   DEV_GATEWAY_UNSELECTED,
+  GATEWAY_PRODUCTION,
 } from '$lib/dev-gateway-selection';
 // Hoist .env values into process.env at boot — server modules that read raw
 // `process.env` (e.g. ssrf-guard for vitest testability) see them in dev mode.
@@ -89,7 +91,7 @@ import {
   proxyResponseHeaders,
   safeClientAddress,
 } from '$server/http/proxy-headers';
-import { BUILD_CHANNEL_COOKIE, runWithBuildChannel } from '$server/gateway-channel';
+import { runWithBuildChannel } from '$server/gateway-channel';
 import { isGatewayChannel } from '$server/services/gateway.pg.service';
 import { waitUntil } from '@vercel/functions';
 import { holdUntilPoolIdle } from '$server/db/pool-idle-hold';
@@ -271,7 +273,8 @@ const UNPROTECTED_PREFIXES = [
 const buildChannelHandle: Handle = ({ event, resolve }) => {
   const raw = event.cookies.get(BUILD_CHANNEL_COOKIE);
   const tabPick = event.request.headers.get(DEV_GATEWAY_HEADER);
-  const channel = tabPick !== null ? 'dev' : isGatewayChannel(raw) ? raw : 'prd';
+  const requestedChannel = tabPick === null ? raw : tabPick === GATEWAY_PRODUCTION ? 'prd' : 'dev';
+  const channel = isGatewayChannel(requestedChannel) ? requestedChannel : 'prd';
   event.locals.buildChannel = channel;
   const devGatewayId =
     channel === 'dev' && tabPick !== DEV_GATEWAY_UNSELECTED

@@ -20,13 +20,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { GatewayChannel } from './services/gateway.pg.service';
 
-/** Mirrors the client's `minion-dash-build-channel` sessionStorage key. Written
- *  by the browser (no Max-Age ⇒ dies with the browser session, matching the
- *  sessionStorage-only rule), read here. Not a security boundary: it selects
- *  among channels the org is already authorized for, and that authorization is
- *  re-checked server-side against `gateway.org_id`. */
-export const BUILD_CHANNEL_COOKIE = 'minion-build-channel';
-
 const store = new AsyncLocalStorage<{
   channel: GatewayChannel;
   devGatewayId: string | null;

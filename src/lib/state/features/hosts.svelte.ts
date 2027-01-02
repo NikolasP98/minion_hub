@@ -1,6 +1,8 @@
 import {
+  BUILD_CHANNEL_COOKIE,
   DEV_GATEWAY_COOKIE,
   DEV_GATEWAY_UNSELECTED,
+  GATEWAY_PRODUCTION,
   setTabDevGateway,
 } from '$lib/dev-gateway-selection';
 import type { Host } from '$lib/types/host';
@@ -20,13 +22,6 @@ const LAST_HOST_KEY = 'minion-dash-last-host';
  *  server-resolved `channels` list on every load, so losing a channel silently
  *  drops the pick instead of black-holing the connection. */
 const BUILD_CHANNEL_KEY = 'minion-dash-build-channel';
-/** Server-visible mirror of the same pick (`$server/gateway-channel.ts`).
- *  sessionStorage never reaches the server, and a server that doesn't know the
- *  channel resolves its own instance — that independent choice is exactly the
- *  client/server split that caused the all-day intermittency. No Max-Age, so it
- *  dies with the browser session like the sessionStorage key it mirrors. */
-const BUILD_CHANNEL_COOKIE = 'minion-build-channel';
-
 function writeChannelCookie(channel: BuildChannel | null) {
   if (typeof document === 'undefined') return;
   document.cookie = channel
@@ -259,7 +254,10 @@ export function selectChannel(channel: BuildChannel): boolean {
   local.devPickDropped = false;
   local.activeChannel = channel;
   writeChannelCookie(channel);
-  if (channel === 'prd' && typeof document !== 'undefined') writeDevGatewayPick(null);
+  if (channel === 'prd' && typeof document !== 'undefined') {
+    writeDevGatewayPick(null);
+    setTabDevGateway(GATEWAY_PRODUCTION);
+  }
   if (
     channel === 'dev' &&
     (hasDevChoices || hostsState.hosts.filter((host) => host.channel === 'dev').length > 1)
@@ -360,7 +358,7 @@ export function loadHosts(): void {
     const selected = devGatewayData()?.devGateways?.find(
       (candidate) => candidate.serverId === devGatewayData()?.devGatewaySelected,
     );
-    setTabDevGateway(chosen.channel === 'dev' ? (selected?.id ?? null) : null);
+    setTabDevGateway(chosen.channel === 'dev' ? (selected?.id ?? null) : GATEWAY_PRODUCTION);
     local.activeChannel = chosen.channel;
     if (chosen.channel === 'prd' || !selected) writeChannelCookie(chosen.channel);
     local.activeHostId = chosen.serverId;
