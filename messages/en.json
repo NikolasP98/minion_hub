@@ -8489,5 +8489,12 @@
   "custom_pages_count": "Showing {shown} of {loaded} loaded rows.",
   "custom_pages_limited": "This result is capped. Filters apply only to the loaded rows.",
   "crm_source_website_form": "Website form",
-  "crm_source_booking": "Booking"
+  "crm_source_booking": "Booking",
+  "custom_pages_conversion_title": "Preview Sandbox conversion",
+  "custom_pages_conversion_hint": "Read-only comparison using a snapshot of the rows you can read.",
+  "custom_pages_conversion_match": "The initial category shows the same rows in both tables.",
+  "custom_pages_conversion_original": "Original Sandbox page",
+  "custom_pages_conversion_candidate": "Custom page preview",
+  "custom_pages_conversion_manual": "This page needs a manual review before it can be converted.",
+  "custom_pages_conversion_empty": "There are no blocks in the default Sandbox page."
 }

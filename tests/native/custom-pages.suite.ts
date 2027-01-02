@@ -194,23 +194,24 @@ function open(as: Actor, id: string) {
   );
 }
 
-function collection(as: Actor) {
+function collection(as: Actor, query = '') {
   return as.run(() =>
     list({
       locals: as.locals,
+      url: new URL('http://127.0.0.1/home/pages' + query),
       setHeaders: vi.fn(),
     } as unknown as Parameters<typeof list>[0]),
   );
 }
 
-async function create(as: Actor, title: string) {
+async function create(as: Actor, title: string, query = '') {
   const body = new FormData();
   body.set('title', title);
   try {
     await as.run(() =>
       actions.default({
         locals: as.locals,
-        request: new Request('http://127.0.0.1/home/pages', { method: 'POST', body }),
+        request: new Request('http://127.0.0.1/home/pages' + query, { method: 'POST', body }),
       } as Parameters<typeof actions.default>[0]),
     );
   } catch (cause) {
@@ -241,6 +242,7 @@ it('defaults off before storage and reports missing enabled storage without prov
   publicEnv.PUBLIC_CUSTOM_PAGES_ENABLED = '';
   await traces(async () => {
     await expect(collection(as)).rejects.toMatchObject({ status: 404 });
+    await expect(collection(as, '?conversion=preview')).rejects.toMatchObject({ status: 404 });
     await expect(open(as, missing)).rejects.toMatchObject({ status: 404 });
     await expect(create(as, 'Disabled page')).rejects.toMatchObject({ status: 404 });
     await expect(post(as, missing, invoke)).rejects.toMatchObject({ status: 404 });
@@ -259,6 +261,103 @@ describe('review DDL under the actual application role', () => {
       await db.begin((tx) => seedCustomPageCapture(tx, orgA, writer));
     }
     publicEnv.PUBLIC_CUSTOM_PAGES_ENABLED = 'true';
+  });
+
+  it('compares one typed Sandbox page within the organization without writing either page', async () => {
+    const filter = {
+      v: 1,
+      type: 'filter',
+      var: 'category',
+      control: 'select',
+      options: { dataset: 'finance.products', col: 'category' },
+      default: { kind: 'select', value: 'Supplies' },
+    };
+    const table = {
+      v: 1,
+      type: 'table',
+      source: { dataset: 'finance.products', select: ['name', 'category'], limit: 10 },
+      listens: [{ var: 'category', col: 'category' }],
+    };
+    await db`insert into sandbox_elements (org_id, page, title, position, spec) values
+      (${orgA}, 'default', 'Category', 0, ${db.json(filter)}),
+      (${orgA}, 'default', 'Products', 1, ${db.json(table)})`;
+    await db`insert into fin_product_categories (org_id, name, color) values
+      (${orgA}, 'Equipment', '#3b82f6'),
+      (${orgA}, 'Supplies', '#3b82f6'),
+      (${orgB}, 'Supplies', '#3b82f6')`;
+    await db`insert into fin_products (org_id, code, name, category, unit_price) values
+      (${orgA}, 'cp-one', 'Desk lamp', 'Equipment', 0),
+      (${orgA}, 'cp-two', 'Pencils', 'Supplies', 0),
+      (${orgA}, 'cp-three', 'Sketch pad', 'Supplies', 0),
+      (${orgB}, 'cp-other', 'Other organization row', 'Supplies', 0)`;
+    const a = await actor(orgA, writer);
+    const preview = '?conversion=preview';
+    const stored = async () => ({
+      legacy: await db`select * from sandbox_elements where org_id=${orgA} order by position`,
+      pages: await db`select * from custom_pages where org_id=${orgA} order by id`,
+    });
+    const before = await stored();
+    const first = await collection(a, preview);
+    expect(first).toMatchObject({
+      conversion: {
+        kind: 'ready',
+        source: {
+          rows: {
+            rows: [
+              { name: 'Pencils', category: 'Supplies' },
+              { name: 'Sketch pad', category: 'Supplies' },
+            ],
+          },
+        },
+        snapshot: {
+          rows: {
+            rows: [
+              { name: 'Desk lamp', category: 'Equipment' },
+              { name: 'Pencils', category: 'Supplies' },
+              { name: 'Sketch pad', category: 'Supplies' },
+            ],
+          },
+        },
+      },
+    });
+    expect(await collection(a, preview)).toEqual(first);
+    expect(await collection(await actor(orgB, writer), preview)).toMatchObject({
+      conversion: { kind: 'empty' },
+    });
+    await expect(collection(await actor(orgA, denied), preview)).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(create(a, 'Preview must not save', preview)).rejects.toMatchObject({
+      status: 405,
+    });
+    expect(await stored()).toEqual(before);
+
+    await db`update permission_rules set can_view=false
+      where org_id=${orgA} and role_key='staff' and module='finance'`;
+    try {
+      const restricted = await actor(orgA, scoped);
+      await traces(async () => {
+        expect(await collection(restricted, preview)).toMatchObject({
+          conversion: { kind: 'unavailable' },
+        });
+      }, 1);
+    } finally {
+      await db`update permission_rules set can_view=true
+        where org_id=${orgA} and role_key='staff' and module='finance'`;
+    }
+
+    await db`update sandbox_elements set js='throw new Error("raw widget ran")'
+      where org_id=${orgA} and title='Products'`;
+    try {
+      // Refusal reads the element list only. No provider or renderer runs.
+      await traces(async () => {
+        const refused = await collection(a, preview);
+        expect(refused).toMatchObject({ conversion: { kind: 'manual' } });
+        expect(JSON.stringify(refused)).not.toContain('raw widget ran');
+      }, 1);
+    } finally {
+      await db`update sandbox_elements set js='' where org_id=${orgA} and title='Products'`;
+    }
   });
 
   it('creates and reopens a blank page, with matching audit seed and org-local collection', async () => {

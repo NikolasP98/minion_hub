@@ -19,9 +19,12 @@
     revision: number;
     document: CustomPageDocument;
     preview?: boolean;
+    snapshot?: { rows: RowResult; values: Record<string, string> };
   }
-  let { id, revision, document: definition, preview = false }: Props = $props();
-  let values = $state<Record<string, string | undefined>>({});
+  let { id, revision, document: definition, preview = false, snapshot }: Props = $props();
+  let choices = $state<Record<string, string | undefined>>({});
+  const values = $derived({ ...snapshot?.values, ...choices });
+  const readOnly = $derived(preview || Boolean(snapshot));
   const rows = new SvelteMap<string, RowResult>();
   const pending = new SvelteMap<string, AbortController>();
   const failures = new SvelteMap<string, string>();
@@ -46,7 +49,7 @@
   }
 
   async function read(tableId: string, command: PageCommand, focusFrom?: EventTarget | null) {
-    if (preview || pending.has(tableId)) return;
+    if (readOnly || pending.has(tableId)) return;
     const ac = new AbortController();
     const expectedPage = id;
     pending.set(tableId, ac);
@@ -79,7 +82,7 @@
   }
 
   onMount(() => {
-    if (!preview)
+    if (!readOnly)
       for (const component of definition.components) {
         if (component.kind === 'table') void load(component.id);
       }
@@ -103,7 +106,7 @@
             ]}
             onchange={(event) => {
               if (event.currentTarget instanceof HTMLSelectElement)
-                values = { ...values, [component.id]: event.currentTarget.value };
+                choices = { ...choices, [component.id]: event.currentTarget.value };
             }}
           />
         </div>
@@ -114,7 +117,7 @@
         {#if target}
           <Button
             data-page-component={component.id}
-            disabled={preview}
+            disabled={readOnly}
             loading={pending.has(target)}
             onclick={(event) => {
               if (event.isTrusted)
@@ -131,7 +134,7 @@
   </div>
   {#each definition.components as component (component.id)}
     {#if component.kind === 'table'}
-      {@const result = preview ? exampleFor(component) : rows.get(component.id)}
+      {@const result = snapshot?.rows ?? (preview ? exampleFor(component) : rows.get(component.id))}
       {@const failure = failures.get(component.id)}
       <section
         class="table-card"
