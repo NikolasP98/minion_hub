@@ -23,6 +23,7 @@ vi.mock('$server/db/with-org-core', async (original) => ({
 }));
 import {
   addProductToVisit,
+  deleteBooking,
   DuplicateVisitProductError,
   removeProductFromVisit,
   removeServiceFromVisit,
@@ -150,6 +151,62 @@ describe('planned products when a service leaves the visit', () => {
       expect(await shown(A)).toEqual([['Cream', 2, false]]);
     },
   );
+});
+
+describe('deleting one booking of a visit from the bookings list', () => {
+  beforeEach(() => addProductToVisit(ctx, A, CREAM, 2));
+  const visit = async () =>
+    (
+      await client.query(
+        `select id, metadata ->> 'groupSeq' as seq, to_char(end_time at time zone 'UTC', 'HH24:MI') as until
+         from sched_bookings order by seq, id`,
+      )
+    ).rows;
+
+  it('keeps the products, and puts order and times right like a removal', async () => {
+    await deleteBooking(ctx, A);
+    expect(await shown(C)).toEqual([['Cream', 2, false]]);
+    expect(await visit()).toEqual([
+      { id: B, seq: '0', until: '15:40' },
+      { id: C, seq: '1', until: '15:40' },
+    ]);
+  });
+
+  it('a cancelled one hands its products over and leaves order and times alone', async () => {
+    await cancel(A);
+    await deleteBooking(ctx, A);
+    expect(await shown(B)).toEqual([['Cream', 2, false]]);
+    expect(await visit()).toEqual([
+      { id: B, seq: '1', until: '16:00' },
+      { id: C, seq: '2', until: '16:00' },
+    ]);
+  });
+
+  it('the last live one is deleted as before', async () => {
+    await drop(C);
+    await cancel(B);
+    await deleteBooking(ctx, A);
+    expect((await visit()).map((r) => (r as { id: string }).id)).toEqual([B]);
+  });
+});
+
+describe('a first service that a correction retired', () => {
+  beforeEach(() =>
+    client.exec(`update sched_bookings set status = 'retired_service' where id = '${A}'`),
+  );
+
+  it('does not receive the products planned afterwards', async () => {
+    await addProductToVisit(ctx, B, CREAM);
+    const { rows } = await client.query('select booking_id from sched_booking_products');
+    expect(rows).toEqual([{ booking_id: B }]);
+  });
+
+  it('does not stop a reorder of the services that are shown', async () => {
+    await addProductToVisit(ctx, B, CREAM);
+    await reorderVisit(ctx, GROUP, [C, B]);
+    const { rows } = await client.query('select booking_id from sched_booking_products');
+    expect(rows).toEqual([{ booking_id: C }]);
+  });
 });
 
 describe('planned products when the services of a visit are reordered', () => {
