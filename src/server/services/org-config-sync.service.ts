@@ -1,4 +1,4 @@
-import { getDevGatewayCredentialsById } from './gateway.pg.service';
+import { GatewayRowMissingError, getDevGatewayCredentialsById } from './gateway.pg.service';
 /**
  * DB-authoritative org config → gateway sync.
  *
@@ -381,6 +381,7 @@ export async function ensureGatewayWhatsappAccountSafe(
   try {
     await ensureGatewayWhatsappAccount(gatewayId, accountId, label);
   } catch (e) {
+    if (e instanceof GatewayRowMissingError) throw e;
     console.error('[gateway-config] register whatsapp account failed', accountId, e);
   }
 }

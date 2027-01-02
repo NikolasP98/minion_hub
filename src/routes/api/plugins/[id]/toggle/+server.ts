@@ -1,3 +1,4 @@
+import { GATEWAY_TARGET_RELOAD, matchesGatewayTarget } from '$lib/dev-gateway-selection';
 import type { RequestHandler } from '@sveltejs/kit';
 import { json } from '@sveltejs/kit';
 import { getCoreCtx } from '$server/auth/core-ctx';
@@ -30,18 +31,12 @@ export const POST: RequestHandler = async ({ locals, params, request }) => {
   }
 
   if (body.orgId !== orgId || typeof body.gatewayId !== 'string' || !body.gatewayId) {
-    return json(
-      { error: 'The gateway selection changed. Reload the page and retry.' },
-      { status: 409 },
-    );
+    return json({ error: GATEWAY_TARGET_RELOAD }, { status: 409 });
   }
   try {
     const gateway = await findOrgGatewayRpc(orgId);
-    if (!gateway || gateway.gatewayId !== body.gatewayId) {
-      return json(
-        { error: 'The gateway selection changed. Reload the page and retry.' },
-        { status: 409 },
-      );
+    if (!gateway || !matchesGatewayTarget(body, orgId, gateway.gatewayId)) {
+      return json({ error: GATEWAY_TARGET_RELOAD }, { status: 409 });
     }
     // DB is the source of truth (org-scope → DB). Write first, RLS-scoped to this
     // org. `disabled` is the inverse of `enabled`.

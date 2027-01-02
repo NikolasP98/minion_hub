@@ -13,6 +13,7 @@ import type { LoadCtx } from './types';
  *  instance identity — the user picks a channel, the lease picks the box. */
 export interface ChannelEndpoint {
   channel: GatewayChannel;
+  gatewayId?: string;
   /** Lease-resolved instance, as the legacy server id the client keys by. */
   serverId: string;
   /** Last probe verdict; null = not probed since the lease was taken. */
@@ -100,7 +101,12 @@ export async function loadHostsForUser(
   );
   const channels: ChannelEndpoint[] = resolved
     .filter((r): r is NonNullable<typeof r> => r !== null)
-    .map((r) => ({ channel: r.channel, serverId: r.serverId, healthy: r.healthy }));
+    .map((r) => ({
+      channel: r.channel,
+      gatewayId: r.gatewayId,
+      serverId: r.serverId,
+      healthy: r.healthy,
+    }));
 
   const activeChannel = currentBuildChannel();
   const devOptions =

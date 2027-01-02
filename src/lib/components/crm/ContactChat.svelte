@@ -4,6 +4,8 @@
   import { tick } from 'svelte';
   import { invalidate } from '$app/navigation';
   import { ArrowDown, SendHorizontal, Clock, CheckCheck } from 'lucide-svelte';
+  import type { GatewayTarget } from '$lib/dev-gateway-selection';
+  import { toastError } from '$lib/state/ui/toast.svelte';
   import * as m from '$lib/paraglide/messages';
   import { submitOnEnter } from '$lib/hotkeys';
   import JourneyTimeline from './JourneyTimeline.svelte';
@@ -22,13 +24,28 @@
     contactId,
     channel,
     canSend = true,
-  }: { rows: TRow[]; contactId: string; channel: string; canSend?: boolean } = $props();
+    target,
+  }: {
+    rows: TRow[];
+    contactId: string;
+    channel: string;
+    canSend?: boolean;
+    target?: GatewayTarget;
+  } = $props();
 
   // Optimistic queue: the input never blocks. A sent message lives as ONE bubble
   // that flips pending → sent in place. The server's echo of that same message
   // (matched by client_id) is hidden while its optimistic bubble exists, so the
   // bubble never de-renders or duplicates — it just changes status.
-  type Pending = { clientId: string; text: string; status: 'pending' | 'sent' | 'failed' };
+  type Pending = {
+    clientId: string;
+    text: string;
+    originalDraft: string;
+    target: GatewayTarget;
+    contactId: string;
+    channel: string;
+    status: 'pending' | 'sent' | 'failed';
+  };
   let pending = $state<Pending[]>([]);
   const pendingIds = $derived(new Set(pending.map((p) => p.clientId)));
   const visibleRows = $derived(rows.filter((r) => !(r.client_id && pendingIds.has(r.client_id))));
@@ -97,11 +114,29 @@
 
   async function dispatch(p: Pending) {
     try {
-      const res = await fetch(`/api/crm/contacts/${contactId}/message`, {
+      const res = await fetch(`/api/crm/contacts/${p.contactId}/message`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ channel, text: p.text, clientId: p.clientId }),
+        body: JSON.stringify({
+          channel: p.channel,
+          text: p.text,
+          clientId: p.clientId,
+          ...p.target,
+        }),
       });
+      if (res.status === 409) {
+        toastError(m.gateway_target_reload());
+        if (
+          !draft &&
+          channel === p.channel &&
+          contactId === p.contactId &&
+          target?.orgId === p.target.orgId
+        ) {
+          pending = pending.filter((row) => row.clientId !== p.clientId);
+          draft = p.originalDraft;
+          return;
+        }
+      }
       setStatus(p.clientId, res.ok ? 'sent' : 'failed');
       // Refresh other UI (counts/journey) in the background; the server's echo of
       // this message is deduped against the bubble, so nothing flickers.
@@ -116,6 +151,10 @@
     const p: Pending = {
       clientId: `crm-send:${contactId}:${Date.now()}-${++seq}`,
       text,
+      originalDraft: draft,
+      target: { ...target },
+      contactId,
+      channel,
       status: 'pending',
     };
     pending = [...pending, p];

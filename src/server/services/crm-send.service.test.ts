@@ -6,7 +6,9 @@ const h = vi.hoisted(() => ({
   resolveGateway: vi.fn(),
   insert: vi.fn(),
   thread: [] as unknown[],
+  hasSingle: vi.fn(),
 }));
+vi.mock('./gateway.pg.service', () => ({ hasSingleOrgGateway: h.hasSingle }));
 vi.mock('$server/db/with-org-core', () => ({ withOrgCore: async () => h.thread }));
 const p = vi.hoisted(() => ({
   find: vi.fn(),
@@ -107,6 +109,58 @@ describe('sendContactMessage', () => {
       accountId: 'acct-door',
       clientId: 'door-fu-d-c1',
     });
+  });
+});
+
+describe.each([
+  [
+    'CRM contact',
+    (target: { orgId?: string; gatewayId?: string }) =>
+      sendContactMessage(ctx, 'c1', 'whatsapp', 'hi', 'k1', { target }),
+  ],
+  [
+    'conversation reply',
+    (target: { orgId?: string; gatewayId?: string }) =>
+      sendConversationMessage(ctx, { chatId: 'thread', channel: 'whatsapp', text: 'hi', target }),
+  ],
+] as const)('%s displayed gateway', (_name, send) => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    const gateway = { gatewayId: 'assigned-gw', call: h.gateway };
+    h.resolveGateway.mockResolvedValue(gateway);
+    p.find.mockResolvedValue(gateway);
+    h.thread = [{ to: 'recipient', account_id: 'acct' }];
+  });
+
+  it.each([
+    { orgId: 'org-1', gatewayId: 'old-gw' },
+    { orgId: 'old-org', gatewayId: 'assigned-gw' },
+  ])('refuses a stale target even if the contact or thread is absent: %j', async (target) => {
+    h.thread = [];
+    await expect(send(target)).rejects.toThrow(/reload the page/i);
+    expect(h.gateway).not.toHaveBeenCalled();
+    expect(h.insert).not.toHaveBeenCalled();
+  });
+
+  it('sends and records through the matching resolved target', async () => {
+    await send({ orgId: 'org-1', gatewayId: 'assigned-gw' });
+    expect(h.gateway).toHaveBeenCalledWith('channels.send', expect.anything());
+    expect(h.insert).toHaveBeenCalledWith('org-1', 'assigned-gw', expect.anything());
+  });
+
+  it('keeps the existing resolver for a missing pair in a one-gateway org', async () => {
+    h.hasSingle.mockResolvedValue(true);
+    await send({});
+    expect(h.resolveGateway).toHaveBeenCalledWith('org-1');
+    expect(h.gateway).toHaveBeenCalledWith('channels.send', expect.anything());
+    expect(h.insert).toHaveBeenCalledWith('org-1', 'assigned-gw', expect.anything());
+  });
+
+  it('refuses a missing pair in a two-gateway org', async () => {
+    h.hasSingle.mockResolvedValue(false);
+    await expect(send({})).rejects.toThrow(/reload the page/i);
+    expect(h.gateway).not.toHaveBeenCalled();
+    expect(h.insert).not.toHaveBeenCalled();
   });
 });
 

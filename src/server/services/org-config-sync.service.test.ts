@@ -16,6 +16,7 @@ import { gatewayCallToInstance } from '$lib/server/gateway-rpc';
 import { getCoreDb } from '$server/db/pg-client';
 
 vi.mock('./gateway.pg.service', () => ({
+  GatewayRowMissingError: class extends Error {},
   getDevGatewayCredentialsById: async () => ({ url: 'ws://fixture', token: 'fixture' }),
 }));
 vi.mock('$lib/server/gateway-rpc', () => ({ gatewayCallToInstance: vi.fn() }));

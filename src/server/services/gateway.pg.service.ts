@@ -459,6 +459,22 @@ export async function getGatewayCredentialsById(
   return { url: row.url, token };
 }
 
+/** Legacy message requests lack a target only on single-gateway organizations. */
+export async function hasSingleOrgGateway(orgId: string): Promise<boolean> {
+  const rows = await getCoreDb()
+    .select({ id: gateway.id })
+    .from(gateway)
+    .where(eq(gateway.orgId, orgId))
+    .limit(2);
+  return rows.length === 1;
+}
+
+export class GatewayRowMissingError extends Error {
+  constructor() {
+    super('The named gateway no longer exists.');
+  }
+}
+
 /** Resolve an explicit DEV row. PRD uses the legacy system credential path. */
 export async function getDevGatewayCredentialsById(
   gatewayId: string,
@@ -473,7 +489,9 @@ export async function getDevGatewayCredentialsById(
     .from(gateway)
     .where(eq(gateway.id, gatewayId))
     .limit(1);
-  if (row?.channel !== 'dev') return null;
+  if (!row) throw new GatewayRowMissingError();
+  if (row.channel === 'prd') return null;
+  if (row.channel !== 'dev') throw new Error('The named gateway has an unknown build channel.');
   if (!row.tokenCiphertext) throw new Error('Gateway credentials are unavailable.');
   const token = row.tokenIv ? decrypt(row.tokenCiphertext, row.tokenIv) : row.tokenCiphertext;
   return { url: row.url, token };

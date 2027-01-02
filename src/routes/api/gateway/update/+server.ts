@@ -1,3 +1,4 @@
+import { GATEWAY_TARGET_RELOAD, matchesGatewayTarget } from '$lib/dev-gateway-selection';
 import type { RequestHandler } from '@sveltejs/kit';
 import { json, error } from '@sveltejs/kit';
 import { requireAdmin } from '$server/auth/authorize';
@@ -48,11 +49,11 @@ export const POST: RequestHandler = async ({ locals, request }) => {
   }
   const orgId = locals.orgId ?? locals.tenantCtx?.tenantId;
   if (!orgId || body.orgId !== orgId || typeof body.gatewayId !== 'string' || !body.gatewayId) {
-    throw error(409, 'The gateway selection changed. Reload the page and retry.');
+    throw error(409, GATEWAY_TARGET_RELOAD);
   }
   const gateway = await findOrgGatewayRpc(orgId);
-  if (!gateway || gateway.gatewayId !== body.gatewayId) {
-    throw error(409, 'The gateway selection changed. Reload the page and retry.');
+  if (!gateway || !matchesGatewayTarget(body, orgId, gateway.gatewayId)) {
+    throw error(409, GATEWAY_TARGET_RELOAD);
   }
   if (body.action === 'check') {
     const status = await gateway.call('update.check', {});
