@@ -44,6 +44,10 @@ describe('shift money boundaries', () => {
     expect(checkedShift({ openingFloat: { cash: '0.10' }, counted: null, expected: null })).toEqual(
       { openingFloat: { cash: 0.1 }, counted: null, expected: null },
     );
+    expect(
+      checkedShift({ openingFloat: {}, counted: { plin: -100 }, expected: { plin: -100 } }),
+    ).toEqual({ openingFloat: {}, counted: { plin: -100 }, expected: { plin: -100 } });
+    expect(() => checkedShift({ openingFloat: { cash: -1 }, counted: {}, expected: {} })).toThrow();
     expect(() =>
       checkedShift({ openingFloat: {}, counted: { cash: 'bad' }, expected: {} }),
     ).toThrowError(expect.objectContaining({ code: 'invalid_stored_amount' }));

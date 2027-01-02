@@ -88,7 +88,7 @@ const proof = 'a'.repeat(64);
 const one = async (query: Promise<{ id?: string }[]>) => String((await query)[0]!.id);
 
 /** Item A: 5 units received at 10, to be corrected to 20. Service A uses one, service B one of item B. */
-async function world() {
+async function world(received = 5) {
   const org = randomUUID();
   const boss = randomUUID();
   await owner`insert into organizations(id,name) values (${org},'Cost rules fixture')`;
@@ -125,7 +125,7 @@ async function world() {
     await owner`insert into sched_event_type_resources(org_id,event_type_id,resource_id) values (${org},${type},${resource})`;
     const entry = await createEntry(
       ctx,
-      { type: 'receipt', lines: [{ itemId: item, qty: 5, rate: 10, toWarehouseId: wh }] },
+      { type: 'receipt', lines: [{ itemId: item, qty: received, rate: 10, toWarehouseId: wh }] },
       actor,
     );
     await submitEntry(ctx, entry.id, actor);
@@ -165,8 +165,8 @@ async function visit(w: World) {
   return id;
 }
 
-/** The dialog's own steps. More than the 5 in stock leaves a draft issue behind. */
-async function complete(w: World, bookingId: string, qty = 1) {
+/** The dialog's own steps. More than the 5 in stock takes the 5 and flags the rest. */
+async function complete(w: World, bookingId: string, qty = 1, short = qty > 5) {
   const shown = await previewCompletion(w.ctx, bookingId, { stockRows: true });
   const done = await completeBooking(w.ctx, {
     bookingId,
@@ -174,8 +174,17 @@ async function complete(w: World, bookingId: string, qty = 1) {
     lines: [{ itemId: w.A.item, qty, qtyConsumption: qty }],
     actor: w.actor,
   });
-  expect(Boolean(done!.stockWarning)).toBe(qty > 5);
+  expect(Boolean(done!.stockWarning)).toBe(short);
   return done!.entry!.id;
+}
+/** A completed visit whose short issue stayed a draft, as completions left it before 27 Dec 2026. */
+async function olderShortVisit(w: World) {
+  const booking = await visit(w);
+  await owner`update sched_bookings set status='completed' where id=${booking}`;
+  const metadata = { source: 'booking', sourceId: booking, finProductId: w.A.product };
+  const lines = [{ itemId: w.A.item, qty: 8, fromWarehouseId: w.wh }];
+  const draft = await createEntry(w.ctx, { type: 'issue', lines, metadata }, w.actor);
+  return { booking, draft: draft.id };
 }
 const undo = (w: World, bookingId: string) =>
   undoBookingCompletion(w.ctx, { bookingId, actor: w.actor });
@@ -384,8 +393,7 @@ describe('R1: undone bookings', () => {
 
   it('ignores a cancelled draft that never moved or skipped stock', async () => {
     const w = await world();
-    const booking = await visit(w);
-    const draft = await complete(w, booking, 9);
+    const { booking, draft } = await olderShortVisit(w);
     await undo(w, booking);
     expect(await entryStatus(draft)).toBe('cancelled');
     const { basis } = await capture(w);
@@ -495,8 +503,7 @@ describe('estimates keep the cost they froze', () => {
 describe('R2: cancelling after an activation', () => {
   it('undoes a completion that left a draft, and one that issued stock', async () => {
     const w = await world();
-    const short = await visit(w);
-    const draft = await complete(w, short, 8);
+    const { booking: short, draft } = await olderShortVisit(w);
     await correct(w);
     expect(await undo(w, short)).toMatchObject({ outcome: 'slot', stock: 'none' });
     expect(await entryStatus(draft)).toBe('cancelled');
@@ -516,9 +523,9 @@ describe('R2: cancelling after an activation', () => {
 
   it('corrects a booked service whose completion left a draft, and one that issued stock', async () => {
     const w = await world();
-    const visits = [await visit(w), await visit(w)];
+    const { booking: short, draft } = await olderShortVisit(w);
+    const visits = [short, await visit(w)];
     const issue = await complete(w, visits[1]!);
-    const draft = await complete(w, visits[0]!, 8);
     await correct(w);
     for (const booking of visits) {
       const selection = { mode: 'in_place', toProductId: w.B.product };
@@ -547,6 +554,68 @@ describe('R2: cancelling after an activation', () => {
     ]);
     expect(await bin(w)).toEqual([5, 20]);
     expect(await bin(w, w.B.item)).toEqual([3, 10]);
+  });
+
+  it('does not wait for a service that completed short, and its undo returns what left', async () => {
+    const w = await world();
+    const short = await visit(w);
+    await owner`insert into stock_work_intents(org_id,source,source_id,revision,job_id,payload,state)
+      values (${w.org},'booking',${short},${randomUUID()},'fixture',${owner.json({ kind: 'booking_accrue' })},'pending')`;
+    const issue = await complete(w, short, 8);
+    expect(await entryStatus(issue)).toBe('submitted');
+    expect((await bin(w))[0]).toBe(0);
+    await correct(w);
+    expect(await undo(w, short)).toMatchObject({ outcome: 'slot', stock: 'returned' });
+    expect((await bin(w))[0]).toBe(5);
+  });
+
+  it('a short service after an activation takes what the exact balance holds', async () => {
+    const w = await world();
+    const out = await createEntry(
+      w.ctx,
+      {
+        type: 'issue',
+        lines: [{ itemId: w.A.item, qty: 3.00000000005, fromWarehouseId: w.wh }],
+      },
+      w.actor,
+    );
+    await submitEntry(w.ctx, out.id, w.actor);
+    await correct(w);
+    const short = await visit(w);
+    // Within the float tolerance, which an exact balance does not have.
+    const issue = await complete(w, short, 2, true);
+    expect(await entryStatus(issue)).toBe('submitted');
+    expect((await ledger(issue)).map(([qty]) => qty)).toEqual([-1.9999]);
+    expect((await bin(w))[0]).toBeGreaterThanOrEqual(0);
+  });
+
+  it('a balance of ordinary decimals posts, returns and moves as requested', async () => {
+    const lineQty = async (id: string) =>
+      Number((await owner`select qty from stk_entry_lines where entry_id=${id}`)[0]!.qty);
+    const issue = (w: World, qty: number) =>
+      move(w, 'issue', { itemId: w.A.item, qty, fromWarehouseId: w.wh });
+    const w = await world(0.3);
+    await issue(w, 0.1);
+    const last = await issue(w, 0.2);
+    expect(await lineQty(last)).toBe(0.2);
+    expect((await ledger(last)).map(([qty]) => qty)).toEqual([-0.2]);
+    await cancelEntry(w.ctx, last, w.actor);
+    await expect(cancelEntry(w.ctx, last, w.actor)).rejects.toMatchObject({
+      code: 'not_submitted',
+    });
+    expect((await bin(w))[0]).toBeCloseTo(0.2, 9);
+
+    const other = await world(0.3);
+    await issue(other, 0.1);
+    const moved = await move(other, 'transfer', {
+      itemId: other.A.item,
+      qty: 0.2,
+      fromWarehouseId: other.wh,
+      toWarehouseId: await secondWarehouse(other),
+    });
+    const legs = await ledger(moved);
+    expect(legs.map(([qty]) => qty).sort()).toEqual([-0.2, 0.2]);
+    expect(legs[0]![1]! + legs[1]![1]!).toBe(0);
   });
 
   it('keeps every other change of a restated entry blocked', async () => {

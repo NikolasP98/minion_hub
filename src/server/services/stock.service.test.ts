@@ -732,15 +732,15 @@ describe('setConsumption — audit trail (§7 audit tracing)', () => {
     vi.doUnmock('./activity.service');
   });
 
-  it('records old→new qty_per_unit into doc_audit_log via recordAudit, with the actor', async () => {
+  it('records old→new qty_per_unit into doc_audit_log in the same transaction, with the actor', async () => {
     vi.doMock('./activity.service', async () => {
       const actual =
         await vi.importActual<typeof import('./activity.service')>('./activity.service');
-      return { ...actual, recordAudit: vi.fn(actual.recordAudit) };
+      return { ...actual, recordAuditInTx: vi.fn(actual.recordAuditInTx) };
     });
     // stock.service is already statically imported above (with the real,
     // unmocked activity.service bound in) — force a fresh module graph so this
-    // dynamic re-import actually picks up the doMock'd recordAudit.
+    // dynamic re-import actually picks up the doMock'd recordAuditInTx.
     vi.resetModules();
     const { setConsumption: setConsumptionSpied } = await import('./stock.service');
     const activity = await import('./activity.service');
@@ -754,7 +754,8 @@ describe('setConsumption — audit trail (§7 audit tracing)', () => {
 
     await setConsumptionSpied(ctx(db), { finProductId: 'p1', itemId: 'i1', qtyPerUnit: 2 }, actor);
 
-    expect(activity.recordAudit).toHaveBeenCalledWith(
+    expect(activity.recordAuditInTx).toHaveBeenCalledWith(
+      expect.anything(),
       expect.anything(),
       expect.objectContaining({
         refType: 'stk_consumption',
@@ -771,11 +772,11 @@ describe('setConsumption — audit trail (§7 audit tracing)', () => {
     vi.doMock('./activity.service', async () => {
       const actual =
         await vi.importActual<typeof import('./activity.service')>('./activity.service');
-      return { ...actual, recordAudit: vi.fn(actual.recordAudit) };
+      return { ...actual, recordAuditInTx: vi.fn(actual.recordAuditInTx) };
     });
     // stock.service is already statically imported above (with the real,
     // unmocked activity.service bound in) — force a fresh module graph so this
-    // dynamic re-import actually picks up the doMock'd recordAudit.
+    // dynamic re-import actually picks up the doMock'd recordAuditInTx.
     vi.resetModules();
     const { setConsumption: setConsumptionSpied } = await import('./stock.service');
     const activity = await import('./activity.service');
@@ -802,8 +803,9 @@ describe('setConsumption — audit trail (§7 audit tracing)', () => {
       actor,
     );
 
-    // recordAudit was called but no-ops on an empty changes array (own db.insert never runs).
-    expect(activity.recordAudit).toHaveBeenCalledWith(
+    // recordAuditInTx was called but no-ops on an empty changes array (own db.insert never runs).
+    expect(activity.recordAuditInTx).toHaveBeenCalledWith(
+      expect.anything(),
       expect.anything(),
       expect.objectContaining({ changes: [] }),
     );
@@ -862,6 +864,7 @@ describe('updateWarehouse — default flag', () => {
   it('setting a default clears the previous one first (partial uniq would reject otherwise)', async () => {
     const { db, resolveSequence } = createMockDb();
     resolveSequence([
+      [{ isDefault: false, archivedAt: null }], // target select
       [], // clear-others update
       [{ id: 'w2', orgId: 'org-1', name: 'B', isDefault: true }], // update(...).returning()
     ]);
@@ -890,8 +893,8 @@ describe('updateWarehouse — archive / restore', () => {
     resolve([{ id: 'w2', orgId: 'org-1', name: 'B', archivedAt: null }]);
     const w = await updateWarehouse(ctx(db), 'w2', { archived: false });
     expect(w?.archivedAt).toBeNull();
-    // No guard selects — the only DB call is the update itself.
-    expect(db.select).not.toHaveBeenCalled();
+    // Only the target itself is read; the stock and sub-warehouse guards are not.
+    expect(db.select).toHaveBeenCalledTimes(1);
   });
 
   it('rejects archiving the default warehouse', async () => {

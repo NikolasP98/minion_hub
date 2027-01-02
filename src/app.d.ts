@@ -70,6 +70,8 @@ declare global {
       navConfig?: NavConfig;
       /** Set by effectiveGuardPath: true = an instance's page rule already decided navigation, false = an explicit built-in page row denies, undefined = run the registry decision (spec 037 Amendment B). */
       pageRule?: boolean;
+      /** Page navigations only: where a refused view goes instead of a 403 (hooks.server.ts, $server/auth/refuse-view). */
+      deniedHome?: string;
       // serverId is set for metrics Bearer-token auth
       serverId?: string;
       /**
