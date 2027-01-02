@@ -47,6 +47,7 @@ import { syncEventTypeForSellable } from './scheduling-catalog-sync';
 import {
   resolveDefaultWarehouse,
   defaultWarehouseInTx,
+  releaseAccruals,
   restoreAfterSaleVoid,
 } from './stock-accruals.service';
 import {
@@ -163,6 +164,13 @@ import {
   type SalePartItem,
   markedLineIdsInTx,
 } from './pos/sale-appointments';
+import {
+  assertMissedVisitVoidInTx,
+  assertVoidAllowedInTx,
+  checkedVoidReason,
+  voidScopeInTx,
+} from './pos/sale-void';
+import type { VoidPurpose } from '$lib/pos/void-window';
 import { saleShortageMessage } from './pos/sale-shortage';
 import { validateTicketMoney } from './pos/ticket-money';
 export { computeTicketTotals } from './pos/ticket-money';
@@ -3059,6 +3067,8 @@ async function packageReversalPlan(
   // BOOKING time stays drawn — the appointment still stands; the void only
   // un-bills it (the stamp is cleared below), so it can be rung up again.
   const reverseIds = redemptions.filter((r) => !r.bookingId && !r.reversedAt).map((r) => r.id);
+  // `redeemSessionInTx` takes the same row lock before it counts and inserts, so from here no
+  // session can be drawn until the void ends: the check below is decisive.
   const grants = await tx
     .select({ id: posPackageGrants.id, unitValue: posPackageGrants.unitValue })
     .from(posPackageGrants)
@@ -3068,7 +3078,9 @@ async function packageReversalPlan(
         eq(posPackageGrants.sourceTicketId, ticketId),
         ne(posPackageGrants.status, 'cancelled'),
       ),
-    );
+    )
+    .orderBy(posPackageGrants.id)
+    .for('update');
   const grantIds = grants.map((g) => {
     storedMinorNumber(storedMoneyMinor(g.unitValue, true));
     return g.id;
@@ -3156,15 +3168,30 @@ async function returnSaleStockInTx(
  * row for the ticket's party; `none` → nothing. `neverArrived` names payments
  * that never came in: they are marked (`pos/never-arrived.ts`), stop counting
  * everywhere, and `refund` then covers only the rest.
+ * `assertVoidAllowedInTx` adds the refusals about a real tax document, the payments the
+ * person saw, and the organization's day limit. `purpose`
+ * says what the void is for (`VOID_PURPOSES`); `voidScopeInTx` decides if the limit applies.
+ * With `appointment`, linked live appointments of the selected visit are cancelled in the
+ * same transaction. A proved missed visit stays missed.
  */
 export async function voidTicket(
   ctx: CoreCtx,
   id: string,
   actor: Actor,
-  opts: { refund?: VoidRefund; neverArrived?: string[]; reason?: string } = {},
+  opts: {
+    refund?: VoidRefund;
+    neverArrived?: string[];
+    reason?: string;
+    paymentsRevision?: string;
+    purpose?: VoidPurpose;
+    bookingId?: string | null;
+    preserveMissedVisit?: boolean;
+  } = {},
 ): Promise<PosTicket> {
   const refund = opts.refund ?? 'cash';
   const neverArrived = opts.neverArrived ?? [];
+  const purpose = opts.purpose ?? 'till';
+  const voidReason = checkedVoidReason(opts.reason, purpose === 'page');
   const ticket = await loadTicketRow(ctx, id);
   if (!ticket) throw new PosError('ticket not found', 'not_found');
   id = ticket.id; // the stored spelling: stock work and stock entries compare it as text
@@ -3176,6 +3203,35 @@ export async function voidTicket(
   if (await withOrgCore(ctx, (tx) => isTicketPeriodLocked(tx, ctx.tenantId, ticket.submittedAt)))
     throw periodClosed();
   if (ticket.invoiceProviderRef) throw reconciled();
+  // Loaded on use: the scheduling service imports this one.
+  const scheduling =
+    purpose === 'appointment' ? await import('./scheduling-bookings.service') : null;
+  const missedVoid = purpose === 'appointment' && opts.preserveMissedVisit === true;
+  const assertAllowed = async (tx: CoreTx) => {
+    if (missedVoid) await assertMissedVisitVoidInTx(tx, ctx.tenantId, id, opts.bookingId, false);
+    const visit =
+      !missedVoid && scheduling && opts.bookingId
+        ? await scheduling.visitMembers(ctx, opts.bookingId, tx)
+        : null;
+    const visitIds =
+      visit && opts.bookingId ? [opts.bookingId, ...visit.members.map((member) => member.id)] : [];
+    const scope = missedVoid
+      ? { outsideLimit: true, cancelIds: [] }
+      : await voidScopeInTx(tx, ctx.tenantId, id, purpose, visitIds);
+    await assertVoidAllowedInTx(
+      tx,
+      ctx.tenantId,
+      { id, submittedAt: ticket.submittedAt },
+      {
+        // A request always names its purpose, so it cannot leave the payments out.
+        paymentsRevision: opts.purpose ? (opts.paymentsRevision ?? '') : opts.paymentsRevision,
+        outsideLimit: scope.outsideLimit,
+      },
+    );
+    return scope.cancelIds;
+  };
+  // Here for the order only: what the dialog says up front comes before the client and the till.
+  await withOrgCore(ctx, assertAllowed);
   if (refund === 'credit' && !ticket.partyId)
     throw new PosError('ticket has no party to credit', 'no_party');
 
@@ -3203,11 +3259,7 @@ export async function voidTicket(
     if (shiftSettings.shiftMode !== 'auto') throw noOpenShift();
   }
 
-  // ponytail: read once, before the void transaction. The residual window (a
-  // booking redeeming one of these grants between this read and the tx below) is
-  // milliseconds wide; re-checking inside the tx is the upgrade if it ever bites.
-  const reversal = await withOrgCore(ctx, async (tx) => {
-    const plan = await packageReversalPlan(tx, ctx.tenantId, id);
+  await withOrgCore(ctx, async (tx) => {
     // Reject corrupt historical money early; the void transaction validates again.
     const ledger = await tx
       .select({ amount: posClientLedger.amount, currency: posClientLedger.currency })
@@ -3225,13 +3277,12 @@ export async function voidTicket(
       .where(and(eq(posPayments.orgId, ctx.tenantId), eq(posPayments.ticketId, id)));
     payments.forEach(checkedPayment);
     await assertCanMarkNeverArrived(tx, ctx.tenantId, payments, neverArrived);
-    return plan;
   });
 
   const reason = `void of ${ticket.humanId}`;
   const refundClient = { partyId: ticket.partyId, crmContactId: ticket.crmContactId };
-  const { voided, stockWarning } = await withOrgCore(ctx, async (tx) => {
-    // Lock order: stock gate → ticket FOR UPDATE → refund shift FOR SHARE → identity → wallets.
+  const { voided, stockWarning, cancelIds } = await withOrgCore(ctx, async (tx) => {
+    // Lock order: stock gate → ticket FOR UPDATE → refund shift FOR SHARE → identity → packages → wallets.
     // The gate comes first, as in the stock job, and before the limit: a void waits for stock as before.
     const guard = await lockStockWrite(tx, ctx);
     await tx.execute(sql`SET LOCAL lock_timeout = '5s'`);
@@ -3251,16 +3302,19 @@ export async function voidTicket(
     // Again, now that nothing can change: the month may have closed, or the invoice arrived, while this waited.
     if (locked.periodLocked) throw periodClosed();
     if (locked.invoiceProviderRef) throw reconciled();
+    const cancelIds = await assertAllowed(tx);
     const shift =
       refund === 'cash'
         ? await lockedOpenShiftInTx(tx, ctx.tenantId, actor.id, shiftSettings)
         : undefined;
     if (refund === 'cash' && !shift) throw noOpenShift();
-    const stockWarning = await returnSaleStockInTx(tx, ctx, guard, id, locked.stockEntryId, actor);
     // A contact-only historical row follows the current active bridge for
     // wallet ownership. Freeze that bridge before deriving any wallet key, then
     // acquire the complete sorted wallet-lock set before writing a reversal.
+    // Before the packages, as when an appointment draws a session.
     await lockPosIdentityShared(tx, ctx.tenantId);
+    const reversal = await packageReversalPlan(tx, ctx.tenantId, id);
+    const stockWarning = await returnSaleStockInTx(tx, ctx, guard, id, locked.stockEntryId, actor);
     const ledgerRows = await tx
       .select()
       .from(posClientLedger)
@@ -3417,6 +3471,11 @@ export async function voidTicket(
         voidedBy: actor.id,
         // Null clears an earlier shortage: nothing is missing from a sale that was undone.
         stockWarning,
+        ...(voidReason || scheduling || purpose === 'recharge'
+          ? {
+              metadata: sql`coalesce(${posTickets.metadata}, '{}'::jsonb) || jsonb_strip_nulls(jsonb_build_object('voidReason', ${voidReason || null}::text, 'voidPurpose', ${scheduling || purpose === 'recharge' ? purpose : null}::text))`,
+            }
+          : {}),
       })
       .where(
         and(
@@ -3438,7 +3497,27 @@ export async function voidTicket(
       ctx.tenantId,
       planLines.flatMap((l) => (l.planId ? [l.planId] : [])),
     );
-    return { voided: updated[0]!, stockWarning };
+    // Last, when the sale is void: its own lines keep their link to the appointment.
+    // Other paid lines return to the tray. Record what this cancellation detached so
+    // a later request from the same visit can still prove what the other sale charged.
+    const followups: Record<string, string[]> = {};
+    for (const bookingId of cancelIds) {
+      const detached = await scheduling!.setBookingStatusInTx(tx, ctx, bookingId, 'cancelled', {
+        reason,
+        actor,
+      });
+      if (detached.length) followups[bookingId] = detached.map((line) => line.id);
+    }
+    if (Object.keys(followups).length) {
+      await tx
+        .update(posTickets)
+        .set({
+          metadata: sql`coalesce(${posTickets.metadata}, '{}'::jsonb) || jsonb_build_object('voidAppointmentFollowups', ${JSON.stringify(followups)}::text::jsonb)`,
+        })
+        .where(and(eq(posTickets.id, id), eq(posTickets.orgId, ctx.tenantId)));
+    }
+    if (missedVoid) await assertMissedVisitVoidInTx(tx, ctx.tenantId, id, opts.bookingId, true);
+    return { voided: updated[0]!, stockWarning, cancelIds };
   });
   // Spec 133: only a reversed movement hands supplies back to the appointments it carried.
   // TODO(handoff): this runs after the commit and a failure is only logged, so the appointment stays
@@ -3451,6 +3530,11 @@ export async function voidTicket(
       console.error('[pos] restoring appointment consumption after void failed (void stands)', e);
     }
   }
+  // As in `setBookingStatus`: the durable stock work of the cancellation retries a lost release.
+  for (const bookingId of cancelIds)
+    await releaseAccruals(ctx, 'booking', bookingId).catch((e) =>
+      console.error('[pos] releasing the supplies of a cancelled appointment failed', e),
+    );
   return voided;
 }
 
@@ -3676,8 +3760,28 @@ export function listTickets(
       .where(and(...conds))
       .orderBy(desc(posTickets.submittedAt))
       .limit(opts.limit ?? 100);
-    return tickets.map(checkedTicket);
+    return tickets.map((ticket) => checkedTicket(withoutVoidReason(ticket)));
   });
+}
+
+/** Detached line IDs are internal evidence for later voids. */
+function withoutVoidFollowups(ticket: PosTicket): PosTicket {
+  if (!ticket.metadata) return ticket;
+  const { voidAppointmentFollowups: _ids, ...metadata } = ticket.metadata as Record<
+    string,
+    unknown
+  >;
+  return { ...ticket, metadata };
+}
+
+/** Why a sale was voided is read on the page of that sale, not in lists or by the assistant. */
+function withoutVoidReason(ticket: PosTicket): PosTicket {
+  if (!ticket.metadata) return ticket;
+  const { voidReason: _reason, ...metadata } = withoutVoidFollowups(ticket).metadata as Record<
+    string,
+    unknown
+  >;
+  return { ...ticket, metadata };
 }
 
 export interface TicketRef {
@@ -3745,7 +3849,7 @@ export async function getTicket(
       .where(eq(posPayments.ticketId, id))
       .orderBy(asc(posPayments.paidAt));
     return {
-      ticket: checkedTicket(ticket),
+      ticket: checkedTicket(withoutVoidFollowups(ticket)),
       lines: lines.map(checkedTicketLine),
       payments: payments.map(checkedPayment),
       shiftStatus: shift?.status ?? 'closed',

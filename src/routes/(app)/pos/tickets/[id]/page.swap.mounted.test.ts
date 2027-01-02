@@ -77,6 +77,19 @@ const data = {
   moneyReturned: false,
   usedCreditIds: [],
   emissionMode: 'off',
+  voidedByName: null,
+  saleVoid: {
+    windowDays: 7,
+    lastDay: '2026-11-21',
+    tooOld: false,
+    inFuture: false,
+    taxDocument: null,
+    money: [],
+    creditUsed: 0,
+    moneyOutside: null,
+    paymentsRevision: 'r1',
+    appointments: [],
+  },
   createdByName: null,
   invoiceId: null,
 } as unknown as ComponentProps<typeof Ticket>['data'];
@@ -106,6 +119,7 @@ const paidSale = {
   emissions: [],
   methods: [{ id: 'plin', label: 'Plin' }],
   usedCreditIds: [],
+  saleVoid: { taxDocument: null, money: [], moneyOutside: null, paymentsRevision: 'r1' },
 };
 let swap: (body: Record<string, unknown>) => Response;
 let preview: () => Response;
@@ -248,7 +262,11 @@ it('when a swap is not enough, voids the sale and opens the till at the charged 
   await waitFor(() => expect(goto).toHaveBeenCalledWith('/pos/sell'));
 
   const [, init] = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/void'))!;
-  expect(JSON.parse(String(init!.body))).toEqual({ refund: 'cash' });
+  expect(JSON.parse(String(init!.body))).toEqual({
+    refund: 'cash',
+    paymentsRevision: 'r1',
+    purpose: 'recharge',
+  });
   const staged = JSON.parse(localStorage.getItem(`pos-charge:actor-a:${ORG}`)!);
   expect(staged.lines).toEqual([
     {

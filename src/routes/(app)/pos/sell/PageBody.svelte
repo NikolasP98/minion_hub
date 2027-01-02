@@ -1618,6 +1618,7 @@
 <SaleVoidDialog
   bind:open={voidOpen}
   tickets={voiding}
+  purpose="till"
   onvoided={saleVoided}
   onclose={() => void saleVoided()}
 />

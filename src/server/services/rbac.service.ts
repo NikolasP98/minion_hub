@@ -1048,6 +1048,16 @@ export function apiWriteCapability(
   ) {
     return { module: 'pos', action: 'create' };
   }
+  // Voiding a sale and the till settings are a manager's work: `pos:manage` alone, as the handlers
+  // and the buttons say. A role may hold it without `pos:edit`.
+  if (
+    (method === 'PUT' && pathname === '/api/pos/settings') ||
+    (method === 'POST' &&
+      /^\/api\/pos\/tickets\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/void$/i.test(
+        pathname,
+      ))
+  )
+    return { module: 'pos', action: 'manage' };
   // Closing / reopening the agenda (spec 147) is booking work: whoever may create an
   // appointment — from the scheduling calendar OR the POS one — may close and reopen.
   if (

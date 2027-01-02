@@ -17,6 +17,9 @@ vi.mock('$server/services/pos/credit-payments', async (original) => ({
   ...(await original<object>()),
   creditSpent: () => Promise.resolve(5000n),
 }));
+vi.mock('$server/services/pos/sale-void', () => ({
+  getSaleVoid: () => Promise.resolve({ paymentsRevision: 'seen' }),
+}));
 vi.mock('$server/services/pos.service', () => ({
   getTicket: () =>
     Promise.resolve({
@@ -41,7 +44,8 @@ it('GET /api/pos/tickets/:id tells the void dialog which payment used client cre
     params: { id: 't1' },
     url: new URL('http://localhost/api/pos/tickets/t1'),
   } as unknown as Parameters<typeof GET>[0]);
-  const { payments } = saleFacts((await res.json()) as TicketDetail);
+  const { payments, paymentsRevision } = saleFacts((await res.json()) as TicketDetail);
+  expect(paymentsRevision).toBe('seen'); // what the dialog sends back
   expect(payments.map((p) => [p.method, p.storedValue])).toEqual([
     ['Saldo', true],
     ['Plin', false],

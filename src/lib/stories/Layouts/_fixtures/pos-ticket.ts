@@ -88,4 +88,17 @@ export const ticketData = {
     { id: 'card', label: 'Tarjeta', storeCredit: false },
   ],
   emissionMode: 'shadow',
+  voidedByName: null,
+  saleVoid: {
+    windowDays: 7,
+    lastDay: '2026-09-17',
+    tooOld: false,
+    inFuture: false,
+    taxDocument: null,
+    money: [{ method: 'cash', label: 'Efectivo', amount: 329, drawer: true }],
+    creditUsed: 0,
+    moneyOutside: null,
+    paymentsRevision: 'r1',
+    appointments: [],
+  },
 } as unknown as TicketData;

@@ -1498,7 +1498,7 @@ export async function setBookingStatusInTx(
   id: string,
   status: string,
   opts: StatusChangeOpts,
-): Promise<void> {
+): Promise<{ id: string }[]> {
   if (status === TO_CLOSE) throw new Error(`invalid status: ${status}`);
   // `for update` so two clerks racing cancel/no-show on the same booking
   // serialise here — the second sees the first's status and writes neither a
@@ -1509,7 +1509,7 @@ export async function setBookingStatusInTx(
     .where(and(eq(schedBookings.id, id), eq(schedBookings.orgId, ctx.tenantId)))
     .limit(1)
     .for('update');
-  if (!current || current.status === status) return;
+  if (!current || current.status === status) return [];
   if (!isLiveStatus(current.status)) throw new BookingTransitionError(current.status, status);
   await tx
     .update(schedBookings)
@@ -1526,21 +1526,24 @@ export async function setBookingStatusInTx(
   if (RELEASING.has(status)) await reverseBookingRedemptionsInTx(tx, ctx.tenantId, id, opts);
   // A cancelled/rejected booking hands its paid SERVICE back to the tray
   // (`listPendingSchedulingLines`). Product lines and no-shows keep the link.
-  if (status === 'cancelled' || status === 'rejected')
-    await tx
-      .update(posTicketLines)
-      .set({ bookingId: null })
-      .where(
-        and(
-          eq(posTicketLines.orgId, ctx.tenantId),
-          eq(posTicketLines.bookingId, id),
-          eq(posTicketLines.kind, 'service'),
-          inArray(
-            posTicketLines.ticketId,
-            sql`(select ${posTickets.id} from ${posTickets} where ${posTickets.orgId} = ${ctx.tenantId} and ${posTickets.status} not in ('void', 'voided'))`,
-          ),
-        ),
-      );
+  const detached =
+    status === 'cancelled' || status === 'rejected'
+      ? await tx
+          .update(posTicketLines)
+          .set({ bookingId: null })
+          .where(
+            and(
+              eq(posTicketLines.orgId, ctx.tenantId),
+              eq(posTicketLines.bookingId, id),
+              eq(posTicketLines.kind, 'service'),
+              inArray(
+                posTicketLines.ticketId,
+                sql`(select ${posTickets.id} from ${posTickets} where ${posTickets.orgId} = ${ctx.tenantId} and ${posTickets.status} not in ('void', 'voided'))`,
+              ),
+            ),
+          )
+          .returning({ id: posTicketLines.id })
+      : [];
   if (RELEASING.has(status))
     await admitStockWorkInTx(
       tx,
@@ -1548,6 +1551,7 @@ export async function setBookingStatusInTx(
       { source: 'booking', sourceId: id },
       { kind: 'booking_release' },
     );
+  return detached;
 }
 
 /**
@@ -2721,36 +2725,37 @@ export async function bookingGroupId(ctx: CoreCtx, id: string): Promise<string |
 export async function visitMembers(
   ctx: CoreCtx,
   id: string,
+  tx?: CoreTx,
 ): Promise<{ groupId: string | null; members: { id: string; status: string }[] }> {
-  return withOrgCore(ctx, async (tx) => {
-    const [row] = await tx
-      .select({ metadata: schedBookings.metadata, resourceId: schedBookings.resourceId })
-      .from(schedBookings)
-      .where(and(eq(schedBookings.id, id), eq(schedBookings.orgId, ctx.tenantId)))
-      .limit(1);
-    const groupId = row ? groupIdOf(row.metadata) : null;
-    if (!groupId) return { groupId: null, members: [] };
-    const rows = await tx
-      .select({
-        id: schedBookings.id,
-        startTime: schedBookings.startTime,
-        endTime: schedBookings.endTime,
-        metadata: schedBookings.metadata,
-        status: schedBookings.status,
-      })
-      .from(schedBookings)
-      .where(
-        and(
-          eq(schedBookings.orgId, ctx.tenantId),
-          sql`${schedBookings.metadata} ->> 'groupId' = ${groupId}`,
-          eq(schedBookings.resourceId, row!.resourceId),
-        ),
-      );
-    return {
-      groupId,
-      members: sortGroupMembers(rows).map((m) => ({ id: m.id, status: m.status })),
-    };
-  });
+  if (!tx) return withOrgCore(ctx, (tx) => visitMembers(ctx, id, tx));
+
+  const [row] = await tx
+    .select({ metadata: schedBookings.metadata, resourceId: schedBookings.resourceId })
+    .from(schedBookings)
+    .where(and(eq(schedBookings.id, id), eq(schedBookings.orgId, ctx.tenantId)))
+    .limit(1);
+  const groupId = row ? groupIdOf(row.metadata) : null;
+  if (!groupId) return { groupId: null, members: [] };
+  const rows = await tx
+    .select({
+      id: schedBookings.id,
+      startTime: schedBookings.startTime,
+      endTime: schedBookings.endTime,
+      metadata: schedBookings.metadata,
+      status: schedBookings.status,
+    })
+    .from(schedBookings)
+    .where(
+      and(
+        eq(schedBookings.orgId, ctx.tenantId),
+        sql`${schedBookings.metadata} ->> 'groupId' = ${groupId}`,
+        eq(schedBookings.resourceId, row!.resourceId),
+      ),
+    );
+  return {
+    groupId,
+    members: sortGroupMembers(rows).map((m) => ({ id: m.id, status: m.status })),
+  };
 }
 
 /**

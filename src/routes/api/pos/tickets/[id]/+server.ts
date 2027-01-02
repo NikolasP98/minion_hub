@@ -5,6 +5,7 @@ import { isModuleEnabled } from '$server/services/modules.service';
 import { getPosSettings, getTicket } from '$server/services/pos.service';
 import { creditSpent } from '$server/services/pos/credit-payments';
 import { usedCreditIds } from '$server/services/pos/never-arrived';
+import { getSaleVoid } from '$server/services/pos/sale-void';
 import { unchargedAppointments } from '$server/services/pos/sale-appointments';
 
 /**
@@ -27,6 +28,7 @@ export const GET: RequestHandler = async ({ locals, params, url }) => {
     ...ticket,
     methods: settings.methods.map(({ id, label }) => ({ id, label })),
     usedCreditIds: usedCreditIds(ticket.payments, spent, settings.methods),
+    saleVoid: await getSaleVoid(ctx, ticket.ticket),
   };
   if (!url.searchParams.has('appointments')) return json(result);
   const { partyId, crmContactId } = result.ticket;

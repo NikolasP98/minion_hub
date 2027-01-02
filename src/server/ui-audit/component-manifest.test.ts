@@ -76,7 +76,11 @@ describe('component manifest', () => {
   it('reads Dialog props from its own types, name rule included', () => {
     const dialog = fresh.components.find((entry) => entry.id === 'overlay.dialog');
     expect(dialog?.import).toBe("import { Dialog } from '$lib/components/ui/foundations';");
-    expect(dialog?.props).toHaveLength(22);
+    expect(dialog?.props).toHaveLength(23);
+    expect(dialog?.props.find((prop) => prop.name === 'fallbackFocus')).toMatchObject({
+      type: 'string',
+      required: false,
+    });
     expect(dialog?.props.find((prop) => prop.name === 'title')?.required).toBe('conditional');
     expect(dialog?.props.find((prop) => prop.name === 'open')).toMatchObject({
       default: 'false',

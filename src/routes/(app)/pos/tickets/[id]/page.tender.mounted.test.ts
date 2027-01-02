@@ -55,6 +55,7 @@ const data = (patch: object) =>
       { id: 'cash', label: 'Cash', storeCredit: false },
       { id: 'card', label: 'Card', storeCredit: false },
     ],
+    saleVoid: { money: [], appointments: [], creditUsed: 0, paymentsRevision: 'r1' },
     shiftStatus: 'open',
     periodLocked: false,
     emissionMode: 'off',

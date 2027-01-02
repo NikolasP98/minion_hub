@@ -858,7 +858,7 @@
   let ctxConfirm = $state<
     | { kind: 'delete'; id: string }
     | {
-        kind: 'cancel-paid';
+        kind: 'cancel-paid' | 'void-missed';
         id: string | null;
         tickets: { id: string; humanId: string | null }[];
         services: string[];
@@ -886,7 +886,7 @@
             box: ctxAt.box,
             canPay: canAct('pos', 'edit'),
             canEdit: canSchedule,
-            canVoid,
+            canVoid: canVoid && canAct('pos', 'edit'),
           }),
   );
 
@@ -899,6 +899,7 @@
     splitOne: Split,
     delete: Trash2,
     'cancel-paid': Ban,
+    'void-missed': Ban,
   };
   function ctxLabel(e: CalendarMenuEntry): string {
     switch (e.kind) {
@@ -918,6 +919,8 @@
         return m.pos_appt_ctx_delete();
       case 'cancel-paid':
         return m.pos_appt_ctx_cancel_paid();
+      case 'void-missed':
+        return m.pos_void_action();
     }
   }
 
@@ -1005,12 +1008,6 @@
     }
   }
 
-  /** The sales are void: cancel the visit they paid for (a tray line has none). */
-  async function cancelPaid(id: string | null) {
-    if (id) await mover.setVisitStatus(id, 'cancelled', 'deleted');
-    else await refresh();
-  }
-
   function runCtxEntry(item: ContextMenuItem) {
     // The display branch is the calendar's; a field toggle keeps the menu open
     // so several can be flipped in one pass.
@@ -1059,13 +1056,14 @@
       case 'delete':
         ctxConfirm = { kind: 'delete', id: anchorId };
         return;
+      case 'void-missed':
       case 'cancel-paid':
         // TODO(handoff): the dialog names the VISIT's service titles, not every
         // line of the ticket (spec 2026-10-13 I6 wording) — a ticket's other
         // lines need a lines-by-ticket read the window payload does not carry.
         // Ledger: proposals/2026-10-13-hub-calendar-context-menu-followups.md
         ctxConfirm = {
-          kind: 'cancel-paid',
+          kind: entry.kind,
           id: anchorId,
           tickets: cancelPaidTickets(box.members),
           services: box.members.map((mb) => serviceTitle(mb.id)).filter(Boolean),
@@ -1605,16 +1603,21 @@
     onconfirmed={() => (ctxConfirm = undefined)}
     onclose={() => (ctxConfirm = undefined)}
   />
-{:else if ctxConfirm?.kind === 'cancel-paid'}
+{:else if ctxConfirm?.kind === 'cancel-paid' || ctxConfirm?.kind === 'void-missed'}
   {@const c = ctxConfirm}
   <SaleVoidDialog
     open
     tickets={c.tickets}
+    purpose="appointment"
+    bookingId={c.id}
+    preserveMissedVisit={c.kind === 'void-missed'}
     title={m.pos_appt_cancel_paid_title()}
     message={c.id ? m.pos_appt_cancel_paid_message() : m.pos_appt_cancel_paid_tray_message()}
     confirmLabel={m.pos_appt_cancel_paid_confirm()}
     onvoided={async () => {
-      await cancelPaid(c.id);
+      if (c.kind === 'cancel-paid' && c.id)
+        await mover.setVisitStatus(c.id, 'cancelled', 'deleted');
+      else await refresh();
       ctxConfirm = undefined;
     }}
     onclose={() => {

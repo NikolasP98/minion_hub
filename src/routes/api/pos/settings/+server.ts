@@ -11,6 +11,7 @@ import { StaleWriteError } from '$server/services/errors';
 import { setPosBookingServiceCorrectionWindow } from '$server/services/pos/settings';
 import { PosError } from '$server/services/pos/errors';
 import * as m from '$lib/paraglide/messages';
+import { VOID_WINDOW_DAYS_MAX } from '$lib/pos/void-window';
 import { REQUIREMENT_KINDS, REQUIREMENT_LEVELS, type RequirementKind } from '$lib/pos/requirements';
 
 const paymentMethodSchema = z.object({
@@ -51,6 +52,7 @@ const putSchema = z.object({
   requirements: requirementsSchema.optional(),
   shiftMode: z.enum(['manual', 'auto']).optional(),
   serviceCorrectionWindowHours: z.number().int().min(1).max(8760).optional(),
+  voidWindowDays: z.number().int().min(0).max(VOID_WINDOW_DAYS_MAX).optional(),
   expectedUpdatedAt: z.coerce.date().optional(),
 });
 

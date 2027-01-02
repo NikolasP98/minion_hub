@@ -40,7 +40,9 @@
     type SellChargeHandoffInput,
     type SellChargeIdentity,
   } from '$lib/components/pos/sell-charge-handoff';
+  import SalePageVoidDialog from '$lib/components/pos/SalePageVoidDialog.svelte';
   import SaleVoidDialog, { type VoidedSale } from '$lib/components/pos/SaleVoidDialog.svelte';
+  import { saleFacts } from '$lib/components/pos/void-sale';
   import CorrectionFlow from '$lib/components/stock/CorrectionFlow.svelte';
   import { bookingHref } from '$lib/components/scheduling/kit/booking-href';
 
@@ -85,6 +87,12 @@
       !t.invoiceProviderRef &&
       !data.periodLocked &&
       (shiftOpen ? canAct('pos', 'edit') : canAct('pos', 'manage')),
+  );
+  // ── "Anular venta": managers only, within the organization's days, with a reason ──
+  let voidDialog = $state<SalePageVoidDialog>();
+  const canVoid = $derived(!readOnlyReview && t.status !== 'void' && canAct('pos', 'manage'));
+  const voidNote = $derived(
+    t.metadata as { voidReason?: string; voidPurpose?: 'appointment' | 'recharge' } | null,
   );
   const methodLabel = (id: string) => data.methods.find((x) => x.id === id)?.label ?? id;
   let editing = $state<Payment | null>(null);
@@ -457,6 +465,15 @@
           ? m.pos_ticket_status_voided()
           : m.pos_ticket_status_submitted()}
       </Badge>
+      {#if canVoid}
+        <Button
+          variant="outline"
+          size="sm"
+          type="button"
+          onclick={(event: MouseEvent) => voidDialog?.show(event.currentTarget as HTMLElement)}
+          >{m.pos_sale_void_action()}</Button
+        >
+      {/if}
     {/snippet}
   </PageHeader>
 
@@ -511,7 +528,11 @@
         </DataTable>
         {#if stockWarning}
           <p class="t-caption stock-warn" role="status">
-            {shortage ? m.pos_stock_short({ items: shortage }) : m.pos_ticket_stock_warning()}
+            {stockWarning.code === 'void_stock_failed'
+              ? m.pos_sale_void_err_stock()
+              : shortage
+                ? m.pos_stock_short({ items: shortage })
+                : m.pos_ticket_stock_warning()}
           </p>
         {/if}
       </section>
@@ -638,6 +659,37 @@
     </div>
 
     <div class="flex flex-col gap-4">
+      {#if t.status === 'void'}
+        <section class="card" id="sale-voided" tabindex="-1" aria-labelledby="sale-voided-title">
+          <header class="card-h">
+            <span id="sale-voided-title">{m.pos_sale_void_card()}</span>
+          </header>
+          <dl class="kv">
+            {#if data.voidedByName}
+              <div>
+                <dt>{m.pos_sale_void_by()}</dt>
+                <dd>{data.voidedByName}</dd>
+              </div>
+            {/if}
+            <div>
+              <dt>{m.pos_sale_void_at()}</dt>
+              <dd>{stamp(t.voidedAt)}</dd>
+            </div>
+            {#if voidNote?.voidPurpose === 'recharge'}
+              <div>
+                <dt>{m.pos_sale_void_for()}</dt>
+                <dd>{m.pos_sale_void_for_recharge()}</dd>
+              </div>
+            {/if}
+            {#if voidNote?.voidReason}
+              <div>
+                <dt>{m.pos_tender_reason()}</dt>
+                <dd class="reason">{voidNote.voidReason}</dd>
+              </div>
+            {/if}
+          </dl>
+        </section>
+      {/if}
       <section class="card">
         <header class="card-h"><span>{m.pos_ticket_section_totals()}</span></header>
         <dl class="kv">
@@ -687,6 +739,24 @@
     </div>
   </PageBody>
 </PageShell>
+
+{#key t.id}
+  <SalePageVoidDialog
+    bind:this={voidDialog}
+    ticketId={t.id}
+    humanId={t.humanId}
+    submittedAt={t.submittedAt}
+    stockEntryId={t.stockEntryId}
+    sale={saleFacts(data)}
+    periodLocked={data.periodLocked}
+    reconciled={!!t.invoiceProviderRef}
+    hasPlan={data.lines.some((l) => l.planId)}
+    testDocument={data.emissions.some((e) => e.environment === 'beta' && e.status === 'accepted')}
+    saleVoid={data.saleVoid}
+    onchanged={() => Promise.all([invalidate('pos:ticket'), invalidate('pos:shift')])}
+    fallbackFocus="#sale-voided"
+  />
+{/key}
 
 <Modal
   dirty={correctionDirty}
@@ -840,6 +910,7 @@
 <SaleVoidDialog
   bind:open={voidOpen}
   tickets={[{ id: t.id }]}
+  purpose="recharge"
   confirmLabel={m.pos_rering_action()}
   onvoided={rechargeVoided}
 />
@@ -897,6 +968,11 @@
   .kv dd {
     font-variant-numeric: tabular-nums;
     text-align: right;
+  }
+  .reason {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-line;
   }
   .grand {
     font-weight: 600;

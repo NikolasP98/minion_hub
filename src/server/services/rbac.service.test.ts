@@ -694,6 +694,28 @@ describe('apiWriteCapability — central hooks write guard mapping', () => {
       action: 'edit',
     });
   });
+  test('voiding a sale and the till settings need pos:manage alone; the paths around them do not change', () => {
+    const id = '11111111-1111-4111-8111-111111111111';
+    const allowed = (caps: string[], path: string, method: string) => {
+      const need = apiWriteCapability(path, method)!;
+      return caps.includes(`${need.module}:${need.action}`);
+    };
+    for (const [path, method] of [
+      [`/api/pos/tickets/${id}/void`, 'POST'],
+      ['/api/pos/settings', 'PUT'],
+    ]) {
+      expect(allowed(['pos:view', 'pos:manage'], path, method)).toBe(true);
+      expect(allowed(['pos:view', 'pos:edit'], path, method)).toBe(false);
+    }
+    for (const [path, method] of [
+      [`/api/pos/tickets/${id}/void/x`, 'POST'],
+      [`/api/pos/tickets/${id}/schedule`, 'POST'],
+      [`/api/pos/tickets/${id}`, 'PATCH'],
+      ['/api/pos/settings/x', 'PUT'],
+      ['/api/pos/settings', 'PATCH'],
+    ])
+      expect(apiWriteCapability(path, method)).toEqual({ module: 'pos', action: 'edit' });
+  });
 });
 
 describe('custom roles — capability resolution (buildCapabilities takes any role key)', () => {

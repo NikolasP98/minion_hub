@@ -112,6 +112,16 @@ describe('calendarMenuEntries: the sale of a charged visit (spec 120)', () => {
     ]);
   });
 
+  it('offers the sale-only void for a paid missed visit with both capabilities', () => {
+    const missed = member({ id: 'm', status: 'no_show', ...sold });
+    const completed = member({ id: 'c', status: 'completed' });
+    expect(kinds(box(missed))).toEqual(['detail', 'sale', 'void-missed']);
+    expect(kinds(box(missed), { canEdit: false })).toEqual(['detail', 'sale']);
+    expect(kinds(box(missed), { canVoid: false })).toEqual(['detail', 'sale']);
+    expect(kinds(box(missed, completed))).toEqual(['detail', 'sale']);
+    expect(kinds(box({ ...missed, groupId: 'group' }))).toEqual(['detail', 'sale']);
+  });
+
   it('an active, charged visit offers its sale before the destructive entry', () => {
     expect(kinds(box(member({ id: 'b1', ...sold })))).toEqual(['sale', 'cancel-paid']);
   });

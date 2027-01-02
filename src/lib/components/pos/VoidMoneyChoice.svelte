@@ -15,15 +15,49 @@
 
   const uid = $props.id();
   const candidates = $derived(canBeMissing(sale));
-  const arrived: { value: ArrivedOutcome; label: string; help?: string }[] = $derived([
-    { value: 'returned', label: m.pos_void_returned(), help: m.pos_void_returned_help() },
-    {
-      value: 'credit',
-      label: m.pos_void_credit(),
-      help: sale.hasClient ? undefined : m.pos_void_credit_no_client(),
-    },
-    { value: 'kept', label: m.pos_void_kept() },
-  ]);
+  const list = (drawer: boolean) =>
+    sale.money
+      .filter((line) => line.drawer === drawer)
+      .map((line) => `${line.label} ${formatMoney(line.amount, sale.currency)}`)
+      .join(', ');
+  /** What to hand over and what to send back. Only while every payment arrived: then it is all. */
+  const returnedHelp = $derived.by(() => {
+    const all = answer.outcome !== 'never_arrived';
+    if (sale.moneyOutside !== null)
+      return [
+        m.pos_sale_void_credit_moved(),
+        all
+          ? m.pos_sale_void_credit_moved_outside({
+              amount: formatMoney(sale.moneyOutside, sale.currency),
+            })
+          : '',
+        m.pos_sale_void_refund_shift(),
+      ]
+        .filter(Boolean)
+        .join(' ');
+    return [
+      all && list(true) ? m.pos_sale_void_refund_drawer({ list: list(true) }) : '',
+      all && list(false) ? m.pos_sale_void_refund_elsewhere({ list: list(false) }) : '',
+      m.pos_sale_void_refund_shift(),
+    ]
+      .filter(Boolean)
+      .join(' ');
+  });
+  const arrived: { value: ArrivedOutcome; label: string; help?: string; off?: boolean }[] =
+    $derived([
+      {
+        value: 'returned',
+        label: m.pos_void_returned(),
+        help: returnedHelp,
+      },
+      {
+        value: 'credit',
+        label: m.pos_void_credit(),
+        help: sale.hasClient ? undefined : m.pos_void_credit_no_client(),
+        off: !sale.hasClient,
+      },
+      { value: 'kept', label: m.pos_void_kept() },
+    ]);
   const paid = $derived(
     sale.payments.map((p) => `${p.method} ${formatMoney(p.amount, sale.currency)}`).join(' + '),
   );
@@ -36,7 +70,7 @@
       value={o.value}
       label={o.label}
       helper={o.help}
-      disabled={o.value === 'credit' && !sale.hasClient}
+      disabled={o.off}
       group={value ?? ''}
       onchange={() => pick(o.value)}
     />

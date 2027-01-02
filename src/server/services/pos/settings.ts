@@ -10,6 +10,7 @@ import {
   normalizeRequirements as reqNormalize,
   type PosRequirements as Reqs,
 } from '$lib/pos/requirements';
+import { VOID_WINDOW_DAYS_DEFAULT, VOID_WINDOW_DAYS_MAX } from '$lib/pos/void-window';
 import { seedShadowSeries } from '../pos-emission.service';
 import { PosError } from './errors';
 import { StaleWriteError, staleGuard } from '$server/services/errors';
@@ -180,6 +181,7 @@ const normalizeRequirements = reqNormalize;
 
 export interface PosSettingsRead extends PosSettings {
   serviceCorrectionWindowHours: number;
+  voidWindowDays: number;
   currencyIssue: 'unsupported_pos_currency' | null;
   supportedCurrencies: readonly string[];
   paymentPolicyRevision: string;
@@ -210,6 +212,7 @@ function settingsRead(row?: SettingsRow | null): PosSettingsRead {
   return {
     ...read,
     serviceCorrectionWindowHours: row?.serviceCorrectionWindowHours ?? 24,
+    voidWindowDays: row?.voidWindowDays ?? VOID_WINDOW_DAYS_DEFAULT,
     paymentPolicyRevision: paymentPolicyRevision(read),
     updatedAt: row?.updatedAt ?? null,
   };
@@ -309,6 +312,7 @@ function validateRequirements(requirements: Partial<Reqs>): void {
 export type PosSettingsPatch = Omit<Partial<PosSettings>, 'requirements' | 'methods'> & {
   methods?: PaymentMethodWrite[];
   requirements?: Partial<Reqs>;
+  voidWindowDays?: number;
 };
 
 /** "Settings: manage" in the current roles decides, not the name of the role: the rule of the CRM
@@ -380,7 +384,16 @@ export async function updatePosSettings(
       .where(eq(posSettings.orgId, ctx.tenantId))
       .limit(1);
     const current = settingsRead(stored);
-    const { requirements: reqPatch, methods: methodPatch, ...rest } = patch;
+    const { requirements: reqPatch, methods: methodPatch, voidWindowDays, ...rest } = patch;
+    if (
+      voidWindowDays !== undefined &&
+      !(
+        Number.isInteger(voidWindowDays) &&
+        voidWindowDays >= 0 &&
+        voidWindowDays <= VOID_WINDOW_DAYS_MAX
+      )
+    )
+      throw new PosError('invalid void window', 'invalid_void_window');
     const methodsPresent = Object.hasOwn(patch, 'methods');
     if (methodsPresent) validateMethods(methodPatch as PaymentMethodWrite[]);
     const next: PosSettings = {
@@ -403,7 +416,8 @@ export async function updatePosSettings(
     if (!stored) {
       [updated] = await tx
         .insert(posSettings)
-        .values({ orgId: ctx.tenantId, ...next })
+        // `next` carries the null `updatedAt` of a row that does not exist yet.
+        .values({ orgId: ctx.tenantId, ...next, updatedAt: new Date(), voidWindowDays })
         .returning();
     } else {
       const set: Partial<typeof posSettings.$inferInsert> = { updatedAt: new Date() };
@@ -415,6 +429,7 @@ export async function updatePosSettings(
       if (Object.hasOwn(patch, 'emission')) set.emission = next.emission;
       if (Object.hasOwn(patch, 'requirements')) set.requirements = next.requirements;
       if (Object.hasOwn(patch, 'shiftMode')) set.shiftMode = next.shiftMode;
+      if (voidWindowDays !== undefined) set.voidWindowDays = voidWindowDays;
       [updated] = await tx
         .update(posSettings)
         .set(set)

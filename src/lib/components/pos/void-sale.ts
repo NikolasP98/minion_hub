@@ -18,9 +18,15 @@ export interface SaleFacts {
   currency: string;
   void: boolean;
   hasClient: boolean;
-  /** A real SUNAT receipt that is accepted or on its way. */
-  receipt: string | null;
   payments: SalePayment[];
+  /** A real SUNAT receipt that is accepted or on its way: the sale cannot be voided. */
+  taxDocument: 'accepted' | 'pending' | null;
+  /** What came in from outside, per method. `drawer` = cash handed over from the till. */
+  money: { method: string; label: string; amount: number; drawer: boolean }[];
+  /** Set when `money` shows more than really came from outside: only this is given back. */
+  moneyOutside: number | null;
+  /** The payments as shown, as one value. The server refuses the void when they changed. */
+  paymentsRevision: string;
 }
 
 export interface MoneyAnswer {
@@ -35,6 +41,7 @@ export interface VoidBody {
   refund: 'cash' | 'credit' | 'none';
   neverArrived?: string[];
   reason?: string;
+  paymentsRevision: string;
 }
 
 type PaymentMeta = { kind?: string; correctionOf?: string; neverArrived?: unknown } | null;
@@ -55,10 +62,10 @@ export interface TicketDetail {
     paidAt: string | Date;
     metadata: unknown;
   }[];
-  emissions: { serie: string; correlativo: number; status: string; environment: string }[];
   methods: { id: string; label: string }[];
   /** The payments that used client credit, whatever their method means today. */
   usedCreditIds: string[];
+  saleVoid: Pick<SaleFacts, 'taxDocument' | 'money' | 'moneyOutside' | 'paymentsRevision'>;
 }
 
 export function saleFacts(detail: TicketDetail): SaleFacts {
@@ -80,18 +87,18 @@ export function saleFacts(detail: TicketDetail): SaleFacts {
       },
     ];
   });
-  // A test-environment receipt has no legal effect.
-  const receipt = detail.emissions.find(
-    (e) => e.environment !== 'beta' && (e.status === 'accepted' || e.status === 'pending'),
-  );
+  const { taxDocument, money, moneyOutside, paymentsRevision } = detail.saleVoid;
   return {
     id: detail.ticket.id,
     humanId: detail.ticket.humanId,
     currency: detail.ticket.currency,
     void: detail.ticket.status === 'void',
     hasClient: !!detail.ticket.partyId,
-    receipt: receipt ? `${receipt.serie}-${receipt.correlativo}` : null,
     payments,
+    taxDocument,
+    money,
+    moneyOutside,
+    paymentsRevision,
   };
 }
 
@@ -116,16 +123,15 @@ const REFUND = { returned: 'cash', credit: 'credit', kept: 'none' } as const;
 
 /** The request for one sale, or null while the money question is unanswered. */
 export function voidBody(sale: SaleFacts, answer: MoneyAnswer, reason = ''): VoidBody | null {
-  if (!sale.payments.length) return { refund: 'none' };
+  const rest = {
+    ...(reason.trim() ? { reason: reason.trim() } : {}),
+    paymentsRevision: sale.paymentsRevision,
+  };
+  if (!sale.payments.length) return { refund: 'none', ...rest };
   if (!answer.outcome) return null;
-  if (answer.outcome !== 'never_arrived') return { refund: REFUND[answer.outcome] };
+  if (answer.outcome !== 'never_arrived') return { refund: REFUND[answer.outcome], ...rest };
   const neverArrived = missingIds(sale, answer);
   if (!neverArrived.length) return null;
-  const rest = asksAboutRest(sale, answer) ? answer.rest : 'kept';
-  if (!rest) return null;
-  return {
-    refund: REFUND[rest],
-    neverArrived,
-    ...(reason.trim() ? { reason: reason.trim() } : {}),
-  };
+  const others = asksAboutRest(sale, answer) ? answer.rest : 'kept';
+  return others && { refund: REFUND[others], neverArrived, ...rest };
 }

@@ -16,6 +16,7 @@
   import * as m from '$lib/paraglide/messages';
   import { Input, Spinner } from '$lib/components/ui';
   import { ConfirmDialog } from '$lib/components/ui/foundations';
+  import { VOID_REASON_MAX, type VoidPurpose } from '$lib/pos/void-window';
   import VoidMoneyChoice from './VoidMoneyChoice.svelte';
   import {
     emptyAnswer,
@@ -29,6 +30,9 @@
   let {
     open = $bindable(false),
     tickets,
+    purpose,
+    bookingId,
+    preserveMissedVisit = false,
     title = m.pos_void_title(),
     message = m.pos_void_message(),
     confirmLabel = m.pos_void_action(),
@@ -38,6 +42,11 @@
   }: {
     open?: boolean;
     tickets: { id: string }[];
+    /** What this screen voids for. The server checks it against the sale. */
+    purpose: Exclude<VoidPurpose, 'page'>;
+    /** With `appointment`: the selected visit, if there is one. */
+    bookingId?: string | null;
+    preserveMissedVisit?: boolean;
     title?: string;
     message?: string;
     confirmLabel?: string;
@@ -55,6 +64,14 @@
   let run = 0;
 
   const pending = $derived((sales ?? []).filter((s) => !s.void));
+  /** No choice helps here: said at once, and nothing of the group is voided. */
+  const blocked = $derived(
+    pending.some((s) => s.taxDocument === 'accepted')
+      ? m.pos_sale_void_err_document()
+      : pending.some((s) => s.taxDocument)
+        ? m.pos_sale_void_err_pending()
+        : '',
+  );
   const asksReason = $derived(pending.some((s) => answers[s.id]?.outcome === 'never_arrived'));
 
   $effect(() => {
@@ -89,6 +106,12 @@
     no_party: m.pos_void_credit_no_client,
     package_in_use: m.pos_rering_err_package,
     already_void: m.pos_void_err_already,
+    emitted: m.pos_sale_void_err_document,
+    emission_pending: m.pos_sale_void_err_pending,
+    payments_changed: m.pos_sale_void_err_payments,
+    void_too_old: m.pos_sale_void_err_too_old_now,
+    void_missed_visit_changed: m.pos_appt_void_missed_changed,
+    stock_busy: m.busy_try_again,
   };
 
   function fail(text: string): never {
@@ -100,13 +123,23 @@
     if (!sales) await load().catch(() => fail(m.pos_void_err_load()));
     const requests = pending.map((sale) => ({
       sale,
-      body: voidBody(sale, answers[sale.id], reason) ?? fail(m.pos_void_err_choose()),
+      body:
+        voidBody(
+          sale,
+          answers[sale.id],
+          answers[sale.id].outcome === 'never_arrived' ? reason : '',
+        ) ?? fail(m.pos_void_err_choose()),
     }));
     for (const { sale, body } of requests) {
       const res = await fetch(`/api/pos/tickets/${sale.id}/void`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify({
+          ...body,
+          purpose,
+          ...(bookingId ? { bookingId } : {}),
+          ...(preserveMissedVisit ? { preserveMissedVisit: true } : {}),
+        }),
       }).catch(() => fail(m.pos_void_err_generic()));
       const answer = (await res.json().catch(() => ({}))) as {
         code?: string;
@@ -115,6 +148,11 @@
       if (!res.ok) {
         // Voided elsewhere (or by a request whose answer was lost): show it as it is now.
         if (answer.code === 'already_void') await load().catch(() => {});
+        // The choice was made for other payments: ask again about the ones of now.
+        if (answer.code === 'payments_changed') {
+          answers[sale.id] = emptyAnswer();
+          await load().catch(() => {});
+        }
         fail(
           res.status === 403
             ? m.pos_appt_cancel_paid_forbidden()
@@ -131,10 +169,11 @@
 <ConfirmDialog
   bind:open
   tone="danger"
-  {title}
-  {message}
-  {confirmLabel}
-  failureMessage={failure}
+  title={preserveMissedVisit ? m.pos_void_title() : title}
+  message={preserveMissedVisit ? m.pos_appt_void_missed_message() : message}
+  confirmLabel={preserveMissedVisit ? m.pos_void_action() : confirmLabel}
+  failureMessage={blocked || failure}
+  retryable={!blocked}
   onconfirm={confirm}
   onclose={() => onclose?.()}
 >
@@ -147,16 +186,13 @@
       {#if tickets.length > 1}
         <p class="t-label sale">#{sale.humanId ?? sale.id.slice(0, 8)}</p>
       {/if}
-      {#if sale.payments.length}
+      {#if sale.payments.length && !blocked}
         <VoidMoneyChoice {sale} bind:answer={answers[sale.id]} />
-      {/if}
-      {#if sale.receipt}
-        <p class="t-caption receipt">{m.pos_void_receipt_note({ receipt: sale.receipt })}</p>
       {/if}
     {/each}
     {#if asksReason}
       <div class="reason">
-        <Input label={m.pos_void_reason()} bind:value={reason} maxlength={200} />
+        <Input label={m.pos_void_reason()} bind:value={reason} maxlength={VOID_REASON_MAX} />
       </div>
     {/if}
   {/snippet}
@@ -165,10 +201,6 @@
 <style>
   .sale {
     margin: var(--space-3) 0 0;
-  }
-  .receipt {
-    margin: var(--space-3) 0 0;
-    color: var(--color-warning-fg);
   }
   .reason {
     margin-top: var(--space-3);

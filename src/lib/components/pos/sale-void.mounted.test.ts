@@ -20,7 +20,12 @@ const sale = (
     ...over,
   },
   payments: payments.map((p) => ({ paidAt: '2026-12-01T15:00:00Z', metadata: {}, ...p })),
-  emissions: [] as object[],
+  saleVoid: {
+    taxDocument: null as 'accepted' | 'pending' | null,
+    money: [] as object[],
+    moneyOutside: null,
+    paymentsRevision: 'r1',
+  },
   methods: [
     { id: 'plin', label: 'Plin' },
     { id: 'card', label: 'Card' },
@@ -32,11 +37,13 @@ const PLIN = { id: 'p1', method: 'plin', amount: '100.00' };
 const CARD = { id: 'p2', method: 'card', amount: '40.00' };
 const CREDIT = { id: 'p3', method: 'credit', amount: '100.00' };
 
+const TILL = { purpose: 'till', paymentsRevision: 'r1' };
+
 let detail: ReturnType<typeof sale>;
 let answer: () => Response | Promise<Response>;
-const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
-  init?.method === 'POST' ? answer() : Response.json(detail),
-);
+const load = async (_url: string, init?: RequestInit) =>
+  init?.method === 'POST' ? answer() : Response.json(detail);
+const fetchMock = vi.fn(load);
 const sent = () =>
   fetchMock.mock.calls
     .filter(([, init]) => init?.method === 'POST')
@@ -44,6 +51,7 @@ const sent = () =>
 
 beforeEach(() => {
   answer = () => Response.json({ ok: true, ticket: { id: 't1' } });
+  fetchMock.mockImplementation(load);
   vi.stubGlobal('fetch', fetchMock);
 });
 afterEach(() => {
@@ -59,7 +67,12 @@ const openDialog = async (
   usedCreditIds?: string[],
 ) => {
   detail = sale(payments, over, usedCreditIds);
-  const view = render(SaleVoidDialog, { open: true, tickets: [{ id: 't1' }], onvoided });
+  const view = render(SaleVoidDialog, {
+    open: true,
+    tickets: [{ id: 't1' }],
+    purpose: 'till',
+    onvoided,
+  });
   await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
   if (payments.length) await screen.findByText(m.pos_void_money_question());
   return view;
@@ -87,14 +100,14 @@ it.each([
   await pick(label);
   await confirm();
   await waitFor(() => expect(onvoided).toHaveBeenCalledWith([{ id: 't1' }]));
-  expect(sent()).toEqual([body]);
+  expect(sent()).toEqual([{ ...body, ...TILL }]);
 });
 
 it('a sale with no money asks nothing', async () => {
   await openDialog([]);
   expect(screen.queryByRole('radio')).toBeNull();
   await confirm();
-  await waitFor(() => expect(sent()).toEqual([{ refund: 'none' }]));
+  await waitFor(() => expect(sent()).toEqual([{ refund: 'none', ...TILL }]));
 });
 
 it('mixed payment: names the one that never arrived and asks about the rest', async () => {
@@ -112,7 +125,9 @@ it('mixed payment: names the one that never arrived and asks about the rest', as
   });
   await confirm();
   await waitFor(() =>
-    expect(sent()).toEqual([{ refund: 'cash', neverArrived: ['p1'], reason: 'not in the bank' }]),
+    expect(sent()).toEqual([
+      { refund: 'cash', neverArrived: ['p1'], reason: 'not in the bank', ...TILL },
+    ]),
   );
 });
 
@@ -138,20 +153,59 @@ it('without a client, credit cannot be chosen and the dialog says why', async ()
   expect(screen.getByText(m.pos_void_credit_no_client())).toBeTruthy();
 });
 
-it('says that an active receipt needs its own step, but not a test one', async () => {
-  const receipt = { serie: 'B001', correlativo: 7, status: 'accepted', environment: 'prod' };
-  const test = { ...receipt, correlativo: 6, environment: 'beta' };
-  const note = (n: number) => screen.queryByText(m.pos_void_receipt_note({ receipt: `B001-${n}` }));
+it.each([
+  ['accepted', m.pos_sale_void_err_document()],
+  ['pending', m.pos_sale_void_err_pending()],
+] as const)('a real receipt (%s) is said at once and nothing can be sent', async (status, text) => {
   detail = sale([PLIN]);
-  detail.emissions = [test, receipt];
-  const view = render(SaleVoidDialog, { open: true, tickets: [{ id: 't1' }], onvoided });
-  await screen.findByText(m.pos_void_money_question());
-  expect(note(7)).toBeTruthy();
-  view.unmount();
-  detail.emissions = [test];
-  render(SaleVoidDialog, { open: true, tickets: [{ id: 't1' }], onvoided });
-  await screen.findByText(m.pos_void_money_question());
-  expect(note(6)).toBeNull();
+  detail.saleVoid.taxDocument = status;
+  render(SaleVoidDialog, { open: true, tickets: [{ id: 't1' }], purpose: 'till', onvoided });
+  await waitFor(() => expect(alertText()?.trim()).toBe(text));
+  expect(screen.queryByRole('radio')).toBeNull();
+  const action = screen.getByRole('button', { name: m.pos_void_action() }) as HTMLButtonElement;
+  expect(action.disabled).toBe(true);
+});
+
+it('payments changed meanwhile: shows the new ones, asks again and sends what is shown now', async () => {
+  answer = () => {
+    detail = sale([CARD]);
+    detail.saleVoid.paymentsRevision = 'r2';
+    return Response.json({ code: 'payments_changed' }, { status: 409 });
+  };
+  await openDialog([PLIN]);
+  await pick(m.pos_void_returned());
+  await confirm();
+  await waitFor(() => expect(alertText()).toBe(m.pos_sale_void_err_payments()));
+  expect(screen.queryByRole('radio', { checked: true })).toBeNull();
+  await screen.findByText(/Card/);
+  answer = () => Response.json({ ok: true, ticket: { id: 't1' } });
+  await pick(m.pos_void_kept());
+  await confirm();
+  await waitFor(() => expect(onvoided).toHaveBeenCalled());
+  expect(sent().map((body) => body.paymentsRevision)).toEqual(['r1', 'r2']);
+});
+
+it('the agenda sends nothing until the person confirms, then the visit with every sale of it', async () => {
+  fetchMock.mockImplementation(async (url, init) =>
+    init?.method === 'POST' ? answer() : Response.json(sale([], { id: url.split('/').at(-1) })),
+  );
+  const bookingId = '11111111-1111-4111-8111-111111111111';
+  render(SaleVoidDialog, {
+    open: true,
+    tickets: [{ id: 't1' }, { id: 't2' }],
+    purpose: 'appointment',
+    bookingId,
+    title: m.pos_appt_cancel_paid_title(),
+    confirmLabel: m.pos_appt_cancel_paid_confirm(),
+    onvoided,
+  });
+  expect(screen.getByRole('alertdialog')).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+  expect(sent()).toEqual([]);
+  await fireEvent.click(screen.getByRole('button', { name: m.pos_appt_cancel_paid_confirm() }));
+  await waitFor(() => expect(onvoided).toHaveBeenCalledTimes(1));
+  const body = { refund: 'none', paymentsRevision: 'r1', purpose: 'appointment', bookingId };
+  expect(sent()).toEqual([body, body]);
 });
 
 it.each([

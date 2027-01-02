@@ -74,3 +74,18 @@ describe('PUT /api/pos/settings — stale-write guard', () => {
     expect(body.current.requirements).toEqual(SETTINGS.requirements);
   });
 });
+
+describe('PUT /api/pos/settings — days to void a sale', () => {
+  it('passes whole days from 0 to 365 on and refuses anything else', async () => {
+    for (const voidWindowDays of [0, 7, 365])
+      expect((await put({ voidWindowDays })).status).toBe(200);
+    expect(state.update.mock.calls.map((call) => call[1])).toEqual([
+      { voidWindowDays: 0 },
+      { voidWindowDays: 7 },
+      { voidWindowDays: 365 },
+    ]);
+    for (const voidWindowDays of [-1, 366, 2.5, '7', null])
+      await expect(put({ voidWindowDays })).rejects.toMatchObject({ status: 400 });
+    expect(state.update).toHaveBeenCalledTimes(3);
+  });
+});

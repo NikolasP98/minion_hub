@@ -22,6 +22,12 @@ const { MockStockError } = vi.hoisted(() => ({
     }
   },
 }));
+// Its own queries; pos-void-sale.sql.integration.test.ts proves them on PostgreSQL.
+vi.mock('./pos/sale-void', async (original) => ({
+  ...(await original<object>()),
+  voidScopeInTx: async () => ({ outsideLimit: false, cancelIds: [] }),
+  assertVoidAllowedInTx: async () => {},
+}));
 vi.mock('./stock.service', () => ({
   createSourcedIssue: vi.fn(),
   findEntryBySource: vi.fn(async () => null),
@@ -570,14 +576,14 @@ describe('voidTicket — undoing a package sale', () => {
       [ticketRow({ id: 't5' })], // loadTicketRow
       [], // no accounting lock on the ticket's month (spec 2026-10-15 T4)
       [{ id: 'shift-1' }], // the actor's open shift (cash refund preflight)
-      [{ id: 'red-1', bookingId: null, reversedAt: null }], // drawn AT THE TILL by this ticket
-      [{ id: 'grant-1', unitValue: '20.00' }], // grants minted by this ticket
-      [], // no OTHER live redemption against those grants
       [], // ledger preflight
       [], // ticket line preflight
       [], // payment preflight
       [{ status: 'submitted' }], // ticket row FOR UPDATE (money tx)
       [{ id: 'shift-1' }], // the refund shift, re-read inside the money tx
+      [{ id: 'red-1', bookingId: null, reversedAt: null }], // drawn AT THE TILL by this ticket
+      [{ id: 'grant-1', unitValue: '20.00' }], // grants minted by this ticket
+      [], // no OTHER live redemption against those grants
       [], // payments re-read inside the money tx
       [], // clear the ticket stamp
       [], // cancel grants update
@@ -601,14 +607,14 @@ describe('voidTicket — undoing a package sale', () => {
       [ticketRow({ id: 't8' })],
       [], // no accounting lock
       [{ id: 'shift-1' }], // open shift preflight
-      // Drawn when the appointment was booked; this ticket only BILLED it.
-      [{ id: 'red-2', bookingId: 'booking-1', reversedAt: null }],
-      [], // this ticket minted no grants
       [], // ledger preflight
       [], // ticket line preflight
       [], // payment preflight
       [{ status: 'submitted' }], // ticket row FOR UPDATE (money tx)
       [{ id: 'shift-1' }], // refund shift (in tx)
+      // Drawn when the appointment was booked; this ticket only BILLED it.
+      [{ id: 'red-2', bookingId: 'booking-1', reversedAt: null }],
+      [], // this ticket minted no grants
       [], // payments re-read inside the money tx
       [], // clear the ticket stamp
       [], // client-ledger rows
@@ -628,6 +634,11 @@ describe('voidTicket — undoing a package sale', () => {
       [ticketRow({ id: 't6' })],
       [], // no accounting lock
       [{ id: 'shift-1' }], // open shift preflight
+      [], // ledger preflight
+      [], // line preflight
+      [], // payment preflight
+      [{ status: 'submitted' }], // ticket row FOR UPDATE (money tx)
+      [{ id: 'shift-1' }], // refund shift (in tx)
       [], // nothing redeemed on the ticket itself
       [{ id: 'grant-1', unitValue: '20.00' }], // it minted a grant
       [{ id: 'red-9' }], // …and a booking already drew a session from it
@@ -645,13 +656,13 @@ describe('voidTicket — undoing a package sale', () => {
       [ticketRow({ id: 't7' })],
       [], // no accounting lock
       [{ id: 'shift-1' }], // open shift preflight
-      [], // no redemptions
-      [], // no grants
       [{ amount: '-50', currency: 'PEN' }], // ledger preflight
       [], // line preflight
       [], // payment preflight
       [{ status: 'submitted' }], // ticket row FOR UPDATE (money tx)
       [{ id: 'shift-1' }], // refund shift (in tx)
+      [], // no redemptions
+      [], // no grants
       [
         {
           id: 'ledger-1',
@@ -700,18 +711,18 @@ describe('voidTicket — the refund', () => {
     { method: 'cash', amount: '10.00', tendered: null, metadata: {} },
     { method: 'card', amount: '30.00', tendered: null, metadata: {} },
   ];
-  /** loadTicketRow → period lock (none) → open-shift preflight (cash only) → reversal plan → ticket lock → refund shift (cash only) → ledger rows → payments → update. */
+  /** loadTicketRow → period lock (none) → open-shift preflight (cash only) → stored money → ticket lock → refund shift (cash only) → packages → ledger rows → payments → update. */
   const sequence = (ticket: Record<string, unknown>, shift: { id: string } | null, cash = true) => [
     [ticketRow(ticket)],
     [], // no accounting lock on the ticket's month (spec 2026-10-15 T4)
     ...(cash ? [shift ? [shift] : []] : []),
-    [], // redemptions
-    [], // grants
     [], // ledger preflight
     [], // line preflight
     payments,
     [{ status: 'submitted' }], // ticket row FOR UPDATE (money tx)
     ...(cash ? [shift ? [shift] : []] : []),
+    [], // redemptions
+    [], // grants
     [], // client-ledger rows to reverse
     payments, // re-read inside the money tx
     [ticketRow({ ...ticket, status: 'void' })],

@@ -1,9 +1,10 @@
 import { error } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 import { datasetCtx, isDenied } from '$server/auth/dataset-ctx';
-import { getPosSettings, getTicket } from '$server/services/pos.service';
+import { getPosSettings, getTicket, profileNames } from '$server/services/pos.service';
 import { creditPaymentIds, creditSpent } from '$server/services/pos/credit-payments';
 import { usedCreditIds } from '$server/services/pos/never-arrived';
+import { getSaleVoid } from '$server/services/pos/sale-void';
 import { uuidParamOr404 } from '$server/utils/uuid-param';
 
 /**
@@ -34,6 +35,11 @@ export const load: PageServerLoad = async ({ locals, params, depends }) => {
       label: method.label,
       storeCredit: method.drawsOnCredit !== false,
     }));
+  const { voidedBy } = ticket.ticket;
+  const [saleVoid, names] = await Promise.all([
+    getSaleVoid(ctx, ticket.ticket),
+    profileNames(ctx, [voidedBy]),
+  ]);
   return {
     pos: {
       ...ticket,
@@ -43,6 +49,8 @@ export const load: PageServerLoad = async ({ locals, params, depends }) => {
       // Their method cannot change: the server refuses it (`store_credit_change`).
       creditPaymentIds: creditPaymentIds(ticket.payments, spent),
       emissionMode: settings.emission.mode,
+      saleVoid,
+      voidedByName: voidedBy ? (names[voidedBy] ?? null) : null,
     },
   };
 };

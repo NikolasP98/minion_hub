@@ -1,6 +1,7 @@
 import * as m from '$lib/paraglide/messages';
 
 export interface SaleStockWarning {
+  code?: string;
   message: string;
   /** The movement that did leave, when one exists. */
   entryId?: string;

@@ -1,5 +1,5 @@
-// These authority sheets own their entire interaction surface, including the
-// footer. Ordinary dialogs retain the assistant's existing top-layer behavior.
+// These sheets (access changes, voiding a sale) own their entire interaction surface,
+// including the footer: the assistant must not cover their confirmation. Ordinary dialogs retain the assistant's existing top-layer behavior.
 export const AUTHORITY_DIALOG_CLASS = 'authority-change-dialog';
 const authorityDialogSelector = `dialog.${AUTHORITY_DIALOG_CLASS}[open]`;
 

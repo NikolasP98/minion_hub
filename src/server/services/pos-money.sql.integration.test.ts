@@ -162,6 +162,7 @@ beforeAll(async () => {
       requirements jsonb NOT NULL DEFAULT '{}',
       shift_mode text NOT NULL DEFAULT 'manual' CHECK (shift_mode IN ('manual','auto')),
       service_correction_window_hours integer NOT NULL DEFAULT 24,
+      void_window_days integer CHECK (void_window_days BETWEEN 0 AND 365),
       created_at timestamptz NOT NULL DEFAULT now(),
       updated_at timestamptz NOT NULL DEFAULT now()
     );
@@ -182,7 +183,8 @@ beforeAll(async () => {
     -- changePaymentMethod reads emissions and writes one audit row.
     CREATE TABLE pos_emissions (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id text NOT NULL,
-      ticket_id uuid NOT NULL, status text NOT NULL DEFAULT 'pending'
+      ticket_id uuid NOT NULL, status text NOT NULL DEFAULT 'pending',
+      environment text NOT NULL DEFAULT 'beta'
     );
     CREATE TABLE doc_audit_log (
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id text NOT NULL,
@@ -2613,28 +2615,6 @@ describe('native client credit after a void', () => {
       },
     ],
     [
-      'half with credit changed to cash and marked as never arrived',
-      {
-        paid: { saldo: 50, plin: 50 },
-        change: [{ from: 'saldo', to: 'cash', old: true }],
-        missing: 'saldo',
-      },
-      {
-        cash: { credit: [100, 50, 100], till: { plin: 0 } },
-        credit: { credit: [100, 50, 150], till: { plin: 50 } },
-        none: { credit: [100, 50, 100], till: { plin: 50 } },
-      },
-    ],
-    [
-      'half with a credit method since removed, marked as never arrived',
-      { paid: { saldo: 50, plin: 50 }, methods: outside, missing: 'saldo' },
-      {
-        cash: { credit: [100, 50, 100], till: { plin: 0 } },
-        credit: { credit: [100, 50, 150], till: { plin: 50 } },
-        none: { credit: [100, 50, 100], till: { plin: 50 } },
-      },
-    ],
-    [
       'half with credit changed to Plin and then to cash, the other half never arrived',
       {
         paid: { saldo: 50, cash: 50 },
@@ -2660,31 +2640,9 @@ describe('native client credit after a void', () => {
         none: { credit: [100, 50, 100], till: { saldo: 50 } },
       },
     ],
-    [
-      'Plin changed to credit and put back, the credit changed to cash and marked as never arrived',
-      {
-        paid: { saldo: 40, plin: 30, cash: 30 },
-        change: [
-          { from: 'plin', to: ['saldo', 'plin'], old: true },
-          { from: 'saldo', to: 'cash', old: true },
-        ],
-        missing: 'saldo',
-      },
-      {
-        cash: { credit: [100, 60, 100], till: { plin: 0, cash: 0 } },
-        credit: { credit: [100, 60, 160], till: { plin: 30, cash: 30 } },
-        none: { credit: [100, 60, 100], till: { plin: 30, cash: 30 } },
-      },
-    ],
   ];
   it.each(cases)('%s: comes back once for each answer', async (_name, sale, expected) => {
     for (const stamped of [true, false]) {
-      // The stamp says this payment was the clinic's own credit, so it cannot be missing.
-      if (stamped && sale.missing === 'saldo') {
-        await expect(sellAndVoid(sale, 'none')).rejects.toMatchObject({ code: 'stored_value' });
-        expect(await creditBalance(ctx, client)).toBe(100 - sale.paid.saldo);
-        continue;
-      }
       expect(
         {
           cash: await sellAndVoid(sale, 'cash', stamped),
@@ -2693,6 +2651,40 @@ describe('native client credit after a void', () => {
         },
         stamped ? 'with a stamp' : 'without a stamp',
       ).toMatchObject(expected);
+    }
+  });
+
+  const cannotBeMissing: [string, Sale][] = [
+    [
+      'credit relabelled as cash',
+      {
+        paid: { saldo: 50, plin: 50 },
+        change: [{ from: 'saldo', to: 'cash', old: true }],
+        missing: 'saldo',
+      },
+    ],
+    [
+      'credit method removed from settings',
+      { paid: { saldo: 50, plin: 50 }, methods: outside, missing: 'saldo' },
+    ],
+    [
+      'credit relabelled as cash after other payment was corrected twice',
+      {
+        paid: { saldo: 40, plin: 30, cash: 30 },
+        change: [
+          { from: 'plin', to: ['saldo', 'plin'], old: true },
+          { from: 'saldo', to: 'cash', old: true },
+        ],
+        missing: 'saldo',
+      },
+    ],
+  ];
+  it.each(cannotBeMissing)('%s cannot fail to arrive', async (_name, sale) => {
+    for (const stamped of [true, false]) {
+      await expect(sellAndVoid(sale, 'credit', stamped)).rejects.toMatchObject({
+        code: 'stored_value',
+      });
+      expect(await creditBalance(ctx, client)).toBe(100 - sale.paid.saldo);
     }
   });
 

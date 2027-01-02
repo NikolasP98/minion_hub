@@ -1,4 +1,4 @@
-import { json } from '@sveltejs/kit';
+import { isHttpError, json } from '@sveltejs/kit';
 import { PosError } from '$server/services/pos/errors';
 import { reportStoredMoneyFailure } from '$server/services/pos/telemetry';
 
@@ -21,6 +21,12 @@ const STATUS_BY_CODE: Record<string, number> = {
   no_open_shift: 409,
   // voidTicket: a store-credit refund needs a party on the ticket
   no_party: 409,
+  // voidTicket, from every screen (services/pos/sale-void.ts)
+  void_too_old: 409,
+  void_missed_visit_changed: 409,
+  void_future_sale: 409,
+  emission_pending: 409,
+  payments_changed: 409,
   shift_already_open: 409,
   shift_closed: 409,
   already_void: 409,
@@ -105,4 +111,22 @@ export function handlePosError(e: unknown): Response {
     );
   }
   throw e;
+}
+
+/**
+ * An unexpected failure without the values of the request. A failed statement carries its bound
+ * values in the message, and PostgreSQL's `detail` repeats the whole row: what people typed would
+ * reach the server log and Sentry. Kept: the kind of error, its SQLSTATE and constraint, the frames.
+ */
+export function withoutBoundValues(e: unknown): unknown {
+  if (isHttpError(e) || !(e instanceof Error)) return e;
+  const source = (e.cause ?? e) as { code?: unknown; constraint_name?: unknown };
+  const safe = new Error(
+    [e.constructor.name, source.code, source.constraint_name]
+      .filter((part) => typeof part === 'string')
+      .join(' '),
+  );
+  const at = e.stack?.indexOf(e.message) ?? -1;
+  safe.stack = `Error: ${safe.message}${at < 0 ? '' : e.stack!.slice(at + e.message.length)}`;
+  return safe;
 }

@@ -41,6 +41,12 @@ const listAllComponentEdgesMock =
   vi.fn<
     (ctx: unknown) => Promise<Array<{ parentItemId: string; childItemId: string; qty: number }>>
   >();
+// Its own queries; pos-void-sale.sql.integration.test.ts proves them on PostgreSQL.
+vi.mock('./pos/sale-void', async (original) => ({
+  ...(await original<object>()),
+  voidScopeInTx: async () => ({ outsideLimit: false, cancelIds: [] }),
+  assertVoidAllowedInTx: async () => {},
+}));
 vi.mock('./stock.service', () => ({
   createSourcedIssue: (ctx: unknown, input: unknown) => createSourcedIssueMock(ctx, input),
   findEntryBySource: (ctx: unknown, source: string, sourceId: string) =>
@@ -1341,11 +1347,13 @@ describe('voidTicket', () => {
         [ticketRow({ stockEntryId: 'entry-1' })],
         [], // no accounting lock on the ticket's month
         [{ status: 'open' }],
-        [],
-        grants,
-        [],
+        [], // ledger preflight
         lines,
         payments,
+        [{ status: 'submitted' }], // ticket row FOR UPDATE (void tx)
+        [{ id: 'shift-1' }], // refund shift
+        [], // redemptions
+        grants,
       ]);
       await expect(voidTicket(ctx(db), 'ticket-1', actor)).rejects.toMatchObject({
         code: 'invalid_stored_amount',
@@ -1362,13 +1370,13 @@ describe('voidTicket', () => {
       [ticketRow({ id: 't1', stockEntryId: 'entry-1' })], // loadTicketRow
       [], // no accounting lock on the ticket's month (spec 2026-10-15 T4)
       [{ id: 'shift-1' }], // the actor's open shift (cash refund preflight)
-      [], // live redemptions created by this ticket
-      [], // grants minted by this ticket
       [], // ledger money preflight before stock cancellation
       [], // ticket line preflight
       [], // payment preflight
       [{ status: 'submitted', stockEntryId: 'entry-1' }], // ticket row FOR UPDATE (void tx)
       [{ id: 'shift-1' }], // the refund shift, re-read inside the void tx
+      [], // live redemptions created by this ticket
+      [], // grants minted by this ticket
       [], // audit of the stock cancellation
       [], // client-ledger rows to reverse
       [], // payments re-read inside the money tx
@@ -1387,13 +1395,13 @@ describe('voidTicket', () => {
       [ticketRow({ id: 't1', stockEntryId: null })], // loadTicketRow: stamp claimed by the rebuild
       [], // no accounting lock
       [{ id: 'shift-1' }], // the actor's open shift
-      [], // live redemptions
-      [], // grants
       [], // ledger money preflight
       [], // ticket line preflight
       [], // payment preflight
       [{ status: 'submitted' }], // ticket row FOR UPDATE (money tx)
       [{ id: 'shift-1' }], // the refund shift, re-read inside the money tx
+      [], // live redemptions
+      [], // grants
       [], // audit of the stock cancellation
       [], // client-ledger rows to reverse
       [], // payments re-read inside the money tx
@@ -1417,10 +1425,10 @@ describe('voidTicket', () => {
       [],
       [],
       [],
-      [],
-      [],
       [{ status: 'submitted' }], // ticket row FOR UPDATE (money tx)
       [{ id: 'shift-1' }],
+      [],
+      [],
       [],
       [], // payments re-read inside the money tx
       [
@@ -1447,10 +1455,10 @@ describe('voidTicket', () => {
     [],
     [],
     [],
-    [],
-    [],
     [{ status: 'submitted', stockEntryId: 'entry-1' }],
     [{ id: 'shift-1' }],
+    [],
+    [],
     ...(audited ? [[]] : []), // audit of the stock cancellation
     [],
     [],
@@ -1504,13 +1512,13 @@ describe('voidTicket', () => {
       [ticketRow({ id: 't1', stockEntryId: null })], // loadTicketRow
       [], // no accounting lock
       [{ id: 'shift-1' }], // the actor's open shift
-      [], // live redemptions
-      [], // grants
       [], // ledger money preflight
       [], // ticket line preflight
       [], // payment preflight
       [{ status: 'submitted' }], // ticket row FOR UPDATE (money tx)
       [{ id: 'shift-1' }], // the refund shift, re-read inside the money tx
+      [], // live redemptions
+      [], // grants
       [], // client-ledger rows to reverse
       [], // payments re-read inside the money tx
       [ticketRow({ id: 't1', status: 'void', stockEntryId: null })], // update returning
@@ -1531,8 +1539,6 @@ describe('voidTicket', () => {
       [ticketRow({ id: 't1', stockEntryId: 'entry-1' })],
       [], // no accounting lock
       [{ status: 'open' }],
-      [],
-      [],
       [money],
     ]);
     await expect(voidTicket(ctx(db), 't1', actor)).rejects.toMatchObject({ code: money.code });
@@ -1594,9 +1600,7 @@ describe('voidTicket', () => {
       [{ id: 'shift-1' }], // refund shift preflight
       [],
       [],
-      [],
-      [],
-      [], // reversal preflight: redemptions, grants, ledger, lines, payments
+      [], // preflight: ledger, lines, payments
       [{ status: 'void' }], // ticket row FOR UPDATE: the other void committed first
     ]);
     await expect(voidTicket(ctx(db), 't1', actor)).rejects.toMatchObject({ code: 'already_void' });
@@ -1618,11 +1622,11 @@ describe('voidTicket', () => {
         [{ id: 'shift-1' }], // refund shift preflight
         [],
         [],
-        [],
-        [],
-        [], // reversal preflight: redemptions, grants, ledger, lines, payments
+        [], // preflight: ledger, lines, payments
         [{ status: 'submitted', stockEntryId: 'entry-1' }], // ticket row FOR UPDATE
         [{ id: 'shift-1' }], // refund shift FOR SHARE
+        [],
+        [],
         [{ status: entryStatus }], // stock entry re-read after not_submitted
         [], // client-ledger rows to reverse
         [], // payments re-read inside the money tx

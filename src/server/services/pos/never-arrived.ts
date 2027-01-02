@@ -60,15 +60,20 @@ function rowsToMark(payments: PosPayment[], paymentIds: string[]): PosPayment[] 
 type Methods = readonly { id: string; drawsOnCredit: boolean | null }[];
 
 /** A method that spends the client's credit. A retired legacy `credit` still is one. */
-function isStoredValue(method: string, methods: Methods): boolean {
+export function isStoredValue(method: string, methods: Methods): boolean {
   const policy = methods.find((m) => m.id === method);
   return policy ? policy.drawsOnCredit !== false : method === 'credit';
+}
+
+/** In-place corrections preserve the first tender. Closed-shift corrections leave the original row. */
+function soldMethod(payment: Pick<PosPayment, 'method' | 'metadata'>): string {
+  return meta(payment)?.soldWith ?? meta(payment)?.changedFrom ?? payment.method;
 }
 
 /**
  * The original payments that used the client's credit, so they cannot fail to arrive.
  * The rows that moved a payment to another method follow its answer. Only a credit sale
- * without a valid stamp asks the settings of today, for the payment and those rows.
+ * without a valid stamp checks the original sale method against today's settings.
  */
 export function usedCreditIds(
   payments: Pick<PosPayment, 'id' | 'method' | 'amount' | 'metadata'>[],
@@ -79,8 +84,10 @@ export function usedCreditIds(
   const stamped = stampedCreditPayments(payments, spent);
   if (stamped) return stamped.map((p) => p.id);
   return payments
-    .filter((p) => isStoredValue(p.method, methods))
-    .map((p) => meta(p)?.correctionOf ?? p.id);
+    .filter(
+      (p) => !meta(p)?.correctionOf && !meta(p)?.voidOf && isStoredValue(soldMethod(p), methods),
+    )
+    .map((p) => p.id);
 }
 
 /**
@@ -103,7 +110,7 @@ export function outsideMoneyMinor(
   const outside = sum(all) - spent;
   const known = sum(
     arrived.filter((p) => {
-      const soldWith = meta(p)?.soldWith ?? meta(p)?.changedFrom ?? p.method;
+      const soldWith = soldMethod(p);
       return (
         meta(p)?.kind !== 'correction' &&
         methods.find((m) => m.id === soldWith)?.drawsOnCredit === false
@@ -127,7 +134,12 @@ export async function assertCanMarkNeverArrived(
   const spent = await creditSpentInTx(tx, orgId, rows[0].ticketId);
   const { methods } = await getPosSettingsInTx(tx, orgId, { lock: false });
   const usedCredit = usedCreditIds(payments, spent, methods);
-  if (paymentIds.some((id) => usedCredit.includes(id)))
+  // An unstamped sale can outlive the method settings. Without a match to the ledger,
+  // accepting a missing payment could mark the credit itself and overstate the refund.
+  const identified = payments
+    .filter((p) => usedCredit.includes(p.id))
+    .reduce((sum, p) => sum + storedMoneyMinor(p.amount), 0n);
+  if (identified !== spent || paymentIds.some((id) => usedCredit.includes(id)))
     throw new PosError('store credit cannot fail to arrive', 'stored_value');
   return rows;
 }
