@@ -46,7 +46,7 @@ async function soldUnitsInTx(
   issuedAtSale: boolean;
   used: { itemId: string; qty: number; slack: number }[];
   /** Per item, of `used`: what other appointments took, when this one's sale took a part. */
-  others: Map<string, { withSale: number; qty: number; slack: number }>;
+  byOthers: Map<string, { withSale: number; qty: number; slack: number }>;
 } | null> {
   const orgId = ctx.tenantId;
   const [own] = await tx
@@ -109,7 +109,7 @@ async function soldUnitsInTx(
           units: 1,
           issuedAtSale: false,
           used: withSale.map((i) => ({ ...i, slack: 0 })),
-          others: othersOf([]),
+          byOthers: othersOf([]),
         }
       : null;
 
@@ -211,10 +211,10 @@ async function soldUnitsInTx(
   const issuedAtSale = atSale.some((issue) => issue?.full);
   for (const issue of atSale)
     for (const i of issue?.items ?? []) add(i.itemId, i.qtyConsumption, 0);
-  const others = othersOf(used);
+  const byOthers = othersOf(used);
   for (const i of withSale) add(i.itemId, i.qty, 0);
   if (units === 1 && !used.length && !issuedAtSale) return null;
-  return { units, issuedAtSale, used, others };
+  return { units, issuedAtSale, used, byOthers };
 }
 
 const same = (a: number, b: number) => Math.abs(a - b) < 0.0001;
@@ -272,7 +272,7 @@ export async function proposeSoldUnitsInTx(
     const perUnit = recipe.get(row.itemId);
     const reserved = Number(row.qtyConsumption);
     if (perUnit == null) continue;
-    const other = sold.others.get(row.itemId);
+    const other = sold.byOthers.get(row.itemId);
     const isDefault = same(reserved, perUnit) || same(reserved, perUnit * units);
     const isRest = other && Math.abs(reserved - (perUnit * units - other.withSale)) <= other.slack;
     if (!isDefault && !isRest) continue;

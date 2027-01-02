@@ -69,11 +69,11 @@ import {
   assertStockWriteGuard,
   type StockWriteGuard,
   StockError,
-  createItem,
-  getItemUomInfo,
-  setConsumption,
-  deleteConsumption,
-  listConsumption,
+  createItemInTx,
+  getItemUomInfoInTx,
+  setConsumptionInTx,
+  deleteConsumptionInTx,
+  listConsumptionInTx,
   listAllComponentEdges,
   listAllComponentEdgesInTx,
   type CreateIssueFromInvoiceLine,
@@ -108,8 +108,8 @@ import {
 import { instantDateKey, startOfZonedDate } from '$lib/time/zoned';
 import { blockedPackageConsumption } from '$lib/components/pos/composition';
 import { profiles } from '@minion-stack/db/pg';
-import { upsertProduct } from './finance-products.service';
-import { ensureProductCategory } from './pos-categories.service';
+import { upsertProductInTx } from './finance-products.service';
+import { bustProductCategories, ensureProductCategoryInTx } from './pos-categories.service';
 import { bustFinanceCache, getFinSettings } from './finance.service';
 // Packages, plans and client credit use focused leaves; the public service
 // barrels remain compatibility facades rather than runtime dependency roots.
@@ -155,6 +155,7 @@ import {
 } from '$lib/catalog/taxonomy';
 
 import { PosError } from './pos/errors';
+import { plannedProductRowsInTx } from './scheduling-visit-products';
 import {
   assertLineBookingsInTx,
   clearSaleMarksInTx,
@@ -228,6 +229,7 @@ export {
 import { isUniqueViolation } from './pos/db-errors';
 import { planOperationId } from './pos/plan-operation';
 export { isUniqueViolation } from './pos/db-errors';
+import { creditPaymentIds, creditSpentInTx } from './pos/credit-payments';
 import { assertTicketMutable, effectiveMethod, planTenderChange } from './pos/tender-correction';
 import { recordAuditInTx } from './activity.service';
 import { isTicketPeriodLocked, normalizePeriod, periodLockExists } from './pos/period-locks';
@@ -440,9 +442,6 @@ async function closeShiftRowInTx(
   const tookCash = methods.some((m) => m.takesTendered && Object.hasOwn(byMethod, m.id));
   const counted = { ...input.counted };
   // Nobody counts a card or a transfer: the register's own total is the count.
-  // TODO(handoff): a refund of an earlier till's sale can leave such a method below zero.
-  // `checkedShift` then refuses the negative count, so this till cannot close until a new
-  // sale covers it. See minion-meta proposals/2026-12-24-hub-void-credit-open-ends.md.
   for (const method of methods)
     if (input.countedFromExpected || !method.takesTendered || !tookCash)
       counted[method.id] = expected[method.id] ?? 0;
@@ -676,7 +675,7 @@ export async function recordShiftCashCount(
       .limit(1)
       .for('update');
     if (!shift) throw new PosError('no cash count is owed for this shift', 'not_found');
-    const before = moneyRecord(shift.counted ?? {}, 'stored');
+    const before = moneyRecord(shift.counted ?? {}, 'stored', { signed: true });
     const counted = { ...before };
     for (const id of tendered) if (Object.hasOwn(typed, id)) counted[id] = typed[id];
     const [saved] = await tx
@@ -1928,6 +1927,8 @@ export interface SaleVariantPlan {
   checkpointPhysicalAt?: Date;
   checkpointByItem?: Record<string, string>;
   warehouseId: string | null;
+  /** The visit's booking that carries the planned products. */
+  visitBookingId: string | null;
   visitRows: { id: string; productId: string; qty: string }[];
 }
 
@@ -2027,27 +2028,21 @@ export async function planSaleVariantInTx(
   const movesStock = oldMap.size > 0 || newMap.size > 0;
 
   const visitRows = line.bookingId
-    ? await tx
-        .select({
-          id: schedBookingProducts.id,
-          productId: schedBookingProducts.productId,
-          qty: schedBookingProducts.qty,
-        })
-        .from(schedBookingProducts)
-        .where(
-          and(
-            eq(schedBookingProducts.orgId, ctx.tenantId),
-            eq(schedBookingProducts.bookingId, line.bookingId),
-            inArray(schedBookingProducts.productId, [oldProductId, newProduct.id]),
-          ),
-        )
+    ? await plannedProductRowsInTx(tx, ctx.tenantId, line.bookingId, [oldProductId, newProduct.id])
     : [];
+  const planned = visitRows.filter((r) => r.productId === oldProductId);
+  const visitBookingId =
+    (planned.find((r) => r.bookingId === line.bookingId) ?? planned[0])?.bookingId ??
+    line.bookingId;
   const base = {
     ticket,
     line,
     oldProductId,
+    visitBookingId,
     newProduct: { id: newProduct.id, name: newProduct.name },
-    visitRows: visitRows.map((r) => ({ id: r.id, productId: r.productId, qty: String(r.qty) })),
+    visitRows: visitRows
+      .filter((r) => r.bookingId === visitBookingId)
+      .map((r) => ({ id: r.id, productId: r.productId, qty: String(r.qty) })),
     oldByItem: Object.fromEntries(oldMap),
     newByItem: Object.fromEntries(newMap),
   };
@@ -2203,13 +2198,13 @@ export async function applySaleVariantPlanInTx(
   if (!updated.length) throw new PosError('the line changed since it was read', 'line_changed');
 
   let visitProduct: SaleVariantEffects['visitProduct'] = null;
-  if (line.bookingId) {
+  if (plan.visitBookingId) {
     const fromRow = plan.visitRows.find((r) => r.productId === oldProductId) ?? null;
     const toRow = plan.visitRows.find((r) => r.productId === newProduct.id) ?? null;
     // moveVisitProduct changes nothing when the booking has no row for the old product ('absent').
-    await moveVisitProduct(tx, ctx.tenantId, line.bookingId, oldProductId, newProduct.id);
+    await moveVisitProduct(tx, ctx.tenantId, plan.visitBookingId, oldProductId, newProduct.id);
     visitProduct = {
-      bookingId: line.bookingId,
+      bookingId: plan.visitBookingId,
       action: !fromRow ? 'absent' : toRow ? 'merged' : 'moved',
       fromRow,
       toRow,
@@ -2859,6 +2854,7 @@ export async function submitTicket(
           method: p.method,
           amount: minorToDecimal(moneyMinor(p.amount)),
           tendered: p.tendered == null ? null : minorToDecimal(moneyMinor(p.tendered)),
+          metadata: p.paidWithCredit ? { paidWithCredit: true } : {},
         })),
       );
     }
@@ -3437,17 +3433,23 @@ export async function changePaymentMethod(
     canCorrectClosed: boolean;
   },
 ): Promise<{ path: 'open' | 'closed' }> {
-  const settings = await getPosSettings(ctx);
-  requirePosCurrency(settings.currency);
-  const target = settings.methods.find((method) => method.id === input.method && method.enabled);
-  if (!target) throw new PosError('unknown or disabled payment method', 'invalid_method');
-  // TODO(handoff): moving a payment to or from client credit does not move the client's
-  // credit. See minion-meta proposals/2026-12-24-hub-void-credit-open-ends.md.
+  // A change rewrites the method only: the client's credit would not move with it.
+  const storeCredit = () =>
+    new PosError(
+      'a payment cannot be changed to or from store credit: void the sale and charge it again',
+      'store_credit_change',
+    );
   const reason = input.reason.trim();
   if (!reason) throw new PosError('a reason is required', 'invalid_method');
 
   return withOrgCore(ctx, async (tx) => {
     await tx.execute(sql`set local lock_timeout = '5s'`);
+    // Settings before the ticket, as in a sale: what a method means cannot change under this.
+    const settings = await getPosSettingsInTx(tx, ctx.tenantId);
+    requirePosCurrency(settings.currency);
+    const target = settings.methods.find((method) => method.id === input.method && method.enabled);
+    if (!target) throw new PosError('unknown or disabled payment method', 'invalid_method');
+    if (target.drawsOnCredit !== false) throw storeCredit();
     const [ticket] = await tx
       .select()
       .from(posTickets)
@@ -3493,6 +3495,14 @@ export async function changePaymentMethod(
     );
     if (path === 'closed' && !input.canCorrectClosed)
       throw new PosError('correcting a closed shift needs pos:manage', 'manage_required');
+    const spent = await creditSpentInTx(tx, ctx.tenantId, ticketId);
+    if (spent > 0n) {
+      const payments = await tx
+        .select()
+        .from(posPayments)
+        .where(and(eq(posPayments.orgId, ctx.tenantId), eq(posPayments.ticketId, ticketId)));
+      if (creditPaymentIds(payments, spent).includes(paymentId)) throw storeCredit();
+    }
 
     // A closed shift may already carry pairs for this row: correct from where
     // the money sits now, never from the untouched original (I1).
@@ -3974,15 +3984,16 @@ export interface SellableInput {
   active?: boolean;
 }
 
-/**
- * Cross-module create wizard: product (upsertProduct — idempotent on code, so
- * a retried call after a partial failure is safe), then — for a product-kind
- * sellable with trackStock — a new stk_items row, then the recipe
- * (consumption rows, including the backing item's own row). SEQUENTIAL ctx-level calls, NOT one giant tx:
- * withOrgCore doesn't nest (same reason as the accrual hook in
- * stock-accruals.service.ts) — a failed item/consumption write after the
- * product commits is acceptable, re-running with the same input heals it.
- */
+/** A refused catalog save as the POS wire contract names it. The transaction is already rolled back. */
+function catalogSaveError(e: unknown, code: string): unknown {
+  if (isCategoryForeignKeyViolation(e))
+    return new PosError('category is not an active catalog option', 'invalid_category');
+  if (isUniqueViolation(e)) return new PosError(`code ${code} is already taken`, 'code_taken');
+  if (e instanceof StockError) return new PosError(e.message, e.code);
+  return e;
+}
+
+/** The product, its stock item and its whole recipe commit together, or none of them does. */
 export async function createSellable(
   ctx: CoreCtx,
   input: SellableInput,
@@ -4009,10 +4020,14 @@ export async function createSellable(
   // caller intentionally create a sellable with a new free-text category.
   // Only CREATE promotes that value into a managed option; PATCH remains
   // strict so stale clients cannot resurrect a renamed/deleted category.
-  if (input.category != null) await ensureProductCategory(ctx, input.category);
+  const newItem = !input.itemId && input.kind === 'product' && input.trackStock;
+  const touchesStock = Boolean(input.itemId || newItem || input.consumption?.length);
 
-  try {
-    await upsertProduct(ctx, {
+  const product = await withOrgCore(ctx, async (tx) => {
+    // The stock gate comes first, as in every other stock writer.
+    const guard = touchesStock ? await lockStockWrite(tx, ctx) : null;
+    if (input.category != null) await ensureProductCategoryInTx(tx, ctx, input.category);
+    await upsertProductInTx(tx, ctx, {
       code,
       name: input.name,
       category: input.category ?? null,
@@ -4020,44 +4035,42 @@ export async function createSellable(
       active,
       kind: input.kind,
     });
-  } catch (e) {
-    if (isCategoryForeignKeyViolation(e)) {
-      throw new PosError('category is not an active catalog option', 'invalid_category');
-    }
-    if (isUniqueViolation(e)) throw new PosError(`code ${code} is already taken`, 'code_taken');
-    throw e;
-  }
-
-  const [product] = await withOrgCore(ctx, (tx) =>
-    tx
+    const [row] = await tx
       .select({ id: finProducts.id })
       .from(finProducts)
       .where(and(eq(finProducts.orgId, ctx.tenantId), eq(finProducts.code, code)))
-      .limit(1),
-  );
-  if (!product) throw new PosError('product write did not persist', 'write_failed');
+      .limit(1);
+    if (!row) throw new PosError('product write did not persist', 'write_failed');
+    if (!guard) return row;
 
-  // What backs a product (an existing item, or a fresh tracked one) is ONE
-  // recipe row like any other (meta spec 024): a sale draws 1 stock unit of
-  // the item, written in its consumption uom. One item may back many sellables.
-  const stockItemId = input.itemId
-    ? input.itemId
-    : input.kind === 'product' && input.trackStock
-      ? (await createItem(ctx, { code, name: input.name, uom: input.uom ?? 'unit' })).id
-      : null;
-  const recipe = [...(input.consumption ?? [])];
-  if (stockItemId && !recipe.some((c) => c.itemId === stockItemId)) {
-    const [info] = await getItemUomInfo(ctx, [stockItemId]);
-    if (!info) throw new PosError('stock item not found', 'item_not_found');
-    recipe.unshift({ itemId: stockItemId, qtyPerUnit: info.unitsPerStockUom ?? 1 });
-  }
-
-  if (recipe.length) {
+    // What backs a product (an existing item, or a fresh tracked one) is ONE
+    // recipe row like any other (meta spec 024): a sale draws 1 stock unit of
+    // the item, written in its consumption uom. One item may back many sellables.
+    let stockItemId = input.itemId ?? null;
+    if (newItem) {
+      try {
+        const item = { code, name: input.name, uom: input.uom ?? 'unit' };
+        stockItemId = (await createItemInTx(tx, ctx, item)).id;
+      } catch (e) {
+        // Never adopted silently: the item may hold someone else's stock.
+        if (isUniqueViolation(e))
+          throw new PosError(`a stock item with code ${code} already exists`, 'stock_code_taken');
+        throw e;
+      }
+    }
+    const recipe = [...(input.consumption ?? [])];
+    if (stockItemId && !recipe.some((c) => c.itemId === stockItemId)) {
+      const [info] = await getItemUomInfoInTx(tx, ctx, [stockItemId]);
+      if (!info) throw new PosError('stock item not found', 'item_not_found');
+      recipe.unshift({ itemId: stockItemId, qtyPerUnit: info.unitsPerStockUom ?? 1 });
+    }
     for (const c of recipe) {
-      await setConsumption(
+      await setConsumptionInTx(
+        tx,
         ctx,
+        guard,
         {
-          finProductId: product.id,
+          finProductId: row.id,
           itemId: c.itemId,
           qtyPerUnit: c.qtyPerUnit,
           note: c.note ?? null,
@@ -4065,7 +4078,11 @@ export async function createSellable(
         actor,
       );
     }
-  }
+    return row;
+  }).catch((e: unknown) => {
+    throw catalogSaveError(e, code);
+  });
+  await (input.category != null ? bustProductCategories(ctx) : bustFinanceCache(ctx));
 
   // Slice 3 of 2026-10-10-hub-catalog-service-unification: every save keeps
   // the scheduling row in sync (no-op when the row is already current, heals
@@ -4077,10 +4094,11 @@ export async function createSellable(
 /**
  * Patch product fields via upsertProduct (unset patch fields fall back to the
  * current row). `consumption` PRESENT (even `[]`) is a replace-set FOR THIS
- * PRODUCT ONLY: listConsumption is filtered by finProductId, so a mapping
+ * PRODUCT ONLY: listConsumptionInTx is filtered by finProductId, so a mapping
  * belonging to another product is never read or deleted — rows missing from
- * the new array are removed via deleteConsumption, the rest upserted via
- * setConsumption. `consumption` omitted leaves existing mappings untouched.
+ * the new array are removed via deleteConsumptionInTx, the rest upserted via
+ * setConsumptionInTx. `consumption` omitted leaves existing mappings untouched.
+ * One transaction: a refusal anywhere keeps the product and its recipe as they were.
  */
 export async function updateSellable(
   ctx: CoreCtx,
@@ -4088,13 +4106,33 @@ export async function updateSellable(
   patch: Partial<SellableInput>,
   actor: Actor,
 ): Promise<SellableRow> {
-  const [current] = await withOrgCore(ctx, (tx) =>
-    tx
-      .select()
-      .from(finProducts)
-      .where(and(eq(finProducts.id, productId), eq(finProducts.orgId, ctx.tenantId)))
-      .limit(1),
+  await withOrgCore(ctx, (tx) => updateSellableInTx(tx, ctx, productId, patch, actor)).catch(
+    (e: unknown) => {
+      throw catalogSaveError(e, patch.code ? normalizeCode(patch.code) : '');
+    },
   );
+  await bustFinanceCache(ctx);
+
+  // Slice 3 of 2026-10-10-hub-catalog-service-unification: every save keeps
+  // the scheduling row in sync (no-op when the row is already current, heals
+  // on the next save if this one fails after the product already committed).
+  await syncEventTypeForSellable(ctx, productId);
+  return getSellableRow(ctx, productId);
+}
+
+async function updateSellableInTx(
+  tx: CoreTx,
+  ctx: CoreCtx,
+  productId: string,
+  patch: Partial<SellableInput>,
+  actor: Actor,
+): Promise<void> {
+  const guard = patch.consumption !== undefined ? await lockStockWrite(tx, ctx) : null;
+  const [current] = await tx
+    .select()
+    .from(finProducts)
+    .where(and(eq(finProducts.id, productId), eq(finProducts.orgId, ctx.tenantId)))
+    .limit(1);
   if (!current) throw new PosError('sellable not found', 'not_found');
 
   const code = patch.code ? normalizeCode(patch.code) : current.code;
@@ -4118,7 +4156,7 @@ export async function updateSellable(
   // product fields half-saved. See blockedPackageConsumption for the rule.
   const existingConsumption =
     patch.consumption !== undefined
-      ? await listConsumption(ctx, { finProductId: productId })
+      ? await listConsumptionInTx(tx, ctx, { finProductId: productId })
       : null;
   if (patch.consumption !== undefined && existingConsumption) {
     const stored = new Set(existingConsumption.map((r) => r.itemId));
@@ -4126,7 +4164,7 @@ export async function updateSellable(
     if (added.length) {
       const blocked = blockedPackageConsumption(
         added,
-        await itemsConsumedByIncludedServices(ctx, productId),
+        await itemsConsumedByIncludedServices(tx, ctx, productId),
       );
       if (blocked.length)
         throw new PosError(
@@ -4154,11 +4192,9 @@ export async function updateSellable(
     // line resolving product_id through it. Renaming a product that already has
     // billing history detaches that history the next time those invoices sync.
     // Refuse until the alias table exists to carry the old code forward.
-    const billedRows = (await withOrgCore(ctx, (tx) =>
-      tx.execute(
-        sql`select count(*)::int as n from fin_invoice_items
-            where org_id = ${ctx.tenantId} and code = ${current.code}`,
-      ),
+    const billedRows = (await tx.execute(
+      sql`select count(*)::int as n from fin_invoice_items
+          where org_id = ${ctx.tenantId} and code = ${current.code}`,
     )) as unknown as Array<{ n: number }> | undefined;
     const billedCount = billedRows?.[0]?.n ?? 0;
     if (billedCount > 0) {
@@ -4186,18 +4222,16 @@ export async function updateSellable(
     // of products only). Product → service is always allowed: "service" only
     // adds scheduling on top of a sellable.
     if (patch.kind === 'product') {
-      const [component] = await withOrgCore(ctx, (tx) =>
-        tx
-          .select({ id: finProductComponents.id })
-          .from(finProductComponents)
-          .where(
-            and(
-              eq(finProductComponents.bundleProductId, productId),
-              eq(finProductComponents.orgId, ctx.tenantId),
-            ),
-          )
-          .limit(1),
-      );
+      const [component] = await tx
+        .select({ id: finProductComponents.id })
+        .from(finProductComponents)
+        .where(
+          and(
+            eq(finProductComponents.bundleProductId, productId),
+            eq(finProductComponents.orgId, ctx.tenantId),
+          ),
+        )
+        .limit(1);
       if (component) {
         throw new PosError(
           'a service composed of services cannot become a product; remove its service components first',
@@ -4208,39 +4242,30 @@ export async function updateSellable(
     kind = patch.kind;
   }
 
-  try {
-    await withOrgCore(ctx, (tx) =>
-      tx
-        .update(finProducts)
-        .set({
-          code,
-          name,
-          category,
-          unitPrice: unitPrice == null ? null : String(unitPrice),
-          active,
-          ...(kind ? { kind } : {}),
-          updatedAt: new Date(),
-        })
-        .where(and(eq(finProducts.id, productId), eq(finProducts.orgId, ctx.tenantId))),
-    );
-    await bustFinanceCache(ctx);
-  } catch (e) {
-    if (isCategoryForeignKeyViolation(e)) {
-      throw new PosError('category is not an active catalog option', 'invalid_category');
-    }
-    if (isUniqueViolation(e)) throw new PosError(`code ${code} is already taken`, 'code_taken');
-    throw e;
-  }
+  await tx
+    .update(finProducts)
+    .set({
+      code,
+      name,
+      category,
+      unitPrice: unitPrice == null ? null : String(unitPrice),
+      active,
+      ...(kind ? { kind } : {}),
+      updatedAt: new Date(),
+    })
+    .where(and(eq(finProducts.id, productId), eq(finProducts.orgId, ctx.tenantId)));
 
-  if (patch.consumption !== undefined) {
+  if (guard && patch.consumption !== undefined) {
     const existing = existingConsumption ?? [];
     const keep = new Set(patch.consumption.map((c) => c.itemId));
     for (const row of existing) {
-      if (!keep.has(row.itemId)) await deleteConsumption(ctx, row.id);
+      if (!keep.has(row.itemId)) await deleteConsumptionInTx(tx, ctx, guard, row.id);
     }
     for (const c of patch.consumption) {
-      await setConsumption(
+      await setConsumptionInTx(
+        tx,
         ctx,
+        guard,
         {
           finProductId: productId,
           itemId: c.itemId,
@@ -4251,12 +4276,6 @@ export async function updateSellable(
       );
     }
   }
-
-  // Slice 3 of 2026-10-10-hub-catalog-service-unification: every save keeps
-  // the scheduling row in sync (no-op when the row is already current, heals
-  // on the next save if this one fails after the product already committed).
-  await syncEventTypeForSellable(ctx, productId);
-  return getSellableRow(ctx, productId);
 }
 
 // ---- bundles (fin_product_components) ----
@@ -4311,17 +4330,17 @@ async function loadBundleEdges(ctx: CoreCtx): Promise<BundleEdge[]> {
  * `blockedPackageConsumption`). Empty for a sellable that is not a package.
  */
 async function itemsConsumedByIncludedServices(
+  tx: CoreTx,
   ctx: CoreCtx,
   bundleProductId: string,
 ): Promise<string[]> {
-  const rows = (await withOrgCore(ctx, (tx) =>
-    tx.execute(sql`
+  const rows = (await tx.execute(sql`
       select distinct c.item_id
       from fin_product_components bc
       join stk_consumption c
         on c.fin_product_id = bc.child_product_id and c.org_id = bc.org_id
-      where bc.org_id = ${ctx.tenantId} and bc.bundle_product_id = ${bundleProductId}`),
-  )) as unknown as Array<{ item_id: unknown }> | undefined;
+      where bc.org_id = ${ctx.tenantId} and bc.bundle_product_id = ${bundleProductId}`)) as unknown as
+    Array<{ item_id: unknown }> | undefined;
   return (rows ?? []).map((r) => String(r.item_id));
 }
 
@@ -4336,42 +4355,101 @@ async function itemsConsumedByIncludedServices(
  * traverse. Lift this to a real path check when a nested bundle is actually
  * required.
  */
-export async function setBundleComponent(
+export async function setBundleComponent(ctx: CoreCtx, input: BundleComponentInput): Promise<void> {
+  // Validation and upsert share ONE transaction under the gate pair, so no bundle/nesting
+  // change can slip between them (spec 124).
+  await withOrgCore(ctx, async (tx) => {
+    await lockStockWrite(tx, ctx);
+    await setBundleComponentInTx(tx, ctx, input);
+  });
+  await bustFinanceCache(ctx);
+}
+
+interface BundleComponentInput {
+  bundleProductId: string;
+  childProductId: string;
+  qty: number;
+  lineNo?: number;
+}
+
+/** Callers hold the stock gate (`lockStockWrite`) on this transaction. */
+async function setBundleComponentInTx(
+  tx: CoreTx,
   ctx: CoreCtx,
-  input: { bundleProductId: string; childProductId: string; qty: number; lineNo?: number },
+  input: BundleComponentInput,
 ): Promise<void> {
   if (input.bundleProductId === input.childProductId) {
     throw new PosError('a bundle cannot contain itself', 'bundle_self_ref');
   }
   if (!(input.qty > 0)) throw new PosError('qty must be greater than 0', 'invalid_qty');
 
-  // Validation and upsert share ONE transaction under the gate pair, so no bundle/nesting
-  // change can slip between them (spec 124).
-  await withOrgCore(ctx, async (tx) => {
-    await lockStockWrite(tx, ctx);
-    const guard = (await tx.execute(sql`
+  const guard = (await tx.execute(sql`
       select
         (select count(*)::int from fin_products p
           where p.org_id = ${ctx.tenantId}
             and p.id in (${input.bundleProductId}, ${input.childProductId})) as found,
         (select count(*)::int from fin_product_components c
           where c.org_id = ${ctx.tenantId}
-            and c.bundle_product_id = ${input.childProductId}) as child_is_bundle`)) as unknown as Array<{
-      found: number;
-      child_is_bundle: number;
-    }>;
-    // Both ids must belong to THIS org — an id from another tenant would
-    // otherwise be linkable, since these are plain uuid columns.
-    if ((guard[0]?.found ?? 0) !== 2) throw new PosError('product not found', 'not_found');
-    if ((guard[0]?.child_is_bundle ?? 0) > 0) {
-      throw new PosError('a bundle cannot contain another bundle', 'bundle_nested');
-    }
-    await tx.execute(sql`
+            and c.bundle_product_id = ${input.childProductId}) as child_is_bundle,
+        (select count(*)::int from fin_product_components c
+          where c.org_id = ${ctx.tenantId}
+            and c.child_product_id = ${input.bundleProductId}
+            and not exists (select 1 from fin_product_components own
+              where own.org_id = c.org_id and own.bundle_product_id = c.child_product_id)) as parent_is_included`)) as unknown as Array<{
+    found: number;
+    child_is_bundle: number;
+    parent_is_included: number;
+  }>;
+  // Both ids must belong to THIS org — an id from another tenant would
+  // otherwise be linkable, since these are plain uuid columns.
+  if ((guard[0]?.found ?? 0) !== 2) throw new PosError('product not found', 'not_found');
+  if ((guard[0]?.child_is_bundle ?? 0) > 0) {
+    throw new PosError('a bundle cannot contain another bundle', 'bundle_nested');
+  }
+  // The same rule from the other side: a service that is part of a package cannot become one.
+  if ((guard[0]?.parent_is_included ?? 0) > 0) {
+    throw new PosError('a service included in a bundle cannot become a bundle', 'bundle_nested');
+  }
+  await tx.execute(sql`
       insert into fin_product_components (org_id, bundle_product_id, child_product_id, qty, line_no)
       values (${ctx.tenantId}, ${input.bundleProductId}, ${input.childProductId},
               ${String(input.qty)}, ${input.lineNo ?? 0})
       on conflict (org_id, bundle_product_id, child_product_id)
       do update set qty = excluded.qty, line_no = excluded.line_no, updated_at = now()`);
+}
+
+/**
+ * Replace a package's included services and set its validity in ONE transaction:
+ * a refused service keeps the old services and the old validity. `components`
+ * omitted leaves the services alone, `[]` removes them all.
+ */
+export async function replacePackage(
+  ctx: CoreCtx,
+  bundleProductId: string,
+  input: {
+    components?: Omit<BundleComponentInput, 'bundleProductId'>[];
+    packageValidityDays?: number | null;
+  },
+): Promise<void> {
+  const { components } = input;
+  await withOrgCore(ctx, async (tx) => {
+    if (components) await lockStockWrite(tx, ctx);
+    if (input.packageValidityDays !== undefined)
+      await setPackageValidityDaysInTx(tx, ctx, bundleProductId, input.packageValidityDays);
+    if (!components) return;
+    // Added before the rest is removed: the nesting rule must still see an existing package.
+    for (const [i, c] of components.entries())
+      await setBundleComponentInTx(tx, ctx, { bundleProductId, ...c, lineNo: c.lineNo ?? i });
+    const keep = components.map((c) => c.childProductId);
+    await tx
+      .delete(finProductComponents)
+      .where(
+        and(
+          eq(finProductComponents.orgId, ctx.tenantId),
+          eq(finProductComponents.bundleProductId, bundleProductId),
+          keep.length ? notInArray(finProductComponents.childProductId, keep) : undefined,
+        ),
+      );
   });
   await bustFinanceCache(ctx);
 }
@@ -4381,26 +4459,24 @@ export async function setBundleComponent(
  * it is meaningful only for a sellable that HAS bundle edges, and the catalog
  * already carries per-product metadata (aliases, taxonomy). Null clears it.
  */
-export async function setPackageValidityDays(
+async function setPackageValidityDaysInTx(
+  tx: CoreTx,
   ctx: CoreCtx,
   productId: string,
   days: number | null,
 ): Promise<void> {
   const value = days == null || !(days > 0) ? null : Math.floor(days);
-  const [row] = await withOrgCore(ctx, (tx) =>
-    tx
-      .update(finProducts)
-      .set({
-        // Merge, never replace — metadata holds aliases the invoice sync
-        // resolves through.
-        metadata: sql`coalesce(${finProducts.metadata}, '{}'::jsonb) || ${JSON.stringify({ packageValidityDays: value })}::jsonb`,
-        updatedAt: new Date(),
-      })
-      .where(and(eq(finProducts.id, productId), eq(finProducts.orgId, ctx.tenantId)))
-      .returning({ id: finProducts.id }),
-  );
+  const [row] = await tx
+    .update(finProducts)
+    .set({
+      // Merge, never replace — metadata holds aliases the invoice sync
+      // resolves through.
+      metadata: sql`coalesce(${finProducts.metadata}, '{}'::jsonb) || ${JSON.stringify({ packageValidityDays: value })}::jsonb`,
+      updatedAt: new Date(),
+    })
+    .where(and(eq(finProducts.id, productId), eq(finProducts.orgId, ctx.tenantId)))
+    .returning({ id: finProducts.id });
   if (!row) throw new PosError('product not found', 'not_found');
-  await bustFinanceCache(ctx);
 }
 
 export async function getPackageValidityDays(

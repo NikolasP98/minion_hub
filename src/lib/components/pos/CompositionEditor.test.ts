@@ -174,3 +174,112 @@ describe('CompositionEditor writes queue instead of blocking (spec 033 amendment
     view.unmount();
   });
 });
+
+describe('CompositionEditor after a failed read', () => {
+  const service = { ...serviceRow, productId: 'child', code: 'C1', name: 'Massage' };
+  const item = { id: 'gel', code: 'G', name: 'Gel', uom: 'ml' };
+
+  /** `down` holds the parts whose read answers 503. */
+  function backend(down: Set<'components' | 'consumption'>) {
+    const writes: { url: string; body: unknown }[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method) {
+          writes.push({ url, body: JSON.parse(String(init.body)) });
+          return { ok: true, json: async () => ({ ok: true }) };
+        }
+        const part = url.includes('/components') ? 'components' : 'consumption';
+        if (down.has(part)) return { ok: false, status: 503, json: async () => ({}) };
+        return {
+          ok: true,
+          json: async () =>
+            part === 'components'
+              ? { components: [{ childProductId: 'child', qty: 2 }], packageValidityDays: 90 }
+              : [{ itemId: 'gel', qtyPerUnit: 3, note: null }],
+        };
+      }),
+    );
+    return writes;
+  }
+  const open = (productId: string) =>
+    render(CompositionEditor, {
+      props: {
+        sellable: { productId, kind: 'service' },
+        sellables: [service],
+        stockItems: [item],
+        stockEnabled: true,
+        canEdit: true,
+        onChanged: () => {},
+      },
+    });
+  const button = (container: HTMLElement, name: RegExp) =>
+    [...container.querySelectorAll('button')].find((b) => name.test(b.textContent ?? ''));
+
+  it('offers a retry, blocks adding, and shows the stored rows once the retry works', async () => {
+    const down = new Set(['components', 'consumption'] as const);
+    const writes = backend(down);
+    const { container } = open('failed-both');
+    await waitFor(() => expect(container.querySelector('[role="alert"]')).toBeTruthy());
+    expect(button(container, /add|agregar|añadir/i)?.disabled).toBe(true);
+    expect(container.querySelector('input')).toBeNull();
+
+    down.clear();
+    await fireEvent.click(button(container, /retry|reintentar/i)!);
+    await waitFor(() => expect(container.textContent).toContain('Massage'));
+    expect(container.textContent).toContain('Gel');
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(writes).toEqual([]);
+  });
+
+  it('keeps the part that was read editable and never sends the other part', async () => {
+    const writes = backend(new Set(['consumption'] as const));
+    const { container } = open('failed-recipe');
+    await waitFor(() => expect(container.textContent).toContain('Massage'));
+    expect(container.querySelector('[role="alert"]')).toBeTruthy();
+    const qty = container.querySelector<HTMLInputElement>('input[type="number"]')!;
+    qty.value = '4';
+    await fireEvent.change(qty);
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0].url).toContain('/failed-recipe/components');
+    expect(writes[0].body).toEqual({
+      components: [{ childProductId: 'child', qty: 4, lineNo: 0 }],
+    });
+  });
+
+  it.each([
+    ['refused', async () => ({ ok: false, status: 409, json: async () => ({ error: 'no' }) })],
+    ['lost', () => Promise.reject(new Error('offline'))],
+  ])(
+    'shows the stored validity again when a change is %s, also after reopening',
+    async (n, answer) => {
+      backend(new Set());
+      const read = globalThis.fetch;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((url: string, init?: RequestInit) => (init?.method ? answer() : read(url, init))),
+      );
+      const validity = (container: HTMLElement) =>
+        container.querySelector<HTMLInputElement>('input[min="1"]')!;
+      const first = open(`validity-${n}`);
+      await waitFor(() => expect(validity(first.container)?.value).toBe('90'));
+      const field = validity(first.container);
+      await fireEvent.input(field, { target: { value: '30' } });
+      await fireEvent.change(field);
+      await waitFor(() => expect(field.value).toBe('90'));
+      first.unmount();
+      expect(validity(open(`validity-${n}`).container).value).toBe('90');
+    },
+  );
+
+  it('reads again when the row is opened again after a failure', async () => {
+    const down = new Set(['components'] as const);
+    backend(down);
+    const first = open('failed-then-reopened');
+    await waitFor(() => expect(first.container.querySelector('[role="alert"]')).toBeTruthy());
+    first.unmount();
+    down.clear();
+    const second = open('failed-then-reopened');
+    await waitFor(() => expect(second.container.textContent).toContain('Massage'));
+  });
+});

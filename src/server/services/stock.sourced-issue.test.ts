@@ -114,7 +114,10 @@ beforeAll(async () => {
     CREATE TABLE fin_invoices (id uuid PRIMARY KEY, org_id text NOT NULL, provider_ref text);
     CREATE TABLE fin_products (id uuid PRIMARY KEY, org_id text NOT NULL, name text NOT NULL);
     CREATE TABLE sched_bookings (id uuid PRIMARY KEY, org_id text NOT NULL, start_time timestamptz NOT NULL, product_id uuid, metadata jsonb NOT NULL DEFAULT '{}', status text NOT NULL DEFAULT 'completed');
-    CREATE TABLE pos_ticket_lines (id uuid PRIMARY KEY, org_id text NOT NULL, booking_id uuid);
+    CREATE TABLE pos_ticket_lines (id uuid PRIMARY KEY, org_id text NOT NULL, booking_id uuid,
+      ticket_id uuid, kind text, fin_product_id uuid, plan_id uuid);
+    CREATE TABLE pos_tickets (id uuid PRIMARY KEY, org_id text NOT NULL, status text NOT NULL,
+      stock_entry_id uuid, stock_warning jsonb);
     CREATE TABLE stk_items (id uuid PRIMARY KEY, org_id text NOT NULL, units_per_stock_uom numeric, uom text, consumption_uom text, is_stock_item boolean default true,
       code text NOT NULL DEFAULT 'FIXTURE-ITEM', name text NOT NULL DEFAULT 'Fixture Item');
     CREATE TABLE stk_warehouses (id uuid PRIMARY KEY, org_id text NOT NULL, archived_at timestamptz,

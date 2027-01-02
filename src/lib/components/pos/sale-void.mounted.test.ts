@@ -5,7 +5,12 @@ import SaleVoidDialog from './SaleVoidDialog.svelte';
 import * as m from '$lib/paraglide/messages';
 
 type Payment = { id: string; method: string; amount: string; metadata?: object };
-const sale = (payments: Payment[], over: Record<string, unknown> = {}) => ({
+const isCredit = (p: Payment) => p.method === 'credit';
+const sale = (
+  payments: Payment[],
+  over: Record<string, unknown> = {},
+  usedCreditIds = payments.filter(isCredit).map((p) => p.id),
+) => ({
   ticket: {
     id: 't1',
     humanId: 'POS-1',
@@ -17,10 +22,11 @@ const sale = (payments: Payment[], over: Record<string, unknown> = {}) => ({
   payments: payments.map((p) => ({ paidAt: '2026-12-01T15:00:00Z', metadata: {}, ...p })),
   emissions: [] as object[],
   methods: [
-    { id: 'plin', label: 'Plin', storedValue: false },
-    { id: 'card', label: 'Card', storedValue: false },
-    { id: 'credit', label: 'Credit', storedValue: true },
+    { id: 'plin', label: 'Plin' },
+    { id: 'card', label: 'Card' },
+    { id: 'credit', label: 'Credit' },
   ],
+  usedCreditIds,
 });
 const PLIN = { id: 'p1', method: 'plin', amount: '100.00' };
 const CARD = { id: 'p2', method: 'card', amount: '40.00' };
@@ -47,8 +53,12 @@ afterEach(() => {
 });
 
 const onvoided = vi.fn();
-const openDialog = async (payments: Payment[], over: Record<string, unknown> = {}) => {
-  detail = sale(payments, over);
+const openDialog = async (
+  payments: Payment[],
+  over: Record<string, unknown> = {},
+  usedCreditIds?: string[],
+) => {
+  detail = sale(payments, over, usedCreditIds);
   const view = render(SaleVoidDialog, { open: true, tickets: [{ id: 't1' }], onvoided });
   await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
   if (payments.length) await screen.findByText(m.pos_void_money_question());
@@ -109,6 +119,15 @@ it('mixed payment: names the one that never arrived and asks about the rest', as
 it('client credit is never offered as the missing payment', async () => {
   await openDialog([CREDIT]);
   expect(screen.queryByLabelText(new RegExp(m.pos_void_never_arrived()))).toBeNull();
+});
+
+it.each([
+  ['an outside payment whose method became client credit', CREDIT, [], true],
+  ['client credit whose method became outside money', PLIN, ['p1'], false],
+])('%s: the server says whether it can be missing', async (_, payment, usedCreditIds, offered) => {
+  await openDialog([payment], {}, usedCreditIds);
+  expect(!!screen.queryByLabelText(new RegExp(m.pos_void_never_arrived()))).toBe(offered);
+  expect(!!screen.queryByText(m.pos_void_credit_hint())).toBe(!offered);
 });
 
 it('without a client, credit cannot be chosen and the dialog says why', async () => {
