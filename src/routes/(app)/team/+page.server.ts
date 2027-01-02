@@ -7,6 +7,7 @@ import {
   getOrgMemberRolesAll,
   hasOrgCapability,
   listRoleCatalog,
+  resolveMemberRoleKeys,
   shouldMaskSensitive,
 } from '$server/services/rbac.service';
 import {
@@ -78,14 +79,23 @@ export const load: PageServerLoad = async ({ locals, depends, parent }) => {
           }),
         ])
       : [[], new Map<string, string[]>()];
+  const policy =
+    manageUsers && tenantCtx ? await loadOrganizationRolePolicy(tenantCtx.tenantId) : null;
   const memberRows = members.map((u) => ({
     id: u.id,
     email: u.email,
     displayName: u.displayName,
     role: u.role,
     accountType: u.accountType,
-    // Falls back to viewer when unassigned (mirrors settings/team).
-    memberRoles: manageUsers ? (memberRoleMap.get(u.id) ?? ['viewer']) : [],
+    // Unassigned shows the role that counts (mirrors settings/team).
+    memberRoles: policy
+      ? (memberRoleMap.get(u.id) ??
+        resolveMemberRoleKeys(
+          [],
+          u.organizations.find((o) => o.id === tenantCtx?.tenantId)?.role,
+          policy.roleModel,
+        ))
+      : [],
   }));
   const rbacRoleRows = rbacRoles.map((r) => ({
     key: r.key,
@@ -102,10 +112,9 @@ export const load: PageServerLoad = async ({ locals, depends, parent }) => {
     defaultRoleKey?: string | null;
     roles?: typeof rbacRoleRows;
   }> = [];
-  if (manageUsers && tenantCtx) {
+  if (policy) {
     const { organizations: allOrgs, activeOrgId } = await parent();
     const activeOrg = allOrgs.find((o) => o.id === activeOrgId);
-    const policy = await loadOrganizationRolePolicy(tenantCtx.tenantId);
     organizationRows = activeOrg
       ? [
           {

@@ -25,7 +25,8 @@ vi.mock('$server/auth/core-ctx', () => ({
     profileId: locals.user?.supabaseId,
   }),
 }));
-vi.mock('$server/services/rbac.service', () => ({
+vi.mock('$server/services/rbac.service', async (original) => ({
+  ...(await original<typeof import('$server/services/rbac.service')>()),
   resolveFreshOperatorCapabilitiesForWriteInTransaction: readAuthority,
 }));
 vi.mock('@minion-stack/cache', async (importOriginal) => ({
@@ -36,6 +37,13 @@ vi.mock('@minion-stack/cache', async (importOriginal) => ({
 const ownOrg = '00000000-0000-4000-8000-000000000010';
 const otherOrg = '00000000-0000-4000-8000-000000000020';
 const actor = '00000000-0000-4000-8000-000000000030';
+const holding = (role: string, manage: boolean) => ({
+  roleModel: 'legacy',
+  membershipRole: 'member',
+  roles: [role],
+  realRoles: [role],
+  capabilities: { can: () => manage },
+});
 function put(org = ownOrg, role = 'user', extra: Record<string, unknown> = {}) {
   return PUT({
     locals: { tenantCtx: { tenantId: org }, user: { role, supabaseId: actor } },
@@ -52,8 +60,8 @@ describe('organization module switch saves', () => {
 
   it.each(['owner', 'admin'])(
     'allows an organization %s in their own organization',
-    async (membershipRole) => {
-      readAuthority.mockResolvedValue({ membershipRole, capabilities: { can: () => true } });
+    async (role) => {
+      readAuthority.mockResolvedValue(holding(role, true));
       expect((await put()).status).toBe(200);
       expect(readAuthority).toHaveBeenCalledWith(tx, ownOrg, actor);
       expect(values).toHaveBeenCalledWith(
@@ -72,20 +80,14 @@ describe('organization module switch saves', () => {
   it.each([false, true])(
     'refuses a member, even when delegated settings management is %s',
     async (manage) => {
-      readAuthority.mockResolvedValue({
-        membershipRole: 'member',
-        capabilities: { can: () => manage },
-      });
+      readAuthority.mockResolvedValue(holding('staff', manage));
       await expect(put()).rejects.toMatchObject({ status: 403 });
       expect(values).not.toHaveBeenCalled();
     },
   );
 
   it('honors an organization administrator’s capability restrictions', async () => {
-    readAuthority.mockResolvedValue({
-      membershipRole: 'admin',
-      capabilities: { can: () => false },
-    });
+    readAuthority.mockResolvedValue(holding('admin', false));
     await expect(put()).rejects.toMatchObject({ status: 403 });
     expect(values).not.toHaveBeenCalled();
   });

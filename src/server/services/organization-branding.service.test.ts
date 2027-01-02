@@ -20,9 +20,10 @@ vi.mock('./rbac.service', () => ({
 }));
 vi.mock('./organization-role-admin.service', () => ({
   readOrganizationAdminState: vi.fn(async () => ({
-    members: [{ profile_id: 'p', role: f.owner ? 'owner' : 'member' }],
+    members: [{ profile_id: 'p', role: 'member' }],
   })),
   memberAuthority: () => ({
+    owner: f.owner,
     platformAdmin: f.platform,
     caps: { can: (_m: string, action: string) => action === 'view' || f.manage },
   }),

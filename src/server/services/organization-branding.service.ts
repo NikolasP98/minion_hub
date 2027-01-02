@@ -28,15 +28,13 @@ async function admission(tx: postgres.TransactionSql, locals: App.Locals, write:
   if (!row) throw error(404, 'Organization unavailable');
   if (row.status !== 'active') throw error(403, 'Active organization required');
   const state = await readOrganizationAdminState(tx, orgId);
-  const member = state.members.find((m) => m.profile_id === profileId);
   const authority = memberAuthority(state, profileId);
   const simulation = isSimulating() || Boolean(locals.roleSimulation?.active);
   const canViewBrandingSettings = authority.platformAdmin || authority.caps.can('settings', 'view');
   const canEditBranding =
     !simulation &&
     brandingValidationAvailable() &&
-    (authority.platformAdmin ||
-      (member?.role === 'owner' && authority.caps.can('settings', 'manage')));
+    (authority.platformAdmin || (authority.owner && authority.caps.can('settings', 'manage')));
   if (write && simulation) throw error(403, 'Branding is read-only during role simulation');
   if (write && !canEditBranding)
     throw error(403, 'Organization owner and settings:manage required');

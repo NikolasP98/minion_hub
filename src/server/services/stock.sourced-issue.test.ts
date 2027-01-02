@@ -30,7 +30,8 @@ vi.mock('./naming-series', () => ({ nextSerialId: async () => 'STE-FIXTURE' }));
 vi.mock('./rbac.service', async (load) => ({
   ...(await load<typeof import('./rbac.service')>()),
   resolveFreshOperatorCapabilitiesForWriteInTransaction: async () => ({
-    membershipRole: boundaries.role,
+    roleModel: 'legacy',
+    membershipRole: 'member',
     roles: [boundaries.role],
     realRoles: [boundaries.role],
   }),
