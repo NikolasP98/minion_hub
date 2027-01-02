@@ -3,10 +3,12 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import type { CoreTx } from '$server/db/with-org-core';
+import { bgJobs } from '$server/db/pg-schema/bg-jobs';
 import { stockWorkIntents } from '$server/db/pg-schema/stock-work-intents';
 import { appModules } from '$server/db/pg-modules-schema';
 import { sqlStateOf } from '$server/auth/active-operator-principal';
 import { enqueueJobInTransaction } from './bg-runtime';
+import { cancelPendingJobsTx } from './bg-job-cancellation';
 import { PosError } from './pos/errors';
 import type { PlannedAccrual } from './stock-accruals.service';
 
@@ -22,6 +24,58 @@ export type StockWorkPayload =
   | { kind: 'pos_post'; actorId: string | null };
 
 export type StockWorkIdentity = { source: 'booking' | 'pos'; sourceId: string; revision: string };
+
+export async function stockWorkSwitchOnTx(tx: CoreTx, orgId: string): Promise<boolean> {
+  const [module] = await tx
+    .select({ enabled: appModules.enabled })
+    .from(appModules)
+    .where(and(eq(appModules.orgId, orgId), eq(appModules.moduleId, 'stock')));
+  return module?.enabled !== false;
+}
+
+export async function hasRecordedSaleStockWorkTx(tx: CoreTx, orgId: string, ticketId: string) {
+  const [intent] = await tx
+    .select({ state: stockWorkIntents.state })
+    .from(stockWorkIntents)
+    .where(
+      and(
+        eq(stockWorkIntents.orgId, orgId),
+        eq(stockWorkIntents.source, 'pos'),
+        eq(stockWorkIntents.sourceId, ticketId),
+      ),
+    );
+  return Boolean(intent && intent.state !== 'superseded');
+}
+
+/** The terminal intent is authoritative even if an active worker already owns its queue row. */
+export async function retireProspectiveStockWorkTx(tx: CoreTx, orgId: string): Promise<string[]> {
+  const rows = await tx
+    .update(stockWorkIntents)
+    .set({ state: 'superseded', error: 'module_disabled', updatedAt: new Date() })
+    .where(
+      and(
+        eq(stockWorkIntents.orgId, orgId),
+        eq(stockWorkIntents.source, 'booking'),
+        eq(stockWorkIntents.state, 'pending'),
+        sql`${stockWorkIntents.payload}->>'kind' = 'booking_accrue'`,
+      ),
+    )
+    .returning({ jobId: stockWorkIntents.jobId });
+  return rows.map(({ jobId }) => jobId);
+}
+
+export async function cancelAvailableStockWorkJobsTx(tx: CoreTx, orgId: string, ids: string[]) {
+  if (!ids.length) return;
+  const scope = and(eq(bgJobs.tenantId, orgId), eq(bgJobs.type, 'booking_stock'))!;
+  // The switch already owns organization policy. A worker may hold a queue row while waiting
+  // for policy, so skip that row here. The worker will finalize it from the terminal intent.
+  const available = tx
+    .select({ id: bgJobs.id })
+    .from(bgJobs)
+    .where(and(scope, inArray(bgJobs.id, ids), inArray(bgJobs.status, ['queued', 'running'])))
+    .for('update', { skipLocked: true });
+  await cancelPendingJobsTx(tx, and(scope, inArray(bgJobs.id, available))!, 'module_disabled');
+}
 
 /** Also keeps a cost correction out until this transaction ends, in the same statement. */
 export async function stockWorkEnabledInTx(tx: CoreTx, ctx: Pick<CoreCtx, 'tenantId'>) {

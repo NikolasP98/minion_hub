@@ -908,7 +908,7 @@ export const NATIVE_POSTGRES_MANIFEST = {
   'qa-native': [
     {
       file: 'src/server/services/stock-work-recovery.sql.integration.test.ts',
-      minimumAssertions: 80,
+      minimumAssertions: 86,
       requiredBehaviors: [
         'till and sales balances caps combined installment lines and serializes competing payments while replaying the winning ticket',
         'till and sales balances takes an installment once when two tabs charge the same part',
@@ -927,6 +927,12 @@ export const NATIVE_POSTGRES_MANIFEST = {
         'till and sales balances lets an order invoiced by hand use up its invoice on every later sync',
         'till and sales balances does not mark a reopened order again with the invoice staff rejected',
         'till and sales balances matches a new invoice to an order reopened with an old reference',
+        'prospective stock recovery the manual retry posts the stock of a sale accepted while Stock was off, once a person asks',
+        'prospective stock recovery admits Stock work while another transaction holds the Stock write lock',
+        'prospective stock recovery Stock Off blocks a recorded release whose booking is live again',
+        'prospective stock recovery Stock Off settles an already recorded booking release once and cancels only its own prospective work',
+        'prospective stock recovery Stock Off fences a prospective worker that already owns the job row through restore',
+        'prospective stock recovery Stock Off posts a committed sale once after an interrupted and reclaimed attempt',
         'prospective stock recovery committed booking intent recovers from a fresh process without a user retry',
         'prospective stock recovery QA stock receipt seeds twice with native JSON object typing and no runnable job',
         'prospective stock recovery cancellation durably releases an existing reservation',

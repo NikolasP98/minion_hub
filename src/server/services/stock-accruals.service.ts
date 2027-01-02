@@ -65,6 +65,7 @@ import {
   settleStockWorkInTx,
   stockWorkPayloadSchema,
   stockWorkEnabledInTx,
+  stockWorkSwitchOnTx,
 } from './stock-work-intents.service';
 import {
   assertStockWriteGuard,
@@ -138,6 +139,7 @@ export async function accrueConsumption(ctx: CoreCtx, input: AccrueInput): Promi
     const orgId = ctx.tenantId;
     let creationRows: PlannedAccrual[] | undefined;
     if (input.source === 'booking' && input.expectedBookingEventTypeId !== undefined) {
+      if (!(await stockWorkSwitchOnTx(tx, orgId))) return 0;
       const [booking] = await tx
         .select({
           eventTypeId: schedBookings.eventTypeId,
@@ -155,44 +157,42 @@ export async function accrueConsumption(ctx: CoreCtx, input: AccrueInput): Promi
       )
         return 0;
       const intent = await readBookingStockWorkInTx(tx, ctx, input.sourceId);
-      if (intent) {
-        if (intent.state !== 'pending') return 0;
-        const parsed = stockWorkPayloadSchema.safeParse(intent.payload);
-        if (
-          !parsed.success ||
-          parsed.data.kind !== 'booking_accrue' ||
-          parsed.data.eventTypeId !== booking.eventTypeId ||
-          parsed.data.productId !== booking.productId ||
-          parsed.data.rows.some(
-            (row) =>
-              row.orgId !== orgId ||
-              row.sourceId !== input.sourceId ||
-              row.finProductId !== booking.productId,
-          )
-        ) {
-          await settleStockWorkInTx(
-            tx,
-            ctx,
-            input.source,
-            input.sourceId,
-            'blocked',
-            'invalid_stock_intent',
-          );
-          return 0;
-        }
-        if (parsed.data.resolutionFailed) {
-          await settleStockWorkInTx(
-            tx,
-            ctx,
-            input.source,
-            input.sourceId,
-            'blocked',
-            'recipe_resolution_failed',
-          );
-          return 0;
-        }
-        creationRows = parsed.data.rows;
+      if (intent?.state !== 'pending') return 0;
+      const parsed = stockWorkPayloadSchema.safeParse(intent.payload);
+      if (
+        !parsed.success ||
+        parsed.data.kind !== 'booking_accrue' ||
+        parsed.data.eventTypeId !== booking.eventTypeId ||
+        parsed.data.productId !== booking.productId ||
+        parsed.data.rows.some(
+          (row) =>
+            row.orgId !== orgId ||
+            row.sourceId !== input.sourceId ||
+            row.finProductId !== booking.productId,
+        )
+      ) {
+        await settleStockWorkInTx(
+          tx,
+          ctx,
+          input.source,
+          input.sourceId,
+          'blocked',
+          'invalid_stock_intent',
+        );
+        return 0;
       }
+      if (parsed.data.resolutionFailed) {
+        await settleStockWorkInTx(
+          tx,
+          ctx,
+          input.source,
+          input.sourceId,
+          'blocked',
+          'recipe_resolution_failed',
+        );
+        return 0;
+      }
+      creationRows = parsed.data.rows;
     }
     const existing = await tx
       .select({ id: stkAccruals.id, status: stkAccruals.status })

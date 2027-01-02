@@ -3,7 +3,8 @@ import { error } from '@sveltejs/kit';
 import { OperatorAuthorityError } from '$server/auth/active-operator-principal';
 import { invalidateTags, tags } from '@minion-stack/cache';
 import { versionedRead } from './org-data-version';
-import { withOrgCore } from '$server/db/with-org-core';
+import { withOrgCore, withOrgCoreTransaction, type CoreTx } from '$server/db/with-org-core';
+import { getOrgTransactionDb } from '$server/db/pg-client';
 import type { CoreCtx } from '$server/auth/core-ctx';
 import { appModules } from '$server/db/pg-modules-schema';
 import { lockNavigationPolicy } from './nav-policy-lock';
@@ -16,6 +17,11 @@ import {
   holdsTeamRole,
   resolveFreshOperatorCapabilitiesForWriteInTransaction,
 } from './rbac.service';
+import {
+  cancelAvailableStockWorkJobsTx,
+  retireProspectiveStockWorkTx,
+  stockWorkSwitchOnTx,
+} from './stock-work-intents.service';
 
 const moduleTags = (orgId: string) => tags.tenantDomain(orgId, 'modules');
 
@@ -50,7 +56,7 @@ export async function setModuleEnabled(
   enabled: boolean,
   options: { requireOrganizationAdministrator?: boolean } = {},
 ): Promise<void> {
-  await withOrgCore(ctx, async (tx) => {
+  const write = async (tx: CoreTx) => {
     if (options.requireOrganizationAdministrator) {
       if (!ctx.profileId) throw error(403, 'Organization administrator required');
       // The authority bridge acquires its locks in Stock → organization order.
@@ -80,6 +86,8 @@ export async function setModuleEnabled(
     }
     const withdrawSusii = !enabled && (moduleId === 'finances' || moduleId === 'susii');
     if (withdrawSusii) await lockFinanceImport(tx, ctx.tenantId);
+    const retireProspectiveStock =
+      moduleId === 'stock' && (!enabled || !(await stockWorkSwitchOnTx(tx, ctx.tenantId)));
     await tx
       .insert(appModules)
       .values({ orgId: ctx.tenantId, moduleId, enabled, updatedAt: new Date() })
@@ -91,6 +99,15 @@ export async function setModuleEnabled(
       await cancelSusiiJobs(tx, ctx.tenantId);
       await resolveSusiiSyncNotices(tx, ctx.tenantId);
     }
-  });
+    return retireProspectiveStock ? retireProspectiveStockWorkTx(tx, ctx.tenantId) : [];
+  };
+  if (moduleId === 'stock') {
+    await getOrgTransactionDb(ctx.db).transaction(async (tx) => {
+      const retired = await withOrgCoreTransaction(ctx, tx, write);
+      await cancelAvailableStockWorkJobsTx(tx, ctx.tenantId, retired);
+    });
+  } else {
+    await withOrgCore(ctx, write);
+  }
   await invalidateTags([...moduleTags(ctx.tenantId)]);
 }

@@ -16,6 +16,7 @@ import { randomUUID } from 'node:crypto';
 import {
   admitStockWorkInTx,
   closeVoidedSaleStockWorkInTx,
+  hasRecordedSaleStockWorkTx,
   refuseStockBusy,
   settleStockWorkInTx,
 } from './stock-work-intents.service';
@@ -66,6 +67,7 @@ import {
   createEntryInTx,
   lockBinsInTx,
   lockStockWrite,
+  assertStockModulesEnabledInTx,
   assertStockWriteGuard,
   type StockWriteGuard,
   StockError,
@@ -1557,9 +1559,11 @@ export function postTicketStock(
   ticketId: string,
   actor: Actor,
 ): Promise<{ entryId: string | null; stockWarning: StockWarning | null }> {
-  return withOrgCore(ctx, async (tx) =>
-    postTicketStockInTx(tx, ctx, await lockStockWrite(tx, ctx), ticketId, actor),
-  );
+  return withOrgCore(ctx, async (tx) => {
+    const guard = await lockStockWrite(tx, ctx);
+    await assertStockModulesEnabledInTx(tx, ctx, guard, ['stock']);
+    return postTicketStockInTx(tx, ctx, guard, ticketId, actor);
+  });
 }
 
 /**
@@ -2715,7 +2719,7 @@ export async function submitTicket(
   }
 
   // ---- money tx ----
-  const ticket = await withOrgCore(ctx, async (tx) => {
+  const committed = await withOrgCore(ctx, async (tx) => {
     // A sale waiting on a closing shift fails after 5 s instead of stalling the pooled connection.
     await tx.execute(sql`set local lock_timeout = '5s'`);
     const serviceChangeGuard = input.lines.some((line) => line.bookingServiceChange)
@@ -2933,7 +2937,7 @@ export async function submitTicket(
       ticketId: row.id,
       total: minorToDecimal(moneyMinor(lockedMoney.total)),
     } as unknown as Parameters<typeof emitHubEvent>[1]);
-    await admitStockWorkInTx(
+    const stockJobId = await admitStockWorkInTx(
       tx,
       ctx,
       { source: 'pos', sourceId: row.id },
@@ -2942,13 +2946,13 @@ export async function submitTicket(
         actorId: input.actor.id ?? ctx.profileId ?? null,
       },
     );
-    return row;
+    return { ticket: row, admittedStock: stockJobId !== null };
   }).catch((e: unknown) => {
     // Unique violation on the client id: a concurrent first attempt won.
     if (clientTicketId && isUniqueViolation(e)) return null;
     throw e;
   });
-  if (!ticket) {
+  if (!committed) {
     const winner = clientTicketId ? await replayTicket(ctx, clientTicketId) : null;
     if (!winner) throw new PosError('ticket id is already taken', 'operation_conflict');
     return replayedTicket(ctx, winner, input.actor);
@@ -2958,7 +2962,11 @@ export async function submitTicket(
   // point (spec 2026-10-15 T2, `closeShift` → `emitShiftTickets`), which is
   // what lets an open shift's tickets take quick corrections. A customer who
   // needs the comprobante now gets it through `emitTicketNow`.
-  return { ticket, stockWarning: await afterTicketCommit(ctx, ticket.id, input.actor) };
+  const { ticket, admittedStock } = committed;
+  return {
+    ticket,
+    stockWarning: await afterTicketCommit(ctx, ticket.id, input.actor, admittedStock),
+  };
 }
 
 interface SubmitTicketResult {
@@ -2987,14 +2995,15 @@ async function replayedTicket(
   if (ticket.status === 'void') return { ticket, stockWarning: null, replayed: true };
   // Older checkouts could commit money before marking an installment plan settled.
   // Keep their replay recovery while new checkouts settle in the money transaction.
-  const lines = await withOrgCore(ctx, (tx) =>
-    tx
+  const { lines, admittedStock } = await withOrgCore(ctx, async (tx) => ({
+    lines: await tx
       .select({ planId: posTicketLines.planId })
       .from(posTicketLines)
       .where(and(eq(posTicketLines.orgId, ctx.tenantId), eq(posTicketLines.ticketId, ticket.id))),
-  );
+    admittedStock: await hasRecordedSaleStockWorkTx(tx, ctx.tenantId, ticket.id),
+  }));
   const planIds = [...new Set(lines.flatMap((line) => (line.planId ? [line.planId] : [])))];
-  const stockWarning = await afterTicketCommit(ctx, ticket.id, actor, planIds);
+  const stockWarning = await afterTicketCommit(ctx, ticket.id, actor, admittedStock, planIds);
   return { ticket, stockWarning, replayed: true };
 }
 
@@ -3002,21 +3011,24 @@ async function afterTicketCommit(
   ctx: CoreCtx,
   ticketId: string,
   actor: Actor,
+  admittedStock: boolean,
   replayedPlanIds: string[] = [],
 ): Promise<StockWarning | null> {
   // ---- POST-COMMIT stock, fail-soft ----
   let stockWarning: StockWarning | null = null;
   try {
-    if (await isModuleEnabled(ctx, 'stock')) {
+    if (admittedStock && (await isModuleEnabled(ctx, 'stock'))) {
       const posted = await postTicketStock(ctx, ticketId, actor);
       stockWarning = posted.stockWarning;
     }
   } catch (e) {
-    console.error('[pos] post-commit stock failed', ticketId, e);
-    stockWarning = {
-      code: 'stock_post_failed',
-      message: e instanceof Error ? e.message : String(e),
-    };
+    if (!(e instanceof StockError && e.code === 'module_disabled')) {
+      console.error('[pos] post-commit stock failed', ticketId, e);
+      stockWarning = {
+        code: 'stock_post_failed',
+        message: e instanceof Error ? e.message : String(e),
+      };
+    }
   }
 
   for (const planId of replayedPlanIds) {

@@ -2,7 +2,6 @@ import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { getCoreDb } from '$server/db/pg-client';
 import { schedBookings } from '$server/db/pg-scheduling-schema';
-import { appModules } from '$server/db/pg-modules-schema';
 import { posTickets } from '$server/db/pg-pos-schema';
 import { stkAccruals } from '$server/db/pg-schema/stock';
 import { stockWorkIntents } from '$server/db/pg-schema/stock-work-intents';
@@ -14,10 +13,12 @@ import { insertPlannedAccrualsInTx, releaseAccrualsInTx } from './stock-accruals
 import { liveSaleMarkInTx } from './pos/sale-appointments';
 import { postTicketStockInTx } from './pos.service';
 import {
+  cancelAvailableStockWorkJobsTx,
   saleStockIsBackInTx,
   settleStockWorkInTx,
   stockWorkIdSchema,
   stockWorkPayloadSchema,
+  stockWorkSwitchOnTx,
 } from './stock-work-intents.service';
 
 const identitySchema = z.object({
@@ -43,7 +44,7 @@ export async function advanceStockWork(job: BgJob, execution: JobExecution) {
     ...(job.userId ? { profileId: job.userId } : {}),
   };
   try {
-    return await withOwnedJobScope(execution, ctx, async (tx, current) => {
+    const result = await withOwnedJobScope(execution, ctx, async (tx, current) => {
       const guard = await lockStockWrite(tx, ctx);
       // Producers already own this same row before changing the intent. The
       // consumer takes it before the intent too, avoiding a head/row lock cycle.
@@ -74,13 +75,12 @@ export async function advanceStockWork(job: BgJob, execution: JobExecution) {
           ),
         )
         .for('update');
-      if (
-        !intent ||
-        intent.revision !== revision ||
-        intent.jobId !== current.id ||
-        intent.state !== 'pending'
-      )
+      if (!intent || intent.revision !== revision || intent.jobId !== current.id)
         return { value: { done: true } };
+      if (intent.state === 'superseded' && intent.error === 'module_disabled') {
+        return { value: null };
+      }
+      if (intent.state !== 'pending') return { value: { done: true } };
       const payload = stockWorkPayloadSchema.safeParse(intent.payload);
       if (!payload.success || (source === 'pos') !== (payload.data.kind === 'pos_post')) {
         await settleStockWorkInTx(tx, ctx, source, sourceId, 'blocked', 'invalid_stock_intent');
@@ -93,13 +93,22 @@ export async function advanceStockWork(job: BgJob, execution: JobExecution) {
         await settleStockWorkInTx(tx, ctx, source, sourceId, back ? 'settled' : 'blocked', error);
         return { value: { done: true, ...(error ? { error } : {}) } };
       }
-      const [module] = await tx
-        .select({ enabled: appModules.enabled })
-        .from(appModules)
-        .where(and(eq(appModules.orgId, ctx.tenantId), eq(appModules.moduleId, 'stock')));
-      if (module?.enabled === false) {
-        await settleStockWorkInTx(tx, ctx, source, sourceId);
-        return { value: { done: true } };
+      if (!(await stockWorkSwitchOnTx(tx, ctx.tenantId))) {
+        if (payload.data.kind === 'booking_accrue') {
+          await settleStockWorkInTx(tx, ctx, source, sourceId, 'superseded', 'module_disabled');
+          return { value: null };
+        }
+        // A release is owed only while its booking stays released or deleted. A void or
+        // missing sale already returned above.
+        if (
+          payload.data.kind === 'booking_release' &&
+          booking &&
+          isLiveBookingStatus(booking.status)
+        ) {
+          const code = 'stock_obligation_source_changed';
+          await settleStockWorkInTx(tx, ctx, source, sourceId, 'blocked', code);
+          return { value: { done: true, error: code } };
+        }
       }
       let warning: string | null = null;
       if (payload.data.kind === 'booking_release') {
@@ -161,6 +170,11 @@ export async function advanceStockWork(job: BgJob, execution: JobExecution) {
       );
       return { value: { done: true, ...(warning ? { error: warning } : {}) } };
     });
+    if (result) return result;
+    await execution.withOwnership((tx, current) =>
+      cancelAvailableStockWorkJobsTx(tx, ctx.tenantId, [current.id]),
+    );
+    return { done: true };
   } catch (error) {
     if (execution.signal.aborted) throw error;
     if (error instanceof StockError) {
